@@ -18,28 +18,30 @@ Firefox: Privacy & Security · Edge: Productivity / Security · Chrome: Tools (S
 
 ## Description
 
+Store-safe: no lists of networks, wallet brands or data providers (Chrome rejected v0.1.3 on 2026-11-29 for "excessive keywords" over the network list).
+
 Leeway Guard is a free, open-source firewall for your crypto wallet.
 
-When a website asks your wallet to send a transaction or sign a message, Leeway Guard checks it first and shows you, in plain words, what will actually happen:
+When a website asks your wallet to send a transaction or sign a message, Leeway Guard checks it first and explains in plain words what will actually happen:
 
-• Assets that leave and enter your wallet, with USD values
-• Approvals you are about to grant, and whether they are unlimited
-• Permit and Permit2 signatures, the most common way wallets get drained with a single click
-• Spenders that are plain wallets instead of contracts, or are known scam addresses
-• Transactions that would fail and only burn gas
+• Which assets leave and enter your wallet, with USD values
+• Which approvals you are about to grant, and whether they are unlimited
+• What a permit signature really allows, the most common way wallets get drained with a single click
+• Whether the spender is a plain wallet instead of a contract, or a known scam address
+• Whether the transaction would fail and only burn gas
 
 You get a clear verdict (Safe to sign, Review, Do not sign, Will revert) and choose to continue to your wallet or reject.
 
-Right-click any 0x address on any page (X, Telegram Web, a DEX) and choose "Scan with Leeway" for a 0–100 token risk score or an address reputation check.
+You can also right-click any address on a page and choose "Scan with Leeway" to see its risk score.
 
-Works with MetaMask, Rabby, Coinbase Wallet and any EIP-1193 / EIP-6963 wallet on Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain and Avalanche.
+Leeway Guard works with standard browser wallets on the major EVM networks.
 
 Private by design
-• No account, no telemetry, no tracking
+• No account, no tracking, no analytics
 • Leeway Guard never sees or touches your keys. It reads the request before your wallet does; your wallet still does the signing.
-• Checks run in your browser against public data sources (PublicNode RPC for simulation, GoPlus Security for risk, DefiLlama and CoinGecko for prices)
+• Checks run in your browser against public blockchain data. Full details: https://leeway.icu/privacy.html
 
-Open source (MIT). Leeway Guard uses the same simulation engine as Leeway MCP, the open-source guardrail server for AI agents.
+Open source under the MIT license.
 
 Leeway Guard reduces risk; it cannot remove it. Always read what you sign.
 
