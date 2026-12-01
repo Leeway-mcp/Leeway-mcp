@@ -138,6 +138,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .nav__cta { display: flex; align-items: center; gap: 14px; }
 .nav__gh { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--line-2); border-radius: 2px; color: #cfcfd8; transition: 0.25s; }
 .nav__gh:hover { color: var(--gold-2); border-color: var(--gold-2); }
+.nav__ext { display: inline-flex; align-items: center; gap: 9px; height: 38px; padding: 0 11px; border: 1px solid rgba(33, 211, 107, 0.45); border-radius: 2px; background: rgba(33, 211, 107, 0.06); color: #e8e8ee; font: 500 13.5px var(--f-body); text-decoration: none; white-space: nowrap; transition: 0.25s; }
+.nav__ext svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.nav__ext em { font-style: normal; font-family: var(--f-mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: #7ff0b0; padding: 2px 6px; border: 1px solid rgba(33, 211, 107, 0.55); border-radius: 2px; }
+.nav__ext em::before { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 5px 1px 0; border-radius: 50%; background: #21d36b; box-shadow: 0 0 8px #21d36b; vertical-align: middle; }
+.nav__ext:hover { border-color: rgba(33, 211, 107, 0.85); background: rgba(33, 211, 107, 0.12); }
 .nav__burger { display: none; width: 38px; height: 38px; position: relative; }
 .nav__burger span { position: absolute; left: 9px; right: 9px; height: 1.5px; background: #fff; transition: 0.3s var(--ease); }
 .nav__burger span:first-child { top: 15px; } .nav__burger span:last-child { top: 22px; }
@@ -880,6 +885,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 }
 @media (max-width: 900px) {
   .nav__links, .nav__gh, .nav__cta > .btn { display: none; }
+  .nav__ext { height: 34px; padding: 0 9px; }
+  .nav__ext span { display: none; }
   .nav__burger { display: block; }
   .mobile-menu { display: flex; flex-direction: column; gap: 4px; padding: 0 24px; max-height: 0; overflow: hidden; background: rgba(6, 6, 10, 0.96); backdrop-filter: blur(16px); transition: max-height 0.5s var(--ease), padding 0.5s var(--ease); }
   .mobile-menu a { padding: 14px 0; border-bottom: 1px solid var(--line); font-family: var(--f-head); font-size: 20px; }
