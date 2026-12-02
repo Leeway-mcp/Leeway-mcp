@@ -49,7 +49,7 @@
         <a href="sea.html">Sea</a>
       </nav>
       <div class="nav__cta">
-        <a href="index.html#guard" class="nav__ext" aria-label="Leeway Guard browser extension, live on the Chrome Web Store"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.4"/><path d="M12 8.6h8M9.1 13.7 5 6.6M14.9 13.7 11 20.9"/></svg><span>Leeway Guard</span><em>live</em></a>
+        <a href="index.html#guard" class="nav__ext" aria-label="Leeway Guard browser extension, live on Chrome and Firefox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.4"/><path d="M12 8.6h8M9.1 13.7 5 6.6M14.9 13.7 11 20.9"/></svg><span>Leeway Guard</span><em>live</em></a>
         <a href="https://github.com/Leeway-mcp/Leeway-mcp" class="nav__gh" aria-label="GitHub" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg></a>
         <a href="#quickstart" class="btn btn--gold btn--sm">Quick start</a>
         <button class="docs-menu-btn" id="docsMenuBtn" aria-label="Open docs navigation" aria-expanded="false">☰ Contents</button>
@@ -792,16 +792,16 @@ npx leeway-mcp http --port 3333
         <p>You always decide. <em>Continue to wallet</em> passes the original, unmodified request to your wallet; <em>Reject</em> returns the standard "user rejected" error (EIP-1193 code 4001) to the website.</p>
 
         <h3>Install</h3>
-        <p><b>Chrome, Brave and other Chromium browsers:</b> install Leeway Guard from the <a href="https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon" target="_blank" rel="noopener">official Chrome Web Store listing</a> in one click. Edge can install it from there too. The Firefox and Edge store listings are in review; until then, use the ready-made package from the <a href="https://github.com/Leeway-mcp/Leeway-mcp/releases/latest" target="_blank" rel="noopener">latest GitHub release</a> (<code>leeway-guard-*-firefox.zip</code> or <code>-edge.zip</code>), or install straight from the source:</p>
+        <p>Install Leeway Guard in one click from the official listings: <a href="https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon" target="_blank" rel="noopener"><b>Chrome Web Store</b></a> (Chrome, Brave and other Chromium browsers) or <a href="https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/" target="_blank" rel="noopener"><b>Firefox Add-ons</b></a>. Developers can also install it from source:</p>
         <div class="tabs" data-tabs>
           <div class="tabs__head" role="tablist">
-            <button role="tab" class="is-on" data-tab="chromium">Chrome · Edge · Brave</button>
+            <button role="tab" class="is-on" data-tab="chromium">Chrome · Brave</button>
             <button role="tab" data-tab="firefox">Firefox</button>
           </div>
           <div class="tabs__panel is-on" data-panel="chromium">
             <ol class="steps">
               <li>Unzip <code>leeway-guard-*-chrome.zip</code> from the <a href="https://github.com/Leeway-mcp/Leeway-mcp/releases/latest" target="_blank" rel="noopener">latest release</a> (or use the <code>extension/</code> folder of the repository).</li>
-              <li>Open <code>chrome://extensions</code> (<code>edge://extensions</code>, <code>brave://extensions</code>) and switch on <b>Developer mode</b>.</li>
+              <li>Open <code>chrome://extensions</code> (or <code>brave://extensions</code>) and switch on <b>Developer mode</b>.</li>
               <li>Click <b>Load unpacked</b> and select the unzipped folder (or <code>extension/</code>).</li>
               <li>Pin Leeway Guard to the toolbar. Open any dApp: the next signature request goes through Guard first.</li>
             </ol>
@@ -811,7 +811,7 @@ npx leeway-mcp http --port 3333
               <li>Download or clone the repository.</li>
               <li>Open <code>about:debugging#/runtime/this-firefox</code>.</li>
               <li>Click <b>Load Temporary Add-on…</b> and pick <code>extension/manifest.json</code>.</li>
-              <li>Temporary add-ons are removed when Firefox restarts. The signed Firefox Add-ons version will install permanently.</li>
+              <li>Temporary add-ons are removed when Firefox restarts. For a permanent install use the <a href="https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/" target="_blank" rel="noopener">Firefox Add-ons listing</a>.</li>
             </ol>
           </div>
         </div>
@@ -819,9 +819,8 @@ npx leeway-mcp http --port 3333
         <h3>Store status</h3>
         <table class="params"><thead><tr><th>Store</th><th>Status</th></tr></thead>
           <tbody><tr><td>Chrome Web Store</td><td><b>Live</b> since December 1, 2026: <a href="https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon" target="_blank" rel="noopener">install Leeway Guard</a>.</td></tr>
-          <tr><td>Firefox Add-ons</td><td>In review.</td></tr>
-          <tr><td>Microsoft Edge Add-ons</td><td>Next. Until then Edge can install it from the Chrome Web Store.</td></tr></tbody></table>
-        <p>One codebase (Manifest V3) for all three. Only install Leeway Guard from the links on this site: crypto extensions are a common target for look-alike clones.</p>
+          <tr><td>Firefox Add-ons</td><td><b>Live</b> since December 2, 2026: <a href="https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/" target="_blank" rel="noopener">install Leeway Guard</a>.</td></tr></tbody></table>
+        <p>One codebase (Manifest V3) for both. Only install Leeway Guard from the links on this site: crypto extensions are a common target for look-alike clones.</p>
 
         <h3>Permissions</h3>
         <table class="params"><thead><tr><th>Permission</th><th>Why it is needed</th></tr></thead>
@@ -907,7 +906,7 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
         <ul class="road">
           <li class="done"><em>Phase 1 · Q3 2026</em><b>Genesis</b>Market and wallet tools on 7 EVM chains, stdio transport, MIT license.</li>
           <li class="done"><em>Phase 2 · Q4 2026</em><b>Guardrails</b>Policy engine + ledger ✓, risk scanner ✓, x402 quotes ✓, docs &amp; live playground ✓, guarded swap quotes ✓, pre-sign transaction simulation ✓. Still to do: npm publish and MCP registries, once the GitHub account is set up.</li>
-          <li class="now"><em>Phase 3 · Q1 2027</em><b>Wallets &amp; payments</b>Agent wallet ✓, policy-gated execution ✓, x402 settlement in USDC ✓, Telegram / CLI / HTTP approvals ✓, HTTP transport ✓, <a href="#guard">Leeway Guard</a> browser extension v0.1 (Firefox and Edge stores first, then Chrome). ERC-20 sells with exact allowances ✓, email approvals via signed webhook ✓. ERC-4337 smart accounts ✓ (<code>LEEWAY_ACCOUNT=smart</code>: Coinbase Smart Wallet, atomic batches, optional paymaster). Next: scoped session keys enforced on-chain, security audit #1.</li>
+          <li class="now"><em>Phase 3 · Q1 2027</em><b>Wallets &amp; payments</b>Agent wallet ✓, policy-gated execution ✓, x402 settlement in USDC ✓, Telegram / CLI / HTTP approvals ✓, HTTP transport ✓, <a href="#guard">Leeway Guard</a> browser extension v0.1, live on the Chrome Web Store and Firefox Add-ons ✓. ERC-20 sells with exact allowances ✓, email approvals via signed webhook ✓. ERC-4337 smart accounts ✓ (<code>LEEWAY_ACCOUNT=smart</code>: Coinbase Smart Wallet, atomic batches, optional paymaster). Next: scoped session keys enforced on-chain, security audit #1.</li>
           <li><em>Phase 4 · Q1–Q2 2027</em><b>Equity Rails</b>Tokenized stock quotes &amp; Parity Guard ✓, market hours ✓, equity guardrails ✓ (<code>equity_policy_check</code>, enforced in <code>execute_swap</code>). Next: corporate-action awareness, sector caps, read-only brokerage sync. See <a href="#equities">Equity Rails</a>.</li>
           <li><em>Phase 5 · Q2 2027</em><b>Token generation</b>Audit #2, LWAY TGE on Base (fair launch), DEX liquidity on Uniswap v4 &amp; Aerodrome with LP locked 12 months, CoinGecko / CoinMarketCap applications, sLWAY staking.</li>
           <li><em>Phase 6 · Q3 2027</em><b>Gateway network</b>Hosted gateway and node operators, x402 fee share, Solana support, tier-2 exchange listings.</li>

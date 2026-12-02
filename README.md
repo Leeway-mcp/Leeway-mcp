@@ -201,9 +201,9 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md).
 
 The same simulation engine, in front of your own wallet. It intercepts `eth_sendTransaction`, `eth_signTypedData` (Permit, Permit2), `personal_sign` and Sign-In with Ethereum on any site, and shows a verdict before your wallet opens. Right-click any `0x` address for a token risk score. Local, no account, no telemetry.
 
-**Install:** [Chrome Web Store](https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon) (Chrome, Brave, Edge). Firefox and Edge listings are in review; meanwhile ready-made packages for every browser are on the [latest release](https://github.com/Leeway-mcp/Leeway-mcp/releases/latest).
+**Install:** [Chrome Web Store](https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon) (Chrome, Brave) · [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/). Ready-made packages are also on the [latest release](https://github.com/Leeway-mcp/Leeway-mcp/releases/latest).
 
-**From source:** Chrome / Edge / Brave → `chrome://extensions` → Developer mode → *Load unpacked* → the unzipped folder (or `extension/`). Firefox → `about:debugging` → *Load Temporary Add-on* → `extension/manifest.json`. Details: [extension/README.md](extension/README.md).
+**From source:** Chrome / Brave → `chrome://extensions` → Developer mode → *Load unpacked* → the unzipped folder (or `extension/`). Firefox → `about:debugging` → *Load Temporary Add-on* → `extension/manifest.json`. Details: [extension/README.md](extension/README.md).
 
 ## Roadmap
 
@@ -221,7 +221,7 @@ The same simulation engine, in front of your own wallet. It intercepts `eth_send
 
 ```
 server/      Leeway MCP: the MCP server (Node ≥ 18, ESM, no build step)
-extension/   Leeway Guard: browser extension (Manifest V3; Firefox, Edge, Chrome)
+extension/   Leeway Guard: browser extension (Manifest V3; Chrome, Firefox)
 site/        Landing, docs, The Agent Sea and privacy policy (static, deployed to GitHub Pages)
 store/       Extension store listing kit
 docs/        Brand kit and social assets
