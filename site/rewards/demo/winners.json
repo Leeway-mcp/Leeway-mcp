@@ -1,0 +1,16 @@
+{
+  "_demo": "DEMO DATA: fake addresses and numbers for local testing only.",
+  "id": 1,
+  "commitHash": "0xa88477834c2e5a5cf70e22d983630ebbc4bbada55a7e2f3cf69e487c8ba2c244",
+  "drawBlock": 1234567,
+  "blockHash": "0xcc6c9f60da8320ee1cef4bc626cb719d71f95cb13ec5a3ef5f03aaba176632ef",
+  "seed": "0x85593897855d9324fa0f3879acf53bb0a2ff3c29649f1845dda8ac2cc21a0b95",
+  "prizeTokens": "1000000",
+  "winners": [
+    "0x1111111111111111111111111111111111111111",
+    "0x7777777777777777777777777777777777777777",
+    "0x8888888888888888888888888888888888888888",
+    "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  ]
+}

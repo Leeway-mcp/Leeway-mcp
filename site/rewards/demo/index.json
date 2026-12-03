@@ -1,0 +1,27 @@
+{
+  "_demo": "DEMO DATA: fake addresses and numbers for local testing only.",
+  "epochs": [
+    {
+      "id": 2,
+      "window": {
+        "start": "2026-11-15T00:00:00Z",
+        "end": "2026-11-29T00:00:00Z"
+      },
+      "pool": "10000000000000000000000000",
+      "holderCount": 5,
+      "manifest": "b44e818ca2a524edce925ed3d5c161b1efee38072ba1ff71ef51846637374154",
+      "file": "epoch-2.json"
+    },
+    {
+      "id": 1,
+      "window": {
+        "start": "2026-11-01T00:00:00Z",
+        "end": "2026-11-15T00:00:00Z"
+      },
+      "pool": "5000000000000000000000000",
+      "holderCount": 3,
+      "manifest": "91d19dc6969459ec6f4c5b2de6b03443bd939c2923f117b84aabaee9832946b7",
+      "file": "epoch-1.json"
+    }
+  ]
+}
