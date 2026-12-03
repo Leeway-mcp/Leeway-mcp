@@ -1,6 +1,6 @@
 {
   "name": "leeway-mcp",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "mcpName": "io.github.Leeway-mcp/leeway-mcp",
   "description": "Open-source MCP server that gives AI agents a policy-guarded wallet: risk scans, guarded swaps, pre-sign simulation, x402 payments and human approvals via Telegram.",
   "type": "module",
@@ -15,7 +15,7 @@
   ],
   "scripts": {
     "start": "node src/index.js",
-    "test": "node scripts/sync-site.mjs --check && node ../extension/scripts/sync-core.mjs --check && node ../extension/test/poison.test.mjs && node ../extension/test/coverage.test.mjs && node test/smoke.js && node test/policy.js && node test/equities.js && node test/execution.js && node test/smart.js && node test/allowances.js && node test/grants.js && node test/grant-race.js && node test/x402.js && node test/robinhood.js && node test/console.js",
+    "test": "node scripts/sync-site.mjs --check && node ../extension/scripts/sync-core.mjs --check && node ../extension/test/poison.test.mjs && node ../extension/test/coverage.test.mjs && node test/smoke.js && node test/policy.js && node test/equities.js && node test/execution.js && node test/smart.js && node test/allowances.js && node test/grants.js && node test/grant-race.js && node test/x402.js && node test/robinhood.js && node test/console.js && node test/security.js && node test/owner-key.js",
     "sync-site": "node scripts/sync-site.mjs",
     "build:mcpb": "node scripts/build-mcpb.mjs",
     "inspect": "npx @modelcontextprotocol/inspector node src/index.js",
@@ -29,6 +29,8 @@
     "test:race": "node test/grant-race.js",
     "test:x402": "node test/x402.js",
     "test:console": "node test/console.js",
+    "test:security": "node test/security.js",
+    "test:owner-key": "node test/owner-key.js",
     "test:robinhood": "node test/robinhood.js"
   },
   "keywords": [

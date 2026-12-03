@@ -66,14 +66,15 @@ export function handleCallback(q) {
     if (op === 'gr') {
       const req = getApproval(id);
       if (!req?.grantable) return 'No grant is offered for this request: use Approve once';
-      decide(id, 'approve', by);
+      decide(id, 'approve', by, { signer: 'telegram' });
       try {
         // swaps: the grant covers only selling the same token on the same chain (req.grant_scope)
-        const g = createGrant({ counterparty: req.grant_scope || req.counterparty, maxUsdTotal: Math.min(Math.max(Number(req.value_usd) || 0, policy.perTxLimitUsd), policy.grantMaxUsd, policy.hardCapUsd), hours: GRANT_HOURS, createdVia: `${by} (approval ${req.id})` });
+        const g = createGrant({ counterparty: req.grant_scope || req.counterparty, maxUsdTotal: Math.min(Math.max(Number(req.value_usd) || 0, policy.perTxLimitUsd), policy.grantMaxUsd, policy.hardCapUsd), hours: GRANT_HOURS, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
         return `✅ Approved + grant ${g.id}: $${g.maxUsdTotal} to ${g.counterparty} for ${GRANT_HOURS}h`;
       } catch (e) { return `✅ Approved once (no grant: ${e.message})`; }
     }
-    const a = decide(id, op === 'ap' ? 'approve' : 'deny', by);
+    // the server attests decisions from the owner chat, so they count when an owner key is configured
+    const a = decide(id, op === 'ap' ? 'approve' : 'deny', by, { signer: 'telegram' });
     return a.status === 'approved' ? '✅ Approved' : '✕ Denied';
   } catch (e) { return e.message; }
 }

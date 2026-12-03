@@ -52,7 +52,7 @@ const routes = {
 const merchant = http.createServer((req, res) => (routes[new URL(req.url, 'http://x').pathname] ?? ((r) => { r.writeHead(404); r.end(); }))(res));
 await new Promise((r) => merchant.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${merchant.address().port}`;
-const host = new URL(base).host;
+const host = new URL(base).hostname; // counterparties are hosts without the port (0.7.2)
 const ctx = { evaluate };
 const quote = (p) => quoteX402(ctx, { url: base + p });
 

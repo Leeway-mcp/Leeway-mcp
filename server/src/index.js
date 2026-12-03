@@ -10,6 +10,7 @@
 //   leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>]   (swaps: kyberswap:<chain>:<sellToken>)
 //   leeway-mcp revoke-grant <id>
 //   leeway-mcp doctor                check config, RPC, approval channel and ledger (exit 1 on a problem)
+//   leeway-mcp owner-key init|show   owner approval key: approvals and grants must then be signed with it
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -20,12 +21,15 @@ import { decide, listApprovals } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, policy } from './policy.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
 import { doctor, serveDashboard } from './console.js';
+import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKey, unlockOwnerKey, promptPassphrase } from './owner.js';
 
-const VERSION = '0.7.1';
+const VERSION = '0.7.2';
 const argv = process.argv.slice(2);
 const cmd = argv[0] && !argv[0].startsWith('--') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
 const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] ? argv[i + 1] : def; };
 const log = (...a) => console.error('[leeway-mcp]', ...a);
+// With an owner key, approving and granting from the CLI needs the owner passphrase, typed in a terminal.
+const ownerSigner = async () => (ownerKeyConfigured() ? unlockOwnerKey(await promptPassphrase('Owner passphrase (signs this decision): ')) : null);
 
 switch (cmd) {
   case 'init-wallet': {
@@ -47,8 +51,9 @@ switch (cmd) {
   case 'deny': {
     if (!argv[1]) { console.error(`usage: leeway-mcp ${cmd} <id>`); process.exit(1); }
     try {
-      const a = decide(argv[1], cmd, 'cli');
-      console.log(`${a.id} ${a.status}: ${a.summary}`);
+      const signer = cmd === 'approve' ? await ownerSigner() : null;
+      const a = decide(argv[1], cmd, 'cli', { signer });
+      console.log(`${a.id} ${a.status}: ${a.summary}${a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`);
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
@@ -63,7 +68,7 @@ switch (cmd) {
     const [who, usd, hours] = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--per-tx');
     if (!who || !usd || !hours) { console.error(`usage: leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>]   (counterparty: merchant host, 0x address or kyberswap:<chain>:<sellTokenAddress>; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h)`); process.exit(1); }
     try {
-      const g = createGrant({ counterparty: who, maxUsdTotal: usd, hours, maxUsdPerTx: opt('per-tx'), createdVia: 'cli' });
+      const g = createGrant({ counterparty: who, maxUsdTotal: usd, hours, maxUsdPerTx: opt('per-tx'), createdVia: 'cli', signer: await ownerSigner() });
       console.log(`${g.id} granted: up to $${g.maxUsdTotal} to ${g.counterparty}${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''} until ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC`);
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
@@ -81,9 +86,26 @@ switch (cmd) {
     process.exitCode = await doctor({ host: opt('host'), port: opt('port'), version: VERSION });
     break;
   }
+  case 'owner-key': {
+    try {
+      if (argv[1] === 'init') {
+        if (ownerKeyConfigured()) throw new Error(`an owner key is already configured (${process.env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY' : ownerKeyFile})`);
+        const pass = await promptPassphrase('New owner passphrase (10+ chars): ');
+        if (pass !== await promptPassphrase('Repeat it: ')) throw new Error('the passphrases differ');
+        const k = initOwnerKey(pass);
+        console.log(`Owner key created: ${k.file}`);
+        console.log(`  public key ${k.publicKey}`);
+        console.log('From the next server start, approvals and grants count only when signed with it (CLI on a terminal) or pressed in the Telegram owner chat.');
+        console.log('Pin it in the server config so a changed key file is not trusted: LEEWAY_OWNER_PUBKEY=' + k.publicKey);
+      } else if (argv[1] === 'show') {
+        console.log(ownerKeyConfigured() ? `owner key ${ownerPublicKeyB64()} (${process.env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY' : ownerKeyFile})` : 'no owner key: approvals from the CLI, the admin endpoint or the approvals file are not authenticated. Run `leeway-mcp owner-key init`.');
+      } else throw new Error('usage: leeway-mcp owner-key init | show');
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | doctor]');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | owner-key init|show | doctor]');
     break;
   case 'http':
     await serveHttp();
@@ -98,7 +120,8 @@ switch (cmd) {
 
 function banner(mode) {
   const a = loadAccount();
-  log(`v${VERSION} ready over ${mode} · wallet ${a ? a.address : 'none (read-only)'} · execution ${execution.enabled && a ? execution.chains.join(', ') : 'off'} · approvals ${telegramEnabled ? 'telegram + cli' : 'cli'}`);
+  log(`v${VERSION} ready over ${mode} · wallet ${a ? a.address : 'none (read-only)'} · execution ${execution.enabled && a ? execution.chains.join(', ') : 'off'} · approvals ${telegramEnabled ? 'telegram + cli' : 'cli'}${ownerKeyConfigured() ? ' · owner key on' : ''}`);
+  if (!ownerKeyConfigured()) log('warning: no owner key. Any process running as this OS user (an agent with a shell, for example) can approve through the CLI, the admin endpoint or the approvals file. Run `leeway-mcp owner-key init`, and run the server as a separate OS user.');
 }
 
 async function serveHttp() {
@@ -128,6 +151,8 @@ async function serveHttp() {
         if (!adminToken || !same(bearer(req), adminToken)) return send(res, 401, { error: 'admin token required' });
         if (req.method === 'GET' && url.pathname === '/approvals') return send(res, 200, listApprovals());
         const m = url.pathname.match(/^\/approvals\/([0-9A-Fa-f]{6})\/(approve|deny)$/);
+        // with an owner key, approving needs the owner's signature: the admin endpoint can only deny
+        if (req.method === 'POST' && m && m[2] === 'approve' && ownerKeyConfigured()) return send(res, 403, { error: 'an owner key is configured: approve with `leeway-mcp approve <id>` in a terminal (owner passphrase) or in the Telegram owner chat. This endpoint can still deny.' });
         if (req.method === 'POST' && m) return send(res, 200, decide(m[1], m[2], 'admin-http'));
         return send(res, 404, { error: 'not found' });
       }

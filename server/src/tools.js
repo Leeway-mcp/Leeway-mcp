@@ -25,7 +25,7 @@ const READ = { readOnlyHint: true, openWorldHint: true };
 const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether', tao: 'bittensor', fet: 'fetch-ai', render: 'render-token', near: 'near', virtual: 'virtual-protocol', avax: 'avalanche-2', pol: 'polygon-ecosystem-token', arb: 'arbitrum', op: 'optimism', link: 'chainlink', doge: 'dogecoin' };
 
 export function createServer() {
-  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.1' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.2' });
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
     title: 'Get token prices',
@@ -178,7 +178,7 @@ export function createServer() {
 
   server.registerTool('list_grants', {
     title: 'Spend grants',
-    description: 'Spend grants the owner created: time-boxed pre-approvals of up to $X to one counterparty (a merchant host or 0x address), or for swaps to selling one token on one chain (counterparty kyberswap:<chain>:<sellTokenAddress>; each grant has a scope field). Lists active grants and those that expired, ran out or were revoked in the last 24 hours, with spent and remaining USD and expiry; pre-0.7.1 swap grants for plain "kyberswap" show status unscoped and cover nothing. A matching spend inside an active grant passes without a new approval; grants never override a deny and never cover tokenized-stock buys. Read-only: only the owner can create or revoke grants (Telegram or CLI).',
+    description: 'Spend grants the owner created: time-boxed pre-approvals of up to $X to one counterparty (a merchant host or 0x address), or for swaps to selling one token on one chain (counterparty kyberswap:<chain>:<sellTokenAddress>; each grant has a scope field). Lists active grants and those that expired, ran out or were revoked in the last 24 hours, with spent and remaining USD and expiry; pre-0.7.2 swap grants for plain "kyberswap" show status unscoped and cover nothing. A matching spend inside an active grant passes without a new approval; grants never override a deny and never cover tokenized-stock buys. Read-only: only the owner can create or revoke grants (Telegram or CLI).',
     inputSchema: {},
     annotations: { readOnlyHint: true },
   }, safe(() => ({ grants: listGrants(), limits: { maxHours: policy.grantMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd) } })));

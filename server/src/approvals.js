@@ -3,37 +3,71 @@
 // no tool that can approve anything.
 //
 // An approval is bound to a hash of the exact action parameters and can be used once, so an
-// approved $5 payment cannot be swapped for a $500 one, or replayed.
+// approved $5 payment cannot be swapped for a $500 one, or replayed. A pending request expires after
+// LEEWAY_APPROVAL_TTL_MIN; an approved one must be used within LEEWAY_APPROVAL_USE_MIN of the decision.
+//
+// With an owner key (see owner.js), an approval counts only if its decision carries the owner's
+// signature or the server's Telegram attestation, checked again when it is used: approving by editing
+// approvals.json, or by running the CLI without the passphrase, has no effect.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
+const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
 const file = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
 export const approvalsFile = file;
 const TTL_MIN = Number(env.LEEWAY_APPROVAL_TTL_MIN ?? 15);
+const USE_MIN = Number(env.LEEWAY_APPROVAL_USE_MIN ?? TTL_MIN);
 
 const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { items: [] }; } };
 const write = (db) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(db, null, 2)); };
+
+// Cross-process lock around every read-modify-write, so two processes (stdio + HTTP) cannot both use
+// one approval. A stale lock (crashed writer) expires.
+function locked(fn, lock = file + '.lock') {
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  for (let i = 0; ; i++) {
+    try { fs.closeSync(fs.openSync(lock, 'wx')); break; } catch (e) {
+      if (!LOCK_BUSY.has(e.code)) throw e; // Windows reports a lock file that is being deleted as EPERM/EBUSY
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch { /* raced */ }
+      if (i > 500) throw new Error(`approvals store is locked: ${lock}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+  try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
+}
+
 const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
   : JSON.stringify(typeof v === 'bigint' ? v.toString() : v));
 export const hashParams = (params) => crypto.createHash('sha256').update(stable(params)).digest('hex');
 
-const refresh = (a) => { if (a.status === 'pending' && Date.now() > Date.parse(a.expiresAt)) a.status = 'expired'; return a; };
-const pub = (a) => ({ id: a.id, status: a.status, kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), created_at: a.createdAt, expires_at: a.expiresAt, decided_by: a.decidedBy ?? null });
+// !(now <= deadline): a missing or unparseable time counts as past, never as "no deadline"
+const past = (iso, now = Date.now()) => !(now <= Date.parse(iso));
+const refresh = (a) => {
+  if (a.status === 'pending' && past(a.expiresAt)) a.status = 'expired';
+  if (a.status === 'approved' && !a.used && past(a.useBy ?? a.expiresAt)) a.status = 'expired';
+  return a;
+};
+const pub = (a) => ({ id: a.id, status: a.status, kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
+// what the owner signs when approving: this request, these exact parameters, until this time
+const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1, id, paramsHash, decision: 'approve', useBy });
 
 // `counterparty` + `grantable` let the owner turn this approval into a spend grant (Telegram button);
 // `grantScope` (swaps: kyberswap:<chain>:<sellToken>) narrows that grant to what this request did;
 // they come from the executor, never from agent input.
 export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false }) {
-  const db = read();
   const id = crypto.randomBytes(3).toString('hex').toUpperCase();
   const now = Date.now();
   const a = { id, kind, summary, valueUsd, reasons, counterparty, ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
-  db.items = [...db.items.map(refresh).filter((x) => now - Date.parse(x.createdAt) < 7 * 864e5), a];
-  write(db);
+  locked(() => {
+    const db = read();
+    db.items = [...db.items.map(refresh).filter((x) => now - Date.parse(x.createdAt) < 7 * 864e5), a];
+    write(db);
+  });
   return pub(a);
 }
 
@@ -46,35 +80,61 @@ export function listApprovals() {
   return read().items.map(refresh).slice(-20).reverse().map(pub);
 }
 
-export function decide(id, decision, by = 'owner') {
-  const db = read();
-  const a = db.items.find((x) => x.id === String(id).toUpperCase());
-  if (!a) throw new Error(`no approval with id ${id}`);
-  refresh(a);
-  if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
-  a.status = decision === 'approve' ? 'approved' : 'denied';
-  a.decidedBy = by;
-  a.decidedAt = new Date().toISOString();
-  write(db);
-  return pub(a);
+/**
+ * Records the owner's decision. `signer` proves an approval when an owner key is configured: the
+ * unlocked owner private key (CLI on a terminal) or 'telegram' (callback from the owner chat). Without
+ * an owner key it is optional. Denying never needs a signature.
+ */
+export function decide(id, decision, by = 'owner', { signer = null } = {}) {
+  return locked(() => {
+    const db = read();
+    const a = db.items.find((x) => x.id === String(id).toUpperCase());
+    if (!a) throw new Error(`no approval with id ${id}`);
+    refresh(a);
+    if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
+    const now = Date.now();
+    if (decision === 'approve') {
+      const useBy = new Date(now + USE_MIN * 60_000).toISOString();
+      const proof = proofFor(signer, decisionPayload(a.id, a.paramsHash, useBy));
+      if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+      Object.assign(a, { status: 'approved', useBy, ...(proof && { proof }) });
+    } else a.status = 'denied';
+    a.decidedBy = by;
+    a.decidedAt = new Date(now).toISOString();
+    write(db);
+    return pub(a);
+  });
 }
+
+// In-process record of used approvals: an approval restored to "unused" in the file is still refused here.
+const usedHere = new Set();
 
 /** Uses an approval for exactly these params. Returns null if it may proceed, or the reason it may not. */
 export function consume(id, params) {
-  const db = read();
-  const a = db.items.find((x) => x.id === String(id).toUpperCase());
-  if (!a) return `no approval with id ${id}`;
-  refresh(a);
-  if (a.status !== 'approved') return `approval ${a.id} is ${a.status}`;
-  if (a.used) return `approval ${a.id} was already used`;
-  if (a.paramsHash !== hashParams(params)) return `approval ${a.id} was granted for different parameters`;
-  a.used = true;
-  write(db);
-  return null;
+  return locked(() => {
+    const db = read();
+    const a = db.items.find((x) => x.id === String(id).toUpperCase());
+    if (!a) return `no approval with id ${id}`;
+    refresh(a);
+    if (a.used || usedHere.has(a.id)) return `approval ${a.id} was already used`;
+    if (a.status === 'expired' && a.decidedAt) return `approval ${a.id} expired: it had to be used by ${a.useBy ?? a.expiresAt}. Ask the owner for a new approval`;
+    if (a.status !== 'approved') return `approval ${a.id} is ${a.status}`;
+    const hash = hashParams(params);
+    if (a.paramsHash !== hash) return `approval ${a.id} was granted for different parameters`;
+    // the signature covers the id, the parameters actually being executed and the use-by time
+    if (ownerKeyConfigured() && !verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof)) return `approval ${a.id} carries no valid owner signature`;
+    a.used = true;
+    a.usedAt = new Date().toISOString();
+    usedHere.add(a.id);
+    write(db);
+    return null;
+  });
 }
 
 export function setMeta(id, meta) {
-  const db = read();
-  const a = db.items.find((x) => x.id === id);
-  if (a) { Object.assign(a, meta); write(db); }
+  locked(() => {
+    const db = read();
+    const a = db.items.find((x) => x.id === id);
+    if (a) { Object.assign(a, meta); write(db); }
+  });
 }
