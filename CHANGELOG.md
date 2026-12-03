@@ -66,6 +66,10 @@
 
 ## Leeway Guard (browser extension)
 
+### 0.3.1
+- Popup: a small, dismissible card "Help shape Leeway Guard: 2-minute survey" with a "What's new in 0.3.1" line. It is only a plain link that opens `https://leeway.icu/leaderboard.html#survey` in a new tab: no network request, no ID, nothing sent. It sits below the last checks, never over a verdict, and stays hidden once dismissed until the next extension version (the only thing stored is the dismissed version number, in `storage.local`)
+- Version 0.3.1 in the manifest, popup footer and `window.__leewayGuard`
+
 ### 0.3.0
 - EIP-5792 `wallet_sendCalls` is intercepted (with or without `atomicRequired`): every call is decoded and checked, the batch is simulated in order in one block (each call on its own, with a notice, on nodes without `eth_simulateV1`), the verdict is the worst of the calls, and the overlay lists each call ("Call 2 of 3: approve unlimited USDC to 0x…") with its own verdict
 - NFT approvals: `setApprovalForAll(operator, true)` is "Do not sign" when the operator is a plain wallet or flagged and "Review" when it is a contract, with the collection name ("Gives 0x… control of ALL your <collection> NFTs"); `setApprovalForAll(operator, false)` is shown as a revoke; ERC-721 `approve(to, tokenId)` to a plain wallet is "Review"

@@ -30,7 +30,9 @@ To analyse a request, the extension sends the minimum data needed directly from 
 Because requests go directly from your browser, these services can see your IP address, as with any website you visit. Nothing is sent when you are just browsing: only when a site asks your wallet to sign something, or when you use Scan with Leeway.
 
 ### What is stored on your device
-Your settings (on/off, paused sites, enabled chains) local counters of checks, warnings and blocks, and the addresses you sent to or approved through the extension (up to 200, used only to spot look-alike addresses), kept in the browser's extension storage. They never leave your device. You can clear them from the extension popup or by removing the extension.
+Your settings (on/off, paused sites, enabled chains) local counters of checks, warnings and blocks, the addresses you sent to or approved through the extension (up to 200, used only to spot look-alike addresses), and the extension version on which you dismissed the survey card, kept in the browser's extension storage. They never leave your device. You can clear them from the extension popup or by removing the extension.
+
+The survey card in the popup is only a link to leeway.icu: the extension sends nothing when it is shown, dismissed or clicked. Opening it is the same as visiting the website yourself.
 
 ### Permissions and why they are needed
 | Permission | Why |
