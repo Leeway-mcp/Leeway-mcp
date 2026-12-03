@@ -10,3 +10,6 @@ dist/
 # local marketing renders (heavy)
 docs/twitter/video-ad/
 docs/twitter/video-ad-v2/
+
+# holder rewards engine: RPC cache (rebuildable from chain data)
+community/rewards/cache/
