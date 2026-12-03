@@ -4,7 +4,7 @@
 // reference early are covered too. No page data leaves the browser except the request being checked.
 (() => {
   if (window.__leewayGuard) return;
-  const WATCH = new Set(['eth_sendTransaction', 'eth_signTypedData_v4', 'eth_signTypedData_v3', 'personal_sign', 'eth_sign']);
+  const WATCH = new Set(['eth_sendTransaction', 'eth_signTypedData_v4', 'eth_signTypedData_v3', 'personal_sign', 'eth_sign', 'wallet_sendCalls']);
   const TAG = Symbol.for('leeway.guard.wrapped');
   const ADDR = /^0x[0-9a-fA-F]{40}$/;
   const rejected = () => Object.assign(new Error('User rejected the request (Leeway Guard)'), { code: 4001 });
@@ -62,6 +62,13 @@
       const tx = { ...(params[0] || {}) };
       if (!tx.from) { try { [from] = await original.call(provider, { method: 'eth_accounts' }); tx.from = from; } catch { /* ignore */ } }
       Object.assign(payload, { kind: 'tx', tx, from: tx.from });
+    } else if (method === 'wallet_sendCalls') {
+      // EIP-5792: [{ version, chainId, from, calls: [{ to, data, value }], atomicRequired, capabilities }]
+      const req = params[0] && typeof params[0] === 'object' ? params[0] : {};
+      from = typeof req.from === 'string' ? req.from : null;
+      if (!from) { try { [from] = await original.call(provider, { method: 'eth_accounts' }); } catch { /* ignore */ } }
+      const calls = (Array.isArray(req.calls) ? req.calls : []).map((c) => ({ to: c?.to ?? null, data: c?.data ?? '0x', value: c?.value ?? '0x0' }));
+      Object.assign(payload, { kind: 'batch', chainId: req.chainId || chainId, calls, from, atomic: req.atomicRequired === true });
     } else if (method === 'personal_sign') {
       // spec order is [message, address]; some dApps send [address, message]
       const [a, b] = params;
@@ -120,5 +127,5 @@
   /* ---------- EIP-6963: patch announced providers before the dApp sees them ---------- */
   window.addEventListener('eip6963:announceProvider', (e) => wrap(e?.detail?.provider), true);
 
-  Object.defineProperty(window, '__leewayGuard', { value: { version: '0.2.0' } });
+  Object.defineProperty(window, '__leewayGuard', { value: { version: '0.3.0' } });
 })();

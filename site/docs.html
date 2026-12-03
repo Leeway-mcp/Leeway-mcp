@@ -842,15 +842,17 @@ npx leeway-mcp http --port 3333
       </section>
 
       <section id="guard" class="doc-sec">
-        <p class="label">[ Browser extension · v0.2.0 ]</p>
+        <p class="label">[ Browser extension · v0.3.0 ]</p>
         <h2>Leeway Guard <span class="fade">(browser extension)</span></h2>
         <p class="lead">See what you sign. Leeway Guard brings the checks the MCP server runs for AI agents to people signing in a browser. When any website asks your wallet to sign, Guard reads the request first, simulates it on live chain state and shows a verdict before MetaMask, Rabby or Coinbase Wallet opens.</p>
 
         <h3>What it does</h3>
         <ul>
           <li><b>Transaction firewall.</b> Intercepts <code>eth_sendTransaction</code> on any dApp and runs the same simulation core as <a href="#t-simulate_tx"><code>simulate_tx</code></a>: assets leaving and arriving with USD values, approvals granted, revert reason, gas. You then <em>Reject</em> or <em>Continue to wallet</em>.</li>
+          <li><b>Batches (EIP-5792).</b> Intercepts <code>wallet_sendCalls</code>, with or without <code>atomicRequired</code>. Every call is decoded and checked on its own, the batch is simulated in order in one block, and the verdict is the worst of the calls. The overlay lists each call, for example <em>Call 2 of 3: approve unlimited USDC to 0x2222…2222</em>.</li>
+          <li><b>NFT approvals.</b> <code>setApprovalForAll(operator, true)</code> on ERC-721 / ERC-1155 is <code>DO NOT SIGN</code> when the operator is a plain wallet or a flagged address and <code>REVIEW</code> when it is a contract, with the collection name: <em>Gives 0x… control of ALL your Basenames NFTs</em>. Revoking (<code>false</code>) shows an info line. A single ERC-721 <code>approve(to, tokenId)</code> to a plain wallet is <code>REVIEW</code>.</li>
           <li><b>Signature firewall.</b> Decodes Permit (EIP-2612) and Permit2 signature requests, the most common one-click drain. Flags unlimited amounts, spenders that are plain wallets or flagged addresses, and long deadlines.</li>
-          <li><b>Look-alike address check.</b> Address poisoning: scammers send dust or zero-value transfers from vanity addresses that share the first and last characters with an address you really use, hoping you copy the fake one from your history. Guard remembers the addresses you actually sent to or approved (the 200 most recent, on your device) and compares every new native transfer, ERC-20 <code>transfer</code> / <code>transferFrom</code> and <code>approve</code> target with them. Same first 4 and last 4 characters but a different address: <code>DO NOT SIGN</code>, with the differing middle shown. Same last 4 only, and never used before: <code>REVIEW</code>. A known address shows how many times you used it.</li>
+          <li><b>Look-alike address check.</b> Address poisoning: scammers send dust or zero-value transfers from vanity addresses that share the first and last characters with an address you really use, hoping you copy the fake one from your history. Guard remembers the addresses you actually sent to or approved (the 200 most recent, on your device) and compares every new native transfer, ERC-20 <code>transfer</code> / <code>transferFrom</code> and <code>approve</code> target, NFT operator, permit spender (EIP-2612, DAI-style, Permit2) and <code>to</code> / <code>recipient</code> field in typed data with them, including every call of a batch. Same first 4 and last 4 characters but a different address: <code>DO NOT SIGN</code>, with the differing middle shown. Same last 4 only, and never used before: <code>REVIEW</code>. A known address shows how many times you used it.</li>
           <li><b>Scan with Leeway.</b> Select or right-click any <code>0x…</code> address on a page (X, Telegram Web, a DEX) to get a 0–100 token risk score, or the reputation of a wallet.</li>
           <li><b>Popup.</b> On / off, pause on the current site, counters of checked / warned / blocked requests, the latest checks, and how many addresses Guard remembers, with a <em>Clear</em> button.</li>
         </ul>
@@ -860,8 +862,8 @@ npx leeway-mcp http --port 3333
         <p>Guard uses the verdicts documented for <a href="#t-simulate_tx"><code>simulate_tx</code></a>, so a human and an agent see the same answer for the same transaction:</p>
         <table class="params"><thead><tr><th>Verdict</th><th>What you see</th></tr></thead>
           <tbody><tr><td><code>SAFE TO SIGN</code></td><td>Succeeds, no warnings. A compact confirmation; the wallet opens as usual.</td></tr>
-          <tr><td><code>REVIEW</code></td><td>Medium warnings, for example an unlimited approval to a known contract or an asset that could not be priced.</td></tr>
-          <tr><td><code>DO NOT SIGN</code></td><td>High warnings: approval or Permit to a plain wallet, <code>setApprovalForAll</code>, a flagged counterparty, a look-alike of an address you used before.</td></tr>
+          <tr><td><code>REVIEW</code></td><td>Medium warnings, for example an unlimited approval to a known contract, <code>setApprovalForAll</code> to a contract, or an asset that could not be priced.</td></tr>
+          <tr><td><code>DO NOT SIGN</code></td><td>High warnings: approval or Permit to a plain wallet, <code>setApprovalForAll</code> to a plain wallet or flagged operator, a flagged counterparty, a look-alike of an address you used before. In a batch, any single call is enough.</td></tr>
           <tr><td><code>WILL REVERT</code></td><td>The transaction would fail on-chain and only burn gas. The reason is shown.</td></tr></tbody></table>
         <p>You always decide. <em>Continue to wallet</em> passes the original, unmodified request to your wallet; <em>Reject</em> returns the standard "user rejected" error (EIP-1193 code 4001) to the website.</p>
 

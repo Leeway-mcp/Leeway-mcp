@@ -2,8 +2,9 @@
 // server, keeps counters in local storage, owns the "Scan with Leeway" context menu.
 import { simulateTx } from './lib/onchain.js';
 import { ctx, chainName } from './lib/chains.js';
-import { analyzeTypedData, analyzeMessage, scanAddress } from './lib/analyze.js';
-import { counterparty, checkRecipient, recordRecipient, withRecipientCheck } from './lib/poison.js';
+import { analyzeTypedData, analyzeMessage, scanAddress, signatureTargets } from './lib/analyze.js';
+import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, worstCheck } from './lib/poison.js';
+import { decodeCall, callFacts, assessCall, rejudge, worst } from './lib/calls.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const DEFAULTS = { enabled: true, paused: [], stats: { checked: 0, warned: 0, blocked: 0 }, history: [] };
@@ -20,34 +21,96 @@ async function remember(entry, bump) {
 // Counterparties you actually used, for the look-alike check. Kept in storage.local on this
 // device only: never sent anywhere, and not handed to content scripts.
 async function recipients() { return (await api.storage.local.get('recipients')).recipients || []; }
-async function rememberRecipient(address) { await api.storage.local.set({ recipients: recordRecipient(await recipients(), address) }); }
+async function rememberRecipients(addresses) {
+  let list = await recipients();
+  for (const a of addresses) list = recordRecipient(list, a);
+  await api.storage.local.set({ recipients: list });
+}
+
+const lc = (s) => String(s ?? '').toLowerCase();
+const step = (tx) => ({ to: lc(tx.to), data: tx.data || tx.input || '0x', valueWei: BigInt(tx.value || 0) });
+
+/**
+ * One transaction, or an EIP-5792 batch: every call is decoded and checked on its own (look-alike,
+ * NFT approvals, drainer approvals), the whole list is simulated in order in one block, and the
+ * verdict is the worst of the calls and the simulation.
+ */
+async function analyzeCalls(p, chain, list, batch) {
+  const from = lc(list[0]?.from || p.from);
+  const mem = await recipients();
+  const calls = await Promise.all(list.map(async (tx) => {
+    const d = decodeCall(tx);
+    const cp = counterparty(tx);
+    const check = cp && cp.address !== from ? checkRecipient(mem, cp.address) : null;
+    const facts = await callFacts(ctx, chain, d);
+    return { d, cp, check, facts, ...assessCall(d, facts) };
+  }));
+  const steps = list.map(step);
+  const last = steps[steps.length - 1];
+  let r;
+  try {
+    r = await simulateTx(ctx, { chain, from, ...last, preCalls: steps.slice(0, -1) });
+    if (steps.length > 1 && !r.simulated_with?.startsWith('eth_simulateV1')) { // old node: no in-block sequencing
+      const each = await Promise.all(steps.map((s) => simulateTx(ctx, { chain, from, ...s })));
+      r = { ...each[each.length - 1], status: each.some((x) => x.status === 'reverted') ? 'reverted' : 'success',
+        steps: each.map((x, i) => ({ step: i + 1, status: x.status })), asset_changes: each.flatMap((x) => x.asset_changes), approvals: each.flatMap((x) => x.approvals),
+        warnings: [{ severity: 'medium', message: 'this node cannot simulate the batch in one block: each call was simulated on its own, without the effects of the calls before it' }, ...each.flatMap((x) => x.warnings)] };
+      r.verdict = rejudge(r);
+    }
+  } catch (e) { // the local checks still stand when the simulation cannot run
+    if (!calls.some((c) => c.check?.level === 'lookalike' || c.verdict === 'DO_NOT_SIGN')) throw e;
+    r = { verdict: 'DO_NOT_SIGN', method: calls[0].label.split(' ')[0], asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e.message}` }] };
+  }
+  r = { ...r, kind: 'tx', verdict: r.verdict === 'NEEDS_APPROVAL' ? 'REVIEW' : r.verdict };
+  // NFT approvals in Guard's own words: a contract operator is Review, a plain wallet Do not sign
+  if (r.status && calls.some((c) => c.d.kind === 'setApprovalForAll')) {
+    r.warnings = r.warnings.filter((w) => !/^setApprovalForAll gives /.test(w.message));
+    r.verdict = rejudge(r);
+  }
+  r.approvals = (r.approvals || []).map((a) => (a.type === 'all_nfts' ? { ...a, collection_name: calls.find((c) => c.d.to === a.collection)?.facts.collection ?? null } : a));
+  const own = calls.flatMap((c) => c.warnings);
+  r.warnings = [...own.filter((w) => w.severity !== 'info'), ...r.warnings, ...own.filter((w) => w.severity === 'info')];
+  calls.forEach((c, i) => {
+    if (r.steps?.[i] ? r.steps[i].status === 'reverted' : r.status === 'reverted') c.verdict = worst(c.verdict, 'WILL_REVERT');
+    if (c.check?.level === 'lookalike') { c.verdict = 'DO_NOT_SIGN'; c.note = 'look-alike of an address you used before'; }
+    else if (c.check?.level === 'suffix') c.verdict = worst(c.verdict, 'REVIEW');
+  });
+  r.verdict = worst(r.verdict, calls.map((c) => c.verdict));
+  r.summary = calls.find((c) => c.summary)?.summary ?? r.summary;
+  for (const c of calls) r = withRecipientCheck(r, c.check);
+  r.warnings = r.warnings.filter((w, i, all) => all.findIndex((x) => x.message === w.message) === i);
+  if (batch) {
+    const atomic = p.atomic === true;
+    r = { ...r, method: `wallet_sendCalls · ${calls.length} call${calls.length === 1 ? '' : 's'}${atomic ? ' · atomic' : ''}`,
+      calls: calls.map((c, i) => ({ index: i + 1, label: c.label, verdict: c.verdict, note: c.note })),
+      summary: r.summary || `A batch of ${calls.length} call${calls.length === 1 ? '' : 's'}${atomic ? ' that run together or not at all' : ''}, simulated in order. The verdict is the worst of the calls.` };
+  }
+  // remembered only once you continue, and never a flagged look-alike
+  const keep = [...new Set(calls.filter((c) => c.cp && c.cp.address !== from && c.check?.level !== 'lookalike').map((c) => c.cp.address))];
+  return keep.length ? { ...r, counterparties: keep } : r;
+}
 
 async function analyze(p) {
   const chain = chainName(p.chainId);
-  if (p.kind === 'tx') {
+  if (p.kind === 'tx' || p.kind === 'batch') {
     if (!chain) return { verdict: 'UNSUPPORTED', chainId: p.chainId };
-    const tx = p.tx || {};
-    if (!tx.to) return { verdict: 'REVIEW', kind: 'tx', chain, method: 'contract deployment', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: 'this transaction deploys a new contract' }] };
-    const from = String(tx.from || p.from || '').toLowerCase();
-    const cp = counterparty(tx);
-    const check = cp && cp.address !== from ? checkRecipient(await recipients(), cp.address) : null;
-    let r;
-    try {
-      r = await simulateTx(ctx, { chain, from: tx.from || p.from, to: tx.to, data: tx.data || tx.input || '0x', valueWei: BigInt(tx.value || 0) });
-    } catch (e) { // the look-alike check is local: it still stands when the simulation cannot run
-      if (check?.level !== 'lookalike') throw e;
-      r = { verdict: 'DO_NOT_SIGN', method: cp.action === 'approve' ? 'approve' : 'transfer', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e.message}` }] };
-    }
-    r = withRecipientCheck({ ...r, kind: 'tx', verdict: r.verdict === 'NEEDS_APPROVAL' ? 'REVIEW' : r.verdict }, check);
-    // remembered only once you continue, and never a flagged look-alike
-    return cp && cp.address !== from && check?.level !== 'lookalike' ? { ...r, counterparty: cp.address } : r;
+    const list = p.kind === 'tx' ? [{ ...(p.tx || {}), from: p.tx?.from || p.from }] : (Array.isArray(p.calls) ? p.calls.map((c) => ({ ...c, from: p.from })) : []);
+    if (!list.length) return { verdict: 'REVIEW', kind: 'tx', chain, method: 'wallet_sendCalls · empty batch', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: 'the batch contains no calls' }] };
+    if (list.length > 25) return { verdict: 'REVIEW', kind: 'tx', chain, method: `wallet_sendCalls · ${list.length} calls`, asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `the batch has ${list.length} calls, too many to check one by one: read each call in your wallet` }] };
+    if (list.some((tx) => !tx?.to)) return { verdict: 'REVIEW', kind: 'tx', chain, method: 'contract deployment', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: 'this transaction deploys a new contract' }] };
+    return analyzeCalls(p, chain, list, p.kind === 'batch');
   }
   if (p.kind === 'typed') {
     let typed = p.typed;
     if (typeof typed === 'string') typed = JSON.parse(typed);
-    const r = await analyzeTypedData(ctx, { chainId: p.chainId, from: p.from, typed });
-    if (!r.chain && !r.grants.length) return { ...r, verdict: 'REVIEW' };
-    return r;
+    let r = await analyzeTypedData(ctx, { chainId: p.chainId, from: p.from, typed });
+    if (!r.chain && !r.grants.length) r = { ...r, verdict: 'REVIEW' };
+    // look-alike check on permit spenders and clearly named recipients; spenders are remembered on Continue
+    const mem = await recipients();
+    const targets = signatureTargets(typed).filter((t) => t.address !== lc(p.from)).map((t) => ({ ...t, check: checkRecipient(mem, t.address) }));
+    r = withRecipientCheck(r, worstCheck(targets.map((t) => t.check)));
+    const keep = targets.filter((t) => t.role === 'spender' && t.check?.level !== 'lookalike').map((t) => t.address);
+    return keep.length ? { ...r, counterparties: keep } : r;
   }
   if (p.kind === 'message') return { ...analyzeMessage({ method: p.method, message: p.message, from: p.from, origin: p.origin }), chain };
   throw new Error('unknown request');
@@ -65,7 +128,7 @@ api.runtime.onMessage.addListener((msg, sender, reply) => {
     }
     if (msg?.type === 'decision') {
       if (msg.decision === 'reject') await remember(null, ['blocked']);
-      else if (msg.decision === 'continue' && msg.counterparty) await rememberRecipient(msg.counterparty);
+      else if (msg.decision === 'continue' && Array.isArray(msg.counterparties)) await rememberRecipients(msg.counterparties.slice(0, 20));
       return { ok: true };
     }
     if (msg?.type === 'recipients') return { count: (await recipients()).length };

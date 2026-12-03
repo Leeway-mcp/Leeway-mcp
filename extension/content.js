@@ -51,7 +51,7 @@
       return answer(id, 'continue');
     }
     const decision = await ui.show(result);
-    api.runtime.sendMessage({ type: 'decision', decision, verdict: result.verdict, counterparty: result.counterparty }).catch(() => {});
+    api.runtime.sendMessage({ type: 'decision', decision, verdict: result.verdict, counterparties: result.counterparties }).catch(() => {});
     answer(id, decision);
   }
 
@@ -90,7 +90,7 @@
     WILL_REVERT: ['bad', 'Will fail', 'The transaction would revert and only burn gas.'],
     ERROR: ['neutral', 'Could not check', 'Leeway could not finish the check. Decide carefully.'],
   };
-  const LOADING = { tx: 'Simulating on live chain state', typed: 'Reading the signature', message: 'Reading the message' };
+  const LOADING = { tx: 'Simulating on live chain state', batch: 'Simulating every call in the batch', typed: 'Reading the signature', message: 'Reading the message' };
 
   function host() {
     const el = document.createElement('leeway-guard');
@@ -144,13 +144,18 @@
   }
 
   const spender = (addr, isContract) => [h('code', null, short(addr)), isContract === false ? [' ', h('em', null, 'wallet')] : null];
+  const CALL_TONE = { SAFE_TO_SIGN: 'good', REVIEW: 'warn', WILL_REVERT: 'bad', DO_NOT_SIGN: 'bad' };
   function section(r) {
     const rows = [];
+    for (const c of r.calls || []) {
+      rows.push(h('div', { class: `row call c-${CALL_TONE[c.verdict] || 'warn'}` }, h('i', null, String(c.index)), h('b', null, `Call ${c.index} of ${r.calls.length}: ${c.label}`),
+        c.note ? h('span', null, c.note) : null));
+    }
     for (const c of r.asset_changes || []) {
       rows.push(h('div', { class: `row ${c.direction}` }, h('i', null, c.direction === 'out' ? '−' : '+'), h('b', null, `${num(c.amount)} ${c.symbol}`), h('span', null, money(c.value_usd))));
     }
     for (const a of r.approvals || []) {
-      const what = a.type === 'all_nfts' ? 'All NFTs' : `${a.amount === 'unlimited' ? 'Unlimited' : num(a.amount)} ${a.symbol}`;
+      const what = a.type === 'all_nfts' ? `All ${a.collection_name ? `${a.collection_name} ` : ''}NFTs` : `${a.amount === 'unlimited' ? 'Unlimited' : num(a.amount)} ${a.symbol}`;
       rows.push(h('div', { class: 'row appr' }, h('i', null, '!'), h('b', null, what), h('span', null, 'approve → ', spender(a.spender || a.operator, a.spender_is_contract))));
     }
     for (const g of r.grants || []) {
@@ -224,6 +229,9 @@
     .row.in { border-left: 2px solid rgba(33, 211, 107, .7); } .row.in i { color: #21d36b; }
     .row.appr { border-color: rgba(255, 176, 32, .3); background: repeating-linear-gradient(-45deg, rgba(255, 176, 32, .04) 0 8px, transparent 8px 16px), #0c0c13; } .row.appr i { color: #ffb020; }
     .t-bad .row.appr { border-color: rgba(255, 69, 69, .4); background: repeating-linear-gradient(-45deg, rgba(255, 59, 59, .06) 0 8px, transparent 8px 16px), #0c0c13; } .t-bad .row.appr i, .t-bad .row.appr b { color: #ff8a8a; }
+    .row.call b { font-size: 13px; } .row.call i { font-size: 12px; color: #8a8a99; }
+    .row.c-good { border-left: 2px solid rgba(33, 211, 107, .7); } .row.c-warn { border-left: 2px solid rgba(255, 176, 32, .8); }
+    .row.c-bad { border-left: 2px solid rgba(255, 69, 69, .8); background: rgba(255, 59, 59, .05); } .row.c-bad i, .row.c-bad span { color: #ff8a8a; }
     .row.det, .row.msg { grid-template-columns: 1fr; } .row.det code { font-size: 11.5px; color: #c9c9d4; }
     .row.msg pre { margin: 0; max-height: 170px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.55 "JetBrains Mono", ui-monospace, Consolas, monospace; color: #d6d6de; }
     code { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; color: #e6e6ee; }
