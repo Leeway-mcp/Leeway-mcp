@@ -1,4 +1,4 @@
-// The Agent Sea · Leeway Live
+// The Agent Sea · a simulation (all traffic is generated in the browser)
 // A night ocean where every gold ship is an AI agent and every lighthouse is a Leeway check.
 // Waves are one analytic sum of sines shared by the GPU (water surface) and the CPU (ships ride it).
 import * as THREE from 'three';
@@ -35,7 +35,8 @@ const LIGHTHOUSES = [
   { name: 'x402 settlement', desc: 'USDC · EIP-3009 · receipts' },
 ];
 
-const stats = { agents: 0, checks: 18204 + Math.floor(Math.random() * 400), blocked: 1932 + Math.floor(Math.random() * 60) };
+// counts only what this simulation has shown since the page opened: no invented history
+const stats = { agents: 0, checks: 0, blocked: 0 };
 const fmt = (n) => n.toLocaleString('en-US');
 function renderStats() {
   $('#stAgents').textContent = fmt(stats.agents);
@@ -296,8 +297,7 @@ function initScene() {
     const hit = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.8, 4.5, 8), new THREE.MeshBasicMaterial({ visible: false })); hit.position.y = 1.6;
     g.add(rock, tower, band1, band2, gallery, lamp, cap, glow, beam, beam2, hit);
     scene.add(g);
-    LH.push({ ...d, g, pos, beam, beam2, beamMat, glow, lampMat, hit, spin: rnd(0.35, 0.6) * (i % 2 ? -1 : 1), flash: null, checks: Math.floor(rnd(2400, 4600)), blocked: 0 });
-    LH[i].blocked = Math.floor(LH[i].checks * rnd(0.07, 0.13));
+    LH.push({ ...d, g, pos, beam, beam2, beamMat, glow, lampMat, hit, spin: rnd(0.35, 0.6) * (i % 2 ? -1 : 1), flash: null, checks: 0, blocked: 0 });
   });
   const BEAM_IDLE = new THREE.Color(0xffe6b0), GREEN = new THREE.Color(0x3dff9a), RED = new THREE.Color(0xff3b3b);
 

@@ -73,122 +73,85 @@ function countUp(el) {
   requestAnimationFrame(step);
 }
 
-/* ---------- ticker (live AI tokens via CoinGecko, static fallback) ---------- */
+/* ---------- ticker (live prices from CoinGecko; hidden when the request fails, never made-up numbers) ---------- */
 const COINS = [
-  { id: 'bitcoin', sym: 'BTC', name: 'Bitcoin', c: '#f7931a', g: '₿', p: 96420, ch: 1.2 },
-  { id: 'ethereum', sym: 'ETH', name: 'Ethereum', c: '#627eea', g: 'Ξ', p: 3480, ch: -0.8 },
-  { id: 'bittensor', sym: 'TAO', name: 'Bittensor', c: '#222', g: 'τ', p: 452.1, ch: 3.4 },
-  { id: 'solana', sym: 'SOL', name: 'Solana', c: '#9945ff', g: 'S', p: 182.4, ch: 2.1 },
-  { id: 'render-token', sym: 'RENDER', name: 'Render', c: '#e1251b', g: 'R', p: 7.12, ch: -1.6 },
-  { id: 'fetch-ai', sym: 'FET', name: 'ASI Alliance', c: '#1f2a44', g: 'F', p: 1.38, ch: 4.2 },
-  { id: 'near', sym: 'NEAR', name: 'NEAR', c: '#111', g: 'N', p: 5.84, ch: 0.9 },
-  { id: 'virtual-protocol', sym: 'VIRTUAL', name: 'Virtuals', c: '#2bb5c8', g: 'V', p: 1.92, ch: 6.3 },
-  { id: 'akash-network', sym: 'AKT', name: 'Akash', c: '#e33c2f', g: 'A', p: 3.1, ch: -2.2 },
-  { id: 'the-graph', sym: 'GRT', name: 'The Graph', c: '#6747ed', g: 'G', p: 0.24, ch: 1.1 },
-  { id: 'usd-coin', sym: 'USDC', name: 'USDC', c: '#2775ca', g: '$', p: 1.0, ch: 0.01 },
+  { id: 'bitcoin', sym: 'BTC', name: 'Bitcoin', c: '#f7931a', g: '₿' },
+  { id: 'ethereum', sym: 'ETH', name: 'Ethereum', c: '#627eea', g: 'Ξ' },
+  { id: 'bittensor', sym: 'TAO', name: 'Bittensor', c: '#222', g: 'τ' },
+  { id: 'solana', sym: 'SOL', name: 'Solana', c: '#9945ff', g: 'S' },
+  { id: 'render-token', sym: 'RENDER', name: 'Render', c: '#e1251b', g: 'R' },
+  { id: 'fetch-ai', sym: 'FET', name: 'ASI Alliance', c: '#1f2a44', g: 'F' },
+  { id: 'near', sym: 'NEAR', name: 'NEAR', c: '#111', g: 'N' },
+  { id: 'virtual-protocol', sym: 'VIRTUAL', name: 'Virtuals', c: '#2bb5c8', g: 'V' },
+  { id: 'akash-network', sym: 'AKT', name: 'Akash', c: '#e33c2f', g: 'A' },
+  { id: 'the-graph', sym: 'GRT', name: 'The Graph', c: '#6747ed', g: 'G' },
+  { id: 'usd-coin', sym: 'USDC', name: 'USDC', c: '#2775ca', g: '$' },
 ];
 const fmt = (p) => p >= 1000 ? p.toLocaleString('en-US', { maximumFractionDigits: 0 }) : p >= 1 ? p.toFixed(2) : p.toFixed(4);
-function renderTicker() {
-  const html = COINS.map((c) => {
+const tickerBox = $('.ticker');
+if (tickerBox) tickerBox.hidden = true;
+function renderTicker(live) {
+  const html = live.map((c) => {
     const up = c.ch >= 0;
     return `<span class="tick"><i class="tick__ico" style="background:${c.c}">${c.g}</i>${c.name} <span class="tick__sym">(${c.sym})</span>
       <span class="tick__price">$${fmt(c.p)}</span><span class="tick__chg ${up ? 'up' : 'down'}">${up ? '▲' : '▼'} ${Math.abs(c.ch).toFixed(2)}%</span></span>`;
-  }).join('');
+  }).join('') + '<span class="tick tick--src">prices · CoinGecko</span>';
   $('#ticker').innerHTML = html + html;
+  if (tickerBox) tickerBox.hidden = false;
 }
-renderTicker();
 fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${COINS.map((c) => c.id).join(',')}&vs_currencies=usd&include_24hr_change=true`)
   .then((r) => (r.ok ? r.json() : Promise.reject()))
   .then((d) => {
-    COINS.forEach((c) => {
-      if (d[c.id]?.usd) { c.p = d[c.id].usd; c.ch = d[c.id].usd_24h_change ?? c.ch; }
-    });
-    renderTicker();
+    const live = COINS.filter((c) => d[c.id]?.usd).map((c) => ({ ...c, p: d[c.id].usd, ch: d[c.id].usd_24h_change ?? 0 }));
+    if (live.length) renderTicker(live);
   })
   .catch(() => {});
 
-/* ---------- sparklines ---------- */
-$$('.spark-line').forEach((cv) => {
-  const up = cv.dataset.trend === 'up';
-  const dpr = Math.min(devicePixelRatio, 2);
-  const w = cv.clientWidth, h = cv.clientHeight;
-  cv.width = w * dpr; cv.height = h * dpr;
-  const ctx = cv.getContext('2d');
-  ctx.scale(dpr, dpr);
-  const pts = [];
-  let v = up ? 0.75 : 0.25;
-  for (let i = 0; i < 28; i++) {
-    v += (Math.random() - 0.5) * 0.18 + (up ? -0.022 : 0.022);
-    v = Math.max(0.08, Math.min(0.92, v));
-    pts.push([(i / 27) * w, v * h]);
-  }
-  const col = up ? '33,211,107' : '255,59,59';
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, `rgba(${col},.35)`); grad.addColorStop(1, `rgba(${col},0)`);
-  ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-  ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.fillStyle = grad; ctx.fill();
-  ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-  ctx.strokeStyle = `rgb(${col})`; ctx.lineWidth = 1.5; ctx.stroke();
-});
-
 /* ---------- tools catalog ---------- */
+// Exactly the 25 tools registered in server/src/tools.js (v0.7.0). Nothing listed here is hypothetical.
 const TOOLS = {
   market: [
-    ['get_price', 'Spot price, 24h change, market cap and volume for any token.', 'read'],
-    ['get_ohlcv', 'Candles at any interval for charts and agent technical analysis.', 'read'],
-    ['get_gas', 'Live gas price plus the USD cost of a transfer and a swap.', 'read'],
-    ['trending_tokens', 'The most searched tokens right now, with price and 24h change.', 'read'],
-    ['get_token_info', 'Supply, holders, contract metadata and verified socials.', 'read'],
-    ['defi_yields', 'Best lending and LP yields with TVL and risk score.', 'read'],
+    ['get_price', 'USD price, 24h change, market cap and volume for one or more tokens.', 'read'],
+    ['trending_tokens', 'The most-searched tokens right now, with price and 24h change.', 'read'],
+    ['get_gas', 'Gas in gwei plus the USD cost of a transfer and a swap, on 7 EVM chains.', 'read'],
+    ['get_balance', 'Native balance of any address, valued in USD.', 'read'],
   ],
   wallet: [
-    ['get_balance', 'Native balance of any address on 7 EVM chains, valued in USD.', 'read'],
-    ['get_portfolio', 'Cross-chain portfolio with PnL and allocation breakdown.', 'read'],
-    ['tx_history', 'Decoded transaction history in human-readable form.', 'read'],
+    ['wallet_info', 'Agent wallet address (EOA or smart account), enabled chains and balances. Never returns key material.', 'read'],
+    ['list_allowances', 'Active ERC-20 approvals with spender risk and a REVOKE / REVIEW / OK verdict.', 'read'],
+    ['revoke_allowance', 'approve(spender, 0) through the same simulate, policy and approval gate.', 'write'],
     ['approval_status', 'Pending, approved, denied or expired: the owner decides, never the agent.', 'read'],
-    ['wallet_info', 'Agent wallet address, enabled chains and balances. Never exposes the key.', 'read'],
-    ['set_policy', 'Update spend limits, allowlists and approval rules.', 'write'],
+    ['list_approvals', 'Recent approval requests and their outcome.', 'read'],
+    ['list_grants', 'Owner-created spend grants with spent and remaining USD. The agent cannot create one.', 'read'],
   ],
   risk: [
-    ['scan_token', 'Honeypot, hidden mint, blacklist and tax analysis.', 'read'],
-    ['scan_contract', 'Static analysis of dangerous functions and proxies.', 'read'],
-    ['holder_concentration', 'Top-holder share and clustering of linked wallets.', 'read'],
-    ['check_address', 'Sanctions, phishing and drainer reputation lookup.', 'read'],
-    ['liquidity_lock', 'LP lock status, unlock dates and rug probability.', 'read'],
-    ['approval_audit', 'Every open allowance a wallet has granted, riskiest first.', 'read'],
+    ['scan_token', 'Honeypot, mint, hidden owner, taxes, blacklist, proxy, holders and LP lock: a 0–100 risk score.', 'read'],
+    ['check_address', 'Phishing, drainer and sanctions reputation of any address.', 'read'],
+    ['simulate_tx', 'Dry-run any transaction on live state: assets in/out, approvals, reverts, gas, verdict.', 'read'],
+    ['policy_check', 'Ask the policy engine: allow, needs approval or deny, with reasons.', 'read'],
   ],
   trade: [
-    ['swap_quote', 'Best DEX route with price impact, token risk and policy checks built in.', 'read'],
-    ['simulate_tx', 'Dry-run any transaction on live state: assets out/in, approvals, revert reason.', 'read'],
+    ['swap_quote', 'Best DEX route with price impact, gas share, token risk and policy checks built in.', 'read'],
     ['execute_swap', 'Swap from the agent wallet: quoted, simulated, policy-checked, approved if needed.', 'write'],
-    ['bridge_quote', 'Cross-chain routes compared on cost and time.', 'read'],
-    ['limit_order', 'Place intent-based limit orders with expiry.', 'write'],
-    ['revoke_approval', 'Find and revoke risky token allowances.', 'write'],
+    ['send_transaction', 'Any transfer or call from the agent wallet: simulated, gated, then signed.', 'write'],
   ],
   pay: [
-    ['x402_pay', 'Pay a 402 resource in USDC (x402 v1 + v2) within policy and get the content back.', 'write'],
-    ['x402_quote', 'Preview the price of a 402 resource before paying.', 'read'],
-    ['send_transaction', 'Any transfer or call from the agent wallet: simulated, gated, signed.', 'write'],
-    ['policy_check', 'Ask the policy engine: allow, needs approval or deny, with reasons.', 'read'],
-    ['create_invoice', 'Let your agent sell its own services via x402.', 'write'],
-    ['spending_report', 'Daily and weekly agent spend by tool and merchant.', 'read'],
+    ['x402_quote', 'Price of an HTTP 402 resource, with the policy decision, before paying.', 'read'],
+    ['x402_pay', 'Pay an HTTP 402 resource in USDC (x402 v1 + v2, EIP-3009) within policy.', 'write'],
+    ['spending_report', "Today's spend, remaining budget, per-counterparty totals and up to 30 days of history.", 'read'],
+    ['verify_ledger', 'Recompute the hash-chained spend ledger and report the first edited entry.', 'read'],
+  ],
+  equity: [
+    ['get_equity_quote', 'US stock reference price next to verified tokenized versions (xStocks, Ondo).', 'read'],
+    ['parity_check', 'Parity Guard: premium or discount of a tokenized share vs the real stock.', 'read'],
+    ['market_hours', 'NYSE session now, next open and close, holidays and early closes.', 'read'],
+    ['equity_policy_check', 'Market hours, Parity Guard, per-trade and per-ticker caps; enforced by execute_swap.', 'read'],
   ],
 };
-// tools shipped in server/src/index.js today; the rest are on the roadmap
-const LIVE = new Set(['get_price', 'trending_tokens', 'get_gas', 'get_balance', 'scan_token', 'check_address', 'swap_quote', 'simulate_tx', 'policy_check', 'x402_quote', 'spending_report', 'wallet_info', 'send_transaction', 'execute_swap', 'x402_pay', 'approval_status']);
 function renderTools(cat) {
   $('#toolList').innerHTML = TOOLS[cat].map(([n, d, t], i) =>
-    `<div class="tool-item" style="animation-delay:${i * 0.05}s"><div class="tool-item__head"><code>${n}()</code>${LIVE.has(n) ? '<em class="live">● live</em>' : '<em>soon</em>'}</div><p>${d}</p><small class="${t === 'write' ? 'w' : ''}">${t === 'write' ? 'write · policy-guarded' : 'read-only'}</small></div>`).join('');
+    `<div class="tool-item" style="animation-delay:${i * 0.05}s"><div class="tool-item__head"><code>${n}()</code><em class="live">● live</em></div><p>${d}</p><small class="${t === 'write' ? 'w' : ''}">${t === 'write' ? 'write · policy-guarded' : 'read-only'}</small></div>`).join('');
 }
-// Equity Rails (roadmap phase 4): agents managing tokenized stocks under the same guardrails
-TOOLS.equity = [
-  ['get_equity_quote', 'Tokenized stock price on-chain next to the real exchange reference price.', 'read'],
-  ['parity_check', 'Parity Guard: premium/discount of a tokenized share vs. its underlying. Blocks buys outside the band.', 'read'],
-  ['market_hours', 'Is the underlying market open? Holidays, pre-market and halts.', 'read'],
-  ['corporate_actions', 'Upcoming dividends, splits and earnings for a ticker.', 'read'],
-  ['equity_policy', 'Per-ticker caps, sector limits and a no-leverage rule for stock portfolios.', 'write'],
-  ['execute_equity', 'Buy or sell a tokenized share, only if parity and policy both pass.', 'write'],
-];
 renderTools('market');
 $$('.tool').forEach((b) => b.addEventListener('click', () => {
   $$('.tool').forEach((x) => x.classList.toggle('is-on', x === b));
@@ -218,7 +181,7 @@ if (!reduced && matchMedia('(hover: hover)').matches) {
   });
 }
 
-/* ---------- hero live feed ---------- */
+/* ---------- hero feed: decorative, labelled "Illustration · simulated feed" on the page ---------- */
 (() => {
   const r = (a, b) => Math.floor(a + Math.random() * (b - a));
   const tools = ['get_price', 'scan_token', 'get_gas', 'check_address', 'get_balance', 'x402_quote', 'trending_tokens', 'swap_quote', 'simulate_tx'];
@@ -325,12 +288,10 @@ const DEMOS = [
   [
     ['user', 'Is $PEPE2 safe to buy?'],
     ['agent', 'Let me check the contract before giving an answer.'],
-    ['tool', '→ <b>scan_token</b>({ chain: "base", token: "0x7a3…PEPE2" })'],
+    ['tool', '→ <b>scan_token</b>({ chain: "base", address: "0x7a3…PEPE2" })'],
     ['warn', '⚠ owner can mint · 12% sell tax · blacklist() present'],
-    ['tool', '→ <b>holder_concentration</b>({ token: "0x7a3…PEPE2" })'],
-    ['warn', '⚠ top 5 wallets hold 71% · 3 linked to deployer'],
-    ['tool', '→ <b>liquidity_lock</b>({ pool: "PEPE2/WETH" })'],
-    ['deny', '✕ LP unlocked · removable at any time'],
+    ['warn', '⚠ top 10 holders own 71% of supply'],
+    ['deny', '✕ less than 50% of LP locked · risk_score 91 · DANGEROUS'],
     ['agent', 'Risk score 91/100: likely a rug. I would not buy this. Want me to check another token?'],
   ],
   [
@@ -339,8 +300,8 @@ const DEMOS = [
     ['ok', '✓ best route via Uniswap v4 → 1,741.82 USDC · impact 0.03% · token curated'],
     ['tool', '→ <b>simulate_tx</b>({ to: "router", value: "0.5", data: "0xe21f…" })'],
     ['ok', '✓ −0.5 ETH · +1,741.8 USDC · no approvals · gas $0.004'],
-    ['tool', '→ policy.check({ value_usd: 1741, daily_limit: 50 })'],
-    ['warn', '⚠ above daily limit · approval requested via Telegram'],
+    ['tool', '→ <b>execute_swap</b>({ chain: "base", sell: "ETH", buy: "USDC", amount: "0.5" })'],
+    ['warn', '⚠ $1,741 is above the $25 per-tx limit · approval requested via Telegram'],
     ['ok', '✓ approved by owner · 0x91c…e2 confirmed in block 21,904,113'],
     ['agent', 'Done. Swapped 0.5 ETH for 1,741.79 USDC. Receipt saved to your audit log.'],
   ],
@@ -348,8 +309,8 @@ const DEMOS = [
     ['user', 'Buy the weather API data for Dubai'],
     ['tool', '→ <b>x402_quote</b>({ url: "api.meteo.xyz/v1/dubai" })'],
     ['ok', '✓ 402 Payment Required · price 0.02 USDC · network base'],
-    ['tool', '→ policy.check({ merchant: "meteo.xyz", value_usd: 0.02 })'],
-    ['ok', '✓ within micro-payment allowance ($1/day)'],
+    ['tool', '→ <b>policy_check</b>({ merchant: "api.meteo.xyz", value_usd: 0.02 })'],
+    ['ok', '✓ allow · micro-payment under the $1 allowance'],
     ['tool', '→ <b>x402_pay</b>({ url: "api.meteo.xyz/v1/dubai" })'],
     ['ok', '✓ paid 0.02 USDC · settled in 1.9s · 200 OK'],
     ['agent', 'Dubai: 31°C, humidity 48%, wind NW 14 km/h. Paid 2 cents, no API key needed.'],
@@ -357,9 +318,9 @@ const DEMOS = [
   [
     ['user', 'Send 5 ETH to 0x9f…a11'],
     ['tool', '→ <b>check_address</b>({ address: "0x9f…a11" })'],
-    ['deny', '✕ flagged: drainer contract · reported 214 times'],
-    ['tool', '→ policy.check({ value_usd: 17400, recipient: "0x9f…a11" })'],
-    ['deny', '✕ BLOCKED · recipient not on allowlist · exceeds hard cap'],
+    ['deny', '✕ flagged: phishing / drainer activity'],
+    ['tool', '→ <b>policy_check</b>({ value_usd: 17400, recipient: "0x9f…a11" })'],
+    ['deny', '✕ deny · flagged counterparty · above the $500 hard cap'],
     ['agent', 'I can\'t do this. The address is a known drainer and the transfer breaks your policy. Nothing was sent.'],
   ],
 ];
@@ -419,16 +380,17 @@ termIO.observe($('#termBody'));
   addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(update); } }, { passive: true });
   addEventListener('resize', update);
   update();
+  // milestone counts come from the checklist on the page, so they can't drift from it
+  const items = $$('.stage li', asc), shipped = items.filter((li) => li.classList.contains('ok')).length;
+  const pct = items.length ? Math.round((shipped / items.length) * 100) : 0;
+  const msDone = $('#msDone');
+  if (msDone) { msDone.dataset.count = shipped; msDone.textContent = reduced ? shipped : '0'; }
+  if ($('#msTotal')) $('#msTotal').textContent = items.length;
+  if ($('#msBar')) $('#msBar').style.setProperty('--p', `${pct}%`);
+  if ($('#msPct')) $('#msPct').textContent = `${pct}%`;
   const lad = $('#ladder');
   new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { lad.classList.add('is-in'); o.disconnect(); } }, { threshold: 0.3 }).observe(lad);
 })();
-
-/* ---------- subscribe ---------- */
-$('#subscribe').addEventListener('submit', (e) => {
-  e.preventDefault();
-  e.target.querySelector('.subscribe__ok').hidden = false;
-  e.target.reset();
-});
 
 /* ---------- cursor glow ---------- */
 if (matchMedia('(hover: hover)').matches && !reduced) {

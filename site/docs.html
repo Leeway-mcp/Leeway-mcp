@@ -85,6 +85,7 @@
         <a href="#t-get_equity_quote" class="sub">get_equity_quote</a>
         <a href="#t-parity_check" class="sub">parity_check</a>
         <a href="#t-market_hours" class="sub">market_hours</a>
+        <a href="#t-equity_policy_check" class="sub">equity_policy_check</a>
         <a href="#t-wallet_info" class="sub">wallet_info</a>
         <a href="#t-send_transaction" class="sub">send_transaction</a>
         <a href="#t-execute_swap" class="sub">execute_swap</a>
@@ -105,7 +106,7 @@
         <a href="#guard">Leeway Guard (extension)</a>
         <a href="#security">Security model</a>
         <a href="#equities">Equity Rails (stocks)</a>
-        <a href="#token">LWAY token (concept)</a>
+        <a href="#token">$LEEWAY token</a>
         <p class="docs-side__group">Project</p>
         <a href="#roadmap">Roadmap</a>
         <a href="#faq">FAQ</a>
@@ -117,26 +118,26 @@
     <main class="docs-main" id="docsMain">
 
       <section id="overview" class="doc-sec">
-        <p class="label">[ Documentation · v0.3 ]</p>
+        <p class="label">[ Documentation · v0.7 ]</p>
         <h1 class="docs-h1">Leeway <span class="fade">MCP</span></h1>
         <p class="lead">Leeway is an open-source <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">Model Context Protocol</a> server that gives AI agents safe, policy-guarded access to on-chain value. Plug it into Claude, Cursor or any MCP client, and your agent can read markets, check wallets, scan tokens for scams and price x402 payments. Every spend goes through a policy engine that you configure, and nothing the agent says can change it.</p>
         <div class="doc-cards">
           <a href="#quickstart" class="doc-card"><b>Quick start →</b><span>Install and connect your agent in under a minute.</span></a>
-          <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 20 tools: 14 read-only (3 for stocks), 6 for execution and approvals.</span></a>
+          <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 25 tools: 16 read-only (4 for stocks), 9 for execution and approvals.</span></a>
           <a href="#guard" class="doc-card"><b>Leeway Guard →</b><span>The browser extension: see what you sign before your wallet does.</span></a>
         </div>
         <figure class="shot">
           <img src="docs/img/landing-hero.jpg" alt="Leeway landing page hero with an interactive 3D globe showing agent gateway nodes" loading="lazy" width="1440" height="900" />
-          <figcaption>The Leeway landing page. Gold nodes on the globe are gateway regions; arcs are agent-to-agent transactions.</figcaption>
+          <figcaption>The Leeway landing page. The globe is a decorative illustration: its nodes and arcs are not live traffic (a hosted gateway network is a roadmap item).</figcaption>
         </figure>
         <h3>At a glance</h3>
         <div class="kv">
           <div><em>What</em><span>MCP server (Node.js, ESM, zero build step)</span></div>
           <div><em>For</em><span>AI agents that need market data, wallet reads, risk checks and spend control</span></div>
-          <div><em>Tools</em><span>20: 14 read-only (incl. 3 Equity Rails), 6 for execution and approvals</span></div>
+          <div><em>Tools</em><span>25: 16 read-only (incl. 4 Equity Rails), 9 for execution and approvals</span></div>
           <div><em>Extension</em><span>Leeway Guard: the same checks in your browser, before every signature</span></div>
           <div><em>Chains</em><span>Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, plus Base Sepolia and Sepolia</span></div>
-          <div><em>Data</em><span>PublicNode RPC · GoPlus Security · DefiLlama · CoinGecko · KyberSwap. Free, no API keys</span></div>
+          <div><em>Data</em><span>PublicNode RPC · GoPlus Security · DefiLlama · CoinGecko · KyberSwap · Yahoo / Nasdaq (equities). Free, no API keys</span></div>
           <div><em>License</em><span>MIT</span></div>
         </div>
       </section>
@@ -221,11 +222,19 @@
 
       <section id="quickstart" class="doc-sec">
         <h2>Quick start</h2>
-        <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 14 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
+        <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 16 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
+        <h3>Option A · npm <span class="fade">(publishing soon)</span></h3>
+        <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code>npx -y leeway-mcp</code></pre></div>
+        <div class="callout"><b>Not on npm yet</b> The <code>leeway-mcp</code> package is about to be published. Until it is, <code>npx -y leeway-mcp</code> will fail: use Option B, which works today.</div>
+        <h3>Option B · from source <span class="fade">(works today)</span></h3>
+        <div class="code"><div class="code__bar"><em>terminal · one line</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code>git clone https://github.com/Leeway-mcp/Leeway-mcp &amp;&amp; cd Leeway-mcp/server &amp;&amp; npm install &amp;&amp; node src/index.js</code></pre></div>
+        <p>Step by step, with the test suite:</p>
         <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code><span class="c"># 1. get the code</span>
 git clone https://github.com/Leeway-mcp/Leeway-mcp
-cd leeway-mcp/server
+cd Leeway-mcp/server
 
 <span class="c"># 2. install (three dependencies: MCP SDK, zod, viem)</span>
 npm install
@@ -246,7 +255,7 @@ node test/execution.js</code></pre></div>
 
       <section id="clients" class="doc-sec">
         <h2>Client setup</h2>
-        <p>Use the <strong>absolute path</strong> to <code>server/src/index.js</code>. After Leeway is published to npm, replace <code>"command": "node", "args": ["…/index.js"]</code> with <code>"command": "npx", "args": ["-y", "leeway-mcp"]</code>.</p>
+        <p>From source (works today), use the <strong>absolute path</strong> to <code>server/src/index.js</code>, as below. Once Leeway is published to npm, you can replace <code>"command": "node", "args": ["…/index.js"]</code> with <code>"command": "npx", "args": ["-y", "leeway-mcp"]</code>.</p>
         <div class="tabs" data-tabs>
           <div class="tabs__head" role="tablist">
             <button role="tab" class="is-on" data-tab="desktop">Claude Desktop</button>
@@ -261,7 +270,7 @@ node test/execution.js</code></pre></div>
   <span class="k">"mcpServers"</span>: {
     <span class="k">"leeway"</span>: {
       <span class="k">"command"</span>: <span class="s">"node"</span>,
-      <span class="k">"args"</span>: [<span class="s">"/absolute/path/leeway-mcp/server/src/index.js"</span>],
+      <span class="k">"args"</span>: [<span class="s">"/absolute/path/Leeway-mcp/server/src/index.js"</span>],
       <span class="k">"env"</span>: {
         <span class="k">"LEEWAY_DAILY_LIMIT_USD"</span>: <span class="s">"50"</span>,
         <span class="k">"LEEWAY_ALLOWLIST"</span>: <span class="s">"uniswap,aave"</span>
@@ -269,13 +278,13 @@ node test/execution.js</code></pre></div>
     }
   }
 }</code></pre></div>
-            <p>Restart the app. "leeway" with 20 tools appears in the tools menu.</p>
+            <p>Restart the app. "leeway" with 25 tools appears in the tools menu.</p>
           </div>
           <div class="tabs__panel" data-panel="code">
             <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code>claude mcp add leeway \
   -e LEEWAY_DAILY_LIMIT_USD=50 \
-  -- node /absolute/path/leeway-mcp/server/src/index.js</code></pre></div>
+  -- node /absolute/path/Leeway-mcp/server/src/index.js</code></pre></div>
             <p>Check with <code>claude mcp list</code>, or type <code>/mcp</code> inside a session.</p>
           </div>
           <div class="tabs__panel" data-panel="cursor">
@@ -283,7 +292,7 @@ node test/execution.js</code></pre></div>
             <div class="code"><div class="code__bar"><em>.cursor/mcp.json</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code>{
   <span class="k">"mcpServers"</span>: {
-    <span class="k">"leeway"</span>: { <span class="k">"command"</span>: <span class="s">"node"</span>, <span class="k">"args"</span>: [<span class="s">"/absolute/path/leeway-mcp/server/src/index.js"</span>] }
+    <span class="k">"leeway"</span>: { <span class="k">"command"</span>: <span class="s">"node"</span>, <span class="k">"args"</span>: [<span class="s">"/absolute/path/Leeway-mcp/server/src/index.js"</span>] }
   }
 }</code></pre></div>
           </div>
@@ -302,7 +311,7 @@ node test/execution.js</code></pre></div>
         <p>Every tool returns JSON as text content. Errors come back with <code>isError: true</code> and a readable message, so the agent can recover. Tools marked <span class="pill pill--ro">read-only</span> never move funds; tools marked <span class="pill pill--gold">write · policy-gated</span> can, only through the <a href="#execution">execution gate</a>.</p>
         <figure class="shot shot--tight">
           <img src="docs/img/landing-tools.jpg" alt="Tool catalog on the landing page showing live and upcoming tools" loading="lazy" />
-          <figcaption>The tool catalog on the landing page. <span class="g">● live</span> tools are documented below; the rest are on the roadmap.</figcaption>
+          <figcaption>The tool catalog on the landing page (an older screenshot). Today the catalog lists exactly the 25 tools documented below.</figcaption>
         </figure>
 
         <article class="tool-doc" id="t-get_price">
@@ -505,6 +514,17 @@ node test/execution.js</code></pre></div>
           <p>The calendar is computed from the NYSE rules: ten holidays a year (Saturday holidays move to Friday, Sunday ones to Monday, except New Year's Day on a Saturday) and early closes on July 3 when July 4 falls Tuesday to Friday, the day after Thanksgiving and December 24 when it falls Monday to Thursday. Unit tests pin the 2026 and 2027 dates.</p>
         </article>
 
+        <article class="tool-doc" id="t-equity_policy_check">
+          <header><h3><code>equity_policy_check</code></h3><span class="pill pill--ro">read-only</span><span class="pill">equities</span><span class="pill pill--gold">new in 0.5</span></header>
+          <p>Would buying this tokenized share pass the equity guardrails? Checks market hours, Parity Guard for the exact token, the per-trade cap (<code>LEEWAY_EQ_MAX_TRADE_USD</code>) and the per-ticker position cap including current holdings (<code>LEEWAY_EQ_MAX_POSITION_USD</code>). Returns <code>allow</code>, <code>needs_approval</code> or <code>deny</code> with every check. <a href="#t-execute_swap"><code>execute_swap</code></a> applies the same rules automatically.</p>
+          <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead>
+            <tbody><tr><td><code>ticker</code> <i>required</i></td><td>string</td><td>US stock ticker, e.g. <code>TSLA</code></td></tr>
+            <tr><td><code>value_usd</code> <i>required</i></td><td>number</td><td>Size of the intended buy in USD</td></tr>
+            <tr><td><code>token</code></td><td>string</td><td>Tokenized version, e.g. <code>TSLAx</code> or <code>TSLAon</code> (default: the first verified one)</td></tr>
+            <tr><td><code>chain</code></td><td>enum</td><td>Chain to read current holdings on</td></tr></tbody></table>
+          <p class="ask">Ask: <i>"Could I buy $80 of TSLA on-chain right now within my rules?"</i></p>
+        </article>
+
         <h3 id="t-execution">Execution tools <span class="fade">(new in 0.3)</span></h3>
         <p>These nine tools are the only ones that can move funds or touch approvals. Every action goes through the same gate: simulation on live state, the policy engine, a human approval when the policy asks for one, then signing. They run only on chains the owner enabled (default <code>base-sepolia</code>). See <a href="#execution">Execution &amp; approvals</a>.</p>
 
@@ -688,7 +708,7 @@ node test/execution.js</code></pre></div>
 
       <section id="policy" class="doc-sec">
         <h2>Policy engine</h2>
-        <p>The policy engine is the core of Leeway. It is ~200 lines of plain, auditable code (<code>server/src/policy.js</code>) that turns a proposed spend into one of three decisions:</p>
+        <p>The policy engine is the core of Leeway. It is about 330 lines of plain, auditable code (<code>server/src/policy.js</code>) that turns a proposed spend into one of three decisions:</p>
         <div class="decisions">
           <div class="dec dec--allow"><b>allow</b><span>Within every limit. Typically an x402 micro-payment.</span></div>
           <div class="dec dec--ask"><b>needs_approval</b><span>Over a soft limit. A human must confirm.</span></div>
@@ -761,6 +781,7 @@ node test/execution.js</code></pre></div>
         <p>Execution runs only on chains listed in <code>LEEWAY_EXECUTION_CHAINS</code>. The default is <code>base-sepolia</code>, a testnet: nothing real can be spent until the owner opts in to a mainnet explicitly, for example <code>LEEWAY_EXECUTION_CHAINS=base-sepolia,base</code>. <code>LEEWAY_EXECUTION=off</code> disables execution entirely and leaves the read-only tools working. Test ETH is still valued at the ETH price, so limits behave on testnet exactly as they would on mainnet.</p>
 
         <h3>The agent wallet</h3>
+        <div class="callout"><b>Running from source?</b> The CLI examples on this page use <code>npx leeway-mcp &lt;command&gt;</code>, which works once the package is on npm. Until then run the same command from the <code>server/</code> folder as <code>node src/index.js &lt;command&gt;</code>, e.g. <code>node src/index.js init-wallet</code>.</div>
         <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code>npx leeway-mcp init-wallet
 <span class="c"># Created a new agent wallet.</span>
@@ -852,10 +873,10 @@ npx leeway-mcp revoke-grant G7C21E0</code></pre></div>
 <pre><code>LEEWAY_HTTP_TOKEN=$(openssl rand -hex 24) \
 LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) \
 npx leeway-mcp http --port 3333
-<span class="c"># [leeway-mcp] v0.3.1 ready over http://127.0.0.1:3333/mcp · wallet 0xB6c6…445a · execution base-sepolia</span></code></pre></div>
+<span class="c"># [leeway-mcp] v0.7.0 ready over http://127.0.0.1:3333/mcp · wallet 0xB6c6…445a · execution base-sepolia</span></code></pre></div>
         <table class="params"><thead><tr><th>Endpoint</th><th>Auth</th><th>Purpose</th></tr></thead><tbody>
           <tr><td><code>POST /mcp</code></td><td>Bearer <code>LEEWAY_HTTP_TOKEN</code></td><td>MCP JSON-RPC (Streamable HTTP). Other methods return 405</td></tr>
-          <tr><td><code>GET /health</code></td><td>none</td><td><code>{ "ok": true, "name": "leeway-mcp", "version": "0.3.1" }</code></td></tr>
+          <tr><td><code>GET /health</code></td><td>none</td><td><code>{ "ok": true, "name": "leeway-mcp", "version": "0.7.0" }</code></td></tr>
           <tr><td><code>GET /approvals</code></td><td>Bearer <code>LEEWAY_ADMIN_TOKEN</code></td><td>Recent approval requests</td></tr>
           <tr><td><code>POST /approvals/&lt;id&gt;/approve</code> · <code>/deny</code></td><td>Bearer <code>LEEWAY_ADMIN_TOKEN</code></td><td>Owner decision</td></tr></tbody></table>
         <ul>
@@ -983,7 +1004,7 @@ npx leeway-mcp http --port 3333
       </section>
 
       <section id="equities" class="doc-sec">
-        <h2>Equity Rails <span class="fade">(phase 4: read-only tools live in 0.4)</span></h2>
+        <h2>Equity Rails <span class="fade">(phase 4: quotes since 0.4, guardrails since 0.5)</span></h2>
         <p>Stocks are moving on-chain as <strong>tokenized equities</strong>: tokens that track a real share and trade 24/7 on Solana, Arbitrum, Base and other chains. Agents will want to manage them the same way they manage crypto. Equity Rails extends Leeway to stocks, using the same policy engine and adding one equities-specific safety layer.</p>
         <h3>Parity Guard</h3>
         <p>A tokenized share should trade close to its underlying stock. When liquidity is thin or the market is closed, it can drift, and an agent buying at a 3% premium simply loses money. Before every buy, Parity Guard compares the on-chain price with the exchange reference price and blocks the trade when the premium is outside your band.</p>
@@ -1016,29 +1037,29 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
           <tr><td><code>LEEWAY_EQ_SECTOR_CAP_PCT</code></td><td>30</td><td>Caps exposure to any one sector (planned)</td></tr>
         </tbody></table>
         <h3>Tools</h3>
-        <p>Live in 0.4: <a href="#t-get_equity_quote"><code>get_equity_quote</code></a> · <a href="#t-parity_check"><code>parity_check</code></a> · <a href="#t-market_hours"><code>market_hours</code></a>. Next: <code>corporate_actions</code> (dividends, splits, earnings), <code>equity_policy</code> (the guardrails above) and <code>execute_equity</code>, which buys only when parity and policy both pass, after an audit.</p>
+        <p>Live: <a href="#t-get_equity_quote"><code>get_equity_quote</code></a> · <a href="#t-parity_check"><code>parity_check</code></a> · <a href="#t-market_hours"><code>market_hours</code></a> (0.4) and <code>equity_policy_check</code> (0.5, enforced by <a href="#t-execute_swap"><code>execute_swap</code></a>). Next: <code>corporate_actions</code> (dividends, splits, earnings) and sector caps.</p>
         <div class="callout callout--warn"><b>Note</b> Tokenized equities are regulated differently from country to country and may be unavailable where you live. Leeway will only route to venues you allowlist. Nothing here is investment advice.</div>
       </section>
 
       <section id="token" class="doc-sec">
-        <h2>LWAY token <span class="fade">(concept)</span></h2>
-        <div class="callout"><b>Status</b> No token exists. This section describes the proposed design for the hosted gateway network. Beware of anyone selling "LWAY" today.</div>
-        <figure class="shot shot--tight"><img src="docs/img/landing-token.jpg" alt="Token section of the landing page with the LWAY coin" loading="lazy" /></figure>
-        <table class="params"><thead><tr><th>Asset</th><th>Role</th></tr></thead><tbody>
-          <tr><td><b>LWAY</b></td><td>Pays for premium tools and data on the hosted gateway; operator staking; governance. 1% of every paid call is burned.</td></tr>
-          <tr><td><b>sLWAY</b></td><td>Staked LWAY. Gateway node operators earn a share of x402 fees routed through their node.</td></tr></tbody></table>
-        <p>Proposed allocation: 35% ecosystem &amp; agents · 20% node operator rewards · 18% core contributors (4-year vest) · 15% treasury · 12% liquidity &amp; launch.</p>
-        <p>The open-source server will always work without any token.</p>
+        <h2>$LEEWAY token</h2>
+        <div class="callout"><b>Status</b> $LEEWAY launched on <a href="https://ponsfamily.com/launchpad/0x5be29ba60b02e87e50c50b7a75b28cba204ab986" target="_blank" rel="noopener">Pons</a>, the launchpad on Robinhood Chain, in December 2026. The only official contract is <code>0x5be29ba60b02e87e50c50b7a75b28cba204ab986</code>. Check it before you trade; the team never DMs first.</div>
+        <table class="params"><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody>
+          <tr><td>Ticker</td><td>LEEWAY</td></tr>
+          <tr><td>Chain</td><td>Robinhood Chain</td></tr>
+          <tr><td>Launchpad</td><td>Pons</td></tr>
+          <tr><td>Contract</td><td><code>0x5be29ba60b02e87e50c50b7a75b28cba204ab986</code></td></tr></tbody></table>
+        <p>The software does not depend on the token: the MCP server and Leeway Guard are MIT licensed, free to run and work without holding anything. Any future token utility (for example around a hosted gateway) is a roadmap idea, not a shipped feature. Not financial advice.</p>
       </section>
 
       <section id="roadmap" class="doc-sec">
         <h2>Roadmap</h2>
         <ul class="road">
           <li class="done"><em>Phase 1 · Q3 2026</em><b>Genesis</b>Market and wallet tools on 7 EVM chains, stdio transport, MIT license.</li>
-          <li class="done"><em>Phase 2 · Q4 2026</em><b>Guardrails</b>Policy engine + ledger ✓, risk scanner ✓, x402 quotes ✓, docs &amp; live playground ✓, guarded swap quotes ✓, pre-sign transaction simulation ✓. Still to do: npm publish and MCP registries, once the GitHub account is set up.</li>
-          <li class="now"><em>Phase 3 · Q1 2027</em><b>Wallets &amp; payments</b>Agent wallet ✓, policy-gated execution ✓, x402 settlement in USDC ✓, Telegram / CLI / HTTP approvals ✓, HTTP transport ✓, <a href="#guard">Leeway Guard</a> browser extension v0.1, live on the Chrome Web Store and Firefox Add-ons ✓. ERC-20 sells with exact allowances ✓, email approvals via signed webhook ✓. ERC-4337 smart accounts ✓ (<code>LEEWAY_ACCOUNT=smart</code>: Coinbase Smart Wallet, atomic batches, optional paymaster). Next: scoped session keys enforced on-chain, security audit #1.</li>
+          <li class="done"><em>Phase 2 · Q4 2026</em><b>Guardrails</b>Policy engine + ledger ✓, risk scanner ✓, x402 quotes ✓, docs &amp; live playground ✓, guarded swap quotes ✓, pre-sign transaction simulation ✓. Still to do: npm publish and MCP registries.</li>
+          <li class="now"><em>Phase 3 · Q1 2027</em><b>Wallets &amp; payments</b>Agent wallet ✓, policy-gated execution ✓, x402 settlement in USDC ✓, Telegram / CLI / HTTP approvals ✓, HTTP transport ✓, <a href="#guard">Leeway Guard</a> browser extension (now v0.3), live on the Chrome Web Store and Firefox Add-ons ✓. Velocity limits, per-counterparty budgets, hash-chained ledger and allowance hygiene (0.6) ✓. Spend grants, Telegram one-tap grants, <code>doctor</code> and owner dashboard (0.7) ✓. ERC-20 sells with exact allowances ✓, email approvals via signed webhook ✓. ERC-4337 smart accounts ✓ (<code>LEEWAY_ACCOUNT=smart</code>: Coinbase Smart Wallet, atomic batches, optional paymaster). Next: scoped session keys enforced on-chain, security audit #1.</li>
           <li><em>Phase 4 · Q1–Q2 2027</em><b>Equity Rails</b>Tokenized stock quotes &amp; Parity Guard ✓, market hours ✓, equity guardrails ✓ (<code>equity_policy_check</code>, enforced in <code>execute_swap</code>). Next: corporate-action awareness, sector caps, read-only brokerage sync. See <a href="#equities">Equity Rails</a>.</li>
-          <li><em>Phase 5 · Q2 2027</em><b>Token generation</b>Audit #2, LWAY TGE on Base (fair launch), DEX liquidity on Uniswap v4 &amp; Aerodrome with LP locked 12 months, CoinGecko / CoinMarketCap applications, sLWAY staking.</li>
+          <li class="done"><em>Phase 5 · Dec 2026</em><b>Token</b>$LEEWAY live on Pons (Robinhood Chain) ✓. Next: audit #2 before any staking contracts, CoinGecko / CoinMarketCap applications.</li>
           <li><em>Phase 6 · Q3 2027</em><b>Gateway network</b>Hosted gateway and node operators, x402 fee share, Solana support, tier-2 exchange listings.</li>
           <li><em>Phase 7 · Q4 2027 →</em><b>Agent economy</b>Agent-to-agent marketplace, tier-1 exchange listings, multi-language SDKs, on-chain governance.</li>
         </ul>
@@ -1046,7 +1067,7 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
 
       <section id="faq" class="doc-sec">
         <h2>FAQ</h2>
-        <details><summary>Do I need an API key or wallet?</summary><p>No API keys: everything runs on free public endpoints. The 14 read-only tools need no wallet. To let the agent act, the owner creates a small agent wallet with <code>npx leeway-mcp init-wallet</code>.</p></details>
+        <details><summary>Do I need an API key or wallet?</summary><p>No API keys: everything runs on free public endpoints. The 16 read-only tools need no wallet. To let the agent act, the owner creates a small agent wallet with <code>npx leeway-mcp init-wallet</code> (from source: <code>node src/index.js init-wallet</code>).</p></details>
         <details><summary>Can my agent actually move money today?</summary><p>Yes, from v0.3, within limits. It can send transactions, swap the native token and pay x402 merchants from its own wallet, and only after simulation, the policy engine and, when the policy asks, your approval. By default it can do this only on the Base Sepolia testnet; mainnets are opt-in through <code>LEEWAY_EXECUTION_CHAINS</code>.</p></details>
         <details><summary>Does Leeway Guard replace my wallet?</summary><p>No. It sits in front of your wallet: it reads the signature request, shows what it would do, and then passes the original request to MetaMask, Rabby or any other wallet if you continue. Your wallet still holds your keys and does the signing.</p></details>
         <details><summary>Does Leeway Guard see my keys?</summary><p>No. It never touches keys, seed phrases or passwords. It only reads the request a website sends to the wallet, before the wallet receives it. See the <a href="privacy.html">privacy policy</a>.</p></details>
@@ -1068,7 +1089,7 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
 }, safe(<span class="k">async</span> ({ address, chain }) =&gt; {
   <span class="k">return</span> { address, chain, result: <span class="s">'…'</span> };
 }));</code></pre></div>
-        <p>Good first issues: ERC-20 balances, an <code>approval_audit</code> tool, a second swap aggregator as a price cross-check, Solana RPC support, more chains.</p>
+        <p>Good first issues: ERC-20 balances, a second swap aggregator as a price cross-check, Solana RPC support, more chains. See the <a href="https://github.com/Leeway-mcp/Leeway-mcp/issues" target="_blank" rel="noopener">issues on GitHub</a>.</p>
         <div class="docs-end">
           <a href="#overview" class="btn btn--ghost">Back to top ↑</a>
           <a href="index.html" class="btn btn--gold">Back to site <i class="spark">✦</i></a>
