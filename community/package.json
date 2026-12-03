@@ -6,7 +6,8 @@
     "node": ">=18.17"
   },
   "scripts": {
-    "test": "node rewards/test/rewards.test.mjs"
+    "test": "node rewards/test/rewards.test.mjs",
+    "test:contest": "node contest/test/contest.test.mjs"
   },
   "dependencies": {
     "viem": "2.57.17"

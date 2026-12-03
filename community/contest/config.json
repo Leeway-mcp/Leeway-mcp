@@ -1,0 +1,22 @@
+{
+  "_PLACEHOLDER": "opensAt, closesAt, winners and prizeTokens are PLACEHOLDERS. The owner decides them before launch. ownerChatId is overridden by env CONTEST_OWNER_CHAT_ID.",
+  "id": "first-tokens",
+  "channel": "@leewaymcp",
+  "opensAt": "2026-12-10T12:00:00Z",
+  "closesAt": "2026-12-24T12:00:00Z",
+  "winners": 10,
+  "prizeTokens": "10000",
+  "token": "0x5be29ba60b02e87e50c50b7a75b28cba204ab986",
+  "chainId": 4663,
+  "rpc": "https://rpc.mainnet.chain.robinhood.com",
+  "decimals": 18,
+  "rulesUrl": "https://leeway.icu/rewards.html#contest",
+  "ownerChatId": "PLACEHOLDER_SET_CONTEST_OWNER_CHAT_ID",
+  "_draw": "delaySeconds: target gap between commit and the draw block. Measured Dec 2026: ~0.10-0.11 s per block (~9.5 blocks/s), so 3900 s is about 37,000 blocks. blocks: fixed N that overrides the measurement. confirmations: blocks that must sit on top of drawBlock before the draw runs.",
+  "draw": {
+    "delaySeconds": 3900,
+    "sampleBlocks": 100000,
+    "confirmations": 100,
+    "blocks": null
+  }
+}
