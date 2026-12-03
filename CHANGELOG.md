@@ -8,6 +8,8 @@
 - Proof ledger: append-only JSONL (`LEEWAY_LEDGER_LOG`, default `~/.leeway-mcp/ledger.jsonl`), each entry SHA-256 hash-chained to the previous one; history is kept across days; today's entries from an old `ledger.json` are imported once
 - `verify_ledger`: recomputes the chain and reports the first broken entry
 - `spending_report`: optional `days` (1-30) for per-day totals, plus per-counterparty totals, last-hour counts and the new limits
+- Allowance hygiene: `list_allowances` lists the ERC-20 approvals a wallet granted (GoPlus approval index checked against live `allowance()` reads, on-chain `pairs` for testnets) with spender risk and a `REVOKE` / `REVIEW` / `OK` verdict; `revoke_allowance` sends `approve(spender, 0)` through the same simulate, policy and approval gate as `send_transaction`
+- Simulation no longer flags the spender of a zero approval (a revoke grants nothing), so revoking a flagged spender is not blocked; synced to the playground and Leeway Guard
 
 ### 0.5.0
 - ERC-4337 smart accounts (`LEEWAY_ACCOUNT=smart`): the agent acts from a Coinbase Smart Wallet owned by its key; approve + swap is one atomic user operation; optional paymaster; Pimlico public bundler by default on testnets

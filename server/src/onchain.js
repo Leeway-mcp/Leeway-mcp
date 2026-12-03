@@ -242,7 +242,8 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     Promise.all(tokens.map((t) => tokenMeta(ctx, chain, t).catch(() => ({ address: t, symbol: '???', decimals: 18 })))),
     usdPrices(ctx, chain, [...new Set([...delta.keys(), NATIVE])]),
     Promise.all(approvals.map((a) => ctx.rpc(chain, 'eth_getCode', [a.spender, 'latest']).catch(() => null))),
-    flaggedAddresses(ctx, [to, ...approvals.map((a) => a.spender), ...recipients]),
+    // a zero approval (a revoke) grants nothing, so its spender's reputation does not block it
+    flaggedAddresses(ctx, [to, ...approvals.filter((a) => a.all || a.raw > 0n).map((a) => a.spender), ...recipients]),
   ]);
   const meta = Object.fromEntries(metas.map((m) => [lc(m.address), m]));
 

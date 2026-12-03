@@ -7,6 +7,7 @@ import { scoreToken, simulateTx, swapQuote, parseUnits } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { executeTx, executeSwap, payX402 } from './execute.js';
 import { getApproval, listApprovals } from './approvals.js';
+import { listAllowances, revokeAllowance } from './allowances.js';
 import { telegramEnabled } from './telegram.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
 
@@ -307,6 +308,33 @@ function registerExecutionTools(server) {
     },
     annotations: WRITE,
   }, safe(({ url, max_usd, approval_id }) => payX402(ctx, { url, maxUsd: max_usd, approvalId: approval_id })));
+
+  server.registerTool('list_allowances', {
+    title: 'List token allowances',
+    description: 'Active ERC-20 approvals a wallet has granted (default: the agent wallet): token, spender, amount ("unlimited" at 2^255 or more), spender risk (contract or wallet, verified, flagged) and a verdict per row: REVOKE (flagged spender, unlimited approval to a wallet, unverified contract), REVIEW (unlimited to a contract, any approval to a wallet) or OK. Source: GoPlus approval index checked against live allowance() reads; on testnets pass `pairs` to read specific token/spender pairs on-chain.',
+    inputSchema: {
+      chain: ExecChain,
+      owner: Address.optional().describe('Wallet to inspect (default: the agent wallet)'),
+      pairs: z.array(z.object({ token: Address, spender: Address })).max(50).optional().describe('Token/spender pairs to read on-chain as well (needed on testnets, where GoPlus has no data)'),
+    },
+    annotations: READ,
+  }, safe(async ({ chain, owner, pairs }) => {
+    const who = owner ?? (loadAccount() ? await agentAddress(chain) : null);
+    if (!who) throw new Error('no agent wallet configured: pass `owner`, or run `npx leeway-mcp init-wallet`');
+    return listAllowances(ctx, { chain, owner: who, pairs });
+  }));
+
+  server.registerTool('revoke_allowance', {
+    title: 'Revoke a token allowance (policy-gated)',
+    description: 'Sets an ERC-20 allowance of the agent wallet back to 0 (approve(spender, 0)). Moves no value but signs, so it runs the same gate as send_transaction: simulated first, then policy, then owner approval if the policy asks for it (status "pending_approval" with an approval_id; call again with the same arguments plus approval_id). Returns "nothing_to_revoke" without signing when the allowance is already 0.',
+    inputSchema: {
+      chain: ExecChain,
+      token: Address.describe('ERC-20 token contract'),
+      spender: Address.describe('Spender whose allowance to revoke'),
+      approval_id: ApprovalId,
+    },
+    annotations: WRITE,
+  }, safe(({ chain, token, spender, approval_id }) => revokeAllowance(ctx, { chain, token, spender, approvalId: approval_id })));
 
   server.registerTool('approval_status', {
     title: 'Approval status',
