@@ -1,0 +1,98 @@
+name: Publish leeway-mcp to npm
+# Runs only when a GitHub Release is published for a server tag (v0.7.1, v0.8.0, ...).
+# Ordinary pushes, pull requests and Leeway Guard tags (guard-v*) never publish.
+#   1. the full server test suite must pass
+#   2. the tag must equal server/package.json "version"
+#   3. a CycloneDX SBOM of the production dependency tree is generated
+#   4. npm publish --provenance (signed build attestation linking the package to this workflow run)
+#   5. the SBOM is attached to the GitHub Release as an asset (not committed to the repo)
+# Needs the repository secret NPM_TOKEN (an npm granular access token with publish rights on leeway-mcp).
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Tag matches every version field
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          V=$(node -p "require('./server/package.json').version")
+          [ "v$V" = "$TAG" ] || { echo "server/package.json version $V does not match release tag $TAG"; exit 1; }
+          S=$(node -p "const s=require('./server/server.json'); s.version + ' ' + s.packages[0].version")
+          [ "$S" = "$V $V" ] || { echo "server/server.json versions ($S) do not match $V"; exit 1; }
+          grep -q "const VERSION = '$V';" server/src/index.js || { echo "VERSION in server/src/index.js does not match $V"; exit 1; }
+      - name: Install
+        working-directory: server
+        run: npm ci
+      - name: Boot test (offline)
+        working-directory: server
+        run: node test/boot.js
+      - name: Full test suite (live public APIs, no real funds)
+        working-directory: server
+        run: npm test
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: write # attach the SBOM to the release
+      id-token: write # npm provenance (OIDC)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install (production tree)
+        working-directory: server
+        run: npm ci --omit=dev
+      - name: Check the token is configured
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          [ -n "$NPM_TOKEN" ] || { echo "Repository secret NPM_TOKEN is not set (see docs/MAINTAINERS.md)"; exit 1; }
+      - name: Generate SBOM (CycloneDX)
+        working-directory: server
+        run: |
+          V=$(node -p "require('./package.json').version")
+          npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --omit dev --output-format JSON --output-file "../leeway-mcp-$V.cdx.json"
+      - name: Publish with provenance
+        working-directory: server
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then
+            npm publish --provenance --access public --tag next
+          else
+            npm publish --provenance --access public
+          fi
+      - name: Attach SBOM to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" leeway-mcp-*.cdx.json --clobber --repo "$GITHUB_REPOSITORY"

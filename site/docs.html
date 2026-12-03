@@ -224,7 +224,7 @@
       <section id="quickstart" class="doc-sec">
         <h2>Quick start</h2>
         <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 16 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
-        <h3>Option A · npm <span class="fade">(publishing soon)</span></h3>
+        <h3>Option A · npm <span class="fade">(recommended)</span></h3>
         <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code>npx -y leeway-mcp</code></pre></div>
         <div class="callout"><b>Not on npm yet</b> The <code>leeway-mcp</code> package is about to be published. Until it is, <code>npx -y leeway-mcp</code> will fail: use Option B, which works today.</div>
@@ -240,12 +240,13 @@ cd Leeway-mcp/server
 <span class="c"># 2. install (three dependencies: MCP SDK, zod, viem)</span>
 npm install
 
-<span class="c"># 3. verify: spawns the server and calls every read tool against live data</span>
+<span class="c"># 3. verify: every read tool against live data, then the policy, equities, execution</span>
+<span class="c">#    (local x402 merchant, no real funds), smart account, allowances, grants, x402 and console suites</span>
 npm test
 
-<span class="c"># 4. execution, approvals, x402 and HTTP against a local merchant (no real funds)</span>
+<span class="c"># 4. or run one suite on its own, e.g. execution, approvals, x402 and HTTP</span>
 node test/execution.js</code></pre></div>
-        <p>You should see the tool list and every read tool respond, ending with <code>all calls completed</code>. The execution test ends with <code>all execution checks passed</code>.</p>
+        <p>The smoke test prints the tool list and every read tool’s answer, ending with <code>all calls completed</code>; each later suite ends with its own line, such as <code>all execution checks passed</code>. A failed check prints <code>✕</code> and stops the run.</p>
         <figure class="shot shot--tight">
           <img src="docs/img/npm-test.jpg" alt="Terminal output of npm test showing live prices, gas, balances and a token risk scan" loading="lazy" />
           <figcaption>Real output of <code>npm test</code>: live ETH/TAO/BTC prices, Base gas, a wallet balance, a USDC risk scan, and input validation rejecting a bad address.</figcaption>
@@ -274,7 +275,7 @@ node test/execution.js</code></pre></div>
       <span class="k">"args"</span>: [<span class="s">"/absolute/path/Leeway-mcp/server/src/index.js"</span>],
       <span class="k">"env"</span>: {
         <span class="k">"LEEWAY_DAILY_LIMIT_USD"</span>: <span class="s">"50"</span>,
-        <span class="k">"LEEWAY_ALLOWLIST"</span>: <span class="s">"uniswap,aave"</span>
+        <span class="k">"LEEWAY_ALLOWLIST"</span>: <span class="s">"uniswap,aave,kyberswap"</span>
       }
     }
   }
@@ -336,7 +337,7 @@ node test/execution.js</code></pre></div>
           <header><h3><code>get_gas</code></h3><span class="pill pill--ro">read-only</span><span class="pill">market</span></header>
           <p>Current gas price on an EVM chain, plus the estimated USD cost of a simple transfer (21k gas) and a typical swap (150k gas).</p>
           <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead>
-            <tbody><tr><td><code>chain</code></td><td>enum</td><td><code>ethereum</code> (default), <code>base</code>, <code>arbitrum</code>, <code>optimism</code>, <code>polygon</code>, <code>bsc</code>, <code>avalanche</code></td></tr></tbody></table>
+            <tbody><tr><td><code>chain</code></td><td>enum</td><td><code>ethereum</code> (default), <code>base</code>, <code>arbitrum</code>, <code>optimism</code>, <code>polygon</code>, <code>bsc</code>, <code>avalanche</code>, <code>base-sepolia</code>, <code>sepolia</code></td></tr></tbody></table>
           <div class="code"><div class="code__bar"><em>response</em></div><pre><code>{ <span class="k">"chain"</span>: <span class="s">"base"</span>, <span class="k">"gas_gwei"</span>: 0.006, <span class="k">"native_usd"</span>: 1620.05, <span class="k">"transfer_usd"</span>: 0.0002, <span class="k">"swap_usd"</span>: 0.0015 }</code></pre></div>
           <p class="ask">Ask: <i>"Is it cheaper to swap on Base or Arbitrum right now?"</i></p>
         </article>
@@ -430,16 +431,23 @@ node test/execution.js</code></pre></div>
             <tr><td><code>value_usd</code> <i>required</i></td><td>number ≥ 0</td><td>USD value of the spend</td></tr>
             <tr><td><code>recipient</code></td><td>0x…</td><td>Recipient address (reputation-checked)</td></tr>
             <tr><td><code>merchant</code></td><td>string</td><td>Protocol / domain, e.g. <code>uniswap</code>, <code>api.example.com</code></td></tr></tbody></table>
-          <div class="code"><div class="code__bar"><em>response</em></div><pre><code>{ <span class="k">"decision"</span>: <span class="s">"needs_approval"</span>, <span class="k">"reasons"</span>: [<span class="s">"above per-transaction limit of $25"</span>], <span class="k">"remainingTodayUsd"</span>: 50, <span class="k">"recipient_flags"</span>: [] }</code></pre></div>
+          <div class="code"><div class="code__bar"><em>response</em></div><pre><code>{ <span class="k">"decision"</span>: <span class="s">"needs_approval"</span>, <span class="k">"reasons"</span>: [<span class="s">"above per-transaction limit of $25"</span>],
+  <span class="k">"remainingTodayUsd"</span>: 50, <span class="k">"counterparty"</span>: <span class="s">"api.example.com"</span>,
+  <span class="k">"lastHour"</span>: { <span class="k">"transactions"</span>: 0, <span class="k">"microPayments"</span>: 0 }, <span class="k">"recipient_flags"</span>: [] }</code></pre></div>
+          <div class="code"><div class="code__bar"><em>response · covered by a spend grant</em></div><pre><code>{ <span class="k">"decision"</span>: <span class="s">"allow"</span>, <span class="k">"reasons"</span>: [<span class="s">"covered by grant G7C21E0 ($20.00 of $25 left, expires 2026-11-24 13:02 UTC)"</span>],
+  <span class="k">"coveredReasons"</span>: [<span class="s">"owner requires approval for non-micro spends"</span>], <span class="k">"grant"</span>: <span class="s">"G7C21E0"</span>,
+  <span class="k">"remainingTodayUsd"</span>: 45, <span class="k">"counterparty"</span>: <span class="s">"api.meteo.xyz"</span>, <span class="k">"lastHour"</span>: { <span class="k">"transactions"</span>: 1, <span class="k">"microPayments"</span>: 0 }, <span class="k">"recipient_flags"</span>: [] }</code></pre></div>
+          <p><code>counterparty</code> is the lowercased <code>merchant</code>, or the <code>recipient</code> when there is no merchant: budgets, lists and grants are matched against it. <code>lastHour</code> counts the spends in the rolling 60 minutes the velocity limits look at. When a <a href="#grants">spend grant</a> covers the spend, <code>grant</code> is its id and <code>coveredReasons</code> lists the approval reasons it waived. Swap grants are scoped to the sold token and only match inside <code>swap_quote</code> / <code>execute_swap</code>, not here.</p>
           <p>See <a href="#policy">Policy engine</a> for the full decision logic.</p>
         </article>
 
         <article class="tool-doc" id="t-x402_quote">
           <header><h3><code>x402_quote</code></h3><span class="pill pill--ro">read-only</span><span class="pill">payments</span></header>
-          <p>Requests a URL. If the server answers <code>HTTP 402 Payment Required</code> using the x402 protocol, Leeway parses the payment options (scheme, network, asset, pay-to address, amount) and returns the policy decision for the cheapest one. <strong>It does not pay.</strong> To pay, use <a href="#t-x402_pay"><code>x402_pay</code></a>.</p>
+          <p>Requests a URL. If the server answers <code>HTTP 402 Payment Required</code> using the x402 protocol, Leeway parses the payment options (scheme, network, asset, pay-to address, amount) and returns the policy decision for the cheapest priced one. It reads the requirements exactly like <code>x402_pay</code>: the base64 <code>PAYMENT-REQUIRED</code> header (x402 v2) when present and valid, otherwise the JSON body (v1). Only USDC on Base or Base Sepolia, the options <code>x402_pay</code> can settle (<code>payable: true</code>), is priced in USD; other assets are listed with <code>amount_usd: null</code>. <strong>It does not pay.</strong> To pay, use <a href="#t-x402_pay"><code>x402_pay</code></a>.</p>
           <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>url</code> <i>required</i></td><td>URL</td><td>Resource to quote</td></tr></tbody></table>
-          <div class="code"><div class="code__bar"><em>response · paywalled resource</em></div><pre><code>{ <span class="k">"status"</span>: 402, <span class="k">"paywalled"</span>: true, <span class="k">"x402_version"</span>: 1,
-  <span class="k">"options"</span>: [{ <span class="k">"scheme"</span>: <span class="s">"exact"</span>, <span class="k">"network"</span>: <span class="s">"base"</span>, <span class="k">"amount_usd"</span>: 0.02, <span class="k">"pay_to"</span>: <span class="s">"0x…"</span> }],
+          <div class="code"><div class="code__bar"><em>response · paywalled resource</em></div><pre><code>{ <span class="k">"url"</span>: <span class="s">"https://api.meteo.xyz/v1/dubai"</span>, <span class="k">"status"</span>: 402, <span class="k">"paywalled"</span>: true, <span class="k">"x402_version"</span>: 2,
+  <span class="k">"options"</span>: [{ <span class="k">"scheme"</span>: <span class="s">"exact"</span>, <span class="k">"network"</span>: <span class="s">"eip155:8453"</span>, <span class="k">"asset"</span>: <span class="s">"0x8335…2913"</span>, <span class="k">"pay_to"</span>: <span class="s">"0x…"</span>,
+    <span class="k">"amount_atomic"</span>: <span class="s">"20000"</span>, <span class="k">"amount_usd"</span>: 0.02, <span class="k">"payable"</span>: true, <span class="k">"description"</span>: <span class="s">"Dubai weather"</span> }],
   <span class="k">"policy"</span>: { <span class="k">"decision"</span>: <span class="s">"allow"</span>, <span class="k">"reasons"</span>: [<span class="s">"within micro-payment allowance ($1)"</span>] } }</code></pre></div>
         </article>
 
@@ -454,15 +462,15 @@ node test/execution.js</code></pre></div>
   <span class="k">"lastHour"</span>: { <span class="k">"transactions"</span>: 1, <span class="k">"microPayments"</span>: 0, <span class="k">"maxTransactions"</span>: 20, <span class="k">"maxMicroPayments"</span>: 10 },
   <span class="k">"history"</span>: [{ <span class="k">"day"</span>: <span class="s">"2026-11-20"</span>, <span class="k">"spentUsd"</span>: 1.5, <span class="k">"transactions"</span>: 1 }, { <span class="k">"day"</span>: <span class="s">"2026-11-19"</span>, <span class="k">"spentUsd"</span>: 12.04, <span class="k">"transactions"</span>: 6 }],
   <span class="k">"ledger"</span>: { <span class="k">"file"</span>: <span class="s">"~/.leeway-mcp/ledger.jsonl"</span>, <span class="k">"entries"</span>: 7, <span class="k">"head"</span>: <span class="s">"9c1f…"</span> },
-  <span class="k">"grants"</span>: [{ <span class="k">"id"</span>: <span class="s">"G7C21E0"</span>, <span class="k">"counterparty"</span>: <span class="s">"api.example.com"</span>, <span class="k">"maxUsdTotal"</span>: 25, <span class="k">"spentUsd"</span>: 1.5, <span class="k">"remainingUsd"</span>: 23.5, <span class="k">"expiresAt"</span>: <span class="s">"2026-11-20T10:12:00.000Z"</span>, <span class="k">"status"</span>: <span class="s">"active"</span>, … }],
-  <span class="k">"policy"</span>: { <span class="k">"dailyLimitUsd"</span>: 50, <span class="k">"perTxLimitUsd"</span>: 25, <span class="k">"hardCapUsd"</span>: 500, <span class="k">"microAllowanceUsd"</span>: 1, <span class="k">"maxTxPerHour"</span>: 20, <span class="k">"maxMicroPerHour"</span>: 10, <span class="k">"counterpartyLimits"</span>: { <span class="k">"api.example.com"</span>: 5 }, <span class="k">"requireApproval"</span>: true } }</code></pre></div>
+  <span class="k">"grants"</span>: [{ <span class="k">"id"</span>: <span class="s">"G7C21E0"</span>, <span class="k">"counterparty"</span>: <span class="s">"api.example.com"</span>, <span class="k">"maxUsdTotal"</span>: 25, <span class="k">"spentUsd"</span>: 1.5, <span class="k">"remainingUsd"</span>: 23.5, <span class="k">"expiresAt"</span>: <span class="s">"2026-11-20T10:12:00.000Z"</span>, <span class="k">"scope"</span>: { <span class="k">"kind"</span>: <span class="s">"counterparty"</span> }, <span class="k">"status"</span>: <span class="s">"active"</span>, … }],
+  <span class="k">"policy"</span>: { <span class="k">"dailyLimitUsd"</span>: 50, <span class="k">"perTxLimitUsd"</span>: 25, <span class="k">"hardCapUsd"</span>: 500, <span class="k">"microAllowanceUsd"</span>: 1, <span class="k">"maxTxPerHour"</span>: 20, <span class="k">"maxMicroPerHour"</span>: 10, <span class="k">"counterpartyLimits"</span>: { <span class="k">"api.example.com"</span>: 5 }, <span class="k">"requireApproval"</span>: true, … } }</code></pre></div>
         </article>
 
         <article class="tool-doc" id="t-verify_ledger">
           <header><h3><code>verify_ledger</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">policy</span></header>
           <p>Recomputes the hash chain of the spend ledger from the first entry. <code>ok</code> is false if any entry was edited, removed, reordered or inserted; <code>firstBadSeq</code> is the first entry that no longer verifies and <code>head</code> is the hash of the last entry that does. Keep a copy of <code>head</code> somewhere else (a note, a commit, a chat message) and you can later prove the history up to that point was not rewritten. No parameters.</p>
           <div class="code"><div class="code__bar"><em>response · intact</em></div><pre><code>{ <span class="k">"ok"</span>: true, <span class="k">"entries"</span>: 7, <span class="k">"head"</span>: <span class="s">"9c1f…"</span>, <span class="k">"file"</span>: <span class="s">"~/.leeway-mcp/ledger.jsonl"</span> }</code></pre></div>
-          <div class="code"><div class="code__bar"><em>response · entry 3 was edited</em></div><pre><code>{ <span class="k">"ok"</span>: false, <span class="k">"entries"</span>: 7, <span class="k">"firstBadSeq"</span>: 3, <span class="k">"error"</span>: <span class="s">"hash does not match the entry"</span>, <span class="k">"head"</span>: <span class="s">"41d0…"</span> }</code></pre></div>
+          <div class="code"><div class="code__bar"><em>response · entry 3 was edited</em></div><pre><code>{ <span class="k">"ok"</span>: false, <span class="k">"entries"</span>: 7, <span class="k">"firstBadSeq"</span>: 3, <span class="k">"error"</span>: <span class="s">"hash does not match the entry"</span>, <span class="k">"head"</span>: <span class="s">"41d0…"</span>, <span class="k">"file"</span>: <span class="s">"~/.leeway-mcp/ledger.jsonl"</span> }</code></pre></div>
         </article>
 
         <h3 id="t-equities">Equity tools <span class="fade">(new in 0.4)</span></h3>
@@ -645,10 +653,10 @@ node test/execution.js</code></pre></div>
 
         <article class="tool-doc" id="t-list_grants">
           <header><h3><code>list_grants</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">approvals</span></header>
-          <p>Spend grants the owner created (see <a href="#grants">Spend grants</a>): active grants plus those that expired, ran out or were revoked in the last 24 hours, newest first, with spent and remaining USD. <code>status</code> is <code>active</code>, <code>used_up</code>, <code>expired</code> or <code>revoked</code>. The agent can read grants but no tool can create, extend or revoke one. No parameters.</p>
+          <p>Spend grants the owner created (see <a href="#grants">Spend grants</a>): active grants plus those that expired, ran out or were revoked in the last 24 hours, newest first, with spent and remaining USD. <code>status</code> is <code>active</code>, <code>used_up</code>, <code>expired</code>, <code>revoked</code> or <code>unscoped</code> (a swap grant for plain <code>kyberswap</code> made before 0.7.1: listed until it expires, covers nothing). <code>scope</code> says what a grant covers: <code>{ "kind": "counterparty" }</code> for a merchant host or address, <code>{ "kind": "swap", "chain", "sellToken" }</code> for a swap grant. The agent can read grants but no tool can create, extend or revoke one. No parameters.</p>
           <div class="code"><div class="code__bar"><em>response</em></div><pre><code>{ <span class="k">"grants"</span>: [{ <span class="k">"id"</span>: <span class="s">"G7C21E0"</span>, <span class="k">"counterparty"</span>: <span class="s">"api.meteo.xyz"</span>, <span class="k">"maxUsdTotal"</span>: 25, <span class="k">"maxUsdPerTx"</span>: null,
     <span class="k">"spentUsd"</span>: 5, <span class="k">"remainingUsd"</span>: 20, <span class="k">"expiresAt"</span>: <span class="s">"2026-11-24T13:02:00.000Z"</span>, <span class="k">"createdAt"</span>: <span class="s">"2026-11-24T12:02:00.000Z"</span>,
-    <span class="k">"createdVia"</span>: <span class="s">"telegram:owner (approval 3F9A1C)"</span>, <span class="k">"status"</span>: <span class="s">"active"</span> }],
+    <span class="k">"createdVia"</span>: <span class="s">"telegram:owner (approval 3F9A1C)"</span>, <span class="k">"scope"</span>: { <span class="k">"kind"</span>: <span class="s">"counterparty"</span> }, <span class="k">"status"</span>: <span class="s">"active"</span> }],
   <span class="k">"limits"</span>: { <span class="k">"maxHours"</span>: 24, <span class="k">"maxUsd"</span>: 50 } }</code></pre></div>
         </article>
       </section>
@@ -674,12 +682,12 @@ node test/execution.js</code></pre></div>
           <tr><td><code>LEEWAY_MAX_MICRO_PER_HOUR</code></td><td>10</td><td>More micro-payments than this in a rolling 60 minutes need approval</td></tr>
           <tr><td><code>LEEWAY_MAX_TX_PER_HOUR</code></td><td>20</td><td>More spends of any size than this in a rolling 60 minutes need approval</td></tr>
           <tr><td><code>LEEWAY_COUNTERPARTY_LIMITS</code></td><td>(empty)</td><td>Daily USD budget per merchant or recipient address, e.g. <code>api.example.com=5,0xabc…=20</code>. Above it, a human must approve</td></tr>
-          <tr><td><code>LEEWAY_ALLOWLIST</code></td><td>(empty)</td><td>Comma-separated merchants. If set, anyone else above the micro allowance is denied</td></tr>
+          <tr><td><code>LEEWAY_ALLOWLIST</code></td><td>(empty)</td><td>Comma-separated merchants or recipient addresses (swaps count as <code>kyberswap</code>). If set, anyone else above the micro allowance is denied; listed ones still go through every limit</td></tr>
           <tr><td><code>LEEWAY_DENYLIST</code></td><td>(empty)</td><td>Always denied</td></tr>
           <tr><td><code>LEEWAY_REQUIRE_APPROVAL</code></td><td>true</td><td>Require approval for every non-micro spend</td></tr>
           <tr><td><code>LEEWAY_LEDGER_LOG</code></td><td>~/.leeway-mcp/ledger.jsonl</td><td>Append-only, hash-chained spend ledger. If only <code>LEEWAY_LEDGER</code> is set, it defaults to the same folder</td></tr>
           <tr><td><code>LEEWAY_LEDGER</code></td><td>~/.leeway-mcp/ledger.json</td><td>Pre-0.6 daily ledger. Today's entries are imported once into an empty log; it is no longer written</td></tr>
-          <tr><td><code>LEEWAY_GRANTS</code></td><td>grants.json next to the ledger log</td><td>Where <a href="#grants">spend grants</a> are stored</td></tr>
+          <tr><td><code>LEEWAY_GRANTS</code></td><td>grants.json next to the ledger log</td><td>Where <a href="#grants">spend grants</a> are stored. In-flight grant reservations live next to the ledger log (<code>ledger.claims.json</code>)</td></tr>
           <tr><td><code>LEEWAY_GRANT_MAX_HOURS</code></td><td>24</td><td>Longest spend grant the owner can create</td></tr>
           <tr><td><code>LEEWAY_GRANT_MAX_USD</code></td><td>daily limit</td><td>Largest spend grant total (never above the hard cap)</td></tr>
         </tbody></table>
@@ -696,20 +704,20 @@ node test/execution.js</code></pre></div>
           <tr><td><code>LEEWAY_APPROVAL_WEBHOOK</code></td><td>(unset)</td><td>URL that receives every approval request as JSON (email, Slack, anything via Zapier / Make / n8n)</td></tr>
           <tr><td><code>LEEWAY_APPROVAL_WEBHOOK_SECRET</code></td><td>(unset)</td><td>Signs the webhook body: <code>X-Leeway-Signature: sha256=&lt;HMAC-SHA256 hex&gt;</code></td></tr>
           <tr><td><code>LEEWAY_HTTP_TOKEN</code></td><td>(unset)</td><td>Bearer token for <code>POST /mcp</code> in HTTP mode (16+ chars, required)</td></tr>
-          <tr><td><code>LEEWAY_ADMIN_TOKEN</code></td><td>(unset)</td><td>Bearer token for the approval endpoints. Must differ from the agent token</td></tr>
+          <tr><td><code>LEEWAY_ADMIN_TOKEN</code></td><td>(unset)</td><td>Bearer token for the approval endpoints and the owner dashboard. Must differ from the agent token</td></tr>
           <tr><td><code>LEEWAY_HTTP_HOST</code></td><td>127.0.0.1</td><td>Bind address in HTTP mode (also <code>--host</code>; port via <code>--port</code> or <code>PORT</code>, default 3333)</td></tr>
         </tbody></table>
         <h3>Recommended profiles</h3>
         <div class="profiles">
           <div><b>Research agent</b><code>DAILY=5 · MICRO=0.10 · REQUIRE_APPROVAL=true</code><span>Reads data and pays cents for APIs, never trades.</span></div>
-          <div><b>Assistant</b><code>DAILY=50 · PER_TX=25 · ALLOWLIST=uniswap,aave</code><span>Small swaps on known protocols, larger ones need a tap.</span></div>
+          <div><b>Assistant</b><code>DAILY=50 · PER_TX=25 · ALLOWLIST=kyberswap</code><span>Small swaps through the KyberSwap aggregator, larger ones need a tap.</span></div>
           <div><b>Treasury bot</b><code>DAILY=2000 · PER_TX=250 · HARD_CAP=1000</code><span>Higher limits, strict allowlist, full ledger review.</span></div>
         </div>
       </section>
 
       <section id="policy" class="doc-sec">
         <h2>Policy engine</h2>
-        <p>The policy engine is the core of Leeway. It is about 330 lines of plain, auditable code (<code>server/src/policy.js</code>) that turns a proposed spend into one of three decisions:</p>
+        <p>The policy engine is the core of Leeway. It is about 390 lines of plain, auditable code (<code>server/src/policy.js</code>) that turns a proposed spend into one of three decisions:</p>
         <div class="decisions">
           <div class="dec dec--allow"><b>allow</b><span>Within every limit. Typically an x402 micro-payment.</span></div>
           <div class="dec dec--ask"><b>needs_approval</b><span>Over a soft limit. A human must confirm.</span></div>
@@ -764,7 +772,7 @@ node test/execution.js</code></pre></div>
         <p>Every spend Leeway makes is appended as one line to <code>~/.leeway-mcp/ledger.jsonl</code>. Lines are never rewritten, so history is kept across days and restarts, and daily totals, per-counterparty totals and the hourly window are all computed from it. Each line is hash-chained to the one before:</p>
         <div class="code"><div class="code__bar"><em>ledger.jsonl · one line</em></div><pre><code>{ <span class="k">"seq"</span>: 7, <span class="k">"at"</span>: <span class="s">"2026-11-20T09:12:04.511Z"</span>, <span class="k">"day"</span>: <span class="s">"2026-11-20"</span>, <span class="k">"valueUsd"</span>: 1.5, <span class="k">"counterparty"</span>: <span class="s">"api.example.com"</span>,
   <span class="k">"memo"</span>: <span class="s">"x402 api.example.com 0x…"</span>, <span class="k">"prev"</span>: <span class="s">"41d0…"</span>, <span class="k">"hash"</span>: <span class="s">"9c1f…"</span> }</code></pre></div>
-        <p><code>hash</code> is the SHA-256 of the entry's canonical JSON (keys sorted, without <code>hash</code>) and <code>prev</code> is the hash of the previous entry (64 zeros for the first). Changing, deleting or inserting any line breaks the chain from that point, and <a href="#t-verify_ledger"><code>verify_ledger</code></a> reports where. A ledger written by an older version (<code>ledger.json</code>) is imported once, for today's entries.</p>
+        <p><code>hash</code> is the SHA-256 of the entry's canonical JSON (keys sorted, without <code>hash</code>) and <code>prev</code> is the hash of the previous entry (64 zeros for the first). Changing, deleting or inserting any line breaks the chain from that point, and <a href="#t-verify_ledger"><code>verify_ledger</code></a> reports where. Spends made under a <a href="#grants">spend grant</a> carry a <code>grant</code> field with its id, inside the hash. A ledger written by an older version (<code>ledger.json</code>) is imported once, for today's entries.</p>
       </section>
 
       <section id="execution" class="doc-sec">
@@ -782,7 +790,7 @@ node test/execution.js</code></pre></div>
         <p>Execution runs only on chains listed in <code>LEEWAY_EXECUTION_CHAINS</code>. The default is <code>base-sepolia</code>, a testnet: nothing real can be spent until the owner opts in to a mainnet explicitly, for example <code>LEEWAY_EXECUTION_CHAINS=base-sepolia,base</code>. <code>LEEWAY_EXECUTION=off</code> disables execution entirely and leaves the read-only tools working. Test ETH is still valued at the ETH price, so limits behave on testnet exactly as they would on mainnet.</p>
 
         <h3>The agent wallet</h3>
-        <div class="callout"><b>Running from source?</b> The CLI examples on this page use <code>npx leeway-mcp &lt;command&gt;</code>, which works once the package is on npm. Until then run the same command from the <code>server/</code> folder as <code>node src/index.js &lt;command&gt;</code>, e.g. <code>node src/index.js init-wallet</code>.</div>
+        <div class="callout"><b>Running from source?</b> The CLI examples on this page use <code>npx leeway-mcp &lt;command&gt;</code>. From a source checkout, run the same command from the <code>server/</code> folder as <code>node src/index.js &lt;command&gt;</code>, e.g. <code>node src/index.js init-wallet</code>.</div>
         <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code>npx leeway-mcp init-wallet
 <span class="c"># Created a new agent wallet.</span>
@@ -816,16 +824,18 @@ node test/execution.js</code></pre></div>
         <ul>
           <li><b>What a grant can waive:</b> the per-transaction limit, the remaining daily budget, "owner requires approval", velocity limits and per-counterparty budgets.</li>
           <li><b>What it never touches:</b> a deny (hard cap, denylist, flagged counterparty, allowlist miss), simulation warnings, unpriced outgoing value and tokenized-stock buys. Those behave exactly as without a grant.</li>
-          <li><b>Counterparty:</b> the merchant host for x402 (<code>api.meteo.xyz</code>), <code>kyberswap</code> for swaps, or the <code>to</code> address of a transaction. Grants match exactly, lowercased.</li>
-          <li><b>Room:</b> spends under a grant are written to the ledger with a <code>grant</code> field inside the hash chain, and the room left is computed from those entries. The executor re-checks the grant and reserves its room right before signing, so parallel calls cannot overspend it.</li>
+          <li><b>Counterparty:</b> the merchant host for x402 (<code>api.meteo.xyz</code>) or the <code>to</code> address of a plain transfer. Swaps are scoped to the token sold on one chain: <code>kyberswap:&lt;chain&gt;:&lt;sellTokenAddress&gt;</code>, e.g. <code>kyberswap:base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913</code> for selling USDC on Base (the native coin is <code>0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee</code>), so a grant made from one swap does not cover selling anything else. Budgets, lists and the ledger still use <code>kyberswap</code> as the counterparty. Grants match exactly, lowercased.</li>
+          <li><b>Older swap grants:</b> before 0.7.1 a swap grant was for plain <code>kyberswap</code> and covered every swap. Such grants no longer cover anything; they are listed with status <code>unscoped</code> until they expire (24 h at most) and can still be revoked. A plain <code>kyberswap</code> grant can no longer be created.</li>
+          <li><b>Room:</b> spends under a grant are written to the ledger with a <code>grant</code> field inside the hash chain, and the room left is computed from those entries. The executor re-checks the grant and reserves its room right before signing, under the same cross-process lock as the ledger, so parallel calls cannot overspend it, even from two Leeway processes sharing one ledger (stdio and HTTP). A reservation is released when the spend is recorded or fails, and lapses after 10 minutes otherwise.</li>
           <li><b>Owner only:</b> grants are created from Telegram or the CLI, never by the agent. <code>LEEWAY_GRANT_MAX_HOURS</code> (24) and <code>LEEWAY_GRANT_MAX_USD</code> (the daily limit) cap every grant; expired and revoked grants are ignored. The agent sees them through <a href="#t-list_grants"><code>list_grants</code></a> and <code>spending_report</code>.</li>
         </ul>
-        <p><b>Approve + 1h grant</b> in Telegram approves the request once and creates a grant for its counterparty of max(request value, per-tx limit) for one hour, capped by <code>LEEWAY_GRANT_MAX_USD</code>. The approved request itself does not use the grant. The button is offered for x402 payments, swaps and plain transfers; not for contract calls (a grant to a token contract would cover transfers to anyone) or tokenized-stock buys.</p>
+        <p><b>Approve + 1h grant</b> in Telegram approves the request once and creates a grant for its counterparty (for a swap: selling the same token on the same chain) of max(request value, per-tx limit) for one hour, capped by <code>LEEWAY_GRANT_MAX_USD</code>. The approved request itself does not use the grant. The button is offered for x402 payments, swaps and plain transfers; not for contract calls (a grant to a token contract would cover transfers to anyone) or tokenized-stock buys.</p>
         <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code>npx leeway-mcp grant api.meteo.xyz 20 4 --per-tx 5
 <span class="c"># G7C21E0 granted: up to $20 to api.meteo.xyz (max $5/tx) until 2026-11-24 16:02 UTC</span>
 npx leeway-mcp grants
 <span class="c"># G7C21E0  active   api.meteo.xyz  $20 of $20 left (max $5/tx)  expires 2026-11-24 16:02 UTC</span>
+npx leeway-mcp grant kyberswap:base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913 30 2   <span class="c"># swaps selling USDC on Base</span>
 npx leeway-mcp revoke-grant G7C21E0</code></pre></div>
 
         <h3>Allowance hygiene</h3>
@@ -874,10 +884,10 @@ npx leeway-mcp revoke-grant G7C21E0</code></pre></div>
 <pre><code>LEEWAY_HTTP_TOKEN=$(openssl rand -hex 24) \
 LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) \
 npx leeway-mcp http --port 3333
-<span class="c"># [leeway-mcp] v0.7.0 ready over http://127.0.0.1:3333/mcp · wallet 0xB6c6…445a · execution base-sepolia</span></code></pre></div>
+<span class="c"># [leeway-mcp] v0.7.1 ready over http://127.0.0.1:3333/mcp · wallet 0xB6c6…445a · execution base-sepolia</span></code></pre></div>
         <table class="params"><thead><tr><th>Endpoint</th><th>Auth</th><th>Purpose</th></tr></thead><tbody>
           <tr><td><code>POST /mcp</code></td><td>Bearer <code>LEEWAY_HTTP_TOKEN</code></td><td>MCP JSON-RPC (Streamable HTTP). Other methods return 405</td></tr>
-          <tr><td><code>GET /health</code></td><td>none</td><td><code>{ "ok": true, "name": "leeway-mcp", "version": "0.7.0" }</code></td></tr>
+          <tr><td><code>GET /health</code></td><td>none</td><td><code>{ "ok": true, "name": "leeway-mcp", "version": "0.7.1" }</code></td></tr>
           <tr><td><code>GET /approvals</code></td><td>Bearer <code>LEEWAY_ADMIN_TOKEN</code></td><td>Recent approval requests</td></tr>
           <tr><td><code>POST /approvals/&lt;id&gt;/approve</code> · <code>/deny</code></td><td>Bearer <code>LEEWAY_ADMIN_TOKEN</code></td><td>Owner decision</td></tr></tbody></table>
         <ul>
@@ -903,10 +913,10 @@ npx leeway-mcp http --port 3333
 <pre><code>npx leeway-mcp doctor
 <span class="c">#   ✓ execution            base-sepolia (testnet only)</span>
 <span class="c">#   ✓ rpc base-sepolia     chainId 84532 · 210 ms</span>
-<span class="c">#   ✓ ledger               ~/.leeway-mcp/ledger.jsonl · 12 entries · chain intact</span>
+<span class="c">#   ✓ ledger               ~/.leeway-mcp/ledger.jsonl · 12 entries · chain intact · head 3f9a1c0e7b2d…</span>
 <span class="c">#   ! owner console        dashboard disabled: no owner token</span>
 <span class="c">#       fix: set LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) and run `leeway-mcp http`</span></code></pre></div>
-        <p>When <code>LEEWAY_ADMIN_TOKEN</code> is set, the HTTP transport also serves a read-only dashboard. Open <code>http://127.0.0.1:3333/dashboard?token=&lt;owner token&gt;</code>. The page keeps the token in the tab's <code>sessionStorage</code>, removes it from the address bar and refreshes every 10 s. It shows today's spend against the limit, counterparty budgets, last-hour velocity, 30-day history, ledger integrity, pending and recent approvals, the wallet and enabled chains.</p>
+        <p>When <code>LEEWAY_ADMIN_TOKEN</code> is set, the HTTP transport also serves a read-only dashboard. Open <code>http://127.0.0.1:3333/dashboard?token=&lt;owner token&gt;</code>. The page keeps the token in the tab's <code>sessionStorage</code>, removes it from the address bar and refreshes every 10 s. It shows today's spend against the limit, counterparty budgets, last-hour velocity, 30-day history, ledger integrity, pending and recent approvals, the wallet and enabled chains, and spend grants.</p>
         <table class="params"><thead><tr><th>Endpoint</th><th>Auth</th><th>Purpose</th></tr></thead><tbody>
           <tr><td><code>GET /dashboard</code></td><td><code>?token=</code> or Bearer <code>LEEWAY_ADMIN_TOKEN</code></td><td>Self-contained page (inline CSS/JS, no CDN, works offline)</td></tr>
           <tr><td><code>GET /dashboard/data</code></td><td>Bearer <code>LEEWAY_ADMIN_TOKEN</code></td><td>The same data as JSON</td></tr></tbody></table>
@@ -1069,7 +1079,7 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
       <section id="faq" class="doc-sec">
         <h2>FAQ</h2>
         <details><summary>Do I need an API key or wallet?</summary><p>No API keys: everything runs on free public endpoints. The 16 read-only tools need no wallet. To let the agent act, the owner creates a small agent wallet with <code>npx leeway-mcp init-wallet</code> (from source: <code>node src/index.js init-wallet</code>).</p></details>
-        <details><summary>Can my agent actually move money today?</summary><p>Yes, from v0.3, within limits. It can send transactions, swap the native token and pay x402 merchants from its own wallet, and only after simulation, the policy engine and, when the policy asks, your approval. By default it can do this only on the Base Sepolia testnet; mainnets are opt-in through <code>LEEWAY_EXECUTION_CHAINS</code>.</p></details>
+        <details><summary>Can my agent actually move money today?</summary><p>Yes, from v0.3, within limits. It can send transactions, swap (native coin or ERC-20, with an exact allowance) and pay x402 merchants from its own wallet, and only after simulation, the policy engine and, when the policy asks, your approval. By default it can do this only on the Base Sepolia testnet; mainnets are opt-in through <code>LEEWAY_EXECUTION_CHAINS</code>.</p></details>
         <details><summary>Does Leeway Guard replace my wallet?</summary><p>No. It sits in front of your wallet: it reads the signature request, shows what it would do, and then passes the original request to MetaMask, Rabby or any other wallet if you continue. Your wallet still holds your keys and does the signing.</p></details>
         <details><summary>Does Leeway Guard see my keys?</summary><p>No. It never touches keys, seed phrases or passwords. It only reads the request a website sends to the wallet, before the wallet receives it. See the <a href="privacy.html">privacy policy</a>.</p></details>
         <details><summary>Which AI models work with it?</summary><p>Any model behind an MCP-capable client: Claude (Desktop, Code), Cursor, Windsurf, Zed, Cline, the OpenAI Agents SDK, or your own agent built on the MCP SDK.</p></details>

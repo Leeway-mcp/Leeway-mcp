@@ -26,6 +26,7 @@ Every spend is simulated, checked by a policy engine enforced in code (`allow` /
 npx leeway-mcp init-wallet     # agent hot wallet
 npx leeway-mcp approve <id>    # approve a parked spend
 npx leeway-mcp grant api.example.com 20 4   # owner pre-approves up to $20 to one merchant for 4h
+npx leeway-mcp doctor         # check the setup, one fix per problem
 npx leeway-mcp http            # remote agents over Streamable HTTP
 ```
 

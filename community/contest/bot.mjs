@@ -4,14 +4,17 @@
 // The token is read from env only and is never printed, logged or written.
 // Storage (gitignored): data/<id>/entries.json (atomic writes), state.json (polling offset, early close),
 // events.jsonl (append-only, hash-chained audit log). Telegram ids and usernames stay local, never published.
+// Public: site/contest/status.json (written on start and on /close) for the site and its "enter" button.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
 import { getAddress, isAddress, zeroAddress } from 'viem';
 import {
-  appendEvent, buildPublicList, commitHashOf, dataDirFor, escapeHtml as esc, loadConfig, readJson, shortAddr, writeJsonAtomic,
+  HERE, appendEvent, buildPublicList, dataDirFor, escapeHtml as esc, excludedSet, isChannelMember as memberCheck, listHashOf, loadConfig,
+  makeTelegram, readJson, shortAddr, writeJsonAtomic, writeStatus,
 } from './lib.mjs';
 
-const MEMBER_STATUSES = new Set(['member', 'administrator', 'creator']);
+export const DEFAULT_SITE_DIR = path.resolve(HERE, '..', '..', 'site', 'contest');
 export const RATE_LIMIT = { max: 5, windowMs: 60_000 };
 
 const fmtLeft = (ms) => {
@@ -28,41 +31,33 @@ const fmtTime = (iso) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
  * @param {string} o.token     bot token (only used to build the API URL; never logged)
  * @param {Function} [o.fetchImpl]  injectable fetch (tests use a fake Telegram API)
  * @param {Function} [o.now]   injectable clock, ms
+ * @param {string|null} [o.siteDir] where site/contest/status.json is written (null = do not write)
  * @param {Function} [o.log]   logger (never receives the token)
  */
-export function createBot({ cfg, dataDir, token, fetchImpl = globalThis.fetch, now = Date.now, log = console.log }) {
+export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fetchImpl = globalThis.fetch, now = Date.now, log = console.log }) {
   const files = {
     entries: path.join(dataDir, 'entries.json'),
     state: path.join(dataDir, 'state.json'),
     events: path.join(dataDir, 'events.jsonl'),
     publicList: path.join(dataDir, 'entries-public.json'),
+    commit: path.join(dataDir, 'commit.json'),
   };
   const owner = String(cfg.ownerChatId ?? '');
-  const tokenAddr = getAddress(cfg.token).toLowerCase();
+  let botUrl = null;
   const hits = new Map(); // userId -> [timestamps]; in memory, resets on restart (fine for a soft limit)
 
   const loadEntries = () => readJson(files.entries, { contest: cfg.id, entries: {} });
   const loadState = () => readJson(files.state, { offset: 0, closedAt: null });
   const saveState = (s) => writeJsonAtomic(files.state, s);
 
-  async function api(method, body) {
-    let r;
-    try {
-      r = await fetchImpl(`https://api.telegram.org/bot${token}/${method}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(40_000),
-      });
-    } catch (e) { throw new Error(`telegram ${method}: network error (${e.name})`); } // never include the URL (it holds the token)
-    let j;
-    try { j = await r.json(); } catch { throw new Error(`telegram ${method}: HTTP ${r.status}`); }
-    if (!j.ok) throw new Error(`telegram ${method}: ${String(j.description || r.status).slice(0, 200)}`);
-    return j.result;
-  }
+  const api = makeTelegram(token, fetchImpl);
   const reply = (chatId, html) => api('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true })
     .catch((e) => log(`reply failed: ${e.message}`));
 
   /** Effective close time: early close by the owner, else config.closesAt. */
   const closedAtIso = (state = loadState()) => state.closedAt || new Date(Date.parse(cfg.closesAt)).toISOString();
-  const isOpen = (t = now()) => t >= Date.parse(cfg.opensAt) && t < Date.parse(closedAtIso());
+  const isOpen = (t = now()) => t >= Date.parse(cfg.opensAt) && t < Date.parse(closedAtIso()) && !fs.existsSync(files.commit);
+  const publishStatus = () => writeStatus(siteDir, cfg, { closesAt: closedAtIso(), ...(botUrl && { botUrl }) });
 
   const rateLimited = (userId, t) => {
     const xs = (hits.get(userId) || []).filter((x) => t - x < RATE_LIMIT.windowMs);
@@ -70,10 +65,7 @@ export function createBot({ cfg, dataDir, token, fetchImpl = globalThis.fetch, n
     return xs.length > RATE_LIMIT.max ? xs.length : 0;
   };
 
-  async function isChannelMember(userId) {
-    const m = await api('getChatMember', { chat_id: cfg.channel, user_id: userId });
-    return MEMBER_STATUSES.has(m?.status) || (m?.status === 'restricted' && m?.is_member === true);
-  }
+  const isChannelMember = (userId) => memberCheck(api, cfg.channel, userId);
 
   const rulesText = () => [
     '<b>Leeway · first $LEEWAY tokens giveaway</b>',
@@ -82,7 +74,7 @@ export function createBot({ cfg, dataDir, token, fetchImpl = globalThis.fetch, n
     `Open: ${esc(fmtTime(new Date(cfg.opensAt).toISOString()))} → ${esc(fmtTime(closedAtIso()))}`,
     '',
     '<b>How to enter</b>',
-    `1. Join the channel ${esc(cfg.channel)}`,
+    `1. Join the channel ${esc(cfg.channel)} and stay until entries close (membership is checked again then)`,
     '2. Send <code>/enter 0xYourWalletAddress</code> here (a wallet you control on Robinhood Chain)',
     '3. Check with /status. You can change your wallet until the contest closes.',
     '',
@@ -93,7 +85,9 @@ export function createBot({ cfg, dataDir, token, fetchImpl = globalThis.fetch, n
   ].join('\n');
 
   async function cmdEnter(msg, arg) {
-    const userId = msg.from.id; const t = now();
+    // The window uses Telegram's send time (msg.date), so a message sent before the close still counts
+    // if the bot processes it a little later (backlog, restart).
+    const userId = msg.from.id; const t = Number.isFinite(msg.date) ? msg.date * 1000 : now();
     if (t < Date.parse(cfg.opensAt)) return `The contest opens ${esc(fmtTime(new Date(cfg.opensAt).toISOString()))}.`;
     if (!isOpen(t)) return 'The contest is closed. No new entries or changes.';
     if (!arg) return 'Send your wallet like this: <code>/enter 0xYourWalletAddress</code>';
@@ -101,7 +95,8 @@ export function createBot({ cfg, dataDir, token, fetchImpl = globalThis.fetch, n
     const raw = arg.trim();
     try { if (!isAddress(raw, { strict: true })) throw new Error('bad'); wallet = getAddress(raw); } catch { return 'That is not a valid EVM address. Send <code>/enter 0x…</code> with your 42-character wallet address.'; }
     if (wallet === zeroAddress) return 'The zero address cannot receive tokens. Send your own wallet.';
-    if (wallet.toLowerCase() === tokenAddr) return 'That is the $LEEWAY token contract, not a wallet. Send your own wallet.';
+    if (wallet.toLowerCase() === cfg.token.toLowerCase()) return 'That is the $LEEWAY token contract, not a wallet. Send your own wallet.';
+    if (excludedSet(cfg).has(wallet.toLowerCase())) return 'That address cannot take part (burn, pool or project address). Send your own wallet.';
 
     let member;
     try { member = await isChannelMember(userId); } catch (e) {
@@ -140,15 +135,17 @@ export function createBot({ cfg, dataDir, token, fetchImpl = globalThis.fetch, n
       if (!isOpen()) return `Already closed at ${esc(fmtTime(closedAtIso(state)))}.`;
       state.closedAt = new Date(now()).toISOString(); saveState(state);
       appendEvent(files.events, { at: state.closedAt, type: 'close', entries: n });
-      return `Closed early at ${esc(fmtTime(state.closedAt))} with <b>${n}</b> entries. Next: <code>node contest/draw.mjs commit</code>.`;
+      try { publishStatus(); } catch (e) { log(`status.json write failed: ${e.message}`); }
+      return `Closed early at ${esc(fmtTime(state.closedAt))} with <b>${n}</b> entries. Next: <code>node contest/draw.mjs recheck</code>, then <code>commit</code>.`;
     }
     if (cmd === '/export') {
+      if (fs.existsSync(files.commit)) return 'Already committed: entries-public.json is frozen and was not touched.';
       const open = isOpen();
       const list = buildPublicList(cfg, store.entries, open ? null : closedAtIso());
       writeJsonAtomic(files.publicList, list);
-      const h = commitHashOf(list);
+      const h = listHashOf(list);
       appendEvent(files.events, { at: new Date(now()).toISOString(), type: 'export', count: list.count, sha256: h });
-      return `Wrote entries-public.json (${list.count} wallets${open ? ', contest still open: preview only' : ''}).\nSHA-256: <code>${h}</code>`;
+      return `Wrote entries-public.json (${list.count} wallets${open ? ', contest still open: preview only' : ''}).\nList SHA-256: <code>${h}</code>\n(Preview only: the recheck before commit may still remove non-members.)`;
     }
     return null;
   }
@@ -186,9 +183,17 @@ export function createBot({ cfg, dataDir, token, fetchImpl = globalThis.fetch, n
     return updates.length;
   }
 
-  async function run({ signal } = {}) {
+  /** getMe, then publish site/contest/status.json with botUrl and the effective close time. */
+  async function start() {
     const me = await api('getMe', {});
+    if (me?.username) botUrl = `https://t.me/${me.username}`;
+    try { publishStatus(); } catch (e) { log(`status.json write failed: ${e.message}`); }
     log(`contest bot @${me.username} running for "${cfg.id}" (${cfg.channel}); owner ${owner ? 'set' : 'NOT set'}`);
+    return me;
+  }
+
+  async function run({ signal } = {}) {
+    await start();
     let backoff = 1000;
     while (!signal?.aborted) {
       try { await pollOnce(); backoff = 1000; } catch (e) {
@@ -198,7 +203,7 @@ export function createBot({ cfg, dataDir, token, fetchImpl = globalThis.fetch, n
     }
   }
 
-  return { handleUpdate, pollOnce, run, api, isOpen, files, loadEntries, loadState };
+  return { handleUpdate, pollOnce, start, run, api, isOpen, files, loadEntries, loadState };
 }
 
 // CLI entry point
@@ -207,7 +212,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (!token) { console.error('Set CONTEST_BOT_TOKEN (the bot token is read from env only).'); process.exit(1); }
   const cfg = loadConfig(process.env.CONTEST_CONFIG || undefined);
   if (!/^\d+$/.test(String(cfg.ownerChatId))) console.error('warning: CONTEST_OWNER_CHAT_ID is not set; owner commands are disabled.');
-  const bot = createBot({ cfg, dataDir: process.env.CONTEST_DATA_DIR || dataDirFor(cfg), token });
+  const siteDir = process.env.CONTEST_SITE_DIR === 'none' ? null : process.env.CONTEST_SITE_DIR || DEFAULT_SITE_DIR;
+  const bot = createBot({ cfg, dataDir: process.env.CONTEST_DATA_DIR || dataDirFor(cfg), token, siteDir });
   const ac = new AbortController();
   process.on('SIGINT', () => { ac.abort(); process.exit(0); });
   process.on('SIGTERM', () => { ac.abort(); process.exit(0); });

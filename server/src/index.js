@@ -7,7 +7,7 @@
 //   leeway-mcp approvals             list approval requests
 //   leeway-mcp approve <id> | deny <id>
 //   leeway-mcp grants                list spend grants
-//   leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>]
+//   leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>]   (swaps: kyberswap:<chain>:<sellToken>)
 //   leeway-mcp revoke-grant <id>
 //   leeway-mcp doctor                check config, RPC, approval channel and ledger (exit 1 on a problem)
 import http from 'node:http';
@@ -21,7 +21,7 @@ import { createGrant, revokeGrant, listGrants, policy } from './policy.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
 import { doctor, serveDashboard } from './console.js';
 
-const VERSION = '0.7.0';
+const VERSION = '0.7.1';
 const argv = process.argv.slice(2);
 const cmd = argv[0] && !argv[0].startsWith('--') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
 const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] ? argv[i + 1] : def; };
@@ -55,13 +55,13 @@ switch (cmd) {
   case 'grants': {
     const items = listGrants();
     if (!items.length) console.log('No spend grants.');
-    for (const g of items) console.log(`${g.id}  ${g.status.padEnd(8)} ${g.counterparty}  $${g.remainingUsd} of $${g.maxUsdTotal} left${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''}  expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC`);
+    for (const g of items) console.log(`${g.id}  ${g.status.padEnd(8)} ${g.counterparty}${g.status === 'unscoped' ? ' (pre-0.7.1 swap grant: covers nothing)' : ''}  $${g.remainingUsd} of $${g.maxUsdTotal} left${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''}  expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC`);
     break;
   }
   case 'grant': {
     // owner-only: the agent has no tool that creates or extends a grant
     const [who, usd, hours] = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--per-tx');
-    if (!who || !usd || !hours) { console.error(`usage: leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>]   (max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h)`); process.exit(1); }
+    if (!who || !usd || !hours) { console.error(`usage: leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>]   (counterparty: merchant host, 0x address or kyberswap:<chain>:<sellTokenAddress>; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h)`); process.exit(1); }
     try {
       const g = createGrant({ counterparty: who, maxUsdTotal: usd, hours, maxUsdPerTx: opt('per-tx'), createdVia: 'cli' });
       console.log(`${g.id} granted: up to $${g.maxUsdTotal} to ${g.counterparty}${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''} until ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC`);

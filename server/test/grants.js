@@ -34,7 +34,7 @@ const old = [1, 2].map((seq) => {
 });
 fs.writeFileSync(log, old.join('\n') + '\n');
 
-const { evaluate, record, report, verifyLedger, createGrant, revokeGrant, listGrants, claimGrant, policy } = await import('../src/policy.js');
+const { evaluate, record, report, verifyLedger, createGrant, revokeGrant, listGrants, claimGrant, swapGrantScope, policy } = await import('../src/policy.js');
 const { createApproval, getApproval, consume } = await import('../src/approvals.js');
 const { handleCallback, approvalText, approvalButtons } = await import('../src/telegram.js');
 
@@ -162,6 +162,62 @@ fs.writeFileSync(log, trimmed);
 check('a rewritten (shorter) log is re-read from scratch', report().ledger.entries === 2 && report().spentUsd === 0);
 fs.writeFileSync(log, original);
 check('restored log is picked up again', report().ledger.entries === lines.length && verifyLedger().ok);
+
+/* ---------- swap grants: scoped to the sold token on one chain ---------- */
+const USDC_BASE = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', WETH_BASE = '0x4200000000000000000000000000000000000006';
+const usdcOnBase = swapGrantScope('base', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
+check('swapGrantScope: kyberswap:<chain>:<sellToken>, lowercased', usdcOnBase === `kyberswap:base:${USDC_BASE}`);
+check('a bare "kyberswap" grant (every swap) can no longer be created', throws(() => createGrant({ counterparty: 'kyberswap', maxUsdTotal: 5, hours: 1 }), /scoped to the sold token/));
+check('swap scope with an unknown chain or a junk token is refused', throws(() => createGrant({ counterparty: `kyberswap:moon:${USDC_BASE}`, maxUsdTotal: 5, hours: 1 }), /unknown chain/) && throws(() => createGrant({ counterparty: 'kyberswap:base:usdc', maxUsdTotal: 5, hours: 1 }), /counterparty must be/));
+const gs = createGrant({ counterparty: usdcOnBase.toUpperCase().replace('KYBERSWAP:BASE', 'kyberswap:base'), maxUsdTotal: 20, hours: 1, createdVia: 'test' });
+check('scoped swap grant is stored with its scope', gs.counterparty === usdcOnBase && gs.scope?.kind === 'swap' && gs.scope.chain === 'base' && gs.scope.sellToken === USDC_BASE && gs.status === 'active', JSON.stringify(gs.scope));
+const sw = evaluate({ valueUsd: 10, merchant: 'kyberswap', grantScope: usdcOnBase });
+check('it covers a swap selling USDC on base; limits still keyed to "kyberswap"', sw.grant === gs.id && sw.counterparty === 'kyberswap' && sw.grantScope === usdcOnBase, why(sw));
+check('it does not cover selling another token on the same chain', evaluate({ valueUsd: 10, merchant: 'kyberswap', grantScope: swapGrantScope('base', WETH_BASE) }).decision === 'needs_approval');
+check('it does not cover selling the same token on another chain', evaluate({ valueUsd: 10, merchant: 'kyberswap', grantScope: swapGrantScope('arbitrum', USDC_BASE) }).decision === 'needs_approval');
+check('a swap evaluated without a scope is never covered', evaluate({ valueUsd: 10, merchant: 'kyberswap' }).decision === 'needs_approval');
+check('passing the scope string as a merchant (policy_check) matches no grant', evaluate({ valueUsd: 10, merchant: usdcOnBase }).decision === 'needs_approval' && !evaluate({ valueUsd: 10, merchant: usdcOnBase }).grant);
+policy.denylist.push('kyberswap');
+check('denylisting kyberswap denies swaps despite a scoped grant, and blocks new ones', evaluate({ valueUsd: 10, merchant: 'kyberswap', grantScope: usdcOnBase }).decision === 'deny' && throws(() => createGrant({ counterparty: usdcOnBase, maxUsdTotal: 5, hours: 1 }), /denylist/));
+policy.denylist.pop();
+
+// the swap path: swapQuote evaluates with the scope of the token it sells (stubbed aggregator, no network)
+const { swapQuote } = await import('../src/onchain.js');
+const seen = [];
+const qctx = {
+  CHAINS: { base: { id: 8453, symbol: 'ETH' } },
+  getJSON: async () => ({ code: 0, data: { routeSummary: { amountOut: '4000000000000000', amountInUsd: '10', amountOutUsd: '9.98', gasUsd: '0.01', route: [[{ exchange: 'uniswap-v3' }]] } } }),
+  tokenSecurity: async () => null, rpc: async () => '0x0',
+  evaluate: (a) => { seen.push(a); return evaluate(a); },
+};
+const sq = await swapQuote(qctx, { chain: 'base', sell: 'USDC', buy: 'WETH', amount: '10' });
+check('swap_quote evaluates with grantScope kyberswap:base:<USDC>', seen[0]?.merchant === 'kyberswap' && seen[0]?.grantScope === usdcOnBase && sq.policy.grant === gs.id, `${seen[0]?.grantScope} · ${sq.verdict}`);
+seen.length = 0;
+const sq2 = await swapQuote(qctx, { chain: 'base', sell: 'WETH', buy: 'USDC', amount: '0.004' });
+check('selling WETH is not covered by the USDC grant', seen[0]?.grantScope === swapGrantScope('base', WETH_BASE) && !sq2.policy.grant && sq2.verdict === 'NEEDS_APPROVAL', sq2.verdict);
+
+// a pre-0.7.1 grant for plain "kyberswap", written by an older version: listed as unscoped, covers nothing
+const legacy = { id: 'G0A0A0A', counterparty: 'kyberswap', maxUsdTotal: 20, expiresAt: new Date(Date.now() + HOUR).toISOString(), createdAt: new Date().toISOString(), createdVia: 'telegram:owner (approval ABCDEF)' };
+const gfile = JSON.parse(fs.readFileSync(process.env.LEEWAY_GRANTS, 'utf8'));
+fs.writeFileSync(process.env.LEEWAY_GRANTS, JSON.stringify({ grants: [...gfile.grants, legacy] }));
+const lv = listGrants().find((x) => x.id === legacy.id);
+check('old unscoped swap grant is listed with status "unscoped"', lv?.status === 'unscoped' && lv.scope?.kind === 'unscoped_swap', lv?.status);
+check('old unscoped swap grant covers no swap, scoped or not', !evaluate({ valueUsd: 10, merchant: 'kyberswap' }).grant && evaluate({ valueUsd: 10, merchant: 'kyberswap', grantScope: swapGrantScope('base', WETH_BASE) }).decision === 'needs_approval' && claimGrant(legacy.id, 1) === false);
+check('spending_report leaves it out of active grants; CLI flags it', !report().grants.some((x) => x.id === legacy.id) && cli('grants').stdout.includes(`${legacy.id}  unscoped kyberswap (pre-0.7.1 swap grant: covers nothing)`));
+check('it can still be revoked', revokeGrant(legacy.id, 'test').status === 'revoked');
+
+// Telegram "Approve + 1h grant" on a swap approval creates the scoped grant
+const sa = createApproval({ kind: 'swap', params: { kind: 'swap', sell: 'weth' }, summary: 'Swap 0.004 WETH → USDC on base', valueUsd: 10, reasons: ['owner requires approval for non-micro spends'], counterparty: 'kyberswap', grantScope: swapGrantScope('base', WETH_BASE), grantable: true });
+check('swap approval carries its grant scope', sa.grant_scope === swapGrantScope('base', WETH_BASE) && sa.counterparty === 'kyberswap');
+const snote = handleCallback({ data: `gr:${sa.id}`, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
+const sg = listGrants().find((x) => x.createdVia?.includes(sa.id));
+check('Telegram swap grant is scoped to selling WETH on base', snote.startsWith('✅ Approved + grant') && sg?.counterparty === swapGrantScope('base', WETH_BASE) && evaluate({ valueUsd: 10, merchant: 'kyberswap', grantScope: swapGrantScope('base', WETH_BASE) }).grant === sg.id && evaluate({ valueUsd: 10, merchant: 'kyberswap', grantScope: swapGrantScope('base', '0x1111111111111111111111111111111111111111') }).decision === 'needs_approval', snote);
+const oldA = createApproval({ kind: 'swap', params: { kind: 'swap', n: 9 }, summary: 'old swap approval', valueUsd: 10, reasons: [], counterparty: 'kyberswap', grantable: true });
+const onote = handleCallback({ data: `gr:${oldA.id}`, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
+check('an unscoped (pre-0.7.1) swap approval is approved once, without a grant', /^✅ Approved once \(no grant: swap grants are scoped/.test(onote) && getApproval(oldA.id).status === 'approved', onote);
+const cliSwap = cli('grant', `kyberswap:base:${USDC_BASE}`, '5', '1');
+check('CLI: grant kyberswap:<chain>:<sellToken> <usd> <hours>', cliSwap.status === 0 && cliSwap.stdout.includes(`to kyberswap:base:${USDC_BASE}`), cliSwap.stdout.trim() || cliSwap.stderr.trim());
+check('CLI: bare kyberswap is refused with the scoped form', /kyberswap:<chain>:<sellTokenAddress>/.test(cli('grant', 'kyberswap', '5', '1').stderr));
 
 /* ---------- MCP surface: one read-only grant tool, nothing that writes grants ---------- */
 const client = new Client({ name: 'leeway-grants-test', version: '0.0.1' });

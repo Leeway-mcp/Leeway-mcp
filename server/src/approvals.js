@@ -22,15 +22,16 @@ const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
 export const hashParams = (params) => crypto.createHash('sha256').update(stable(params)).digest('hex');
 
 const refresh = (a) => { if (a.status === 'pending' && Date.now() > Date.parse(a.expiresAt)) a.status = 'expired'; return a; };
-const pub = (a) => ({ id: a.id, status: a.status, kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grantable: Boolean(a.grantable), created_at: a.createdAt, expires_at: a.expiresAt, decided_by: a.decidedBy ?? null });
+const pub = (a) => ({ id: a.id, status: a.status, kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), created_at: a.createdAt, expires_at: a.expiresAt, decided_by: a.decidedBy ?? null });
 
 // `counterparty` + `grantable` let the owner turn this approval into a spend grant (Telegram button);
+// `grantScope` (swaps: kyberswap:<chain>:<sellToken>) narrows that grant to what this request did;
 // they come from the executor, never from agent input.
-export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantable = false }) {
+export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false }) {
   const db = read();
   const id = crypto.randomBytes(3).toString('hex').toUpperCase();
   const now = Date.now();
-  const a = { id, kind, summary, valueUsd, reasons, counterparty, grantable: Boolean(grantable && counterparty), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
+  const a = { id, kind, summary, valueUsd, reasons, counterparty, ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
   db.items = [...db.items.map(refresh).filter((x) => now - Date.parse(x.createdAt) < 7 * 864e5), a];
   write(db);
   return pub(a);

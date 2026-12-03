@@ -53,7 +53,8 @@ export async function notifyApproval(a) {
 
 /**
  * Handles one button press and returns the note shown to the owner. Only the owner chat is accepted.
- * "gr" approves the request once and adds a grant for its counterparty: max(request value, per-tx limit)
+ * "gr" approves the request once and adds a grant for its counterparty (for a swap: its grant scope,
+ * kyberswap:<chain>:<sellToken>, so the grant covers only selling that token): max(request value, per-tx limit)
  * in total for 1 hour, capped by LEEWAY_GRANT_MAX_USD. The grant covers later requests, not this one.
  */
 export function handleCallback(q) {
@@ -67,7 +68,8 @@ export function handleCallback(q) {
       if (!req?.grantable) return 'No grant is offered for this request: use Approve once';
       decide(id, 'approve', by);
       try {
-        const g = createGrant({ counterparty: req.counterparty, maxUsdTotal: Math.min(Math.max(Number(req.value_usd) || 0, policy.perTxLimitUsd), policy.grantMaxUsd, policy.hardCapUsd), hours: GRANT_HOURS, createdVia: `${by} (approval ${req.id})` });
+        // swaps: the grant covers only selling the same token on the same chain (req.grant_scope)
+        const g = createGrant({ counterparty: req.grant_scope || req.counterparty, maxUsdTotal: Math.min(Math.max(Number(req.value_usd) || 0, policy.perTxLimitUsd), policy.grantMaxUsd, policy.hardCapUsd), hours: GRANT_HOURS, createdVia: `${by} (approval ${req.id})` });
         return `✅ Approved + grant ${g.id}: $${g.maxUsdTotal} to ${g.counterparty} for ${GRANT_HOURS}h`;
       } catch (e) { return `✅ Approved once (no grant: ${e.message})`; }
     }

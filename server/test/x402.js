@@ -1,0 +1,111 @@
+// x402 quote test: x402_quote and x402_pay read payment requirements with the same parser, from the
+// v1 JSON body or the v2 PAYMENT-REQUIRED header. A local mock merchant serves every variant:
+// v1 body, v2 header, both at once (header wins), malformed ones and a non-USDC asset. Offline.
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-x402-'));
+Object.assign(process.env, {
+  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'),
+  LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '500', LEEWAY_MICRO_ALLOWANCE_USD: '1',
+  LEEWAY_MAX_TX_PER_HOUR: '20', LEEWAY_MAX_MICRO_PER_HOUR: '10', LEEWAY_REQUIRE_APPROVAL: 'true',
+  LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '', LEEWAY_COUNTERPARTY_LIMITS: '',
+  LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_APPROVAL_WEBHOOK: '',
+});
+
+const { quoteX402, payX402, readPaymentRequired } = await import('../src/execute.js');
+const { evaluate } = await import('../src/policy.js');
+
+let failed = 0;
+const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
+
+const USDC_SEPOLIA = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
+const USDC_BASE = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+const PAY_TO = '0x2222222222222222222222222222222222222222';
+const b64 = (o) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64');
+const v1Body = (price = '20000') => ({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC_SEPOLIA, payTo: PAY_TO, maxAmountRequired: price, resource: '/r', description: 'v1 weather' }] });
+const v2Req = (price = '30000') => ({ x402Version: 2, resource: { url: '/r', description: 'v2 weather' }, accepts: [{ scheme: 'exact', network: 'eip155:8453', asset: USDC_BASE, payTo: PAY_TO, amount: price, maxTimeoutSeconds: 60 }] });
+
+/* ---------- mock merchant: one path per variant ---------- */
+const routes = {
+  '/free': (res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":true}'); },
+  '/v1': (res) => { res.writeHead(402, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v1Body())); },
+  '/v2': (res) => { res.writeHead(402, { 'PAYMENT-REQUIRED': b64(v2Req()) }); res.end('{}'); },
+  // both: the v2 header and a (different) v1 body. The header must win.
+  '/both': (res) => { res.writeHead(402, { 'Content-Type': 'application/json', 'PAYMENT-REQUIRED': b64(v2Req('40000')) }); res.end(JSON.stringify(v1Body('999000000'))); },
+  // a v2 header without x402Version still reads as v2
+  '/v2-noversion': (res) => { const { x402Version, ...rest } = v2Req(); res.writeHead(402, { 'PAYMENT-REQUIRED': b64(rest) }); res.end(); },
+  // malformed: header is not base64 JSON, no body
+  '/bad-header': (res) => { res.writeHead(402, { 'PAYMENT-REQUIRED': '%%%not-base64%%%' }); res.end(); },
+  // malformed header but a valid v1 body: falls back to the body
+  '/bad-header-v1-body': (res) => { res.writeHead(402, { 'Content-Type': 'application/json', 'PAYMENT-REQUIRED': b64('{"truncated":') }); res.end(JSON.stringify(v1Body('50000'))); },
+  // header decodes to JSON but has no accepts list
+  '/header-no-accepts': (res) => { res.writeHead(402, { 'PAYMENT-REQUIRED': b64({ x402Version: 2, error: 'nope' }) }); res.end(); },
+  '/bad-body': (res) => { res.writeHead(402, { 'Content-Type': 'application/json' }); res.end('<html>pay me</html>'); },
+  // an asset x402_pay cannot settle: listed, but unpriced
+  '/other-asset': (res) => { res.writeHead(402, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base', asset: '0x1111111111111111111111111111111111111111', payTo: PAY_TO, maxAmountRequired: '1000000000000000000' }, { scheme: 'exact', network: 'base', asset: USDC_BASE, payTo: PAY_TO, maxAmountRequired: '3000000' }] })); },
+};
+const merchant = http.createServer((req, res) => (routes[new URL(req.url, 'http://x').pathname] ?? ((r) => { r.writeHead(404); r.end(); }))(res));
+await new Promise((r) => merchant.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${merchant.address().port}`;
+const host = new URL(base).host;
+const ctx = { evaluate };
+const quote = (p) => quoteX402(ctx, { url: base + p });
+
+/* ---------- the shared parser ---------- */
+const parsed = await readPaymentRequired(new Response('', { status: 402, headers: { 'PAYMENT-REQUIRED': b64(v2Req()) } }));
+check('parser: v2 header', parsed?.x402Version === 2 && parsed.accepts[0].amount === '30000');
+const parsedV1 = await readPaymentRequired(new Response(JSON.stringify(v1Body()), { status: 402 }));
+check('parser: v1 body', parsedV1?.x402Version === 1 && parsedV1.accepts[0].maxAmountRequired === '20000');
+check('parser: neither readable -> null', (await readPaymentRequired(new Response('nope', { status: 402, headers: { 'PAYMENT-REQUIRED': '!!' } }))) === null);
+
+/* ---------- x402_quote over each variant ---------- */
+const free = await quote('/free');
+check('not paywalled: 200 passes through', free.paywalled === false && free.status === 200);
+
+const q1 = await quote('/v1');
+check('v1 body: price, network, pay-to', q1.paywalled && q1.x402_version === 1 && q1.options.length === 1 && q1.options[0].amount_usd === 0.02 && q1.options[0].amount_atomic === '20000' && q1.options[0].network === 'base-sepolia' && q1.options[0].pay_to === PAY_TO && q1.options[0].payable === true, JSON.stringify(q1.options[0]));
+check('v1 body: policy decision for the cheapest option', q1.policy?.decision === 'allow' && q1.policy.counterparty === host, q1.policy?.reasons?.join('; '));
+
+const q2 = await quote('/v2');
+check('v2 header: read from PAYMENT-REQUIRED (was ignored before 0.7.1)', q2.paywalled && q2.x402_version === 2 && q2.options[0]?.amount_usd === 0.03 && q2.options[0].network === 'eip155:8453' && q2.options[0].description === 'v2 weather', JSON.stringify(q2.options[0] ?? null));
+check('v2 header: policy decision present', q2.policy?.decision === 'allow');
+
+const qb = await quote('/both');
+check('both: the v2 header wins over the v1 body', qb.x402_version === 2 && qb.options.length === 1 && qb.options[0].amount_usd === 0.04, `$${qb.options[0]?.amount_usd}`);
+
+check('v2 header without x402Version reads as v2', (await quote('/v2-noversion')).x402_version === 2);
+
+const bad = await quote('/bad-header');
+check('malformed header, no body: paywalled, no options, explained', bad.paywalled && bad.options.length === 0 && bad.policy === null && /no readable payment requirements/.test(bad.error), bad.error);
+const fb = await quote('/bad-header-v1-body');
+check('malformed header with a valid v1 body: falls back to the body', fb.x402_version === 1 && fb.options[0]?.amount_usd === 0.05);
+check('header without accepts and no body: no options', (await quote('/header-no-accepts')).options.length === 0);
+check('non-JSON body: no options, no crash', (await quote('/bad-body')).options.length === 0);
+
+const oa = await quote('/other-asset');
+const unpriced = oa.options.find((o) => o.asset.startsWith('0x1111'));
+check('unsupported asset is listed but not priced as USD', unpriced?.amount_usd === null && unpriced.payable === false && unpriced.amount_atomic === '1000000000000000000');
+check('policy is decided on the cheapest priced option ($3 USDC)', oa.policy?.decision === 'needs_approval' && oa.options.find((o) => o.payable)?.amount_usd === 3, oa.policy?.reasons?.join('; '));
+
+/* ---------- x402_pay uses the same parser ---------- */
+const payBad = await payX402(ctx, { url: base + '/bad-header' });
+check('x402_pay: malformed requirements are blocked before any signing', payBad.status === 'blocked' && /no payment requirements/.test(payBad.reason), payBad.reason);
+const payOther = await payX402(ctx, { url: base + '/header-no-accepts' });
+check('x402_pay: header without accepts is blocked', payOther.status === 'blocked');
+
+/* ---------- the MCP tool is wired to the shared code ---------- */
+const client = new Client({ name: 'leeway-x402-test', version: '0.0.1' });
+await client.connect(new StdioClientTransport({ command: process.execPath, args: ['src/index.js'], env: process.env }));
+const viaTool = JSON.parse((await client.callTool({ name: 'x402_quote', arguments: { url: base + '/v2' } })).content[0].text);
+check('x402_quote tool reads the v2 header', viaTool.x402_version === 2 && viaTool.options[0]?.amount_usd === 0.03 && viaTool.policy?.decision === 'allow');
+await client.close();
+
+merchant.close();
+fs.rmSync(dir, { recursive: true, force: true });
+console.log(failed ? `\n${failed} check(s) failed` : '\nall x402 quote checks passed');
+process.exit(failed ? 1 : 0);
