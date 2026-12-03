@@ -4,7 +4,21 @@ Leeway has two products on one engine: **Leeway MCP** (a policy-guarded wallet f
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-## 0.6 · Control & Proof ✅
+Last updated 2026-12-03. This page gives order, not dates: "Now" is being built, "Next" follows it, "After 0.8" comes after that. Nothing below has a promised ship date.
+
+## Where we are
+
+| Area | State |
+|---|---|
+| Leeway MCP | 0.7.0 live on npm (`npx -y leeway-mcp`); the 0.7.1 fixes are in the repository and go to npm with the next release |
+| Leeway Guard | 0.3 in the code; the store update is pending |
+| Robinhood Chain | Read support in the server, merged to `main` |
+| Trust baseline | Private vulnerability reporting, a public threat model, OpenSSF Scorecard, provenance publishing, Dependabot |
+| $LEEWAY community tools | Holder rewards engine and page, hardened payout runner, provably fair contest draw |
+
+## Shipped ✅
+
+### 0.6 · Control & Proof ✅
 
 | Area | What | Status |
 |---|---|---|
@@ -12,49 +26,114 @@ Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 | Proof ledger | Append-only JSONL, SHA-256 hash chain, 30-day history, `verify_ledger`, cross-process lock | ✅ |
 | Allowance hygiene | `list_allowances` (REVOKE / REVIEW / OK), `revoke_allowance` through the normal execution gate | ✅ |
 | Guard 0.2 | Address-poisoning detector (look-alike recipients), local recipient memory | ✅ |
-| Tooling | 24 MCP tools; LF line endings for JS so checks pass on Windows | ✅ |
 
-## 0.7 · Delegation ✅
+### 0.7 · Delegation ✅
 
-Goal: fewer taps for the owner without giving up control.
+Goal: fewer taps for the owner without giving up control. Live on npm as `leeway-mcp` 0.7.0: `npx -y leeway-mcp`.
 
 | Area | What | Status |
 |---|---|---|
-| Spend grants | Time-boxed, scoped grants: the owner approves once "up to $X to counterparty Y for N hours"; matching spends pass without a new prompt, everything else still asks. Grants are revocable, stored with the ledger, visible in reports | ✅ |
-| Approval UX | Telegram approval message carries the simulation summary (what leaves, what arrives, risk) and offers Approve once / Approve as a 1-hour grant / Deny | ✅ |
-| Ledger performance | Daily index so evaluation does not re-read the full log | ✅ |
-| Guard 0.3 | Look-alike check on Permit / Permit2 spenders, EIP-5792 `wallet_sendCalls` batches analysed call by call, NFT `setApprovalForAll` verdicts | ✅ |
-| Owner console | `leeway-mcp doctor` (config, RPC, approval channel, ledger integrity) and a read-only local dashboard on the HTTP transport (limits, spend history, grants, pending approvals, ledger status), owner-token protected | ✅ |
+| Spend grants | Time-boxed, scoped grants: the owner approves once "up to $X to counterparty Y for N hours"; matching spends pass without a new prompt, everything else still asks. Grants never override a deny, never cover tokenized-stock buys, are revocable and recorded in the ledger | ✅ |
+| Approval UX | The Telegram approval message carries the simulation summary (what leaves, what arrives, risk) and offers Approve once / Approve + 1h grant / Deny | ✅ |
+| Ledger performance | Evaluation keeps an in-memory index and reads only what was appended since the last call | ✅ |
+| Owner console | `leeway-mcp doctor` (config, RPC, approval channel, ledger integrity) and a read-only local dashboard on the HTTP transport, protected by the owner token | ✅ |
 
-## Community · $LEEWAY 🔨
+### 0.7.1 · Fixes ✅ in the repository
 
-$LEEWAY is live on Pons (Robinhood Chain, chain ID 4663, contract `0x5be29ba60b02e87e50c50b7a75b28cba204ab986`, 1,000,000,000 supply, 18 decimals). The same principle as the product applies: every distribution is computed from public chain data by open-source code, so anyone can re-run it and get the same numbers.
+| Area | What | Status |
+|---|---|---|
+| x402 v2 | `x402_quote` reads v2 payment requirements from the `PAYMENT-REQUIRED` header and shares one parser with `x402_pay`; only USDC on Base / Base Sepolia is priced in USD, other assets are listed unpriced instead of guessed | ✅ |
+| Cross-process grant claims | Two Leeway processes sharing one ledger (stdio + HTTP) can no longer both spend the same grant | ✅ |
+| Token-scoped swap grants | A swap grant covers one sold token on one chain, not every swap | ✅ |
+| Docs accuracy | Tool examples and policy docs match what the code returns | ✅ |
 
-| Priority | Area | What | Status |
-|---|---|---|---|
-| P1 | Holder rewards engine | `community/rewards`: indexes `Transfer` logs from the public RPC, computes each holder's time-weighted average balance (TWAB) per epoch, so buying right before a snapshot earns almost nothing. Exclusions (Pons curve and pools, team, burn, contracts unless allowlisted), minimum balance, per-wallet cap with redistribution, exact rounding (amounts sum to the pool). Output JSON + CSV with a SHA-256 manifest, each epoch chained to the previous one | ✅ code, reviewed · waiting for pool + treasury |
-| P1 | Payout runner | Owner-run, dry run by default: checks the manifest and treasury balance, sends ERC-20 transfers one by one with a resume journal, so a crash never pays anyone twice | ✅ hardened after review |
-| P1 | First-tokens contest | Telegram entry bot (`/enter 0x…`, must be in @leewaymcp, one entry per account and wallet), commit of the entry list before the draw, winners picked from a future Robinhood Chain block hash: provably fair, reproducible with one command. Winners are paid by the same runner | 🔨 bot + draw built; review fixes in progress |
-| P1 | Rewards page | `leeway.icu/rewards.html`: how rewards work, eligibility checker by address, past epochs with manifest hashes, contest rules, timeline and winners | ✅ live, first epoch pending |
-| P1 | Independent review | A second agent re-implements the TWAB math and compares outputs; security review of the payout runner and the bot | ✅ math re-implemented: 0 diffs on chain data |
+Goes to npm with the next release; the homepage shows 0.7.0 until then (CI checks that site install claims match npm).
 
-Owner decisions before going live: reward pool per epoch and the wallet it comes from, epoch length, minimum balance, per-wallet cap, contest prize and number of winners, contest dates, legal wording (no purchase necessary for the contest, restricted regions).
+### Leeway Guard 0.3 ✅ in code · store update pending
 
-## 0.8 · On-chain enforcement 🧭
+Look-alike check on Permit / Permit2 spenders and typed-data recipients; EIP-5792 `wallet_sendCalls` batches decoded, simulated and judged call by call; NFT `setApprovalForAll` verdicts with the collection name. Offline unit tests run in CI.
+
+### Robinhood Chain read support ✅ merged to `main`
+
+Chain `robinhood` (chain ID 4663): balances, gas, `scan_token`, `swap_quote` (KyberSwap) and `simulate_tx` against the public RPC. Execution stays off unless the owner opts in with `LEEWAY_EXECUTION_CHAINS=robinhood`, like every mainnet. Known gaps are written in the changelog: no DefiLlama prices for the chain, and no GoPlus approval index, so `list_allowances` reads only the pairs passed. Tokens without third-party security data get a limited on-chain scan that is labelled as such and never scores.
+
+### Trust and security baseline ✅
+
+| Area | What | Status |
+|---|---|---|
+| Reporting | [SECURITY.md](../SECURITY.md): private reporting through GitHub or email, response targets, scope, safe harbour | ✅ |
+| Threat model | [docs/THREAT_MODEL.md](THREAT_MODEL.md): assets, trust boundaries, threats mapped to code, and the known limitations | ✅ |
+| Supply chain | Actions pinned by commit SHA, least-privilege workflow permissions, OpenSSF Scorecard workflow, npm publishing from a GitHub Release with provenance and an SBOM, Dependabot for npm and Actions | ✅ |
+| Dependencies | No known vulnerable dependencies in the lockfiles | ✅ |
+
+### Community · $LEEWAY ✅
+
+$LEEWAY is live on Pons (Robinhood Chain, chain ID 4663, contract `0x5be29ba60b02e87e50c50b7a75b28cba204ab986`). The same principle as the product applies: every distribution is computed from public chain data by open-source code, so anyone can re-run it and get the same numbers.
+
+| Area | What | Status |
+|---|---|---|
+| Holder rewards engine | `community/rewards`: time-weighted average balance per epoch from public `Transfer` logs, published exclusions, per-wallet cap, exact rounding, hash-chained epoch manifests | ✅ |
+| Independent re-implementation | A second, independent implementation of the rewards math: zero differences on chain data | ✅ |
+| Rewards page | `leeway.icu/rewards.html`: how rewards work, eligibility checker by address, past epochs with manifest hashes | ✅ |
+| Payout runner | Owner-run, dry run by default, manifest and treasury checks, resume journal so a crash never pays anyone twice; hardened after review | ✅ |
+| Provably fair contest | Entry list committed before the draw, winners derived from a future Robinhood Chain block hash, reproducible with one command | ✅ code |
+| Site honesty | Placeholder content removed, simulations labelled, install claims checked against npm in CI | ✅ |
+
+Reward pool, epoch length and contest parameters are owner decisions, announced before anything goes live.
+
+## Now 🔨
+
+### 0.7.2 · Security hardening of approval paths 🔨
+
+| Area | What | Status |
+|---|---|---|
+| Token allowances | A request that grants a token allowance always needs a human decision; no grant or automatic rule covers it | 🔨 |
+| Owner-signed approvals | Approvals are signed by the owner, so an agent running on the same machine cannot approve its own request | 🔨 |
+| Expiry | Approved requests expire if they are not used in time | 🔨 |
+
+Reports about approval paths go through [SECURITY.md](../SECURITY.md), never public issues.
+
+### Community and site 🔨
+
+| Area | What | Status |
+|---|---|---|
+| Activity seasons | Seasons with a public leaderboard. Points come only from things anyone can verify (holding over time, public GitHub contributions, channel membership, the survey). Dates, point values and prizes are announced before a season opens | 🔨 |
+| Community survey | A short survey that feeds what we build after 0.8 | 🔨 |
+| Site analytics | Private, privacy-first analytics from the web server's own logs: IPs shortened before writing, 30-day retention, no cookies, no tracking scripts | 🔨 |
+
+## Next 🧭
+
+### 0.8 · On-chain enforcement 🧭
+
+Today the server enforces its limits on itself ([threat model](THREAT_MODEL.md), limitation L1). 0.8 moves the most important limit, "at most X per period", onto the chain, so it holds even if the server or the agent key is compromised. Design and spike: `docs/design/0.8-onchain-limits.md` on the `spike/onchain-limits` branch.
 
 | Area | What |
 |---|---|
-| Session keys | ERC-4337 smart account with on-chain scoped session keys (spend caps, allowed targets, expiry), so limits hold even if the server is compromised |
-| Paymaster policy | Sponsored gas only for allowlisted targets |
-| Multi-chain execution | Mainnet chains opt-in per chain with separate limits |
+| Spend Permissions | Built on Coinbase Spend Permissions (`SpendPermissionManager`): an audited contract, verified as deployed on Base and Base Sepolia. Leeway does not write its own session-key module |
+| Owner signs once | The owner's own wallet holds the funds and signs one readable EIP-712 permission: token, `allowance`, `period`, `start`, `end`. The agent key is only the spender, never an owner of the funded wallet |
+| Enforced by the contract | The contract refuses anything above the allowance in a period, before `start`, after `end`, or after the owner revokes |
+| Amount first | The first release enforces the amount per period. Recipient pinning on chain follows once the audited SpendRouter is deployed. All off-chain policy (per-tx limit, velocity, counterparty budgets, approvals, ledger) keeps running on top |
+| Safe rollout | Ships behind a flag, off by default. With the flag on and no valid permission, spends are refused, never routed around it |
 
-## 0.9 · Ecosystem 🧭
+### Tokenized Robinhood stocks 🧭
+
+Research is done ([docs/research/robinhood-chain-equities.md](research/robinhood-chain-equities.md)). The equities tools gain Robinhood stock tokens on Robinhood Chain:
 
 | Area | What |
 |---|---|
-| Distribution | npm publish, official MCP registry, Smithery |
-| Audit | External security audit #1 of the policy engine, execution gate and Guard |
-| Integrations | Approval webhooks templates (email, Slack, Discord), x402 merchant allowlist presets |
+| Registry | Entries generated from the issuer's on-chain factory, starting with TSLA, AAPL, NVDA, SPY and MSFT; no address enters without an on-chain read |
+| Prices | Chainlink reference feeds read on chain, adjusted by each token's `uiMultiplier()` for splits and dividends |
+| Parity Guard | The existing guardrails (market hours, Parity Guard, position caps) extended to these tokens, failing closed on a stale feed or a paused token |
+| Execution | Stays opt-in per chain, as on every mainnet |
+
+## After 0.8 🧭
+
+| Area | What |
+|---|---|
+| One-click installs | Install links for Cursor and VS Code, a Claude Desktop bundle |
+| Listings | Official MCP Registry and Smithery |
+| External audit | First external security audit of the policy engine, execution gate and Guard (so far reviewed internally and by independent agents, threat model L13) |
+| Approval webhook templates | Ready-made email, Slack and Discord templates on top of the existing HMAC-signed approval webhooks |
 
 ## Principles
 
