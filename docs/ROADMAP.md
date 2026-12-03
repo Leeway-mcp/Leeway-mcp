@@ -99,6 +99,7 @@ Reports about approval paths go through [SECURITY.md](../SECURITY.md), never pub
 |---|---|---|
 | Activity seasons | Seasons with a public leaderboard. Points come only from things anyone can verify (holding over time, public GitHub contributions, channel membership, the survey). Dates, point values and prizes are announced before a season opens | 🔨 |
 | Community survey | A short survey that feeds what we build after 0.8 | 🔨 |
+| Token burns | 29,227,136 $LEEWAY (2.92% of supply) sent to `0x…dEaD` in six on-chain transfers so far; a live ledger on [leeway.icu/#burns](https://leeway.icu/#burns) reads them from Robinhood Chain. More burns are planned | 🔨 |
 | Site analytics | Private, privacy-first analytics from the web server's own logs: IPs shortened before writing, 30-day retention, no cookies, no tracking scripts | 🔨 |
 
 ## Next 🧭
