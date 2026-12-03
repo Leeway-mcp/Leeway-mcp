@@ -1,0 +1,38 @@
+{
+  "_README": "See community/rewards/README.md. Every value marked PLACEHOLDER must be decided by the owner before a real epoch is computed or paid.",
+  "token": "0x5be29ba60b02e87e50c50b7a75b28cba204ab986",
+  "symbol": "LEEWAY",
+  "chainId": 4663,
+  "rpc": "https://rpc.mainnet.chain.robinhood.com",
+  "deployBlock": 129188988,
+  "decimals": 18,
+  "confirmations": 1200,
+  "epochs": [
+    {
+      "id": "1",
+      "_status": "PLACEHOLDER: window and pool are examples only, not a commitment",
+      "start": "2026-12-04T00:00:00Z",
+      "end": "2026-12-11T00:00:00Z",
+      "poolTokens": "1000000"
+    },
+    {
+      "id": "2",
+      "_status": "PLACEHOLDER: window and pool are examples only, not a commitment",
+      "start": "2026-12-11T00:00:00Z",
+      "end": "2026-12-18T00:00:00Z",
+      "poolTokens": "1000000"
+    }
+  ],
+  "minTwabTokens": "1000",
+  "maxShareBps": 500,
+  "excludeContracts": true,
+  "treatDelegatedAsContract": false,
+  "includeContracts": [],
+  "exclude": [
+    { "address": "0x0000000000000000000000000000000000000000", "reason": "zero address (mint source / burn sink)" },
+    { "address": "0x000000000000000000000000000000000000dEaD", "reason": "burn address" },
+    { "address": "0x5be29ba60b02e87e50c50b7a75b28cba204ab986", "reason": "the token contract itself" },
+    { "address": "0x8366a39cc670b4001a1121b8f6a443a643e40951", "reason": "Pons curve/pool (auto-detected, owner to confirm)" }
+  ],
+  "_excludeTodo": "TODO(owner): add team / treasury / market-maker wallets here with a reason each."
+}
