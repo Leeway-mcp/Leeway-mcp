@@ -224,11 +224,39 @@
       <section id="quickstart" class="doc-sec">
         <h2>Quick start</h2>
         <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 16 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
-        <h3>Option A · npm <span class="fade">(recommended)</span></h3>
-        <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
-<pre><code>npx -y leeway-mcp</code></pre></div>
-        <div class="callout"><b>Not on npm yet</b> The <code>leeway-mcp</code> package is about to be published. Until it is, <code>npx -y leeway-mcp</code> will fail: use Option B, which works today.</div>
-        <h3>Option B · from source <span class="fade">(works today)</span></h3>
+        <h3>Option A · one click <span class="fade">(recommended)</span></h3>
+        <p>Pick your client. Every option runs <a href="https://www.npmjs.com/package/leeway-mcp" target="_blank" rel="noopener">the npm package</a> (<code>npx -y leeway-mcp</code>) and starts read-only; see <a href="#config">Configuration</a> to turn signing on.</p>
+        <div class="ib" data-install>
+          <div class="ib__tabs" role="tablist" aria-label="Install Leeway in">
+            <button type="button" role="tab" id="qs-t-cursor" aria-controls="qs-p-cursor" aria-selected="true" class="ib__tab is-on" data-ib-tab="cursor">Cursor</button>
+            <button type="button" role="tab" id="qs-t-vscode" aria-controls="qs-p-vscode" aria-selected="false" tabindex="-1" class="ib__tab" data-ib-tab="vscode">VS Code</button>
+            <button type="button" role="tab" id="qs-t-code" aria-controls="qs-p-code" aria-selected="false" tabindex="-1" class="ib__tab" data-ib-tab="code">Claude Code</button>
+            <button type="button" role="tab" id="qs-t-desktop" aria-controls="qs-p-desktop" aria-selected="false" tabindex="-1" class="ib__tab" data-ib-tab="desktop">Claude Desktop</button>
+          </div>
+          <div class="ib__panel is-on" id="qs-p-cursor" role="tabpanel" aria-labelledby="qs-t-cursor" data-ib-panel="cursor">
+            <a class="ib__badge" data-install-link="cursor" href="cursor://anysphere.cursor-deeplink/mcp/install?name=leeway&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9FWEVDVVRJT04iOiJvZmYiLCJMRUVXQVlfREFJTFlfTElNSVRfVVNEIjoiNTAiLCJMRUVXQVlfUEVSX1RYX0xJTUlUX1VTRCI6IjI1In19"><img src="assets/badges/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" width="126" height="28" /></a>
+            <p class="ib__note">Opens Cursor with Leeway filled in: <code>npx -y leeway-mcp</code>, read-only (<code>LEEWAY_EXECUTION=off</code>), $50/day and $25/tx limits ready for when you turn signing on.</p>
+          </div>
+          <div class="ib__panel" id="qs-p-vscode" role="tabpanel" aria-labelledby="qs-t-vscode" data-ib-panel="vscode" hidden>
+            <div class="ib__row">
+              <a class="ib__btn ib__btn--gold" data-install-link="vscode" href="vscode:mcp/install?%7B%22name%22%3A%22leeway%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22leeway-mcp%22%5D%2C%22env%22%3A%7B%22LEEWAY_EXECUTION%22%3A%22off%22%2C%22LEEWAY_DAILY_LIMIT_USD%22%3A%2250%22%2C%22LEEWAY_PER_TX_LIMIT_USD%22%3A%2225%22%7D%7D">Install in VS Code <i>↗</i></a>
+              <a class="ib__btn" data-install-link="vscode-insiders" href="vscode-insiders:mcp/install?%7B%22name%22%3A%22leeway%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22leeway-mcp%22%5D%2C%22env%22%3A%7B%22LEEWAY_EXECUTION%22%3A%22off%22%2C%22LEEWAY_DAILY_LIMIT_USD%22%3A%2250%22%2C%22LEEWAY_PER_TX_LIMIT_USD%22%3A%2225%22%7D%7D">VS Code Insiders <i>↗</i></a>
+            </div>
+            <p class="ib__note">VS Code shows the server first; confirm to add it to your MCP servers. Same read-only defaults as Cursor.</p>
+          </div>
+          <div class="ib__panel" id="qs-p-code" role="tabpanel" aria-labelledby="qs-t-code" data-ib-panel="code" hidden>
+            <div class="ib__cmd"><code>claude mcp add leeway -- npx -y leeway-mcp</code><button type="button" class="ib__copy" data-ib-copy="claude mcp add leeway -- npx -y leeway-mcp" aria-label="Copy Claude Code command">Copy</button></div>
+            <p class="ib__note">Read-only: <code>claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp</code>. Check with <code>claude mcp list</code> or <code>/mcp</code>.</p>
+          </div>
+          <div class="ib__panel" id="qs-p-desktop" role="tabpanel" aria-labelledby="qs-t-desktop" data-ib-panel="desktop" hidden>
+            <div class="ib__row">
+              <span class="ib__btn ib__btn--soon" data-install-link="mcpb" aria-disabled="true">Leeway.mcpb <em>coming with the next release</em></span>
+            </div>
+            <p class="ib__note">A one-click bundle: double-click to install, set limits and Telegram in a form. Until it ships, Settings → Developer → Edit Config and paste the block from <a href="#clients">Client setup</a>.</p>
+          </div>
+        </div>
+
+        <h3>Option B · from source</h3>
         <div class="code"><div class="code__bar"><em>terminal · one line</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code>git clone https://github.com/Leeway-mcp/Leeway-mcp &amp;&amp; cd Leeway-mcp/server &amp;&amp; npm install &amp;&amp; node src/index.js</code></pre></div>
         <p>Step by step, with the test suite:</p>
@@ -257,7 +285,7 @@ node test/execution.js</code></pre></div>
 
       <section id="clients" class="doc-sec">
         <h2>Client setup</h2>
-        <p>From source (works today), use the <strong>absolute path</strong> to <code>server/src/index.js</code>, as below. Once Leeway is published to npm, you can replace <code>"command": "node", "args": ["…/index.js"]</code> with <code>"command": "npx", "args": ["-y", "leeway-mcp"]</code>.</p>
+        <p>The one-click options in <a href="#quickstart">Quick start</a> write this for you. By hand from source, use the <strong>absolute path</strong> to <code>server/src/index.js</code>, as below; from npm, replace <code>"command": "node", "args": ["…/index.js"]</code> with <code>"command": "npx", "args": ["-y", "leeway-mcp"]</code>.</p>
         <div class="tabs" data-tabs>
           <div class="tabs__head" role="tablist">
             <button role="tab" class="is-on" data-tab="desktop">Claude Desktop</button>
@@ -695,7 +723,7 @@ node test/execution.js</code></pre></div>
         <table class="params"><thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
           <tr><td><code>LEEWAY_AGENT_KEY</code></td><td>(unset)</td><td>Agent wallet private key (0x + 64 hex). Overrides the key file</td></tr>
           <tr><td><code>LEEWAY_AGENT_KEY_FILE</code></td><td>~/.leeway-mcp/agent-key.json</td><td>Key file created by <code>init-wallet</code> (mode 600)</td></tr>
-          <tr><td><code>LEEWAY_EXECUTION</code></td><td>on</td><td><code>off</code> disables every execution tool</td></tr>
+          <tr><td><code>LEEWAY_EXECUTION</code></td><td>on</td><td><code>off</code> (or <code>false</code>) disables every execution tool</td></tr>
           <tr><td><code>LEEWAY_EXECUTION_CHAINS</code></td><td>base-sepolia</td><td>Comma-separated chains where the agent may sign. Mainnets are opt-in</td></tr>
           <tr><td><code>LEEWAY_APPROVALS</code></td><td>~/.leeway-mcp/approvals.json</td><td>Where approval requests are stored</td></tr>
           <tr><td><code>LEEWAY_APPROVAL_TTL_MIN</code></td><td>15</td><td>Minutes before an undecided request expires</td></tr>
@@ -1112,5 +1140,6 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
   <div class="lightbox" id="lightbox" hidden><img alt="" /></div>
   <script type="module" src="js/docs.js"></script>
   <script type="module" src="js/cursor.js"></script>
+  <script type="module" src="js/install.js"></script>
 </body>
 </html>

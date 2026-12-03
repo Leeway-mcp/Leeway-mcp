@@ -1,7 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Leeway-mcp/leeway-mcp",
+  "title": "Leeway",
   "description": "Policy-guarded on-chain tools for AI agents: risk scans, guarded swaps, tx simulation, x402.",
+  "websiteUrl": "https://leeway.icu/",
   "repository": {
     "url": "https://github.com/Leeway-mcp/Leeway-mcp",
     "source": "github"
@@ -40,6 +42,13 @@
         {
           "name": "LEEWAY_ALLOWLIST",
           "description": "Comma-separated merchants/protocols allowed above the micro allowance",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "LEEWAY_EXECUTION",
+          "description": "on (default) or off: off disables every signing tool (read-only)",
           "isRequired": false,
           "format": "string",
           "isSecret": false

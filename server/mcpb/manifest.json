@@ -1,0 +1,112 @@
+{
+  "$schema": "https://raw.githubusercontent.com/modelcontextprotocol/mcpb/main/dist/mcpb-manifest-v0.3.schema.json",
+  "manifest_version": "0.3",
+  "name": "leeway",
+  "display_name": "Leeway",
+  "version": "0.7.1",
+  "description": "Policy-guarded on-chain tools for AI agents: risk scans, guarded swaps, tx simulation, x402 payments.",
+  "long_description": "Leeway gives Claude safe, policy-guarded access to on-chain value. Read-only tools (prices, gas, balances, token risk scans, address reputation, swap quotes, transaction simulation, policy checks, tokenized-stock quotes) work with no keys and no wallet.\n\nSigning is **off by default** in this bundle. Turn on *Allow signing* to let the agent send transactions, swap and pay x402 invoices: every spend is simulated first, checked by limits enforced in code (per-transaction limit, daily budget, hard cap, allowlist) and parked for your approval in Telegram when it matters. The agent signs only on the chains you list (default: Base Sepolia testnet), and the private key never reaches the model.\n\nCreate the agent wallet once with `npx -y leeway-mcp init-wallet`; the key stays in `~/.leeway-mcp` on this machine.",
+  "author": {
+    "name": "Leeway",
+    "url": "https://leeway.icu/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Leeway-mcp/Leeway-mcp.git"
+  },
+  "homepage": "https://leeway.icu/",
+  "documentation": "https://leeway.icu/docs.html",
+  "support": "https://github.com/Leeway-mcp/Leeway-mcp/issues",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/src/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/src/index.js"],
+      "env": {
+        "LEEWAY_EXECUTION": "${user_config.allow_signing}",
+        "LEEWAY_EXECUTION_CHAINS": "${user_config.execution_chains}",
+        "LEEWAY_DAILY_LIMIT_USD": "${user_config.daily_limit_usd}",
+        "LEEWAY_PER_TX_LIMIT_USD": "${user_config.per_tx_limit_usd}",
+        "LEEWAY_HARD_CAP_USD": "${user_config.hard_cap_usd}",
+        "LEEWAY_ALLOWLIST": "${user_config.allowlist}",
+        "LEEWAY_TELEGRAM_BOT_TOKEN": "${user_config.telegram_bot_token}",
+        "LEEWAY_TELEGRAM_CHAT_ID": "${user_config.telegram_chat_id}"
+      }
+    }
+  },
+  "tools": [],
+  "keywords": ["mcp", "crypto", "wallet", "defi", "x402", "security", "simulation", "swap", "telegram", "human-in-the-loop"],
+  "license": "MIT",
+  "privacy_policies": ["https://leeway.icu/privacy.html"],
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": {
+      "node": ">=18.17.0"
+    }
+  },
+  "user_config": {
+    "allow_signing": {
+      "type": "boolean",
+      "title": "Allow signing",
+      "description": "Off: read-only, no tool can sign. On: execution tools may sign on the chains below, inside your limits. Needs an agent wallet (npx -y leeway-mcp init-wallet).",
+      "default": false,
+      "required": false
+    },
+    "execution_chains": {
+      "type": "string",
+      "title": "Execution chains",
+      "description": "Comma-separated chains where the agent may sign when signing is on. Keep base-sepolia (testnet) until your limits are proven.",
+      "default": "base-sepolia",
+      "required": false
+    },
+    "daily_limit_usd": {
+      "type": "number",
+      "title": "Daily limit (USD)",
+      "description": "Total the agent may spend per day before every spend needs your approval.",
+      "default": 50,
+      "min": 0,
+      "required": false
+    },
+    "per_tx_limit_usd": {
+      "type": "number",
+      "title": "Per-transaction limit (USD)",
+      "description": "Spends above this need your approval.",
+      "default": 25,
+      "min": 0,
+      "required": false
+    },
+    "hard_cap_usd": {
+      "type": "number",
+      "title": "Hard cap (USD)",
+      "description": "Anything above this is denied outright, even with approval.",
+      "default": 500,
+      "min": 0,
+      "required": false
+    },
+    "allowlist": {
+      "type": "string",
+      "title": "Allowlist",
+      "description": "Optional. Comma-separated merchants or protocols allowed above the micro allowance, e.g. uniswap,aave,kyberswap. Empty: no allowlist.",
+      "default": "",
+      "required": false
+    },
+    "telegram_bot_token": {
+      "type": "string",
+      "title": "Telegram bot token",
+      "description": "Optional. Token from @BotFather to approve parked spends from your phone.",
+      "default": "",
+      "sensitive": true,
+      "required": false
+    },
+    "telegram_chat_id": {
+      "type": "string",
+      "title": "Telegram chat id",
+      "description": "Optional. Your chat id; only this chat can approve.",
+      "default": "",
+      "sensitive": true,
+      "required": false
+    }
+  }
+}

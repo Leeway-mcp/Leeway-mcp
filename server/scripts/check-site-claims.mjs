@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Checks that what the site promises about installing Leeway is true on the npm registry:
 //   1. the package named in every `npx -y <name>` snippet on the site exists on npm and is not a placeholder;
-//   2. the version the homepage shows as "latest release" is published on npm.
+//   2. the version the homepage shows as "latest release" is published on npm;
+//   3. every downloadable bundle the site links to (a .mcpb or a GitHub release asset) really exists.
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -42,6 +43,16 @@ for (const n of names) {
 const main = registry['leeway-mcp'];
 check('homepage shows a "latest release" version', Boolean(shown), shown ? `v${shown}` : 'pattern not found');
 if (shown && main?.versions) check(`homepage v${shown} is published on npm`, Boolean(main.versions[shown]), `npm latest ${main['dist-tags']?.latest}`);
+
+// The Claude Desktop bundle button must never point at a file that is not on GitHub yet.
+const assets = new Set();
+for (const [, html] of pages) for (const m of html.matchAll(/href="([^"]+)"/g)) if (/\.mcpb(?:[?#]|$)|\/releases\/(?:latest\/)?download\//.test(m[1])) assets.add(m[1].replace(/&amp;/g, '&'));
+if (!assets.size) console.log('- no downloadable bundle linked yet (the .mcpb button says "coming with the next release")');
+for (const u of assets) {
+  let status = 0;
+  try { status = (await fetch(u, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(15000) })).status; } catch (e) { status = e.name; }
+  check(`download exists: ${u}`, status === 200, `HTTP ${status}`);
+}
 
 console.log(failed ? `\n${failed} site claim(s) do not match npm` : '\nsite claims match npm');
 process.exitCode = failed ? 1 : 0;

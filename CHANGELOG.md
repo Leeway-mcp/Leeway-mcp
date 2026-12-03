@@ -3,6 +3,10 @@
 ## Server
 
 ### Unreleased
+- One-click install: "Add to Cursor" deeplink, VS Code / VS Code Insiders install links and a copyable `claude mcp add leeway -- npx -y leeway-mcp` on the site (index `#install`, docs quick start) and in the README, all read-only by default (`LEEWAY_EXECUTION=off`)
+- Claude Desktop MCP Bundle: `server/mcpb/manifest.json` (MCPB spec 0.3, settings form for signing, chains, limits, allowlist and Telegram, token and chat id stored as sensitive) and `server/scripts/build-mcpb.mjs` (`npm run build:mcpb`), validated and packed with the official `@anthropic-ai/mcpb@2.1.2` CLI. The npm publish workflow attaches `leeway-<version>.mcpb` to each server release
+- `LEEWAY_EXECUTION` also accepts `false` / `0` / `no` as off (what an MCP Bundle boolean sends)
+- `server.json`: `title`, `websiteUrl`, `LEEWAY_EXECUTION`; owner steps for the MCP Registry and Smithery in `docs/REGISTRY.md`. `check-site-claims` also fails on a `.mcpb` or release-asset link that does not exist
 - Robinhood Chain (mainnet, chain id 4663, gas in ETH) as chain `robinhood`: `get_balance`, `get_gas`, `scan_token` (GoPlus covers 4663), `swap_quote` (KyberSwap), `simulate_tx` (`eth_simulateV1` works on Robinhood's public RPC `https://rpc.mainnet.chain.robinhood.com`), explorer links to Blockscout. WETH is curated. Execution stays off unless the owner opts in with `LEEWAY_EXECUTION_CHAINS=robinhood`, like every mainnet
 - Honest gaps: DefiLlama has no price index for Robinhood Chain tokens (ERC-20 prices come from CoinGecko platform `robinhood` only, native ETH as before); the GoPlus approval index does not cover 4663, so `list_allowances` says `not supported on robinhood: …` and reads only the `pairs` passed
 - `scan_token` without GoPlus data (any chain) now returns a limited on-chain scan instead of a bare `unknown`: bytecode present, ERC-20 metadata, totalSupply, `owner()`, EIP-1967 implementation / beacon / admin slots. It is labelled `limited: true`, never scores (`risk_score: null`) and lists what it did not check

@@ -22,7 +22,8 @@ export const accountMode = (env.LEEWAY_ACCOUNT || 'eoa').toLowerCase() === 'smar
 
 // Execution is opt-in per chain. Default: Base Sepolia testnet only. Mainnet needs an explicit list.
 export const execution = {
-  enabled: (env.LEEWAY_EXECUTION ?? 'on') !== 'off',
+  // `off` (or `false`/`0`/`no`, as an MCP Bundle boolean toggle sends) disables every signing tool.
+  enabled: !['off', 'false', '0', 'no'].includes(String(env.LEEWAY_EXECUTION ?? 'on').trim().toLowerCase()),
   chains: list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => CHAINS[c]),
 };
 
