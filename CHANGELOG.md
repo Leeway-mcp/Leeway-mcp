@@ -2,6 +2,24 @@
 
 ## Server
 
+### 0.7.4 · Security
+Upgrade recommended for everyone, in particular in smart account mode (`LEEWAY_ACCOUNT=smart`) and with an owner key. Details will be published in a security advisory.
+
+Found by an internal red-team review:
+- **The agent's own account is off limits.** A transaction aimed at the agent's own smart account, its owner key, the ERC-4337 EntryPoint, the account factory or the account implementation could change who controls the account. `send_transaction` now refuses these outright, with a clear reason; the owner manages the account directly. Plain value transfers to the agent's own addresses still work. `simulate_tx` flags a call to the sender's own account, and an owner or code change by it is `DO_NOT_SIGN`
+- **Operator and delegation rights count as allowances.** Beyond ERC-20/721/1155 approvals and permits, rights that let someone else move, pull or borrow against the wallet's assets (token operators, credit delegation, lending-market and vault authorizations, relayer approvals, ERC-6909 operators and allowances, NFT-position permits) now always need owner approval; no micro-allowance or spend grant covers them. Revoking them still passes
+- **Stricter calldata checks.** Approval-type calldata that is truncated or malformed counts as a grant (owner approval), and calls inside a contract's own multicall are checked too, so tokens that emit no events cannot hide an approval
+- **Swaps are checked more strictly.** A route may only call KyberSwap's router (pinned per chain); the exact router approve must match token, spender and amount; a swap whose simulation could not be traced or raised warnings is never `OK_TO_SWAP` and needs a human; `execute_swap` applies the quote's real verdict and checks the rebuilt route as strictly as the approved one
+- **Approvals are single-use for good.** Using an approval is now recorded in the hash-chained ledger before anything is signed, and an approval with such a record is refused in any process, whatever the approvals file says. The ledger then shows these records next to spends (they never count against limits), and `approval_status` / `list_approvals` show `used` and `used_at`. A `deny` (deny list, flagged counterparty, hard cap) now holds even when an approval is presented
+- **Reputation fails closed.** When GoPlus is down, rate-limited (it answers HTTP 200 with an error code) or returns a malformed answer, reputation is treated as unknown instead of clean: transactions, x402 payments and `policy_check` need a human and no grant covers them, `simulate_tx` is not `SAFE_TO_SIGN`, `check_address` returns `flagged: null` with a note, `scan_token` returns a limited on-chain scan without a score, and `list_allowances` never rates such a spender OK
+
+Hardening:
+- Numeric settings are validated at start: a limit, velocity limit, approval TTL / use window or grant cap that is not a valid number in range stops the server and every CLI command with a message naming it (`doctor` still runs and lists it), instead of silently disabling the check. Empty values count as unset
+- `LEEWAY_APPROVAL_USE_MIN` defaults to 15 minutes and is capped at 60; it no longer inherits `LEEWAY_APPROVAL_TTL_MIN`. `LEEWAY_APPROVAL_TTL_MIN` is capped at 1440, `LEEWAY_GRANT_MAX_HOURS` at 720
+- A failed broadcast returns `{ status: "failed", reason }` instead of a raw error (an approval used for it stays used, since the transaction may have reached the network); the `pending_approval` hint mentions the admin endpoint only when it can approve
+- Threat model: new rows for the agent's own account, reputation and configuration, and a note on the system-clock dependency (L14)
+- Tests: `test/security-074.js` (offline unit reproductions with failing-first checks) and `test/redteam.js` (64 variations driven through the MCP interface against a local chain stub that refuses every broadcast: `test/fixtures/chain-stub.mjs`)
+
 ### 0.7.3 · Robinhood stocks, one-click installs
 - One-click install: "Add to Cursor" deeplink, VS Code / VS Code Insiders install links and a copyable `claude mcp add leeway -- npx -y leeway-mcp` on the site (index `#install`, docs quick start) and in the README, all read-only by default (`LEEWAY_EXECUTION=off`)
 - Claude Desktop MCP Bundle: `server/mcpb/manifest.json` (MCPB spec 0.3, settings form for signing, chains, limits, allowlist and Telegram, token and chat id stored as sensitive) and `server/scripts/build-mcpb.mjs` (`npm run build:mcpb`), validated and packed with the official `@anthropic-ai/mcpb@2.1.2` CLI. The npm publish workflow attaches `leeway-<version>.mcpb` to each server release

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { CHAINS } from './data.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
+import { numEnv } from './config.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
@@ -25,19 +26,24 @@ const budgets = (v) => Object.fromEntries((v ? v.split(',').map((x) => x.trim().
   return [normCounterparty(p.slice(0, i)), i > 0 ? Number(p.slice(i + 1)) : NaN];
 }).filter(([k, n]) => k && Number.isFinite(n) && n >= 0));
 
+// Numeric limits are validated (config.js): an invalid value refuses to start the server, and falls back to
+// the most restrictive value (0) for any code that imports this module directly.
+const usd = (name, def) => numEnv(name, def, { min: 0, failClosed: 0 });
+const dailyLimitUsd = usd('LEEWAY_DAILY_LIMIT_USD', 50);
 export const policy = {
-  dailyLimitUsd: Number(env.LEEWAY_DAILY_LIMIT_USD ?? 50),
-  perTxLimitUsd: Number(env.LEEWAY_PER_TX_LIMIT_USD ?? 25),
-  hardCapUsd: Number(env.LEEWAY_HARD_CAP_USD ?? 500),
-  microAllowanceUsd: Number(env.LEEWAY_MICRO_ALLOWANCE_USD ?? 1),
-  maxTxPerHour: Number(env.LEEWAY_MAX_TX_PER_HOUR ?? 20),
-  maxMicroPerHour: Number(env.LEEWAY_MAX_MICRO_PER_HOUR ?? 10),
+  dailyLimitUsd,
+  perTxLimitUsd: usd('LEEWAY_PER_TX_LIMIT_USD', 25),
+  hardCapUsd: usd('LEEWAY_HARD_CAP_USD', 500),
+  microAllowanceUsd: usd('LEEWAY_MICRO_ALLOWANCE_USD', 1),
+  maxTxPerHour: numEnv('LEEWAY_MAX_TX_PER_HOUR', 20, { min: 0, failClosed: 0 }),
+  maxMicroPerHour: numEnv('LEEWAY_MAX_MICRO_PER_HOUR', 10, { min: 0, failClosed: 0 }),
   counterpartyLimits: budgets(env.LEEWAY_COUNTERPARTY_LIMITS),
   allowlist: list(env.LEEWAY_ALLOWLIST),
   denylist: list(env.LEEWAY_DENYLIST),
   requireApproval: (env.LEEWAY_REQUIRE_APPROVAL ?? 'true') !== 'false',
-  grantMaxHours: Number(env.LEEWAY_GRANT_MAX_HOURS ?? 24),
-  grantMaxUsd: Number(env.LEEWAY_GRANT_MAX_USD ?? env.LEEWAY_DAILY_LIMIT_USD ?? 50),
+  // grants: at most 30 days; an invalid value allows no grant at all
+  grantMaxHours: numEnv('LEEWAY_GRANT_MAX_HOURS', 24, { min: 0, max: 720, minExclusive: true, failClosed: 0 }),
+  grantMaxUsd: usd('LEEWAY_GRANT_MAX_USD', dailyLimitUsd),
 };
 
 // Proof ledger: an append-only JSONL file, one spend per line, each line hash-chained to the one
@@ -78,11 +84,13 @@ function withLock(fn, lock = logFile + '.lock') {
 // or another process), so evaluate() costs O(new lines). A shrunk file, a changed mtime at the same
 // size or a changed last line means the file was rewritten: start over. verifyLedger() always reads it all.
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map() });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), consumed: new Set() });
 function ingest(c, line) {
   c.lines++; c.lastLine = line;
   let e = null;
   try { e = JSON.parse(line); } catch { return; }
+  // a used owner approval (see markApprovalUsed): not a spend, never counted against limits
+  if (e?.kind === 'approval_used' && typeof e.approval === 'string') { c.consumed.add(e.approval); c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number') return;
   c.valid++; c.last = e;
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
@@ -112,16 +120,40 @@ function sync() {
   } finally { fs.closeSync(fd); }
 }
 
-// Appends one entry as a single line. Callers hold the lock.
-function append({ at, valueUsd, counterparty, memo, grant }) {
+// Appends one entry as a single line, chained to the last one. Callers hold the lock.
+function appendEntry(body) {
   const c = sync();
   const last = c.lines ? JSON.parse(c.lastLine) : null;
-  const entry = { seq: (last?.seq ?? 0) + 1, at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), prev: last?.hash ?? GENESIS };
+  const entry = { seq: (last?.seq ?? 0) + 1, ...body, prev: last?.hash ?? GENESIS };
   entry.hash = hashOf(entry);
   fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
   sync();
   return entry;
 }
+function append({ at, valueUsd, counterparty, memo, grant }) {
+  return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }) });
+}
+
+/**
+ * Records that owner approval `id` is being used, in the hash-chained ledger, under the ledger lock, before
+ * anything is signed. An approval is single-use for good: once its entry exists this refuses it again,
+ * whatever approvals.json says (a flag set back to unused, a fresh process). It also refuses while the
+ * ledger fails verification, so the entry cannot be edited out without stopping every approval.
+ * @returns {string|null} null when recorded, otherwise why the approval may not be used
+ */
+export function markApprovalUsed(id, paramsHash, now = Date.now()) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const v = verifyLedger();
+    if (!v.ok) return `the spend ledger fails verification (${v.error}, entry ${v.firstBadSeq}): approvals are refused until the owner checks ${v.file}`;
+    if (sync().consumed.has(String(id))) return `approval ${id} was already used`;
+    const at = new Date(now).toISOString();
+    appendEntry({ at, day: dayOf(at), kind: 'approval_used', approval: String(id), paramsHash: String(paramsHash) });
+    return null;
+  });
+}
+/** True when the ledger records approval `id` as used. */
+export const approvalUsedInLedger = (id) => readLog().consumed.has(String(id));
 
 // Today's entries from a pre-0.6 ledger.json, imported once into an empty log.
 function legacyEntries() {
@@ -165,7 +197,7 @@ function stateAt(c, now, claims = readClaims()) {
  * id and `coveredReasons` what it waived.
  * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[], remainingTodayUsd: number, counterparty: string, lastHour: {transactions: number, microPayments: number}, grantScope?: string, grant?: string, coveredReasons?: string[]}}
  */
-export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = false, grants = true, grantScope = '', parties = [], now = Date.now() }) {
+export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], now = Date.now() }) {
   const c = readLog();
   const l = stateAt(c, now);
   const remaining = Math.max(0, policy.dailyLimitUsd - l.spentUsd);
@@ -201,12 +233,14 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
       if (decision === 'allow' && policy.requireApproval && valueUsd > policy.microAllowanceUsd) ask('owner requires approval for non-micro spends');
     }
   }
+  // reputation that could not be read is unknown, not clean: a human decides, and no grant waives it
+  if (reputationUnavailable) ask('counterparty reputation unavailable (reputation service down or rate-limited): treated as unknown');
   if (decision === 'allow' && !reasons.length) reasons.push('within all limits');
   const scope = String(grantScope || '').toLowerCase();
   const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(scope && { grantScope: scope }) };
   // deny is sticky above, so needs_approval here only ever carries approval-type reasons
   // (per-tx limit, daily budget, owner approval, velocity, counterparty budget): those a grant may waive
-  const g = decision === 'needs_approval' && grants && who && valueUsd > 0 ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now) : null;
+  const g = decision === 'needs_approval' && grants && !reputationUnavailable && who && valueUsd > 0 ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now) : null;
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
   return { decision, reasons, ...base };
 }

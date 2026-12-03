@@ -80,13 +80,21 @@ export function formatUnits(v, decimals = 18) {
 }
 
 /* ---------- risk (GoPlus Security, free public endpoint) ---------- */
+// GoPlus answers errors, including its rate limit, with HTTP 200 and a code other than 1 (4029 "too many
+// requests"). Those, and malformed answers, throw: callers treat that as "reputation unavailable", never as
+// "not flagged". tokenSecurity returns null only when GoPlus answered and has no data for the token.
+function goplusResult(d, what) {
+  if (!d || typeof d !== 'object' || d.code !== 1) throw new Error(`GoPlus ${what} unavailable: ${d?.message ?? 'malformed response'}${d?.code != null ? ` (code ${d.code})` : ''}`);
+  if (!d.result || typeof d.result !== 'object' || Array.isArray(d.result)) throw new Error(`GoPlus ${what} unavailable: malformed result`);
+  return d.result;
+}
 export async function tokenSecurity(chain, address) {
   const c = CHAINS[chain];
   if (!c) throw new Error(`Unsupported chain "${chain}"`);
   const d = await getJSON(`https://api.gopluslabs.io/api/v1/token_security/${c.id}?contract_addresses=${address}`);
-  return d.result?.[address.toLowerCase()] ?? null;
+  return goplusResult(d, 'token security')[address.toLowerCase()] ?? null;
 }
 export async function addressSecurity(address) {
   const d = await getJSON(`https://api.gopluslabs.io/api/v1/address_security/${address}`);
-  return d.result ?? null;
+  return goplusResult(d, 'address security');
 }

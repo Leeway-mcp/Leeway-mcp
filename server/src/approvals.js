@@ -4,7 +4,10 @@
 //
 // An approval is bound to a hash of the exact action parameters and can be used once, so an
 // approved $5 payment cannot be swapped for a $500 one, or replayed. A pending request expires after
-// LEEWAY_APPROVAL_TTL_MIN; an approved one must be used within LEEWAY_APPROVAL_USE_MIN of the decision.
+// LEEWAY_APPROVAL_TTL_MIN; an approved one must be used within LEEWAY_APPROVAL_USE_MIN (15, at most 60) of
+// the decision. Single use is recorded in the hash-chained ledger before anything is signed (policy.js
+// markApprovalUsed), so restoring the "used" flag in approvals.json, or starting a new process, does not
+// make an approval usable again.
 //
 // With an owner key (see owner.js), an approval counts only if its decision carries the owner's
 // signature or the server's Telegram attestation, checked again when it is used: approving by editing
@@ -14,13 +17,17 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
+import { numEnv } from './config.js';
+import { markApprovalUsed, approvalUsedInLedger } from './policy.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
 const file = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
 export const approvalsFile = file;
-const TTL_MIN = Number(env.LEEWAY_APPROVAL_TTL_MIN ?? 15);
-const USE_MIN = Number(env.LEEWAY_APPROVAL_USE_MIN ?? TTL_MIN);
+// Validated (config.js). An invalid value refuses to start the server; any code that still imports this
+// module gets 0, so no approval could be created or used. The use window no longer inherits the TTL.
+const TTL_MIN = numEnv('LEEWAY_APPROVAL_TTL_MIN', 15, { min: 0, max: 1440, minExclusive: true, failClosed: 0 });
+const USE_MIN = numEnv('LEEWAY_APPROVAL_USE_MIN', 15, { min: 0, max: 60, minExclusive: true, failClosed: 0 });
 
 const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { items: [] }; } };
 const write = (db) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(db, null, 2)); };
@@ -52,7 +59,7 @@ const refresh = (a) => {
   if (a.status === 'approved' && !a.used && past(a.useBy ?? a.expiresAt)) a.status = 'expired';
   return a;
 };
-const pub = (a) => ({ id: a.id, status: a.status, kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
+const pub = (a, usedInLedger = false) => ({ id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
 // what the owner signs when approving: this request, these exact parameters, until this time
 const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1, id, paramsHash, decision: 'approve', useBy });
 
@@ -73,11 +80,11 @@ export function createApproval({ kind, params, summary, valueUsd, reasons, count
 
 export function getApproval(id) {
   const a = read().items.find((x) => x.id === String(id).toUpperCase());
-  return a ? pub(refresh(a)) : null;
+  return a ? pub(refresh(a), approvalUsedInLedger(a.id)) : null;
 }
 
 export function listApprovals() {
-  return read().items.map(refresh).slice(-20).reverse().map(pub);
+  return read().items.map(refresh).slice(-20).reverse().map((a) => pub(a, approvalUsedInLedger(a.id)));
 }
 
 /**
@@ -123,6 +130,9 @@ export function consume(id, params) {
     if (a.paramsHash !== hash) return `approval ${a.id} was granted for different parameters`;
     // the signature covers the id, the parameters actually being executed and the use-by time
     if (ownerKeyConfigured() && !verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof)) return `approval ${a.id} carries no valid owner signature`;
+    // the durable single-use record: written to the hash-chained ledger first, refused if it is already there
+    const spent = markApprovalUsed(a.id, hash);
+    if (spent) return spent;
     a.used = true;
     a.usedAt = new Date().toISOString();
     usedHere.add(a.id);

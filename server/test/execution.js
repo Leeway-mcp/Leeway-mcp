@@ -74,7 +74,7 @@ ENV.LEEWAY_APPROVAL_WEBHOOK = `http://127.0.0.1:${hookSrv.address().port}/hook`;
 
 /* ---------- stdio client ---------- */
 const client = new Client({ name: 'leeway-exec-test', version: '0.0.1' });
-await client.connect(new StdioClientTransport({ command: process.execPath, args: ['src/index.js'], env: ENV }));
+await client.connect(new StdioClientTransport({ command: process.execPath, args: ['--import', './test/fixtures/goplus-clean.mjs', 'src/index.js'], env: ENV }));
 const call = async (name, args) => {
   const r = await client.callTool({ name, arguments: args });
   const text = r.content?.[0]?.text ?? '';
@@ -151,13 +151,14 @@ check('ledger recorded the spends', Math.abs(rep.spentUsd - 10.04) < 1e-6, `$${r
 check('the covered spend carries the grant id', rep.entries.filter((e) => e.grant === grantId).length === 1);
 check('spends are recorded per counterparty', rep.entries.length === 4 && rep.entries.every((e) => e.counterparty === new URL(base).hostname), rep.entries.map((e) => e.counterparty).join(', '));
 const proof = await call('verify_ledger', {});
-check('verify_ledger: hash chain intact', proof.ok === true && proof.entries === 4, proof.head?.slice(0, 16));
+// 4 spends + 1 record of the owner approval that was used (single use is kept in the ledger since 0.7.4)
+check('verify_ledger: hash chain intact', proof.ok === true && proof.entries === 5, `${proof.entries} entries · ${proof.head?.slice(0, 16)}`);
 await client.close();
 
 /* ---------- HTTP transport ---------- */
 const port = 39000 + Math.floor(Math.random() * 500);
 const agentToken = 'agent-token-0123456789', adminToken = 'admin-token-9876543210';
-const srv = spawn(process.execPath, ['src/index.js', 'http', '--port', String(port)], { env: { ...ENV, LEEWAY_HTTP_TOKEN: agentToken, LEEWAY_ADMIN_TOKEN: adminToken }, stdio: ['ignore', 'ignore', 'pipe'] });
+const srv = spawn(process.execPath, ['--import', './test/fixtures/goplus-clean.mjs', 'src/index.js', 'http', '--port', String(port)], { env: { ...ENV, LEEWAY_HTTP_TOKEN: agentToken, LEEWAY_ADMIN_TOKEN: adminToken }, stdio: ['ignore', 'ignore', 'pipe'] });
 await new Promise((r, j) => { srv.stderr.on('data', (d) => { if (String(d).includes('ready')) r(); }); setTimeout(() => j(new Error('http server did not start')), 40000); });
 const url = `http://127.0.0.1:${port}`;
 const noAuth = await fetch(`${url}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' });

@@ -25,7 +25,7 @@ const READ = { readOnlyHint: true, openWorldHint: true };
 const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether', tao: 'bittensor', fet: 'fetch-ai', render: 'render-token', near: 'near', virtual: 'virtual-protocol', avax: 'avalanche-2', pol: 'polygon-ecosystem-token', arb: 'arbitrum', op: 'optimism', link: 'chainlink', doge: 'dogecoin' };
 
 export function createServer() {
-  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.3' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.4' });
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
     title: 'Get token prices',
@@ -89,7 +89,9 @@ export function createServer() {
     inputSchema: { address: Address, chain: Chain },
     annotations: READ,
   }, safe(async ({ address, chain }) => {
-    const s = await data.tokenSecurity(chain, address);
+    let s;
+    // GoPlus down or rate-limited: an on-chain scan labelled limited (no risk score), never a clean score
+    try { s = await data.tokenSecurity(chain, address); } catch (e) { return { ...await onchainTokenScan(ctx, chain, address, `GoPlus Security unavailable (${e.message}): token security data could not be read`), reputation: 'unavailable' }; }
     if (!s) return onchainTokenScan(ctx, chain, address, 'GoPlus Security has no data for this token');
     return {
       token: { name: s.token_name, symbol: s.token_symbol, address, chain, holders: Number(s.holder_count || 0), total_supply: s.total_supply },
@@ -134,8 +136,9 @@ export function createServer() {
     inputSchema: { address: Address },
     annotations: READ,
   }, safe(async ({ address }) => {
-    const r = await data.addressSecurity(address);
-    if (!r) return { address, flagged: false, note: 'no data' };
+    let r;
+    // unknown is not clean: when the reputation service cannot answer, flagged is null, not false
+    try { r = await data.addressSecurity(address); } catch (e) { return { address, flagged: null, reputation: 'unavailable', note: `reputation unavailable (${e.message}): treat this address as unknown and risky` }; }
     const bad = Object.entries(r).filter(([k, v]) => v === '1' && k !== 'contract_address').map(([k]) => k.replace(/_/g, ' '));
     return { address, flagged: bad.length > 0, flags: bad, source: 'GoPlus Security' };
   }));
@@ -151,15 +154,15 @@ export function createServer() {
     },
     annotations: READ,
   }, safe(async ({ value_usd, recipient, merchant }) => {
-    let flagged = false, flags = [];
+    let flagged = false, flags = [], reputationUnavailable = false;
     if (recipient) {
       try {
         const r = await data.addressSecurity(recipient);
         flags = Object.entries(r || {}).filter(([k, v]) => v === '1' && k !== 'contract_address').map(([k]) => k);
         flagged = flags.length > 0;
-      } catch { /* reputation service down: fall through to limits */ }
+      } catch { reputationUnavailable = true; } // reputation service down: unknown, so a human decides
     }
-    return { ...evaluate({ valueUsd: value_usd, recipient, merchant, flagged }), recipient_flags: flags };
+    return { ...evaluate({ valueUsd: value_usd, recipient, merchant, flagged, reputationUnavailable }), recipient_flags: flags, ...(recipient && { reputation: reputationUnavailable ? 'unavailable' : 'checked' }) };
   }));
 
   server.registerTool('x402_quote', {
