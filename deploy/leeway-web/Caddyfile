@@ -1,0 +1,95 @@
+# leeway.icu web container (behind the shared edge Caddy, which terminates TLS
+# and proxies leeway.icu -> leeway-web:8080). Versioned copy of /opt/leeway/Caddyfile.
+# See deploy/leeway-web/README.md before applying.
+
+{
+	servers {
+		# Requests arrive from the edge Caddy over the private docker network.
+		# Trust its X-Forwarded-For so request>client_ip is the real visitor IP
+		# (it is masked below before anything is written to disk).
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+:8080 {
+	root * /srv
+	encode gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options SAMEORIGIN
+		-Server
+	}
+
+	@assets path *.png *.jpg *.jpeg *.webp *.svg *.ico *.woff *.woff2
+	header @assets Cache-Control "public, max-age=2592000"
+	@code path *.css *.js *.mjs
+	header @code Cache-Control "public, max-age=3600"
+
+	# Access log for the private GoAccess dashboard. Privacy:
+	#  - IPs are truncated before writing (IPv4 /24, IPv6 /48), including X-Forwarded-For
+	#  - cookies / auth headers / Accept-Language are dropped
+	#  - one file per day, deleted after 30 days
+	log {
+		output file /var/log/caddy/access.log {
+			mode 0644
+			roll_interval 24h
+			roll_size 50MiB
+			roll_uncompressed
+			roll_keep 40
+			roll_keep_for 720h
+		}
+		format filter {
+			fields {
+				request>remote_ip ip_mask {
+					ipv4 24
+					ipv6 48
+				}
+				request>client_ip ip_mask {
+					ipv4 24
+					ipv6 48
+				}
+				request>headers>X-Forwarded-For ip_mask {
+					ipv4 24
+					ipv6 48
+				}
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				request>headers>Accept-Language delete
+				resp_headers>Set-Cookie delete
+			}
+			wrap json
+		}
+	}
+
+	# Private traffic dashboard (static GoAccess report), basic auth.
+	# Replace the hash with the output of `caddy hash-password` (see README).
+	redir /_stats /_stats/
+	handle /_stats/* {
+		log_skip
+		basic_auth {
+			leeway $2a$14$REPLACE_WITH_OUTPUT_OF_caddy_hash-password_xxxxxxxxxxxxxxxxxx
+		}
+		header {
+			Cache-Control "no-store"
+			X-Robots-Tag "noindex, nofollow"
+			Referrer-Policy no-referrer
+		}
+		uri strip_prefix /_stats
+		root * /stats
+		file_server
+	}
+
+	handle {
+		file_server
+	}
+
+	handle_errors 404 {
+		root * /srv
+		rewrite * /404.html
+		file_server
+	}
+}

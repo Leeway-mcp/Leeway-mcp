@@ -1,0 +1,73 @@
+# leeway.icu: versioned copy of /opt/leeway/docker-compose.yml (shared VPS).
+# Project name is pinned so `docker compose` only ever touches the leeway project.
+# See deploy/leeway-web/README.md before applying. Never run deploy/setup.sh on this host.
+name: leeway
+
+services:
+  web:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./repo/site:/srv:ro
+      - caddy-logs:/var/log/caddy        # the only writable path (access log)
+      - stats-report:/stats:ro           # GoAccess HTML, served at /_stats/
+    tmpfs: [/data, /config, /tmp]
+    read_only: true
+    networks:
+      edge:
+        aliases: [leeway-web]
+    mem_limit: 64m
+    cpus: 0.25
+
+  # Rebuilds a static HTML report from the access log every 10 minutes.
+  # No network, read-only log mount, writes only to the report volume.
+  goaccess:
+    image: allinurl/goaccess:1.12
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    volumes:
+      - caddy-logs:/logs:ro
+      - stats-report:/report
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+    environment:
+      TZ: UTC
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          if ls /logs/access*.log >/dev/null 2>&1; then
+            cat /logs/access*.log | grep -v '"uri":"/_stats' | nice -n 19 goaccess - \
+              --log-format=CADDY \
+              --anonymize-ip \
+              --ignore-crawlers \
+              --no-query-string \
+              --keep-last=30 \
+              --http-protocol=no \
+              --ignore-panel=KEYPHRASES \
+              --ignore-panel=GEO_LOCATION \
+              --ignore-panel=REMOTE_USER \
+              --ignore-panel=CACHE_STATUS \
+              --html-report-title='leeway.icu traffic (last 30 days)' \
+              --no-progress \
+              -o /report/.next.html \
+              && mv -f /report/.next.html /report/index.html
+          else
+            echo '<!doctype html><title>Stats</title><p>No traffic logged yet. The report refreshes every 10 minutes.</p>' > /report/index.html
+          fi
+          sleep 600
+        done
+
+volumes:
+  caddy-logs:
+  stats-report:
+
+networks:
+  edge:
+    external: true
