@@ -1,4 +1,4 @@
-// Owner-run payout runner for ANY file in the shared payout schema (kind "rewards", "contest" or "quests").
+// Owner-run payout runner for ANY file in the shared payout schema (kind "rewards", "contest", "quests" or "bounty").
 //
 //   node rewards/pay.mjs out/epoch-1/rewards.json                        dry run (default): checks + estimates, sends nothing
 //   node rewards/pay.mjs <file> --send --key-file ~/.leeway/treasury.key --expect-manifest <64hex> [--max-recipients N] [--max-total T]
@@ -9,7 +9,10 @@
 //   every recipient must be a valid address, unique, and not the treasury / zero / dEaD / token /
 //   any config exclusion; the total must equal the configured pool of that epoch (rewards),
 //   prizeWei x winners (contest) or the sum of the per-rank prizes configured in quests/config.json for
-//   that season (quests: recipients in rank order, each paid its rank's prize), and stay under --max-total; --send needs --expect-manifest equal to
+//   that season (quests: recipients in rank order, each paid its rank's prize), or the registry amounts of the listed
+//   bounties in community/bounties/bounties.json (bounty: each recipient must be the awarded wallet AND the wallet the
+//   winning GitHub account's Telegram user proved with a signature in the bot; a bounty already paid, or present in
+//   another bounty journal, is refused), and stay under --max-total; --send needs --expect-manifest equal to
 //   the manifest the owner obtained from `verify --recompute` (or the contest's draw verify).
 // - On chain: chainId and the token's decimals() are re-checked; the signer must be config.treasury.
 // - Double-pay protection does not depend on the input file's location:
@@ -29,6 +32,10 @@ import {
   createPublicClient, createWalletClient, http, defineChain, encodeFunctionData, keccak256, erc20Abi, isAddress,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import {
+  DEFAULT_REGISTRY as DEFAULT_BOUNTIES_REGISTRY, DEFAULT_BDATA, DEFAULT_QUESTS_DATA, awardsOf, checkBountyPayout, loadQuestsUsers, loadRegistry,
+  openBountyStore,
+} from '../bounties/lib.mjs';
 import {
   HERE, TRANSFER_TOPIC, manifestOf, validatePayout, parseArgs, isMain, lc, fmtUnits, isAddr, loadConfig,
   findEpoch, toUnits, rejectList,
@@ -53,6 +60,29 @@ export function questsPrizes(questsConfig, seasonId, decimals = EXPECTED.decimal
   return prizes.map((p) => ({ rank: p.rank, wei: toUnits(p.tokens, decimals) }));
 }
 const loadQuestsConfigFile = (file = DEFAULT_QUESTS_CONFIG) => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+/**
+ * What pay.mjs checks a kind "bounty" file against, all local and offline: the committed registry (amounts),
+ * the private award records (community/bounties/data/state.json) and the quests bot users (GitHub + wallet proofs).
+ */
+export function loadBountyContext({ registryFile = DEFAULT_BOUNTIES_REGISTRY, dataDir = DEFAULT_BDATA, questsDataDir = DEFAULT_QUESTS_DATA } = {}) {
+  return { registry: loadRegistry(registryFile), awards: awardsOf(openBountyStore(dataDir).state()), users: loadQuestsUsers(questsDataDir) };
+}
+
+/** Bounty ids of this file that already appear (pending or confirmed) in ANOTHER bounty journal: a bounty is paid at most once. */
+export function bountiesInOtherJournals(doc, dir, ownFile) {
+  const ids = new Set(doc.recipients.map((r) => String(r.bounty)));
+  const hits = [];
+  if (!fs.existsSync(dir)) return hits;
+  for (const f of fs.readdirSync(dir).filter((x) => /^bounty-.+\.jsonl$/.test(x)).sort()) {
+    const full = path.join(dir, f);
+    if (path.resolve(full) === path.resolve(ownFile)) continue;
+    for (const e of readJournal(full)) {
+      if (e.bounty && ids.has(String(e.bounty)) && (e.status === 'confirmed' || e.status === 'pending')) hits.push(`bounty ${e.bounty} is already ${e.status} in ${f} (${e.txHash})`);
+    }
+  }
+  return hits;
+}
 
 export function journalPath(doc, dir = DEFAULT_JOURNAL_DIR) {
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(String(doc.id))) throw new Error(`payout id "${doc.id}" is not a safe file name`);
@@ -80,7 +110,7 @@ export function journalState(entries) {
  * Checks that need no network. Returns a list of errors (empty = ok).
  * Uses EXPECTED + config only; the file's own token/chainId/decimals are what is being checked.
  */
-export function staticChecks(doc, config, { send = false, expectManifest, maxTotal, expected = EXPECTED, questsConfig } = {}) {
+export function staticChecks(doc, config, { send = false, expectManifest, maxTotal, expected = EXPECTED, questsConfig, bountyContext } = {}) {
   const errs = [];
   if (lc(doc.token) !== expected.token) errs.push(`token ${doc.token} is not $LEEWAY ${expected.token}`);
   if (doc.chainId !== expected.chainId) errs.push(`chainId ${doc.chainId} is not ${expected.chainId}`);
@@ -129,6 +159,12 @@ export function staticChecks(doc, config, { send = false, expectManifest, maxTot
       });
       if (n <= prizes.length && total !== want) errs.push(`total ${fmtUnits(total, DEC)} != configured prizes for ranks 1..${n} (${fmtUnits(want, DEC)}) of season ${doc.id}`);
     } catch (e) { errs.push(e.message); }
+  } else if (doc.kind === 'bounty') {
+    // Amounts come from community/bounties/bounties.json; recipients from the owner's award + the bot's wallet/GitHub proofs.
+    try {
+      const ctx = bountyContext === undefined ? loadBountyContext() : bountyContext;
+      errs.push(...checkBountyPayout(doc, ctx || {}));
+    } catch (e) { errs.push(e.message); }
   }
   if (maxTotal !== undefined && maxTotal !== null) {
     const cap = toUnits(maxTotal, expected.decimals);
@@ -143,7 +179,8 @@ export function staticChecks(doc, config, { send = false, expectManifest, maxTot
 
 /** Block from which treasury transfers for this payout are scanned. */
 export const payoutStartBlock = (doc) => (doc.kind === 'rewards' ? doc.meta?.epoch?.endBlock
-  : doc.kind === 'quests' ? doc.meta?.seasonEndBlock : doc.meta?.drawBlock ?? doc.meta?.endBlock);
+  : doc.kind === 'quests' ? doc.meta?.seasonEndBlock
+    : doc.kind === 'bounty' ? doc.meta?.awardedBlock : doc.meta?.drawBlock ?? doc.meta?.endBlock);
 
 /** Live chain adapter built on viem. `account` is optional (dry run without a key). */
 export function viemChain({ rpc, chainId, account = null }) {
@@ -230,7 +267,7 @@ export function askHidden(question) {
 export async function runPay({
   file, send = false, maxRecipients = Infinity, chain, config = loadConfig(), confirm = askLine, log = console.log,
   now = () => new Date().toISOString(), gasBufferPct = 20n, expectManifest, maxTotal, retryFailed = [], sinceBlock,
-  journalDir = DEFAULT_JOURNAL_DIR, expected = EXPECTED, questsConfig,
+  journalDir = DEFAULT_JOURNAL_DIR, expected = EXPECTED, questsConfig, bountyContext,
 }) {
   const lines = []; const say = (s) => { lines.push(s); log(s); };
   const mode = send ? 'send' : 'dry-run';
@@ -245,7 +282,7 @@ export async function runPay({
   say(`${manifestOk ? '✓' : '✕'} manifest ${manifestOk ? 'verified' : 'MISMATCH'}: ${doc.manifest}`);
   if (!manifestOk) return result(false);
   say(`  kind ${doc.kind}, id ${doc.id}, recipients ${doc.recipients.length}, total ${fmtUnits(BigInt(doc.total), DEC)} LEEWAY (${doc.total} wei)`);
-  const errs = staticChecks(doc, config, { send, expectManifest, maxTotal, expected, questsConfig });
+  const errs = staticChecks(doc, config, { send, expectManifest, maxTotal, expected, questsConfig, bountyContext });
   if (errs.length) { for (const e of errs) say(`✕ ${e}`); return result(false); }
   say(`✓ token, chainId, decimals, recipients and total match $LEEWAY and config${send ? '; manifest matches --expect-manifest' : ''}`);
 
@@ -253,6 +290,10 @@ export async function runPay({
   const journal = readJournal(jfile);
   const foreign = journal.find((e) => e.manifest !== doc.manifest);
   if (foreign) return fail(`journal ${jfile} already exists for ${doc.kind} ${doc.id} with a different manifest (${String(foreign.manifest).slice(0, 8)}…); refusing`);
+  if (doc.kind === 'bounty') {
+    const dup = bountiesInOtherJournals(doc, journalDir, jfile);
+    if (dup.length) { for (const d of dup) say(`✕ ${d}`); return fail('a bounty in this file was already paid (or is being paid) by another payout file; refusing'); }
+  }
   const st = journalState(journal);
   const want = new Map(doc.recipients.map((r) => [lc(r.address), r]));
   for (const [a, e] of st) {
@@ -284,7 +325,7 @@ export async function runPay({
     const base = payoutStartBlock(doc);
     const from = sinceBlock !== undefined ? Math.min(Number(sinceBlock), Number(base ?? Infinity)) : base;
     if (from === undefined || from === null || !Number.isFinite(Number(from))) {
-      if (send) return fail('cannot tell from which block to scan treasury transfers (meta.epoch.endBlock / meta.drawBlock / meta.seasonEndBlock missing); pass --since-block');
+      if (send) return fail('cannot tell from which block to scan treasury transfers (meta.epoch.endBlock / meta.drawBlock / meta.seasonEndBlock / meta.awardedBlock missing); pass --since-block');
       say('  payment history: unknown start block, not scanned');
     } else {
       const transfers = await chain.transfersFrom(expected.token, treasury, Number(from));
@@ -339,7 +380,7 @@ export async function runPay({
   if (manifestOf(JSON.parse(fs.readFileSync(file, 'utf8'))) !== doc.manifest) return fail('file changed on disk since it was loaded');
   if (tokenBal < remainingWei) return fail(`treasury balance ${fmtUnits(tokenBal, DEC)} < remaining ${fmtUnits(remainingWei, DEC)}`);
 
-  const record = (r, extra) => appendJournal(jfile, { address: r.address, amount: r.amount, manifest: doc.manifest, ...extra, at: now() });
+  const record = (r, extra) => appendJournal(jfile, { address: r.address, amount: r.amount, manifest: doc.manifest, ...(r.bounty !== undefined && { bounty: String(r.bounty) }), ...extra, at: now() });
   for (const r of done) {
     const a = lc(r.address);
     if (isJournaled(a)) continue;
@@ -405,7 +446,7 @@ if (isMain(import.meta.url)) {
   const args = parseArgs(process.argv.slice(2));
   const file = args._[0];
   if (!file) {
-    console.error('usage: node rewards/pay.mjs <payout.json> [--send --expect-manifest <hex> (--key-file f | --key-prompt)] [--max-recipients N] [--max-total TOKENS] [--retry-failed 0x…[,0x…]] [--since-block N] [--config f] [--quests-config f] [--rpc url]');
+    console.error('usage: node rewards/pay.mjs <payout.json> [--send --expect-manifest <hex> (--key-file f | --key-prompt)] [--max-recipients N] [--max-total TOKENS] [--retry-failed 0x…[,0x…]] [--since-block N] [--config f] [--quests-config f] [--bounties-config f --bounties-data dir --quests-data dir] [--rpc url]');
     process.exit(2);
   }
   try {
@@ -429,6 +470,13 @@ if (isMain(import.meta.url)) {
       expectManifest: typeof args['expect-manifest'] === 'string' ? args['expect-manifest'] : undefined,
       maxTotal: args['max-total'], sinceBlock: args['since-block'],
       ...(args['quests-config'] && { questsConfig: JSON.parse(fs.readFileSync(args['quests-config'], 'utf8')) }),
+      ...((args['bounties-config'] || args['bounties-data'] || args['quests-data']) && {
+        bountyContext: loadBountyContext({
+          ...(args['bounties-config'] && { registryFile: args['bounties-config'] }),
+          ...(args['bounties-data'] && { dataDir: args['bounties-data'] }),
+          ...(args['quests-data'] && { questsDataDir: args['quests-data'] }),
+        }),
+      }),
       retryFailed: typeof args['retry-failed'] === 'string' ? args['retry-failed'].split(',') : [],
     });
     process.exit(r.ok ? 0 : 1);

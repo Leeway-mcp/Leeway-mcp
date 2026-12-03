@@ -3,6 +3,10 @@
 //   contest/commands.mjs     /start /rules /enter /status, owner /stats /close /export
 //   quests/bot-module.mjs    /link /github /survey /points /quests /stop /resume, owner /season /announce_survey
 //                            (enabled from the CLI when quests/config.json exists; in code with createBot({ quests }))
+//   bounties/bot-module.mjs  /bounties                       (CLI: when bounties/bounties.json exists; BOUNTIES_DISABLED=1 turns it off)
+//   holders/bot-module.mjs   /holder, owner /holders, chat_member updates of the holders chat
+//                                                            (CLI: when holders/config.json exists; HOLDERS_DISABLED=1)
+//   info/bot-module.mjs      /burns /roadmap /verify         (CLI: always; INFO_DISABLED=1)
 //   CONTEST_BOT_TOKEN=<secret> CONTEST_OWNER_CHAT_ID=<owner user id> node contest/bot.mjs
 // The token is read from env only and is never printed, logged or written.
 // Storage (gitignored): data/<id>/entries.json (atomic writes), state.json (polling offset, early close),
@@ -22,6 +26,14 @@ let questsImport = null;
 if (fs.existsSync(path.resolve(HERE, '..', 'quests', 'bot-module.mjs'))) {
   try { questsImport = await import('../quests/bot-module.mjs'); } catch (e) { console.error(`quests module failed to load: ${e.message}`); }
 }
+// Same pattern for the other optional modules.
+const optionalImport = async (dir) => {
+  if (!fs.existsSync(path.resolve(HERE, '..', dir, 'bot-module.mjs'))) return null;
+  try { return await import(`../${dir}/bot-module.mjs`); } catch (e) { console.error(`${dir} module failed to load: ${e.message}`); return null; }
+};
+const bountiesImport = await optionalImport('bounties');
+const holdersImport = await optionalImport('holders');
+const infoImport = await optionalImport('info');
 
 /**
  * @param {object} o
@@ -33,8 +45,14 @@ if (fs.existsSync(path.resolve(HERE, '..', 'quests', 'bot-module.mjs'))) {
  * @param {string|null} [o.siteDir] where site/contest/status.json is written (null = do not write)
  * @param {Function} [o.log]   logger (never receives the token)
  * @param {object|null} [o.quests]  quests module options ({ qcfg, survey, dataDir, siteDir, githubFetch, ... }); null = off
+ * @param {object|null} [o.bounties] bounties module options ({ reg, dataDir }); null = off
+ * @param {object|null} [o.holders]  holders module options ({ hcfg, dataDir, chain }); null = off
+ * @param {object|null} [o.info]     info module options ({ rpcUrl, rpcFetch, roadmapFile, burnsSnapshotFile, cacheMs }); null = off
  */
-export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fetchImpl = globalThis.fetch, now = Date.now, log = console.log, quests = null }) {
+export function createBot({
+  cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fetchImpl = globalThis.fetch, now = Date.now, log = console.log, quests = null,
+  bounties = null, holders = null, info = null,
+}) {
   const files = {
     entries: path.join(dataDir, 'entries.json'),
     state: path.join(dataDir, 'state.json'),
@@ -65,6 +83,18 @@ export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fet
     questsModule = questsImport.createQuestsModule({ ...ctx, ...quests, contestCfg: cfg });
     modules.push(questsModule);
   }
+  const optional = {};
+  for (const [name, opts, imp, factory] of [
+    ['bounties', bounties, bountiesImport, 'createBountiesModule'],
+    ['holders', holders, holdersImport, 'createHoldersModule'],
+    ['info', info, infoImport, 'createInfoModule'],
+  ]) {
+    if (!opts) continue;
+    if (!imp) throw new Error(`${name} module (community/${name}/bot-module.mjs) is not available`);
+    optional[name] = imp[factory]({ ...ctx, questsStore: questsModule?.store ?? null, ...opts });
+    modules.push(optional[name]);
+  }
+  const extraUpdates = [...new Set(modules.flatMap((m) => m.updateTypes || []))];
 
   const commands = new Map(); const ownerCommands = new Map();
   for (const m of modules) {
@@ -105,6 +135,10 @@ export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fet
   /** Handles one Telegram update. Returns the reply HTML (or null when ignored). */
   async function handleUpdate(update) {
     if (update.callback_query) return handleCallback(update.callback_query);
+    if (update.chat_member) {
+      for (const m of modules) if (m.onChatMember) { try { await m.onChatMember(update.chat_member); } catch (e) { log(`chat_member failed: ${e.message}`); } }
+      return null;
+    }
     const msg = update.message;
     if (!msg || msg.chat?.type !== 'private' || !msg.from || msg.from.is_bot || typeof msg.text !== 'string') return null;
     const t = now();
@@ -129,7 +163,7 @@ export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fet
   /** One long-poll round. The offset is persisted after each update, so a restart never replays or skips. */
   async function pollOnce({ timeout = 30 } = {}) {
     const state = loadState();
-    const updates = await api('getUpdates', { offset: state.offset || undefined, timeout, allowed_updates: ['message', 'callback_query'] });
+    const updates = await api('getUpdates', { offset: state.offset || undefined, timeout, allowed_updates: ['message', 'callback_query', ...extraUpdates] });
     for (const u of updates) {
       try { await handleUpdate(u); } catch (e) { log(`update ${u.update_id} failed: ${e.message}`); }
       const s = loadState(); s.offset = u.update_id + 1; saveState(s);
@@ -142,7 +176,7 @@ export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fet
     const me = await api('getMe', {});
     if (me?.username) botUrl = `https://t.me/${me.username}`;
     try { publishStatus(); } catch (e) { log(`status.json write failed: ${e.message}`); }
-    log(`contest bot @${me.username} running for "${cfg.id}" (${cfg.channel}); owner ${owner ? 'set' : 'NOT set'}${questsModule ? '; quests on' : ''}`);
+    log(`contest bot @${me.username} running for "${cfg.id}" (${cfg.channel}); owner ${owner ? 'set' : 'NOT set'}${questsModule ? '; quests on' : ''}${Object.keys(optional).map((k) => `; ${k} on`).join('')}`);
     return me;
   }
 
@@ -157,7 +191,10 @@ export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fet
     }
   }
 
-  return { handleUpdate, pollOnce, start, run, api, isOpen: contest.isOpen, files, loadEntries: contest.loadEntries, loadState, quests: questsModule };
+  return {
+    handleUpdate, pollOnce, start, run, api, isOpen: contest.isOpen, files, loadEntries: contest.loadEntries, loadState, quests: questsModule,
+    bounties: optional.bounties ?? null, holders: optional.holders ?? null, info: optional.info ?? null,
+  };
 }
 
 // CLI entry point
@@ -171,7 +208,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (questsImport && process.env.QUESTS_DISABLED !== '1') {
     try { quests = questsImport.questsOptionsFromEnv(process.env); } catch (e) { console.error(`quests disabled: ${e.message}`); }
   }
-  const bot = createBot({ cfg, dataDir: process.env.CONTEST_DATA_DIR || dataDirFor(cfg), token, siteDir, quests });
+  const fromEnv = (imp, fn, flag) => {
+    if (!imp || process.env[flag] === '1') return null;
+    try { return imp[fn](process.env); } catch (e) { console.error(`${flag.replace('_DISABLED', '').toLowerCase()} disabled: ${e.message}`); return null; }
+  };
+  const bounties = fromEnv(bountiesImport, 'bountiesOptionsFromEnv', 'BOUNTIES_DISABLED');
+  const holders = fromEnv(holdersImport, 'holdersOptionsFromEnv', 'HOLDERS_DISABLED');
+  const info = infoImport && process.env.INFO_DISABLED !== '1' ? {} : null;
+  const bot = createBot({ cfg, dataDir: process.env.CONTEST_DATA_DIR || dataDirFor(cfg), token, siteDir, quests, bounties, holders, info });
   const ac = new AbortController();
   process.on('SIGINT', () => { ac.abort(); process.exit(0); });
   process.on('SIGTERM', () => { ac.abort(); process.exit(0); });

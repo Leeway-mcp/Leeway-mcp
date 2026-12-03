@@ -18,3 +18,7 @@ community/node_modules/
 community/contest/data/
 # quests bot data (Telegram ids, survey answers, close snapshots): private, never commit
 community/quests/data/
+# bounties: private state (winner GitHub ids + wallets), events log, local payout files
+community/bounties/data/
+# holders chat: Telegram ids, wallets, invite links: private, never commit
+community/holders/data/

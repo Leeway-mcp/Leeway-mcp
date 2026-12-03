@@ -1,0 +1,18 @@
+{
+  "_demo": "DEMO DATA: fake issues, amounts, wallets and transactions for local testing only. Not real bounties.",
+  "bounties": [
+    { "id": "demo-docs-ru", "issue": 9101, "url": "https://github.com/Leeway-mcp/Leeway-mcp/issues/9101", "title": "[DEMO] Translate the quickstart to Russian", "tokens": "5000", "status": "open", "winner": null, "paidTx": null },
+    { "id": "demo-guard-test", "issue": 9102, "url": "https://github.com/Leeway-mcp/Leeway-mcp/issues/9102", "title": "[DEMO] Guard: test for Permit2 batch decoding", "tokens": "20000", "status": "claimed", "winner": null, "paidTx": null },
+    { "id": "demo-repro", "issue": 9103, "url": "https://github.com/Leeway-mcp/Leeway-mcp/issues/9103", "title": "[DEMO] Minimal repro for a nonce race", "tokens": "10000", "status": "in-review", "winner": { "wallet": "0xDe00…0001", "github": "demo-dev" }, "paidTx": null },
+    { "id": "demo-typo", "issue": 9104, "url": "https://github.com/Leeway-mcp/Leeway-mcp/issues/9104", "title": "[DEMO] Fix broken links in the docs", "tokens": "2500", "status": "paid", "winner": { "wallet": "0xDe00…0002" }, "paidTx": "0x0000000000000000000000000000000000000000000000000000000000000de0" },
+    { "id": "demo-old", "issue": 9105, "url": "https://github.com/Leeway-mcp/Leeway-mcp/issues/9105", "title": "[DEMO] Cancelled task", "tokens": "1000", "status": "closed", "winner": null, "paidTx": null }
+  ],
+  "chainId": 4663,
+  "counts": { "claimed": 1, "closed": 1, "in-review": 1, "open": 1, "paid": 1 },
+  "generatedAt": "2026-12-04T12:00:00.000Z",
+  "label": "bounty",
+  "openTokens": "35000",
+  "paidTokens": "2500",
+  "repo": "Leeway-mcp/Leeway-mcp",
+  "token": "0x5Be29Ba60B02e87E50c50b7A75b28Cba204AB986"
+}

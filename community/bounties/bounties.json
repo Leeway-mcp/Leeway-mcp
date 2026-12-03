@@ -1,0 +1,37 @@
+{
+  "_README": "See community/bounties/README.md. This registry is the ONLY source of bounty amounts: a GitHub issue becomes a bounty when it carries the label below AND is listed here. Amounts in issue text are ignored. Every entry with a PLACEHOLDER _status is an example: it is never published on the site, never shown by the bot and never paid until the owner replaces it with a real entry (and removes _status).",
+  "repo": "Leeway-mcp/Leeway-mcp",
+  "label": "bounty",
+  "token": "0x5be29ba60b02e87e50c50b7a75b28cba204ab986",
+  "chainId": 4663,
+  "decimals": 18,
+  "rpc": "https://rpc.mainnet.chain.robinhood.com",
+  "_maxBountyTokens": "PLACEHOLDER: hard cap per bounty; the registry refuses to load an entry above it.",
+  "maxBountyTokens": "250000",
+  "_exclusions": "Wallets that can never win a bounty: these plus community/rewards/config.json (exclude[] + treasury). pay.mjs re-checks them.",
+  "excludedAddresses": [
+    "0x000000000000000000000000000000000000dEaD",
+    "0x8366a39cc670b4001a1121b8f6a443a643e40951"
+  ],
+  "exclusionsFile": "../rewards/config.json",
+  "bounties": [
+    {
+      "id": "example-docs-ru",
+      "_status": "PLACEHOLDER example: issue number and amount are not real, not a commitment",
+      "issue": 101,
+      "tokens": "5000"
+    },
+    {
+      "id": "example-guard-test",
+      "_status": "PLACEHOLDER example: issue number and amount are not real, not a commitment",
+      "issue": 102,
+      "tokens": "20000"
+    },
+    {
+      "id": "example-bug-repro",
+      "_status": "PLACEHOLDER example: issue number and amount are not real, not a commitment",
+      "issue": 103,
+      "tokens": "10000"
+    }
+  ]
+}
