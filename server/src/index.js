@@ -103,6 +103,11 @@ switch (cmd) {
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
+  case 'onchain-limits': {
+    // 0.8 preview, read-only, off unless LEEWAY_ONCHAIN_LIMITS=spend-permissions; loaded only here
+    process.exitCode = await (await import('./onchainLimitsCli.js')).runCli(argv.slice(1));
+    break;
+  }
   case 'help':
   case '--help':
     console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | owner-key init|show | doctor]');
