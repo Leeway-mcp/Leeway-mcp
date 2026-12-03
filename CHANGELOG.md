@@ -2,7 +2,7 @@
 
 ## Server
 
-### Unreleased
+### 0.7.0 · Delegation
 - Spend grants: time-boxed, scoped pre-approvals ("up to $X to counterparty Y for N hours", optional per-spend cap). A matching spend that would need approval passes with the reason `covered by grant <id> ($x of $y left, expires <time>)`; grants never override a deny and never cover tokenized-stock buys. Owner-only: Telegram button or CLI `grant <counterparty> <usd> <hours> [--per-tx <usd>]`, `grants`, `revoke-grant <id>`. Limits `LEEWAY_GRANT_MAX_HOURS` (24) and `LEEWAY_GRANT_MAX_USD` (daily limit); store `LEEWAY_GRANTS` (default `grants.json` next to the ledger)
 - Grant usage comes from the ledger: spends under a grant carry a `grant` field in the hash-chained log (older entries without it still verify); the executor re-checks and reserves a grant's room right before signing
 - `list_grants` (read-only): active and recently expired grants with spent and remaining USD; `spending_report` lists active grants
@@ -47,7 +47,7 @@
 
 ## Leeway Guard (browser extension)
 
-### Unreleased (0.3.0)
+### 0.3.0
 - EIP-5792 `wallet_sendCalls` is intercepted (with or without `atomicRequired`): every call is decoded and checked, the batch is simulated in order in one block (each call on its own, with a notice, on nodes without `eth_simulateV1`), the verdict is the worst of the calls, and the overlay lists each call ("Call 2 of 3: approve unlimited USDC to 0x…") with its own verdict
 - NFT approvals: `setApprovalForAll(operator, true)` is "Do not sign" when the operator is a plain wallet or flagged and "Review" when it is a contract, with the collection name ("Gives 0x… control of ALL your <collection> NFTs"); `setApprovalForAll(operator, false)` is shown as a revoke; ERC-721 `approve(to, tokenId)` to a plain wallet is "Review"
 - Look-alike check on signatures: permit spenders (EIP-2612, DAI-style, Permit2 `PermitSingle` / `PermitBatch` / `PermitTransferFrom`) and `to` / `recipient` / `receiver` fields in typed data; spenders are remembered when you continue a permit, NFT operators when you continue a `setApprovalForAll`

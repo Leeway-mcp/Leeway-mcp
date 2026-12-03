@@ -31,7 +31,7 @@
 
 | | For | What it is |
 |---|---|---|
-| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 24 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks and a policy-gated wallet. [`server/`](server/) |
+| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 25 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks and a policy-gated wallet. [`server/`](server/) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
 ## Why
@@ -159,7 +159,7 @@ Grants only lift approval prompts (per-tx limit, daily budget, owner approval, v
 </details>
 
 <details>
-<summary><b>Execution and approvals (8)</b>: the only tools that move funds</summary>
+<summary><b>Execution and approvals (9)</b>: the only tools that move funds</summary>
 
 | Tool | What it does |
 |---|---|

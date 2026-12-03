@@ -14,17 +14,17 @@ Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 | Guard 0.2 | Address-poisoning detector (look-alike recipients), local recipient memory | ✅ |
 | Tooling | 24 MCP tools; LF line endings for JS so checks pass on Windows | ✅ |
 
-## 0.7 · Delegation 🔨
+## 0.7 · Delegation ✅
 
 Goal: fewer taps for the owner without giving up control.
 
 | Area | What | Status |
 |---|---|---|
-| Spend grants | Time-boxed, scoped grants: the owner approves once "up to $X to counterparty Y for N hours"; matching spends pass without a new prompt, everything else still asks. Grants are revocable, stored with the ledger, visible in reports | 🔨 |
-| Approval UX | Telegram approval message carries the simulation summary (what leaves, what arrives, risk) and offers Approve once / Approve as a 1-hour grant / Deny | 🔨 |
-| Ledger performance | Daily index so evaluation does not re-read the full log | 🔨 |
-| Guard 0.3 | Look-alike check on Permit / Permit2 spenders, EIP-5792 `wallet_sendCalls` batches analysed call by call, NFT `setApprovalForAll` verdicts | 🔨 |
-| Owner console | `leeway-mcp doctor` (config, RPC, approval channel, ledger integrity) and a read-only local dashboard on the HTTP transport (limits, spend history, grants, pending approvals, ledger status), owner-token protected | 🔨 |
+| Spend grants | Time-boxed, scoped grants: the owner approves once "up to $X to counterparty Y for N hours"; matching spends pass without a new prompt, everything else still asks. Grants are revocable, stored with the ledger, visible in reports | ✅ |
+| Approval UX | Telegram approval message carries the simulation summary (what leaves, what arrives, risk) and offers Approve once / Approve as a 1-hour grant / Deny | ✅ |
+| Ledger performance | Daily index so evaluation does not re-read the full log | ✅ |
+| Guard 0.3 | Look-alike check on Permit / Permit2 spenders, EIP-5792 `wallet_sendCalls` batches analysed call by call, NFT `setApprovalForAll` verdicts | ✅ |
+| Owner console | `leeway-mcp doctor` (config, RPC, approval channel, ledger integrity) and a read-only local dashboard on the HTTP transport (limits, spend history, grants, pending approvals, ledger status), owner-token protected | ✅ |
 
 ## 0.8 · On-chain enforcement 🧭
 

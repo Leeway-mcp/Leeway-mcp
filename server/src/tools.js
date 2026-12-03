@@ -25,7 +25,7 @@ const READ = { readOnlyHint: true, openWorldHint: true };
 const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether', tao: 'bittensor', fet: 'fetch-ai', render: 'render-token', near: 'near', virtual: 'virtual-protocol', avax: 'avalanche-2', pol: 'polygon-ecosystem-token', arb: 'arbitrum', op: 'optimism', link: 'chainlink', doge: 'dogecoin' };
 
 export function createServer() {
-  const server = new McpServer({ name: 'leeway-mcp', version: '0.6.0' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.0' });
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
     title: 'Get token prices',
