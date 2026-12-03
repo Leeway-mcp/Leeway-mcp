@@ -2,7 +2,7 @@
 
 ## Server
 
-### Unreleased
+### 0.6.0 · Control & Proof
 - Velocity limits: more than `LEEWAY_MAX_MICRO_PER_HOUR` (10) micro-payments or `LEEWAY_MAX_TX_PER_HOUR` (20) spends in a rolling hour need approval, so a looping agent cannot drain the daily budget $1 at a time
 - Per-counterparty daily budgets (`LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"`): a spend above a merchant's or recipient's budget needs approval; spends are recorded per counterparty
 - Proof ledger: append-only JSONL (`LEEWAY_LEDGER_LOG`, default `~/.leeway-mcp/ledger.jsonl`), each entry SHA-256 hash-chained to the previous one; history is kept across days; today's entries from an old `ledger.json` are imported once
@@ -37,7 +37,7 @@
 
 ## Leeway Guard (browser extension)
 
-### Unreleased (0.2.0)
+### 0.2.0
 - Look-alike address check against address poisoning: counterparties you continue to (native transfers, ERC-20 `transfer` / `transferFrom` / `approve`) are remembered locally, 200 most recent; a new target with the same first 4 and last 4 hex characters as a remembered address is "Do not sign", the same last 4 only is "Review", a known address shows how often you used it
 - Popup: "Remembered addresses: N · Clear"; remembered addresses never leave the device
 - Offline unit tests (`extension/test/poison.test.mjs`), run by `npm test` and CI
