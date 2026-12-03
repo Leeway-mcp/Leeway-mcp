@@ -1,0 +1,45 @@
+{
+  "_README": "See community/quests/README.md. Every value marked PLACEHOLDER (season dates, prizes, all point values, minHoldTokens, minAccountAgeDays) is an example: the owner decides before announcing a season. Point values live inside each season so changing them later never rewrites a past season.",
+  "channel": "@leewaymcp",
+  "token": "0x5be29ba60b02e87e50c50b7a75b28cba204ab986",
+  "chainId": 4663,
+  "decimals": 18,
+  "rewardsConfig": "../rewards/config.json",
+  "_exclusions": "Linked wallets that can never rank: zero, the token, excludedAddresses, and exclusionsFile (community/rewards/config.json: exclude[] + treasury).",
+  "excludedAddresses": [
+    "0x000000000000000000000000000000000000dEaD",
+    "0x8366a39cc670b4001a1121b8f6a443a643e40951"
+  ],
+  "exclusionsFile": "../rewards/config.json",
+  "_wallet": "proof: 'signature' (the user signs a one-time message with the wallet, checked offline with ecrecover; stops people from squatting someone else's wallet) or 'none' (first come, first served, like the contest).",
+  "wallet": { "proof": "signature" },
+  "github": {
+    "repo": "Leeway-mcp/Leeway-mcp",
+    "confirmedLabels": ["confirmed", "bug-accepted"],
+    "_minAccountAgeDays": "PLACEHOLDER: GitHub accounts younger than this cannot be linked (anti-sybil).",
+    "minAccountAgeDays": 30,
+    "codeTtlHours": 24
+  },
+  "announce": { "messagesPerSecond": 20 },
+  "seasons": [
+    {
+      "id": "s1",
+      "_status": "PLACEHOLDER: window, prizes, points and minHoldTokens are examples only, not a commitment",
+      "start": "2026-12-15T00:00:00Z",
+      "end": "2027-01-15T00:00:00Z",
+      "surveyId": "s1-feedback",
+      "prizes": [
+        { "rank": 1, "tokens": "100000" },
+        { "rank": 2, "tokens": "50000" },
+        { "rank": 3, "tokens": "25000" }
+      ],
+      "minHoldTokens": "1000",
+      "points": {
+        "hold": { "curve": "sqrt", "scale": 100, "max": 1000 },
+        "telegram": 50,
+        "survey": 100,
+        "github": { "star": 25, "confirmedIssue": 100, "mergedPr": 200, "maxConfirmedIssues": 5, "maxMergedPrs": 5 }
+      }
+    }
+  ]
+}
