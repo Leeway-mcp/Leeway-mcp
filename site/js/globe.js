@@ -78,7 +78,7 @@ export function initGlobe(canvas, makeStage, { reduced, isMobile, DPR }) {
   /* ---------- land dots ---------- */
   const dotUniforms = { uTime: { value: 0 }, uSize: { value: 2.7 * DPR }, uLight: { value: LIGHT } };
   const img = new Image();
-  img.src = 'assets/earth-water.png';
+  img.src = 'assets/earth-water-mask.png'; // 800x400 water mask (water = white), exactly what the sampler reads
   img.onload = () => {
     const cw = 800, ch = 400;
     const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;

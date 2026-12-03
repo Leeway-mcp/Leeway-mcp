@@ -20,11 +20,16 @@
   <meta property="og:image" content="https://leeway.icu/assets/og-image.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
+  <meta property="og:image:alt" content="Leeway: give your agents leeway, not a private key. MCP server, Leeway Guard, open source." />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:site" content="@Leewayicu" />
   <meta name="twitter:title" content="Privacy | Leeway" />
   <meta name="twitter:description" content="No accounts, no telemetry: what Leeway Guard and Leeway MCP send to which public API and why." />
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
+  <meta name="twitter:image:alt" content="Leeway: give your agents leeway, not a private key. MCP server, Leeway Guard, open source." />
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Leeway","item":"https://leeway.icu/"},{"@type":"ListItem","position":2,"name":"Privacy","item":"https://leeway.icu/privacy.html"}]}
+  </script>
 </head>
 <body class="legal-body">
   <div class="noise" aria-hidden="true"></div>
@@ -46,7 +51,7 @@
   <main class="legal container">
     <p class="label">[ Privacy ]</p>
     <h1>Privacy</h1>
-    <p class="legal-meta">Applies to the Leeway Guard browser extension and the Leeway MCP server · Last updated 24 November 2026</p>
+    <p class="legal-meta">Applies to the Leeway Guard browser extension and the Leeway MCP server · Last updated 3 December 2026</p>
 
     <div class="legal-sum corners">
       <b>In short</b>
@@ -66,7 +71,7 @@
 
     <h3>What leaves your browser, and why</h3>
     <p>To analyse a request, the extension sends the minimum data needed directly from your browser to these public services. Each provider handles requests under its own privacy policy.</p>
-    <div class="legal-table">
+    <div class="legal-table" tabindex="0" role="region" aria-label="What leaves your browser, and why">
       <table>
         <thead><tr><th>Service</th><th>What is sent</th><th>Why</th></tr></thead>
         <tbody>
@@ -82,7 +87,7 @@
     <p>Your settings (on/off, paused sites, enabled chains) local counters of checks, warnings and blocks, and the addresses you sent to or approved through the extension (up to 200, used only to spot look-alike addresses), kept in the browser's extension storage. They never leave your device. You can clear them from the extension popup or by removing the extension.</p>
 
     <h3>Permissions and why they are needed</h3>
-    <div class="legal-table">
+    <div class="legal-table" tabindex="0" role="region" aria-label="Extension permissions and why they are needed">
       <table>
         <thead><tr><th>Permission</th><th>Why</th></tr></thead>
         <tbody>
@@ -98,7 +103,7 @@
     <h2>2. Leeway MCP server</h2>
     <p>The MCP server runs on your own machine (or a server you control) next to your AI agent. We operate no backend for it.</p>
     <ul class="legal-list">
-      <li><b>Same public APIs.</b> It queries the services listed above, plus the KyberSwap aggregator for swap quotes, directly from where it runs.</li>
+      <li><b>Same public APIs.</b> It queries the services listed above, plus the KyberSwap aggregator for swap quotes, Yahoo Finance and Nasdaq for the stock ticker being quoted (tokenized-stock tools), and, only in smart-account mode (<code>LEEWAY_ACCOUNT=smart</code>), Pimlico's public bundler or the bundler you configure, which receives the signed user operation. All of this goes directly from where it runs.</li>
       <li><b>Local files.</b> The spending ledger, approval requests and, if you create one, the agent hot-wallet key are stored only on that machine (by default in <code>~/.leeway-mcp/</code>). No tool returns the key, and it is never sent anywhere; only signed transactions and x402 payment authorizations leave the machine, and only after policy and, where required, your approval.</li>
       <li><b>Telegram (optional).</b> If you configure a bot token and chat id, approval requests (a short summary, the amount and the reason) are sent to your Telegram chat through the Telegram Bot API. Nothing is sent to Telegram otherwise.</li>
       <li><b>x402 merchants.</b> When your agent pays for a resource, the merchant receives the signed payment authorization, as the protocol requires.</li>
