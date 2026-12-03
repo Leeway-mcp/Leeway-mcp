@@ -5,7 +5,12 @@
 // No network request, no ID: the only thing stored is the version it was dismissed on (storage.local).
 const api = globalThis.browser ?? globalThis.chrome;
 const $ = (id) => document.getElementById(id);
-const LABEL = { SAFE_TO_SIGN: ['good', 'Looks safe'], REVIEW: ['warn', 'Review'], DO_NOT_SIGN: ['bad', 'Do not sign'], WILL_REVERT: ['bad', 'Would fail'], ERROR: ['warn', 'Not checked'] };
+// the same verdict names as the overlay (content.js)
+const LABEL = { SAFE_TO_SIGN: ['good', 'Looks safe'], REVIEW: ['warn', 'Review carefully'], DO_NOT_SIGN: ['bad', 'Do not sign'], WILL_REVERT: ['bad', 'Will fail'], ERROR: ['neutral', 'Could not check'] };
+// "What's new" on the survey card, keyed by manifest version: a version without an entry shows no line
+const WHATS_NEW = {
+  '0.3.2': 'What’s new in 0.3.2: a network error or rate limit now shows "Could not check" instead of "Will fail", and is kept in Last checks.',
+};
 const ago = (t) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -25,6 +30,9 @@ async function render() {
   $('status').classList.toggle('off', s.enabled === false || paused);
   $('statusText').textContent = s.enabled === false ? 'Protection is off' : paused ? `Paused on ${host}` : 'Protecting every site';
   for (const k of ['checked', 'warned', 'blocked']) $(k).textContent = (s.stats?.[k] ?? 0).toLocaleString('en-US');
+  const failed = s.stats?.failed ?? 0;
+  $('failed').hidden = !failed;
+  $('failedText').textContent = `Could not check: ${failed.toLocaleString('en-US')} (network or RPC errors, not counted as checked)`;
   const items = (s.history || []).map((e) => {
     const [tone, label] = LABEL[e.verdict] || LABEL.REVIEW;
     return h('li', null, h('i', { class: tone }), h('span', null, h('b', null, label), h('small', null, `${e.site || ''} · ${e.method || ''}`)), h('time', null, ago(e.at)));
@@ -39,6 +47,9 @@ const SURVEY_KEY = 'surveyDismissedVersion';
 async function survey() {
   const card = $('survey');
   const version = api.runtime.getManifest().version;
+  const news = WHATS_NEW[version];
+  $('surveyNew').hidden = !news;
+  $('surveyNew').textContent = news || '';
   const got = await api.storage.local.get(SURVEY_KEY).catch(() => ({}));
   card.hidden = got?.[SURVEY_KEY] === version;
   $('surveyClose').addEventListener('click', async () => {
@@ -48,6 +59,7 @@ async function survey() {
 }
 
 (async () => {
+  $('version').textContent = `v${api.runtime.getManifest().version} · local · no account`;
   survey();
   try { const [tab] = await api.tabs.query({ active: true, currentWindow: true }); const u = new URL(tab?.url || ''); if (/^https?:$/.test(u.protocol)) host = u.host; } catch { /* no tab url */ }
   await render();

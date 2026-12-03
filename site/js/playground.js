@@ -27,12 +27,12 @@ const getJSON = async (url, init) => {
   const r = await fetch(url, { ...init, signal: AbortSignal.timeout(12000) }).catch((e) => {
     throw new Error(e.name === 'TimeoutError' ? `${new URL(url).host} did not answer within 12 s` : `${new URL(url).host} could not be read from the browser (rate limit, outage or CORS); try again in a minute`);
   });
-  if (!r.ok) throw new Error(`${new URL(url).host} responded ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(`${new URL(url).host} responded ${r.status}`), { status: r.status });
   return r.json();
 };
 const rpc = async (chain, method, params = []) => {
   const out = await getJSON(CHAINS[chain].rpc, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-  if (out.error) throw new Error('RPC error: ' + out.error.message);
+  if (out.error) throw Object.assign(new Error('RPC error: ' + out.error.message), { code: out.error.code, data: out.error.data });
   return out.result;
 };
 const prices = (ids) => getJSON(`https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids.join(','))}&vs_currencies=usd&include_24hr_change=true&include_market_cap=true`);
