@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 const env = process.env;
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
@@ -24,6 +24,8 @@ export const policy = {
   allowlist: list(env.LEEWAY_ALLOWLIST),
   denylist: list(env.LEEWAY_DENYLIST),
   requireApproval: (env.LEEWAY_REQUIRE_APPROVAL ?? 'true') !== 'false',
+  grantMaxHours: Number(env.LEEWAY_GRANT_MAX_HOURS ?? 24),
+  grantMaxUsd: Number(env.LEEWAY_GRANT_MAX_USD ?? env.LEEWAY_DAILY_LIMIT_USD ?? 50),
 };
 
 // Proof ledger: an append-only JSONL file, one spend per line, each line hash-chained to the one
@@ -47,9 +49,8 @@ function readLines() {
 }
 
 // Cross-process lock so two writers never chain onto the same head. A stale lock (crashed writer) expires.
-function withLock(fn) {
-  const lock = logFile + '.lock';
-  fs.mkdirSync(path.dirname(logFile), { recursive: true });
+function withLock(fn, lock = logFile + '.lock') {
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
   for (let i = 0; ; i++) {
     try { fs.closeSync(fs.openSync(lock, 'wx')); break; } catch (e) {
       if (e.code !== 'EEXIST') throw e;
@@ -61,14 +62,52 @@ function withLock(fn) {
   try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
 }
 
-// Appends one entry as a single line. Callers hold the lock and pass the current lines.
-function append(lines, { at, valueUsd, counterparty, memo }) {
-  const last = lines.length ? JSON.parse(lines.at(-1)) : null;
-  const entry = { seq: (last?.seq ?? 0) + 1, at, day: dayOf(at), valueUsd, counterparty: String(counterparty || '').toLowerCase(), memo: memo ?? '', prev: last?.hash ?? GENESIS };
+// Ledger cache: every line is parsed once. Later calls read only the bytes appended since (by this
+// or another process), so evaluate() costs O(new lines). A shrunk file, a changed mtime at the same
+// size or a changed last line means the file was rewritten: start over. verifyLedger() always reads it all.
+let cache = null;
+const emptyCache = () => ({ size: 0, mtimeMs: 0, tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map() });
+function ingest(c, line) {
+  c.lines++; c.lastLine = line;
+  let e = null;
+  try { e = JSON.parse(line); } catch { return; }
+  if (!e || typeof e.valueUsd !== 'number') return;
+  c.valid++; c.last = e;
+  if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
+  c.byDay.get(e.day).push(e);
+  if (e.grant) c.byGrant.set(e.grant, round((c.byGrant.get(e.grant) ?? 0) + e.valueUsd));
+}
+function readAt(fd, pos, len) { const b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, pos); return b; }
+function sync() {
+  let st, fd;
+  try { st = fs.statSync(logFile); fd = fs.openSync(logFile, 'r'); } catch { return (cache = emptyCache()); }
+  try {
+    if (cache && cache.size) {
+      const tail = Buffer.from(cache.lastLine + '\n');
+      const moved = st.size < cache.size || (st.size === cache.size && st.mtimeMs !== cache.mtimeMs);
+      if (moved || !readAt(fd, cache.size - tail.length, tail.length).equals(tail)) cache = null;
+    }
+    cache ??= emptyCache();
+    if (st.size > cache.size) {
+      const buf = readAt(fd, cache.size, st.size - cache.size);
+      const end = buf.lastIndexOf(0x0a) + 1; // complete lines only; a half-written line waits
+      for (const s of buf.subarray(0, end).toString('utf8').split('\n')) if (s.trim()) ingest(cache, s);
+      cache.size += end;
+      cache.tail = readAt(fd, Math.max(0, cache.size - 64), Math.min(64, cache.size));
+    }
+    cache.mtimeMs = st.mtimeMs;
+    return cache;
+  } finally { fs.closeSync(fd); }
+}
+
+// Appends one entry as a single line. Callers hold the lock.
+function append({ at, valueUsd, counterparty, memo, grant }) {
+  const c = sync();
+  const last = c.lines ? JSON.parse(c.lastLine) : null;
+  const entry = { seq: (last?.seq ?? 0) + 1, at, day: dayOf(at), valueUsd, counterparty: String(counterparty || '').toLowerCase(), memo: memo ?? '', ...(grant && { grant: String(grant) }), prev: last?.hash ?? GENESIS };
   entry.hash = hashOf(entry);
-  const line = JSON.stringify(entry);
-  fs.appendFileSync(logFile, line + '\n');
-  lines.push(line);
+  fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
+  sync();
   return entry;
 }
 
@@ -79,23 +118,23 @@ function legacyEntries() {
     return old?.day === dayOf(Date.now()) && Array.isArray(old.entries) ? old.entries : [];
   } catch { return []; }
 }
-function importLegacy(lines) {
-  for (const e of legacyEntries()) append(lines, { at: e.at, valueUsd: Number(e.valueUsd) || 0, counterparty: e.counterparty, memo: e.memo });
+function importLegacy() {
+  for (const e of legacyEntries()) append({ at: e.at, valueUsd: Number(e.valueUsd) || 0, counterparty: e.counterparty, memo: e.memo });
 }
 
 function readLog() {
-  let lines = readLines();
-  if (!lines.length && legacyEntries().length) withLock(() => { lines = readLines(); if (!lines.length) importLegacy(lines); });
-  return lines.map((s) => { try { return JSON.parse(s); } catch { return null; } }).filter((e) => e && typeof e.valueUsd === 'number');
+  if (!sync().lines && legacyEntries().length) withLock(() => { if (!sync().lines) importLegacy(); });
+  return sync();
 }
 
 // Totals for the UTC day of `now`, per counterparty, and the rolling 60-minute window ending at `now`.
-function stateAt(entries, now) {
+function stateAt(c, now) {
   const t = new Date(now).getTime(), day = dayOf(t);
-  const today = entries.filter((e) => e.day === day);
+  const today = c.byDay.get(day) ?? [];
   const byCounterparty = {};
   for (const e of today) if (e.counterparty) byCounterparty[e.counterparty] = round((byCounterparty[e.counterparty] ?? 0) + e.valueUsd);
-  const hour = entries.filter((e) => { const at = Date.parse(e.at); return at > t - HOUR_MS && at <= t; });
+  const hour = [...new Set([dayOf(t - HOUR_MS), day])].flatMap((d) => c.byDay.get(d) ?? [])
+    .filter((e) => { const at = Date.parse(e.at); return at > t - HOUR_MS && at <= t; });
   return {
     day, today, byCounterparty,
     spentUsd: round(today.reduce((a, e) => a + e.valueUsd, 0)),
@@ -104,11 +143,13 @@ function stateAt(entries, now) {
 }
 
 /**
- * Evaluate a proposed spend. `now` (Date or ms) is injectable for tests.
- * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[], remainingTodayUsd: number, counterparty: string, lastHour: {transactions: number, microPayments: number}}}
+ * Evaluate a proposed spend. `now` (Date or ms) is injectable for tests. `grants: false` ignores spend
+ * grants (equity buys). When a grant covers the spend, `grant` is its id and `coveredReasons` what it waived.
+ * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[], remainingTodayUsd: number, counterparty: string, lastHour: {transactions: number, microPayments: number}, grant?: string, coveredReasons?: string[]}}
  */
-export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = false, now = Date.now() }) {
-  const l = stateAt(readLog(), now);
+export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = false, grants = true, now = Date.now() }) {
+  const c = readLog();
+  const l = stateAt(c, now);
   const remaining = Math.max(0, policy.dailyLimitUsd - l.spentUsd);
   const who = (merchant || recipient).toLowerCase();
   const reasons = [];
@@ -141,16 +182,22 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
     }
   }
   if (decision === 'allow' && !reasons.length) reasons.push('within all limits');
-  return { decision, reasons, remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour };
+  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour };
+  // deny is sticky above, so needs_approval here only ever carries approval-type reasons
+  // (per-tx limit, daily budget, owner approval, velocity, counterparty budget): those a grant may waive
+  const g = decision === 'needs_approval' && grants && who && valueUsd > 0 ? matchGrant(c, who, valueUsd, now) : null;
+  if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
+  return { decision, reasons, ...base };
 }
 
 /** Append a spend to the proof ledger. `counterparty` is the merchant or recipient the policy evaluated. */
-export function record({ valueUsd, counterparty = '', memo, now = Date.now() }) {
+export function record({ valueUsd, counterparty = '', memo, grant, now = Date.now() }) {
   const at = new Date(now).toISOString();
   return withLock(() => {
-    const lines = readLines();
-    if (!lines.length) importLegacy(lines);
-    return append(lines, { at, valueUsd: Number(valueUsd) || 0, counterparty, memo });
+    if (!sync().lines) importLegacy();
+    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant });
+    if (grant) { const i = claims.findIndex((x) => x.grant === grant); if (i >= 0) claims.splice(i, 1); }
+    return entry;
   });
 }
 
@@ -177,22 +224,107 @@ export function verifyLedger() {
 
 /** Spend today (UTC day), per-day totals for the last `days` days (max 30), current hour counts and the active policy. */
 export function report({ days = 1, now = Date.now() } = {}) {
-  const all = readLog();
-  const l = stateAt(all, now);
+  const c = readLog();
+  const l = stateAt(c, now);
   const n = Math.min(30, Math.max(1, Math.floor(days) || 1));
   const history = Array.from({ length: n }, (_, i) => {
     const day = dayOf(new Date(now).getTime() - i * 24 * HOUR_MS);
-    const es = all.filter((e) => e.day === day);
+    const es = c.byDay.get(day) ?? [];
     return { day, spentUsd: round(es.reduce((a, e) => a + e.valueUsd, 0)), transactions: es.length };
   });
   const counterparties = Object.fromEntries(Object.entries(l.byCounterparty).map(([k, v]) => [k, { spentUsd: v, ...(policy.counterpartyLimits[k] != null && { limitUsd: policy.counterpartyLimits[k] }) }]));
   return {
     day: l.day, spentUsd: l.spentUsd, remainingUsd: Math.max(0, policy.dailyLimitUsd - l.spentUsd),
-    entries: l.today.map(({ seq, at, valueUsd, counterparty, memo }) => ({ seq, at, valueUsd, counterparty, memo })),
+    entries: l.today.map(({ seq, at, valueUsd, counterparty, memo, grant }) => ({ seq, at, valueUsd, counterparty, memo, grant })),
     counterparties,
     lastHour: { ...l.lastHour, maxTransactions: policy.maxTxPerHour, maxMicroPayments: policy.maxMicroPerHour },
     history,
-    ledger: { file: logFile, entries: all.length, head: all.at(-1)?.hash ?? GENESIS },
+    ledger: { file: logFile, entries: c.valid, head: c.last?.hash ?? GENESIS },
+    grants: listGrants({ now }).filter((g) => g.status === 'active'),
     policy,
   };
+}
+
+/* ---------------- spend grants ---------------- */
+// A grant is the owner's time-boxed pre-approval: "up to $X to counterparty Y until T". It can only turn
+// needs_approval into allow, never override a deny. Only the owner creates grants (Telegram button, CLI);
+// no MCP tool writes this file. Usage is summed from ledger entries carrying the grant id, so it cannot
+// drift from the proof ledger.
+const grantsFile = env.LEEWAY_GRANTS || path.join(path.dirname(logFile), 'grants.json');
+const COUNTERPARTY_RE = /^(0x[0-9a-f]{40}|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?)$/;
+const readGrants = () => { try { const d = JSON.parse(fs.readFileSync(grantsFile, 'utf8')); return Array.isArray(d.grants) ? d.grants : []; } catch { return []; } };
+function writeGrants(grants) {
+  const tmp = `${grantsFile}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ grants }, null, 2));
+  fs.renameSync(tmp, grantsFile);
+}
+// In-flight spends under a grant: claimed by the executor right before signing, released by record(),
+// so two parallel calls cannot both use the last of a grant's room. A claim never released lapses after 10 min.
+const claims = [];
+const CLAIM_MS = 10 * 60 * 1000;
+
+function grantView(g, c, now) {
+  const t = new Date(now).getTime(), live = Date.now();
+  for (let i = claims.length - 1; i >= 0; i--) if (claims[i].until <= live) claims.splice(i, 1);
+  const spentUsd = c.byGrant.get(g.id) ?? 0;
+  const remainingUsd = Math.max(0, round(g.maxUsdTotal - spentUsd - claims.filter((x) => x.grant === g.id).reduce((a, x) => a + x.usd, 0)));
+  const status = g.revokedAt ? 'revoked' : t >= Date.parse(g.expiresAt) ? 'expired' : remainingUsd <= 0 ? 'used_up' : 'active';
+  return { ...g, maxUsdPerTx: g.maxUsdPerTx ?? null, spentUsd, remainingUsd, status };
+}
+function matchGrant(c, who, valueUsd, now) {
+  return readGrants().map((g) => grantView(g, c, now))
+    .filter((g) => g.status === 'active' && g.counterparty === who && g.remainingUsd >= valueUsd && (g.maxUsdPerTx == null || valueUsd <= g.maxUsdPerTx))
+    .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))[0] ?? null;
+}
+
+/** Re-checks a grant right before signing and reserves `valueUsd` of its room. False if it no longer covers it. */
+export function claimGrant(id, valueUsd, now = Date.now()) {
+  const g = readGrants().find((x) => x.id === id);
+  const v = g && grantView(g, readLog(), now);
+  if (!v || v.status !== 'active' || !(valueUsd > 0) || v.remainingUsd < valueUsd || (v.maxUsdPerTx != null && valueUsd > v.maxUsdPerTx)) return false;
+  claims.push({ grant: id, usd: Number(valueUsd), until: Date.now() + CLAIM_MS });
+  return true;
+}
+
+/**
+ * Owner-only: create a grant. Never exposed as an MCP tool.
+ * Limits: hours <= LEEWAY_GRANT_MAX_HOURS, maxUsdTotal <= LEEWAY_GRANT_MAX_USD (and the hard cap).
+ */
+export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, createdVia = 'owner', now = Date.now() }) {
+  const who = String(counterparty || '').trim().toLowerCase();
+  const total = Number(maxUsdTotal), perTx = maxUsdPerTx == null ? null : Number(maxUsdPerTx), h = Number(hours);
+  const maxUsd = Math.min(policy.grantMaxUsd, policy.hardCapUsd);
+  if (!COUNTERPARTY_RE.test(who)) throw new Error(`counterparty must be a merchant host or a 0x address, got "${counterparty}"`);
+  if (policy.denylist.includes(who)) throw new Error(`${who} is on the denylist`);
+  if (!(total > 0)) throw new Error('grant amount must be a positive USD value');
+  if (total > maxUsd) throw new Error(`grant amount $${total} is above LEEWAY_GRANT_MAX_USD ($${maxUsd})`);
+  if (perTx != null && !(perTx > 0 && perTx <= total)) throw new Error('per-transaction cap must be positive and at most the grant amount');
+  if (!(h > 0)) throw new Error('grant duration must be a positive number of hours');
+  if (h > policy.grantMaxHours) throw new Error(`grant duration ${h}h is above LEEWAY_GRANT_MAX_HOURS (${policy.grantMaxHours}h)`);
+  const t = new Date(now).getTime();
+  const g = { id: 'G' + randomBytes(3).toString('hex').toUpperCase(), counterparty: who, maxUsdTotal: round(total), ...(perTx != null && { maxUsdPerTx: round(perTx) }), expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia) };
+  withLock(() => writeGrants([...readGrants().filter((x) => t - Date.parse(x.expiresAt) < 7 * 24 * HOUR_MS), g]), grantsFile + '.lock');
+  return grantView(g, readLog(), now);
+}
+
+/** Owner-only: revoke a grant. Spends already recorded under it stay in the ledger. */
+export function revokeGrant(id, by = 'owner', now = Date.now()) {
+  const key = String(id).trim().toUpperCase();
+  return withLock(() => {
+    const all = readGrants();
+    const g = all.find((x) => x.id === key);
+    if (!g) throw new Error(`no grant with id ${id}`);
+    if (g.revokedAt) throw new Error(`grant ${g.id} is already revoked`);
+    Object.assign(g, { revokedAt: new Date(now).toISOString(), revokedBy: String(by) });
+    writeGrants(all);
+    return grantView(g, readLog(), now);
+  }, grantsFile + '.lock');
+}
+
+/** Active grants, plus those that expired, ran out or were revoked in the last `sinceHours` hours. Newest first. */
+export function listGrants({ now = Date.now(), sinceHours = 24 } = {}) {
+  const c = readLog(), t = new Date(now).getTime();
+  return readGrants().map((g) => grantView(g, c, now))
+    .filter((g) => g.status === 'active' || t - Math.min(t, Date.parse(g.revokedAt ?? g.expiresAt)) < sinceHours * HOUR_MS)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }

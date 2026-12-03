@@ -278,9 +278,10 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   if (method !== 'eth_simulateV1') warn('medium', 'node does not support eth_simulateV1: asset changes were not traced');
 
   const gasUsd = round(Number(gasUsed * BigInt(gasPriceHex || 0)) / 1e18 * (px[NATIVE] ?? 0), 4);
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0 });
-  // fail closed: value that cannot be priced is never waved through as a micro-payment
-  if (changes.some((x) => x.direction === 'out' && x.value_usd == null) && policy.decision === 'allow') {
+  // fail closed: value that cannot be priced is never waved through as a micro-payment, nor by a spend grant
+  const unpriced = changes.some((x) => x.direction === 'out' && x.value_usd == null);
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, grants: !unpriced });
+  if (unpriced && policy.decision === 'allow') {
     policy = { ...policy, decision: 'needs_approval', reasons: [...policy.reasons, 'outgoing value could not be priced'] };
   }
 

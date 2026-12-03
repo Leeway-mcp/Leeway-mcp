@@ -93,6 +93,7 @@
         <a href="#t-revoke_allowance" class="sub">revoke_allowance</a>
         <a href="#t-approval_status" class="sub">approval_status</a>
         <a href="#t-list_approvals" class="sub">list_approvals</a>
+        <a href="#t-list_grants" class="sub">list_grants</a>
         <a href="#resources">Resources</a>
         <a href="#config">Configuration</a>
         <p class="docs-side__group">Concepts</p>
@@ -432,7 +433,7 @@ node test/execution.js</code></pre></div>
 
         <article class="tool-doc" id="t-spending_report">
           <header><h3><code>spending_report</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">policy</span></header>
-          <p>Today's spend (UTC day), the remaining budget, today's ledger entries, spend per counterparty (with its budget, if one is set), spends in the last hour against the velocity limits, per-day totals for recent days and the active policy limits.</p>
+          <p>Today's spend (UTC day), the remaining budget, today's ledger entries, spend per counterparty (with its budget, if one is set), spends in the last hour against the velocity limits, per-day totals for recent days, the active spend grants and the active policy limits.</p>
           <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead><tbody>
             <tr><td><code>days</code></td><td>integer 1–30</td><td>How many UTC days of per-day totals to return in <code>history</code>, newest first. Default 1 (today)</td></tr></tbody></table>
           <div class="code"><div class="code__bar"><em>response · days: 2</em></div><pre><code>{ <span class="k">"day"</span>: <span class="s">"2026-11-20"</span>, <span class="k">"spentUsd"</span>: 1.5, <span class="k">"remainingUsd"</span>: 48.5,
@@ -441,6 +442,7 @@ node test/execution.js</code></pre></div>
   <span class="k">"lastHour"</span>: { <span class="k">"transactions"</span>: 1, <span class="k">"microPayments"</span>: 0, <span class="k">"maxTransactions"</span>: 20, <span class="k">"maxMicroPayments"</span>: 10 },
   <span class="k">"history"</span>: [{ <span class="k">"day"</span>: <span class="s">"2026-11-20"</span>, <span class="k">"spentUsd"</span>: 1.5, <span class="k">"transactions"</span>: 1 }, { <span class="k">"day"</span>: <span class="s">"2026-11-19"</span>, <span class="k">"spentUsd"</span>: 12.04, <span class="k">"transactions"</span>: 6 }],
   <span class="k">"ledger"</span>: { <span class="k">"file"</span>: <span class="s">"~/.leeway-mcp/ledger.jsonl"</span>, <span class="k">"entries"</span>: 7, <span class="k">"head"</span>: <span class="s">"9c1f…"</span> },
+  <span class="k">"grants"</span>: [{ <span class="k">"id"</span>: <span class="s">"G7C21E0"</span>, <span class="k">"counterparty"</span>: <span class="s">"api.example.com"</span>, <span class="k">"maxUsdTotal"</span>: 25, <span class="k">"spentUsd"</span>: 1.5, <span class="k">"remainingUsd"</span>: 23.5, <span class="k">"expiresAt"</span>: <span class="s">"2026-11-20T10:12:00.000Z"</span>, <span class="k">"status"</span>: <span class="s">"active"</span>, … }],
   <span class="k">"policy"</span>: { <span class="k">"dailyLimitUsd"</span>: 50, <span class="k">"perTxLimitUsd"</span>: 25, <span class="k">"hardCapUsd"</span>: 500, <span class="k">"microAllowanceUsd"</span>: 1, <span class="k">"maxTxPerHour"</span>: 20, <span class="k">"maxMicroPerHour"</span>: 10, <span class="k">"counterpartyLimits"</span>: { <span class="k">"api.example.com"</span>: 5 }, <span class="k">"requireApproval"</span>: true } }</code></pre></div>
         </article>
 
@@ -617,6 +619,15 @@ node test/execution.js</code></pre></div>
           <header><h3><code>list_approvals</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">approvals</span></header>
           <p>The 20 most recent approval requests, newest first, in the same shape as <code>approval_status</code>. No parameters.</p>
         </article>
+
+        <article class="tool-doc" id="t-list_grants">
+          <header><h3><code>list_grants</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">approvals</span></header>
+          <p>Spend grants the owner created (see <a href="#grants">Spend grants</a>): active grants plus those that expired, ran out or were revoked in the last 24 hours, newest first, with spent and remaining USD. <code>status</code> is <code>active</code>, <code>used_up</code>, <code>expired</code> or <code>revoked</code>. The agent can read grants but no tool can create, extend or revoke one. No parameters.</p>
+          <div class="code"><div class="code__bar"><em>response</em></div><pre><code>{ <span class="k">"grants"</span>: [{ <span class="k">"id"</span>: <span class="s">"G7C21E0"</span>, <span class="k">"counterparty"</span>: <span class="s">"api.meteo.xyz"</span>, <span class="k">"maxUsdTotal"</span>: 25, <span class="k">"maxUsdPerTx"</span>: null,
+    <span class="k">"spentUsd"</span>: 5, <span class="k">"remainingUsd"</span>: 20, <span class="k">"expiresAt"</span>: <span class="s">"2026-11-24T13:02:00.000Z"</span>, <span class="k">"createdAt"</span>: <span class="s">"2026-11-24T12:02:00.000Z"</span>,
+    <span class="k">"createdVia"</span>: <span class="s">"telegram:owner (approval 3F9A1C)"</span>, <span class="k">"status"</span>: <span class="s">"active"</span> }],
+  <span class="k">"limits"</span>: { <span class="k">"maxHours"</span>: 24, <span class="k">"maxUsd"</span>: 50 } }</code></pre></div>
+        </article>
       </section>
 
       <section id="resources" class="doc-sec">
@@ -645,6 +656,9 @@ node test/execution.js</code></pre></div>
           <tr><td><code>LEEWAY_REQUIRE_APPROVAL</code></td><td>true</td><td>Require approval for every non-micro spend</td></tr>
           <tr><td><code>LEEWAY_LEDGER_LOG</code></td><td>~/.leeway-mcp/ledger.jsonl</td><td>Append-only, hash-chained spend ledger. If only <code>LEEWAY_LEDGER</code> is set, it defaults to the same folder</td></tr>
           <tr><td><code>LEEWAY_LEDGER</code></td><td>~/.leeway-mcp/ledger.json</td><td>Pre-0.6 daily ledger. Today's entries are imported once into an empty log; it is no longer written</td></tr>
+          <tr><td><code>LEEWAY_GRANTS</code></td><td>grants.json next to the ledger log</td><td>Where <a href="#grants">spend grants</a> are stored</td></tr>
+          <tr><td><code>LEEWAY_GRANT_MAX_HOURS</code></td><td>24</td><td>Longest spend grant the owner can create</td></tr>
+          <tr><td><code>LEEWAY_GRANT_MAX_USD</code></td><td>daily limit</td><td>Largest spend grant total (never above the hard cap)</td></tr>
         </tbody></table>
         <h3>Execution, approvals and HTTP</h3>
         <table class="params"><thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
@@ -654,7 +668,7 @@ node test/execution.js</code></pre></div>
           <tr><td><code>LEEWAY_EXECUTION_CHAINS</code></td><td>base-sepolia</td><td>Comma-separated chains where the agent may sign. Mainnets are opt-in</td></tr>
           <tr><td><code>LEEWAY_APPROVALS</code></td><td>~/.leeway-mcp/approvals.json</td><td>Where approval requests are stored</td></tr>
           <tr><td><code>LEEWAY_APPROVAL_TTL_MIN</code></td><td>15</td><td>Minutes before an undecided request expires</td></tr>
-          <tr><td><code>LEEWAY_TELEGRAM_BOT_TOKEN</code></td><td>(unset)</td><td>Bot token from @BotFather, enables Telegram approvals</td></tr>
+          <tr><td><code>LEEWAY_TELEGRAM_BOT_TOKEN</code></td><td>(unset)</td><td>Bot token from @BotFather, enables Telegram approvals (simulation summary, Approve once / Approve + 1h grant / Deny)</td></tr>
           <tr><td><code>LEEWAY_TELEGRAM_CHAT_ID</code></td><td>(unset)</td><td>The only chat whose button presses are accepted</td></tr>
           <tr><td><code>LEEWAY_APPROVAL_WEBHOOK</code></td><td>(unset)</td><td>URL that receives every approval request as JSON (email, Slack, anything via Zapier / Make / n8n)</td></tr>
           <tr><td><code>LEEWAY_APPROVAL_WEBHOOK_SECRET</code></td><td>(unset)</td><td>Signs the webhook body: <code>X-Leeway-Signature: sha256=&lt;HMAC-SHA256 hex&gt;</code></td></tr>
@@ -756,8 +770,8 @@ node test/execution.js</code></pre></div>
         <h3>Approvals</h3>
         <p>An approval request is bound to a SHA-256 hash of the exact action parameters (chain, recipient, value, calldata; or URL, payee, asset and amount for x402). It can be used once and expires after 15 minutes (<code>LEEWAY_APPROVAL_TTL_MIN</code>). An approved $5 payment therefore cannot be swapped for a $500 one or replayed. The agent has <strong>no tool that can approve</strong>: it can only read the status.</p>
         <div class="threats">
-          <div><b>Telegram</b><span>Set <code>LEEWAY_TELEGRAM_BOT_TOKEN</code> and <code>LEEWAY_TELEGRAM_CHAT_ID</code>. Each request arrives as a message with Approve / Deny buttons. Only callbacks from that chat are accepted.</span></div>
-          <div><b>CLI</b><span><code>npx leeway-mcp approvals</code> lists requests; <code>npx leeway-mcp approve &lt;id&gt;</code> or <code>deny &lt;id&gt;</code> decides. Works with no extra setup.</span></div>
+          <div><b>Telegram</b><span>Set <code>LEEWAY_TELEGRAM_BOT_TOKEN</code> and <code>LEEWAY_TELEGRAM_CHAT_ID</code>. Each request arrives as a compact message with the simulation summary (assets out and in with USD, allowances granted, risk verdict, counterparty, policy reasons) and three buttons: <b>Approve once</b> (single use, bound to the exact parameters), <b>Approve + 1h grant</b> (also creates a <a href="#grants">spend grant</a> for that counterparty) and <b>Deny</b>. Only callbacks from that chat are accepted.</span></div>
+          <div><b>CLI</b><span><code>npx leeway-mcp approvals</code> lists requests; <code>npx leeway-mcp approve &lt;id&gt;</code> or <code>deny &lt;id&gt;</code> decides. <code>grant</code>, <code>grants</code> and <code>revoke-grant</code> manage spend grants. Works with no extra setup.</span></div>
           <div><b>Admin HTTP</b><span><code>POST /approvals/&lt;id&gt;/approve</code> (or <code>/deny</code>) with <code>Authorization: Bearer $LEEWAY_ADMIN_TOKEN</code>. The admin token must differ from the agent token; the server refuses to start otherwise.</span></div>
           <div><b>Webhook · email</b><span>Set <code>LEEWAY_APPROVAL_WEBHOOK</code> and every request is POSTed as JSON within 5 s (a slow or broken endpoint never blocks the tool). Point it at Zapier, Make, n8n or a small function that sends an email (e.g. via Resend). With <code>LEEWAY_APPROVAL_WEBHOOK_SECRET</code> the body is signed with HMAC-SHA256 in <code>X-Leeway-Signature</code>.</span></div>
           <div><b>Expiry</b><span>Undecided requests expire. A pending, denied, expired or already-used approval makes the tool return <code>blocked</code> with the reason.</span></div>
@@ -772,6 +786,23 @@ node test/execution.js</code></pre></div>
 <span class="c">// verify on the receiver (Node):</span>
 <span class="c">// crypto.createHmac('sha256', SECRET).update(rawBody).digest('hex') === header.slice(7)</span></code></pre></div>
         <p>The pending response tells the agent which channels were reached: <code>"notified_via": ["telegram", "webhook"]</code>, or <code>["none"]</code> when only the CLI is set up.</p>
+
+        <h3 id="grants">Spend grants <span class="fade">(0.7)</span></h3>
+        <p>A spend grant is a time-boxed, scoped pre-approval: <em>up to $X to counterparty Y for N hours</em>, optionally with a per-spend cap. While it is active, a matching spend that the policy would park for approval passes instead, with the reason <code>covered by grant G7C21E0 ($20.00 of $25 left, expires 2026-11-24 13:02 UTC)</code>. Everything else still asks.</p>
+        <ul>
+          <li><b>What a grant can waive:</b> the per-transaction limit, the remaining daily budget, "owner requires approval", velocity limits and per-counterparty budgets.</li>
+          <li><b>What it never touches:</b> a deny (hard cap, denylist, flagged counterparty, allowlist miss), simulation warnings, unpriced outgoing value and tokenized-stock buys. Those behave exactly as without a grant.</li>
+          <li><b>Counterparty:</b> the merchant host for x402 (<code>api.meteo.xyz</code>), <code>kyberswap</code> for swaps, or the <code>to</code> address of a transaction. Grants match exactly, lowercased.</li>
+          <li><b>Room:</b> spends under a grant are written to the ledger with a <code>grant</code> field inside the hash chain, and the room left is computed from those entries. The executor re-checks the grant and reserves its room right before signing, so parallel calls cannot overspend it.</li>
+          <li><b>Owner only:</b> grants are created from Telegram or the CLI, never by the agent. <code>LEEWAY_GRANT_MAX_HOURS</code> (24) and <code>LEEWAY_GRANT_MAX_USD</code> (the daily limit) cap every grant; expired and revoked grants are ignored. The agent sees them through <a href="#t-list_grants"><code>list_grants</code></a> and <code>spending_report</code>.</li>
+        </ul>
+        <p><b>Approve + 1h grant</b> in Telegram approves the request once and creates a grant for its counterparty of max(request value, per-tx limit) for one hour, capped by <code>LEEWAY_GRANT_MAX_USD</code>. The approved request itself does not use the grant. The button is offered for x402 payments, swaps and plain transfers; not for contract calls (a grant to a token contract would cover transfers to anyone) or tokenized-stock buys.</p>
+        <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code>npx leeway-mcp grant api.meteo.xyz 20 4 --per-tx 5
+<span class="c"># G7C21E0 granted: up to $20 to api.meteo.xyz (max $5/tx) until 2026-11-24 16:02 UTC</span>
+npx leeway-mcp grants
+<span class="c"># G7C21E0  active   api.meteo.xyz  $20 of $20 left (max $5/tx)  expires 2026-11-24 16:02 UTC</span>
+npx leeway-mcp revoke-grant G7C21E0</code></pre></div>
 
         <h3>Allowance hygiene</h3>
         <p>Simulation stops a bad approval before it is signed, but approvals the wallet granted earlier stay open until someone revokes them. <a href="#t-list_allowances"><code>list_allowances</code></a> lists them with a verdict per row (<code>REVOKE</code>, <code>REVIEW</code>, <code>OK</code>), and <a href="#t-revoke_allowance"><code>revoke_allowance</code></a> sets one back to zero through the same gate as every other signing action. A zero approval grants nothing, so the simulation does not block a revoke because its spender is flagged; that is exactly the case where revoking matters most.</p>

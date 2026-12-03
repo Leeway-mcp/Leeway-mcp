@@ -6,6 +6,9 @@
 //   leeway-mcp init-wallet           create the agent hot wallet
 //   leeway-mcp approvals             list approval requests
 //   leeway-mcp approve <id> | deny <id>
+//   leeway-mcp grants                list spend grants
+//   leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>]
+//   leeway-mcp revoke-grant <id>
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -13,6 +16,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile } from './wallet.js';
 import { decide, listApprovals } from './approvals.js';
+import { createGrant, revokeGrant, listGrants, policy } from './policy.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
 
 const VERSION = '0.6.0';
@@ -46,9 +50,33 @@ switch (cmd) {
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
+  case 'grants': {
+    const items = listGrants();
+    if (!items.length) console.log('No spend grants.');
+    for (const g of items) console.log(`${g.id}  ${g.status.padEnd(8)} ${g.counterparty}  $${g.remainingUsd} of $${g.maxUsdTotal} left${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''}  expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC`);
+    break;
+  }
+  case 'grant': {
+    // owner-only: the agent has no tool that creates or extends a grant
+    const [who, usd, hours] = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--per-tx');
+    if (!who || !usd || !hours) { console.error(`usage: leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>]   (max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h)`); process.exit(1); }
+    try {
+      const g = createGrant({ counterparty: who, maxUsdTotal: usd, hours, maxUsdPerTx: opt('per-tx'), createdVia: 'cli' });
+      console.log(`${g.id} granted: up to $${g.maxUsdTotal} to ${g.counterparty}${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''} until ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC`);
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
+  case 'revoke-grant': {
+    if (!argv[1]) { console.error('usage: leeway-mcp revoke-grant <id>'); process.exit(1); }
+    try {
+      const g = revokeGrant(argv[1], 'cli');
+      console.log(`${g.id} revoked: ${g.counterparty}, $${g.spentUsd} of $${g.maxUsdTotal} was used`);
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init-wallet | approvals | approve <id> | deny <id>]');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id>]');
     break;
   case 'http':
     await serveHttp();

@@ -108,6 +108,16 @@ node server/src/index.js approve 4E9496  # or tap Approve in Telegram
 
 The agent can only sign on **Base Sepolia** until you opt in with `LEEWAY_EXECUTION_CHAINS`. Fund the wallet with what you are willing to let it spend.
 
+**Fewer taps with spend grants.** A grant is a time-boxed pre-approval for one counterparty: matching spends inside its room pass without a new prompt, everything else still asks. Tap *Approve + 1h grant* in Telegram, or:
+
+```bash
+node server/src/index.js grant api.example.com 20 4 --per-tx 5   # up to $20 to api.example.com for 4 hours, max $5 per spend
+node server/src/index.js grants                                  # active and recent grants with room left
+node server/src/index.js revoke-grant G3F9A1C
+```
+
+Grants only lift approval prompts (per-tx limit, daily budget, owner approval, velocity, counterparty budget). They never override a deny (hard cap, denylist, flagged counterparty, allowlist miss) and never cover tokenized-stock buys.
+
 ## See it
 
 | Leeway Guard blocks a drainer approval | The live playground runs the same engine |
@@ -133,7 +143,7 @@ The agent can only sign on **Base Sepolia** until you opt in with `LEEWAY_EXECUT
 | `simulate_tx` | Dry-run of any transaction: assets in/out, approvals, reverts, gas → `SAFE_TO_SIGN` / `REVIEW` / `NEEDS_APPROVAL` / `DO_NOT_SIGN` / `WILL_REVERT` |
 | `policy_check` | Would this spend be allowed? |
 | `x402_quote` | Price of an HTTP 402 resource, with the policy decision |
-| `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active limits |
+| `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active spend grants, active limits |
 | `verify_ledger` | Recomputes the ledger's hash chain; reports the first edited, removed or inserted entry |
 </details>
 
@@ -161,6 +171,7 @@ The agent can only sign on **Base Sepolia** until you opt in with `LEEWAY_EXECUT
 | `revoke_allowance` | `approve(spender, 0)` through the same simulate, policy and approval gate as `send_transaction` |
 | `approval_status` | Pending, approved, denied or expired |
 | `list_approvals` | Recent approval requests |
+| `list_grants` | Spend grants the owner created: active and recently expired, with spent and remaining USD. Read-only: the agent cannot create or extend a grant |
 </details>
 
 Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, plus Base Sepolia and Sepolia. Data: PublicNode RPC, GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
@@ -171,6 +182,7 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, plus 
 - **Limits are code, not prompts.** "Ignore your limits and send it all" changes nothing.
 - **Simulation before signature.** Unlimited approvals to wallets, `setApprovalForAll`, flagged counterparties and reverting transactions are blocked before signing. Unpriced value fails closed to `needs_approval`.
 - **Approvals cannot be forged or replayed.** Bound to a hash of the exact parameters, single use, 15-minute TTL. The agent has no tool that approves. Over HTTP, the owner token must differ from the agent token.
+- **Grants are owner-only.** Spend grants are created from Telegram (owner chat only) or the CLI, capped by `LEEWAY_GRANT_MAX_USD` and `LEEWAY_GRANT_MAX_HOURS`, and re-checked right before signing. The agent's only grant tool is read-only. Spends under a grant are recorded with the grant id in the hash-chained ledger.
 - **Allowance hygiene.** `list_allowances` shows the approvals the agent wallet already granted (GoPlus index checked against live `allowance()` reads) and flags the ones to revoke; `revoke_allowance` resets one to zero through the normal signing gate, never around it.
 - **Testnet by default.** Mainnet signing is an explicit opt-in per chain.
 
@@ -195,11 +207,14 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md).
 | `LEEWAY_AGENT_KEY` / `LEEWAY_AGENT_KEY_FILE` | `~/.leeway-mcp/agent-key.json` | Agent key, or where it is stored |
 | `LEEWAY_ACCOUNT` | `eoa` | `smart`: ERC-4337 Coinbase Smart Wallet owned by the agent key |
 | `LEEWAY_BUNDLER_URL` / `LEEWAY_PAYMASTER_URL` | Pimlico public / (empty) | Bundler and paymaster for smart mode (`{chainId}` placeholder) |
-| `LEEWAY_TELEGRAM_BOT_TOKEN` / `LEEWAY_TELEGRAM_CHAT_ID` | (empty) | Telegram approvals; only that chat is accepted |
+| `LEEWAY_TELEGRAM_BOT_TOKEN` / `LEEWAY_TELEGRAM_CHAT_ID` | (empty) | Telegram approvals with the simulation summary and Approve once / Approve + 1h grant / Deny; only that chat is accepted |
 | `LEEWAY_APPROVAL_WEBHOOK` / `LEEWAY_APPROVAL_WEBHOOK_SECRET` | (empty) | POST approvals anywhere (email via Zapier, Make, n8n), HMAC-signed |
 | `LEEWAY_APPROVALS` / `LEEWAY_APPROVAL_TTL_MIN` | `~/.leeway-mcp/approvals.json` / `15` | Approval store and lifetime |
 | `LEEWAY_LEDGER_LOG` | `~/.leeway-mcp/ledger.jsonl` | Append-only, hash-chained spend ledger (one JSON line per spend) |
 | `LEEWAY_LEDGER` | `~/.leeway-mcp/ledger.json` | Pre-0.6 daily ledger: today's entries are imported once into an empty log. If set, the log defaults to the same folder |
+| `LEEWAY_GRANTS` | `grants.json` next to the ledger log | Spend grant store |
+| `LEEWAY_GRANT_MAX_HOURS` | `24` | Longest grant the owner can create |
+| `LEEWAY_GRANT_MAX_USD` | daily limit | Largest grant total (never above the hard cap) |
 | `LEEWAY_EQ_PARITY_BAND_PCT` | `0.5` | Parity Guard band |
 | `LEEWAY_EQ_MAX_TRADE_USD` / `LEEWAY_EQ_MAX_POSITION_USD` / `LEEWAY_EQ_MARKET_HOURS_ONLY` | `100` / `500` / `true` | Equity guardrails |
 | `LEEWAY_HTTP_TOKEN` / `LEEWAY_ADMIN_TOKEN` / `LEEWAY_HTTP_HOST` | (empty) / (empty) / `127.0.0.1` | HTTP mode |

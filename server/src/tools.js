@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, verifyLedger, policy } from './policy.js';
+import { evaluate, report, verifyLedger, listGrants, policy } from './policy.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { executeTx, executeSwap, payX402 } from './execute.js';
@@ -183,10 +183,17 @@ export function createServer() {
 
   server.registerTool('spending_report', {
     title: 'Agent spending report',
-    description: 'What the agent has spent today, the remaining budget, per-counterparty totals, transactions in the last hour, per-day totals for recent days and the active policy limits.',
+    description: 'What the agent has spent today, the remaining budget, per-counterparty totals, transactions in the last hour, per-day totals for recent days, active spend grants and the active policy limits.',
     inputSchema: { days: z.number().int().min(1).max(30).default(1).describe('How many UTC days of per-day totals to include (today counts as 1)') },
     annotations: { readOnlyHint: true },
   }, safe(({ days }) => report({ days })));
+
+  server.registerTool('list_grants', {
+    title: 'Spend grants',
+    description: 'Spend grants the owner created: time-boxed pre-approvals of up to $X to one counterparty. Lists active grants and those that expired, ran out or were revoked in the last 24 hours, with spent and remaining USD and expiry. A matching spend inside an active grant passes without a new approval; grants never override a deny and never cover tokenized-stock buys. Read-only: only the owner can create or revoke grants (Telegram or CLI).',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, safe(() => ({ grants: listGrants(), limits: { maxHours: policy.grantMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd) } })));
 
   server.registerTool('verify_ledger', {
     title: 'Verify the spend ledger',

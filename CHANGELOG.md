@@ -2,6 +2,13 @@
 
 ## Server
 
+### Unreleased
+- Spend grants: time-boxed, scoped pre-approvals ("up to $X to counterparty Y for N hours", optional per-spend cap). A matching spend that would need approval passes with the reason `covered by grant <id> ($x of $y left, expires <time>)`; grants never override a deny and never cover tokenized-stock buys. Owner-only: Telegram button or CLI `grant <counterparty> <usd> <hours> [--per-tx <usd>]`, `grants`, `revoke-grant <id>`. Limits `LEEWAY_GRANT_MAX_HOURS` (24) and `LEEWAY_GRANT_MAX_USD` (daily limit); store `LEEWAY_GRANTS` (default `grants.json` next to the ledger)
+- Grant usage comes from the ledger: spends under a grant carry a `grant` field in the hash-chained log (older entries without it still verify); the executor re-checks and reserves a grant's room right before signing
+- `list_grants` (read-only): active and recently expired grants with spent and remaining USD; `spending_report` lists active grants
+- Telegram approvals show the simulation summary (assets out / in with USD, allowances granted, risk verdict, counterparty, policy reasons) with Approve once / Approve + 1h grant / Deny buttons. The grant is max(request value, per-tx limit) for 1 hour, capped by `LEEWAY_GRANT_MAX_USD`, and is offered for x402 payments, swaps (not tokenized stocks) and plain transfers
+- Ledger performance: evaluation keeps an in-memory index and reads only the bytes appended since the last call (by any process); rewritten logs are re-read in full; `verify_ledger` still reads everything
+
 ### 0.6.0 · Control & Proof
 - Velocity limits: more than `LEEWAY_MAX_MICRO_PER_HOUR` (10) micro-payments or `LEEWAY_MAX_TX_PER_HOUR` (20) spends in a rolling hour need approval, so a looping agent cannot drain the daily budget $1 at a time
 - Per-counterparty daily budgets (`LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"`): a spend above a merchant's or recipient's budget needs approval; spends are recorded per counterparty

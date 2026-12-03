@@ -1,8 +1,10 @@
-// Telegram approvals: the owner gets a message with Approve / Deny buttons for every action that
-// needs a human. Only callbacks from the configured chat are accepted.
+// Telegram approvals: the owner gets a message with the simulation summary and Approve once /
+// Approve + 1h grant / Deny buttons for every action that needs a human. Only callbacks from the
+// configured chat are accepted.
 // Setup: create a bot with @BotFather, send it any message, then set
 //   LEEWAY_TELEGRAM_BOT_TOKEN=<token>  LEEWAY_TELEGRAM_CHAT_ID=<your chat id>
-import { decide, setMeta } from './approvals.js';
+import { decide, getApproval, setMeta } from './approvals.js';
+import { createGrant, policy } from './policy.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -11,22 +13,67 @@ const api = (method, body) => fetch(`https://api.telegram.org/bot${token}/${meth
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(35_000),
 }).then((r) => r.json());
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
+const assets = (xs) => xs.map((x) => `${esc(x.amount)} ${esc(x.symbol)} (${usd(x.value_usd)})`).join(', ');
+export const GRANT_HOURS = 1;
+
+/** Message text: request, value and counterparty, then the simulation summary, policy reasons and expiry. */
+export function approvalText(a) {
+  const d = a.details || {};
+  return [
+    `<b>Leeway · approval needed</b>  <code>${a.id}</code>`,
+    esc(a.summary),
+    '',
+    `Value: <b>$${a.value_usd ?? '?'}</b>${a.counterparty ? `  ·  to <code>${esc(a.counterparty)}</code>` : ''}`,
+    d.out?.length ? `Out: ${assets(d.out)}` : null,
+    d.in?.length ? `In: ${assets(d.in)}` : null,
+    d.approvals?.length ? `Allowances: ${esc(d.approvals.join('; '))}` : null,
+    d.risk ? `Risk: ${esc(d.risk)}${d.warnings?.length ? ` · ${esc(d.warnings.slice(0, 3).join('; '))}` : ''}` : null,
+    a.reasons?.length ? `Why: ${esc(a.reasons.join('; '))}` : null,
+    `Expires: ${a.expires_at.slice(11, 16)} UTC`,
+  ].filter((l) => l != null).join('\n');
+}
+
+/** Approve once (bound to the exact parameters, single use), Approve + 1h grant (only when the request allows one), Deny. */
+export function approvalButtons(a) {
+  return [
+    [{ text: '✅ Approve once', callback_data: `ap:${a.id}` }, ...(a.grantable ? [{ text: `✅ Approve + ${GRANT_HOURS}h grant`, callback_data: `gr:${a.id}` }] : [])],
+    [{ text: '✕ Deny', callback_data: `dn:${a.id}` }],
+  ];
+}
 
 export async function notifyApproval(a) {
   if (!telegramEnabled) return false;
-  const text = [
-    `<b>Leeway · approval needed</b>  <code>${a.id}</code>`,
-    '',
-    esc(a.summary),
-    `Value: <b>$${a.value_usd ?? '?'}</b>`,
-    a.reasons?.length ? `Why: ${esc(a.reasons.join('; '))}` : '',
-    `Expires: ${a.expires_at.slice(11, 16)} UTC`,
-  ].filter(Boolean).join('\n');
   try {
-    const r = await api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '✅ Approve', callback_data: `ap:${a.id}` }, { text: '✕ Deny', callback_data: `dn:${a.id}` }]] } });
+    const r = await api('sendMessage', { chat_id: chatId, text: approvalText(a), parse_mode: 'HTML', reply_markup: { inline_keyboard: approvalButtons(a) } });
     if (r.ok) setMeta(a.id, { tgMessageId: r.result.message_id });
     return r.ok;
   } catch { return false; }
+}
+
+/**
+ * Handles one button press and returns the note shown to the owner. Only the owner chat is accepted.
+ * "gr" approves the request once and adds a grant for its counterparty: max(request value, per-tx limit)
+ * in total for 1 hour, capped by LEEWAY_GRANT_MAX_USD. The grant covers later requests, not this one.
+ */
+export function handleCallback(q) {
+  if (String(q.message?.chat?.id) !== String(chatId)) return 'Not authorised';
+  const [op, id] = String(q.data).split(':');
+  if (!['ap', 'gr', 'dn'].includes(op) || !id) return 'Nothing to do';
+  const by = `telegram:${q.from?.username || q.from?.id}`;
+  try {
+    if (op === 'gr') {
+      const req = getApproval(id);
+      if (!req?.grantable) return 'No grant is offered for this request: use Approve once';
+      decide(id, 'approve', by);
+      try {
+        const g = createGrant({ counterparty: req.counterparty, maxUsdTotal: Math.min(Math.max(Number(req.value_usd) || 0, policy.perTxLimitUsd), policy.grantMaxUsd, policy.hardCapUsd), hours: GRANT_HOURS, createdVia: `${by} (approval ${req.id})` });
+        return `✅ Approved + grant ${g.id}: $${g.maxUsdTotal} to ${g.counterparty} for ${GRANT_HOURS}h`;
+      } catch (e) { return `✅ Approved once (no grant: ${e.message})`; }
+    }
+    const a = decide(id, op === 'ap' ? 'approve' : 'deny', by);
+    return a.status === 'approved' ? '✅ Approved' : '✕ Denied';
+  } catch (e) { return e.message; }
 }
 
 let polling = false;
@@ -41,13 +88,9 @@ export function startTelegramPolling() {
         offset = u.update_id + 1;
         const q = u.callback_query;
         if (!q) continue;
-        if (String(q.message?.chat?.id) !== String(chatId)) { await api('answerCallbackQuery', { callback_query_id: q.id, text: 'Not authorised' }); continue; }
-        const [op, id] = String(q.data).split(':');
-        let note;
-        try { const a = decide(id, op === 'ap' ? 'approve' : 'deny', `telegram:${q.from?.username || q.from?.id}`); note = a.status === 'approved' ? '✅ Approved' : '✕ Denied'; }
-        catch (e) { note = e.message; }
-        await api('answerCallbackQuery', { callback_query_id: q.id, text: note });
-        await api('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: note, callback_data: 'noop' }]] } });
+        const note = handleCallback(q);
+        await api('answerCallbackQuery', { callback_query_id: q.id, text: note.slice(0, 200) });
+        if (/^[✅✕]|is already|^no approval/.test(note))await api('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: note.slice(0, 64), callback_data: 'noop' }]] } });
       }
       setTimeout(tick, 200);
     } catch { setTimeout(tick, 5000); }

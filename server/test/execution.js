@@ -82,7 +82,7 @@ const call = async (name, args) => {
 };
 
 const { tools } = await client.listTools();
-check('24 tools registered', tools.length === 24, tools.map((t) => t.name).slice(11).join(', '));
+check('25 tools registered', tools.length === 25, tools.map((t) => t.name).slice(11).join(', '));
 
 const w = await call('wallet_info', {});
 check('wallet_info shows the agent address, never the key', w.address === agent && !JSON.stringify(w).includes(key.slice(2, 20)), `${w.address} · executes on ${w.execution_chains}`);
@@ -127,6 +127,15 @@ check('approved $5 payment goes through', paid.status === 'paid' && paid.approve
 const replay = await call('x402_pay', { url: `${base}/big`, approval_id: pending.approval_id });
 check('approval cannot be replayed', replay.status === 'blocked' && /already used/.test(replay.reason));
 
+// spend grant: the owner pre-approves this merchant from the CLI; the next $5 payment needs no tap
+check('pending approval offers a grant for the merchant', st.grantable === true && st.counterparty === new URL(base).host);
+const grantOut = execFileSync(process.execPath, ['src/index.js', 'grant', new URL(base).host, '6', '1'], { env: ENV, encoding: 'utf8' });
+const grantId = grantOut.match(/^(G[0-9A-F]{6})/)?.[1];
+const covered = await call('x402_pay', { url: `${base}/big?grant` });
+check('grant covers the next $5 payment without a new approval', covered.status === 'paid' && covered.approved_by === `grant:${grantId}` && verified.at(-1) === true, `${covered.status} · ${covered.approved_by}`);
+const beyond = await call('x402_pay', { url: `${base}/big?again` });
+check('beyond the grant room it asks again', beyond.status === 'pending_approval', beyond.reasons?.join('; '));
+
 // ERC-20 sell with an unfunded wallet on Base: the plan must be exact approve + swap, simulated
 // together, and blocked before anything is signed (no hash, nothing broadcast)
 const erc = await call('execute_swap', { chain: 'base', sell: 'USDC', buy: 'ETH', amount: '5' });
@@ -138,10 +147,11 @@ const nat = await call('execute_swap', { chain: 'base', sell: 'ETH', buy: 'USDC'
 check('native sell keeps working: single step, blocked when unfunded', nat.status === 'blocked' && nat.plan?.length === 1 && nat.plan[0].step === 'swap' && !nat.hash, nat.reason?.slice(0, 70));
 
 const rep = await call('spending_report', {});
-check('ledger recorded the spends', Math.abs(rep.spentUsd - 5.04) < 1e-6, `$${rep.spentUsd} spent today`);
-check('spends are recorded per counterparty', rep.entries.length === 3 && rep.entries.every((e) => e.counterparty === new URL(base).host), rep.entries.map((e) => e.counterparty).join(', '));
+check('ledger recorded the spends', Math.abs(rep.spentUsd - 10.04) < 1e-6, `$${rep.spentUsd} spent today`);
+check('the covered spend carries the grant id', rep.entries.filter((e) => e.grant === grantId).length === 1);
+check('spends are recorded per counterparty', rep.entries.length === 4 && rep.entries.every((e) => e.counterparty === new URL(base).host), rep.entries.map((e) => e.counterparty).join(', '));
 const proof = await call('verify_ledger', {});
-check('verify_ledger: hash chain intact', proof.ok === true && proof.entries === 3, proof.head?.slice(0, 16));
+check('verify_ledger: hash chain intact', proof.ok === true && proof.entries === 4, proof.head?.slice(0, 16));
 await client.close();
 
 /* ---------- HTTP transport ---------- */
@@ -156,7 +166,7 @@ const hc = new Client({ name: 'leeway-http-test', version: '0.0.1' });
 await hc.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${agentToken}` } } }));
 const ht = await hc.listTools();
 const hw = await hc.callTool({ name: 'wallet_info', arguments: {} });
-check('HTTP: remote agent lists tools and calls them', ht.tools.length === 24 && JSON.parse(hw.content[0].text).address === agent);
+check('HTTP: remote agent lists tools and calls them', ht.tools.length === 25 && JSON.parse(hw.content[0].text).address === agent);
 await hc.close();
 const agentAsAdmin = await fetch(`${url}/approvals`, { headers: { Authorization: `Bearer ${agentToken}` } });
 check('HTTP: the agent token cannot reach the approval endpoint', agentAsAdmin.status === 401);
