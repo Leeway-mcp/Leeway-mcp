@@ -6,6 +6,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
+const GH_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/; // GitHub login, shown only when the participant opted in
 const EXPLORER = 'https://robinhoodchain.blockscout.com';
 const PAGE_SIZE = 100;
 const params = new URLSearchParams(location.search);
@@ -130,7 +131,7 @@ function validSeason(d) {
 function cleanRows(list) {
   return list
     .filter((r) => r && typeof r === 'object' && typeof r.wallet === 'string' && ADDR_RE.test(r.wallet) && Number.isSafeInteger(Number(r.rank)) && Number(r.rank) > 0)
-    .map((r) => ({ rank: Number(r.rank), wallet: r.wallet, lc: r.wallet.toLowerCase(), points: r.points, breakdown: r.breakdown && typeof r.breakdown === 'object' ? r.breakdown : {} }))
+    .map((r) => ({ rank: Number(r.rank), wallet: r.wallet, lc: r.wallet.toLowerCase(), points: r.points, breakdown: r.breakdown && typeof r.breakdown === 'object' ? r.breakdown : {}, github: typeof r.github === 'string' && GH_RE.test(r.github) ? r.github : null }))
     .sort((a, b) => a.rank - b.rank);
 }
 
@@ -257,7 +258,7 @@ function rowHTML(r) {
   }).join('');
   return `<tr class="lb-row${top ? ` lb-row--top lb-row--r${r.rank}` : ''}${hit === r.lc ? ' is-hit' : ''}">
     <td><span class="lb-rank">${r.rank}</span></td>
-    <td><div class="lb-wallet"><a href="${EXPLORER}/address/${esc(r.wallet)}" target="_blank" rel="noopener" title="${esc(r.wallet)}" aria-label="Wallet ${esc(r.wallet)} on the Robinhood Chain explorer">${esc(shortAddr(r.wallet))}<span aria-hidden="true">↗</span></a><button class="copy copy--sm" type="button" data-copy="${esc(r.wallet)}" aria-label="Copy wallet ${esc(r.wallet)}">Copy</button></div></td>
+    <td><div class="lb-wallet"><a href="${EXPLORER}/address/${esc(r.wallet)}" target="_blank" rel="noopener" title="${esc(r.wallet)}" aria-label="Wallet ${esc(r.wallet)} on the Robinhood Chain explorer">${esc(shortAddr(r.wallet))}<span aria-hidden="true">↗</span></a><button class="copy copy--sm" type="button" data-copy="${esc(r.wallet)}" aria-label="Copy wallet ${esc(r.wallet)}">Copy</button>${r.github ? `<a class="lb-gh" href="https://github.com/${esc(r.github)}" target="_blank" rel="noopener" aria-label="GitHub ${esc(r.github)}">@${esc(r.github)}</a>` : ''}</div></td>
     <td class="lb-num"><span class="lb-pts">${esc(fmtNum(r.points) ?? '—')}</span></td>
     <td><div class="lb-chips">${chips}</div></td>
   </tr>`;

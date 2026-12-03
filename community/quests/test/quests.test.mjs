@@ -476,8 +476,10 @@ function fakeChain({ address = checksum(TREAS), balance = tok(10_000), history =
   const paid = await runPay({ ...base, file, chain, send: true, journalDir: JD });
   check('pay: --send pays rank 1, 2, 3 in order, journal at payouts/quests-<season>.jsonl', paid.ok && paid.sent === 3 && chain.st.paid.join() === [W[3], W[4], W[1]].map(lc).join() && readJournal(path.join(JD, 'quests-t1.jsonl')).filter((e) => e.status === 'confirmed').length === 3);
   const again = await runPay({ ...base, file, chain, send: true, journalDir: JD });
-  const lost = await runPay({ ...base, file, chain, send: true, journalDir: jdir() });
-  check('pay: rerun pays nobody; lost journal → on-chain scan from seasonEndBlock finds everyone paid', again.ok && again.sent === 0 && lost.ok && lost.sent === 0 && chain.st.sends === 3);
+  const LJ = jdir();
+  const lost = await runPay({ ...base, file, chain, send: true, journalDir: LJ });
+  const lostOk = await runPay({ ...base, file, chain, send: true, journalDir: LJ, acceptChainMatch: chain.st.history.map((h) => h.txHash) });
+  check('pay: rerun pays nobody; lost journal → the scan from seasonEndBlock finds everyone paid, stops for --accept-chain-match, then records them', again.ok && again.sent === 0 && !lost.ok && lostOk.ok && lostOk.sent === 0 && chain.st.sends === 3);
   const old = fakeChain({ history: [{ to: lc(W[3]), value: 1n, txHash: '0x' + '1'.repeat(64), block: 10_000 }] });
   const ro = await runPay({ ...base, file, chain: old, send: true, journalDir: jdir() });
   const nw = fakeChain({ history: [{ to: lc(W[3]), value: 1n, txHash: '0x' + '2'.repeat(64), block: 11_000 }] });

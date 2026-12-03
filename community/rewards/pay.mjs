@@ -18,9 +18,16 @@
 // - Double-pay protection does not depend on the input file's location:
 //   * the journal lives at a fixed path, rewards/payouts/<kind>-<id>.jsonl; a journal for the same
 //     kind+id with a different manifest is refused;
-//   * before sending, the token's Transfer(from = treasury) logs since the epoch end / draw block are
-//     scanned (logs are never pruned): a recipient already paid exactly their amount counts as done,
-//     a recipient paid a different amount makes the runner refuse. A lost journal cannot cause a repeat.
+//   * --send holds an exclusive lock (journalDir/.pay.lock) for the whole run: two runs on one checkout cannot overlap;
+//   * the token's Transfer(from = treasury) logs since the epoch end / draw / award block are scanned (logs are never
+//     pruned). One transfer satisfies one payout only: transfers already recorded in ANY journal of the directory are
+//     ignored; a matching transfer that no journal records stops the run until the owner checks it and passes
+//     --accept-chain-match <tx>; a recipient paid a different amount makes the runner refuse.
+//   * right before each transfer the scan and all journals are read again, and the treasury must have no pending
+//     transaction (latest nonce == pending nonce): a payout running elsewhere stops this one.
+//   * kind "bounty": the dry run and the confirmation list every recipient (bounty, issue, address, GitHub login + id);
+//     bounties.json and awards.json must have no uncommitted changes, so the expected manifest can be rebuilt from git;
+//     earlier (replaced) winners must not have received the bounty amount since the first award.
 // - Each tx is signed locally, its hash + nonce journaled BEFORE broadcast. A pending tx is looked up by
 //   hash on restart; if it vanished it is re-sent with the SAME nonce, so at most one can be mined.
 // - The key comes from --key-file, a hidden prompt (--key-prompt) or env LEEWAY_TREASURY_KEY. It is
@@ -33,13 +40,14 @@ import {
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import {
-  DEFAULT_REGISTRY as DEFAULT_BOUNTIES_REGISTRY, DEFAULT_BDATA, DEFAULT_QUESTS_DATA, awardsOf, checkBountyPayout, loadQuestsUsers, loadRegistry,
-  openBountyStore,
+  DEFAULT_REGISTRY as DEFAULT_BOUNTIES_REGISTRY, DEFAULT_AWARDS, DEFAULT_QUESTS_DATA, awardsOf, checkBountyPayout, loadQuestsUsers, loadRegistry,
+  readAwards,
 } from '../bounties/lib.mjs';
 import {
   HERE, TRANSFER_TOPIC, manifestOf, validatePayout, parseArgs, isMain, lc, fmtUnits, isAddr, loadConfig,
-  findEpoch, toUnits, rejectList,
+  findEpoch, toUnits, rejectList, acquireLock,
 } from './lib.mjs';
+import { spawnSync } from 'node:child_process';
 
 /** The only token this runner will ever move. Never read from the input file. */
 export const EXPECTED = Object.freeze({ token: '0x5be29ba60b02e87e50c50b7a75b28cba204ab986', chainId: 4663, decimals: 18 });
@@ -62,11 +70,35 @@ export function questsPrizes(questsConfig, seasonId, decimals = EXPECTED.decimal
 const loadQuestsConfigFile = (file = DEFAULT_QUESTS_CONFIG) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 /**
- * What pay.mjs checks a kind "bounty" file against, all local and offline: the committed registry (amounts),
- * the private award records (community/bounties/data/state.json) and the quests bot users (GitHub + wallet proofs).
+ * What pay.mjs checks a kind "bounty" file against, all local and offline: the committed registry (amounts), the
+ * committed public awards (community/bounties/awards.json) and the quests bot users (GitHub + wallet proofs).
  */
-export function loadBountyContext({ registryFile = DEFAULT_BOUNTIES_REGISTRY, dataDir = DEFAULT_BDATA, questsDataDir = DEFAULT_QUESTS_DATA } = {}) {
-  return { registry: loadRegistry(registryFile), awards: awardsOf(openBountyStore(dataDir).state()), users: loadQuestsUsers(questsDataDir) };
+export function loadBountyContext({ registryFile = DEFAULT_BOUNTIES_REGISTRY, awardsFile = DEFAULT_AWARDS, questsDataDir = DEFAULT_QUESTS_DATA } = {}) {
+  return {
+    registry: loadRegistry(registryFile), awards: awardsOf(readAwards(awardsFile)), users: loadQuestsUsers(questsDataDir),
+    registryFile: path.resolve(registryFile), awardsFile: path.resolve(awardsFile),
+  };
+}
+
+/** { ok } when `file` is tracked by git and has no uncommitted change; else { ok:false, why }. */
+export function gitClean(file) {
+  const r = spawnSync('git', ['status', '--porcelain', '--', path.basename(file)], { cwd: path.dirname(path.resolve(file)), encoding: 'utf8' });
+  if (r.error || r.status !== 0) return { ok: false, why: 'cannot check it with git (not a git checkout?)' };
+  if (String(r.stdout).trim()) return { ok: false, why: 'has uncommitted changes' };
+  const t = spawnSync('git', ['ls-files', '--error-unmatch', '--', path.basename(file)], { cwd: path.dirname(path.resolve(file)), encoding: 'utf8' });
+  return t.status === 0 ? { ok: true } : { ok: false, why: 'is not committed' };
+}
+
+/** Map(lowercase tx hash -> journal file) of every pending/confirmed tx in the *.jsonl journals of `dir`, except ownFile. */
+export function otherJournalTx(dir, ownFile) {
+  const out = new Map();
+  if (!fs.existsSync(dir)) return out;
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.jsonl')).sort()) {
+    const full = path.join(dir, f);
+    if (path.resolve(full) === path.resolve(ownFile)) continue;
+    for (const e of readJournal(full)) if (e.txHash && (e.status === 'confirmed' || e.status === 'pending')) out.set(lc(e.txHash), f);
+  }
+  return out;
 }
 
 /** Bounty ids of this file that already appear (pending or confirmed) in ANOTHER bounty journal: a bounty is paid at most once. */
@@ -264,10 +296,21 @@ export function askHidden(question) {
  * Run a payout. Orchestration over an injected `chain` adapter, so tests use a fake.
  * @returns {Promise<{mode:string, ok:boolean, sent:number, skipped:number, remaining:number, lines:string[]}>}
  */
-export async function runPay({
+export async function runPay(opts) {
+  if (!opts.send) return runPayUnlocked(opts);
+  // One run at a time per journal directory, for the whole run (a crashed run's lock is taken over: its pid is gone).
+  let release;
+  try { release = acquireLock(path.join(opts.journalDir ?? DEFAULT_JOURNAL_DIR, '.pay.lock'), { staleMs: opts.lockStaleMs ?? 86_400_000 }); } catch (e) {
+    const line = `✕ another pay run is active: ${e.message}`; (opts.log ?? console.log)(line);
+    return { mode: 'send', ok: false, sent: 0, skipped: 0, remaining: 0, lines: [line] };
+  }
+  try { return await runPayUnlocked(opts); } finally { release(); }
+}
+
+async function runPayUnlocked({
   file, send = false, maxRecipients = Infinity, chain, config = loadConfig(), confirm = askLine, log = console.log,
   now = () => new Date().toISOString(), gasBufferPct = 20n, expectManifest, maxTotal, retryFailed = [], sinceBlock,
-  journalDir = DEFAULT_JOURNAL_DIR, expected = EXPECTED, questsConfig, bountyContext,
+  journalDir = DEFAULT_JOURNAL_DIR, expected = EXPECTED, questsConfig, bountyContext, acceptChainMatch = [], gitCheck = gitClean,
 }) {
   const lines = []; const say = (s) => { lines.push(s); log(s); };
   const mode = send ? 'send' : 'dry-run';
@@ -282,9 +325,24 @@ export async function runPay({
   say(`${manifestOk ? '✓' : '✕'} manifest ${manifestOk ? 'verified' : 'MISMATCH'}: ${doc.manifest}`);
   if (!manifestOk) return result(false);
   say(`  kind ${doc.kind}, id ${doc.id}, recipients ${doc.recipients.length}, total ${fmtUnits(BigInt(doc.total), DEC)} LEEWAY (${doc.total} wei)`);
-  const errs = staticChecks(doc, config, { send, expectManifest, maxTotal, expected, questsConfig, bountyContext });
+  let bctx = null;
+  if (doc.kind === 'bounty') { try { bctx = bountyContext === undefined ? loadBountyContext() : bountyContext; } catch (e) { return fail(e.message); } }
+  const errs = staticChecks(doc, config, { send, expectManifest, maxTotal, expected, questsConfig, bountyContext: bctx ?? bountyContext });
   if (errs.length) { for (const e of errs) say(`✕ ${e}`); return result(false); }
   say(`✓ token, chainId, decimals, recipients and total match $LEEWAY and config${send ? '; manifest matches --expect-manifest' : ''}`);
+  const recipientLines = [];
+  if (bctx) {
+    // The registry and awards must be committed: then anyone (and the owner, on another machine) can rebuild this manifest from git.
+    for (const f of [bctx.registryFile, bctx.awardsFile].filter(Boolean)) {
+      const g = gitCheck(f);
+      if (!g.ok) return fail(`${path.basename(f)} ${g.why}; commit it first so the expected payout can be rebuilt from git`);
+    }
+    for (const r of doc.recipients) {
+      const a = bctx.awards?.[r.bounty] || {}; const m = doc.meta.bounties.find((x) => x.id === r.bounty) || {};
+      recipientLines.push(`  → bounty ${r.bounty} (issue #${m.issue}): ${r.address}  ${fmtUnits(BigInt(r.amount), DEC)} LEEWAY  to GitHub ${a.githubLogin ?? '?'} (id ${a.githubId ?? '?'})`);
+    }
+    for (const l of recipientLines) say(l);
+  }
 
   const jfile = journalPath(doc, journalDir);
   const journal = readJournal(jfile);
@@ -321,6 +379,8 @@ export async function runPay({
 
   // Already paid on chain? Scan Transfer(from = treasury) since the payout's start block.
   const paidOnChain = new Map();
+  const accepted = new Set(acceptChainMatch.map(lc));
+  let scanFrom = null;
   if (treasury) {
     const base = payoutStartBlock(doc);
     const from = sinceBlock !== undefined ? Math.min(Number(sinceBlock), Number(base ?? Infinity)) : base;
@@ -328,19 +388,38 @@ export async function runPay({
       if (send) return fail('cannot tell from which block to scan treasury transfers (meta.epoch.endBlock / meta.drawBlock / meta.seasonEndBlock / meta.awardedBlock missing); pass --since-block');
       say('  payment history: unknown start block, not scanned');
     } else {
-      const transfers = await chain.transfersFrom(expected.token, treasury, Number(from));
-      const conflicts = [];
+      scanFrom = Number(from);
+      const all = await chain.transfersFrom(expected.token, treasury, scanFrom);
+      // One transfer satisfies one payout only: transfers recorded by another journal belong to that payout.
+      const elsewhere = otherJournalTx(journalDir, jfile);
+      const ownTx = new Set(journal.map((e) => lc(e.txHash || '')));
+      const transfers = all.filter((t) => !elsewhere.has(lc(t.txHash)));
+      const conflicts = []; const unrecorded = [];
       for (const r of doc.recipients) {
         const to = transfers.filter((t) => t.to === lc(r.address));
         if (!to.length) continue;
-        if (to.some((t) => t.value !== BigInt(r.amount))) conflicts.push(`${r.address} received ${to.map((t) => fmtUnits(t.value, DEC)).join(' + ')} from the treasury since block ${from}, file says ${fmtUnits(BigInt(r.amount), DEC)}`);
-        else {
-          paidOnChain.set(lc(r.address), to[0]);
-          if (to.length > 1) say(`  ! ${r.address} was already paid ${to.length} times on chain`);
+        if (to.some((t) => t.value !== BigInt(r.amount))) { conflicts.push(`${r.address} received ${to.map((t) => fmtUnits(t.value, DEC)).join(' + ')} from the treasury since block ${from}, file says ${fmtUnits(BigInt(r.amount), DEC)}`); continue; }
+        if (to.length > 1) say(`  ! ${r.address} received this exact amount ${to.length} times from the treasury (not recorded for any other payout)`);
+        const known = to.find((t) => ownTx.has(lc(t.txHash)) || accepted.has(lc(t.txHash)));
+        if (known) paidOnChain.set(lc(r.address), known);
+        else unrecorded.push({ r, t: to[0] });
+      }
+      if (bctx) {
+        // A replaced winner who was already paid this amount (journal lost) must never let the new winner be paid too.
+        for (const r of doc.recipients) {
+          for (const h of bctx.awards?.[r.bounty]?.history || []) {
+            if (lc(h.wallet) === lc(r.address)) continue;
+            const hit = transfers.find((t) => t.to === lc(h.wallet) && t.value === BigInt(r.amount));
+            if (hit) conflicts.push(`bounty ${r.bounty}: earlier winner ${h.wallet} (${h.githubLogin}) already received ${fmtUnits(BigInt(r.amount), DEC)} from the treasury in ${hit.txHash}, not recorded by any journal`);
+          }
         }
       }
-      say(`  payment history: ${transfers.length} treasury transfers since block ${from}, ${paidOnChain.size} recipients already paid exactly`);
+      say(`  payment history: ${all.length} treasury transfers since block ${from} (${all.length - transfers.length} recorded for other payouts), ${paidOnChain.size} recipients already paid per this journal${accepted.size ? ' or --accept-chain-match' : ''}`);
       if (conflicts.length) { for (const c of conflicts.slice(0, 10)) say(`✕ ${c}`); return fail('treasury already sent different amounts to some recipients; resolve by hand'); }
+      if (unrecorded.length) {
+        for (const u of unrecorded.slice(0, 10)) say(`✕ ${u.r.address} already received exactly ${fmtUnits(BigInt(u.r.amount), DEC)} from the treasury in ${u.t.txHash} (block ${u.t.block}), and no journal records it`);
+        return fail(`a matching treasury transfer is not recorded in any journal, so it may belong to another payout. Check each one; if it really paid THIS file, re-run with --accept-chain-match ${unrecorded.map((u) => u.t.txHash).join(',')}`);
+      }
     }
   }
 
@@ -385,18 +464,29 @@ export async function runPay({
     const a = lc(r.address);
     if (isJournaled(a)) continue;
     const e = recovered.get(a) || paidOnChain.get(a);
-    record(r, { txHash: e.txHash, nonce: e.nonce ?? null, status: 'confirmed', block: e.block, source: recovered.has(a) ? 'journal-pending' : 'chain-scan' });
+    record(r, { txHash: e.txHash, nonce: e.nonce ?? null, status: 'confirmed', block: e.block, source: recovered.has(a) ? 'journal-pending' : accepted.has(lc(e.txHash)) ? 'chain-accepted' : 'chain-scan' });
     say(`  ↺ ${r.address} already paid by ${e.txHash} (recovered)`);
   }
   if (!todo.length) { say('✓ everyone in this file is already paid'); return result(true, { skipped: done.length, remaining: 0 }); }
 
   const batch = Number.isFinite(maxRecipients) ? `the first ${Math.min(maxRecipients, todo.length)} of ${todo.length}` : `all ${todo.length}`;
-  const typed = String(await confirm(`About to pay ${batch} remaining recipients from ${chain.address}.\nType the first 8 characters of the manifest to confirm: `)).trim();
+  const typed = String(await confirm(`About to pay ${batch} remaining recipients from ${chain.address}.\n${recipientLines.length ? `${recipientLines.join('\n')}\n` : ''}Type the first 8 characters of the manifest to confirm: `)).trim();
   if (typed !== doc.manifest.slice(0, 8)) return fail('confirmation did not match the manifest, nothing sent');
 
   let sent = 0; let skipped = done.length;
   const stop = (m) => fail(m, { sent, skipped, remaining: todo.length - sent - (skipped - done.length) });
   const retryHint = (a) => `investigate, then re-run with --retry-failed ${a} to send it again`;
+  /** Fresh view right before signing: a payout running elsewhere (another checkout or machine) must stop this one. */
+  const preSend = async (r) => {
+    if (doc.kind === 'bounty') { const dup = bountiesInOtherJournals({ recipients: [r] }, journalDir, jfile); if (dup.length) return `${dup[0]}; stopping`; }
+    const elsewhereNow = otherJournalTx(journalDir, jfile);
+    const ownNow = new Set(readJournal(jfile).map((e) => lc(e.txHash || '')));
+    const fresh = (await chain.transfersFrom(expected.token, treasury, scanFrom)).filter((t) => t.to === lc(r.address) && !elsewhereNow.has(lc(t.txHash)) && !ownNow.has(lc(t.txHash)) && !accepted.has(lc(t.txHash)));
+    if (fresh.length) return `a treasury transfer to ${r.address} appeared during this run (${fresh[0].txHash}); another payout may be running. Stopping`;
+    const latest = Number(await chain.nonce(chain.address, 'latest')); const pending = Number(await chain.nonce(chain.address, 'pending'));
+    if (pending !== latest) return `the treasury has ${pending - latest} pending transaction(s) this run did not send (latest nonce ${latest}, pending ${pending}); another payout may be running. Stopping`;
+    return null;
+  };
 
   for (const r of todo) {
     if (sent >= maxRecipients) break;
@@ -422,6 +512,8 @@ export async function runPay({
       return stop(`journal shows a reverted transfer to ${r.address}; ${retryHint(r.address)}`);
     }
 
+    const busy = await preSend(r);
+    if (busy) return stop(busy);
     const nonce = reuseNonce ?? Number(await chain.nonce(chain.address, 'pending'));
     const gasEst = await chain.estimateTransferGas(expected.token, chain.address, r.address, amount);
     const gas = (gasEst * (100n + gasBufferPct)) / 100n;
@@ -446,7 +538,7 @@ if (isMain(import.meta.url)) {
   const args = parseArgs(process.argv.slice(2));
   const file = args._[0];
   if (!file) {
-    console.error('usage: node rewards/pay.mjs <payout.json> [--send --expect-manifest <hex> (--key-file f | --key-prompt)] [--max-recipients N] [--max-total TOKENS] [--retry-failed 0x…[,0x…]] [--since-block N] [--config f] [--quests-config f] [--bounties-config f --bounties-data dir --quests-data dir] [--rpc url]');
+    console.error('usage: node rewards/pay.mjs <payout.json> [--send --expect-manifest <hex> (--key-file f | --key-prompt)] [--max-recipients N] [--max-total TOKENS] [--retry-failed 0x…[,0x…]] [--since-block N] [--config f] [--quests-config f] [--accept-chain-match 0xtx[,0xtx]] [--bounties-config f --bounties-awards f --quests-data dir] [--rpc url]');
     process.exit(2);
   }
   try {
@@ -470,10 +562,11 @@ if (isMain(import.meta.url)) {
       expectManifest: typeof args['expect-manifest'] === 'string' ? args['expect-manifest'] : undefined,
       maxTotal: args['max-total'], sinceBlock: args['since-block'],
       ...(args['quests-config'] && { questsConfig: JSON.parse(fs.readFileSync(args['quests-config'], 'utf8')) }),
-      ...((args['bounties-config'] || args['bounties-data'] || args['quests-data']) && {
+      acceptChainMatch: typeof args['accept-chain-match'] === 'string' ? args['accept-chain-match'].split(',') : [],
+      ...((args['bounties-config'] || args['bounties-awards'] || args['quests-data']) && {
         bountyContext: loadBountyContext({
           ...(args['bounties-config'] && { registryFile: args['bounties-config'] }),
-          ...(args['bounties-data'] && { dataDir: args['bounties-data'] }),
+          ...(args['bounties-awards'] && { awardsFile: args['bounties-awards'] }),
           ...(args['quests-data'] && { questsDataDir: args['quests-data'] }),
         }),
       }),

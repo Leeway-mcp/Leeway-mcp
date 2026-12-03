@@ -395,7 +395,10 @@ function fakeChain({ chainId = 4663, address = checksum(TREAS), balance = tok(10
   check('pay H2: same file copied to another folder pays nobody again (journal keyed by kind+id)', rc.ok && rc.sent === 0 && chain.st.sends === n);
   const lostDir = jdir();
   const rl = await runPay({ file: copy, config: baseConfig, log: quiet, chain, confirm, expectManifest, send: true, journalDir: lostDir });
-  check('pay H2: lost journal -> on-chain Transfer(from=treasury) scan finds everyone paid, sends nothing', rl.ok && rl.sent === 0 && chain.st.sends === n && readJournal(path.join(lostDir, 'rewards-1.jsonl')).filter((e) => e.source === 'chain-scan').length === n);
+  const matchTx = chain.st.history.filter((h) => h.block >= 20_000).map((h) => h.txHash);
+  check('pay H2: lost journal -> the treasury scan finds every payment; unrecorded matches stop the run (nothing sent) and are listed for --accept-chain-match', !rl.ok && chain.st.sends === n && matchTx.every((t) => rl.lines.some((l) => l.includes(t))));
+  const rla = await runPay({ file: copy, config: baseConfig, log: quiet, chain, confirm, expectManifest, send: true, journalDir: lostDir, acceptChainMatch: matchTx });
+  check('pay H2: with --accept-chain-match the payments are recorded (chain-accepted), nothing sent again', rla.ok && rla.sent === 0 && chain.st.sends === n && readJournal(path.join(lostDir, 'rewards-1.jsonl')).filter((e) => e.source === 'chain-accepted').length === n);
   const { f: other, d: od } = forge((x) => { x.meta.note = 'different file, same kind+id'; });
   const ro = await runPay({ file: other, config: baseConfig, log: quiet, chain: fakeChain(), confirm: async () => od.manifest.slice(0, 8), expectManifest: od.manifest, send: true, journalDir: JD });
   check('pay H2: journal for the same kind+id with a different manifest refused', !ro.ok && ro.lines.some((l) => /different manifest/.test(l)));
@@ -404,8 +407,9 @@ function fakeChain({ chainId = 4663, address = checksum(TREAS), balance = tok(10
   const rd = await P({ send: true, chain: cd, journalDir: jdir() });
   check('pay H2: recipient already paid a different amount since the end block -> refuse, nothing sent', !rd.ok && cd.st.sends === 0 && rd.lines.some((l) => l.includes(victim.address) && /file says/.test(l)));
   const cp = fakeChain({ history: [{ to: lc(victim.address), value: BigInt(victim.amount), txHash: '0x' + '2'.repeat(64), block: 11_500 }, { to: lc(victim.address), value: 999n, txHash: '0x' + '3'.repeat(64), block: 5 }] });
-  const rpp = await P({ send: true, chain: cp, journalDir: jdir() });
-  check('pay H2: recipient already paid exactly since the end block counts as done; older transfers ignored', rpp.ok && rpp.sent === n - 1 && !cp.st.paid.has(lc(victim.address)));
+  const rpp0 = await P({ send: true, chain: cp, journalDir: jdir() });
+  const rpp = await P({ send: true, chain: cp, journalDir: jdir(), acceptChainMatch: ['0x' + '2'.repeat(64)] });
+  check('pay H2: an exact, unrecorded payment since the end block stops the run until accepted; then it counts as done; older transfers ignored', !rpp0.ok && rpp0.sent === 0 && rpp.ok && rpp.sent === n - 1 && !cp.st.paid.has(lc(victim.address)));
 
   // dropped tx: signed + journaled, broadcast failed -> resend reuses the same nonce
   const JD2 = jdir(); const c2 = fakeChain({ dropOnSend: 2 });

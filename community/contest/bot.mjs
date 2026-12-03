@@ -4,7 +4,7 @@
 //   quests/bot-module.mjs    /link /github /survey /points /quests /stop /resume, owner /season /announce_survey
 //                            (enabled from the CLI when quests/config.json exists; in code with createBot({ quests }))
 //   bounties/bot-module.mjs  /bounties                       (CLI: when bounties/bounties.json exists; BOUNTIES_DISABLED=1 turns it off)
-//   holders/bot-module.mjs   /holder, owner /holders, chat_member updates of the holders chat
+//   holders/bot-module.mjs   /holder, owner /holders, chat_member + chat_join_request updates of the holders chat
 //                                                            (CLI: when holders/config.json exists; HOLDERS_DISABLED=1)
 //   info/bot-module.mjs      /burns /roadmap /verify         (CLI: always; INFO_DISABLED=1)
 //   CONTEST_BOT_TOKEN=<secret> CONTEST_OWNER_CHAT_ID=<owner user id> node contest/bot.mjs
@@ -135,6 +135,10 @@ export function createBot({
   /** Handles one Telegram update. Returns the reply HTML (or null when ignored). */
   async function handleUpdate(update) {
     if (update.callback_query) return handleCallback(update.callback_query);
+    if (update.chat_join_request) {
+      for (const m of modules) if (m.onJoinRequest) { try { await m.onJoinRequest(update.chat_join_request); } catch (e) { log(`chat_join_request failed: ${e.message}`); } }
+      return null;
+    }
     if (update.chat_member) {
       for (const m of modules) if (m.onChatMember) { try { await m.onChatMember(update.chat_member); } catch (e) { log(`chat_member failed: ${e.message}`); } }
       return null;
@@ -176,6 +180,7 @@ export function createBot({
     const me = await api('getMe', {});
     if (me?.username) botUrl = `https://t.me/${me.username}`;
     try { publishStatus(); } catch (e) { log(`status.json write failed: ${e.message}`); }
+    for (const m of modules) if (m.start) { try { await m.start(); } catch (e) { log(`${m.name || 'module'} start failed: ${e.message}`); } }
     log(`contest bot @${me.username} running for "${cfg.id}" (${cfg.channel}); owner ${owner ? 'set' : 'NOT set'}${questsModule ? '; quests on' : ''}${Object.keys(optional).map((k) => `; ${k} on`).join('')}`);
     return me;
   }

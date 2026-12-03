@@ -1,0 +1,4 @@
+{
+  "_README": "Public record of every bounty award (community/bounties/README.md). Written by bounties.mjs award/sync; commit it with every change. pay.mjs refuses to pay while this file or bounties.json has uncommitted changes.",
+  "bounties": {}
+}
