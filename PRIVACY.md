@@ -28,12 +28,12 @@ To analyse a request, the extension sends the minimum data needed directly from 
 Because requests go directly from your browser, these services can see your IP address, as with any website you visit. Nothing is sent when you are just browsing: only when a site asks your wallet to sign something, or when you use Scan with Leeway.
 
 ### What is stored on your device
-Your settings (on/off, paused sites, enabled chains) and local counters of checks, warnings and blocks, kept in the browser's extension storage. You can clear them from the extension popup or by removing the extension.
+Your settings (on/off, paused sites, enabled chains) local counters of checks, warnings and blocks, and the addresses you sent to or approved through the extension (up to 200, used only to spot look-alike addresses), kept in the browser's extension storage. They never leave your device. You can clear them from the extension popup or by removing the extension.
 
 ### Permissions and why they are needed
 | Permission | Why |
 |---|---|
-| `storage` | Save your settings and local counters |
+| `storage` | Save your settings, local counters and remembered addresses |
 | `contextMenus` | The Scan with Leeway right-click item |
 | `activeTab` | Lets the popup read the current tab's site when you click it, for Pause on this site. No access to other tabs or history. |
 | Content scripts on all sites | Any website can ask your wallet to sign, so the extension must be present on every page to inspect those requests before they reach the wallet. It does not read page content otherwise. |

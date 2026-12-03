@@ -1,6 +1,7 @@
 // Leeway Guard end-to-end test: loads the unpacked extension into Chromium, serves a mock dApp
 // with a fake EIP-1193 wallet, and checks that dangerous requests are stopped before the wallet
 // sees them while safe ones pass. Checks run against live Base state (public RPC + GoPlus).
+// Offline unit tests for the address-poisoning check: test/poison.test.mjs.
 //
 // Usage: node test/guard.test.mjs <dir with node_modules/playwright> [chromium executable] [shots dir]
 import http from 'node:http';
@@ -105,6 +106,16 @@ const b = await scenario({ method: 'eth_sendTransaction', params: [{ from: VITAL
 check('(b) 0.0005 ETH transfer → SAFE_TO_SIGN', b.verdict === 'SAFE_TO_SIGN', b.verdict);
 check('(b) Continue passes the request to the wallet', b.calls.includes('eth_sendTransaction') && b.res?.ok?.startsWith('0x'), b.calls.join(','));
 
+// (j) address poisoning: (b) continued, so EOA is remembered locally; a vanity look-alike with the
+// same first 4 and last 4 characters → DO_NOT_SIGN → Reject (primary), wallet never asked
+const mem = await ext.evaluate(() => chrome.storage.local.get('recipients'));
+check('(j) continued recipient is remembered locally', mem.recipients?.[0]?.address === EOA.toLowerCase() && mem.recipients.length === 1, JSON.stringify(mem.recipients));
+const LOOKALIKE = '0x2222' + 'b'.repeat(32) + '2222';
+const j = await scenario({ method: 'eth_sendTransaction', params: [{ from: VITALIK, to: LOOKALIKE, value: '0x1c6bf52634000' }] }, 'Enter', 'guard-poison.png');
+check('(j) look-alike recipient → DO_NOT_SIGN', j.verdict === 'DO_NOT_SIGN', j.verdict);
+check('(j) Reject returns 4001, wallet never asked', j.res?.code === 4001 && !j.calls.includes('eth_sendTransaction'));
+check('(j) a rejected look-alike is not remembered', (await ext.evaluate(() => chrome.storage.local.get('recipients'))).recipients?.length === 1);
+
 // (c) Permit2 PermitSingle, max amount, spender is a plain wallet → DO_NOT_SIGN → Escape rejects
 const permit2 = {
   types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], PermitSingle: [{ name: 'details', type: 'PermitDetails' }, { name: 'spender', type: 'address' }, { name: 'sigDeadline', type: 'uint256' }], PermitDetails: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint160' }, { name: 'expiration', type: 'uint48' }, { name: 'nonce', type: 'uint48' }] },
@@ -149,9 +160,13 @@ check('read calls are not intercepted', plain.ok?.[0] === VITALIK);
 await ext.reload();
 await ext.waitForTimeout(500);
 const counters = await ext.evaluate(() => ({ checked: +document.getElementById('checked').textContent, warned: +document.getElementById('warned').textContent, blocked: +document.getElementById('blocked').textContent, items: document.querySelectorAll('#history li:not(.empty)').length }));
+check('(e) popup shows remembered addresses', (await ext.textContent('#memText')) === 'Remembered addresses: 1');
 check('(e) popup counters', counters.checked >= 4 && counters.warned >= 2 && counters.blocked >= 2 && counters.items >= 4, JSON.stringify(counters));
 await ext.setViewportSize({ width: 372, height: 620 });
 await ext.screenshot({ path: path.join(shotsDir, 'guard-popup.png'), fullPage: true });
+await ext.click('#memClear');
+await ext.waitForTimeout(300);
+check('(e) Clear forgets remembered addresses', (await ext.textContent('#memText')) === 'Remembered addresses: 0' && !(await ext.evaluate(() => chrome.storage.local.get('recipients'))).recipients);
 
 // (f) Scan with Leeway (same handler the context menu calls)
 const scan = await ext.evaluate(() => chrome.runtime.sendMessage({ type: 'scan', text: 'is 0x6982508145454Ce325dDbE47a25d4ec3d2311933 legit?' }));

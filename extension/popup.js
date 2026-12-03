@@ -1,4 +1,5 @@
-// Leeway Guard · popup: protection switch, per-site pause, counters and the last five checks.
+// Leeway Guard · popup: protection switch, per-site pause, counters, the last five checks and
+// the remembered-addresses count (look-alike check) with a Clear button.
 // Built with DOM APIs only (no innerHTML).
 const api = globalThis.browser ?? globalThis.chrome;
 const $ = (id) => document.getElementById(id);
@@ -26,6 +27,9 @@ async function render() {
     const [tone, label] = LABEL[e.verdict] || LABEL.REVIEW;
     return h('li', null, h('i', { class: tone }), h('span', null, h('b', null, label), h('small', null, `${e.site || ''} · ${e.method || ''}`)), h('time', null, ago(e.at)));
   });
+  const mem = await api.runtime.sendMessage({ type: 'recipients' }).catch(() => ({ count: 0 }));
+  $('memText').textContent = `Remembered addresses: ${(mem?.count ?? 0).toLocaleString('en-US')}`;
+  $('memClear').disabled = !mem?.count;
   $('history').replaceChildren(...(items.length ? items : [h('li', { class: 'empty' }, 'Nothing checked yet. Open a dApp and press Swap or Sign.')]));
 }
 
@@ -33,6 +37,7 @@ async function render() {
   try { const [tab] = await api.tabs.query({ active: true, currentWindow: true }); const u = new URL(tab?.url || ''); if (/^https?:$/.test(u.protocol)) host = u.host; } catch { /* no tab url */ }
   await render();
   $('enabled').addEventListener('change', async (e) => { await api.runtime.sendMessage({ type: 'set', values: { enabled: e.target.checked } }); render(); });
+  $('memClear').addEventListener('click', async () => { await api.runtime.sendMessage({ type: 'forget-recipients' }); render(); });
   $('pause').addEventListener('change', async (e) => {
     const s = await api.runtime.sendMessage({ type: 'state' });
     const set = new Set(s.paused || []);
