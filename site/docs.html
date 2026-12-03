@@ -88,6 +88,8 @@
         <a href="#t-send_transaction" class="sub">send_transaction</a>
         <a href="#t-execute_swap" class="sub">execute_swap</a>
         <a href="#t-x402_pay" class="sub">x402_pay</a>
+        <a href="#t-list_allowances" class="sub">list_allowances</a>
+        <a href="#t-revoke_allowance" class="sub">revoke_allowance</a>
         <a href="#t-approval_status" class="sub">approval_status</a>
         <a href="#t-list_approvals" class="sub">list_approvals</a>
         <a href="#resources">Resources</a>
@@ -552,6 +554,42 @@ node test/execution.js</code></pre></div>
           <p class="ask">Ask: <i>"Buy today's weather data for Dubai from api.meteo.xyz, max 5 cents."</i></p>
         </article>
 
+        <article class="tool-doc" id="t-list_allowances">
+          <header><h3><code>list_allowances</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">execution</span></header>
+          <p>Active ERC-20 approvals a wallet has granted, by default the agent wallet, each with a verdict. Rows come from the GoPlus token approval index and are checked against a live <code>allowance(owner, spender)</code> call, so an approval already revoked on-chain is dropped even if the index lags. Pairs passed in <code>pairs</code> are read on-chain directly: GoPlus has no index for testnets, so on Base Sepolia this is how you check an allowance. Spender type comes from the chain (<code>eth_getCode</code>), reputation from GoPlus and <code>check_address</code>.</p>
+          <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead><tbody>
+            <tr><td><code>chain</code></td><td>enum</td><td>Default <code>base-sepolia</code>. Any supported chain; listing never signs</td></tr>
+            <tr><td><code>owner</code></td><td>0x…</td><td>Wallet to inspect. Default: the agent wallet</td></tr>
+            <tr><td><code>pairs</code></td><td>[{ token, spender }]</td><td>Up to 50 token/spender pairs to read on-chain as well</td></tr></tbody></table>
+          <table class="params"><thead><tr><th>Verdict</th><th>When</th></tr></thead><tbody>
+            <tr><td><code>REVOKE</code></td><td>Spender is flagged (GoPlus approval data or address reputation), unlimited approval to a wallet, or an unverified contract</td></tr>
+            <tr><td><code>REVIEW</code></td><td>Unlimited approval to a contract, or any approval to a wallet</td></tr>
+            <tr><td><code>OK</code></td><td>Limited approval to a contract</td></tr></tbody></table>
+          <div class="code"><div class="code__bar"><em>response</em></div><pre><code>{ <span class="k">"chain"</span>: <span class="s">"ethereum"</span>, <span class="k">"owner"</span>: <span class="s">"0x176f…0a132"</span>,
+  <span class="k">"summary"</span>: { <span class="k">"active"</span>: 16, <span class="k">"revoke"</span>: 1, <span class="k">"review"</span>: 7, <span class="k">"ok"</span>: 8 },
+  <span class="k">"allowances"</span>: [{ <span class="k">"verdict"</span>: <span class="s">"REVOKE"</span>, <span class="k">"reasons"</span>: [<span class="s">"spender is flagged: honeypot related address, doubt list"</span>],
+    <span class="k">"token"</span>: { <span class="k">"address"</span>: <span class="s">"0x4d5f…14e8"</span>, <span class="k">"symbol"</span>: <span class="s">"aEthWETH"</span>, <span class="k">"decimals"</span>: 18 }, <span class="k">"spender"</span>: <span class="s">"0x8934…b2b9"</span>,
+    <span class="k">"allowance"</span>: { <span class="k">"raw"</span>: <span class="s">"13002843345627627870220"</span>, <span class="k">"human"</span>: <span class="s">"13002.84334562762787022"</span> },
+    <span class="k">"spender_risk"</span>: { <span class="k">"is_contract"</span>: true, <span class="k">"verified"</span>: true, <span class="k">"flagged"</span>: true, <span class="k">"flags"</span>: [ … ] }, <span class="k">"source"</span>: <span class="s">"goplus"</span>, <span class="k">"live_checked"</span>: true }, … ],
+  <span class="k">"sources"</span>: { <span class="k">"goplus"</span>: <span class="s">"ok (16 approvals)"</span>, <span class="k">"rpc_pairs"</span>: 0 },
+  <span class="k">"next"</span>: <span class="s">"Call revoke_allowance with the token and spender of each REVOKE row."</span> }</code></pre></div>
+          <p>An amount of 2<sup>255</sup> or more is reported as <code>"unlimited"</code>. When GoPlus is unavailable or rate-limited the response carries a <code>warning</code> and only <code>pairs</code> are checked; pairs whose <code>allowance()</code> call fails are listed under <code>unreadable</code>.</p>
+          <p class="ask">Ask: <i>"Which token approvals does your wallet still have open? Revoke the risky ones."</i></p>
+        </article>
+
+        <article class="tool-doc" id="t-revoke_allowance">
+          <header><h3><code>revoke_allowance</code></h3><span class="pill pill--gold">write · policy-gated</span><span class="pill">execution</span></header>
+          <p>Sets an allowance of the agent wallet back to zero by sending <code>approve(spender, 0)</code> to the token. A revoke moves no value, but it is still a signing action, so it runs exactly the <code>send_transaction</code> gate: execution chains, <code>LEEWAY_EXECUTION</code>, simulation, policy and owner approval. Under the default policy a $0 call fits the micro-allowance and is sent without a human; if the owner's policy or a simulation warning asks for approval, the tool returns <code>pending_approval</code> and says so. If the allowance is already zero it returns <code>nothing_to_revoke</code> and signs nothing.</p>
+          <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead><tbody>
+            <tr><td><code>chain</code></td><td>enum</td><td>Default <code>base-sepolia</code>. Must be in <code>LEEWAY_EXECUTION_CHAINS</code></td></tr>
+            <tr><td><code>token</code> <i>required</i></td><td>0x…</td><td>ERC-20 token contract</td></tr>
+            <tr><td><code>spender</code> <i>required</i></td><td>0x…</td><td>Spender whose allowance to revoke</td></tr>
+            <tr><td><code>approval_id</code></td><td>6 hex chars</td><td>Approval granted for exactly this revoke</td></tr></tbody></table>
+          <div class="code"><div class="code__bar"><em>response · sent</em></div><pre><code>{ <span class="k">"status"</span>: <span class="s">"sent"</span>, <span class="k">"hash"</span>: <span class="s">"0x5be1…90c4"</span>, <span class="k">"onchain_status"</span>: <span class="s">"confirmed"</span>, <span class="k">"approved_by"</span>: <span class="s">"policy"</span>,
+  <span class="k">"revoke"</span>: { <span class="k">"token"</span>: <span class="s">"0x036c…cf7e"</span>, <span class="k">"symbol"</span>: <span class="s">"USDC"</span>, <span class="k">"spender"</span>: <span class="s">"0x3333…3333"</span>, <span class="k">"previous_allowance"</span>: <span class="s">"unlimited"</span>, <span class="k">"calldata"</span>: <span class="s">"0x095ea7b3…"</span> } }</code></pre></div>
+          <p>The approval is bound to the calldata, so an approval for one spender cannot be used to revoke (or re-approve) another. Statuses: <code>sent</code>, <code>pending_approval</code>, <code>blocked</code> and <code>nothing_to_revoke</code>.</p>
+        </article>
+
         <article class="tool-doc" id="t-approval_status">
           <header><h3><code>approval_status</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">approvals</span></header>
           <p>Status of one approval request: <code>pending</code>, <code>approved</code>, <code>denied</code> or <code>expired</code>. The agent can only read approvals; no tool can grant one.</p>
@@ -702,6 +740,9 @@ node test/execution.js</code></pre></div>
 <span class="c">// verify on the receiver (Node):</span>
 <span class="c">// crypto.createHmac('sha256', SECRET).update(rawBody).digest('hex') === header.slice(7)</span></code></pre></div>
         <p>The pending response tells the agent which channels were reached: <code>"notified_via": ["telegram", "webhook"]</code>, or <code>["none"]</code> when only the CLI is set up.</p>
+
+        <h3>Allowance hygiene</h3>
+        <p>Simulation stops a bad approval before it is signed, but approvals the wallet granted earlier stay open until someone revokes them. <a href="#t-list_allowances"><code>list_allowances</code></a> lists them with a verdict per row (<code>REVOKE</code>, <code>REVIEW</code>, <code>OK</code>), and <a href="#t-revoke_allowance"><code>revoke_allowance</code></a> sets one back to zero through the same gate as every other signing action. A zero approval grants nothing, so the simulation does not block a revoke because its spender is flagged; that is exactly the case where revoking matters most.</p>
 
         <h3>A full flow</h3>
         <div class="code"><div class="code__bar"><em>x402_pay with a $5 price (above the $1 micro allowance)</em></div>
