@@ -13,7 +13,7 @@ community/contest/
   config.json         contest settings (dates, prize and winners are PLACEHOLDERS)
   lib.mjs             canonical JSON, SHA-256, atomic writes, hash-chained log, draw math
   bot.mjs             Telegram bot core (long polling, rate limit, dispatch); feature modules plug in
-  commands.mjs        contest commands as a bot module (the quests module lives in ../quests/bot-module.mjs)
+  commands.mjs        contest commands as a bot module (other modules: ../quests, ../bounties, ../holders, ../info, each in bot-module.mjs)
   draw.mjs            recheck | commit | draw | verify
   test/contest.test.mjs
   data/<id>/          gitignored: entries.json, state.json, events.jsonl, entries-public.json, commit.json, winners.json

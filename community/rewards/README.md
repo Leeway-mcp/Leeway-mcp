@@ -104,7 +104,7 @@ node rewards/verify.mjs rewards/out/epoch-2/rewards.json --recompute   # + re-de
 
 ## Paying out (owner only)
 
-`pay.mjs` works with **any** file in the shared schema (`kind: "rewards"`, `"contest"` or `"quests"`). It treats the file as untrusted input.
+`pay.mjs` works with **any** file in the shared schema (`kind: "rewards"`, `"contest"`, `"quests"` or `"bounty"`). It treats the file as untrusted input.
 
 ```bash
 # 1. get the manifest from your own independent recompute
@@ -122,7 +122,7 @@ Instead of `--key-file` you can use `--key-prompt` to type the key at a hidden p
 - the file's token, chainId and decimals must be exactly $LEEWAY (`0x5be2…b986`), 4663 and 18. These are hard-coded in `pay.mjs` and never taken from the file;
 - every recipient must be a valid, correctly checksummed address, with no duplicates;
 - no recipient may be the treasury, zero, `0x…dEaD`, the token, the Pons pool or any other `config.exclude` address. All recipients are checked before anything is sent;
-- for rewards, `total` must equal that epoch's configured pool. For contests, `total` must equal `meta.prizeWei × winners`. For quests (activity seasons, see `community/quests/README.md`), the prizes are read from `quests/config.json` for that season, never from the file: recipients must be in rank order with `meta.ranks = [1..n]`, each must get exactly its rank's configured prize (also listed in `meta.prizesWei`), and `total` must equal the sum of those prizes. `--max-total <tokens>` adds a hard ceiling;
+- for rewards, `total` must equal that epoch's configured pool. For contests, `total` must equal `meta.prizeWei × winners`. For quests (activity seasons, see `community/quests/README.md`), the prizes are read from `quests/config.json` for that season, never from the file: recipients must be in rank order with `meta.ranks = [1..n]`, each must get exactly its rank's configured prize (also listed in `meta.prizesWei`), and `total` must equal the sum of those prizes. For bounties (see `community/bounties/README.md`), each recipient names its bounty (`recipients[i].bounty`, `meta.bounties[i]`): the amount must equal that bounty's amount in `bounties/bounties.json` (never the file's), the recipient must be the wallet the owner awarded **and** the wallet that the winning GitHub account's Telegram user proved with a signature in the bot (`quests/data/participants.json`), and a bounty that is already paid, or present in another `bounty-*.jsonl` journal, is refused. `--max-total <tokens>` adds a hard ceiling;
 - `--send` needs `--expect-manifest <64 hex>`, which must equal the file's manifest. Get it from `verify --recompute` (or the contest's draw verify), not from the file itself.
 
 **Checks on chain:**
@@ -133,9 +133,9 @@ Instead of `--key-file` you can use `--key-prompt` to type the key at a hidden p
 
 All displayed amounts use a fixed 18 decimals.
 
-**No double payment, wherever the file is.** The journal lives at a fixed path, `rewards/payouts/<kind>-<id>.jsonl`, so copying the same file to another folder changes nothing. A journal for the same kind+id with a different manifest is refused.
+**No double payment, wherever the file is.** The journal lives at a fixed path, `rewards/payouts/<kind>-<id>.jsonl`, so copying the same file to another folder changes nothing. A journal for the same kind+id with a different manifest is refused. `--send` holds an exclusive lock, `rewards/payouts/.pay.lock`, for the whole run, so two runs on one checkout cannot overlap (a lock whose process is gone is taken over; otherwise delete it by hand once you are sure no run is active).
 
-Before sending, pay also scans the token's `Transfer(from = treasury)` logs since the epoch end block (or the contest's `meta.drawBlock`, or the quests season's `meta.seasonEndBlock`). Logs are never pruned. A recipient who already received exactly their amount counts as paid, even if the journal was lost (git clean, another machine). A recipient who received a different amount makes pay refuse, so you can sort it out by hand.
+Before sending, pay also scans the token's `Transfer(from = treasury)` logs since the epoch end block (or the contest's `meta.drawBlock`, the quests season's `meta.seasonEndBlock`, or the bounty file's `meta.awardedBlock`). Logs are never pruned. One transfer satisfies one payout only: a transfer already recorded in any journal of `rewards/payouts/` belongs to that payout and is ignored here. A recipient who received exactly their amount in a transfer that **no** journal records (journal lost, or paid by hand) stops the run: check the transaction, and if it really paid this file re-run with `--accept-chain-match <tx>[,<tx>]` (recorded as `chain-accepted`). A recipient who received a different amount makes pay refuse, so you can sort it out by hand. Right before each transfer, pay reads the scan and all journals again and requires the treasury to have no pending transaction (latest nonce = pending nonce), so a payout running on another checkout or machine stops this one. Commit the journals so every checkout sees them.
 
 Every tx is **signed locally first**. Its hash and nonce are journaled **before** broadcast, and the result after the receipt. Each journal line holds `{address, amount, txHash, status, at}` plus `nonce`, `manifest` and `block`.
 

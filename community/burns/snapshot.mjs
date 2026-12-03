@@ -2,6 +2,7 @@
 // $LEEWAY burn ledger: every Transfer of the token to the 0x…dEaD address on Robinhood Chain,
 // read from public chain data. Writes site/token/burns.json (the site renders it and refreshes it live).
 // Usage: node community/burns/snapshot.mjs [--out path]
+// readBurns({ rpcUrl, fetchImpl }) is also used by the bot's /burns command (community/info/bot-module.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,9 +14,9 @@ export const DEPLOY_BLOCK = 129188988;
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
 
-async function rpc(method, params, rpcUrl = RPC) {
+async function rpc(method, params, rpcUrl = RPC, fetchImpl = globalThis.fetch) {
   for (let i = 0; i < 5; i++) {
-    const r = await fetch(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+    const r = await fetchImpl(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
     if (r.status === 429) { await new Promise((ok) => setTimeout(ok, 800 * (i + 1))); continue; }
     const j = await r.json();
     if (j.error) throw new Error(`${method}: ${j.error.message}`);
@@ -25,13 +26,13 @@ async function rpc(method, params, rpcUrl = RPC) {
 }
 
 /** All burns (Transfer to dEaD), oldest first, with block time. Logs are never pruned on this RPC. */
-export async function readBurns({ rpcUrl = RPC } = {}) {
-  const head = parseInt(await rpc('eth_blockNumber', [], rpcUrl), 16);
-  const logs = await rpc('eth_getLogs', [{ address: TOKEN, fromBlock: '0x' + DEPLOY_BLOCK.toString(16), toBlock: '0x' + head.toString(16), topics: [TRANSFER, null, pad(DEAD)] }], rpcUrl);
+export async function readBurns({ rpcUrl = RPC, fetchImpl = globalThis.fetch } = {}) {
+  const head = parseInt(await rpc('eth_blockNumber', [], rpcUrl, fetchImpl), 16);
+  const logs = await rpc('eth_getLogs', [{ address: TOKEN, fromBlock: '0x' + DEPLOY_BLOCK.toString(16), toBlock: '0x' + head.toString(16), topics: [TRANSFER, null, pad(DEAD)] }], rpcUrl, fetchImpl);
   logs.sort((a, b) => parseInt(a.blockNumber, 16) - parseInt(b.blockNumber, 16) || parseInt(a.logIndex, 16) - parseInt(b.logIndex, 16));
   const times = {};
-  for (const b of [...new Set(logs.map((l) => l.blockNumber))]) times[b] = parseInt((await rpc('eth_getBlockByNumber', [b, false], rpcUrl)).timestamp, 16);
-  const supply = BigInt(await rpc('eth_call', [{ to: TOKEN, data: '0x18160ddd' }, 'latest'], rpcUrl));
+  for (const b of [...new Set(logs.map((l) => l.blockNumber))]) times[b] = parseInt((await rpc('eth_getBlockByNumber', [b, false], rpcUrl, fetchImpl)).timestamp, 16);
+  const supply = BigInt(await rpc('eth_call', [{ to: TOKEN, data: '0x18160ddd' }, 'latest'], rpcUrl, fetchImpl));
   let total = 0n;
   const burns = logs.map((l, i) => { const v = BigInt(l.data); total += v; return { n: i + 1, block: parseInt(l.blockNumber, 16), time: new Date(times[l.blockNumber] * 1000).toISOString(), amount: v.toString(), tx: l.transactionHash, from: '0x' + l.topics[1].slice(26) }; });
   return {

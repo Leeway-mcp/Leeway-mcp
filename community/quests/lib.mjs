@@ -235,6 +235,9 @@ export function makeGithub({ fetchImpl = globalThis.fetch, token = process.env.G
     gistRaw: async (url) => (await req(url, { raw: true, accept: 'text/plain' })).data,
     stargazers: (repo) => all(`${API}/repos/${repo}/stargazers?per_page=100`, { accept: 'application/vnd.github.star+json' }),
     issuesWithLabel: (repo, label, sinceIso) => all(`${API}/repos/${repo}/issues?state=all&labels=${enc(label)}&since=${enc(sinceIso)}&per_page=100`),
+    issue: async (repo, n) => (await req(`${API}/repos/${repo}/issues/${Number(n)}`)).data,
+    pull: async (repo, n) => (await req(`${API}/repos/${repo}/pulls/${Number(n)}`)).data,
+    openPulls: (repo) => all(`${API}/repos/${repo}/pulls?state=open&per_page=100`, {}, null, 10),
     closedPulls: (repo, sinceIso) => all(`${API}/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100`, {}, (page) => page.some((p) => String(p.updated_at) < sinceIso)),
   };
 }
