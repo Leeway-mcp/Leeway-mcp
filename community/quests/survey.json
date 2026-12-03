@@ -1,0 +1,13 @@
+{
+  "_PLACEHOLDER": "Example questions. The owner edits them before the season starts and must not change them once answers come in (create a new survey id instead).",
+  "id": "s1-feedback",
+  "title": "Leeway season 1 survey",
+  "intro": "5 short questions, about a minute. Your answers are private: they are never published, only used to decide what we build next.",
+  "questions": [
+    { "id": "role", "type": "choice", "text": "What describes you best?", "options": ["Developer", "Trader", "Long-term holder", "Just curious"] },
+    { "id": "uses", "type": "choice", "text": "Have you used Leeway (MCP server or Guard extension)?", "options": ["Yes, regularly", "Tried it once", "Not yet"] },
+    { "id": "found", "type": "choice", "text": "How did you find Leeway?", "options": ["X / Twitter", "Telegram", "GitHub", "A friend", "Other"] },
+    { "id": "nps", "type": "scale", "text": "How likely are you to recommend Leeway to a friend? (0 = not at all, 10 = certainly)", "min": 0, "max": 10 },
+    { "id": "wish", "type": "text", "text": "What should we build or fix next?", "maxLength": 300, "optional": true }
+  ]
+}

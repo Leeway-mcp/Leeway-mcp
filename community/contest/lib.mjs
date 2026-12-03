@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getAddress, parseUnits } from 'viem';
+import { getAddress, isAddress, parseUnits, zeroAddress } from 'viem';
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const GENESIS = '0'.repeat(64);
@@ -253,6 +253,19 @@ export function excludedSet(cfg, baseDir = HERE) {
     } catch (e) { if (e.code !== 'ENOENT') throw e; }
   }
   return set;
+}
+
+/**
+ * Shared wallet validation for every command that takes a wallet (/enter, /link).
+ * Returns { wallet } (checksummed) or { error: 'invalid' | 'zero' | 'token' | 'excluded' }.
+ */
+export function checkWallet(raw, cfg, excluded = excludedSet(cfg)) {
+  let wallet;
+  try { if (!isAddress(String(raw).trim(), { strict: true })) throw new Error('bad'); wallet = getAddress(String(raw).trim()); } catch { return { error: 'invalid' }; }
+  if (wallet === zeroAddress) return { error: 'zero' };
+  if (wallet.toLowerCase() === String(cfg.token).toLowerCase()) return { error: 'token' };
+  if (excluded.has(wallet.toLowerCase())) return { error: 'excluded' };
+  return { wallet };
 }
 
 /* ---------- site status ---------- */
