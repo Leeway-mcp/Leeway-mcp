@@ -41,6 +41,8 @@ jobs:
         run: |
           node extension/test/poison.test.mjs
           node extension/test/coverage.test.mjs
+      - name: Site stats summary test (offline)
+        run: node --test deploy/leeway-web/test/stats-summary.test.mjs
       - name: Boot test (offline)
         working-directory: server
         run: node test/boot.js

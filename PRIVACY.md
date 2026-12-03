@@ -1,12 +1,14 @@
 # Privacy
 
-Applies to the Leeway Guard browser extension and the Leeway MCP server. Last updated 27 November 2026.
+Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot. Last updated 3 December 2026.
 Web version: https://leeway.icu/privacy.html
 
 ## In short
-- We collect nothing. No accounts, no analytics, no telemetry, no servers of our own.
+- The extension and the MCP server collect nothing. No accounts, no analytics, no telemetry, no backend of ours behind them.
 - Both products run on your device. To do their job they query a few public APIs directly from your device, listed below.
 - Neither product can read, store or use your private keys, seed phrase or wallet password.
+- The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. No cookies, no trackers, no third parties.
+- The Telegram community bot stores only what it needs to run contests and seasons. Only wallets and points are published.
 
 ## 1. Leeway Guard (browser extension)
 
@@ -28,7 +30,9 @@ To analyse a request, the extension sends the minimum data needed directly from 
 Because requests go directly from your browser, these services can see your IP address, as with any website you visit. Nothing is sent when you are just browsing: only when a site asks your wallet to sign something, or when you use Scan with Leeway.
 
 ### What is stored on your device
-Your settings (on/off, paused sites, enabled chains) local counters of checks, warnings and blocks, and the addresses you sent to or approved through the extension (up to 200, used only to spot look-alike addresses), kept in the browser's extension storage. They never leave your device. You can clear them from the extension popup or by removing the extension.
+Your settings (on/off, paused sites, enabled chains) local counters of checks, warnings and blocks, the addresses you sent to or approved through the extension (up to 200, used only to spot look-alike addresses), and the extension version on which you dismissed the survey card, kept in the browser's extension storage. They never leave your device. You can clear them from the extension popup or by removing the extension.
+
+The survey card in the popup is only a link to leeway.icu: the extension sends nothing when it is shown, dismissed or clicked. Opening it is the same as visiting the website yourself.
 
 ### Permissions and why they are needed
 | Permission | Why |
@@ -41,13 +45,29 @@ Your settings (on/off, paused sites, enabled chains) local counters of checks, w
 
 ## 2. Leeway MCP server
 The MCP server runs on your own machine (or a server you control) next to your AI agent. We operate no backend for it.
-- **Same public APIs.** It queries the services listed above, plus the KyberSwap aggregator for swap quotes, directly from where it runs.
+- **Same public APIs.** It queries the services listed above, plus the KyberSwap aggregator for swap quotes, Yahoo Finance and Nasdaq for the stock ticker being quoted (tokenized-stock tools), and, only in smart-account mode (`LEEWAY_ACCOUNT=smart`), Pimlico's public bundler or the bundler you configure, which receives the signed user operation. All of this goes directly from where it runs.
 - **Local files.** The spending ledger, approval requests and, if you create one, the agent hot-wallet key are stored only on that machine (by default in `~/.leeway-mcp/`). No tool returns the key, and it is never sent anywhere; only signed transactions and x402 payment authorizations leave the machine, and only after policy and, where required, your approval.
 - **Telegram (optional).** If you configure a bot token and chat id, approval requests (a short summary, the amount and the reason) are sent to your Telegram chat through the Telegram Bot API. Nothing is sent to Telegram otherwise.
 - **x402 merchants.** When your agent pays for a resource, the merchant receives the signed payment authorization, as the protocol requires.
 
-## 3. Open source
-Both products are open source under the MIT license, so every statement on this page can be checked in the code.
+## 3. Website (leeway.icu)
+This section is about the website only. It does not change anything above: the extension and the MCP server still send nothing to us.
 
-## 4. Changes and contact
+- **Server access logs.** Like most web servers, ours writes a line for each request: a shortened IP address (the last part is removed, for example `203.0.113.0`), the browser's user agent, the page requested, the referring page and the time. We use these logs only to see aggregate traffic, such as how many people visit and which pages they read.
+- **Kept for up to 30 days.** Log files are rotated daily and deleted automatically after 30 days. The traffic report built from them is private and holds only aggregate numbers.
+- **No cookies, no trackers, no third parties.** The site sets no cookies and runs no analytics or tracking scripts. Logs stay on our server and are never sold or shared. Fonts are loaded from Google Fonts, which receives your IP address as with any website you visit.
+
+## 4. Community bot (Telegram)
+If you use the Leeway community bot on Telegram for contests or seasons, it stores:
+
+- your Telegram user id and username, and the wallet address you link;
+- your GitHub username, only if you choose to add it;
+- your answers to surveys, if you take part in one.
+
+This data is used only to run contests and seasons: checking eligibility, counting points and sending rewards. Only wallet addresses and points are published (for example on the rewards page), never your Telegram or GitHub identity. To have your data deleted, write to support@leeway.icu with your Telegram username; published on-chain transactions cannot be removed.
+
+## 5. Open source
+The extension, the MCP server, the community bot and this website are open source under the MIT license, so every statement on this page can be checked in the code.
+
+## 6. Changes and contact
 If this policy changes, we will update this page and the date above. Questions: support@leeway.icu, [Telegram](https://t.me/leewaymcp), [X](https://x.com/Leewayicu) or an [issue on GitHub](https://github.com/Leeway-mcp/Leeway-mcp/issues).

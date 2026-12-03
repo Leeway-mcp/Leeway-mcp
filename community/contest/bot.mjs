@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// Leeway contest bot: Telegram long polling, private chats only.
+// Leeway community bot: Telegram long polling, private chats only. One bot, several feature modules:
+//   contest/commands.mjs     /start /rules /enter /status, owner /stats /close /export
+//   quests/bot-module.mjs    /link /github /survey /points /quests /stop /resume, owner /season /announce_survey
+//                            (enabled from the CLI when quests/config.json exists; in code with createBot({ quests }))
 //   CONTEST_BOT_TOKEN=<secret> CONTEST_OWNER_CHAT_ID=<owner user id> node contest/bot.mjs
 // The token is read from env only and is never printed, logged or written.
 // Storage (gitignored): data/<id>/entries.json (atomic writes), state.json (polling offset, early close),
@@ -8,21 +11,17 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
-import { getAddress, isAddress, zeroAddress } from 'viem';
-import {
-  HERE, appendEvent, buildPublicList, dataDirFor, escapeHtml as esc, excludedSet, isChannelMember as memberCheck, listHashOf, loadConfig,
-  makeTelegram, readJson, shortAddr, writeJsonAtomic, writeStatus,
-} from './lib.mjs';
+import { HERE, dataDirFor, loadConfig, makeTelegram, readJson, writeJsonAtomic, writeStatus } from './lib.mjs';
+import { createContestModule } from './commands.mjs';
 
 export const DEFAULT_SITE_DIR = path.resolve(HERE, '..', '..', 'site', 'contest');
 export const RATE_LIMIT = { max: 5, windowMs: 60_000 };
 
-const fmtLeft = (ms) => {
-  if (ms <= 0) return 'closed';
-  const m = Math.floor(ms / 60000); const d = Math.floor(m / 1440); const h = Math.floor((m % 1440) / 60);
-  return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${Math.max(1, m)}m`;
-};
-const fmtTime = (iso) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
+// The quests module is optional: loaded at import time when the file exists, so createBot stays synchronous.
+let questsImport = null;
+if (fs.existsSync(path.resolve(HERE, '..', 'quests', 'bot-module.mjs'))) {
+  try { questsImport = await import('../quests/bot-module.mjs'); } catch (e) { console.error(`quests module failed to load: ${e.message}`); }
+}
 
 /**
  * @param {object} o
@@ -33,8 +32,9 @@ const fmtTime = (iso) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
  * @param {Function} [o.now]   injectable clock, ms
  * @param {string|null} [o.siteDir] where site/contest/status.json is written (null = do not write)
  * @param {Function} [o.log]   logger (never receives the token)
+ * @param {object|null} [o.quests]  quests module options ({ qcfg, survey, dataDir, siteDir, githubFetch, ... }); null = off
  */
-export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fetchImpl = globalThis.fetch, now = Date.now, log = console.log }) {
+export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fetchImpl = globalThis.fetch, now = Date.now, log = console.log, quests = null }) {
   const files = {
     entries: path.join(dataDir, 'entries.json'),
     state: path.join(dataDir, 'state.json'),
@@ -46,18 +46,32 @@ export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fet
   let botUrl = null;
   const hits = new Map(); // userId -> [timestamps]; in memory, resets on restart (fine for a soft limit)
 
-  const loadEntries = () => readJson(files.entries, { contest: cfg.id, entries: {} });
   const loadState = () => readJson(files.state, { offset: 0, closedAt: null });
   const saveState = (s) => writeJsonAtomic(files.state, s);
 
   const api = makeTelegram(token, fetchImpl);
-  const reply = (chatId, html) => api('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true })
+  const reply = (chatId, html, extra = {}) => api('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true, ...extra })
     .catch((e) => log(`reply failed: ${e.message}`));
+  const isOwner = (userId) => Boolean(owner) && String(userId) === owner;
 
-  /** Effective close time: early close by the owner, else config.closesAt. */
-  const closedAtIso = (state = loadState()) => state.closedAt || new Date(Date.parse(cfg.closesAt)).toISOString();
-  const isOpen = (t = now()) => t >= Date.parse(cfg.opensAt) && t < Date.parse(closedAtIso()) && !fs.existsSync(files.commit);
-  const publishStatus = () => writeStatus(siteDir, cfg, { closesAt: closedAtIso(), ...(botUrl && { botUrl }) });
+  let contest = null;
+  const publishStatus = () => writeStatus(siteDir, cfg, { closesAt: contest.closedAtIso(), ...(botUrl && { botUrl }) });
+  const ctx = { cfg, files, api, reply, now, log, owner, isOwner, loadState, saveState, publishStatus };
+  contest = createContestModule(ctx);
+  const modules = [contest];
+  let questsModule = null;
+  if (quests) {
+    if (!questsImport) throw new Error('quests module (community/quests/bot-module.mjs) is not available');
+    questsModule = questsImport.createQuestsModule({ ...ctx, ...quests, contestCfg: cfg });
+    modules.push(questsModule);
+  }
+
+  const commands = new Map(); const ownerCommands = new Map();
+  for (const m of modules) {
+    for (const [k, f] of Object.entries(m.commands || {})) commands.set(k, f);
+    for (const [k, f] of Object.entries(m.ownerCommands || {})) ownerCommands.set(k, f);
+  }
+  const helpList = modules.flatMap((m) => m.help || []).join(', ');
 
   const rateLimited = (userId, t) => {
     const xs = (hits.get(userId) || []).filter((x) => t - x < RATE_LIMIT.windowMs);
@@ -65,93 +79,32 @@ export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fet
     return xs.length > RATE_LIMIT.max ? xs.length : 0;
   };
 
-  const isChannelMember = (userId) => memberCheck(api, cfg.channel, userId);
+  /** A handler returns a string, or { html, markup } for an inline keyboard. */
+  const send = async (chatId, out) => {
+    if (out === null || out === undefined) return null;
+    const html = typeof out === 'string' ? out : out.html;
+    await reply(chatId, html, typeof out === 'object' && out.markup ? { reply_markup: out.markup } : {});
+    return html;
+  };
 
-  const rulesText = () => [
-    '<b>Leeway · first $LEEWAY tokens giveaway</b>',
-    '',
-    `${esc(cfg.winners)} winners get <b>${esc(cfg.prizeTokens)} $LEEWAY</b> each, sent on Robinhood Chain.`,
-    `Open: ${esc(fmtTime(new Date(cfg.opensAt).toISOString()))} → ${esc(fmtTime(closedAtIso()))}`,
-    '',
-    '<b>How to enter</b>',
-    `1. Join the channel ${esc(cfg.channel)} and stay until entries close (membership is checked again then)`,
-    '2. Send <code>/enter 0xYourWalletAddress</code> here (a wallet you control on Robinhood Chain)',
-    '3. Check with /status. You can change your wallet until the contest closes.',
-    '',
-    'One entry per person. No purchase necessary. Winners are drawn with a public, verifiable method from a future block hash.',
-    '',
-    '⚠️ The team never DMs you first and never asks for a seed phrase, private key or payment.',
-    cfg.rulesUrl ? `\nFull rules: ${esc(cfg.rulesUrl)}` : '',
-  ].join('\n');
-
-  async function cmdEnter(msg, arg) {
-    // The window uses Telegram's send time (msg.date), so a message sent before the close still counts
-    // if the bot processes it a little later (backlog, restart).
-    const userId = msg.from.id; const t = Number.isFinite(msg.date) ? msg.date * 1000 : now();
-    if (t < Date.parse(cfg.opensAt)) return `The contest opens ${esc(fmtTime(new Date(cfg.opensAt).toISOString()))}.`;
-    if (!isOpen(t)) return 'The contest is closed. No new entries or changes.';
-    if (!arg) return 'Send your wallet like this: <code>/enter 0xYourWalletAddress</code>';
-    let wallet;
-    const raw = arg.trim();
-    try { if (!isAddress(raw, { strict: true })) throw new Error('bad'); wallet = getAddress(raw); } catch { return 'That is not a valid EVM address. Send <code>/enter 0x…</code> with your 42-character wallet address.'; }
-    if (wallet === zeroAddress) return 'The zero address cannot receive tokens. Send your own wallet.';
-    if (wallet.toLowerCase() === cfg.token.toLowerCase()) return 'That is the $LEEWAY token contract, not a wallet. Send your own wallet.';
-    if (excludedSet(cfg).has(wallet.toLowerCase())) return 'That address cannot take part (burn, pool or project address). Send your own wallet.';
-
-    let member;
-    try { member = await isChannelMember(userId); } catch (e) {
-      log(`membership check failed: ${e.message}`);
-      return 'I could not check your channel membership right now. Please try again in a minute.';
+  async function handleCallback(cq) {
+    if (!cq.from || cq.from.is_bot || cq.message?.chat?.type !== 'private' || typeof cq.data !== 'string') return null;
+    const answer = (text) => api('answerCallbackQuery', { callback_query_id: cq.id, ...(text && { text }) }).catch((e) => log(`answerCallbackQuery failed: ${e.message}`));
+    if (rateLimited(cq.from.id, now())) { await answer('Too many messages. Please wait a minute.'); return null; }
+    for (const m of modules) {
+      if (!m.onCallback) continue;
+      const r = await m.onCallback(cq);
+      if (r === null || r === undefined) continue;
+      await answer(r.toast);
+      return send(cq.message.chat.id, r.out ?? null);
     }
-    if (!member) return `Please join ${esc(cfg.channel)} first, then send /enter again.`;
-
-    const store = loadEntries(); const key = String(userId); const lower = wallet.toLowerCase();
-    const holder = Object.values(store.entries).find((e) => e.wallet.toLowerCase() === lower);
-    if (holder && String(holder.userId) !== key) return 'That wallet is already registered by another participant. Use a wallet of your own.';
-    const prev = store.entries[key];
-    if (prev && prev.wallet.toLowerCase() === lower) return `You are already entered with <code>${esc(shortAddr(wallet))}</code>. Good luck!`;
-    const at = new Date(t).toISOString();
-    store.entries[key] = { userId, username: msg.from.username ?? null, wallet, enteredAt: prev?.enteredAt ?? at, updatedAt: at };
-    writeJsonAtomic(files.entries, store);
-    appendEvent(files.events, { at, type: prev ? 'change' : 'enter', userId, wallet, ...(prev && { from: prev.wallet }) });
-    return prev
-      ? `Wallet updated to <code>${esc(shortAddr(wallet))}</code>. Your original entry time is kept.`
-      : `You are in! Entry wallet: <code>${esc(shortAddr(wallet))}</code>\nCheck any time with /status. Good luck!`;
-  }
-
-  function cmdStatus(msg) {
-    const e = loadEntries().entries[String(msg.from.id)];
-    const left = Date.parse(closedAtIso()) - now();
-    const timeLine = now() < Date.parse(cfg.opensAt) ? `Opens ${esc(fmtTime(new Date(cfg.opensAt).toISOString()))}.` : left > 0 ? `Time left: ${esc(fmtLeft(left))}.` : 'The contest is closed.';
-    if (!e) return `You have not entered yet. Send <code>/enter 0xYourWalletAddress</code>.\n${timeLine}`;
-    return `Your entry: <code>${esc(shortAddr(e.wallet))}</code>, entered ${esc(fmtTime(e.enteredAt))}.\n${timeLine}`;
-  }
-
-  function cmdOwner(cmd) {
-    const store = loadEntries(); const n = Object.keys(store.entries).length;
-    if (cmd === '/stats') return `Entries: <b>${n}</b>. ${isOpen() ? `Open, closes ${esc(fmtTime(closedAtIso()))}.` : 'Closed.'}`;
-    if (cmd === '/close') {
-      const state = loadState();
-      if (!isOpen()) return `Already closed at ${esc(fmtTime(closedAtIso(state)))}.`;
-      state.closedAt = new Date(now()).toISOString(); saveState(state);
-      appendEvent(files.events, { at: state.closedAt, type: 'close', entries: n });
-      try { publishStatus(); } catch (e) { log(`status.json write failed: ${e.message}`); }
-      return `Closed early at ${esc(fmtTime(state.closedAt))} with <b>${n}</b> entries. Next: <code>node contest/draw.mjs recheck</code>, then <code>commit</code>.`;
-    }
-    if (cmd === '/export') {
-      if (fs.existsSync(files.commit)) return 'Already committed: entries-public.json is frozen and was not touched.';
-      const open = isOpen();
-      const list = buildPublicList(cfg, store.entries, open ? null : closedAtIso());
-      writeJsonAtomic(files.publicList, list);
-      const h = listHashOf(list);
-      appendEvent(files.events, { at: new Date(now()).toISOString(), type: 'export', count: list.count, sha256: h });
-      return `Wrote entries-public.json (${list.count} wallets${open ? ', contest still open: preview only' : ''}).\nList SHA-256: <code>${h}</code>\n(Preview only: the recheck before commit may still remove non-members.)`;
-    }
+    await answer();
     return null;
   }
 
   /** Handles one Telegram update. Returns the reply HTML (or null when ignored). */
   async function handleUpdate(update) {
+    if (update.callback_query) return handleCallback(update.callback_query);
     const msg = update.message;
     if (!msg || msg.chat?.type !== 'private' || !msg.from || msg.from.is_bot || typeof msg.text !== 'string') return null;
     const t = now();
@@ -160,22 +113,23 @@ export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fet
       if (n === RATE_LIMIT.max + 1) await reply(msg.chat.id, 'Too many messages. Please wait a minute and try again.');
       return null; // stay silent after the first warning
     }
-    const m = msg.text.trim().match(/^(\/[a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i);
+    const m = msg.text.trim().match(/^(\/[a-z_]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i);
     const cmd = m ? m[1].toLowerCase() : null; const arg = m?.[2]?.trim() || '';
-    let html;
-    if (cmd === '/start' || cmd === '/rules' || cmd === '/help') html = rulesText();
-    else if (cmd === '/enter') html = await cmdEnter(msg, arg);
-    else if (cmd === '/status') html = cmdStatus(msg);
-    else if (['/stats', '/close', '/export'].includes(cmd)) html = owner && String(msg.from.id) === owner ? cmdOwner(cmd) : 'That command is for the contest owner only.';
-    else html = 'I only understand /rules, /enter, /status.';
-    await reply(msg.chat.id, html);
-    return html;
+    for (const mod of modules) if (mod.observe) { try { mod.observe(msg, cmd); } catch (e) { log(`observe failed: ${e.message}`); } }
+    let out = null;
+    if (cmd && ownerCommands.has(cmd)) out = isOwner(msg.from.id) ? await ownerCommands.get(cmd)(msg, arg) : 'That command is for the contest owner only.';
+    else if (cmd && commands.has(cmd)) out = await commands.get(cmd)(msg, arg);
+    else {
+      if (!cmd) for (const mod of modules) { if (!mod.onText) continue; out = await mod.onText(msg); if (out !== null && out !== undefined) break; }
+      if (out === null || out === undefined) out = `I only understand ${helpList}.`;
+    }
+    return send(msg.chat.id, out);
   }
 
   /** One long-poll round. The offset is persisted after each update, so a restart never replays or skips. */
   async function pollOnce({ timeout = 30 } = {}) {
     const state = loadState();
-    const updates = await api('getUpdates', { offset: state.offset || undefined, timeout, allowed_updates: ['message'] });
+    const updates = await api('getUpdates', { offset: state.offset || undefined, timeout, allowed_updates: ['message', 'callback_query'] });
     for (const u of updates) {
       try { await handleUpdate(u); } catch (e) { log(`update ${u.update_id} failed: ${e.message}`); }
       const s = loadState(); s.offset = u.update_id + 1; saveState(s);
@@ -188,7 +142,7 @@ export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fet
     const me = await api('getMe', {});
     if (me?.username) botUrl = `https://t.me/${me.username}`;
     try { publishStatus(); } catch (e) { log(`status.json write failed: ${e.message}`); }
-    log(`contest bot @${me.username} running for "${cfg.id}" (${cfg.channel}); owner ${owner ? 'set' : 'NOT set'}`);
+    log(`contest bot @${me.username} running for "${cfg.id}" (${cfg.channel}); owner ${owner ? 'set' : 'NOT set'}${questsModule ? '; quests on' : ''}`);
     return me;
   }
 
@@ -203,7 +157,7 @@ export function createBot({ cfg, dataDir, token, siteDir = DEFAULT_SITE_DIR, fet
     }
   }
 
-  return { handleUpdate, pollOnce, start, run, api, isOpen, files, loadEntries, loadState };
+  return { handleUpdate, pollOnce, start, run, api, isOpen: contest.isOpen, files, loadEntries: contest.loadEntries, loadState, quests: questsModule };
 }
 
 // CLI entry point
@@ -213,7 +167,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const cfg = loadConfig(process.env.CONTEST_CONFIG || undefined);
   if (!/^\d+$/.test(String(cfg.ownerChatId))) console.error('warning: CONTEST_OWNER_CHAT_ID is not set; owner commands are disabled.');
   const siteDir = process.env.CONTEST_SITE_DIR === 'none' ? null : process.env.CONTEST_SITE_DIR || DEFAULT_SITE_DIR;
-  const bot = createBot({ cfg, dataDir: process.env.CONTEST_DATA_DIR || dataDirFor(cfg), token, siteDir });
+  let quests = null;
+  if (questsImport && process.env.QUESTS_DISABLED !== '1') {
+    try { quests = questsImport.questsOptionsFromEnv(process.env); } catch (e) { console.error(`quests disabled: ${e.message}`); }
+  }
+  const bot = createBot({ cfg, dataDir: process.env.CONTEST_DATA_DIR || dataDirFor(cfg), token, siteDir, quests });
   const ac = new AbortController();
   process.on('SIGINT', () => { ac.abort(); process.exit(0); });
   process.on('SIGTERM', () => { ac.abort(); process.exit(0); });

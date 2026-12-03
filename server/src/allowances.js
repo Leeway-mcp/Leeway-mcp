@@ -2,7 +2,7 @@
 // Listing reads GoPlus (token approval security) plus live allowance() calls; revoking is a plain
 // approve(spender, 0) that goes through the same simulate -> policy -> approval gate as send_transaction.
 import { encodeFunctionData } from 'viem';
-import { tokenMeta, formatUnits, parseUnits } from './onchain.js';
+import { tokenMeta, formatUnits, parseUnits, unsupported } from './onchain.js';
 import { executeTx } from './execute.js';
 import { assertCanExecute, agentAddress } from './wallet.js';
 
@@ -80,9 +80,9 @@ async function reputation(ctx, addrs) {
 /** list_allowances: active ERC-20 approvals of `owner`, with spender risk and a verdict per row. */
 export async function listAllowances(ctx, { chain, owner, pairs = [] }) {
   const c = ctx.CHAINS[chain];
-  let goplus = 'not checked';
+  let goplus = unsupported(chain, 'goplus_approvals') ?? 'not checked';
   let rows = [];
-  try {
+  if (goplus === 'not checked') try {
     const d = await ctx.getJSON(`https://api.gopluslabs.io/api/v2/token_approval_security/${c.id}?addresses=${owner}`);
     if (d?.code === 1) { rows = parseGoPlusApprovals(d.result); goplus = rows.length ? `ok (${rows.length} approvals)` : 'ok (no approvals on record)'; }
     else goplus = `no data: ${d?.message ?? 'unknown response'}`;
@@ -138,6 +138,7 @@ export async function listAllowances(ctx, { chain, owner, pairs = [] }) {
     sources: { goplus, rpc_pairs: pairs.length },
     ...(unreadable.length && { unreadable }),
     ...(c.testnet ? !pairs.length && { note: 'GoPlus has no approval index for testnets: pass `pairs` ({token, spender}) to read allowances on-chain.' }
+      : goplus.startsWith('not supported') ? { warning: `${goplus}. Only \`pairs\` were checked.` }
       : !goplus.startsWith('ok') ? { warning: `GoPlus approval index unavailable (${goplus}): only \`pairs\` were checked. Retry later, or pass pairs.` }
       : out.length === 0 && { note: 'No active ERC-20 approvals found.' }),
     ...(count('REVOKE') && { next: 'Call revoke_allowance with the token and spender of each REVOKE row.' }),

@@ -14,18 +14,23 @@
   <link rel="stylesheet" href="rewards.css" />
   <link rel="canonical" href="https://leeway.icu/rewards.html" />
   <meta property="og:title" content="$LEEWAY Holder Rewards | Leeway" />
-  <meta property="og:description" content="Hold $LEEWAY. Get rewarded every epoch. Time-weighted, open-source, verifiable from public chain data." />
+  <meta property="og:description" content="Hold $LEEWAY. Rewards follow how much and how long you hold. Time-weighted, open-source, verifiable from public chain data." />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Leeway" />
   <meta property="og:url" content="https://leeway.icu/rewards.html" />
-  <meta property="og:image" content="https://leeway.icu/assets/og-image.png" />
-  <meta property="og:image:width" content="1280" />
-  <meta property="og:image:height" content="640" />
+  <meta property="og:image" content="https://leeway.icu/assets/og-rewards.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Leeway holder rewards: hold $LEEWAY, held longer counts more. Time-weighted, open source, public chain data." />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:site" content="@Leewayicu" />
   <meta name="twitter:title" content="$LEEWAY Holder Rewards | Leeway" />
-  <meta name="twitter:description" content="Hold $LEEWAY. Get rewarded every epoch. Time-weighted, open-source, verifiable from public chain data." />
-  <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
+  <meta name="twitter:description" content="Hold $LEEWAY. Rewards follow how much and how long you hold. Time-weighted, open-source, verifiable from public chain data." />
+  <meta name="twitter:image" content="https://leeway.icu/assets/og-rewards.png" />
+  <meta name="twitter:image:alt" content="Leeway holder rewards: hold $LEEWAY, held longer counts more. Time-weighted, open source, public chain data." />
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Leeway","item":"https://leeway.icu/"},{"@type":"ListItem","position":2,"name":"Holder rewards","item":"https://leeway.icu/rewards.html"}]}
+  </script>
 </head>
 <body class="rw-body">
   <div class="noise" aria-hidden="true"></div>
@@ -51,6 +56,7 @@
         <a href="sea.html" class="nav-sea">Sea <i class="nav-live" aria-hidden="true"></i></a>
         <a href="index.html#token">Token</a>
         <a href="rewards.html" class="is-active" aria-current="page">Rewards</a>
+        <a href="leaderboard.html">Leaderboard</a>
         <a href="index.html#roadmap">Roadmap</a>
         <a href="docs.html">Docs</a>
       </nav>
@@ -80,7 +86,7 @@
         <div class="container rw-hero__inner">
           <div class="rw-hero__copy">
             <p class="label reveal">[ Holder rewards ]</p>
-            <h1 class="rw-hero__title reveal">Hold $LEEWAY.<br /><span class="rw-gold">Get rewarded every epoch.</span></h1>
+            <h1 class="rw-hero__title reveal">Hold $LEEWAY.<br /><span class="rw-gold">Rewards follow time held.</span></h1>
             <p class="rw-hero__lead reveal">Every epoch, part of the team's allocation is shared with holders. The longer you hold, and the more you hold, the bigger your share. No staking, no wallet connection, nothing to sign.</p>
             <div class="rw-chip reveal">
               <span class="rw-chip__k">$LEEWAY · Robinhood Chain</span>
@@ -353,15 +359,18 @@
         <div class="fbox fbox--brand">
           <a href="index.html" class="logo"><svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true"><g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg><span>LEEWAY</span></a>
           <p>Give your agents leeway, not a private key.</p>
-          <form class="subscribe" id="subscribe">
-            <label for="email">Email address</label>
-            <div><input id="email" type="email" placeholder="Enter your email" required /><button class="btn btn--gold btn--xs" type="submit">Subscribe</button></div>
-            <small class="subscribe__ok" hidden>You're on the list ✦</small>
-          </form>
+          <div class="follow" aria-label="Follow the build">
+            <p class="follow__lbl">Follow the build</p>
+            <div class="follow__links">
+              <a href="https://x.com/Leewayicu" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8L17.8 3Zm-1.1 16.2h1.7L7.4 4.7H5.5l11.2 14.5Z"/></svg><span>X</span></a>
+              <a href="https://t.me/leewaymcp" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.8.8l-4.8-3.6-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2L6.4 13.2 1.7 11.7c-1-.3-1-1 .2-1.5l18.5-7.1c.9-.3 1.6.2 1.5 1.2Z"/></svg><span>Telegram</span></a>
+              <a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg><span>GitHub</span></a>
+            </div>
+          </div>
         </div>
-        <div class="fbox"><h4>Quick links</h4><a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="index.html#tools">Tools</a><a href="index.html#token">Token</a><a href="rewards.html">Rewards</a><a href="index.html#roadmap">Roadmap</a></div>
-        <div class="fbox"><h4>Developers</h4><a href="docs.html">Documentation</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a><a href="docs.html#quickstart">Quickstart</a><a href="docs.html#tools">Tool reference</a><a href="docs.html#guard">Extension docs</a><a href="index.html#terminal">Live demo</a></div>
-        <div class="fbox"><h4>Support</h4><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
+        <div class="fbox"><h3>Quick links</h3><a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="index.html#tools">Tools</a><a href="index.html#token">Token</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="index.html#roadmap">Roadmap</a></div>
+        <div class="fbox"><h3>Developers</h3><a href="docs.html">Documentation</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a><a href="docs.html#quickstart">Quickstart</a><a href="docs.html#tools">Tool reference</a><a href="docs.html#guard">Extension docs</a><a href="index.html#terminal">Scripted demo</a></div>
+        <div class="fbox"><h3>Support</h3><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
       </div>
       <div class="footer__bottom">
         <div class="fbox fbox--row"><span>Leeway ©2026. Open source, MIT. Not financial advice.</span></div>

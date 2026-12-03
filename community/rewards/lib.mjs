@@ -233,7 +233,7 @@ export function validatePayout(doc) {
   const req = ['kind', 'id', 'token', 'chainId', 'decimals', 'total', 'recipients', 'meta', 'prevManifest', 'manifest'];
   for (const k of req) if (doc?.[k] === undefined) errs.push(`missing field "${k}"`);
   if (errs.length) return errs;
-  if (!['rewards', 'contest'].includes(doc.kind)) errs.push(`kind must be "rewards" or "contest"`);
+  if (!['rewards', 'contest', 'quests'].includes(doc.kind)) errs.push(`kind must be "rewards", "contest" or "quests"`);
   if (typeof doc.id !== 'string') errs.push('id must be a string');
   if (!isAddr(doc.token)) errs.push('token is not an address');
   if (!/^\d+$/.test(doc.total)) errs.push('total must be a decimal wei string');

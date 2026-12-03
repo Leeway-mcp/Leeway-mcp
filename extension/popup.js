@@ -1,6 +1,8 @@
 // Leeway Guard · popup: protection switch, per-site pause, counters, the last five checks and
 // the remembered-addresses count (look-alike check) with a Clear button.
 // Built with DOM APIs only (no innerHTML).
+// Survey card: a plain link to leeway.icu, shown until dismissed, again once per new version.
+// No network request, no ID: the only thing stored is the version it was dismissed on (storage.local).
 const api = globalThis.browser ?? globalThis.chrome;
 const $ = (id) => document.getElementById(id);
 const LABEL = { SAFE_TO_SIGN: ['good', 'Looks safe'], REVIEW: ['warn', 'Review'], DO_NOT_SIGN: ['bad', 'Do not sign'], WILL_REVERT: ['bad', 'Would fail'], ERROR: ['warn', 'Not checked'] };
@@ -33,7 +35,20 @@ async function render() {
   $('history').replaceChildren(...(items.length ? items : [h('li', { class: 'empty' }, 'Nothing checked yet. Open a dApp and press Swap or Sign.')]));
 }
 
+const SURVEY_KEY = 'surveyDismissedVersion';
+async function survey() {
+  const card = $('survey');
+  const version = api.runtime.getManifest().version;
+  const got = await api.storage.local.get(SURVEY_KEY).catch(() => ({}));
+  card.hidden = got?.[SURVEY_KEY] === version;
+  $('surveyClose').addEventListener('click', async () => {
+    card.hidden = true;
+    await api.storage.local.set({ [SURVEY_KEY]: version }).catch(() => {});
+  });
+}
+
 (async () => {
+  survey();
   try { const [tab] = await api.tabs.query({ active: true, currentWindow: true }); const u = new URL(tab?.url || ''); if (/^https?:$/.test(u.protocol)) host = u.host; } catch { /* no tab url */ }
   await render();
   $('enabled').addEventListener('change', async (e) => { await api.runtime.sendMessage({ type: 'set', values: { enabled: e.target.checked } }); render(); });

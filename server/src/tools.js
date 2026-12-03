@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as data from './data.js';
 import { evaluate, report, verifyLedger, listGrants, policy } from './policy.js';
-import { scoreToken, simulateTx, swapQuote, parseUnits } from './onchain.js';
+import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { executeTx, executeSwap, payX402, quoteX402 } from './execute.js';
 import { getApproval, listApprovals } from './approvals.js';
@@ -90,7 +90,7 @@ export function createServer() {
     annotations: READ,
   }, safe(async ({ address, chain }) => {
     const s = await data.tokenSecurity(chain, address);
-    if (!s) return { address, chain, verdict: 'unknown', note: 'No security data. Treat it as high risk.' };
+    if (!s) return onchainTokenScan(ctx, chain, address, 'GoPlus Security has no data for this token');
     return {
       token: { name: s.token_name, symbol: s.token_symbol, address, chain, holders: Number(s.holder_count || 0), total_supply: s.total_supply },
       ...scoreToken(s),

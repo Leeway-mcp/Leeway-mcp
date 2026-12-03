@@ -1,4 +1,4 @@
-// Owner-run payout runner for ANY file in the shared payout schema (kind "rewards" or "contest").
+// Owner-run payout runner for ANY file in the shared payout schema (kind "rewards", "contest" or "quests").
 //
 //   node rewards/pay.mjs out/epoch-1/rewards.json                        dry run (default): checks + estimates, sends nothing
 //   node rewards/pay.mjs <file> --send --key-file ~/.leeway/treasury.key --expect-manifest <64hex> [--max-recipients N] [--max-total T]
@@ -7,8 +7,9 @@
 // Safety model: the file is untrusted input. Nothing about token, chain or decimals is taken from it.
 // - Before any network call: token, chainId and decimals must equal the hard-coded $LEEWAY constants;
 //   every recipient must be a valid address, unique, and not the treasury / zero / dEaD / token /
-//   any config exclusion; the total must equal the configured pool of that epoch (rewards) or
-//   prizeWei x winners (contest), and stay under --max-total; --send needs --expect-manifest equal to
+//   any config exclusion; the total must equal the configured pool of that epoch (rewards),
+//   prizeWei x winners (contest) or the sum of the per-rank prizes configured in quests/config.json for
+//   that season (quests: recipients in rank order, each paid its rank's prize), and stay under --max-total; --send needs --expect-manifest equal to
 //   the manifest the owner obtained from `verify --recompute` (or the contest's draw verify).
 // - On chain: chainId and the token's decimals() are re-checked; the signer must be config.treasury.
 // - Double-pay protection does not depend on the input file's location:
@@ -37,6 +38,21 @@ import {
 export const EXPECTED = Object.freeze({ token: '0x5be29ba60b02e87e50c50b7a75b28cba204ab986', chainId: 4663, decimals: 18 });
 const DEC = 18; // display decimals, hard-coded
 export const DEFAULT_JOURNAL_DIR = path.join(HERE, 'payouts');
+export const DEFAULT_QUESTS_CONFIG = path.join(HERE, '..', 'quests', 'config.json');
+
+/**
+ * Per-rank prizes for a quests season, read from quests/config.json (never from the payout file).
+ * Returns [{ rank, wei }] for ranks 1..n, or throws with a reason.
+ */
+export function questsPrizes(questsConfig, seasonId, decimals = EXPECTED.decimals) {
+  if (!questsConfig || !Array.isArray(questsConfig.seasons)) throw new Error('quests config not available (pass --quests-config)');
+  const s = questsConfig.seasons.find((x) => String(x.id) === String(seasonId));
+  if (!s) throw new Error(`season ${seasonId} is not in quests config`);
+  const prizes = [...(s.prizes || [])].sort((a, b) => a.rank - b.rank);
+  if (!prizes.length || prizes.some((p, i) => p.rank !== i + 1)) throw new Error(`quests config: season ${seasonId} prize ranks must be 1..n`);
+  return prizes.map((p) => ({ rank: p.rank, wei: toUnits(p.tokens, decimals) }));
+}
+const loadQuestsConfigFile = (file = DEFAULT_QUESTS_CONFIG) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 export function journalPath(doc, dir = DEFAULT_JOURNAL_DIR) {
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(String(doc.id))) throw new Error(`payout id "${doc.id}" is not a safe file name`);
@@ -64,7 +80,7 @@ export function journalState(entries) {
  * Checks that need no network. Returns a list of errors (empty = ok).
  * Uses EXPECTED + config only; the file's own token/chainId/decimals are what is being checked.
  */
-export function staticChecks(doc, config, { send = false, expectManifest, maxTotal, expected = EXPECTED } = {}) {
+export function staticChecks(doc, config, { send = false, expectManifest, maxTotal, expected = EXPECTED, questsConfig } = {}) {
   const errs = [];
   if (lc(doc.token) !== expected.token) errs.push(`token ${doc.token} is not $LEEWAY ${expected.token}`);
   if (doc.chainId !== expected.chainId) errs.push(`chainId ${doc.chainId} is not ${expected.chainId}`);
@@ -91,6 +107,28 @@ export function staticChecks(doc, config, { send = false, expectManifest, maxTot
       if (doc.meta.winners !== undefined && Number(doc.meta.winners) !== winners) errs.push(`meta.winners ${doc.meta.winners} != ${winners} recipients`);
       if (total !== BigInt(pw) * BigInt(winners)) errs.push(`total ${fmtUnits(total, DEC)} != prizeWei x ${winners} winners`);
     }
+  } else if (doc.kind === 'quests') {
+    // Amounts come from quests/config.json for this season; the file only says who holds which rank.
+    try {
+      const qc = questsConfig === undefined ? loadQuestsConfigFile() : questsConfig;
+      const prizes = questsPrizes(qc, doc.id, expected.decimals);
+      const n = doc.recipients.length;
+      const ranks = doc.meta?.ranks;
+      if (n > prizes.length) errs.push(`${n} recipients but season ${doc.id} has only ${prizes.length} prizes`);
+      if (!Array.isArray(ranks) || ranks.length !== n || ranks.some((r, i) => r !== i + 1)) errs.push(`meta.ranks must be [1..${n}] in order`);
+      if (!Array.isArray(doc.meta?.prizesWei) || doc.meta.prizesWei.length !== n) errs.push('meta.prizesWei must list the prize of each rank');
+      if (!Number.isInteger(doc.meta?.seasonEndBlock)) errs.push('quests file has no integer meta.seasonEndBlock');
+      let want = 0n;
+      doc.recipients.forEach((r, i) => {
+        const p = prizes[i];
+        if (!p) return;
+        want += p.wei;
+        if (r.rank !== undefined && r.rank !== i + 1) errs.push(`recipient ${i}: rank ${r.rank} out of order (expected ${i + 1})`);
+        if (String(r.amount) !== p.wei.toString()) errs.push(`recipient ${i} (rank ${i + 1}): amount ${fmtUnits(BigInt(r.amount), DEC)} != configured prize ${fmtUnits(p.wei, DEC)}`);
+        if (Array.isArray(doc.meta?.prizesWei) && String(doc.meta.prizesWei[i]) !== p.wei.toString()) errs.push(`meta.prizesWei[${i}] != configured prize for rank ${i + 1}`);
+      });
+      if (n <= prizes.length && total !== want) errs.push(`total ${fmtUnits(total, DEC)} != configured prizes for ranks 1..${n} (${fmtUnits(want, DEC)}) of season ${doc.id}`);
+    } catch (e) { errs.push(e.message); }
   }
   if (maxTotal !== undefined && maxTotal !== null) {
     const cap = toUnits(maxTotal, expected.decimals);
@@ -104,7 +142,8 @@ export function staticChecks(doc, config, { send = false, expectManifest, maxTot
 }
 
 /** Block from which treasury transfers for this payout are scanned. */
-export const payoutStartBlock = (doc) => (doc.kind === 'rewards' ? doc.meta?.epoch?.endBlock : doc.meta?.drawBlock ?? doc.meta?.endBlock);
+export const payoutStartBlock = (doc) => (doc.kind === 'rewards' ? doc.meta?.epoch?.endBlock
+  : doc.kind === 'quests' ? doc.meta?.seasonEndBlock : doc.meta?.drawBlock ?? doc.meta?.endBlock);
 
 /** Live chain adapter built on viem. `account` is optional (dry run without a key). */
 export function viemChain({ rpc, chainId, account = null }) {
@@ -191,7 +230,7 @@ export function askHidden(question) {
 export async function runPay({
   file, send = false, maxRecipients = Infinity, chain, config = loadConfig(), confirm = askLine, log = console.log,
   now = () => new Date().toISOString(), gasBufferPct = 20n, expectManifest, maxTotal, retryFailed = [], sinceBlock,
-  journalDir = DEFAULT_JOURNAL_DIR, expected = EXPECTED,
+  journalDir = DEFAULT_JOURNAL_DIR, expected = EXPECTED, questsConfig,
 }) {
   const lines = []; const say = (s) => { lines.push(s); log(s); };
   const mode = send ? 'send' : 'dry-run';
@@ -206,7 +245,7 @@ export async function runPay({
   say(`${manifestOk ? '✓' : '✕'} manifest ${manifestOk ? 'verified' : 'MISMATCH'}: ${doc.manifest}`);
   if (!manifestOk) return result(false);
   say(`  kind ${doc.kind}, id ${doc.id}, recipients ${doc.recipients.length}, total ${fmtUnits(BigInt(doc.total), DEC)} LEEWAY (${doc.total} wei)`);
-  const errs = staticChecks(doc, config, { send, expectManifest, maxTotal, expected });
+  const errs = staticChecks(doc, config, { send, expectManifest, maxTotal, expected, questsConfig });
   if (errs.length) { for (const e of errs) say(`✕ ${e}`); return result(false); }
   say(`✓ token, chainId, decimals, recipients and total match $LEEWAY and config${send ? '; manifest matches --expect-manifest' : ''}`);
 
@@ -245,7 +284,7 @@ export async function runPay({
     const base = payoutStartBlock(doc);
     const from = sinceBlock !== undefined ? Math.min(Number(sinceBlock), Number(base ?? Infinity)) : base;
     if (from === undefined || from === null || !Number.isFinite(Number(from))) {
-      if (send) return fail('cannot tell from which block to scan treasury transfers (meta.epoch.endBlock / meta.drawBlock missing); pass --since-block');
+      if (send) return fail('cannot tell from which block to scan treasury transfers (meta.epoch.endBlock / meta.drawBlock / meta.seasonEndBlock missing); pass --since-block');
       say('  payment history: unknown start block, not scanned');
     } else {
       const transfers = await chain.transfersFrom(expected.token, treasury, Number(from));
@@ -366,7 +405,7 @@ if (isMain(import.meta.url)) {
   const args = parseArgs(process.argv.slice(2));
   const file = args._[0];
   if (!file) {
-    console.error('usage: node rewards/pay.mjs <payout.json> [--send --expect-manifest <hex> (--key-file f | --key-prompt)] [--max-recipients N] [--max-total TOKENS] [--retry-failed 0x…[,0x…]] [--since-block N] [--config f] [--rpc url]');
+    console.error('usage: node rewards/pay.mjs <payout.json> [--send --expect-manifest <hex> (--key-file f | --key-prompt)] [--max-recipients N] [--max-total TOKENS] [--retry-failed 0x…[,0x…]] [--since-block N] [--config f] [--quests-config f] [--rpc url]');
     process.exit(2);
   }
   try {
@@ -389,6 +428,7 @@ if (isMain(import.meta.url)) {
       file, send: !!args.send, maxRecipients: max, chain, config,
       expectManifest: typeof args['expect-manifest'] === 'string' ? args['expect-manifest'] : undefined,
       maxTotal: args['max-total'], sinceBlock: args['since-block'],
+      ...(args['quests-config'] && { questsConfig: JSON.parse(fs.readFileSync(args['quests-config'], 'utf8')) }),
       retryFailed: typeof args['retry-failed'] === 'string' ? args['retry-failed'].split(',') : [],
     });
     process.exit(r.ok ? 0 : 1);

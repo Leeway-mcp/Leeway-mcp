@@ -42,3 +42,12 @@ body { width: 340px; margin: 0; padding: 16px; color: #ececf1; font: 13px/1.45 "
 footer { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 14px; padding-top: 12px; border-top: 1px dashed rgba(255, 255, 255, .1); font-size: 12px; }
 footer a { color: #e9dcb8; text-decoration: none; } footer a:hover { color: var(--gold); }
 footer span { margin-left: auto; font: 10.5px/1 "JetBrains Mono", ui-monospace, Consolas, monospace; color: #6d6d7d; }
+.survey { position: relative; margin-top: 12px; padding: 11px 34px 12px 12px; border-radius: 10px; border: 1px solid rgba(231, 185, 79, .32); background: linear-gradient(180deg, rgba(231, 185, 79, .09), rgba(231, 185, 79, .02)), var(--card); }
+.survey[hidden] { display: none; }
+.survey__new { margin: 0 0 4px; font: 10.5px/1.35 "JetBrains Mono", ui-monospace, Consolas, monospace; color: #c9a24a; }
+.survey b { display: block; font-size: 12.5px; font-weight: 600; }
+.survey__go { display: inline-block; margin-top: 8px; padding: 6px 11px; border-radius: 8px; background: linear-gradient(180deg, #fff2c4, #e7b94f 45%, #b98327); color: #1a1205; font-size: 12px; font-weight: 600; text-decoration: none; }
+.survey__go:hover { filter: brightness(1.06); }
+.survey__x { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer; }
+.survey__x:hover { color: #ececf1; background: rgba(255, 255, 255, .06); }
+.survey__go:focus-visible, .survey__x:focus-visible { outline: 2px solid #ffdf92; outline-offset: 2px; }

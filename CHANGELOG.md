@@ -17,6 +17,12 @@ Found in an internal audit:
 - Swaps now also refuse a route whose simulation has a high-severity finding (flagged recipient, approval to a wallet), like any other transaction
 - Tests: `test/security.js` (agent-only reproductions of each issue: approvals, expiry with a fake clock, parallel payments, deny-list variants; offline), `test/owner-key.js` (owner key, CLI on a pipe, hand-edited approvals and grants, Telegram attestation, admin endpoint, doctor)
 
+Also in 0.7.2:
+- Robinhood Chain (mainnet, chain id 4663, gas in ETH) as chain `robinhood`: `get_balance`, `get_gas`, `scan_token` (GoPlus covers 4663), `swap_quote` (KyberSwap), `simulate_tx` (`eth_simulateV1` works on Robinhood's public RPC `https://rpc.mainnet.chain.robinhood.com`), explorer links to Blockscout. WETH is curated. Execution stays off unless the owner opts in with `LEEWAY_EXECUTION_CHAINS=robinhood`, like every mainnet
+- Honest gaps: DefiLlama has no price index for Robinhood Chain tokens (ERC-20 prices come from CoinGecko platform `robinhood` only, native ETH as before); the GoPlus approval index does not cover 4663, so `list_allowances` says `not supported on robinhood: …` and reads only the `pairs` passed
+- `scan_token` without GoPlus data (any chain) now returns a limited on-chain scan instead of a bare `unknown`: bytecode present, ERC-20 metadata, totalSupply, `owner()`, EIP-1967 implementation / beacon / admin slots. It is labelled `limited: true`, never scores (`risk_score: null`) and lists what it did not check
+- `equity_policy_check` says when holdings were not read because the token has no verified contract on the requested chain
+- Tests: `test/robinhood.js` (offline chain config, opt-in gate, unsupported paths, limited scan; live read-only checks that skip on network failure)
 ### 0.7.1 · Fixes
 - `x402_quote` now reads x402 v2 payment requirements from the base64 `PAYMENT-REQUIRED` header, not only the v1 JSON body. It shares one parser with `x402_pay`: a valid header wins, otherwise the body is read, and a 402 with neither returns no options and an `error` instead of a guess. Each option now carries `amount_atomic` and `payable` (whether `x402_pay` can settle it). Only USDC on Base / Base Sepolia is priced in USD; other assets are listed with `amount_usd: null` (before, every amount was divided by 1e6 whatever the asset). The policy decision is made on the cheapest priced option
 - Grant reservations work across processes: `claimGrant()` checks and reserves a grant's room under the cross-process ledger lock, against the ledger and the open claims of every process (kept in `<ledger log name>.claims.json` next to the ledger log, e.g. `ledger.claims.json`). Two Leeway processes sharing one ledger (stdio + HTTP) can no longer both spend the same grant. `claimGrant()` returns a claim id; `record()` releases exactly that claim under the same lock; failed payments and swaps release theirs (`releaseClaim()`); a claim never released lapses after 10 minutes as before
@@ -74,6 +80,10 @@ Found in an internal audit:
 - MCP server with market, wallet, risk, policy and x402 quote tools
 
 ## Leeway Guard (browser extension)
+
+### 0.3.1
+- Popup: a small, dismissible card "Help shape Leeway Guard: 2-minute survey" with a "What's new in 0.3.1" line. It is only a plain link that opens `https://leeway.icu/leaderboard.html#survey` in a new tab: no network request, no ID, nothing sent. It sits below the last checks, never over a verdict, and stays hidden once dismissed until the next extension version (the only thing stored is the dismissed version number, in `storage.local`)
+- Version 0.3.1 in the manifest, popup footer and `window.__leewayGuard`
 
 ### 0.3.0
 - EIP-5792 `wallet_sendCalls` is intercepted (with or without `atomicRequired`): every call is decoded and checked, the batch is simulated in order in one block (each call on its own, with a notice, on nodes without `eth_simulateV1`), the verdict is the worst of the calls, and the overlay lists each call ("Call 2 of 3: approve unlimited USDC to 0x…") with its own verdict

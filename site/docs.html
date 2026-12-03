@@ -47,7 +47,7 @@
         <a href="docs.html" class="is-active">Docs</a>
         <a href="index.html#roadmap">Roadmap</a>
         <a href="sea.html">Sea</a>
-        <a href="rewards.html">Rewards</a>
+        <a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a>
       </nav>
       <div class="nav__cta">
         <a href="index.html#guard" class="nav__ext" aria-label="Leeway Guard browser extension, live on Chrome and Firefox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.4"/><path d="M12 8.6h8M9.1 13.7 5 6.6M14.9 13.7 11 20.9"/></svg><span>Leeway Guard</span><em>live</em></a>
@@ -137,7 +137,7 @@
           <div><em>For</em><span>AI agents that need market data, wallet reads, risk checks and spend control</span></div>
           <div><em>Tools</em><span>25: 16 read-only (incl. 4 Equity Rails), 9 for execution and approvals</span></div>
           <div><em>Extension</em><span>Leeway Guard: the same checks in your browser, before every signature</span></div>
-          <div><em>Chains</em><span>Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, plus Base Sepolia and Sepolia</span></div>
+          <div><em>Chains</em><span>Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia</span></div>
           <div><em>Data</em><span>PublicNode RPC · GoPlus Security · DefiLlama · CoinGecko · KyberSwap · Yahoo / Nasdaq (equities). Free, no API keys</span></div>
           <div><em>License</em><span>MIT</span></div>
         </div>
@@ -191,7 +191,7 @@
               <text x="745" y="66" text-anchor="middle" fill="#fff" font-weight="500">CoinGecko</text>
               <text x="745" y="84" text-anchor="middle" fill="#8a8a99" font-size="11.5">prices · trending</text>
               <rect x="650" y="118" width="190" height="62" rx="8" fill="#0d0d15" stroke="rgba(255,255,255,.15)"/>
-              <text x="745" y="144" text-anchor="middle" fill="#fff" font-weight="500">EVM RPC (7 chains)</text>
+              <text x="745" y="144" text-anchor="middle" fill="#fff" font-weight="500">EVM RPC (8 chains)</text>
               <text x="745" y="162" text-anchor="middle" fill="#8a8a99" font-size="11.5">balances · gas</text>
               <rect x="650" y="196" width="190" height="62" rx="8" fill="#0d0d15" stroke="rgba(255,255,255,.15)"/>
               <text x="745" y="222" text-anchor="middle" fill="#fff" font-weight="500">GoPlus Security</text>
@@ -337,7 +337,7 @@ node test/execution.js</code></pre></div>
           <header><h3><code>get_gas</code></h3><span class="pill pill--ro">read-only</span><span class="pill">market</span></header>
           <p>Current gas price on an EVM chain, plus the estimated USD cost of a simple transfer (21k gas) and a typical swap (150k gas).</p>
           <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead>
-            <tbody><tr><td><code>chain</code></td><td>enum</td><td><code>ethereum</code> (default), <code>base</code>, <code>arbitrum</code>, <code>optimism</code>, <code>polygon</code>, <code>bsc</code>, <code>avalanche</code>, <code>base-sepolia</code>, <code>sepolia</code></td></tr></tbody></table>
+            <tbody><tr><td><code>chain</code></td><td>enum</td><td><code>ethereum</code> (default), <code>base</code>, <code>arbitrum</code>, <code>optimism</code>, <code>polygon</code>, <code>bsc</code>, <code>avalanche</code>, <code>robinhood</code>, <code>base-sepolia</code>, <code>sepolia</code></td></tr></tbody></table>
           <div class="code"><div class="code__bar"><em>response</em></div><pre><code>{ <span class="k">"chain"</span>: <span class="s">"base"</span>, <span class="k">"gas_gwei"</span>: 0.006, <span class="k">"native_usd"</span>: 1620.05, <span class="k">"transfer_usd"</span>: 0.0002, <span class="k">"swap_usd"</span>: 0.0015 }</code></pre></div>
           <p class="ask">Ask: <i>"Is it cheaper to swap on Base or Arbitrum right now?"</i></p>
         </article>
