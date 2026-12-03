@@ -91,6 +91,14 @@ Also in 0.7.2:
 
 ## Leeway Guard (browser extension)
 
+### 0.3.2
+- Network errors are no longer shown as "Will fail": the shared core (`server/src/onchain.js`) now reports a revert only when the node ran the call and answered with a JSON-RPC execution error. A failed fetch, a timeout, HTTP 429/5xx or a JSON-RPC rate-limit error is "Could not check" in Guard. The same distinction applies on nodes without `eth_simulateV1` (the `eth_call` fallback). On the server, `simulate_tx` returns `SIMULATION_UNAVAILABLE` (policy `deny`), `swap_quote` fails its simulation check (`DO_NOT_SWAP`) and `send_transaction` / `execute_swap` refuse to sign: an unchecked transaction is never treated as safe
+- "Could not check" results are kept in the popup's last checks and counted on their own ("Could not check: N"), not as checked
+- One set of verdict names everywhere (overlay, popup, docs, store listing): Looks safe, Review carefully, Do not sign, Will fail, Could not check
+- In a batch, the info line for an address you used before names it ("You have used 0x1234…abcd 3 times before")
+- The popup's "What's new" line comes from a changelog keyed by the manifest version, and the footer reads the version from the manifest
+- Version 0.3.2 in the manifest, popup footer and `window.__leewayGuard`
+
 ### 0.3.1
 - Popup: a small, dismissible card "Help shape Leeway Guard: 2-minute survey" with a "What's new in 0.3.1" line. It is only a plain link that opens `https://leeway.icu/leaderboard.html#survey` in a new tab: no network request, no ID, nothing sent. It sits below the last checks, never over a verdict, and stays hidden once dismissed until the next extension version (the only thing stored is the dismissed version number, in `storage.local`)
 - Version 0.3.1 in the manifest, popup footer and `window.__leewayGuard`

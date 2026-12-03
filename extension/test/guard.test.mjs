@@ -205,6 +205,8 @@ await ext.reload();
 await ext.waitForTimeout(500);
 const counters = await ext.evaluate(() => ({ checked: +document.getElementById('checked').textContent, warned: +document.getElementById('warned').textContent, blocked: +document.getElementById('blocked').textContent, items: document.querySelectorAll('#history li:not(.empty)').length }));
 check('(e) popup shows remembered addresses', (await ext.textContent('#memText')) === 'Remembered addresses: 2'); // EOA + the permit spender
+const manifestVersion = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8')).version;
+check('(e) popup footer shows the manifest version', (await ext.textContent('#version')) === `v${manifestVersion} · local · no account`, await ext.textContent('#version'));
 check('(e) popup counters', counters.checked >= 4 && counters.warned >= 2 && counters.blocked >= 2 && counters.items >= 4, JSON.stringify(counters));
 await ext.setViewportSize({ width: 372, height: 620 });
 await ext.screenshot({ path: path.join(shotsDir, 'guard-popup.png'), fullPage: true });

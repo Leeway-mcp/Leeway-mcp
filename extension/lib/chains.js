@@ -16,14 +16,15 @@ export const chainName = (id) => BY_ID[typeof id === 'string' ? Number(BigInt(id
 
 export async function getJSON(url, init = {}) {
   const r = await fetch(url, { ...init, signal: AbortSignal.timeout(12_000) });
-  if (!r.ok) throw new Error(`${new URL(url).host} responded ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(`${new URL(url).host} responded ${r.status}`), { status: r.status });
   return r.json();
 }
 export async function rpc(chain, method, params = []) {
   const c = CHAINS[chain];
   if (!c) throw new Error(`unsupported chain ${chain}`);
   const out = await getJSON(c.rpc, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-  if (out.error) throw new Error(`RPC error: ${out.error.message}`);
+  // keep the JSON-RPC code: the core tells a real revert from a rate limit or node trouble with it
+  if (out.error) throw Object.assign(new Error(`RPC error: ${out.error.message}`), { code: out.error.code, data: out.error.data });
   return out.result;
 }
 export async function tokenSecurity(chain, address) {

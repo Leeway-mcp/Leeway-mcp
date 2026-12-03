@@ -1,6 +1,6 @@
 # Leeway Guard
 
-**See what you sign.** A browser extension (v0.3.1) that checks every transaction, permit and message signature before your wallet opens, using the same simulation engine as the Leeway MCP server.
+**See what you sign.** A browser extension (v0.3.2) that checks every transaction, permit and message signature before your wallet opens, using the same simulation engine as the Leeway MCP server.
 
 Works with any wallet that injects an EIP-1193 provider (MetaMask, Rabby, Coinbase Wallet, Phantom EVM, Rainbow…) on any dApp. Open source, local, no account.
 
@@ -10,14 +10,14 @@ Works with any wallet that injects an EIP-1193 provider (MetaMask, Rabby, Coinba
 |---|---|
 | **Transaction firewall** | When a site calls `eth_sendTransaction` (or `wallet_sendCalls`, below), Leeway simulates it on live chain state (`eth_simulateV1` with transfer tracing) and shows what would leave and enter your wallet, which approvals it grants, whether it reverts, and the gas cost. |
 | **Batches (EIP-5792)** | `wallet_sendCalls` is intercepted like a transaction, with or without `atomicRequired`. Every call is decoded and checked on its own (drainer approvals, NFT approvals, look-alike addresses), the whole batch is simulated in order in one block (`eth_simulateV1`; on a node without it each call is simulated on its own, and the overlay says so), and the verdict is the worst of the calls. The overlay lists each call, for example *Call 2 of 3: approve unlimited USDC to 0x2222…2222*, with its own verdict colour and reason. |
-| **NFT approvals** | `setApprovalForAll(operator, true)` on ERC-721 / ERC-1155: **Do not sign** when the operator is a plain wallet or flagged, **Review** when it is a contract, with the collection name when the contract reports one (`Gives 0x2222…2222 control of ALL your Basenames NFTs: 0x2222…2222 is a plain wallet, not a contract`). `setApprovalForAll(operator, false)` is a revoke and shows an info line. A single ERC-721 `approve(to, tokenId)` to a plain wallet is **Review** (`Lets 0x… take your <collection> NFT #42: 0x… is a plain wallet, not a contract`). |
+| **NFT approvals** | `setApprovalForAll(operator, true)` on ERC-721 / ERC-1155: **Do not sign** when the operator is a plain wallet or flagged, **Review carefully** when it is a contract, with the collection name when the contract reports one (`Gives 0x2222…2222 control of ALL your Basenames NFTs: 0x2222…2222 is a plain wallet, not a contract`). `setApprovalForAll(operator, false)` is a revoke and shows an info line. A single ERC-721 `approve(to, tokenId)` to a plain wallet is **Review carefully** (`Lets 0x… take your <collection> NFT #42: 0x… is a plain wallet, not a contract`). |
 | **Signature firewall** | `eth_signTypedData_v3/v4` requests are decoded. EIP-2612 `Permit`, DAI-style permits and Uniswap Permit2 (`PermitSingle`, `PermitBatch`, `PermitTransferFrom`) are turned into plain facts: token, amount, spender, how long it stays valid. Unlimited amounts, plain-wallet spenders, flagged spenders and long deadlines are called out. Unknown signature types are shown as "Review carefully". |
 | **Message signatures** | `personal_sign` messages are decoded and shown in full. Sign-In with Ethereum (EIP-4361) is recognised: a sign-in for another domain than the site you are on is flagged as phishing ("Do not sign"); a matching one is shown as a safe sign-in. Binary messages are "Review carefully". `eth_sign` (blind signing of a raw hash, which can authorise anything) is always "Do not sign". |
-| **Look-alike addresses** | Defends against address poisoning (dust or zero-value transfers from vanity addresses that imitate one you use, so you copy the fake one from history). When you continue a native transfer, an ERC-20 `transfer` / `transferFrom` / `approve`, an NFT `setApprovalForAll`, or a permit signature (its spender), Guard remembers the counterparty locally (the 200 most recent, with last use and count). A new target with the same first 4 and last 4 hex characters as a remembered address but a different address is **Do not sign** (`Look-alike address: 0x1a2b…cccccc…9f0e looks like 0x1a2b…333333…9f0e you used before, but it is a different address`); the same last 4 only, never used before, is **Review**; a known address gets an info line with how many times you used it. The same check runs on every call of a batch, on permit spenders (EIP-2612, DAI-style, Permit2 `PermitSingle` / `PermitBatch` / `PermitTransferFrom`) and on address fields named `to` / `recipient` / `receiver` in any typed data. The check is local, so it still applies when the simulation cannot run. |
+| **Look-alike addresses** | Defends against address poisoning (dust or zero-value transfers from vanity addresses that imitate one you use, so you copy the fake one from history). When you continue a native transfer, an ERC-20 `transfer` / `transferFrom` / `approve`, an NFT `setApprovalForAll`, or a permit signature (its spender), Guard remembers the counterparty locally (the 200 most recent, with last use and count). A new target with the same first 4 and last 4 hex characters as a remembered address but a different address is **Do not sign** (`Look-alike address: 0x1a2b…cccccc…9f0e looks like 0x1a2b…333333…9f0e you used before, but it is a different address`); the same last 4 only, never used before, is **Review carefully**; a known address gets an info line naming it and how many times you used it (`You have used 0x1a2b…9f0e 3 times before`). The same check runs on every call of a batch, on permit spenders (EIP-2612, DAI-style, Permit2 `PermitSingle` / `PermitBatch` / `PermitTransferFrom`) and on address fields named `to` / `recipient` / `receiver` in any typed data. The check is local, so it still applies when the simulation cannot run. |
 | **Scan with Leeway** | Select any `0x…` address on a page, right-click → *Scan with Leeway*: token risk score (honeypot, mint, taxes, blacklist, holders, LP lock) or, for a wallet, its phishing/drainer/sanctions reputation. |
-| **Popup** | Protection on/off, pause on the current site, counters (checked, warned, rejected), the last five checks, and *Remembered addresses: N · Clear*. |
+| **Popup** | Protection on/off, pause on the current site, counters (checked, warned, rejected), the last five checks (including checks that could not run, with their own *Could not check: N* counter), and *Remembered addresses: N · Clear*. |
 
-Verdicts: **Looks safe**, **Review carefully**, **Do not sign**, **Will fail** (would revert), **Could not check** (network error or timeout: you decide, nothing is silently passed or blocked). You always make the final call: *Reject* returns the standard EIP-1193 `4001 User rejected` error to the site; *Continue to wallet* hands the request to your wallet unchanged.
+Verdicts: **Looks safe**, **Review carefully**, **Do not sign**, **Will fail** (the node ran the transaction and it reverted), **Could not check** (network error, timeout or RPC rate limit: never reported as *Will fail* or as safe; you decide, and it is kept in the popup history). You always make the final call: *Reject* returns the standard EIP-1193 `4001 User rejected` error to the site; *Continue to wallet* (labelled *Sign anyway* on a red *Do not sign* / *Will fail* card) hands the request to your wallet unchanged.
 
 Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Base Sepolia, Sepolia. Requests on other chains go to the wallet unchecked, with a notice.
 
@@ -25,7 +25,7 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Base 
 
 - Everything runs in your browser. No servers of ours, no analytics, no account, no telemetry.
 - To check a request, the extension sends only what is needed to public, keyless services: the transaction or token/spender addresses to PublicNode RPC (simulation), GoPlus Security (token and address risk), DefiLlama and CoinGecko (USD prices).
-- Counters, the last five checks and the remembered addresses (look-alike check) are stored in `storage.local` on your device and never leave it: no network request carries them, and content scripts never receive the list. *Clear* in the popup deletes them.
+- Counters, the last five checks, the remembered addresses and the version on which you dismissed the survey card (look-alike check) are stored in `storage.local` on your device and never leave it: no network request carries them, and content scripts never receive the list. *Clear* in the popup deletes them.
 
 ## Permissions
 
@@ -37,7 +37,10 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Base 
 | `activeTab` | Lets the popup read the current site's host for *Pause on this site*. |
 | Host access to `*.publicnode.com`, `api.gopluslabs.io`, `coins.llama.fi`, `api.coingecko.com` | The only network endpoints the extension talks to. |
 
-## Install from source
+## Install
+
+From the official listings: [Chrome Web Store](https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon) (Chrome, Brave, other Chromium browsers) or [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/). The stores currently serve **0.1.3**; 0.3.2 is in review. To run this version (batches, NFT approvals, look-alike check) before the store update, install from source:
+
 
 **Chrome, Edge, Brave:** open `chrome://extensions` (or `edge://extensions`), enable *Developer mode*, click *Load unpacked*, select this `extension/` folder.
 
@@ -53,6 +56,7 @@ node scripts/store-assets.mjs <pw-dir> <chromium-exe>   # store screenshots + pr
 node scripts/icons.mjs <pw-dir>     # re-render icons from site/assets/favicon.svg (needs Playwright)
 node test/poison.test.mjs           # offline unit tests for the look-alike address check (also run by `npm test` in server/)
 node test/coverage.test.mjs         # offline unit tests for permit look-alikes, batch call decoding, NFT approvals (also run by `npm test`)
+node test/simulation-errors.test.mjs   # offline: fetch failure / 429 / rate limit → Could not check, JSON-RPC revert → Will fail (also run by `npm test`)
 node test/guard.test.mjs <pw-dir> [chromium-exe]   # end-to-end test with a mock dApp and wallet
 ```
 
@@ -62,11 +66,11 @@ How it works: `inject.js` runs in the page at `document_start` and patches every
 
 | Store | Status |
 |---|---|
-| Chrome Web Store | package ready: `dist/leeway-guard-<v>-chrome.zip`, listing images in `store/assets/` ($5 developer fee) |
-| Firefox Add-ons (AMO) | package ready: `dist/leeway-guard-<v>-firefox.zip` (free) |
-| Microsoft Edge Add-ons | package ready: `dist/leeway-guard-<v>-edge.zip` (free) |
+| Chrome Web Store | **Live** since December 1, 2026 ([listing](https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon)). Store version 0.1.3; 0.3.2 package: `dist/leeway-guard-0.3.2-chrome.zip` |
+| Firefox Add-ons (AMO) | **Live** since December 2, 2026 ([listing](https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/)). Store version 0.1.3; 0.3.2 package: `dist/leeway-guard-0.3.2-firefox.zip` |
+| Microsoft Edge Add-ons | package ready: `dist/leeway-guard-<v>-edge.zip` (not submitted yet) |
 
-Until then, install from source as above.
+Listing text and screenshots: `store/listing.md`, `store/assets/`.
 
 ## Limits
 

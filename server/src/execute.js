@@ -60,6 +60,8 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const from = await agentAddress(chain);
   const params = { kind: 'tx', chain, to: lc(to), data: lc(data || '0x'), value: valueWei.toString() };
   const sim = await simulateTx(ctx, { chain, from, to, data, valueWei });
+  // fail closed: a transaction that could not be simulated is never signed
+  if (sim.status === 'unavailable') return { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { status: 'blocked', reason: sim.verdict, simulation: sim };
   const summary = `${sim.method} → ${to} on ${chain}` + (sim.value_out_usd ? `, sends $${sim.value_out_usd}` : '');
   // a grant from this approval would cover any call to `to`; only plain transfers name the real recipient

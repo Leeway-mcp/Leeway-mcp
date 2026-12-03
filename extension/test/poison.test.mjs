@@ -34,7 +34,8 @@ check('suffix-only is not raised once the address itself was used', checkRecipie
 const k = checkRecipient(mem, REAL);
 const kr = withRecipientCheck(safe, k);
 check('identical recipient → no flag, verdict unchanged', k?.level === 'known' && kr.verdict === 'SAFE_TO_SIGN');
-check('identical recipient → info line with the count', kr.warnings.length === 1 && kr.warnings[0].severity === 'info' && kr.warnings[0].message === 'You have used this address 1 time before');
+check('identical recipient → info line with the count', kr.warnings.length === 1 && kr.warnings[0].severity === 'info' && kr.warnings[0].message === `You have used ${REAL.toLowerCase().slice(0, 6)}…${REAL.toLowerCase().slice(-4)} 1 time before`, kr.warnings[0].message);
+check('two known addresses in a batch give two distinct info lines', (() => { const m2 = recordRecipient(mem, OTHER, 3000); return checkRecipient(m2, REAL).message !== checkRecipient(m2, OTHER).message && checkRecipient(m2, OTHER).message.includes(OTHER.toLowerCase().slice(-4)); })());
 check('unrelated address → nothing', checkRecipient(mem, OTHER) === null && withRecipientCheck(safe, null) === safe);
 
 // case-insensitivity

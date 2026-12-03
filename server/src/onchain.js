@@ -298,6 +298,8 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
         return { step: i + 1, to: c.to, method: c.data === '0x' ? 'native transfer' : SELECTORS[c.data.slice(0, 10)] ?? `unknown (${c.data.slice(0, 10)})`, status: r.status === '0x1' ? 'success' : 'reverted', gas_used: Number(BigInt(r.gasUsed || 0)), ...(r.error && { revert_reason: cleanRevert(r.error.message) }) };
       });
     }
+  } else if (rpcFailure(sim.err) === 'unavailable') { // no answer, rate limit, node trouble: nothing was checked
+    return simulationUnavailable({ chain, from, to, data, pre, error: sim.err });
   } else { // older nodes: plain eth_call + estimateGas, no asset tracing (earlier steps cannot be sequenced)
     method = 'eth_call';
     if (pre.length) { status = 'reverted'; revert = 'multi-step simulation needs eth_simulateV1'; }
@@ -308,7 +310,11 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       await ctx.rpc(chain, 'eth_call', args);
       status = 'success';
       gasUsed = BigInt(await ctx.rpc(chain, 'eth_estimateGas', args).catch(() => '0x0'));
-    } catch (e) { status = 'reverted'; revert = cleanRevert(e.message); }
+    } catch (e) {
+      // only a node that ran the call and answered with an execution error makes this a revert
+      if (rpcFailure(e) !== 'reverted') return simulationUnavailable({ chain, from, to, data, pre, error: e });
+      status = 'reverted'; revert = cleanRevert(e.message);
+    }
   }
 
   // what happens to the sender
@@ -423,6 +429,43 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     note: 'Simulation only. Nothing was signed or broadcast.',
   };
 }
+/**
+ * Why an RPC call failed: 'reverted' when the node ran the call and answered with a JSON-RPC
+ * execution error (revert, out of gas, insufficient funds), 'unsupported' when the node does not
+ * know the method, 'unavailable' when there was no usable answer (network down, timeout, HTTP
+ * 429/5xx, rate limit, node trouble). Only 'reverted' may be reported as "will revert": anything
+ * else means the transaction was NOT checked.
+ */
+const UNSUPPORTED_RE = /method not found|method .*(not supported|not available|does not exist)|unsupported method|unknown method|not implemented/i;
+const UNAVAILABLE_RE = /responded (40[89]|42[59]|5\d\d)|rate.?limit|too many requests|limit exceeded|exceeded .*(quota|capacity|limit)|capacity|quota|timed? ?out|timeout|aborted|fetch failed|failed to fetch|networkerror|network error|load failed|could not be read|did not answer|econn|enotfound|eai_again|socket|service unavailable|temporarily unavailable|bad gateway|try again|overloaded|header not found|missing trie node|unknown block|internal error/i;
+export function rpcFailure(e) {
+  const msg = String(e?.message ?? e ?? '');
+  const code = typeof e?.code === 'number' ? e.code : null;
+  if (code === 3 || /revert/i.test(msg)) return 'reverted';
+  if (code === -32601 || UNSUPPORTED_RE.test(msg)) return 'unsupported';
+  if (typeof e?.status === 'number' || [-32005, -32029, -32603, 429].includes(code) || ['TimeoutError', 'AbortError', 'TypeError'].includes(e?.name) || UNAVAILABLE_RE.test(msg)) return 'unavailable';
+  // any other JSON-RPC error is an answer from a node that executed the call (e.g. insufficient funds)
+  if (code != null || /^RPC error:/.test(msg) || /out of gas|insufficient funds|invalid opcode|gas required exceeds|execution/i.test(msg)) return 'reverted';
+  return 'unavailable'; // unknown failure: never call it a revert, never call it safe
+}
+/**
+ * The explicit "could not simulate" result. It is never safe: the policy decision is deny, the
+ * verdict is SIMULATION_UNAVAILABLE, and callers that gate signing must refuse it.
+ */
+function simulationUnavailable({ chain, from, to, data, pre, error }) {
+  const reason = String(error?.message ?? error ?? 'unknown error').replace(/^RPC error:\s*/, '');
+  const selector = data.slice(0, 10);
+  return {
+    verdict: 'SIMULATION_UNAVAILABLE', status: 'unavailable', error: reason,
+    chain, block: null, from, to, method: data === '0x' ? 'native transfer' : SELECTORS[selector] ?? `unknown (${selector})`,
+    ...(pre.length && { calls: pre.length + 1 }),
+    asset_changes: [], approvals: [], value_out_usd: null, value_in_usd: null, gas: { used: 0, cost_usd: null },
+    warnings: [{ severity: 'high', message: `could not simulate (${reason}): the transaction was not checked` }],
+    policy: { decision: 'deny', reasons: ['simulation unavailable: an unchecked transaction is never signed'] },
+    simulated_with: 'nothing: the node could not be reached or did not answer',
+    note: 'Could not check. Nothing was signed or broadcast. Retry later or with another RPC; do not treat this as safe.',
+  };
+}
 function cleanRevert(msg = '') {
   const m = String(msg).replace(/^RPC error:\s*/, '').replace(/^execution reverted:?\s*/i, '').trim();
   return m || 'reverted without a reason';
@@ -500,7 +543,9 @@ export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 5
       }
       simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, preCalls: approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [], expectedApprovals: tin.native ? [] : [{ token: tin.address, spender: router, max: amountIn.toString() }] });
       if (simulation.status === 'reverted' && !tin.native) simulation.hint = `selling an ERC-20 needs enough ${tin.symbol} in the wallet${approveTx ? '' : ' and an allowance for the router ' + router}`;
-      check('simulation', simulation.status === 'success' ? 'pass' : 'fail', simulation.status === 'success' ? `succeeds on block ${simulation.block}, receives ${simulation.asset_changes.find((x) => x.direction === 'in')?.amount ?? '?'} ${tout.symbol}` : `reverts: ${simulation.revert_reason}`);
+      // fail closed: a swap that could not be simulated is never OK_TO_SWAP
+      check('simulation', simulation.status === 'success' ? 'pass' : 'fail', simulation.status === 'success' ? `succeeds on block ${simulation.block}, receives ${simulation.asset_changes.find((x) => x.direction === 'in')?.amount ?? '?'} ${tout.symbol}`
+        : simulation.status === 'unavailable' ? `simulation unavailable (${simulation.error}): not checked, so not allowed` : `reverts: ${simulation.revert_reason}`);
       // the route may use only the exact approve planned above: any other allowance it grants fails the quote
       // high-severity findings (flagged recipient, approval to a wallet) block a swap like any other transaction
       if (simulation.status === 'success' && simulation.verdict === 'DO_NOT_SIGN') check('simulation_risk', 'fail', simulation.warnings.filter((w) => w.severity === 'high').map((w) => w.message).join('; ') || 'policy denied the simulated transaction');
