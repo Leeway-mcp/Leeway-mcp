@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
+const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
 const file = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
@@ -30,7 +31,7 @@ function locked(fn, lock = file + '.lock') {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   for (let i = 0; ; i++) {
     try { fs.closeSync(fs.openSync(lock, 'wx')); break; } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
+      if (!LOCK_BUSY.has(e.code)) throw e; // Windows reports a lock file that is being deleted as EPERM/EBUSY
       try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch { /* raced */ }
       if (i > 500) throw new Error(`approvals store is locked: ${lock}`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);

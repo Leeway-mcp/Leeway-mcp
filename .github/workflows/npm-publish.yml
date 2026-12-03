@@ -96,3 +96,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: gh release upload "$TAG" leeway-mcp-*.cdx.json --clobber --repo "$GITHUB_REPOSITORY"
+
+  # Addition: Claude Desktop one-click bundle. Runs only after the npm publish above succeeded,
+  # builds server/dist/leeway-<version>.mcpb with the pinned official MCPB CLI (validate + pack)
+  # and attaches it to the same GitHub Release, plus a stable-name copy (leeway.mcpb) for
+  # .../releases/download/<tag>/leeway.mcpb links. Changes nothing in the jobs above.
+  mcpb:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # attach the .mcpb to the release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install (production tree)
+        working-directory: server
+        run: npm ci --omit=dev
+      - name: Build and validate the MCP Bundle
+        run: node server/scripts/build-mcpb.mjs
+      - name: Attach the .mcpb to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          V=$(node -p "require('./server/package.json').version")
+          cp "server/dist/leeway-$V.mcpb" server/dist/leeway.mcpb
+          gh release upload "$TAG" "server/dist/leeway-$V.mcpb" server/dist/leeway.mcpb --clobber --repo "$GITHUB_REPOSITORY"

@@ -1,0 +1,62 @@
+{
+  "token": "0x5be29ba60b02e87e50c50b7a75b28cba204ab986",
+  "chainId": 4663,
+  "chain": "Robinhood Chain",
+  "deadAddress": "0x000000000000000000000000000000000000dEaD",
+  "headBlock": 129295454,
+  "totalSupply": "1000000000000000000000000000",
+  "burned": "29227136025218276370200110",
+  "burnedBps": 292,
+  "count": 6,
+  "updatedAt": "2026-12-03T21:16:27.060Z",
+  "burns": [
+    {
+      "n": 1,
+      "block": 129191467,
+      "time": "2026-12-03T18:20:40.000Z",
+      "amount": "15732111187297793415325079",
+      "tx": "0x6e415ff24a968dd3940483094fb32cb5b6540f1922e6712466cc2469acef5e4b",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 2,
+      "block": 129202784,
+      "time": "2026-12-03T18:39:32.000Z",
+      "amount": "764916261228531919224504",
+      "tx": "0x386da8e17df48505b924345de99195ad91f0dd123715cd27280e6622f788091b",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 3,
+      "block": 129216374,
+      "time": "2026-12-03T19:02:18.000Z",
+      "amount": "1214522504264322883354616",
+      "tx": "0xde5751f4ef8ee972439c37ca80f59245b7192220dee674596995e36bf71913ca",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 4,
+      "block": 129249492,
+      "time": "2026-12-03T19:58:44.000Z",
+      "amount": "2916670212862470004684098",
+      "tx": "0x6e4a15fe201859800d37fba2dc03e41b875150a20bfc5937d32cee989a8e83ce",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 5,
+      "block": 129264914,
+      "time": "2026-12-03T20:24:42.000Z",
+      "amount": "5208770614634763839494682",
+      "tx": "0x10a49bf208bd65d2d8ceea3167ebbdfe77df1fea1449edde0ac349ef239c6eea",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 6,
+      "block": 129291025,
+      "time": "2026-12-03T21:08:42.000Z",
+      "amount": "3390145244930394308117131",
+      "tx": "0xd3c9cb15bdf39e6b1244d75a8518034d4ad1a51c11e927a0740a6af2404d8ec4",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    }
+  ]
+}

@@ -43,7 +43,11 @@ const priced = (p.tokens || []).filter((x) => typeof x.premium_pct === 'number')
 check('parity_check TSLA: numeric premium + verdict for a tokenized version', priced.length > 0 && priced.every((x) => ['WITHIN_BAND', 'ABOVE_BAND', 'BELOW_BAND'].includes(x.verdict)), priced.map((x) => `${x.token} ${x.premium_pct}% ${x.verdict}`).join(' · ') || p.error || JSON.stringify(p).slice(0, 120));
 const tight = await call('parity_check', { ticker: 'TSLA', band_pct: 0.0001 });
 check('a tiny band flags any gap (ABOVE or BELOW)', (tight.tokens || []).filter((x) => x.premium_pct != null).every((x) => x.verdict !== 'WITHIN_BAND' || Math.abs(x.premium_pct) <= 0.0001));
-const none = await call('parity_check', { ticker: 'MSFT' });
+const rh = (await call('parity_check', { ticker: 'AAPL' })).tokens?.find((x) => x.token === 'RHAAPL');
+check('parity_check AAPL includes the Robinhood Chain token with a verdict (feed read on-chain)', rh?.chain === 'robinhood' && typeof rh.verdict === 'string', rh ? `${rh.verdict} ${rh.premium_pct ?? ''}${rh.ui_multiplier ? ` ×${rh.ui_multiplier}` : ''}${rh.reason ? ` · ${rh.reason.slice(0, 60)}` : ''}` : 'missing');
+const msft = await call('get_equity_quote', { ticker: 'MSFT' });
+check('MSFT has a tokenized version: RHMSFT (Robinhood Chain), labelled a tokenized share with caveats', msft.error ? /no reference price/.test(msft.error) : msft.tokenized?.[0]?.token === 'RHMSFT' && /tokenized share/.test(msft.tokenized[0].kind) && msft.tokenized[0].caveats?.length > 0, msft.error?.slice(0, 80) ?? `${msft.tokenized?.[0]?.status} ${msft.tokenized?.[0]?.premium_pct}%`);
+const none = await call('parity_check', { ticker: 'KO' });
 check('ticker without a tokenized version is reported clearly', none.verdict === 'NO_TOKENIZED_VERSION');
 const bad = await client.callTool({ name: 'get_equity_quote', arguments: { ticker: 'not a ticker!' } }).catch((e) => ({ thrown: e.message }));
 check('invalid ticker rejected by schema', Boolean(bad.thrown || bad.isError));

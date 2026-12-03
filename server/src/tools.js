@@ -25,7 +25,7 @@ const READ = { readOnlyHint: true, openWorldHint: true };
 const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether', tao: 'bittensor', fet: 'fetch-ai', render: 'render-token', near: 'near', virtual: 'virtual-protocol', avax: 'avalanche-2', pol: 'polygon-ecosystem-token', arb: 'arbitrum', op: 'optimism', link: 'chainlink', doge: 'dogecoin' };
 
 export function createServer() {
-  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.2' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.3' });
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
     title: 'Get token prices',
@@ -211,14 +211,14 @@ const Ticker = z.string().regex(TICKER_RE, 'must be a stock ticker, e.g. "TSLA"'
 function registerEquityTools(server) {
   server.registerTool('get_equity_quote', {
     title: 'Stock quote + tokenized versions',
-    description: 'Reference exchange price for a US stock or ETF (Yahoo Finance, Nasdaq fallback) with previous close, change and market session, plus the on-chain price and premium of each verified tokenized version (xStocks, Ondo Global Markets) with contract addresses.',
+    description: 'Reference exchange price for a US stock or ETF (Yahoo Finance, Nasdaq fallback) with previous close, change and market session, plus the on-chain price and premium of each verified tokenized version (xStocks, Ondo Global Markets, Robinhood Chain stock tokens) with contract addresses. Robinhood tokens are priced from their Chainlink feed read on-chain and compared after uiMultiplier (shares per token); each comes with its status (ok, PAUSED, NO_PRICE for a stale feed, UNVERIFIED) and issuer caveats. A tokenized share is not the stock: it has its own issuer rules.',
     inputSchema: { ticker: Ticker },
     annotations: READ,
   }, safe(({ ticker }) => equityQuote({ ticker })));
 
   server.registerTool('parity_check', {
     title: 'Parity Guard',
-    description: 'Premium or discount of each tokenized version of a stock against the real exchange price. ABOVE_BAND means an agent must not buy (it would pay more than the share is worth); BELOW_BAND flags a possible depeg or stale price. Run this before buying any tokenized stock.',
+    description: 'Premium or discount of each tokenized version of a stock against the real exchange price. ABOVE_BAND means an agent must not buy (it would pay more than the share is worth); BELOW_BAND flags a possible depeg or stale price. Robinhood Chain tokens: parity = Chainlink feed / (reference × uiMultiplier) − 1; PAUSED, UNVERIFIED, NO_PRICE (feed older than its heartbeat or unreadable) and NO_REFERENCE mean do not buy. Run this before buying any tokenized stock.',
     inputSchema: {
       ticker: Ticker,
       band_pct: z.number().positive().max(10).optional().describe('Allowed premium in percent (default LEEWAY_EQ_PARITY_BAND_PCT or 0.5)'),
@@ -235,11 +235,11 @@ function registerEquityTools(server) {
 
   server.registerTool('equity_policy_check', {
     title: 'Equity guardrails check',
-    description: 'Would buying this tokenized share pass the equity guardrails? Checks market hours, Parity Guard for the exact token, the per-trade cap (LEEWAY_EQ_MAX_TRADE_USD) and the per-ticker position cap including current holdings (LEEWAY_EQ_MAX_POSITION_USD). Returns allow, needs_approval or deny with every check. execute_swap applies the same rules automatically.',
+    description: 'Would buying this tokenized share pass the equity guardrails? Checks market hours, Parity Guard for the exact token, the per-trade cap (LEEWAY_EQ_MAX_TRADE_USD) and the per-ticker position cap including current holdings (LEEWAY_EQ_MAX_POSITION_USD). Robinhood Chain tokens fail closed: paused token, stale or unreadable feed, or no reference price → deny. Returns allow, needs_approval or deny with every check. execute_swap applies the same rules automatically.',
     inputSchema: {
       ticker: z.string().regex(TICKER_RE, 'must be a stock ticker like TSLA').describe('US stock ticker, e.g. TSLA'),
       value_usd: z.number().positive().max(1e6).describe('Size of the intended buy in USD'),
-      token: z.string().optional().describe('Tokenized version, e.g. TSLAx or TSLAon (default: the first verified one)'),
+      token: z.string().optional().describe('Tokenized version, e.g. TSLAx, TSLAon or RHTSLA (Robinhood Chain). Default: the first verified one with a contract on `chain`, else the first verified one'),
       chain: z.enum(data.CHAIN_NAMES).optional().describe('Chain to read current holdings on'),
     },
     annotations: READ,
