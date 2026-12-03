@@ -1450,3 +1450,20 @@ a.gd-store--live:hover { border-color: rgba(33, 211, 107, 0.8); background: rgba
   .voyage .vy-gleam, .voyage .vy-beacon__light, .voyage .vy-beacon__glow, .voyage .vy-lh__halo, .voyage .vy-cur { animation: none !important; }
   .voyage .vy-spark, .voyage .vy-sweep__g, .voyage .vy-lh__beam, .voyage .vy-gleam { display: none; }
 }
+
+/* ---------- $LEEWAY token (Pons) ---------- */
+.hero-pill { display: inline-flex; align-items: center; gap: 9px; margin: 0 0 18px; padding: 7px 14px 7px 11px; border: 1px solid rgba(231, 185, 79, 0.45); border-radius: 999px; background: rgba(231, 185, 79, 0.07); color: #efe6c8; font-size: 13px; text-decoration: none; transition: 0.25s; }
+.hero-pill i { width: 7px; height: 7px; border-radius: 50%; background: #7fd99a; box-shadow: 0 0 10px #7fd99a; }
+.hero-pill b { color: var(--gold-2); font-weight: 600; }
+.hero-pill span { color: var(--gold-2); transition: transform 0.25s; }
+.hero-pill:hover { border-color: var(--gold-2); background: rgba(231, 185, 79, 0.12); }
+.hero-pill:hover span { transform: translateX(3px); }
+.token-card__cta { align-self: flex-start; margin-top: auto; }
+.ca { display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 14px; border: 1px solid var(--line-2); background: rgba(0, 0, 0, 0.35); }
+.ca code { font-family: var(--f-mono); font-size: 12px; color: #efe6c8; word-break: break-all; line-height: 1.5; }
+.ca .copy--sm { flex: none; }
+.ca-meta { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 6px 28px; margin: 20px 0 0; }
+.ca-meta dt { font-family: var(--f-mono); font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.ca-meta dd { margin: 4px 0 0; font-size: 14px; color: var(--text); }
+.ca-note { margin: auto 0 0 !important; padding-top: 20px; font-size: 12.5px !important; }
+.stat__link { color: inherit; text-decoration: none; font-size: 0.72em; } .stat__link:hover { color: var(--gold-2); }
