@@ -4,13 +4,13 @@ Leeway has two products on one engine: **Leeway MCP** (a policy-guarded wallet f
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-Last updated 2026-12-03. This page gives order, not dates: "Now" is being built, "Next" follows it, "After 0.8" comes after that. Nothing below has a promised ship date.
+Last updated 2026-12-04. This page gives order, not dates: "Now" is being built, "Next" follows it, "After 0.8" comes after that. Nothing below has a promised ship date.
 
 ## Where we are
 
 | Area | State |
 |---|---|
-| Leeway MCP | 0.7.0 live on npm (`npx -y leeway-mcp`); the 0.7.1 fixes are in the repository and go to npm with the next release |
+| Leeway MCP | 0.7.2 security release live on npm (`npx -y leeway-mcp`); 0.7.3 (Robinhood stock tokens under Parity Guard, one-click installs) is in `main` and goes to npm next |
 | Leeway Guard | 0.3 in the code; the store update is pending |
 | Robinhood Chain | Read support in the server, merged to `main` |
 | Trust baseline | Private vulnerability reporting, a public threat model, OpenSSF Scorecard, provenance publishing, Dependabot |
@@ -83,13 +83,13 @@ Reward pool, epoch length and contest parameters are owner decisions, announced 
 
 ## Now 🔨
 
-### 0.7.2 · Security hardening of approval paths 🔨
+### 0.7.2 · Security hardening of approval paths ✅ (on npm)
 
 | Area | What | Status |
 |---|---|---|
-| Token allowances | A request that grants a token allowance always needs a human decision; no grant or automatic rule covers it | 🔨 |
-| Owner-signed approvals | Approvals are signed by the owner, so an agent running on the same machine cannot approve its own request | 🔨 |
-| Expiry | Approved requests expire if they are not used in time | 🔨 |
+| Token allowances | A request that grants a token allowance always needs a human decision; no grant or automatic rule covers it | ✅ |
+| Owner-signed approvals | With an owner key, approvals are signed by the owner, so an agent running on the same machine cannot approve its own request (full isolation: Docker / separate OS user, in review) | ✅ |
+| Expiry | Approved requests expire if they are not used in time | ✅ |
 
 Reports about approval paths go through [SECURITY.md](../SECURITY.md), never public issues.
 
