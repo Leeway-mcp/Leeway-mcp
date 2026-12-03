@@ -1,6 +1,8 @@
 // Leeway MCP Playground: browser ports of the server tools, hitting the same public APIs.
-// Shows the exact MCP JSON-RPC frames an agent would exchange with the server.
+// Shows the MCP JSON-RPC frames an agent would exchange with the server.
 // swap_quote, simulate_tx and risk scoring run ./onchain.js: a generated copy of the server's own module.
+// Rule: nothing here is canned. Every result carries a provenance tag (live source, policy engine or
+// server only); a tool the browser cannot run for real says so instead of showing an invented result.
 import { scoreToken, simulateTx, swapQuote, parseUnits } from './onchain.js';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -20,7 +22,10 @@ const CHAINS = {
 };
 const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether', tao: 'bittensor', fet: 'fetch-ai', render: 'render-token', near: 'near', virtual: 'virtual-protocol', avax: 'avalanche-2', pol: 'polygon-ecosystem-token', arb: 'arbitrum', op: 'optimism', link: 'chainlink', doge: 'dogecoin' };
 const getJSON = async (url, init) => {
-  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(12000) });
+  // a rate-limited or failing API often answers without CORS headers: say so instead of "Failed to fetch"
+  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(12000) }).catch((e) => {
+    throw new Error(e.name === 'TimeoutError' ? `${new URL(url).host} did not answer within 12 s` : `${new URL(url).host} could not be read from the browser (rate limit, outage or CORS); try again in a minute`);
+  });
   if (!r.ok) throw new Error(`${new URL(url).host} responded ${r.status}`);
   return r.json();
 };
@@ -32,7 +37,9 @@ const rpc = async (chain, method, params = []) => {
 const prices = (ids) => getJSON(`https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids.join(','))}&vs_currencies=usd&include_24hr_change=true&include_market_cap=true`);
 const formatUnits = (v, dec = 18) => { const s = v.toString().padStart(dec + 1, '0'); const i = s.slice(0, -dec), f = s.slice(-dec).replace(/0+$/, ''); return f ? `${i}.${f.slice(0, 6)}` : i; };
 
-/* ---------- policy (mirrors server/src/policy.js) ---------- */
+/* ---------- policy (port of evaluate() in server/src/policy.js) ----------
+   The server version also reads its ledger (velocity, per-counterparty budgets, grants, denylist).
+   With an empty ledger and these limits both return the same decision and reasons. */
 export function evaluate({ valueUsd, merchant = '', flagged = false }, p) {
   const remaining = Math.max(0, p.daily - p.spent);
   const reasons = []; let decision = 'allow';
@@ -52,7 +59,9 @@ export function evaluate({ valueUsd, merchant = '', flagged = false }, p) {
   if (decision === 'allow' && !reasons.length) reasons.push('within all limits');
   return { decision, reasons, remainingTodayUsd: round(remaining) };
 }
+// server defaults (LEEWAY_DAILY_LIMIT_USD etc.) plus a demo allowlist; nothing has been spent: there is no ledger here
 const POLICY = { daily: 50, perTx: 25, hardCap: 500, micro: 1, allowlist: ['uniswap', 'aave', 'kyberswap'], requireApproval: true, spent: 0 };
+const POLICY_NOTE = 'demo limits: $50/day, $25/tx, $500 hard cap, $1 micro, allowlist uniswap · aave · kyberswap, empty ledger';
 
 // data layer handed to the shared guard core (same shape the server passes in)
 const goplusToken = async (chain, address) => (await getJSON(`https://api.gopluslabs.io/api/v1/token_security/${CHAINS[chain].id}?contract_addresses=${address}`)).result?.[address.toLowerCase()] ?? null;
@@ -67,11 +76,24 @@ const USDC_BASE = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const DRAINER_APPROVE = '0x095ea7b30000000000000000000000002222222222222222222222222222222222222222ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
 const EMPTY_TRANSFER = '0xa9059cbb000000000000000000000000222222222222222222222222222222222222222200000000000000000000000000000000000000000000000000000000004c4b40';
 
+/* ---------- provenance ---------- */
+// kind: live (fetched just now from a public source), policy (the policy engine run on your input),
+// server (cannot run in a browser: no result is shown, only what the server would do)
+const LIVE = (src) => ({ kind: 'live', label: 'live', src });
+const POLICY_PROV = { kind: 'policy', label: 'policy engine', src: `port of server/src/policy.js, evaluated in this browser · ${POLICY_NOTE}` };
+const rpcHost = (chain) => new URL(CHAINS[chain].rpc).host;
+const SETUP = 'git clone https://github.com/Leeway-mcp/Leeway-mcp\ncd Leeway-mcp/server && npm install\nclaude mcp add leeway -- node "$PWD/src/index.js"';
+// thrown by a tool that cannot produce a real result in the browser; rendered as an honest "runs on the server" state
+class ServerOnly extends Error {
+  constructor({ title, why, call, returns, extra = '' }) { super(why); Object.assign(this, { title, why, call, returns, extra }); }
+}
+
 /* ---------- tools ---------- */
 const ADDR = /^0x[a-fA-F0-9]{40}$/;
 const chainField = { key: 'chain', label: 'chain', type: 'select', options: Object.keys(CHAINS) };
 const TOOLS = [
-  { name: 'get_price', icon: '$', desc: 'Spot price, 24h change and market cap.', source: 'CoinGecko', fields: [{ key: 'tokens', label: 'tokens (comma-separated)', value: 'ETH, BTC, TAO, SOL' }],
+  { name: 'get_price', icon: '$', desc: 'Spot price, 24h change and market cap.', source: 'CoinGecko', prov: LIVE('CoinGecko /simple/price'), fields: [{ key: 'tokens', label: 'tokens (comma-separated)', value: 'ETH, BTC, TAO, SOL' }],
+    args: ({ tokens }) => ({ tokens: tokens.split(',').map((t) => t.trim()).filter(Boolean) }),
     run: async ({ tokens }) => {
       const list = tokens.split(',').map((t) => t.trim()).filter(Boolean).slice(0, 10);
       if (!list.length) throw new ValidationError('tokens: at least one token required');
@@ -79,9 +101,9 @@ const TOOLS = [
       const d = await prices(ids);
       return list.map((t, i) => (d[ids[i]] ? { token: t, id: ids[i], price_usd: d[ids[i]].usd, change_24h_pct: round(d[ids[i]].usd_24h_change), market_cap_usd: Math.round(d[ids[i]].usd_market_cap) } : { token: t, error: 'not found' }));
     } },
-  { name: 'trending_tokens', icon: '↗', desc: 'Most-searched tokens right now.', source: 'CoinGecko', fields: [],
+  { name: 'trending_tokens', icon: '↗', desc: 'Most-searched tokens right now.', source: 'CoinGecko', prov: LIVE('CoinGecko /search/trending'), fields: [],
     run: async () => (await getJSON('https://api.coingecko.com/api/v3/search/trending')).coins.slice(0, 8).map(({ item }) => ({ name: item.name, symbol: item.symbol, market_cap_rank: item.market_cap_rank, price_usd: item.data?.price ?? null, change_24h_pct: round(item.data?.price_change_percentage_24h?.usd) })) },
-  { name: 'get_gas', icon: '⛽', desc: 'Gas price and USD cost of a transfer / swap.', source: 'EVM RPC', fields: [{ ...chainField, value: 'base' }],
+  { name: 'get_gas', icon: '⛽', desc: 'Gas price and USD cost of a transfer / swap.', source: 'EVM RPC', prov: ({ chain }) => LIVE(`eth_gasPrice on ${rpcHost(chain)} + CoinGecko price`), fields: [{ ...chainField, value: 'base' }],
     run: async ({ chain }) => {
       const c = CHAINS[chain];
       const [g, px] = await Promise.all([rpc(chain, 'eth_gasPrice'), prices([c.cg])]);
@@ -89,7 +111,7 @@ const TOOLS = [
       const cost = (u) => round(Number(wei * BigInt(u)) / 1e18 * usd, 4);
       return { chain, gas_gwei: round(Number(wei) / 1e9, 4), native_usd: usd, transfer_usd: cost(21000), swap_usd: cost(150000) };
     } },
-  { name: 'get_balance', icon: '◎', desc: 'Native balance of any address, valued in USD.', source: 'EVM RPC', fields: [{ key: 'address', label: 'address', value: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' }, { ...chainField, value: 'ethereum' }],
+  { name: 'get_balance', icon: '◎', desc: 'Native balance of any address, valued in USD.', source: 'EVM RPC', prov: ({ chain }) => LIVE(`eth_getBalance on ${rpcHost(chain)} + CoinGecko price`), fields: [{ key: 'address', label: 'address', value: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' }, { ...chainField, value: 'ethereum' }],
     run: async ({ address, chain }) => {
       if (!ADDR.test(address)) throw new ValidationError('address: must be a 0x-prefixed 20-byte hex address');
       const c = CHAINS[chain];
@@ -97,7 +119,7 @@ const TOOLS = [
       const bal = formatUnits(BigInt(b));
       return { address, chain, symbol: c.symbol, balance: bal, value_usd: round(Number(bal) * (px[c.cg]?.usd ?? 0)) };
     } },
-  { name: 'scan_token', icon: '⚠', desc: 'Honeypot / mint / tax / holder risk score.', source: 'GoPlus', fields: [{ key: 'address', label: 'token address', value: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' }, { ...chainField, value: 'base' }],
+  { name: 'scan_token', icon: '⚠', desc: 'Honeypot / mint / tax / holder risk score.', source: 'GoPlus', prov: LIVE('GoPlus token_security · scored by onchain.js, the server\'s own module'), fields: [{ key: 'address', label: 'token address', value: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' }, { ...chainField, value: 'base' }],
     presets: [['USDC · Base', { address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', chain: 'base' }], ['PEPE · ETH', { address: '0x6982508145454Ce325dDbE47a25d4ec3d2311933', chain: 'ethereum' }], ['SHIB · ETH', { address: '0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE', chain: 'ethereum' }]],
     run: async ({ address, chain }) => {
       if (!ADDR.test(address)) throw new ValidationError('address: must be a 0x-prefixed 20-byte hex address');
@@ -105,7 +127,9 @@ const TOOLS = [
       if (!s) return { address, chain, verdict: 'unknown', risk_score: null, flags: ['no security data: treat as high risk'] };
       return { token: { name: s.token_name, symbol: s.token_symbol, holders: Number(s.holder_count || 0) }, ...scoreToken(s) };
     } },
-  { name: 'swap_quote', icon: '⇄', desc: 'Best DEX route, checked for impact, risk & policy.', source: 'KyberSwap', money: true, fresh: true,
+  { name: 'swap_quote', icon: '⇄', desc: 'Best DEX route, checked for impact, risk & policy.', source: 'KyberSwap', money: true, fresh: true, withPolicy: true,
+    prov: (_, d) => LIVE(`KyberSwap route${d.simulation?.asset_changes ? ' + eth_simulateV1 with hypothetical funds' : ''} · onchain.js, the server's own module`),
+    args: ({ chain, sell, buy, amount, sender }) => ({ chain, sell, buy, amount: amount.trim(), ...(sender.trim() && { sender: sender.trim() }), fund_sender: true }),
     fields: [{ ...chainField, value: 'base' }, { key: 'sell', label: 'sell', value: 'ETH' }, { key: 'buy', label: 'buy (symbol or address)', value: 'USDC' }, { key: 'amount', label: 'amount', value: '0.01', type: 'number' }, { key: 'sender', label: 'sender (optional: build + simulate)', value: VITALIK }],
     presets: [['0.01 ETH → USDC · Base', { chain: 'base', sell: 'ETH', buy: 'USDC', amount: '0.01', sender: VITALIK }], ['$30 USDC → PEPE · ETH', { chain: 'ethereum', sell: 'USDC', buy: '0x6982508145454Ce325dDbE47a25d4ec3d2311933', amount: '30', sender: '' }], ['Whale: 400 ETH → USDC', { chain: 'base', sell: 'ETH', buy: 'USDC', amount: '400', sender: '' }]],
     run: async ({ chain, sell, buy, amount, sender }) => {
@@ -113,7 +137,8 @@ const TOOLS = [
       if (sender.trim() && !ADDR.test(sender.trim())) throw new ValidationError('sender: must be a 0x-prefixed 20-byte hex address');
       return swapQuote(CTX, { chain, sell, buy, amount: amount.trim(), sender: sender.trim() || undefined, fundSender: true });
     } },
-  { name: 'simulate_tx', icon: '◈', desc: 'Dry-run any tx: assets out/in, approvals, reverts.', source: 'eth_simulateV1', money: true, fresh: true,
+  { name: 'simulate_tx', icon: '◈', desc: 'Dry-run any tx: assets out/in, approvals, reverts.', source: 'eth_simulateV1', money: true, fresh: true, withPolicy: true,
+    prov: ({ chain }) => LIVE(`eth_simulateV1 on ${rpcHost(chain)}, current block · onchain.js, the server's own module`),
     fields: [{ ...chainField, value: 'base' }, { key: 'from', label: 'from (agent wallet)', value: VITALIK }, { key: 'to', label: 'to', value: USDC_BASE }, { key: 'data', label: 'calldata', value: DRAINER_APPROVE }, { key: 'value', label: 'value (native)', value: '0', type: 'number' }],
     presets: [['Drainer: unlimited approve', { chain: 'base', from: VITALIK, to: USDC_BASE, data: DRAINER_APPROVE, value: '0' }], ['Send 0.0005 ETH', { chain: 'base', from: VITALIK, to: '0x2222222222222222222222222222222222222222', data: '0x', value: '0.0005' }], ['Transfer that reverts', { chain: 'base', from: '0x7d3a1b2c9e8f4a5b6c7d8e9f0a1b2c3d4e5f6a7b', to: USDC_BASE, data: EMPTY_TRANSFER, value: '0' }]],
     run: async ({ chain, from, to, data, value }) => {
@@ -123,36 +148,92 @@ const TOOLS = [
       if (!/^\d+(\.\d+)?$/.test(value.trim() || '0')) throw new ValidationError('value: must be a decimal number');
       return simulateTx(CTX, { chain, from: from.trim(), to: to.trim(), data: data.trim() || '0x', valueWei: parseUnits(value.trim() || '0', 18) });
     } },
-  { name: 'check_address', icon: '⛨', desc: 'Phishing / drainer / sanctions reputation.', source: 'GoPlus', fields: [{ key: 'address', label: 'address', value: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' }],
+  { name: 'check_address', icon: '⛨', desc: 'Phishing / drainer / sanctions reputation.', source: 'GoPlus', prov: LIVE('GoPlus address_security'), fields: [{ key: 'address', label: 'address', value: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' }],
     run: async ({ address }) => {
       if (!ADDR.test(address)) throw new ValidationError('address: must be a 0x-prefixed 20-byte hex address');
       const d = await getJSON(`https://api.gopluslabs.io/api/v1/address_security/${address}`);
       const bad = Object.entries(d.result || {}).filter(([k, v]) => v === '1' && k !== 'contract_address').map(([k]) => k.replace(/_/g, ' '));
       return { address, flagged: bad.length > 0, flags: bad };
     } },
-  { name: 'policy_check', icon: '⚖', desc: 'Ask the policy engine: allow, approve or deny.', source: 'Policy engine', money: true, fields: [{ key: 'value_usd', label: 'value_usd', value: '40', type: 'number' }, { key: 'merchant', label: 'merchant', value: 'uniswap' }],
+  { name: 'policy_check', icon: '⚖', desc: 'Ask the policy engine: allow, approve or deny.', source: 'Policy engine', money: true, prov: POLICY_PROV, args: ({ value_usd, merchant }) => ({ value_usd: Number(value_usd), ...(merchant.trim() && { merchant: merchant.trim() }) }),
+    fields: [{ key: 'value_usd', label: 'value_usd', value: '40', type: 'number' }, { key: 'merchant', label: 'merchant', value: 'uniswap' }],
     run: async ({ value_usd, merchant }) => {
       const v = Number(value_usd);
       if (!(v >= 0)) throw new ValidationError('value_usd: must be a non-negative number');
       return evaluate({ valueUsd: v, merchant: merchant.trim().toLowerCase() }, POLICY);
     } },
-  { name: 'x402_quote', icon: '402', desc: 'Price an HTTP 402 paywalled resource.', source: 'x402 merchant', money: true, demo: true, fields: [{ key: 'url', label: 'url', value: 'https://api.meteo.xyz/v1/dubai' }],
-    run: async ({ url }) => {
-      try { new URL(url); } catch { throw new ValidationError('url: must be a valid URL'); }
-      await wait(450); // browsers can't read cross-origin 402 bodies; this is the frame the server would parse
-      const amount = 0.02;
-      return { url, status: 402, paywalled: true, x402_version: 1, options: [{ scheme: 'exact', network: 'base', asset: 'USDC', amount_usd: amount, pay_to: '0x7a5c…9e21' }], policy: evaluate({ valueUsd: amount, merchant: new URL(url).host }, { ...POLICY, allowlist: [] }), note: 'demo response in the browser; the server fetches the URL for real' };
+  { name: 'x402_quote', icon: '402', desc: 'Price an HTTP 402 paywalled resource.', source: 'x402 merchant', money: true,
+    prov: ({ url }, d) => LIVE(`HTTP GET ${new URL(url.trim()).host}, read by this browser${d.read_from ? ` · requirements from the ${d.read_from}` : ''}`),
+    withPolicy: (d) => !!d.policy,
+    args: ({ url }) => ({ url: url.trim() }),
+    fields: [{ key: 'url', label: 'url', value: 'https://x402.payai.network/api/base/paid-content' }, { key: 'test_usd', label: 'test price for policy, used only if the URL is unreadable (USD)', value: '0.01', type: 'number', local: true }],
+    presets: [['PayAI echo · Base', { url: 'https://x402.payai.network/api/base/paid-content' }], ['x402.org demo · Base Sepolia', { url: 'https://x402.org/protected' }], ['Free API (no paywall)', { url: 'https://api.coingecko.com/api/v3/ping' }]],
+    // mirrors x402_quote in server/src/tools.js; also reads the x402 v2 PAYMENT-REQUIRED header, as x402_pay does
+    run: async ({ url, test_usd }) => {
+      url = url.trim();
+      let u; try { u = new URL(url); } catch { throw new ValidationError('url: must be a valid URL'); }
+      if (!/^https?:$/.test(u.protocol)) throw new ValidationError('url: must be http(s)');
+      let res;
+      try { res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(12000) }); } catch (e) {
+        // a failed fetch hides why. An opaque no-cors request still completes when the host answered,
+        // which tells "blocked by CORS" apart from "unreachable".
+        let reachable = false;
+        if (e.name !== 'TimeoutError') try { await fetch(url, { mode: 'no-cors', signal: AbortSignal.timeout(8000) }); reachable = true; } catch { /* unreachable */ }
+        const why = e.name === 'TimeoutError' ? `${u.host} did not answer within 12 s.`
+          : reachable ? `${u.host} answered, but its response carries no CORS headers, so this browser is not allowed to read it: no status, price or pay-to address.`
+          : `This browser could not reach ${u.host} (offline, DNS failure, mixed content, or blocked before any response).`;
+        const v = Number(test_usd);
+        const test = String(test_usd ?? '').trim() !== '' && v >= 0 ? evaluate({ valueUsd: v, merchant: u.host }, { ...POLICY, allowlist: [] }) : null;
+        throw new ServerOnly({
+          title: reachable ? 'Blocked by CORS: no quote shown' : 'Not reachable from the browser',
+          why: `${why} Nothing here was read from the merchant.`,
+          call: `x402_quote { "url": "${url}" }`,
+          returns: 'The server fetches the URL itself, where CORS does not apply. On HTTP 402 it returns the status, every accepted payment option (scheme, network, asset, pay_to, amount) and the policy decision for the cheapest one; any other status comes back as paywalled: false. It never pays: paying is x402_pay, behind the same policy and approvals.',
+          extra: test ? `<p class="pg-srv__h">Policy check on your test price, not the merchant's</p>${provHTML(POLICY_PROV)}<p class="pg-srv__amt">$${esc(v)} to ${esc(u.host)} · amount entered by you</p>${decisionHTML(test)}` : '',
+        });
+      }
+      if (res.status !== 402) return { url, status: res.status, paywalled: false };
+      const header = res.headers.get('payment-required'); // readable only if the merchant exposes it via CORS
+      const fromHeader = header ? unb64(header) : null;
+      const body = fromHeader ?? await res.json().catch(() => null);
+      // USDC-style assets use 6 decimals; amounts arrive in atomic units (same assumption as the server)
+      const opts = (body?.accepts || []).map((o) => ({ scheme: o.scheme, network: o.network, asset: o.asset, pay_to: o.payTo, amount_usd: Number(o.maxAmountRequired ?? o.amount ?? 0) / 1e6, description: o.description ?? o.extra?.description }));
+      const cheapest = [...opts].sort((x, y) => x.amount_usd - y.amount_usd)[0];
+      return {
+        url, status: 402, paywalled: true, x402_version: body?.x402Version ?? null, options: opts,
+        policy: cheapest ? evaluate({ valueUsd: cheapest.amount_usd, merchant: u.host }, { ...POLICY, allowlist: [] }) : null,
+        read_from: fromHeader ? 'PAYMENT-REQUIRED header (x402 v2)' : body ? 'JSON body' : null,
+        ...(!opts.length && { note: 'HTTP 402, but this browser could not read any payment requirements (the merchant does not expose them to other websites). The server reads them.' }),
+      };
     } },
-  { name: 'spending_report', icon: '▤', desc: "Today's spend, budget and limits.", source: 'Ledger', fields: [],
-    run: async () => ({ day: new Date().toISOString().slice(0, 10), spentUsd: POLICY.spent, remainingUsd: POLICY.daily - POLICY.spent, policy: { dailyLimitUsd: POLICY.daily, perTxLimitUsd: POLICY.perTx, hardCapUsd: POLICY.hardCap, microAllowanceUsd: POLICY.micro, allowlist: POLICY.allowlist } }) },
+  { name: 'spending_report', icon: '▤', desc: "Today's spend, budget and limits.", source: 'Ledger', serverOnly: true, fields: [],
+    run: async () => {
+      throw new ServerOnly({
+        title: 'Runs on the server: needs your ledger',
+        why: 'spending_report reads the hash-chained spend ledger (~/.leeway-mcp/ledger.jsonl) on the machine running Leeway. This page has no ledger and has spent nothing, so any figure shown here would be invented.',
+        call: 'spending_report { "days": 7 }',
+        returns: "Today's spent and remaining USD, every ledger entry of the day, per-counterparty totals and budgets, transactions in the last hour, per-day totals for the requested days, active spend grants and the policy limits from your LEEWAY_* settings.",
+        extra: `<p class="pg-srv__h">Limits the policy engine in this playground uses</p><p>${esc(POLICY_NOTE)}. They are the server defaults plus a demo allowlist: configuration, not spend data.</p>`,
+      });
+    } },
 ];
 class ValidationError extends Error {}
+const unb64 = (s) => { try { return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)))); } catch { return null; } };
 
 /* ---------- UI ---------- */
+const HINTS = {
+  simulate_tx: 'Live simulation on current chain state · nothing is signed',
+  swap_quote: 'Real quote + live simulation · hypothetical funds, nothing is sent',
+  policy_check: 'Policy engine on your input · demo limits, no ledger',
+  x402_quote: 'Real fetch from your browser · many merchants block it (CORS)',
+  spending_report: 'Server only · needs your local ledger, nothing is faked here',
+};
+
 const toolsEl = $('#pgTools');
 if (toolsEl) init();
 
 function init() {
+  injectStyles();
   let current = TOOLS[0], rpcId = 0, running = false;
   toolsEl.innerHTML = TOOLS.map((t, i) => `<button class="pg-tool${i ? '' : ' is-on'}" data-i="${i}"><i>${t.icon}</i><span><b>${t.name}${t.fresh ? '<sup>new</sup>' : ''}</b><em>${t.desc}</em></span></button>`).join('');
   const select = (i) => {
@@ -161,7 +242,7 @@ function init() {
     $('#pgName').textContent = current.name;
     $('#pgDesc').textContent = current.desc;
     $('#pgSource').textContent = current.source;
-    $('#pgHint').textContent = current.name === 'simulate_tx' ? 'Live simulation on current chain state · nothing is signed' : current.name === 'swap_quote' ? 'Real quote + simulation · hypothetical funds, nothing is sent' : current.demo ? 'Demo frame · run the server for a real fetch' : current.source === 'Policy engine' || current.source === 'Ledger' ? 'Evaluated locally · same rules as the server' : `Real request to ${current.source} · no wallet needed`;
+    $('#pgHint').textContent = HINTS[current.name] ?? `Real request to ${current.source} from your browser · no wallet needed`;
     $('#pgPipe').classList.toggle('no-policy', !current.money);
     $('#pgFields').innerHTML = (current.fields.length ? current.fields.map((f) => f.type === 'select'
       ? `<label class="fld"><span>${f.label}</span><select name="${f.key}">${f.options.map((o) => `<option${o === f.value ? ' selected' : ''}>${o}</option>`).join('')}</select></label>`
@@ -195,7 +276,10 @@ function init() {
     const btn = $('#pgRun'); btn.disabled = true; btn.classList.add('is-loading');
     const args = Object.fromEntries(new FormData(e.target).entries());
     const id = ++rpcId;
-    const req = { jsonrpc: '2.0', id, method: 'tools/call', params: { name: current.name, arguments: args } };
+    // the frame carries the arguments the server schema expects; playground-only fields (local) stay out
+    const sent = current.args ? current.args(args) : Object.fromEntries(Object.entries(args).filter(([k]) => !current.fields.find((f) => f.key === k)?.local));
+    const req = { jsonrpc: '2.0', id, method: 'tools/call', params: { name: current.name, arguments: sent } };
+    let note = '// ← response (computed in this browser by the port of the server tool)';
     resetPipe();
     $('#pgResult').innerHTML = '<div class="pg__loading"><span></span><span></span><span></span></div>';
     const t0 = performance.now();
@@ -210,9 +294,17 @@ function init() {
       await light('fetch');
       res = { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] } };
       await light('result');
-      renderResult(current.name, data);
+      const prov = typeof current.prov === 'function' ? current.prov(args, data) : current.prov;
+      const withPolicy = typeof current.withPolicy === 'function' ? current.withPolicy(data) : current.withPolicy;
+      renderResult(current.name, data, provHTML(prov) + (withPolicy ? provHTML(POLICY_PROV) : ''));
     } catch (err) {
       ok = false;
+      if (err instanceof ServerOnly) {
+        $$('.pipe-step.is-run').forEach((s) => s.classList.remove('is-run'));
+        res = null;
+        note = `// ← no response: not executed in this browser\n// ${err.why}\n// Run it on the Leeway server for a real result.`;
+        $('#pgResult').innerHTML = serverOnlyHTML(err);
+      } else {
       const validation = err instanceof ValidationError;
       $$('.pipe-step.is-run').forEach((s) => s.classList.replace('is-run', 'is-err'));
       if (validation) $('.pipe-step[data-step="validate"]').classList.replace('is-on', 'is-err');
@@ -220,10 +312,11 @@ function init() {
         ? { jsonrpc: '2.0', id, error: { code: -32602, message: `Input validation error: Invalid arguments for tool ${current.name}: ${err.message}` } }
         : { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: 'Error: ' + err.message }] } };
       $('#pgResult').innerHTML = `<div class="r-err"><b>${validation ? 'Rejected before execution' : 'Tool returned an error'}</b><span>${esc(err.message)}</span><small>${validation ? 'Schema validation stopped this call: nothing was sent anywhere.' : 'The agent receives isError: true and can retry or explain.'}</small></div>`;
+      }
     }
     const ms = Math.round(performance.now() - t0);
     $('#pgTime').innerHTML = `<i class="${ok ? 'ok' : 'bad'}">●</i> ${ms} ms`;
-    $('#pgRpc').innerHTML = `<span class="c">// → request (client → leeway)</span>\n${hl(req)}\n\n<span class="c">// ← response (leeway → client)</span>\n${hl(res)}`;
+    $('#pgRpc').innerHTML = `<span class="c">// → request (client → leeway)</span>\n${hl(req)}\n\n<span class="c">${esc(note)}</span>${res ? '\n' + hl(res) : ''}`;
     btn.disabled = false; btn.classList.remove('is-loading');
     running = false;
   });
@@ -241,7 +334,7 @@ function hl(obj) {
 /* ---------- result renderers ---------- */
 const money = (v) => v == null ? 'n/a' : v >= 1000 ? '$' + v.toLocaleString('en-US', { maximumFractionDigits: 0 }) : v >= 1 ? '$' + v.toFixed(2) : v === 0 ? '$0' : '$' + +v.toPrecision(2);
 const chg = (v) => v == null ? '' : `<em class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '▲' : '▼'} ${Math.abs(v).toFixed(2)}%</em>`;
-function renderResult(name, d) {
+function renderResult(name, d, tags = '') {
   const out = $('#pgResult');
   const R = {
     get_price: () => `<div class="r-grid">${d.map((p) => p.error ? `<div class="r-card"><b>${esc(p.token)}</b><span class="down">not found</span></div>` : `<div class="r-card"><small>${esc(p.token.toUpperCase())}</small><b>${money(p.price_usd)}</b>${chg(p.change_24h_pct)}</div>`).join('')}</div>`,
@@ -257,7 +350,13 @@ function renderResult(name, d) {
     },
     check_address: () => `<div class="r-verdict ${d.flagged ? 'bad' : 'good'}"><b>${d.flagged ? '✕ Flagged' : '✓ Clean'}</b><span>${d.flagged ? d.flags.map(esc).join(', ') : 'No phishing, drainer or sanctions flags found.'}</span></div><code class="r-addr">${esc(d.address)}</code>`,
     policy_check: () => decisionHTML(d),
-    x402_quote: () => `<div class="r-big"><b>${money(d.options[0].amount_usd)} <small>USDC</small></b><span>402 Payment Required · ${esc(d.options[0].network)} · scheme ${esc(d.options[0].scheme)}</span></div>${decisionHTML(d.policy)}<p class="r-note">${esc(d.note)}</p>`,
+    x402_quote: () => !d.paywalled
+      ? `<div class="r-big"><b>HTTP ${d.status}</b><span>not paywalled · no x402 payment requirements</span></div>`
+      : d.options.length
+        ? `<div class="r-big"><b>${money(d.options[0].amount_usd)}</b><span>402 Payment Required · x402 v${esc(d.x402_version ?? '?')} · ${d.options.length} option${d.options.length > 1 ? 's' : ''}</span></div>
+          <ul class="r-checks">${d.options.map((o) => `<li class="pass"><i>$</i><b>${esc(o.network)} · ${esc(o.scheme)}</b><span>${money(o.amount_usd)} · asset <code>${esc(shortAddr(String(o.asset ?? '')))}</code> · pay to <code>${esc(shortAddr(String(o.pay_to ?? '')))}</code></span></li>`).join('')}</ul>
+          ${d.policy ? decisionHTML(d.policy) : ''}`
+        : `<div class="r-big"><b>HTTP 402</b><span>Payment Required</span></div><p class="r-note">${esc(d.note)}</p>`,
     swap_quote: () => `<div class="r-swap"><div><small>Sell</small><b>${num(d.sell.amount)} <i>${esc(d.sell.symbol)}</i></b><span>${money(d.value_in_usd)}</span></div><em aria-hidden="true">→</em><div><small>Receive</small><b>${num(d.buy.amount_out)} <i>${esc(d.buy.symbol)}</i></b><span>${money(d.value_out_usd)} · min ${num(d.buy.min_out)}</span></div></div>
       <div class="r-verdict ${tone(d.verdict)}"><b>${d.verdict.replace(/_/g, ' ')}</b><span>${esc(d.rate)} · via ${d.route.exchanges.slice(0, 3).map(esc).join(', ')}${d.route.exchanges.length > 3 ? ` +${d.route.exchanges.length - 3} more` : ''} · ${d.route.max_hops} hop${d.route.max_hops > 1 ? 's' : ''}</span></div>
       ${checksHTML(d.checks)}
@@ -270,13 +369,38 @@ function renderResult(name, d) {
       <p class="r-pol"><span>Policy engine</span><b class="${d.policy.decision}">${d.policy.decision.replace('_', ' ')}</b>${d.policy.reasons.map(esc).join(' · ')}</p>`,
     spending_report: () => `<div class="r-big"><b>${money(d.remainingUsd)}</b><span>left of ${money(d.policy.dailyLimitUsd)} today</span></div><div class="r-bar"><i style="width:${(d.spentUsd / d.policy.dailyLimitUsd) * 100}%"></i></div><div class="r-grid r-grid--3"><div class="r-card"><small>Per tx</small><b>${money(d.policy.perTxLimitUsd)}</b></div><div class="r-card"><small>Hard cap</small><b>${money(d.policy.hardCapUsd)}</b></div><div class="r-card"><small>Micro</small><b>${money(d.policy.microAllowanceUsd)}</b></div></div>`,
   };
-  out.innerHTML = R[name]();
+  out.innerHTML = tags + R[name]();
 }
 const num = (x) => Number(x).toLocaleString('en-US', { maximumFractionDigits: Math.abs(Number(x)) < 1 ? 6 : 4 });
 const shortAddr = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const tone = (v) => (['SAFE_TO_SIGN', 'OK_TO_SWAP'].includes(v) ? 'good' : ['REVIEW', 'NEEDS_APPROVAL'].includes(v) ? 'warn' : 'bad');
 const checksHTML = (list) => `<ul class="r-checks">${list.map((c) => `<li class="${c.status}"><i>${c.status === 'pass' ? '✓' : c.status === 'warn' ? '!' : '✕'}</i><b>${c.check.replace(/_/g, ' ')}</b><span>${esc(c.detail)}</span></li>`).join('')}</ul>`;
 const flowHTML = (list) => `<div class="r-flow">${list.map((c) => `<div class="${c.direction}"><i>${c.direction === 'out' ? '−' : '+'}</i><b>${num(c.amount)} ${esc(c.symbol)}</b><span>${money(c.value_usd)}</span></div>`).join('')}</div>`;
+const provHTML = (p) => `<p class="pg-prov pg-prov--${p.kind}"><b>${esc(p.label)}</b><span>${esc(p.src)}</span></p>`;
+const serverOnlyHTML = (e) => `${provHTML({ kind: 'server', label: 'server only', src: 'not executed in this browser · no result shown' })}
+  <div class="pg-srv"><b>${esc(e.title)}</b><p>${esc(e.why)}</p>
+  <p class="pg-srv__h">Run it for real</p><pre>${esc(SETUP)}\n<span># then have your agent call</span>\n${esc(e.call)}</pre>
+  <p class="pg-srv__h">What the server returns</p><p>${esc(e.returns)}</p>${e.extra}</div>`;
+// provenance styles live here so the playground stays self-contained
+function injectStyles() {
+  if ($('#pgProvCss')) return;
+  const st = document.createElement('style');
+  st.id = 'pgProvCss';
+  st.textContent = `
+.pg-prov { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 0 10px; font: 11px/1.45 var(--f-mono); color: var(--muted); }
+.pg-prov b { flex: none; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px; border: 1px solid currentColor; border-radius: 3px; }
+.pg-prov span { min-width: 0; overflow-wrap: anywhere; }
+.pg-prov--live b { color: var(--up); } .pg-prov--policy b { color: var(--gold-2); } .pg-prov--server b { color: #ffb020; }
+.pg-srv { border: 1px solid rgba(255,176,32,.35); background: rgba(255,176,32,.05); padding: 16px 18px; font-size: 13.5px; color: #cfcfd8; overflow-wrap: anywhere; animation: toolIn .5s var(--ease) both; }
+.pg-srv > b { display: block; font: 500 15px var(--f-mono); color: #ffb020; margin-bottom: 6px; }
+.pg-srv p { margin: 0 0 8px; }
+.pg-srv .pg-srv__h { margin: 14px 0 6px; font: 11px var(--f-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+.pg-srv pre { margin: 0; padding: 10px 12px; background: rgba(0,0,0,.35); border: 1px solid var(--line); font: 12px/1.6 var(--f-mono); color: var(--text); white-space: pre-wrap; word-break: break-all; }
+.pg-srv pre span { color: var(--dim); }
+.pg-srv .pg-srv__amt { font-family: var(--f-mono); font-size: 12px; color: var(--muted); }
+.pg-srv .pg-prov { margin-top: 2px; }`;
+  document.head.appendChild(st);
+}
 const decisionHTML = (d) => `<div class="r-verdict ${d.decision === 'allow' ? 'good' : d.decision === 'deny' ? 'bad' : 'warn'}"><b>${d.decision.toUpperCase().replace('_', ' ')}</b><span>${d.reasons.map(esc).join(' · ')}</span></div>`;
 
 /* ---------- policy simulator ---------- */
