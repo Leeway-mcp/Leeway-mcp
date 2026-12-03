@@ -15,7 +15,7 @@
   ],
   "scripts": {
     "start": "node src/index.js",
-    "test": "node scripts/sync-site.mjs --check && node ../extension/scripts/sync-core.mjs --check && node ../extension/test/poison.test.mjs && node ../extension/test/coverage.test.mjs && node test/smoke.js && node test/policy.js && node test/equities.js && node test/execution.js && node test/smart.js && node test/allowances.js && node test/grants.js && node test/grant-race.js && node test/x402.js && node test/robinhood.js && node test/console.js && node test/security.js && node test/owner-key.js",
+    "test": "node scripts/sync-site.mjs --check && node ../extension/scripts/sync-core.mjs --check && node ../extension/test/poison.test.mjs && node ../extension/test/coverage.test.mjs && node test/smoke.js && node test/policy.js && node test/equities.js && node test/execution.js && node test/smart.js && node test/allowances.js && node test/grants.js && node test/grant-race.js && node test/x402.js && node test/robinhood.js && node test/console.js && node test/security.js && node test/owner-key.js && node test/onchainLimits.js && node test/onchainExec.js",
     "sync-site": "node scripts/sync-site.mjs",
     "inspect": "npx @modelcontextprotocol/inspector node src/index.js",
     "test:exec": "node test/execution.js",
@@ -30,7 +30,10 @@
     "test:console": "node test/console.js",
     "test:security": "node test/security.js",
     "test:owner-key": "node test/owner-key.js",
-    "test:robinhood": "node test/robinhood.js"
+    "test:robinhood": "node test/robinhood.js",
+    "test:onchain": "node test/onchainLimits.js && node test/onchainExec.js",
+    "test:onchain-live": "node test/onchainLimits.js --live && node test/onchainExec.js --live",
+    "test:permit-page": "node test/permitPage.js"
   },
   "keywords": [
     "mcp",

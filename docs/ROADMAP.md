@@ -40,13 +40,19 @@ $LEEWAY is live on Pons (Robinhood Chain, chain ID 4663, contract `0x5be29ba60b0
 
 Owner decisions before going live: reward pool per epoch and the wallet it comes from, epoch length, minimum balance, per-wallet cap, contest prize and number of winners, contest dates, legal wording (no purchase necessary for the contest, restricted regions).
 
-## 0.8 · On-chain enforcement 🧭
+## 0.8 · On-chain enforcement 🔨
 
-| Area | What |
-|---|---|
-| Session keys | ERC-4337 smart account with on-chain scoped session keys (spend caps, allowed targets, expiry), so limits hold even if the server is compromised |
-| Paymaster policy | Sponsored gas only for allowlisted targets |
-| Multi-chain execution | Mainnet chains opt-in per chain with separate limits |
+Design: [design/0.8-onchain-limits.md](design/0.8-onchain-limits.md). Guide: [ONCHAIN_LIMITS.md](ONCHAIN_LIMITS.md).
+
+| Area | What | Status |
+|---|---|---|
+| Spend permissions | The owner's funds stay in the owner's Coinbase Smart Wallet / Base Account; the agent is only the spender of a Coinbase SpendPermission: min(daily limit, hard cap) USDC per day, 7-day term, enforced on chain even if the server is compromised. Covered spends pull and pay in one atomic batch; the rest goes to owner approval | ✅ built behind `LEEWAY_ONCHAIN_LIMITS=spend-permissions`, unreleased · next: end to end with a real passkey wallet on Base Sepolia |
+| Owner signing page | Static `leeway.icu/permit.html`: shows the permission, signs it with the owner's wallet (EIP-6963 or Base Account SDK), revoke mode | ✅ built, browser-tested with a stub wallet |
+| Status and reconciliation | On-chain allowance, remaining, reset, expiry, renewal reminder and ledger match in doctor, dashboard, Telegram and an MCP tool | ✅ built |
+| Recipient on chain | Coinbase SpendRouter pins the recipient in the permission | ⏳ waits for SpendRouter to be deployed |
+| More tokens and wallets | ETH and other tokens (allowance in token units), EOA owners (one setup transaction) | planned |
+| Paymaster policy | Sponsored gas only for `spend` and allowlisted targets | planned |
+| Multi-chain execution | Mainnet chains opt-in per chain with separate limits | planned |
 
 ## 0.9 · Ecosystem 🧭
 

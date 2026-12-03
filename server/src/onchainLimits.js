@@ -1,18 +1,28 @@
-// On-chain limits (0.8 spike): spend caps enforced by Coinbase's SpendPermissionManager instead of
-// only by policy.js. Off by default; nothing in the MCP server imports this module. It is only
-// loaded by `leeway-mcp onchain-limits ...` (src/onchainLimitsCli.js) and by its tests.
+// On-chain limits (0.8): spend caps enforced by Coinbase's SpendPermissionManager, under policy.js.
+// Off by default. With the flag off no module of the MCP server imports this file: execute.js,
+// console.js, telegram.js and tools.js load it lazily, and only when the flag is on.
 //
-//   LEEWAY_ONCHAIN_LIMITS=spend-permissions   turn the prototype on (default: off)
+//   LEEWAY_ONCHAIN_LIMITS=spend-permissions   turn it on (default: off)
+//   LEEWAY_SP_ACCOUNT                         the owner's Coinbase Smart Wallet / Base Account (holds the funds)
+//   LEEWAY_SP_CHAIN                           base-sepolia (default) or base
+//   LEEWAY_SP_TOKEN                           USDC (the only token supported so far)
+//   LEEWAY_SP_PERIOD                          seconds per allowance period (default 86400 = 1 day)
+//   LEEWAY_SP_DAYS                            permission length in days, end = start + days (default 7)
+//   LEEWAY_SP_RENEW_HOURS                     renewal reminder this many hours before the end (default 48)
+//   LEEWAY_SP_FALLBACK                        approval (default): a spend the permission does not cover asks the owner;
+//                                             block: it is refused
+//   LEEWAY_SP_PERMIT_URL                      owner signing page (default https://leeway.icu/permit.html)
+//   LEEWAY_SP_RPC                             RPC for permission reads (default: a public node for the chain)
 //   LEEWAY_SP_FILE                            permission JSON (default ~/.leeway-mcp/spend-permission.json)
 //
 // Model: the OWNER's Coinbase Smart Wallet (account) holds the funds and has the manager as an owner.
-// The agent key is only the `spender`: it can pull at most `allowance` of `token` per `period`
-// between `start` and `end`, into its own address. It is never an owner of the account.
-// Everything here is read-only or builds call data; nothing signs or sends.
+// The agent is only the `spender`: it can pull at most `allowance` of `token` per `period` between
+// `start` and `end`, into its own address. It is never an owner of the account.
+// Everything in this file is read-only or builds call data; nothing here signs or sends.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseAbi, encodeFunctionData, encodeAbiParameters, decodeErrorResult, hashTypedData, keccak256, toHex, getAddress, isAddress, parseUnits, formatUnits } from 'viem';
+import { parseAbi, encodeFunctionData, encodeAbiParameters, decodeErrorResult, hashTypedData, keccak256, toHex, getAddress, isAddress, parseUnits, formatUnits, recoverTypedDataAddress, isAddressEqual } from 'viem';
 
 export const MODES = ['off', 'spend-permissions'];
 export function onchainLimitsMode(env = process.env) {
@@ -147,7 +157,7 @@ const UTC_DAY = 86400;
  * midnight so on-chain periods coincide with the ledger's days. Per-tx, velocity, counterparty,
  * allowlist and approval rules have no on-chain equivalent here and stay in policy.js.
  */
-export function permissionFromPolicy({ policy, chain = 'base-sepolia', account, spender, token = 'USDC', allowance, period = UTC_DAY, days = 30, now = Date.now() / 1000, salt = 0n }) {
+export function permissionFromPolicy({ policy, chain = 'base-sepolia', account, spender, token = 'USDC', allowance, period = UTC_DAY, days = 7, now = Date.now() / 1000, salt = 0n, start: startAt }) {
   const c = SP_CHAINS[chain];
   if (!c) throw new Error(`on-chain limits are only prototyped on ${Object.keys(SP_CHAINS).join(', ')}`);
   const sym = String(token).toUpperCase();
@@ -162,7 +172,7 @@ export function permissionFromPolicy({ policy, chain = 'base-sepolia', account, 
     const usd = Math.min(Number(policy.dailyLimitUsd), Number(policy.hardCapUsd ?? Infinity));
     units = parseUnits(String(usd), decimals);
   }
-  const start = Math.floor(Number(now) / UTC_DAY) * UTC_DAY;
+  const start = startAt != null ? Number(startAt) : Math.floor(Number(now) / UTC_DAY) * UTC_DAY;
   return buildPermission({ account, spender, token: tokenAddr, allowance: units, period, start, end: start + Math.round(days * UTC_DAY), salt });
 }
 
@@ -199,11 +209,12 @@ export function decodeManagerError(e) {
 /* ---------------- read-only status ---------------- */
 /**
  * Everything the owner and the agent need to know before a spend, from one chain read.
- * Never throws for chain-state reasons; network errors propagate.
+ * Never throws for chain-state reasons; network errors propagate. `stateOverride` (viem format) previews
+ * the contract with changed storage, e.g. approvedStateOverride() in tests; it is never used for real spends.
  */
-export async function readStatus(client, p, { chainId } = {}) {
+export async function readStatus(client, p, { chainId, stateOverride } = {}) {
   const id = chainId ?? await client.getChainId();
-  const m = { address: SPEND_PERMISSION_MANAGER, abi: MANAGER_ABI };
+  const m = { address: SPEND_PERMISSION_MANAGER, abi: MANAGER_ABI, ...(stateOverride && { stateOverride }) };
   const managerCode = await client.getCode({ address: SPEND_PERMISSION_MANAGER });
   if (!managerCode || managerCode === '0x') return { ok: false, chainId: id, reason: `SpendPermissionManager is not deployed on chain ${id}` };
   const [block, accountCode, onchainHash, approved, revoked, last] = await Promise.all([
@@ -215,7 +226,7 @@ export async function readStatus(client, p, { chainId } = {}) {
   ]);
   const deployed = !!accountCode && accountCode !== '0x';
   const managerIsOwner = deployed ? await client.readContract({ address: p.account, abi: SMART_WALLET_ABI, functionName: 'isOwnerAddress', args: [SPEND_PERMISSION_MANAGER] }).catch(() => null) : null;
-  const balance = p.token === NATIVE_TOKEN ? await client.getBalance({ address: p.account }) : await client.readContract({ address: p.token, abi: ERC20_ABI, functionName: 'balanceOf', args: [p.account] }).catch(() => null);
+  const balance = p.token === NATIVE_TOKEN ? await client.getBalance({ address: p.account }) : await client.readContract({ address: p.token, abi: ERC20_ABI, functionName: 'balanceOf', args: [p.account], ...(stateOverride && { stateOverride }) }).catch(() => null);
   const now = Number(block.timestamp);
   let period = null, periodError = null;
   try { period = await client.readContract({ ...m, functionName: 'getCurrentPeriod', args: [p] }); } catch (e) { periodError = decodeManagerError(e)?.name ?? String(e.shortMessage || e.message).split('\n')[0]; }
@@ -284,10 +295,216 @@ export function serializePermission(p, extra = {}) {
 }
 export function loadPermission(file = permissionFile()) {
   const j = JSON.parse(fs.readFileSync(file, 'utf8'));
-  return { chain: j.chain || 'base-sepolia', signature: j.signature || null, permission: buildPermission(j.permission) };
+  return { chain: j.chain || 'base-sepolia', signature: j.signature || null, permission: buildPermission(j.permission), next: j.next?.permission ? { permission: buildPermission(j.next.permission), signature: j.next.signature || null } : null, raw: j };
 }
 export const formatAmount = (units, decimals) => (decimals == null ? `${units} base units` : formatUnits(units, decimals));
 export function tokenInfo(chain, token) {
   const hit = Object.entries(SP_CHAINS[chain]?.tokens || {}).find(([, [a]]) => a.toLowerCase() === token.toLowerCase());
   return hit ? { symbol: hit[0], decimals: hit[1][1] } : { symbol: token, decimals: null };
+}
+
+/* ================= 0.8: configuration, owner signature, store, reconciliation ================= */
+
+export const FALLBACKS = ['approval', 'block'];
+/**
+ * The owner's choices, from the environment. Defaults (owner decisions for 0.8): 1-day period, 7-day
+ * permission, USDC only, spends the permission does not cover go to the normal owner approval flow.
+ */
+export function spConfig(env = process.env) {
+  const chain = String(env.LEEWAY_SP_CHAIN || 'base-sepolia').trim().toLowerCase();
+  if (!SP_CHAINS[chain]) throw new Error(`LEEWAY_SP_CHAIN="${chain}" is not supported. Use one of: ${Object.keys(SP_CHAINS).join(', ')}`);
+  const token = String(env.LEEWAY_SP_TOKEN || 'USDC').trim().toUpperCase();
+  if (!STABLES.has(token)) throw new Error(`LEEWAY_SP_TOKEN="${token}" is not supported yet: on-chain limits are USDC only`);
+  const num = (name, def, ok) => { const v = Number(env[name] ?? def); if (!ok(v)) throw new Error(`${name}="${env[name]}" is not valid`); return v; };
+  const period = num('LEEWAY_SP_PERIOD', UTC_DAY, (v) => Number.isInteger(v) && v >= 60 && v <= 366 * UTC_DAY);
+  const days = num('LEEWAY_SP_DAYS', 7, (v) => v > 0 && v <= 366 && Number.isInteger(v * 24));
+  const renewHours = num('LEEWAY_SP_RENEW_HOURS', 48, (v) => v >= 0 && v <= days * 24);
+  const fallback = String(env.LEEWAY_SP_FALLBACK || 'approval').trim().toLowerCase();
+  if (!FALLBACKS.includes(fallback)) throw new Error(`LEEWAY_SP_FALLBACK="${fallback}" is not valid. Use one of: ${FALLBACKS.join(', ')}`);
+  const account = env.LEEWAY_SP_ACCOUNT ? addr(env.LEEWAY_SP_ACCOUNT, 'LEEWAY_SP_ACCOUNT') : null;
+  const [tokenAddress, decimals] = SP_CHAINS[chain].tokens[token];
+  return {
+    chain, chainId: SP_CHAINS[chain].id, token, tokenAddress: getAddress(tokenAddress), decimals, period, days, renewHours, fallback, account,
+    permitUrl: env.LEEWAY_SP_PERMIT_URL || 'https://leeway.icu/permit.html', rpc: env.LEEWAY_SP_RPC || SP_CHAINS[chain].rpc, file: permissionFile(env),
+  };
+}
+
+/** On-chain cap for a policy: min(daily limit, hard cap) in USDC base units. */
+export const allowanceCap = (policy, decimals = 6) => parseUnits(String(Math.min(Number(policy.dailyLimitUsd), Number(policy.hardCapUsd ?? Infinity))), decimals);
+
+/**
+ * Does this permission match what the owner configured? Returns a list of problems (empty = matches).
+ * Checked before a signature is stored and before every spend: owner wallet, spender, token, period,
+ * start (UTC midnight) and end (start + days), allowance at most min(daily limit, hard cap), no extraData.
+ */
+export function checkPermissionConfig(p, { cfg, spender, policy }) {
+  const out = [];
+  if (cfg.account && !isAddressEqual(p.account, cfg.account)) out.push(`account ${p.account} is not the configured owner wallet LEEWAY_SP_ACCOUNT=${cfg.account}`);
+  if (!cfg.account) out.push('LEEWAY_SP_ACCOUNT (the owner wallet) is not set');
+  if (spender && !isAddressEqual(p.spender, spender)) out.push(`spender ${p.spender} is not this agent (${spender})`);
+  if (!isAddressEqual(p.token, cfg.tokenAddress)) out.push(`token ${p.token} is not ${cfg.token} on ${cfg.chain} (${cfg.tokenAddress})`);
+  if (p.period !== cfg.period) out.push(`period ${p.period}s is not LEEWAY_SP_PERIOD=${cfg.period}s`);
+  if (p.start % UTC_DAY !== 0) out.push(`start ${p.start} is not a UTC midnight`);
+  if (p.end - p.start !== Math.round(cfg.days * UTC_DAY)) out.push(`end - start is ${(p.end - p.start) / UTC_DAY} days, not LEEWAY_SP_DAYS=${cfg.days}`);
+  if (policy && p.allowance > allowanceCap(policy, cfg.decimals)) out.push(`allowance ${formatUnits(p.allowance, cfg.decimals)} ${cfg.token} is above min(daily limit, hard cap) = ${formatUnits(allowanceCap(policy, cfg.decimals), cfg.decimals)}`);
+  if (p.extraData !== '0x') out.push('extraData must be empty (no SpendRouter yet)');
+  return out;
+}
+
+/**
+ * Verifies the owner's EIP-712 signature over the permission.
+ *   1. ECDSA recovery (an EOA account; also how tests run offline)
+ *   2. with a client: viem verifyTypedData, which checks ERC-1271 for a deployed smart wallet and
+ *      ERC-6492 for one that is not deployed yet (passkey owners of a Coinbase Smart Wallet / Base Account)
+ *   3. with a client: an eth_call of approveWithSignature from the spender, the manager's own verdict
+ * Returns { valid, method, reason? }. Without a client only (1) can succeed: a smart-wallet signature is
+ * never accepted unverified.
+ */
+export async function verifyPermissionSignature({ permission: p, chainId, signature, client = null }) {
+  if (!/^0x([0-9a-fA-F]{2})+$/.test(String(signature || ''))) return { valid: false, reason: 'signature must be 0x-prefixed hex' };
+  const td = typedData(p, chainId);
+  if (signature.length === 132) {
+    try { if (isAddressEqual(await recoverTypedDataAddress({ ...td, signature }), p.account)) return { valid: true, method: 'ecdsa' }; } catch { /* not a plain ECDSA signature */ }
+  }
+  if (!client) return { valid: false, reason: 'not an ECDSA signature of the account; a smart-wallet signature needs an RPC to verify (ERC-1271 / ERC-6492)' };
+  let ok1271 = false;
+  try { ok1271 = await client.verifyTypedData({ address: p.account, ...td, signature }); } catch (e) { return { valid: false, reason: `could not verify on chain: ${String(e.shortMessage || e.message).split('\n')[0]}` }; }
+  if (!ok1271) return { valid: false, reason: 'the account does not accept this signature for this permission (wrong signer or different parameters)' };
+  try {
+    const { result } = await client.simulateContract({ address: SPEND_PERMISSION_MANAGER, abi: MANAGER_ABI, functionName: 'approveWithSignature', args: [p, signature], account: p.spender });
+    if (result !== true) return { valid: false, reason: 'the manager would not approve it (approveWithSignature returned false: revoked?)' };
+  } catch (e) { return { valid: false, reason: `the manager rejects it: ${decodeManagerError(e)?.name ?? String(e.shortMessage || e.message).split('\n')[0]}` }; }
+  return { valid: true, method: 'erc1271/erc6492 + approveWithSignature dry run' };
+}
+
+/* ---------- permission store (current permission + an optional pre-signed renewal) ---------- */
+const jsonText = (v) => JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? x.toString() : x), 2) + '\n';
+export function writeStore(file, store) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, jsonText(store));
+  fs.renameSync(tmp, file);
+}
+/**
+ * Loads the store and picks the permission in force at `now` (unix seconds): when the current one has
+ * ended and a renewal was signed for later, the renewal takes over. Returns null when there is no file.
+ */
+export function loadStore(file, now = Date.now() / 1000) {
+  if (!fs.existsSync(file)) return null;
+  const s = loadPermission(file);
+  if (s.next && now >= s.permission.end && now >= s.next.permission.start) return { chain: s.chain, permission: s.next.permission, signature: s.next.signature, next: null, promoted: true, raw: s.raw };
+  return { chain: s.chain, permission: s.permission, signature: s.signature, next: s.next, promoted: false, raw: s.raw };
+}
+
+/**
+ * Owner-only: checks a signature pasted back from the signing page (or any wallet) and stores it.
+ * The permission must match the configuration and the signature must verify; otherwise nothing is written.
+ */
+export async function storeSignature({ file, signature, client, cfg, spender, policy }) {
+  if (!fs.existsSync(file)) throw new Error(`no permission file at ${file}. Run: leeway-mcp onchain-limits init`);
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const chainId = SP_CHAINS[raw.chain || cfg.chain].id;
+  const slots = [['permission', raw.permission], ['next', raw.next?.permission]].filter(([, x]) => x);
+  let lastWhy = 'no permission in the file';
+  for (const [slot, pj] of slots) {
+    const p = buildPermission(pj);
+    const v = await verifyPermissionSignature({ permission: p, chainId, signature, client });
+    if (!v.valid) { lastWhy = v.reason; continue; }
+    const problems = checkPermissionConfig(p, { cfg, spender, policy });
+    if (problems.length) throw new Error(`the signature is valid, but the permission does not match the configuration: ${problems.join('; ')}`);
+    const meta = { signature, signatureMethod: v.method, signatureCheckedAt: new Date().toISOString() };
+    if (slot === 'permission') Object.assign(raw, meta); else Object.assign(raw.next, meta);
+    writeStore(file, raw);
+    return { slot, hash: permissionHash(p, chainId), method: v.method };
+  }
+  throw new Error(`signature rejected: ${lastWhy}`);
+}
+
+/* ---------- owner links and calls ---------- */
+/** URL of the static signing page with the whole permission in the fragment (never sent to a server). */
+export function permitLink(p, cfg, action = 'sign') {
+  const q = new URLSearchParams({
+    v: '1', action, chainId: String(cfg.chainId), account: p.account, spender: p.spender, token: p.token,
+    allowance: p.allowance.toString(), period: String(p.period), start: String(p.start), end: String(p.end),
+    salt: p.salt.toString(), extraData: p.extraData, symbol: cfg.token, decimals: String(cfg.decimals), hash: permissionHash(p, cfg.chainId),
+  });
+  return `${cfg.permitUrl}#${q.toString()}`;
+}
+/** What the owner sends to revoke: from a smart wallet UI (to = manager), or as the EOA owner of the wallet (to = account). */
+export const ownerRevokeCalls = (p) => ({
+  wallet_call: { from: p.account, to: SPEND_PERMISSION_MANAGER, value: '0x0', data: encodeFunctionData({ abi: MANAGER_ABI, functionName: 'revoke', args: [p] }) },
+  eoa_owner_tx: buildOwnerRevokeCall(p),
+});
+
+/* ---------- periods, renewal, reconciliation ---------- */
+/** Expiry and the renewal reminder. `due` once fewer than renewHours are left. */
+export function renewalInfo(p, now, cfg) {
+  const left = p.end - Math.floor(now);
+  return { end: p.end, secondsLeft: Math.max(0, left), expired: left <= 0, due: left <= cfg.renewHours * 3600, notStarted: now < p.start };
+}
+
+/**
+ * On-chain spend in the current period vs what the ledger recorded as pulled under this permission in
+ * the same window. A positive diff means something spent through the permission outside Leeway
+ * (a leaked agent key), or a pull whose payment failed (EOA mode, see execute.js).
+ */
+export function reconcile(status, entries, hash) {
+  if (!status?.period) return null;
+  const { start, end, spend } = status.period;
+  const ledger = entries.filter((e) => e.funding?.permission === hash && e.funding?.pulled != null)
+    .filter((e) => { const t = Date.parse(e.at) / 1000; return t >= start && t < end; })
+    .reduce((a, e) => a + BigInt(e.funding.pulled), 0n);
+  return { periodStart: start, periodEnd: end, onchain: BigInt(spend), ledger, diff: BigInt(spend) - ledger, ok: BigInt(spend) === ledger };
+}
+
+const when = (t) => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+const dur = (s) => (s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h` : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.max(0, Math.floor(s / 60))}m`);
+const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+/**
+ * One summary for the CLI, doctor, the dashboard and Telegram: plain data plus short text lines and
+ * warnings. `status` may be null when the chain could not be read (`error` says why).
+ */
+export function summarize({ cfg, store, status, error = null, recon = null, now = Date.now() / 1000 }) {
+  if (!store) return { state: 'missing', ok: false, lines: ['no permission yet: run `leeway-mcp onchain-limits init`'], warnings: ['no on-chain permission yet: USDC spends go to owner approval'] };
+  const p = store.permission;
+  const amt = (u) => `${formatUnits(u, cfg.decimals)} ${cfg.token}`;
+  const r = renewalInfo(p, now, cfg);
+  const pendingSig = Boolean(store.signature) && status && !status.approved && !status.revoked && !r.expired;
+  const out = {
+    state: error ? 'unknown' : status?.ok ? 'active' : r.expired ? 'expired' : status?.revoked ? 'revoked' : pendingSig ? 'signed' : !status?.approved ? 'unsigned' : 'not_ready',
+    ok: Boolean(status?.ok), chain: cfg.chain, account: p.account, spender: p.spender, token: cfg.token,
+    allowance: formatUnits(p.allowance, cfg.decimals), periodSeconds: p.period, start: p.start, end: p.end,
+    approved: status?.approved ?? null, revoked: status?.revoked ?? null, managerIsOwner: status?.managerIsOwner ?? null, hashMatches: status?.hashMatches ?? null,
+    signatureStored: Boolean(store.signature), hash: status?.hash ?? null,
+    periodStart: status?.period?.start ?? null, periodEnd: status?.period?.end ?? null,
+    spent: status?.period ? formatUnits(status.period.spend, cfg.decimals) : null, remaining: status?.period ? formatUnits(status.remaining, cfg.decimals) : null,
+    spendable: status?.period ? formatUnits(status.spendable, cfg.decimals) : null,
+    exposure: status?.exposure ? formatUnits(status.exposure.total, cfg.decimals) : null,
+    expiresIn: r.secondsLeft, renewalDue: r.due && !r.expired, expired: r.expired, nextSigned: Boolean(store.next?.signature),
+    reconcile: recon && { onchain: formatUnits(recon.onchain, cfg.decimals), ledger: formatUnits(recon.ledger, cfg.decimals), diff: formatUnits(recon.diff, cfg.decimals), ok: recon.ok },
+    reason: error ? `could not read the chain: ${error}` : status?.ok ? null : pendingSig ? 'signed by the owner, registered on chain with the first spend' : status?.reason ?? null,
+  };
+  const lines = [
+    `${amt(p.allowance)} per ${p.period === 86400 ? 'day' : `${p.period}s`} from ${short(p.account)} to agent ${short(p.spender)} on ${cfg.chain}`,
+    status?.period ? `this period: ${amt(status.period.spend)} spent, ${amt(status.remaining)} left, resets ${when(status.period.end)} (in ${dur(status.period.end - now)})` : null,
+    `expires ${when(p.end)} (${r.expired ? 'expired' : `in ${dur(r.secondsLeft)}`})${store.next?.signature ? ', renewal signed' : ''}`,
+    status?.exposure ? `worst case if the agent key leaks and nobody revokes: ${amt(status.exposure.total)}` : null,
+    recon ? `ledger vs chain this period: ${recon.ok ? 'match' : `MISMATCH, chain ${amt(recon.onchain)} vs ledger ${amt(recon.ledger)}`}` : null,
+    out.reason ? `${status?.ok ? '' : pendingSig ? 'note: ' : 'not usable: '}${out.reason}` : null,
+  ].filter(Boolean);
+  const warnings = [];
+  if (error) warnings.push(`on-chain permission status unknown (${error}): USDC spends go to owner approval`);
+  else if (!status?.ok && !pendingSig) warnings.push(`on-chain permission not usable: ${out.reason}`);
+  if (out.renewalDue && !store.next?.signature) warnings.push(`permission expires in ${dur(r.secondsLeft)}: renew with \`leeway-mcp onchain-limits renew\``);
+  if (recon && !recon.ok) warnings.push(`on-chain spend this period (${amt(recon.onchain)}) differs from the ledger (${amt(recon.ledger)}): something spent outside Leeway, or a payment failed after the pull. Check the agent key; revoke if unsure`);
+  return { ...out, lines, warnings };
+}
+
+/** ERC-20 transfer call (USDC payments and moving pulled funds to the x402 payer). */
+export const buildTransferCall = (token, to, value) => call(getAddress(token), encodeFunctionData({ abi: parseAbi(['function transfer(address to, uint256 value) returns (bool)']), functionName: 'transfer', args: [getAddress(to), BigInt(value)] }));
+/** Decodes an ERC-20 transfer(to, value) calldata, or null. */
+export function decodeTransfer(data) {
+  const d = String(data || '').toLowerCase();
+  if (!d.startsWith('0xa9059cbb') || d.length !== 138) return null;
+  return { to: getAddress('0x' + d.slice(34, 74)), value: BigInt('0x' + d.slice(74, 138)) };
 }

@@ -14,6 +14,10 @@ import { ownerKeyConfigured, ownerKeyFile } from './owner.js';
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 const mask = (s) => (s ? `${String(s).slice(0, 4)}…` : '(unset)');
 const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
+// 0.8 on-chain limits: extra doctor rows and a dashboard card, only when LEEWAY_ONCHAIN_LIMITS is on
+// (the module is loaded lazily, so with the flag off nothing here changes)
+const olOn = (env) => !['', 'off', 'false', '0'].includes(String(env.LEEWAY_ONCHAIN_LIMITS ?? 'off').trim().toLowerCase());
+const olSummary = async (env) => (await (await import('./onchainFunding.js')).defaultFunding(env)).summary();
 const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`timed out after ${ms / 1000}s`)), ms).unref())]);
 
 /* ---------------- doctor ---------------- */
@@ -123,6 +127,18 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     } catch { bad('approvals store', `${approvalsFile} is not valid JSON`, 'move the file away; a new one is created on the next request'); }
   }
 
+  // on-chain limits (0.8): permission state, allowance left, reset, expiry and renewal, ledger vs chain
+  if (olOn(env)) {
+    try {
+      const s = await within(olSummary(env), 20000);
+      const detail = s.lines.join(' · ');
+      if (s.ok || s.state === 'signed') ok('on-chain limits', detail);
+      else warn('on-chain limits', detail, s.state === 'missing' || s.state === 'unsigned' ? 'run `leeway-mcp onchain-limits init`, sign the link in your wallet, then `onchain-limits store-signature <sig>`' : s.state === 'expired' || s.state === 'revoked' ? 'run `leeway-mcp onchain-limits init --force` and sign the new permission' : 'see `leeway-mcp onchain-limits status`');
+      if (s.renewalDue && !s.nextSigned) warn('on-chain renewal', `permission expires in ${Math.round(s.expiresIn / 3600)}h`, 'run `leeway-mcp onchain-limits renew` and sign the link');
+      if (s.reconcile && !s.reconcile.ok) bad('on-chain vs ledger', `this period the chain shows ${s.reconcile.onchain} ${s.token} pulled, the ledger ${s.reconcile.ledger}`, 'something spent through the permission outside Leeway, or a payment failed after its pull (EOA mode). If you did not expect it, revoke: `leeway-mcp onchain-limits revoke`');
+    } catch (e) { bad('on-chain limits', e.message, 'fix LEEWAY_ONCHAIN_LIMITS / LEEWAY_SP_* (see docs/ONCHAIN_LIMITS.md) or check the RPC'); }
+  }
+
   // who can approve: without an owner key, anything running as this OS user can
   if (ownerKeyConfigured()) ok('owner key', `approvals and grants must be signed (${env.LEEWAY_OWNER_PUBKEY ? 'pinned by LEEWAY_OWNER_PUBKEY' : ownerKeyFile}); the admin endpoint can only deny`);
   else warn('owner key', 'NONE: any process running as this OS user (an agent with a shell) can approve its own requests through the CLI, the admin endpoint or approvals.json', 'run `leeway-mcp owner-key init` in a terminal, then set LEEWAY_OWNER_PUBKEY to the printed key');
@@ -189,6 +205,7 @@ async function dashboardData(version) {
     },
     policy: { requireApproval: p.requireApproval, allowlist: p.allowlist.length, denylist: p.denylist.length },
     grants: typeof ledger.listGrants === 'function' ? await ledger.listGrants() : null,
+    ...(olOn(process.env) && { onchain: await within(olSummary(process.env), 15000).catch((e) => ({ state: 'error', ok: false, lines: [], warnings: [e.message] })) }),
   };
 }
 
@@ -204,9 +221,15 @@ export async function serveDashboard(req, res, url, ownerToken, version) {
   const nonce = crypto.randomBytes(16).toString('base64');
   const html = (code, body) => send(code, 'text/html; charset=utf-8', body.replaceAll('__NONCE__', nonce), { 'Content-Security-Policy': csp(nonce) });
   if (!given || !sameToken(given, ownerToken)) return page ? html(401, LOGIN) : send(401, 'application/json', '{"error":"owner token required"}', { 'WWW-Authenticate': 'Bearer' });
-  if (page) return html(200, PAGE);
+  if (page) return html(200, PAGE.replace('/*ONCHAIN_CARD*/', olOn(process.env) ? ONCHAIN_CARD : ''));
   return json(200, await dashboardData(version));
 }
+
+// Dashboard card for the on-chain limit, spliced into PAGE only when the flag is on.
+const ONCHAIN_CARD = "if(d.onchain){var O=d.onchain,t=function(x){return x?new Date(x*1000).toISOString().slice(0,16).replace('T',' ')+' UTC':'–'};"
+  + "out+=card('On-chain limit'+(O.chain?' · '+O.chain:''),(O.remaining!=null?'<div class=\"big '+(O.ok||O.state==='signed'?'ok':'bad')+'\">'+esc(O.remaining)+' <small>'+esc(O.token)+' left of '+esc(O.allowance)+'</small></div>'+bar(Number(O.spent),Number(O.allowance)):'<div class=\"big bad\">'+esc(O.state)+'</div>')"
+  + "+'<div class=\"kv\"><span>state</span><span>'+esc(O.state)+'</span><span>period resets</span><span>'+esc(t(O.periodEnd))+'</span><span>expires</span><span>'+esc(t(O.end))+(O.renewalDue?' · renew':'')+'</span><span>ledger vs chain</span><span>'+(O.reconcile?(O.reconcile.ok?'match':'MISMATCH'):'–')+'</span>'+(O.exposure!=null?'<span>worst case</span><span>'+esc(O.exposure)+' '+esc(O.token)+'</span>':'')+'</div>'"
+  + "+(O.warnings||[]).map(function(w){return '<div class=\"bad gap\">'+esc(w)+'</div>'}).join(''))}";
 
 /* The pages are self-contained: inline CSS and JS (nonce-allowed by the CSP), no fonts, images or
    scripts from anywhere else, so the console works offline. */
@@ -288,7 +311,7 @@ out+=card('Today · '+T.day,'<div class="big">'+usd(T.spentUsd)+' <small>of '+us
 out+=card('Velocity · last hour',meter('spends',V.transactions,V.maxTransactions)+meter('micro-payments',V.microPayments,V.maxMicroPayments));
 out+=card('Ledger integrity','<div class="big '+(L.ok?'ok':'bad')+'">'+(L.ok?'intact':'broken')+'</div><div class="kv"><span>entries</span><span>'+L.entries+'</span><span>head</span><span>'+esc(L.head)+'…</span>'+(L.ok?'':'<span>first bad seq</span><span class="bad">'+esc(L.firstBadSeq)+'</span><span>why</span><span class="bad">'+esc(L.error)+'</span>')+'</div><div class="mono dim gap">'+esc(L.file)+'</div>');
 out+=card('Wallet',(W.address?'<div class="mono">'+esc(W.address)+'</div>':'<div class="empty">'+(W.owner?'smart account address unresolved':'no wallet: read-only mode')+'</div>')+'<div class="kv"><span>mode</span><span>'+esc(W.mode)+'</span>'+(W.owner?'<span>owner</span><span>'+esc(short(W.owner))+'</span>':'')+'<span>execution</span><span>'+(W.execution?'on':'off')+'</span></div><p>'+(W.chains.length?W.chains.map(function(c){return '<span class="pill '+(c.testnet?'':'red')+'">'+esc(c.name)+(c.testnet?'':' · mainnet')+'</span>'}).join(' '):'<span class="empty">no chains</span>')+'</p>');
-out+=card('Spend · last '+d.history.length+' days',hist(d.history,T.limitUsd),'wide');
+/*ONCHAIN_CARD*/out+=card('Spend · last '+d.history.length+' days',hist(d.history,T.limitUsd),'wide');
 out+=card('Counterparties · today',d.counterparties.length?d.counterparties.map(function(c){return meter(short(c.counterparty),c.spentUsd,c.limitUsd,usd)}).join(''):'<div class="empty">no spends today, no budgets set</div>');
 if(d.grants){out+=card('Spend grants',d.grants.length?d.grants.map(function(g){var max=g.maxUsdTotal!=null?g.maxUsdTotal:(g.maxUsd!=null?g.maxUsd:g.limitUsd);var ex=g.expiresAt||g.expires_at;return meter(short(g.counterparty||g.scope||g.id),g.spentUsd!=null?g.spentUsd:(g.usedUsd||0),max,usd)+'<div class="empty">'+esc(g.id||'')+(ex?' · expires '+esc(ago(ex)):'')+'</div>'}).join(''):'<div class="empty">no active grants</div>')}
 out+=card('Pending approvals',approvals(d.approvals.pending,true),'wide');

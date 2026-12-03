@@ -196,7 +196,28 @@ export function createServer() {
 
   registerEquityTools(server);
   registerExecutionTools(server);
+  if (OL_ON) registerOnchainLimitTools(server);
   return server;
+}
+
+/* ---------------- 0.8 on-chain limits: two extra tools, only with LEEWAY_ONCHAIN_LIMITS on ---------------- */
+const OL_ON = !['', 'off', 'false', '0'].includes(String(process.env.LEEWAY_ONCHAIN_LIMITS ?? 'off').trim().toLowerCase());
+let olFunding = null;
+const funding = () => (olFunding ??= import('./onchainFunding.js').then((m) => m.defaultFunding()));
+function registerOnchainLimitTools(server) {
+  server.registerTool('onchain_limits', {
+    title: 'On-chain spend limit',
+    description: 'Status of the owner-signed on-chain spend permission (Coinbase SpendPermissionManager) that funds USDC spends: state, allowance per period, spent and left this period, when it resets, expiry and renewal, worst case if the agent key leaked, and whether the ledger matches the chain. USDC spends above what is left go to owner approval; the agent cannot raise the allowance. Read-only.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  }, safe(async () => (await funding()).summary()));
+
+  server.registerTool('revoke_onchain_permission', {
+    title: 'Revoke my on-chain permission',
+    description: 'Kill switch: the agent gives up its on-chain spend permission for good (SpendPermissionManager.revokeAsSpender). Moves no funds, costs gas. Use it if you believe the agent key or this machine is compromised, or when the owner asks. Only the owner can create a new permission.',
+    inputSchema: { confirm: z.literal(true).describe('Must be true') },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  }, safe(async () => (await funding()).revokeSelf()));
 }
 
 /* ---------------- execution (phase 3): the only tools that can move funds ---------------- */

@@ -1,7 +1,7 @@
 // Execution: the only code path that signs. Every action runs the same gate:
 //   1. simulate on live state   2. policy decision   3. human approval when asked
 //   4. sign + broadcast         5. record the spend in the ledger
-import { simulateTx, swapQuote, NATIVE } from './onchain.js';
+import { simulateTx, swapQuote, resolveToken, parseUnits, NATIVE } from './onchain.js';
 import { assertCanExecute, publicClient, agentAddress, sendCalls, accountMode } from './wallet.js';
 import { findTokenized, equityGuard } from './equities.js';
 import { createApproval, consume } from './approvals.js';
@@ -12,6 +12,21 @@ import { CHAINS } from './data.js';
 import { randomBytes } from 'node:crypto';
 
 const lc = (s) => String(s).toLowerCase();
+
+// 0.8 on-chain limits (LEEWAY_ONCHAIN_LIMITS=spend-permissions). With the flag off, onchain() is null and
+// every path below is exactly the 0.7 one; the module is not even loaded. With it on, USDC spends on the
+// permission's chain are funded by the owner's spend permission or routed to owner approval
+// (src/onchainFunding.js). `ctx.onchainFunding` lets tests inject a planner (only when the flag is on).
+const OL_FLAG = String(process.env.LEEWAY_ONCHAIN_LIMITS ?? 'off').trim().toLowerCase();
+const OL_ON = !['', 'off', 'false', '0'].includes(OL_FLAG);
+let olDefault = null;
+async function onchain(ctx) {
+  if (!OL_ON) return null;
+  if (ctx.onchainFunding) return ctx.onchainFunding;
+  olDefault ??= import('./onchainFunding.js').then((m) => m.defaultFunding());
+  return olDefault;
+}
+const olBlocked = (ol, f) => ({ status: 'blocked', reason: `on-chain limits: ${f.reason}`, onchain: ol.view(f), next: 'LEEWAY_SP_FALLBACK=block: spends the on-chain permission does not cover are refused. The owner can pay directly.' });
 const howToApprove = (id) => [
   telegramEnabled ? 'tap Approve in the Telegram message' : null,
   webhookEnabled() ? 'use the approval notification (webhook)' : null,
@@ -59,6 +74,8 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   assertCanExecute(chain);
   const from = await agentAddress(chain);
   const params = { kind: 'tx', chain, to: lc(to), data: lc(data || '0x'), value: valueWei.toString() };
+  const ol = await onchain(ctx);
+  if (ol) return executeTxFunded(ctx, ol, { chain, from, to, data, valueWei, approvalId, params });
   const sim = await simulateTx(ctx, { chain, from, to, data, valueWei });
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { status: 'blocked', reason: sim.verdict, simulation: sim };
   const summary = `${sim.method} → ${to} on ${chain}` + (sim.value_out_usd ? `, sends $${sim.value_out_usd}` : '');
@@ -69,6 +86,63 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   try { [sent] = await sendCalls(chain, [{ to, data, valueWei }]); } catch (e) { releaseClaim(g.claim); throw e; }
   if (sim.value_out_usd) record({ valueUsd: sim.value_out_usd, counterparty: sim.policy?.counterparty || lc(to), memo: `tx ${sent.hash || sent.user_op_hash} on ${chain}`, grant: g.grant, claim: g.claim });
   return { status: 'sent', ...sent, from, account_mode: accountMode, asset_changes: sim.asset_changes, value_usd: sim.value_out_usd, approved_by: g.approvedBy ?? 'policy' };
+}
+
+/** USDC transfer(to, value) on the permission's chain -> the pull it needs; anything else -> null (0.7 path). */
+function transferOf(ol, chain, to, data, valueWei) {
+  if (valueWei !== 0n || !ol.covers(chain, to)) return null;
+  const d = String(data || '').toLowerCase();
+  if (!d.startsWith('0xa9059cbb') || d.length !== 138) return null;
+  return { recipient: '0x' + d.slice(34, 74), amount: BigInt('0x' + d.slice(74, 138)) };
+}
+
+/**
+ * send_transaction with on-chain limits on. Same gate as executeTx; a USDC transfer is funded by the
+ * permission ([approveWithSignature?, spend, transfer], simulated together first) or goes to the owner.
+ */
+async function executeTxFunded(ctx, ol, { chain, from, to, data, valueWei, approvalId, params }) {
+  const t = transferOf(ol, chain, to, data, valueWei);
+  let f = t ? await ol.plan({ chain, token: to, amount: t.amount, spender: from }) : null;
+  if (t && lc(t.recipient) === lc(f?.account || f?.permission?.account || '')) f = null; // paying the owner back: never funded by the owner's permission
+  if (f?.route === 'block') return olBlocked(ol, f);
+  const funded = f?.route === 'permission';
+  const sim = await simulateTx(ctx, { chain, from, to, data, valueWei, ...(funded && { preCalls: f.calls, funding: ol.simFunding(f) }) });
+  // not covered and the agent wallet cannot pay it yet: still ask the owner (approving never signs an unsimulated
+  // call: the approved retry is simulated again and blocked if it would still revert)
+  const askAnyway = f?.route === 'approval' && sim.verdict === 'WILL_REVERT' && !approvalId;
+  if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict) && !askAnyway) return { status: 'blocked', reason: sim.verdict, simulation: sim, ...(f && { onchain: ol.view(f) }) };
+  let policy = sim.policy, valueUsd = sim.value_out_usd;
+  if (f?.route === 'approval') ({ policy, valueUsd } = ol.fallbackPolicy(ctx, f, { policy, valueUsd, recipient: to, parties: [t.recipient], reverted: sim.status === 'reverted' }));
+  const summary = `${sim.method} → ${to} on ${chain}` + (valueUsd ? `, sends $${valueUsd}` : '') + (funded ? ', from your wallet via the on-chain permission' : '');
+  const g = await gate({ kind: 'tx', params, summary, valueUsd, policy, verdict: sim.verdict, approvalId, details: { ...simDetails(sim), ...(f && { onchain: ol.note(f) }) }, grantable: params.data === '0x' && !f });
+  if (!g.ok) return { ...g.out, simulation: sim, ...(f && { onchain: ol.view(f) }) };
+  let calls = [{ to, data, valueWei }];
+  if (funded) {
+    const again = await ol.recheck(f, from);
+    if (!again.ok) { releaseClaim(g.claim); return { status: 'blocked', reason: `on-chain allowance changed before sending: ${again.reason}`, onchain: ol.view(f), next: 'Nothing was sent. Call again without approval_id: the spend will be routed to the owner.' }; }
+    calls = [...again.plan.calls, ...calls];
+  }
+  let results;
+  try { results = await ol.send(chain, calls); } catch (e) { releaseClaim(g.claim); throw e; }
+  const done = settle(results, calls, funded ? f.calls.length : 0);
+  if (!done.ok) { releaseClaim(g.claim); return { status: 'failed', ...done.out, ...(f && { onchain: ol.view(f) }) }; }
+  const sent = done.last;
+  if (valueUsd) record({ valueUsd, counterparty: policy?.counterparty || lc(to), memo: `tx ${sent.hash || sent.user_op_hash} on ${chain}${funded ? ' (spend permission)' : ''}`, grant: g.grant, claim: g.claim, ...(funded && { funding: ol.ledgerMeta(f) }) });
+  return { status: 'sent', ...sent, from, account_mode: accountMode, asset_changes: sim.asset_changes, value_usd: valueUsd, approved_by: g.approvedBy ?? 'policy', ...(f && { onchain: ol.view(f) }), ...(results.length > 1 && { steps: results }) };
+}
+
+/**
+ * Outcome of a funded batch. Smart mode: one atomic UserOperation, so a revert changed nothing. EOA mode:
+ * one transaction per call, stopping at the first that did not confirm. If the pull confirmed and the payment
+ * did not, the pulled USDC stays in the agent wallet (reported as pulled_unspent; reconciliation shows it).
+ */
+function settle(results, calls, pulls) {
+  const last = results.at(-1);
+  if (accountMode === 'smart') return last.onchain_status === 'reverted' ? { ok: false, out: { step: 'batch', result: last, note: 'the user operation reverted as a whole: nothing changed, nothing was pulled' } } : { ok: true, last };
+  if (results.length === calls.length && last.onchain_status !== 'reverted') return { ok: true, last };
+  const failedAt = results.length - 1;
+  const pulled = pulls > 0 && failedAt >= pulls;
+  return { ok: false, out: { step: failedAt < pulls ? 'pull' : 'payment', results, ...(pulled && { pulled_unspent: true }), note: pulled ? 'EOA mode is not atomic: the USDC was pulled from the owner wallet but the payment did not confirm. It is in the agent wallet; nothing was paid' : 'the pull did not confirm: nothing was paid' } };
 }
 
 /**
@@ -82,11 +156,21 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   assertCanExecute(chain);
   const sender = await agentAddress(chain);
   const params = { kind: 'swap', chain, sell: lc(sell), buy: lc(buy), amount: String(amount), slippageBps };
-  const q = await swapQuote(ctx, { chain, sell, buy, amount, slippageBps, sender });
-  if (q.verdict === 'DO_NOT_SWAP' || q.simulation?.status !== 'success') {
+  // on-chain limits: selling USDC on the permission's chain pulls it from the owner first (same batch)
+  const ol = await onchain(ctx);
+  let f = null;
+  if (ol) {
+    const tin = await resolveToken(ctx, chain, sell);
+    f = tin.native ? null : await ol.plan({ chain, token: tin.address, amount: parseUnits(amount, tin.decimals), spender: sender });
+    if (f?.route === 'block') return olBlocked(ol, f);
+  }
+  const funded = f?.route === 'permission';
+  const q = await swapQuote(ctx, { chain, sell, buy, amount, slippageBps, sender, ...(funded && { fundingCalls: f.calls, funding: ol.simFunding(f) }) });
+  const askAnyway = f?.route === 'approval' && !approvalId && q.simulation?.status === 'reverted' && q.checks.filter((c) => c.status === 'fail').every((c) => c.check === 'simulation');
+  if ((q.verdict === 'DO_NOT_SWAP' || q.simulation?.status !== 'success') && !askAnyway) {
     const sim = q.simulation;
     const reason = sim?.status === 'reverted' ? `simulation reverts: ${sim.revert_reason}${sim.hint ? ` (${sim.hint})` : ''}` : sim?.note || q.verdict;
-    return { status: 'blocked', reason, plan: q.plan, quote: q };
+    return { status: 'blocked', reason, plan: q.plan, quote: q, ...(f && { onchain: ol.view(f) }) };
   }
   // buying a tokenized share: equity guardrails on top of the normal policy
   let policy = q.policy, equity = null;
@@ -100,6 +184,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
       policy = { ...policy, decision: 'needs_approval', reasons: [...policy.reasons, ...equity.checks.filter((c) => c.status === 'warn').map((c) => c.detail)] };
     }
   }
+  if (ol) return executeSwapFunded(ctx, ol, f, { chain, sell, buy, amount, slippageBps, sender, approvalId, params, q, policy, equity, stock });
   const steps = q.plan?.length > 1 ? `approve exactly ${q.plan[0].amount} ${q.plan[0].symbol}, then swap` : 'swap';
   const g = await gate({ kind: 'swap', params, summary: `Swap ${amount} ${q.sell.symbol} → ≥${q.buy.min_out} ${q.buy.symbol} on ${chain} via ${q.route.aggregator} (${steps}${accountMode === 'smart' ? ', atomic' : ''})`, valueUsd: q.value_in_usd, policy, verdict: q.verdict === 'REVIEW' ? 'REVIEW' : 'OK', approvalId, details: simDetails(q.simulation, `${q.verdict}${q.token_risk ? `, token risk ${q.token_risk.risk_score}/100` : ''}`), grantable: !stock });
   if (!g.ok) return { ...g.out, plan: q.plan, ...(equity && { equity }), quote: q };
@@ -121,6 +206,42 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   if (last.onchain_status === 'reverted') return { status: 'failed', step: 'swap', result: last, ...(accountMode === 'eoa' && calls.length > 1 && { note: 'the swap reverted after the exact approve was mined; that allowance only covers this amount' }), ...(accountMode === 'smart' && { note: 'the user operation reverted as a whole: nothing changed' }) };
   record({ valueUsd: q.value_in_usd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap ${last.hash || last.user_op_hash} on ${chain}`, grant: g.grant, claim: g.claim });
   return { status: 'sent', ...last, ...(results.length > 1 && { approve: results[0] }), account_mode: accountMode, plan: fresh.plan, sold: q.sell, bought_min: q.buy.min_out, symbol: q.buy.symbol, ...(equity && { equity }), approved_by: g.approvedBy ?? 'policy' };
+}
+
+/**
+ * execute_swap with on-chain limits on, after the quote and the equity guardrails. Selling USDC covered by
+ * the permission: [approveWithSignature?, spend, approve exact?, swap], simulated together, one atomic
+ * UserOperation in smart mode. Not covered: owner approval, then the 0.7 swap from the agent wallet.
+ */
+async function executeSwapFunded(ctx, ol, f, { chain, sell, buy, amount, slippageBps, sender, approvalId, params, q, policy, equity, stock }) {
+  const funded = f?.route === 'permission';
+  let valueUsd = q.value_in_usd;
+  if (f?.route === 'approval') ({ policy, valueUsd } = ol.fallbackPolicy(ctx, f, { policy, valueUsd, merchant: 'kyberswap' }));
+  const steps = (funded ? `pull ${amount} ${q.sell.symbol} from your wallet via the on-chain permission, ` : '') + (q.plan?.length > 1 ? `approve exactly ${q.plan[0].amount} ${q.plan[0].symbol}, then swap` : 'swap');
+  const g = await gate({ kind: 'swap', params, summary: `Swap ${amount} ${q.sell.symbol} → ≥${q.buy.min_out} ${q.buy.symbol} on ${chain} via ${q.route.aggregator} (${steps}${accountMode === 'smart' ? ', atomic' : ''})`, valueUsd, policy, verdict: q.verdict === 'REVIEW' ? 'REVIEW' : 'OK', approvalId, details: { ...simDetails(q.simulation, `${q.verdict}${q.token_risk ? `, token risk ${q.token_risk.risk_score}/100` : ''}`), ...(f && { onchain: ol.note(f) }) }, grantable: !stock && !f });
+  if (!g.ok) return { ...g.out, plan: q.plan, ...(equity && { equity }), quote: q, ...(f && { onchain: ol.view(f) }) };
+  let pull = [];
+  if (funded) {
+    const again = await ol.recheck(f, sender);
+    if (!again.ok) { releaseClaim(g.claim); return { status: 'blocked', reason: `on-chain allowance changed before sending: ${again.reason}`, onchain: ol.view(f), next: 'Nothing was sent. Call again without approval_id: the swap will be routed to the owner.' }; }
+    pull = again.plan.calls;
+  }
+  // rebuild right before sending so the route is fresh; min_out still protects the trade
+  const fresh = await swapQuote(ctx, { chain, sell, buy, amount, slippageBps, sender, includeTx: true, ...(funded && { fundingCalls: pull, funding: ol.simFunding(f) }) }).catch((e) => { releaseClaim(g.claim); throw e; });
+  const tx = fresh.simulation?.status === 'success' && !fresh.simulation.granted_allowances?.length ? fresh.tx : null;
+  if (!tx) { releaseClaim(g.claim); return { status: 'blocked', reason: 'could not rebuild a route that simulates cleanly', plan: fresh.plan, quote: fresh, ...(f && { onchain: ol.view(f) }) }; }
+  const calls = [
+    ...pull,
+    ...(fresh.approve_tx ? [{ to: fresh.approve_tx.to, data: fresh.approve_tx.data, valueWei: 0n }] : []),
+    { to: tx.to, data: tx.data, valueWei: BigInt(tx.value) },
+  ];
+  let results;
+  try { results = await ol.send(chain, calls); } catch (e) { releaseClaim(g.claim); throw e; }
+  const done = settle(results, calls, pull.length);
+  if (!done.ok) { releaseClaim(g.claim); return { status: 'failed', ...done.out, ...(f && { onchain: ol.view(f) }) }; }
+  const last = done.last;
+  record({ valueUsd: q.value_in_usd ?? f?.amountUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap ${last.hash || last.user_op_hash} on ${chain}${funded ? ' (spend permission)' : ''}`, grant: g.grant, claim: g.claim, ...(funded && { funding: ol.ledgerMeta(f) }) });
+  return { status: 'sent', ...last, ...(results.length > 1 && { steps: results }), account_mode: accountMode, plan: fresh.plan, sold: q.sell, bought_min: q.buy.min_out, symbol: q.buy.symbol, ...(equity && { equity }), approved_by: g.approvedBy ?? 'policy', ...(f && { onchain: ol.view(f) }) };
 }
 
 /* ---------------- x402 ---------------- */
@@ -194,9 +315,44 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, parties: [option.payTo] });
   if (policy.decision === 'deny') return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }) };
   const params = { kind: 'x402', url, payTo: lc(option.payTo), asset: lc(option.asset), amount: atomic.toString(), network: chain };
+  const ol = await onchain(ctx);
+  if (ol) return payX402Funded(ctx, ol, { name, ver, url, req, option, version, chain, account, atomic, usd, merchant, policy, params, approvalId, fetchImpl });
   const g = await gate({ kind: 'x402', params, summary: `Pay $${usd} USDC to ${merchant} for ${url}`, valueUsd: usd, policy, verdict: 'OK', approvalId, details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: [], warnings: [], risk: `x402 on ${chain}, pay-to ${option.payTo} not flagged` }, grantable: true });
   if (!g.ok) return g.out;
+  return signAndPay({ name, ver, url, req, option, version, chain, account, atomic, usd, merchant, g, fetchImpl });
+}
 
+/**
+ * x402_pay with on-chain limits on. The merchant settles an EIP-3009 authorization signed by the agent
+ * EOA, so the pull and the payment cannot be one atomic operation. Safest available order: dry-run the
+ * pull, gate, pull exactly the price into the payer (smart mode: [approveWithSignature?, spend, transfer to
+ * the EOA] as one UserOperation; EOA mode: the spend transaction), wait until it is confirmed, and only then
+ * sign the authorization (valid for at most 5 minutes) for exactly that amount.
+ */
+async function payX402Funded(ctx, ol, { name, ver, url, req, option, version, chain, account, atomic, usd, merchant, policy, params, approvalId, fetchImpl }) {
+  const spender = await agentAddress(chain);
+  const f = await ol.plan({ chain, token: option.asset, amount: atomic, spender });
+  if (f?.route === 'block') return olBlocked(ol, f);
+  let pol = policy;
+  if (f?.route === 'approval') ({ policy: pol } = ol.fallbackPolicy(ctx, f, { policy, valueUsd: usd, merchant, parties: [option.payTo] }));
+  const funded = f?.route === 'permission';
+  const g = await gate({ kind: 'x402', params, summary: `Pay $${usd} USDC to ${merchant} for ${url}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId, details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: [], warnings: [], risk: `x402 on ${chain}, pay-to ${option.payTo} not flagged`, ...(f && { onchain: ol.note(f) }) }, grantable: !f });
+  if (!g.ok) return { ...g.out, ...(f && { onchain: ol.view(f) }) };
+  const pay = (extra) => signAndPay({ name, ver, url, req, option, version, chain, account, atomic, usd, merchant, g, fetchImpl, ...extra });
+  if (!funded) return { ...(await pay({})), ...(f && { onchain: ol.view(f) }) };
+  const again = await ol.recheck(f, spender);
+  if (!again.ok) { releaseClaim(g.claim); return { status: 'blocked', reason: `on-chain allowance changed before paying: ${again.reason}`, onchain: ol.view(f), next: 'Nothing was paid. Call again without approval_id: the payment will be routed to the owner.' }; }
+  const toPayer = lc(spender) === lc(account.address) ? [] : [{ to: option.asset, data: '0xa9059cbb' + account.address.slice(2).toLowerCase().padStart(64, '0') + atomic.toString(16).padStart(64, '0'), valueWei: 0n }];
+  const calls = [...again.plan.calls, ...toPayer];
+  let results;
+  try { results = await ol.send(chain, calls); } catch (e) { releaseClaim(g.claim); throw e; }
+  const confirmed = results.length === (accountMode === 'smart' ? 1 : calls.length) && results.every((r) => r.onchain_status === 'confirmed');
+  if (!confirmed) { releaseClaim(g.claim); return { status: 'failed', step: 'pull', results, note: 'the pull from the owner wallet did not confirm, so no payment authorization was signed', onchain: ol.view(f) }; }
+  return { ...(await pay({ funding: ol.ledgerMeta(f) })), onchain: ol.view(f), pull: results.at(-1) };
+}
+
+/** Signs the EIP-3009 authorization (domain read from the token), sends it to the merchant, records the spend. */
+async function signAndPay({ name, ver, url, req, option, version, chain, account, atomic, usd, merchant, g, fetchImpl, funding }) {
   // EIP-3009 TransferWithAuthorization, domain read from the token contract itself
   const now = Math.floor(Date.now() / 1000);
   const authorization = {
@@ -217,7 +373,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   // Once the signed authorization has left this process, the merchant can settle it until validBefore,
   // whatever it answers. So the spend is recorded whether or not the response looks paid: a merchant
   // that answers "failed" and settles anyway cannot make payments invisible to the limits.
-  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${note}`.trim(), grant: g.grant, claim: g.claim });
+  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${note}`.trim(), grant: g.grant, claim: g.claim, ...(funding && { funding }) });
   let paid;
   try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(30000) }); } catch (e) { spent(`authorization sent, no response (valid until ${authorization.validBefore})`); throw e; }
   const receipt = unb64(paid.headers.get('payment-response') || paid.headers.get('x-payment-response') || '');

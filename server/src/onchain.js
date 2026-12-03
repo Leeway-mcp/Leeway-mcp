@@ -263,8 +263,11 @@ export async function onchainTokenScan(ctx, chain, address, reason = 'no third-p
  * Dry-runs a transaction against live chain state (eth_simulateV1 with transfer tracing) and
  * reports what would actually happen to the sender: assets out/in, approvals granted, revert
  * reason, gas, counterparty reputation and the policy decision. Never signs or broadcasts.
+ * `funding` ({ from, token, usd }, on-chain limits only): a pre-call pulls `token` from `from` into the
+ * sender to pay with; that inflow is funding, not income, so it does not offset the outgoing value, and
+ * `token` is valued at `usd` when no price source has it (USDC on testnets).
  */
-export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [] }) {
+export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [], funding = null }) {
   const c = ctx.CHAINS[chain];
   if (!c) throw new Error(`unsupported chain "${chain}"`);
   from = lc(from); to = lc(to);
@@ -320,7 +323,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     if (t0 === T_TRANSFER && l.topics.length === 3) {
       const a = topicAddr(l.topics[1]), b = topicAddr(l.topics[2]), amt = BigInt(l.data === '0x' ? 0 : l.data);
       if (a === from) { delta.set(token, (delta.get(token) ?? 0n) - amt); recipients.add(b); }
-      if (b === from) delta.set(token, (delta.get(token) ?? 0n) + amt);
+      if (b === from && !(funding && a === lc(funding.from) && token === lc(funding.token))) delta.set(token, (delta.get(token) ?? 0n) + amt);
     } else if (t0 === T_TRANSFER && l.topics.length === 4 && topicAddr(l.topics[1]) === from) {
       nfts.push({ collection: token, token_id: BigInt(l.topics[3]).toString(), to: topicAddr(l.topics[2]) });
     } else if (t0 === T_APPROVAL && l.topics.length === 3 && topicAddr(l.topics[1]) === from) {
@@ -345,6 +348,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     flaggedAddresses(ctx, [to, ...approvals.filter((a) => a.all || a.nft || a.raw > 0n).map((a) => a.spender), ...recipients]),
   ]);
   const meta = Object.fromEntries(metas.map((m) => [lc(m.address), m]));
+  if (funding?.usd != null && px[lc(funding.token)] == null) px[lc(funding.token)] = funding.usd;
 
   const warnings = [];
   const warn = (severity, message) => warnings.push({ severity, message });
@@ -433,9 +437,10 @@ const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 /**
  * Best-route swap quote from the KyberSwap aggregator, wrapped in Leeway's checks: price
  * impact, gas share, risk scan of the token being bought and the policy decision. With a
- * `sender` it also builds the exact router calldata and simulates it.
+ * `sender` it also builds the exact router calldata and simulates it. `fundingCalls` (on-chain limits
+ * only) run first in the simulation: the pull that funds the sale; `funding` is passed to simulateTx.
  */
-export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 50, sender, fundSender = false, includeTx = false }) {
+export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 50, sender, fundSender = false, includeTx = false, fundingCalls = [], funding = null }) {
   const slug = KYBER_SLUG[chain];
   if (!slug) throw new Error(`swaps are not supported on "${chain}"`);
   const [tin, tout] = await Promise.all([resolveToken(ctx, chain, sell), resolveToken(ctx, chain, buy)]);
@@ -498,7 +503,7 @@ export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 5
           plan = [{ step: 'approve', token: tin.address, symbol: tin.symbol, spender: router, amount: formatUnits(amountIn, tin.decimals, tin.decimals), exact: true, current_allowance: formatUnits(allowance, tin.decimals, tin.decimals) }, ...plan];
         }
       }
-      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, preCalls: approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [], expectedApprovals: tin.native ? [] : [{ token: tin.address, spender: router, max: amountIn.toString() }] });
+      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, preCalls: [...fundingCalls.map((c) => ({ to: c.to, data: c.data })), ...(approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [])], ...(funding && { funding }), expectedApprovals: tin.native ? [] : [{ token: tin.address, spender: router, max: amountIn.toString() }] });
       if (simulation.status === 'reverted' && !tin.native) simulation.hint = `selling an ERC-20 needs enough ${tin.symbol} in the wallet${approveTx ? '' : ' and an allowance for the router ' + router}`;
       check('simulation', simulation.status === 'success' ? 'pass' : 'fail', simulation.status === 'success' ? `succeeds on block ${simulation.block}, receives ${simulation.asset_changes.find((x) => x.direction === 'in')?.amount ?? '?'} ${tout.symbol}` : `reverts: ${simulation.revert_reason}`);
       // the route may use only the exact approve planned above: any other allowance it grants fails the quote

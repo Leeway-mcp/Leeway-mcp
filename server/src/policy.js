@@ -112,10 +112,10 @@ function sync() {
 }
 
 // Appends one entry as a single line. Callers hold the lock.
-function append({ at, valueUsd, counterparty, memo, grant }) {
+function append({ at, valueUsd, counterparty, memo, grant, funding }) {
   const c = sync();
   const last = c.lines ? JSON.parse(c.lastLine) : null;
-  const entry = { seq: (last?.seq ?? 0) + 1, at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), prev: last?.hash ?? GENESIS };
+  const entry = { seq: (last?.seq ?? 0) + 1, at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(funding && { funding }), prev: last?.hash ?? GENESIS };
   entry.hash = hashOf(entry);
   fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
   sync();
@@ -214,12 +214,13 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
  * Append a spend to the proof ledger. `counterparty` is the merchant or recipient the policy evaluated.
  * A spend under a grant passes the `claim` id claimGrant() returned: the entry is appended and the claim
  * released under the same ledger lock, so the grant's room is never counted twice or not at all.
+ * `funding` (0.8 on-chain limits only) records what was pulled under which spend permission.
  */
-export function record({ valueUsd, counterparty = '', memo, grant, claim, now = Date.now() }) {
+export function record({ valueUsd, counterparty = '', memo, grant, claim, funding, now = Date.now() }) {
   const at = new Date(now).toISOString();
   return withLock(() => {
     if (!sync().lines) importLegacy();
-    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant });
+    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, funding });
     if (claim) dropClaim((x) => x.id === claim);
     else if (grant) dropClaim((x) => x.grant === grant && x.pid === process.pid);
     return entry;
@@ -433,6 +434,13 @@ export function listGrants({ now = Date.now(), sinceHours = 24 } = {}) {
   return readGrants().map((g) => grantView(g, c, now, claims))
     .filter((g) => g.status === 'active' || g.status === 'unscoped' || !(t - Math.min(t, Date.parse(g.revokedAt ?? g.expiresAt)) >= sinceHours * HOUR_MS))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+
+/** Ledger entries of the last `days` UTC days (oldest first), for on-chain reconciliation (0.8). */
+export function ledgerEntries({ days = 2, now = Date.now() } = {}) {
+  const c = readLog();
+  const t = new Date(now).getTime();
+  return Array.from({ length: Math.max(1, days) }, (_, i) => dayOf(t - (days - 1 - i) * 24 * HOUR_MS)).flatMap((d) => c.byDay.get(d) ?? []);
 }
 
 /** Paths of the state files, for `doctor`. */

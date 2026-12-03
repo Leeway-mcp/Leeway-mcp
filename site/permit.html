@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sign agent spend limit | Leeway</title>
+  <meta name="description" content="Sign or revoke the on-chain spend limit of your Leeway agent from your own wallet. Static page: the permission travels in the link fragment and never reaches a server." />
+  <meta name="robots" content="noindex" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#06060a" />
+  <!-- static signing page: scripts only from this site and the pinned Base Account SDK (loaded on demand, SRI) -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@base-org/account@2.6.0/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https:; frame-src https://keys.coinbase.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .pm { max-width: 760px; padding-top: 120px; padding-bottom: 60px; }
+    .pm h1 { margin: 0 0 8px; font-family: var(--f-head); font-weight: 500; font-size: clamp(28px, 4.4vw, 40px); letter-spacing: -0.02em; }
+    .pm .pm-sub { margin: 0 0 22px; color: var(--muted); font-size: 15px; line-height: 1.6; }
+    .pm-card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 18px; margin: 0 0 14px; min-width: 0; }
+    .pm-card--bad { border-color: rgba(255, 59, 59, 0.45); }
+    .pm-card h2 { margin: 16px 0 10px; font: 600 12px/1.2 var(--f-mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .pm-card h2:first-child { margin-top: 0; }
+    .pm-lead { margin: 0 0 12px; font-size: 17px; line-height: 1.7; }
+    .pm-lead b { color: var(--gold-1); font-weight: 600; }
+    .pm-main { margin: 0 0 12px; color: var(--down); font-weight: 600; }
+    code, .pm-addr { font-family: var(--f-mono); font-size: 0.86em; overflow-wrap: anywhere; word-break: break-all; }
+    .pm-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0 0 12px; font-size: 14px; }
+    .pm-kv dt { color: var(--muted); }
+    .pm-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+    .pm-facts { margin: 0; padding-left: 18px; color: #c9c9d3; font-size: 14px; line-height: 1.7; }
+    .pm-ok { color: var(--up); font-size: 13px; } .pm-bad { color: var(--down); font-size: 13px; }
+    .pm-problems { margin-top: 14px; padding: 10px 12px; border: 1px solid rgba(255, 59, 59, 0.45); border-radius: 4px; color: #ffb3b3; font-size: 14px; }
+    .pm-problems ul { margin: 6px 0 0; padding-left: 18px; }
+    .pm-wallets { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pm-wallet { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 12px; background: var(--card-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 4px; font: 500 14px var(--f-body); cursor: pointer; max-width: 100%; }
+    .pm-wallet:hover:not(:disabled) { border-color: var(--gold-2); }
+    .pm-wallet:disabled { opacity: 0.45; cursor: not-allowed; }
+    .pm-wallet img { width: 20px; height: 20px; }
+    .pm-dim { color: var(--dim); font-size: 13px; margin: 10px 0 0; overflow-wrap: anywhere; }
+    .pm-act { margin-top: 2px; border: 0; cursor: pointer; }
+    .pm-act:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+    .pm-status { min-height: 1.4em; margin: 12px 0 0; font-size: 14px; color: #c9c9d3; line-height: 1.6; }
+    .pm-status--bad { color: #ff8a8a; }
+    #result textarea { display: block; width: 100%; margin-top: 6px; background: #000; color: var(--text); border: 1px solid var(--line-2); border-radius: 4px; padding: 8px; font: 12px/1.5 var(--f-mono); resize: vertical; word-break: break-all; }
+    .pm-cmd { margin: 6px 0 10px; padding: 10px; background: #000; border: 1px solid var(--line); border-radius: 4px; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+    .pm-raw summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+    .pm-raw pre { margin: 10px 0 0; max-height: 360px; overflow: auto; font: 12px/1.5 var(--f-mono); color: #c9c9d3; white-space: pre-wrap; word-break: break-all; }
+    @media (max-width: 560px) { .pm { padding-top: 96px; } .pm-kv { grid-template-columns: minmax(0, 1fr); gap: 2px; } .pm-kv dd { margin-bottom: 8px; } .pm-lead { font-size: 16px; } }
+  </style>
+</head>
+<body class="legal-body">
+  <div class="noise" aria-hidden="true"></div>
+
+  <header class="nav is-scrolled">
+    <div class="container nav__inner">
+      <a href="/" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient></defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <div class="nav__cta">
+        <a href="/docs.html#onchain" class="legal-back">How this works →</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="pm container">
+    <h1 id="h1">Sign your agent’s spend limit</h1>
+    <p class="pm-sub">Only ever on your own device, with your own wallet. This page is static and open source: it reads the permission from the link, shows it, and asks your wallet to sign it. Nothing is sent anywhere else.</p>
+    <div id="app"><noscript><div class="pm-card">This page needs JavaScript to talk to your wallet. Any wallet works too: sign the output of <code>leeway-mcp onchain-limits typed-data</code>.</div></noscript></div>
+  </main>
+
+  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice.</span><a href="/">Home</a><a href="/docs.html#onchain">Docs</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/site/js/permit.js" target="_blank" rel="noopener">Source</a></footer>
+  <script src="/js/permit.js"></script>
+</body>
+</html>
