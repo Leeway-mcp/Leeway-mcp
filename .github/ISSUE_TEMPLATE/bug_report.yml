@@ -4,19 +4,19 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: "Security problem? Do not file it here, see SECURITY.md."
+      value: "**Security problem?** Do not file it here: issues are public. Report it privately via [Security → Report a vulnerability](https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new) or support@leeway.icu, see [SECURITY.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/SECURITY.md). Never paste private keys, seed phrases or tokens in an issue."
   - type: dropdown
     id: component
     attributes:
       label: Component
-      options: [MCP server, Leeway Guard extension, Website / docs]
+      options: [MCP server, Leeway Guard extension, Website / docs, Community tools (rewards / contest)]
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Version
-      placeholder: "server 0.5.0 / extension 0.1.2"
+      placeholder: "server 0.7.0 / extension 0.3.0 / commit abc1234"
   - type: textarea
     id: what
     attributes:

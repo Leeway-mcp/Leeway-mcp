@@ -11,5 +11,8 @@
   },
   "dependencies": {
     "viem": "2.57.17"
+  },
+  "overrides": {
+    "ws": "8.23.0"
   }
 }

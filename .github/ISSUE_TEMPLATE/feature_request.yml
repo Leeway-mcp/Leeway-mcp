@@ -2,6 +2,9 @@ name: Feature request
 description: A tool, a check or a chain you need
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: "Security problem? Do not file it here, see [SECURITY.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/SECURITY.md)."
   - type: textarea
     id: problem
     attributes:
