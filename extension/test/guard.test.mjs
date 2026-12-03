@@ -22,6 +22,7 @@ const USDC_BASE = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const EOA = '0x2222222222222222222222222222222222222222';
 const KYBER_ROUTER = '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5';
 const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
+const BASENAMES = '0x03c4738Ee98aE44591e1A4A4F3CaB6641d95DD9a'; // ERC-721 on Base
 const now = Math.floor(Date.now() / 1000);
 
 /* ---------- mock dApp with a fake wallet ---------- */
@@ -35,6 +36,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>SwapX · d
       if (method === 'eth_chainId') return '0x2105';
       if (method === 'eth_accounts' || method === 'eth_requestAccounts') return ['${VITALIK}'];
       if (method === 'eth_sendTransaction') return '0x' + 'ab'.repeat(32);
+      if (method === 'wallet_sendCalls') return { id: '0x' + 'ef'.repeat(32) };
       if (method.startsWith('eth_signTypedData') || method === 'personal_sign' || method === 'eth_sign') return '0x' + 'cd'.repeat(65);
       throw Object.assign(new Error('unsupported'), { code: 4200 });
     },
@@ -136,6 +138,48 @@ const d = await scenario({ method: 'eth_signTypedData_v4', params: [VITALIK, JSO
 check('(d) 1 USDC permit to a contract → SAFE_TO_SIGN or REVIEW', ['SAFE_TO_SIGN', 'REVIEW'].includes(d.verdict), d.verdict);
 check('(d) Continue passes the signature request to the wallet', d.calls.includes('eth_signTypedData_v4') && d.res?.ok?.startsWith('0x'));
 
+// Direct check through the background (same handler the overlay uses) to read the full result
+const host = new URL(dapp).host;
+const analyze = (payload) => ext.evaluate((p) => chrome.runtime.sendMessage({ type: 'analyze', payload: p }), { origin: host, chainId: '0x2105', from: VITALIK, ...payload });
+
+// (k) (d) continued, so the permit spender is remembered; a Permit2 whose spender imitates it → DO_NOT_SIGN
+const memD = await ext.evaluate(() => chrome.storage.local.get('recipients'));
+check('(k) a continued permit remembers its spender', memD.recipients?.some((r) => r.address === KYBER_ROUTER.toLowerCase()), JSON.stringify(memD.recipients?.map((r) => r.address)));
+const ROUTER_LOOKALIKE = '0x6131' + 'c'.repeat(32) + '37b5';
+const permit2Fake = { ...permit2, message: { ...permit2.message, details: { ...permit2.message.details, amount: '1000000', expiration: String(now + 3600) }, spender: ROUTER_LOOKALIKE } };
+const k = await scenario({ method: 'eth_signTypedData_v4', params: [VITALIK, JSON.stringify(permit2Fake)] }, 'Enter', 'guard-permit2-lookalike.png');
+check('(k) look-alike Permit2 spender → DO_NOT_SIGN', k.verdict === 'DO_NOT_SIGN', k.method);
+check('(k) Reject returns 4001, wallet never asked to sign', k.res?.code === 4001 && !k.calls.some((m) => m.startsWith('eth_signTypedData')));
+const kr = await analyze({ kind: 'typed', typed: JSON.stringify(permit2Fake) });
+check('(k) the first warning is the look-alike line', /^Look-alike address: 0x6131…cccccc…37b5 looks like 0x6131…b5fae1…37b5 you used before/.test(kr.warnings?.[0]?.message || ''), kr.warnings?.[0]?.message);
+check('(k) a flagged look-alike spender is not offered for memory', !kr.counterparties);
+
+// (l) EIP-5792 batch: a small approve to a router, an unlimited approve to a plain wallet, a transfer → DO_NOT_SIGN
+const APPROVE_1 = '0x095ea7b3' + KYBER_ROUTER.slice(2).padStart(64, '0') + (1_000_000).toString(16).padStart(64, '0');
+const batchBad = { version: '2.0.0', chainId: '0x2105', from: VITALIK, atomicRequired: true, calls: [{ to: USDC_BASE, data: APPROVE_1 }, { to: USDC_BASE, data: DRAIN }, { to: EOA, value: '0x1c6bf52634000' }] };
+const l = await scenario({ method: 'wallet_sendCalls', params: [batchBad] }, 'Enter', 'guard-batch.png');
+check('(l) wallet_sendCalls with a drainer approve → DO_NOT_SIGN', l.verdict === 'DO_NOT_SIGN', l.method);
+check('(l) Reject returns 4001, wallet never received wallet_sendCalls', l.res?.code === 4001 && !l.calls.includes('wallet_sendCalls'), l.calls.join(','));
+const lr = await analyze({ kind: 'batch', calls: batchBad.calls, atomic: true });
+check('(l) every call is listed with its own verdict', lr.calls?.length === 3 && lr.calls[1].verdict === 'DO_NOT_SIGN' && lr.calls[1].label === 'approve unlimited USDC to 0x2222…2222' && lr.calls[0].verdict !== 'DO_NOT_SIGN', JSON.stringify(lr.calls));
+check('(l) method names the batch', lr.method === 'wallet_sendCalls · 3 calls · atomic', lr.method);
+
+// (m) a harmless batch continues to the wallet unchanged
+const batchOk = { version: '2.0.0', chainId: '0x2105', from: VITALIK, atomicRequired: false, calls: [{ to: EOA, value: '0x1c6bf52634000' }, { to: USDC_BASE, data: APPROVE_1 }] };
+const m = await scenario({ method: 'wallet_sendCalls', params: [batchOk] }, 'Enter');
+check('(m) harmless batch → SAFE_TO_SIGN or REVIEW', ['SAFE_TO_SIGN', 'REVIEW'].includes(m.verdict), m.verdict);
+check('(m) Continue passes wallet_sendCalls to the wallet', m.calls.includes('wallet_sendCalls') && m.res?.ok?.id?.startsWith('0x'), m.calls.join(','));
+
+// (n) setApprovalForAll on an ERC-721 to a plain wallet → DO_NOT_SIGN
+const SFA = '0xa22cb465' + EOA.slice(2).padStart(64, '0') + '1'.padStart(64, '0');
+const n = await scenario({ method: 'eth_sendTransaction', params: [{ from: VITALIK, to: BASENAMES, data: SFA }] }, 'Enter', 'guard-nft.png');
+check('(n) setApprovalForAll to a plain wallet → DO_NOT_SIGN', n.verdict === 'DO_NOT_SIGN', n.method);
+check('(n) Reject returns 4001, wallet never asked', n.res?.code === 4001 && !n.calls.includes('eth_sendTransaction'));
+const nr = await analyze({ kind: 'tx', tx: { from: VITALIK, to: BASENAMES, data: SFA } });
+check('(n) reason names the collection', nr.warnings?.[0]?.message === 'Gives 0x2222…2222 control of ALL your Basenames NFTs: 0x2222…2222 is a plain wallet, not a contract', nr.warnings?.[0]?.message);
+const nr2 = await analyze({ kind: 'tx', tx: { from: VITALIK, to: BASENAMES, data: '0xa22cb465' + EOA.slice(2).padStart(64, '0') + '0'.repeat(64) } });
+check('(n) setApprovalForAll(operator, false) is a revoke, not DO_NOT_SIGN', nr2.verdict !== 'DO_NOT_SIGN' && nr2.warnings?.some((w) => w.severity === 'info' && w.message.startsWith('Revokes 0x2222…2222')), `${nr2.verdict} · ${JSON.stringify(nr2.warnings)}`);
+
 // (g) eth_sign of a raw hash → DO_NOT_SIGN → Escape → 4001, wallet never asked
 const g = await scenario({ method: 'eth_sign', params: [VITALIK, '0x' + 'ab'.repeat(32)] }, 'Escape');
 check('(g) eth_sign raw hash → DO_NOT_SIGN', g.verdict === 'DO_NOT_SIGN', g.method);
@@ -160,7 +204,7 @@ check('read calls are not intercepted', plain.ok?.[0] === VITALIK);
 await ext.reload();
 await ext.waitForTimeout(500);
 const counters = await ext.evaluate(() => ({ checked: +document.getElementById('checked').textContent, warned: +document.getElementById('warned').textContent, blocked: +document.getElementById('blocked').textContent, items: document.querySelectorAll('#history li:not(.empty)').length }));
-check('(e) popup shows remembered addresses', (await ext.textContent('#memText')) === 'Remembered addresses: 1');
+check('(e) popup shows remembered addresses', (await ext.textContent('#memText')) === 'Remembered addresses: 2'); // EOA + the permit spender
 check('(e) popup counters', counters.checked >= 4 && counters.warned >= 2 && counters.blocked >= 2 && counters.items >= 4, JSON.stringify(counters));
 await ext.setViewportSize({ width: 372, height: 620 });
 await ext.screenshot({ path: path.join(shotsDir, 'guard-popup.png'), fullPage: true });

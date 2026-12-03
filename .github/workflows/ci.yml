@@ -36,7 +36,9 @@ jobs:
           node server/scripts/sync-site.mjs --check
           node extension/scripts/sync-core.mjs --check
       - name: Extension unit tests (offline)
-        run: node extension/test/poison.test.mjs
+        run: |
+          node extension/test/poison.test.mjs
+          node extension/test/coverage.test.mjs
       - name: Boot test (offline)
         working-directory: server
         run: node test/boot.js

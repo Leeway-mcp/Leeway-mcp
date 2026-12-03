@@ -35,6 +35,27 @@ function grants(typed) {
   return [];
 }
 
+const ADDR = /^0x[0-9a-fA-F]{40}$/;
+const RECIPIENT_KEY = /^(to|recipient|receiver)$/i;
+/**
+ * Addresses a signature names that the look-alike check should compare: every permit spender
+ * (EIP-2612, DAI, Permit2 single / batch / transfer-from) and, in any typed data, address fields
+ * called to / recipient / receiver (up to two levels deep, e.g. a witness or an order item).
+ */
+export function signatureTargets(typed) {
+  const out = new Map();
+  for (const g of grants(typed || {})) if (ADDR.test(g.spender || '')) out.set(lc(g.spender), 'spender');
+  const scan = (obj, depth) => {
+    if (!obj || typeof obj !== 'object' || depth > 2) return;
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v === 'string' && RECIPIENT_KEY.test(k) && ADDR.test(v)) { if (!out.has(lc(v))) out.set(lc(v), 'recipient'); }
+      else if (v && typeof v === 'object') scan(v, depth + 1);
+    }
+  };
+  scan(typed?.message, 0);
+  return [...out].filter(([a]) => !/^0x0{40}$/.test(a)).map(([address, role]) => ({ address, role }));
+}
+
 async function reputation(ctx, addr) {
   try {
     const r = await ctx.addressSecurity(addr);
