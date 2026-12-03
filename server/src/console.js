@@ -18,6 +18,31 @@ const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() 
 
 /* ---------------- doctor ---------------- */
 
+/**
+ * What this process can tell about its own isolation. Signals only, never a guarantee: a container
+ * protects nothing if the agent can reach the Docker daemon, and doctor cannot see which user the
+ * agent runs as. Used by doctor; exported for tests.
+ */
+export function isolationSignals({ env = process.env, exists = fs.existsSync, read = (f) => fs.readFileSync(f, 'utf8'), access = fs.accessSync } = {}) {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  let container = null;
+  if (exists('/.dockerenv')) container = 'docker (/.dockerenv)';
+  else if (exists('/run/.containerenv')) container = 'podman (/run/.containerenv)';
+  else if (env.container) container = `${String(env.container).slice(0, 20)} ($container)`;
+  else {
+    try { const m = read('/proc/1/cgroup').match(/docker|kubepods|containerd|libpod|lxc/); if (m) container = `${m[0]} (/proc/1/cgroup)`; } catch { /* not Linux */ }
+  }
+  // EROFS is checked before permissions, so it proves a read-only root even for a non-root user
+  let rootFs = 'unknown';
+  if (container) {
+    try { access('/', fs.constants.W_OK); rootFs = 'writable'; } catch (e) { rootFs = e.code === 'EROFS' ? 'read-only' : e.code === 'EACCES' || e.code === 'EPERM' ? 'not writable by this user' : 'unknown'; }
+  }
+  const sudoUid = /^\d+$/.test(env.SUDO_UID ?? '') ? Number(env.SUDO_UID) : null;
+  const separateUser = uid != null && sudoUid != null && sudoUid !== uid ? { uid, user: env.USER || env.LOGNAME || null, from: sudoUid, fromUser: env.SUDO_USER || null } : null;
+  const dockerSocket = container ? ['/var/run/docker.sock', '/run/docker.sock'].find((f) => exists(f)) || null : null;
+  return { uid, container, rootFs, separateUser, dockerSocket };
+}
+
 /** Prints the checklist and resolves to the exit code: 0 when nothing is ✗, 1 otherwise. */
 export async function doctor({ env = process.env, out = console.log, host, port, version = '' } = {}) {
   const rows = [];
@@ -126,10 +151,27 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // who can approve: without an owner key, anything running as this OS user can
   if (ownerKeyConfigured()) ok('owner key', `approvals and grants must be signed (${env.LEEWAY_OWNER_PUBKEY ? 'pinned by LEEWAY_OWNER_PUBKEY' : ownerKeyFile}); the admin endpoint can only deny`);
   else warn('owner key', 'NONE: any process running as this OS user (an agent with a shell) can approve its own requests through the CLI, the admin endpoint or approvals.json', 'run `leeway-mcp owner-key init` in a terminal, then set LEEWAY_OWNER_PUBKEY to the printed key');
+
+  // isolation: is the server separated from the agent's OS user? (docs/ISOLATION.md)
+  const iso = isolationSignals({ env });
+  const guide = 'see docs/ISOLATION.md';
+  if (iso.container) {
+    const who = iso.uid == null ? '' : ` · uid ${iso.uid}`;
+    if (iso.uid === 0) warn('isolation', `container: ${iso.container}${who} (root)`, `run as a non-root user (the official image uses 65532); ${guide}`);
+    else if (iso.rootFs === 'writable') warn('isolation', `container: ${iso.container}${who} · root filesystem writable`, `run with a read-only root filesystem (--read-only, compose read_only: true); ${guide}`);
+    else ok('isolation', `container: ${iso.container}${who} · root filesystem ${iso.rootFs} · isolated only if the agent cannot reach the Docker daemon`);
+    if (iso.dockerSocket) warn('docker socket', `${iso.dockerSocket} is present in this container`, 'do not mount the Docker socket into the Leeway container: it controls the host');
+  } else if (iso.separateUser) {
+    const s = iso.separateUser;
+    ok('isolation', `running as ${s.user ? `${s.user} (uid ${s.uid})` : `uid ${s.uid}`}, started via sudo by ${s.fromUser ? `${s.fromUser} (uid ${s.from})` : `uid ${s.from}`}: a separate OS user`);
+  } else {
+    warn('isolation', `no container or separate-user signal${iso.uid != null ? ` (uid ${iso.uid})` : ''}: doctor cannot tell whether the agent runs as this user`, `if an agent with a shell runs as this user, run the server in Docker or as its own OS user; ${guide}`);
+  }
   const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile].filter(Boolean).filter((f) => {
     try { fs.accessSync(fs.existsSync(f) ? f : (f.replace(/[\\/][^\\/]*$/, '') || '.'), fs.constants.W_OK); return true; } catch { return false; }
   });
-  if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants or key');
+  if (writable.length && (iso.container || iso.separateUser)) ok('state files', `writable by the server's own user${iso.uid != null ? ` (uid ${iso.uid})` : ''}: ${writable.join(', ')}`);
+  else if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants or key');
 
   // HTTP transport and owner console
   const h = host || env.LEEWAY_HTTP_HOST || '127.0.0.1', prt = port || env.PORT || 3333;
@@ -138,7 +180,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (!agentT) ok('http transport', 'not configured (stdio only); set LEEWAY_HTTP_TOKEN to serve remote agents');
   else if (agentT.length < 16) bad('http transport', `agent token ${mask(agentT)} is shorter than 16 chars`, 'use a long random token: LEEWAY_HTTP_TOKEN=$(openssl rand -hex 24)');
   else ok('http transport', `${h}:${prt} · agent token ${mask(agentT)}`);
-  if (open && !ownerT) warn('http bind', `${h} is reachable from the network and no owner token is set`, 'bind to 127.0.0.1 (LEEWAY_HTTP_HOST) or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
+  if (open && !ownerT && iso.container) warn('http bind', `${h} inside the container (reachable wherever the port is published) and no owner token is set`, 'publish the port on 127.0.0.1 only (compose: "127.0.0.1:3333:3333") or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
+  else if (open && !ownerT) warn('http bind', `${h} is reachable from the network and no owner token is set`, 'bind to 127.0.0.1 (LEEWAY_HTTP_HOST) or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
   if (ownerT && agentT && ownerT === agentT) bad('owner token', 'LEEWAY_ADMIN_TOKEN equals LEEWAY_HTTP_TOKEN', 'use a different token, or the agent could approve its own spends');
   else if (!ownerT) warn('owner console', 'dashboard disabled: no owner token', 'set LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) and run `leeway-mcp http`');
   else if (ownerT.length < 16) warn('owner console', `owner token ${mask(ownerT)} is shorter than 16 chars`, 'use a long random token: LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24)');

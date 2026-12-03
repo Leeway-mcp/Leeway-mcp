@@ -1,0 +1,92 @@
+name: Docker image
+# Pull requests: build the image and run deploy/docker/smoke-test.sh (non-root, read-only root,
+#   stdio initialize + tools/list, HTTP /health, compose config, hadolint). Nothing is pushed.
+# GitHub Release for a server tag (v0.7.2, ...): the same checks, then a multi-arch build pushed to
+#   ghcr.io/leeway-mcp/leeway-mcp:<version> (and :latest unless the release is a pre-release) with a
+#   SLSA provenance attestation and an SBOM attached to the image.
+# Ordinary pushes never build or publish an image. Owner steps: docs/MAINTAINERS.md (GHCR).
+on:
+  pull_request:
+    paths:
+      - 'server/**'
+      - 'deploy/docker/**'
+      - '.github/workflows/docker.yml'
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/leeway-mcp/leeway-mcp
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request' || startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Lint the Dockerfile (hadolint)
+        run: docker run --rm -i hadolint/hadolint:v2.12.0@sha256:30a8fd2e785ab6176eed53f74769e04f125afb2f74a6c52aef7d463583b6d45e hadolint --failure-threshold warning - < server/Dockerfile
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build (local, not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: server
+          load: true
+          push: false
+          tags: leeway-mcp:test
+          build-args: |
+            REVISION=${{ github.sha }}
+      - name: Smoke test
+        run: bash deploy/docker/smoke-test.sh leeway-mcp:test
+
+  publish:
+    needs: test
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ghcr
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io/leeway-mcp/leeway-mcp
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Tag matches the server version
+        id: v
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          V=$(node -p "require('./server/package.json').version")
+          [ "v$V" = "$TAG" ] || { echo "server/package.json version $V does not match release tag $TAG"; exit 1; }
+          grep -q "^ARG VERSION=$V\$" server/Dockerfile || { echo "ARG VERSION in server/Dockerfile does not match $V"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if [ "$PRERELEASE" = "true" ]; then echo "tags=$IMAGE:$V" >> "$GITHUB_OUTPUT"; else echo "tags=$IMAGE:$V,$IMAGE:latest" >> "$GITHUB_OUTPUT"; fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push with provenance and SBOM
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: server
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.v.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.v.outputs.version }}
+            REVISION=${{ github.sha }}
+          provenance: mode=max
+          sbom: true

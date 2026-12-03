@@ -1,0 +1,112 @@
+# Leeway MCP over Streamable HTTP, isolated from the agent. Full guide: docs/ISOLATION.md
+#
+#   cp leeway.env.example leeway.env && chmod 600 leeway.env   # owner config: limits, tokens, owner public key
+#   cp agent.env.example  agent.env  && chmod 600 agent.env    # what the agent gets: its token, nothing else
+#   docker compose up -d leeway
+#   docker compose run --rm leeway init-wallet                 # agent wallet, written to the volume
+#   docker compose run --rm leeway doctor
+#
+# Owner decisions without the owner key ever entering the server container:
+#   * Telegram (recommended): set LEEWAY_TELEGRAM_BOT_TOKEN / LEEWAY_TELEGRAM_CHAT_ID in leeway.env
+#   * CLI: docker compose --profile owner run --rm owner approve <id>
+#     (a short-lived container that mounts the encrypted owner key read-only and asks for the passphrase)
+#
+# The image is ghcr.io/leeway-mcp/leeway-mcp. To build from this checkout instead:
+#   docker compose build   (uses the `build:` section below)
+
+name: leeway
+
+x-hardening: &hardening
+  read_only: true                 # root filesystem is read-only; state only in /data
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  user: "65532:65532"
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=16m
+  ipc: private
+
+services:
+  leeway:
+    image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-0.7.2}
+    build:
+      context: ../../server
+    <<: *hardening
+    command: ["http"]
+    env_file:
+      - path: ./leeway.env        # owner config + secrets; chmod 600, never mounted into the agent
+        required: true
+    environment:
+      LEEWAY_HTTP_HOST: 0.0.0.0   # inside the container; the host only publishes 127.0.0.1 (below)
+      PORT: "3333"
+    volumes:
+      - leeway-data:/data         # agent key, ledger, approvals, grants
+    ports:
+      # owner dashboard and admin endpoint from this host only; put TLS in front before exposing it
+      - "127.0.0.1:3333:3333"
+    networks: [agent-net, egress]
+    restart: unless-stopped
+    stop_grace_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+          pids: 128
+    ulimits:
+      nofile: { soft: 4096, hard: 4096 }
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Example agent container: it reaches Leeway at http://leeway:3333/mcp with the agent token only.
+  # No owner token, no Telegram token, no /data volume, no owner key, no Docker socket.
+  # Replace the image and command with your agent. Remove this service if your agent runs elsewhere.
+  agent:
+    image: ${AGENT_IMAGE:-busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec}
+    profiles: ["agent-example"]
+    <<: *hardening
+    user: "10000:10000"
+    command: ["sh", "-c", "echo agent sees LEEWAY_MCP_URL=$$LEEWAY_MCP_URL; exec sleep 2147483647"]
+    env_file:
+      - path: ./agent.env         # LEEWAY_HTTP_TOKEN and LEEWAY_MCP_URL, nothing else
+        required: false
+    networks: [agent-net]         # internal only: it can talk to leeway, not to the internet
+    depends_on: [leeway]
+
+  # Owner CLI, on demand only (profile "owner"). Same image and state volume as the server, plus the
+  # encrypted owner key mounted read-only from LEEWAY_OWNER_KEY_DIR (default /etc/leeway-owner: on
+  # Linux create it with `sudo install -d -m 700 -o 65532 -g 65532 /etc/leeway-owner`, so neither
+  # your login user nor an agent running as it can read the key; see docs/ISOLATION.md). The
+  # passphrase is typed on your terminal (`docker compose run` attaches a TTY by default).
+  #   docker compose --profile owner run --rm owner approvals
+  #   docker compose --profile owner run --rm owner approve 4E9496
+  #   docker compose --profile owner run --rm owner grant api.example.com 20 4
+  owner:
+    image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-0.7.2}
+    profiles: ["owner"]
+    <<: *hardening
+    env_file:
+      - path: ./leeway.env
+        required: true
+    environment:
+      LEEWAY_OWNER_KEY_FILE: /run/leeway-owner/owner-key.json
+    volumes:
+      - leeway-data:/data
+      - type: bind
+        source: ${LEEWAY_OWNER_KEY_DIR:-/etc/leeway-owner}
+        target: /run/leeway-owner
+        read_only: true
+    network_mode: none            # signing a decision needs no network
+    healthcheck:
+      disable: true
+    stdin_open: true
+    tty: true
+
+volumes:
+  leeway-data:
+
+networks:
+  agent-net:
+    internal: true                # no route to the internet from this network
+  egress: {}                      # Leeway's own outbound access: RPCs, price APIs, Telegram

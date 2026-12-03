@@ -1,0 +1,27 @@
+#!/bin/sh
+# Owner CLI for the systemd setup (deploy/systemd/leeway.service): runs one leeway-mcp command as
+# the leeway user, with the service's config and state. You need sudo; the agent's user must not.
+#
+#   sudo install -m 755 /opt/leeway-mcp/deploy/systemd/leeway-owner /usr/local/bin/leeway-owner
+#   leeway-owner approvals
+#   leeway-owner approve 4E9496      # with an owner key: asks for the owner passphrase on this terminal
+#   leeway-owner doctor
+#
+# /etc/leeway/leeway.env is read as a shell file here: keep values free of spaces, quotes, `$` and `&`
+# (tokens from `openssl rand -hex 24` are fine). The owner key, if you keep one on this machine, is
+# /etc/leeway/owner-key.json (root:leeway, mode 640); docs/ISOLATION.md explains the options.
+set -eu
+exec sudo -u leeway -- /bin/sh -c '
+  set -eu
+  umask 077
+  set -a; . /etc/leeway/leeway.env; set +a
+  export HOME=/var/lib/leeway NODE_ENV=production \
+    LEEWAY_AGENT_KEY_FILE=/var/lib/leeway/agent-key.json \
+    LEEWAY_APPROVALS=/var/lib/leeway/approvals.json \
+    LEEWAY_LEDGER_LOG=/var/lib/leeway/ledger.jsonl \
+    LEEWAY_LEDGER=/var/lib/leeway/ledger.json \
+    LEEWAY_GRANTS=/var/lib/leeway/grants.json
+  : "${LEEWAY_OWNER_KEY_FILE:=/etc/leeway/owner-key.json}"; export LEEWAY_OWNER_KEY_FILE
+  cd /var/lib/leeway
+  exec /usr/bin/node /opt/leeway-mcp/server/src/index.js "$@"
+' leeway-owner "$@"

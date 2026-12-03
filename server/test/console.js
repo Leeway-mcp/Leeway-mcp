@@ -74,6 +74,30 @@ check('doctor: webhook path and query hidden, plain http warned', /http:\/\/hook
 check('doctor: every problem has a fix line', badRun.out.split('\n').every((l, i, a) => !/^\s+[✗!] /.test(l) || /^\s+fix: /.test(a[i + 1] || '')));
 check('the doctor run left the ledger valid', verifyLedger().ok);
 
+/* ---------- doctor: isolation signals (docs/ISOLATION.md) ---------- */
+const { isolationSignals } = await import('../src/console.js');
+const erofs = () => { const e = new Error('read-only'); e.code = 'EROFS'; throw e; };
+const none = () => false, noCgroup = () => { throw new Error('ENOENT'); };
+const dock = isolationSignals({ env: {}, exists: (f) => f === '/.dockerenv', read: noCgroup, access: erofs });
+check('isolation: /.dockerenv is a container, EROFS means a read-only root', dock.container === 'docker (/.dockerenv)' && dock.rootFs === 'read-only' && dock.dockerSocket === null);
+const sock = isolationSignals({ env: {}, exists: (f) => f === '/.dockerenv' || f === '/var/run/docker.sock', read: noCgroup, access: () => {} });
+check('isolation: writable root and a mounted Docker socket are reported', sock.rootFs === 'writable' && sock.dockerSocket === '/var/run/docker.sock');
+const cg = isolationSignals({ env: {}, exists: none, read: () => '0::/system.slice/docker-abc.scope\n', access: erofs });
+check('isolation: cgroup and podman markers count, a plain host does not', cg.container === 'docker (/proc/1/cgroup)'
+  && isolationSignals({ env: {}, exists: (f) => f === '/run/.containerenv', read: noCgroup, access: erofs }).container?.startsWith('podman')
+  && isolationSignals({ env: {}, exists: none, read: () => '0::/user.slice/session-2.scope\n', access: () => {} }).container === null);
+if (typeof process.getuid === 'function') {
+  const me = process.getuid();
+  check('isolation: started via sudo by another uid is a separate user, by the same uid is not',
+    isolationSignals({ env: { SUDO_UID: String(me + 1), SUDO_USER: 'owner', USER: 'leeway' }, exists: none, read: noCgroup }).separateUser?.from === me + 1
+    && isolationSignals({ env: { SUDO_UID: String(me) }, exists: none, read: noCgroup }).separateUser === null);
+}
+const ctr = doctor({ container: 'podman', LEEWAY_HTTP_TOKEN: agentToken, LEEWAY_ADMIN_TOKEN: ownerToken });
+const ctrLine = line(ctr.out, '✓', 'isolation') || line(ctr.out, '!', 'isolation') || '';
+check('doctor: a container signal is reported, never as a guarantee', /container: podman \(\$container\)/.test(ctrLine) && /Docker daemon|read-only root|non-root/.test(ctr.out), ctrLine.trim());
+const host = isolationSignals();
+if (!host.container && !host.separateUser) check('doctor: no signal is a warning that points to the isolation guide', /no container or separate-user signal/.test(line(good.out, '!', 'isolation') || '') && /ISOLATION\.md/.test(good.out));
+
 /* ---------- dashboard over HTTP ---------- */
 const startHttp = async (env) => {
   const port = 39500 + Math.floor(Math.random() * 400);
