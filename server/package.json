@@ -15,7 +15,7 @@
   ],
   "scripts": {
     "start": "node src/index.js",
-    "test": "node scripts/sync-site.mjs --check && node ../extension/scripts/sync-core.mjs --check && node ../extension/test/poison.test.mjs && node ../extension/test/coverage.test.mjs && node test/smoke.js && node test/policy.js && node test/equities.js && node test/execution.js && node test/smart.js && node test/allowances.js && node test/grants.js && node test/grant-race.js && node test/x402.js && node test/console.js",
+    "test": "node scripts/sync-site.mjs --check && node ../extension/scripts/sync-core.mjs --check && node ../extension/test/poison.test.mjs && node ../extension/test/coverage.test.mjs && node test/smoke.js && node test/policy.js && node test/equities.js && node test/execution.js && node test/smart.js && node test/allowances.js && node test/grants.js && node test/grant-race.js && node test/x402.js && node test/robinhood.js && node test/console.js",
     "sync-site": "node scripts/sync-site.mjs",
     "inspect": "npx @modelcontextprotocol/inspector node src/index.js",
     "test:exec": "node test/execution.js",
@@ -27,7 +27,8 @@
     "test:grants": "node test/grants.js",
     "test:race": "node test/grant-race.js",
     "test:x402": "node test/x402.js",
-    "test:console": "node test/console.js"
+    "test:console": "node test/console.js",
+    "test:robinhood": "node test/robinhood.js"
   },
   "keywords": [
     "mcp",

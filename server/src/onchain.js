@@ -10,10 +10,24 @@
 export const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 export const ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
 
-const KYBER_SLUG = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avalanche' };
-const CG_PLATFORM = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum-one', optimism: 'optimistic-ethereum', polygon: 'polygon-pos', bsc: 'binance-smart-chain', avalanche: 'avalanche' };
+const KYBER_SLUG = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avalanche', robinhood: 'robinhood' };
+const CG_PLATFORM = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum-one', optimism: 'optimistic-ethereum', polygon: 'polygon-pos', bsc: 'binance-smart-chain', avalanche: 'avalanche', robinhood: 'robinhood' };
 const LLAMA_CHAIN = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avax' };
 const KYBER_HEADERS = { 'x-client-id': 'leeway-mcp' };
+
+// Third-party coverage gaps, checked live on 2026-12-03. Tools report these as
+// "not supported on <chain>: <reason>" instead of failing obscurely. Robinhood Chain (4663) is
+// covered by GoPlus token security, KyberSwap and CoinGecko (platform "robinhood").
+const UNSUPPORTED = {
+  robinhood: {
+    defillama_prices: 'DefiLlama has no price index for Robinhood Chain tokens; ERC-20 prices come from CoinGecko (platform "robinhood") only',
+    goplus_approvals: 'the GoPlus approval index does not cover chain 4663 ("Main chain does not exist"); pass `pairs` to read allowances on-chain',
+  },
+};
+export function unsupported(chain, source) {
+  const r = UNSUPPORTED[chain]?.[source];
+  return r ? `not supported on ${chain}: ${r}` : null;
+}
 
 // Curated, well-known tokens: [address, decimals]. Anything else must be passed by address
 // and is risk-scanned before the agent is allowed to buy it.
@@ -25,6 +39,7 @@ export const TOKENS = {
   polygon: { USDC: ['0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', 6], USDT: ['0xc2132D05D31c914a87C6611C10748AEb04B58e8F', 6], WETH: ['0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619', 18], WPOL: ['0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270', 18] },
   bsc: { USDT: ['0x55d398326f99059fF775485246999027B3197955', 18], USDC: ['0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', 18], WBNB: ['0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c', 18] },
   avalanche: { USDC: ['0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', 6], USDT: ['0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7', 6], WAVAX: ['0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7', 18] },
+  robinhood: { WETH: ['0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73', 18] },
 };
 
 // Function selectors an agent is likely to be asked to sign.
@@ -110,9 +125,11 @@ async function usdPrices(ctx, chain, addresses) {
   }
   if (missing.length) {
     const key = (a) => (a === NATIVE ? `coingecko:${c.cg}` : `${LLAMA_CHAIN[chain]}:${a}`);
-    try {
-      const d = await ctx.getJSON(`https://coins.llama.fi/prices/current/${missing.map(key).join(',')}`);
-      for (const a of missing) { const p = d.coins?.[key(a)]?.price; if (p != null) out[a] = p; }
+    // chains DefiLlama does not index (see UNSUPPORTED) only ask it for the native coin
+    const llama = LLAMA_CHAIN[chain] ? missing : missing.filter((a) => a === NATIVE);
+    if (llama.length) try {
+      const d = await ctx.getJSON(`https://coins.llama.fi/prices/current/${llama.map(key).join(',')}`);
+      for (const a of llama) { const p = d.coins?.[key(a)]?.price; if (p != null) out[a] = p; }
     } catch { /* fall through to CoinGecko */ }
     const left = missing.filter((a) => out[a] == null);
     const erc = left.filter((a) => a !== NATIVE);
@@ -164,6 +181,54 @@ async function flaggedAddresses(ctx, addrs) {
     } catch { /* reputation service unavailable: other checks still apply */ }
   }));
   return out;
+}
+
+/* ---------------- limited on-chain scan (scan_token without GoPlus data) ---------------- */
+const SLOT_IMPL = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';   // EIP-1967 implementation
+const SLOT_BEACON = '0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50'; // EIP-1967 beacon
+const SLOT_ADMIN = '0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103';  // EIP-1967 admin
+const wordAddr = (w) => (w && /^0x[0-9a-fA-F]{64}$/.test(w) && BigInt(w) !== 0n && BigInt(w) < 2n ** 160n ? '0x' + w.slice(-40).toLowerCase() : null);
+
+/**
+ * What can be read from the chain alone: bytecode, ERC-20 metadata, totalSupply, owner() and
+ * EIP-1967 proxy slots. No honeypot, tax, mint, blacklist or holder analysis, so it never
+ * produces a risk score: the result is labelled limited and must be treated as high risk.
+ */
+export async function onchainTokenScan(ctx, chain, address, reason = 'no third-party security data for this token') {
+  const call = (data, to = address) => ctx.rpc(chain, 'eth_call', [{ to, data }, 'latest']).catch(() => null);
+  const slot = (s) => ctx.rpc(chain, 'eth_getStorageAt', [address, s, 'latest']).catch(() => null);
+  const [code, name, sym, dec, supply, ownerW, implW, beaconW, adminW] = await Promise.all([
+    ctx.rpc(chain, 'eth_getCode', [address, 'latest']),
+    call('0x06fdde03'), call('0x95d89b41'), call('0x313ce567'), call('0x18160ddd'), call('0x8da5cb5b'),
+    slot(SLOT_IMPL), slot(SLOT_BEACON), slot(SLOT_ADMIN),
+  ]);
+  const hasCode = Boolean(code && code !== '0x');
+  const delegated = hasCode && code.startsWith('0xef0100'); // EIP-7702 wallet, not a token
+  const decimals = dec && /^0x[0-9a-fA-F]{1,64}$/.test(dec) && BigInt(dec) <= 255n ? Number(BigInt(dec)) : null;
+  const beacon = wordAddr(beaconW);
+  const beaconImpl = beacon ? wordAddr(await call('0x5c60da1b', beacon)) : null; // implementation()
+  const owner = ownerW && ownerW.length === 66 ? (BigInt(ownerW) === 0n ? 'renounced (zero address)' : wordAddr(ownerW)) : null;
+  const proxy = { implementation: wordAddr(implW) ?? beaconImpl, beacon, admin: wordAddr(adminW) };
+  const isProxy = Boolean(proxy.implementation || beacon);
+
+  const flags = [];
+  if (!hasCode) flags.push('no contract code at this address');
+  else if (delegated) flags.push('EIP-7702 delegated wallet, not a token contract');
+  else if (decimals == null) flags.push('not an ERC-20 token (no decimals())');
+  if (isProxy) flags.push(`upgradeable proxy (EIP-1967 ${beacon ? 'beacon' : 'implementation'} slot set): the code can be changed`);
+  if (owner && owner.startsWith('0x')) flags.push(`has an owner (${owner}): privileged functions may exist`);
+  const erc20 = hasCode && !delegated && decimals != null;
+  return {
+    token: { name: decodeString(name), symbol: decodeString(sym), decimals, total_supply: erc20 && supply && supply !== '0x' ? formatUnits(BigInt(supply), decimals, 4) : null, address, chain },
+    limited: true,
+    risk_score: null,
+    verdict: !hasCode ? 'NOT_A_CONTRACT' : !erc20 ? 'NOT_AN_ERC20' : 'LIMITED: on-chain facts only. Treat as high risk.',
+    flags,
+    onchain: { contract: hasCode && !delegated, code_bytes: hasCode ? (code.length - 2) / 2 : 0, erc20, owner, proxy: isProxy ? proxy : null },
+    not_checked: ['honeypot / sell simulation', 'buy and sell tax', 'mint authority', 'blacklist and pause functions', 'holder concentration', 'LP lock', 'source verification'],
+    reason,
+    source: 'on-chain RPC (eth_getCode, ERC-20 calls, owner(), EIP-1967 slots)',
+  };
 }
 
 /* ---------------- simulate_tx ---------------- */
