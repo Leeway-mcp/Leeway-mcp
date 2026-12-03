@@ -174,10 +174,12 @@ Grants only lift approval prompts (per-tx limit, daily budget, owner approval, v
 
 | Tool | What it does |
 |---|---|
-| `get_equity_quote` | US stock reference price plus on-chain prices of verified tokenized versions (xStocks, Ondo Global Markets) |
+| `get_equity_quote` | US stock reference price plus on-chain prices of verified tokenized versions (xStocks, Ondo Global Markets, Robinhood Chain stock tokens) |
 | `parity_check` | **Parity Guard**: premium or discount of each tokenized share vs the real stock; `ABOVE_BAND` blocks buys |
 | `market_hours` | NYSE session now, next open and close, holidays and early closes |
 | `equity_policy_check` | Market hours, Parity Guard, per-trade cap and per-ticker position cap; enforced by `execute_swap` |
+
+**Robinhood Chain stock tokens** (TSLA, AAPL, NVDA, MSFT, SPY as `RHTSLA` … `RHSPY`): priced from the issuer's Chainlink feed read on-chain (`latestRoundData`), compared after `uiMultiplier()` (parity = feed / (reference × uiMultiplier) − 1). A paused token, a feed older than its 24 h heartbeat, a changed beacon or a missing reference price means **deny**: no price, no trade. They are tokenized shares with their own rules, not the stock: the issuer can pause them, controls mint/burn and contract upgrades, and Robinhood Chain screens transactions at the chain level, so a swap that simulated fine can still be dropped. Buying needs `LEEWAY_EXECUTION_CHAINS=robinhood`. Maintainers re-verify the list with `npm run robinhood-stocks` (prints a diff, never edits the registry).
 </details>
 
 <details>
@@ -266,6 +268,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_GRANT_MAX_USD` | daily limit | Largest grant total (never above the hard cap) |
 | `LEEWAY_EQ_PARITY_BAND_PCT` | `0.5` | Parity Guard band |
 | `LEEWAY_EQ_MAX_TRADE_USD` / `LEEWAY_EQ_MAX_POSITION_USD` / `LEEWAY_EQ_MARKET_HOURS_ONLY` | `100` / `500` / `true` | Equity guardrails |
+| `LEEWAY_EQ_FEED_MAX_AGE_S` | feed heartbeat (86400) | Robinhood Chain tokens: max Chainlink feed age; can only tighten the heartbeat |
 | `LEEWAY_HTTP_TOKEN` / `LEEWAY_ADMIN_TOKEN` / `LEEWAY_HTTP_HOST` / `PORT` | (empty) / (empty) / `127.0.0.1` / `3333` | HTTP mode: agent token (16+ chars, required), owner token for approvals and the dashboard, bind address, port (`--host` / `--port` override) |
 </details>
 
