@@ -97,7 +97,8 @@ export function buildPublicList(cfg, entries, closedAt) {
   const wallets = [...new Set(Object.values(entries).map((e) => e.wallet.toLowerCase()))].sort();
   return { contest: cfg.id, closedAt, count: wallets.length, wallets };
 }
-export const commitHashOf = (publicList) => hashOf(publicList);
+// listHash: SHA-256 of the canonical public list. (The published commitHash also binds the draw parameters, see commitmentOf.)
+export const listHashOf = (publicList) => hashOf(publicList);
 
 /* ---------- JSON-RPC (read only) ---------- */
 
@@ -185,7 +186,9 @@ export function buildPayout(cfg, { commitHash, drawBlock, blockHash, seed, entri
   const body = {
     kind: 'contest', id: cfg.id, token: getAddress(cfg.token), chainId: Number(cfg.chainId), decimals: Number(cfg.decimals),
     total: (amount * BigInt(recipients.length)).toString(), recipients,
-    meta: { commitHash, drawBlock, blockHash, seed, entries },
+    // prizeWei / winners / drawBlock are required by community/rewards/pay.mjs (total must equal prizeWei x recipients;
+    // it scans treasury Transfer logs from drawBlock).
+    meta: { commitHash, drawBlock, blockHash, seed, entries, winners: recipients.length, prizeWei: amount.toString() },
     prevManifest: GENESIS,
   };
   return { ...body, manifest: hashOf(body) };
@@ -200,3 +203,80 @@ export function buildPublicWinners(cfg, { commitHash, drawBlock, blockHash, seed
     manifest,
   };
 }
+
+/* ---------- Telegram (shared by the bot and draw.mjs recheck) ---------- */
+
+/** Minimal Bot API client. The token only goes into the request URL; errors never include it. */
+export function makeTelegram(token, fetchImpl = globalThis.fetch) {
+  return async function api(method, body) {
+    let r;
+    try {
+      r = await fetchImpl(`https://api.telegram.org/bot${token}/${method}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(40_000),
+      });
+    } catch (e) { throw new Error(`telegram ${method}: network error (${e.name})`); }
+    let j;
+    try { j = await r.json(); } catch { throw new Error(`telegram ${method}: HTTP ${r.status}`); }
+    if (!j.ok) throw new Error(`telegram ${method}: ${String(j.description || r.status).slice(0, 200)}`);
+    return j.result;
+  };
+}
+const MEMBER_STATUSES = new Set(['member', 'administrator', 'creator']);
+/** true/false from getChatMember; throws when the check itself fails (callers must not treat that as "not a member"). */
+export async function isChannelMember(api, channel, userId) {
+  const m = await api('getChatMember', { chat_id: channel, user_id: userId });
+  return MEMBER_STATUSES.has(m?.status) || (m?.status === 'restricted' && m?.is_member === true);
+}
+
+/* ---------- excluded wallets ---------- */
+
+/**
+ * Lowercase set of addresses that can never enter: zero, the token itself, config.excludedAddresses
+ * (0x…dEaD, the Pons pool, …) and every 0x address found in config.exclusionsFile (e.g. the
+ * community/rewards exclusion list; any JSON or text shape, addresses are extracted by pattern; missing file = skipped).
+ */
+export function excludedSet(cfg, baseDir = HERE) {
+  const set = new Set(['0x0000000000000000000000000000000000000000', cfg.token.toLowerCase()]);
+  for (const a of cfg.excludedAddresses || []) set.add(String(a).toLowerCase());
+  if (cfg.exclusionsFile) {
+    try {
+      const text = fs.readFileSync(path.resolve(baseDir, cfg.exclusionsFile), 'utf8');
+      for (const a of text.match(/0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g) || []) set.add(a.toLowerCase());
+    } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  }
+  return set;
+}
+
+/* ---------- site status ---------- */
+
+/**
+ * site/contest/status.json, read by the site and the "enter" button:
+ * { id, opensAt, closesAt (effective), winners, prizeTokens, botUrl, commitHash?, drawBlock?, drawnAt? }.
+ * Merges with the existing file so the bot, commit and draw each add what they know.
+ */
+export function writeStatus(siteDir, cfg, patch = {}) {
+  if (!siteDir) return null;
+  const file = path.join(siteDir, 'status.json');
+  const prev = readJson(file, {});
+  const botUrl = patch.botUrl || prev.botUrl || (cfg.botUsername ? `https://t.me/${String(cfg.botUsername).replace(/^@/, '')}` : null);
+  const status = {
+    ...prev, ...patch, id: cfg.id, opensAt: new Date(Date.parse(cfg.opensAt)).toISOString(),
+    closesAt: patch.closesAt || prev.closesAt || new Date(Date.parse(cfg.closesAt)).toISOString(),
+    winners: Number(cfg.winners), prizeTokens: String(cfg.prizeTokens), botUrl,
+  };
+  for (const k of Object.keys(status)) if (status[k] === undefined) delete status[k];
+  writeJsonAtomic(file, status);
+  return status;
+}
+
+/* ---------- commitment ---------- */
+
+/**
+ * The published commitment binds the frozen list AND every draw parameter:
+ * commitHash = SHA-256(canonical({ contest, listHash, drawBlock, confirmations, winners, prizeTokens, token, decimals, chainId }))
+ * where listHash = SHA-256(canonical(entries-public.json)). Changing the block, the number of winners or the prize
+ * changes commitHash, so a re-roll can never reuse an announced hash.
+ */
+export const COMMITMENT_FIELDS = ['contest', 'listHash', 'drawBlock', 'confirmations', 'winners', 'prizeTokens', 'token', 'decimals', 'chainId'];
+export const commitmentOf = (commit) => Object.fromEntries(COMMITMENT_FIELDS.map((k) => [k, commit[k]]));
+export const commitHashFromCommit = (commit) => hashOf(commitmentOf(commit));

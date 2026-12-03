@@ -6,9 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBot, RATE_LIMIT } from '../bot.mjs';
-import { computeDraw, runCommit, runDraw, verifyAll } from '../draw.mjs';
+import { computeDraw, runCommit, runDraw, runRecheck, verifyAll } from '../draw.mjs';
 import {
-  GENESIS, canonical, commitHashOf, computeSeed, hashOf, loadConfig, makePrng, makeRpc, pickWinners, sha256Hex, verifyEvents,
+  GENESIS, canonical, commitHashFromCommit, readJson, computeSeed, hashOf, listHashOf, loadConfig, makePrng, makeRpc, pickWinners, sha256Hex, verifyEvents,
 } from '../lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -43,10 +43,16 @@ const fakeFetch = async (url, init) => {
 const logs = [];
 let clock = Date.parse('2026-12-12T10:00:00Z');
 const dataDir = path.join(tmp, 'data', cfg.id);
-const mk = () => createBot({ cfg, dataDir, token: TOKEN, fetchImpl: fakeFetch, now: () => clock, log: (s) => logs.push(s) });
+const botSite = path.join(tmp, 'bot-site');
+const exclFile = path.join(tmp, 'exclusions.json');
+fs.writeFileSync(exclFile, JSON.stringify({ addresses: [{ address: '0x3333333333333333333333333333333333333333', why: 'team' }] }));
+cfg.exclusionsFile = exclFile;
+const mk = () => createBot({ cfg, dataDir, siteDir: botSite, token: TOKEN, fetchImpl: fakeFetch, now: () => clock, log: (s) => logs.push(s) });
 let bot = mk();
 let uid = 0;
-const msg = (from, text, chatType = 'private', username = `user${from}`) => ({ update_id: ++uid, message: { message_id: uid, chat: { id: from, type: chatType }, from: { id: from, username }, text } });
+// Telegram's msg.date is the send time in seconds; by default "sent now".
+const msg = (from, text, chatType = 'private', username = `user${from}`, sentAt = clock) => ({ update_id: ++uid, message: { message_id: uid, date: Math.floor(sentAt / 1000), chat: { id: from, type: chatType }, from: { id: from, username }, text } });
+const readStatus = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8'));
 const say = (from, text, chatType) => bot.handleUpdate(msg(from, text, chatType));
 const W1 = '0x1111111111111111111111111111111111111111'; const W2 = '0x2222222222222222222222222222222222222222';
 const W3 = '0x52908400098527886E0F7030069857D2E4169EE7'; // valid EIP-55
@@ -55,6 +61,10 @@ const advance = (ms) => { clock += ms; };
 /* ---------- bot ---------- */
 membership.set(1, 'member'); membership.set(2, 'administrator'); membership.set(3, 'left'); membership.set(4, 'error'); membership.set(5, 'creator'); membership.set(6, 'throw');
 
+await bot.start();
+let s0 = readStatus(botSite);
+check('bot start writes site status.json (id, dates, winners, prize, botUrl from getMe)', s0.id === cfg.id && s0.botUrl === 'https://t.me/leeway_contest_bot' && s0.closesAt === '2026-12-24T12:00:00.000Z'
+  && s0.opensAt === '2026-12-10T12:00:00.000Z' && s0.winners === 3 && s0.prizeTokens === '1000' && !('commitHash' in s0), JSON.stringify(s0));
 let r = await say(1, '/start');
 check('/start replies with rules, no purchase necessary, never DMs first', /No purchase necessary/.test(r) && /never DMs you first/.test(r) && r.includes(cfg.rulesUrl));
 r = await say(1, `/enter ${W1}`);
@@ -68,6 +78,13 @@ r = await say(2, '/enter 0x0000000000000000000000000000000000000000');
 check('zero address rejected', /zero address/.test(r));
 r = await say(2, `/enter ${cfg.token.toLowerCase()}`);
 check('token contract rejected', /token contract/.test(r));
+advance(61_000);
+r = await say(2, '/enter 0x000000000000000000000000000000000000dead');
+check('0x…dEaD burn address rejected', /cannot take part/.test(r));
+r = await say(2, '/enter 0x8366a39cc670b4001a1121b8f6a443a643e40951');
+check('Pons pool address rejected', /cannot take part/.test(r));
+r = await say(2, '/enter 0x3333333333333333333333333333333333333333');
+check('address from the exclusions file rejected', /cannot take part/.test(r) && !bot.loadEntries().entries['2']);
 advance(61_000);
 r = await say(3, `/enter ${W2}`);
 check('not a channel member rejected', /join @leewaymcp first/.test(r) && !bot.loadEntries().entries['3']);
@@ -120,6 +137,10 @@ check('owner /stats shows the count', /Entries: <b>2<\/b>/.test(r));
 r = await say(OWNER, '/export');
 const pubPrev = JSON.parse(fs.readFileSync(path.join(dataDir, 'entries-public.json'), 'utf8'));
 check('owner /export (open) writes a preview list with its SHA-256', r.includes(sha256Hex(canonical(pubPrev))) && /preview/.test(r) && pubPrev.closedAt === null);
+// user 12 enters now, leaves the channel before close (removed by recheck later)
+membership.set(12, 'member');
+r = await say(12, '/enter 0x4444444444444444444444444444444444444444');
+check('user 12 entered (will leave the channel before close)', /You are in!/.test(r));
 
 // offset persistence
 updatesQueue = [msg(1, '/status'), msg(2, '/status')];
@@ -131,17 +152,27 @@ await bot.pollOnce({ timeout: 0 });
 check('offset persisted after each update and reused after restart', st.offset === lastId + 1 && calls.find((c) => c.method === 'getUpdates')?.body.offset === lastId + 1);
 
 // close
+const sentBeforeClose = clock - 5_000; // a message sent 5 s before /close, processed after it
+membership.set(13, 'member');
 r = await say(OWNER, '/close');
-check('owner /close closes early', /Closed early/.test(r) && !bot.isOpen() && bot.loadState().closedAt === new Date(clock).toISOString());
+const closedIso = new Date(clock).toISOString();
+check('owner /close closes early', /Closed early/.test(r) && !bot.isOpen() && bot.loadState().closedAt === closedIso);
+check('/close updates status.json closesAt to the effective close time', readStatus(botSite).closesAt === closedIso && readStatus(botSite).botUrl === 'https://t.me/leeway_contest_bot');
+advance(30_000);
+r = await bot.handleUpdate(msg(13, '/enter 0x5555555555555555555555555555555555555555', 'private', 'user13', sentBeforeClose));
+check('window uses send time (msg.date): sent before close, processed after → accepted', /You are in!/.test(r) && bot.loadEntries().entries['13']);
 membership.set(11, 'member');
 r = await say(11, `/enter ${W2}`);
 check('entry after close refused', /closed/.test(r) && !bot.loadEntries().entries['11']);
 r = await say(2, `/enter ${W2}`);
 check('wallet change after close refused', /closed/.test(r) && bot.loadEntries().entries['2'].wallet === W1);
+r = await bot.handleUpdate(msg(11, `/enter ${W2}`, 'private', 'user11', Date.parse('2026-12-24T13:00:00Z')));
+check('message sent after close refused (send time)', /closed/.test(r) && !bot.loadEntries().entries['11']);
 r = await say(OWNER, '/export');
 const pub = JSON.parse(fs.readFileSync(path.join(dataDir, 'entries-public.json'), 'utf8'));
+const expectWallets = [W1, W3, '0x4444444444444444444444444444444444444444', '0x5555555555555555555555555555555555555555'].map((w) => w.toLowerCase()).sort();
 check('export after close: no Telegram data, sorted lowercase wallets, hash in reply',
-  pub.count === 2 && pub.closedAt && canonical(pub.wallets) === canonical([W1.toLowerCase(), W3.toLowerCase()].sort()) && !/user1|"userId"|username/.test(JSON.stringify(pub)) && r.includes(commitHashOf(pub)));
+  pub.count === 4 && pub.closedAt && canonical(pub.wallets) === canonical(expectWallets) && !/user1|"userId"|username/.test(JSON.stringify(pub)) && r.includes(listHashOf(pub)));
 const ev = verifyEvents(path.join(dataDir, 'events.jsonl'));
 check('events.jsonl hash chain verifies', ev.ok && ev.entries >= 5, `${ev.entries} events`);
 const evLines = fs.readFileSync(path.join(dataDir, 'events.jsonl'), 'utf8').split('\n').filter(Boolean);
@@ -150,15 +181,22 @@ fs.writeFileSync(path.join(tmp, 'ev-bad.jsonl'), `${tampered}\n`);
 check('events.jsonl tampering detected', !verifyEvents(path.join(tmp, 'ev-bad.jsonl')).ok);
 // not-yet-open
 const early = createBot({ cfg, dataDir: path.join(tmp, 'early'), token: TOKEN, fetchImpl: fakeFetch, now: () => Date.parse('2026-12-01T00:00:00Z'), log: () => {} });
-r = await early.handleUpdate(msg(1, `/enter ${W1}`));
+r = await early.handleUpdate(msg(1, `/enter ${W1}`, 'private', 'user1', Date.parse('2026-12-01T00:00:00Z')));
 check('entry before opensAt refused', /opens/.test(r));
 
 /* ---------- draw ---------- */
 const wallets = Array.from({ length: 25 }, (_, i) => `0x${(i + 1).toString(16).padStart(40, 'a')}`).sort();
 const list = { contest: cfg.id, closedAt: '2026-12-24T12:00:00.000Z', count: wallets.length, wallets };
-const commitHash = commitHashOf(list);
 const BH1 = `0x${'ab'.repeat(32)}`; const BH2 = `0x${'ac'.repeat(32)}`;
-const commit = { id: cfg.id, commitHash, entries: list.count, winners: 3, prizeTokens: '1000', chainId: 4663, headAtCommit: 100, drawBlock: 1000, confirmations: 10 };
+const mkCommit = (l, over = {}) => {
+  const c = { contest: cfg.id, listHash: listHashOf(l), drawBlock: 1000, confirmations: 10, winners: 3, prizeTokens: '1000', token: cfg.token, decimals: 18, chainId: 4663, ...over };
+  return { ...c, commitHash: commitHashFromCommit(c), entries: l.count, headAtCommit: 100 };
+};
+const commit = mkCommit(list);
+const commitHash = commit.commitHash;
+check('commitHash binds the parameters: SHA-256(canonical {contest,listHash,drawBlock,confirmations,winners,prizeTokens,token,decimals,chainId})',
+  commitHash === sha256Hex(canonical({ contest: cfg.id, listHash: listHashOf(list), drawBlock: 1000, confirmations: 10, winners: 3, prizeTokens: '1000', token: cfg.token, decimals: 18, chainId: 4663 }))
+  && mkCommit(list, { drawBlock: 1001 }).commitHash !== commitHash && mkCommit(list, { winners: 4 }).commitHash !== commitHash && mkCommit(list, { prizeTokens: '2000' }).commitHash !== commitHash);
 const a = computeDraw(cfg, list, commit, BH1); const b = computeDraw(cfg, list, commit, BH1); const c2 = computeDraw(cfg, list, commit, BH2);
 check('determinism: same inputs → same winners', canonical(a.payout) === canonical(b.payout) && a.winners.length === 3);
 check('different block hash → different winners', canonical(a.winners) !== canonical(c2.winners), `${a.winners.map((w) => w.slice(-3))} vs ${c2.winners.map((w) => w.slice(-3))}`);
@@ -172,7 +210,8 @@ check('fewer entries than winners → everyone wins', few.winners.length === 2 &
 const p = a.payout; const { manifest, ...rest } = p;
 check('payout schema: exact fields', canonical(Object.keys(p).sort()) === canonical(['chainId', 'decimals', 'id', 'kind', 'manifest', 'meta', 'prevManifest', 'recipients', 'token', 'total'])
   && p.kind === 'contest' && p.chainId === 4663 && p.decimals === 18 && p.prevManifest === GENESIS
-  && canonical(Object.keys(p.meta).sort()) === canonical(['blockHash', 'commitHash', 'drawBlock', 'entries', 'seed']));
+  && canonical(Object.keys(p.meta).sort()) === canonical(['blockHash', 'commitHash', 'drawBlock', 'entries', 'prizeWei', 'seed', 'winners'])
+  && p.meta.prizeWei === (1000n * 10n ** 18n).toString() && p.meta.winners === 3 && BigInt(p.total) === BigInt(p.meta.prizeWei) * BigInt(p.recipients.length));
 check('payout amounts: wei strings, total = sum, checksummed addresses', p.recipients.every((x) => x.amount === (1000n * 10n ** 18n).toString() && /^0x[0-9a-fA-F]{40}$/.test(x.address) && x.address !== x.address.toLowerCase())
   && BigInt(p.total) === p.recipients.reduce((s, x) => s + BigInt(x.amount), 0n));
 check('manifest = SHA-256(canonical JSON without manifest)', manifest === sha256Hex(canonical(rest)) && /^[0-9a-f]{64}$/.test(manifest) && manifest === hashOf(rest));
@@ -182,7 +221,15 @@ check('public winners file has no Telegram data and matches the payout', a.publi
 check('verify: honest files pass', verifyAll({ cfg, list, commit, blockHash: BH1, winners: a.payout, publicWinners: a.publicWinners }).ok);
 const badList = { ...list, wallets: [...wallets.slice(0, -1), `0x${'f'.repeat(40)}`] };
 const v1 = verifyAll({ cfg, list: badList, commit, blockHash: BH1, winners: a.payout });
-check('verify: tampered entries list detected', !v1.ok && v1.problems.some((x) => /commitHash/.test(x)));
+check('verify: tampered entries list detected', !v1.ok && v1.problems.some((x) => /list was changed/.test(x)));
+const movedBlock = { ...commit, drawBlock: 1500 };
+const v2 = verifyAll({ cfg, list, commit: movedBlock, blockHash: BH1 });
+check('verify: commit.json drawBlock changed after the fact detected', !v2.ok && v2.problems.some((x) => /bound field was changed/.test(x)));
+const moreWinners = { ...commit, winners: 10 };
+check('verify: commit.json winners changed after the fact detected', !verifyAll({ cfg, list, commit: moreWinners, blockHash: BH1 }).ok);
+const reRolled = mkCommit(list, { drawBlock: 1500 });
+const v3 = verifyAll({ cfg, list, commit: reRolled, blockHash: BH1, expectedCommitHash: commitHash });
+check('verify: a re-rolled commit (fully recomputed) fails against the announced commitHash', !v3.ok && v3.problems.some((x) => /not the announced/.test(x)) && verifyAll({ cfg, list, commit, blockHash: BH1, expectedCommitHash: commitHash }).ok);
 const swapped = structuredClone(a.payout); swapped.recipients[0].address = '0x52908400098527886E0F7030069857D2E4169EE7';
 check('verify: tampered winners (manifest left stale) detected', !verifyAll({ cfg, list, commit, blockHash: BH1, winners: swapped }).ok);
 const { manifest: _m, ...sw } = swapped; const reSigned = { ...sw, manifest: hashOf(sw) };
@@ -216,28 +263,65 @@ check('seed rejects malformed hashes', threw);
 let fakeHead = 5_000_000;
 const blockHashOf = (n) => `0x${sha256Hex(`block-${n}`)}`;
 const fakeRpc = { chainId: async () => 4663, blockNumber: async () => fakeHead, getBlock: async (n) => (n <= fakeHead ? { number: n, hash: blockHashOf(n), timestamp: 1_800_000_000 + Math.floor(n / 10) } : null) };
-const flowDir = path.join(tmp, 'flow', cfg.id); const siteDir = path.join(tmp, 'site');
+const flowDir = path.join(tmp, 'flow', cfg.id); const siteDir = botSite;
 fs.mkdirSync(flowDir, { recursive: true });
 fs.copyFileSync(path.join(dataDir, 'entries.json'), path.join(flowDir, 'entries.json'));
 let err = '';
-try { await runCommit({ cfg, dataDir: flowDir, siteDir, rpc: fakeRpc, now: () => Date.parse('2026-12-20T00:00:00Z'), log: () => {} }); } catch (x) { err = x.message; }
+try { await runCommit({ cfg, dataDir: flowDir, siteDir: null, rpc: fakeRpc, now: () => Date.parse('2026-12-20T00:00:00Z'), log: () => {} }); } catch (x) { err = x.message; }
 check('commit refuses while the contest is open', /still open/.test(err));
-const cm = await runCommit({ cfg, dataDir: flowDir, siteDir, rpc: fakeRpc, now: () => Date.parse('2026-12-25T00:00:00Z'), log: () => {} });
+err = ''; try { await runRecheck({ cfg, dataDir: flowDir, token: TOKEN, fetchImpl: fakeFetch, now: () => Date.parse('2026-12-20T00:00:00Z'), delayMs: 0, log: () => {} }); } catch (x) { err = x.message; }
+check('recheck refuses while the contest is open', /still open/.test(err));
+
+// the real bot data dir: closed early, 4 entries (users 1, 2, 12, 13)
+const T = () => clock;
+const events = () => fs.readFileSync(path.join(dataDir, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+err = ''; try { await runCommit({ cfg, dataDir, siteDir, rpc: fakeRpc, now: T, log: () => {} }); } catch (x) { err = x.message; }
+check('commit refuses until recheck has run after close', /recheck/.test(err) && !fs.existsSync(path.join(dataDir, 'commit.json')));
+membership.set(12, 'left'); membership.set(13, 'error');
+const before = fs.readFileSync(path.join(dataDir, 'entries.json'), 'utf8');
+err = ''; try { await runRecheck({ cfg, dataDir, token: TOKEN, fetchImpl: fakeFetch, now: T, delayMs: 0, log: () => {} }); } catch (x) { err = x.message; }
+check('recheck: an API error aborts and changes nothing', /failed/.test(err) && fs.readFileSync(path.join(dataDir, 'entries.json'), 'utf8') === before && !bot.loadState().recheckedAt && !err.includes('SECRET'));
+membership.set(13, 'member');
+const rc = await runRecheck({ cfg, dataDir, token: TOKEN, fetchImpl: fakeFetch, now: T, delayMs: 0, log: () => {} });
+const afterStore = bot.loadEntries();
+const evNow = events();
+check('recheck removes a member who left before close and logs it', rc.checked === 4 && rc.removed === 1 && !afterStore.entries['12'] && afterStore.removed['12']?.reason === 'not a channel member at close'
+  && evNow.some((x) => x.type === 'remove' && x.userId === 12) && evNow.some((x) => x.type === 'recheck' && x.removed === 1) && verifyEvents(path.join(dataDir, 'events.jsonl')).ok, JSON.stringify(rc));
+const cm = await runCommit({ cfg, dataDir, siteDir, rpc: fakeRpc, now: T, log: () => {} });
 check('commit: measures block time and picks drawBlock ≈ delaySeconds ahead', cm.commit.blockTimeSec === 0.1 && cm.commit.drawBlock === fakeHead + Math.ceil(cfg.draw.delaySeconds / 0.1) && cm.commit.headAtCommit === fakeHead, `N=${cm.commit.drawBlock - fakeHead}`);
-check('commit: commitHash = SHA-256 of canonical entries-public.json, files copied to site', cm.commit.commitHash === commitHashOf(cm.list) && fs.existsSync(path.join(siteDir, 'commit.json')) && fs.existsSync(path.join(siteDir, 'entries-public.json')));
-err = ''; try { await runCommit({ cfg, dataDir: flowDir, siteDir, rpc: fakeRpc, now: () => Date.parse('2026-12-25T00:00:00Z'), log: () => {} }); } catch (x) { err = x.message; }
+check('commit: listHash of entries-public.json, commitHash binds the parameters, files copied to site', cm.commit.listHash === listHashOf(cm.list) && cm.commit.commitHash === commitHashFromCommit(cm.commit)
+  && cm.list.count === 3 && !cm.list.wallets.includes('0x4444444444444444444444444444444444444444') && fs.existsSync(path.join(siteDir, 'commit.json')) && fs.existsSync(path.join(siteDir, 'entries-public.json')));
+const evC = events().pop();
+check('commit is logged in events.jsonl', evC.type === 'commit' && evC.commitHash === cm.commit.commitHash && evC.drawBlock === cm.commit.drawBlock);
+let st2 = readStatus(siteDir);
+check('commit writes status.json with commitHash and drawBlock, keeps botUrl and effective closesAt', st2.commitHash === cm.commit.commitHash && st2.drawBlock === cm.commit.drawBlock && st2.botUrl === 'https://t.me/leeway_contest_bot' && st2.closesAt === closedIso && !st2.drawnAt);
+r = await say(OWNER, '/export');
+check('/export after commit refused (list frozen)', /frozen/.test(r) && listHashOf(readJson(path.join(dataDir, 'entries-public.json'))) === cm.commit.listHash);
+err = ''; try { await runCommit({ cfg, dataDir, siteDir, rpc: fakeRpc, now: T, log: () => {} }); } catch (x) { err = x.message; }
 check('commit refuses to re-commit (no re-rolls)', /already exists/.test(err));
-err = ''; fakeHead = cm.commit.drawBlock - 1;
-try { await runDraw({ cfg, dataDir: flowDir, siteDir, rpc: fakeRpc, log: () => {} }); } catch (x) { err = x.message; }
+fakeHead += 1000;
+const cmF = await runCommit({ cfg, dataDir, siteDir, rpc: fakeRpc, now: T, force: true, log: () => {} });
+const evF = events().pop();
+check('--force allowed while the old draw block is still in the future: new commitHash, logged as forced', cmF.commit.commitHash !== cm.commit.commitHash && cmF.commit.drawBlock !== cm.commit.drawBlock && evF.forced === true && evF.replaces === cm.commit.commitHash);
+fakeHead = cmF.commit.drawBlock;
+err = ''; try { await runCommit({ cfg, dataDir, siteDir, rpc: fakeRpc, now: T, force: true, log: () => {} }); } catch (x) { err = x.message; }
+check('--force refused once drawBlock <= head (no quiet re-roll)', /--force refused/.test(err) && readJson(path.join(dataDir, 'commit.json')).commitHash === cmF.commit.commitHash);
+err = ''; fakeHead = cmF.commit.drawBlock - 1;
+try { await runDraw({ cfg, dataDir, siteDir, rpc: fakeRpc, log: () => {} }); } catch (x) { err = x.message; }
 check('draw refuses before drawBlock exists', /too early/.test(err));
-err = ''; fakeHead = cm.commit.drawBlock + cm.commit.confirmations - 1;
-try { await runDraw({ cfg, dataDir: flowDir, siteDir, rpc: fakeRpc, log: () => {} }); } catch (x) { err = x.message; }
+err = ''; fakeHead = cmF.commit.drawBlock + cmF.commit.confirmations - 1;
+try { await runDraw({ cfg, dataDir, siteDir, rpc: fakeRpc, log: () => {} }); } catch (x) { err = x.message; }
 check('draw refuses until confirmations are reached', /too early/.test(err) && /1 more block/.test(err));
 fakeHead += 1;
-const dr = await runDraw({ cfg, dataDir: flowDir, siteDir, rpc: fakeRpc, log: () => {} });
-check('draw runs once confirmed: 2 entries, 3 winners configured → both win', dr.winners.length === 2 && dr.payout.meta.blockHash === blockHashOf(cm.commit.drawBlock) && fs.existsSync(path.join(siteDir, 'winners.json')));
+const dr = await runDraw({ cfg, dataDir, siteDir, rpc: fakeRpc, log: () => {} });
+check('draw runs once confirmed: 3 entries, 3 winners → all win', dr.winners.length === 3 && dr.payout.meta.blockHash === blockHashOf(cmF.commit.drawBlock) && dr.payout.meta.drawBlock === cmF.commit.drawBlock && fs.existsSync(path.join(siteDir, 'winners.json')));
+st2 = readStatus(siteDir);
+check('draw writes status.json drawnAt (draw block timestamp)', st2.drawnAt === new Date((1_800_000_000 + Math.floor(cmF.commit.drawBlock / 10)) * 1000).toISOString() && st2.commitHash === cmF.commit.commitHash);
+const pubW = readJson(path.join(siteDir, 'winners.json'));
+check('public winners.json shape: contest, winners [{rank,address}]', pubW.contest === cfg.id && pubW.winners.every((w, i) => w.rank === i + 1 && /^0x[0-9a-fA-F]{40}$/.test(w.address) && Object.keys(w).length === 2));
+const flowCommitHash = cmF.commit.commitHash;
 const cli = (...args) => spawnSync(process.execPath, [path.join(HERE, '..', 'draw.mjs'), 'verify', ...args], { encoding: 'utf8' });
-const bhArg = ['--block-hash', blockHashOf(cm.commit.drawBlock), '--dir', flowDir, '--site', siteDir, '--entries', path.join(siteDir, 'entries-public.json'), '--commit', path.join(siteDir, 'commit.json')];
+const bhArg = ['--block-hash', blockHashOf(cmF.commit.drawBlock), '--commit-hash', flowCommitHash, '--dir', dataDir, '--site', siteDir, '--entries', path.join(siteDir, 'entries-public.json'), '--commit', path.join(siteDir, 'commit.json')];
 let out = cli(...bhArg);
 check('verify CLI exits 0 on honest files', out.status === 0 && /OK: the draw reproduces/.test(out.stdout), out.stderr.trim());
 const wpath = path.join(siteDir, 'winners.json'); const goodW = fs.readFileSync(wpath, 'utf8');
