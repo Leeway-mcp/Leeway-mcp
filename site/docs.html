@@ -478,7 +478,7 @@ node test/execution.js</code></pre></div>
 
         <article class="tool-doc" id="t-get_equity_quote">
           <header><h3><code>get_equity_quote</code></h3><span class="pill pill--ro">read-only</span><span class="pill">equities</span><span class="pill pill--gold">new in 0.4</span></header>
-          <p>Reference price for a US stock or ETF from Yahoo Finance (Nasdaq API as fallback): price, previous close, change, exchange, timestamp and the current session. For tickers with a verified tokenized version, it adds each token's on-chain price (DefiLlama by contract, CoinGecko fallback), its premium against the share, the price age and the contract addresses.</p>
+          <p>Reference price for a US stock or ETF from Yahoo Finance (Nasdaq API as fallback): price, previous close, change, exchange, timestamp and the current session. For tickers with a verified tokenized version, it adds each token's on-chain price (DefiLlama by contract, CoinGecko fallback), its premium against the share, the price age and the contract addresses. Robinhood Chain tokens are priced from their Chainlink feed read on-chain and add <code>ui_multiplier</code>, <code>price_per_share_usd</code>, <code>status</code> (<code>ok</code>, <code>PAUSED</code>, <code>NO_PRICE</code>, <code>UNVERIFIED</code>) and the issuer <code>caveats</code>.</p>
           <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead>
             <tbody><tr><td><code>ticker</code> <i>required</i></td><td>string</td><td>US ticker, e.g. <code>TSLA</code>, <code>AAPL</code>, <code>NVDA</code>, <code>SPY</code> (case-insensitive)</td></tr></tbody></table>
           <div class="code"><div class="code__bar"><em>response (trimmed)</em></div><pre><code>{ <span class="k">"ticker"</span>: <span class="s">"TSLA"</span>, <span class="k">"name"</span>: <span class="s">"Tesla, Inc."</span>, <span class="k">"price"</span>: 385.03, <span class="k">"previous_close"</span>: 380.11, <span class="k">"change_pct"</span>: 1.294,
@@ -500,6 +500,7 @@ node test/execution.js</code></pre></div>
             <tr><td><code>ABOVE_BAND</code></td><td>The token costs more than the share by more than the band: block buys</td></tr>
             <tr><td><code>BELOW_BAND</code></td><td>Discount beyond the band: flag it, it can mean a depeg, a redemption problem or a stale price</td></tr>
             <tr><td><code>NO_PRICE</code> / <code>NO_REFERENCE</code></td><td>One side of the comparison is missing: do not trade</td></tr>
+            <tr><td><code>PAUSED</code> / <code>UNVERIFIED</code></td><td>Robinhood Chain tokens: the issuer paused the token or its oracle, or the beacon / feed decimals no longer match the registry: do not trade</td></tr>
             <tr><td><code>NO_TOKENIZED_VERSION</code></td><td>The ticker is not in the verified registry yet</td></tr></tbody></table>
           <div class="code"><div class="code__bar"><em>response</em></div><pre><code>{ <span class="k">"ticker"</span>: <span class="s">"TSLA"</span>, <span class="k">"band_pct"</span>: 0.5, <span class="k">"market_open"</span>: true, <span class="k">"session"</span>: <span class="s">"regular"</span>,
   <span class="k">"reference"</span>: { <span class="k">"price"</span>: 386.37, <span class="k">"kind"</span>: <span class="s">"live"</span>, <span class="k">"source"</span>: <span class="s">"Yahoo Finance"</span> },
@@ -529,7 +530,7 @@ node test/execution.js</code></pre></div>
           <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead>
             <tbody><tr><td><code>ticker</code> <i>required</i></td><td>string</td><td>US stock ticker, e.g. <code>TSLA</code></td></tr>
             <tr><td><code>value_usd</code> <i>required</i></td><td>number</td><td>Size of the intended buy in USD</td></tr>
-            <tr><td><code>token</code></td><td>string</td><td>Tokenized version, e.g. <code>TSLAx</code> or <code>TSLAon</code> (default: the first verified one)</td></tr>
+            <tr><td><code>token</code></td><td>string</td><td>Tokenized version, e.g. <code>TSLAx</code>, <code>TSLAon</code> or <code>RHTSLA</code> (Robinhood Chain). Default: the first verified one with a contract on <code>chain</code>, else the first verified one</td></tr>
             <tr><td><code>chain</code></td><td>enum</td><td>Chain to read current holdings on</td></tr></tbody></table>
           <p class="ask">Ask: <i>"Could I buy $80 of TSLA on-chain right now within my rules?"</i></p>
         </article>
@@ -1038,6 +1039,23 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
           <tr><td>SPYon</td><td>Ondo Global Markets</td><td><code>0xfedc5f4a6c38211c1338aa411018dfaf26612c08</code></td></tr>
         </tbody></table>
         <p>xStocks are also deployed at the same address on Arbitrum and BNB Chain; Ondo tokens have separate BNB Chain contracts. All addresses are in <code>server/src/equities.js</code>.</p>
+        <h3 id="robinhood-stocks">Robinhood Chain stock tokens <span class="fade">(unreleased)</span></h3>
+        <p>Robinhood issues stock tokens on Robinhood Chain (chain id 4663) through one factory (<code>0x4783C67b63dE2B358Ac5951a7D41F47A38F3C046</code>); each token is a beacon proxy of the same contract (beacon <code>0xe10b6f6b275de231345c20d14ab812db62151b00</code>), 18 decimals. Leeway lists only tickers with a public reference price and a Chainlink feed it read on-chain. Each entry was checked on-chain: bytecode, beacon slot, <code>name()</code> / <code>symbol()</code> / <code>decimals()</code>, <code>paused()</code>, feed answer and <code>updatedAt</code>.</p>
+        <table class="params"><thead><tr><th>Ticker</th><th>Token</th><th>Robinhood Chain contract</th><th>Chainlink feed (8 decimals, 24 h heartbeat)</th></tr></thead><tbody>
+          <tr><td><code>TSLA</code></td><td>RHTSLA</td><td><code>0x322F0929c4625eD5bAd873c95208D54E1c003b2d</code></td><td><code>0x4A1166a659A55625345e9515b32adECea5547C38</code></td></tr>
+          <tr><td><code>AAPL</code></td><td>RHAAPL</td><td><code>0xaF3D76f1834A1d425780943C99Ea8A608f8a93f9</code></td><td><code>0x6B22A786bAa607d76728168703a39Ea9C99f2cD0</code></td></tr>
+          <tr><td><code>NVDA</code></td><td>RHNVDA</td><td><code>0xd0601CE157Db5bdC3162BbaC2a2C8aF5320D9EEC</code></td><td><code>0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15</code></td></tr>
+          <tr><td><code>MSFT</code></td><td>RHMSFT</td><td><code>0xe93237C50D904957Cf27E7B1133b510C669c2e74</code></td><td><code>0x45C3C877C15E6BA2EBB19eA114Ea508d14C1Af2E</code></td></tr>
+          <tr><td><code>SPY</code></td><td>RHSPY</td><td><code>0x117cc2133c37B721F49dE2A7a74833232B3B4C0C</code></td><td><code>0x319724394D3A0e3669269846abE664Cd621f9f6A</code></td></tr>
+        </tbody></table>
+        <ul>
+          <li><b>Price:</b> the Chainlink feed, read on-chain with <code>latestRoundData()</code>. It is the value of one token, which is <code>uiMultiplier()</code> shares (splits and reinvested dividends move the multiplier; AAPL is about 1.0011). Parity = feed / (reference × uiMultiplier) − 1, with the same band as other tokenized shares.</li>
+          <li><b>Fail closed:</b> a paused token (<code>paused()</code> or <code>oraclePaused()</code>), a feed older than its heartbeat (<code>LEEWAY_EQ_FEED_MAX_AGE_S</code> can only tighten it), a beacon slot that changed, an unreadable feed or a missing reference price all give <code>deny</code> in <code>equity_policy_check</code> and <code>execute_swap</code>. Market hours apply as for every tokenized share.</li>
+          <li><b>Holdings:</b> <code>equity_policy_check</code> with <code>chain: "robinhood"</code> reads <code>balanceOf</code>, values it at the feed price and also shows it as shares (balance × uiMultiplier).</li>
+          <li><b>Buying:</b> <code>execute_swap</code> through KyberSwap on Robinhood Chain, only when the owner sets <code>LEEWAY_EXECUTION_CHAINS=robinhood</code>. Pass the token address as <code>buy</code>.</li>
+          <li><b>Not the stock:</b> a Robinhood token is a tokenized share with its own rules. The issuer can pause it, mint and burn are role-gated, and it controls the beacon (contract upgrades). Robinhood Chain also screens transactions at the chain level against a restricted-address list, which a simulation cannot see: a transfer or swap that simulated fine can still be dropped. Name and symbol can change after deployment (<code>MetaDataUpdated</code>).</li>
+          <li><b>Maintainers:</b> <code>npm run robinhood-stocks</code> (in <code>server/</code>) rebuilds the candidate list from the factory events, verifies each candidate on-chain and prints a diff against the registry. It never edits the registry.</li>
+        </ul>
         <h3>Market hours</h3>
         <p><a href="#t-market_hours"><code>market_hours</code></a> knows the NYSE calendar (holidays, observed days, 13:00 ET early closes) and daylight saving time, so an agent can tell a live reference price from last night's close.</p>
         <h3>Equity guardrails</h3>
@@ -1047,6 +1065,7 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
           <tr><td><code>LEEWAY_EQ_MAX_TRADE_USD</code></td><td>100</td><td>Per-trade cap: bigger buys need a human (live)</td></tr>
           <tr><td><code>LEEWAY_EQ_MAX_POSITION_USD</code></td><td>500</td><td>Per-ticker position cap including current holdings: above it, denied (live)</td></tr>
           <tr><td>(no setting)</td><td>always</td><td>No leverage: only verified 1:1 tokenized shares are on the registry (live)</td></tr>
+          <tr><td><code>LEEWAY_EQ_FEED_MAX_AGE_S</code></td><td>86400</td><td>Robinhood Chain tokens: max age of the Chainlink feed; defaults to the feed heartbeat and can only tighten it. Stale means deny (unreleased)</td></tr>
           <tr><td><code>LEEWAY_EQ_SECTOR_CAP_PCT</code></td><td>30</td><td>Caps exposure to any one sector (planned)</td></tr>
         </tbody></table>
         <h3>Tools</h3>
