@@ -245,7 +245,7 @@
             <p class="ib__note">VS Code shows the server first; confirm to add it to your MCP servers. Same read-only defaults as Cursor.</p>
           </div>
           <div class="ib__panel" id="qs-p-code" role="tabpanel" aria-labelledby="qs-t-code" data-ib-panel="code" hidden>
-            <div class="ib__cmd"><code>claude mcp add leeway -- npx -y leeway-mcp</code><button type="button" class="ib__copy" data-ib-copy="claude mcp add leeway -- npx -y leeway-mcp" aria-label="Copy Claude Code command">Copy</button></div>
+            <div class="ib__cmd"><code>claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp</code><button type="button" class="ib__copy" data-ib-copy="claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp" aria-label="Copy Claude Code command">Copy</button></div>
             <p class="ib__note">Read-only: <code>claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp</code>. Check with <code>claude mcp list</code> or <code>/mcp</code>.</p>
           </div>
           <div class="ib__panel" id="qs-p-desktop" role="tabpanel" aria-labelledby="qs-t-desktop" data-ib-panel="desktop" hidden>
@@ -558,7 +558,7 @@ node test/execution.js</code></pre></div>
           <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead>
             <tbody><tr><td><code>ticker</code> <i>required</i></td><td>string</td><td>US stock ticker, e.g. <code>TSLA</code></td></tr>
             <tr><td><code>value_usd</code> <i>required</i></td><td>number</td><td>Size of the intended buy in USD</td></tr>
-            <tr><td><code>token</code></td><td>string</td><td>Tokenized version, e.g. <code>TSLAx</code>, <code>TSLAon</code> or <code>RHTSLA</code> (Robinhood Chain). Default: the first verified one with a contract on <code>chain</code>, else the first verified one</td></tr>
+            <tr><td><code>token</code></td><td>string</td><td>Tokenized version, e.g. <code>TSLAx</code>, <code>TSLAon</code> or <code>RHTSLA</code> (Robinhood Chain, next release). Default: the first verified one with a contract on <code>chain</code>, else the first verified one</td></tr>
             <tr><td><code>chain</code></td><td>enum</td><td>Chain to read current holdings on</td></tr></tbody></table>
           <p class="ask">Ask: <i>"Could I buy $80 of TSLA on-chain right now within my rules?"</i></p>
         </article>
@@ -627,7 +627,7 @@ node test/execution.js</code></pre></div>
           <div class="code"><div class="code__bar"><em>response · paid</em></div><pre><code>{ <span class="k">"status"</span>: <span class="s">"paid"</span>, <span class="k">"http_status"</span>: 200, <span class="k">"amount_usd"</span>: 0.02, <span class="k">"network"</span>: <span class="s">"base-sepolia"</span>, <span class="k">"pay_to"</span>: <span class="s">"0x2222…2222"</span>,
   <span class="k">"receipt"</span>: { <span class="k">"success"</span>: true, <span class="k">"transaction"</span>: <span class="s">"0xabab…abab"</span>, <span class="k">"network"</span>: <span class="s">"base-sepolia"</span>, <span class="k">"payer"</span>: <span class="s">"0xB6c6…445a"</span> },
   <span class="k">"approved_by"</span>: <span class="s">"policy"</span>, <span class="k">"content_type"</span>: <span class="s">"application/json"</span>, <span class="k">"body"</span>: <span class="s">"{\"city\":\"Dubai\",\"temp_c\":31}"</span> }</code></pre></div>
-          <p>Other statuses: <code>free</code> (no 402, body returned as is), <code>blocked</code> (no supported option, above <code>max_usd</code>, policy deny, or an invalid approval), <code>pending_approval</code> (see <a href="#execution">the approval flow</a>) and <code>payment_failed</code> (the merchant rejected the payment; nothing is recorded in the ledger).</p>
+          <p>Other statuses: <code>free</code> (no 402, body returned as is), <code>blocked</code> (no supported option, above <code>max_usd</code>, policy deny, or an invalid approval), <code>pending_approval</code> (see <a href="#execution">the approval flow</a>) and <code>payment_failed</code> (the merchant rejected the payment; because the signed authorization already left the wallet, the spend is still recorded in the ledger, marked unconfirmed).</p>
           <p class="ask">Ask: <i>"Buy today's weather data for Dubai from api.meteo.xyz, max 5 cents."</i></p>
         </article>
 
@@ -724,7 +724,7 @@ node test/execution.js</code></pre></div>
         <table class="params"><thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
           <tr><td><code>LEEWAY_AGENT_KEY</code></td><td>(unset)</td><td>Agent wallet private key (0x + 64 hex). Overrides the key file</td></tr>
           <tr><td><code>LEEWAY_AGENT_KEY_FILE</code></td><td>~/.leeway-mcp/agent-key.json</td><td>Key file created by <code>init-wallet</code> (mode 600)</td></tr>
-          <tr><td><code>LEEWAY_EXECUTION</code></td><td>on</td><td><code>off</code> (or <code>false</code>) disables every execution tool</td></tr>
+          <tr><td><code>LEEWAY_EXECUTION</code></td><td>on</td><td><code>off</code> disables every execution tool (<code>false</code>, <code>0</code>, <code>no</code> also from the next release)</td></tr>
           <tr><td><code>LEEWAY_EXECUTION_CHAINS</code></td><td>base-sepolia</td><td>Comma-separated chains where the agent may sign. Mainnets are opt-in</td></tr>
           <tr><td><code>LEEWAY_APPROVALS</code></td><td>~/.leeway-mcp/approvals.json</td><td>Where approval requests are stored</td></tr>
           <tr><td><code>LEEWAY_APPROVAL_TTL_MIN</code></td><td>15</td><td>Minutes before an undecided request expires</td></tr>
@@ -915,7 +915,7 @@ npx leeway-mcp revoke-grant G7C21E0</code></pre></div>
 <pre><code>LEEWAY_HTTP_TOKEN=$(openssl rand -hex 24) \
 LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) \
 npx leeway-mcp http --port 3333
-<span class="c"># [leeway-mcp] v0.7.3 ready over http://127.0.0.1:3333/mcp · wallet 0xB6c6…445a · execution base-sepolia</span></code></pre></div>
+<span class="c"># [leeway-mcp] v0.7.2 ready over http://127.0.0.1:3333/mcp · wallet 0xB6c6…445a · execution base-sepolia</span></code></pre></div>
         <table class="params"><thead><tr><th>Endpoint</th><th>Auth</th><th>Purpose</th></tr></thead><tbody>
           <tr><td><code>POST /mcp</code></td><td>Bearer <code>LEEWAY_HTTP_TOKEN</code></td><td>MCP JSON-RPC (Streamable HTTP). Other methods return 405</td></tr>
           <tr><td><code>GET /health</code></td><td>none</td><td><code>{ "ok": true, "name": "leeway-mcp", "version": "0.7.2" }</code></td></tr>

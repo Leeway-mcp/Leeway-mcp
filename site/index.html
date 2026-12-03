@@ -266,7 +266,7 @@
               <p class="ib__note">VS Code shows the server first; confirm to add it to your MCP servers. Same read-only defaults as Cursor.</p>
             </div>
             <div class="ib__panel" id="ib-p-code" role="tabpanel" aria-labelledby="ib-t-code" data-ib-panel="code" hidden>
-              <div class="ib__cmd"><code>claude mcp add leeway -- npx -y leeway-mcp</code><button type="button" class="ib__copy" data-ib-copy="claude mcp add leeway -- npx -y leeway-mcp" aria-label="Copy Claude Code command">Copy</button></div>
+              <div class="ib__cmd"><code>claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp</code><button type="button" class="ib__copy" data-ib-copy="claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp" aria-label="Copy Claude Code command">Copy</button></div>
               <p class="ib__note">Read-only: <code>claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp</code>. Check with <code>claude mcp list</code> or <code>/mcp</code>.</p>
             </div>
             <div class="ib__panel" id="ib-p-desktop" role="tabpanel" aria-labelledby="ib-t-desktop" data-ib-panel="desktop" hidden>
