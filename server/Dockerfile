@@ -29,7 +29,7 @@ RUN mkdir -p /out/data && chmod 0700 /out/data
 
 # ---- runtime ----
 FROM gcr.io/distroless/nodejs22-debian12:nonroot@sha256:13593b7570658e8477de39e2f4a1dd25db2f836d68a0ba771251572d23bb4f8e
-ARG VERSION=0.7.2
+ARG VERSION=0.7.3
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="leeway-mcp" \
       org.opencontainers.image.description="Policy-guarded wallet MCP server for AI agents: risk scans, guarded swaps, pre-sign simulation, x402 payments and human approvals." \

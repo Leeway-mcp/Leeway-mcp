@@ -28,7 +28,7 @@ x-hardening: &hardening
 
 services:
   leeway:
-    image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-0.7.2}
+    image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-0.7.3}
     build:
       context: ../../server
     <<: *hardening
@@ -83,7 +83,7 @@ services:
   #   docker compose --profile owner run --rm owner approve 4E9496
   #   docker compose --profile owner run --rm owner grant api.example.com 20 4
   owner:
-    image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-0.7.2}
+    image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-0.7.3}
     profiles: ["owner"]
     <<: *hardening
     env_file:
