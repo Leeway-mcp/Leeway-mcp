@@ -286,7 +286,7 @@
         <header class="sec-head reveal">
           <p class="label">[ MCP Playground ]</p>
           <h2 class="title">Touch the Protocol. <span class="fade">Live.</span></h2>
-          <p class="sec-sub">Run real Leeway tools against live chain data, right in your browser. You get the same result and the same JSON-RPC frames your agent sees.</p>
+          <p class="sec-sub">Run real Leeway tools against live chain data, right in your browser, and see the JSON-RPC frames your agent exchanges. Every result is tagged with where it came from; a tool the browser can't run for real says so instead of faking it.</p>
         </header>
 
         <div class="pg reveal corners">
@@ -341,7 +341,7 @@
           <div class="sim__result" id="simResult">
             <div class="sim__gauge"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" class="g-bg"/><circle cx="60" cy="60" r="52" class="g-fg" id="simArc"/></svg><div><b id="simDecision">ALLOW</b><span id="simBudget">$50 left today</span></div></div>
             <ul class="sim__reasons" id="simReasons"></ul>
-            <p class="sim__note">Same rules as <code>server/src/policy.js</code>, evaluated server-side. The model can only ask; it can't change the limits.</p>
+            <p class="sim__note">Same rules as <code>server/src/policy.js</code>, ported to run here in your browser. In Leeway they run inside the server: the model can only ask; it can't change the limits.</p>
           </div>
         </div>
       </div>
