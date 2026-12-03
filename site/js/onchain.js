@@ -40,7 +40,34 @@ const SELECTORS = {
 const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const T_APPROVAL = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
 const T_APPROVAL_ALL = '0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31';
+const T_PERMIT2_APPROVAL = '0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b'; // Permit2 Approval(owner, token, spender, amount, expiration)
+const T_PERMIT2_PERMIT = '0xc6a377bfc4eb120024a8ac08eef205be16b817020812c73223e81d1bdb9708ec'; // Permit2 Permit(owner, token, spender, amount, expiration, nonce)
 const UNLIMITED = 2n ** 255n;
+const ZERO_WORD = '0'.repeat(64);
+
+// Calls that grant someone the right to move the sender's assets later. They move nothing when signed,
+// so their USD value is $0; the allowance they create is what matters. A revoke (amount 0, approved
+// false, spender 0) grants nothing. Read from the calldata of every simulated step, so an approval
+// counts even when the node cannot trace logs.
+const word = (args, i) => args.slice(i * 64, i * 64 + 64);
+const nonZero = (w) => w.length === 64 && w !== ZERO_WORD;
+const APPROVAL_CALLS = {
+  '0x095ea7b3': (a) => nonZero(word(a, 0)) && nonZero(word(a, 1)), // approve(spender, amount | tokenId)
+  '0x39509351': (a) => nonZero(word(a, 1)), // increaseAllowance(spender, added)
+  '0xd73dd623': (a) => nonZero(word(a, 1)), // increaseApproval(spender, added)
+  '0xa22cb465': (a) => nonZero(word(a, 1)), // setApprovalForAll(operator, approved)
+  '0xd505accf': (a) => nonZero(word(a, 2)), // EIP-2612 permit(owner, spender, value, ...)
+  '0x8fcbaf0c': (a) => nonZero(word(a, 4)), // DAI permit(holder, spender, nonce, expiry, allowed, ...)
+  '0x87517c45': (a) => nonZero(word(a, 2)), // Permit2 approve(token, spender, amount, expiration)
+  '0x2b67b570': () => true, // Permit2 permit (single)
+  '0x2a2d80d1': () => true, // Permit2 permit (batch)
+};
+/** True when this calldata grants an allowance or operator right (anything but a revoke). */
+export function grantsAllowance(data) {
+  const d = lc(data || '0x');
+  const f = APPROVAL_CALLS[d.slice(0, 10)];
+  return Boolean(f && f(d.slice(10)));
+}
 
 /* ---------------- units ---------------- */
 export function parseUnits(amount, decimals) {
@@ -173,7 +200,7 @@ async function flaggedAddresses(ctx, addrs) {
  * reports what would actually happen to the sender: assets out/in, approvals granted, revert
  * reason, gas, counterparty reputation and the policy decision. Never signs or broadcasts.
  */
-export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [] }) {
+export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [] }) {
   const c = ctx.CHAINS[chain];
   if (!c) throw new Error(`unsupported chain "${chain}"`);
   from = lc(from); to = lc(to);
@@ -234,17 +261,24 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       nfts.push({ collection: token, token_id: BigInt(l.topics[3]).toString(), to: topicAddr(l.topics[2]) });
     } else if (t0 === T_APPROVAL && l.topics.length === 3 && topicAddr(l.topics[1]) === from) {
       approvals.push({ token, spender: topicAddr(l.topics[2]), raw: BigInt(l.data === '0x' ? 0 : l.data) });
+    } else if (t0 === T_APPROVAL && l.topics.length === 4 && topicAddr(l.topics[1]) === from && BigInt(l.topics[2]) !== 0n) {
+      // ERC-721 approve(spender, tokenId): that NFT can be taken later
+      approvals.push({ token, spender: topicAddr(l.topics[2]), nft: BigInt(l.topics[3]).toString() });
     } else if (t0 === T_APPROVAL_ALL && topicAddr(l.topics[1]) === from && BigInt(l.data) === 1n) {
       approvals.push({ token, spender: topicAddr(l.topics[2]), all: true });
+    } else if ((t0 === T_PERMIT2_APPROVAL || t0 === T_PERMIT2_PERMIT) && l.topics.length === 4 && topicAddr(l.topics[1]) === from) {
+      // Permit2 allowance (amount = first data word): the spender can pull the token through Permit2 later
+      const amt = BigInt('0x' + (String(l.data).slice(2, 66) || '0'));
+      if (amt > 0n) approvals.push({ token: topicAddr(l.topics[2]), spender: topicAddr(l.topics[3]), raw: amt, permit2: token });
     }
   }
-  const tokens = [...new Set([...delta.keys(), ...approvals.filter((a) => !a.all).map((a) => a.token)])];
+  const tokens = [...new Set([...delta.keys(), ...approvals.filter((a) => !a.all && !a.nft).map((a) => a.token)])];
   const [metas, px, spenderCode, flagged] = await Promise.all([
     Promise.all(tokens.map((t) => tokenMeta(ctx, chain, t).catch(() => ({ address: t, symbol: '???', decimals: 18 })))),
     usdPrices(ctx, chain, [...new Set([...delta.keys(), NATIVE])]),
     Promise.all(approvals.map((a) => ctx.rpc(chain, 'eth_getCode', [a.spender, 'latest']).catch(() => null))),
     // a zero approval (a revoke) grants nothing, so its spender's reputation does not block it
-    flaggedAddresses(ctx, [to, ...approvals.filter((a) => a.all || a.raw > 0n).map((a) => a.spender), ...recipients]),
+    flaggedAddresses(ctx, [to, ...approvals.filter((a) => a.all || a.nft || a.raw > 0n).map((a) => a.spender), ...recipients]),
   ]);
   const meta = Object.fromEntries(metas.map((m) => [lc(m.address), m]));
 
@@ -266,11 +300,15 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       warn('high', `setApprovalForAll gives ${short(a.spender)} control of every NFT in collection ${short(a.token)}`);
       return { type: 'all_nfts', collection: a.token, operator: a.spender };
     }
+    if (a.nft) {
+      warn('medium', `approval of NFT #${a.nft} from ${short(a.token)} to ${short(a.spender)}`);
+      return { type: 'nft', collection: a.token, token_id: a.nft, spender: a.spender };
+    }
     const m = meta[a.token] ?? { symbol: '???', decimals: 18 };
     const unlimited = a.raw >= UNLIMITED;
     if (unlimited) warn(isEoa ? 'high' : 'medium', `unlimited ${m.symbol} approval to ${isEoa ? 'a wallet (not a contract)' : 'contract'} ${short(a.spender)}`);
     else if (isEoa && a.raw > 0n) warn('high', `${m.symbol} approval to a wallet (not a contract) ${short(a.spender)}: a classic drainer pattern`);
-    return { type: 'erc20', symbol: m.symbol, token: a.token, spender: a.spender, amount: unlimited ? 'unlimited' : formatUnits(a.raw, m.decimals), spender_is_contract: !isEoa };
+    return { type: a.permit2 ? 'permit2' : 'erc20', symbol: m.symbol, token: a.token, spender: a.spender, amount: unlimited ? 'unlimited' : formatUnits(a.raw, m.decimals), spender_is_contract: !isEoa, ...(a.permit2 && { via: a.permit2 }) };
   });
   for (const n of nfts) warn('medium', `NFT #${n.token_id} from ${short(n.collection)} leaves the wallet`);
   for (const [a, f] of Object.entries(flagged)) warn('high', `${short(a)} is flagged: ${f.join(', ')}`);
@@ -281,9 +319,25 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const gasUsd = round(Number(gasUsed * BigInt(gasPriceHex || 0)) / 1e18 * (px[NATIVE] ?? 0), 4);
   // fail closed: value that cannot be priced is never waved through as a micro-payment, nor by a spend grant
   const unpriced = changes.some((x) => x.direction === 'out' && x.value_usd == null);
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, grants: !unpriced, ...(grantScope && { grantScope }) });
+  // An allowance moves nothing when signed, so it is worth $0 at signing time, yet the spender can take up
+  // to the approved amount (or the NFTs) later. Any allowance a call grants needs a human, whatever its
+  // size; no micro-allowance or spend grant covers it. Only approvals the caller planned itself are
+  // expected (the exact approve step of a swap, bound to that swap). Revokes (amount 0) grant nothing.
+  const expected = (a) => !a.all && !a.nft && !a.permit2 && expectedApprovals.some((e) => lc(e.token) === a.token && lc(e.spender) === a.spender && a.raw <= BigInt(e.max));
+  const grantedAllowances = [
+    ...approvals.filter((a) => (a.all || a.nft || a.raw > 0n) && !expected(a)).map((a) => ({ token: a.token, spender: a.spender, ...(a.all ? { all: true } : a.nft ? { token_id: a.nft } : { amount: a.raw.toString() }) })),
+    // calldata that grants an allowance but left no trace in the logs (no tracing node, non-standard token)
+    ...[...pre, call].filter((x) => grantsAllowance(x.data) && !approvals.some((a) => a.token === lc(x.to) || a.permit2 === lc(x.to))
+      && !expectedApprovals.some((e) => lc(e.token) === lc(x.to))).map((x) => ({ token: lc(x.to), from_calldata: SELECTORS[x.data.slice(0, 10)] ?? x.data.slice(0, 10) })),
+  ];
+  const approving = grantedAllowances.length > 0;
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, grants: !unpriced && !approving, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)] });
   if (unpriced && policy.decision === 'allow') {
     policy = { ...policy, decision: 'needs_approval', reasons: [...policy.reasons, 'outgoing value could not be priced'] };
+  }
+  if (approving && policy.decision !== 'deny') {
+    const { grant, coveredReasons, ...rest } = policy;
+    policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons), 'grants a token allowance or operator right: the spender could move funds later'] };
   }
 
   const high = warnings.some((w) => w.severity === 'high');
@@ -297,7 +351,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     verdict, status, ...(revert && { revert_reason: revert }),
     chain, block, from, to, method: data === '0x' ? 'native transfer' : SELECTORS[selector] ?? `unknown (${selector})`,
     ...(steps && { steps }),
-    asset_changes: changes, approvals: approvalsOut, ...(nfts.length && { nfts_out: nfts }),
+    asset_changes: changes, approvals: approvalsOut, ...(approving && { granted_allowances: grantedAllowances }), ...(nfts.length && { nfts_out: nfts }),
     value_out_usd: round(outUsd), value_in_usd: round(inUsd),
     gas: { used: Number(gasUsed), cost_usd: gasUsd },
     warnings, policy,
@@ -380,9 +434,13 @@ export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 5
           plan = [{ step: 'approve', token: tin.address, symbol: tin.symbol, spender: router, amount: formatUnits(amountIn, tin.decimals, tin.decimals), exact: true, current_allowance: formatUnits(allowance, tin.decimals, tin.decimals) }, ...plan];
         }
       }
-      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, preCalls: approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [] });
+      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, preCalls: approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [], expectedApprovals: tin.native ? [] : [{ token: tin.address, spender: router, max: amountIn.toString() }] });
       if (simulation.status === 'reverted' && !tin.native) simulation.hint = `selling an ERC-20 needs enough ${tin.symbol} in the wallet${approveTx ? '' : ' and an allowance for the router ' + router}`;
       check('simulation', simulation.status === 'success' ? 'pass' : 'fail', simulation.status === 'success' ? `succeeds on block ${simulation.block}, receives ${simulation.asset_changes.find((x) => x.direction === 'in')?.amount ?? '?'} ${tout.symbol}` : `reverts: ${simulation.revert_reason}`);
+      // the route may use only the exact approve planned above: any other allowance it grants fails the quote
+      // high-severity findings (flagged recipient, approval to a wallet) block a swap like any other transaction
+      if (simulation.status === 'success' && simulation.verdict === 'DO_NOT_SIGN') check('simulation_risk', 'fail', simulation.warnings.filter((w) => w.severity === 'high').map((w) => w.message).join('; ') || 'policy denied the simulated transaction');
+      if (simulation.granted_allowances?.length) check('allowances', 'fail', `the route grants an unexpected allowance (${simulation.granted_allowances.map((a) => `${short(a.token)} → ${a.spender ? short(a.spender) : a.from_calldata}`).join(', ')})`);
     }
   }
 

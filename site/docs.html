@@ -699,6 +699,8 @@ node test/execution.js</code></pre></div>
           <tr><td><code>LEEWAY_EXECUTION_CHAINS</code></td><td>base-sepolia</td><td>Comma-separated chains where the agent may sign. Mainnets are opt-in</td></tr>
           <tr><td><code>LEEWAY_APPROVALS</code></td><td>~/.leeway-mcp/approvals.json</td><td>Where approval requests are stored</td></tr>
           <tr><td><code>LEEWAY_APPROVAL_TTL_MIN</code></td><td>15</td><td>Minutes before an undecided request expires</td></tr>
+          <tr><td><code>LEEWAY_APPROVAL_USE_MIN</code></td><td>TTL</td><td>Minutes an approved request stays usable after the decision; after that it expires and a new approval is needed</td></tr>
+          <tr><td><code>LEEWAY_OWNER_KEY_FILE</code> · <code>LEEWAY_OWNER_PUBKEY</code></td><td>~/.leeway-mcp/owner-key.json</td><td>Owner approval key (<code>leeway-mcp owner-key init</code>). With one, approvals and grants count only when signed with the owner passphrase on a terminal or pressed in the Telegram owner chat. <code>LEEWAY_OWNER_PUBKEY</code> pins the public key</td></tr>
           <tr><td><code>LEEWAY_TELEGRAM_BOT_TOKEN</code></td><td>(unset)</td><td>Bot token from @BotFather, enables Telegram approvals (simulation summary, Approve once / Approve + 1h grant / Deny)</td></tr>
           <tr><td><code>LEEWAY_TELEGRAM_CHAT_ID</code></td><td>(unset)</td><td>The only chat whose button presses are accepted</td></tr>
           <tr><td><code>LEEWAY_APPROVAL_WEBHOOK</code></td><td>(unset)</td><td>URL that receives every approval request as JSON (email, Slack, anything via Zapier / Make / n8n)</td></tr>
@@ -800,11 +802,11 @@ node test/execution.js</code></pre></div>
         <p>The key is stored in <code>~/.leeway-mcp/agent-key.json</code> with file mode 600 (or passed as <code>LEEWAY_AGENT_KEY</code>). No tool returns it and it is never logged; <code>wallet_info</code> shows only the address. Treat it as a hot wallet: fund it with what you are willing to let the agent spend, not your savings. For testing, use Base Sepolia ETH and USDC from a faucet.</p>
 
         <h3>Approvals</h3>
-        <p>An approval request is bound to a SHA-256 hash of the exact action parameters (chain, recipient, value, calldata; or URL, payee, asset and amount for x402). It can be used once and expires after 15 minutes (<code>LEEWAY_APPROVAL_TTL_MIN</code>). An approved $5 payment therefore cannot be swapped for a $500 one or replayed. The agent has <strong>no tool that can approve</strong>: it can only read the status.</p>
+        <p>An approval request is bound to a SHA-256 hash of the exact action parameters (chain, recipient, value, calldata; or URL, payee, asset and amount for x402). It can be used once. A request nobody decides expires after 15 minutes (<code>LEEWAY_APPROVAL_TTL_MIN</code>); an approved one must be used within 15 minutes of the decision (<code>LEEWAY_APPROVAL_USE_MIN</code>), after that it expires. An approved $5 payment therefore cannot be swapped for a $500 one or replayed. The agent has <strong>no tool that can approve</strong>: it can only read the status.</p>
         <div class="threats">
           <div><b>Telegram</b><span>Set <code>LEEWAY_TELEGRAM_BOT_TOKEN</code> and <code>LEEWAY_TELEGRAM_CHAT_ID</code>. Each request arrives as a compact message with the simulation summary (assets out and in with USD, allowances granted, risk verdict, counterparty, policy reasons) and three buttons: <b>Approve once</b> (single use, bound to the exact parameters), <b>Approve + 1h grant</b> (also creates a <a href="#grants">spend grant</a> for that counterparty) and <b>Deny</b>. Only callbacks from that chat are accepted.</span></div>
           <div><b>CLI</b><span><code>npx leeway-mcp approvals</code> lists requests; <code>npx leeway-mcp approve &lt;id&gt;</code> or <code>deny &lt;id&gt;</code> decides. <code>grant</code>, <code>grants</code> and <code>revoke-grant</code> manage spend grants. Works with no extra setup.</span></div>
-          <div><b>Admin HTTP</b><span><code>POST /approvals/&lt;id&gt;/approve</code> (or <code>/deny</code>) with <code>Authorization: Bearer $LEEWAY_ADMIN_TOKEN</code>. The admin token must differ from the agent token; the server refuses to start otherwise.</span></div>
+          <div><b>Admin HTTP</b><span><code>POST /approvals/&lt;id&gt;/approve</code> (or <code>/deny</code>) with <code>Authorization: Bearer $LEEWAY_ADMIN_TOKEN</code>. The admin token must differ from the agent token; the server refuses to start otherwise. With an owner key configured this endpoint can only deny.</span></div>
           <div><b>Webhook · email</b><span>Set <code>LEEWAY_APPROVAL_WEBHOOK</code> and every request is POSTed as JSON within 5 s (a slow or broken endpoint never blocks the tool). Point it at Zapier, Make, n8n or a small function that sends an email (e.g. via Resend). With <code>LEEWAY_APPROVAL_WEBHOOK_SECRET</code> the body is signed with HMAC-SHA256 in <code>X-Leeway-Signature</code>.</span></div>
           <div><b>Expiry</b><span>Undecided requests expire. A pending, denied, expired or already-used approval makes the tool return <code>blocked</code> with the reason.</span></div>
         </div>
@@ -884,10 +886,10 @@ npx leeway-mcp revoke-grant G7C21E0</code></pre></div>
 <pre><code>LEEWAY_HTTP_TOKEN=$(openssl rand -hex 24) \
 LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) \
 npx leeway-mcp http --port 3333
-<span class="c"># [leeway-mcp] v0.7.1 ready over http://127.0.0.1:3333/mcp · wallet 0xB6c6…445a · execution base-sepolia</span></code></pre></div>
+<span class="c"># [leeway-mcp] v0.7.2 ready over http://127.0.0.1:3333/mcp · wallet 0xB6c6…445a · execution base-sepolia</span></code></pre></div>
         <table class="params"><thead><tr><th>Endpoint</th><th>Auth</th><th>Purpose</th></tr></thead><tbody>
           <tr><td><code>POST /mcp</code></td><td>Bearer <code>LEEWAY_HTTP_TOKEN</code></td><td>MCP JSON-RPC (Streamable HTTP). Other methods return 405</td></tr>
-          <tr><td><code>GET /health</code></td><td>none</td><td><code>{ "ok": true, "name": "leeway-mcp", "version": "0.7.1" }</code></td></tr>
+          <tr><td><code>GET /health</code></td><td>none</td><td><code>{ "ok": true, "name": "leeway-mcp", "version": "0.7.2" }</code></td></tr>
           <tr><td><code>GET /approvals</code></td><td>Bearer <code>LEEWAY_ADMIN_TOKEN</code></td><td>Recent approval requests</td></tr>
           <tr><td><code>POST /approvals/&lt;id&gt;/approve</code> · <code>/deny</code></td><td>Bearer <code>LEEWAY_ADMIN_TOKEN</code></td><td>Owner decision</td></tr></tbody></table>
         <ul>

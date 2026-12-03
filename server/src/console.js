@@ -9,6 +9,7 @@ import { policy, report, verifyLedger } from './policy.js';
 import { listApprovals, approvalsFile } from './approvals.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { CHAINS, CHAIN_NAMES, rpc } from './data.js';
+import { ownerKeyConfigured, ownerKeyFile } from './owner.js';
 
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 const mask = (s) => (s ? `${String(s).slice(0, 4)}…` : '(unset)');
@@ -121,6 +122,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       ok('approvals store', `${approvalsFile} · ${pending} pending`);
     } catch { bad('approvals store', `${approvalsFile} is not valid JSON`, 'move the file away; a new one is created on the next request'); }
   }
+
+  // who can approve: without an owner key, anything running as this OS user can
+  if (ownerKeyConfigured()) ok('owner key', `approvals and grants must be signed (${env.LEEWAY_OWNER_PUBKEY ? 'pinned by LEEWAY_OWNER_PUBKEY' : ownerKeyFile}); the admin endpoint can only deny`);
+  else warn('owner key', 'NONE: any process running as this OS user (an agent with a shell) can approve its own requests through the CLI, the admin endpoint or approvals.json', 'run `leeway-mcp owner-key init` in a terminal, then set LEEWAY_OWNER_PUBKEY to the printed key');
+  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile].filter(Boolean).filter((f) => {
+    try { fs.accessSync(fs.existsSync(f) ? f : (f.replace(/[\\/][^\\/]*$/, '') || '.'), fs.constants.W_OK); return true; } catch { return false; }
+  });
+  if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants or key');
 
   // HTTP transport and owner console
   const h = host || env.LEEWAY_HTTP_HOST || '127.0.0.1', prt = port || env.PORT || 3333;

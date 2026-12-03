@@ -128,7 +128,7 @@ const replay = await call('x402_pay', { url: `${base}/big`, approval_id: pending
 check('approval cannot be replayed', replay.status === 'blocked' && /already used/.test(replay.reason));
 
 // spend grant: the owner pre-approves this merchant from the CLI; the next $5 payment needs no tap
-check('pending approval offers a grant for the merchant', st.grantable === true && st.counterparty === new URL(base).host);
+check('pending approval offers a grant for the merchant', st.grantable === true && st.counterparty === new URL(base).hostname);
 const grantOut = execFileSync(process.execPath, ['src/index.js', 'grant', new URL(base).host, '6', '1'], { env: ENV, encoding: 'utf8' });
 const grantId = grantOut.match(/^(G[0-9A-F]{6})/)?.[1];
 const covered = await call('x402_pay', { url: `${base}/big?grant` });
@@ -149,7 +149,7 @@ check('native sell keeps working: single step, blocked when unfunded', nat.statu
 const rep = await call('spending_report', {});
 check('ledger recorded the spends', Math.abs(rep.spentUsd - 10.04) < 1e-6, `$${rep.spentUsd} spent today`);
 check('the covered spend carries the grant id', rep.entries.filter((e) => e.grant === grantId).length === 1);
-check('spends are recorded per counterparty', rep.entries.length === 4 && rep.entries.every((e) => e.counterparty === new URL(base).host), rep.entries.map((e) => e.counterparty).join(', '));
+check('spends are recorded per counterparty', rep.entries.length === 4 && rep.entries.every((e) => e.counterparty === new URL(base).hostname), rep.entries.map((e) => e.counterparty).join(', '));
 const proof = await call('verify_ledger', {});
 check('verify_ledger: hash chain intact', proof.ok === true && proof.entries === 4, proof.head?.slice(0, 16));
 await client.close();
