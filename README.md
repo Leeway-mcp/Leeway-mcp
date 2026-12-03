@@ -96,7 +96,7 @@ LEEWAY_HTTP_TOKEN=<agent token, 16+ chars> LEEWAY_ADMIN_TOKEN=<owner token> \
 ```
 </details>
 
-Once published to npm, the command becomes `npx -y leeway-mcp`.
+On npm: `npx -y leeway-mcp` ([npmjs.com/package/leeway-mcp](https://www.npmjs.com/package/leeway-mcp)).
 
 **Let the agent spend (testnet first):**
 

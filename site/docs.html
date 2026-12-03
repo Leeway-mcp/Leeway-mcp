@@ -224,7 +224,7 @@
       <section id="quickstart" class="doc-sec">
         <h2>Quick start</h2>
         <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 16 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
-        <h3>Option A · npm <span class="fade">(publishing soon)</span></h3>
+        <h3>Option A · npm <span class="fade">(recommended)</span></h3>
         <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code>npx -y leeway-mcp</code></pre></div>
         <div class="callout"><b>Not on npm yet</b> The <code>leeway-mcp</code> package is about to be published. Until it is, <code>npx -y leeway-mcp</code> will fail: use Option B, which works today.</div>
@@ -782,7 +782,7 @@ node test/execution.js</code></pre></div>
         <p>Execution runs only on chains listed in <code>LEEWAY_EXECUTION_CHAINS</code>. The default is <code>base-sepolia</code>, a testnet: nothing real can be spent until the owner opts in to a mainnet explicitly, for example <code>LEEWAY_EXECUTION_CHAINS=base-sepolia,base</code>. <code>LEEWAY_EXECUTION=off</code> disables execution entirely and leaves the read-only tools working. Test ETH is still valued at the ETH price, so limits behave on testnet exactly as they would on mainnet.</p>
 
         <h3>The agent wallet</h3>
-        <div class="callout"><b>Running from source?</b> The CLI examples on this page use <code>npx leeway-mcp &lt;command&gt;</code>, which works once the package is on npm. Until then run the same command from the <code>server/</code> folder as <code>node src/index.js &lt;command&gt;</code>, e.g. <code>node src/index.js init-wallet</code>.</div>
+        <div class="callout"><b>Running from source?</b> The CLI examples on this page use <code>npx leeway-mcp &lt;command&gt;</code>. From a source checkout, run the same command from the <code>server/</code> folder as <code>node src/index.js &lt;command&gt;</code>, e.g. <code>node src/index.js init-wallet</code>.</div>
         <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code>npx leeway-mcp init-wallet
 <span class="c"># Created a new agent wallet.</span>
