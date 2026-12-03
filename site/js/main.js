@@ -113,7 +113,7 @@ const TOOLS = {
   market: [
     ['get_price', 'USD price, 24h change, market cap and volume for one or more tokens.', 'read'],
     ['trending_tokens', 'The most-searched tokens right now, with price and 24h change.', 'read'],
-    ['get_gas', 'Gas in gwei plus the USD cost of a transfer and a swap, on 7 EVM chains.', 'read'],
+    ['get_gas', 'Gas in gwei plus the USD cost of a transfer and a swap, on 8 EVM chains.', 'read'],
     ['get_balance', 'Native balance of any address, valued in USD.', 'read'],
   ],
   wallet: [

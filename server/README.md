@@ -22,6 +22,8 @@ MCP server that gives Claude, Cursor and any AI agent safe, policy-guarded acces
 
 Every spend is simulated, checked by a policy engine enforced in code (`allow` / `needs_approval` / `deny`), and parked for your approval in Telegram when needed. The agent signs only on chains you enable (default: Base Sepolia testnet).
 
+Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia.
+
 ```bash
 npx leeway-mcp init-wallet     # agent hot wallet
 npx leeway-mcp approve <id>    # approve a parked spend

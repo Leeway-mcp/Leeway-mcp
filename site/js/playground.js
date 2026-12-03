@@ -3,7 +3,7 @@
 // swap_quote, simulate_tx and risk scoring run ./onchain.js: a generated copy of the server's own module.
 // Rule: nothing here is canned. Every result carries a provenance tag (live source, policy engine or
 // server only); a tool the browser cannot run for real says so instead of showing an invented result.
-import { scoreToken, simulateTx, swapQuote, parseUnits } from './onchain.js';
+import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -19,6 +19,7 @@ const CHAINS = {
   polygon: { id: 137, rpc: 'https://polygon-bor-rpc.publicnode.com', symbol: 'POL', cg: 'polygon-ecosystem-token' },
   bsc: { id: 56, rpc: 'https://bsc-rpc.publicnode.com', symbol: 'BNB', cg: 'binancecoin' },
   avalanche: { id: 43114, rpc: 'https://avalanche-c-chain-rpc.publicnode.com', symbol: 'AVAX', cg: 'avalanche-2' },
+  robinhood: { id: 4663, rpc: 'https://rpc.mainnet.chain.robinhood.com', symbol: 'ETH', cg: 'ethereum' },
 };
 const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether', tao: 'bittensor', fet: 'fetch-ai', render: 'render-token', near: 'near', virtual: 'virtual-protocol', avax: 'avalanche-2', pol: 'polygon-ecosystem-token', arb: 'arbitrum', op: 'optimism', link: 'chainlink', doge: 'dogecoin' };
 const getJSON = async (url, init) => {
@@ -120,11 +121,11 @@ const TOOLS = [
       return { address, chain, symbol: c.symbol, balance: bal, value_usd: round(Number(bal) * (px[c.cg]?.usd ?? 0)) };
     } },
   { name: 'scan_token', icon: '⚠', desc: 'Honeypot / mint / tax / holder risk score.', source: 'GoPlus', prov: LIVE('GoPlus token_security · scored by onchain.js, the server\'s own module'), fields: [{ key: 'address', label: 'token address', value: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' }, { ...chainField, value: 'base' }],
-    presets: [['USDC · Base', { address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', chain: 'base' }], ['PEPE · ETH', { address: '0x6982508145454Ce325dDbE47a25d4ec3d2311933', chain: 'ethereum' }], ['SHIB · ETH', { address: '0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE', chain: 'ethereum' }]],
+    presets: [['USDC · Base', { address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', chain: 'base' }], ['PEPE · ETH', { address: '0x6982508145454Ce325dDbE47a25d4ec3d2311933', chain: 'ethereum' }], ['SHIB · ETH', { address: '0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE', chain: 'ethereum' }], ['LEEWAY · Robinhood', { address: '0x5be29ba60b02e87e50c50b7a75b28cba204ab986', chain: 'robinhood' }]],
     run: async ({ address, chain }) => {
       if (!ADDR.test(address)) throw new ValidationError('address: must be a 0x-prefixed 20-byte hex address');
       const s = await goplusToken(chain, address);
-      if (!s) return { address, chain, verdict: 'unknown', risk_score: null, flags: ['no security data: treat as high risk'] };
+      if (!s) return onchainTokenScan(CTX, chain, address, 'GoPlus Security has no data for this token');
       return { token: { name: s.token_name, symbol: s.token_symbol, holders: Number(s.holder_count || 0) }, ...scoreToken(s) };
     } },
   { name: 'swap_quote', icon: '⇄', desc: 'Best DEX route, checked for impact, risk & policy.', source: 'KyberSwap', money: true, fresh: true, withPolicy: true,

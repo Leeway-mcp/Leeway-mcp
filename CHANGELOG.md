@@ -2,6 +2,13 @@
 
 ## Server
 
+### Unreleased
+- Robinhood Chain (mainnet, chain id 4663, gas in ETH) as chain `robinhood`: `get_balance`, `get_gas`, `scan_token` (GoPlus covers 4663), `swap_quote` (KyberSwap), `simulate_tx` (`eth_simulateV1` works on Robinhood's public RPC `https://rpc.mainnet.chain.robinhood.com`), explorer links to Blockscout. WETH is curated. Execution stays off unless the owner opts in with `LEEWAY_EXECUTION_CHAINS=robinhood`, like every mainnet
+- Honest gaps: DefiLlama has no price index for Robinhood Chain tokens (ERC-20 prices come from CoinGecko platform `robinhood` only, native ETH as before); the GoPlus approval index does not cover 4663, so `list_allowances` says `not supported on robinhood: …` and reads only the `pairs` passed
+- `scan_token` without GoPlus data (any chain) now returns a limited on-chain scan instead of a bare `unknown`: bytecode present, ERC-20 metadata, totalSupply, `owner()`, EIP-1967 implementation / beacon / admin slots. It is labelled `limited: true`, never scores (`risk_score: null`) and lists what it did not check
+- `equity_policy_check` says when holdings were not read because the token has no verified contract on the requested chain
+- Tests: `test/robinhood.js` (offline chain config, opt-in gate, unsupported paths, limited scan; live read-only checks that skip on network failure)
+
 ### 0.7.0 · Delegation
 - Spend grants: time-boxed, scoped pre-approvals ("up to $X to counterparty Y for N hours", optional per-spend cap). A matching spend that would need approval passes with the reason `covered by grant <id> ($x of $y left, expires <time>)`; grants never override a deny and never cover tokenized-stock buys. Owner-only: Telegram button or CLI `grant <counterparty> <usd> <hours> [--per-tx <usd>]`, `grants`, `revoke-grant <id>`. Limits `LEEWAY_GRANT_MAX_HOURS` (24) and `LEEWAY_GRANT_MAX_USD` (daily limit); store `LEEWAY_GRANTS` (default `grants.json` next to the ledger)
 - Grant usage comes from the ledger: spends under a grant carry a `grant` field in the hash-chained log (older entries without it still verify); the executor re-checks and reserves a grant's room right before signing
