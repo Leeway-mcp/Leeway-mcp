@@ -35,6 +35,8 @@ jobs:
         run: |
           node server/scripts/sync-site.mjs --check
           node extension/scripts/sync-core.mjs --check
+      - name: Site claims match npm (install command and latest release exist)
+        run: node server/scripts/check-site-claims.mjs
       - name: Extension unit tests (offline)
         run: |
           node extension/test/poison.test.mjs

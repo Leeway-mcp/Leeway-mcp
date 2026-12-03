@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+// Checks that what the site promises about installing Leeway is true on the npm registry:
+//   1. the package named in every `npx -y <name>` snippet on the site exists on npm and is not a placeholder;
+//   2. the version the homepage shows as "latest release" is published on npm.
+// Runs in CI so the site can never again advertise an install command or a release that does not exist.
+// Usage: node server/scripts/check-site-claims.mjs   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const allowOffline = process.argv.includes('--allow-offline');
+let failed = 0;
+const check = (name, ok, extra = '') => { console.log(`${ok ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!ok) failed++; };
+
+const pages = ['index.html', 'docs.html'].map((f) => [f, fs.readFileSync(path.join(root, 'site', f), 'utf8')]);
+const names = new Set();
+for (const [, html] of pages) for (const m of html.matchAll(/npx\s+(?:-y\s+)?([a-z0-9@/._-]+)/gi)) if (!m[1].startsWith('-')) names.add(m[1].replace(/@[\d.]+.*$/, ''));
+const home = pages[0][1];
+const shown = home.match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*latest release/i)?.[1];
+
+let registry;
+try {
+  const meta = {};
+  for (const n of names) {
+    const r = await fetch(`https://registry.npmjs.org/${n.replace('/', '%2f')}`, { signal: AbortSignal.timeout(15000) });
+    meta[n] = r.ok ? await r.json() : { status: r.status };
+  }
+  registry = meta;
+} catch (e) {
+  if (allowOffline) { console.log(`- npm registry unreachable (${e.name}), skipped`); process.exit(0); }
+  console.log(`✕ npm registry unreachable: ${e.message}`); process.exit(1);
+}
+
+check('site has at least one npx install snippet', names.size > 0, [...names].join(', '));
+for (const n of names) {
+  const m = registry[n];
+  const latest = m?.['dist-tags']?.latest;
+  check(`npm: ${n} exists`, Boolean(latest), latest ? `latest ${latest}` : `HTTP ${m?.status}`);
+  if (latest) check(`npm: ${n}@latest is a real release, not a staged placeholder`, !/stage|placeholder/i.test(latest) && Boolean(m.versions?.[latest]?.bin), latest);
+}
+const main = registry['leeway-mcp'];
+check('homepage shows a "latest release" version', Boolean(shown), shown ? `v${shown}` : 'pattern not found');
+if (shown && main?.versions) check(`homepage v${shown} is published on npm`, Boolean(main.versions[shown]), `npm latest ${main['dist-tags']?.latest}`);
+
+console.log(failed ? `\n${failed} site claim(s) do not match npm` : '\nsite claims match npm');
+process.exitCode = failed ? 1 : 0;
