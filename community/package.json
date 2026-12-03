@@ -1,0 +1,11 @@
+{
+  "name": "leeway-community",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:contest": "node contest/test/contest.test.mjs"
+  },
+  "dependencies": {
+    "viem": "2.57.17"
+  }
+}
