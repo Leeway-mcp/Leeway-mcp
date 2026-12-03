@@ -8,6 +8,8 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const DECIMALS = 18;
 const CONTRACT = '0x5be29ba60b02e87e50c50b7a75b28cba204ab986';
 const ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
+const EXPLORER = 'https://robinhoodchain.blockscout.com';
+const blockNum = (v) => (v != null && v !== '' && Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null);
 const params = new URLSearchParams(location.search);
 const DEMO = params.get('demo') === '1';
 const SRC = DEMO
@@ -292,8 +294,16 @@ async function loadContest() {
   const [s, w] = await Promise.all([getJSON(SRC.status), getJSON(SRC.winners)]);
   const status = s.status === 'ok' && s.data && typeof s.data === 'object' ? s.data : null;
   const win = w.status === 'ok' && w.data && Array.isArray(w.data.winners) ? w.data : null;
-  const winners = win ? win.winners.filter((a) => typeof a === 'string' && ADDR_RE.test(a)) : [];
-  const drawn = win && winners.length > 0 && (!status || status.id == null || win.id == null || String(status.id) === String(win.id));
+  // winners.json from draw.mjs: { contest, winners: [{ rank, address }] }; plain address strings are accepted too
+  const winners = win
+    ? win.winners
+      .map((w, i) => (typeof w === 'string' ? { address: w, rank: i + 1 } : { address: w?.address, rank: Number.isFinite(Number(w?.rank)) ? Number(w.rank) : i + 1 }))
+      .filter((w) => typeof w.address === 'string' && ADDR_RE.test(w.address))
+      .sort((a, b) => a.rank - b.rank)
+      .map((w) => w.address.toLowerCase())
+    : [];
+  const winId = win ? (win.contest ?? win.id) : null;
+  const drawn = win && winners.length > 0 && (!status || status.id == null || winId == null || String(status.id) === String(winId));
 
   const pill = $('#contestPill');
   const botBtn = $('#botBtn');
@@ -334,34 +344,40 @@ async function loadContest() {
     const prize = formatWhole(status?.prizeTokens ?? win?.prizeTokens);
     const parts = [];
     if (n) parts.push(`<div><dt>Winners</dt><dd>${esc(n)}</dd></div>`);
-    if (prize) parts.push(`<div><dt>Prize</dt><dd>${esc(prize)} <small class="rw-muted">$LEEWAY</small></dd></div>`);
+    if (prize) parts.push(`<div><dt>Prize per winner</dt><dd>${esc(prize)} <small class="rw-muted">$LEEWAY</small></dd></div>`);
     if (parts.length) { const p = $('#contestPrize'); p.innerHTML = parts.join(''); p.hidden = false; }
   }
 
   // timeline
+  // status.json carries commitHash / drawBlock as soon as they are fixed, before the draw
   const commit = win?.commitHash || status?.commitHash;
-  const block = win?.drawBlock ?? status?.drawBlock;
+  const block = blockNum(win?.drawBlock ?? status?.drawBlock);
+  const drawnAt = fmtDate(status?.drawnAt);
   if (status || win) {
     const st = (t) => (t ? (now >= t.getTime() ? 'is-done' : 'is-next') : 'is-next');
     const items = [
       { cls: phase === 'open' ? 'is-now' : st(opens), t: 'Entries open', s: fmtDate(opens) || 'Date to be announced' },
       { cls: st(closes), t: 'Entries close', s: fmtDate(closes) || 'Date to be announced' },
       { cls: commit ? 'is-done' : (phase === 'closed' ? 'is-now' : 'is-next'), t: 'Entry list hash published', s: commit ? shortHash(commit) : 'Right after entries close' },
-      { cls: drawn ? 'is-done' : (commit ? 'is-now' : 'is-next'), t: 'Draw', s: block != null ? `Robinhood Chain block #${Number(block).toLocaleString('en-US')}` : 'At a future block, announced with the hash' },
+      { cls: drawn ? 'is-done' : (commit ? 'is-now' : 'is-next'), t: 'Draw', s: block != null ? `Robinhood Chain block #${block.toLocaleString('en-US')}${drawn && drawnAt ? ` · ${drawnAt}` : ''}` : 'At a future block, announced with the hash', href: block != null ? `${EXPLORER}/block/${block}` : null },
     ];
-    $('#timeline').innerHTML = items.map((i) => `<li class="rw-tl__i ${i.cls}"><i aria-hidden="true"></i><b>${esc(i.t)}</b><span>${esc(i.s)}</span></li>`).join('');
+    $('#timeline').innerHTML = items.map((i) => `<li class="rw-tl__i ${i.cls}"><i aria-hidden="true"></i><b>${esc(i.t)}</b><span>${i.href ? `<a href="${esc(i.href)}" target="_blank" rel="noopener">${esc(i.s)} ↗</a>` : esc(i.s)}</span></li>`).join('');
   }
 
   // proof values
   setProof('#pfCommit', isHex(commit) ? commit : null);
-  setProof('#pfBlock', Number.isSafeInteger(Number(block)) && block !== '' && block != null ? block : null, (v) => '#' + Number(v).toLocaleString('en-US'));
+  if (block != null) {
+    const el = $('#pfBlock');
+    el.innerHTML = `<a href="${EXPLORER}/block/${block}" target="_blank" rel="noopener">#${esc(block.toLocaleString('en-US'))} ↗</a>`;
+    el.classList.add('is-set');
+  }
   setProof('#pfHash', isHex(win?.blockHash) ? win.blockHash : null);
   setProof('#pfSeed', isHex(win?.seed) ? win.seed : null);
 
   // winners
   if (drawn) {
-    $('#winnersList').innerHTML = winners.map((a) => `<li><code title="${esc(a)}">${esc(a.toLowerCase())}</code></li>`).join('');
-    $('#winnersMeta').textContent = `${winners.length} winner${winners.length === 1 ? '' : 's'}${block != null ? ` · block #${Number(block).toLocaleString('en-US')}` : ''}`;
+    $('#winnersList').innerHTML = winners.map((a) => `<li><a href="${EXPLORER}/address/${esc(a)}" target="_blank" rel="noopener" aria-label="Winner ${esc(a)} on the Robinhood Chain explorer"><code>${esc(a)}</code><span aria-hidden="true">↗</span></a></li>`).join('');
+    $('#winnersMeta').textContent = `${winners.length} winner${winners.length === 1 ? '' : 's'}${block != null ? ` · block #${block.toLocaleString('en-US')}` : ''}`;
     const box = $('#winners');
     box.hidden = false;
     io.observe(box);

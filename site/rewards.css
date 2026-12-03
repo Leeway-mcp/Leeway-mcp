@@ -271,3 +271,10 @@
   .rw-dot.is-live { animation: none; }
   .rw-share__a { transition: none; }
 }
+
+/* explorer links (winners, draw block) */
+.rw-winners__list a { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; color: #efe6c8; transition: color 0.2s; }
+.rw-winners__list a span { margin-left: auto; color: var(--gold-2); font-size: 12px; flex: none; }
+.rw-winners__list a:hover, .rw-winners__list a:hover code { color: var(--gold-1); }
+.rw-tl__i span a, .rw-proof dd a { color: var(--gold-1); border-bottom: 1px solid rgba(231, 185, 79, 0.35); }
+.rw-tl__i span a:hover, .rw-proof dd a:hover { color: #fff; }
