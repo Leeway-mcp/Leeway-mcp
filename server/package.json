@@ -63,5 +63,8 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "viem": "2.57.17",
     "zod": "^4.6.7"
+  },
+  "overrides": {
+    "ws": "8.23.0"
   }
 }

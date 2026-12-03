@@ -4,7 +4,9 @@
 
 <p align="center">
   <a href="https://github.com/Leeway-mcp/Leeway-mcp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Leeway-mcp/Leeway-mcp/actions/workflows/ci.yml/badge.svg" /></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-e7b94f?style=flat-square&labelColor=0b0b10" /></a>
+  <a href="https://www.npmjs.com/package/leeway-mcp"><img alt="npm version" src="https://img.shields.io/npm/v/leeway-mcp?style=flat-square&color=e7b94f&labelColor=0b0b10" /></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/Leeway-mcp/Leeway-mcp?style=flat-square&color=e7b94f&labelColor=0b0b10" /></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/Leeway-mcp/Leeway-mcp"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/Leeway-mcp/Leeway-mcp/badge" /></a>
   <img alt="MCP" src="https://img.shields.io/badge/MCP-compatible-e7b94f?style=flat-square&labelColor=0b0b10" />
   <img alt="Node 18+" src="https://img.shields.io/badge/node-%E2%89%A518-e7b94f?style=flat-square&labelColor=0b0b10" />
   <img alt="Manifest V3" src="https://img.shields.io/badge/extension-Manifest%20V3-e7b94f?style=flat-square&labelColor=0b0b10" />
@@ -211,7 +213,7 @@ The page moves the token into the tab's `sessionStorage` and removes it from the
 - **Allowance hygiene.** `list_allowances` shows the approvals the agent wallet already granted (GoPlus index checked against live `allowance()` reads) and flags the ones to revoke; `revoke_allowance` resets one to zero through the normal signing gate, never around it.
 - **Testnet by default.** Mainnet signing is an explicit opt-in per chain.
 
-Found a vulnerability? See [SECURITY.md](SECURITY.md).
+Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](docs/THREAT_MODEL.md).
 
 <details>
 <summary><b>Configuration</b></summary>
@@ -253,6 +255,13 @@ The same simulation engine, in front of your own wallet. It intercepts `eth_send
 
 **From source:** Chrome / Brave → `chrome://extensions` → Developer mode → *Load unpacked* → the unzipped folder (or `extension/`). Firefox → `about:debugging` → *Load Temporary Add-on* → `extension/manifest.json`. Details: [extension/README.md](extension/README.md).
 
+## Security
+
+- **Report a vulnerability privately:** [SECURITY.md](SECURITY.md) (GitHub private vulnerability reporting or support@leeway.icu). Please do not open public issues for security problems.
+- **What Leeway protects, how, and its known limits:** [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). Today the limits are enforced by the server; on-chain enforcement with scoped session keys is planned for 0.8.
+- **Supply chain:** actions pinned by commit SHA, Dependabot and [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/Leeway-mcp/Leeway-mcp). From the release after 0.7.0, `leeway-mcp` is published to npm from CI with [provenance](https://docs.npmjs.com/generating-provenance-statements), and each GitHub Release carries a CycloneDX SBOM.
+- The team never asks for seed phrases or private keys and never DMs first.
+
 ## Roadmap
 
 | Phase | | Status |
@@ -276,6 +285,10 @@ docs/        Brand kit and social assets
 ```
 
 The guard core (`server/src/onchain.js`) is isomorphic: the landing playground and the extension run generated copies of the same file, and `npm test` fails if they drift.
+
+## Maintainers
+
+Releases go branch → pull request → CI → merge → GitHub Release `vX.Y.Z` → [`npm-publish.yml`](.github/workflows/npm-publish.yml), which runs the full test suite and publishes `leeway-mcp` with `npm publish --provenance` (it never runs on ordinary pushes). Secrets, branch protection and the security settings to enable are in [docs/MAINTAINERS.md](docs/MAINTAINERS.md).
 
 ## Community
 

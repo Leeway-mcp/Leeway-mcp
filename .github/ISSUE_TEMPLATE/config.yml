@@ -3,6 +3,6 @@ contact_links:
   - name: Telegram community
     url: https://t.me/leewaymcp
     about: Questions, help and ideas
-  - name: Report a vulnerability
+  - name: Report a vulnerability (private)
     url: https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new
-    about: Private security reports
+    about: Security problems go here, never in a public issue. Or email support@leeway.icu. See SECURITY.md.

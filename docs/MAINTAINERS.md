@@ -1,0 +1,108 @@
+# Maintainer guide
+
+Owner-facing notes: how a release works, which secrets and settings the repository needs, and the one-time clicks in GitHub and npm. Nothing here is needed to contribute; see [CONTRIBUTING.md](../CONTRIBUTING.md) for that.
+
+## 1. How a change reaches users
+
+```
+branch ─► pull request ─► CI green ─► merge to main ─► GitHub Release vX.Y.Z ─► npm publish --provenance + SBOM
+```
+
+1. **Branch.** Work on a branch (`feat/...`, `fix/...`, `chore/...`), never directly on `main`.
+2. **Pull request.** Open a PR against `main`. The template asks for the tests that were run, docs, and a no-secrets check.
+3. **CI.** `.github/workflows/ci.yml` runs on Node 18 and 22: syntax check, shared-core sync check, extension unit tests, offline boot test, extension package validation. Both jobs (`checks (18)`, `checks (22)`) must pass.
+4. **Merge.** Squash or merge once CI is green. With branch protection on (section 4), this is the only way into `main`.
+5. **Release the server (npm).**
+   1. In a PR, bump the version in all four places and add a CHANGELOG entry:
+      - `server/package.json` → `version`
+      - `server/server.json` → `version` and `packages[0].version`
+      - `server/src/index.js` → `const VERSION = 'X.Y.Z';`
+      - `server/package-lock.json` (run `npm install --package-lock-only` in `server/`)
+   2. Merge it. Then on GitHub: **Releases → Draft a new release → Choose a tag →** type `vX.Y.Z` → **Create new tag on publish**, target `main`, title `leeway-mcp vX.Y.Z`, paste the CHANGELOG entry, **Publish release**.
+   3. `.github/workflows/npm-publish.yml` starts. It checks that the tag equals every version field, runs the full server test suite, generates a CycloneDX SBOM, runs `npm publish --provenance --access public` from `server/`, and attaches `leeway-mcp-X.Y.Z.cdx.json` to the release. A release marked **pre-release** is published under the npm dist-tag `next` instead of `latest`.
+   4. Check the result: the npm page shows a **Provenance** section linking back to the workflow run, and `npm audit signatures` in any project that installs `leeway-mcp` reports a verified attestation.
+6. **Release Leeway Guard.** Unchanged: bump `extension/manifest.json`, merge, push a tag `guard-vX.Y.Z`; `.github/workflows/release.yml` builds the zips and creates the release. Store uploads stay manual. `guard-v*` releases never trigger the npm workflow.
+
+The npm workflow runs **only** when a release is published for a tag that starts with `v`. Ordinary pushes, pull requests and Guard tags never publish anything.
+
+If a publish fails after the tests passed (for example a missing token), fix the cause and use **Actions → Publish leeway-mcp to npm → the failed run → Re-run all jobs**. npm refuses to publish the same version twice, so a re-run after a successful publish fails harmlessly.
+
+## 2. Secrets
+
+| Secret | Where | Used by |
+|---|---|---|
+| `NPM_TOKEN` | GitHub environment `npm` (recommended) or repository secret | `npm-publish.yml` |
+
+No other secret is needed by CI. Bot tokens, the treasury key and agent keys must never be stored in GitHub.
+
+**Create the npm token** (npmjs.com, signed in as an owner of `leeway-mcp`):
+
+1. Make sure your npm account has two-factor authentication on: avatar → **Account** → **Two-Factor Authentication**.
+2. Avatar → **Access Tokens** → **Generate New Token** → **Granular Access Token**.
+3. Name: `github-actions-leeway-mcp`. Expiration: the shortest you are comfortable renewing (put a reminder in your calendar).
+4. **Packages and scopes** → Permissions **Read and write** → **Only select packages and scopes** → `leeway-mcp`. Organizations: no access.
+5. **Generate token** and copy it (it is shown once).
+
+**Store it in GitHub** (repository → **Settings**):
+
+1. **Environments → New environment** → name `npm` → **Configure environment**.
+2. Optional but recommended: **Required reviewers** → add yourself, so every publish waits for your click. **Deployment branches and tags** → **Selected branches and tags** → **Add deployment branch or tag rule** → Ref type **Tag**, pattern `v*`.
+3. **Environment secrets → Add environment secret** → name `NPM_TOKEN`, paste the token, **Add secret**.
+
+(Alternatively **Settings → Secrets and variables → Actions → New repository secret** → `NPM_TOKEN`. The workflow reads either.)
+
+**Later: tokenless publishing.** npm supports trusted publishing from GitHub Actions over OIDC (npmjs.com → package `leeway-mcp` → **Settings → Trusted Publisher → GitHub Actions**: organization `Leeway-mcp`, repository `Leeway-mcp`, workflow `npm-publish.yml`, environment `npm`). It needs npm CLI 11.5.1 or newer in the workflow. Once set up and tested, the `NPM_TOKEN` secret can be deleted and the token revoked on npm.
+
+## 3. Private vulnerability reporting and security features
+
+Repository → **Settings → Advanced Security** (called **Code security** on some accounts):
+
+1. **Private vulnerability reporting → Enable.** This makes the **Report a vulnerability** button that [SECURITY.md](../SECURITY.md) points to appear under the **Security** tab.
+2. **Dependency graph → Enable** (on by default for public repos).
+3. **Dependabot alerts → Enable.** **Dependabot security updates → Enable.** (Version updates are configured by `.github/dependabot.yml`.)
+4. **Secret Protection** / **Secret scanning → Enable**, and **Push protection → Enable**, so a pushed token or key is blocked.
+5. **Code scanning:** nothing to set up; the Scorecard workflow uploads its results here.
+
+When a report arrives: **Security → Advisories →** the draft. Use **Start a temporary private fork** to prepare the fix, **Request CVE** if it affects published versions, then **Publish advisory** after the fixed release is out. Reply to the reporter within 72 hours (the target in SECURITY.md).
+
+Also check that **support@leeway.icu** is monitored: it is the fallback channel in SECURITY.md and the contact in the Code of Conduct.
+
+## 4. Branch protection on `main`
+
+Repository → **Settings → Rules → Rulesets → New ruleset → New branch ruleset**:
+
+1. **Ruleset name:** `main`. **Enforcement status:** **Active**.
+2. **Bypass list:** leave empty (or add only *Repository admin* for emergencies; every bypass is logged).
+3. **Target branches → Add target → Include default branch.**
+4. Under **Branch rules**, tick:
+   - **Restrict deletions**
+   - **Require a pull request before merging** → required approvals `0` while there is one maintainer (raise it to `1` when a second maintainer joins); tick **Dismiss stale pull request approvals when new commits are pushed** and **Require conversation resolution before merging**
+   - **Require status checks to pass** → **Add checks** → `checks (18)` and `checks (22)` (they appear after CI has run once on a PR); tick **Require branches to be up to date before merging**
+   - **Block force pushes**
+5. **Create.**
+
+Also, under **Settings → Actions → General**:
+
+- **Workflow permissions → Read repository contents and packages permissions** (the workflows request anything more per job).
+- Leave **Allow GitHub Actions to create and approve pull requests** unticked.
+- Optional: under **Actions permissions**, tick **Require actions to be pinned to a full-length commit SHA** (all workflows already comply).
+
+And for the accounts: require two-factor authentication for the organization (**Organization → Settings → Authentication security → Require two-factor authentication**).
+
+## 5. OpenSSF Scorecard and badges
+
+`.github/workflows/scorecard.yml` runs on every push to `main`, weekly, and when branch protection changes. With `publish_results: true` it publishes the result to the public Scorecard API.
+
+- The README badge (`https://api.scorecard.dev/projects/github.com/Leeway-mcp/Leeway-mcp/badge`) shows a score after the workflow has run once on `main`. To get the first score right after merging: **Actions → OpenSSF Scorecard → Run workflow** (branch `main`).
+- Full report: <https://scorecard.dev/viewer/?uri=github.com/Leeway-mcp/Leeway-mcp>. Findings also appear under **Security → Code scanning**.
+- Checks that improve only with settings or time, not code: **Branch-Protection** and **Code-Review** (section 4, and merging through PRs), **Maintained** (activity over 90 days), **Contributors** (people from several organizations), **CII-Best-Practices** (optional: register the project at <https://www.bestpractices.dev> and answer the questionnaire), **Signed-Releases** (the SBOM and npm provenance help; signing release assets is a possible next step).
+
+Badges in the README are dynamic and checkable: npm version (shields.io reads the npm registry), CI status (GitHub), license (shields.io reads the repository), and the Scorecard score. Do not add static "audited", "secure" or download-count badges that are not backed by a live source.
+
+## 6. Dependency updates
+
+Dependabot opens PRs weekly for `server/`, `community/` and GitHub Actions. For each:
+
+- Read the changelog of the dependency. For `viem` (pinned exactly), run the full `npm test` locally, since signing and simulation depend on it.
+- For an action bump, check that the new SHA belongs to the tagged release (`https://github.com/<owner>/<repo>/releases`).
+- `server/package.json` and `community/package.json` contain an `overrides` entry for `ws` (a dependency of `viem`, see the CHANGELOG). Remove it once a `viem` release depends on a fixed `ws` version and `npm audit` stays clean without it.

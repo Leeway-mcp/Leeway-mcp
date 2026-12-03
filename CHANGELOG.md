@@ -2,6 +2,11 @@
 
 ## Server
 
+### Unreleased
+- Security and trust: `SECURITY.md` (private reporting, response targets, scope, safe harbour), `docs/THREAT_MODEL.md` (assets, trust boundaries, threats mapped to code, known limitations), Contributor Covenant 2.1, issue and PR templates, `docs/MAINTAINERS.md`
+- Supply chain: GitHub Actions pinned by commit SHA, least-privilege workflow permissions, OpenSSF Scorecard workflow, Dependabot (npm + Actions), `npm-publish.yml` publishing from a GitHub Release with `--provenance` and a CycloneDX SBOM attached to the release
+- Dependencies: `cross-spawn` 7.0.6 → 7.1.2 in the lockfile (GHSA-ghv9-86vm-4v8m, via the MCP SDK); `overrides` pins `ws` to 8.23.0 in `server/` and `community/` (GHSA-37g9-w4hg-h9qr; `viem` 2.57.17 pins `ws` 8.21.0 and no `viem` release fixes it yet). Leeway uses only HTTP transports, so `ws` is not loaded at runtime. The override applies to installs from this repository, not to users of the published package
+
 ### 0.7.0 · Delegation
 - Spend grants: time-boxed, scoped pre-approvals ("up to $X to counterparty Y for N hours", optional per-spend cap). A matching spend that would need approval passes with the reason `covered by grant <id> ($x of $y left, expires <time>)`; grants never override a deny and never cover tokenized-stock buys. Owner-only: Telegram button or CLI `grant <counterparty> <usd> <hours> [--per-tx <usd>]`, `grants`, `revoke-grant <id>`. Limits `LEEWAY_GRANT_MAX_HOURS` (24) and `LEEWAY_GRANT_MAX_USD` (daily limit); store `LEEWAY_GRANTS` (default `grants.json` next to the ledger)
 - Grant usage comes from the ledger: spends under a grant carry a `grant` field in the hash-chained log (older entries without it still verify); the executor re-checks and reserves a grant's room right before signing
