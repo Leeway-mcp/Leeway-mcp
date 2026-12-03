@@ -65,7 +65,7 @@ If there are too few eligible wallets for the cap to be met (for example 10 wall
 cd community
 node rewards/indexer.mjs                       # sync logs into rewards/cache/ (optional, compute does it)
 node rewards/compute.mjs --epoch 1             # -> rewards/out/epoch-1/rewards.json + rewards.csv
-node rewards/compute.mjs --epoch 1 --export-site   # also writes site/rewards/epoch-1.json + latest.json
+node rewards/compute.mjs --epoch 1 --export-site   # also writes site/rewards/epoch-1.json, index.json, latest.json
 node rewards/compute.mjs --epoch 1 --offline-fixture my-fixture.json   # synthetic chain, no network
 ```
 
@@ -74,6 +74,8 @@ Other flags: `--config`, `--rpc`, `--out`, `--cache`, `--prev-manifest`, `--site
 - Compute refuses to run before `end` plus a confirmation margin (`confirmations`, 1200 blocks ≈ 2 minutes at ~0.1 s blocks). The indexer never caches anything above `head - confirmations`, so a reorg can't leave stale logs in the cache.
 - Epoch N needs `out/epoch-<N-1>/rewards.json` for its `prevManifest`. Compute epochs in order.
 - The site export is a slim copy for the website (`holders` keyed by lowercase address). It carries `generatedAt`, so it is **not** covered by the manifest. The canonical artifact is `rewards.json`.
+- Each export rebuilds `site/rewards/index.json` (`{epochs: [{id, window, pool, holderCount, manifest, file}]}`) from every `epoch-<id>.json` present, in `config.epochs` order. `latest.json` is always the highest epoch, so re-exporting an older epoch never moves it backwards.
+- `config.treasury` is always excluded, and compute refuses to run while it is still a `TODO` placeholder.
 
 ### Important: the public RPC keeps only ~10 minutes of state
 
@@ -81,7 +83,13 @@ Other flags: `--config`, `--rpc`, `--out`, `--cache`, `--prev-manifest`, `--site
 - run compute within ~10 minutes after `end + confirmations`, or
 - pass an archive RPC with `--rpc`.
 
-A verifier re-running later reuses `meta.codeCheck` from the published file (`verify --recompute` does this automatically, `compute --code-from <file>` by hand), so the bytes still match. Anyone with an archive node can check the classification independently.
+A verifier re-running later reuses `meta.codeCheck` from the published file (`verify --recompute` does this automatically, `compute --code-from <file>` by hand), so the bytes still match. `verify` does not trust that record blindly. It also checks that:
+- `codeCheck.block` is at or after the end block;
+- every address marked `contract` still has code at the current head;
+- every other candidate has no code, or only an EIP-7702 delegation. Otherwise it fails with "deployed after end block? needs archive RPC";
+- if the RPC still has state at `codeCheck.block`, the classification there matches exactly.
+
+Anyone with an archive node can check the classification at the end block itself.
 
 ## Verify an epoch yourself
 
@@ -96,47 +104,63 @@ node rewards/verify.mjs rewards/out/epoch-2/rewards.json --recompute   # + re-de
 
 ## Paying out (owner only)
 
-`pay.mjs` works with **any** file in the shared schema (`kind: "rewards"` or `"contest"`).
+`pay.mjs` works with **any** file in the shared schema (`kind: "rewards"` or `"contest"`). It treats the file as untrusted input.
 
 ```bash
-node rewards/pay.mjs rewards/out/epoch-1/rewards.json --from 0xTreasury    # dry run: nothing is sent
-LEEWAY_TREASURY_KEY=… node rewards/pay.mjs rewards/out/epoch-1/rewards.json --send --max-recipients 3
-node rewards/pay.mjs rewards/out/epoch-1/rewards.json --send --key-file /secure/treasury.key
+# 1. get the manifest from your own independent recompute
+node rewards/verify.mjs rewards/out/epoch-1/rewards.json --recompute
+# 2. dry run: nothing is sent
+node rewards/pay.mjs rewards/out/epoch-1/rewards.json
+# 3. first small batch, then the rest (key read from a file only you can read: chmod 600)
+node rewards/pay.mjs rewards/out/epoch-1/rewards.json --send --key-file ~/.leeway/treasury.key --expect-manifest <manifest> --max-recipients 3
+node rewards/pay.mjs rewards/out/epoch-1/rewards.json --send --key-file ~/.leeway/treasury.key --expect-manifest <manifest> --max-total 1000000
 ```
 
-The dry run (the default) prints the manifest check, recipient count, total, treasury token and ETH balance, and a gas estimate.
+Instead of `--key-file` you can use `--key-prompt` to type the key at a hidden prompt. Never put the key on the command line: it ends up in shell history. If the key file is readable by other users, pay warns you to `chmod 600` it.
 
-`--send` refuses unless all of these hold:
-- a key is given (env `LEEWAY_TREASURY_KEY` or `--key-file`). The key is never printed, logged or written;
-- the RPC chainId equals the file's `chainId`;
-- the manifest re-verifies;
-- the treasury token balance covers what is left to pay;
-- you type the first 8 characters of the manifest at the prompt.
+**Checks before any network call:**
+- the file's token, chainId and decimals must be exactly $LEEWAY (`0x5be2…b986`), 4663 and 18. These are hard-coded in `pay.mjs` and never taken from the file;
+- every recipient must be a valid, correctly checksummed address, with no duplicates;
+- no recipient may be the treasury, zero, `0x…dEaD`, the token, the Pons pool or any other `config.exclude` address. All recipients are checked before anything is sent;
+- for rewards, `total` must equal that epoch's configured pool. For contests, `total` must equal `meta.prizeWei × winners`. `--max-total <tokens>` adds a hard ceiling;
+- `--send` needs `--expect-manifest <64 hex>`, which must equal the file's manifest. Get it from `verify --recompute` (or the contest's draw verify), not from the file itself.
 
-It sends one ERC-20 `transfer` per recipient and waits for each receipt. Every tx is **signed locally first**. Its hash and nonce are appended to `pay-journal.jsonl` (next to the input file) **before** broadcast, and the result after the receipt. Each journal line holds `{address, amount, txHash, status, at}` plus `nonce` and `manifest`.
+**Checks on chain:**
+- the RPC chainId must be 4663 and the token's `decimals()` must be 18;
+- the signer must be `config.treasury`;
+- the treasury balance must cover what is left to pay;
+- finally you type the first 8 characters of the manifest.
+
+All displayed amounts use a fixed 18 decimals.
+
+**No double payment, wherever the file is.** The journal lives at a fixed path, `rewards/payouts/<kind>-<id>.jsonl`, so copying the same file to another folder changes nothing. A journal for the same kind+id with a different manifest is refused.
+
+Before sending, pay also scans the token's `Transfer(from = treasury)` logs since the epoch end block (or the contest's `meta.drawBlock`). Logs are never pruned. A recipient who already received exactly their amount counts as paid, even if the journal was lost (git clean, another machine). A recipient who received a different amount makes pay refuse, so you can sort it out by hand.
+
+Every tx is **signed locally first**. Its hash and nonce are journaled **before** broadcast, and the result after the receipt. Each journal line holds `{address, amount, txHash, status, at}` plus `nonce`, `manifest` and `block`.
 
 On restart:
-- recipients with a confirmed tx are skipped;
-- a `pending` tx is looked up by hash, and if it was mined it is marked confirmed;
+- paid recipients are skipped;
+- a `pending` tx is looked up by hash;
 - if the tx vanished it is re-sent with the **same nonce**, so the old and new tx can never both land;
-- if that nonce has been used by something else, the runner stops and asks you to look.
+- if that nonce has been used by something else, pay stops and asks you to look.
 
-A crash at any moment never pays anyone twice. A reverted transfer stops the run.
+A reverted transfer stops the run. After you investigate, re-run with `--retry-failed <address>` (comma-separated for several) to send that one again.
 
 Safe procedure:
-1. `verify.mjs` the file, ideally with `--recompute`.
+1. Run `verify.mjs --recompute` and note the manifest.
 2. Dry run.
 3. Fund the treasury with the tokens plus ETH for gas.
-4. `--send --max-recipients 3` and check those txs on the explorer.
+4. Send a first batch with `--max-recipients 3` and check those txs on the explorer.
 5. `--send` for the rest.
-6. Commit `rewards.json`, `rewards.csv` and `pay-journal.jsonl` so the payout txs are public too.
+6. Commit `rewards.json`, `rewards.csv` and `payouts/rewards-<id>.jsonl` so the payout txs are public too.
 
 ## What the owner must decide
 
 Everything in `config.json` marked PLACEHOLDER is an example, not a commitment:
 
 - **Epochs**: start and end (UTC, whole seconds), cadence, and `poolTokens` per epoch.
-- **Where the pool comes from**: the treasury wallet that pays.
+- **`treasury`**: the wallet that pays. It is always excluded from rewards, pay only signs as this address, and compute and pay refuse while it is a `TODO` placeholder.
 - **`minTwabTokens`** (dust threshold) and **`maxShareBps`** (per-wallet cap).
 - **Exclusions**:
   - confirm the auto-detected Pons curve/pool `0x8366a39cc670b4001a1121b8f6a443a643e40951` (see below);

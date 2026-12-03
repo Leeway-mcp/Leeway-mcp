@@ -9,7 +9,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { GENESIS, manifestOf, validatePayout, parseArgs, isMain, stableJson } from './lib.mjs';
+import { GENESIS, manifestOf, validatePayout, parseArgs, isMain, stableJson, lc } from './lib.mjs';
+import { isPrunedStateError } from './indexer.mjs';
 import { computeEpoch, makeSource } from './compute.mjs';
 
 const read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -41,6 +42,41 @@ export function verifyChain(file, { maxDepth = 10_000 } = {}) {
   return checks;
 }
 
+/**
+ * Independent re-check of meta.codeCheck (the recompute reuses it, so it must not be trusted blindly).
+ * - codeCheck.block must be >= the epoch end block;
+ * - at the current confirmed head: every address marked "contract" must still have code, and every
+ *   other candidate must have no code (or only an EIP-7702 0xef0100 delegation);
+ * - if the RPC still has state at codeCheck.block, the classification there must match exactly.
+ */
+export async function recheckCode({ doc, config, ix }) {
+  const out = [];
+  const cc = doc.meta.codeCheck; const endBlock = doc.meta.epoch?.endBlock;
+  out.push({ name: 'codeCheck.block is at or after the epoch end block', ok: Number(cc.block) >= Number(endBlock), detail: `codeCheck.block ${cc.block}, end block ${endBlock}` });
+  const staticEx = new Set((config.exclude || []).map((x) => lc(x.address)));
+  if (config.treasury) staticEx.add(lc(config.treasury));
+  const candidates = Object.keys(doc.meta.twab || {}).map(lc).filter((a) => !staticEx.has(a)).sort();
+  const marked = (a) => cc.kinds?.[a] || 'eoa';
+  const head = await ix.safeHead();
+  const now = await ix.codeKinds(candidates, head);
+  const bad = [];
+  for (const a of candidates) {
+    const k = now.get(a);
+    if (marked(a) === 'contract' && k !== 'contract') bad.push(`${a} is marked contract but has no contract code at block ${head}`);
+    if (marked(a) !== 'contract' && k === 'contract') bad.push(`${a} has contract code at block ${head} but the file treats it as a wallet: deployed after end block? needs archive RPC`);
+  }
+  out.push({ name: `contract classification consistent with code at confirmed head (${candidates.length} candidates)`, ok: bad.length === 0, detail: bad.slice(0, 5).join('; ') });
+  try {
+    const then = await ix.codeKinds(candidates, Number(cc.block));
+    const diff = candidates.filter((a) => then.get(a) !== marked(a));
+    out.push({ name: `contract classification matches code at codeCheck.block ${cc.block}`, ok: diff.length === 0, detail: diff.slice(0, 5).map((a) => `${a}: file ${marked(a)}, chain ${then.get(a)}`).join('; ') });
+  } catch (e) {
+    if (!isPrunedStateError(e)) throw e;
+    out.push({ name: `contract classification at codeCheck.block ${cc.block}`, ok: null, detail: 'state pruned by this RPC; use an archive RPC for an exact check' });
+  }
+  return out;
+}
+
 export async function verifyFile(file, { recompute = false, configPath, rpcUrl, fixturePath, cacheDir, log = () => {} } = {}) {
   const checks = [];
   let doc;
@@ -69,9 +105,7 @@ export async function verifyFile(file, { recompute = false, configPath, rpcUrl, 
           detail += `; recomputed copy at ${f}${diffs.length ? '; ' + diffs.join('; ') : '; amounts equal, meta differs'}`;
         }
         checks.push({ name: 'recompute from chain data matches', ok: same, detail });
-        if (doc.meta?.codeCheck && doc.meta.codeCheck.block !== doc.meta.codeCheck.endBlock) {
-          checks.push({ name: 'contract classification', ok: null, detail: `reused from file (checked at block ${doc.meta.codeCheck.block}, end block ${doc.meta.codeCheck.endBlock}); use an archive RPC to re-check independently` });
-        }
+        if (doc.meta?.codeCheck) checks.push(...await recheckCode({ doc, config, ix }));
       } catch (e) { checks.push({ name: 'recompute from chain data matches', ok: false, detail: e.message }); }
     }
   }

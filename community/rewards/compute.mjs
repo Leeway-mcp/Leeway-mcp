@@ -12,7 +12,7 @@ import path from 'node:path';
 import {
   HERE, GENESIS, isMain, loadConfig, normalizeConfig, findEpoch, isoToSec, toUnits, lc, checksum, byAddr,
   balanceSeconds, allocate, withManifest, manifestOf, stableJson, writeFileAtomic, canonical, sha256, parseArgs,
-  validatePayout, fmtUnits,
+  validatePayout, fmtUnits, requireTreasury,
 } from './lib.mjs';
 import { createIndexer, httpRpc, DEFAULT_CACHE, isPrunedStateError } from './indexer.mjs';
 import { fixtureRpc } from './fixture.mjs';
@@ -64,7 +64,9 @@ export async function computeEpoch({ config, epochId, ix, prevManifest, codeOrac
   const { seconds, balancesAtEnd } = balanceSeconds(logs, (n) => ix.blockTimeSync(n), start, end);
 
   // Exclusions
+  const treasury = requireTreasury(config);
   const staticEx = new Map((config.exclude || []).map((x) => [lc(x.address), x.reason || 'excluded by config']));
+  if (!staticEx.has(treasury)) staticEx.set(treasury, 'treasury (config.treasury)');
   const allow = new Set((config.includeContracts || []).map((a) => lc(typeof a === 'string' ? a : a.address)));
   const excluded = new Map();
   const candidates = [];
@@ -115,7 +117,7 @@ export async function computeEpoch({ config, epochId, ix, prevManifest, codeOrac
         poolTokens: String(epoch.poolTokens), pool: pool.toString(), minTwabTokens: String(config.minTwabTokens), minTwab: minTwab.toString(),
         maxShareBps: config.maxShareBps, cap: cap.toString(), capInfeasible: infeasible, capRounds: rounds,
         excludeContracts: !!config.excludeContracts, treatDelegatedAsContract: config.treatDelegatedAsContract === true,
-        includeContracts: [...allow].sort(byAddr), deployBlock: config.deployBlock,
+        includeContracts: [...allow].sort(byAddr), deployBlock: config.deployBlock, treasury: checksum(treasury),
       },
       codeCheck: config.excludeContracts ? {
         block: codeBlock, endBlock,
@@ -142,6 +144,7 @@ export async function computeEpoch({ config, epochId, ix, prevManifest, codeOrac
  */
 async function classify({ ix, candidates, endBlock, codeOracle, log }) {
   if (codeOracle) {
+    if (!(Number(codeOracle.block) >= endBlock)) throw new Error(`codeCheck.block ${codeOracle.block} is before the end block ${endBlock}`);
     const kinds = new Map(candidates.map((a) => [a, codeOracle.kinds?.[a] || 'eoa']));
     return { kinds, block: codeOracle.block };
   }
@@ -175,11 +178,28 @@ export function siteExport(doc, { generatedAt = new Date().toISOString() } = {})
     excludedCount: doc.meta.counts.excluded, holderCount: doc.recipients.length, generatedAt,
   };
 }
-export function writeSite(doc, siteDir, opts) {
-  const slim = siteExport(doc, opts);
+export function writeSite(doc, siteDir, { generatedAt, config } = {}) {
+  const slim = siteExport(doc, { generatedAt });
   writeFileAtomic(path.join(siteDir, `epoch-${doc.id}.json`), stableJson(slim));
-  writeFileAtomic(path.join(siteDir, 'latest.json'), stableJson(slim));
+  rebuildSiteIndex(siteDir, config);
   return slim;
+}
+
+/**
+ * Rebuild site/rewards/index.json from every epoch-<id>.json present, ordered by config.epochs
+ * (ids not in config go last, numeric-aware). latest.json is the highest epoch, so exporting an
+ * older epoch again never moves "latest" backwards.
+ */
+export function rebuildSiteIndex(siteDir, config) {
+  const order = new Map((config?.epochs || []).map((e, i) => [String(e.id), i]));
+  const eps = fs.readdirSync(siteDir).map((f) => /^epoch-(.+)\.json$/.exec(f)).filter(Boolean)
+    .map((m) => ({ file: m[0], data: JSON.parse(fs.readFileSync(path.join(siteDir, m[0]), 'utf8')) }))
+    .sort((a, b) => (order.get(a.data.id) ?? Infinity) - (order.get(b.data.id) ?? Infinity)
+      || String(a.data.id).localeCompare(String(b.data.id), 'en', { numeric: true }));
+  const index = { epochs: eps.map(({ file, data }) => ({ id: data.id, window: data.window, pool: data.pool, holderCount: data.holderCount, manifest: data.manifest, file })) };
+  writeFileAtomic(path.join(siteDir, 'index.json'), stableJson(index));
+  if (eps.length) writeFileAtomic(path.join(siteDir, 'latest.json'), stableJson(eps.at(-1).data));
+  return index;
 }
 
 /** Build an indexer for the CLI: live RPC with disk cache, or the offline fixture. */
@@ -204,7 +224,7 @@ export async function runCompute(args, log = (m) => console.error(m)) {
   const doc = await computeEpoch({ config, epochId: args.epoch, ix, prevManifest, codeOracle, log });
   const dir = writeOutputs(doc, outDir);
   let site = null;
-  if (args['export-site']) site = writeSite(doc, args['site-dir'] ? path.resolve(args['site-dir']) : DEFAULT_SITE, { generatedAt: args['generated-at'] });
+  if (args['export-site']) site = writeSite(doc, args['site-dir'] ? path.resolve(args['site-dir']) : DEFAULT_SITE, { generatedAt: args['generated-at'], config });
   return { doc, dir, site };
 }
 

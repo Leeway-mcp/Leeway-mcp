@@ -23,6 +23,7 @@
       "poolTokens": "1000000"
     }
   ],
+  "treasury": "TODO(owner): set the treasury address that pays rewards; it is always excluded and pay.mjs requires the signer to be this address",
   "minTwabTokens": "1000",
   "maxShareBps": 500,
   "excludeContracts": true,

@@ -65,7 +65,7 @@ export function loadConfig(file = DEFAULT_CONFIG) {
   return normalizeConfig(cfg);
 }
 export function normalizeConfig(cfg) {
-  const need = ['token', 'chainId', 'deployBlock', 'decimals', 'epochs', 'minTwabTokens', 'maxShareBps'];
+  const need = ['token', 'chainId', 'deployBlock', 'decimals', 'epochs', 'minTwabTokens', 'maxShareBps', 'treasury'];
   for (const k of need) if (cfg[k] === undefined) throw new Error(`config: missing "${k}"`);
   if (!isAddr(cfg.token)) throw new Error('config: token is not an address');
   if (!(cfg.maxShareBps > 0 && cfg.maxShareBps <= 10000 && Number.isInteger(cfg.maxShareBps))) throw new Error('config: maxShareBps must be an integer in 1..10000');
@@ -76,6 +76,7 @@ export function normalizeConfig(cfg) {
     if (isoToSec(e.end) <= isoToSec(e.start)) throw new Error(`config: epoch ${e.id} ends before it starts`);
     toUnits(e.poolTokens, cfg.decimals);
   }
+  if (!isAddr(cfg.treasury) && !/^TODO/.test(String(cfg.treasury))) throw new Error('config: treasury must be an address (or a "TODO…" placeholder until the owner sets it)');
   for (const x of cfg.exclude || []) if (!isAddr(x.address)) throw new Error(`config: bad exclude address ${x.address}`);
   for (const a of cfg.includeContracts || []) if (!isAddr(typeof a === 'string' ? a : a.address)) throw new Error(`config: bad includeContracts address ${JSON.stringify(a)}`);
   return {
@@ -83,6 +84,19 @@ export function normalizeConfig(cfg) {
     token: lc(cfg.token),
   };
 }
+/** The treasury address (lowercase). Throws while config.treasury is still a TODO placeholder. */
+export const requireTreasury = (cfg) => {
+  if (!isAddr(cfg.treasury)) throw new Error('config.treasury is not set yet (still a placeholder): the owner must set the treasury address first');
+  return lc(cfg.treasury);
+};
+export const DEAD = '0x000000000000000000000000000000000000dead';
+/** Addresses that must never receive a payout: treasury, zero, dEaD, the token and every config exclusion. */
+export const rejectList = (cfg) => {
+  const m = new Map([[ZERO, 'zero address'], [DEAD, 'burn address'], [lc(cfg.token), 'the token contract']]);
+  for (const x of cfg.exclude || []) m.set(lc(x.address), x.reason || 'excluded by config');
+  if (isAddr(cfg.treasury)) m.set(lc(cfg.treasury), 'the treasury');
+  return m;
+};
 export const findEpoch = (cfg, id) => {
   const i = cfg.epochs.findIndex((e) => String(e.id) === String(id));
   if (i < 0) throw new Error(`epoch ${id} is not in config.epochs`);
