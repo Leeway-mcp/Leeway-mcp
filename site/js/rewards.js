@@ -62,13 +62,6 @@ function bindCopy(b) {
 }
 $$('.copy').forEach(bindCopy);
 
-/* ---------- subscribe (same as home) ---------- */
-$('#subscribe')?.addEventListener('submit', (e) => {
-  e.preventDefault();
-  e.target.querySelector('.subscribe__ok').hidden = false;
-  e.target.reset();
-});
-
 /* ---------- helpers ---------- */
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isUint = (v) => (typeof v === 'string' && /^\d+$/.test(v)) || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0);

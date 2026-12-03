@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="sea.css" />
   <script type="importmap">
-    { "imports": { "three": "./assets/three.module.js" } }
+    { "imports": { "three": "./assets/three.module.min.js" } }
   </script>
   <meta property="og:title" content="The Agent Sea | A Leeway simulation" />
   <meta property="og:description" content="A simulation: every ship is an AI agent, every lighthouse is a Leeway check." />
@@ -24,11 +24,16 @@
   <meta property="og:image" content="https://leeway.icu/assets/og-image.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
+  <meta property="og:image:alt" content="Leeway: give your agents leeway, not a private key. MCP server, Leeway Guard, open source." />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:site" content="@Leewayicu" />
   <meta name="twitter:title" content="The Agent Sea | A Leeway simulation" />
   <meta name="twitter:description" content="A simulation: every ship is an AI agent, every lighthouse is a Leeway check." />
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
+  <meta name="twitter:image:alt" content="Leeway: give your agents leeway, not a private key. MCP server, Leeway Guard, open source." />
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Leeway","item":"https://leeway.icu/"},{"@type":"ListItem","position":2,"name":"The Agent Sea","item":"https://leeway.icu/sea.html"}]}
+  </script>
 </head>
 <body class="sea-page">
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -39,7 +44,7 @@
   </svg>
 
   <div class="sea-fallback" aria-hidden="true"></div>
-  <canvas id="sea" class="sea-canvas" aria-label="Simulated night sea: gold ships stand for AI agents, lighthouses for Leeway policy checks"></canvas>
+  <canvas id="sea" class="sea-canvas" role="img" aria-label="Simulated night sea: gold ships stand for AI agents, lighthouses for Leeway policy checks"></canvas>
   <div class="sea-vignette" aria-hidden="true"></div>
 
   <header class="sea-top">
@@ -71,12 +76,12 @@
       </div>
     </section>
 
-    <aside class="sea-log sg" aria-live="polite">
+    <aside class="sea-log sg" aria-live="polite" aria-label="Simulated event log">
       <header><b>Event log</b><span>simulated decisions</span></header>
       <ol id="seaLog"></ol>
     </aside>
 
-    <aside class="sea-legend sg">
+    <aside class="sea-legend sg" aria-label="Legend">
       <div><svg viewBox="0 0 40 40" aria-hidden="true"><use href="#drift" fill="url(#lg1)"/></svg><span><b>Ship</b> an AI agent inside its limits</span></div>
       <div><i class="lg-light"></i><span><b>Lighthouse</b> a Leeway check: simulate, policy, approval</span></div>
       <div><i class="lg-dot lg-dot--ok"></i><span><b>Green flash</b> allowed, the ship sails on</span></div>

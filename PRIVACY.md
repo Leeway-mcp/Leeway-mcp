@@ -43,7 +43,7 @@ Your settings (on/off, paused sites, enabled chains) local counters of checks, w
 
 ## 2. Leeway MCP server
 The MCP server runs on your own machine (or a server you control) next to your AI agent. We operate no backend for it.
-- **Same public APIs.** It queries the services listed above, plus the KyberSwap aggregator for swap quotes, directly from where it runs.
+- **Same public APIs.** It queries the services listed above, plus the KyberSwap aggregator for swap quotes, Yahoo Finance and Nasdaq for the stock ticker being quoted (tokenized-stock tools), and, only in smart-account mode (`LEEWAY_ACCOUNT=smart`), Pimlico's public bundler or the bundler you configure, which receives the signed user operation. All of this goes directly from where it runs.
 - **Local files.** The spending ledger, approval requests and, if you create one, the agent hot-wallet key are stored only on that machine (by default in `~/.leeway-mcp/`). No tool returns the key, and it is never sent anywhere; only signed transactions and x402 payment authorizations leave the machine, and only after policy and, where required, your approval.
 - **Telegram (optional).** If you configure a bot token and chat id, approval requests (a short summary, the amount and the reason) are sent to your Telegram chat through the Telegram Bot API. Nothing is sent to Telegram otherwise.
 - **x402 merchants.** When your agent pays for a resource, the merchant receives the signed payment authorization, as the protocol requires.

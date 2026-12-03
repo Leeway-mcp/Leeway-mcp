@@ -431,4 +431,6 @@ function boot() {
     document.documentElement.classList.add('no-webgl');
   }
 }
-if (document.fonts?.ready) document.fonts.ready.then(boot); else boot();
+// WebGL setup is one long main-thread task: let the browser paint the hero text first
+const afterPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+(document.fonts?.ready || Promise.resolve()).then(afterPaint).then(boot);
