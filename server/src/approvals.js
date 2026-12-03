@@ -75,6 +75,12 @@ export function getApproval(id) {
   return a ? pub(refresh(a)) : null;
 }
 
+/** The full stored record (with paramsHash) for server-side checks such as decision links. No tool returns it. */
+export function getApprovalRecord(id) {
+  const a = read().items.find((x) => x.id === String(id).toUpperCase());
+  return a ? { ...refresh(a) } : null;
+}
+
 export function listApprovals() {
   return read().items.map(refresh).slice(-20).reverse().map(pub);
 }
@@ -95,7 +101,7 @@ export function decide(id, decision, by = 'owner', { signer = null } = {}) {
     if (decision === 'approve') {
       const useBy = new Date(now + USE_MIN * 60_000).toISOString();
       const proof = proofFor(signer, decisionPayload(a.id, a.paramsHash, useBy));
-      if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+      if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat or a decision link confirmed with the owner passphrase');
       Object.assign(a, { status: 'approved', useBy, ...(proof && { proof }) });
     } else a.status = 'denied';
     a.decidedBy = by;

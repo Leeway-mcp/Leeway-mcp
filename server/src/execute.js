@@ -6,7 +6,8 @@ import { assertCanExecute, publicClient, agentAddress, sendCalls, accountMode } 
 import { findTokenized, equityGuard } from './equities.js';
 import { createApproval, consume } from './approvals.js';
 import { telegramEnabled } from './telegram.js';
-import { notifyApproval, webhookEnabled } from './notify.js';
+import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
+import { decisionLinksEnabled } from './decisions.js';
 import { record, reserveSpend, releaseClaim, normCounterparty } from './policy.js';
 import { CHAINS } from './data.js';
 import { randomBytes } from 'node:crypto';
@@ -14,6 +15,7 @@ import { randomBytes } from 'node:crypto';
 const lc = (s) => String(s).toLowerCase();
 const howToApprove = (id) => [
   telegramEnabled ? 'tap Approve in the Telegram message' : null,
+  decisionLinksEnabled() && (slackEnabled() || discordEnabled() || emailEnabled()) ? `open the decision link in the ${[slackEnabled() && 'Slack', discordEnabled() && 'Discord', emailEnabled() && 'email'].filter(Boolean).join(' / ')} message` : null,
   webhookEnabled() ? 'use the approval notification (webhook)' : null,
   `run \`npx leeway-mcp approve ${id}\``,
   'or POST /approvals/' + id + '/approve on the admin endpoint',

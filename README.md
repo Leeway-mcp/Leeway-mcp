@@ -121,6 +121,15 @@ node server/src/index.js revoke-grant G3F9A1C
 
 Grants only lift approval prompts (per-tx limit, daily budget, owner approval, velocity, counterparty budget). They never override a deny (hard cap, denylist, flagged counterparty, allowlist miss) and never cover tokenized-stock buys. Swap grants made before 0.7.1 (plain `kyberswap`, every swap) no longer cover anything: they show as `unscoped` until they expire.
 
+**Approve from Slack, Discord or email.** Besides Telegram, approval requests can go to Slack, Discord and email (all off until configured, same content as the Telegram message). Leeway usually runs on your own machine, so those channels decide through **decision links**: one-time URLs to your Leeway decision endpoint, HMAC-signed with a secret the agent cannot read. Opening a link only shows the request and a confirm button; nothing is decided until you press it, so link previews and mail scanners cannot approve. A link is valid for one request, its exact parameters and one decision, until the request expires. With an owner key, approving from a link also asks for your owner passphrase, so a leaked link can at most deny.
+
+```bash
+leeway-mcp decision-secret init                        # as the user that runs the server
+export LEEWAY_DECISION_BASE_URL=http://127.0.0.1:3334   # or https://… behind your TLS proxy
+export LEEWAY_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/…   # and/or Discord, SMTP
+leeway-mcp decisions                                    # serves /decide (leeway-mcp http serves it too)
+```
+
 ## See it
 
 | Leeway Guard blocks a drainer approval | The live playground runs the same engine |
@@ -193,7 +202,7 @@ node server/src/index.js doctor
 #   ✓ ledger               ~/.leeway-mcp/ledger.jsonl · 12 entries · chain intact · head 3f9a1c0e7b2d…
 ```
 
-It covers Node, every limit (velocity and counterparty budgets too), execution chains (with a warning when a mainnet is on), the wallet address (never the key), RPC reachability, the Telegram, webhook or CLI approval channel, ledger integrity and today's spend, the approvals store, and the HTTP bind. Tokens are masked to their first 4 characters.
+It covers Node, every limit (velocity and counterparty budgets too), execution chains (with a warning when a mainnet is on), the wallet address (never the key), RPC reachability, the Telegram, Slack, Discord, email, webhook or CLI approval channel, decision links (TLS, secret present, who can read it), ledger integrity and today's spend, the approvals store, and the HTTP bind. Tokens are masked to their first 4 characters.
 
 **Dashboard.** When `LEEWAY_ADMIN_TOKEN` is set, the HTTP transport also serves a read-only owner dashboard. It shows today's spend against the limit, per-counterparty budgets, last-hour velocity, 30 days of history, ledger integrity, pending and recent approvals, spend grants, the wallet and enabled chains. It refreshes every 10 s and has no buttons that change anything.
 
@@ -237,7 +246,13 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_ACCOUNT` | `eoa` | `smart`: ERC-4337 Coinbase Smart Wallet owned by the agent key |
 | `LEEWAY_BUNDLER_URL` / `LEEWAY_PAYMASTER_URL` | Pimlico public / (empty) | Bundler and paymaster for smart mode (`{chainId}` placeholder) |
 | `LEEWAY_TELEGRAM_BOT_TOKEN` / `LEEWAY_TELEGRAM_CHAT_ID` | (empty) | Telegram approvals with the simulation summary and Approve once / Approve + 1h grant / Deny; only that chat is accepted |
-| `LEEWAY_APPROVAL_WEBHOOK` / `LEEWAY_APPROVAL_WEBHOOK_SECRET` | (empty) | POST approvals anywhere (email via Zapier, Make, n8n), HMAC-signed |
+| `LEEWAY_APPROVAL_WEBHOOK` / `LEEWAY_APPROVAL_WEBHOOK_SECRET` | (empty) | POST every approval request as JSON to your own integration (no links, no secrets: it only notifies). With a secret: `X-Leeway-Signature` (body HMAC, as before) plus `X-Leeway-Timestamp`, `X-Leeway-Event-Id` and `X-Leeway-Signature-256: t=<ts>,v1=<HMAC(ts.body)>` for replay protection |
+| `LEEWAY_SLACK_WEBHOOK_URL`, or `LEEWAY_SLACK_BOT_TOKEN` + `LEEWAY_SLACK_CHANNEL` | (empty) | Slack approvals (incoming webhook or `chat.postMessage`): same content as Telegram, decided with decision links |
+| `LEEWAY_DISCORD_WEBHOOK_URL` | (empty) | Discord approvals (channel webhook, mentions and embeds off), decided with decision links |
+| `LEEWAY_SMTP_HOST` / `LEEWAY_SMTP_PORT` / `LEEWAY_SMTP_SECURITY` / `LEEWAY_SMTP_USER` / `LEEWAY_SMTP_PASS` / `LEEWAY_EMAIL_FROM` / `LEEWAY_EMAIL_TO` | (empty) / `587` (`465` for `tls`) / `starttls` (`tls` on 465) | Email approvals over SMTP (built in, no dependency) with decision links. `starttls` is enforced when chosen; a login is never sent without TLS to a remote host |
+| `LEEWAY_DECISION_BASE_URL` | (empty) | Where decision links point: `http://127.0.0.1:3334` (browser on this machine) or `https://leeway.example.com` (your TLS proxy). Without it, Slack / Discord / email say "run `leeway-mcp approve`" |
+| `LEEWAY_DECISION_SECRET_FILE` | `~/.leeway-mcp/decision-link.key` | Secret that signs decision links (`leeway-mcp decision-secret init`, mode 600). Same trust class as the owner key: keep it out of the agent's reach |
+| `LEEWAY_DECISION_PORT` / `LEEWAY_DECISION_HOST` | (empty) / `127.0.0.1` | Serve `/decide` from the stdio server; or run `leeway-mcp decisions` (`leeway-mcp http` serves `/decide` too) |
 | `LEEWAY_APPROVALS` / `LEEWAY_APPROVAL_TTL_MIN` / `LEEWAY_APPROVAL_USE_MIN` | `~/.leeway-mcp/approvals.json` / `15` / TTL | Approval store, lifetime of an undecided request, and how long an approved one stays usable |
 | `LEEWAY_OWNER_KEY_FILE` / `LEEWAY_OWNER_PUBKEY` | `~/.leeway-mcp/owner-key.json` / (empty) | Owner approval key (`leeway-mcp owner-key init`); the public key env var pins it |
 | `LEEWAY_LEDGER_LOG` | `~/.leeway-mcp/ledger.jsonl` | Append-only, hash-chained spend ledger (one JSON line per spend) |

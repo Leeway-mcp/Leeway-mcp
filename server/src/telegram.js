@@ -5,6 +5,7 @@
 //   LEEWAY_TELEGRAM_BOT_TOKEN=<token>  LEEWAY_TELEGRAM_CHAT_ID=<your chat id>
 import { decide, getApproval, setMeta } from './approvals.js';
 import { createGrant, policy } from './policy.js';
+import { approvalLines, formats } from './content.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -12,26 +13,11 @@ export const telegramEnabled = Boolean(token && chatId);
 const api = (method, body) => fetch(`https://api.telegram.org/bot${token}/${method}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(35_000),
 }).then((r) => r.json());
-const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
-const assets = (xs) => xs.map((x) => `${esc(x.amount)} ${esc(x.symbol)} (${usd(x.value_usd)})`).join(', ');
 export const GRANT_HOURS = 1;
 
-/** Message text: request, value and counterparty, then the simulation summary, policy reasons and expiry. */
+/** Message text: request, value and counterparty, then the simulation summary, policy reasons and expiry (content.js, shared with every channel). */
 export function approvalText(a) {
-  const d = a.details || {};
-  return [
-    `<b>Leeway · approval needed</b>  <code>${a.id}</code>`,
-    esc(a.summary),
-    '',
-    `Value: <b>$${a.value_usd ?? '?'}</b>${a.counterparty ? `  ·  to <code>${esc(a.counterparty)}</code>` : ''}`,
-    d.out?.length ? `Out: ${assets(d.out)}` : null,
-    d.in?.length ? `In: ${assets(d.in)}` : null,
-    d.approvals?.length ? `Allowances: ${esc(d.approvals.join('; '))}` : null,
-    d.risk ? `Risk: ${esc(d.risk)}${d.warnings?.length ? ` · ${esc(d.warnings.slice(0, 3).join('; '))}` : ''}` : null,
-    a.reasons?.length ? `Why: ${esc(a.reasons.join('; '))}` : null,
-    `Expires: ${a.expires_at.slice(11, 16)} UTC`,
-  ].filter((l) => l != null).join('\n');
+  return approvalLines(a, formats.telegram).join('\n');
 }
 
 /** Approve once (bound to the exact parameters, single use), Approve + 1h grant (only when the request allows one), Deny. */
