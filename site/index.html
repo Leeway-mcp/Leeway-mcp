@@ -245,11 +245,36 @@
         <div class="install__copy reveal">
           <p class="label">[ Developer first ]</p>
           <h2 class="title title--left">Plug into any agent in <span class="fade">30 seconds</span></h2>
-          <p class="sec-sub sec-sub--left">Drop Leeway into your MCP client config. Your agent picks up the tools on its own: no SDK, no glue code.</p>
-          <p class="install__lbl">npm <em>live on <a href="https://www.npmjs.com/package/leeway-mcp" target="_blank" rel="noopener">npmjs.com</a></em></p>
-          <div class="install__cmd">
-            <code>npx -y leeway-mcp</code>
-            <button class="copy" data-copy="npx -y leeway-mcp" aria-label="Copy npm command">Copy</button>
+          <p class="sec-sub sec-sub--left">One click in your MCP client. Your agent picks up the tools on its own: no SDK, no glue code, no keys.</p>
+          <p class="install__lbl">One-click install <em><code>npx -y leeway-mcp</code> · live on <a href="https://www.npmjs.com/package/leeway-mcp" target="_blank" rel="noopener">npmjs.com</a></em></p>
+          <div class="ib" data-install>
+            <div class="ib__tabs" role="tablist" aria-label="Install Leeway in">
+              <button type="button" role="tab" id="ib-t-cursor" aria-controls="ib-p-cursor" aria-selected="true" class="ib__tab is-on" data-ib-tab="cursor">Cursor</button>
+              <button type="button" role="tab" id="ib-t-vscode" aria-controls="ib-p-vscode" aria-selected="false" tabindex="-1" class="ib__tab" data-ib-tab="vscode">VS Code</button>
+              <button type="button" role="tab" id="ib-t-code" aria-controls="ib-p-code" aria-selected="false" tabindex="-1" class="ib__tab" data-ib-tab="code">Claude Code</button>
+              <button type="button" role="tab" id="ib-t-desktop" aria-controls="ib-p-desktop" aria-selected="false" tabindex="-1" class="ib__tab" data-ib-tab="desktop">Claude Desktop</button>
+            </div>
+            <div class="ib__panel is-on" id="ib-p-cursor" role="tabpanel" aria-labelledby="ib-t-cursor" data-ib-panel="cursor">
+              <a class="ib__badge" data-install-link="cursor" href="cursor://anysphere.cursor-deeplink/mcp/install?name=leeway&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9FWEVDVVRJT04iOiJvZmYiLCJMRUVXQVlfREFJTFlfTElNSVRfVVNEIjoiNTAiLCJMRUVXQVlfUEVSX1RYX0xJTUlUX1VTRCI6IjI1In19"><img src="assets/badges/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" width="126" height="28" /></a>
+              <p class="ib__note">Opens Cursor with Leeway filled in: <code>npx -y leeway-mcp</code>, read-only (<code>LEEWAY_EXECUTION=off</code>), $50/day and $25/tx limits ready for when you turn signing on.</p>
+            </div>
+            <div class="ib__panel" id="ib-p-vscode" role="tabpanel" aria-labelledby="ib-t-vscode" data-ib-panel="vscode" hidden>
+              <div class="ib__row">
+                <a class="ib__btn ib__btn--gold" data-install-link="vscode" href="vscode:mcp/install?%7B%22name%22%3A%22leeway%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22leeway-mcp%22%5D%2C%22env%22%3A%7B%22LEEWAY_EXECUTION%22%3A%22off%22%2C%22LEEWAY_DAILY_LIMIT_USD%22%3A%2250%22%2C%22LEEWAY_PER_TX_LIMIT_USD%22%3A%2225%22%7D%7D">Install in VS Code <i>↗</i></a>
+                <a class="ib__btn" data-install-link="vscode-insiders" href="vscode-insiders:mcp/install?%7B%22name%22%3A%22leeway%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22leeway-mcp%22%5D%2C%22env%22%3A%7B%22LEEWAY_EXECUTION%22%3A%22off%22%2C%22LEEWAY_DAILY_LIMIT_USD%22%3A%2250%22%2C%22LEEWAY_PER_TX_LIMIT_USD%22%3A%2225%22%7D%7D">VS Code Insiders <i>↗</i></a>
+              </div>
+              <p class="ib__note">VS Code shows the server first; confirm to add it to your MCP servers. Same read-only defaults as Cursor.</p>
+            </div>
+            <div class="ib__panel" id="ib-p-code" role="tabpanel" aria-labelledby="ib-t-code" data-ib-panel="code" hidden>
+              <div class="ib__cmd"><code>claude mcp add leeway -- npx -y leeway-mcp</code><button type="button" class="ib__copy" data-ib-copy="claude mcp add leeway -- npx -y leeway-mcp" aria-label="Copy Claude Code command">Copy</button></div>
+              <p class="ib__note">Read-only: <code>claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp</code>. Check with <code>claude mcp list</code> or <code>/mcp</code>.</p>
+            </div>
+            <div class="ib__panel" id="ib-p-desktop" role="tabpanel" aria-labelledby="ib-t-desktop" data-ib-panel="desktop" hidden>
+              <div class="ib__row">
+                <span class="ib__btn ib__btn--soon" data-install-link="mcpb" aria-disabled="true">Leeway.mcpb <em>coming with the next release</em></span>
+              </div>
+              <p class="ib__note">A one-click bundle: double-click to install, set limits and Telegram in a form. Until it ships, Settings → Developer → Edit Config and paste the <code>claude_desktop_config.json</code> block on this page.</p>
+            </div>
           </div>
           <p class="install__lbl">From source <em>works today</em></p>
           <div class="install__cmd install__cmd--src">
@@ -911,5 +936,6 @@
   <script type="module" src="js/playground.js"></script>
   <script type="module" src="js/cursor.js"></script>
   <script type="module" src="js/burns.js"></script>
+  <script type="module" src="js/install.js"></script>
 </body>
 </html>

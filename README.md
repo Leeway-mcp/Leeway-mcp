@@ -54,7 +54,26 @@ AI agents are turning into economic actors. They buy data, call paid APIs and so
 4. **Human, if needed.** The action is parked and you get a Telegram message with Approve / Deny. The approval is bound to a hash of the exact parameters, expires in 15 minutes and works once.
 5. **Sign and record.** Only now the agent wallet signs (an EOA, or an ERC-4337 smart account with atomic batches). The spend lands in an append-only, hash-chained ledger.
 
-## Quick start
+## Install
+
+One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts **read-only** (`LEEWAY_EXECUTION=off`, $50/day and $25/tx limits ready for when you turn signing on).
+
+<p>
+  <a href="https://cursor.com/install-mcp?name=leeway&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9FWEVDVVRJT04iOiJvZmYiLCJMRUVXQVlfREFJTFlfTElNSVRfVVNEIjoiNTAiLCJMRUVXQVlfUEVSX1RYX0xJTUlUX1VTRCI6IjI1In19"><img src=".github/assets/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" height="32" /></a>
+  <a href="https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code-Install_Leeway-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code" height="32" /></a>
+  <a href="https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code_Insiders-Install_Leeway-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code Insiders" height="32" /></a>
+</p>
+
+**Claude Code**
+
+```bash
+claude mcp add leeway -- npx -y leeway-mcp
+# read-only: claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
+```
+
+**Claude Desktop**: a one-click `leeway.mcpb` bundle (double-click to install, limits and Telegram in a settings form) is coming with the next release. Until then, use the `claude_desktop_config.json` block below with `"command": "npx", "args": ["-y", "leeway-mcp"]`.
+
+## Quick start (from source)
 
 ```bash
 git clone https://github.com/Leeway-mcp/Leeway-mcp.git
@@ -231,7 +250,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_ALLOWLIST` / `LEEWAY_DENYLIST` | (empty) | Allowlist: if set, only these merchants or recipients (swaps count as `kyberswap`) may receive more than the micro allowance, still within every limit. Denylist: always denied |
 | `LEEWAY_REQUIRE_APPROVAL` | `true` | Ask for approval on every non-micro spend |
 | `LEEWAY_EXECUTION_CHAINS` | `base-sepolia` | Chains where the agent may sign; mainnet is opt-in |
-| `LEEWAY_EXECUTION` | `on` | `off` disables every signing tool |
+| `LEEWAY_EXECUTION` | `on` | `off` (or `false`) disables every signing tool |
 | `LEEWAY_AGENT_KEY` / `LEEWAY_AGENT_KEY_FILE` | `~/.leeway-mcp/agent-key.json` | Agent key, or where it is stored |
 | `LEEWAY_ACCOUNT` | `eoa` | `smart`: ERC-4337 Coinbase Smart Wallet owned by the agent key |
 | `LEEWAY_BUNDLER_URL` / `LEEWAY_PAYMASTER_URL` | Pimlico public / (empty) | Bundler and paymaster for smart mode (`{chainId}` placeholder) |
