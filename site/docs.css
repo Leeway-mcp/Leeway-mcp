@@ -171,3 +171,6 @@ details p { padding: 0 20px 6px; margin: 0 0 12px !important; }
   .params code { font-size: 0.82em; }
   .lead { font-size: 16.5px !important; }
 }
+
+/* long inline identifiers (addresses, scopes) wrap instead of widening the page on phones */
+.docs-main p code, .docs-main li code, .docs-main td code { overflow-wrap: anywhere; }
