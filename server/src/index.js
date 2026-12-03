@@ -6,6 +6,7 @@
 //   leeway-mcp init-wallet           create the agent hot wallet
 //   leeway-mcp approvals             list approval requests
 //   leeway-mcp approve <id> | deny <id>
+//   leeway-mcp doctor                check config, RPC, approval channel and ledger (exit 1 on a problem)
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -14,6 +15,7 @@ import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile } from './wallet.js';
 import { decide, listApprovals } from './approvals.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
+import { doctor, serveDashboard } from './console.js';
 
 const VERSION = '0.6.0';
 const argv = process.argv.slice(2);
@@ -46,9 +48,14 @@ switch (cmd) {
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
+  case 'doctor': {
+    // exitCode, not exit(): a hard exit while fetch sockets close can abort on Windows
+    process.exitCode = await doctor({ host: opt('host'), port: opt('port'), version: VERSION });
+    break;
+  }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init-wallet | approvals | approve <id> | deny <id>]');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init-wallet | approvals | approve <id> | deny <id> | doctor]');
     break;
   case 'http':
     await serveHttp();
@@ -97,6 +104,9 @@ async function serveHttp() {
         return send(res, 404, { error: 'not found' });
       }
 
+      // owner console: read-only dashboard, same owner token, 404 when none is set
+      if (url.pathname === '/dashboard' || url.pathname === '/dashboard/data') return await serveDashboard(req, res, url, adminToken, VERSION);
+
       if (url.pathname === '/mcp') {
         if (!same(bearer(req), agentToken)) return send(res, 401, { jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized' }, id: null });
         if (req.method !== 'POST') return send(res, 405, { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed: stateless server, use POST' }, id: null });
@@ -115,6 +125,7 @@ async function serveHttp() {
   await new Promise((ok) => srv.listen(port, host, ok));
   startTelegramPolling();
   banner(`http://${host}:${port}/mcp`);
-  if (!adminToken) log('admin endpoint disabled (set LEEWAY_ADMIN_TOKEN to approve over HTTP)');
+  if (!adminToken) log('admin endpoint and dashboard disabled (set LEEWAY_ADMIN_TOKEN to approve over HTTP)');
+  else log(`owner console: http://${host}:${port}/dashboard?token=<LEEWAY_ADMIN_TOKEN>`);
 }
 export { keyFile };

@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 
 const env = process.env;
 const file = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
+export const approvalsFile = file;
 const TTL_MIN = Number(env.LEEWAY_APPROVAL_TTL_MIN ?? 15);
 
 const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { items: [] }; } };
@@ -21,13 +22,13 @@ const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
 export const hashParams = (params) => crypto.createHash('sha256').update(stable(params)).digest('hex');
 
 const refresh = (a) => { if (a.status === 'pending' && Date.now() > Date.parse(a.expiresAt)) a.status = 'expired'; return a; };
-const pub = (a) => ({ id: a.id, status: a.status, kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, created_at: a.createdAt, expires_at: a.expiresAt, decided_by: a.decidedBy ?? null });
+const pub = (a) => ({ id: a.id, status: a.status, kind: a.kind, summary: a.summary, value_usd: a.valueUsd, counterparty: a.counterparty ?? null, reasons: a.reasons, created_at: a.createdAt, expires_at: a.expiresAt, decided_by: a.decidedBy ?? null });
 
-export function createApproval({ kind, params, summary, valueUsd, reasons }) {
+export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty }) {
   const db = read();
   const id = crypto.randomBytes(3).toString('hex').toUpperCase();
   const now = Date.now();
-  const a = { id, kind, summary, valueUsd, reasons, paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
+  const a = { id, kind, summary, valueUsd, reasons, counterparty: counterparty || null, paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
   db.items = [...db.items.map(refresh).filter((x) => now - Date.parse(x.createdAt) < 7 * 864e5), a];
   write(db);
   return pub(a);

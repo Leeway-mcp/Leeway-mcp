@@ -28,7 +28,7 @@ async function gate({ kind, params, summary, valueUsd, policy, verdict, approval
   const needsHuman = policy.decision === 'needs_approval' || verdict === 'REVIEW' || verdict === 'NEEDS_APPROVAL';
   if (!needsHuman) return { ok: true };
   const reasons = [...policy.reasons, ...(verdict === 'REVIEW' ? ['simulation raised warnings'] : [])];
-  const a = createApproval({ kind, params, summary, valueUsd, reasons });
+  const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty });
   const notified = await notifyApproval(a);
   return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, notified_via: notified, next: `Ask the owner to approve (${howToApprove(a.id)}), then call this tool again with the same arguments and approval_id: "${a.id}". Do not retry without it.` } };
 }

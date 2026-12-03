@@ -165,6 +165,31 @@ The agent can only sign on **Base Sepolia** until you opt in with `LEEWAY_EXECUT
 
 Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, plus Base Sepolia and Sepolia. Data: PublicNode RPC, GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
 
+## Owner console
+
+**`doctor`** checks the whole setup and prints one fix per problem. It exits with 1 if anything is broken, so it also works as a CI or cron check:
+
+```bash
+node server/src/index.js doctor
+#   ✓ policy limits        daily $50.00 · per-tx $25.00 · hard cap $500.00 · micro $1.00
+#   ✓ execution            base-sepolia (testnet only)
+#   ✓ rpc base-sepolia     chainId 84532 · 210 ms
+#   ! approval channel     CLI only: `leeway-mcp approve <id>` on this machine
+#       fix: set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone
+#   ✓ ledger               ~/.leeway-mcp/ledger.jsonl · 12 entries · chain intact · head 3f9a1c…
+```
+
+It covers Node, every limit (velocity and counterparty budgets too), execution chains (with a warning when a mainnet is on), the wallet address (never the key), RPC reachability, the Telegram, webhook or CLI approval channel, ledger integrity and today's spend, the approvals store, and the HTTP bind. Tokens are masked to their first 4 characters.
+
+**Dashboard.** When `LEEWAY_ADMIN_TOKEN` is set, the HTTP transport also serves a read-only owner dashboard. It shows today's spend against the limit, per-counterparty budgets, last-hour velocity, 30 days of history, ledger integrity, pending and recent approvals, the wallet and enabled chains. It refreshes every 10 s and has no buttons that change anything.
+
+```bash
+LEEWAY_HTTP_TOKEN=<agent token> LEEWAY_ADMIN_TOKEN=<owner token> node server/src/index.js http
+# open http://127.0.0.1:3333/dashboard?token=<owner token>
+```
+
+The page moves the token into the tab's `sessionStorage` and removes it from the address bar. `GET /dashboard/data` returns the same data as JSON for `Authorization: Bearer <owner token>`. Responses are `no-store` and use a strict nonce CSP. The page is fully self-contained, with no CDN, so it works offline. Without an owner token, the dashboard returns 404.
+
 ## Security model
 
 - **The key never reaches the model.** It lives in the server process (or `~/.leeway-mcp/agent-key.json`, mode 600). No tool returns it.

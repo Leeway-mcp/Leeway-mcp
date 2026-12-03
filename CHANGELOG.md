@@ -2,6 +2,11 @@
 
 ## Server
 
+### Unreleased
+- Owner console: `leeway-mcp doctor` prints a ✓ / ! / ✗ checklist with a one-line fix for each item. It checks Node, every policy limit (velocity and counterparty budgets too), execution chains (warns on mainnet), wallet mode and address (never key material), RPC `eth_chainId` per enabled chain, the approval channel (Telegram `getMe`, webhook, CLI), ledger file + `verifyLedger` + today's spend, the approvals store and the HTTP bind. Tokens are masked; it exits 1 when anything is ✗
+- Read-only dashboard on the HTTP transport: `GET /dashboard` (self-contained page, no CDN) and `GET /dashboard/data` (JSON), both behind `LEEWAY_ADMIN_TOKEN`. Shows today's spend vs limit, counterparty budgets, last-hour velocity, 30-day history, ledger integrity, pending and recent approvals, wallet and chains, and spend grants once the policy engine provides them. Constant-time token check, `no-store`, `nosniff`, `no-referrer`, nonce CSP; 404 when no owner token is set; no write endpoints
+- Approval records carry the evaluated counterparty
+
 ### 0.6.0 · Control & Proof
 - Velocity limits: more than `LEEWAY_MAX_MICRO_PER_HOUR` (10) micro-payments or `LEEWAY_MAX_TX_PER_HOUR` (20) spends in a rolling hour need approval, so a looping agent cannot drain the daily budget $1 at a time
 - Per-counterparty daily budgets (`LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"`): a spend above a merchant's or recipient's budget needs approval; spends are recorded per counterparty
