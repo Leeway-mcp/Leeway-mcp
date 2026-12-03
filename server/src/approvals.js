@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 
 const env = process.env;
 const file = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
+export const approvalsFile = file;
 const TTL_MIN = Number(env.LEEWAY_APPROVAL_TTL_MIN ?? 15);
 
 const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { items: [] }; } };

@@ -101,6 +101,7 @@
         <a href="#execution">Execution &amp; approvals</a>
         <a href="#x402">x402 payments</a>
         <a href="#http">Remote agents (HTTP)</a>
+        <a href="#console" class="sub">Owner console</a>
         <a href="#guard">Leeway Guard (extension)</a>
         <a href="#security">Security model</a>
         <a href="#equities">Equity Rails (stocks)</a>
@@ -240,6 +241,7 @@ node test/execution.js</code></pre></div>
           <figcaption>Real output of <code>npm test</code>: live ETH/TAO/BTC prices, Base gas, a wallet balance, a USDC risk scan, and input validation rejecting a bad address.</figcaption>
         </figure>
         <div class="callout"><b>Tip</b> To explore tools interactively, run <code>npm run inspect</code>. It opens the official MCP Inspector in your browser.</div>
+        <div class="callout"><b>Troubleshooting</b> Run <code>node src/index.js doctor</code>. It checks Node, limits, execution chains, RPC, the approval channel and the ledger, and prints one fix per problem (exit code 1 if anything is broken). See <a href="#console">Owner console</a>.</div>
       </section>
 
       <section id="clients" class="doc-sec">
@@ -870,6 +872,27 @@ npx leeway-mcp http --port 3333
     }
   }
 }</code></pre></div>
+      </section>
+
+      <section id="console" class="doc-sec">
+        <h2>Owner console</h2>
+        <p><code>leeway-mcp doctor</code> checks your setup and prints a ✓ / ! / ✗ checklist with one fix per problem. It covers Node, every limit (velocity and counterparty budgets too), execution chains (warns when a mainnet is on), the wallet address (never the key), RPC reachability per chain, the Telegram, webhook or CLI approval channel, ledger integrity and today's spend, the approvals store and the HTTP bind. Tokens are masked to their first 4 characters. It exits with 1 if anything is ✗.</p>
+        <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code>npx leeway-mcp doctor
+<span class="c">#   ✓ execution            base-sepolia (testnet only)</span>
+<span class="c">#   ✓ rpc base-sepolia     chainId 84532 · 210 ms</span>
+<span class="c">#   ✓ ledger               ~/.leeway-mcp/ledger.jsonl · 12 entries · chain intact</span>
+<span class="c">#   ! owner console        dashboard disabled: no owner token</span>
+<span class="c">#       fix: set LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) and run `leeway-mcp http`</span></code></pre></div>
+        <p>When <code>LEEWAY_ADMIN_TOKEN</code> is set, the HTTP transport also serves a read-only dashboard. Open <code>http://127.0.0.1:3333/dashboard?token=&lt;owner token&gt;</code>. The page keeps the token in the tab's <code>sessionStorage</code>, removes it from the address bar and refreshes every 10 s. It shows today's spend against the limit, counterparty budgets, last-hour velocity, 30-day history, ledger integrity, pending and recent approvals, the wallet and enabled chains.</p>
+        <table class="params"><thead><tr><th>Endpoint</th><th>Auth</th><th>Purpose</th></tr></thead><tbody>
+          <tr><td><code>GET /dashboard</code></td><td><code>?token=</code> or Bearer <code>LEEWAY_ADMIN_TOKEN</code></td><td>Self-contained page (inline CSS/JS, no CDN, works offline)</td></tr>
+          <tr><td><code>GET /dashboard/data</code></td><td>Bearer <code>LEEWAY_ADMIN_TOKEN</code></td><td>The same data as JSON</td></tr></tbody></table>
+        <ul>
+          <li>Read-only: no approve or deny buttons and no write endpoints. Decisions stay with Telegram, the CLI and <code>POST /approvals/&lt;id&gt;/…</code>.</li>
+          <li>Constant-time token check; <code>Cache-Control: no-store</code>, <code>X-Content-Type-Options: nosniff</code>, <code>Referrer-Policy: no-referrer</code> and a strict nonce-based CSP.</li>
+          <li>Without an owner token the dashboard returns 404.</li>
+        </ul>
       </section>
 
       <section id="guard" class="doc-sec">
