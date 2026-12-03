@@ -2,6 +2,13 @@
 
 ## Server
 
+### Unreleased
+- Velocity limits: more than `LEEWAY_MAX_MICRO_PER_HOUR` (10) micro-payments or `LEEWAY_MAX_TX_PER_HOUR` (20) spends in a rolling hour need approval, so a looping agent cannot drain the daily budget $1 at a time
+- Per-counterparty daily budgets (`LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"`): a spend above a merchant's or recipient's budget needs approval; spends are recorded per counterparty
+- Proof ledger: append-only JSONL (`LEEWAY_LEDGER_LOG`, default `~/.leeway-mcp/ledger.jsonl`), each entry SHA-256 hash-chained to the previous one; history is kept across days; today's entries from an old `ledger.json` are imported once
+- `verify_ledger`: recomputes the chain and reports the first broken entry
+- `spending_report`: optional `days` (1-30) for per-day totals, plus per-counterparty totals, last-hour counts and the new limits
+
 ### 0.5.0
 - ERC-4337 smart accounts (`LEEWAY_ACCOUNT=smart`): the agent acts from a Coinbase Smart Wallet owned by its key; approve + swap is one atomic user operation; optional paymaster; Pimlico public bundler by default on testnets
 - Equity guardrails (`equity_policy_check`, enforced in `execute_swap`): market hours, Parity Guard per token, per-trade and per-ticker position caps, 1:1 tokens only

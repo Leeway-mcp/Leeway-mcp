@@ -81,6 +81,7 @@
         <a href="#t-policy_check" class="sub">policy_check</a>
         <a href="#t-x402_quote" class="sub">x402_quote</a>
         <a href="#t-spending_report" class="sub">spending_report</a>
+        <a href="#t-verify_ledger" class="sub">verify_ledger</a>
         <a href="#t-get_equity_quote" class="sub">get_equity_quote</a>
         <a href="#t-parity_check" class="sub">parity_check</a>
         <a href="#t-market_hours" class="sub">market_hours</a>
@@ -148,7 +149,7 @@
           </div>
           <div class="compare__col compare__col--good">
             <h4>Agent + Leeway MCP</h4>
-            <ul><li>Limits enforced server-side, so prompts can't change them</li><li>Daily, per-transaction and hard caps</li><li>Risk scan before every buy</li><li>Persistent spend ledger</li><li>One server works with any MCP client</li></ul>
+            <ul><li>Limits enforced server-side, so prompts can't change them</li><li>Daily, per-transaction, per-counterparty and hard caps, plus hourly velocity limits</li><li>Risk scan before every buy</li><li>Append-only, hash-chained spend ledger</li><li>One server works with any MCP client</li></ul>
           </div>
         </div>
       </section>
@@ -178,7 +179,7 @@
               <text x="420" y="218" text-anchor="middle" fill="#8a8a99" font-size="11.5">allow · needs_approval · deny</text>
               <rect x="295" y="244" width="250" height="52" rx="6" fill="#0a0a10" stroke="rgba(255,255,255,.12)"/>
               <text x="420" y="266" text-anchor="middle" fill="#fff" font-weight="500">Spend ledger</text>
-              <text x="420" y="284" text-anchor="middle" fill="#8a8a99" font-size="11.5">~/.leeway-mcp/ledger.json</text>
+              <text x="420" y="284" text-anchor="middle" fill="#8a8a99" font-size="11.5">~/.leeway-mcp/ledger.jsonl · hash-chained</text>
 
               <rect x="650" y="40" width="190" height="62" rx="8" fill="#0d0d15" stroke="rgba(255,255,255,.15)"/>
               <text x="745" y="66" text-anchor="middle" fill="#fff" font-weight="500">CoinGecko</text>
@@ -429,9 +430,23 @@ node test/execution.js</code></pre></div>
 
         <article class="tool-doc" id="t-spending_report">
           <header><h3><code>spending_report</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">policy</span></header>
-          <p>Today's spend (UTC day), the remaining budget, ledger entries and the active policy limits. No parameters.</p>
-          <div class="code"><div class="code__bar"><em>response</em></div><pre><code>{ <span class="k">"day"</span>: <span class="s">"2026-11-20"</span>, <span class="k">"spentUsd"</span>: 0, <span class="k">"remainingUsd"</span>: 50, <span class="k">"entries"</span>: [],
-  <span class="k">"policy"</span>: { <span class="k">"dailyLimitUsd"</span>: 50, <span class="k">"perTxLimitUsd"</span>: 25, <span class="k">"hardCapUsd"</span>: 500, <span class="k">"microAllowanceUsd"</span>: 1, <span class="k">"requireApproval"</span>: true } }</code></pre></div>
+          <p>Today's spend (UTC day), the remaining budget, today's ledger entries, spend per counterparty (with its budget, if one is set), spends in the last hour against the velocity limits, per-day totals for recent days and the active policy limits.</p>
+          <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead><tbody>
+            <tr><td><code>days</code></td><td>integer 1–30</td><td>How many UTC days of per-day totals to return in <code>history</code>, newest first. Default 1 (today)</td></tr></tbody></table>
+          <div class="code"><div class="code__bar"><em>response · days: 2</em></div><pre><code>{ <span class="k">"day"</span>: <span class="s">"2026-11-20"</span>, <span class="k">"spentUsd"</span>: 1.5, <span class="k">"remainingUsd"</span>: 48.5,
+  <span class="k">"entries"</span>: [{ <span class="k">"seq"</span>: 7, <span class="k">"at"</span>: <span class="s">"2026-11-20T09:12:04.511Z"</span>, <span class="k">"valueUsd"</span>: 1.5, <span class="k">"counterparty"</span>: <span class="s">"api.example.com"</span>, <span class="k">"memo"</span>: <span class="s">"x402 api.example.com 0x…"</span> }],
+  <span class="k">"counterparties"</span>: { <span class="k">"api.example.com"</span>: { <span class="k">"spentUsd"</span>: 1.5, <span class="k">"limitUsd"</span>: 5 } },
+  <span class="k">"lastHour"</span>: { <span class="k">"transactions"</span>: 1, <span class="k">"microPayments"</span>: 0, <span class="k">"maxTransactions"</span>: 20, <span class="k">"maxMicroPayments"</span>: 10 },
+  <span class="k">"history"</span>: [{ <span class="k">"day"</span>: <span class="s">"2026-11-20"</span>, <span class="k">"spentUsd"</span>: 1.5, <span class="k">"transactions"</span>: 1 }, { <span class="k">"day"</span>: <span class="s">"2026-11-19"</span>, <span class="k">"spentUsd"</span>: 12.04, <span class="k">"transactions"</span>: 6 }],
+  <span class="k">"ledger"</span>: { <span class="k">"file"</span>: <span class="s">"~/.leeway-mcp/ledger.jsonl"</span>, <span class="k">"entries"</span>: 7, <span class="k">"head"</span>: <span class="s">"9c1f…"</span> },
+  <span class="k">"policy"</span>: { <span class="k">"dailyLimitUsd"</span>: 50, <span class="k">"perTxLimitUsd"</span>: 25, <span class="k">"hardCapUsd"</span>: 500, <span class="k">"microAllowanceUsd"</span>: 1, <span class="k">"maxTxPerHour"</span>: 20, <span class="k">"maxMicroPerHour"</span>: 10, <span class="k">"counterpartyLimits"</span>: { <span class="k">"api.example.com"</span>: 5 }, <span class="k">"requireApproval"</span>: true } }</code></pre></div>
+        </article>
+
+        <article class="tool-doc" id="t-verify_ledger">
+          <header><h3><code>verify_ledger</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">policy</span></header>
+          <p>Recomputes the hash chain of the spend ledger from the first entry. <code>ok</code> is false if any entry was edited, removed, reordered or inserted; <code>firstBadSeq</code> is the first entry that no longer verifies and <code>head</code> is the hash of the last entry that does. Keep a copy of <code>head</code> somewhere else (a note, a commit, a chat message) and you can later prove the history up to that point was not rewritten. No parameters.</p>
+          <div class="code"><div class="code__bar"><em>response · intact</em></div><pre><code>{ <span class="k">"ok"</span>: true, <span class="k">"entries"</span>: 7, <span class="k">"head"</span>: <span class="s">"9c1f…"</span>, <span class="k">"file"</span>: <span class="s">"~/.leeway-mcp/ledger.jsonl"</span> }</code></pre></div>
+          <div class="code"><div class="code__bar"><em>response · entry 3 was edited</em></div><pre><code>{ <span class="k">"ok"</span>: false, <span class="k">"entries"</span>: 7, <span class="k">"firstBadSeq"</span>: 3, <span class="k">"error"</span>: <span class="s">"hash does not match the entry"</span>, <span class="k">"head"</span>: <span class="s">"41d0…"</span> }</code></pre></div>
         </article>
 
         <h3 id="t-equities">Equity tools <span class="fade">(new in 0.4)</span></h3>
@@ -584,10 +599,14 @@ node test/execution.js</code></pre></div>
           <tr><td><code>LEEWAY_ACCOUNT</code></td><td>eoa</td><td><code>smart</code>: the agent acts from an ERC-4337 Coinbase Smart Wallet owned by its key (atomic multi-call, sponsored gas)</td></tr>
           <tr><td><code>LEEWAY_BUNDLER_URL</code> / <code>LEEWAY_PAYMASTER_URL</code></td><td>Pimlico public / (empty)</td><td>Bundler and paymaster RPC for smart mode; <code>{chainId}</code> is replaced. The public bundler is rate-limited: use your own key in production</td></tr>
           <tr><td><code>LEEWAY_MICRO_ALLOWANCE_USD</code></td><td>1</td><td>Micro-payments at or below this pass automatically (within the daily limit)</td></tr>
+          <tr><td><code>LEEWAY_MAX_MICRO_PER_HOUR</code></td><td>10</td><td>More micro-payments than this in a rolling 60 minutes need approval</td></tr>
+          <tr><td><code>LEEWAY_MAX_TX_PER_HOUR</code></td><td>20</td><td>More spends of any size than this in a rolling 60 minutes need approval</td></tr>
+          <tr><td><code>LEEWAY_COUNTERPARTY_LIMITS</code></td><td>(empty)</td><td>Daily USD budget per merchant or recipient address, e.g. <code>api.example.com=5,0xabc…=20</code>. Above it, a human must approve</td></tr>
           <tr><td><code>LEEWAY_ALLOWLIST</code></td><td>(empty)</td><td>Comma-separated merchants. If set, anyone else above the micro allowance is denied</td></tr>
           <tr><td><code>LEEWAY_DENYLIST</code></td><td>(empty)</td><td>Always denied</td></tr>
           <tr><td><code>LEEWAY_REQUIRE_APPROVAL</code></td><td>true</td><td>Require approval for every non-micro spend</td></tr>
-          <tr><td><code>LEEWAY_LEDGER</code></td><td>~/.leeway-mcp/ledger.json</td><td>Where the daily spend ledger is stored</td></tr>
+          <tr><td><code>LEEWAY_LEDGER_LOG</code></td><td>~/.leeway-mcp/ledger.jsonl</td><td>Append-only, hash-chained spend ledger. If only <code>LEEWAY_LEDGER</code> is set, it defaults to the same folder</td></tr>
+          <tr><td><code>LEEWAY_LEDGER</code></td><td>~/.leeway-mcp/ledger.json</td><td>Pre-0.6 daily ledger. Today's entries are imported once into an empty log; it is no longer written</td></tr>
         </tbody></table>
         <h3>Execution, approvals and HTTP</h3>
         <table class="params"><thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
@@ -615,7 +634,7 @@ node test/execution.js</code></pre></div>
 
       <section id="policy" class="doc-sec">
         <h2>Policy engine</h2>
-        <p>The policy engine is the core of Leeway. It is ~100 lines of plain, auditable code (<code>server/src/policy.js</code>) that turns a proposed spend into one of three decisions:</p>
+        <p>The policy engine is the core of Leeway. It is ~200 lines of plain, auditable code (<code>server/src/policy.js</code>) that turns a proposed spend into one of three decisions:</p>
         <div class="decisions">
           <div class="dec dec--allow"><b>allow</b><span>Within every limit. Typically an x402 micro-payment.</span></div>
           <div class="dec dec--ask"><b>needs_approval</b><span>Over a soft limit. A human must confirm.</span></div>
@@ -632,10 +651,12 @@ node test/execution.js</code></pre></div>
               <rect x="390" y="110" width="170" height="80" rx="8" fill="#08160d" stroke="#21d36b"/>
               <text x="475" y="136" text-anchor="middle" fill="#5ee69a" font-weight="600">Micro allowance?</text>
               <text x="475" y="156" text-anchor="middle" fill="#a0a0b0" font-size="11">≤ $1 and daily budget left</text>
+              <text x="475" y="172" text-anchor="middle" fill="#a0a0b0" font-size="11">≤ 10 micro this hour</text>
               <rect x="610" y="110" width="170" height="80" rx="8" fill="#1a1406" stroke="#ffb020"/>
               <text x="695" y="136" text-anchor="middle" fill="#ffc85a" font-weight="600">Soft limits</text>
-              <text x="695" y="156" text-anchor="middle" fill="#a0a0b0" font-size="11">per-tx · daily remaining</text>
-              <text x="695" y="172" text-anchor="middle" fill="#a0a0b0" font-size="11">require-approval flag</text>
+              <text x="695" y="150" text-anchor="middle" fill="#a0a0b0" font-size="11">per-tx · daily remaining</text>
+              <text x="695" y="165" text-anchor="middle" fill="#a0a0b0" font-size="11">per-counterparty · per-hour</text>
+              <text x="695" y="180" text-anchor="middle" fill="#a0a0b0" font-size="11">require-approval flag</text>
               <path d="M130 150 H162" stroke="#888" marker-end="url(#arr)"/>
               <path d="M340 150 H382" stroke="#888" marker-end="url(#arr)"/><text x="361" y="142" text-anchor="middle" font-size="10.5" fill="#8a8a99">pass</text>
               <path d="M560 150 H602" stroke="#888" marker-end="url(#arr)"/><text x="581" y="142" text-anchor="middle" font-size="10.5" fill="#8a8a99">no</text>
@@ -656,8 +677,19 @@ node test/execution.js</code></pre></div>
         </figure>
         <h3>Why it's injection-proof</h3>
         <p>Limits are read from environment variables when the process starts and enforced in code. The model can only <em>ask</em> for a decision through <code>policy_check</code>; no tool exists that changes the policy at runtime. A prompt-injected agent can request a $10,000 transfer, and the engine returns <code>deny</code>.</p>
+        <h3>Velocity and counterparty limits</h3>
+        <p>The micro allowance makes small payments frictionless, so the engine also watches the rate. An agent stuck in a loop could otherwise make fifty $1 payments and drain a $50 budget without a human ever seeing one. Over a rolling 60 minutes of recorded spends:</p>
+        <ul>
+          <li>More than <code>LEEWAY_MAX_MICRO_PER_HOUR</code> (10) micro-payments: the next micro-payment needs approval, with the reason <code>more than 10 micro-payments in the last hour</code>.</li>
+          <li>More than <code>LEEWAY_MAX_TX_PER_HOUR</code> (20) spends of any size: the next spend needs approval, with <code>more than 20 transactions in the last hour</code>.</li>
+          <li>A spend that would take a merchant or recipient past its daily budget in <code>LEEWAY_COUNTERPARTY_LIMITS</code> needs approval, with <code>above daily budget for api.example.com ($4.00 of $5)</code>. Keys are matched case-insensitively against the <code>merchant</code> (or the recipient address when there is no merchant).</li>
+        </ul>
+        <p>These are soft limits: they raise the decision to <code>needs_approval</code>, never to <code>deny</code>, and they apply even to spends that would otherwise pass as micro-payments.</p>
         <h3>The ledger</h3>
-        <p>Approved spends are written to a JSON ledger (<code>~/.leeway-mcp/ledger.json</code>) that resets every UTC day. Restarting the server or the client doesn't reset the budget.</p>
+        <p>Every spend Leeway makes is appended as one line to <code>~/.leeway-mcp/ledger.jsonl</code>. Lines are never rewritten, so history is kept across days and restarts, and daily totals, per-counterparty totals and the hourly window are all computed from it. Each line is hash-chained to the one before:</p>
+        <div class="code"><div class="code__bar"><em>ledger.jsonl · one line</em></div><pre><code>{ <span class="k">"seq"</span>: 7, <span class="k">"at"</span>: <span class="s">"2026-11-20T09:12:04.511Z"</span>, <span class="k">"day"</span>: <span class="s">"2026-11-20"</span>, <span class="k">"valueUsd"</span>: 1.5, <span class="k">"counterparty"</span>: <span class="s">"api.example.com"</span>,
+  <span class="k">"memo"</span>: <span class="s">"x402 api.example.com 0x…"</span>, <span class="k">"prev"</span>: <span class="s">"41d0…"</span>, <span class="k">"hash"</span>: <span class="s">"9c1f…"</span> }</code></pre></div>
+        <p><code>hash</code> is the SHA-256 of the entry's canonical JSON (keys sorted, without <code>hash</code>) and <code>prev</code> is the hash of the previous entry (64 zeros for the first). Changing, deleting or inserting any line breaks the chain from that point, and <a href="#t-verify_ledger"><code>verify_ledger</code></a> reports where. A ledger written by an older version (<code>ledger.json</code>) is imported once, for today's entries.</p>
       </section>
 
       <section id="execution" class="doc-sec">

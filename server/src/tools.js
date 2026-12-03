@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, policy } from './policy.js';
+import { evaluate, report, verifyLedger, policy } from './policy.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { executeTx, executeSwap, payX402 } from './execute.js';
@@ -182,10 +182,17 @@ export function createServer() {
 
   server.registerTool('spending_report', {
     title: 'Agent spending report',
-    description: 'What the agent has spent today, the remaining budget and the active policy limits.',
+    description: 'What the agent has spent today, the remaining budget, per-counterparty totals, transactions in the last hour, per-day totals for recent days and the active policy limits.',
+    inputSchema: { days: z.number().int().min(1).max(30).default(1).describe('How many UTC days of per-day totals to include (today counts as 1)') },
+    annotations: { readOnlyHint: true },
+  }, safe(({ days }) => report({ days })));
+
+  server.registerTool('verify_ledger', {
+    title: 'Verify the spend ledger',
+    description: 'Recomputes the hash chain of the append-only spend ledger. ok is false if any entry was edited, removed, reordered or inserted, with firstBadSeq pointing at the first broken entry. head is the hash of the last valid entry.',
     inputSchema: {},
     annotations: { readOnlyHint: true },
-  }, safe(() => report()));
+  }, safe(() => verifyLedger()));
 
   /* ---------------- resources ---------------- */
   server.registerResource('policy', 'leeway://policy', { title: 'Active spending policy', mimeType: 'application/json' },

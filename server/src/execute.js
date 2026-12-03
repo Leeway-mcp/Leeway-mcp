@@ -44,7 +44,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const g = await gate({ kind: 'tx', params, summary, valueUsd: sim.value_out_usd, policy: sim.policy, verdict: sim.verdict, approvalId });
   if (!g.ok) return { ...g.out, simulation: sim };
   const [sent] = await sendCalls(chain, [{ to, data, valueWei }]);
-  if (sim.value_out_usd) record({ valueUsd: sim.value_out_usd, memo: `tx ${sent.hash || sent.user_op_hash} on ${chain}` });
+  if (sim.value_out_usd) record({ valueUsd: sim.value_out_usd, counterparty: sim.policy?.counterparty || lc(to), memo: `tx ${sent.hash || sent.user_op_hash} on ${chain}` });
   return { status: 'sent', ...sent, from, account_mode: accountMode, asset_changes: sim.asset_changes, value_usd: sim.value_out_usd, approved_by: g.approvedBy ?? 'policy' };
 }
 
@@ -90,7 +90,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   const last = results.at(-1);
   if (accountMode === 'eoa' && calls.length > 1 && results.length === 1) return { status: 'failed', step: 'approve', approve: results[0], note: 'the exact approve did not confirm; the swap was not sent' };
   if (last.onchain_status === 'reverted') return { status: 'failed', step: 'swap', result: last, ...(accountMode === 'eoa' && calls.length > 1 && { note: 'the swap reverted after the exact approve was mined; that allowance only covers this amount' }), ...(accountMode === 'smart' && { note: 'the user operation reverted as a whole: nothing changed' }) };
-  record({ valueUsd: q.value_in_usd ?? 0, memo: `swap ${last.hash || last.user_op_hash} on ${chain}` });
+  record({ valueUsd: q.value_in_usd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap ${last.hash || last.user_op_hash} on ${chain}` });
   return { status: 'sent', ...last, ...(results.length > 1 && { approve: results[0] }), account_mode: accountMode, plan: fresh.plan, sold: q.sell, bought_min: q.buy.min_out, symbol: q.buy.symbol, ...(equity && { equity }), approved_by: g.approvedBy ?? 'policy' };
 }
 
@@ -158,7 +158,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   const paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(30000) });
   const receipt = unb64(paid.headers.get('payment-response') || paid.headers.get('x-payment-response') || '');
   const ok = paid.ok && (receipt ? receipt.success !== false : true);
-  if (ok) record({ valueUsd: usd, memo: `x402 ${merchant} ${receipt?.transaction || ''}`.trim() });
+  if (ok) record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${receipt?.transaction || ''}`.trim() });
   return {
     status: ok ? 'paid' : 'payment_failed', http_status: paid.status, amount_usd: usd, network: chain, pay_to: option.payTo,
     receipt, approved_by: g.approvedBy ?? 'policy', content_type: paid.headers.get('content-type'), body: (await paid.text()).slice(0, 4000),

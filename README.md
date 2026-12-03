@@ -48,9 +48,9 @@ AI agents are turning into economic actors. They buy data, call paid APIs and so
 
 1. **Agent asks.** A typed MCP tool call (`send_transaction`, `execute_swap`, `x402_pay`). Bad arguments are rejected before anything runs.
 2. **Simulate.** The exact transaction is dry-run on live chain state (`eth_simulateV1`): assets in and out with USD values, approvals granted, NFTs leaving, revert reason. Drainer patterns and reverts are blocked here.
-3. **Policy.** Per-transaction limit, daily budget, hard cap, allowlists, denylists, counterparty reputation. The answer is `allow`, `needs_approval` or `deny`, with reasons.
+3. **Policy.** Per-transaction limit, daily budget, hard cap, per-counterparty budgets, velocity limits, allowlists, denylists, counterparty reputation. The answer is `allow`, `needs_approval` or `deny`, with reasons.
 4. **Human, if needed.** The action is parked and you get a Telegram message with Approve / Deny. The approval is bound to a hash of the exact parameters, expires in 15 minutes and works once.
-5. **Sign and record.** Only now the agent wallet signs (an EOA, or an ERC-4337 smart account with atomic batches). The spend lands in the ledger.
+5. **Sign and record.** Only now the agent wallet signs (an EOA, or an ERC-4337 smart account with atomic batches). The spend lands in an append-only, hash-chained ledger.
 
 ## Quick start
 
@@ -133,7 +133,8 @@ The agent can only sign on **Base Sepolia** until you opt in with `LEEWAY_EXECUT
 | `simulate_tx` | Dry-run of any transaction: assets in/out, approvals, reverts, gas → `SAFE_TO_SIGN` / `REVIEW` / `NEEDS_APPROVAL` / `DO_NOT_SIGN` / `WILL_REVERT` |
 | `policy_check` | Would this spend be allowed? |
 | `x402_quote` | Price of an HTTP 402 resource, with the policy decision |
-| `spending_report` | Today's spend, remaining budget, active limits |
+| `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active limits |
+| `verify_ledger` | Recomputes the ledger's hash chain; reports the first edited, removed or inserted entry |
 </details>
 
 <details>
@@ -181,6 +182,9 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md).
 | `LEEWAY_PER_TX_LIMIT_USD` | `25` | Above this, a human must approve |
 | `LEEWAY_HARD_CAP_USD` | `500` | Above this, always denied |
 | `LEEWAY_MICRO_ALLOWANCE_USD` | `1` | Micro-payments at or under this pass without approval |
+| `LEEWAY_MAX_MICRO_PER_HOUR` | `10` | More micro-payments than this in a rolling hour need approval |
+| `LEEWAY_MAX_TX_PER_HOUR` | `20` | More spends than this in a rolling hour need approval |
+| `LEEWAY_COUNTERPARTY_LIMITS` | (empty) | Daily USD budget per merchant or recipient, e.g. `api.example.com=5,0xabc…=20`; above it, approval |
 | `LEEWAY_ALLOWLIST` / `LEEWAY_DENYLIST` | (empty) | Merchants or protocols always allowed above micro / always denied |
 | `LEEWAY_REQUIRE_APPROVAL` | `true` | Ask for approval on every non-micro spend |
 | `LEEWAY_EXECUTION_CHAINS` | `base-sepolia` | Chains where the agent may sign; mainnet is opt-in |
@@ -191,7 +195,8 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md).
 | `LEEWAY_TELEGRAM_BOT_TOKEN` / `LEEWAY_TELEGRAM_CHAT_ID` | (empty) | Telegram approvals; only that chat is accepted |
 | `LEEWAY_APPROVAL_WEBHOOK` / `LEEWAY_APPROVAL_WEBHOOK_SECRET` | (empty) | POST approvals anywhere (email via Zapier, Make, n8n), HMAC-signed |
 | `LEEWAY_APPROVALS` / `LEEWAY_APPROVAL_TTL_MIN` | `~/.leeway-mcp/approvals.json` / `15` | Approval store and lifetime |
-| `LEEWAY_LEDGER` | `~/.leeway-mcp/ledger.json` | Daily spend ledger |
+| `LEEWAY_LEDGER_LOG` | `~/.leeway-mcp/ledger.jsonl` | Append-only, hash-chained spend ledger (one JSON line per spend) |
+| `LEEWAY_LEDGER` | `~/.leeway-mcp/ledger.json` | Pre-0.6 daily ledger: today's entries are imported once into an empty log. If set, the log defaults to the same folder |
 | `LEEWAY_EQ_PARITY_BAND_PCT` | `0.5` | Parity Guard band |
 | `LEEWAY_EQ_MAX_TRADE_USD` / `LEEWAY_EQ_MAX_POSITION_USD` / `LEEWAY_EQ_MARKET_HOURS_ONLY` | `100` / `500` / `true` | Equity guardrails |
 | `LEEWAY_HTTP_TOKEN` / `LEEWAY_ADMIN_TOKEN` / `LEEWAY_HTTP_HOST` | (empty) / (empty) / `127.0.0.1` | HTTP mode |
