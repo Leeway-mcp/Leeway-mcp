@@ -6,7 +6,7 @@
 //
 // Every function takes a `ctx` with the data layer it needs:
 //   { CHAINS, rpc(chain, method, params), getJSON(url, init), tokenSecurity(chain, addr),
-//     addressSecurity(addr), evaluate({ valueUsd, recipient, merchant, flagged }) }
+//     addressSecurity(addr), evaluate({ valueUsd, recipient, merchant, flagged, grants, grantScope }) }
 
 export const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 export const ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
@@ -173,7 +173,7 @@ async function flaggedAddresses(ctx, addrs) {
  * reports what would actually happen to the sender: assets out/in, approvals granted, revert
  * reason, gas, counterparty reputation and the policy decision. Never signs or broadcasts.
  */
-export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', preCalls = [] }) {
+export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [] }) {
   const c = ctx.CHAINS[chain];
   if (!c) throw new Error(`unsupported chain "${chain}"`);
   from = lc(from); to = lc(to);
@@ -281,7 +281,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const gasUsd = round(Number(gasUsed * BigInt(gasPriceHex || 0)) / 1e18 * (px[NATIVE] ?? 0), 4);
   // fail closed: value that cannot be priced is never waved through as a micro-payment, nor by a spend grant
   const unpriced = changes.some((x) => x.direction === 'out' && x.value_usd == null);
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, grants: !unpriced });
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, grants: !unpriced, ...(grantScope && { grantScope }) });
   if (unpriced && policy.decision === 'allow') {
     policy = { ...policy, decision: 'needs_approval', reasons: [...policy.reasons, 'outgoing value could not be priced'] };
   }
@@ -353,7 +353,9 @@ export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 5
     risk = scoreToken(riskRaw);
     check('token_risk', risk.risk_score < 30 ? 'pass' : risk.risk_score < 60 ? 'warn' : 'fail', `risk ${risk.risk_score}/100${risk.flags.length ? ': ' + risk.flags.slice(0, 3).join(', ') : ''}`);
   }
-  const policy = ctx.evaluate({ valueUsd: round(inUsd) ?? 0, merchant: 'kyberswap' });
+  // a spend grant can only cover swaps that sell this token on this chain
+  const grantScope = `kyberswap:${chain}:${lc(tin.address)}`;
+  const policy = ctx.evaluate({ valueUsd: round(inUsd) ?? 0, merchant: 'kyberswap', grantScope });
   check('policy', policy.decision === 'allow' ? 'pass' : policy.decision === 'deny' ? 'fail' : 'warn', `${policy.decision}: ${policy.reasons.join('; ')}`);
 
   let simulation, tx, approveTx, plan;
@@ -378,7 +380,7 @@ export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 5
           plan = [{ step: 'approve', token: tin.address, symbol: tin.symbol, spender: router, amount: formatUnits(amountIn, tin.decimals, tin.decimals), exact: true, current_allowance: formatUnits(allowance, tin.decimals, tin.decimals) }, ...plan];
         }
       }
-      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', preCalls: approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [] });
+      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, preCalls: approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [] });
       if (simulation.status === 'reverted' && !tin.native) simulation.hint = `selling an ERC-20 needs enough ${tin.symbol} in the wallet${approveTx ? '' : ' and an allowance for the router ' + router}`;
       check('simulation', simulation.status === 'success' ? 'pass' : 'fail', simulation.status === 'success' ? `succeeds on block ${simulation.block}, receives ${simulation.asset_changes.find((x) => x.direction === 'in')?.amount ?? '?'} ${tout.symbol}` : `reverts: ${simulation.revert_reason}`);
     }

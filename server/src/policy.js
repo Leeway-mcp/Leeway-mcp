@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
+import { CHAINS } from './data.js';
 
 const env = process.env;
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
@@ -144,10 +145,13 @@ function stateAt(c, now) {
 
 /**
  * Evaluate a proposed spend. `now` (Date or ms) is injectable for tests. `grants: false` ignores spend
- * grants (equity buys). When a grant covers the spend, `grant` is its id and `coveredReasons` what it waived.
- * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[], remainingTodayUsd: number, counterparty: string, lastHour: {transactions: number, microPayments: number}, grant?: string, coveredReasons?: string[]}}
+ * grants (equity buys). `grantScope` narrows which grants may cover the spend: swaps pass
+ * swapGrantScope(chain, sellToken), so only a grant for that exact scope matches, while limits, budgets
+ * and lists still apply to the counterparty ("kyberswap"). When a grant covers the spend, `grant` is its
+ * id and `coveredReasons` what it waived.
+ * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[], remainingTodayUsd: number, counterparty: string, lastHour: {transactions: number, microPayments: number}, grantScope?: string, grant?: string, coveredReasons?: string[]}}
  */
-export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = false, grants = true, now = Date.now() }) {
+export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = false, grants = true, grantScope = '', now = Date.now() }) {
   const c = readLog();
   const l = stateAt(c, now);
   const remaining = Math.max(0, policy.dailyLimitUsd - l.spentUsd);
@@ -182,21 +186,26 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
     }
   }
   if (decision === 'allow' && !reasons.length) reasons.push('within all limits');
-  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour };
+  const scope = String(grantScope || '').toLowerCase();
+  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(scope && { grantScope: scope }) };
   // deny is sticky above, so needs_approval here only ever carries approval-type reasons
   // (per-tx limit, daily budget, owner approval, velocity, counterparty budget): those a grant may waive
-  const g = decision === 'needs_approval' && grants && who && valueUsd > 0 ? matchGrant(c, who, valueUsd, now) : null;
+  const g = decision === 'needs_approval' && grants && who && valueUsd > 0 ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now) : null;
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
   return { decision, reasons, ...base };
 }
 
-/** Append a spend to the proof ledger. `counterparty` is the merchant or recipient the policy evaluated. */
-export function record({ valueUsd, counterparty = '', memo, grant, now = Date.now() }) {
+/**
+ * Append a spend to the proof ledger. `counterparty` is the merchant or recipient the policy evaluated.
+ * A spend under a grant passes the `claim` id claimGrant() returned: the entry is appended and the claim
+ * released under the same ledger lock, so the grant's room is never counted twice or not at all.
+ */
+export function record({ valueUsd, counterparty = '', memo, grant, claim, now = Date.now() }) {
   const at = new Date(now).toISOString();
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant });
-    if (grant) { const i = claims.findIndex((x) => x.grant === grant); if (i >= 0) claims.splice(i, 1); }
+    if (grant) dropClaim((x) => (claim ? x.id === claim : x.grant === grant && x.pid === process.pid));
     return entry;
   });
 }
@@ -252,38 +261,82 @@ export function report({ days = 1, now = Date.now() } = {}) {
 // drift from the proof ledger.
 const grantsFile = env.LEEWAY_GRANTS || path.join(path.dirname(logFile), 'grants.json');
 const COUNTERPARTY_RE = /^(0x[0-9a-f]{40}|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?)$/;
+// Swap grants are scoped to one sold token on one chain: "kyberswap:<chain>:<sellTokenAddress>" (native
+// coin = 0xeeee…eeee). A bare "kyberswap" grant (0.7.0 and earlier) covered every swap: it can no longer
+// be created and no longer covers anything (listed with status "unscoped" until it expires).
+const SWAP_SCOPE_RE = /^kyberswap:([a-z0-9-]+):(0x[0-9a-f]{40})$/;
+const UNSCOPED = new Set(['kyberswap']);
+/** Grant scope for a KyberSwap swap selling `sellToken` (address, or the 0xeeee… native placeholder) on `chain`. */
+export const swapGrantScope = (chain, sellToken) => `kyberswap:${String(chain).toLowerCase()}:${String(sellToken).toLowerCase()}`;
+const scopeOf = (counterparty) => {
+  const m = SWAP_SCOPE_RE.exec(counterparty);
+  if (m) return { kind: 'swap', chain: m[1], sellToken: m[2] };
+  return UNSCOPED.has(counterparty) ? { kind: 'unscoped_swap' } : { kind: 'counterparty' };
+};
 const readGrants = () => { try { const d = JSON.parse(fs.readFileSync(grantsFile, 'utf8')); return Array.isArray(d.grants) ? d.grants : []; } catch { return []; } };
 function writeGrants(grants) {
   const tmp = `${grantsFile}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify({ grants }, null, 2));
   fs.renameSync(tmp, grantsFile);
 }
-// In-flight spends under a grant: claimed by the executor right before signing, released by record(),
-// so two parallel calls cannot both use the last of a grant's room. A claim never released lapses after 10 min.
-const claims = [];
+// In-flight spends under a grant: claimed by the executor right before signing, released by record()
+// (or releaseClaim() when the spend fails). Claims live in a file next to the ledger and are only written
+// under the ledger lock, so two processes sharing one ledger (stdio + HTTP) cannot both reserve the last
+// of a grant's room. A claim never released lapses after 10 min.
+const claimsFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.claims.json');
 const CLAIM_MS = 10 * 60 * 1000;
+function readClaims(live = Date.now()) {
+  try { const d = JSON.parse(fs.readFileSync(claimsFile, 'utf8')); return Array.isArray(d.claims) ? d.claims.filter((x) => x && x.until > live) : []; } catch { return []; }
+}
+// Callers hold the ledger lock. Expired claims are pruned on every write.
+function writeClaims(claims) { fs.writeFileSync(claimsFile, JSON.stringify({ claims })); }
+function dropClaim(pred) {
+  const kept = readClaims();
+  const i = kept.findIndex(pred);
+  if (i >= 0) kept.splice(i, 1);
+  if (i >= 0 || fs.existsSync(claimsFile)) writeClaims(kept);
+  return i >= 0;
+}
 
-function grantView(g, c, now) {
-  const t = new Date(now).getTime(), live = Date.now();
-  for (let i = claims.length - 1; i >= 0; i--) if (claims[i].until <= live) claims.splice(i, 1);
+function grantView(g, c, now, claims = readClaims()) {
+  const t = new Date(now).getTime();
   const spentUsd = c.byGrant.get(g.id) ?? 0;
   const remainingUsd = Math.max(0, round(g.maxUsdTotal - spentUsd - claims.filter((x) => x.grant === g.id).reduce((a, x) => a + x.usd, 0)));
-  const status = g.revokedAt ? 'revoked' : t >= Date.parse(g.expiresAt) ? 'expired' : remainingUsd <= 0 ? 'used_up' : 'active';
-  return { ...g, maxUsdPerTx: g.maxUsdPerTx ?? null, spentUsd, remainingUsd, status };
+  const scope = scopeOf(g.counterparty);
+  const status = g.revokedAt ? 'revoked' : t >= Date.parse(g.expiresAt) ? 'expired' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
+  return { ...g, maxUsdPerTx: g.maxUsdPerTx ?? null, scope, spentUsd, remainingUsd, status };
 }
-function matchGrant(c, who, valueUsd, now) {
-  return readGrants().map((g) => grantView(g, c, now))
-    .filter((g) => g.status === 'active' && g.counterparty === who && g.remainingUsd >= valueUsd && (g.maxUsdPerTx == null || valueUsd <= g.maxUsdPerTx))
+function matchGrant(c, key, valueUsd, now) {
+  if (!key || UNSCOPED.has(key)) return null; // a swap evaluated without its scope is never covered by a grant
+  const claims = readClaims();
+  return readGrants().map((g) => grantView(g, c, now, claims))
+    .filter((g) => g.status === 'active' && g.counterparty === key && g.remainingUsd >= valueUsd && (g.maxUsdPerTx == null || valueUsd <= g.maxUsdPerTx))
     .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))[0] ?? null;
 }
 
-/** Re-checks a grant right before signing and reserves `valueUsd` of its room. False if it no longer covers it. */
+/**
+ * Re-checks a grant right before signing and reserves `valueUsd` of its room. The check and the reservation
+ * happen under the cross-process ledger lock, against the ledger and every process's open claims.
+ * @returns {string|false} a claim id to pass to record() (or releaseClaim()), or false if the grant no longer covers it
+ */
 export function claimGrant(id, valueUsd, now = Date.now()) {
   const g = readGrants().find((x) => x.id === id);
-  const v = g && grantView(g, readLog(), now);
-  if (!v || v.status !== 'active' || !(valueUsd > 0) || v.remainingUsd < valueUsd || (v.maxUsdPerTx != null && valueUsd > v.maxUsdPerTx)) return false;
-  claims.push({ grant: id, usd: Number(valueUsd), until: Date.now() + CLAIM_MS });
-  return true;
+  if (!g || !(valueUsd > 0)) return false;
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const claims = readClaims();
+    const v = grantView(g, sync(), now, claims);
+    if (v.status !== 'active' || v.remainingUsd < valueUsd || (v.maxUsdPerTx != null && valueUsd > v.maxUsdPerTx)) return false;
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), grant: id, usd: Number(valueUsd), pid: process.pid, until: Date.now() + CLAIM_MS };
+    writeClaims([...claims, claim]);
+    return claim.id;
+  });
+}
+
+/** Releases the claim of a spend that did not happen (failed payment or swap). True if it was still open. */
+export function releaseClaim(claim) {
+  if (!claim) return false;
+  return withLock(() => dropClaim((x) => x.id === claim));
 }
 
 /**
@@ -294,8 +347,11 @@ export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, cre
   const who = String(counterparty || '').trim().toLowerCase();
   const total = Number(maxUsdTotal), perTx = maxUsdPerTx == null ? null : Number(maxUsdPerTx), h = Number(hours);
   const maxUsd = Math.min(policy.grantMaxUsd, policy.hardCapUsd);
-  if (!COUNTERPARTY_RE.test(who)) throw new Error(`counterparty must be a merchant host or a 0x address, got "${counterparty}"`);
-  if (policy.denylist.includes(who)) throw new Error(`${who} is on the denylist`);
+  if (UNSCOPED.has(who)) throw new Error('swap grants are scoped to the sold token: use kyberswap:<chain>:<sellTokenAddress> (0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee for the native coin)');
+  const swap = SWAP_SCOPE_RE.exec(who);
+  if (swap && !CHAINS[swap[1]]) throw new Error(`unknown chain "${swap[1]}" in swap grant scope`);
+  if (!swap && !COUNTERPARTY_RE.test(who)) throw new Error(`counterparty must be a merchant host, a 0x address or kyberswap:<chain>:<sellTokenAddress>, got "${counterparty}"`);
+  if (policy.denylist.includes(who) || (swap && policy.denylist.includes('kyberswap'))) throw new Error(`${swap ? 'kyberswap' : who} is on the denylist`);
   if (!(total > 0)) throw new Error('grant amount must be a positive USD value');
   if (total > maxUsd) throw new Error(`grant amount $${total} is above LEEWAY_GRANT_MAX_USD ($${maxUsd})`);
   if (perTx != null && !(perTx > 0 && perTx <= total)) throw new Error('per-transaction cap must be positive and at most the grant amount');
@@ -321,10 +377,13 @@ export function revokeGrant(id, by = 'owner', now = Date.now()) {
   }, grantsFile + '.lock');
 }
 
-/** Active grants, plus those that expired, ran out or were revoked in the last `sinceHours` hours. Newest first. */
+/**
+ * Active grants, plus those that expired, ran out or were revoked in the last `sinceHours` hours, and
+ * pre-0.7.1 unscoped swap grants until they expire. Newest first. `scope` says what each grant covers.
+ */
 export function listGrants({ now = Date.now(), sinceHours = 24 } = {}) {
-  const c = readLog(), t = new Date(now).getTime();
-  return readGrants().map((g) => grantView(g, c, now))
-    .filter((g) => g.status === 'active' || t - Math.min(t, Date.parse(g.revokedAt ?? g.expiresAt)) < sinceHours * HOUR_MS)
+  const c = readLog(), t = new Date(now).getTime(), claims = readClaims();
+  return readGrants().map((g) => grantView(g, c, now, claims))
+    .filter((g) => g.status === 'active' || g.status === 'unscoped' || t - Math.min(t, Date.parse(g.revokedAt ?? g.expiresAt)) < sinceHours * HOUR_MS)
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }

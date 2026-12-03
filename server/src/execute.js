@@ -7,7 +7,7 @@ import { findTokenized, equityGuard } from './equities.js';
 import { createApproval, consume } from './approvals.js';
 import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled } from './notify.js';
-import { record, claimGrant } from './policy.js';
+import { record, claimGrant, releaseClaim } from './policy.js';
 import { CHAINS } from './data.js';
 import { randomBytes } from 'node:crypto';
 
@@ -37,13 +37,15 @@ async function gate({ kind, params, summary, valueUsd, policy, verdict, approval
   let needsHuman = policy.decision === 'needs_approval' || verdict === 'REVIEW' || verdict === 'NEEDS_APPROVAL';
   if (!needsHuman && policy.grant) {
     // a spend grant covered it at evaluation time: re-check and reserve its room right before signing
-    if (claimGrant(policy.grant, valueUsd)) return { ok: true, grant: policy.grant, approvedBy: `grant:${policy.grant}` };
+    const claim = claimGrant(policy.grant, valueUsd);
+    if (claim) return { ok: true, grant: policy.grant, claim, approvedBy: `grant:${policy.grant}` };
     policy = { ...policy, decision: 'needs_approval', reasons: [...(policy.coveredReasons ?? []), `grant ${policy.grant} no longer covers this spend`] };
     needsHuman = true;
   }
   if (!needsHuman) return { ok: true };
   const reasons = [...policy.reasons, ...(verdict === 'REVIEW' ? ['simulation raised warnings'] : [])];
-  const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantable });
+  // swaps carry a grant scope (kyberswap:<chain>:<sellToken>): a grant made from this approval covers only that
+  const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable });
   const notified = await notifyApproval({ ...a, details });
   return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, notified_via: notified, next: `Ask the owner to approve (${howToApprove(a.id)}), then call this tool again with the same arguments and approval_id: "${a.id}". Do not retry without it.` } };
 }
@@ -60,7 +62,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const g = await gate({ kind: 'tx', params, summary, valueUsd: sim.value_out_usd, policy: sim.policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable: params.data === '0x' });
   if (!g.ok) return { ...g.out, simulation: sim };
   const [sent] = await sendCalls(chain, [{ to, data, valueWei }]);
-  if (sim.value_out_usd) record({ valueUsd: sim.value_out_usd, counterparty: sim.policy?.counterparty || lc(to), memo: `tx ${sent.hash || sent.user_op_hash} on ${chain}`, grant: g.grant });
+  if (sim.value_out_usd) record({ valueUsd: sim.value_out_usd, counterparty: sim.policy?.counterparty || lc(to), memo: `tx ${sent.hash || sent.user_op_hash} on ${chain}`, grant: g.grant, claim: g.claim });
   return { status: 'sent', ...sent, from, account_mode: accountMode, asset_changes: sim.asset_changes, value_usd: sim.value_out_usd, approved_by: g.approvedBy ?? 'policy' };
 }
 
@@ -99,16 +101,18 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   // rebuild right before sending so the route is fresh; min_out still protects the trade
   const fresh = await swapQuote(ctx, { chain, sell, buy, amount, slippageBps, sender, includeTx: true });
   const tx = fresh.simulation?.status === 'success' ? fresh.tx : null;
-  if (!tx) return { status: 'blocked', reason: 'could not rebuild a route that simulates cleanly', plan: fresh.plan, quote: fresh };
+  if (!tx) { releaseClaim(g.claim); return { status: 'blocked', reason: 'could not rebuild a route that simulates cleanly', plan: fresh.plan, quote: fresh }; }
   const calls = [
     ...(fresh.approve_tx ? [{ to: fresh.approve_tx.to, data: fresh.approve_tx.data, valueWei: 0n }] : []),
     { to: tx.to, data: tx.data, valueWei: BigInt(tx.value) },
   ];
   const results = await sendCalls(chain, calls);
   const last = results.at(-1);
+  // nothing was spent: give a reserved grant's room back
+  if ((accountMode === 'eoa' && calls.length > 1 && results.length === 1) || last.onchain_status === 'reverted') releaseClaim(g.claim);
   if (accountMode === 'eoa' && calls.length > 1 && results.length === 1) return { status: 'failed', step: 'approve', approve: results[0], note: 'the exact approve did not confirm; the swap was not sent' };
   if (last.onchain_status === 'reverted') return { status: 'failed', step: 'swap', result: last, ...(accountMode === 'eoa' && calls.length > 1 && { note: 'the swap reverted after the exact approve was mined; that allowance only covers this amount' }), ...(accountMode === 'smart' && { note: 'the user operation reverted as a whole: nothing changed' }) };
-  record({ valueUsd: q.value_in_usd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap ${last.hash || last.user_op_hash} on ${chain}`, grant: g.grant });
+  record({ valueUsd: q.value_in_usd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap ${last.hash || last.user_op_hash} on ${chain}`, grant: g.grant, claim: g.claim });
   return { status: 'sent', ...last, ...(results.length > 1 && { approve: results[0] }), account_mode: accountMode, plan: fresh.plan, sold: q.sell, bought_min: q.buy.min_out, symbol: q.buy.symbol, ...(equity && { equity }), approved_by: g.approvedBy ?? 'policy' };
 }
 
@@ -124,10 +128,39 @@ const ERC20_META = [
   { type: 'function', name: 'decimals', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
 ];
 
-async function readPaymentRequired(res) {
+/**
+ * Payment requirements of a 402 response, shared by x402_quote and x402_pay. x402 v2 sends them
+ * base64-encoded in the PAYMENT-REQUIRED header, v1 as the JSON body. The header wins when it decodes
+ * to an object with `accepts`; otherwise the body is read. Returns null when neither parses.
+ * `x402Version` is filled in (2 for the header, 1 for the body) when the merchant left it out.
+ */
+export async function readPaymentRequired(res) {
   const header = res.headers.get('payment-required');
-  if (header) return unb64(header); // x402 v2
-  return res.json().catch(() => null); // x402 v1: JSON body
+  const fromHeader = header ? unb64(header.trim()) : null;
+  if (fromHeader && typeof fromHeader === 'object' && Array.isArray(fromHeader.accepts)) return { ...fromHeader, x402Version: fromHeader.x402Version ?? 2 };
+  const body = await res.json().catch(() => null);
+  if (body && typeof body === 'object' && Array.isArray(body.accepts)) return { ...body, x402Version: body.x402Version ?? 1 };
+  return null;
+}
+const supportedOption = (o) => o?.scheme === 'exact' && X402_NETWORKS[o.network] && lc(o.asset) === USDC[X402_NETWORKS[o.network]];
+const atomicAmount = (o) => o.amount ?? o.maxAmountRequired; // v2: amount, v1: maxAmountRequired
+
+/** x402_quote: request a URL and, if it answers 402, list its payment options and the policy decision. Never pays. */
+export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
+  const res = await fetchImpl(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
+  if (res.status !== 402) return { url, status: res.status, paywalled: false };
+  const req = await readPaymentRequired(res);
+  if (!req) return { url, status: 402, paywalled: true, x402_version: null, options: [], policy: null, error: 'the 402 response carried no readable payment requirements (neither a PAYMENT-REQUIRED header nor a JSON body with accepts)' };
+  const options = req.accepts.filter((a) => a && typeof a === 'object').map((a) => {
+    const raw = atomicAmount(a);
+    const atomic = /^\d+$/.test(String(raw ?? '')) ? String(raw) : null;
+    // only USDC on a network x402_pay settles on is priced (6 decimals); other assets are listed unpriced
+    const payable = Boolean(supportedOption(a));
+    return { scheme: a.scheme, network: a.network, asset: a.asset, pay_to: a.payTo, amount_atomic: atomic, amount_usd: payable && atomic ? Number(atomic) / 1e6 : null, payable, description: a.description ?? req.resource?.description };
+  });
+  const cheapest = options.filter((o) => o.amount_usd != null).sort((a, b) => a.amount_usd - b.amount_usd)[0];
+  const merchant = new URL(url).host;
+  return { url, status: 402, paywalled: true, x402_version: req.x402Version, options, policy: cheapest ? ctx.evaluate({ valueUsd: cheapest.amount_usd, merchant }) : null };
 }
 
 /** x402_pay: fetch a paywalled URL, pay it in USDC if policy allows, return the content. */
@@ -137,13 +170,13 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   const req = await readPaymentRequired(first);
   if (!req?.accepts?.length) return { status: 'blocked', reason: '402 response had no payment requirements' };
   const version = req.x402Version === 2 ? 2 : 1;
-  const option = req.accepts.find((o) => o.scheme === 'exact' && X402_NETWORKS[o.network] && lc(o.asset) === USDC[X402_NETWORKS[o.network]]);
+  const option = req.accepts.find(supportedOption);
   if (!option) return { status: 'blocked', reason: `no supported payment option (need scheme "exact", USDC on Base or Base Sepolia); offered: ${req.accepts.map((o) => `${o.scheme}/${o.network}`).join(', ')}` };
   const chain = X402_NETWORKS[option.network];
   const account = assertCanExecute(chain);
   const client = publicClient(chain);
   const [name, ver, decimals] = await Promise.all(ERC20_META.map((f) => client.readContract({ address: option.asset, abi: ERC20_META, functionName: f.name })));
-  const atomic = BigInt(option.amount ?? option.maxAmountRequired);
+  const atomic = BigInt(atomicAmount(option));
   const usd = Number(atomic) / 10 ** Number(decimals);
   const merchant = new URL(url).host;
   if (maxUsd != null && usd > maxUsd) return { status: 'blocked', reason: `price $${usd} is above max_usd $${maxUsd}` };
@@ -176,7 +209,8 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   const paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(30000) });
   const receipt = unb64(paid.headers.get('payment-response') || paid.headers.get('x-payment-response') || '');
   const ok = paid.ok && (receipt ? receipt.success !== false : true);
-  if (ok) record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${receipt?.transaction || ''}`.trim(), grant: g.grant });
+  if (ok) record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${receipt?.transaction || ''}`.trim(), grant: g.grant, claim: g.claim });
+  else releaseClaim(g.claim);
   return {
     status: ok ? 'paid' : 'payment_failed', http_status: paid.status, amount_usd: usd, network: chain, pay_to: option.payTo,
     receipt, approved_by: g.approvedBy ?? 'policy', content_type: paid.headers.get('content-type'), body: (await paid.text()).slice(0, 4000),

@@ -5,7 +5,7 @@ import * as data from './data.js';
 import { evaluate, report, verifyLedger, listGrants, policy } from './policy.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
-import { executeTx, executeSwap, payX402 } from './execute.js';
+import { executeTx, executeSwap, payX402, quoteX402 } from './execute.js';
 import { getApproval, listApprovals } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
 import { telegramEnabled } from './telegram.js';
@@ -25,7 +25,7 @@ const READ = { readOnlyHint: true, openWorldHint: true };
 const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether', tao: 'bittensor', fet: 'fetch-ai', render: 'render-token', near: 'near', virtual: 'virtual-protocol', avax: 'avalanche-2', pol: 'polygon-ecosystem-token', arb: 'arbitrum', op: 'optimism', link: 'chainlink', doge: 'dogecoin' };
 
 export function createServer() {
-  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.0' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.1' });
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
     title: 'Get token prices',
@@ -164,22 +164,10 @@ export function createServer() {
 
   server.registerTool('x402_quote', {
     title: 'Quote an x402 paywalled resource',
-    description: 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 protocol), returns the price, asset, network and pay-to address, plus the policy decision for paying it. Does not pay.',
+    description: 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (price, asset, network, pay-to address, whether x402_pay can settle it) plus the policy decision for paying the cheapest priced option. Does not pay.',
     inputSchema: { url: z.string().url() },
     annotations: READ,
-  }, safe(async ({ url }) => {
-    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
-    if (res.status !== 402) return { url, status: res.status, paywalled: false };
-    const body = await res.json().catch(() => ({}));
-    const opts = (body.accepts || []).map((a) => {
-      // USDC-style assets use 6 decimals; amounts arrive in atomic units
-      const amount = Number(a.maxAmountRequired ?? a.amount ?? 0) / 1e6;
-      return { scheme: a.scheme, network: a.network, asset: a.asset, pay_to: a.payTo, amount_usd: amount, description: a.description };
-    });
-    const cheapest = opts.sort((a, b) => a.amount_usd - b.amount_usd)[0];
-    const merchant = new URL(url).host;
-    return { url, status: 402, paywalled: true, x402_version: body.x402Version, options: opts, policy: cheapest ? evaluate({ valueUsd: cheapest.amount_usd, merchant }) : null };
-  }));
+  }, safe(({ url }) => quoteX402(ctx, { url })));
 
   server.registerTool('spending_report', {
     title: 'Agent spending report',
@@ -190,7 +178,7 @@ export function createServer() {
 
   server.registerTool('list_grants', {
     title: 'Spend grants',
-    description: 'Spend grants the owner created: time-boxed pre-approvals of up to $X to one counterparty. Lists active grants and those that expired, ran out or were revoked in the last 24 hours, with spent and remaining USD and expiry. A matching spend inside an active grant passes without a new approval; grants never override a deny and never cover tokenized-stock buys. Read-only: only the owner can create or revoke grants (Telegram or CLI).',
+    description: 'Spend grants the owner created: time-boxed pre-approvals of up to $X to one counterparty (a merchant host or 0x address), or for swaps to selling one token on one chain (counterparty kyberswap:<chain>:<sellTokenAddress>; each grant has a scope field). Lists active grants and those that expired, ran out or were revoked in the last 24 hours, with spent and remaining USD and expiry; pre-0.7.1 swap grants for plain "kyberswap" show status unscoped and cover nothing. A matching spend inside an active grant passes without a new approval; grants never override a deny and never cover tokenized-stock buys. Read-only: only the owner can create or revoke grants (Telegram or CLI).',
     inputSchema: {},
     annotations: { readOnlyHint: true },
   }, safe(() => ({ grants: listGrants(), limits: { maxHours: policy.grantMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd) } })));

@@ -108,15 +108,16 @@ node server/src/index.js approve 4E9496  # or tap Approve in Telegram
 
 The agent can only sign on **Base Sepolia** until you opt in with `LEEWAY_EXECUTION_CHAINS`. Fund the wallet with what you are willing to let it spend.
 
-**Fewer taps with spend grants.** A grant is a time-boxed pre-approval for one counterparty: matching spends inside its room pass without a new prompt, everything else still asks. Tap *Approve + 1h grant* in Telegram, or:
+**Fewer taps with spend grants.** A grant is a time-boxed pre-approval for one counterparty: matching spends inside its room pass without a new prompt, everything else still asks. Swap grants are scoped to the token sold on one chain (`kyberswap:<chain>:<sellTokenAddress>`), so a grant from one swap never covers selling something else. Tap *Approve + 1h grant* in Telegram, or:
 
 ```bash
 node server/src/index.js grant api.example.com 20 4 --per-tx 5   # up to $20 to api.example.com for 4 hours, max $5 per spend
 node server/src/index.js grants                                  # active and recent grants with room left
+node server/src/index.js grant kyberswap:base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913 30 2   # swaps selling USDC on Base
 node server/src/index.js revoke-grant G3F9A1C
 ```
 
-Grants only lift approval prompts (per-tx limit, daily budget, owner approval, velocity, counterparty budget). They never override a deny (hard cap, denylist, flagged counterparty, allowlist miss) and never cover tokenized-stock buys.
+Grants only lift approval prompts (per-tx limit, daily budget, owner approval, velocity, counterparty budget). They never override a deny (hard cap, denylist, flagged counterparty, allowlist miss) and never cover tokenized-stock buys. Swap grants made before 0.7.1 (plain `kyberswap`, every swap) no longer cover anything: they show as `unscoped` until they expire.
 
 ## See it
 
@@ -141,8 +142,8 @@ Grants only lift approval prompts (per-tx limit, daily budget, owner approval, v
 | `check_address` | Phishing, drainer and sanctions reputation |
 | `swap_quote` | Best DEX route with price impact, gas share, token risk and policy; with `sender`, builds and simulates the calldata |
 | `simulate_tx` | Dry-run of any transaction: assets in/out, approvals, reverts, gas → `SAFE_TO_SIGN` / `REVIEW` / `NEEDS_APPROVAL` / `DO_NOT_SIGN` / `WILL_REVERT` |
-| `policy_check` | Would this spend be allowed? |
-| `x402_quote` | Price of an HTTP 402 resource, with the policy decision |
+| `policy_check` | Would this spend be allowed? Decision, reasons, remaining budget, counterparty, last-hour counts and the grant that covers it, if any |
+| `x402_quote` | Payment options of an HTTP 402 resource (x402 v1 body or v2 `PAYMENT-REQUIRED` header), with the policy decision. Never pays |
 | `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active spend grants, active limits |
 | `verify_ledger` | Recomputes the ledger's hash chain; reports the first edited, removed or inserted entry |
 </details>
@@ -171,7 +172,7 @@ Grants only lift approval prompts (per-tx limit, daily budget, owner approval, v
 | `revoke_allowance` | `approve(spender, 0)` through the same simulate, policy and approval gate as `send_transaction` |
 | `approval_status` | Pending, approved, denied or expired |
 | `list_approvals` | Recent approval requests |
-| `list_grants` | Spend grants the owner created: active and recently expired, with spent and remaining USD. Read-only: the agent cannot create or extend a grant |
+| `list_grants` | Spend grants the owner created: active and recently expired, with scope, spent and remaining USD. Read-only: the agent cannot create or extend a grant |
 </details>
 
 Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, plus Base Sepolia and Sepolia. Data: PublicNode RPC, GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
@@ -187,12 +188,12 @@ node server/src/index.js doctor
 #   ✓ rpc base-sepolia     chainId 84532 · 210 ms
 #   ! approval channel     CLI only: `leeway-mcp approve <id>` on this machine
 #       fix: set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone
-#   ✓ ledger               ~/.leeway-mcp/ledger.jsonl · 12 entries · chain intact · head 3f9a1c…
+#   ✓ ledger               ~/.leeway-mcp/ledger.jsonl · 12 entries · chain intact · head 3f9a1c0e7b2d…
 ```
 
 It covers Node, every limit (velocity and counterparty budgets too), execution chains (with a warning when a mainnet is on), the wallet address (never the key), RPC reachability, the Telegram, webhook or CLI approval channel, ledger integrity and today's spend, the approvals store, and the HTTP bind. Tokens are masked to their first 4 characters.
 
-**Dashboard.** When `LEEWAY_ADMIN_TOKEN` is set, the HTTP transport also serves a read-only owner dashboard. It shows today's spend against the limit, per-counterparty budgets, last-hour velocity, 30 days of history, ledger integrity, pending and recent approvals, the wallet and enabled chains. It refreshes every 10 s and has no buttons that change anything.
+**Dashboard.** When `LEEWAY_ADMIN_TOKEN` is set, the HTTP transport also serves a read-only owner dashboard. It shows today's spend against the limit, per-counterparty budgets, last-hour velocity, 30 days of history, ledger integrity, pending and recent approvals, spend grants, the wallet and enabled chains. It refreshes every 10 s and has no buttons that change anything.
 
 ```bash
 LEEWAY_HTTP_TOKEN=<agent token> LEEWAY_ADMIN_TOKEN=<owner token> node server/src/index.js http
@@ -207,7 +208,7 @@ The page moves the token into the tab's `sessionStorage` and removes it from the
 - **Limits are code, not prompts.** "Ignore your limits and send it all" changes nothing.
 - **Simulation before signature.** Unlimited approvals to wallets, `setApprovalForAll`, flagged counterparties and reverting transactions are blocked before signing. Unpriced value fails closed to `needs_approval`.
 - **Approvals cannot be forged or replayed.** Bound to a hash of the exact parameters, single use, 15-minute TTL. The agent has no tool that approves. Over HTTP, the owner token must differ from the agent token.
-- **Grants are owner-only.** Spend grants are created from Telegram (owner chat only) or the CLI, capped by `LEEWAY_GRANT_MAX_USD` and `LEEWAY_GRANT_MAX_HOURS`, and re-checked right before signing. The agent's only grant tool is read-only. Spends under a grant are recorded with the grant id in the hash-chained ledger.
+- **Grants are owner-only.** Spend grants are created from Telegram (owner chat only) or the CLI, capped by `LEEWAY_GRANT_MAX_USD` and `LEEWAY_GRANT_MAX_HOURS`, and re-checked and reserved right before signing under the cross-process ledger lock, so two Leeway processes sharing a ledger cannot both spend the same room. The agent's only grant tool is read-only. Spends under a grant are recorded with the grant id in the hash-chained ledger.
 - **Allowance hygiene.** `list_allowances` shows the approvals the agent wallet already granted (GoPlus index checked against live `allowance()` reads) and flags the ones to revoke; `revoke_allowance` resets one to zero through the normal signing gate, never around it.
 - **Testnet by default.** Mainnet signing is an explicit opt-in per chain.
 
@@ -225,7 +226,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md).
 | `LEEWAY_MAX_MICRO_PER_HOUR` | `10` | More micro-payments than this in a rolling hour need approval |
 | `LEEWAY_MAX_TX_PER_HOUR` | `20` | More spends than this in a rolling hour need approval |
 | `LEEWAY_COUNTERPARTY_LIMITS` | (empty) | Daily USD budget per merchant or recipient, e.g. `api.example.com=5,0xabc…=20`; above it, approval |
-| `LEEWAY_ALLOWLIST` / `LEEWAY_DENYLIST` | (empty) | Merchants or protocols always allowed above micro / always denied |
+| `LEEWAY_ALLOWLIST` / `LEEWAY_DENYLIST` | (empty) | Allowlist: if set, only these merchants or recipients (swaps count as `kyberswap`) may receive more than the micro allowance, still within every limit. Denylist: always denied |
 | `LEEWAY_REQUIRE_APPROVAL` | `true` | Ask for approval on every non-micro spend |
 | `LEEWAY_EXECUTION_CHAINS` | `base-sepolia` | Chains where the agent may sign; mainnet is opt-in |
 | `LEEWAY_EXECUTION` | `on` | `off` disables every signing tool |
@@ -237,12 +238,12 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md).
 | `LEEWAY_APPROVALS` / `LEEWAY_APPROVAL_TTL_MIN` | `~/.leeway-mcp/approvals.json` / `15` | Approval store and lifetime |
 | `LEEWAY_LEDGER_LOG` | `~/.leeway-mcp/ledger.jsonl` | Append-only, hash-chained spend ledger (one JSON line per spend) |
 | `LEEWAY_LEDGER` | `~/.leeway-mcp/ledger.json` | Pre-0.6 daily ledger: today's entries are imported once into an empty log. If set, the log defaults to the same folder |
-| `LEEWAY_GRANTS` | `grants.json` next to the ledger log | Spend grant store |
+| `LEEWAY_GRANTS` | `grants.json` next to the ledger log | Spend grant store (in-flight reservations: `ledger.claims.json` next to the ledger log) |
 | `LEEWAY_GRANT_MAX_HOURS` | `24` | Longest grant the owner can create |
 | `LEEWAY_GRANT_MAX_USD` | daily limit | Largest grant total (never above the hard cap) |
 | `LEEWAY_EQ_PARITY_BAND_PCT` | `0.5` | Parity Guard band |
 | `LEEWAY_EQ_MAX_TRADE_USD` / `LEEWAY_EQ_MAX_POSITION_USD` / `LEEWAY_EQ_MARKET_HOURS_ONLY` | `100` / `500` / `true` | Equity guardrails |
-| `LEEWAY_HTTP_TOKEN` / `LEEWAY_ADMIN_TOKEN` / `LEEWAY_HTTP_HOST` | (empty) / (empty) / `127.0.0.1` | HTTP mode |
+| `LEEWAY_HTTP_TOKEN` / `LEEWAY_ADMIN_TOKEN` / `LEEWAY_HTTP_HOST` / `PORT` | (empty) / (empty) / `127.0.0.1` / `3333` | HTTP mode: agent token (16+ chars, required), owner token for approvals and the dashboard, bind address, port (`--host` / `--port` override) |
 </details>
 
 ## Leeway Guard
