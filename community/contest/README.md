@@ -156,7 +156,7 @@ The bot must be an **admin of @leewaymcp**. Otherwise `getChatMember` cannot see
   ```
 - `entries-public.json` and `commit.json`: the committed inputs described above.
 
-**Excluded addresses.** `config.excludedAddresses` covers 0x…dEaD and the Pons pool `0x8366…0951`. `config.exclusionsFile` (default `../rewards/exclusions.json`) adds every 0x address found in that file. The bot refuses these addresses, and `recheck` removes them.
+**Excluded addresses.** `config.excludedAddresses` covers 0x…dEaD and the Pons pool `0x8366…0951`. `config.exclusionsFile` (default `../rewards/config.json`) adds that file's `exclude[]` list and `treasury`. For any other file, it adds every 0x address found in it. The bot refuses these addresses, and `recheck` removes them.
 
 **Audit log.** `data/<id>/events.jsonl` is append-only and hash-chained in the same style as the server ledger. Every line has `seq`, `prev` and `hash`, and logs enter, change, close and export events. The log holds Telegram ids, so keep it private. You can check it with `verifyEvents()` from `lib.mjs`.
 

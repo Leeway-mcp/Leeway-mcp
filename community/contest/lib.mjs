@@ -232,8 +232,8 @@ export async function isChannelMember(api, channel, userId) {
 
 /**
  * Lowercase set of addresses that can never enter: zero, the token itself, config.excludedAddresses
- * (0x…dEaD, the Pons pool, …) and every 0x address found in config.exclusionsFile (e.g. the
- * community/rewards exclusion list; any JSON or text shape, addresses are extracted by pattern; missing file = skipped).
+ * (0x…dEaD, the Pons pool, …) and config.exclusionsFile: community/rewards/config.json (its exclude[] list and
+ * treasury), or any other file, from which every 0x address is extracted. A missing file is skipped.
  */
 export function excludedSet(cfg, baseDir = HERE) {
   const set = new Set(['0x0000000000000000000000000000000000000000', cfg.token.toLowerCase()]);
@@ -241,7 +241,15 @@ export function excludedSet(cfg, baseDir = HERE) {
   if (cfg.exclusionsFile) {
     try {
       const text = fs.readFileSync(path.resolve(baseDir, cfg.exclusionsFile), 'utf8');
-      for (const a of text.match(/0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g) || []) set.add(a.toLowerCase());
+      let json = null; try { json = JSON.parse(text); } catch { /* plain text list */ }
+      const ADDR = /^0x[0-9a-fA-F]{40}$/;
+      if (json && Array.isArray(json.exclude)) {
+        // community/rewards/config.json: exclude[] ({address, reason} or plain strings) plus the treasury
+        for (const x of json.exclude) { const a = typeof x === 'string' ? x : x?.address; if (ADDR.test(String(a))) set.add(a.toLowerCase()); }
+        if (ADDR.test(String(json.treasury))) set.add(json.treasury.toLowerCase());
+      } else {
+        for (const a of text.match(/0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g) || []) set.add(a.toLowerCase());
+      }
     } catch (e) { if (e.code !== 'ENOENT') throw e; }
   }
   return set;

@@ -14,12 +14,12 @@
   "ownerChatId": "PLACEHOLDER_SET_CONTEST_OWNER_CHAT_ID",
   "botUsername": null,
   "_botUsername": "Optional. The bot writes botUrl from getMe on start; this is only a fallback for draw.mjs when status.json has no botUrl yet.",
-  "_excluded": "Wallets that can never enter or win: 0x...dEaD burn address, the Pons pool. exclusionsFile (relative to contest/) adds every 0x address found in that file; missing file is skipped.",
+  "_excluded": "Wallets that can never enter or win: 0x...dEaD burn address, the Pons pool. exclusionsFile (relative to contest/) adds the exclude[] list and treasury of community/rewards/config.json (other files: every 0x address in them); missing file is skipped.",
   "excludedAddresses": [
     "0x000000000000000000000000000000000000dEaD",
     "0x8366a39cc670b4001a1121b8f6a443a643e40951"
   ],
-  "exclusionsFile": "../rewards/exclusions.json",
+  "exclusionsFile": "../rewards/config.json",
   "_draw": "delaySeconds: target gap between commit and the draw block. Measured Dec 2026: ~0.10-0.11 s per block (~9.5 blocks/s), so 3900 s is about 37,000 blocks. blocks: fixed N that overrides the measurement. confirmations: blocks that must sit on top of drawBlock before the draw runs.",
   "draw": {
     "delaySeconds": 3900,

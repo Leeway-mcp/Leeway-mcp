@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createBot, RATE_LIMIT } from '../bot.mjs';
 import { computeDraw, runCommit, runDraw, runRecheck, verifyAll } from '../draw.mjs';
 import {
-  GENESIS, canonical, commitHashFromCommit, readJson, computeSeed, hashOf, listHashOf, loadConfig, makePrng, makeRpc, pickWinners, sha256Hex, verifyEvents,
+  GENESIS, canonical, commitHashFromCommit, excludedSet, readJson, computeSeed, hashOf, listHashOf, loadConfig, makePrng, makeRpc, pickWinners, sha256Hex, verifyEvents,
 } from '../lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -333,6 +333,37 @@ const epath = path.join(siteDir, 'entries-public.json'); const goodE = JSON.pars
 fs.writeFileSync(epath, JSON.stringify({ ...goodE, wallets: [goodE.wallets[0]], count: 1 }));
 out = cli(...bhArg);
 check('verify CLI exits non-zero on a tampered entries list', out.status === 1 && /list was changed/.test(out.stdout));
+
+/* ---------- integration with community/rewards: exclusions + pay.mjs dry-run ---------- */
+{
+  const realCfg = loadConfig(path.join(HERE, '..', 'config.json'), {});
+  const ex = excludedSet(realCfg);
+  const rewardsCfg = JSON.parse(fs.readFileSync(path.join(HERE, '..', '..', 'rewards', 'config.json'), 'utf8'));
+  check('default exclusions include community/rewards/config.json exclude[] (dEaD, Pons pool, token, zero)', rewardsCfg.exclude.every((x) => ex.has(x.address.toLowerCase())) && ex.has('0x8366a39cc670b4001a1121b8f6a443a643e40951') && ex.has('0x000000000000000000000000000000000000dead'), `${ex.size} addresses`);
+  const rf = path.join(tmp, 'rewards-like.json');
+  fs.writeFileSync(rf, JSON.stringify({ exclude: [{ address: '0x6666666666666666666666666666666666666666', reason: 'team' }], treasury: '0x7777777777777777777777777777777777777777', includeContracts: ['0x9999999999999999999999999999999999999999'] }));
+  const ex2 = excludedSet({ ...realCfg, exclusionsFile: rf });
+  check('rewards-format exclusions: exclude[] and treasury excluded, includeContracts not', ex2.has('0x6666666666666666666666666666666666666666') && ex2.has('0x7777777777777777777777777777777777777777') && !ex2.has('0x9999999999999999999999999999999999999999'));
+
+  let pay = null;
+  try { pay = await import('../../rewards/pay.mjs'); } catch (x) { console.log(`○ pay.mjs integration skipped (${x.message})`); }
+  if (pay) {
+    const fakeChain = () => ({
+      address: null, chainId: async () => 4663, tokenDecimals: async () => 18, transfersFrom: async () => [], receipt: async () => null,
+      tokenBalance: async () => 0n, ethBalance: async () => 0n, estimateTransferGas: async () => 60_000n, gasPrice: async () => 10_000_000n,
+    });
+    const pf = path.join(tmp, 'contest-winners.json');
+    fs.writeFileSync(pf, JSON.stringify(dr.payout, null, 2));
+    const jd = path.join(tmp, 'journals');
+    const ok = await pay.runPay({ file: pf, chain: fakeChain(), log: () => {}, journalDir: jd });
+    check('contest winners.json passes pay.mjs dry-run validation (fake chain)', ok.ok && ok.mode === 'dry-run' && ok.remaining === dr.payout.recipients.length && ok.lines.some((l) => /manifest verified/.test(l)), ok.lines.filter((l) => /✕/.test(l)).join(' | '));
+    check('pay.mjs scans from meta.drawBlock', pay.payoutStartBlock(dr.payout) === dr.payout.meta.drawBlock);
+    const bad = structuredClone(dr.payout); bad.meta.prizeWei = '1'; const { manifest: _x, ...bb } = bad; bad.manifest = hashOf(bb);
+    fs.writeFileSync(pf, JSON.stringify(bad));
+    const no = await pay.runPay({ file: pf, chain: fakeChain(), log: () => {}, journalDir: path.join(tmp, 'journals2') });
+    check('pay.mjs refuses a contest file whose total != prizeWei x recipients', !no.ok && no.lines.some((l) => /prizeWei/.test(l)));
+  }
+}
 
 /* ---------- live, read-only: real Robinhood Chain head + recent block hash, dry draw ---------- */
 try {
