@@ -59,7 +59,7 @@
         <li>The extension and the MCP server collect nothing. No accounts, no analytics, no telemetry, no backend of ours behind them.</li>
         <li>Both products run on your device. To do their job they query a few public APIs directly from your device, listed below.</li>
         <li>Neither product can read, store or use your private keys, seed phrase or wallet password.</li>
-        <li>The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. No cookies, no trackers, no third parties.</li>
+        <li>The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. No cookies and no trackers. Some pages load data straight from public services in your browser (fonts, prices, the burn ledger, the playground), listed in section 3.</li>
         <li>The Telegram community bot stores only what it needs to run contests and seasons. Only wallets and points are published.</li>
       </ul>
     </div>
@@ -118,8 +118,24 @@
     <ul class="legal-list">
       <li><b>Server access logs.</b> Like most web servers, ours writes a line for each request: a shortened IP address (the last part is removed, for example <code>203.0.113.0</code>), the browser's user agent, the page requested, the referring page and the time. We use these logs only to see aggregate traffic, such as how many people visit and which pages they read.</li>
       <li><b>Kept for up to 30 days.</b> Log files are rotated daily and deleted automatically after 30 days. The traffic report built from them is private and holds only aggregate numbers.</li>
-      <li><b>No cookies, no trackers, no third parties.</b> The site sets no cookies and runs no analytics or tracking scripts. Logs stay on our server and are never sold or shared. Fonts are loaded from Google Fonts, which receives your IP address as with any website you visit.</li>
+      <li><b>No cookies, no trackers.</b> The site sets no cookies and runs no analytics or tracking scripts. Logs stay on our server and are never sold or shared.</li>
+      <li><b>Public services your browser contacts.</b> Some pages fetch data directly from your browser. These are direct requests from your browser to each service: no Leeway server sees them or their answers. Each service receives your IP address and browser details, as with any website you visit, and handles them under its own privacy policy.</li>
     </ul>
+    <div class="legal-table" tabindex="0" role="region" aria-label="Public services the website contacts from your browser">
+      <table>
+        <thead><tr><th>Service</th><th>When</th><th>What is sent</th></tr></thead>
+        <tbody>
+          <tr><td>Google Fonts<br><small>fonts.googleapis.com · fonts.gstatic.com</small></td><td>Every page</td><td>A request for the font files</td></tr>
+          <tr><td>CoinGecko<br><small>api.coingecko.com</small></td><td>Home page price ticker; playground price tools</td><td>The coin or token ids being priced</td></tr>
+          <tr><td>Robinhood Chain RPC<br><small>rpc.mainnet.chain.robinhood.com</small></td><td>Home page burn ledger; playground on Robinhood Chain</td><td>Read-only chain queries (the $LEEWAY burn transfers, or the address and chain you query)</td></tr>
+          <tr><td>PublicNode RPC<br><small>*.publicnode.com</small></td><td>Playground, when you run a tool</td><td>The address, token or transaction you enter, and the chain</td></tr>
+          <tr><td>GoPlus Security<br><small>api.gopluslabs.io</small></td><td>Playground risk tools</td><td>The token or address you scan</td></tr>
+          <tr><td>KyberSwap<br><small>aggregator-api.kyberswap.com</small></td><td>Playground swap quote</td><td>The tokens, amount and chain of the quote</td></tr>
+          <tr><td>DefiLlama<br><small>coins.llama.fi</small></td><td>Playground balances and prices</td><td>Token addresses and the chain</td></tr>
+          <tr><td>x402 merchants<br><small>the URL you enter</small></td><td>Playground x402 quote</td><td>A plain request to the merchant URL you typed or picked from the presets (for example x402.payai.network or x402.org). No payment is signed or sent</td></tr>
+        </tbody>
+      </table>
+    </div>
 
     <h2>4. Community bot (Telegram)</h2>
     <p>If you use the Leeway community bot on Telegram for contests or seasons, it stores:</p>
