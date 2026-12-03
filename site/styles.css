@@ -676,6 +676,10 @@ body:not(.docs-body) .nav__inner { max-width: 1320px; }
 .pg-glow { position: absolute; left: 50%; top: 120px; width: 1100px; height: 700px; margin-left: -550px; background: radial-gradient(closest-side, rgba(231, 185, 79, 0.1), transparent); pointer-events: none; }
 .pg { display: grid; grid-template-columns: 290px minmax(0, 1fr); border: 1px solid var(--line); background: linear-gradient(180deg, #0c0c13, #08080d); box-shadow: 0 60px 140px -60px rgba(231, 185, 79, 0.25); }
 .pg__tools { border-right: 1px solid var(--line); padding: 10px; display: flex; flex-direction: column; gap: 2px; max-height: 720px; overflow-y: auto; }
+/* scroll cue: the list fades at an edge while more tools are hidden past it (classes set by playground.js) */
+.pg__tools { --fs: 0px; --fe: 0px; --fdir: to bottom; -webkit-mask-image: linear-gradient(var(--fdir), transparent 0, #000 var(--fs), #000 calc(100% - var(--fe)), transparent 100%); mask-image: linear-gradient(var(--fdir), transparent 0, #000 var(--fs), #000 calc(100% - var(--fe)), transparent 100%); }
+.pg__tools.has-more-start { --fs: 40px; }
+.pg__tools.has-more-end { --fe: 56px; }
 .pg-tool { display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 11px 12px; border: 1px solid transparent; transition: 0.25s var(--ease); }
 .pg-tool i { flex: none; width: 30px; height: 30px; display: grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 700; color: var(--gold-2); background: #12121b; border: 1px solid var(--line-2); border-radius: 6px; transition: 0.25s; }
 .pg-tool b { display: block; font-family: var(--f-mono); font-size: 12.5px; font-weight: 500; color: #e6e6ee; }
@@ -859,7 +863,7 @@ body:not(.docs-body) .nav__inner { max-width: 1320px; }
 
 @media (max-width: 900px) {
   .pg { grid-template-columns: 1fr; }
-  .pg__tools { flex-direction: row; overflow-x: auto; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+  .pg__tools { flex-direction: row; overflow-x: auto; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); scrollbar-width: none; --fdir: to right; }
   .pg-tool { flex: none; }
   .pg-tool em { display: none; }
   .sim { grid-template-columns: 1fr; }
@@ -1498,8 +1502,8 @@ a.gd-store--live:hover { border-color: rgba(33, 211, 107, 0.8); background: rgba
 .install__cmd--src code { font-size: 12.5px; line-height: 1.6; word-break: break-word; overflow-wrap: anywhere; }
 .code-card__note { margin: 0; padding: 12px 24px 16px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.6; color: var(--muted); }
 .code-card__note code { font-family: var(--f-mono); font-size: 11.5px; color: var(--gold-1); overflow-wrap: anywhere; }
-.news--log { grid-template-rows: repeat(3, auto); }
-.news--log .post--big { grid-row: span 3; }
+.news--log { grid-template-rows: repeat(4, auto); }
+.news--log .post--big { grid-row: span 4; }
 .news--log .post:nth-child(n+3) { border-top: 1px solid var(--line); }
 .news--log .post { min-height: 150px; }
 .news--log .post h3 { margin-top: 20px; }

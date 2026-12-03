@@ -256,6 +256,17 @@ function init() {
     resetPipe();
   };
   toolsEl.addEventListener('click', (e) => { const b = e.target.closest('.pg-tool'); if (b && !running) select(+b.dataset.i); });
+  // fade an edge of the tool list while tools are hidden past it (vertical on desktop, horizontal on phones)
+  const moreCue = () => {
+    const col = getComputedStyle(toolsEl).flexDirection === 'column';
+    const pos = col ? toolsEl.scrollTop : toolsEl.scrollLeft;
+    const max = col ? toolsEl.scrollHeight - toolsEl.clientHeight : toolsEl.scrollWidth - toolsEl.clientWidth;
+    toolsEl.classList.toggle('has-more-start', pos > 2);
+    toolsEl.classList.toggle('has-more-end', max - pos > 2);
+  };
+  toolsEl.addEventListener('scroll', moreCue, { passive: true });
+  addEventListener('resize', moreCue, { passive: true });
+  moreCue();
 
   const resetPipe = () => $$('.pipe-step, .pipe-line').forEach((s) => s.classList.remove('is-on', 'is-err', 'is-run'));
   const light = async (step, cls = 'is-on', ms = 260) => {

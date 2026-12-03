@@ -61,12 +61,6 @@ document.addEventListener('click', (e) => {
   if (b) doCopy(b);
 });
 
-$('#subscribe')?.addEventListener('submit', (e) => {
-  e.preventDefault();
-  e.target.querySelector('.subscribe__ok').hidden = false;
-  e.target.reset();
-});
-
 /* ---------- helpers ---------- */
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const group = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');

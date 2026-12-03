@@ -276,7 +276,7 @@ npm test
 node test/execution.js</code></pre></div>
         <p>The smoke test prints the tool list and every read tool’s answer, ending with <code>all calls completed</code>; each later suite ends with its own line, such as <code>all execution checks passed</code>. A failed check prints <code>✕</code> and stops the run.</p>
         <figure class="shot shot--tight">
-          <img src="docs/img/npm-test.jpg" alt="Terminal output of npm test showing live prices, gas, balances and a token risk scan" loading="lazy" />
+          <img src="docs/img/npm-test.jpg" alt="Terminal output of npm test showing live prices, gas, balances and a token risk scan" loading="lazy" width="2224" height="1650" />
           <figcaption>Real output of <code>npm test</code>: live ETH/TAO/BTC prices, Base gas, a wallet balance, a USDC risk scan, and input validation rejecting a bad address.</figcaption>
         </figure>
         <div class="callout"><b>Tip</b> To explore tools interactively, run <code>npm run inspect</code>. It opens the official MCP Inspector in your browser.</div>
@@ -331,7 +331,7 @@ node test/execution.js</code></pre></div>
           </div>
         </div>
         <figure class="shot shot--tight">
-          <img src="docs/img/agent-chat.jpg" alt="Illustration of an MCP client conversation where the agent scans a token, checks policy and refuses a risky purchase" loading="lazy" />
+          <img src="docs/img/agent-chat.jpg" alt="Illustration of an MCP client conversation where the agent scans a token, checks policy and refuses a risky purchase" loading="lazy" width="2224" height="1272" />
           <figcaption>What a session looks like: the agent scans the token, asks the policy engine, and advises against the purchase. (Illustrative conversation; the token address is shortened.)</figcaption>
         </figure>
       </section>
@@ -340,7 +340,7 @@ node test/execution.js</code></pre></div>
         <h2>Tool reference</h2>
         <p>Every tool returns JSON as text content. Errors come back with <code>isError: true</code> and a readable message, so the agent can recover. Tools marked <span class="pill pill--ro">read-only</span> never move funds; tools marked <span class="pill pill--gold">write · policy-gated</span> can, only through the <a href="#execution">execution gate</a>.</p>
         <figure class="shot shot--tight">
-          <img src="docs/img/landing-tools.jpg" alt="Tool catalog on the landing page showing live and upcoming tools" loading="lazy" />
+          <img src="docs/img/landing-tools.jpg" alt="Tool catalog on the landing page showing live and upcoming tools" loading="lazy" width="1212" height="387" />
           <figcaption>The tool catalog on the landing page (an older screenshot). Today the catalog lists exactly the 25 tools documented below.</figcaption>
         </figure>
 
@@ -448,7 +448,7 @@ node test/execution.js</code></pre></div>
             <tr><td><code>DO_NOT_SIGN</code></td><td>High warnings: approval to a plain wallet, <code>setApprovalForAll</code>, flagged counterparty, or policy deny</td></tr>
             <tr><td><code>WILL_REVERT</code></td><td>The transaction fails on-chain and would only burn gas; the reason is included</td></tr></tbody></table>
           <p>Fail-closed by design: if an outgoing asset cannot be priced, the policy decision is raised to <code>needs_approval</code> instead of being waved through as a $0 micro-payment.</p>
-          <figure class="shot"><img src="docs/img/playground-simulate.jpg" alt="simulate_tx in the live playground flagging an unlimited USDC approval to a plain wallet" loading="lazy" /><figcaption>The same check in the landing-page playground, on live Base state.</figcaption></figure>
+          <figure class="shot"><img src="docs/img/playground-simulate.jpg" alt="simulate_tx in the live playground flagging an unlimited USDC approval to a plain wallet" loading="lazy" width="1260" height="1044" /><figcaption>The same check in the landing-page playground, on live Base state.</figcaption></figure>
           <p class="ask">Ask: <i>"A dApp wants me to sign this. What does it actually do?"</i></p>
         </article>
 
@@ -786,7 +786,7 @@ node test/execution.js</code></pre></div>
           <figcaption>Evaluation order: hard rules first (any failure is final), then the micro allowance, then soft limits.</figcaption>
         </figure>
         <figure class="shot shot--tight">
-          <img src="docs/img/policy-decisions.jpg" alt="Terminal showing three policy decisions: allow, needs approval and deny" loading="lazy" />
+          <img src="docs/img/policy-decisions.jpg" alt="Terminal showing three policy decisions: allow, needs approval and deny" loading="lazy" width="2224" height="870" />
           <figcaption>Real decisions from the test suite with <code>LEEWAY_DAILY_LIMIT_USD=50</code> and <code>LEEWAY_ALLOWLIST=uniswap</code>.</figcaption>
         </figure>
         <h3>Why it's injection-proof</h3>
@@ -993,9 +993,9 @@ npx leeway-mcp http --port 3333
           </div>
           <div class="tabs__panel is-on" data-panel="chromium">
             <ol class="steps">
-              <li>Unzip <code>leeway-guard-*-chrome.zip</code> from the <a href="https://github.com/Leeway-mcp/Leeway-mcp/releases/latest" target="_blank" rel="noopener">latest release</a> (or use the <code>extension/</code> folder of the repository).</li>
+              <li>Clone the <a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">repository</a>. Use its <code>extension/</code> folder as is, or build a package with <code>node extension/scripts/pack.mjs</code> and unzip <code>extension/dist/leeway-guard-&lt;version&gt;-chrome.zip</code>.</li>
               <li>Open <code>chrome://extensions</code> (or <code>brave://extensions</code>) and switch on <b>Developer mode</b>.</li>
-              <li>Click <b>Load unpacked</b> and select the unzipped folder (or <code>extension/</code>).</li>
+              <li>Click <b>Load unpacked</b> and select <code>extension/</code> (or the unzipped folder).</li>
               <li>Pin Leeway Guard to the toolbar. Open any dApp: the next signature request goes through Guard first.</li>
             </ol>
           </div>
@@ -1114,14 +1114,15 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
 
       <section id="roadmap" class="doc-sec">
         <h2>Roadmap</h2>
+        <p>Phases give order, not dates. The engineering roadmap with the current status of each item is <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ROADMAP.md" target="_blank" rel="noopener">docs/ROADMAP.md</a>.</p>
         <ul class="road">
           <li class="done"><em>Phase 1 · Q3 2026</em><b>Genesis</b>Market and wallet tools on 7 EVM chains, stdio transport, MIT license.</li>
-          <li class="done"><em>Phase 2 · Q4 2026</em><b>Guardrails</b>Policy engine + ledger ✓, risk scanner ✓, x402 quotes ✓, docs &amp; live playground ✓, guarded swap quotes ✓, pre-sign transaction simulation ✓. Still to do: npm publish and MCP registries.</li>
-          <li class="now"><em>Phase 3 · Q1 2027</em><b>Wallets &amp; payments</b>Agent wallet ✓, policy-gated execution ✓, x402 settlement in USDC ✓, Telegram / CLI / HTTP approvals ✓, HTTP transport ✓, <a href="#guard">Leeway Guard</a> browser extension (now v0.3), live on the Chrome Web Store and Firefox Add-ons ✓. Velocity limits, per-counterparty budgets, hash-chained ledger and allowance hygiene (0.6) ✓. Spend grants, Telegram one-tap grants, <code>doctor</code> and owner dashboard (0.7) ✓. ERC-20 sells with exact allowances ✓, email approvals via signed webhook ✓. ERC-4337 smart accounts ✓ (<code>LEEWAY_ACCOUNT=smart</code>: Coinbase Smart Wallet, atomic batches, optional paymaster). Next: scoped session keys enforced on-chain, security audit #1.</li>
-          <li><em>Phase 4 · Q1–Q2 2027</em><b>Equity Rails</b>Tokenized stock quotes &amp; Parity Guard ✓, market hours ✓, equity guardrails ✓ (<code>equity_policy_check</code>, enforced in <code>execute_swap</code>). Next: corporate-action awareness, sector caps, read-only brokerage sync. See <a href="#equities">Equity Rails</a>.</li>
-          <li class="done"><em>Phase 5 · Dec 2026</em><b>Token</b>$LEEWAY live on Pons (Robinhood Chain) ✓. Next: audit #2 before any staking contracts, CoinGecko / CoinMarketCap applications.</li>
-          <li><em>Phase 6 · Q3 2027</em><b>Gateway network</b>Hosted gateway and node operators, x402 fee share, Solana support, tier-2 exchange listings.</li>
-          <li><em>Phase 7 · Q4 2027 →</em><b>Agent economy</b>Agent-to-agent marketplace, tier-1 exchange listings, multi-language SDKs, on-chain governance.</li>
+          <li class="done"><em>Phase 2 · Q4 2026</em><b>Guardrails</b>Policy engine + ledger ✓, risk scanner ✓, x402 quotes ✓, docs &amp; live playground ✓, guarded swap quotes ✓, pre-sign transaction simulation ✓, npm package (<code>npx -y leeway-mcp</code>) ✓. Still to do: official MCP Registry and Smithery listings.</li>
+          <li class="now"><em>Phase 3 · now</em><b>Wallets &amp; payments</b>Agent wallet ✓, policy-gated execution ✓, x402 settlement in USDC ✓, Telegram / CLI / HTTP approvals ✓, HTTP transport ✓, <a href="#guard">Leeway Guard</a> browser extension (now v0.3), live on the Chrome Web Store and Firefox Add-ons ✓. Velocity limits, per-counterparty budgets, hash-chained ledger and allowance hygiene (0.6) ✓. Spend grants, Telegram one-tap grants, <code>doctor</code> and owner dashboard (0.7) ✓. ERC-20 sells with exact allowances ✓, email approvals via signed webhook ✓. ERC-4337 smart accounts ✓ (<code>LEEWAY_ACCOUNT=smart</code>: Coinbase Smart Wallet, atomic batches, optional paymaster). Next: scoped session keys enforced on-chain, security audit #1.</li>
+          <li class="now"><em>Phase 4 · now</em><b>Equity Rails</b>Tokenized stock quotes &amp; Parity Guard ✓, market hours ✓, equity guardrails ✓ (<code>equity_policy_check</code>, enforced in <code>execute_swap</code>). Next: corporate-action awareness, sector caps, read-only brokerage sync. See <a href="#equities">Equity Rails</a>.</li>
+          <li class="done"><em>Phase 5 · Dec 2026</em><b>Token</b>$LEEWAY live on Pons (Robinhood Chain) ✓. Next: CoinGecko / CoinMarketCap applications. The first external security audit comes after 0.8 (none done yet).</li>
+          <li><em>Phase 6 · later</em><b>Gateway network</b>Hosted gateway and node operators, x402 fee share, Solana support, tier-2 exchange listings.</li>
+          <li><em>Phase 7 · no date</em><b>Agent economy</b>Agent-to-agent marketplace, tier-1 exchange listings, multi-language SDKs, on-chain governance.</li>
         </ul>
       </section>
 

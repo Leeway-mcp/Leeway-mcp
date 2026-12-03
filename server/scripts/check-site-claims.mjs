@@ -3,6 +3,7 @@
 //   1. the package named in every `npx -y <name>` snippet on the site exists on npm and is not a placeholder;
 //   2. the version the homepage shows as "latest release" is published on npm;
 //   3. every downloadable bundle the site links to (a .mcpb or a GitHub release asset) really exists.
+//   4. the static burn figures in index.html (shown before JS runs) match site/token/burns.json (offline check).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -20,6 +21,17 @@ for (const [, html] of pages) for (const m of html.matchAll(/npx\s+(?:-y\s+)?([a
 const home = pages[0][1];
 const shown = home.match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*latest release/i)?.[1];
 
+// Burn fallback text must match the committed snapshot (refresh both with community/burns/snapshot.mjs).
+{
+  const snap = JSON.parse(fs.readFileSync(path.join(root, 'site', 'token', 'burns.json'), 'utf8'));
+  const pct = (Number(BigInt(snap.burned) * 1000000n / BigInt(snap.totalSupply)) / 10000).toFixed(2) + '%';
+  const total = (BigInt(snap.burned) / 10n ** 18n).toLocaleString('en-US');
+  const grab = (re) => home.match(re)?.[1];
+  const want = { heroBurnPct: pct, burnTotal: total, burnPct: pct, burnCount: String(snap.count), bar: pct };
+  const got = { heroBurnPct: grab(/id="heroBurnPct">([^<]*)</), burnTotal: grab(/id="burnTotal">([^<]*)</), burnPct: grab(/id="burnPct">([^<]*)</), burnCount: grab(/id="burnCount">([^<]*)</), bar: grab(/class="burns__bar"[^>]*><span style="--p:([^"]*)"/) };
+  for (const k of Object.keys(want)) check(`burn fallback ${k} matches token/burns.json`, got[k] === want[k], `page ${got[k]} · snapshot ${want[k]}`);
+}
+
 let registry;
 try {
   const meta = {};
@@ -29,7 +41,7 @@ try {
   }
   registry = meta;
 } catch (e) {
-  if (allowOffline) { console.log(`- npm registry unreachable (${e.name}), skipped`); process.exit(0); }
+  if (allowOffline) { console.log(`- npm registry unreachable (${e.name}), skipped`); process.exit(failed ? 1 : 0); }
   console.log(`✕ npm registry unreachable: ${e.message}`); process.exit(1);
 }
 
