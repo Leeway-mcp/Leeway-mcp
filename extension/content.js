@@ -51,7 +51,7 @@
       return answer(id, 'continue');
     }
     const decision = await ui.show(result);
-    api.runtime.sendMessage({ type: 'decision', decision, verdict: result.verdict }).catch(() => {});
+    api.runtime.sendMessage({ type: 'decision', decision, verdict: result.verdict, counterparty: result.counterparty }).catch(() => {});
     answer(id, decision);
   }
 
@@ -132,7 +132,7 @@
           meta ? h('p', { class: 'meta' }, meta) : null,
           r.revert_reason ? h('p', { class: 'revert' }, `↯ ${r.revert_reason}`) : null,
           section(r),
-          warns.length ? h('ul', { class: 'warns' }, warns.map((w) => h('li', { class: w.severity === 'high' ? 'hi' : 'md' }, w.message))) : null,
+          warns.length ? h('ul', { class: 'warns' }, warns.map((w) => h('li', { class: w.severity === 'high' ? 'hi' : w.severity === 'info' ? 'ok' : 'md' }, w.message))) : null,
           h('footer', null, reject, go),
           h('small', { class: 'foot' }, 'Checked locally · nothing was signed · ', h('span', null, 'See what you sign.')),
         ].filter(Boolean));
@@ -232,6 +232,7 @@
     .warns li { position: relative; padding-left: 18px; font-size: 12.5px; color: #d6d6de; overflow-wrap: anywhere; }
     .warns li::before { content: "▲"; position: absolute; left: 0; top: 2px; font-size: 9px; }
     .warns .hi::before { color: #ff4545; } .warns .md::before { color: #ffb020; }
+    .warns .ok { color: #a6a6b4; } .warns .ok::before { content: "●"; color: #21d36b; }
     footer { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 16px; }
     .b { cursor: pointer; border-radius: 10px; padding: 11px 16px; font: 600 13px/1 "Inter", system-ui, sans-serif; letter-spacing: .02em; border: 1px solid transparent; transition: transform .15s, box-shadow .2s, background .2s; }
     .b:focus-visible { outline: 2px solid #ffdf92; outline-offset: 2px; }

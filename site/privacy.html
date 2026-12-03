@@ -79,14 +79,14 @@
     <p>Because requests go directly from your browser, these services can see your IP address, as with any website you visit. Nothing is sent when you are just browsing: only when a site asks your wallet to sign something, or when you use <em>Scan with Leeway</em>.</p>
 
     <h3>What is stored on your device</h3>
-    <p>Your settings (on/off, paused sites, enabled chains) and local counters of checks, warnings and blocks, kept in the browser's extension storage. You can clear them from the extension popup or by removing the extension.</p>
+    <p>Your settings (on/off, paused sites, enabled chains) local counters of checks, warnings and blocks, and the addresses you sent to or approved through the extension (up to 200, used only to spot look-alike addresses), kept in the browser's extension storage. They never leave your device. You can clear them from the extension popup or by removing the extension.</p>
 
     <h3>Permissions and why they are needed</h3>
     <div class="legal-table">
       <table>
         <thead><tr><th>Permission</th><th>Why</th></tr></thead>
         <tbody>
-          <tr><td><code>storage</code></td><td>Save your settings and local counters</td></tr>
+          <tr><td><code>storage</code></td><td>Save your settings, local counters and remembered addresses</td></tr>
           <tr><td><code>contextMenus</code></td><td>The <em>Scan with Leeway</em> right-click item</td></tr>
           <tr><td><code>activeTab</code></td><td>Lets the popup read the current tab&#39;s site when you click it, for <em>Pause on this site</em>. No access to other tabs or history.</td></tr>
           <tr><td>Content scripts on all sites</td><td>Any website can ask your wallet to sign, so the extension must be present on every page to inspect those requests before they reach the wallet. It does not read page content otherwise.</td></tr>

@@ -29,6 +29,7 @@ When a website asks your wallet to send a transaction or sign a message, Leeway 
 • What a permit signature really allows, the most common way wallets get drained with a single click
 • Whether the spender is a plain wallet instead of a contract, or a known scam address
 • Whether the transaction would fail and only burn gas
+• Whether the address you are sending to only looks like one you used before (address poisoning). The addresses you used are remembered on your device only and never leave it.
 
 You get a clear verdict (Safe to sign, Review, Do not sign, Will revert) and choose to continue to your wallet or reject.
 

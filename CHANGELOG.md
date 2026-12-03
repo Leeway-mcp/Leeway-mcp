@@ -28,6 +28,11 @@
 
 ## Leeway Guard (browser extension)
 
+### Unreleased (0.2.0)
+- Look-alike address check against address poisoning: counterparties you continue to (native transfers, ERC-20 `transfer` / `transferFrom` / `approve`) are remembered locally, 200 most recent; a new target with the same first 4 and last 4 hex characters as a remembered address is "Do not sign", the same last 4 only is "Review", a known address shows how often you used it
+- Popup: "Remembered addresses: N · Clear"; remembered addresses never leave the device
+- Offline unit tests (`extension/test/poison.test.mjs`), run by `npm test` and CI
+
 ### 0.1.3
 - Popup docs link points to leeway.icu
 - Firefox add-on ID `guard@leeway.icu`

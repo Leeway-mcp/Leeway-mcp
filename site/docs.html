@@ -769,7 +769,7 @@ npx leeway-mcp http --port 3333
       </section>
 
       <section id="guard" class="doc-sec">
-        <p class="label">[ Browser extension · v0.1.3 ]</p>
+        <p class="label">[ Browser extension · v0.2.0 ]</p>
         <h2>Leeway Guard <span class="fade">(browser extension)</span></h2>
         <p class="lead">See what you sign. Leeway Guard brings the checks the MCP server runs for AI agents to people signing in a browser. When any website asks your wallet to sign, Guard reads the request first, simulates it on live chain state and shows a verdict before MetaMask, Rabby or Coinbase Wallet opens.</p>
 
@@ -777,8 +777,9 @@ npx leeway-mcp http --port 3333
         <ul>
           <li><b>Transaction firewall.</b> Intercepts <code>eth_sendTransaction</code> on any dApp and runs the same simulation core as <a href="#t-simulate_tx"><code>simulate_tx</code></a>: assets leaving and arriving with USD values, approvals granted, revert reason, gas. You then <em>Reject</em> or <em>Continue to wallet</em>.</li>
           <li><b>Signature firewall.</b> Decodes Permit (EIP-2612) and Permit2 signature requests, the most common one-click drain. Flags unlimited amounts, spenders that are plain wallets or flagged addresses, and long deadlines.</li>
+          <li><b>Look-alike address check.</b> Address poisoning: scammers send dust or zero-value transfers from vanity addresses that share the first and last characters with an address you really use, hoping you copy the fake one from your history. Guard remembers the addresses you actually sent to or approved (the 200 most recent, on your device) and compares every new native transfer, ERC-20 <code>transfer</code> / <code>transferFrom</code> and <code>approve</code> target with them. Same first 4 and last 4 characters but a different address: <code>DO NOT SIGN</code>, with the differing middle shown. Same last 4 only, and never used before: <code>REVIEW</code>. A known address shows how many times you used it.</li>
           <li><b>Scan with Leeway.</b> Select or right-click any <code>0x…</code> address on a page (X, Telegram Web, a DEX) to get a 0–100 token risk score, or the reputation of a wallet.</li>
-          <li><b>Popup.</b> On / off, pause on the current site, counters of checked / warned / blocked requests and the latest checks.</li>
+          <li><b>Popup.</b> On / off, pause on the current site, counters of checked / warned / blocked requests, the latest checks, and how many addresses Guard remembers, with a <em>Clear</em> button.</li>
         </ul>
         <p>Works with MetaMask, Rabby, Coinbase Wallet and any wallet that exposes an EIP-1193 provider or announces itself through EIP-6963. Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, plus Base Sepolia and Sepolia.</p>
 
@@ -787,7 +788,7 @@ npx leeway-mcp http --port 3333
         <table class="params"><thead><tr><th>Verdict</th><th>What you see</th></tr></thead>
           <tbody><tr><td><code>SAFE TO SIGN</code></td><td>Succeeds, no warnings. A compact confirmation; the wallet opens as usual.</td></tr>
           <tr><td><code>REVIEW</code></td><td>Medium warnings, for example an unlimited approval to a known contract or an asset that could not be priced.</td></tr>
-          <tr><td><code>DO NOT SIGN</code></td><td>High warnings: approval or Permit to a plain wallet, <code>setApprovalForAll</code>, a flagged counterparty.</td></tr>
+          <tr><td><code>DO NOT SIGN</code></td><td>High warnings: approval or Permit to a plain wallet, <code>setApprovalForAll</code>, a flagged counterparty, a look-alike of an address you used before.</td></tr>
           <tr><td><code>WILL REVERT</code></td><td>The transaction would fail on-chain and only burn gas. The reason is shown.</td></tr></tbody></table>
         <p>You always decide. <em>Continue to wallet</em> passes the original, unmodified request to your wallet; <em>Reject</em> returns the standard "user rejected" error (EIP-1193 code 4001) to the website.</p>
 
@@ -824,14 +825,14 @@ npx leeway-mcp http --port 3333
 
         <h3>Permissions</h3>
         <table class="params"><thead><tr><th>Permission</th><th>Why it is needed</th></tr></thead>
-          <tbody><tr><td><code>storage</code></td><td>Settings and local counters</td></tr>
+          <tbody><tr><td><code>storage</code></td><td>Settings, local counters and remembered addresses for the look-alike check</td></tr>
           <tr><td><code>contextMenus</code></td><td>The <em>Scan with Leeway</em> right-click item</td></tr>
           <tr><td><code>activeTab</code></td><td>Lets the popup read the current tab&#39;s site when you click it, for <em>Pause on this site</em>. No access to other tabs or history.</td></tr>
           <tr><td>Content scripts on all sites</td><td>Any site can ask your wallet to sign, so Guard must be present on every page to see the request first. It does not read page content otherwise.</td></tr>
           <tr><td>Host access: PublicNode, GoPlus, DefiLlama, CoinGecko</td><td>Simulation, risk and price lookups. Nothing else is contacted.</td></tr></tbody></table>
 
         <h3>Privacy</h3>
-        <p>No account, no telemetry, no backend of ours. Guard never touches keys or seed phrases: it reads the request on its way to the wallet, and that is all. When a site asks you to sign, the transaction goes to PublicNode for simulation, the addresses involved to GoPlus for reputation, and token addresses to DefiLlama / CoinGecko for prices. Full details: <a href="privacy.html">Privacy policy</a>.</p>
+        <p>No account, no telemetry, no backend of ours. Guard never touches keys or seed phrases: it reads the request on its way to the wallet, and that is all. When a site asks you to sign, the transaction goes to PublicNode for simulation, the addresses involved to GoPlus for reputation, and token addresses to DefiLlama / CoinGecko for prices. The addresses Guard remembers for the look-alike check stay in your browser&#39;s local extension storage: they never leave your device and are never sent to any service. Clear them any time from the popup. Full details: <a href="privacy.html">Privacy policy</a>.</p>
         <div class="callout callout--warn"><b>Limits</b> Guard shows what a request would do on current chain state. State can change between the check and the signature, and risk data comes from third-party heuristics. It reduces risk; it cannot remove it.</div>
       </section>
 
