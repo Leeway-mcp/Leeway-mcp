@@ -1,0 +1,55 @@
+/* =========================================================
+   Leeway · Bounties (bounties.html)
+   Builds on leaderboard.css (lb-*); only bounty-specific bits here (bn-*).
+   ========================================================= */
+.bn-tabs { justify-content: space-between; }
+.bn-tabs[hidden] { display: none; }
+.bn-seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 2px; overflow: hidden; }
+.bn-tab { appearance: none; border: 0; background: transparent; color: var(--muted); padding: 9px 14px; font: 500 11px var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; transition: color 0.2s, background 0.2s; }
+.bn-tab + .bn-tab { border-left: 1px solid var(--line-2); }
+.bn-tab:hover { color: var(--gold-1); }
+.bn-tab.is-on { background: rgba(231, 185, 79, 0.14); color: #fff2c4; }
+
+.bn-issue { font-family: var(--f-mono); font-size: 12.5px; color: var(--gold-1); border-bottom: 1px solid rgba(231, 185, 79, 0.35); white-space: nowrap; }
+.bn-issue:hover { color: #fff; }
+.bn-title { color: #e6e6ee; max-width: 460px; overflow-wrap: anywhere; }
+.bn-amt { font-family: var(--f-head); font-weight: 500; font-size: 16px; letter-spacing: -0.01em; white-space: nowrap; }
+.bn-amt small { font-family: var(--f-mono); font-size: 10px; letter-spacing: 0.1em; color: var(--muted); margin-left: 4px; }
+.bn-status { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--line-2); border-radius: 2px; font-family: var(--f-mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.bn-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); }
+.bn-status--open { color: var(--lb-ok); border-color: rgba(33, 211, 107, 0.5); }
+.bn-status--open i { background: #21d36b; box-shadow: 0 0 8px #21d36b; }
+.bn-status--claimed { color: #f2e3b8; border-color: rgba(231, 185, 79, 0.4); }
+.bn-status--claimed i { background: var(--gold-2); }
+.bn-status--in-review { color: var(--gold-1); border-color: rgba(231, 185, 79, 0.6); }
+.bn-status--in-review i { background: var(--gold-1); }
+.bn-status--paid { color: #1a1205; background: var(--gold); border-color: transparent; }
+.bn-status--paid i { background: #1a1205; }
+.bn-status--closed { opacity: 0.6; }
+.bn-who { font-family: var(--f-mono); font-size: 12px; color: #efe6c8; white-space: nowrap; }
+.bn-who em { font-style: normal; color: var(--muted); margin-left: 6px; }
+.bn-none { color: var(--dim); font-family: var(--f-mono); font-size: 12px; }
+.bn-tx { font-family: var(--f-mono); font-size: 11.5px; color: var(--gold-1); border-bottom: 1px solid rgba(231, 185, 79, 0.35); white-space: nowrap; }
+.bn-tx:hover { color: #fff; }
+.bn-a { color: var(--gold-1); border-bottom: 1px solid rgba(231, 185, 79, 0.35); }
+
+.bn-totals { display: grid; gap: 0; margin: 0; }
+.bn-totals div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.bn-totals div:last-child { border-bottom: 0; }
+.bn-totals dt { font-family: var(--f-mono); font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.bn-totals dd { margin: 0; font-family: var(--f-head); font-weight: 500; font-size: 22px; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; }
+.bn-totals dd.is-gold { background: var(--gold); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+@media (max-width: 720px) {
+  .bn-tabs { flex-direction: column; align-items: stretch; }
+  .bn-seg { width: 100%; }
+  .bn-tab { flex: 1 1 0; padding: 9px 6px; }
+  /* bounty rows as cards: issue + status / task / amount + payment / winner */
+  .bn-body .lb-table:not(.lb-table--plain) tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "issue status" "title title" "amt pay" "who who"; gap: 8px 14px; }
+  .bn-body .lb-table:not(.lb-table--plain) td:nth-child(1) { grid-area: issue; }
+  .bn-body .lb-table:not(.lb-table--plain) td:nth-child(2) { grid-area: title; }
+  .bn-body .lb-table:not(.lb-table--plain) td:nth-child(3) { grid-area: amt; text-align: left; }
+  .bn-body .lb-table:not(.lb-table--plain) td:nth-child(4) { grid-area: status; justify-self: end; }
+  .bn-body .lb-table:not(.lb-table--plain) td:nth-child(5) { grid-area: who; min-width: 0; }
+  .bn-body .lb-table:not(.lb-table--plain) td:nth-child(6) { grid-area: pay; justify-self: end; }
+}

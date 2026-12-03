@@ -118,7 +118,7 @@ export function createServer() {
 
   server.registerTool('simulate_tx', {
     title: 'Simulate a transaction before signing',
-    description: 'Dry-runs any EVM transaction against live chain state and reports exactly what it would do: assets leaving and entering the sender wallet with USD values, approvals granted (flags unlimited and wallet-to-wallet approvals), NFTs leaving, revert reason, gas cost, counterparty reputation and the policy decision. Returns SAFE_TO_SIGN, REVIEW, NEEDS_APPROVAL, DO_NOT_SIGN or WILL_REVERT. Agents should call this before signing anything they did not construct themselves.',
+    description: 'Dry-runs any EVM transaction against live chain state and reports exactly what it would do: assets leaving and entering the sender wallet with USD values, approvals granted (flags unlimited and wallet-to-wallet approvals), NFTs leaving, revert reason, gas cost, counterparty reputation and the policy decision. Returns SAFE_TO_SIGN, REVIEW, NEEDS_APPROVAL, DO_NOT_SIGN or WILL_REVERT, or SIMULATION_UNAVAILABLE when the node could not be reached or rate-limited the request (not checked: never treat it as safe). Agents should call this before signing anything they did not construct themselves.',
     inputSchema: {
       chain: Chain,
       from: Address.describe('Sender (the agent wallet)'),

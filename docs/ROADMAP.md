@@ -47,7 +47,7 @@ Goal: fewer taps for the owner without giving up control. Live on npm as `leeway
 | Token-scoped swap grants | A swap grant covers one sold token on one chain, not every swap | ✅ |
 | Docs accuracy | Tool examples and policy docs match what the code returns | ✅ |
 
-Goes to npm with the next release; the homepage shows 0.7.0 until then (CI checks that site install claims match npm).
+Published to npm in 0.7.2 (CI checks that site install claims match npm).
 
 ### Leeway Guard 0.3 ✅ in code · store update pending
 
@@ -99,7 +99,7 @@ Reports about approval paths go through [SECURITY.md](../SECURITY.md), never pub
 |---|---|---|
 | Activity seasons | Seasons with a public leaderboard. Points come only from things anyone can verify (holding over time, public GitHub contributions, channel membership, the survey). Dates, point values and prizes are announced before a season opens | 🔨 |
 | Community survey | A short survey that feeds what we build after 0.8 | 🔨 |
-| Token burns | 29,227,136 $LEEWAY (2.92% of supply) sent to `0x…dEaD` in six on-chain transfers so far; a live ledger on [leeway.icu/#burns](https://leeway.icu/#burns) reads them from Robinhood Chain. More burns are planned | 🔨 |
+| Token burns | $LEEWAY sent to `0x…dEaD` in on-chain transfers; the current total, share of supply and every transfer are on the live ledger at [leeway.icu/#burns](https://leeway.icu/#burns), read from Robinhood Chain (snapshot: `site/token/burns.json`). More burns are planned | 🔨 |
 | Site analytics | Private, privacy-first analytics from the web server's own logs: IPs shortened before writing, 30-day retention, no cookies, no tracking scripts | 🔨 |
 
 ## Next 🧭

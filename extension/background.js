@@ -7,7 +7,7 @@ import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, wors
 import { decodeCall, callFacts, assessCall, rejudge, worst } from './lib/calls.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
-const DEFAULTS = { enabled: true, paused: [], stats: { checked: 0, warned: 0, blocked: 0 }, history: [] };
+const DEFAULTS = { enabled: true, paused: [], stats: { checked: 0, warned: 0, blocked: 0, failed: 0 }, history: [] };
 
 async function state() { return { ...DEFAULTS, ...(await api.storage.local.get(Object.keys(DEFAULTS))) }; }
 
@@ -49,9 +49,12 @@ async function analyzeCalls(p, chain, list, batch) {
   const last = steps[steps.length - 1];
   let r;
   try {
-    r = await simulateTx(ctx, { chain, from, ...last, preCalls: steps.slice(0, -1) });
+    // the core reports "node unreachable / rate-limited" as status 'unavailable', never as a revert:
+    // here that becomes "Could not check" (unless a local check already says Do not sign)
+    const unchecked = (x) => { if (x.status === 'unavailable') throw new Error(`could not simulate: ${x.error}`); return x; };
+    r = unchecked(await simulateTx(ctx, { chain, from, ...last, preCalls: steps.slice(0, -1) }));
     if (steps.length > 1 && !r.simulated_with?.startsWith('eth_simulateV1')) { // old node: no in-block sequencing
-      const each = await Promise.all(steps.map((s) => simulateTx(ctx, { chain, from, ...s })));
+      const each = (await Promise.all(steps.map((s) => simulateTx(ctx, { chain, from, ...s })))).map(unchecked);
       r = { ...each[each.length - 1], status: each.some((x) => x.status === 'reverted') ? 'reverted' : 'success',
         steps: each.map((x, i) => ({ step: i + 1, status: x.status })), asset_changes: each.flatMap((x) => x.asset_changes), approvals: each.flatMap((x) => x.approvals),
         warnings: [{ severity: 'medium', message: 'this node cannot simulate the batch in one block: each call was simulated on its own, without the effects of the calls before it' }, ...each.flatMap((x) => x.warnings)] };
@@ -116,11 +119,19 @@ async function analyze(p) {
   throw new Error('unknown request');
 }
 
+const METHOD = { tx: 'transaction', batch: 'wallet_sendCalls', typed: 'typed signature', message: 'message signature' };
+
 api.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     if (msg?.type === 'state') return state();
     if (msg?.type === 'analyze') {
-      const r = await analyze(msg.payload);
+      let r;
+      try { r = await analyze(msg.payload); } catch (e) {
+        // "Could not check" (network error, rate limit, timeout): kept in the history, counted apart from checks
+        r = { verdict: 'ERROR', kind: msg.payload?.kind, error: e?.message || String(e), method: METHOD[msg.payload?.kind] };
+        await remember({ at: Date.now(), site: msg.payload?.origin, verdict: 'ERROR', method: r.method }, ['failed']);
+        return r;
+      }
       if (r.verdict !== 'UNSUPPORTED') {
         await remember({ at: Date.now(), site: msg.payload.origin, verdict: r.verdict, method: r.method }, ['checked', ...(['REVIEW', 'DO_NOT_SIGN', 'WILL_REVERT'].includes(r.verdict) ? ['warned'] : [])]);
       }

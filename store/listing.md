@@ -1,7 +1,7 @@
 # Leeway Guard · store listing kit
 
-Copy-paste material for Firefox Add-ons (AMO), Microsoft Edge Add-ons and, later, the Chrome Web Store.
-Package: `node extension/scripts/pack.mjs` → `dist/leeway-guard-<version>.zip` (manifest at the zip root).
+Copy-paste material for the Chrome Web Store and Firefox Add-ons (both live: Chrome since December 1, 2026, Firefox since December 2, 2026; store version 0.1.3) and Microsoft Edge Add-ons (not submitted yet).
+Packages: `node extension/scripts/pack.mjs` → `extension/dist/leeway-guard-<version>-chrome.zip`, `-edge.zip` and `-firefox.zip` (one per browser, manifest at the zip root). Upload the `-chrome` zip to the Chrome Web Store, `-firefox` to AMO, `-edge` to Edge Add-ons.
 
 ---
 
@@ -33,7 +33,7 @@ When a website asks your wallet to send a transaction or sign a message, Leeway 
 • What each step of a batched request does, with one verdict for the whole batch
 • Whether an approval would give someone control of all your NFTs in a collection
 
-You get a clear verdict (Safe to sign, Review, Do not sign, Will revert) and choose to continue to your wallet or reject.
+You get a clear verdict (Looks safe, Review carefully, Do not sign, Will fail, or Could not check when the network is unavailable) and choose to continue to your wallet or reject.
 
 You can also right-click any address on a page and choose "Scan with Leeway" to see its risk score.
 
@@ -74,8 +74,8 @@ Data sent: the transaction or signature request being checked (addresses, callda
 - To test: open any page with a wallet installed (or the test dApp in `extension/test/`), trigger a transaction; the Leeway Guard panel appears before the wallet popup.
 
 ## Screenshots to upload (1280×800)
-1. Overlay: "DO NOT SIGN · unlimited USDC approval to a plain wallet"
-2. Overlay: "SAFE TO SIGN" for a simple transfer, with asset changes
+1. Overlay: "Do not sign · unlimited USDC approval to a plain wallet"
+2. Overlay: "Looks safe" for a simple transfer, with asset changes
 3. Permit2 signature flagged
 4. Popup with counters and recent checks
 5. "Scan with Leeway" result on an X post
@@ -85,4 +85,4 @@ Data sent: the transaction or signature request being checked (addresses, callda
 ## Accounts the owner needs
 - Firefox Add-ons: free developer account at addons.mozilla.org (Firefox account). Automated signing in minutes; listed review usually 1–3 days.
 - Edge Add-ons: free Microsoft Partner Center registration. Review up to 7 business days.
-- Chrome Web Store (later): one-time $5 developer fee. Review usually a few days; broad host access can take longer.
+- Chrome Web Store: one-time $5 developer fee (paid). Review usually a few days; broad host access can take longer.

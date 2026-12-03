@@ -8,7 +8,10 @@
   "scripts": {
     "test": "node rewards/test/rewards.test.mjs",
     "test:contest": "node contest/test/contest.test.mjs",
-    "test:quests": "node quests/test/quests.test.mjs"
+    "test:quests": "node quests/test/quests.test.mjs",
+    "test:bounties": "node bounties/test/bounties.test.mjs",
+    "test:holders": "node holders/test/holders.test.mjs",
+    "test:info": "node info/test/info.test.mjs"
   },
   "dependencies": {
     "viem": "2.57.17"

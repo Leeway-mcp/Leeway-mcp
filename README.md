@@ -67,7 +67,7 @@ One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.co
 **Claude Code**
 
 ```bash
-claude mcp add leeway -- npx -y leeway-mcp
+claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
 # read-only: claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
 ```
 
@@ -162,7 +162,7 @@ Grants only lift approval prompts (per-tx limit, daily budget, owner approval, v
 | `scan_token` | Honeypot, mint, hidden owner, taxes, blacklist, proxy, holders, LP lock → 0–100 risk score |
 | `check_address` | Phishing, drainer and sanctions reputation |
 | `swap_quote` | Best DEX route with price impact, gas share, token risk and policy; with `sender`, builds and simulates the calldata |
-| `simulate_tx` | Dry-run of any transaction: assets in/out, approvals, reverts, gas → `SAFE_TO_SIGN` / `REVIEW` / `NEEDS_APPROVAL` / `DO_NOT_SIGN` / `WILL_REVERT` |
+| `simulate_tx` | Dry-run of any transaction: assets in/out, approvals, reverts, gas → `SAFE_TO_SIGN` / `REVIEW` / `NEEDS_APPROVAL` / `DO_NOT_SIGN` / `WILL_REVERT` (or `SIMULATION_UNAVAILABLE` when the RPC is unreachable: never treated as safe) |
 | `policy_check` | Would this spend be allowed? Decision, reasons, remaining budget, counterparty, last-hour counts and the grant that covers it, if any |
 | `x402_quote` | Payment options of an HTTP 402 resource (x402 v1 body or v2 `PAYMENT-REQUIRED` header), with the policy decision. Never pays |
 | `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active spend grants, active limits |
@@ -174,12 +174,12 @@ Grants only lift approval prompts (per-tx limit, daily budget, owner approval, v
 
 | Tool | What it does |
 |---|---|
-| `get_equity_quote` | US stock reference price plus on-chain prices of verified tokenized versions (xStocks, Ondo Global Markets, Robinhood Chain stock tokens) |
+| `get_equity_quote` | US stock reference price plus on-chain prices of verified tokenized versions (xStocks, Ondo Global Markets; Robinhood Chain stock tokens from the next release) |
 | `parity_check` | **Parity Guard**: premium or discount of each tokenized share vs the real stock; `ABOVE_BAND` blocks buys |
 | `market_hours` | NYSE session now, next open and close, holidays and early closes |
 | `equity_policy_check` | Market hours, Parity Guard, per-trade cap and per-ticker position cap; enforced by `execute_swap` |
 
-**Robinhood Chain stock tokens** (TSLA, AAPL, NVDA, MSFT, SPY as `RHTSLA` … `RHSPY`): priced from the issuer's Chainlink feed read on-chain (`latestRoundData`), compared after `uiMultiplier()` (parity = feed / (reference × uiMultiplier) − 1). A paused token, a feed older than its 24 h heartbeat, a changed beacon or a missing reference price means **deny**: no price, no trade. They are tokenized shares with their own rules, not the stock: the issuer can pause them, controls mint/burn and contract upgrades, and Robinhood Chain screens transactions at the chain level, so a swap that simulated fine can still be dropped. Buying needs `LEEWAY_EXECUTION_CHAINS=robinhood`. Maintainers re-verify the list with `npm run robinhood-stocks` (prints a diff, never edits the registry).
+**Robinhood Chain stock tokens** (next release; TSLA, AAPL, NVDA, MSFT, SPY as `RHTSLA` … `RHSPY`): priced from the issuer's Chainlink feed read on-chain (`latestRoundData`), compared after `uiMultiplier()` (parity = feed / (reference × uiMultiplier) − 1). A paused token, a feed older than its 24 h heartbeat, a changed beacon or a missing reference price means **deny**: no price, no trade. They are tokenized shares with their own rules, not the stock: the issuer can pause them, controls mint/burn and contract upgrades, and Robinhood Chain screens transactions at the chain level, so a swap that simulated fine can still be dropped. Buying needs `LEEWAY_EXECUTION_CHAINS=robinhood`. Maintainers re-verify the list with `npm run robinhood-stocks` (prints a diff, never edits the registry).
 </details>
 
 <details>
@@ -253,7 +253,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_ALLOWLIST` / `LEEWAY_DENYLIST` | (empty) | Allowlist: if set, only these merchants or recipients (swaps count as `kyberswap`) may receive more than the micro allowance, still within every limit. Denylist: always denied |
 | `LEEWAY_REQUIRE_APPROVAL` | `true` | Ask for approval on every non-micro spend |
 | `LEEWAY_EXECUTION_CHAINS` | `base-sepolia` | Chains where the agent may sign; mainnet is opt-in |
-| `LEEWAY_EXECUTION` | `on` | `off` (or `false`) disables every signing tool |
+| `LEEWAY_EXECUTION` | `on` | `off` disables every signing tool (`false`, `0`, `no` also from the next release) |
 | `LEEWAY_AGENT_KEY` / `LEEWAY_AGENT_KEY_FILE` | `~/.leeway-mcp/agent-key.json` | Agent key, or where it is stored |
 | `LEEWAY_ACCOUNT` | `eoa` | `smart`: ERC-4337 Coinbase Smart Wallet owned by the agent key |
 | `LEEWAY_BUNDLER_URL` / `LEEWAY_PAYMASTER_URL` | Pimlico public / (empty) | Bundler and paymaster for smart mode (`{chainId}` placeholder) |

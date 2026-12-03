@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>$LEEWAY Bounties | Leeway</title>
+  <meta name="description" content="Leeway bounties: selected GitHub issues pay $LEEWAY on Robinhood Chain. Amounts set in a public registry, the merged pull request wins, every payment is an on-chain transaction." />
+  <meta name="theme-color" content="#06060a" />
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="leaderboard.css" />
+  <link rel="stylesheet" href="bounties.css" />
+  <link rel="canonical" href="https://leeway.icu/bounties.html" />
+  <meta property="og:title" content="$LEEWAY Bounties | Leeway" />
+  <meta property="og:description" content="Leeway bounties: selected GitHub issues pay $LEEWAY on Robinhood Chain. Amounts set in a public registry, the merged pull request wins, every payment is an on-chain transaction." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Leeway" />
+  <meta property="og:url" content="https://leeway.icu/bounties.html" />
+  <meta property="og:image" content="https://leeway.icu/assets/og-image.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@Leewayicu" />
+  <meta name="twitter:title" content="$LEEWAY Bounties | Leeway" />
+  <meta name="twitter:description" content="Leeway bounties: selected GitHub issues pay $LEEWAY on Robinhood Chain. Amounts set in a public registry, the merged pull request wins, every payment is an on-chain transaction." />
+  <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
+</head>
+<body class="lb-body bn-body">
+  <div class="noise" aria-hidden="true"></div>
+  <a class="lb-skip" href="#main">Skip to content</a>
+
+  <!-- ============ NAV ============ -->
+  <header class="nav" id="nav">
+    <div class="container nav__inner">
+      <a href="index.html" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs>
+            <linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient>
+            <linearGradient id="lg2" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6d77a"/><stop offset="1" stop-color="#5a380b"/></linearGradient>
+          </defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <nav class="nav__links" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="index.html#protocol">Protocol</a>
+        <a href="index.html#playground">Playground</a>
+        <a href="index.html#guard">Extension</a>
+        <a href="sea.html" class="nav-sea">Sea <i class="nav-live" aria-hidden="true"></i></a>
+        <a href="index.html#token">Token</a>
+        <a href="rewards.html">Rewards</a>
+        <a href="leaderboard.html">Leaderboard</a>
+        <a href="index.html#roadmap">Roadmap</a>
+        <a href="docs.html">Docs</a>
+      </nav>
+      <div class="nav__cta">
+        <a href="index.html#guard" class="nav__ext" aria-label="Leeway Guard browser extension, live on Chrome and Firefox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.4"/><path d="M12 8.6h8M9.1 13.7 5 6.6M14.9 13.7 11 20.9"/></svg><span>Leeway Guard</span><em>live</em></a>
+        <a href="https://github.com/Leeway-mcp/Leeway-mcp" class="nav__gh" aria-label="GitHub" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        </a>
+        <a href="index.html#install" class="btn btn--gold btn--sm">Get started</a>
+        <button class="nav__burger" id="burger" aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu"><span></span><span></span></button>
+      </div>
+    </div>
+    <div class="mobile-menu" id="mobileMenu">
+      <a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="index.html#token">Token</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="index.html#roadmap">Roadmap</a><a href="docs.html">Docs</a>
+      <a href="index.html#install" class="btn btn--gold">Get started ✦</a>
+    </div>
+  </header>
+
+  <div class="lb-demo" id="demoBanner" role="status" hidden><b>DEMO DATA</b><span>Fake issues, amounts and wallets for local testing. Not real bounties.</span><a href="bounties.html">Exit demo</a></div>
+
+  <main id="main">
+    <!-- ============ HERO ============ -->
+    <section class="lb-hero">
+      <div class="lb-hero__frame">
+        <div class="hero__glow" aria-hidden="true"></div>
+        <div class="hero__grid" aria-hidden="true"></div>
+        <div class="container lb-hero__inner">
+          <div class="lb-hero__copy">
+            <p class="label reveal">[ Bounties ]</p>
+            <h1 class="lb-hero__title reveal">Fix it. Ship it.<br /><span class="lb-gold">Get paid in $LEEWAY.</span></h1>
+            <p class="lb-hero__lead reveal">Selected GitHub issues carry a bounty. The amount is set in a public registry before work starts, the winner is the author of the merged pull request, and every payment is a Robinhood Chain transaction anyone can look up.</p>
+            <div class="lb-meta reveal" id="bnMeta" aria-live="polite">
+              <span class="lb-badge" id="bnBadge"><i aria-hidden="true"></i><b>Loading</b></span>
+            </div>
+            <div class="lb-hero__actions reveal">
+              <a href="#list" class="btn btn--gold">See the bounties <i>↓</i></a>
+              <a href="#how" class="lb-hero__link">How it works <span>→</span></a>
+            </div>
+          </div>
+
+          <aside class="lb-prizes reveal corners" aria-labelledby="bnTotalsTitle">
+            <div class="lb-prizes__head">
+              <h2 id="bnTotalsTitle">Bounty board</h2>
+              <em>$LEEWAY</em>
+            </div>
+            <div class="lb-prizes__body" id="bnTotals">
+              <p class="lb-muted">Loading bounties…</p>
+            </div>
+          </aside>
+        </div>
+        <span class="cross cross--bl" aria-hidden="true">+</span><span class="cross cross--br" aria-hidden="true">+</span>
+      </div>
+    </section>
+
+    <!-- ============ LIST ============ -->
+    <section class="section lb-board-sec" id="list">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ All bounties ]</p>
+          <h2 class="title">The <span class="fade">board</span></h2>
+          <p class="sec-sub">Rebuilt from the published bounties file. Each row links to its GitHub issue; paid rows link to the payment transaction.</p>
+        </header>
+        <div class="lb-board card reveal">
+          <div class="lb-tools bn-tabs" id="bnTabs" hidden>
+            <span class="lb-sr" id="bnTabsLabel">Filter bounties</span>
+            <div class="bn-seg" role="group" aria-labelledby="bnTabsLabel">
+              <button type="button" class="bn-tab is-on" aria-pressed="true" data-f="active">Open &amp; in progress</button>
+              <button type="button" class="bn-tab" aria-pressed="false" data-f="paid">Paid</button>
+              <button type="button" class="bn-tab" aria-pressed="false" data-f="all">All</button>
+            </div>
+            <p class="lb-tools__meta" id="bnCount" aria-live="polite"></p>
+          </div>
+          <div class="lb-table" id="bnTable" hidden>
+            <table>
+              <caption class="lb-sr">Bounties: issue, task, amount, status, winner and payment</caption>
+              <thead><tr><th scope="col">Issue</th><th scope="col">Task</th><th scope="col" class="lb-num">Amount</th><th scope="col">Status</th><th scope="col">Winner</th><th scope="col">Payment</th></tr></thead>
+              <tbody id="bnRows"></tbody>
+            </table>
+          </div>
+          <div class="lb-empty" id="bnEmpty">
+            <p class="lb-muted">Loading bounties…</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ HOW ============ -->
+    <section class="section lb-join-sec" id="how">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ How it works ]</p>
+          <h2 class="title">Five steps, <span class="fade">all public</span></h2>
+          <p class="sec-sub">Nothing is decided in DMs. The amount, the winning pull request and the payment can all be checked by anyone.</p>
+        </header>
+        <div class="lb-join card corners reveal">
+          <ol class="lb-steps">
+            <li><b>Pick an open bounty</b> on this page. It is a GitHub issue with the <code>bounty</code> label on <a class="bn-a" href="https://github.com/Leeway-mcp/Leeway-mcp/issues?q=is%3Aissue+label%3Abounty" target="_blank" rel="noopener">Leeway-mcp/Leeway-mcp</a>. The amount comes from the public <a class="bn-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/community/bounties/bounties.json" target="_blank" rel="noopener">registry</a>, never from the issue text or a message.</li>
+            <li><b>Claim it in the issue</b> with a comment. A maintainer assigns it, so two people do not do the same work.</li>
+            <li><b>Open a pull request</b> that says <code>Fixes #N</code>. The bounty goes to the author of the pull request that is merged.</li>
+            <li><b>Link your accounts in the community bot</b>: <code>/github</code> (a one-time code in your GitHub bio or a public gist) and <code>/link</code> with a wallet you prove by signing a short text message. Free, not a transaction, it cannot move funds.</li>
+            <li><b>Get paid on Robinhood Chain</b>: the registry amount, from the treasury, to that wallet. The transaction appears in the Payment column.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ VERIFY ============ -->
+    <section class="section lb-verify-sec" id="verify">
+      <div class="container">
+        <div class="lb-verify card reveal">
+          <div class="lb-verify__copy">
+            <p class="label">Verify it yourself</p>
+            <h3>Open code, checked payouts</h3>
+            <p>The payout runner refuses a bounty payment whose amount differs from the registry, whose wallet is not the one the winning GitHub account proved in the bot, or that was already paid (its journal plus a scan of the treasury's on-chain transfers).</p>
+            <div class="lb-cmd"><code id="cmdPay">node community/rewards/pay.mjs bounty-file.json</code><button class="copy copy--sm" type="button" data-copy-target="cmdPay" aria-label="Copy dry-run command">Copy</button></div>
+            <a class="link-arrow" href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/community/bounties" target="_blank" rel="noopener">Read the code on GitHub <i>↗</i></a>
+          </div>
+          <dl class="lb-proof">
+            <div><dt>Token</dt><dd class="is-set"><code>0x5be29ba60b02e87e50c50b7a75b28cba204ab986</code></dd></div>
+            <div><dt>Chain</dt><dd>Robinhood Chain · 4663</dd></div>
+            <div><dt>Updated</dt><dd id="bnUpdated">—</dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ SMALL PRINT ============ -->
+    <section class="lb-terms-sec" id="terms">
+      <div class="container">
+        <div class="lb-terms">
+          <h2>The small print</h2>
+          <ul>
+            <li>Bounties are discretionary payments for specific work, from the team's token allocation. They are not an investment return, interest or yield, and nothing here is a promise of future bounties or of any token value.</li>
+            <li>A bounty can be cancelled before work is merged; cancelled bounties show as closed. Maintainers decide which pull request is merged. Duplicate, plagiarised or abusive work is not paid.</li>
+            <li>Only the registry amount counts. Not available where prohibited by law. You are responsible for any taxes or rules that apply to you.</li>
+            <li>The team never DMs first and will never ask for your seed phrase, a transaction or a payment to receive a bounty. Only trust links on leeway.icu and in <a href="https://t.me/leewaymcp" target="_blank" rel="noopener">@leewaymcp</a>.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__glow" aria-hidden="true"></div>
+    <div class="container">
+      <div class="footer__top">
+        <div class="fbox fbox--brand">
+          <a href="index.html" class="logo"><svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true"><g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg><span>LEEWAY</span></a>
+          <p>Give your agents leeway, not a private key.</p>
+          <form class="subscribe" id="subscribe">
+            <label for="email">Email address</label>
+            <div><input id="email" type="email" placeholder="Enter your email" required /><button class="btn btn--gold btn--xs" type="submit">Subscribe</button></div>
+            <small class="subscribe__ok" hidden>You're on the list ✦</small>
+          </form>
+        </div>
+        <div class="fbox"><h4>Quick links</h4><a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="index.html#tools">Tools</a><a href="index.html#token">Token</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="index.html#roadmap">Roadmap</a></div>
+        <div class="fbox"><h4>Developers</h4><a href="docs.html">Documentation</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a><a href="docs.html#quickstart">Quickstart</a><a href="docs.html#tools">Tool reference</a><a href="docs.html#guard">Extension docs</a><a href="index.html#terminal">Live demo</a></div>
+        <div class="fbox"><h4>Support</h4><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
+      </div>
+      <div class="footer__bottom">
+        <div class="fbox fbox--row"><span>Leeway ©2026. Open source, MIT. Not financial advice.</span></div>
+        <div class="fbox fbox--row socials">
+          <a href="https://x.com/Leewayicu" aria-label="X" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8L17.8 3Zm-1.1 16.2h1.7L7.4 4.7H5.5l11.2 14.5Z" fill="currentColor"/></svg></a>
+          <a href="https://github.com/Leeway-mcp/Leeway-mcp" aria-label="GitHub" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg></a>
+          <a href="https://t.me/leewaymcp" aria-label="Telegram" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.8.8l-4.8-3.6-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2l-11 6.9-4.7-1.5c-1-.3-1-1 .2-1.5L20.5 3c.9-.3 1.6.2 1.4 1.3Z"/></svg></a>
+        </div>
+      </div>
+    </div>
+    <div class="footer__word" aria-hidden="true">LEEWAY</div>
+  </footer>
+
+  <script type="module" src="js/bounties.js"></script>
+  <script type="module" src="js/cursor.js"></script>
+</body>
+</html>

@@ -106,7 +106,7 @@ if (renderer) initScene(); else initFallback();
 
 function initFallback() {
   // keep the HUD alive without WebGL: a lightweight event generator
-  stats.agents = (mobile ? 10 : 18) + Math.floor(rnd(1180, 1260));
+  stats.agents = mobile ? 10 : 18; // same fleet size as the 3D scene; nothing beyond the simulation is counted
   renderStats();
   setInterval(() => {
     const act = pickAction(), ok = act.ok >= 0.1 && Math.random() < 0.86;
@@ -327,7 +327,7 @@ function initScene() {
     for (let k = 0; k < TRAIL; k++) s.hist.push(start.clone());
     SHIPS.push(s);
   }
-  stats.agents = N + Math.floor(rnd(1180, 1260)); // the visible fleet is a window onto the whole sea
+  stats.agents = N; // only the ships this simulation sails, no invented fleet
   renderStats();
 
   const checkAt = (s, lh) => {
@@ -554,8 +554,10 @@ function initScene() {
   // a few events right away so the log is never empty
   for (let i = 0; i < 5; i++) {
     const s = SHIPS[(i * 3) % SHIPS.length]; const ok = s.act.ok >= 0.1 && Math.random() < 0.85;
+    stats.checks++; if (!ok) stats.blocked++; // the counters count every logged decision, seeded ones too
     logEvent(s.id, s.act.a, ok, ok ? pick(LH).name : pick(BLOCK_REASON));
   }
+  renderStats();
   // test hooks for screenshots: hover a ship / focus a lighthouse programmatically
   window.__sea = {
     focus: (i = 0) => { const lh = LH[i]; const r = new THREE.Vector3(); lh.hit.getWorldPosition(r); r.project(camera); click({ clientX: (r.x * 0.5 + 0.5) * innerWidth, clientY: (-r.y * 0.5 + 0.5) * innerHeight }); },

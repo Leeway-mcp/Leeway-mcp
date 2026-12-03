@@ -1,0 +1,24 @@
+{
+  "_README": "See community/holders/README.md. Every value marked PLACEHOLDER is an example: the owner decides before the holders chat opens.",
+  "token": "0x5be29ba60b02e87e50c50b7a75b28cba204ab986",
+  "chainId": 4663,
+  "decimals": 18,
+  "rpc": "https://rpc.mainnet.chain.robinhood.com",
+  "_minHoldTokens": "PLACEHOLDER: current $LEEWAY balance (whole tokens) a wallet must hold to join and to stay.",
+  "minHoldTokens": "10000",
+  "_chatId": "PLACEHOLDER: numeric id of the private holders chat (-100…). Env HOLDERS_CHAT_ID overrides. The bot must be an admin there with the 'Invite users via link' and 'Ban users' rights.",
+  "chatId": "PLACEHOLDER_SET_HOLDERS_CHAT_ID",
+  "_inviteTtlSeconds": "Each invite link works once (member_limit 1) and expires after this many seconds.",
+  "inviteTtlSeconds": 900,
+  "maxInvitesPerDay": 3,
+  "_graceHours": "PLACEHOLDER: after a recheck finds a balance below the minimum, the member keeps access this long (they are told) before being removed.",
+  "graceHours": 48,
+  "codeTtlHours": 24,
+  "_exclusions": "Wallets that can never qualify: these, zero, the token, and community/rewards/config.json (exclude[] + treasury).",
+  "excludedAddresses": [
+    "0x000000000000000000000000000000000000dEaD",
+    "0x8366a39cc670b4001a1121b8f6a443a643e40951"
+  ],
+  "exclusionsFile": "../rewards/config.json",
+  "recheck": { "messagesPerSecond": 10, "notify": true }
+}

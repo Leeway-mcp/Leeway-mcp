@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { getAddress } from 'viem';
 
@@ -228,12 +229,14 @@ export function allocate(weights, pool, maxShareBps) {
 }
 
 /* ---------- payout schema ---------- */
+/** Every kind the shared payout schema (and rewards/pay.mjs) accepts. */
+export const PAYOUT_KINDS = Object.freeze(['rewards', 'contest', 'quests', 'bounty']);
 export function validatePayout(doc) {
   const errs = [];
   const req = ['kind', 'id', 'token', 'chainId', 'decimals', 'total', 'recipients', 'meta', 'prevManifest', 'manifest'];
   for (const k of req) if (doc?.[k] === undefined) errs.push(`missing field "${k}"`);
   if (errs.length) return errs;
-  if (!['rewards', 'contest', 'quests'].includes(doc.kind)) errs.push(`kind must be "rewards", "contest" or "quests"`);
+  if (!PAYOUT_KINDS.includes(doc.kind)) errs.push(`kind must be "rewards", "contest", "quests" or "bounty"`);
   if (typeof doc.id !== 'string') errs.push('id must be a string');
   if (!isAddr(doc.token)) errs.push('token is not an address');
   if (!/^\d+$/.test(doc.total)) errs.push('total must be a decimal wei string');
@@ -265,3 +268,40 @@ export const parseArgs = (argv) => {
   }
   return out;
 };
+
+/* ---------- exclusive lock files (pay runs, holders store) ---------- */
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+/**
+ * Take an exclusive lock by creating `file` with O_EXCL ('wx'). Returns a release function, or throws when another
+ * live holder has it. A lock is stale (and taken over) when its process is gone on this host, or it is older than staleMs.
+ */
+export function acquireLock(file, { staleMs = 86_400_000, now = Date.now } = {}) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(file, 'wx');
+      try { fs.writeSync(fd, JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date(now()).toISOString() })); } finally { fs.closeSync(fd); }
+      let released = false;
+      return () => { if (released) return; released = true; try { fs.unlinkSync(file); } catch { /* already gone */ } };
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let info = {}; try { info = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* half-written or unreadable */ }
+      let at = Date.parse(info.at); if (!Number.isFinite(at)) { try { at = fs.statSync(file).mtimeMs; } catch { continue; } }
+      const dead = info.host === os.hostname() && Number.isInteger(info.pid) && info.pid !== process.pid && !pidAlive(info.pid);
+      if (attempt === 0 && (dead || now() - at > staleMs)) { try { fs.unlinkSync(file); } catch { /* raced */ } continue; }
+      throw new Error(`locked: ${file} is held by pid ${info.pid ?? '?'} on ${info.host ?? '?'} since ${info.at ?? '?'}; if no other run is active, delete the lock file`);
+    }
+  }
+  throw new Error(`could not take the lock ${file}`);
+}
+/** Run fn while holding the lock, waiting up to waitMs for it. */
+export async function withLock(file, fn, { waitMs = 30_000, staleMs = 120_000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now } = {}) {
+  const until = now() + waitMs; let release;
+  for (;;) {
+    try { release = acquireLock(file, { staleMs, now }); break; } catch (e) {
+      if (!/^locked:/.test(e.message) || now() >= until) throw e;
+      await sleep(25);
+    }
+  }
+  try { return await fn(); } finally { release(); }
+}

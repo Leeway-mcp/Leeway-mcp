@@ -81,7 +81,8 @@
     "telegram": 50,
     "survey": 100,
     "github": 510
-   }
+   },
+   "github": "demo-dev"
   },
   {
    "rank": 3,

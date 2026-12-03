@@ -159,6 +159,16 @@ details p { padding: 0 20px 6px; margin: 0 0 12px !important; }
   .docs-side { position: fixed; top: 76px; left: 0; bottom: 0; width: min(320px, 86vw); max-height: none; z-index: 40; padding: 20px; background: rgba(6, 6, 10, 0.97); border-right: 1px solid var(--line); transform: translateX(-105%); transition: transform 0.4s var(--ease); }
   .docs-side.is-open { transform: none; }
 }
+/* phones: logo + badge + Guard chip + Contents must fit in 360-420px without clipping */
+@media (max-width: 520px) {
+  .docs-body .nav__inner { gap: 10px; }
+  .docs-body .nav__cta { gap: 8px; min-width: 0; }
+  .docs-menu-btn { padding: 8px 10px; white-space: nowrap; }
+}
+@media (max-width: 400px) {
+  .docs-body .logo { gap: 8px; }
+  .docs-body .nav__ext em { display: none; }
+}
 @media (max-width: 700px) {
   .doc-cards, .compare, .profiles, .decisions, .threats { grid-template-columns: 1fr; }
   .kv div { grid-template-columns: 1fr; gap: 2px; }

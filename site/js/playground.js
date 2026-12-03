@@ -27,12 +27,12 @@ const getJSON = async (url, init) => {
   const r = await fetch(url, { ...init, signal: AbortSignal.timeout(12000) }).catch((e) => {
     throw new Error(e.name === 'TimeoutError' ? `${new URL(url).host} did not answer within 12 s` : `${new URL(url).host} could not be read from the browser (rate limit, outage or CORS); try again in a minute`);
   });
-  if (!r.ok) throw new Error(`${new URL(url).host} responded ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(`${new URL(url).host} responded ${r.status}`), { status: r.status });
   return r.json();
 };
 const rpc = async (chain, method, params = []) => {
   const out = await getJSON(CHAINS[chain].rpc, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-  if (out.error) throw new Error('RPC error: ' + out.error.message);
+  if (out.error) throw Object.assign(new Error('RPC error: ' + out.error.message), { code: out.error.code, data: out.error.data });
   return out.result;
 };
 const prices = (ids) => getJSON(`https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids.join(','))}&vs_currencies=usd&include_24hr_change=true&include_market_cap=true`);
@@ -256,6 +256,17 @@ function init() {
     resetPipe();
   };
   toolsEl.addEventListener('click', (e) => { const b = e.target.closest('.pg-tool'); if (b && !running) select(+b.dataset.i); });
+  // fade an edge of the tool list while tools are hidden past it (vertical on desktop, horizontal on phones)
+  const moreCue = () => {
+    const col = getComputedStyle(toolsEl).flexDirection === 'column';
+    const pos = col ? toolsEl.scrollTop : toolsEl.scrollLeft;
+    const max = col ? toolsEl.scrollHeight - toolsEl.clientHeight : toolsEl.scrollWidth - toolsEl.clientWidth;
+    toolsEl.classList.toggle('has-more-start', pos > 2);
+    toolsEl.classList.toggle('has-more-end', max - pos > 2);
+  };
+  toolsEl.addEventListener('scroll', moreCue, { passive: true });
+  addEventListener('resize', moreCue, { passive: true });
+  moreCue();
 
   const resetPipe = () => $$('.pipe-step, .pipe-line').forEach((s) => s.classList.remove('is-on', 'is-err', 'is-run'));
   const light = async (step, cls = 'is-on', ms = 260) => {

@@ -440,7 +440,7 @@ $$('.post-art').forEach((cv) => {
   if (!card || reduced) return;
   const STATES = [
     { cls: 'is-bad', meta: 'simulated · base', title: 'Do not sign', sub: 'approve(address,uint256)', line: 'unlimited USDC → <code>0x2222…2222</code> <em>wallet</em>', main: 'Reject', alt: 'Sign anyway' },
-    { cls: 'is-good', meta: 'simulated · base', title: 'Safe to sign', sub: 'swap(...) · KyberSwap router', line: '<span class="down">−0.05 ETH</span> · <span class="up">+85.49 USDC</span> · gas $0.004', main: 'Continue', alt: 'Reject' },
+    { cls: 'is-good', meta: 'simulated · base', title: 'Looks safe', sub: 'swap(...) · KyberSwap router', line: '<span class="down">−0.05 ETH</span> · <span class="up">+85.49 USDC</span> · gas $0.004', main: 'Continue', alt: 'Reject' },
   ];
   const q = (k) => card.querySelector(`[data-hg="${k}"]`);
   let i = 0, timer = null;

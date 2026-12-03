@@ -23,7 +23,7 @@ const TIMEOUT = 12_000;
 
 export async function getJSON(url, init = {}) {
   const res = await fetch(url, { ...init, headers: { ...UA, ...(init.headers || {}) }, signal: AbortSignal.timeout(TIMEOUT) });
-  if (!res.ok) throw new Error(`${new URL(url).host} responded ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(`${new URL(url).host} responded ${res.status}`), { status: res.status });
   return res.json();
 }
 
@@ -35,7 +35,8 @@ export async function rpc(chain, method, params = []) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
-  if (out.error) throw new Error(`RPC error: ${out.error.message}`);
+  // keep the JSON-RPC code: the guard core tells a real revert from a rate limit or node trouble with it
+  if (out.error) throw Object.assign(new Error(`RPC error: ${out.error.message}`), { code: out.error.code, data: out.error.data });
   return out.result;
 }
 

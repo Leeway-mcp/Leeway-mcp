@@ -50,7 +50,7 @@ export function checkRecipient(list, target) {
   if (!ADDR.test(t)) return null;
   const mem = (list || []).filter((e) => ADDR.test(e?.address || ''));
   const known = mem.find((e) => e.address === t);
-  if (known) return { level: 'known', count: known.count || 1, severity: 'info', message: `You have used this address ${known.count || 1} time${(known.count || 1) === 1 ? '' : 's'} before` };
+  if (known) return { level: 'known', count: known.count || 1, severity: 'info', message: `You have used ${t.slice(0, 6)}…${t.slice(-4)} ${known.count || 1} time${(known.count || 1) === 1 ? '' : 's'} before` }; // named, so each call of a batch says which address
   const head = t.slice(2, 6), tail = t.slice(-4);
   const twin = mem.find((e) => e.address.slice(2, 6) === head && e.address.slice(-4) === tail);
   if (twin) return { level: 'lookalike', match: twin.address, severity: 'high', message: `Look-alike address: ${showDiff(t, twin.address)} looks like ${showDiff(twin.address, t)} you used before, but it is a different address` };
