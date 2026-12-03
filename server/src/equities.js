@@ -1,7 +1,8 @@
 // Equity Rails (phase 4, read-only): reference stock quotes, tokenized-stock prices, Parity Guard
 // and the NYSE trading calendar. No keys: Yahoo Finance chart API with a Nasdaq API fallback for the
-// reference price, DefiLlama (by contract) with a CoinGecko fallback for tokenized versions.
-import { getJSON } from './data.js';
+// reference price, DefiLlama (by contract) with a CoinGecko fallback for xStocks / Ondo tokens, and
+// the issuer's Chainlink feed read on-chain for Robinhood Chain stock tokens.
+import { getJSON, rpc as chainRpc } from './data.js';
 
 const BROWSER = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36', Accept: 'application/json' };
 const round = (v, d = 2) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10 ** d) / 10 ** d);
@@ -30,6 +31,115 @@ export const TOKENIZED = {
     { token: 'SPYon', issuer: 'Ondo Global Markets', cg: 'spdr-s-p-500-etf-ondo-tokenized-etf', chains: { ethereum: '0xfedc5f4a6c38211c1338aa411018dfaf26612c08', bsc: '0x6a708ead771238919d85930b5a0f10454e1c331a' } },
   ],
 };
+
+/* ---------------- Robinhood Chain stock tokens ----------------
+   Deployed by StockFactory (RH_FACTORY) as beacon proxies of one Stock.sol implementation (RH_BEACON).
+   Each entry was verified on-chain on Robinhood Chain (4663) on 2026-12-03: bytecode present, the
+   EIP-1967 beacon slot equals RH_BEACON, symbol() = ticker, decimals() = 18, paused() = false, and the
+   Chainlink feed (Robinhood <T> / USD, address from Chainlink's directory) answers latestRoundData()
+   with 8 decimals and a recent updatedAt; heartbeat 86400 s per the directory. The feed price is the
+   value of ONE token = share price × uiMultiplier(), so parity = feed / (reference × uiMultiplier) − 1.
+   A Robinhood token is a tokenized share with its own rules (pause flag, role-gated mint/burn,
+   chain-level transaction screening), not the share itself. Re-check with
+   `node scripts/robinhood-stocks.mjs`: it prints a diff and never edits this file. */
+export const RH_FACTORY = '0x4783C67b63dE2B358Ac5951a7D41F47A38F3C046';
+export const RH_BEACON = '0xe10b6f6b275de231345c20d14ab812db62151b00';
+export const RH_DEPLOY_TOPIC = '0xd9b0c6a1c0de228715ad0fa09f3259686ee84f8cc675e03ef7e47a9cdafa76d6';
+export const EIP1967_BEACON_SLOT = '0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50';
+const rhEntry = (ticker, name, address, feed) => ({
+  token: `RH${ticker}`, issuer: 'Robinhood', symbol: ticker, name: `${name} • Robinhood Token`,
+  chains: { robinhood: address },
+  robinhood: { decimals: 18, beacon: RH_BEACON, feed, feed_decimals: 8, heartbeat_s: 86400 },
+});
+export const ROBINHOOD_STOCKS = [
+  rhEntry('TSLA', 'Tesla', '0x322F0929c4625eD5bAd873c95208D54E1c003b2d', '0x4A1166a659A55625345e9515b32adECea5547C38'),
+  rhEntry('AAPL', 'Apple', '0xaF3D76f1834A1d425780943C99Ea8A608f8a93f9', '0x6B22A786bAa607d76728168703a39Ea9C99f2cD0'),
+  rhEntry('NVDA', 'NVIDIA', '0xd0601CE157Db5bdC3162BbaC2a2C8aF5320D9EEC', '0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15'),
+  rhEntry('MSFT', 'Microsoft', '0xe93237C50D904957Cf27E7B1133b510C669c2e74', '0x45C3C877C15E6BA2EBB19eA114Ea508d14C1Af2E'),
+  rhEntry('SPY', 'SPDR S&P 500 ETF Trust', '0x117cc2133c37B721F49dE2A7a74833232B3B4C0C', '0x319724394D3A0e3669269846abE664Cd621f9f6A'),
+];
+// appended after the existing issuers so the default token of a ticker does not change
+for (const e of ROBINHOOD_STOCKS) (TOKENIZED[e.symbol] ||= []).push(e);
+
+export const ROBINHOOD_CAVEATS = [
+  'tokenized share issued by Robinhood, not the share itself: no voting rights or direct claim on the company unless the issuer terms grant them',
+  'the issuer can pause the token (paused() blocks transfers) and controls mint/burn and the beacon (contract upgrades)',
+  'Robinhood Chain screens transactions at the chain level against a restricted-address list: a transfer or swap that simulated fine can still be dropped',
+  'uiMultiplier() changes with splits and reinvested dividends: one token is worth uiMultiplier shares',
+];
+
+const SEL = { latestRoundData: '0xfeaf968c', decimals: '0x313ce567', uiMultiplier: '0xa60bf13d', paused: '0x5c975abb', oraclePaused: '0x7706ba52' };
+const words = (hex) => { const h = String(hex || '').replace(/^0x/, ''); const out = []; for (let i = 0; i + 64 <= h.length; i += 64) out.push(BigInt('0x' + h.slice(i, i + 64))); return out; };
+const word0 = (hex) => { const w = words(hex); if (!w.length) throw new Error('empty eth_call result'); return w[0]; };
+
+/** Raw on-chain state of one Robinhood stock token and its Chainlink feed (5 eth_calls + 1 storage read). */
+export async function readRobinhoodToken(entry, { rpc = chainRpc } = {}) {
+  const r = entry.robinhood, token = entry.chains.robinhood;
+  const call = (to, data) => rpc('robinhood', 'eth_call', [{ to, data }, 'latest']);
+  const [slot, mult, paused, oraclePaused, feedDec, round] = await Promise.all([
+    rpc('robinhood', 'eth_getStorageAt', [token, EIP1967_BEACON_SLOT, 'latest']),
+    call(token, SEL.uiMultiplier), call(token, SEL.paused), call(token, SEL.oraclePaused),
+    call(r.feed, SEL.decimals), call(r.feed, SEL.latestRoundData),
+  ]);
+  const rd = words(round);
+  if (rd.length < 5) throw new Error('feed returned no round data');
+  return {
+    beacon: '0x' + word0(slot).toString(16).padStart(40, '0'),
+    ui_multiplier: word0(mult), paused: word0(paused) !== 0n, oracle_paused: word0(oraclePaused) !== 0n,
+    feed_decimals: Number(word0(feedDec)), answer: BigInt.asIntN(256, rd[1]), updated_at: Number(rd[3]),
+  };
+}
+
+/** Max feed age: the registry heartbeat, optionally tightened (never loosened) by LEEWAY_EQ_FEED_MAX_AGE_S. */
+export function feedMaxAge(entry) {
+  const hb = entry.robinhood.heartbeat_s, env = Number(process.env.LEEWAY_EQ_FEED_MAX_AGE_S);
+  return Number.isFinite(env) && env > 0 ? Math.min(hb, env) : hb;
+}
+
+/**
+ * Pure: turn the raw state into a usable token price or a fail-closed status.
+ * ok → { ok: true, price (USD per token), ui_multiplier (shares per token), price_per_share, age_s }
+ * otherwise { ok: false, verdict: 'UNVERIFIED' | 'PAUSED' | 'NO_PRICE', reason }.
+ */
+export function robinhoodPrice(entry, raw, now = new Date()) {
+  const r = entry.robinhood;
+  const fail = (verdict, reason) => ({ ok: false, verdict, reason });
+  if (!raw) return fail('NO_PRICE', 'feed or token could not be read');
+  if (String(raw.beacon).toLowerCase() !== r.beacon.toLowerCase()) return fail('UNVERIFIED', `beacon slot is ${raw.beacon}, expected ${r.beacon}`);
+  if (raw.feed_decimals !== r.feed_decimals) return fail('UNVERIFIED', `feed reports ${raw.feed_decimals} decimals, registry says ${r.feed_decimals}`);
+  if (raw.paused) return fail('PAUSED', 'token is paused by the issuer (paused() = true)');
+  if (raw.oracle_paused) return fail('PAUSED', 'oracle paused by the issuer around a corporate action (oraclePaused() = true): the feed holds its last price');
+  const mult = Number(raw.ui_multiplier) / 1e18;
+  if (!(mult > 0)) return fail('NO_PRICE', 'uiMultiplier() is zero');
+  if (raw.answer <= 0n || !raw.updated_at) return fail('NO_PRICE', 'feed has no positive answer');
+  const age = Math.round(now.getTime() / 1000 - raw.updated_at);
+  if (age < -300) return fail('NO_PRICE', 'feed updatedAt is in the future');
+  const maxAge = feedMaxAge(entry);
+  if (age > maxAge) return fail('NO_PRICE', `feed is stale: updated ${age}s ago, max ${maxAge}s (heartbeat ${r.heartbeat_s}s)`);
+  const price = Number(raw.answer) / 10 ** raw.feed_decimals;
+  return { ok: true, price, ui_multiplier: mult, price_per_share: price / mult, age_s: Math.max(0, age), updated_at: new Date(raw.updated_at * 1000).toISOString() };
+}
+
+/** Parity of a Robinhood token in percent: feed / (reference × uiMultiplier) − 1. */
+export const robinhoodPremiumPct = (feedPrice, refPrice, uiMultiplier) => (feedPrice / (refPrice * uiMultiplier) - 1) * 100;
+
+async function robinhoodPrices(list, { rpc = chainRpc, now = new Date() } = {}) {
+  const out = {};
+  for (const x of list) { // sequential: the public RPC rate-limits bursts
+    let raw = null, err = null;
+    for (let i = 0; i < 2 && !raw; i++) {
+      try { raw = await readRobinhoodToken(x, { rpc }); } catch (e) {
+        err = e.message;
+        if (!/429|Too Many|rate/i.test(err)) break;
+        await new Promise((s) => setTimeout(s, 600));
+      }
+    }
+    const p = robinhoodPrice(x, raw, now);
+    out[x.token] = { ...p, ...(!raw && { reason: `feed or token could not be read: ${err}` }), source: 'Chainlink feed on Robinhood Chain' };
+  }
+  return out;
+}
+const isRh = (x) => Boolean(x.robinhood);
 
 /* ---------------- NYSE calendar (XNYS) ----------------
    Computed from the NYSE holiday rules (nyse.com blocks automated access, so dates are derived,
@@ -177,6 +287,7 @@ export async function referenceQuote(ticker) {
 }
 
 async function tokenPrices(list) {
+  if (!list.length) return {};
   const keys = list.map((x) => `ethereum:${x.chains.ethereum}`);
   const out = {};
   try {
@@ -193,37 +304,58 @@ async function tokenPrices(list) {
   return out;
 }
 
-export async function equityQuote({ ticker }) {
+/** Prices for every entry of a ticker: aggregators for xStocks / Ondo, the Chainlink feed on-chain for Robinhood. */
+async function allPrices(tokens, { rpc, now, prices = tokenPrices } = {}) {
+  const [a, b] = await Promise.all([prices(tokens.filter((x) => !isRh(x))), robinhoodPrices(tokens.filter(isRh), { rpc, now })]);
+  return { ...a, ...b };
+}
+
+function rhView(x, p, ref) {
+  return {
+    token: x.token, issuer: x.issuer, kind: 'tokenized share (Robinhood Chain stock token)', onchain_symbol: x.symbol, chain: 'robinhood',
+    price_usd: p.ok ? round(p.price, 4) : null, ui_multiplier: p.ok ? round(p.ui_multiplier, 6) : null, price_per_share_usd: p.ok ? round(p.price_per_share, 4) : null,
+    premium_pct: p.ok && ref ? round(robinhoodPremiumPct(p.price, ref.price, p.ui_multiplier), 3) : null,
+    price_age_s: p.ok ? p.age_s : null, status: p.ok ? 'ok' : p.verdict, ...(!p.ok && { reason: p.reason }),
+    source: p.source ?? null, feed: x.robinhood.feed, contracts: x.chains, caveats: ROBINHOOD_CAVEATS,
+  };
+}
+
+export async function equityQuote({ ticker, rpc, now = new Date() }) {
   const t = ticker.toUpperCase();
   const tokens = TOKENIZED[t] || [];
-  const [ref, px] = await Promise.all([referenceQuote(t), tokens.length ? tokenPrices(tokens) : {}]);
-  const status = marketStatus();
+  const [ref, px] = await Promise.all([referenceQuote(t), tokens.length ? allPrices(tokens, { rpc, now }) : {}]);
+  const status = marketStatus(now);
   return {
     ...ref, market_open: status.open, session: status.session,
-    tokenized: tokens.length ? tokens.map((x) => ({ token: x.token, issuer: x.issuer, price_usd: px[x.token]?.price ?? null, premium_pct: px[x.token] ? round((px[x.token].price / ref.price - 1) * 100, 3) : null, price_age_s: px[x.token]?.age_s ?? null, source: px[x.token]?.source ?? null, contracts: x.chains })) : [],
+    tokenized: tokens.map((x) => (isRh(x) ? rhView(x, px[x.token] || {}, ref) : { token: x.token, issuer: x.issuer, price_usd: px[x.token]?.price ?? null, premium_pct: px[x.token] ? round((px[x.token].price / ref.price - 1) * 100, 3) : null, price_age_s: px[x.token]?.age_s ?? null, source: px[x.token]?.source ?? null, contracts: x.chains })),
     ...(tokens.length ? {} : { note: `no verified tokenized version of ${t} in the registry yet` }),
   };
 }
 
-/** Parity Guard: may an agent buy the tokenized version at this price? */
-export async function parityCheck({ ticker, bandPct }) {
+/** Parity Guard: may an agent buy the tokenized version at this price? `rpc`, `reference`, `prices` and `now` are injectable (tests). */
+export async function parityCheck({ ticker, bandPct, rpc, reference = referenceQuote, prices, now = new Date(), onlyToken }) {
   const t = ticker.toUpperCase();
   const band = Number(bandPct ?? process.env.LEEWAY_EQ_PARITY_BAND_PCT ?? 0.5);
-  const tokens = TOKENIZED[t];
+  const all = TOKENIZED[t];
+  const tokens = all && onlyToken ? all.filter((x) => x.token === onlyToken) : all;
   if (!tokens) return { ticker: t, verdict: 'NO_TOKENIZED_VERSION', note: `no verified tokenized version of ${t}; supported: ${Object.keys(TOKENIZED).join(', ')}` };
-  const status = marketStatus();
+  const status = marketStatus(now);
   let ref = null, refErr = null;
-  try { ref = await referenceQuote(t); } catch (e) { refErr = e.message; }
-  const px = await tokenPrices(tokens);
+  try { ref = await reference(t); if (!(ref?.price > 0)) { refErr = `no usable reference price for ${t}`; ref = null; } } catch (e) { refErr = e.message; }
+  const px = await allPrices(tokens, { rpc, now, prices });
   const results = tokens.map((x) => {
     const p = px[x.token];
-    if (!ref) return { token: x.token, issuer: x.issuer, verdict: 'NO_REFERENCE' };
+    const rh = isRh(x);
+    // Robinhood tokens: paused / unverified / no feed price fail closed whatever the reference says
+    if (rh && !p?.ok) return { token: x.token, issuer: x.issuer, chain: 'robinhood', verdict: p?.verdict ?? 'NO_PRICE', reason: p?.reason ?? 'not read', source: p?.source ?? null };
+    if (!ref) return { token: x.token, issuer: x.issuer, verdict: 'NO_REFERENCE', ...(rh && { chain: 'robinhood' }) };
     if (!p) return { token: x.token, issuer: x.issuer, verdict: 'NO_PRICE' };
-    const premium = (p.price / ref.price - 1) * 100;
+    const premium = rh ? robinhoodPremiumPct(p.price, ref.price, p.ui_multiplier) : (p.price / ref.price - 1) * 100;
     const verdict = premium > band ? 'ABOVE_BAND' : premium < -band ? 'BELOW_BAND' : 'WITHIN_BAND';
-    const stale = p.age_s != null && p.age_s > 3600;
+    const stale = !rh && p.age_s != null && p.age_s > 3600;
     return {
-      token: x.token, issuer: x.issuer, price_usd: round(p.price, 4), premium_pct: round(premium, 3), verdict,
+      token: x.token, issuer: x.issuer, ...(rh && { chain: 'robinhood' }), price_usd: round(p.price, 4), premium_pct: round(premium, 3), verdict,
+      ...(rh && { ui_multiplier: round(p.ui_multiplier, 6), price_per_share_usd: round(p.price_per_share, 4), price_age_s: p.age_s }),
       action: verdict === 'ABOVE_BAND' ? 'block buys: paying more than the real share' : verdict === 'BELOW_BAND' ? 'flag: discount may mean a depeg, redemption issue or stale price' : 'ok to buy at this price',
       ...(stale && { stale: true, price_age_s: p.age_s }), source: p.source,
     };
@@ -232,6 +364,7 @@ export async function parityCheck({ ticker, bandPct }) {
     ticker: t, band_pct: band, market_open: status.open, session: status.session,
     reference: ref ? { price: ref.price, kind: status.open ? 'live' : 'last close', source: ref.source, as_of: ref.as_of } : { error: refErr },
     tokens: results,
+    ...(tokens.some(isRh) && { robinhood_note: 'Robinhood tokens: price = Chainlink feed in USD per token; parity = feed / (reference × uiMultiplier) − 1. PAUSED, UNVERIFIED, NO_PRICE (stale or unreadable feed) and NO_REFERENCE fail closed for them.' }),
     ...(!status.open && { note: 'US market closed: the reference is the last regular-session price, while tokens trade 24/7, so gaps can reflect after-hours news. The band is not widened.' }),
   };
 }
@@ -241,8 +374,10 @@ export async function parityCheck({ ticker, bandPct }) {
      market hours (LEEWAY_EQ_MARKET_HOURS_ONLY, default true) · Parity Guard for that exact token
      · per-trade cap (LEEWAY_EQ_MAX_TRADE_USD, default 100 → above needs a human)
      · per-ticker position cap incl. current holdings (LEEWAY_EQ_MAX_POSITION_USD, default 500)
-     · no leverage: only verified 1:1 tokens are on the registry */
-export const SECTORS = { TSLA: 'Consumer discretionary', AAPL: 'Technology', NVDA: 'Technology', SPY: 'Index fund' };
+     · no leverage: only verified 1:1 tokens are on the registry
+   Robinhood Chain tokens fail closed (deny) when paused, unverified, the feed is stale or unreadable, or
+   there is no reference price: the issuer feed is their only price, so no price means no trade. */
+export const SECTORS = { TSLA: 'Consumer discretionary', AAPL: 'Technology', NVDA: 'Technology', MSFT: 'Technology', SPY: 'Index fund' };
 
 export function findTokenized(chain, address) {
   const a = String(address || '').toLowerCase();
@@ -252,11 +387,12 @@ export function findTokenized(chain, address) {
   return null;
 }
 
-export async function equityGuard({ ticker, token, valueUsd, chain, owner, rpc, now = new Date() }) {
+export async function equityGuard({ ticker, token, valueUsd, chain, owner, rpc, now = new Date(), reference, prices }) {
   const t = String(ticker).toUpperCase();
   const list = TOKENIZED[t];
   if (!list) return { ticker: t, decision: 'deny', checks: [{ check: 'registry', status: 'fail', detail: `${t} has no verified 1:1 tokenized version; leveraged or unknown tokens are never allowed` }] };
-  const entry = token ? list.find((x) => x.token.toLowerCase() === String(token).toLowerCase()) : list[0];
+  // no token named: the first verified one with a contract on the requested chain, else the first one
+  const entry = token ? list.find((x) => x.token.toLowerCase() === String(token).toLowerCase()) : (chain && list.find((x) => x.chains[chain])) || list[0];
   if (!entry) return { ticker: t, decision: 'deny', checks: [{ check: 'registry', status: 'fail', detail: `${token} is not a verified tokenized ${t}` }] };
   const env = process.env;
   const hoursOnly = (env.LEEWAY_EQ_MARKET_HOURS_ONLY ?? 'true') !== 'false';
@@ -269,20 +405,23 @@ export async function equityGuard({ ticker, token, valueUsd, chain, owner, rpc, 
   if (ms.open) add('market_hours', 'pass', 'US market is open');
   else add('market_hours', hoursOnly ? 'fail' : 'warn', `US market is ${ms.session}${hoursOnly ? '; equity buys only run in regular hours (LEEWAY_EQ_MARKET_HOURS_ONLY)' : ''}`);
 
-  let price = null;
+  const rh = isRh(entry);
+  let price = null, mult = null;
   try {
-    const p = await parityCheck({ ticker: t });
+    const p = await parityCheck({ ticker: t, rpc, reference, prices, now, onlyToken: entry.token });
     const r = p.tokens.find((x) => x.token === entry.token);
     price = r?.price_usd ?? null;
-    if (!r || r.verdict === 'NO_REFERENCE' || r.verdict === 'NO_PRICE') add('parity', 'warn', 'could not compare with the exchange price');
+    mult = r?.ui_multiplier ?? null;
+    if (rh && (!r || ['NO_REFERENCE', 'NO_PRICE', 'PAUSED', 'UNVERIFIED'].includes(r.verdict))) add('parity', 'fail', `${entry.token} (Robinhood Chain): ${r?.verdict ?? 'NO_PRICE'}${r?.reason ? `: ${r.reason}` : r?.verdict === 'NO_REFERENCE' ? `: no exchange price for ${t} (${p.reference?.error ?? 'unavailable'})` : ''}; fails closed, no price means no trade`);
+    else if (!r || r.verdict === 'NO_REFERENCE' || r.verdict === 'NO_PRICE') add('parity', 'warn', 'could not compare with the exchange price');
     else if (r.verdict === 'ABOVE_BAND') add('parity', 'fail', `${entry.token} trades ${r.premium_pct}% above ${t} (band ${p.band_pct}%): paying more than the real share`);
     else if (r.verdict === 'BELOW_BAND') add('parity', 'warn', `${entry.token} trades ${r.premium_pct}% below ${t}: possible depeg or stale price`);
     else add('parity', 'pass', `${r.premium_pct}% vs ${t}, within ±${p.band_pct}%`);
-  } catch (e) { add('parity', 'warn', `parity check failed: ${e.message}`); }
+  } catch (e) { add('parity', rh ? 'fail' : 'warn', `parity check failed: ${e.message}`); }
 
   add('trade_cap', valueUsd > maxTrade ? 'warn' : 'pass', `$${valueUsd} ${valueUsd > maxTrade ? '>' : '≤'} per-trade cap $${maxTrade}${valueUsd > maxTrade ? ' → needs a human' : ''}`);
 
-  let held = 0;
+  let held = 0, holdings = null;
   if (owner && chain && entry.chains[chain] && rpc) {
     try {
       const pad = owner.toLowerCase().replace('0x', '').padStart(64, '0');
@@ -290,14 +429,17 @@ export async function equityGuard({ ticker, token, valueUsd, chain, owner, rpc, 
         rpc(chain, 'eth_call', [{ to: entry.chains[chain], data: '0x70a08231' + pad }, 'latest']),
         rpc(chain, 'eth_call', [{ to: entry.chains[chain], data: '0x313ce567' }, 'latest']),
       ]);
-      held = price ? (Number(BigInt(bal)) / 10 ** Number(BigInt(dec))) * price : 0;
+      const units = Number(BigInt(bal)) / 10 ** Number(BigInt(dec));
+      // price is per token (for Robinhood: the feed, which already includes uiMultiplier)
+      held = price ? units * price : 0;
+      holdings = { chain, token: entry.token, balance: units, ...(mult && { shares_equivalent: Math.round(units * mult * 1e6) / 1e6, ui_multiplier: mult }), value_usd: Math.round(held * 100) / 100 };
     } catch { /* no holdings data: the trade cap still applies */ }
   }
   const after = Math.round((held + valueUsd) * 100) / 100;
   const unread = chain && !entry.chains[chain] ? `; holdings not read: ${entry.token} has no verified contract on ${chain}` : '';
   add('position_cap', after > maxPosition ? 'fail' : 'pass', `${t} position after trade $${after} (held $${Math.round(held * 100) / 100}) vs cap $${maxPosition}${unread}`);
-  add('leverage', 'pass', `${entry.token} is a 1:1 tokenized share (${entry.issuer}); leveraged products are not on the registry`);
+  add('leverage', 'pass', rh ? `${entry.token} is an unleveraged tokenized share (Robinhood; one token = uiMultiplier ${mult ?? '?'} shares); leveraged products are not on the registry` : `${entry.token} is a 1:1 tokenized share (${entry.issuer}); leveraged products are not on the registry`);
 
   const decision = checks.some((c) => c.status === 'fail') ? 'deny' : checks.some((c) => c.status === 'warn') ? 'needs_approval' : 'allow';
-  return { ticker: t, token: entry.token, sector: SECTORS[t] ?? 'Unknown', value_usd: valueUsd, decision, checks };
+  return { ticker: t, token: entry.token, issuer: entry.issuer, ...(rh && { chain: 'robinhood', contract: entry.chains.robinhood }), sector: SECTORS[t] ?? 'Unknown', value_usd: valueUsd, decision, checks, ...(holdings && { holdings }), ...(rh && { caveats: ROBINHOOD_CAVEATS }) };
 }

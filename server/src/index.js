@@ -27,7 +27,7 @@ import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKey, unlo
 import { handleDecision, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl } from './decisions.js';
 import { enabledChannels } from './notify.js';
 
-const VERSION = '0.7.2';
+const VERSION = '0.7.3';
 const argv = process.argv.slice(2);
 const cmd = argv[0] && !argv[0].startsWith('--') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
 const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] ? argv[i + 1] : def; };

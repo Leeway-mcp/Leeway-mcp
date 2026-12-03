@@ -83,7 +83,7 @@
         <div class="hero__grid" aria-hidden="true"></div>
         <div class="container hero__inner">
           <div class="hero__copy">
-            <div class="hero-token reveal-hero" style="--d:0s" role="group" aria-label="$LEEWAY token"><a class="hero-token__live" href="#token"><i aria-hidden="true"></i><b>$LEEWAY</b> live on Pons</a><span class="hero-token__ca"><em>CA</em><code title="0x5be29ba60b02e87e50c50b7a75b28cba204ab986">0x5be2…b986</code><button class="copy copy--sm hero-token__copy" type="button" data-copy="0x5be29ba60b02e87e50c50b7a75b28cba204ab986" aria-label="Copy the $LEEWAY contract address">Copy</button></span><a class="hero-token__trade" href="https://ponsfamily.com/launchpad/0x5be29ba60b02e87e50c50b7a75b28cba204ab986" target="_blank" rel="noopener">Trade on Pons <span aria-hidden="true">↗</span></a></div>
+            <div class="hero-token reveal-hero" style="--d:0s" role="group" aria-label="$LEEWAY token"><a class="hero-token__live" href="#token"><i aria-hidden="true"></i><b>$LEEWAY</b> live on Pons</a><a class="hero-token__live hero-token__burn" href="#burns"><span aria-hidden="true">🔥</span><b id="heroBurnPct">2.92%</b> burned</a><span class="hero-token__ca"><em>CA</em><code title="0x5be29ba60b02e87e50c50b7a75b28cba204ab986">0x5be2…b986</code><button class="copy copy--sm hero-token__copy" type="button" data-copy="0x5be29ba60b02e87e50c50b7a75b28cba204ab986" aria-label="Copy the $LEEWAY contract address">Copy</button></span><a class="hero-token__trade" href="https://ponsfamily.com/launchpad/0x5be29ba60b02e87e50c50b7a75b28cba204ab986" target="_blank" rel="noopener">Trade on Pons <span aria-hidden="true">↗</span></a></div>
             <p class="hero__eyebrow reveal-hero" style="--d:0.08s">Give your agents leeway, not a private key.</p>
             <h1 class="hero__title reveal-hero" style="--d:0.16s"><span class="w"><span style="animation-delay:0.15s">The</span></span> <span class="w"><span style="animation-delay:0.23s">Future</span></span> <span class="w"><span style="animation-delay:0.31s">of</span></span> <span class="w"><span style="animation-delay:0.39s">the</span></span> <span class="w"><span style="animation-delay:0.47s">Agent</span></span> <span class="w"><span style="animation-delay:0.55s">Economy</span></span> <span class="w"><span style="animation-delay:0.63s">Starts</span></span> <span class="w"><span style="animation-delay:0.71s">Here</span></span></h1>
             <p class="hero__lead reveal-hero" style="--d:0.24s">An open-source MCP server that lets Claude, Cursor and any AI agent read markets, scan risk, simulate and pay, with every spend checked by a policy engine you control.</p>
@@ -245,11 +245,36 @@
         <div class="install__copy reveal">
           <p class="label">[ Developer first ]</p>
           <h2 class="title title--left">Plug into any agent in <span class="fade">30 seconds</span></h2>
-          <p class="sec-sub sec-sub--left">Drop Leeway into your MCP client config. Your agent picks up the tools on its own: no SDK, no glue code.</p>
-          <p class="install__lbl">npm <em>live on <a href="https://www.npmjs.com/package/leeway-mcp" target="_blank" rel="noopener">npmjs.com</a></em></p>
-          <div class="install__cmd">
-            <code>npx -y leeway-mcp</code>
-            <button class="copy" data-copy="npx -y leeway-mcp" aria-label="Copy npm command">Copy</button>
+          <p class="sec-sub sec-sub--left">One click in your MCP client. Your agent picks up the tools on its own: no SDK, no glue code, no keys.</p>
+          <p class="install__lbl">One-click install <em><code>npx -y leeway-mcp</code> · live on <a href="https://www.npmjs.com/package/leeway-mcp" target="_blank" rel="noopener">npmjs.com</a></em></p>
+          <div class="ib" data-install>
+            <div class="ib__tabs" role="tablist" aria-label="Install Leeway in">
+              <button type="button" role="tab" id="ib-t-cursor" aria-controls="ib-p-cursor" aria-selected="true" class="ib__tab is-on" data-ib-tab="cursor">Cursor</button>
+              <button type="button" role="tab" id="ib-t-vscode" aria-controls="ib-p-vscode" aria-selected="false" tabindex="-1" class="ib__tab" data-ib-tab="vscode">VS Code</button>
+              <button type="button" role="tab" id="ib-t-code" aria-controls="ib-p-code" aria-selected="false" tabindex="-1" class="ib__tab" data-ib-tab="code">Claude Code</button>
+              <button type="button" role="tab" id="ib-t-desktop" aria-controls="ib-p-desktop" aria-selected="false" tabindex="-1" class="ib__tab" data-ib-tab="desktop">Claude Desktop</button>
+            </div>
+            <div class="ib__panel is-on" id="ib-p-cursor" role="tabpanel" aria-labelledby="ib-t-cursor" data-ib-panel="cursor">
+              <a class="ib__badge" data-install-link="cursor" href="cursor://anysphere.cursor-deeplink/mcp/install?name=leeway&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9FWEVDVVRJT04iOiJvZmYiLCJMRUVXQVlfREFJTFlfTElNSVRfVVNEIjoiNTAiLCJMRUVXQVlfUEVSX1RYX0xJTUlUX1VTRCI6IjI1In19"><img src="assets/badges/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" width="126" height="28" /></a>
+              <p class="ib__note">Opens Cursor with Leeway filled in: <code>npx -y leeway-mcp</code>, read-only (<code>LEEWAY_EXECUTION=off</code>), $50/day and $25/tx limits ready for when you turn signing on.</p>
+            </div>
+            <div class="ib__panel" id="ib-p-vscode" role="tabpanel" aria-labelledby="ib-t-vscode" data-ib-panel="vscode" hidden>
+              <div class="ib__row">
+                <a class="ib__btn ib__btn--gold" data-install-link="vscode" href="vscode:mcp/install?%7B%22name%22%3A%22leeway%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22leeway-mcp%22%5D%2C%22env%22%3A%7B%22LEEWAY_EXECUTION%22%3A%22off%22%2C%22LEEWAY_DAILY_LIMIT_USD%22%3A%2250%22%2C%22LEEWAY_PER_TX_LIMIT_USD%22%3A%2225%22%7D%7D">Install in VS Code <i>↗</i></a>
+                <a class="ib__btn" data-install-link="vscode-insiders" href="vscode-insiders:mcp/install?%7B%22name%22%3A%22leeway%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22leeway-mcp%22%5D%2C%22env%22%3A%7B%22LEEWAY_EXECUTION%22%3A%22off%22%2C%22LEEWAY_DAILY_LIMIT_USD%22%3A%2250%22%2C%22LEEWAY_PER_TX_LIMIT_USD%22%3A%2225%22%7D%7D">VS Code Insiders <i>↗</i></a>
+              </div>
+              <p class="ib__note">VS Code shows the server first; confirm to add it to your MCP servers. Same read-only defaults as Cursor.</p>
+            </div>
+            <div class="ib__panel" id="ib-p-code" role="tabpanel" aria-labelledby="ib-t-code" data-ib-panel="code" hidden>
+              <div class="ib__cmd"><code>claude mcp add leeway -- npx -y leeway-mcp</code><button type="button" class="ib__copy" data-ib-copy="claude mcp add leeway -- npx -y leeway-mcp" aria-label="Copy Claude Code command">Copy</button></div>
+              <p class="ib__note">Read-only: <code>claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp</code>. Check with <code>claude mcp list</code> or <code>/mcp</code>.</p>
+            </div>
+            <div class="ib__panel" id="ib-p-desktop" role="tabpanel" aria-labelledby="ib-t-desktop" data-ib-panel="desktop" hidden>
+              <div class="ib__row">
+                <span class="ib__btn ib__btn--soon" data-install-link="mcpb" aria-disabled="true">Leeway.mcpb <em>coming with the next release</em></span>
+              </div>
+              <p class="ib__note">A one-click bundle: double-click to install, set limits and Telegram in a form. Until it ships, Settings → Developer → Edit Config and paste the <code>claude_desktop_config.json</code> block on this page.</p>
+            </div>
           </div>
           <p class="install__lbl">From source <em>works today</em></p>
           <div class="install__cmd install__cmd--src">
@@ -511,6 +536,20 @@
             <p class="ca-note">Check the address before you trade. This is the only official contract; the team never DMs first.</p>
           </article>
         </div>
+
+        <div class="burns reveal" id="burns" aria-live="polite">
+          <div class="burns__head">
+            <div>
+              <p class="burns__lbl"><i aria-hidden="true"></i>Burned forever</p>
+              <h3 class="burns__total"><span id="burnTotal">29,227,136</span> <em>$LEEWAY</em></h3>
+              <p class="burns__meta"><b id="burnPct">2.92%</b> of total supply · <b id="burnCount">6</b> burns · sent to <a href="https://robinhoodchain.blockscout.com/address/0x000000000000000000000000000000000000dEaD" target="_blank" rel="noopener">0x…dEaD</a>, an address nobody controls</p>
+            </div>
+            <div class="burns__bar" aria-hidden="true"><span style="--p:2.92%"></span></div>
+          </div>
+          <div class="burns__cols" aria-hidden="true"><span>Burn</span><span>Amount</span><span>Date</span><span>Progress</span><span>Status</span><span>Transaction</span></div>
+          <div class="burns__rows" role="table" aria-label="$LEEWAY burns"></div>
+          <p class="burns__note"><span id="burnUpdated">read from Robinhood Chain</span> · every row links to its transaction · <a href="https://robinhoodchain.blockscout.com/token/0x5be29ba60b02e87e50c50b7a75b28cba204ab986" target="_blank" rel="noopener">Verify on Blockscout ↗</a></p>
+        </div>
       </div>
     </section>
 
@@ -637,7 +676,7 @@
         <div class="ascent-stats reveal">
           <div><b>Phases 3 + 4</b><span>in progress</span></div>
           <div><b id="msDone">0</b><span>of <span id="msTotal">0</span> listed milestones shipped</span></div>
-          <div><b>v0.7.0</b><span><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">latest release · changelog ↗</a></span></div>
+          <div><b>v0.7.2</b><span><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">latest release · changelog ↗</a></span></div>
           <div class="ascent-stats__bar"><span>Milestones checked off below</span><i><em id="msBar" style="--p:0%"></em></i><small id="msPct">0%</small></div>
         </div>
 
@@ -896,5 +935,7 @@
   <script type="module" src="js/scenes.js"></script>
   <script type="module" src="js/playground.js"></script>
   <script type="module" src="js/cursor.js"></script>
+  <script type="module" src="js/burns.js"></script>
+  <script type="module" src="js/install.js"></script>
 </body>
 </html>

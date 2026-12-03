@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+// $LEEWAY burn ledger: every Transfer of the token to the 0x…dEaD address on Robinhood Chain,
+// read from public chain data. Writes site/token/burns.json (the site renders it and refreshes it live).
+// Usage: node community/burns/snapshot.mjs [--out path]
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const RPC = 'https://rpc.mainnet.chain.robinhood.com';
+export const TOKEN = '0x5be29ba60b02e87e50c50b7a75b28cba204ab986';
+export const DEAD = '0x000000000000000000000000000000000000dEaD';
+export const DEPLOY_BLOCK = 129188988;
+const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
+
+async function rpc(method, params, rpcUrl = RPC) {
+  for (let i = 0; i < 5; i++) {
+    const r = await fetch(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+    if (r.status === 429) { await new Promise((ok) => setTimeout(ok, 800 * (i + 1))); continue; }
+    const j = await r.json();
+    if (j.error) throw new Error(`${method}: ${j.error.message}`);
+    return j.result;
+  }
+  throw new Error(`${method}: rate limited`);
+}
+
+/** All burns (Transfer to dEaD), oldest first, with block time. Logs are never pruned on this RPC. */
+export async function readBurns({ rpcUrl = RPC } = {}) {
+  const head = parseInt(await rpc('eth_blockNumber', [], rpcUrl), 16);
+  const logs = await rpc('eth_getLogs', [{ address: TOKEN, fromBlock: '0x' + DEPLOY_BLOCK.toString(16), toBlock: '0x' + head.toString(16), topics: [TRANSFER, null, pad(DEAD)] }], rpcUrl);
+  logs.sort((a, b) => parseInt(a.blockNumber, 16) - parseInt(b.blockNumber, 16) || parseInt(a.logIndex, 16) - parseInt(b.logIndex, 16));
+  const times = {};
+  for (const b of [...new Set(logs.map((l) => l.blockNumber))]) times[b] = parseInt((await rpc('eth_getBlockByNumber', [b, false], rpcUrl)).timestamp, 16);
+  const supply = BigInt(await rpc('eth_call', [{ to: TOKEN, data: '0x18160ddd' }, 'latest'], rpcUrl));
+  let total = 0n;
+  const burns = logs.map((l, i) => { const v = BigInt(l.data); total += v; return { n: i + 1, block: parseInt(l.blockNumber, 16), time: new Date(times[l.blockNumber] * 1000).toISOString(), amount: v.toString(), tx: l.transactionHash, from: '0x' + l.topics[1].slice(26) }; });
+  return {
+    token: TOKEN, chainId: 4663, chain: 'Robinhood Chain', deadAddress: DEAD, headBlock: head,
+    totalSupply: supply.toString(), burned: total.toString(),
+    burnedBps: Number((total * 10000n) / supply), count: burns.length,
+    updatedAt: new Date().toISOString(), burns,
+  };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const i = process.argv.indexOf('--out');
+  const out = i > 0 ? process.argv[i + 1] : path.join(root, 'site/token/burns.json');
+  const d = await readBurns();
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, JSON.stringify(d, null, 2) + '\n');
+  const tok = (w) => (Number(BigInt(w) / 10n ** 14n) / 1e4).toLocaleString('en-US');
+  console.log(`${d.count} burns · ${tok(d.burned)} LEEWAY · ${(d.burnedBps / 100).toFixed(2)}% of supply → ${path.relative(root, out)}`);
+}

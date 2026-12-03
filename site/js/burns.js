@@ -1,0 +1,67 @@
+// $LEEWAY burn ledger: renders site/token/burns.json, then refreshes it live from Robinhood Chain
+// (Transfer logs to 0x…dEaD). Nothing is invented: every row links to its transaction.
+const RPC = 'https://rpc.mainnet.chain.robinhood.com';
+const TOKEN = '0x5be29ba60b02e87e50c50b7a75b28cba204ab986';
+const DEAD = '0x000000000000000000000000000000000000dEaD';
+const DEPLOY = 129188988;
+const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const EXPLORER = 'https://robinhoodchain.blockscout.com';
+const root = document.getElementById('burns');
+
+const tokens = (wei, dp = 4) => {
+  const v = BigInt(wei), whole = v / 10n ** 18n, frac = (v % 10n ** 18n).toString().padStart(18, '0').slice(0, dp);
+  return whole.toLocaleString('en-US') + (dp ? '.' + frac : '');
+};
+const date = (iso) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const short = (h) => h.slice(0, 8) + '…' + h.slice(-4);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function render(d, live) {
+  if (!root || !d) return;
+  const pct = (Number(BigInt(d.burned) * 1000000n / BigInt(d.totalSupply)) / 10000).toFixed(2);
+  root.querySelector('#burnTotal').textContent = tokens(d.burned, 0);
+  root.querySelector('#burnPct').textContent = pct + '%';
+  const hb = document.getElementById('heroBurnPct'); if (hb) hb.textContent = pct + '%';
+  root.querySelector('#burnCount').textContent = d.count;
+  root.querySelector('.burns__bar span').style.setProperty('--p', Math.max(Number(pct), 0.6) + '%');
+  root.querySelector('#burnUpdated').textContent = live ? 'live from Robinhood Chain' : 'snapshot ' + date(d.updatedAt);
+  const rows = [...d.burns].reverse().map((b) => `
+    <div class="burn" role="row">
+      <span class="burn__id" role="cell"><b>BURN</b>#${b.n}</span>
+      <span class="burn__amt" role="cell">${esc(tokens(b.amount))}<small>$LEEWAY</small></span>
+      <span class="burn__date" role="cell">${esc(date(b.time))}</span>
+      <span class="burn__bar" role="cell" aria-label="100% burned"><i></i><small>100% · burned</small></span>
+      <span class="burn__st" role="cell"><i></i>Burned forever</span>
+      <a class="burn__tx" role="cell" href="${EXPLORER}/tx/${esc(b.tx)}" target="_blank" rel="noopener" aria-label="Transaction ${esc(b.tx)}">${esc(short(b.tx))} ↗</a>
+    </div>`).join('');
+  root.querySelector('.burns__rows').innerHTML = rows;
+}
+
+async function rpc(method, params) {
+  const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+  const j = await r.json(); if (j.error) throw new Error(j.error.message); return j.result;
+}
+
+async function live(snap) {
+  const pad = '0x' + DEAD.slice(2).toLowerCase().padStart(64, '0');
+  const logs = await rpc('eth_getLogs', [{ address: TOKEN, fromBlock: '0x' + DEPLOY.toString(16), toBlock: 'latest', topics: [TRANSFER, null, pad] }]);
+  logs.sort((a, b) => parseInt(a.blockNumber, 16) - parseInt(b.blockNumber, 16) || parseInt(a.logIndex, 16) - parseInt(b.logIndex, 16));
+  const known = Object.fromEntries((snap?.burns || []).map((b) => [b.tx + ':' + b.block, b.time]));
+  const supply = BigInt(await rpc('eth_call', [{ to: TOKEN, data: '0x18160ddd' }, 'latest']));
+  let total = 0n; const burns = [];
+  for (const [i, l] of logs.entries()) {
+    const block = parseInt(l.blockNumber, 16);
+    let time = known[l.transactionHash + ':' + block];
+    if (!time) time = new Date(parseInt((await rpc('eth_getBlockByNumber', [l.blockNumber, false])).timestamp, 16) * 1000).toISOString();
+    const v = BigInt(l.data); total += v;
+    burns.push({ n: i + 1, block, time, amount: v.toString(), tx: l.transactionHash });
+  }
+  return { totalSupply: supply.toString(), burned: total.toString(), count: burns.length, updatedAt: new Date().toISOString(), burns };
+}
+
+if (root) {
+  let snap = null;
+  try { const r = await fetch('token/burns.json', { cache: 'no-cache' }); if (r.ok && /json/.test(r.headers.get('content-type') || '')) snap = await r.json(); } catch {}
+  if (snap) render(snap, false);
+  try { const d = await live(snap); if (d.count) render(d, true); } catch { /* keep the snapshot: the live read can fail on rate limits */ }
+}

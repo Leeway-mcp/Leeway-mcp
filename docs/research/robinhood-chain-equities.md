@@ -1,6 +1,6 @@
 # Robinhood Chain stock tokens: research for the equities tools
 
-Status: research only, no equities code changed. Every on-chain fact below was read on 2026-12-03 from
+Status: implemented for TSLA, AAPL, NVDA, MSFT and SPY (see "Implemented" at the end; unreleased). Every on-chain fact below was read on 2026-12-03 from
 Robinhood Chain mainnet (chain id 4663, `0x1237`) via the public RPC `https://rpc.mainnet.chain.robinhood.com`
 with `eth_getCode`, `name()`, `symbol()`, `decimals()`, `totalSupply()` and storage reads.
 
@@ -141,6 +141,39 @@ must be checked (`updatedAt`) before trusting a feed during the session.
    `balanceOfUI`) before valuing a position.
 6. **Execution:** keep `robinhood` out of the default `LEEWAY_EXECUTION_CHAINS`. Note in the docs that the
    chain-level screening can drop a transaction that simulated fine.
+
+## Implemented (unreleased, branch `feat/robinhood-equities`)
+
+- **Registry** (`server/src/equities.js`, `ROBINHOOD_STOCKS`): TSLA, AAPL, NVDA, MSFT, SPY as `RHTSLA` … `RHSPY`, issuer
+  Robinhood, appended to `TOKENIZED` after xStocks / Ondo (so the default token of a ticker does not change; MSFT has only the
+  Robinhood token). Each entry: token address, 18 decimals, beacon `0xe10b…1b00`, feed address, 8 feed decimals, 86400 s heartbeat
+  (from Chainlink's directory). Re-verified on-chain on 2026-12-03 ~21:00 UTC: beacon slot, `symbol()`, `name()`, `decimals()`,
+  `paused()` = false, `oraclePaused()` = false, feed `description()`, `decimals()` and `latestRoundData()`. AMZN, GOOGL, META, MSTR
+  were not added in this round (the script below verifies them; see the diff it printed).
+- **Pricing**: `readRobinhoodToken()` reads the beacon slot, `uiMultiplier()`, `paused()`, `oraclePaused()`, feed `decimals()` and
+  `latestRoundData()` over the public RPC (sequential per token, one retry on HTTP 429). `robinhoodPrice()` is pure and fails closed:
+  `UNVERIFIED` (beacon or feed decimals differ from the registry), `PAUSED` (`paused()` or `oraclePaused()`), `NO_PRICE` (answer ≤ 0,
+  `updatedAt` older than the heartbeat or in the future, unreadable). Max age = heartbeat; `LEEWAY_EQ_FEED_MAX_AGE_S` can only tighten
+  it. The research suggestion of ~15 min during the session was not adopted: the feeds update on 0.5 % deviation, so a quiet feed is
+  hours old during the session (AAPL: 6.5 h on 2026-12-03) while still correct.
+- **Parity** = feed / (reference × uiMultiplier) − 1, reference from the existing Yahoo → Nasdaq path, band `LEEWAY_EQ_PARITY_BAND_PCT`.
+  In `equity_policy_check` / `execute_swap`, PAUSED, UNVERIFIED, NO_PRICE and NO_REFERENCE are a `fail` (deny) for Robinhood tokens;
+  for xStocks / Ondo a missing price is still a `warn` (needs approval), unchanged.
+- **Holdings**: `balanceOf` × feed price (the feed already includes the multiplier), reported with `shares_equivalent` = balance ×
+  uiMultiplier.
+- **Execution**: unchanged opt-in. `execute_swap` finds the token through `findTokenized('robinhood', address)` and applies the guardrails;
+  `robinhood` stays out of the default `LEEWAY_EXECUTION_CHAINS`.
+- **Maintainer script** `server/scripts/robinhood-stocks.mjs` (`npm run robinhood-stocks`): factory events → candidates → on-chain
+  verification (code, beacon, name / symbol / decimals, paused, feed answer and `updatedAt`, reference price, name sanity warning) →
+  diff (`ok`, `add`, `changed`, `fails`, `not_from_factory`, `conflict`). Prints registry lines for review, never writes.
+  First live run (2026-12-03, after the US close): 213 deployments, 32 verified (those whose deployment symbol has a feed), the 5
+  registry entries `ok`, 27 proposed `add` (CLSK, IONQ, ASML, RGTI, RKLB, MSTR, TSM, GME, BABA, EWY, NBIS, USO, AMD, SLV, CRCL, META,
+  CRWV, GOOGL, PLTR, INTC, QQQ, AMZN, ORCL, MU, SNDK, COIN, SPCX). Correction to the section above: SPCX now resolves on Yahoo as
+  "Space Exploration Technologies Corp." with a feed parity of +0.1 %, so it is no longer a private-company case; ANT still is.
+- **Live parity on 2026-12-03 ~21:30 UTC** (after the close, so the reference is the last regular-session price): TSLA −0.169 %,
+  AAPL −0.474 % (feed 6.5 h old), NVDA −0.113 %, MSFT +0.001 %, SPY −0.190 %; all `WITHIN_BAND`.
+- **Tests**: `server/test/robinhood-stocks.js` (offline on `test/fixtures/robinhood-stocks.json`, plus live read-only checks that skip
+  on network failure).
 
 ## Sources
 
