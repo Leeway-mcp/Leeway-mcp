@@ -2,7 +2,7 @@
 
 ## Server
 
-### Unreleased
+### 0.7.3 · Robinhood stocks, one-click installs
 - One-click install: "Add to Cursor" deeplink, VS Code / VS Code Insiders install links and a copyable `claude mcp add leeway -- npx -y leeway-mcp` on the site (index `#install`, docs quick start) and in the README, all read-only by default (`LEEWAY_EXECUTION=off`)
 - Claude Desktop MCP Bundle: `server/mcpb/manifest.json` (MCPB spec 0.3, settings form for signing, chains, limits, allowlist and Telegram, token and chat id stored as sensitive) and `server/scripts/build-mcpb.mjs` (`npm run build:mcpb`), validated and packed with the official `@anthropic-ai/mcpb@2.1.2` CLI. The npm publish workflow attaches `leeway-<version>.mcpb` to each server release
 - `LEEWAY_EXECUTION` also accepts `false` / `0` / `no` as off (what an MCP Bundle boolean sends)
