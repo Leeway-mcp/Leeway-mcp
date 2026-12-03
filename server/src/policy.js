@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { CHAINS } from './data.js';
+const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
@@ -54,7 +55,7 @@ function withLock(fn, lock = logFile + '.lock') {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   for (let i = 0; ; i++) {
     try { fs.closeSync(fs.openSync(lock, 'wx')); break; } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
+      if (!LOCK_BUSY.has(e.code)) throw e; // Windows reports a lock file that is being deleted as EPERM/EBUSY
       try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch { /* raced */ }
       if (i > 500) throw new Error(`ledger is locked: ${lock}`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
