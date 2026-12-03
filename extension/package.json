@@ -1,0 +1,6 @@
+{
+  "name": "leeway-guard",
+  "private": true,
+  "type": "module",
+  "description": "Marks extension/ as ES modules for Node (tests and scripts). Not shipped in the extension package."
+}

@@ -1,25 +1,25 @@
 // Leeway MCP · interactive hero globe
-// Dotted land, fresnel atmosphere, gold gateway nodes you can hover / click,
-// agent-transaction arcs between nodes, drag-to-spin with inertia.
+// Decorative illustration: dotted land, fresnel atmosphere, gold city nodes you can hover / click,
+// arcs between them, drag-to-spin with inertia. No node or arc represents real traffic.
 import * as THREE from 'three';
 
 export const NODES = [
-  { name: 'Dubai', country: 'UAE', lat: 25.2, lon: 55.27, agents: 1842, ms: 31, vol: '412K' },
-  { name: 'London', country: 'United Kingdom', lat: 51.5, lon: -0.12, agents: 2310, ms: 24, vol: '598K' },
-  { name: 'Frankfurt', country: 'Germany', lat: 50.11, lon: 8.68, agents: 1655, ms: 22, vol: '377K' },
-  { name: 'Zug', country: 'Switzerland', lat: 47.17, lon: 8.52, agents: 904, ms: 27, vol: '268K' },
-  { name: 'Lagos', country: 'Nigeria', lat: 6.52, lon: 3.38, agents: 733, ms: 48, vol: '121K' },
-  { name: 'Nairobi', country: 'Kenya', lat: -1.29, lon: 36.82, agents: 418, ms: 52, vol: '74K' },
-  { name: 'Cape Town', country: 'South Africa', lat: -33.92, lon: 18.42, agents: 512, ms: 55, vol: '96K' },
-  { name: 'Mumbai', country: 'India', lat: 19.08, lon: 72.88, agents: 1967, ms: 39, vol: '305K' },
-  { name: 'Singapore', country: 'Singapore', lat: 1.35, lon: 103.82, agents: 2744, ms: 19, vol: '811K' },
-  { name: 'Tokyo', country: 'Japan', lat: 35.68, lon: 139.69, agents: 2128, ms: 21, vol: '642K' },
-  { name: 'Seoul', country: 'South Korea', lat: 37.57, lon: 126.98, agents: 1590, ms: 23, vol: '455K' },
-  { name: 'Sydney', country: 'Australia', lat: -33.87, lon: 151.21, agents: 688, ms: 44, vol: '139K' },
-  { name: 'New York', country: 'United States', lat: 40.71, lon: -74.0, agents: 3105, ms: 18, vol: '1.2M' },
-  { name: 'San Francisco', country: 'United States', lat: 37.77, lon: -122.42, agents: 2876, ms: 17, vol: '987K' },
-  { name: 'São Paulo', country: 'Brazil', lat: -23.55, lon: -46.63, agents: 1021, ms: 41, vol: '188K' },
-  { name: 'Toronto', country: 'Canada', lat: 43.65, lon: -79.38, agents: 977, ms: 26, vol: '204K' },
+  { name: 'Dubai', country: 'UAE', lat: 25.2, lon: 55.27 },
+  { name: 'London', country: 'United Kingdom', lat: 51.5, lon: -0.12 },
+  { name: 'Frankfurt', country: 'Germany', lat: 50.11, lon: 8.68 },
+  { name: 'Zug', country: 'Switzerland', lat: 47.17, lon: 8.52 },
+  { name: 'Lagos', country: 'Nigeria', lat: 6.52, lon: 3.38 },
+  { name: 'Nairobi', country: 'Kenya', lat: -1.29, lon: 36.82 },
+  { name: 'Cape Town', country: 'South Africa', lat: -33.92, lon: 18.42 },
+  { name: 'Mumbai', country: 'India', lat: 19.08, lon: 72.88 },
+  { name: 'Singapore', country: 'Singapore', lat: 1.35, lon: 103.82 },
+  { name: 'Tokyo', country: 'Japan', lat: 35.68, lon: 139.69 },
+  { name: 'Seoul', country: 'South Korea', lat: 37.57, lon: 126.98 },
+  { name: 'Sydney', country: 'Australia', lat: -33.87, lon: 151.21 },
+  { name: 'New York', country: 'United States', lat: 40.71, lon: -74.0 },
+  { name: 'San Francisco', country: 'United States', lat: 37.77, lon: -122.42 },
+  { name: 'São Paulo', country: 'Brazil', lat: -23.55, lon: -46.63 },
+  { name: 'Toronto', country: 'Canada', lat: 43.65, lon: -79.38 },
 ];
 
 // lat/lon → unit vector, matching the land-dot sampling below
@@ -129,7 +129,7 @@ export function initGlobe(canvas, makeStage, { reduced, isMobile, DPR }) {
     const g = new THREE.Group();
     g.position.copy(p);
     g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
-    const spikeH = 0.16 + (n.agents / 3105) * 0.22;
+    const spikeH = 0.2 + ((i * 7) % 5) * 0.04; // varied heights, purely visual
     const spike = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.012, spikeH, 8, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.85, depthWrite: false }));
     spike.position.y = spikeH / 2;
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.04, 16, 16), new THREE.MeshBasicMaterial({ color: 0xfff0c8 }));
@@ -290,11 +290,8 @@ export function initGlobe(canvas, makeStage, { reduced, isMobile, DPR }) {
     if (card.dataset.i !== String(i)) {
       card.dataset.i = i;
       const n = o.data;
-      const live = Math.round(n.agents * (0.9 + Math.random() * 0.2));
       card.innerHTML = `<div class="gc__head"><i></i><b>${n.name}</b><span>${n.country}</span></div>
-        <div class="gc__grid"><div><em>Agents</em><strong>${live.toLocaleString('en-US')}</strong></div>
-        <div><em>Latency</em><strong>${n.ms}ms</strong></div><div><em>24h volume</em><strong>$${n.vol}</strong></div></div>
-        <div class="gc__foot">gateway-${n.name.toLowerCase().replace(/[^a-z]/g, '').slice(0, 6)}.leeway · <span>● healthy</span></div>`;
+        <p class="gc__note">Illustration only: no live gateways yet. A hosted gateway network is a roadmap item (phase 6).</p>`;
     }
     o.g.localToWorld(tmp.copy(o.top));
     tmp.project(camera);

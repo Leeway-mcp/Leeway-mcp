@@ -103,3 +103,4 @@
 }
 @media (prefers-reduced-motion: reduce) { .sea-intro, .sea-log, .sea-legend, .sea-log li { animation: none; } .sea-live i { animation: none; } }
 .no-webgl .sea-hint { display: none; }
+.sea-sim { display: block; margin-top: 6px; font-style: normal; font-family: var(--f-mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: #cfc3a0; }

@@ -261,7 +261,7 @@ The same simulation engine, in front of your own wallet. It intercepts `eth_send
 | 2 · Guardrails | Policy engine, risk scanner, simulation, guarded swaps, docs and playground | ✅ shipped |
 | 3 · Wallets & Payments | Agent wallet, x402 settlement, Telegram / CLI / webhook approvals, HTTP transport, ERC-4337 smart accounts, Leeway Guard | 🟡 in progress: scoped session keys on-chain, audit #1 |
 | 4 · Equity Rails | Tokenized stock quotes, Parity Guard, market hours, equity guardrails | 🟡 in progress: corporate actions, sector caps |
-| 5 · Token generation | Audit #2, fair launch | planned |
+| 5 · Token | $LEEWAY live on Pons (Robinhood Chain), Dec 2026 | ✅ live · next: audit #2 |
 | 6 · Gateway Network | Hosted MCP gateways, Solana | planned |
 | 7 · Agent Economy | Agent-to-agent marketplace, SDKs | vision |
 
@@ -285,4 +285,4 @@ The guard core (`server/src/onchain.js`) is isomorphic: the landing playground a
 
 ## License
 
-[MIT](LICENSE). Not financial advice. Leeway reduces risk but cannot remove it: always read what you sign. `$LWAY` is a concept described on the landing page; no token exists.
+[MIT](LICENSE). Not financial advice. Leeway reduces risk but cannot remove it: always read what you sign. $LEEWAY trades on [Pons](https://ponsfamily.com/launchpad/0x5be29ba60b02e87e50c50b7a75b28cba204ab986) (Robinhood Chain); the only official contract is `0x5be29ba60b02e87e50c50b7a75b28cba204ab986`.

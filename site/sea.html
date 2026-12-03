@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>The Agent Sea | Leeway Live</title>
-  <meta name="description" content="A live view of the agent economy: every ship is an AI agent, every lighthouse is a Leeway policy check." />
+  <title>The Agent Sea | A Leeway simulation</title>
+  <meta name="description" content="A simulation of how Leeway checks AI agent requests: every ship is an agent, every lighthouse is a Leeway policy check. Generated in your browser, not real network traffic." />
   <meta name="theme-color" content="#04050a" />
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -15,8 +15,8 @@
   <script type="importmap">
     { "imports": { "three": "./assets/three.module.js" } }
   </script>
-  <meta property="og:title" content="The Agent Sea | Leeway Live" />
-  <meta property="og:description" content="Every ship is an AI agent. Every lighthouse is a Leeway check." />
+  <meta property="og:title" content="The Agent Sea | A Leeway simulation" />
+  <meta property="og:description" content="A simulation: every ship is an AI agent, every lighthouse is a Leeway check." />
   <meta property="og:type" content="website" />
   <link rel="canonical" href="https://leeway.icu/sea.html" />
   <meta property="og:site_name" content="Leeway" />
@@ -26,8 +26,8 @@
   <meta property="og:image:height" content="640" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:site" content="@Leewayicu" />
-  <meta name="twitter:title" content="The Agent Sea | Leeway Live" />
-  <meta name="twitter:description" content="Every ship is an AI agent. Every lighthouse is a Leeway check." />
+  <meta name="twitter:title" content="The Agent Sea | A Leeway simulation" />
+  <meta name="twitter:description" content="A simulation: every ship is an AI agent, every lighthouse is a Leeway check." />
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
 </head>
 <body class="sea-page">
@@ -39,7 +39,7 @@
   </svg>
 
   <div class="sea-fallback" aria-hidden="true"></div>
-  <canvas id="sea" class="sea-canvas" aria-label="Animated night sea: gold ships are AI agents, lighthouses are Leeway policy checks"></canvas>
+  <canvas id="sea" class="sea-canvas" aria-label="Simulated night sea: gold ships stand for AI agents, lighthouses for Leeway policy checks"></canvas>
   <div class="sea-vignette" aria-hidden="true"></div>
 
   <header class="sea-top">
@@ -47,7 +47,7 @@
       <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true"><use href="#drift" fill="url(#lg1)"/></svg>
       <span>LEEWAY</span>
     </a>
-    <span class="sea-live"><i></i>Live · simulated</span>
+    <span class="sea-live"><i></i>Simulation</span>
     <nav class="sea-nav" aria-label="Sea">
       <a href="index.html">Landing</a>
       <a href="docs.html">Docs</a>
@@ -57,9 +57,9 @@
 
   <main class="sea-hud">
     <section class="sea-intro sg">
-      <p class="sea-eyebrow">[ Leeway Live ]</p>
+      <p class="sea-eyebrow">[ Simulation ]</p>
       <h1>The Agent <span>Sea</span></h1>
-      <p class="sea-sub">Every ship is an AI agent. Every lighthouse is a Leeway check.</p>
+      <p class="sea-sub">Every ship is an AI agent. Every lighthouse is a Leeway check. <em class="sea-sim">Simulated in your browser: not real agents or real traffic.</em></p>
       <div class="sea-stats">
         <div><b id="stAgents">0</b><span>agents at sea</span></div>
         <div><b id="stChecks">0</b><span>checks</span></div>
@@ -72,7 +72,7 @@
     </section>
 
     <aside class="sea-log sg" aria-live="polite">
-      <header><b>Event log</b><span>policy decisions</span></header>
+      <header><b>Event log</b><span>simulated decisions</span></header>
       <ol id="seaLog"></ol>
     </aside>
 
