@@ -9,6 +9,7 @@ import { decide, getApproval, setMeta, callbackTag, LEGACY_ID } from './approval
 import { createHash } from 'node:crypto';
 import { createGrant, createSession, normSessionMerchant, policy } from './policy.js';
 import { numEnv } from './config.js';
+import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -101,8 +102,9 @@ const NO_TAG = 'This button carries no request tag: use the buttons of the lates
 export function handleCallback(q) {
   if (String(q.message?.chat?.id) !== String(chatId)) return 'Not authorised';
   const [op, id, tag, ...rest] = String(q.data).split(':');
-  if (!['ap', 'gr', 'ss', 'dn'].includes(op) || !id || rest.length) return 'Nothing to do';
+  if (!['ap', 'gr', 'ss', 'dn', 'ia', 'id'].includes(op) || !id || rest.length) return 'Nothing to do';
   const by = `telegram:${q.from?.username || q.from?.id}`;
+  if (op === 'ia' || op === 'id') { try { return handleIntentCallback(op, id, tag, by); } catch (e) { return e.message; } }
   const legacy = LEGACY_ID.test(id);
   try {
     if (op === 'ss') {
@@ -137,6 +139,56 @@ export function handleCallback(q) {
   } catch (e) { return e.message; }
 }
 
+/* ---------------- intent mandates ---------------- */
+const short = (a) => esc(a);
+const assetLine = (xs) => xs.map((x) => `${x.symbol ? `${esc(x.symbol)} ` : ''}<code>${esc(x.asset)}</code>`).join(', ');
+/**
+ * The owner's view of a proposed intent mandate: every field of the scope, in full (addresses are never shortened),
+ * what is never waived, and the scope hash the button is bound to. The purpose was written by the agent.
+ */
+export function intentText(i) {
+  const s = i.scope || {};
+  return [
+    `<b>Leeway · intent mandate</b>  <code>${esc(i.id)}</code>`,
+    `Purpose (written by the agent): <i>${esc(s.purpose ?? '')}</i>`,
+    '',
+    `Action: <b>${esc(s.action)}</b> on <b>${esc(s.chain)}</b>`,
+    s.action === 'swap' ? `Sell: ${assetLine(s.assets || [])}` : s.assets?.length ? `Assets that may leave the wallet: ${assetLine(s.assets)}` : 'Assets that may leave the wallet: none',
+    s.buy_assets ? `Buy: ${assetLine(s.buy_assets)}` : null,
+    s.max_slippage_bps != null ? `Max slippage: ${s.max_slippage_bps} bps` : null,
+    s.counterparties ? `${s.action === 'x402' ? 'Merchants' : 'Recipients'}: ${s.counterparties.map((c) => `<code>${short(c)}</code>`).join(', ')}` : null,
+    s.contract ? `Contract: <code>${esc(s.contract)}</code> · methods ${s.methods.map((m) => `<code>${esc(m)}</code>`).join(', ')}` : null,
+    s.allowances ? `Allowances it may grant (exact): ${s.allowances.map((x) => `<code>${esc(x.amount_atomic)}</code> of <code>${esc(x.token)}</code> to <code>${esc(x.spender)}</code>`).join('; ')}` : (s.action === 'contract-call' ? 'Allowances it may grant: none' : null),
+    `Budget: <b>${usd(s.max_total_usd)}</b> in total · at most ${usd(s.max_per_tx_usd)} per transaction · at most ${esc(s.max_transactions)} transactions`,
+    `Valid: ${esc(s.hours)}h from approval`,
+    `Never waived: deny lists, hard cap ${usd(policy.hardCapUsd)}, velocity limits, counterparty budgets, unknown reputation, simulation warnings, authority changes`,
+    `Scope hash: <code>${esc(String(i.scope_hash).slice(0, 16))}</code> · request expires ${esc(String(i.expires_at ?? '').slice(11, 16))} UTC`,
+  ].filter((l) => l != null).join('\n');
+}
+/** Approve (bound to the hash of the scope shown) and Deny. */
+export function intentButtons(i) {
+  return [
+    [{ text: `✅ Approve mandate (${usd(i.scope?.max_total_usd)}, ${i.scope?.hours}h)`, callback_data: `ia:${i.id}:${intentCallbackTag(i.id)}` }],
+    [{ text: '✕ Deny', callback_data: `id:${i.id}` }],
+  ];
+}
+export async function notifyIntent(i) {
+  if (!telegramEnabled) return false;
+  try {
+    const r = await api('sendMessage', { chat_id: chatId, text: intentText(i), parse_mode: 'HTML', reply_markup: { inline_keyboard: intentButtons(i) } });
+    return Boolean(r.ok);
+  } catch { return false; }
+}
+// "ia" approves an intent mandate: the tag in the callback must match the hash of the stored scope (decideIntent
+// checks it under the store lock), so a press only approves the scope its message showed. "id" denies.
+function handleIntentCallback(op, id, tag, by) {
+  if (op === 'id') { const i = decideIntent(id, 'deny', by); return `✕ Denied intent ${i.id}`; }
+  if (!tag) return 'This button carries no scope tag: use the latest intent message, or `leeway-mcp intent approve <id>`';
+  if (!getIntent(id)) return `no intent with id ${id}`;
+  const i = decideIntent(id, 'approve', by, { signer: 'telegram', tag });
+  return `✅ Approved mandate ${i.id}: ${usd(i.scope.max_total_usd)} for ${i.scope.action} on ${i.scope.chain} until ${String(i.valid_until).slice(0, 16).replace('T', ' ')} UTC`;
+}
+
 let polling = false;
 export function startTelegramPolling() {
   if (!telegramEnabled || polling) return;
@@ -151,7 +203,7 @@ export function startTelegramPolling() {
         if (!q) continue;
         const note = handleCallback(q);
         await api('answerCallbackQuery', { callback_query_id: q.id, text: note.slice(0, 200) });
-        if (/^[✅✕]|is already|^no approval/.test(note))await api('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: note.slice(0, 64), callback_data: 'noop' }]] } });
+        if (/^[✅✕]|is already|^no approval|^no intent/.test(note))await api('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: note.slice(0, 64), callback_data: 'noop' }]] } });
       }
       setTimeout(tick, 200);
     } catch { setTimeout(tick, 5000); }

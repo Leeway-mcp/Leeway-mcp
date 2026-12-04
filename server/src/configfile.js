@@ -6,7 +6,7 @@
 //   - related keys follow the environment as a group: if the environment sets any key of a group
 //     (profile / tool list, ledger and state paths, agent key, Telegram), the file's keys of that group
 //     are ignored, so the file cannot add LEEWAY_TOOLS next to an env LEEWAY_PROFILE, for example
-//   - numeric limits (session duration and daily session cap included) become min(environment or default, file); REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
+//   - numeric limits (session duration, daily session cap and intent mandate caps included) become min(environment or default, file); REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
 //     EQ_MARKET_HOURS_ONLY can only be turned on, EXECUTION only off; execution chains and the contract
 //     allowlist are intersected with the environment (or default), the denylist is a union, counterparty
 //     budgets take the lower value per name; a profile or merchant allowlist (narrowing by nature) fills in
@@ -39,7 +39,7 @@ const FORBIDDEN = {
 export const KEY_GROUPS = [
   ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
   ['LEEWAY_OWNER_PUBKEY', 'LEEWAY_OWNER_KEY_FILE'],
-  ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG', 'LEEWAY_GRANTS', 'LEEWAY_APPROVALS', 'LEEWAY_SESSIONS'],
+  ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG', 'LEEWAY_GRANTS', 'LEEWAY_APPROVALS', 'LEEWAY_SESSIONS', 'LEEWAY_INTENTS'],
   ['LEEWAY_AGENT_KEY', 'LEEWAY_AGENT_KEY_FILE'],
   ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID'],
 ];
@@ -51,6 +51,8 @@ const NUM = {
   LEEWAY_EQ_PARITY_BAND_PCT: 0.5, LEEWAY_EQ_FEED_MAX_AGE_S: Infinity,
   // budget sessions widen what passes without a prompt, so an untrusted file may only lower them
   LEEWAY_SESSION_MAX_HOURS: 24, LEEWAY_SESSION_DAILY_CAP_USD: null, LEEWAY_TELEGRAM_SESSION_USD: 2, LEEWAY_TELEGRAM_SESSION_HOURS: 4,
+  // intent mandates widen what passes without a prompt too: an untrusted file may only shorten or shrink them
+  LEEWAY_INTENT_MAX_HOURS: 24, LEEWAY_INTENT_MAX_USD: null,
 };
 // LEEWAY_SESSION_HTTP_LOOPBACK (plain-http sessions) and LEEWAY_SESSION_TEMPLATES (preset budgets) only widen:
 // they fall through to "ignored" below, so only the client config env or a trusted file can set them

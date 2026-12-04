@@ -33,7 +33,7 @@
 
 | | For | What it is |
 |---|---|---|
-| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 26 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks and a policy-gated wallet. [`server/`](server/) |
+| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 29 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks and a policy-gated wallet. [`server/`](server/) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
 ## Why
@@ -56,7 +56,7 @@ AI agents are turning into economic actors. They buy data, call paid APIs and so
 
 ## Install
 
-One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts with the **`readonly` profile** (`LEEWAY_PROFILE=readonly`: the 17 read-only tools, none can sign; `LEEWAY_EXECUTION=off`; $50/day and $25/tx limits ready for when you turn signing on). Widen it later with a [profile](#tool-profiles) or the [setup wizard](#setup-wizard).
+One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts with the **`readonly` profile** (`LEEWAY_PROFILE=readonly`: the 19 read-only tools, none can sign; `LEEWAY_EXECUTION=off`; $50/day and $25/tx limits ready for when you turn signing on). Widen it later with a [profile](#tool-profiles) or the [setup wizard](#setup-wizard).
 
 <p>
   <a href="https://cursor.com/install-mcp?name=leeway&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9QUk9GSUxFIjoicmVhZG9ubHkiLCJMRUVXQVlfRVhFQ1VUSU9OIjoib2ZmIiwiTEVFV0FZX0RBSUxZX0xJTUlUX1VTRCI6IjUwIiwiTEVFV0FZX1BFUl9UWF9MSU1JVF9VU0QiOiIyNSJ9fQ=="><img src=".github/assets/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" height="32" /></a>
@@ -78,9 +78,9 @@ _New in the next release._ Every tool an agent can see costs context and is atta
 
 | `LEEWAY_PROFILE` | Tools | What the agent can do |
 |---|---|---|
-| `readonly` | 17 | The 13 read-only tools plus the 4 equity tools. Nothing can sign. Used by the one-click installs |
-| `payments` | 22 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`. Pays x402 merchants within policy; cannot send, swap or revoke |
-| `full` (default) | 26 | Everything, as before profiles existed |
+| `readonly` | 19 | The 15 read-only tools plus the 4 equity tools. Nothing can sign. Used by the one-click installs |
+| `payments` | 25 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`, `propose_intent`. Pays x402 merchants within policy; cannot send, swap or revoke |
+| `full` (default) | 29 | Everything, as before profiles existed |
 
 `LEEWAY_TOOLS=get_price,scan_token,simulate_tx` exposes an explicit list instead (it replaces the profile). An unknown profile or tool name stops the server with a message naming it: it never falls back to all tools. Profiles only hide tools; limits, strict contract calls, the owner key and velocity limits apply as before. `doctor` shows the active profile.
 
@@ -191,6 +191,19 @@ node server/src/index.js session templates                                      
 - **What it waives, what it doesn't.** A session only turns "needs approval" into "allow". Like a grant, it waives the per-transaction limit, the remaining daily budget, the owner-approval rule and counterparty budgets, so the owner's session budgets come on top of the daily limit; everything spent under sessions in one UTC day is capped by `LEEWAY_SESSION_DAILY_CAP_USD` (default: the daily limit). It never overrides a deny and never waives a velocity limit or unknown reputation. Payments above its per-payment cap or remaining budget, to other merchants, or after it expired or ended take the normal approval flow. Micro-payments the policy already allows are not charged to a session.
 - **Owner only, and auditable.** The agent can read sessions (`list_sessions`, `spending_report`, the dashboard) but no tool can start, extend or end one. With an owner key, sessions must be signed (passphrase on a terminal, or the Telegram owner chat). Every payment is recorded in the hash-chained ledger with its session id, in-flight payments are reserved under the cross-process ledger lock so parallel calls cannot overspend, and ending a session is recorded in the ledger too; a running server remembers every session it saw ended, and stops all sessions if the ledger's chain breaks or the ledger goes backwards (truncated or rebuilt; `doctor` and `list_sessions` flag it). Budgets are capped by `LEEWAY_GRANT_MAX_USD`, durations by `LEEWAY_SESSION_MAX_HOURS` (24).
 
+### Intent mandates
+
+_New in the next release._ Budget sessions cover x402; an **intent mandate** closes the approval gap for any action, as precisely as the agent can describe it. The agent proposes one intent with `propose_intent`: the action (`swap`, `transfer`, `x402` or `contract-call`), chain, assets, recipients or merchant hosts or a contract with method pins, exact allowance pins, max slippage for swaps, a total and a per-transaction USD budget, a validity window, a maximum number of transactions and a purpose. The owner approves it once, in Telegram (the message shows the whole scope and the button is bound to its hash) or with the CLI:
+
+```bash
+node server/src/index.js intent list
+node server/src/index.js intent show M3F2A9C41D07B6E58      # the exact scope
+node server/src/index.js intent approve M3F2A9C41D07B6E58   # owner passphrase with an owner key
+node server/src/index.js intent end M3F2A9C41D07B6E58
+```
+
+From then on, a transaction that would need approval passes without one only if it matches the active mandate **exactly**: chain, asset, recipient or merchant, contract and method, allowance (token, spender and amount), slippage, per-transaction cap, remaining budget, transactions left and validity (`approved_by: "mandate:<id>"`). Anything outside it takes the normal approval flow, and `mandate_refused` says why. A mandate never overrides a deny, the hard cap, velocity limits, counterparty budgets or unknown reputation, never covers authority changes, simulation warnings or tokenized-stock buys, and is charged only when no grant or session covers the spend, so nothing counts twice. Approvals, uses and ends are hash-chained ledger entries (`mandate_created`, `mandate_used`, `mandate_ended`), the remaining budget is summed from the ledger, and a ledger that went backwards stops every mandate. Caps: `LEEWAY_INTENT_MAX_USD` (default: the daily limit) and `LEEWAY_INTENT_MAX_HOURS` (24). Details and a comparison with AP2, ERC-7715 and Coinbase Spend Permissions: [docs/INTENTS.md](docs/INTENTS.md).
+
 ## See it
 
 | Leeway Guard blocks a drainer approval | The live playground runs the same engine |
@@ -202,7 +215,7 @@ node server/src/index.js session templates                                      
 ## Tools
 
 <details>
-<summary><b>Read-only (13)</b>: market, risk, simulation, policy, sessions</summary>
+<summary><b>Read-only (15)</b>: market, risk, simulation, policy, sessions, intents</summary>
 
 | Tool | What it does |
 |---|---|
@@ -218,6 +231,8 @@ node server/src/index.js session templates                                      
 | `x402_quote` | Payment options of an HTTP 402 resource (x402 v1 body or v2 `PAYMENT-REQUIRED` header), with the policy decision. Never pays |
 | `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active spend grants and budget sessions, active limits |
 | `list_sessions` | x402 budget sessions the owner started: merchants, budget used and left, per-payment cap, payments, expiry, plus the templates. Read-only: the agent cannot start, extend or end a session |
+| `list_intents` | Intent mandates: pending, active and recent, with the exact scope, spent and remaining USD and transactions left. Read-only |
+| `intent_status` | One intent request or mandate and its status (pending, active, used_up, expired, ended, unsigned, unrecorded). Read-only |
 | `verify_ledger` | Recomputes the ledger's hash chain; reports the first edited, removed or inserted entry |
 </details>
 
@@ -235,7 +250,7 @@ node server/src/index.js session templates                                      
 </details>
 
 <details>
-<summary><b>Execution and approvals (9)</b>: the only tools that move funds</summary>
+<summary><b>Execution and approvals (10)</b>: the only tools that move funds, plus approval, grant and intent requests</summary>
 
 | Tool | What it does |
 |---|---|
@@ -248,6 +263,7 @@ node server/src/index.js session templates                                      
 | `approval_status` | Pending, approved, denied or expired |
 | `list_approvals` | Recent approval requests |
 | `list_grants` | Spend grants the owner created: active and recently expired, with scope, spent and remaining USD. Read-only: the agent cannot create or extend a grant |
+| `propose_intent` | Asks the owner to approve one scoped intent as a mandate ([intent mandates](#intent-mandates)). Creates a pending request only; signs and approves nothing |
 </details>
 
 Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia. Data: PublicNode RPC (Robinhood's own public RPC for Robinhood Chain), GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
@@ -259,7 +275,7 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robin
 ```bash
 node server/src/index.js doctor
 #   ✓ config file          ~/.leeway-mcp/config.env · untrusted: can only tighten · 5 settings applied
-#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 17 tools · read-only: no tool can sign
+#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 19 tools · read-only: no tool can sign
 #   ✓ policy limits        daily $50.00 · per-tx $25.00 · hard cap $500.00 · micro $1.00
 #   ✓ execution            base-sepolia (testnet only)
 #   ✓ rpc base-sepolia     chainId 84532 · 210 ms
@@ -323,6 +339,9 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_GRANT_MAX_HOURS` | `24` | Longest grant the owner can create (at most 720) |
 | `LEEWAY_GRANT_MAX_USD` | daily limit | Largest grant total (never above the hard cap) |
 | `LEEWAY_SESSIONS` | `sessions.json` next to the ledger log | x402 budget session store (budgets capped by `LEEWAY_GRANT_MAX_USD`) |
+| `LEEWAY_INTENTS` | `intents.json` next to the ledger log | Intent requests and mandates (see [docs/INTENTS.md](docs/INTENTS.md)) |
+| `LEEWAY_INTENT_MAX_HOURS` | `24` | Longest intent mandate validity (at most 720) |
+| `LEEWAY_INTENT_MAX_USD` | daily limit | Largest total one intent mandate may cover (never above the hard cap) |
 | `LEEWAY_SESSION_MAX_HOURS` | `24` | Longest budget session the owner can start (at most 720) |
 | `LEEWAY_SESSION_DAILY_CAP_USD` | daily limit | Most that all budget sessions together may spend per UTC day |
 | `LEEWAY_SESSION_HTTP_LOOPBACK` | `off` | `on` lets sessions cover plain `http://` merchants on localhost / 127.x (local development only) |
