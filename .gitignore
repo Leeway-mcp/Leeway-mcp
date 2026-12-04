@@ -22,6 +22,8 @@ community/quests/data/
 community/bounties/data/
 # holders chat: Telegram ids, wallets, invite links: private, never commit
 community/holders/data/
+# radar bot data (Telegram ids, payment codes, subscription ledger, queued alert text): private, never commit
+community/radar-bot/data/
 
 # Rendered media stays local (heavy); sources, posters, gifs and copy are tracked
 docs/twitter/creatives/**/*.mp4

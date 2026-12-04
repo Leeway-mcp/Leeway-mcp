@@ -1,0 +1,21 @@
+{
+  "_comment": "Radar bot plans. priceTokens is a whole number of $LEEWAY per period, burned to 0x...dEaD. null = not on sale yet: the bot says 'launching soon' and accepts no payment. Only the owner sets prices. See docs/RADAR_BOT.md.",
+  "currency": "LEEWAY",
+  "plans": [
+    { "id": "month", "name": "Radar, 30 days", "periodDays": 30, "priceTokens": null, "maxPeriodsPerPayment": 12 },
+    { "id": "year", "name": "Radar, 365 days", "periodDays": 365, "priceTokens": null, "maxPeriodsPerPayment": 2 }
+  ],
+  "usdEstimate": {
+    "enabled": false,
+    "_why": "No reliable on-chain USD price for $LEEWAY on Robinhood Chain: it trades on the Pons launchpad (a single thin pool whose spot price can be moved within one block). The bot shows no USD estimate until a manipulation-resistant source (e.g. a TWAP oracle) exists."
+  },
+  "alternatives": [
+    { "id": "usdc", "status": "planned", "note": "Paying in USDC is planned so that nobody needs the token to use the hosted bot. Not built in v1. USDC payments are not used to buy back $LEEWAY." }
+  ],
+  "payment": {
+    "codeTtlHours": 24,
+    "claimGraceDays": 7,
+    "minConfirmations": 20,
+    "maxTxAgeDays": 7
+  }
+}
