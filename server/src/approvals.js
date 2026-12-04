@@ -191,6 +191,20 @@ export function consume(id, params, agentId = null) {
   });
 }
 
+/**
+ * Firewall proxy only: the id of an approved, unused, unexpired approval of a `proxy*` kind whose stored parameter
+ * hash equals these exact params (the oldest first), or null. Lets a client that cannot attach an approval id
+ * resend the identical request after the owner approved it. It grants nothing by itself: the id still goes through
+ * consume() (hash, single use in the ledger, owner signature, use-by window).
+ */
+export function approvedFor(params) {
+  const h = hashParams(params);
+  const hit = read().items.map(refresh)
+    .filter((a) => a && a.status === 'approved' && !a.used && !usedHere.has(a.id) && a.paramsHash === h && String(a.kind ?? '').startsWith('proxy') && !approvalUsedInLedger(a.id))
+    .sort((x, y) => Date.parse(x.createdAt) - Date.parse(y.createdAt))[0];
+  return hit?.id ?? null;
+}
+
 export function setMeta(id, meta) {
   locked(() => {
     const db = read();

@@ -52,7 +52,7 @@ function settle(results, calls, pulls) {
   const pulled = pulls > 0 && failedAt >= pulls;
   return { ok: false, out: { step: failedAt < pulls ? 'pull' : 'payment', results, ...(pulled && { pulled_unspent: true }), note: pulled ? 'EOA mode is not atomic: the USDC was pulled from the owner wallet but the payment did not confirm. It is in the agent wallet; nothing was paid' : 'the pull did not confirm: nothing was paid' } };
 }
-const howToApprove = (id) => [
+export const howToApprove = (id) => [
   telegramEnabled ? 'tap Approve in the Telegram message' : null,
   webhookEnabled() ? 'use the approval notification (webhook)' : null,
   `run \`npx leeway-mcp approve ${id}\``,
@@ -91,6 +91,23 @@ export async function accountRefusal(ctx, chain, from, to, data = '0x') {
   const [target, valueOk] = (await accountTargets(ctx, chain, from)).get(lc(to)) ?? [];
   if (!target || (valueOk && lc(data || '0x') === '0x')) return null;
   return `refused: the call targets ${target}. Account management (owners, upgrades, re-entering the account, its gas deposit) is never signed by the agent; the owner does this directly`;
+}
+
+/**
+ * Firewall proxy (firewall.js): why a call from someone else's account `from` is refused outright, or null. The
+ * sending account itself (calldata to it is account management: owners, upgrades, EIP-7702 delegated code) and,
+ * when `from` has code (a smart account or a delegated EOA), the ERC-4337 EntryPoints holding its gas deposit.
+ * Plain value transfers to itself pass.
+ */
+export async function foreignAccountRefusal(ctx, chain, from, to, data = '0x') {
+  if (lc(data || '0x') === '0x') return null;
+  if (lc(to) === lc(from)) return 'refused: the call targets the sending account itself. Account management (owners, upgrades, delegated code, batched self-calls) does not go through the firewall; the owner does this directly';
+  if (ENTRYPOINTS.includes(lc(to))) {
+    const code = await ctx.rpc(chain, 'eth_getCode', [from, 'latest']).catch(() => null);
+    // fail closed: a sender whose code cannot be read is treated as a smart account
+    if (code !== '0x') return 'refused: the call targets the ERC-4337 EntryPoint (holds the account\'s gas deposit); the owner does this directly';
+  }
+  return null;
 }
 
 // A broadcast that threw may still have reached the network: the approval stays used, the claim is released.
@@ -135,7 +152,7 @@ export function assertAgentChain(ctx, chain) {
 // `intent`: what the executor verified about this action (intents.js txFact, or the swap / x402 facts), so an intent
 // mandate the owner approved can stand in for the approval when it covers the action exactly. Never with on-chain
 // limits routing (a spend the on-chain permission does not cover goes to the owner, as for grants and sessions).
-async function gate({ kind, params, summary, valueUsd, policy, verdict, approvalId, details = {}, grantable = false, sessionHost = null, meta = {}, intent = null, agent = null }) {
+export async function gate({ kind, params, summary, valueUsd, policy, verdict, approvalId, details = {}, grantable = false, sessionHost = null, meta = {}, intent = null, agent = null, next = null }) {
   // multi-agent mode: the agent is part of the approved parameters (the owner's signature covers it), so an approval
   // is only ever usable by the agent that asked for it. agent.id labels ledger entries (radar events included);
   // agent.bindId binds approvals, grants, sessions and intent mandates to that one agent.
@@ -183,7 +200,39 @@ async function gate({ kind, params, summary, valueUsd, policy, verdict, approval
   const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable, sessionHost: kind === 'x402' ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null });
   recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, counterparty: policy.counterparty || '', expiresAt: a.expires_at });
   const notified = await notifyApproval({ ...a, details });
+  if (next) return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, ...(mandateRefused.length && { mandate_refused: mandateRefused }), notified_via: notified, next: next(a.id) } };
   return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, ...(mandateRefused.length && { mandate_refused: mandateRefused }), notified_via: notified, next: `Ask the owner to approve (${howToApprove(a.id)}), then call this tool again with the same arguments and approval_id: "${a.id}". Do not retry without it.${repDown ? ' The reputation service was unavailable: alternatively retry in a minute without approval_id.' : ''}` } };
+}
+
+/**
+ * The shared transaction gate for the firewall proxy (firewall.js; the request is forwarded to the upstream afterwards):
+ * simulate on live state, strict contract calls, policy, approval or reservation. `calls` run in order in one simulated
+ * block (the last one is the main call); every call's calldata goes through the strict contract-call check. The
+ * simulation counts value leaving every account of the wrapper chain (D-1) and contractCallCheck holds the calls an
+ * allowlisted account makes to the strict rule (D-3), exactly as for send_transaction. `agent` (multi-agent mode, or a
+ * label) binds the approval and labels the ledger entries. Nothing here signs or sends. Intent mandates never cover
+ * firewall traffic (they are matched against the agent wallet's own executors).
+ * @returns {Promise<{ok: true, sim: object, policy: object, g: object} | {ok: false, out: object}>} `g.claim` / `g.grant`
+ *   must be settled by the caller: record() after the spend, releaseClaim() when nothing was spent
+ */
+export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, params, grantable = false, summaryOf, next, agent = ctx?.agent ?? null }) {
+  const main = calls[calls.length - 1], pre = calls.slice(0, -1);
+  const sim = await simulateTx(ctx, { chain, from, to: main.to, data: main.data, valueWei: main.valueWei, preCalls: pre });
+  // fail closed: a transaction that could not be simulated is never signed
+  if (sim.status === 'unavailable') return { ok: false, out: { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim } };
+  if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { ok: false, out: { status: 'blocked', reason: sim.verdict, simulation: sim } };
+  // strict contract calls: calldata to a contract that is not allowlisted needs a human whatever its USD value
+  // (enforced here as well, whatever the simulation context did); no spend grant covers it
+  const stricts = [...new Set((await Promise.all(calls.map((c) => contractCallCheck(chain, c.to, c.data, { from, rpc: ctx.rpc })))).filter(Boolean))];
+  let policy = sim.policy;
+  if (stricts.length && policy.decision !== 'deny') {
+    const { grant, coveredReasons, ...rest } = policy;
+    policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => !stricts.includes(r)), ...stricts] };
+  }
+  const meta = { tool: 'tx', chain, ...(lc(main.data || '0x').length >= 10 && { method: lc(main.data).slice(0, 10), to: lc(main.to) }) };
+  const g = await gate({ kind, params, summary: summaryOf(sim), valueUsd: sim.value_out_usd, policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable, next, meta, agent });
+  if (!g.ok) return { ok: false, out: { ...g.out, simulation: sim } };
+  return { ok: true, sim, policy, g };
 }
 
 /** send_transaction: any call or transfer from the agent (EOA or smart account). */

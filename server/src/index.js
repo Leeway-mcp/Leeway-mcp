@@ -3,6 +3,8 @@
 //
 //   leeway-mcp                       MCP over stdio (Claude Desktop, Cursor, Claude Code…)
 //   leeway-mcp http [--port 3333]    MCP over Streamable HTTP for remote agents
+//   leeway-mcp proxy --upstream <rpc-url> [--port 8545] [--chain base] [--host 127.0.0.1]
+//                                    Leeway Firewall: a JSON-RPC proxy that runs the policy in front of any wallet
 //   leeway-mcp init-wallet           create the agent hot wallet
 //   leeway-mcp approvals             list approval requests
 //   leeway-mcp approve <id> | deny <id>
@@ -267,12 +269,23 @@ switch (cmd) {
   }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | doctor | onchain-limits <command>]');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | doctor | onchain-limits <command>]');
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict)');
     break;
   case 'http':
     await serveHttp();
     break;
+  case 'proxy':
+  case 'firewall': {
+    // Leeway Firewall (firewall.js): never holds a key, only forwards or refuses
+    const { proxySettings, startProxy } = await import('./firewall.js');
+    const s = proxySettings(process.env, { upstream: opt('upstream'), host: opt('host'), port: opt('port'), chain: opt('chain') });
+    if (s.errors.length) { console.error(`[leeway-firewall] refusing to start:\n  ${s.errors.join('\n  ')}`); process.exit(1); }
+    try { await startProxy(s, { version: VERSION }); } catch (e) { console.error(`[leeway-firewall] refusing to start: ${e.message}`); process.exit(1); }
+    startTelegramPolling();
+    if (!ownerKeyConfigured()) console.error('[leeway-firewall] warning: no owner key. Any process running as this OS user can approve through the CLI or the approvals file. Run `leeway-mcp owner-key init`.');
+    break;
+  }
   default: {
     // multi-agent mode: this stdio process is one registered agent (LEEWAY_AGENT_ID), with its own tools and limits
     let agent;

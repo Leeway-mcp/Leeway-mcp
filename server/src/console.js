@@ -17,6 +17,7 @@ import { loaded as configLoaded } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource } from './agents.js';
+import { proxySettings, probeProxy, showUrl } from './firewall.js';
 
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 // A token shorter than 16 characters is masked entirely: four characters of a short secret are too much of it.
@@ -282,8 +283,25 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else if (ownerT.length < 16) bad('owner token', `LEEWAY_ADMIN_TOKEN ${mask(ownerT)} is shorter than 16 chars: \`leeway-mcp http\` refuses to start`, 'use a long random token: LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24)');
   else ok('owner console', `http://${open ? '127.0.0.1' : h}:${prt}/dashboard?token=<LEEWAY_ADMIN_TOKEN> · token ${mask(ownerT)}`);
 
+  // Leeway Firewall (`leeway-mcp proxy`): settings from the environment, and whether one answers on its port
+  const fw = proxySettings(env);
+  const fwSet = Object.keys(env).some((k) => k.startsWith('LEEWAY_PROXY_') && String(env[k] ?? '').trim() !== '');
+  const fwLive = fw.port ? await probeProxy(fw.host, fw.port) : null;
+  if (!fwSet && !fwLive) ok('firewall proxy', 'not configured · `leeway-mcp proxy --upstream <rpc-url>` puts this policy in front of any wallet or agent framework');
+  else {
+    // without LEEWAY_PROXY_UPSTREAM the proxy may still run with --upstream: only the other problems count here
+    const errs = fw.errors.filter((e) => !(e.startsWith('no upstream') && !env.LEEWAY_PROXY_UPSTREAM));
+    for (const e of errs) bad('firewall proxy', e, 'fix the LEEWAY_PROXY_* setting: `leeway-mcp proxy` refuses to start until then');
+    const detail = `upstream ${fw.upstream ? showUrl(fw.upstream) : '(--upstream flag)'} · bind ${fw.host}:${fw.port ?? '?'} · auth ${fw.tokens.length ? `${fw.tokens.length} token(s): ${fw.tokens.map((t) => `${t.name} ${mask(t.token)}`).join(', ')}` : 'none (loopback only)'} · personal_sign ${fw.personalSign} · typed data ${fw.typedData}`;
+    const live = fwLive?.name === 'leeway-firewall' ? `running: chain ${fwLive.chain} (${fwLive.chain_id})${fwLive.ok ? '' : ', starting'}` : fwLive?.other ? `something else answers on ${fw.host}:${fw.port} (HTTP ${fwLive.status})` : 'not running';
+    if (fwLive?.other) warn('firewall proxy', `${detail} · ${live}`, 'choose a free port with LEEWAY_PROXY_PORT or --port');
+    else if (!errs.length) ok('firewall proxy', `${detail} · ${live}`);
+    for (const w of fw.warnings) warn('firewall proxy', w, 'use an https upstream');
+    if (fwLive?.chain && CHAINS[fwLive.chain] && !CHAINS[fwLive.chain].testnet) warn('firewall proxy', `guards a MAINNET (${fwLive.chain}): real funds move through it`, 'prove your limits on a testnet first');
+  }
+
   // print, scrubbing any secret that slipped into an error message
-  const secrets = [tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL].filter((s) => s && s.length >= 8);
+  const secrets = [...fw.tokens.map((t) => t.token), env.LEEWAY_PROXY_UPSTREAM, tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL].filter((s) => s && s.length >= 8);
   const scrub = (s) => redactUrls(secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s)));
   out(`Leeway doctor${version ? ` · v${version}` : ''}`);
   for (const [mark, label, detail, fix] of rows) {

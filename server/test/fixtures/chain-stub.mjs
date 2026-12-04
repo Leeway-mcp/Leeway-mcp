@@ -93,6 +93,15 @@ function exec(from, to, data, value = 0n, depth = 0) {
     }
     if (sel === '0x0f0f3f24') logs.push(log(SMART, [T.ADD_OWNER, word(1)], viem.encodeAbiParameters([{ type: 'bytes' }], ['0x' + w(a, 0)])));
   }
+  // STUB_ACCOUNT_EXEC=1: an account in STUB_ACCOUNTS executes what it is told (msg.sender = the account) and its
+  // transfers are traced; off by default (the account suites assert on calls whose transfers are not modelled)
+  if (process.env.STUB_ACCOUNT_EXEC === '1' && STUB_ACCOUNTS.includes(to) && to !== SMART) {
+    if (sel === '0xb61d27f6') { const [t, v, d] = viem.decodeAbiParameters([{ type: 'address' }, { type: 'uint256' }, { type: 'bytes' }], '0x' + a); logs.push(...exec(to, t, d, v, depth + 1)); }
+    if (sel === '0x34fcd5be') {
+      const [calls] = viem.decodeAbiParameters([{ type: 'tuple[]', components: [{ name: 'target', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }] }], '0x' + a);
+      for (const c of calls) logs.push(...exec(to, c.target, c.data, c.value, depth + 1));
+    }
+  }
   if (to === A.KROUTER && sel === '0xe21fd0e9') { // mock aggregator router: sellToken, amountIn, buyToken, amountOut
     const sell = addrW(w(a, 0)), amtIn = big(w(a, 1)), buy = addrW(w(a, 2)), amtOut = big(w(a, 3));
     if (sell !== '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee') logs.push(log(sell, [T.TRANSFER, from, to], word(amtIn)));

@@ -13,6 +13,10 @@
 //     allowlist are intersected with the environment (or default), the denylist is a union, counterparty
 //     budgets take the lower value per name; a profile or merchant allowlist (narrowing by nature) fills in
 //   - LEEWAY_POLICY_FILE is environment-only (ignored here, trusted file or not): see ENV_ONLY
+//   - Leeway Firewall (`leeway-mcp proxy`): LEEWAY_PROXY_PERSONAL_SIGN and LEEWAY_PROXY_TYPED_DATA can only move
+//     from approve to refuse; LEEWAY_PROXY_PORT and LEEWAY_PROXY_CHAIN fill in (a chain only adds a constraint: the
+//     upstream must serve it); the upstream URL, tokens, bind host and allowed browser origins are env-only (even in a
+//     trusted file, like the agent registry and the policy file path)
 //   - everything else (approval channels, tokens, bind host, webhooks, state and key paths, bundler
 //     URLs, unknown keys) is ignored and reported by `doctor`
 // A TRUSTED file may also widen and set those keys (env still wins). Trusted means, on POSIX only: owned
@@ -94,7 +98,18 @@ const UNION = ['LEEWAY_RADAR_PAUSE_ON', 'LEEWAY_RADAR_QUIET_HOURS_UTC'];
 // they fall through to "ignored" below, so only the client config env or a trusted file can set them
 const OFF_WORDS = ['off', 'false', '0', 'no'];
 const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on' };
-const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR']; // unset = widest, so any value narrows (the digest only adds a message)
+const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_CHAIN']; // unset = widest (or neutral), so any value narrows (the radar digest only adds a message)
+// Firewall signature modes, strictest first: an untrusted file may only move toward the front
+const TIGHT_ENUM = { LEEWAY_PROXY_PERSONAL_SIGN: ['refuse', 'approve'], LEEWAY_PROXY_TYPED_DATA: ['refuse', 'approve'] };
+// Firewall keys that point the proxy somewhere, open it up or authenticate clients: environment only, like the
+// agent registry and the policy file path (one table, ENV_ONLY above)
+Object.assign(ENV_ONLY, {
+  LEEWAY_PROXY_UPSTREAM: 'the firewall upstream decides where requests go (and may carry an API key): set it in the environment',
+  LEEWAY_PROXY_TOKEN: 'firewall tokens authenticate clients: set them in the environment',
+  LEEWAY_PROXY_CLIENT_TOKENS: 'firewall tokens authenticate clients: set them in the environment',
+  LEEWAY_PROXY_HOST: 'the firewall bind address decides who can reach it: set it in the environment',
+  LEEWAY_PROXY_ALLOWED_ORIGINS: 'allowed browser origins open the firewall to web pages: set them in the environment',
+});
 const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
 
 const isSet = (env, k) => env[k] != null && String(env[k]).trim() !== '';
@@ -239,6 +254,14 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       };
       add(env[k], false); add(fv, true);
       set(k, [...[...budgets].map(([a, b]) => `${a}=${b}`), ...bad].join(','), how);
+    } else if (k in TIGHT_ENUM) {
+      const order = TIGHT_ENUM[k], word = fv.toLowerCase();
+      if (!order.includes(word)) { st.errors.push(`${k}="${values[k]}" in the config file is invalid: expected ${order.join(' or ')}`); continue; }
+      const envW = isSet(env, k) ? String(env[k]).trim().toLowerCase() : null;
+      const cur = envW != null && order.includes(envW) ? envW : envW != null ? order[0] : order[order.length - 1];
+      if (order.indexOf(word) < order.indexOf(cur)) set(k, word, how);
+      else if (envW != null) { st.overridden.push(k); if (word !== cur) ignore(k, 'an untrusted config file cannot loosen this'); }
+      else if (word !== cur) ignore(k, 'an untrusted config file cannot loosen this');
     } else if (FILL.includes(k)) {
       if (isSet(env, k)) st.overridden.push(k); else set(k, fv);
     } else ignore(k, 'only the client config env or a trusted (root-owned, POSIX) config file can set this');

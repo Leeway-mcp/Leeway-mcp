@@ -41,6 +41,7 @@ npx leeway-mcp grant api.example.com 20 4   # owner pre-approves up to $20 to on
 npx leeway-mcp session start --budget 2 --per-payment 0.05 --merchant api.example.com --hours 4   # x402 budget session
 npx leeway-mcp doctor         # check the setup, one fix per problem
 npx leeway-mcp http            # remote agents over Streamable HTTP
+npx leeway-mcp proxy --upstream <rpc-url>   # Leeway Firewall: the same policy in front of any wallet (JSON-RPC proxy on 127.0.0.1:8545)
 ```
 
 Full docs, configuration and roadmap: [github.com/Leeway-mcp/Leeway-mcp](https://github.com/Leeway-mcp/Leeway-mcp) · [Website](https://leeway.icu/) · [X](https://x.com/Leewayicu) · [Telegram](https://t.me/leewaymcp)

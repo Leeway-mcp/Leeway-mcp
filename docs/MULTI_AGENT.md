@@ -108,7 +108,7 @@ These are owner-only. No MCP tool adds, changes, rotates or disables an agent. W
 - **Spend radar.** `spend_report` and `radar_alerts` show an agent only its own ledger entries; the owner's radar (alerts, digest, pause) runs over the whole ledger. Radar events (`policy_denied`, `approval_requested`, `approval_decided`) carry the agent id.
 - **Grants and sessions from before.** A grant or session created before multi-agent mode names no agent, so it covers no registered agent. Create new ones with `--agent <id>`.
 - **Telegram.** Approval messages name the agent: `Agent: API buyer (buyer)`.
-- **Ledger.** Every entry an agent causes carries `agentId`, which is part of the hashed entry: spends (`mandate_used` included), `approval_used`, `approval_decided`, `grant_created`, `session_started` / `session_ended`, `mandate_created` / `mandate_ended` and the radar events. Changing who spent breaks the chain (`verify_ledger`).
+- **Ledger.** Every entry an agent causes carries `agentId`, which is part of the hashed entry: spends (`mandate_used` included), `approval_used`, `approval_decided`, `grant_created`, `session_started` / `session_ended`, `mandate_created` / `mandate_ended`, the radar events and the firewall's requests. Changing who spent breaks the chain (`verify_ledger`).
 
 ## `my_budget` and `leeway://my-budget`
 

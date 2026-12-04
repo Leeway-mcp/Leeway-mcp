@@ -34,6 +34,7 @@
 | | For | What it is |
 |---|---|---|
 | **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 33 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks, spend analytics and a policy-gated wallet. [`server/`](server/) |
+| **Leeway Firewall** | Any wallet or agent framework | `leeway-mcp proxy`: a local JSON-RPC proxy that runs the same policy, simulation, approvals and ledger in front of wallets Leeway does not control (viem / ethers agents, Coinbase AgentKit, a MetaMask custom network). Point the RPC URL at it. [docs/FIREWALL.md](docs/FIREWALL.md) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
 ## Why
@@ -95,7 +96,7 @@ npx leeway-mcp http                                       # each agent: Authoriz
 LEEWAY_AGENT_ID=buyer npx leeway-mcp                      # or stdio, as one agent
 ```
 
-A spend counts against the agent's own budget and the treasury's. Approvals, grants, budget sessions and intent mandates are bound to the agent that asked: agent B cannot use agent A's approval, grant, session or mandate. Every ledger entry carries the agent id (inside the hash chain: spends, approvals used and decided, grants, sessions, mandates and radar events), Telegram approvals name the agent, `my_budget` shows an agent what it has left, and the owner console shows per-agent spend today and over 7 days with the last actions. `agents list | rotate <id> | disable <id>` are owner-only; with an owner key they need the passphrase in a terminal and sign the registry. Details: [docs/MULTI_AGENT.md](docs/MULTI_AGENT.md).
+A spend counts against the agent's own budget and the treasury's. Approvals, grants, budget sessions and intent mandates are bound to the agent that asked: agent B cannot use agent A's approval, grant, session or mandate. Every ledger entry carries the agent id (inside the hash chain: spends, approvals used and decided, grants, sessions, mandates, radar events and firewall requests), Telegram approvals name the agent, `my_budget` shows an agent what it has left, and the owner console shows per-agent spend today and over 7 days with the last actions. `agents list | rotate <id> | disable <id>` are owner-only; with an owner key they need the passphrase in a terminal and sign the registry. Details: [docs/MULTI_AGENT.md](docs/MULTI_AGENT.md).
 
 ## Setup wizard
 
@@ -339,6 +340,22 @@ node server/src/index.js radar --days 7      # spend by day, merchant, chain, to
 
 Thresholds, delivery and the pause are described in [docs/RADAR.md](docs/RADAR.md).
 
+## Leeway Firewall
+
+**The independent guardrail layer over any wallet.** `leeway-mcp proxy` is a local JSON-RPC proxy. Point any client's RPC URL at it: reads pass through to your node unchanged, and everything that moves value or signs gets the same gate as `send_transaction`. That means simulation, strict contract calls, limits, velocity, authority rules, reputation, owner approval and the hash-chained ledger. The proxy holds no key and never re-signs: it forwards a request unchanged or refuses it.
+
+```bash
+npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com     # listens on http://127.0.0.1:8545
+```
+
+- **Intercepted:** `eth_sendTransaction` / `eth_signTransaction` (the upstream holds the key), `eth_sendRawTransaction` (decoded with viem, sender recovered, forwarded byte for byte or refused) and `wallet_sendCalls` (EIP-5792, every call decoded). Also `eth_signTypedData_v4`: Permit and Permit2 are allowance grants that need a human, marketplace orders need a human, EIP-3009 transfers are priced spends. `personal_sign` needs a human. `eth_sign`, unknown methods, `personal_*` and development-node methods are refused.
+- **Parked requests** come back as JSON-RPC error `-32040` with `data.approval_id` and `data.reason`. After you approve (Telegram, `leeway-mcp approve <id>`), the client sends the same request again: unchanged, with the header `X-Leeway-Approval: <id>`, or with a `"leeway": {"approval_id": "<id>"}` member. A refusal is `-32041`.
+- **Binding:** `127.0.0.1` by default. A non-loopback bind is refused without a token (`LEEWAY_PROXY_TOKEN`, or per-client `LEEWAY_PROXY_CLIENT_TOKENS="trader=<token>,research=<token>"`, 16+ characters each). Browser origins are refused unless allowed. An upstream that points back at the proxy is refused. Secrets never reach the logs.
+- **Multi-agent mode:** each client authenticates with its own agent token; its requests count against that agent's limits, its approvals are bound to it and its ledger entries carry its id.
+- **Honest limits:** it protects only the traffic that goes through it. An agent that holds its own key can sign and send elsewhere, unless it is isolated (a container whose only route out is the proxy) or the key lives behind the proxy (the upstream signs).
+
+Integration snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, error codes, approval binding, settings and the full threat model: [docs/FIREWALL.md](docs/FIREWALL.md).
+
 ## Security model
 
 - **The key never reaches the model.** It lives in the server process (or `~/.leeway-mcp/agent-key.json`, mode 600). No tool returns it.
@@ -402,6 +419,9 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_SP_ACCOUNT` / `LEEWAY_SP_CHAIN` / `LEEWAY_SP_PERIOD` / `LEEWAY_SP_DAYS` / `LEEWAY_SP_RENEW_HOURS` / `LEEWAY_SP_FALLBACK` | (empty) / `base-sepolia` / `86400` / `7` / `48` / `approval` | On-chain limits: your smart wallet, chain, period, term, renewal reminder, and what happens to spends the permission does not cover (`approval` or `block`) |
 | `LEEWAY_SP_PERMIT_URL` / `LEEWAY_SP_RPC` / `LEEWAY_SP_FILE` | `https://leeway.icu/permit.html` / public node / `~/.leeway-mcp/spend-permission.json` | Signing page, RPC for permission reads, permission store |
 | `LEEWAY_SP_ALLOW_EOA` | (empty) | On-chain limits need `LEEWAY_ACCOUNT=smart` (atomic pull + payment); `1` allows EOA mode (two transactions, not atomic) |
+| `LEEWAY_PROXY_UPSTREAM` / `LEEWAY_PROXY_PORT` / `LEEWAY_PROXY_HOST` / `LEEWAY_PROXY_CHAIN` | (none) / `8545` / `127.0.0.1` / from the upstream | Leeway Firewall (`leeway-mcp proxy`): the real RPC URL (environment only), listen port, bind address (non-loopback needs a token), expected chain (`--upstream` / `--port` / `--host` / `--chain` override) |
+| `LEEWAY_PROXY_TOKEN` / `LEEWAY_PROXY_CLIENT_TOKENS` / `LEEWAY_PROXY_ALLOWED_ORIGINS` | (empty) | Firewall client tokens: shared, and per client as `name=token,…` (16+ chars each, environment only); browser origins allowed to call it |
+| `LEEWAY_PROXY_PERSONAL_SIGN` / `LEEWAY_PROXY_TYPED_DATA` | `approve` / `approve` | Firewall: `personal_sign`, and typed data it cannot decode, need a human (`approve`) or are refused (`refuse`); a config file can only move them to `refuse` |
 | `LEEWAY_HTTP_TOKEN` / `LEEWAY_ADMIN_TOKEN` / `LEEWAY_HTTP_HOST` / `PORT` | (empty) / (empty) / `127.0.0.1` / `3333` | HTTP mode: agent token (16+ chars, required), owner token for approvals and the dashboard, bind address, port (`--host` / `--port` override) |
 </details>
 
