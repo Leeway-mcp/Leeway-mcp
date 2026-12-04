@@ -108,7 +108,7 @@ const cp = Object.fromEntries(d.counterparties.map((c) => [c.counterparty, c]));
 check('dashboard data: per-counterparty spend vs budget', cp['0xdead']?.spentUsd === 3.1 && cp['0xdead'].limitUsd === 20 && cp['api.example.com']?.limitUsd === 5 && Math.abs(cp['api.example.com'].spentUsd - 0.4) < 1e-9);
 check('dashboard data: velocity vs maxima', d.velocity.transactions === 2 && d.velocity.maxTransactions === 20 && d.velocity.maxMicroPayments === 10);
 check('dashboard data: 30-day history, oldest first', d.history.length === 30 && d.history.at(-1).day === d.today.day && d.history.at(-4).spentUsd === 7.5);
-check('dashboard data: ledger integrity', d.ledger.ok === true && d.ledger.entries === 4 && d.ledger.head.length === 12);
+check('dashboard data: ledger integrity', d.ledger.ok === true && d.ledger.entries === 5 && /* 4 spends + the owner's denial (approval_decided, 0.7.5) */ d.ledger.head.length === 12);
 check('dashboard data: pending and recent approvals with counterparty', d.approvals.pending[0]?.id === pend.id && d.approvals.pending[0].counterparty === 'api.example.com' && d.approvals.recent[0]?.status === 'denied');
 check('dashboard data: wallet address and chains, no key', d.wallet.address === agent && Array.isArray(d.wallet.chains) && !JSON.stringify(d).includes(key.slice(2, 30)));
 check('dashboard data: grants hidden until policy.js exports listGrants', d.grants === null || Array.isArray(d.grants));

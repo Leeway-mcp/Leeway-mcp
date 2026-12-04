@@ -6,7 +6,9 @@
 //   - related keys follow the environment as a group: if the environment sets any key of a group
 //     (profile / tool list, ledger and state paths, agent key, Telegram), the file's keys of that group
 //     are ignored, so the file cannot add LEEWAY_TOOLS next to an env LEEWAY_PROFILE, for example
-//   - numeric limits (session duration and daily session cap included) become min(environment or default, file); REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
+//   - numeric limits (session duration and daily session cap included) become min(environment or default, file); spend
+//     radar thresholds tighten the same way (lower fires sooner; window, pause, alert rate and look-back only go up, and
+//     LEEWAY_RADAR_PAUSE_ON / LEEWAY_RADAR_QUIET_HOURS_UTC are a union), LEEWAY_RADAR can only be turned on; REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
 //     EQ_MARKET_HOURS_ONLY can only be turned on, EXECUTION only off; execution chains and the contract
 //     allowlist are intersected with the environment (or default), the denylist is a union, counterparty
 //     budgets take the lower value per name; a profile or merchant allowlist (narrowing by nature) fills in
@@ -51,12 +53,21 @@ const NUM = {
   LEEWAY_EQ_PARITY_BAND_PCT: 0.5, LEEWAY_EQ_FEED_MAX_AGE_S: Infinity,
   // budget sessions widen what passes without a prompt, so an untrusted file may only lower them
   LEEWAY_SESSION_MAX_HOURS: 24, LEEWAY_SESSION_DAILY_CAP_USD: null, LEEWAY_TELEGRAM_SESSION_USD: 2, LEEWAY_TELEGRAM_SESSION_HOURS: 4,
+  // spend radar thresholds (radar.js): a lower value fires sooner, so an untrusted file may only lower them
+  LEEWAY_RADAR_NEW_COUNTERPARTY_MIN_USD: 0, LEEWAY_RADAR_SPIKE_FACTOR: 3, LEEWAY_RADAR_SPIKE_MIN_USD: 5, LEEWAY_RADAR_DENIAL_BURST: 5,
+  LEEWAY_RADAR_NEAR_LIMIT_PCT: 90, LEEWAY_RADAR_NEAR_LIMIT_COUNT: 3, LEEWAY_RADAR_NEW_METHOD_MIN_USD: 0, LEEWAY_RADAR_UNUSUAL_HOUR_MIN_HISTORY: 20,
+  LEEWAY_RADAR_PRICE_CHANGE_PCT: 10, LEEWAY_RADAR_EXPIRED_APPROVALS: 3, LEEWAY_RADAR_DEDUP_MIN: 60,
 };
+// spend radar settings where a HIGHER value is stricter (a longer denial window, a longer pause, more alerts per hour,
+// a longer look-back): an untrusted file may only raise them
+const NUM_HIGHER = { LEEWAY_RADAR_DENIAL_WINDOW_MIN: 10, LEEWAY_RADAR_PAUSE_MIN: 60, LEEWAY_RADAR_MAX_ALERTS_PER_HOUR: 10, LEEWAY_RADAR_LOOKBACK_HOURS: 24 };
+// lists where more entries are stricter: the file's entries are added to the environment's (more rules that pause, more quiet hours)
+const UNION = ['LEEWAY_RADAR_PAUSE_ON', 'LEEWAY_RADAR_QUIET_HOURS_UTC'];
 // LEEWAY_SESSION_HTTP_LOOPBACK (plain-http sessions) and LEEWAY_SESSION_TEMPLATES (preset budgets) only widen:
 // they fall through to "ignored" below, so only the client config env or a trusted file can set them
 const OFF_WORDS = ['off', 'false', '0', 'no'];
-const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true' };
-const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST']; // unset = widest, so any value narrows
+const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on' };
+const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR']; // unset = widest, so any value narrows (the digest only adds a message)
 const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
 
 const isSet = (env, k) => env[k] != null && String(env[k]).trim() !== '';
@@ -138,6 +149,16 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       if (n < cur) set(k, fv, how);
       else if (envV != null) { st.overridden.push(k); if (n > cur) ignore(k, `above ${cur}: an untrusted config file cannot raise a limit`); }
       else { set(k, String(cur)); if (n > cur) ignore(k, `above the default ${cur}: an untrusted config file cannot raise a limit`); }
+    } else if (k in NUM_HIGHER) {
+      if (!NUM_RE.test(fv)) { st.errors.push(`${k}="${values[k]}" in the config file is not a valid number`); continue; }
+      const envV = isSet(env, k) ? String(env[k]).trim() : null;
+      if (envV != null && !NUM_RE.test(envV)) { st.overridden.push(k); continue; } // an invalid env value stops the server anyway
+      const cur = envV != null ? Number(envV) : NUM_HIGHER[k];
+      const n = Number(fv);
+      if (n > cur) set(k, fv, how);
+      else { if (envV != null) st.overridden.push(k); if (n < cur) ignore(k, `below ${cur}: an untrusted config file cannot loosen a radar setting`); }
+    } else if (UNION.includes(k)) {
+      set(k, [...new Set([...items(env[k]), ...items(fv)])].join(','), how);
     } else if (k in ON_ONLY) {
       const word = fv.toLowerCase();
       if (OFF_WORDS.includes(word)) { ignore(k, 'an untrusted config file cannot turn this protection off'); continue; }

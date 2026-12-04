@@ -11,6 +11,7 @@
 //   leeway-mcp revoke-grant <id>
 //   leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> --hours <h> [--max-payments <n>] [--template <name>]
 //   leeway-mcp session list | end <id> | templates     x402 budget sessions
+//   leeway-mcp radar [--days 7] [--json]   spend radar: analytics and anomaly alerts from the verified ledger
 //   leeway-mcp doctor                check config, RPC, approval channel and ledger (exit 1 on a problem)
 //   leeway-mcp owner-key init|show   owner approval key: approvals and grants must then be signed with it
 //   leeway-mcp init                  interactive setup wizard: writes ~/.leeway-mcp/config.env, prints client configs
@@ -31,6 +32,7 @@ import { doctor, serveDashboard, ownerAuthGate } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, promptPassphrase } from './owner.js';
 import { configErrors } from './config.js';
 import { activeTools } from './profiles.js';
+import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 
 const VERSION = '0.7.4';
 const argv = process.argv.slice(2);
@@ -127,6 +129,20 @@ switch (cmd) {
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
+  case 'radar': {
+    // owner view of the spend radar: computed only from a ledger whose hash chain verifies (exit 1 otherwise)
+    const days = Math.min(365, Math.max(1, Math.floor(Number(opt('days', 7))) || 7));
+    if (argv.includes('--json')) {
+      const a = analyze({ days });
+      console.log(JSON.stringify(a.ok ? { ...a, alerts: radarAlerts({ hours: days * 24 }).alerts } : a, null, 2));
+      process.exitCode = a.ok ? 0 : 1;
+    } else {
+      const r = formatRadar({ days });
+      process.stdout.write(r.text);
+      process.exitCode = r.ok ? 0 : 1;
+    }
+    break;
+  }
   case 'doctor': {
     // exitCode, not exit(): a hard exit while fetch sockets close can abort on Windows
     process.exitCode = await doctor({ host: opt('host'), port: opt('port'), version: VERSION });
@@ -155,7 +171,7 @@ switch (cmd) {
   }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | session start|list|end <id>|templates | owner-key init|show | doctor]');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | session start|list|end <id>|templates | radar [--days 7] [--json] | owner-key init|show | doctor]');
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>');
     break;
   case 'http':
@@ -165,6 +181,7 @@ switch (cmd) {
     const server = createServer();
     await server.connect(new StdioServerTransport());
     startTelegramPolling();
+    startRadar();
     banner('stdio');
   }
 }
@@ -214,7 +231,7 @@ async function serveHttp() {
       }
 
       // owner console: read-only dashboard, same owner token, 404 when none is set
-      if (url.pathname === '/dashboard' || url.pathname === '/dashboard/data') return await serveDashboard(req, res, url, adminToken, VERSION);
+      if (['/dashboard', '/dashboard/data', '/dashboard/radar', '/dashboard/radar/data'].includes(url.pathname)) return await serveDashboard(req, res, url, adminToken, VERSION);
 
       if (url.pathname === '/mcp') {
         if (!same(bearer(req), agentToken)) return send(res, 401, { jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized' }, id: null });
@@ -233,6 +250,7 @@ async function serveHttp() {
   });
   await new Promise((ok) => srv.listen(port, host, ok));
   startTelegramPolling();
+  startRadar();
   banner(`http://${host}:${port}/mcp`);
   if (!adminToken) log('admin endpoint and dashboard disabled (set LEEWAY_ADMIN_TOKEN to approve over HTTP)');
   else log(`owner console: http://${host}:${port}/dashboard?token=<LEEWAY_ADMIN_TOKEN>`);

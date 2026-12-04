@@ -18,7 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { numEnv } from './config.js';
-import { markApprovalUsed, approvalUsedInLedger } from './policy.js';
+import { markApprovalUsed, approvalUsedInLedger, recordEvent } from './policy.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
@@ -144,6 +144,8 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null }
     a.decidedBy = by;
     a.decidedAt = new Date(now).toISOString();
     write(db);
+    // spend radar: the decision goes into the hash-chained ledger too (no value; approvals vs denials, expiring unused)
+    recordEvent('approval_decided', { approval: a.id, decision: decision === 'approve' ? 'approve' : 'deny', by, ...(a.useBy && { useBy: a.useBy }) }, now);
     return pub(a);
   });
 }

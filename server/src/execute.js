@@ -8,7 +8,7 @@ import { findTokenized, equityGuard } from './equities.js';
 import { createApproval, consume } from './approvals.js';
 import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled } from './notify.js';
-import { record, reserveSpend, releaseClaim, normCounterparty, sessionHostOf } from './policy.js';
+import { record, recordEvent, reserveSpend, releaseClaim, normCounterparty, sessionHostOf, urlKeyOf } from './policy.js';
 import { CHAINS } from './data.js';
 import { contractCallCheck } from './contracts.js';
 import { randomBytes } from 'node:crypto';
@@ -82,9 +82,13 @@ const simDetails = (sim, risk) => ({
   risk: risk ?? sim?.verdict ?? null,
 });
 
-async function gate({ kind, params, summary, valueUsd, policy, verdict, approvalId, details = {}, grantable = false, sessionHost = null }) {
+// Spend radar (radar.js): a refused action and a parked one are recorded in the ledger (no value, never counted
+// against a limit), with the same metadata as the spend would carry. Best effort: recording never changes a decision.
+const denied = (policy, meta, usd) => recordEvent('policy_denied', { ...meta, usd: Number(usd) || 0, counterparty: policy?.counterparty || '', reasons: policy?.reasons || [] });
+
+async function gate({ kind, params, summary, valueUsd, policy, verdict, approvalId, details = {}, grantable = false, sessionHost = null, meta = {} }) {
   // a deny (denylist, flagged counterparty, hard cap, allowlist) holds even with an owner approval
-  if (policy.decision === 'deny') return { ok: false, out: { status: 'blocked', reason: 'policy denied', policy } };
+  if (policy.decision === 'deny') { denied(policy, meta, valueUsd); return { ok: false, out: { status: 'blocked', reason: 'policy denied', policy } }; }
   if (approvalId) {
     // the owner approved this exact action once: it may exceed the daily budget that one time (single use
     // is recorded in the ledger), and the spend is recorded like any other
@@ -101,7 +105,7 @@ async function gate({ kind, params, summary, valueUsd, policy, verdict, approval
     // but counts toward the hourly transaction limit, so a loop of $0 calls cannot run (or burn gas) unseen.
     const r = reserveSpend(policy, Number(valueUsd) || 0);
     if (r.claim) return { ok: true, claim: r.claim, ...(r.grant && { grant: r.grant, approvedBy: `grant:${r.grant}` }), ...(r.session && { session: r.session, approvedBy: `session:${r.session}` }) };
-    if (r.policy.decision === 'deny') return { ok: false, out: { status: 'blocked', reason: 'policy denied', policy: r.policy } };
+    if (r.policy.decision === 'deny') { denied(r.policy, meta, valueUsd); return { ok: false, out: { status: 'blocked', reason: 'policy denied', policy: r.policy } }; }
     policy = { ...r.policy, reasons: [...r.policy.reasons, policy.session ? `session ${policy.session} no longer covers this payment` : policy.grant ? `grant ${policy.grant} no longer covers this spend` : 'other spends in flight changed the decision'] };
     needsHuman = true;
   }
@@ -112,6 +116,7 @@ async function gate({ kind, params, summary, valueUsd, policy, verdict, approval
   // swaps carry a grant scope (kyberswap:<chain>:<sellToken>): a grant made from this approval covers only that
   // x402 only: sessionHost lets the owner start a budget session for this merchant from the approval (Telegram)
   const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable, sessionHost: kind === 'x402' ? sessionHost : null });
+  recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, counterparty: policy.counterparty || '', expiresAt: a.expires_at });
   const notified = await notifyApproval({ ...a, details });
   return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, notified_via: notified, next: `Ask the owner to approve (${howToApprove(a.id)}), then call this tool again with the same arguments and approval_id: "${a.id}". Do not retry without it.${repDown ? ' The reputation service was unavailable: alternatively retry in a minute without approval_id.' : ''}` } };
 }
@@ -143,13 +148,15 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== strict), strict] };
   }
   const summary = `${sim.method} → ${to} on ${chain}` + (sim.value_out_usd ? `, sends $${sim.value_out_usd}` : '');
+  const outAsset = (sim.asset_changes || []).find((x) => x.direction === 'out')?.symbol;
+  const meta = { tool: 'tx', chain, asset: outAsset || (valueWei > 0n ? CHAINS[chain]?.symbol : undefined), ...(params.data.length >= 10 && { method: params.data.slice(0, 10), to: params.to }) };
   // a grant from this approval would cover any call to `to`; only plain transfers name the real recipient
-  const g = await gate({ kind: 'tx', params, summary, valueUsd: sim.value_out_usd, policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable: params.data === '0x' });
+  const g = await gate({ kind: 'tx', params, summary, valueUsd: sim.value_out_usd, policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable: params.data === '0x', meta });
   if (!g.ok) return { ...g.out, simulation: sim };
   let sent;
-  try { [sent] = await sendCalls(chain, [{ to, data, valueWei }]); } catch (e) { settleFailed(e, g, { valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx on ${chain}: broadcast outcome unknown (${broadcastReason(e)})` }); return failed(e, { approved_by: g.approvedBy ?? 'policy' }); }
+  try { [sent] = await sendCalls(chain, [{ to, data, valueWei }]); } catch (e) { settleFailed(e, g, { valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx on ${chain}: broadcast outcome unknown (${broadcastReason(e)})`, meta }); return failed(e, { approved_by: g.approvedBy ?? 'policy' }); }
   // every executed transaction is recorded, $0 calls included (velocity), whoever approved it
-  record({ valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx ${sent.hash || sent.user_op_hash} on ${chain}`, grant: g.grant, claim: g.claim });
+  record({ valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx ${sent.hash || sent.user_op_hash} on ${chain}`, grant: g.grant, claim: g.claim, meta });
   return { status: 'sent', ...sent, from, account_mode: accountMode, asset_changes: sim.asset_changes, value_usd: sim.value_out_usd, approved_by: g.approvedBy ?? 'policy' };
 }
 
@@ -177,13 +184,14 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
     // spend grants never cover equity buys: decide on the plain policy
     if (policy.grant) policy = ctx.evaluate({ valueUsd: q.value_in_usd ?? 0, merchant: 'kyberswap', grants: false });
     equity = await equityGuard({ ticker: stock.ticker, token: stock.token, valueUsd: q.value_in_usd ?? 0, chain, owner: sender, rpc: ctx.rpc });
-    if (equity.decision === 'deny') return { status: 'blocked', reason: 'equity guardrails', equity, quote: q };
+    if (equity.decision === 'deny') { recordEvent('policy_denied', { tool: 'swap', chain, asset: q.sell?.symbol, usd: q.value_in_usd ?? 0, counterparty: policy.counterparty || 'kyberswap', reasons: ['equity guardrails', ...equity.checks.filter((c) => c.status === 'fail').map((c) => c.detail)] }); return { status: 'blocked', reason: 'equity guardrails', equity, quote: q }; }
     if (equity.decision === 'needs_approval' && policy.decision === 'allow') {
       policy = { ...policy, decision: 'needs_approval', reasons: [...policy.reasons, ...equity.checks.filter((c) => c.status === 'warn').map((c) => c.detail)] };
     }
   }
+  const swapMeta = { tool: 'swap', chain, asset: q.sell?.symbol };
   const steps = q.plan?.length > 1 ? `approve exactly ${q.plan[0].amount} ${q.plan[0].symbol}, then swap` : 'swap';
-  const g = await gate({ kind: 'swap', params, summary: `Swap ${amount} ${q.sell.symbol} → ≥${q.buy.min_out} ${q.buy.symbol} on ${chain} via ${q.route.aggregator} (${steps}${accountMode === 'smart' ? ', atomic' : ''})`, valueUsd: q.value_in_usd, policy, verdict: q.verdict, approvalId, details: simDetails(q.simulation, `${q.verdict}${q.token_risk ? `, token risk ${q.token_risk.risk_score}/100` : ''}`), grantable: !stock });
+  const g = await gate({ kind: 'swap', params, summary: `Swap ${amount} ${q.sell.symbol} → ≥${q.buy.min_out} ${q.buy.symbol} on ${chain} via ${q.route.aggregator} (${steps}${accountMode === 'smart' ? ', atomic' : ''})`, valueUsd: q.value_in_usd, policy, verdict: q.verdict, approvalId, details: simDetails(q.simulation, `${q.verdict}${q.token_risk ? `, token risk ${q.token_risk.risk_score}/100` : ''}`), grantable: !stock, meta: swapMeta });
   if (!g.ok) return { ...g.out, plan: q.plan, ...(equity && { equity }), quote: q };
   // rebuild right before sending so the route is fresh; min_out still protects the trade
   const fresh = await swapQuote(ctx, { chain, sell, buy, amount, slippageBps, sender, includeTx: true }).catch((e) => { releaseClaim(g.claim); throw e; });
@@ -200,13 +208,13 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
     { to: tx.to, data: tx.data, valueWei: BigInt(tx.value) },
   ];
   let results;
-  try { results = await sendCalls(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: q.value_in_usd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap on ${chain}: broadcast outcome unknown (${broadcastReason(e)})` }); return failed(e, { plan: fresh.plan, approved_by: g.approvedBy ?? 'policy' }); }
+  try { results = await sendCalls(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: q.value_in_usd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap on ${chain}: broadcast outcome unknown (${broadcastReason(e)})`, meta: swapMeta }); return failed(e, { plan: fresh.plan, approved_by: g.approvedBy ?? 'policy' }); }
   const last = results.at(-1);
   // nothing was spent: give a reserved grant's room back
   if ((accountMode === 'eoa' && calls.length > 1 && results.length === 1) || last.onchain_status === 'reverted') releaseClaim(g.claim);
   if (accountMode === 'eoa' && calls.length > 1 && results.length === 1) return { status: 'failed', step: 'approve', approve: results[0], note: 'the exact approve did not confirm; the swap was not sent' };
   if (last.onchain_status === 'reverted') return { status: 'failed', step: 'swap', result: last, ...(accountMode === 'eoa' && calls.length > 1 && { note: 'the swap reverted after the exact approve was mined; that allowance only covers this amount' }), ...(accountMode === 'smart' && { note: 'the user operation reverted as a whole: nothing changed' }) };
-  record({ valueUsd: q.value_in_usd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap ${last.hash || last.user_op_hash} on ${chain}`, grant: g.grant, claim: g.claim });
+  record({ valueUsd: q.value_in_usd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap ${last.hash || last.user_op_hash} on ${chain}`, grant: g.grant, claim: g.claim, meta: swapMeta });
   return { status: 'sent', ...last, ...(results.length > 1 && { approve: results[0] }), account_mode: accountMode, plan: fresh.plan, sold: q.sell, bought_min: q.buy.min_out, symbol: q.buy.symbol, ...(equity && { equity }), approved_by: g.approvedBy ?? 'policy' };
 }
 
@@ -321,9 +329,10 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   // budget sessions: only x402 passes the exact merchant host a session can match (null: no session may cover this URL)
   const x402Host = sessionHostOf(url);
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402: true, x402Host: x402Host || '' });
-  if (policy.decision === 'deny') return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }) };
+  const x402Meta = { tool: 'x402', chain, asset: 'USDC', urlKey: urlKeyOf(url) };
+  if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }) }; }
   const params = { kind: 'x402', url, payTo: lc(option.payTo), asset: lc(option.asset), amount: atomic.toString(), network: chain };
-  const g = await gate({ kind: 'x402', params, summary: `Pay $${usd} USDC to ${merchant} for ${url}`, valueUsd: usd, policy, verdict: 'OK', approvalId, details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: [], warnings: [], risk: `x402 on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}` }, grantable: false, sessionHost: x402Host });
+  const g = await gate({ kind: 'x402', params, summary: `Pay $${usd} USDC to ${merchant} for ${url}`, valueUsd: usd, policy, verdict: 'OK', approvalId, details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: [], warnings: [], risk: `x402 on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}` }, grantable: false, sessionHost: x402Host, meta: x402Meta });
   if (!g.ok) return g.out;
 
   // Anything that throws before the signed authorization leaves this process spent nothing: release the reservation.
@@ -354,7 +363,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   // Once the signed authorization has left this process, the merchant can settle it until validBefore,
   // whatever it answers. So the spend is recorded whether or not the response looks paid: a merchant
   // that answers "failed" and settles anyway cannot make payments invisible to the limits.
-  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${note}`.trim(), grant: g.grant, session: g.session, claim: g.claim });
+  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${note}`.trim(), grant: g.grant, session: g.session, claim: g.claim, meta: x402Meta });
   let paid;
   // the paid request never follows a redirect: the signed authorization goes to the evaluated host only
   const redirectedPaid = (why) => {

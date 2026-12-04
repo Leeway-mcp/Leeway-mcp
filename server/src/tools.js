@@ -12,6 +12,7 @@ import { contractCallCheck } from './contracts.js';
 import { telegramEnabled } from './telegram.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
 import { activeTools } from './profiles.js';
+import { spendReport, radarAlerts } from './radar.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide
 export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck };
@@ -221,6 +222,24 @@ export function createServer({ tools = activeTools.tools } = {}) {
     inputSchema: {},
     annotations: { readOnlyHint: true },
   }, safe(() => verifyLedger()));
+
+  /* ---------------- spend radar (radar.js): read-only analytics and anomaly alerts ---------------- */
+  server.registerTool('spend_report', {
+    title: 'Spend radar report',
+    description: 'Analytics computed from the verified hash-chained ledger: spend for a period grouped by day, counterparty, chain, tool (tx, swap, x402), asset or UTC hour, plus totals, top merchants, approvals requested / approved / denied / used / expired unused, policy denials, grant and budget session use and the time-of-day pattern. If the ledger fails verification it returns ok: false and computes nothing. Read-only.',
+    inputSchema: {
+      period: z.enum(['1d', '7d', '30d', '90d']).default('7d').describe('UTC days up to now (1d = today)'),
+      group_by: z.enum(['day', 'counterparty', 'chain', 'tool', 'asset', 'hour']).default('day').describe('How to group spend'),
+    },
+    annotations: { readOnlyHint: true },
+  }, safe(({ period, group_by }) => spendReport({ period, groupBy: group_by })));
+
+  server.registerTool('radar_alerts', {
+    title: 'Spend radar alerts',
+    description: 'Anomaly alerts recomputed from the verified ledger with deterministic rules: first-ever counterparty, spend spike vs the trailing 7-day median, burst of denials, repeated near-limit amounts, new contract method, activity at unusual hours, x402 price change for the same URL, approvals expiring unused. Each alert names its rule, threshold and evidence (ledger seq numbers), and whether it was delivered to the owner. Also returns a radar pause in force (rules the owner listed in LEEWAY_RADAR_PAUSE_ON switch every action to needs_approval for a while). Read-only: nothing here changes a setting or lifts a pause.',
+    inputSchema: { window_hours: z.number().int().min(1).max(672).optional().describe('Look-back window in hours (default LEEWAY_RADAR_LOOKBACK_HOURS, 24)') },
+    annotations: { readOnlyHint: true },
+  }, safe(({ window_hours }) => radarAlerts({ hours: window_hours })));
 
   /* ---------------- resources ---------------- */
   server.registerResource('policy', 'leeway://policy', { title: 'Active spending policy', mimeType: 'application/json' },

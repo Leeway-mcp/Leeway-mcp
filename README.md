@@ -33,7 +33,7 @@
 
 | | For | What it is |
 |---|---|---|
-| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 26 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks and a policy-gated wallet. [`server/`](server/) |
+| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 28 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks, spend analytics and a policy-gated wallet. [`server/`](server/) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
 ## Why
@@ -78,9 +78,9 @@ _New in the next release._ Every tool an agent can see costs context and is atta
 
 | `LEEWAY_PROFILE` | Tools | What the agent can do |
 |---|---|---|
-| `readonly` | 17 | The 13 read-only tools plus the 4 equity tools. Nothing can sign. Used by the one-click installs |
-| `payments` | 22 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`. Pays x402 merchants within policy; cannot send, swap or revoke |
-| `full` (default) | 26 | Everything, as before profiles existed |
+| `readonly` | 19 | The 15 read-only tools plus the 4 equity tools. Nothing can sign. Used by the one-click installs |
+| `payments` | 24 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`. Pays x402 merchants within policy; cannot send, swap or revoke |
+| `full` (default) | 28 | Everything, as before profiles existed |
 
 `LEEWAY_TOOLS=get_price,scan_token,simulate_tx` exposes an explicit list instead (it replaces the profile). An unknown profile or tool name stops the server with a message naming it: it never falls back to all tools. Profiles only hide tools; limits, strict contract calls, the owner key and velocity limits apply as before. `doctor` shows the active profile.
 
@@ -202,7 +202,7 @@ node server/src/index.js session templates                                      
 ## Tools
 
 <details>
-<summary><b>Read-only (13)</b>: market, risk, simulation, policy, sessions</summary>
+<summary><b>Read-only (15)</b>: market, risk, simulation, policy, sessions, spend radar</summary>
 
 | Tool | What it does |
 |---|---|
@@ -219,6 +219,8 @@ node server/src/index.js session templates                                      
 | `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active spend grants and budget sessions, active limits |
 | `list_sessions` | x402 budget sessions the owner started: merchants, budget used and left, per-payment cap, payments, expiry, plus the templates. Read-only: the agent cannot start, extend or end a session |
 | `verify_ledger` | Recomputes the ledger's hash chain; reports the first edited, removed or inserted entry |
+| `spend_report` | Spend radar analytics from the verified ledger: a period grouped by day, counterparty, chain, tool, asset or hour, plus top merchants, approvals requested / approved / denied / expired, denials, grant and session use. Computes nothing from a ledger that fails verification |
+| `radar_alerts` | Spend radar anomaly alerts with their evidence (ledger seq numbers) and any radar pause in force. See [docs/RADAR.md](docs/RADAR.md) |
 </details>
 
 <details>
@@ -259,7 +261,7 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robin
 ```bash
 node server/src/index.js doctor
 #   ✓ config file          ~/.leeway-mcp/config.env · untrusted: can only tighten · 5 settings applied
-#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 17 tools · read-only: no tool can sign
+#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 19 tools · read-only: no tool can sign
 #   ✓ policy limits        daily $50.00 · per-tx $25.00 · hard cap $500.00 · micro $1.00
 #   ✓ execution            base-sepolia (testnet only)
 #   ✓ rpc base-sepolia     chainId 84532 · 210 ms
@@ -278,6 +280,15 @@ LEEWAY_HTTP_TOKEN=<agent token> LEEWAY_ADMIN_TOKEN=<owner token> node server/src
 ```
 
 The page moves the token into the tab's `sessionStorage` and removes it from the address bar. `GET /dashboard/data` returns the same data as JSON for `Authorization: Bearer <owner token>`. Responses are `no-store` and use a strict nonce CSP. The page is fully self-contained, with no CDN, so it works offline. Without an owner token, the dashboard returns 404.
+
+**Spend radar.** _New in the next release._ Limits stop overspending; radar tells you when the agent does something it never did before while staying inside every limit. It reads only a ledger whose hash chain verifies and pings you on Telegram (and the approval webhook) for eight deterministic rules: first-ever counterparty, a spend spike against the trailing 7-day median, a burst of denials (possible prompt injection), repeated near-limit amounts, a new contract method, activity at unusual hours, an x402 price change for the same URL, and approvals expiring unused. Each alert names its threshold and the ledger entries behind it; alerts are deduplicated and rate-limited, and `LEEWAY_RADAR_DIGEST_UTC_HOUR` adds a daily summary. Alerts never block anything by default; rules listed in `LEEWAY_RADAR_PAUSE_ON` switch every action to `needs_approval` for `LEEWAY_RADAR_PAUSE_MIN` minutes (tighten-only).
+
+```bash
+node server/src/index.js radar --days 7      # spend by day, merchant, chain, tool, asset; approvals; alerts
+# http://127.0.0.1:3333/dashboard/radar      # the same as charts, behind the owner token
+```
+
+Thresholds, delivery and the pause are described in [docs/RADAR.md](docs/RADAR.md).
 
 ## Security model
 
