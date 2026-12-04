@@ -1,0 +1,10 @@
+{
+  "$comment": "Addresses whose $LEEWAY balance is NOT circulating (locked, vesting, team, treasury). Only the owner adds entries, and only with a public source anyone can check (explorer link to a lock contract, a public announcement, a docs page). Never add a wallet because it looks like a team wallet. Burn addresses (0x…dEaD and 0x0) are already subtracted from total supply and must not be listed here. community/supply/snapshot.mjs refuses entries with a missing field.",
+  "schema": {
+    "address": "0x + 40 hex, the holder address on Robinhood Chain (chain id 4663)",
+    "label": "short public name, e.g. 'Team vesting (Sablier stream #12)'",
+    "reason": "why it is not circulating, e.g. 'locked until 2027-06-01 in vesting contract'",
+    "source": "public URL that proves it (explorer page of the lock, announcement, docs)"
+  },
+  "addresses": []
+}

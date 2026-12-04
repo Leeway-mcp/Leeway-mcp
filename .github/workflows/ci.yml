@@ -37,6 +37,8 @@ jobs:
           node extension/scripts/sync-core.mjs --check
       - name: Site claims match npm (install command and latest release exist)
         run: node server/scripts/check-site-claims.mjs
+      - name: Bug bounty page claims test (offline)
+        run: node server/test/break-leeway-claims.js
       - name: Extension unit tests (offline)
         run: |
           node extension/test/poison.test.mjs

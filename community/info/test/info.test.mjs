@@ -18,7 +18,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 /* ---------- roadmap ---------- */
 const rm = parseRoadmap(fs.readFileSync(DEFAULT_ROADMAP, 'utf8'));
 check('roadmap: Now / Next / Then parsed from docs/ROADMAP.md (### headings, else table first column), emoji stripped',
-  rm.now.length > 0 && rm.next.length > 0 && rm.then.length > 0 && rm.now.some((x) => /0\.7\.2/.test(x)) && rm.next.some((x) => /0\.8/.test(x)) && rm.then.some((x) => /audit/i.test(x))
+  rm.now.length > 0 && rm.next.length > 0 && rm.then.length > 0 && rm.now.some((x) => /0\.7\.5/.test(x)) && rm.next.some((x) => /0\.8/.test(x)) && rm.then.some((x) => /0\.9/.test(x)) && rm.then.some((x) => /audit/i.test(x))
   && [...rm.now, ...rm.next, ...rm.then].every((x) => !/[🔨🧭✅|*`]/u.test(x)) && /^\d{4}-\d{2}-\d{2}$/.test(rm.updated), JSON.stringify(rm));
 const evilRoadmap = path.join(tmp, 'ROADMAP.md');
 fs.writeFileSync(evilRoadmap, '# R\n\nLast updated 2027-01-01.\n\n## Now 🔨\n\n### <script>x</script> & "fast" 🔨\n\n## Next\n\n| Area | What |\n|---|---|\n| [Linked](http://x) **bold** | y |\n\n## Later\n\n### A\n### B\n### C\n### D\n### E\n### F\n');
@@ -94,7 +94,7 @@ check('/roadmap: Now / Next / Then with links; headings HTML-escaped; markdown l
   const m = createInfoModule({ roadmapFile: path.join(tmp, 'missing.md') });
   check('/roadmap: missing file → just the link (nothing invented)', m.commands['/roadmap']() === `The roadmap: ${LINKS.roadmap}`);
   const real = createInfoModule({}).commands['/roadmap']();
-  check('/roadmap on the real docs/ROADMAP.md', /<b>Now<\/b>/.test(real) && /0\.7\.2/.test(real) && /<b>Next<\/b>/.test(real) && /<b>Then<\/b>/.test(real));
+  check('/roadmap on the real docs/ROADMAP.md', /<b>Now<\/b>/.test(real) && /0\.7\.5/.test(real) && /<b>Next<\/b>/.test(real) && /<b>Then<\/b>/.test(real));
 }
 
 r = await say(506, '/verify');

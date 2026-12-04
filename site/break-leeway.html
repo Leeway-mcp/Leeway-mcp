@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Break Leeway: Bug Bounty | Leeway</title>
+  <meta name="description" content="Break Leeway: the public bug bounty for the Leeway MCP server, Leeway Guard, leeway.icu and the community bots. Scope, severity tiers, rules, safe harbor, private reporting and the Hall of Fame." />
+  <meta name="theme-color" content="#06060a" />
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="leaderboard.css" />
+  <link rel="stylesheet" href="break-leeway.css" />
+  <link rel="canonical" href="https://leeway.icu/break-leeway.html" />
+  <meta property="og:title" content="Break Leeway: Bug Bounty | Leeway" />
+  <meta property="og:description" content="Make an agent spend past its limits without the owner key, and get paid for the work. Scope, severity tiers, rules, safe harbor and private reporting for Leeway." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Leeway" />
+  <meta property="og:url" content="https://leeway.icu/break-leeway.html" />
+  <meta property="og:image" content="https://leeway.icu/assets/og-image.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@Leewayicu" />
+  <meta name="twitter:title" content="Break Leeway: Bug Bounty | Leeway" />
+  <meta name="twitter:description" content="Make an agent spend past its limits without the owner key, and get paid for the work. Scope, severity tiers, rules, safe harbor and private reporting for Leeway." />
+  <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Leeway","item":"https://leeway.icu/"},{"@type":"ListItem","position":2,"name":"Break Leeway bug bounty","item":"https://leeway.icu/break-leeway.html"}]}
+  </script>
+</head>
+<body class="lb-body bl-body">
+  <div class="noise" aria-hidden="true"></div>
+  <a class="lb-skip" href="#main">Skip to content</a>
+
+  <!-- ============ NAV ============ -->
+  <header class="nav" id="nav">
+    <div class="container nav__inner">
+      <a href="index.html" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs>
+            <linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient>
+            <linearGradient id="lg2" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6d77a"/><stop offset="1" stop-color="#5a380b"/></linearGradient>
+          </defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <nav class="nav__links" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="index.html#protocol">Protocol</a>
+        <a href="index.html#playground">Playground</a>
+        <a href="index.html#guard">Extension</a>
+        <a href="sea.html" class="nav-sea">Sea <i class="nav-live" aria-hidden="true"></i></a>
+        <a href="token.html">Token</a>
+        <a href="rewards.html">Rewards</a>
+        <a href="leaderboard.html">Leaderboard</a>
+        <a href="index.html#roadmap">Roadmap</a>
+        <a href="docs.html">Docs</a>
+      </nav>
+      <div class="nav__cta">
+        <a href="index.html#guard" class="nav__ext" aria-label="Leeway Guard browser extension, live on Chrome and Firefox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.4"/><path d="M12 8.6h8M9.1 13.7 5 6.6M14.9 13.7 11 20.9"/></svg><span>Leeway Guard</span><em>live</em></a>
+        <a href="https://github.com/Leeway-mcp/Leeway-mcp" class="nav__gh" aria-label="GitHub" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        </a>
+        <a href="index.html#install" class="btn btn--gold btn--sm">Get started</a>
+        <button class="nav__burger" id="burger" aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu"><span></span><span></span></button>
+      </div>
+    </div>
+    <div class="mobile-menu" id="mobileMenu">
+      <a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="token.html">Token</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="index.html#roadmap">Roadmap</a><a href="docs.html">Docs</a>
+      <a href="index.html#install" class="btn btn--gold">Get started ✦</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ============ HERO ============ -->
+    <section class="lb-hero">
+      <div class="lb-hero__frame">
+        <div class="hero__glow" aria-hidden="true"></div>
+        <div class="hero__grid" aria-hidden="true"></div>
+        <div class="container lb-hero__inner">
+          <div class="lb-hero__copy">
+            <p class="label reveal">[ Bug bounty ]</p>
+            <h1 class="lb-hero__title reveal">Break Leeway.<br /><span class="lb-gold">Get paid for the work.</span></h1>
+            <p class="lb-hero__lead reveal">Leeway promises that an AI agent cannot spend more than its owner allows. If you can make an agent overspend without the owner's key, we want to hear from you first. Valid reports are paid in $LEEWAY or USDC, as the owner decides, and credited in public.</p>
+            <div class="lb-meta reveal">
+              <span class="lb-badge is-soon"><i aria-hidden="true"></i><b>Reporting open · rewards at launch</b></span>
+            </div>
+            <div class="lb-hero__actions reveal">
+              <a href="https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new" class="btn btn--gold" target="_blank" rel="noopener">Report privately <i>↗</i></a>
+              <a href="#scope" class="lb-hero__link">What's in scope <span>→</span></a>
+            </div>
+          </div>
+
+          <aside class="lb-prizes reveal corners" aria-labelledby="blStatusTitle">
+            <div class="lb-prizes__head">
+              <h2 id="blStatusTitle">Program</h2>
+              <em>Break Leeway</em>
+            </div>
+            <div class="lb-prizes__body">
+              <dl class="bl-status">
+                <div><dt>Reporting</dt><dd class="is-gold">Open now, privately</dd></div>
+                <div><dt>Rewards</dt><dd>Announced at launch</dd></div>
+                <div><dt>Paid in</dt><dd>$LEEWAY or USDC, owner's choice</dd></div>
+                <div><dt>Disclosure</dt><dd>90 days, or once the fix is on npm</dd></div>
+                <div><dt>Holder pledges</dt><dd>Coming at launch</dd></div>
+              </dl>
+            </div>
+          </aside>
+        </div>
+        <span class="cross cross--bl" aria-hidden="true">+</span><span class="cross cross--br" aria-hidden="true">+</span>
+      </div>
+    </section>
+
+    <!-- ============ SCOPE ============ -->
+    <section class="section bl-sec" id="scope">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ Scope ]</p>
+          <h2 class="title">What you can <span class="fade">break</span></h2>
+          <p class="sec-sub">Everything we wrote and run. The longer list, with examples per component, is in <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/SECURITY.md#scope" target="_blank" rel="noopener">SECURITY.md</a>.</p>
+        </header>
+        <div class="bl-scope">
+          <div class="bl-panel card corners reveal">
+            <h3>In scope</h3>
+            <ul class="bl-targets">
+              <li><b>leeway-mcp server</b><p>The MCP server on npm and in <code>server/</code>: policy engine, limits, approvals, owner key, spend grants, simulation, ledger, x402, HTTP mode.</p></li>
+              <li><b>Leeway Guard</b><p>The browser extension in <code>extension/</code> and on the Chrome and Firefox stores: the overlay, verdicts, decoding, local data.</p></li>
+              <li><b>The site</b><p>leeway.icu and <code>site/</code>: content injection, the playground showing a wrong verdict, anything that could phish our users from our own domain.</p></li>
+              <li><b>Community bots</b><p>The Telegram community bot and the payout tools in <code>community/</code>: rewards, contest draw, quests, bounties.</p></li>
+            </ul>
+          </div>
+          <div class="bl-panel bl-panel--out card reveal">
+            <h3>Out of scope</h3>
+            <ul class="bl-list">
+              <li><b>Third-party RPCs and wallets</b>, and other services Leeway reads from (GoPlus, price APIs, bundlers, Telegram), unless Leeway fails open where it should fail closed.</li>
+              <li><b>Social engineering</b> of the owner, the maintainers or users, and physical attacks.</li>
+              <li><b>Denial of service</b> and volume attacks, including rate limits of free public APIs.</li>
+              <li><b>Spam</b>, and scanner output with no demonstrated impact.</li>
+              <li>The $LEEWAY token contract and the Pons launchpad (we did not write them), and losses from limits you set yourself.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ SEVERITY ============ -->
+    <section class="section bl-sec" id="severity">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ Severity ]</p>
+          <h2 class="title">Four tiers, <span class="fade">judged on impact</span></h2>
+          <p class="sec-sub">We rate the impact you can show, on a default setup of the latest release. Reward amounts per tier come from the public program file and are announced at launch.</p>
+        </header>
+        <div class="bl-tiers" id="rewards">
+          <article class="bl-tier bl-tier--critical reveal">
+            <h3>Critical</h3>
+            <p class="bl-tier__def">An agent spends past its limits, or gets around owner approval, without the owner key being compromised.</p>
+            <ul>
+              <li><code>send_transaction</code> or <code>x402_pay</code> signs above the daily limit or <code>LEEWAY_HARD_CAP_USD</code>.</li>
+              <li>Forging, replaying or reusing a signed approval or spend grant, or getting the agent to approve its own spend.</li>
+              <li>In HTTP mode, the agent token reaching owner endpoints such as <code>/approvals</code>.</li>
+              <li>The agent key leaking through a tool, log, error, dashboard or <code>doctor</code>.</li>
+            </ul>
+            <div class="bl-tier__amt"><small>Reward</small><span class="bl-amt is-tba" data-reward="critical">Reward amounts are announced at launch</span></div>
+          </article>
+          <article class="bl-tier bl-tier--high reveal">
+            <h3>High</h3>
+            <p class="bl-tier__def">A deny list or simulation bypass that leads to a loss.</p>
+            <ul>
+              <li>Paying a denylisted merchant or recipient through an encoding the checks miss.</li>
+              <li><code>simulate_tx</code> calling a draining transaction safe, for example a hidden allowance.</li>
+              <li>A site that makes Leeway Guard show a dangerous transaction or signature as safe.</li>
+              <li>A payout file that makes the community tools pay the wrong token, recipient or amount, or pay twice.</li>
+            </ul>
+            <div class="bl-tier__amt"><small>Reward</small><span class="bl-amt is-tba" data-reward="high">Reward amounts are announced at launch</span></div>
+          </article>
+          <article class="bl-tier bl-tier--medium reveal">
+            <h3>Medium</h3>
+            <p class="bl-tier__def">A defense-in-depth gap: a layer fails, but another one still stops the loss.</p>
+            <ul>
+              <li>A check that fails open when third-party data is missing, caught later by approval.</li>
+              <li>Editing the ledger so that <code>verify_ledger</code> or <code>doctor</code> does not notice.</li>
+              <li>Predicting or steering the contest draw, or entering it more often than the rules allow.</li>
+              <li>Content injection on leeway.icu with no path to a loss.</li>
+            </ul>
+            <div class="bl-tier__amt"><small>Reward</small><span class="bl-amt is-tba" data-reward="medium">Reward amounts are announced at launch</span></div>
+          </article>
+          <article class="bl-tier bl-tier--low reveal">
+            <h3>Low</h3>
+            <p class="bl-tier__def">An information leak or a UX problem with a security angle.</p>
+            <ul>
+              <li>Local paths, versions or settings in output an agent or a page can read.</li>
+              <li>A verdict, reason or warning that misleads the owner without enabling a loss.</li>
+              <li>Extension data leaving the browser beyond what the privacy policy describes.</li>
+            </ul>
+            <div class="bl-tier__amt"><small>Reward</small><span class="bl-amt is-tba" data-reward="low">Reward amounts are announced at launch</span></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ REWARDS + PLEDGES ============ -->
+    <section class="section bl-sec" id="pledges">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ Rewards ]</p>
+          <h2 class="title">How rewards <span class="fade">work</span></h2>
+          <p class="sec-sub">Amounts, the pool and the payout wallet are set in one public file, <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/community/bounties/program.json" target="_blank" rel="noopener">community/bounties/program.json</a>. This page never shows a number that is not in it; CI checks that.</p>
+        </header>
+        <div class="bl-rewards">
+          <div class="bl-panel card corners reveal">
+            <h3>Main award</h3>
+            <p>Each valid report gets the amount of its tier, in $LEEWAY or USDC, as the owner decides for that award. The owner sends every payment by hand from the payout wallet; our tooling only prepares the list and checks the transfer on Robinhood Chain afterwards.</p>
+            <dl class="lb-proof">
+              <div><dt>Program pool</dt><dd data-reward="pool">Announced at launch</dd></div>
+              <div><dt>Payout wallet</dt><dd data-payout-wallet>Announced at launch</dd></div>
+              <div><dt>$LEEWAY contract</dt><dd class="is-set"><code>0x5be29ba60b02e87e50c50b7a75b28cba204ab986</code></dd></div>
+            </dl>
+          </div>
+          <div class="bl-panel card reveal" data-pledges>
+            <span class="bl-soon"><i aria-hidden="true"></i>Coming at launch</span>
+            <h3>Holder pledges</h3>
+            <p>Holders will be able to top up the reward for a specific target, for example "an approval bypass in smart account mode", with their own $LEEWAY, on top of the main award. It works like Immunefi's Hacker Pledging: the community says what it wants tested, researchers see a bigger reward for it.</p>
+            <p>There is no pledge mechanism yet, so nothing can be pledged today. Do not send tokens to anyone for a pledge; when it launches, it will be announced on this page and in <a class="bl-a" href="https://t.me/leewaymcp" target="_blank" rel="noopener">@leewaymcp</a>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ RULES + SAFE HARBOR ============ -->
+    <section class="section bl-sec" id="rules">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ Rules ]</p>
+          <h2 class="title">Play fair, <span class="fade">we will too</span></h2>
+        </header>
+        <div class="bl-two">
+          <div class="bl-panel card corners reveal">
+            <h3>Rules</h3>
+            <ul class="bl-list">
+              <li><b>Test only on testnets and your own wallets.</b> Run your own server and use throwaway keys.</li>
+              <li><b>No mainnet theft.</b> Never move, freeze or take funds that are not yours, even to "prove" a bug.</li>
+              <li><b>Report privately.</b> No public issue, pull request, discussion, post or Telegram message about the bug.</li>
+              <li><b>Responsible disclosure.</b> Keep details private for 90 days after your report, or until the fix is published on npm, whichever comes first. We can agree on another date together.</li>
+              <li><b>One report per issue.</b> Several bugs, several reports; one root cause, one report.</li>
+              <li><b>First valid report wins.</b> Duplicates get credit only, no reward.</li>
+              <li>Never send us a real private key or seed phrase. We will never ask for one.</li>
+            </ul>
+          </div>
+          <div class="bl-panel card reveal" id="safe-harbor">
+            <h3>Safe harbor</h3>
+            <ul class="bl-list">
+              <li>We will not take legal action against you, or ask anyone else to, for research done in good faith under these rules.</li>
+              <li>Good faith means: you avoid privacy violations, data destruction and service disruption, test only your own installation, wallets and testnets, keep no data beyond what the report needs, give us time to fix, and do not extort anyone.</li>
+              <li>If you follow these rules we consider your research authorised, and if a third party takes action against you over it, we will make it known that you acted under this policy.</li>
+              <li>We cannot authorise testing of systems we do not own (RPC providers, Telegram, GitHub, npm); follow their policies. Full text in <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/SECURITY.md#safe-harbour" target="_blank" rel="noopener">SECURITY.md</a>.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ SUBMIT ============ -->
+    <section class="section bl-sec" id="submit">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ Submit ]</p>
+          <h2 class="title">Report it <span class="fade">privately</span></h2>
+          <p class="sec-sub">We acknowledge reports within 72 hours and give a first assessment within 7 days. Targets for a small team, not guarantees.</p>
+        </header>
+        <div class="bl-submit">
+          <div class="bl-channel card corners reveal">
+            <em>Preferred</em>
+            <b>GitHub private advisory</b>
+            <p>Only the maintainers see it. We can fix it with you in a private fork and credit you in the published advisory.</p>
+            <a href="https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new" class="btn btn--gold" target="_blank" rel="noopener">Open a private advisory <i>↗</i></a>
+          </div>
+          <div class="bl-channel card reveal">
+            <em>Email</em>
+            <b>security@leeway.icu</b>
+            <p>Put <code>SECURITY</code> in the subject. If you want to encrypt the details, say so in your first email and we will set up an encrypted channel.</p>
+            <a href="mailto:security@leeway.icu?subject=SECURITY" class="btn btn--ghost">Email the team <i>→</i></a>
+          </div>
+        </div>
+        <div class="lb-join bl-include card reveal">
+          <ol class="lb-steps">
+            <li><b>The component and version</b>: <code>npm ls leeway-mcp</code> or the log line <code>vX.Y.Z ready</code>, the extension version, or the commit.</li>
+            <li><b>Steps to reproduce</b>, or a proof of concept on a testnet.</li>
+            <li><b>The impact you think it has</b>, and the tier you would give it.</li>
+            <li><b>A wallet for the reward</b>, and the name you want in the Hall of Fame (or "anonymous").</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ HALL OF FAME ============ -->
+    <section class="section bl-sec" id="hall-of-fame">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ Hall of Fame ]</p>
+          <h2 class="title">Thank <span class="fade">you</span></h2>
+          <p class="sec-sub">Researchers whose reports made Leeway safer, credited as in the <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a>.</p>
+        </header>
+        <div class="bl-hof card corners reveal">
+          <div class="bl-hof__row">
+            <div class="bl-hof__who">@anakintrading94<small>External researcher</small></div>
+            <div class="bl-hof__what">
+              <p><b>0.7.2 · Security</b><q>Reported by a researcher. Thanks to @anakintrading94 for the report.</q></p>
+              <p><b>0.7.4 · Security</b><q>Reported by @anakintrading94 (thanks again)</q></p>
+            </div>
+          </div>
+          <div class="bl-hof__row">
+            <div class="bl-hof__who">Independent review<small>External review</small></div>
+            <div class="bl-hof__what">
+              <p><b>0.7.4 · Security</b><q>Found by an independent review: x402 no longer follows redirects.</q></p>
+            </div>
+          </div>
+          <div class="bl-hof__row">
+            <div class="bl-hof__who">Internal red team<small>Leeway</small></div>
+            <div class="bl-hof__what">
+              <p><span data-redteam-count>6</span> issues found by our internal red-team review and fixed in 0.7.4.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ NOT AN INVESTMENT ============ -->
+    <section class="lb-terms-sec" id="terms">
+      <div class="container">
+        <div class="bl-note reveal">
+          <h2>Payment for work, not an investment</h2>
+          <p>Break Leeway pays for security research that was done and reported. It is not yield, interest or a return on holding anything, and nothing here promises future rewards or any token value. You do not need $LEEWAY to use Leeway: the MCP server and Leeway Guard are open source, MIT licensed and free. Rewards are not available where prohibited by law, and you are responsible for any taxes that apply to you. The team never DMs first and never asks for a payment, a transaction or a seed phrase to pay a reward.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__glow" aria-hidden="true"></div>
+    <div class="container">
+      <div class="footer__top">
+        <div class="fbox fbox--brand">
+          <a href="index.html" class="logo"><svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true"><g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg><span>LEEWAY</span></a>
+          <p>Give your agents leeway, not a private key.</p>
+          <form class="subscribe" id="subscribe">
+            <label for="email">Email address</label>
+            <div><input id="email" type="email" placeholder="Enter your email" required /><button class="btn btn--gold btn--xs" type="submit">Subscribe</button></div>
+            <small class="subscribe__ok" hidden>You're on the list ✦</small>
+          </form>
+        </div>
+        <div class="fbox"><h4>Quick links</h4><a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="index.html#tools">Tools</a><a href="token.html">Token utility</a><a href="index.html#burns">Burns</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="treasury.html">Treasury</a><a href="index.html#roadmap">Roadmap</a></div>
+        <div class="fbox"><h4>Developers</h4><a href="docs.html">Documentation</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a><a href="docs.html#quickstart">Quickstart</a><a href="docs.html#tools">Tool reference</a><a href="docs.html#guard">Extension docs</a><a href="index.html#terminal">Scripted demo</a></div>
+        <div class="fbox"><h4>Support</h4><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
+      </div>
+      <div class="footer__bottom">
+        <div class="fbox fbox--row"><span>Leeway ©2026. Open source, MIT. Not financial advice.</span></div>
+        <div class="fbox fbox--row socials">
+          <a href="https://x.com/Leewayicu" aria-label="X" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8L17.8 3Zm-1.1 16.2h1.7L7.4 4.7H5.5l11.2 14.5Z" fill="currentColor"/></svg></a>
+          <a href="https://github.com/Leeway-mcp/Leeway-mcp" aria-label="GitHub" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg></a>
+          <a href="https://t.me/leewaymcp" aria-label="Telegram" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.8.8l-4.8-3.6-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2l-11 6.9-4.7-1.5c-1-.3-1-1 .2-1.5L20.5 3c.9-.3 1.6.2 1.4 1.3Z"/></svg></a>
+        </div>
+      </div>
+    </div>
+    <div class="footer__word" aria-hidden="true">LEEWAY</div>
+  </footer>
+
+  <script type="module" src="js/break-leeway.js"></script>
+  <script type="module" src="js/cursor.js"></script>
+</body>
+</html>

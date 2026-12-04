@@ -1,0 +1,75 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>LEEWAY Burn Square</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="burn.css" />
+<style>
+  html,body { width:1080px; height:1080px; }
+  #amb { background:
+    radial-gradient(70% 38% at 50% 106%, rgba(255,79,46,.30), transparent 70%),
+    radial-gradient(45% 35% at 85% 10%, rgba(231,185,79,.08), transparent 70%),
+    radial-gradient(50% 50% at 0% 40%, rgba(16,26,58,.7), transparent 72%); }
+  #grid { -webkit-mask-image:radial-gradient(80% 60% at 50% 80%, #000, transparent 78%); }
+  .brand { left:60px; top:50px; }
+  .chip-top { right:56px; top:48px; font-size:11px; }
+  .eb { left:60px; top:126px; }
+  h1 { position:absolute; left:57px; top:152px; width:960px; font:600 66px/1 'Instrument Sans'; letter-spacing:-.035em; }
+  h1 .it { font:400 italic 76px/1 'Instrument Serif'; letter-spacing:-.02em; margin-left:12px; }
+  #tot { position:absolute; left:60px; top:252px; }
+  #tot .k { font:500 11.5px 'JetBrains Mono'; letter-spacing:.18em; color:#8d8d9b; text-transform:uppercase; }
+  #tot .v { margin-top:8px; font:600 46px/1 'JetBrains Mono'; letter-spacing:-.04em; }
+  #tot .v em { font:500 14px 'JetBrains Mono'; font-style:normal; letter-spacing:.12em; color:#c9b27a; margin-left:10px; vertical-align:middle; }
+  #pct { position:absolute; right:60px; top:268px; text-align:right; }
+  #pct b { display:block; font:600 46px/1 'Instrument Sans'; letter-spacing:-.03em; }
+  #pct span { font:400 italic 24px 'Instrument Serif'; color:#d8d0c4; }
+  .meter { position:absolute; left:60px; top:356px; width:960px; }
+  .ledger { left:60px; top:436px; width:960px; --rpt:7px; --rpb:16px; --cw: 112px 150px 1fr 118px 164px; }
+  .verify { left:60px; top:962px; width:960px; padding:15px 22px; display:flex; align-items:center; justify-content:space-between; gap:16px; }
+  .verify .addr { font-size:13.5px; }
+  .verify .url { font-size:12px; margin-top:4px; }
+</style></head>
+<body><div id="stage">
+  <div id="amb"></div><div id="grid"></div><canvas id="fx" width="1080" height="1080"></canvas><div id="grain"></div>
+  <div class="brand"><span id="logo"></span><span class="gold">LEEWAY</span></div>
+  <div class="chip-top"><i></i>Robinhood Chain · 4663</div>
+
+  <div class="eb"><i></i>Burn ledger · $LEEWAY</div>
+  <h1><span data-b="short">29.2M</span> $LEEWAY.<span class="it ember">Burned forever.</span></h1>
+
+  <div id="tot"><div class="k">Total sent to <span class="nc">0x…dEaD</span> · <span data-b="count">6</span> burns</div><div class="v gold" id="totv"></div></div>
+  <div id="pct"><b class="ember" data-b="pctPct">2.92%</b><span>of total supply</span></div>
+  <div class="meter"><div class="track"><div class="fill" style="width:2.92%"></div><div class="tick" style="left:calc(2.92% - 1px)"></div></div>
+    <div class="lbls"><span><b data-b="whole">29,227,136</b> burned</span><span>1,000,000,000 total supply</span></div></div>
+
+  <div class="ledger">
+    <div class="cols"><span>Burn</span><span>Date · UTC</span><span>Amount</span><span>Tx</span><span style="text-align:right">Status</span></div>
+    <div id="rows"></div>
+    <div class="lf"><span><span data-b="count">6</span> burns · Transfer to <span class="nc">0x…dEaD</span></span><b id="ftot"></b></div>
+  </div>
+
+  <div class="verify">
+    <div class="vt"><svg viewBox="0 0 16 16" fill="none" stroke="#e7b94f" stroke-width="1.6"><path d="M8 1.5 2.5 4v4c0 3.2 2.4 5.6 5.5 6.5 3.1-.9 5.5-3.3 5.5-6.5V4Z"/><path d="m5.4 8.1 1.8 1.8 3.5-3.6"/></svg>Verify on chain</div>
+    <div style="text-align:right"><div class="addr">0x000000000000000000000000000000000000<b>dEaD</b></div>
+    <div class="url">robinhoodchain.blockscout.com/address/0x…dEaD</div></div>
+  </div>
+</div>
+<script src="burn-data.js"></script>
+<script>
+  const B = window.BURN;
+  document.getElementById('logo').innerHTML = LOGO;
+  document.getElementById('totv').innerHTML = B.total + '<em>LEEWAY</em>';
+  document.getElementById('ftot').innerHTML = B.total + '<em>LEEWAY</em>';
+  const flame = '<svg viewBox="0 0 12 14"><path fill="#ff6a3d" d="M6 0c.6 2.4 3.9 3.9 3.9 7.6A3.9 3.9 0 0 1 6 14a3.9 3.9 0 0 1-3.9-3.9c0-1.7.9-2.7 1.7-3.4 0 1.3.6 2.1 1.4 2.1C5.9 8.8 4.4 5.6 6 0Z"/></svg>';
+  document.getElementById('rows').innerHTML = B.rows.map(r => `
+    <div class="row">
+      <span class="num">${flame}BURN #${String(r.n).padStart(2,'0')}</span>
+      <span class="dt">${r.date.slice(0,6)} · ${r.time}<small>block ${r.block.toLocaleString('en-US')}</small></span>
+      <span class="amt">${r.amt}</span>
+      <span class="tx">${r.tx}</span>
+      <span class="pill"><i></i>BURNED FOREVER</span>
+      <div class="bar"><span></span></div>
+    </div>`).join('');
+  Embers.draw(document.getElementById('fx').getContext('2d'), 1080, 1080, 4.2, 1);
+  document.fonts.ready.then(() => { window.__ready = true; });
+</script>
+</body></html>

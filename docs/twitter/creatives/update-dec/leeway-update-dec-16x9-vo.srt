@@ -1,0 +1,44 @@
+1
+00:00:00,600 --> 00:00:02,800
+The Leeway community chat is open.
+
+2
+00:00:02,850 --> 00:00:04,730
+Join our Telegram community.
+
+3
+00:00:04,800 --> 00:00:08,130
+Security: 0.7.2 is on npm.
+
+4
+00:00:08,180 --> 00:00:11,290
+Token approvals always need a human, and expire.
+
+5
+00:00:11,340 --> 00:00:13,350
+More hardening in the next release.
+
+6
+00:00:13,400 --> 00:00:17,050
+Next release: Robinhood stock tokens, under Parity Guard.
+
+7
+00:00:17,100 --> 00:00:18,380
+One-click installs,
+
+8
+00:00:18,430 --> 00:00:21,450
+and a live burn ledger, on leeway.icu.
+
+9
+00:00:21,500 --> 00:00:25,650
+Coming soon: activity seasons, bounties, and a holders chat.
+
+10
+00:00:25,700 --> 00:00:30,065
+Leeway Guard 0.3.2 is rolling out to the stores.
+
+11
+00:00:30,300 --> 00:00:32,875
+Give your agents leeway, not a private key.
+

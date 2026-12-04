@@ -1,0 +1,69 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>LEEWAY Burn Motion</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="burn.css" />
+<style>
+  html,body { width:1600px; height:900px; }
+  #amb { background:
+    radial-gradient(55% 45% at 72% 108%, rgba(255,79,46,.30), transparent 70%),
+    radial-gradient(35% 30% at 20% 100%, rgba(255,110,50,.14), transparent 70%),
+    radial-gradient(40% 50% at 18% 18%, rgba(231,185,79,.07), transparent 70%),
+    radial-gradient(45% 60% at 0% 60%, rgba(16,26,58,.7), transparent 72%); }
+  #grid { -webkit-mask-image:radial-gradient(70% 70% at 60% 70%, #000, transparent 78%); }
+  .brand { left:80px; top:52px; }
+  .chip-top { right:70px; top:50px; }
+  .eb { left:80px; top:136px; }
+  h1 { position:absolute; left:76px; top:166px; width:600px; font:600 72px/1 'Instrument Sans'; letter-spacing:-.035em; }
+  h1 .it { display:block; font:400 italic 92px/1.02 'Instrument Serif'; letter-spacing:-.02em; padding:2px 0 8px; }
+  #tot { position:absolute; left:80px; top:390px; width:560px; }
+  #tot .k { font:500 12px 'JetBrains Mono'; letter-spacing:.18em; color:#8d8d9b; text-transform:uppercase; }
+  #tot .v { margin-top:8px; font:600 52px/1 'JetBrains Mono'; letter-spacing:-.04em; }
+  #tot .v em { font:500 16px 'JetBrains Mono'; font-style:normal; letter-spacing:.12em; color:#c9b27a; margin-left:10px; vertical-align:middle; }
+  #pct { position:absolute; left:80px; top:488px; width:560px; display:flex; align-items:baseline; gap:14px; }
+  #pct b { font:600 46px/1 'Instrument Sans'; letter-spacing:-.03em; }
+  #pct span { font:400 italic 30px 'Instrument Serif'; color:#d8d0c4; }
+  .meter { position:absolute; left:80px; top:556px; width:560px; }
+  .verify { left:80px; top:650px; width:560px; padding:18px 22px 18px; }
+  .verify .addr { margin-top:12px; }
+  .verify .row2 { display:flex; justify-content:space-between; align-items:flex-end; margin-top:12px; gap:16px; }
+  .ledger { left:680px; top:128px; width:850px; --rpt:15px; --rpb:25px; }
+  #foot { position:absolute; left:80px; right:70px; bottom:34px; display:flex; justify-content:space-between; font:500 11.5px 'JetBrains Mono'; letter-spacing:.14em; color:#6c6c7a; text-transform:uppercase; }
+  #cam { position:absolute; inset:0; transform-origin:62% 55%; }
+  .row .spark { position:absolute; bottom:2px; width:46px; height:16px; margin-left:-30px; border-radius:50%; background:radial-gradient(closest-side, rgba(255,240,200,.95), rgba(255,138,61,.6) 45%, transparent); filter:blur(1px); opacity:0; }
+  .row .heat { position:absolute; inset:0; background:linear-gradient(90deg, rgba(255,79,46,.0), rgba(255,79,46,.14), rgba(255,79,46,0)); opacity:0; pointer-events:none; }
+  #shine { position:absolute; left:76px; top:166px; width:700px; font:600 72px/1 'Instrument Sans'; letter-spacing:-.035em; pointer-events:none; color:transparent; background:linear-gradient(100deg, transparent 42%, rgba(255,236,190,.95) 50%, transparent 58%); background-size:300% 100%; -webkit-background-clip:text; background-clip:text; opacity:0; white-space:nowrap; }
+</style></head>
+<body><div id="stage">
+  <div id="amb"></div><div id="grid"></div><canvas id="fx" width="1600" height="900"></canvas><div id="cam">
+  <div class="brand"><span id="logo"></span><span class="gold">LEEWAY</span></div>
+  <div class="chip-top"><i></i>Robinhood Chain · 4663 · read on-chain</div>
+
+  <div class="eb"><i></i>Burn ledger · $LEEWAY</div>
+  <h1><span data-b="short">29.2M</span> $LEEWAY.<span class="it ember">Burned forever.</span></h1>
+
+  <div id="tot"><div class="k">Total sent to <span class="nc">0x…dEaD</span> · <span data-b="count">6</span> burns</div><div class="v gold" id="totv"></div></div>
+  <div id="pct"><b class="ember" data-b="pctPct">2.92%</b><span>of total supply, gone for good.</span></div>
+  <div class="meter"><div class="track"><div class="fill" style="width:2.92%"></div><div class="tick" style="left:calc(2.92% - 1px)"></div></div>
+    <div class="lbls"><span><b data-b="whole">29,227,136</b> burned</span><span>1,000,000,000 total supply</span></div></div>
+
+  <div class="verify">
+    <div class="vt"><svg viewBox="0 0 16 16" fill="none" stroke="#e7b94f" stroke-width="1.6"><path d="M8 1.5 2.5 4v4c0 3.2 2.4 5.6 5.5 6.5 3.1-.9 5.5-3.3 5.5-6.5V4Z"/><path d="m5.4 8.1 1.8 1.8 3.5-3.6"/></svg>Verify on chain</div>
+    <div class="addr">0x000000000000000000000000000000000000<b>dEaD</b></div>
+    <div class="url" style="margin-top:10px">robinhoodchain.blockscout.com/address/0x…dEaD</div>
+    <div class="k" style="margin-top:12px">No known private key · balance equals all <span data-b="count">6</span> burns</div>
+  </div>
+
+  <div class="ledger">
+    <div class="lh"><b>BURNS <span>·</span> DESTROYED FOREVER</b><small>Transfer to <span class="nc">0x…dEaD</span></small></div>
+    <div class="cols"><span>Burn</span><span>Date · UTC</span><span>Amount</span><span>Tx</span><span style="text-align:right">Status</span></div>
+    <div id="rows"></div>
+    <div class="lf"><span><span data-b="count">6</span> burns · all confirmed</span><b id="ftot"></b></div>
+  </div>
+
+  <div id="shine"><span data-b="short">29.2M</span> $LEEWAY.</div>
+  <div id="foot"><span>Token <span class="nc">0x5be2…b986</span> · 18 decimals · supply 1,000,000,000</span><span>Source: eth_getLogs · Robinhood Chain RPC · <span data-b="asOf">3 Dec 2026</span></span></div>
+</div></div><div id="grain" style="position:absolute;inset:0"></div>
+<script src="burn-data.js"></script>
+<script src="burn-motion.js"></script>
+</body></html>

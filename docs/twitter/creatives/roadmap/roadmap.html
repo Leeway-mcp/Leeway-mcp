@@ -1,0 +1,192 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>Leeway roadmap</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#07070b; --g1:#fff2c4; --g2:#e7b94f; --g3:#8a5a17; --tx:#f3f3f6; --mu:#9a9aa8; --ok:#7fd99a; }
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:1600px; height:900px; overflow:hidden; background:var(--bg); color:var(--tx); font-family:Inter,sans-serif; }
+  .gold { background:linear-gradient(120deg,var(--g1),var(--g2) 45%,#a8741f); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  #scene { position:absolute; inset:0; }
+  .brand { position:absolute; left:84px; top:58px; display:flex; align-items:center; gap:13px; font:600 19px 'Instrument Sans'; letter-spacing:.3em; }
+  .brand svg { width:32px; height:32px; }
+  #eb { position:absolute; right:84px; top:66px; display:flex; align-items:center; gap:12px; font:500 14px 'JetBrains Mono'; letter-spacing:.24em; color:#c9b27a; text-transform:uppercase; }
+  #eb i { width:34px; height:1px; background:linear-gradient(270deg, var(--g2), transparent); }
+  h1 { position:absolute; left:80px; top:112px; font:500 84px/1 'Instrument Sans'; letter-spacing:-.045em; white-space:nowrap; }
+  h1 .it { font:400 italic 94px/1 'Instrument Serif'; letter-spacing:-.02em; padding-right:6px; }
+  #note { position:absolute; right:84px; top:128px; width:330px; text-align:right; font:400 16px/1.5 Inter; color:#a9a9b8; }
+  #note b { color:#efe6c8; font-weight:600; }
+
+  /* cards */
+  .card { position:absolute; border-radius:14px; background:linear-gradient(180deg, rgba(22,22,32,.94), rgba(11,11,17,.96)); border:1px solid rgba(255,255,255,.08); box-shadow:0 60px 120px rgba(0,0,0,.75), 0 0 0 1px rgba(231,185,79,.05); padding:22px 24px; }
+  .card::before { content:''; position:absolute; left:18px; right:18px; top:0; height:1px; background:linear-gradient(90deg, transparent, rgba(255,242,196,.55), transparent); }
+  .card .plate { position:absolute; inset:10px -10px -10px 10px; border-radius:14px; border:1px solid rgba(231,185,79,.10); background:rgba(231,185,79,.02); z-index:-1; }
+  .hd { display:flex; align-items:center; gap:10px; }
+  .st { font:600 12px 'JetBrains Mono'; letter-spacing:.2em; text-transform:uppercase; }
+  .v { font:600 12.5px 'JetBrains Mono'; letter-spacing:.06em; color:#07070b; background:linear-gradient(120deg,var(--g1),var(--g2)); padding:3px 8px; border-radius:3px; }
+  .v.o { background:none; color:#e6cf93; border:1px solid rgba(231,185,79,.45); }
+  .chip { margin-left:auto; font:500 11px 'JetBrains Mono'; letter-spacing:.16em; text-transform:uppercase; padding:4px 9px; border-radius:20px; }
+  .chip.b { color:#ffcf7a; border:1px solid rgba(255,190,90,.4); background:rgba(255,190,90,.07); }
+  .chip.p { color:#b9c3ff; border:1px solid rgba(150,165,255,.35); background:rgba(120,140,255,.06); }
+  .ttl { margin-top:14px; font:600 30px/1.08 'Instrument Sans'; letter-spacing:-.02em; }
+  .sub { margin-top:6px; font:400 15px/1.4 Inter; color:#a3a3b2; }
+  ul { list-style:none; margin-top:14px; padding:0; }
+  li { position:relative; padding-left:20px; font:400 16.5px/1.38 Inter; color:#dcdce4; margin-bottom:9px; }
+  li::before { content:''; position:absolute; left:2px; top:9px; width:7px; height:7px; border-radius:50%; background:var(--g2); box-shadow:0 0 10px rgba(231,185,79,.6); }
+  .mock { margin-top:14px; border-radius:9px; background:#0a0a10; border:1px solid rgba(255,255,255,.07); font:500 13px/1 'JetBrains Mono'; }
+  .mock .r { display:flex; justify-content:space-between; align-items:center; padding:9px 13px; border-top:1px solid rgba(255,255,255,.05); color:#8f8fa0; }
+  .mock .r:first-child { border-top:0; }
+  .mock .r b { font-weight:600; color:#efe6c8; }
+  .mock .r .g { color:var(--ok); }
+  .mock .r .y { color:#ffcf7a; }
+  .lab { font:500 10.5px 'JetBrains Mono'; letter-spacing:.18em; color:#7d7d8c; text-transform:uppercase; }
+
+  #now { left:84px; top:292px; width:466px; height:412px; }
+  #next { left:580px; top:262px; width:508px; height:430px; }
+  #then { left:1118px; top:246px; width:398px; height:400px; }
+
+  .code { margin-top:12px; border-radius:9px; background:#0a0a10; border:1px solid rgba(231,185,79,.16); padding:11px 14px; font:500 13.5px/1.62 'JetBrains Mono'; color:#c9c9d4; }
+  .code .k { color:#8f8fa0; display:inline-block; width:94px; }
+  .code .s { color:#e6cf93; }
+  .code .c { color:#5f5f70; }
+  .code .t { color:#9fb4ff; }
+  .sep { height:1px; margin:16px 0 0; background:linear-gradient(90deg, rgba(231,185,79,.35), rgba(255,255,255,.04)); }
+  .ttl2 { margin-top:14px; font:600 22px/1.1 'Instrument Sans'; letter-spacing:-.015em; display:flex; align-items:baseline; gap:10px; }
+  .ttl2 span { font:400 14px Inter; color:#a3a3b2; letter-spacing:0; }
+  .tok { margin-top:10px; display:flex; align-items:center; gap:12px; border-radius:9px; background:#0a0a10; border:1px solid rgba(255,255,255,.07); padding:10px 13px; }
+  .tok .tk { width:38px; height:38px; border-radius:50%; background:radial-gradient(circle at 35% 30%, #3a3a46, #15151c); border:1px solid rgba(255,255,255,.12); display:grid; place-items:center; font:700 11px 'Instrument Sans'; color:#fff; letter-spacing:.02em; }
+  .tok .nm { font:600 15px 'Instrument Sans'; }
+  .tok .nm small { display:block; font:400 11.5px 'JetBrains Mono'; color:#7d7d8c; margin-top:3px; letter-spacing:.02em; }
+  .tok .px { margin-left:auto; text-align:right; font:600 16px 'JetBrains Mono'; color:#efe6c8; }
+  .tok .px small { display:block; font:500 11px 'JetBrains Mono'; color:var(--ok); margin-top:4px; letter-spacing:.06em; }
+
+  .row { padding:12px 0; border-top:1px solid rgba(255,255,255,.06); }
+  .row:first-of-type { border-top:0; }
+  .row .a { display:flex; align-items:center; gap:8px; font:600 18px 'Instrument Sans'; letter-spacing:-.01em; }
+  .row .b { margin-top:4px; font:400 14px Inter; color:#a3a3b2; }
+  .row .chip { margin-left:auto; }
+  .lb { margin-top:8px; display:flex; align-items:center; gap:12px; border-radius:8px; background:#0a0a10; border:1px solid rgba(255,255,255,.07); padding:8px 11px; font:500 13px 'JetBrains Mono'; color:#c9c9d4; }
+  .lb .rk { color:#07070b; background:linear-gradient(120deg,var(--g1),var(--g2)); border-radius:3px; padding:2px 6px; font-weight:600; }
+  .lb .pt { margin-left:auto; color:#efe6c8; font-weight:600; }
+  .lb .sm { font-size:10px; letter-spacing:.14em; color:#6d6d7c; text-transform:uppercase; }
+
+  #foot { position:absolute; right:84px; top:800px; display:flex; gap:12px; font:500 15px 'JetBrains Mono'; letter-spacing:.04em; }
+  #foot .d { padding:11px 16px; border-radius:4px; color:#07070b; background:linear-gradient(120deg,var(--g1),var(--g2)); font-weight:600; box-shadow:0 10px 40px rgba(231,185,79,.25); }
+  #foot .gh { display:flex; align-items:center; gap:9px; color:#e9e2cc; padding:11px 16px; border:1px solid rgba(231,185,79,.38); background:rgba(7,7,11,.7); border-radius:4px; }
+  #foot .gh svg { width:16px; height:16px; }
+  #stn { position:absolute; inset:0; pointer-events:none; z-index:2; }
+  .st { font:400 italic 34px/1 'Instrument Serif'; letter-spacing:0; text-transform:none; margin-right:4px; }
+
+  /* $LEEWAY burn strip (data: ../burn/burn-data.js, read on chain 2026-12-03 22:46 UTC, block 129347645) */
+  #burn { position:absolute; left:84px; top:756px; width:auto; padding:12px 18px 14px; border-radius:12px; background:linear-gradient(180deg, rgba(26,14,12,.94), rgba(12,9,10,.96)); border:1px solid rgba(255,96,60,.28); box-shadow:0 30px 80px rgba(0,0,0,.7), 0 0 40px rgba(255,79,46,.08); z-index:3; }
+  #burn::before { content:''; position:absolute; left:18px; right:18px; top:0; height:1px; background:linear-gradient(90deg, transparent, rgba(255,170,120,.6), transparent); }
+  #burn .bt { display:flex; align-items:center; gap:14px; white-space:nowrap; }
+  #burn .pill { display:inline-flex; align-items:center; gap:7px; padding:4px 10px; border-radius:999px; background:linear-gradient(180deg, rgba(255,79,46,.24), rgba(255,79,46,.12)); border:1px solid rgba(255,96,60,.6); font:600 10.5px 'JetBrains Mono'; letter-spacing:.14em; color:#ffb59a; box-shadow:0 0 18px rgba(255,79,46,.18); }
+  #burn .pill i { width:6px; height:6px; border-radius:50%; background:#ff4f2e; box-shadow:0 0 8px #ff4f2e; }
+  #burn .bt .lab { color:#9a8a84; text-transform:none; letter-spacing:.06em; font-size:11px; }
+  #burn .bt .lg { margin-left:auto; padding-left:18px; font:500 11px 'JetBrains Mono'; letter-spacing:.06em; color:#a08a80; }
+  #burn .bm { margin-top:9px; font:500 17px Inter; color:#e3dcd6; white-space:nowrap; display:flex; align-items:baseline; gap:9px; }
+  #burn .bm b { font:600 26px 'Instrument Sans'; letter-spacing:-.02em; background:linear-gradient(180deg,#ffd9a0 0%,#ff8a3d 42%,#ff4f2e 100%); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  #burn .bm .dt { color:#6d5f5a; }
+  #burn .bm em { font-style:normal; color:#ffcf7a; font-weight:600; }
+  #burn .bar { position:relative; margin-top:10px; height:4px; border-radius:4px; background:rgba(255,255,255,.07); }
+  #burn .bar span { position:absolute; left:0; top:0; bottom:0; width:3.37%; border-radius:4px; background:linear-gradient(90deg, #7a1d10, #ff4f2e 55%, #ff8a3d); box-shadow:0 0 12px rgba(255,79,46,.8); }
+  #burn .bar small { position:absolute; left:calc(3.37% + 8px); top:-5px; font:500 10px 'JetBrains Mono'; letter-spacing:.12em; color:#9a7e72; text-transform:uppercase; }
+</style></head>
+<body>
+<div id="scene">
+  <canvas id="bg" width="1600" height="900" style="position:absolute;inset:0"></canvas>
+
+  <div class="brand"><svg viewBox="0 0 40 40"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs><g fill="url(#lg)"><g transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></g></svg>LEEWAY</div>
+  <div id="eb">Public roadmap · Dec 3 <i></i></div>
+  <h1>What we're building <span class="it gold">next.</span></h1>
+  <div id="note">In order, not by date. <b>Limits move on chain.</b> Every item is in the open roadmap.</div>
+
+  <svg id="stn" viewBox="0 0 1600 900"></svg>
+
+  <div class="card" id="now"><div class="plate"></div>
+    <div class="hd"><span class="st gold">Now</span><span class="v">v0.7.2</span><span class="chip b">In progress</span></div>
+    <div class="ttl">Approval hardening</div>
+    <div class="sub">Security work on every path that approves a spend.</div>
+    <ul>
+      <li>Token allowances always need a human decision</li>
+      <li>Owner-signed approvals: an agent on the same machine cannot approve itself</li>
+      <li>Approved requests expire if they are not used</li>
+    </ul>
+    <div class="mock">
+      <div class="r"><span>request</span><b>token allowance</b></div>
+      <div class="r"><span>grant or auto rule</span><span class="y">never covers it</span></div>
+      <div class="r"><span>owner signature</span><span class="g">required</span></div>
+      <div class="r"><span>unused approval</span><span class="g">expires</span></div>
+    </div>
+  </div>
+
+  <div class="card" id="next"><div class="plate"></div>
+    <div class="hd"><span class="st gold">Next</span><span class="v o">v0.8</span><span class="chip p">Planned</span></div>
+    <div class="ttl">Limits enforced on chain</div>
+    <div class="sub">Coinbase Spend Permissions: audited, deployed on Base.</div>
+    <div class="code">
+      <div><span class="t">SpendPermission</span> <span class="c">// EIP-712, signed once by the owner</span></div>
+      <div><span class="k">token</span><span class="s">USDC</span></div>
+      <div><span class="k">allowance</span><span class="s">25.00</span> <span class="c">// per period, example</span></div>
+      <div><span class="k">period</span><span class="s">86400</span> <span class="c">// 1 day</span></div>
+      <div><span class="k">spender</span><span class="s">agent key</span> <span class="c">// never an owner</span></div>
+    </div>
+    <div class="sep"></div>
+    <div class="ttl2">Robinhood stocks <span>Chainlink price · Parity Guard</span></div>
+    <div class="tok"><div class="tk">TSLA</div>
+      <div class="nm">Tesla • Robinhood Token<small>RHTSLA / USD · Robinhood Chain</small></div>
+      <div class="px">424.1050<small>parity +0.05%</small></div></div>
+  </div>
+
+  <div class="card" id="then"><div class="plate"></div>
+    <div class="hd"><span class="st gold">Then</span><span class="v o">after 0.8</span></div>
+    <div style="margin-top:8px">
+    <div class="row"><div class="a">One-click installs</div><div class="b">Cursor · VS Code · Claude Desktop bundle</div></div>
+    <div class="row"><div class="a">MCP Registry · Smithery</div><div class="b">Official listings</div></div>
+    <div class="row"><div class="a">External security audit</div><div class="b">Policy engine, execution gate, Guard</div></div>
+    <div class="row"><div class="a">Seasons &amp; leaderboard <span class="chip b">Building</span></div><div class="b">Verifiable points only</div>
+      <div class="lb"><span class="rk">01</span><span>0xdead…0004</span><span class="sm">sample</span><span class="pt">4,660 pts</span></div></div>
+    </div>
+  </div>
+
+  <div id="burn"><div class="bt"><span class="pill"><i></i>BURNED FOREVER</span><span class="lab">7 burns · sent to 0x…dEaD</span><span class="lg">live ledger · leeway.icu/#burns</span></div><div class="bm"><b>33,719,772</b>$LEEWAY burned <span class="dt">·</span> 3.37% of supply <span class="dt">·</span> <em>More burns planned</em></div><div class="bar"><span></span><small>3.37% of 1,000,000,000</small></div></div>
+  <div id="foot"><span class="d">leeway.icu</span><span class="gh"><svg viewBox="0 0 16 16" fill="#e9e2cc"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Leeway-mcp/Leeway-mcp</span></div>
+</div>
+<script>
+// deterministic background: stars, dawn glow on the horizon, perspective floor, gold track with stations
+const c = document.getElementById('bg'), x = c.getContext('2d');
+let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+const HZ = 700, VPX = 1540;
+const g0 = x.createLinearGradient(0,0,0,900); g0.addColorStop(0,'#07070b'); g0.addColorStop(.62,'#0a0b16'); g0.addColorStop(.72,'#0b0a10'); g0.addColorStop(1,'#060609');
+x.fillStyle = g0; x.fillRect(0,0,1600,900);
+let rg = x.createRadialGradient(VPX,HZ,0,VPX,HZ,820); rg.addColorStop(0,'rgba(255,214,130,.30)'); rg.addColorStop(.18,'rgba(231,185,79,.13)'); rg.addColorStop(.5,'rgba(120,80,30,.05)'); rg.addColorStop(1,'rgba(0,0,0,0)');
+x.fillStyle = rg; x.fillRect(0,0,1600,900);
+rg = x.createRadialGradient(240,780,0,240,780,700); rg.addColorStop(0,'rgba(16,26,58,.75)'); rg.addColorStop(1,'rgba(0,0,0,0)'); x.fillStyle = rg; x.fillRect(0,0,1600,900);
+for (let i=0;i<170;i++){ const px=rnd()*1600, py=rnd()*HZ*0.95, a=rnd(); x.fillStyle=`rgba(255,240,210,${(a*a*.5).toFixed(3)})`; x.fillRect(px,py,a>.93?2:1,a>.93?2:1); }
+// horizon line
+let hl = x.createLinearGradient(0,0,1600,0); hl.addColorStop(0,'rgba(231,185,79,0)'); hl.addColorStop(.6,'rgba(231,185,79,.25)'); hl.addColorStop(.89,'rgba(255,236,180,.85)'); hl.addColorStop(1,'rgba(231,185,79,.2)');
+x.fillStyle = hl; x.fillRect(0,HZ,1600,1);
+// floor grid (perspective toward VP)
+x.save(); x.beginPath(); x.rect(0,HZ+1,1600,200); x.clip();
+for (let i=-40;i<=40;i++){ const bx = VPX + i*160; const a = .10*(1-Math.abs(i)/40); x.strokeStyle=`rgba(231,185,79,${a})`; x.lineWidth=1; x.beginPath(); x.moveTo(VPX,HZ); x.lineTo(VPX+(bx-VPX)*6, HZ+6*200); x.stroke(); }
+for (let k=1;k<26;k++){ const y = HZ + 200*Math.pow(k/26,2.2); x.strokeStyle=`rgba(231,185,79,${(.02+.08*(y-HZ)/200).toFixed(3)})`; x.beginPath(); x.moveTo(0,y); x.lineTo(1600,y); x.stroke(); }
+x.restore();
+// track: cubic from bottom-left to VP
+const P = [[-80,900],[560,870],[1080,760],[VPX,HZ+2]];
+const bz = (t) => { const u=1-t; return [0,1].map(j=>u*u*u*P[0][j]+3*u*u*t*P[1][j]+3*u*t*t*P[2][j]+t*t*t*P[3][j]); };
+function rail(off, w, col){ x.beginPath(); for(let i=0;i<=200;i++){ const t=i/200, [px,py]=bz(t), sc=(py-HZ)/200; const q=bz(Math.min(1,t+.005)); const dx=q[0]-px, dy=q[1]-py, L=Math.hypot(dx,dy)||1; const ox=-dy/L*off*sc, oy=dx/L*off*sc; i?x.lineTo(px+ox,py+oy):x.moveTo(px+ox,py+oy);} x.strokeStyle=col; x.lineWidth=w; x.stroke(); }
+const tg = x.createLinearGradient(0,900,VPX,HZ); tg.addColorStop(0,'rgba(231,185,79,.25)'); tg.addColorStop(.6,'rgba(255,230,160,.85)'); tg.addColorStop(1,'rgba(255,242,196,1)');
+x.shadowColor='rgba(231,185,79,.7)'; x.shadowBlur=18; rail(-34,2.5,tg); rail(34,2.5,tg); x.shadowBlur=0;
+// sleepers
+for (let i=2;i<120;i++){ const t=Math.pow(i/120,.8); const [px,py]=bz(t); const sc=(py-HZ)/200; const q=bz(Math.min(1,t+.004)); const dx=q[0]-px, dy=q[1]-py, L=Math.hypot(dx,dy)||1; x.strokeStyle=`rgba(231,185,79,${(.08+.18*sc).toFixed(3)})`; x.lineWidth=Math.max(1,2*sc); x.beginPath(); x.moveTo(px+dy/L*44*sc,py-dx/L*44*sc); x.lineTo(px-dy/L*44*sc,py+dx/L*44*sc); x.stroke(); }
+// station posts from each card down to the track
+const st = [[320, '#now'], [840, '#next'], [1310, '#then']];
+const svg = document.getElementById('stn'); let h='';
+for (const [X, id] of st){ let t=0; while(bz(t)[0]<X) t+=.001; const [px,py]=bz(t); const el=document.querySelector(id); const cb=el.offsetTop+el.offsetHeight; const cx=el.offsetLeft+el.offsetWidth/2;
+  const sx = px; h += `<line x1="${sx}" y1="${cb}" x2="${sx}" y2="${py}" stroke="rgba(231,185,79,.55)" stroke-width="1.5" stroke-dasharray="2 5"/>`;
+  h += `<circle cx="${sx}" cy="${py}" r="16" fill="rgba(231,185,79,.12)"/><circle cx="${sx}" cy="${py}" r="7" fill="url(#dg)" />`; }
+svg.innerHTML = `<defs><linearGradient id="pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e7b94f" stop-opacity=".9"/><stop offset="1" stop-color="#e7b94f" stop-opacity=".25"/></linearGradient><radialGradient id="dg" cx=".35" cy=".3"><stop offset="0" stop-color="#fff2c4"/><stop offset=".55" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></radialGradient></defs>` + h;
+document.fonts.ready.then(() => { window.__ready = true; });
+</script>
+</body></html>

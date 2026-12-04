@@ -1,0 +1,34 @@
+[
+{
+"say": "The Leeway community chat is open.",
+"cap": "The Leeway community chat is open."
+},
+{
+"say": "Join our Telegram community.",
+"cap": "Join our Telegram community."
+},
+{
+"say": "Security: 0.7.2 is on npm. Token approvals always need a human, and expire. More hardening in the next release.",
+"cap": "Security: 0.7.2 is on npm. Token approvals always need a human, and expire. More hardening in the next release."
+},
+{
+"say": "Next release: Robinhood stock tokens, under Parity Guard.",
+"cap": "Next release: Robinhood stock tokens, under Parity Guard."
+},
+{
+"say": "One-click installs, and a live burn ledger, on leeway dot I C U.",
+"cap": "One-click installs, and a live burn ledger, on leeway.icu."
+},
+{
+"say": "Coming soon: activity seasons, bounties, and a holders chat.",
+"cap": "Coming soon: activity seasons, bounties, and a holders chat."
+},
+{
+"say": "Leeway Guard 0.3.2 is rolling out to the stores.",
+"cap": "Leeway Guard 0.3.2 is rolling out to the stores."
+},
+{
+"say": "Give your agents leeway, not a private key.",
+"cap": "Give your agents leeway, not a private key."
+}
+]

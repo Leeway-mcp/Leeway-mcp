@@ -11,10 +11,11 @@ export const RPC = 'https://rpc.mainnet.chain.robinhood.com';
 export const TOKEN = '0x5be29ba60b02e87e50c50b7a75b28cba204ab986';
 export const DEAD = '0x000000000000000000000000000000000000dEaD';
 export const DEPLOY_BLOCK = 129188988;
-const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
+export const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+export const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
 
-async function rpc(method, params, rpcUrl = RPC, fetchImpl = globalThis.fetch) {
+/** JSON-RPC call with retry on HTTP 429. Also used by payments/verify-burn.mjs. */
+export async function rpc(method, params, rpcUrl = RPC, fetchImpl = globalThis.fetch) {
   for (let i = 0; i < 5; i++) {
     const r = await fetchImpl(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
     if (r.status === 429) { await new Promise((ok) => setTimeout(ok, 800 * (i + 1))); continue; }

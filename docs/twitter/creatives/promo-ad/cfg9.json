@@ -1,0 +1,10 @@
+{"D": 17.6, "dir": "n9",
+ "start": [0.25, 4.15, 5.5, 8.15, 10.05, 13.3],
+ "cues": [
+  [[0, 1.55, "Your AI agent can move money."], [1.7, null, "Its limits shouldn't live in a prompt."]],
+  [[0, null, "Leeway puts them in code."]],
+  [[0, null, "Every spend, simulated before signing."]],
+  [[0, 0.56, "Try to trick it."], [0.75, null, "It won't budge."]],
+  [[0, 1.43, "Human approval in Telegram."], [1.6, null, "Open source, MIT."]],
+  [[0, null, "Give your agents leeway, not a private key."]]
+ ]}

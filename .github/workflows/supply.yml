@@ -1,0 +1,64 @@
+name: Daily supply endpoints
+# Refreshes the public $LEEWAY supply endpoints used by CoinGecko / CoinMarketCap:
+#   https://leeway.icu/api/supply/total.txt, circulating.txt (+ .json twins) and /api/supply.json
+# community/supply/snapshot.mjs reads totalSupply, the burn-address balances and the balances of the
+# addresses in community/supply/excluded.json from the public Robinhood Chain RPC, all at one block.
+# It commits only when the total or circulating number changes (block/timestamp alone never trigger a commit).
+#
+# Schedule: daily 05:41 UTC and on demand (Actions > Daily supply endpoints > Run workflow).
+# To stop it: Actions > Daily supply endpoints > "..." > Disable workflow (or delete this file).
+# Every action is pinned by full commit SHA. Only this job can write, and only repository contents.
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-supply
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    name: Snapshot and commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the supply files back to main
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: community/package-lock.json
+
+      - name: Install community tools
+        working-directory: community
+        run: npm ci --no-audit --no-fund
+
+      - name: Snapshot tests (offline, mocked RPC)
+        working-directory: community
+        run: npm run test:supply
+
+      - name: Take the snapshot
+        run: node community/supply/snapshot.mjs
+
+      - name: Commit only if total or circulating changed
+        run: |
+          if git diff --quiet -- site/api/supply/ && [ -z "$(git ls-files --others --exclude-standard site/api/)" ]; then
+            echo "Supply numbers unchanged; keeping the committed files."
+            git checkout -- site/api/supply.json 2>/dev/null || true
+            exit 0
+          fi
+          git add site/api/supply.json site/api/supply/
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Supply endpoints: $(cat site/api/supply/circulating.txt) circulating ($(date -u +%F))"
+          git push origin HEAD:main

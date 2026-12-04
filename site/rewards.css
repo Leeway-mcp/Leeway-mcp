@@ -278,3 +278,9 @@
 .rw-winners__list a:hover, .rw-winners__list a:hover code { color: var(--gold-1); }
 .rw-tl__i span a, .rw-proof dd a { color: var(--gold-1); border-bottom: 1px solid rgba(231, 185, 79, 0.35); }
 .rw-tl__i span a:hover, .rw-proof dd a:hover { color: #fff; }
+
+/* ---------- where rewards come from (funding note) ---------- */
+.rw-fund { margin: 0 0 20px; padding: 20px 24px; border-color: rgba(231, 185, 79, 0.35); }
+.rw-fund h3 { margin: 0 0 6px; font-family: var(--f-mono); font-weight: 500; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold-2); }
+.rw-fund p { margin: 0; font-size: 13.5px; line-height: 1.65; color: #c9c9d3; max-width: 980px; }
+.rw-fund a { color: var(--gold-1); border-bottom: 1px solid rgba(231, 185, 79, 0.4); white-space: nowrap; }

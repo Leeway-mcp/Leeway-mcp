@@ -1,0 +1,118 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>Leeway shipped</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#07070b; --g1:#fff2c4; --g2:#e7b94f; --g3:#8a5a17; --tx:#f3f3f6; --mu:#9a9aa8; }
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:1600px; height:900px; overflow:hidden; background:var(--bg); color:var(--tx); font-family:Inter,sans-serif; }
+  #stage { position:absolute; inset:0; }
+  #amb { position:absolute; inset:0; background:radial-gradient(40% 55% at 74% 42%, rgba(231,185,79,.12), transparent 70%), radial-gradient(45% 60% at 14% 80%, rgba(16,24,60,.75), transparent 72%); }
+  #lines { position:absolute; inset:0; background-image:repeating-linear-gradient(90deg, rgba(255,255,255,.018) 0 1px, transparent 1px 80px); -webkit-mask-image:linear-gradient(90deg, #000, transparent 60%); }
+  .gold { background:linear-gradient(120deg,var(--g1),var(--g2) 45%,#a8741f); -webkit-background-clip:text; background-clip:text; color:transparent; }
+
+  .brand { position:absolute; left:84px; top:58px; display:flex; align-items:center; gap:13px; font:600 19px 'Instrument Sans'; letter-spacing:.3em; }
+  .brand img { width:32px; }
+  #eb { position:absolute; left:84px; top:148px; display:flex; align-items:center; gap:12px; font:500 14px 'JetBrains Mono'; letter-spacing:.24em; color:#c9b27a; text-transform:uppercase; }
+  #eb i { width:34px; height:1px; background:linear-gradient(90deg, var(--g2), transparent); }
+  h1 { position:absolute; left:80px; top:184px; width:720px; font:500 92px/.98 'Instrument Sans'; letter-spacing:-.045em; }
+  h1 .it { display:block; font:400 italic 100px/1 'Instrument Serif'; letter-spacing:-.02em; }
+  #sub { position:absolute; left:84px; top:392px; width:620px; font:400 19px/1.5 Inter; color:#b9b9c6; }
+  #sub b { color:#fff; font-weight:600; }
+
+  /* release chain */
+  #chain { position:absolute; left:84px; top:490px; width:640px; }
+  #chain::before { content:''; position:absolute; left:7px; top:14px; bottom:52px; width:1px; background:linear-gradient(180deg, var(--g2), rgba(231,185,79,.5) 70%, rgba(231,185,79,.08)); }
+  .rel { position:relative; padding-left:38px; height:66px; }
+  .rel .dot { position:absolute; left:0; top:5px; width:15px; height:15px; border-radius:50%; background:radial-gradient(circle at 35% 30%, var(--g1), var(--g2) 55%, var(--g3)); box-shadow:0 0 18px rgba(231,185,79,.55); }
+  .rel .hd { display:flex; align-items:baseline; gap:12px; }
+  .rel .v { font:600 13px 'JetBrains Mono'; letter-spacing:.06em; color:#07070b; background:linear-gradient(120deg,var(--g1),var(--g2)); padding:3px 8px; border-radius:3px; }
+  .rel .t { font:600 20px 'Instrument Sans'; letter-spacing:-.01em; }
+  .rel .ok { font:500 11px 'JetBrains Mono'; letter-spacing:.18em; color:#7fd99a; }
+  .rel .it { margin-top:6px; font:400 14.5px 'Inter'; color:#a3a3b2; white-space:nowrap; }
+  .rel .it span + span::before { content:'·'; margin:0 9px; color:#6a5a36; }
+  .rel.next .dot { background:#07070b; border:1px solid var(--g2); box-shadow:none; }
+  .rel.next .v { background:none; color:#c9b27a; border:1px solid rgba(231,185,79,.4); }
+  .rel.next .t { color:#cfcfd8; }
+  .rel.next .ok { color:#c9b27a; }
+
+  #foot { position:absolute; left:84px; top:790px; display:flex; align-items:center; gap:26px; font:500 14px 'JetBrains Mono'; letter-spacing:.05em; color:#8d8d9b; }
+  #foot b { color:#efe6c8; font-weight:600; }
+  #foot .gh { display:flex; align-items:center; gap:9px; color:#e9e2cc; padding:10px 15px; border:1px solid rgba(231,185,79,.38); background:rgba(231,185,79,.05); border-radius:4px; }
+  #foot .gh svg { width:16px; height:16px; }
+
+  /* right: product */
+  #win { position:absolute; left:790px; top:124px; width:740px; border-radius:12px; overflow:hidden; background:#0b0b10; border:1px solid rgba(255,255,255,.09); box-shadow:0 50px 120px rgba(0,0,0,.7), 0 0 0 1px rgba(231,185,79,.06), 0 0 90px rgba(231,185,79,.06); }
+  #win .bar { height:34px; display:flex; align-items:center; gap:7px; padding:0 14px; background:#101017; border-bottom:1px solid rgba(255,255,255,.06); }
+  #win .bar i { width:10px; height:10px; border-radius:50%; background:#2a2a33; }
+  #win .bar .url { margin-left:14px; flex:1; height:20px; border-radius:5px; background:#0a0a0f; font:500 11px 'JetBrains Mono'; color:#77778a; display:flex; align-items:center; padding:0 10px; }
+  #win img { display:block; width:100%; }
+  .tag { position:absolute; font:500 11px 'JetBrains Mono'; letter-spacing:.2em; color:#c9b27a; text-transform:uppercase; display:flex; align-items:center; gap:8px; }
+  .tag i { width:22px; height:1px; background:var(--g2); }
+
+  /* telegram approval */
+  #tg { position:absolute; left:742px; top:492px; width:452px; }
+  #tg .msg { background:#17212b; border-radius:14px 14px 14px 4px; padding:14px 16px 12px; font:400 14.5px/1.45 Inter; color:#e9edf2; box-shadow:0 40px 90px rgba(0,0,0,.65); border:1px solid rgba(255,255,255,.05); }
+  #tg .msg b { font-weight:600; }
+  #tg code { font:500 13px 'JetBrains Mono'; color:#7fc4ff; }
+  #tg .gap { height:8px; }
+  #tg .ts { text-align:right; font-size:11.5px; color:#6d7f8f; margin-top:2px; }
+  #tg .kb { display:grid; grid-template-columns:1fr 1fr; gap:4px; margin-top:4px; }
+  #tg .kb span { background:rgba(37,52,66,.92); border-radius:8px; text-align:center; padding:9px 4px; font:500 14px Inter; color:#fff; }
+  #tg .kb .g { border:1px solid rgba(231,185,79,.55); box-shadow:0 0 22px rgba(231,185,79,.25) inset; color:#fff2c4; }
+  #tg .kb .w { grid-column:1/-1; }
+  #tg .hd { display:flex; align-items:center; gap:10px; margin-bottom:8px; font:600 13px Inter; color:#cfd8e1; }
+  #tg .hd .av { width:28px; height:28px; border-radius:50%; background:#0b0b10; border:1px solid rgba(231,185,79,.4); display:grid; place-items:center; }
+  #tg .hd .av img { width:16px; }
+  #tg .hd small { font:400 12px Inter; color:#6d7f8f; }
+
+  /* guard chip */
+  #guard { position:absolute; left:1218px; top:604px; width:322px; border-radius:12px; padding:15px 16px; background:linear-gradient(170deg,#15151d,#0e0e14); border:1px solid rgba(255,255,255,.08); box-shadow:0 40px 90px rgba(0,0,0,.65); }
+  #guard .top { display:flex; align-items:center; justify-content:space-between; font:500 11px 'JetBrains Mono'; letter-spacing:.18em; color:#8d8d9b; }
+  #guard .top img { width:14px; vertical-align:-2px; margin-right:7px; }
+  #guard .pill { margin-top:12px; display:inline-flex; align-items:center; gap:8px; padding:6px 11px; border-radius:999px; background:rgba(255,82,82,.12); border:1px solid rgba(255,82,82,.45); color:#ff8a8a; font:600 13.5px Inter; }
+  #guard .pill i { width:7px; height:7px; border-radius:50%; background:#ff5a5a; box-shadow:0 0 10px #ff5a5a; }
+  #guard p { margin-top:10px; font:500 14px/1.45 Inter; color:#e9e9ef; }
+  #guard p code { font:500 12.5px 'JetBrains Mono'; color:#ffd27a; }
+  #guard small { display:block; margin-top:8px; font:400 12.5px/1.45 Inter; color:#8d8d9b; }
+</style></head>
+<body><div id="stage">
+<div id="amb"></div><div id="lines"></div>
+
+<div class="brand" id="brand"><img src="../brand/leeway-mark-gold.svg" alt="">LEEWAY</div>
+<div id="eb"><i></i>Changelog · v0.6 + v0.7</div>
+<h1 id="h1"><span id="h1a">Shipped.</span><span class="it gold" id="h1b">Still building.</span></h1>
+<div id="sub">Two releases since the first build: more <b>control</b>, <b>proof</b> for every spend, and <b>delegation</b> without giving up the keys.</div>
+
+<div id="chain">
+  <div class="rel" id="r1"><div class="dot"></div><div class="hd"><span class="v">v0.6</span><span class="t">Control &amp; Proof</span><span class="ok">SHIPPED</span></div><div class="it"><span>Velocity limits</span><span>Hash-chained ledger</span><span>Allowance revoke</span></div></div>
+  <div class="rel" id="r2"><div class="dot"></div><div class="hd"><span class="v">v0.7</span><span class="t">Delegation</span><span class="ok">SHIPPED</span></div><div class="it"><span>Spend grants</span><span>Approve + 1h grant</span><span>Owner console</span></div></div>
+  <div class="rel" id="r3"><div class="dot"></div><div class="hd"><span class="v">Guard 0.3</span><span class="t">Sharper eyes</span><span class="ok">SHIPPED</span></div><div class="it"><span>Permit look-alikes</span><span>Batched calls</span><span>NFT approvals</span></div></div>
+  <div class="rel next" id="r4"><div class="dot"></div><div class="hd"><span class="v">v0.8</span><span class="t">On-chain session keys</span><span class="ok">NEXT</span></div></div>
+</div>
+
+<div id="foot"><span><b>21 → 25</b> MCP tools</span><span><b>MIT</b> open source</span><span class="gh"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Leeway-mcp/Leeway-mcp</span></div>
+
+<div class="tag" style="left:792px;top:94px" id="tag1"><i></i>Owner console · new</div>
+<div id="win"><div class="bar"><i></i><i></i><i></i><div class="url">localhost/dashboard · owner only</div></div><img src="dash-crop.png" alt=""></div>
+
+<div id="tg"><div class="msg">
+  <div class="hd"><div class="av"><img src="../brand/leeway-mark-gold.svg" alt=""></div>Leeway bot <small>· approval</small></div>
+  <b>Leeway · approval needed</b>&nbsp; <code>6BC2CE</code><br>
+  Pay $12 USDC to api.data-feed.io<div class="gap"></div>
+  Value: <b>$12</b> &nbsp;·&nbsp; to <code>api.data-feed.io</code><br>
+  Out: 12 USDC ($12.00)<br>
+  Why: above per-transaction limit of $10<br>
+  Expires: 18:21 UTC
+  <div class="ts">18:06</div>
+</div>
+<div class="kb"><span>✅ Approve once</span><span class="g">✅ Approve + 1h grant</span><span class="w">✕ Deny</span></div></div>
+
+<div id="guard"><div class="top"><span><img src="../brand/leeway-mark-gold.svg" alt="">GUARD 0.3</span><span>setApprovalForAll</span></div>
+  <div class="pill"><i></i>Do not sign</div>
+  <p>Gives <code>0x7a3f…c91e</code> control of ALL your Basenames NFTs</p>
+  <small>One approval would hand over every NFT in the collection: a common drainer pattern.</small>
+</div>
+</div>
+<script>Promise.all([document.fonts.ready, ...[...document.images].map(i=>i.decode().catch(()=>{}))]).then(()=>{window.__ready=true});</script>
+</body></html>

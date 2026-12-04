@@ -1,0 +1,40 @@
+{
+  "_README": "Break Leeway, the public bug bounty program (site/break-leeway.html, SECURITY.md, community/bounties/README.md section \"Break Leeway\"). This file is the ONLY source of security reward amounts. Every amount stays null until the owner announces the program: while a tier amount is null the site says \"Reward amounts are announced at launch\", and server/scripts/check-site-claims.mjs fails if the page shows a number that is not in this file, or any amount while payoutWallet is unset. Amounts are whole tokens written as strings, e.g. \"<amount>\". A tier can have a $LEEWAY amount, a USDC amount, or both; the owner picks the currency of each award. Payouts are always sent by the owner from payoutWallet: community/bounties/security.mjs only prepares the payout list and verifies the transfer on chain afterwards. This is payment for security work, never yield.",
+  "program": "break-leeway",
+  "chainId": 4663,
+  "rpc": "https://rpc.mainnet.chain.robinhood.com",
+  "explorer": "https://robinhoodchain.blockscout.com",
+  "currencies": {
+    "LEEWAY": {
+      "token": "0x5be29ba60b02e87e50c50b7a75b28cba204ab986",
+      "decimals": 18
+    },
+    "USDC": {
+      "_token": "OWNER: the USDC contract on Robinhood Chain, checked on the explorer. Required before any USDC amount is set.",
+      "token": null,
+      "decimals": 6
+    }
+  },
+  "_tiers": "OWNER: whole-token amounts per severity, null = not announced. Example shape only: { \"LEEWAY\": \"<amount>\", \"USDC\": \"<amount>\" }.",
+  "tiers": {
+    "critical": { "LEEWAY": null, "USDC": null },
+    "high": { "LEEWAY": null, "USDC": null },
+    "medium": { "LEEWAY": null, "USDC": null },
+    "low": { "LEEWAY": null, "USDC": null }
+  },
+  "_pool": "OWNER: total set aside for the program, per currency, null = not announced.",
+  "pool": { "LEEWAY": null, "USDC": null },
+  "_payoutWallet": "OWNER: the address that sends every security payout. Required as soon as any amount is set; security.mjs verify only accepts transfers from it.",
+  "payoutWallet": null,
+  "pledges": {
+    "_note": "Holder top-ups for a specific target (Immunefi-style Hacker Pledging). No mechanism exists yet: while enabled is false the site shows pledges as coming at launch.",
+    "enabled": false
+  },
+  "disclosureDays": 90,
+  "_exclusions": "Wallets that can never receive a security award: these plus community/rewards/config.json (exclude[] + treasury), the payout wallet itself, the zero and dEaD addresses and the token.",
+  "excludedAddresses": [
+    "0x000000000000000000000000000000000000dEaD",
+    "0x8366a39cc670b4001a1121b8f6a443a643e40951"
+  ],
+  "exclusionsFile": "../rewards/config.json"
+}

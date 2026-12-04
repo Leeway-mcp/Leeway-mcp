@@ -1,0 +1,71 @@
+{
+  "token": "0x5be29ba60b02e87e50c50b7a75b28cba204ab986",
+  "symbol": "LEEWAY",
+  "chain": "Robinhood Chain",
+  "chainId": 4663,
+  "decimals": 18,
+  "block": 129877740,
+  "blockTime": "2026-12-04T14:04:44.000Z",
+  "generatedAt": "2026-12-04T14:04:49.590Z",
+  "totalSupply": "957867638.598318715645040876",
+  "circulatingSupply": "957867638.598318715645040876",
+  "breakdown": {
+    "onchainTotalSupply": {
+      "raw": "1000000000000000000000000000",
+      "tokens": "1000000000.000000000000000000"
+    },
+    "burned": {
+      "raw": "42132361401681284354959124",
+      "tokens": "42132361.401681284354959124",
+      "addresses": [
+        {
+          "address": "0x000000000000000000000000000000000000dEaD",
+          "raw": "42132361401681284354959124",
+          "tokens": "42132361.401681284354959124"
+        },
+        {
+          "address": "0x0000000000000000000000000000000000000000",
+          "raw": "0",
+          "tokens": "0.000000000000000000"
+        }
+      ]
+    },
+    "total": {
+      "raw": "957867638598318715645040876",
+      "tokens": "957867638.598318715645040876"
+    },
+    "excluded": {
+      "raw": "0",
+      "tokens": "0.000000000000000000",
+      "addresses": []
+    },
+    "circulating": {
+      "raw": "957867638598318715645040876",
+      "tokens": "957867638.598318715645040876"
+    }
+  },
+  "method": [
+    "All values are read from the token contract over the public Robinhood Chain RPC at the block above.",
+    "onchainTotalSupply = totalSupply()",
+    "burned = balanceOf(0x000000000000000000000000000000000000dEaD) + balanceOf(0x0000000000000000000000000000000000000000)",
+    "total = onchainTotalSupply - burned",
+    "excluded = sum of balanceOf(address) for every address in community/supply/excluded.json (each with label, reason and public source)",
+    "circulating = total - excluded",
+    "Amounts are whole tokens with all 18 decimals; \"raw\" is the integer in base units."
+  ],
+  "endpoints": {
+    "total": "https://leeway.icu/api/supply/total.txt",
+    "circulating": "https://leeway.icu/api/supply/circulating.txt",
+    "totalJson": "https://leeway.icu/api/supply/total.json",
+    "circulatingJson": "https://leeway.icu/api/supply/circulating.json",
+    "detail": "https://leeway.icu/api/supply.json",
+    "burnLedger": "https://leeway.icu/token/burns.json"
+  },
+  "sources": {
+    "rpc": "https://rpc.mainnet.chain.robinhood.com",
+    "contract": "https://robinhoodchain.blockscout.com/token/0x5be29ba60b02e87e50c50b7a75b28cba204ab986",
+    "deadAddress": "https://robinhoodchain.blockscout.com/address/0x000000000000000000000000000000000000dEaD",
+    "code": "https://github.com/Leeway-mcp/Leeway-mcp/blob/main/community/supply/snapshot.mjs",
+    "excludedList": "https://github.com/Leeway-mcp/Leeway-mcp/blob/main/community/supply/excluded.json"
+  }
+}

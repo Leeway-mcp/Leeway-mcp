@@ -1,0 +1,117 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>Leeway read us</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#07070b; --g1:#fff2c4; --g2:#e7b94f; --g3:#8a5a17; --tx:#f3f3f6; --mu:#9a9aa8; }
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:1600px; height:900px; overflow:hidden; background:var(--bg); color:var(--tx); font-family:Inter,sans-serif; }
+  #amb { position:absolute; inset:0; background:radial-gradient(38% 55% at 72% 52%, rgba(231,185,79,.13), transparent 70%), radial-gradient(45% 60% at 18% 70%, rgba(16,24,60,.8), transparent 72%); }
+  #lines { position:absolute; inset:0; background-image:repeating-linear-gradient(90deg, rgba(255,255,255,.018) 0 1px, transparent 1px 80px); -webkit-mask-image:linear-gradient(90deg, #000, transparent 70%); }
+  .gold { background:linear-gradient(120deg,var(--g1),var(--g2) 45%,#a8741f); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .w { display:inline-block; }
+
+  .brand { position:absolute; left:84px; top:62px; display:flex; align-items:center; gap:13px; font:600 19px 'Instrument Sans'; letter-spacing:.3em; }
+  .brand img { width:32px; }
+  #eb { position:absolute; left:84px; top:210px; display:flex; align-items:center; gap:12px; font:500 14px 'JetBrains Mono'; letter-spacing:.24em; color:#c9b27a; text-transform:uppercase; }
+  #eb i { width:34px; height:1px; background:linear-gradient(90deg, var(--g2), transparent); }
+  h1 { position:absolute; left:80px; top:252px; width:700px; font:500 104px/.98 'Instrument Sans'; letter-spacing:-.045em; }
+  h1 .it { font:400 italic 112px/.98 'Instrument Serif'; letter-spacing:-.02em; }
+  #sub { position:absolute; left:84px; top:500px; width:560px; font:400 21px/1.5 Inter; color:#b9b9c6; }
+  #sub b { color:#fff; font-weight:600; }
+  #facts { position:absolute; left:84px; top:618px; display:flex; gap:0; }
+  .f { padding:0 28px; border-left:1px solid rgba(255,255,255,.1); }
+  .f:first-child { padding-left:0; border-left:0; }
+  .f b { display:block; font:600 40px/1 'Instrument Sans'; letter-spacing:-.02em; }
+  .f small { display:block; margin-top:8px; font:500 12px 'JetBrains Mono'; letter-spacing:.16em; color:#8d8d9b; text-transform:uppercase; }
+  #cta { position:absolute; left:84px; top:742px; display:flex; gap:12px; }
+  #cta span { display:flex; align-items:center; gap:10px; font:500 15px 'JetBrains Mono'; letter-spacing:.06em; padding:13px 18px; border-radius:4px; }
+  #cta .a { color:#07070b; background:linear-gradient(120deg,var(--g1),var(--g2) 50%,#c8922c); box-shadow:0 0 40px rgba(231,185,79,.25); font-weight:600; }
+  #cta .b { color:#e9e2cc; border:1px solid rgba(231,185,79,.38); background:rgba(231,185,79,.05); }
+  #cta svg { width:17px; height:17px; }
+
+  /* book */
+  #scene { position:absolute; left:830px; top:90px; width:720px; height:720px; perspective:2400px; }
+  #book { position:absolute; inset:0; transform-style:preserve-3d; transform:none; }
+  #cover { position:absolute; left:300px; top:60px; width:400px; height:600px; border-radius:6px 14px 14px 6px; background:radial-gradient(120% 80% at 30% 10%, #1b1c26, #0c0c12 60%, #08080c); box-shadow:0 60px 120px rgba(0,0,0,.75), inset 0 0 0 1px rgba(231,185,79,.22), inset 14px 0 18px -10px rgba(0,0,0,.9); overflow:hidden; }
+  #cover::before { content:''; position:absolute; left:0; top:0; bottom:0; width:22px; background:linear-gradient(90deg, #050507, #15151c 60%, #0c0c12); }
+  #cover .frame { position:absolute; inset:26px 26px 26px 48px; border:1px solid rgba(231,185,79,.35); }
+  #cover .frame::after { content:''; position:absolute; inset:6px; border:1px solid rgba(231,185,79,.14); }
+  #cover .top { position:absolute; left:74px; right:26px; top:58px; text-align:center; font:500 11.5px 'JetBrains Mono'; letter-spacing:.42em; color:#b89a5a; }
+  #cover img { position:absolute; left:56%; top:150px; width:140px; margin-left:-60px; filter:drop-shadow(0 0 30px rgba(231,185,79,.35)); }
+  #cover .tt { position:absolute; left:74px; right:26px; top:356px; text-align:center; }
+  #cover .tt b { display:block; font:600 36px 'Instrument Sans'; letter-spacing:.32em; padding-left:.32em; }
+  #cover .tt em { display:block; margin-top:12px; font:400 italic 30px 'Instrument Serif'; color:#d9c48f; }
+  #cover .bt { position:absolute; left:48px; right:26px; bottom:56px; text-align:center; font:500 11px 'JetBrains Mono'; letter-spacing:.32em; color:#8a7a52; }
+  #shine { position:absolute; inset:0; background:linear-gradient(115deg, transparent 35%, rgba(255,242,196,.14) 48%, transparent 60%); }
+
+  /* page (contents) */
+  #page { position:absolute; left:20px; top:130px; width:330px; height:500px; border-radius:6px; padding:32px 30px; background:linear-gradient(170deg,#15151d,#0f1016); border:1px solid rgba(255,255,255,.09); box-shadow:0 50px 110px rgba(0,0,0,.7); }
+  #page .h { font:500 11px 'JetBrains Mono'; letter-spacing:.3em; color:#8d8d9b; }
+  #page .t { margin-top:8px; font:400 italic 34px 'Instrument Serif'; color:#f0e3bd; }
+  #toc { margin-top:16px; display:grid; gap:0; }
+  .tc { display:grid; grid-template-columns:30px 1fr auto; gap:8px; align-items:baseline; padding:7.5px 0; border-bottom:1px dashed rgba(255,255,255,.07); font:500 14.5px Inter; color:#c8c8d2; }
+  .tc i { font:500 11.5px 'JetBrains Mono'; font-style:normal; color:#7c6c46; }
+  .tc s { text-decoration:none; font:500 11.5px 'JetBrains Mono'; color:#5d5d6a; }
+  .tc span { white-space:nowrap; } .tc.hi { color:#fff; } .tc.hi i { color:var(--g2); }
+
+  /* code card */
+  #code { position:absolute; left:200px; top:540px; width:500px; border-radius:12px; background:rgba(10,11,17,.94); border:1px solid rgba(231,185,79,.3); box-shadow:0 40px 90px rgba(0,0,0,.75), 0 0 50px rgba(231,185,79,.08); overflow:hidden; }
+  #code .bar { display:flex; justify-content:space-between; align-items:center; padding:11px 14px; border-bottom:1px solid rgba(255,255,255,.07); font:500 12px 'JetBrains Mono'; color:#a9a9b8; }
+  #code .bar em { font-style:normal; color:#7ff0b0; letter-spacing:.12em; font-size:11px; }
+  #code pre { padding:12px 16px 14px; font:500 12.5px/1.6 'JetBrains Mono'; color:#c9cbe0; white-space:pre; }
+  #code .pre { padding:12px 16px 14px; font:500 12.5px/1.6 'JetBrains Mono'; color:#c9cbe0; }
+  #code .ln { display:grid; grid-template-columns:26px 1fr; margin-bottom:4px; }
+  #code .tx { white-space:pre-wrap; padding-left:2ch; text-indent:-2ch; }
+  #code .n { color:#4b4c5c; }
+  #code .k { color:#e7b94f; } #code .s { color:#7ff0b0; } #code .r { color:#ff8a8a; } #code .c { color:#6d6f84; }
+  #term { position:absolute; left:20px; top:50px; padding:13px 18px; border-radius:8px; background:rgba(10,11,17,.95); border:1px solid rgba(255,255,255,.12); font:500 14px 'JetBrains Mono'; color:#e6e6ee; box-shadow:0 30px 70px rgba(0,0,0,.6); }
+  #term b { color:var(--g2); font-weight:500; }
+
+  #foot { position:absolute; left:84px; bottom:34px; font:500 11px 'JetBrains Mono'; letter-spacing:.2em; color:#4b4b56; text-transform:uppercase; }
+  #grain { position:absolute; inset:0; width:100%; height:100%; opacity:.06; mix-blend-mode:overlay; z-index:30; }
+</style></head>
+<body>
+<div id="amb"></div><div id="lines"></div>
+<div class="brand" id="brand"><img src="../brand/leeway-mark-gold.svg" alt="">LEEWAY</div>
+<div id="eb"><i></i>Before launch · everything is open</div>
+<h1 id="h1"><span class="w">Take</span> <span class="w">a</span> <span class="w">look</span><br><span class="w gold it">inside.</span></h1>
+<p id="sub">No black box. Before day one you can read all of it: <b>21&nbsp;MCP&nbsp;tools</b>, the policy engine, the approval flow and the <b>Leeway Guard</b> extension. Docs for all of it.</p>
+<div id="facts">
+  <div class="f"><b class="gold">21</b><small>MCP tools</small></div>
+  <div class="f"><b>MIT</b><small>license</small></div>
+  <div class="f"><b>19</b><small>docs chapters</small></div>
+  <div class="f"><b>0</b><small>accounts needed</small></div>
+</div>
+<div id="cta"><span class="a">leeway.icu/docs</span><span class="b"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.46-1.11-1.46-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg>Leeway-mcp/Leeway-mcp</span></div>
+
+<div id="scene"><div id="book">
+  <div id="cover"><div class="frame"></div><div class="top">OPEN SOURCE · MIT</div><img src="../brand/leeway-mark-gold.svg" alt=""><div class="tt"><b class="gold">LEEWAY</b><em>The field manual</em></div><div class="bt">MCP SERVER · LEEWAY GUARD</div><div id="shine"></div></div>
+  <div id="page"><div class="h">LEEWAY.ICU/DOCS</div><div class="t">Contents</div>
+    <div id="toc">
+      <div class="tc"><i>03</i><span>How it works</span><s>#how</s></div>
+      <div class="tc hi"><i>04</i><span>Quick start</span><s>#quickstart</s></div>
+      <div class="tc"><i>06</i><span>Tool reference · 21</span><s>#tools</s></div>
+      <div class="tc hi"><i>09</i><span>Policy engine</span><s>#policy</s></div>
+      <div class="tc"><i>10</i><span>Execution &amp; approvals</span><s>#exec</s></div>
+      <div class="tc"><i>11</i><span>x402 payments</span><s>#x402</s></div>
+      <div class="tc"><i>13</i><span>Leeway Guard</span><s>#guard</s></div>
+      <div class="tc"><i>14</i><span>Security model</span><s>#security</s></div>
+      <div class="tc"><i>15</i><span>Equity Rails</span><s>#equities</s></div>
+      <div class="tc"><i>19</i><span>Contributing</span><s>#contributing</s></div>
+    </div></div>
+  <div id="term"><b>$</b> git clone github.com/Leeway-mcp/Leeway-mcp</div>
+  <div id="code"><div class="bar"><span>server/src/policy.js</span><em>● PUBLIC</em></div>
+<div class="pre"><div class="ln"><span class="n">51</span><span class="tx">  <span class="k">if</span> (flagged) <span class="r">deny</span>(<span class="s">'counterparty is flagged as malicious'</span>);</span></div><div class="ln"><span class="n">52</span><span class="tx">  <span class="k">if</span> (who &amp;&amp; policy.denylist.includes(who)) <span class="r">deny</span>(<span class="s">`${who} is on the denylist`</span>);</span></div><div class="ln"><span class="n">53</span><span class="tx">  <span class="k">if</span> (valueUsd &gt; policy.hardCapUsd) <span class="r">deny</span>(<span class="s">`exceeds hard cap of $${policy.hardCapUsd}`</span>);</span></div></div></div>
+</div></div>
+
+<div id="foot">Docs · source · license: all public at github.com/Leeway-mcp/Leeway-mcp</div>
+<canvas id="grain" width="400" height="225"></canvas>
+<script>
+const g = document.getElementById('grain').getContext('2d'), img = g.createImageData(400, 225);
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+for (let i = 0; i < img.data.length; i += 4) { const v = rnd() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+g.putImageData(img, 0, 0);
+document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => {})))).then(() => { window.__ready = true; });
+</script>
+</body></html>

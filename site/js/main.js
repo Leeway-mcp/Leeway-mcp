@@ -108,7 +108,7 @@ fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${COINS.map((c) => c.id
   .catch(() => {});
 
 /* ---------- tools catalog ---------- */
-// Exactly the 25 tools registered in server/src/tools.js (v0.7.1). Nothing listed here is hypothetical.
+// Exactly the 26 tools registered in server/src/tools.js (v0.7.5). Nothing listed here is hypothetical.
 const TOOLS = {
   market: [
     ['get_price', 'USD price, 24h change, market cap and volume for one or more tokens.', 'read'],
@@ -139,6 +139,7 @@ const TOOLS = {
     ['x402_quote', 'Price of an HTTP 402 resource, with the policy decision, before paying.', 'read'],
     ['x402_pay', 'Pay an HTTP 402 resource in USDC (x402 v1 + v2, EIP-3009) within policy.', 'write'],
     ['spending_report', "Today's spend, remaining budget, per-counterparty totals and up to 30 days of history.", 'read'],
+    ['list_sessions', 'Owner-started x402 budget sessions: budget used and left, payments, merchants, expiry. The agent cannot start one.', 'read'],
     ['verify_ledger', 'Recompute the hash-chained spend ledger and report the first edited entry.', 'read'],
   ],
   equity: [

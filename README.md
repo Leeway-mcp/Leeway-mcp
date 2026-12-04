@@ -117,6 +117,10 @@ It asks for the profile, the network (Base Sepolia testnet by default), daily / 
 
 Refusing to run without a terminal keeps the wizard out of scripts and logs; it is not a security boundary (an agent with a shell can fake a terminal). The protection is where the settings land.
 
+## Use with your framework
+
+Runnable examples for the **Vercel AI SDK**, **OpenAI Agents SDK** (JS and Python), **LangChain** (JS and Python) and **Coinbase AgentKit** are in [`integrations/`](integrations/). Each starts `npx -y leeway-mcp@0.7.5` read-only, lists the tools, and runs an agent that calls `policy_check`, `simulate_tx` and `x402_quote` before it acts. The agent cannot approve its own spends: the owner approves in Telegram.
+
 ## Quick start (from source)
 
 ```bash
@@ -448,7 +452,7 @@ The same simulation engine, in front of your own wallet. It intercepts `eth_send
 
 ## Security
 
-- **Report a vulnerability privately:** [SECURITY.md](SECURITY.md) (GitHub private vulnerability reporting or support@leeway.icu). Please do not open public issues for security problems.
+- **Report a vulnerability privately:** [SECURITY.md](SECURITY.md) (GitHub private vulnerability reporting or security@leeway.icu). Please do not open public issues for security problems. Valid reports are eligible for [Break Leeway](https://leeway.icu/break-leeway.html), our bug bounty.
 - **What Leeway protects, how, and its known limits:** [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). By default the limits are enforced by the server; 0.8 (unreleased, opt-in) adds an on-chain daily cap through Coinbase Spend Permissions, with the residual risk described in L1.
 - **Supply chain:** actions pinned by commit SHA, Dependabot and [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/Leeway-mcp/Leeway-mcp). From the release after 0.7.0, `leeway-mcp` is published to npm from CI with [provenance](https://docs.npmjs.com/generating-provenance-statements), and each GitHub Release carries a CycloneDX SBOM.
 - The team never asks for seed phrases or private keys and never DMs first.
@@ -464,6 +468,10 @@ The same simulation engine, in front of your own wallet. It intercepts `eth_send
 | 5 · Token | $LEEWAY live on Pons (Robinhood Chain), Dec 2026 | ✅ live · next: audit #2 |
 | 6 · Gateway Network | Hosted MCP gateways, Solana | planned |
 | 7 · Agent Economy | Agent-to-agent marketplace, SDKs | vision |
+
+## Security notice
+
+Upgrade to the latest release (0.7.5 or later). 0.7.4 and 0.7.5 fix issues reported by a researcher and found by our internal red team, in particular in smart account mode (`LEEWAY_ACCOUNT=smart`) and when a Safe or smart account is listed in `LEEWAY_CONTRACT_ALLOWLIST`. Details are published in the [security advisories](https://github.com/Leeway-mcp/Leeway-mcp/security/advisories). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## Repository
 

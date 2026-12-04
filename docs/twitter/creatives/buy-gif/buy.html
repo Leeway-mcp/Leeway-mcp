@@ -1,0 +1,328 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>Leeway buy loop</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Instrument+Serif:ital@1&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#07070b; --g1:#fff2c4; --g2:#e7b94f; --g3:#8a5a17; --tx:#f3f3f6; --mu:#8d8a80; }
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; overflow:hidden; background:var(--bg); color:var(--tx); }
+  #stage { position:absolute; inset:0; overflow:hidden; }
+  canvas { position:absolute; inset:0; }
+  .abs { position:absolute; left:0; top:0; will-change:transform,opacity; }
+  .gold { background:linear-gradient(115deg,var(--g1) 0%,var(--g2) 46%,var(--g3) 100%); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  #eyebrow { font:700 13px 'JetBrains Mono'; letter-spacing:.42em; color:var(--g2); white-space:nowrap; display:flex; align-items:center; gap:12px; }
+  #eyebrow i { display:block; width:7px; height:7px; border-radius:50%; background:var(--g2); box-shadow:0 0 10px var(--g2); }
+  #eyebrow .ln { display:block; height:1px; width:34px; background:linear-gradient(90deg,transparent,var(--g2)); }
+  #eyebrow .ln.r { background:linear-gradient(270deg,transparent,var(--g2)); }
+  #eyebrow .ch { display:inline-block; }
+  #word { white-space:nowrap; font-family:'Instrument Sans'; font-weight:600; letter-spacing:-.025em; line-height:1; position:absolute; }
+  #word .wrap { position:relative; display:inline-block; }
+  #shine { position:absolute; left:0; top:0; background:linear-gradient(105deg,rgba(255,250,230,0) 42%,rgba(255,250,230,.95) 50%,rgba(255,250,230,0) 58%); background-repeat:no-repeat; -webkit-background-clip:text; background-clip:text; color:transparent; background-size:300% 100%; }
+  #welcome { font-family:'Instrument Serif'; font-style:italic; color:#efe6cc; white-space:nowrap; }
+  #tag { font:500 11px 'JetBrains Mono'; letter-spacing:.26em; color:var(--mu); white-space:nowrap; text-transform:uppercase; }
+  #tag b { color:var(--g2); font-weight:500; }
+  #sail { filter:drop-shadow(0 0 22px rgba(231,185,79,.45)); }
+  #stamp { border-radius:10px; padding:4px; border:2px solid var(--g2); background:rgba(14,11,5,.82); box-shadow:0 0 30px rgba(231,185,79,.35), inset 0 0 18px rgba(231,185,79,.12); }
+  #stamp .in { border:1px solid rgba(231,185,79,.55); border-radius:6px; display:flex; align-items:center; gap:10px; padding:8px 14px 8px 10px; }
+  #stamp .ck { flex:none; border-radius:50%; display:grid; place-items:center; background:linear-gradient(135deg,var(--g1),var(--g2) 50%,var(--g3)); box-shadow:0 0 14px rgba(231,185,79,.6); }
+  #stamp .ck svg { display:block; }
+  #stamp .tx { display:flex; flex-direction:column; line-height:1.05; }
+  #stamp .tx small { font:500 10px 'JetBrains Mono'; letter-spacing:.3em; color:#b9a77a; }
+  #stamp .tx b { font:700 19px 'JetBrains Mono'; letter-spacing:.14em; }
+</style></head>
+<body>
+<div id="stage">
+  <canvas id="bg"></canvas>
+  <div id="eyebrow" class="abs"><span class="ln"></span><i></i><span id="ebt"></span><span class="ln r"></span></div>
+  <svg id="sail" class="abs" viewBox="0 0 40 40"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient>
+    <linearGradient id="gl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <clipPath id="sc"><g transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></clipPath></defs>
+    <g fill="url(#g)"><g transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></g>
+    <g clip-path="url(#sc)"><rect id="glint" x="-20" y="-5" width="10" height="50" fill="url(#gl)" transform="rotate(20 20 20)"/></g>
+  </svg>
+  <div id="stamp" class="abs"><div class="in"><div class="ck"><svg viewBox="0 0 24 24"><path id="ckp" d="M5 12.5l4.6 4.6L19 7.6" fill="none" stroke="#07070b" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="tx"><small>POLICY CHECK</small><b class="gold">APPROVED</b></div></div></div>
+  <canvas id="fx"></canvas>
+  <div id="word"><span class="wrap"><span class="gold" id="wt">$LEEWAY</span><span id="shine">$LEEWAY</span></span></div>
+  <div id="welcome" class="abs">Welcome aboard</div>
+  <div id="tag" class="abs">limits in code <b>·</b> proof on chain</div>
+</div>
+<script>
+const W = innerWidth, H = innerHeight, WIDE = W / H > 1.3;
+const T = 3.6;              // loop period (s)
+const TAU = Math.PI * 2;
+const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lin = (t, a, b) => cl((t - a) / (b - a));
+const eo3 = x => 1 - Math.pow(1 - x, 3), eo5 = x => 1 - Math.pow(1 - x, 5), ei3 = x => x * x * x;
+const eio = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const bo = (x, s = 1.9) => 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2);
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+// ---------- layout ----------
+const L = WIDE ? {
+  sail: { cx: 222, cy: 232, s: 240 }, stamp: { cx: 322, cy: 342, rot: -11, sc: 1.1 },
+  eb: { cx: 660, cy: 152 }, word: { cx: 660, cy: 234, fs: 104 }, wel: { cx: 660, cy: 306, fs: 42 }, tag: { cx: 660, cy: 352 },
+  hor: 448, blk: 30, gap: 28, vpY: 320
+} : {
+  sail: { cx: 256, cy: 146, s: 168 }, stamp: { cx: 360, cy: 214, rot: -11, sc: .9 },
+  eb: { cx: 256, cy: 34 }, word: { cx: 256, cy: 292, fs: 84 }, wel: { cx: 256, cy: 350, fs: 32 }, tag: { cx: 256, cy: 386 },
+  hor: 456, blk: 24, gap: 22, vpY: 340
+};
+const $ = id => document.getElementById(id);
+const bg = $('bg'), fx = $('fx'), DPR = devicePixelRatio || 1;
+for (const c of [bg, fx]) { c.width = W * DPR; c.height = H * DPR; c.style.width = W + 'px'; c.style.height = H + 'px'; }
+const bx = bg.getContext('2d'), fxx = fx.getContext('2d');
+bx.scale(DPR, DPR); fxx.scale(DPR, DPR);
+
+// eyebrow chars
+const EB = 'NEW BUY';
+$('ebt').innerHTML = [...EB].map(c => `<span class="ch">${c === ' ' ? '&nbsp;' : c}</span>`).join('');
+const ebChars = [...document.querySelectorAll('#ebt .ch')];
+$('word').style.fontSize = L.word.fs + 'px';
+$('welcome').style.fontSize = L.wel.fs + 'px';
+const sail = $('sail'); sail.style.width = sail.style.height = L.sail.s + 'px';
+const ck = document.querySelector('#stamp .ck'); ck.style.width = ck.style.height = '30px';
+document.querySelector('#stamp .ck svg').setAttribute('width', 20); document.querySelector('#stamp .ck svg').setAttribute('height', 20);
+const ckp = $('ckp'); const CKL = 22;
+ckp.style.strokeDasharray = CKL;
+
+function place(el, cx, cy, extra = '') {
+  const w = el.offsetWidth ?? el.getBoundingClientRect().width, h = el.offsetHeight ?? 0;
+  const ww = el === sail ? L.sail.s : w, hh = el === sail ? L.sail.s : h;
+  el.style.transform = `translate(${cx - ww / 2}px, ${cy - hh / 2}px) ${extra}`;
+}
+
+// ---------- timeline ----------
+const P0 = 0.05, HIT = 0.72;   // comet travels along the track, hits the new block
+const SL = 0.95;               // stamp lands
+const OUT = 2.95;              // cyclic elements leave, back to rest by T
+
+// ambient sparkles (periodic)
+const R = rng(7), sparks = Array.from({ length: WIDE ? 46 : 30 }, () => ({
+  x: R() * W, y: R() * (L.hor - 20), r: .6 + R() * 1.3, f: 1 + Math.floor(R() * 2), ph: R() * TAU, ax: 4 + R() * 10, ay: 3 + R() * 8
+}));
+// burst particles
+const RB = rng(42), burst = Array.from({ length: WIDE ? 90 : 70 }, () => {
+  const a = RB() * TAU, sp = 90 + RB() * (WIDE ? 330 : 250);
+  return { a, sp, life: 1.0 + RB() * 1.1, r: .8 + RB() * 2.2, star: RB() < .18, rot: RB() * TAU, src: RB() < .55 ? 0 : 1 };
+});
+
+function chainBlocks(t) {
+  // blocks scroll left by exactly 2 pitches per loop -> seamless
+  const pitch = L.blk + L.gap, shift = (t / T) * pitch * 2;
+  const cx = L.sail.cx;
+  const out = [];
+  const n = Math.ceil(W / pitch) + 4;
+  for (let i = -n; i <= n; i++) {
+    const x = cx + i * pitch - shift;
+    if (x < -pitch || x > W + pitch) continue;
+    out.push({ i, x });
+  }
+  return { out, shift, pitch };
+}
+
+function drawBG(t) {
+  const c = bx; c.clearRect(0, 0, W, H);
+  c.fillStyle = '#07070b'; c.fillRect(0, 0, W, H);
+  // ambient glows
+  let g = c.createRadialGradient(L.sail.cx, L.sail.cy, 0, L.sail.cx, L.sail.cy, W * .55);
+  const hitGlow = Math.exp(-Math.pow((t - SL) / .35, 2)) * .10;
+  g.addColorStop(0, `rgba(231,185,79,${.13 + hitGlow})`); g.addColorStop(1, 'rgba(231,185,79,0)');
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  g = c.createRadialGradient(W / 2, H * 1.05, 0, W / 2, H * 1.05, W * .75);
+  g.addColorStop(0, 'rgba(22,30,66,.85)'); g.addColorStop(1, 'rgba(22,30,66,0)');
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+
+  const hor = L.hor, vx = W / 2, vy = L.vpY;
+  // floor grid (perspective), rows flow toward viewer, periodic
+  c.save(); c.beginPath(); c.rect(0, hor, W, H - hor); c.clip();
+  let fg = c.createLinearGradient(0, hor, 0, H); fg.addColorStop(0, 'rgba(231,185,79,.10)'); fg.addColorStop(1, 'rgba(231,185,79,0)');
+  c.fillStyle = fg; c.fillRect(0, hor, W, H - hor);
+  c.lineWidth = 1;
+  for (let k = -14; k <= 14; k++) {
+    const xb = vx + k * (WIDE ? 120 : 76);
+    const a = .22 - Math.abs(k) * .012; if (a <= 0) continue;
+    c.strokeStyle = `rgba(231,185,79,${a})`;
+    c.beginPath(); c.moveTo(vx + (xb - vx) * ((hor - vy) / (H * 1.6 - vy)), hor); c.lineTo(xb, H * 1.6); c.stroke();
+  }
+  const rows = 7;
+  for (let k = 0; k < rows; k++) {
+    const u = ((k + (t / T) * 2) % rows) / rows;       // 2 rows per loop
+    const z = Math.pow(u, 2.2);
+    const y = hor + z * (H - hor + 30);
+    c.strokeStyle = `rgba(231,185,79,${.05 + z * .28})`;
+    c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke();
+  }
+  c.restore();
+
+  // sea / wave ribbons above horizon, periodic phase
+  for (let j = 0; j < 3; j++) {
+    const amp = (WIDE ? 9 : 7) * (1 - j * .25), k = (j + 2) * TAU / W, ph = TAU * (t / T) * (j % 2 ? -1 : 1) + j * 1.7;
+    c.beginPath();
+    for (let x = 0; x <= W; x += 4) {
+      const y = hor - 6 - j * 7 + Math.sin(x * k - ph) * amp * Math.sin(Math.PI * x / W);
+      x ? c.lineTo(x, y) : c.moveTo(x, y);
+    }
+    const lg = c.createLinearGradient(0, 0, W, 0);
+    lg.addColorStop(0, 'rgba(231,185,79,0)'); lg.addColorStop(.5, `rgba(231,185,79,${.32 - j * .08})`); lg.addColorStop(1, 'rgba(231,185,79,0)');
+    c.strokeStyle = lg; c.lineWidth = 1.2; c.stroke();
+  }
+
+  // horizon gold line
+  let hg = c.createLinearGradient(0, 0, W, 0);
+  hg.addColorStop(0, 'rgba(138,90,23,0)'); hg.addColorStop(.25, '#8a5a17'); hg.addColorStop(.5, '#fff2c4'); hg.addColorStop(.75, '#8a5a17'); hg.addColorStop(1, 'rgba(138,90,23,0)');
+  c.fillStyle = hg; c.fillRect(0, hor - 1, W, 2);
+  c.save(); c.globalAlpha = .35; c.filter = 'blur(6px)'; c.fillRect(0, hor - 3, W, 6); c.restore();
+
+  // sparkles
+  for (const s of sparks) {
+    const a = .5 + .5 * Math.sin(TAU * s.f * t / T + s.ph);
+    const x = s.x + Math.sin(TAU * t / T + s.ph) * s.ax, y = s.y + Math.cos(TAU * t / T + s.ph) * s.ay;
+    c.fillStyle = `rgba(255,236,180,${.12 + a * .45})`;
+    c.beginPath(); c.arc(x, y, s.r * (.6 + a * .5), 0, TAU); c.fill();
+  }
+
+  // hash chain on the horizon
+  const { out, shift, pitch } = chainBlocks(t);
+  const by = hor - 6 - L.blk; // block top
+  const hitP = lin(t, HIT, HIT + .25);
+  // the new block: at hit time it's under the sail; after that it scrolls left with the chain
+  const newIdx = 0; // index i whose position at t=HIT is near sail.cx  -> x = cx - shift(HIT)
+  for (const b of out) {
+    const isNew = b.i === newIdx;
+    // link
+    c.strokeStyle = `rgba(231,185,79,${.35 * Math.pow(cl(1 - Math.abs(b.x + L.blk/2 + L.gap/2 - W / 2) / (W * .55)), .8)})`; c.lineWidth = 1.4;
+    c.beginPath(); c.moveTo(b.x + L.blk / 2, by + L.blk / 2); c.lineTo(b.x + L.blk / 2 + L.gap, by + L.blk / 2); c.stroke();
+    let lit = 0;
+    if (isNew) lit = t < HIT ? 0 : Math.max(0, 1 - lin(t, HIT + .8, OUT + .3)) * eo3(hitP);
+    const bxp = b.x - L.blk / 2;
+    const ef = Math.pow(cl(1 - Math.abs(b.x - W / 2) / (W * .55)), .8);
+    c.save(); c.globalAlpha = ef;
+    if (lit > 0) { c.shadowColor = 'rgba(231,185,79,.9)'; c.shadowBlur = 22 * lit; }
+    rr(c, bxp, by, L.blk, L.blk, 5);
+    c.fillStyle = lit > 0 ? `rgba(231,185,79,${.12 + .75 * lit})` : 'rgba(18,16,12,.95)'; c.fill();
+    rr(c, bxp, by, L.blk, L.blk, 5);
+    c.strokeStyle = `rgba(231,185,79,${.45 + .5 * lit})`; c.lineWidth = 1.3; c.stroke();
+    // inner hash lines
+    c.fillStyle = lit > .3 ? `rgba(7,7,11,${lit})` : 'rgba(231,185,79,.38)';
+    const m = L.blk * .24;
+    if (lit > .3) { // check mark
+      c.strokeStyle = `rgba(7,7,11,${lit})`; c.lineWidth = 2.2; c.lineCap = 'round'; c.lineJoin = 'round';
+      c.beginPath(); c.moveTo(bxp + L.blk * .28, by + L.blk * .52); c.lineTo(bxp + L.blk * .44, by + L.blk * .68); c.lineTo(bxp + L.blk * .73, by + L.blk * .34); c.stroke();
+    } else {
+      const rr2 = rng(1000 + (((b.i % 2) + 2) % 2) * 31);
+      for (let q = 0; q < 3; q++) c.fillRect(bxp + m, by + m + q * (L.blk * .2), (L.blk - 2 * m) * (.45 + rr2() * .55), 1.6);
+    }
+    c.restore();
+  }
+  // impact ring at the new block
+  if (t > HIT && t < HIT + .7) {
+    const p = lin(t, HIT, HIT + .7), x = L.sail.cx - (HIT / T) * pitch * 2;
+    c.strokeStyle = `rgba(255,236,180,${(1 - p) * .8})`; c.lineWidth = 2 * (1 - p) + .5;
+    c.beginPath(); c.ellipse(x, by + L.blk / 2, 10 + p * 60, 6 + p * 24, 0, 0, TAU); c.stroke();
+  }
+  // comet along the track
+  if (t >= P0 && t <= HIT + .05) {
+    const p = eio(lin(t, P0, HIT));
+    const x1 = L.sail.cx - (HIT / T) * pitch * 2;
+    const x = -40 + (x1 + 40) * p, y = hor;
+    const tl = c.createLinearGradient(x - 180, 0, x, 0);
+    tl.addColorStop(0, 'rgba(255,242,196,0)'); tl.addColorStop(1, 'rgba(255,242,196,.95)');
+    c.fillStyle = tl; c.fillRect(x - 180, y - 1.5, 180, 3);
+    c.save(); c.shadowColor = '#e7b94f'; c.shadowBlur = 18; c.fillStyle = '#fff6d8';
+    c.beginPath(); c.arc(x, y, 3.6, 0, TAU); c.fill(); c.restore();
+  }
+}
+function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
+
+function drawFX(t) {
+  const c = fxx; c.clearRect(0, 0, W, H);
+  const src = [{ x: L.stamp.cx, y: L.stamp.cy }, { x: L.sail.cx, y: L.sail.cy }];
+  if (t > SL) {
+    const dt = t - SL;
+    // shockwave from stamp
+    if (dt < .6) {
+      const p = eo3(dt / .6);
+      c.strokeStyle = `rgba(255,236,180,${(1 - p) * .9})`; c.lineWidth = 3 * (1 - p) + .5;
+      c.beginPath(); c.arc(src[0].x, src[0].y, 20 + p * (WIDE ? 190 : 130), 0, TAU); c.stroke();
+    }
+    for (const b of burst) {
+      if (dt > b.life) continue;
+      const u = dt / b.life;
+      const d = b.sp * (1 - Math.exp(-dt * 3.2)) / 3.2 * 1.6;
+      const s = src[b.src];
+      const x = s.x + Math.cos(b.a) * d, y = s.y + Math.sin(b.a) * d + 60 * dt * dt;
+      const al = (1 - u) * (1 - u);
+      if (b.star) {
+        const r = b.r * 2.6 * (1 - u * .5);
+        c.save(); c.translate(x, y); c.rotate(b.rot + dt * 3); c.fillStyle = `rgba(255,242,196,${al})`;
+        c.beginPath(); for (let k = 0; k < 8; k++) { const rad = k % 2 ? r * .28 : r; const an = k * Math.PI / 4; c.lineTo(Math.cos(an) * rad, Math.sin(an) * rad); } c.fill(); c.restore();
+      } else {
+        c.fillStyle = `rgba(${231 + 24 * (1 - u) | 0},${185 + 50 * (1 - u) | 0},${79 + 100 * (1 - u) | 0},${al})`;
+        c.beginPath(); c.arc(x, y, b.r * (1 - u * .4), 0, TAU); c.fill();
+      }
+    }
+  }
+}
+
+window.renderAt = (tt) => {
+  const t = ((tt % T) + T) % T;
+  // screen shake after stamp lands
+  const sk = t > SL && t < SL + .3 ? Math.exp(-(t - SL) * 14) * 4 : 0;
+  const sx = Math.sin((t - SL) * 90) * sk, sy = Math.cos((t - SL) * 70) * sk * .6;
+  $('stage').style.transform = `translate(${sx}px,${sy}px)`;
+
+  drawBG(t); drawFX(t);
+
+  // sail: periodic bob + glide; glint at hit
+  const bob = Math.sin(TAU * t / T) * (WIDE ? 6 : 4.5), sway = Math.sin(TAU * t / T + 1.2) * 1.6;
+  const kick = Math.exp(-Math.pow((t - HIT - .05) / .18, 2)) * -6;
+  place(sail, L.sail.cx + Math.sin(TAU * t / T + .6) * 3, L.sail.cy + bob + kick, `rotate(${sway}deg)`);
+  const gp = lin(t, HIT - .05, HIT + .55);
+  $('glint').setAttribute('x', -25 + eo3(gp) * 75);
+  const gl = .45 + Math.exp(-Math.pow((t - HIT - .1) / .3, 2)) * .5;
+  sail.style.filter = `drop-shadow(0 0 ${22 + gl * 16}px rgba(231,185,79,${gl}))`;
+
+  // eyebrow: in by char, out by fade
+  const ebIn = lin(t, .12, .55), ebOut = eo3(lin(t, OUT, OUT + .35));
+  ebChars.forEach((ch, i) => {
+    const p = eo3(lin(t, .12 + i * .045, .42 + i * .045));
+    ch.style.opacity = p * (1 - ebOut);
+    ch.style.transform = `translateY(${(1 - p) * 10 - ebOut * 6}px)`;
+  });
+  const eb = $('eyebrow');
+  eb.querySelectorAll('.ln').forEach(l => { l.style.transform = `scaleX(${eo3(ebIn) * (1 - ebOut)})`; });
+  eb.querySelector('i').style.opacity = (1 - ebOut) * (eo3(ebIn)) * (.6 + .4 * Math.abs(Math.sin(TAU * 2 * t / T)));
+  place(eb, L.eb.cx, L.eb.cy);
+
+  // stamp
+  const st = $('stamp');
+  let sOp = 0, sSc = 1, sRot = L.stamp.rot;
+  if (t >= SL - .22 && t < SL) { const p = ei3(lin(t, SL - .22, SL)); sOp = p; sSc = 1.8 - .8 * p; sRot += (1 - p) * 10; }
+  else if (t >= SL) { const p = lin(t, SL, SL + .35); sOp = 1; sSc = 1 + Math.sin(p * Math.PI) * .06 * (1 - p); }
+  const so = eo3(lin(t, OUT, OUT + .3)); sOp *= 1 - so; sSc *= 1 + so * .08;
+  st.style.opacity = sOp;
+  place(st, L.stamp.cx, L.stamp.cy - so * 8, `rotate(${sRot}deg) scale(${sSc * L.stamp.sc})`);
+  ckp.style.strokeDashoffset = CKL * (1 - eo3(lin(t, SL + .02, SL + .3)));
+
+  // wordmark (persistent) + shine
+  const w = $('word');
+  const pulse = Math.exp(-Math.pow((t - SL - .05) / .2, 2));
+  w.style.transform = `translate(${L.word.cx - w.offsetWidth / 2}px, ${L.word.cy - w.offsetHeight / 2}px) scale(${1 + pulse * .035})`;
+  w.style.filter = `drop-shadow(0 0 ${8 + pulse * 22}px rgba(231,185,79,${.25 + pulse * .45}))`;
+  const shp = lin(t, 1.2, 2.0);
+  $('shine').style.backgroundPosition = `${100 - eo3(shp) * 100}% 0`;
+  $('shine').style.opacity = shp > 0 && shp < 1 ? 1 : 0;
+
+  place($('welcome'), L.wel.cx, L.wel.cy);
+  place($('tag'), L.tag.cx, L.tag.cy);
+};
+
+(async () => {
+  await document.fonts.ready;
+  await Promise.all(['600 84px "Instrument Sans"', 'italic 32px "Instrument Serif"', '700 13px "JetBrains Mono"', '500 11px "JetBrains Mono"'].map(f => document.fonts.load(f)));
+  renderAt(0);
+  window.__ready = true;
+})();
+</script>
+</body></html>

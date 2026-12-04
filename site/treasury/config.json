@@ -1,0 +1,19 @@
+{
+  "_note": "Public treasury config read by treasury.html. While address is null the page says 'Treasury setup in progress' and shows no numbers. See docs/TREASURY.md.",
+  "address": null,
+  "label": "Leeway project treasury",
+  "since": null,
+  "chains": [
+    {
+      "key": "robinhood",
+      "name": "Robinhood Chain",
+      "chainId": 4663,
+      "rpc": "https://rpc.mainnet.chain.robinhood.com",
+      "explorer": "https://robinhoodchain.blockscout.com",
+      "native": { "symbol": "ETH", "decimals": 18 },
+      "tokens": [
+        { "symbol": "LEEWAY", "address": "0x5be29ba60b02e87e50c50b7a75b28cba204ab986", "decimals": 18 }
+      ]
+    }
+  ]
+}

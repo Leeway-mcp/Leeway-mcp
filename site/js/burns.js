@@ -25,12 +25,15 @@ function render(d, live) {
   root.querySelector('#burnCount').textContent = d.count;
   root.querySelector('.burns__bar span').style.setProperty('--p', Math.max(Number(pct), 0.6) + '%');
   root.querySelector('#burnUpdated').textContent = live ? 'live from Robinhood Chain' : 'snapshot ' + date(d.updatedAt);
+  // Each row: that burn's share of the total supply; the bar is scaled to the largest single burn.
+  const share = (a) => Number(BigInt(a) * 1000000n / BigInt(d.totalSupply)) / 10000;
+  const top = Math.max(...d.burns.map((b) => share(b.amount)), 0.0001);
   const rows = [...d.burns].reverse().map((b) => `
     <div class="burn" role="row">
       <span class="burn__id" role="cell"><b>BURN</b>#${b.n}</span>
       <span class="burn__amt" role="cell">${esc(tokens(b.amount))}<small>$LEEWAY</small></span>
       <span class="burn__date" role="cell">${esc(date(b.time))}</span>
-      <span class="burn__bar" role="cell" aria-label="100% burned"><i></i><small>100% · burned</small></span>
+      <span class="burn__bar" role="cell" aria-label="${share(b.amount).toFixed(2)}% of total supply"><i style="--w:${Math.max(share(b.amount) / top * 100, 3).toFixed(1)}%"></i><small>${share(b.amount).toFixed(2)}% of supply</small></span>
       <span class="burn__st" role="cell"><i></i>Burned forever</span>
       <a class="burn__tx" role="cell" href="${EXPLORER}/tx/${esc(b.tx)}" target="_blank" rel="noopener" aria-label="Transaction ${esc(b.tx)}">${esc(short(b.tx))} ↗</a>
     </div>`).join('');

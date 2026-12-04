@@ -1,0 +1,85 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:1920px; height:1080px; overflow:hidden; background:#07070b; color:#f3f3f6; font-family:Inter,sans-serif; }
+  #bg { position:absolute; inset:0; background:radial-gradient(55% 55% at 50% 58%, rgba(231,185,79,.16), transparent 70%), radial-gradient(70% 50% at 50% 112%, #101a3a, transparent 70%); }
+  #grid { position:absolute; inset:0; background-image:linear-gradient(rgba(231,185,79,.04) 1px, transparent 1px), linear-gradient(90deg, rgba(231,185,79,.04) 1px, transparent 1px); background-size:80px 80px; -webkit-mask-image:radial-gradient(70% 70% at 50% 50%, #000, transparent); }
+  .gold { background:linear-gradient(120deg,#fff2c4,#e7b94f 45%,#a8741f); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  #top { position:absolute; left:0; right:0; top:52px; height:70px; }
+  .cap { position:absolute; left:0; right:0; top:0; text-align:center; opacity:0; }
+  .cap .eb { font:500 15px 'JetBrains Mono'; letter-spacing:.3em; color:#e7b94f; text-transform:uppercase; }
+  .cap h2 { margin-top:10px; font:500 44px/1.05 'Instrument Sans'; letter-spacing:-.02em; }
+  #win { position:absolute; left:50%; top:178px; width:1600px; margin-left:-800px; border-radius:16px; overflow:hidden; border:1px solid rgba(231,185,79,.35);
+         background:#0b0b10; box-shadow:0 50px 140px rgba(0,0,0,.7), 0 0 120px rgba(231,185,79,.14); transform-origin:50% 0; }
+  .bar { height:46px; display:flex; align-items:center; gap:8px; padding:0 18px; background:#101016; border-bottom:1px solid rgba(255,255,255,.06); }
+  .bar i { width:12px; height:12px; border-radius:50%; } .bar i:nth-child(1){background:#ff5f57} .bar i:nth-child(2){background:#febc2e} .bar i:nth-child(3){background:#28c840}
+  .url { margin:0 auto; width:520px; height:28px; border-radius:8px; background:#07080c; display:flex; align-items:center; justify-content:center; gap:8px; font:500 15px 'JetBrains Mono'; color:#d6d0bd; letter-spacing:.04em; }
+  .url b { color:#21d36b; font-weight:500; }
+  iframe { display:block; width:1600px; height:900px; border:0; }
+  #lock { position:absolute; inset:0; display:grid; place-items:center; text-align:center; opacity:0; }
+  #lock .in { display:flex; flex-direction:column; align-items:center; }
+  #lock svg { width:120px; height:120px; filter:drop-shadow(0 0 30px rgba(231,185,79,.5)); }
+  #lock h1 { margin-top:28px; font:500 104px/1 'Instrument Sans'; letter-spacing:-.035em; }
+  #lock p { margin-top:24px; font:500 30px 'Instrument Sans'; color:#c9c9d3; }
+  #lock .chips { margin-top:36px; display:flex; gap:12px; }
+  #lock .chips span { font:500 16px 'JetBrains Mono'; letter-spacing:.14em; color:#e9e2cc; padding:12px 18px; border:1px solid rgba(231,185,79,.35); border-radius:999px; text-transform:uppercase; background:rgba(231,185,79,.05); }
+  #veil { position:absolute; inset:0; background:radial-gradient(60% 60% at 50% 50%, rgba(7,7,11,.6), rgba(7,7,11,.95)); opacity:0; }
+  #fade { position:absolute; inset:0; background:#000; }
+  .w { display:inline-block; }
+</style></head>
+<body>
+<div id="bg"></div><div id="grid"></div>
+<div id="top">
+  <div class="cap" id="c0"><div class="eb">[ leeway.icu is live ]</div><h2>Guardrails for AI agents <span class="gold">that touch money.</span></h2></div>
+  <div class="cap" id="c1"><div class="eb">[ Leeway Guard ]</div><h2>See what you sign, <span class="gold">before your wallet does.</span></h2></div>
+  <div class="cap" id="c2"><div class="eb">[ The Voyage ]</div><h2>Four checks <span class="gold">before anything is signed.</span></h2></div>
+  <div class="cap" id="c3"><div class="eb">[ Playground ]</div><h2>Try the engine live, <span class="gold">right in your browser.</span></h2></div>
+  <div class="cap" id="c4"><div class="eb">[ Join the crew ]</div><h2>Open source. <span class="gold">Built in public.</span></h2></div>
+</div>
+<div id="win">
+  <div class="bar"><i></i><i></i><i></i><div class="url"><b>🔒</b>leeway.icu</div></div>
+  <iframe id="fr" src="/index.html"></iframe>
+</div>
+<div id="veil"></div>
+<div id="lock"><div class="in">
+  <svg viewBox="0 0 40 40"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs><g fill="url(#lg)"><g transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></g></svg>
+  <h1><span class="gold">leeway.icu</span> is live.</h1>
+  <p>Give your agents leeway, not a private key.</p>
+  <div class="chips"><span>21 MCP tools</span><span>Leeway Guard</span><span>The Agent Sea</span><span>Open source</span></div>
+</div></div>
+<div id="fade"></div>
+<script>
+const $ = (q) => document.querySelector(q);
+const clamp = (x) => Math.max(0, Math.min(1, x)), p = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (x) => 1 - Math.pow(1 - x, 4), eio = (x) => x < .5 ? 8 * x ** 4 : 1 - Math.pow(-2 * x + 2, 4) / 2;
+const rev = (e, k, dy = 18, blur = 10) => { e.style.opacity = k; e.style.transform = `translateY(${(1 - k) * dy}px)`; e.style.filter = k >= 1 ? 'none' : `blur(${(1 - k) * blur}px)`; };
+// holds: [captionId, sectionId, holdStart, holdEnd]; scroll glides between holds
+const H = [['#c0', 'top', 0, 2.6], ['#c1', 'guard', 3.6, 5.6], ['#c2', 'voyage', 6.6, 8.6], ['#c3', 'playground', 9.6, 11.4], ['#c4', 'community', 12.4, 13.4]];
+let Y = null;
+window.__tour = (t) => {
+  const fr = $('#fr'), w = fr.contentWindow, d = fr.contentDocument;
+  if (!Y) Y = H.map(([, id]) => { const e = d.getElementById(id); return id === 'top' ? 0 : Math.max(0, e.getBoundingClientRect().top + w.scrollY - 70); });
+  let y = 0;
+  for (let i = 0; i < H.length; i++) {
+    const [, , a, b] = H[i];
+    if (t >= a) y = Y[i];
+    if (i < H.length - 1 && t > b) y = Y[i] + (Y[i + 1] - Y[i]) * eio(p(t, b, H[i + 1][2]));
+  }
+  w.scrollTo(0, y);
+  H.forEach(([c, , a, b], i) => { const e = $(c); const k = eo(p(t, a - .3 + (i ? 0 : .6), a + .4 + (i ? 0 : .6))) * (1 - eo(p(t, b, b + .35))); rev(e, k, 14, 8); });
+  $('#fade').style.opacity = 1 - eo(p(t, 0, .6));
+  // outro: window pulls back and dims, lockup rises
+  const o = eio(p(t, 13.3, 14.3));
+  $('#win').style.transform = `translateY(${o * 60}px) scale(${(1 - .12 * o) * .88})`;
+  $('#win').style.filter = o ? `blur(${o * 6}px)` : 'none';
+  $('#veil').style.opacity = o;
+  const lk = eo(p(t, 13.7, 14.5)); $('#lock').style.opacity = lk;
+  rev($('#lock svg'), eo(p(t, 13.8, 14.6)), 0, 14);
+  rev($('#lock h1'), eo(p(t, 14.0, 14.7)), 20, 12);
+  rev($('#lock p'), eo(p(t, 14.4, 15.0)), 14, 8);
+  $('#lock .chips').childNodes.forEach((c, i) => c.nodeType === 1 && rev(c, eo(p(t, 14.7 + i * .03, 15.3 + i * .03)), 12, 6));
+};
+</script>
+</body></html>

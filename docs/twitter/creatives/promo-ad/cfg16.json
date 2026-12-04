@@ -1,0 +1,125 @@
+{
+ "D": 34.4,
+ "dir": ".",
+ "start": [
+  0.35,
+  2.25,
+  5.95,
+  7.75,
+  16.6,
+  18.05,
+  20.45,
+  23.25,
+  29.5
+ ],
+ "cues": [
+  [
+   [
+    0,
+    null,
+    "Your AI agent can move money."
+   ]
+  ],
+  [
+   [
+    0,
+    1.68,
+    "But if its limits live in a prompt,"
+   ],
+   [
+    1.75,
+    null,
+    "one injection erases them."
+   ]
+  ],
+  [
+   [
+    0,
+    null,
+    "Leeway puts the limits in code."
+   ]
+  ],
+  [
+   [
+    0,
+    2.6,
+    "A policy-gated wallet for AI agents."
+   ],
+   [
+    2.75,
+    5.1,
+    "Every spend is simulated first,"
+   ],
+   [
+    5.15,
+    6.3,
+    "checked against your limits,"
+   ],
+   [
+    6.4,
+    null,
+    "and sent to your Telegram when it matters."
+   ]
+  ],
+  [
+   [
+    0,
+    null,
+    "Watch it catch a drainer, live."
+   ]
+  ],
+  [
+   [
+    0,
+    1.12,
+    "Try to trick the policy."
+   ],
+   [
+    1.28,
+    null,
+    "It won't budge."
+   ]
+  ],
+  [
+   [
+    0,
+    1.08,
+    "Install in one click."
+   ],
+   [
+    1.12,
+    null,
+    "Guard your own wallet, too."
+   ]
+  ],
+  [
+   [
+    0,
+    1.3,
+    "Open source, MIT."
+   ],
+   [
+    1.4,
+    3.2,
+    "25 MCP tools."
+   ],
+   [
+    3.3,
+    null,
+    "And a security release, on npm now."
+   ]
+  ],
+  [
+   [
+    0,
+    2.15,
+    "Give your agents leeway, not a private key."
+   ],
+   [
+    2.25,
+    null,
+    "leeway.icu"
+   ]
+  ]
+ ]
+}

@@ -1,0 +1,160 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>Leeway Guard live on Chrome motion</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#07070b; --g1:#fff2c4; --g2:#e7b94f; --tx:#f3f3f6; --ok:#21d36b; }
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:1920px; height:1080px; overflow:hidden; background:var(--bg); color:var(--tx); font-family:Inter,sans-serif; }
+  #amb { position:absolute; inset:0; background:radial-gradient(55% 55% at 50% 60%, rgba(231,185,79,.15), transparent 70%), radial-gradient(70% 50% at 50% 112%, #101a3a, transparent 70%); }
+  #grn { position:absolute; inset:0; background:radial-gradient(45% 40% at 50% 60%, rgba(33,211,107,.12), transparent 70%); opacity:0; }
+  .gold { background:linear-gradient(120deg,var(--g1),var(--g2) 45%,#a8741f); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .w { display:inline-block; }
+  .brand { position:absolute; left:100px; top:70px; display:flex; align-items:center; gap:12px; font:600 20px 'Instrument Sans'; letter-spacing:.3em; }
+  .brand img { width:34px; }
+  .live { position:absolute; right:100px; top:64px; display:flex; align-items:center; gap:10px; font:500 14px 'JetBrains Mono'; letter-spacing:.2em; color:#bff5d6; text-transform:uppercase; padding:10px 16px; border:1px solid rgba(33,211,107,.45); border-radius:999px; background:rgba(33,211,107,.07); }
+  .live i { width:8px; height:8px; border-radius:50%; background:var(--ok); box-shadow:0 0 12px var(--ok); }
+  .hd { position:absolute; left:0; right:0; top:150px; height:140px; text-align:center; }
+  .h { position:absolute; left:0; right:0; top:0; opacity:0; }
+  .h .eb { font:500 15px 'JetBrains Mono'; letter-spacing:.3em; color:var(--g2); text-transform:uppercase; }
+  .h h1 { margin-top:14px; font:500 66px/1.04 'Instrument Sans'; letter-spacing:-.025em; }
+  /* A: store card */
+  #card { position:absolute; left:50%; top:420px; width:1300px; margin-left:-650px; border-radius:22px; overflow:hidden; box-shadow:0 50px 140px rgba(0,0,0,.65), 0 0 100px rgba(231,185,79,.18); opacity:0; }
+  #card img { display:block; width:100%; }
+  #card .sweep { position:absolute; top:0; bottom:0; width:220px; background:linear-gradient(90deg, transparent, rgba(255,255,255,.35), transparent); transform:skewX(-18deg); }
+  #cardlbl { position:absolute; left:0; right:0; top:372px; text-align:center; font:500 15px 'JetBrains Mono'; letter-spacing:.12em; color:#9a9aa8; opacity:0; }
+  #cardlbl b { color:#d9d4c4; font-weight:500; }
+  /* B: site */
+  #win { position:absolute; left:50%; top:330px; width:1120px; margin-left:-560px; border-radius:14px; overflow:hidden; border:1px solid rgba(231,185,79,.35); background:#0b0b10; box-shadow:0 50px 140px rgba(0,0,0,.7), 0 0 90px rgba(231,185,79,.14); opacity:0; }
+  #win .bar { height:40px; display:flex; align-items:center; gap:8px; padding:0 16px; background:#101016; border-bottom:1px solid rgba(255,255,255,.06); }
+  #win .bar i { width:11px; height:11px; border-radius:50%; } #win .bar i:nth-child(1){background:#ff5f57} #win .bar i:nth-child(2){background:#febc2e} #win .bar i:nth-child(3){background:#28c840}
+  #win .url { margin:0 auto; width:420px; height:24px; border-radius:7px; background:#07080c; display:flex; align-items:center; justify-content:center; font:500 13px 'JetBrains Mono'; color:#d6d0bd; }
+  #win .vp { position:relative; width:1120px; height:700px; overflow:hidden; }
+  #win .vp img { position:absolute; left:-170px; top:-30px; width:1901px; }
+  #ring { position:absolute; border:2px solid var(--ok); border-radius:8px; box-shadow:0 0 22px rgba(33,211,107,.6); opacity:0; }
+  #cur { position:absolute; left:0; top:0; width:50px; height:50px; z-index:20; filter:drop-shadow(0 6px 14px rgba(0,0,0,.55)); opacity:0; }
+  #tap { position:absolute; width:70px; height:70px; margin:-35px 0 0 -35px; border-radius:50%; border:2px solid rgba(255,255,255,.85); opacity:0; z-index:19; }
+  /* C: proof */
+  #proof { position:absolute; left:50%; top:440px; width:1100px; margin-left:-550px; border-radius:16px; overflow:hidden; border:1px solid rgba(33,211,107,.5); background:#121212; box-shadow:0 40px 120px rgba(0,0,0,.6), 0 0 60px rgba(33,211,107,.18); opacity:0; }
+  #proof .pl { padding:12px 18px; font:500 13px 'JetBrains Mono'; color:#8fbf9f; letter-spacing:.16em; text-transform:uppercase; border-bottom:1px solid rgba(255,255,255,.06); display:flex; justify-content:space-between; }
+  #proof img { display:block; width:100%; }
+  #pring { position:absolute; border:3px solid var(--ok); border-radius:10px; box-shadow:0 0 26px rgba(33,211,107,.6); opacity:0; }
+  .steps { position:absolute; left:220px; right:220px; top:800px; display:grid; grid-template-columns:repeat(4,1fr); opacity:0; }
+  .st { position:relative; padding-top:30px; }
+  .st::before { content:''; position:absolute; left:0; right:0; top:8px; height:2px; background:rgba(255,255,255,.1); }
+  .st s { position:absolute; left:0; top:8px; height:2px; width:0; background:linear-gradient(90deg,#8a5a17,#e7b94f); }
+  .st:last-child s { background:linear-gradient(90deg,#e7b94f,#21d36b); }
+  .st b { position:absolute; left:0; top:0; width:18px; height:18px; border-radius:50%; background:#1a1a22; border:2px solid #3a3a46; }
+  .st span { display:block; font:600 22px 'Instrument Sans'; }
+  .st small { display:block; margin-top:6px; font:400 14px 'JetBrains Mono'; color:#7d7d8a; letter-spacing:.06em; }
+  /* D: lockup */
+  #lock { position:absolute; inset:0; display:grid; place-items:center; text-align:center; opacity:0; background:radial-gradient(50% 50% at 50% 46%, rgba(231,185,79,.13), transparent 70%), radial-gradient(70% 55% at 50% 112%, #101a3a, transparent 70%), var(--bg); }
+  #lock .in { display:flex; flex-direction:column; align-items:center; }
+  #lock img { width:120px; filter:drop-shadow(0 0 28px rgba(231,185,79,.5)); }
+  #lock .nm { margin-top:22px; font:600 28px 'Instrument Sans'; letter-spacing:.32em; padding-left:.32em; }
+  #lock h2 { margin-top:24px; font:500 96px/1 'Instrument Sans'; letter-spacing:-.035em; }
+  #lock p { margin-top:24px; font:500 32px 'Instrument Sans'; color:#c9c9d3; }
+  #lock .chips { margin-top:36px; display:flex; gap:12px; }
+  #lock .chips span { font:500 16px 'JetBrains Mono'; letter-spacing:.14em; color:#e9e2cc; padding:12px 18px; border:1px solid rgba(231,185,79,.35); border-radius:999px; text-transform:uppercase; }
+  #lock .chips span.g { color:#bff5d6; border-color:rgba(33,211,107,.5); background:rgba(33,211,107,.07); }
+  #lock .url { margin-top:34px; display:inline-block; font:500 22px 'JetBrains Mono'; letter-spacing:.22em; color:#07070b; padding:16px 30px 16px 36px; border-radius:4px; background:linear-gradient(120deg,var(--g1),var(--g2) 50%,#c8922c); box-shadow:0 0 50px rgba(231,185,79,.35); }
+  #grain { position:absolute; inset:0; width:100%; height:100%; opacity:.06; mix-blend-mode:overlay; z-index:30; }
+  #fade { position:absolute; inset:0; background:#000; z-index:31; }
+</style></head>
+<body>
+<div id="amb"></div><div id="grn"></div>
+<div class="brand" id="brand"><img src="../brand/leeway-mark-gold.svg" alt="">LEEWAY</div>
+<div class="live" id="live"><i></i>Live on Chrome</div>
+<div class="hd">
+  <div class="h" id="h1"><div class="eb">[ Leeway Guard · official ]</div><h1><span class="w">Now</span> <span class="w">on</span> <span class="w">the</span> <span class="w gold">Chrome</span> <span class="w gold">Web</span> <span class="w gold">Store.</span></h1></div>
+  <div class="h" id="h2"><div class="eb">[ One official link ]</div><h1><span class="w">Install</span> <span class="w">straight</span> <span class="w">from</span> <span class="w gold">leeway.icu.</span></h1></div>
+  <div class="h" id="h3"><div class="eb">[ Proof, not promises ]</div><h1><span class="w">Reviewed</span> <span class="w">by</span> <span class="w">Google.</span> <span class="w gold">Published.</span></h1></div>
+</div>
+<div id="cardlbl">chromewebstore.google.com · <b>Leeway Guard</b></div>
+<div id="card"><img src="store-card.png" alt=""><i class="sweep" id="sweep"></i></div>
+<div id="win"><div class="bar"><i></i><i></i><i></i><div class="url">🔒 leeway.icu/#guard</div></div><div class="vp"><img src="site-guard.jpg" alt=""></div></div>
+<div id="ring"></div>
+<div id="proof"><div class="pl"><span>Chrome Web Store · developer dashboard</span><span>Dec 1, 2026</span></div><img src="proof-row.png" alt=""></div>
+<div id="pring"></div>
+<div class="steps" id="steps">
+  <div class="st"><s></s><b></b><span>Built</span><small>open source · MIT</small></div>
+  <div class="st"><s></s><b></b><span>Submitted</span><small>v0.1.3 · Nov 27</small></div>
+  <div class="st"><s></s><b></b><span>Reviewed</span><small>Google moderation</small></div>
+  <div class="st"><s></s><b></b><span>Live</span><small>published · public</small></div>
+</div>
+<div id="lock"><div class="in">
+  <img src="../brand/leeway-mark-gold.svg" alt="">
+  <div class="nm">LEEWAY GUARD</div>
+  <h2>See what <span class="gold">you sign.</span></h2>
+  <p>Now one click away on Chrome.</p>
+  <div class="chips"><span class="g">● Live on Chrome</span><span>Free</span><span>Open source</span><span>No account</span></div>
+  <div><span class="url">LEEWAY.ICU</span></div>
+</div></div>
+<svg id="cur" viewBox="0 0 28 28"><path d="M5 2.5v20.2l5.1-4.9 3.3 7.4 3.6-1.6-3.3-7.2h7.1Z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>
+<div id="tap"></div>
+<canvas id="grain" width="480" height="270"></canvas><div id="fade"></div>
+<script>
+const $ = (q) => document.querySelector(q), $$ = (q) => [...document.querySelectorAll(q)];
+const clamp = (x) => Math.max(0, Math.min(1, x)), p = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (x) => 1 - Math.pow(1 - x, 4), eio = (x) => x < .5 ? 8 * x ** 4 : 1 - Math.pow(-2 * x + 2, 4) / 2;
+const back = (x) => { const c = 1.5; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const rev = (e, k, dy = 16, blur = 8) => { e.style.opacity = k; e.style.transform = `translateY(${(1 - k) * dy}px)`; e.style.filter = k >= 1 ? 'none' : `blur(${(1 - k) * blur}px)`; };
+let T = 0;
+const head = (id, a, b) => { const h = $(id); const out = eo(p(T, b, b + .35)); h.style.opacity = 1 - out; h.style.filter = out ? `blur(${out * 10}px)` : 'none';
+  rev(h.querySelector('.eb'), eo(p(T, a, a + .5)), 10, 6); h.querySelectorAll('.w').forEach((w, i) => rev(w, eo(p(T, a + .1 + i * .07, a + .7 + i * .07)), 20, 10)); };
+const scene = (e, a, b, dy = 30) => { const k = eo(p(T, a, a + .6)) * (1 - eo(p(T, b, b + .45))); e.style.opacity = k; return k; };
+// site screenshot scale: 1440 -> 1120, image top offset -110, viewport top = win top 330 + bar 40
+const S = 1901 / 1440, X0 = 960 - 560 - 170, Y0 = 330 + 40 - 30;
+const pt = (x, y) => [X0 + x * S, Y0 + y * S];
+const BTN = pt(266, 421), CHIP = [pt(477, 463), pt(623, 502)];
+const CLICK = 5.5;
+const g = $('#grain').getContext('2d'), img = g.createImageData(480, 270);
+let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+window.renderAt = (t) => {
+  T = t;
+  $('#fade').style.opacity = 1 - eo(p(t, 0, .45));
+  rev($('#brand'), eo(p(t, .1, .6)), 10, 6); rev($('#live'), eo(p(t, .3, .8)), 10, 6);
+  head('#h1', .3, 3.4); head('#h2', 3.8, 7.4); head('#h3', 7.8, 10.0);
+  // A
+  const ka = p(t, .8, 1.5); const ca = eo(ka) * (1 - eo(p(t, 3.4, 3.85)));
+  $('#card').style.opacity = ca; $('#card').style.transform = `translateY(${(1 - back(ka)) * 60 - eo(p(t, 3.4, 3.85)) * 40}px) scale(${.96 + .04 * back(ka) - .06 * eo(p(t, 3.4, 3.85))})`;
+  $('#cardlbl').style.opacity = eo(p(t, 1.2, 1.7)) * (1 - eo(p(t, 3.4, 3.8)));
+  $('#sweep').style.left = (-300 + 1700 * eio(p(t, 1.7, 2.9))) + 'px';
+  // B
+  const kb = scene($('#win'), 3.8, 7.5); $('#win').style.transform = `translateY(${(1 - eo(p(t, 3.8, 4.4))) * 50}px)`;
+  const [cx, cy] = BTN; const m = eio(p(t, 4.4, 5.3));
+  $('#cur').style.opacity = eo(p(t, 4.3, 4.6)) * (1 - eo(p(t, 7.2, 7.5)));
+  $('#cur').style.transform = `translate(${cx + 340 * (1 - m) - 6}px,${cy + 260 * (1 - m) - 4}px) scale(${1 - .14 * Math.sin(Math.PI * p(t, CLICK - .06, CLICK + .14))})`;
+  const tp = p(t, CLICK, CLICK + .45); $('#tap').style.left = cx + 'px'; $('#tap').style.top = cy + 'px';
+  $('#tap').style.opacity = tp > 0 && tp < 1 ? 1 - tp : 0; $('#tap').style.transform = `scale(${.4 + 1.2 * eo(tp)})`;
+  const [[rx1, ry1], [rx2, ry2]] = CHIP; const r = $('#ring');
+  r.style.left = (rx1 - 8) + 'px'; r.style.top = (ry1 - 8) + 'px'; r.style.width = (rx2 - rx1 + 16) + 'px'; r.style.height = (ry2 - ry1 + 16) + 'px';
+  const rk = p(t, 6.0, 6.5); r.style.opacity = eo(rk) * (1 - eo(p(t, 7.3, 7.6))); r.style.transform = `scale(${1 + .4 * (1 - eo(rk))})`;
+  // C
+  scene($('#proof'), 7.9, 10.0); $('#proof').style.transform = `translateY(${(1 - eo(p(t, 7.9, 8.5))) * 40}px)`;
+  const pr = $('#pring'); const pbox = $('#proof').getBoundingClientRect();
+  const sc = 1100 / 718; // proof-row.png is 718px wide (item 354 + gap 60 + status 304)
+  pr.style.left = (pbox.left + (414 + 6) * sc - 4) + 'px'; pr.style.top = (pbox.top + 41 + 66 * sc - 22) + 'px'; pr.style.width = (166 * sc) + 'px'; pr.style.height = '64px';
+  const pk = p(t, 8.7, 9.1); pr.style.opacity = eo(pk) * (1 - eo(p(t, 10.0, 10.4))); pr.style.transform = `scale(${1 + .35 * (1 - eo(pk))})`;
+  $('#steps').style.opacity = eo(p(t, 8.2, 8.7)) * (1 - eo(p(t, 10.0, 10.4)));
+  $$('.st').forEach((s, i) => { const k = eo(p(t, 8.5 + i * .3, 8.85 + i * .3)); s.querySelector('s').style.width = (k * 100) + '%';
+    const b = s.querySelector('b'); const on = t > 8.5 + i * .3; b.style.background = on ? (i === 3 ? '#21d36b' : '#e7b94f') : '#1a1a22'; b.style.borderColor = on ? (i === 3 ? '#21d36b' : '#e7b94f') : '#3a3a46';
+    b.style.boxShadow = on && i === 3 ? '0 0 0 6px rgba(33,211,107,.18), 0 0 22px rgba(33,211,107,.6)' : 'none'; });
+  $('#grn').style.opacity = eo(p(t, 9.3, 9.8)) * (1 - eo(p(t, 10.1, 10.5)));
+  // D
+  const L = 10.2, lk = eo(p(t, L, L + .7));
+  $('#lock').style.opacity = lk; $('#lock').style.filter = lk >= 1 ? 'none' : `blur(${(1 - lk) * 12}px)`;
+  rev($('#lock img'), eo(p(t, L + .1, L + .8)), 0, 14); $('#lock img').style.transform = `scale(${.9 + .1 * eo(p(t, L + .1, L + 1.1))})`;
+  rev($('#lock .nm'), eo(p(t, L + .3, L + .9)), 12, 8);
+  rev($('#lock h2'), eo(p(t, L + .5, L + 1.2)), 20, 12);
+  rev($('#lock p'), eo(p(t, L + 1.0, L + 1.6)), 14, 8);
+  $$('#lock .chips span').forEach((c, i) => rev(c, eo(p(t, L + 1.3 + i * .08, L + 1.9 + i * .08)), 12, 6));
+  rev($('#lock .url'), eo(p(t, L + 1.8, L + 2.4)), 12, 6);
+  $('#brand').style.opacity = Math.min(+$('#brand').style.opacity, 1 - lk); $('#live').style.opacity = Math.min(+$('#live').style.opacity, 1 - lk);
+  seed = Math.floor(t * 30) * 7919 + 1;
+  for (let i = 0; i < img.data.length; i += 4) { const v = rnd() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+  g.putImageData(img, 0, 0);
+};
+document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => {})))).then(() => { window.__ready = true; });
+</script>
+</body></html>

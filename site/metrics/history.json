@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "granularity": "iso-week",
+  "note": "Numeric metrics only, one entry per ISO week (the last run of the week wins). Missing ids mean the value was not available that week.",
+  "entries": [
+    {
+      "week": "2026-W49",
+      "at": "2026-12-04T02:16:47.538Z",
+      "values": {
+        "github.stars": 3,
+        "github.forks": 0,
+        "github.openIssues": 0,
+        "github.openPulls": 7,
+        "github.contributors": 1,
+        "github.commits7d": 89,
+        "npm.versions": 3,
+        "amo.averageDailyUsers": 0,
+        "amo.weeklyDownloads": 0,
+        "token.burned": 38853434,
+        "token.burnedPct": 3.88534346,
+        "token.burnCount": 9,
+        "token.holders": 201
+      }
+    }
+  ]
+}

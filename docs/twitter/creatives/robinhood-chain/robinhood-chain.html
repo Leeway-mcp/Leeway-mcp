@@ -1,0 +1,175 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>Leeway on Robinhood Chain</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#07070b; --g1:#fff2c4; --g2:#e7b94f; --g3:#8a5a17; --tx:#f3f3f6; --mu:#9a9aa8; --ok:#21d36b; --bad:#ff3b3b; --amb:#f2b84b; }
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:1600px; height:900px; overflow:hidden; background:var(--bg); color:var(--tx); font-family:Inter,sans-serif; }
+  #stage { position:absolute; inset:0; }
+  #amb { position:absolute; inset:0; background:radial-gradient(42% 58% at 72% 34%, rgba(231,185,79,.11), transparent 70%), radial-gradient(45% 60% at 10% 85%, rgba(16,26,58,.8), transparent 72%); }
+  #grid { position:absolute; inset:0; background-image:linear-gradient(rgba(255,255,255,.022) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.022) 1px, transparent 1px); background-size:40px 40px; -webkit-mask-image:radial-gradient(70% 80% at 70% 40%, #000, transparent 75%); }
+  .gold { background:linear-gradient(120deg,var(--g1),var(--g2) 45%,#a8741f); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .mono { font-family:'JetBrains Mono',monospace; }
+
+  .brand { position:absolute; left:80px; top:52px; display:flex; align-items:center; gap:13px; font:600 19px 'Instrument Sans'; letter-spacing:.3em; }
+  .brand svg { width:32px; height:32px; }
+  #eb { position:absolute; left:80px; top:124px; display:flex; align-items:center; gap:12px; font:500 13px 'JetBrains Mono'; letter-spacing:.22em; color:#c9b27a; text-transform:uppercase; }
+  #eb i { width:34px; height:1px; background:linear-gradient(90deg, var(--g2), transparent); }
+  h1 { position:absolute; left:76px; top:154px; width:700px; font:500 82px/.98 'Instrument Sans'; letter-spacing:-.045em; }
+  h1 .it { display:block; font:400 italic 90px/1.02 'Instrument Serif'; letter-spacing:-.02em; padding-bottom:6px; }
+  #sub { position:absolute; left:80px; top:348px; width:620px; font:400 18.5px/1.5 Inter; color:#b9b9c6; }
+  #sub b { color:#fff; font-weight:600; }
+
+  /* chain badge */
+  #badge { position:absolute; left:80px; top:462px; display:flex; align-items:center; gap:14px; padding:11px 20px 11px 12px; border-radius:14px; border:1px solid rgba(231,185,79,.45); background:linear-gradient(180deg, rgba(231,185,79,.12), rgba(231,185,79,.03)); box-shadow:0 0 0 4px rgba(231,185,79,.05), 0 18px 40px rgba(0,0,0,.4); }
+  #badge .hex { width:40px; height:40px; }
+  #badge b { display:block; font:600 22px 'Instrument Sans'; letter-spacing:-.01em; }
+  #badge b span { color:var(--g2); font-family:'JetBrains Mono'; font-weight:600; letter-spacing:.02em; }
+  #badge small { display:block; font:500 11.5px 'JetBrains Mono'; letter-spacing:.14em; color:var(--mu); text-transform:uppercase; margin-top:3px; }
+
+  /* tool matrix */
+  #mx { position:absolute; left:80px; top:552px; width:660px; display:grid; grid-template-columns:1fr 1.18fr 1fr; gap:8px; }
+  .t { display:flex; justify-content:space-between; align-items:center; padding:9px 12px; border-radius:9px; background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.07); font:500 13.5px 'JetBrains Mono'; color:#e6e6ee; }
+  .t em { font-style:normal; font-size:10.5px; letter-spacing:.12em; padding:3px 7px; border-radius:5px; }
+  .t em.ok { color:var(--ok); background:rgba(33,211,107,.1); }
+  .t em.opt { color:var(--g1); background:rgba(231,185,79,.16); }
+  .t em.lim { color:#c7c7d2; background:rgba(255,255,255,.08); }
+  .t.dim { color:#a3a3b0; }
+  #mxl { position:absolute; left:80px; top:694px; font:500 11.5px 'JetBrains Mono'; letter-spacing:.06em; color:#7e7e8c; width:660px; }
+
+  /* right: scan card */
+  .tag { position:absolute; display:flex; align-items:center; gap:10px; font:500 12.5px 'JetBrains Mono'; letter-spacing:.22em; color:#c9b27a; text-transform:uppercase; }
+  .tag i { width:28px; height:1px; background:var(--g2); }
+  .card { position:absolute; border-radius:16px; background:linear-gradient(180deg, #11121a, #0b0b12); border:1px solid rgba(255,255,255,.09); box-shadow:0 30px 70px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.05); overflow:hidden; }
+  .card .bar { height:38px; display:flex; align-items:center; gap:7px; padding:0 14px; border-bottom:1px solid rgba(255,255,255,.07); background:rgba(255,255,255,.02); }
+  .card .bar i { width:10px; height:10px; border-radius:50%; background:#2a2b36; }
+  .card .bar .ttl { margin-left:10px; font:500 12.5px 'JetBrains Mono'; color:#a9a9b8; letter-spacing:.02em; }
+  .card .bar .ttl b { color:var(--g2); font-weight:600; }
+  .card .bar .live { margin-left:auto; font:500 11px 'JetBrains Mono'; color:#8d8d9b; display:flex; align-items:center; gap:6px; }
+  .card .bar .live::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--ok); box-shadow:0 0 8px var(--ok); }
+
+  #scan { left:800px; top:112px; width:720px; height:330px; }
+  #scan pre { position:absolute; left:22px; top:52px; font:400 14.2px/1.56 'JetBrains Mono'; color:#d6d6e0; }
+  .k { color:#8fa3c8; } .s { color:#e9d29a; } .n { color:#ffd479; } .p { color:#5d5d6c; } .w { color:var(--amb); }
+  #gauge { position:absolute; right:22px; top:62px; width:220px; text-align:center; }
+  #gauge svg { width:170px; height:100px; }
+  #gauge .num { margin-top:-46px; font:600 50px 'Instrument Sans'; letter-spacing:-.03em; }
+  #gauge .num small { font:500 15px 'JetBrains Mono'; color:var(--mu); }
+  #gauge .lbl { font:500 10.5px 'JetBrains Mono'; letter-spacing:.18em; color:var(--mu); margin-top:4px; }
+  #gauge .ver { margin-top:16px; display:inline-block; font:600 13px Inter; color:var(--ok); padding:7px 12px; border-radius:999px; background:rgba(33,211,107,.1); border:1px solid rgba(33,211,107,.3); }
+  #gauge .src { margin-top:12px; font:500 11px 'JetBrains Mono'; color:#7e7e8c; }
+
+  /* policy card */
+  #pol { left:800px; top:478px; width:720px; height:222px; }
+  #pol .body { position:absolute; left:22px; top:54px; right:22px; }
+  #pol .row1 { display:flex; align-items:center; gap:14px; }
+  #pol .verd { font:600 15px 'JetBrains Mono'; letter-spacing:.06em; color:#1a1204; padding:8px 14px; border-radius:8px; background:linear-gradient(120deg,var(--g1),var(--g2) 60%,#c38f2c); box-shadow:0 0 24px rgba(231,185,79,.35); }
+  #pol .trade { font:500 17px Inter; color:#fff; }
+  #pol .trade span { color:var(--mu); }
+  #pol .why { margin-top:18px; font:500 16px Inter; color:#e8e8ef; }
+  #pol .why q { color:var(--g1); quotes:'"' '"'; }
+  #pol .meta { margin-top:22px; display:flex; gap:22px; font:400 12.5px 'JetBrains Mono'; color:#8d8d9b; }
+  #pol .meta b { color:#d6d6e0; font-weight:500; }
+  #pol .gate { position:absolute; right:22px; bottom:20px; text-align:right; font:500 11px 'JetBrains Mono'; letter-spacing:.14em; color:var(--mu); }
+  #pol .gate b { display:block; margin-top:6px; font:600 13px 'JetBrains Mono'; letter-spacing:.06em; color:var(--tx); }
+  #pol .gate b i { font-style:normal; color:var(--bad); }
+
+  /* next strip */
+  #next { position:absolute; left:80px; right:80px; top:732px; height:124px; border-radius:16px; border:1px dashed rgba(231,185,79,.38); background:linear-gradient(90deg, rgba(231,185,79,.06), rgba(16,26,58,.35) 60%, rgba(231,185,79,.03)); }
+  #next .hd { position:absolute; left:24px; top:16px; width:330px; }
+  #next .hd .lab { display:flex; gap:10px; align-items:center; font:600 12px 'JetBrains Mono'; letter-spacing:.2em; color:var(--g2); }
+  #next .hd .lab span { color:#0b0b10; background:var(--g2); padding:3px 7px; border-radius:4px; letter-spacing:.14em; font-size:10.5px; }
+  #next .hd h3 { margin-top:9px; font:500 25px/1.08 'Instrument Sans'; letter-spacing:-.02em; }
+  #next .hd h3 em { font:400 italic 27px 'Instrument Serif'; color:var(--g1); }
+  #next .rows { position:absolute; left:360px; top:16px; width:520px; }
+  .sr { display:grid; grid-template-columns:62px 140px 1fr 96px; align-items:center; height:44px; padding:0 12px; border-radius:9px; background:rgba(7,7,11,.55); border:1px solid rgba(255,255,255,.07); margin-bottom:8px; font:500 13px 'JetBrains Mono'; color:#c9c9d4; }
+  .sr b { font:600 17px 'Instrument Sans'; color:#fff; letter-spacing:.01em; }
+  .sr .a { color:#e9d29a; }
+  .sr .f { color:#8d8d9b; font-size:12px; }
+  .sr .m { text-align:right; color:var(--tx); }
+  .sr .m small { color:#7e7e8c; font-size:10.5px; display:block; letter-spacing:.08em; }
+  #next .fx { position:absolute; top:18px; width:500px; left:910px; }
+  #next .fx .lab { font:500 10.5px 'JetBrains Mono'; letter-spacing:.18em; color:var(--mu); }
+  #next .fx code { display:block; margin-top:8px; font:500 14px/1.4 'JetBrains Mono'; color:var(--g1); }
+  #next .fx p { margin-top:8px; font:400 12.5px/1.45 Inter; color:#9a9aa8; }
+  #foot { position:absolute; right:80px; top:58px; display:flex; gap:12px; font:500 12.5px 'JetBrains Mono'; color:#a9a9b8; letter-spacing:.06em; }
+  #foot span { padding:7px 12px; border-radius:8px; border:1px solid rgba(255,255,255,.1); background:rgba(255,255,255,.03); }
+  #foot span b { color:var(--g2); font-weight:600; }
+</style></head>
+<body><div id="stage">
+<div id="amb"></div><div id="grid"></div>
+
+<div class="brand"><svg viewBox="0 0 40 40"><defs><linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs><g fill="url(#mg)"><g transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></g></svg>LEEWAY</div>
+<div id="eb"><i></i>MCP server · new chain · next release</div>
+<h1>Robinhood Chain.<span class="it gold">Under policy.</span></h1>
+<div id="sub">Leeway now reads, scans, quotes and simulates on chain <b>4663</b>. Every spend still meets the <b>policy engine</b>, and execution stays off until the owner opts in.</div>
+
+<div id="badge">
+  <svg class="hex" viewBox="0 0 40 40"><defs><linearGradient id="hg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".5" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs><path d="M20 3 35 11.5v17L20 37 5 28.5v-17Z" fill="none" stroke="url(#hg)" stroke-width="2"/><path d="M20 10.5 28.5 15.3v9.4L20 29.5l-8.5-4.8v-9.4Z" fill="url(#hg)" opacity=".9"/></svg>
+  <div><b>Robinhood Chain <span>· 4663</span></b><small>chain "robinhood" · gas in ETH · Blockscout links</small></div>
+</div>
+
+<div id="mx">
+  <div class="t">get_balance<em class="ok">LIVE</em></div>
+  <div class="t">get_gas<em class="ok">LIVE</em></div>
+  <div class="t">scan_token<em class="ok">LIVE</em></div>
+  <div class="t">swap_quote<em class="ok">LIVE</em></div>
+  <div class="t">simulate_tx<em class="ok">LIVE</em></div>
+  <div class="t">policy_check<em class="ok">LIVE</em></div>
+  <div class="t">execution<em class="opt">OPT-IN</em></div>
+  <div class="t dim">list_allowances<em class="lim">LIMITED</em></div>
+  <div class="t dim">x402_pay<em class="lim">BASE ONLY</em></div>
+</div>
+<div id="mxl">Opt-in per chain: LEEWAY_EXECUTION_CHAINS=robinhood</div>
+
+<div id="foot"><span>in the repo · <b>next npm release</b></span></div>
+
+<div class="tag" style="left:800px;top:88px"><i></i>Live output · scan_token · 3 Dec 2026</div>
+<div class="card" id="scan">
+  <div class="bar"><i></i><i></i><i></i><div class="ttl">scan_token <b>{ chain: "robinhood" }</b></div><div class="live">GoPlus · 4663</div></div>
+<pre><span class="p">{</span>
+  <span class="k">"token"</span><span class="p">: {</span> <span class="k">"symbol"</span><span class="p">:</span> <span class="s">"LEEWAY"</span><span class="p">,</span> <span class="k">"name"</span><span class="p">:</span> <span class="s">"Leeway"</span><span class="p">,</span>
+             <span class="k">"address"</span><span class="p">:</span> <span class="s">"0x5be2…b986"</span><span class="p">,</span>
+             <span class="k">"chain"</span><span class="p">:</span> <span class="s">"robinhood"</span><span class="p">,</span> <span class="k">"holders"</span><span class="p">:</span> <span class="n">124</span><span class="p">,</span>
+             <span class="k">"total_supply"</span><span class="p">:</span> <span class="s">"1000000000"</span> <span class="p">},</span>
+  <span class="k">"risk_score"</span><span class="p">:</span> <span class="n">22</span><span class="p">,</span>
+  <span class="k">"verdict"</span><span class="p">:</span> <span class="s">"No major red flags found"</span><span class="p">,</span>
+  <span class="k">"flags"</span><span class="p">: [</span> <span class="w">"top 10 holders own 60.1%"</span><span class="p">,</span>
+             <span class="w">"only 0% of LP locked"</span> <span class="p">],</span>
+  <span class="k">"taxes"</span><span class="p">: {</span> <span class="k">"buy_pct"</span><span class="p">:</span> <span class="n">0</span><span class="p">,</span> <span class="k">"sell_pct"</span><span class="p">:</span> <span class="n">0</span> <span class="p">},</span>
+  <span class="k">"source"</span><span class="p">:</span> <span class="s">"GoPlus Security"</span>
+<span class="p">}</span></pre>
+  <div id="gauge">
+    <svg viewBox="0 0 170 100"><defs><linearGradient id="gg" x1="0" x2="1"><stop offset="0" stop-color="#21d36b"/><stop offset=".5" stop-color="#e7b94f"/><stop offset="1" stop-color="#ff3b3b"/></linearGradient></defs>
+      <path d="M15 90a70 70 0 0 1 140 0" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="12" stroke-linecap="round"/>
+      <path d="M15 90a70 70 0 0 1 140 0" fill="none" stroke="url(#gg)" stroke-width="12" stroke-linecap="round" stroke-dasharray="219.9" stroke-dashoffset="171.5"/></svg>
+    <div class="num">22<small>/100</small></div>
+    <div class="lbl">RISK · LOWER = SAFER</div>
+    <div class="ver">No major red flags found</div>
+    <div class="src">0% buy tax · 0% sell tax</div>
+  </div>
+</div>
+
+<div class="tag" style="left:800px;top:488px;display:none"></div>
+<div class="card" id="pol">
+  <div class="bar"><i></i><i></i><i></i><div class="ttl">swap_quote <b>0.01 ETH, buy LEEWAY</b> · policy</div><div class="live">KyberSwap · uniswap-v4-fee</div></div>
+  <div class="body">
+    <div class="row1"><div class="verd">NEEDS_APPROVAL</div><div class="trade">$16.05 in <span>·</span> 1,123,748 LEEWAY out <span>· quote only</span></div></div>
+    <div class="why">Policy: <q>owner requires approval for non-micro spends</q></div>
+    <div class="meta"><span>counterparty <b>kyberswap</b></span><span>grantScope <b>kyberswap:robinhood:0xeeee…eeee</b></span></div>
+  </div>
+  <div class="gate">EXECUTION<b>robinhood · <i>off</i></b></div>
+</div>
+
+<div id="next">
+  <div class="hd"><div class="lab">NEXT <span>RESEARCH · NOT SHIPPED</span></div><h3>Tokenized stocks<br>under <em>Parity Guard</em></h3></div>
+  <div class="rows">
+    <div class="sr"><b>TSLA</b><span class="a">0x322F…3b2d</span><span class="f">RHTSLA / USD</span><span class="m">1.000000<small>uiMultiplier</small></span></div>
+    <div class="sr"><b>AAPL</b><span class="a">0xaF3D…93f9</span><span class="f">Robinhood AAPL / USD</span><span class="m">1.001091<small>uiMultiplier</small></span></div>
+  </div>
+  <div class="fx"><div class="lab">PARITY ON ROBINHOOD TOKENS</div><code>feed ÷ (reference × uiMultiplier) − 1</code><p>Chainlink feeds, read on-chain.<br>213 stock tokens from one StockFactory.</p></div>
+</div>
+</div>
+<script>document.fonts.ready.then(()=>{window.__ready=true});</script>
+</body></html>

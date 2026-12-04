@@ -1,0 +1,140 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>Leeway agent receipt motion</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#07070b; --g1:#fff2c4; --g2:#e7b94f; --tx:#f3f3f6; --paper:#f4ecd8; --ink:#1c1a16; --ok:#1f9d55; --bad:#d63031; --wait:#b7791f; }
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:1080px; height:1350px; overflow:hidden; background:var(--bg); color:var(--tx); font-family:Inter,sans-serif; }
+  body::before { content:''; position:absolute; inset:0; background:radial-gradient(55% 40% at 50% 58%, rgba(231,185,79,.16), transparent 70%), radial-gradient(70% 45% at 50% 105%, #101a3a, transparent 70%); }
+  .gold { background:linear-gradient(120deg,var(--g1),var(--g2) 45%,#a8741f); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  header { position:absolute; left:0; right:0; top:56px; text-align:center; z-index:2; }
+  .brand { display:inline-flex; align-items:center; gap:12px; font:600 19px 'Instrument Sans'; letter-spacing:.3em; }
+  .brand img { width:32px; }
+  h1 { margin-top:24px; font:500 66px/1.0 'Instrument Sans'; letter-spacing:-.03em; }
+  /* receipt */
+  .rc { position:absolute; left:50%; top:238px; width:680px; margin-left:-340px; transform:rotate(-1.6deg); z-index:2;
+        background:var(--paper); color:var(--ink); padding:34px 46px 34px; font:500 17px/1.45 'JetBrains Mono';
+        box-shadow:0 50px 120px rgba(0,0,0,.65), 0 0 0 1px rgba(0,0,0,.2);
+        -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 26px 100%; }
+  .rc::before { content:''; position:absolute; inset:0; background:repeating-linear-gradient(0deg, rgba(0,0,0,.018) 0 2px, transparent 2px 4px), radial-gradient(120% 80% at 30% 0%, rgba(255,255,255,.5), transparent 60%); pointer-events:none; }
+  .rh { text-align:center; }
+  .rh img { width:38px; filter:saturate(.9) brightness(.85); }
+  .rh b { display:block; margin-top:10px; font:600 26px 'Instrument Sans'; letter-spacing:.32em; padding-left:.32em; }
+  .rh span { display:block; margin-top:6px; font:500 14px 'JetBrains Mono'; letter-spacing:.18em; color:#6b6457; text-transform:uppercase; }
+  .cut { margin:16px 0; border-top:2px dashed rgba(28,26,22,.35); }
+  .ln { display:grid; grid-template-columns:64px 1fr auto; gap:12px; align-items:baseline; padding:4px 0; }
+  .ln .t { color:#7d7565; font-size:16px; }
+  .ln .d small { display:block; font-size:14px; color:#7d7565; line-height:1.35; }
+  .ln .a { text-align:right; font-weight:600; }
+  .tag { display:inline-block; margin-top:5px; font:600 12px 'JetBrains Mono'; letter-spacing:.12em; padding:3px 7px; border-radius:3px; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .wait { color:var(--wait); }
+  .tag.bad { background:rgba(214,48,49,.12); } .tag.wait { background:rgba(183,121,31,.14); } .tag.ok { background:rgba(31,157,85,.12); }
+  .x { text-decoration:line-through; color:#a09a8c; }
+  .tot { display:grid; grid-template-columns:1fr auto; gap:6px 14px; font-size:19px; }
+  .tot .big { font:600 27px 'JetBrains Mono'; }
+  .bar { grid-column:1/-1; height:12px; border-radius:6px; background:rgba(28,26,22,.12); overflow:hidden; margin:6px 0 4px; }
+  .bar i { display:block; height:100%; width:41%; background:linear-gradient(90deg,#8a5a17,#e7b94f); }
+  .foot { text-align:center; margin-top:10px; font-size:14px; color:#7d7565; letter-spacing:.06em; }
+  .bc { margin:12px auto 0; width:300px; height:30px; background:repeating-linear-gradient(90deg, var(--ink) 0 2px, transparent 2px 4px, var(--ink) 4px 7px, transparent 7px 9px, var(--ink) 9px 10px, transparent 10px 13px); opacity:.85; }
+  .bottom { position:absolute; left:0; right:0; bottom:54px; text-align:center; z-index:2; }
+  .bottom b { display:block; font:500 34px/1.15 'Instrument Sans'; letter-spacing:-.015em; }
+  .bottom > span { display:block; margin-top:14px; font:500 15px 'JetBrains Mono'; letter-spacing:.24em; color:#9a9aa8; text-transform:uppercase; }
+  .slot { position:absolute; left:50%; top:226px; width:780px; height:24px; margin-left:-390px; border-radius:12px; z-index:3;
+    background:linear-gradient(180deg,#15151c,#050507); border:1px solid rgba(231,185,79,.45); box-shadow:0 0 40px rgba(231,185,79,.25), inset 0 -6px 10px rgba(0,0,0,.8); }
+  .slot::after { content:''; position:absolute; left:40px; right:40px; top:10px; height:3px; border-radius:2px; background:#000; }
+  .led { position:absolute; right:18px; top:7px; width:9px; height:9px; border-radius:50%; background:#21d36b; box-shadow:0 0 10px #21d36b; }
+  #grain { position:absolute; inset:0; width:100%; height:100%; opacity:.06; mix-blend-mode:overlay; z-index:9; }
+  #fade { position:absolute; inset:0; background:#000; z-index:10; }
+  .w { display:inline-block; }
+</style></head>
+<body>
+<header>
+  <div class="brand"><img src="../brand/leeway-mark-gold.svg" alt="">LEEWAY</div>
+  <h1><span class="w">What</span> <span class="w">your</span> <span class="w">agent</span> <span class="w gold">did</span> <span class="w gold">today.</span></h1>
+</header>
+
+<div class="slot"><i class="led"></i></div>
+<div class="rc">
+  <div class="rh"><img src="../brand/leeway-mark-gold.svg" alt=""><b>LEEWAY</b><span>Agent ledger · spending_report</span></div>
+  <div class="cut"></div>
+  <div class="ln"><span class="t">09:14</span><span class="d">x402 · market data API<small>paid per request, USDC</small></span><span class="a">$0.01 <span class="ok">✓</span></span></div>
+  <div class="ln"><span class="t">09:15</span><span class="d">x402 · news feed</span><span class="a">$0.02 <span class="ok">✓</span></span></div>
+  <div class="ln"><span class="t">11:02</span><span class="d">swap 0.012 ETH → USDC<small>simulated · best route · base</small></span><span class="a">$40.00 <span class="ok">✓</span></span></div>
+  <div class="ln"><span class="t">13:40</span><span class="d">approve unlimited USDC → 0x2222…<br><span class="tag bad">BLOCKED · DRAINER PATTERN</span></span><span class="a x">all USDC</span></div>
+  <div class="ln"><span class="t">15:05</span><span class="d">buy $150 TSLAx<br><span class="tag wait">WAITING FOR YOU · TELEGRAM</span></span><span class="a wait">$150</span></div>
+  <div class="ln"><span class="t">16:30</span><span class="d">x402 · premium dataset</span><span class="a">$0.50 <span class="ok">✓</span></span></div>
+  <div class="cut"></div>
+  <div class="tot">
+    <span>Spent today</span><span class="big">$40.53</span>
+    <div class="bar"><i></i></div>
+    <span style="color:#7d7565">Daily budget $100 · per-tx $50</span><span style="color:#7d7565">$59.47 left</span>
+  </div>
+  <div class="cut"></div>
+  <div class="tot" style="font-size:17px">
+    <span>Blocked</span><span class="bad">1</span>
+    <span>Waiting for approval</span><span class="wait">1</span>
+    <span>Private keys shown to the model</span><span>0</span>
+  </div>
+  <div class="bc"></div>
+  <div class="foot">EXAMPLE DAY · EVERY LINE SIMULATED, CHECKED, RECORDED</div>
+</div>
+
+<div class="bottom"><b>Give your agents leeway, <span class="gold">not a private key.</span></b><span>Open source · github.com/Leeway-mcp</span></div>
+<canvas id="grain" width="360" height="450"></canvas><div id="fade"></div>
+<script>
+const $ = (q) => document.querySelector(q), $$ = (q) => [...document.querySelectorAll(q)];
+const clamp = (x) => Math.max(0, Math.min(1, x)), p = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (x) => 1 - Math.pow(1 - x, 4), eio = (x) => x < .5 ? 8 * x ** 4 : 1 - Math.pow(-2 * x + 2, 4) / 2;
+const rev = (e, k, dy = 16, blur = 8) => { e.style.opacity = k; e.style.transform = `translateY(${(1 - k) * dy}px)`; e.style.filter = k >= 1 ? 'none' : `blur(${(1 - k) * blur}px)`; };
+const rc = $('.rc'), kids = [...rc.children];
+// print start of every receipt row: header, cut, 6 lines, cut, total, cut, summary, barcode, foot
+const T = [1.3, 1.9, 2.2, 2.85, 3.5, 4.15, 5.35, 6.55, 7.2, 7.45, 8.5, 8.75, 10.05, 10.35];
+const DUR = .5;
+const tags = $$('.tag'), STAMP = [4.65, 5.85];
+const big = $('.tot .big'), bar = $('.bar i'), zero = $$('.tot')[1].children[5];
+const g = $('#grain').getContext('2d'), img = g.createImageData(360, 450);
+let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+window.renderAt = (t) => {
+  $('#fade').style.opacity = 1 - eo(p(t, 0, .4));
+  rev($('.brand'), eo(p(t, .1, .6)), 10, 6);
+  $$('h1 .w').forEach((w, i) => rev(w, eo(p(t, .25 + i * .07, .85 + i * .07)), 22, 10));
+  rev($('.slot'), eo(p(t, .7, 1.2)), -10, 6);
+  $('.led').style.opacity = t > 1.2 && t < 10.9 ? (Math.floor(t * 6) % 2 ? 1 : .35) : .35;
+  // paper feed: clip the receipt at the bottom of the last printed row
+  let H = 0;
+  kids.forEach((k, i) => {
+    const kk = eo(p(t, T[i], T[i] + DUR)), ln = k.classList.contains('ln');
+    k.style.opacity = kk; k.style.clipPath = ln ? `inset(0 ${(1 - kk) * 100}% 0 0)` : 'none';
+    if (t >= T[i]) H = Math.max(H, k.offsetTop + k.offsetHeight * kk);
+  });
+  const full = rc.offsetHeight, done = t >= T[T.length - 1] + DUR + .2;
+  const h = done ? full : Math.min(full, H + 30);
+  rc.style.clipPath = t < T[0] ? 'inset(0 0 100% 0)' : `inset(0 0 ${Math.max(0, full - h)}px 0)`;
+  // stamps land with a small shake
+  let shake = 0;
+  tags.forEach((tg, i) => {
+    const k = p(t, STAMP[i], STAMP[i] + .22);
+    tg.style.display = 'inline-block'; tg.style.opacity = k > 0 ? 1 : 0;
+    tg.style.transform = `scale(${1 + .9 * (1 - eo(k))}) rotate(${-3 * (1 - k)}deg)`;
+    const s2 = p(t, STAMP[i] + .18, STAMP[i] + .5); if (s2 > 0 && s2 < 1) shake = Math.max(shake, (1 - s2) * 5);
+  });
+  const sx = shake ? Math.sin(t * 90) * shake : 0, sy = shake ? Math.cos(t * 70) * shake * .6 : 0;
+  rc.style.transform = `translate(${sx}px,${sy}px) rotate(-1.6deg)`;
+  // totals count up, budget bar fills
+  const c = eo(p(t, 7.55, 8.45)); big.textContent = '$' + (40.53 * c).toFixed(2);
+  bar.style.width = (41 * eio(p(t, 7.7, 8.6))) + '%';
+  // the zero
+  const z = p(t, 9.55, 10.2);
+  zero.style.display = 'inline-block'; zero.style.transform = `scale(${1 + .6 * Math.sin(Math.PI * z)})`;
+  zero.style.color = z > .1 ? '#a8741f' : ''; zero.style.textShadow = z > 0 && z < 1 ? '0 0 14px rgba(231,185,79,.8)' : 'none';
+  rev($('.bottom b'), eo(p(t, 11.0, 11.7)), 20, 10);
+  rev($('.bottom > span'), eo(p(t, 11.5, 12.1)), 12, 6);
+  seed = Math.floor(t * 30) * 7919 + 1;
+  for (let i = 0; i < img.data.length; i += 4) { const v = rnd() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+  g.putImageData(img, 0, 0);
+};
+document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => {})))).then(() => { window.__ready = true; });
+
+</script>
+</body></html>
