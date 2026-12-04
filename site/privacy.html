@@ -11,6 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="ops.css" />
   <meta property="og:title" content="Privacy | Leeway" />
   <meta property="og:description" content="No accounts, no telemetry: what Leeway Guard and Leeway MCP send to which public API and why." />
   <meta property="og:type" content="website" />
@@ -51,7 +52,7 @@
   <main class="legal container">
     <p class="label">[ Privacy ]</p>
     <h1>Privacy</h1>
-    <p class="legal-meta">Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot · Last updated 3 December 2026</p>
+    <p class="legal-meta">Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot · Last updated 4 December 2026</p>
 
     <div class="legal-sum corners">
       <b>In short</b>
@@ -59,7 +60,8 @@
         <li>The extension and the MCP server collect nothing. No accounts, no analytics, no telemetry, no backend of ours behind them.</li>
         <li>Both products run on your device. To do their job they query a few public APIs directly from your device, listed below.</li>
         <li>Neither product can read, store or use your private keys, seed phrase or wallet password.</li>
-        <li>The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. No cookies and no trackers. Some pages load data straight from public services in your browser (fonts, prices, the burn ledger, the playground), listed in section 3.</li>
+        <li>The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. It sets one first-party cookie, only to remember your cookie choice. Page-view analytics run on our own server and only with your consent (only a shortened IP is kept); no third-party trackers. Some pages load data straight from public services in your browser (fonts, prices, the burn ledger, the playground), listed in section 3.</li>
+        <li>If you send a ticket through the feedback form, we keep what you typed (contact details only if you give them), and your full IP address for at most 14 days to prevent abuse. IP lookups run offline, never through a third-party service.</li>
         <li>The Telegram community bot stores only what it needs to run contests and seasons. Only wallets and points are published.</li>
       </ul>
     </div>
@@ -118,7 +120,7 @@
     <ul class="legal-list">
       <li><b>Server access logs.</b> Like most web servers, ours writes a line for each request: a shortened IP address (the last part is removed, for example <code>203.0.113.0</code>), the browser's user agent, the page requested, the referring page and the time. We use these logs only to see aggregate traffic, such as how many people visit and which pages they read.</li>
       <li><b>Kept for up to 30 days.</b> Log files are rotated daily and deleted automatically after 30 days. The traffic report built from them is private and holds only aggregate numbers.</li>
-      <li><b>No cookies, no trackers.</b> The site sets no cookies and runs no analytics or tracking scripts. Logs stay on our server and are never sold or shared.</li>
+      <li><b>No third-party trackers.</b> The site runs no third-party analytics, advertising or tracking scripts. Its only cookie remembers your cookie choice, and page-view analytics are first-party and opt-in (section 4). Logs stay on our server and are never sold or shared.</li>
       <li><b>Public services your browser contacts.</b> Some pages fetch data directly from your browser. These are direct requests from your browser to each service: no Leeway server sees them or their answers. Each service receives your IP address and browser details, as with any website you visit, and handles them under its own privacy policy.</li>
     </ul>
     <div class="legal-table" tabindex="0" role="region" aria-label="Public services the website contacts from your browser">
@@ -137,7 +139,38 @@
       </table>
     </div>
 
-    <h2>4. Community bot (Telegram)</h2>
+    <h2 id="cookies">4. Cookies and analytics (website)</h2>
+    <h3>The one cookie</h3>
+    <p>When you choose in the cookie banner, the site stores that choice in a first-party cookie named <code>leeway_consent</code> and in your browser's local storage. It holds only <code>analytics</code> or <code>necessary</code>, lasts 180 days, is sent only to leeway.icu (<code>SameSite=Lax</code>) and is never shared. It is strictly necessary, so it is always on. No cookie is used for analytics beyond this banner choice, and there are no third-party cookies.</p>
+    <h3>Analytics only with your consent</h3>
+    <p>Nothing is counted until you press <em>Accept analytics</em> (or tick <em>Analytics</em> in Settings). <em>Decline</em> means no analytics request is ever sent. After you accept, each page you open sends one request to our own server (<code>leeway.icu/api/t/event</code>), without cookies, carrying:</p>
+    <ul class="legal-list">
+      <li>the page path, without the query string (for example <code>/docs.html</code>);</li>
+      <li>the referrer: only the domain for other sites (for example <code>https://x.com</code>), or the previous page if you came from leeway.icu;</li>
+      <li>the <code>utm_source</code>, <code>utm_medium</code> and <code>utm_campaign</code> fields, if the link you followed had them;</li>
+      <li>your browser language (for example <code>en</code>) and your screen size rounded to 10 px (for example <code>1440x900</code>).</li>
+    </ul>
+    <p>On our server, the country and network type are looked up in an offline database (see <a href="#ip-lookups">IP lookups</a>), and only a shortened IP address is kept. To count daily visitors without following anyone from one day to the next, the server derives a daily visitor code using a secret that changes every day and is never stored. Raw records are kept for 90 days; after that only daily totals remain. <b>Legal basis:</b> your consent.</p>
+    <h3>Global Privacy Control and Do Not Track</h3>
+    <p>If your browser sends Global Privacy Control or Do Not Track, we treat it as a decline: the banner is not shown and nothing is counted.</p>
+    <h3>Changing your mind</h3>
+    <p>Use <em>Cookie settings</em> in the footer of any page to accept or withdraw analytics at any time. Withdrawing takes effect immediately for every page you open next. You can also delete the <code>leeway_consent</code> cookie and the site's local storage in your browser.</p>
+
+    <h2 id="tickets">5. Feedback tickets (website)</h2>
+    <p>The feedback form (in the footer of every page and on the <a href="feedback.html">feedback page</a>) sends a ticket to our own server only when you press <em>Send</em>. It does not depend on analytics consent.</p>
+    <ul class="legal-list">
+      <li><b>What is stored.</b> Your message, the page you were on, the kind of ticket, the rating if you leave a review, and your contact (an email or a Telegram handle) only if you give it.</li>
+      <li><b>IP address.</b> Your full IP address is kept for at most 14 days, for abuse prevention (rate limits and spam), then deleted.</li>
+      <li><b>How long.</b> Spam is deleted after 30 days. Contact details are deleted 180 days after the ticket is closed. Closed reports are deleted after 2 years.</li>
+      <li><b>Credit.</b> If your report leads to a fix, we credit you publicly only with your consent.</li>
+      <li><b>Security issues</b> go through <a href="https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new" target="_blank" rel="noopener">GitHub private reporting</a> or <a href="mailto:security@leeway.icu">security@leeway.icu</a>, not the form (see the <a href="break-leeway.html">bug bounty</a>). Never put a private key, seed phrase or password in a ticket.</li>
+      <li><b>Legal basis:</b> our legitimate interest in answering you, fixing what you report and keeping the form free of abuse.</li>
+      <li><b>Deletion.</b> Write to <a href="mailto:support@leeway.icu">support@leeway.icu</a> with your ticket number (it looks like <code>T-xxxxxx</code>).</li>
+    </ul>
+    <h3 id="ip-lookups">IP lookups and attribution</h3>
+    <p>Country and network lookups for analytics and abuse prevention run offline on our server; IP addresses are never sent to a lookup service. We use <a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a> (licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) and the Tor Project's public list of exit nodes.</p>
+
+    <h2>6. Community bot (Telegram)</h2>
     <p>If you use the Leeway community bot on Telegram for contests or seasons, it stores:</p>
     <ul class="legal-list">
       <li>your Telegram user id and username, and the wallet address you link;</li>
@@ -146,14 +179,17 @@
     </ul>
     <p>This data is used only to run contests and seasons: checking eligibility, counting points and sending rewards. Only wallet addresses and points are published (for example on the <a href="rewards.html">rewards page</a>), never your Telegram or GitHub identity. To have your data deleted, write to <a href="mailto:support@leeway.icu">support@leeway.icu</a> with your Telegram username; published on-chain transactions cannot be removed.</p>
 
-    <h2>5. Open source</h2>
-    <p>The extension, the MCP server, the community bot and this website are open source under the MIT license, so every statement on this page can be checked in the code.</p>
+    <h2>7. Open source</h2>
+    <p>The extension, the MCP server, the community bot and this website (including the consent banner, the analytics client and the feedback form) are open source under the MIT license, so every statement on this page can be checked in the code.</p>
 
-    <h2>6. Changes and contact</h2>
-    <p>If this policy changes, we will update this page and the date above. Questions: <a href="mailto:support@leeway.icu">support@leeway.icu</a>, <a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a>, <a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X</a> or an <a href="https://github.com/Leeway-mcp/Leeway-mcp/issues" target="_blank" rel="noopener">issue on GitHub</a>.</p>
+    <h2>8. Changes and contact</h2>
+    <p>If this policy changes, we will update this page and the date above. Questions about this policy, analytics or tickets: <a href="mailto:support@leeway.icu">support@leeway.icu</a>, <a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a>, <a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X</a> or an <a href="https://github.com/Leeway-mcp/Leeway-mcp/issues" target="_blank" rel="noopener">issue on GitHub</a>.</p>
   </main>
 
-  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice.</span><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="docs.html#guard">Leeway Guard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="token.html">Token utility</a><a href="index.html#burns">Burns</a><a href="treasury.html">Treasury</a></footer>
+  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice.</span><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="docs.html#guard">Leeway Guard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="token.html">Token utility</a><a href="index.html#burns">Burns</a><a href="treasury.html">Treasury</a><a href="feedback.html" data-feedback>Feedback</a><a href="privacy.html#cookies" data-consent-open>Cookie settings</a></footer>
   <script type="module" src="js/cursor.js"></script>
+  <script type="module" src="js/consent.js"></script>
+  <script type="module" src="js/analytics.js"></script>
+  <script type="module" src="js/feedback.js"></script>
 </body>
 </html>

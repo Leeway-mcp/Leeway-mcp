@@ -14,7 +14,7 @@
   </url>
   <url>
     <loc>https://leeway.icu/privacy.html</loc>
-    <lastmod>2026-12-03</lastmod>
+    <lastmod>2026-12-04</lastmod>
   </url>
   <url>
     <loc>https://leeway.icu/rewards.html</loc>
@@ -42,6 +42,10 @@
   </url>
   <url>
     <loc>https://leeway.icu/bounties.html</loc>
+    <lastmod>2026-12-04</lastmod>
+  </url>
+  <url>
+    <loc>https://leeway.icu/feedback.html</loc>
     <lastmod>2026-12-04</lastmod>
   </url>
 </urlset>

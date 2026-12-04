@@ -1,0 +1,204 @@
+// Leeway cookie consent. One small bottom banner, same on every page.
+//   - "necessary" is always on: it is only this choice, kept in localStorage and in a first-party
+//     cookie `leeway_consent` (SameSite=Lax, 180 days, Path=/). No third party is involved.
+//   - "analytics" is off until the visitor presses "Accept analytics" (or ticks it in Settings).
+//     analytics.js waits for that; "Decline" means no event is ever sent.
+//   - Global Privacy Control or Do Not Track counts as a decline: no banner, no events.
+//   - Any element with [data-consent-open] (the "Cookie settings" link in every footer) reopens it.
+// Other scripts: import { getConsent, onConsent } from './consent.js', or listen for the
+// `leeway:consent` event on window (detail = { analytics, decided, source }).
+
+const KEY = 'leeway_consent';
+const MAX_AGE_S = 180 * 24 * 3600;
+const VERSION = 1;
+
+export function privacySignal() {
+  try {
+    if (navigator.globalPrivacyControl === true) return 'gpc';
+    const dnt = navigator.doNotTrack ?? window.doNotTrack ?? navigator.msDoNotTrack;
+    if (dnt === '1' || dnt === 'yes') return 'dnt';
+  } catch { /* ignore */ }
+  return '';
+}
+
+function readCookie() {
+  const m = document.cookie.match(/(?:^|;\s*)leeway_consent=([^;]*)/);
+  if (!m) return null;
+  const [v, choice] = decodeURIComponent(m[1]).split(':');
+  if (v !== `v${VERSION}` || !/^(analytics|necessary)$/.test(choice)) return null;
+  return { analytics: choice === 'analytics' };
+}
+
+function readStored() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (d && d.v === VERSION && typeof d.analytics === 'boolean' && Number.isFinite(d.ts) && Date.now() - d.ts < MAX_AGE_S * 1000) return { analytics: d.analytics };
+      localStorage.removeItem(KEY); // expired or malformed: ask again
+    }
+  } catch { /* storage blocked: fall back to the cookie */ }
+  return readCookie();
+}
+
+function writeStored(analytics) {
+  try { localStorage.setItem(KEY, JSON.stringify({ v: VERSION, analytics, ts: Date.now() })); } catch { /* ignore */ }
+  const secure = location.protocol === 'https:' ? '; Secure' : '';
+  document.cookie = `${KEY}=${encodeURIComponent(`v${VERSION}:${analytics ? 'analytics' : 'necessary'}`)}; Max-Age=${MAX_AGE_S}; Path=/; SameSite=Lax${secure}`;
+}
+
+export function getConsent() {
+  const signal = privacySignal();
+  if (signal) return { analytics: false, decided: true, source: signal };
+  const s = readStored();
+  return s ? { analytics: s.analytics, decided: true, source: 'user' } : { analytics: false, decided: false, source: 'none' };
+}
+
+const listeners = new Set();
+export function onConsent(cb) { listeners.add(cb); return () => listeners.delete(cb); }
+
+function emit() {
+  const c = getConsent();
+  for (const cb of listeners) { try { cb(c); } catch (e) { console.error(e); } }
+  window.dispatchEvent(new CustomEvent('leeway:consent', { detail: c }));
+}
+
+export function setConsent(analytics) {
+  if (privacySignal()) analytics = false; // a browser privacy signal always wins
+  writeStored(Boolean(analytics));
+  emit();
+}
+
+// ---------- banner ----------
+let el = null;
+let returnTo = null;
+let reopened = false;
+
+const PRIVACY = '/privacy.html#cookies';
+
+function build() {
+  el = document.createElement('section');
+  el.className = 'lw-consent';
+  el.id = 'lwConsent';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'false');
+  el.setAttribute('aria-labelledby', 'lwcTitle');
+  el.setAttribute('aria-describedby', 'lwcDesc');
+  el.tabIndex = -1;
+  el.hidden = true;
+  el.innerHTML = `
+    <div class="lw-consent__body">
+      <p class="lw-consent__title" id="lwcTitle">Cookies &amp; analytics</p>
+      <p class="lw-consent__desc" id="lwcDesc">One first-party cookie remembers this choice. With your OK we also count page views on our own server (page, referrer, language, screen size), never with third parties. <a href="${PRIVACY}">Details</a></p>
+      <div class="lw-consent__panel" id="lwcPanel" hidden>
+        <label class="lw-consent__opt"><input type="checkbox" checked disabled /><span><b>Necessary</b><small>Always on. Only remembers this choice.</small></span></label>
+        <label class="lw-consent__opt"><input type="checkbox" id="lwcAnalytics" /><span><b>Analytics</b><small>Anonymous page views, counted by leeway.icu itself.</small></span></label>
+        <p class="lw-consent__signal" id="lwcSignal" hidden></p>
+      </div>
+    </div>
+    <div class="lw-consent__actions">
+      <button type="button" class="lw-btn lw-btn--ghost" data-act="settings" aria-expanded="false" aria-controls="lwcPanel">Settings</button>
+      <button type="button" class="lw-btn lw-btn--ghost" data-act="decline">Decline</button>
+      <button type="button" class="lw-btn lw-btn--gold" data-act="accept">Accept analytics</button>
+      <button type="button" class="lw-btn lw-btn--gold" data-act="save" hidden>Save choices</button>
+      <button type="button" class="lw-btn lw-btn--ghost" data-act="close" hidden>Close</button>
+    </div>`;
+  // Right after a skip link if the page has one, otherwise first: reachable early by keyboard.
+  const skip = document.body.querySelector(':scope > a[href^="#"]');
+  if (skip) skip.after(el); else document.body.prepend(el);
+
+  el.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (!act) return;
+    if (act === 'accept') { setConsent(true); hide(); }
+    else if (act === 'decline') { setConsent(false); hide(); }
+    else if (act === 'save') { setConsent(el.querySelector('#lwcAnalytics').checked); hide(); }
+    else if (act === 'close') hide();
+    else if (act === 'settings') togglePanel();
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!el.querySelector('#lwcPanel').hidden && !reopened) { togglePanel(false); el.querySelector('[data-act="settings"]').focus(); }
+    else if (reopened) hide();
+  });
+  new ResizeObserver(() => syncHeight()).observe(el);
+}
+
+function syncHeight() {
+  const h = el && !el.hidden ? Math.ceil(el.getBoundingClientRect().height) + 12 : 0;
+  document.documentElement.style.setProperty('--lw-consent-h', `${h}px`);
+  document.documentElement.classList.toggle('lw-consent-open', h > 0);
+}
+
+function togglePanel(force) {
+  const panel = el.querySelector('#lwcPanel');
+  const open = force ?? panel.hidden;
+  panel.hidden = !open;
+  const btn = el.querySelector('[data-act="settings"]');
+  btn.setAttribute('aria-expanded', String(open));
+  btn.textContent = open ? 'Hide settings' : 'Settings';
+  const signal = Boolean(privacySignal());
+  el.querySelector('[data-act="save"]').hidden = !open || signal;
+  el.querySelector('[data-act="accept"]').hidden = open || signal;
+  if (open && !signal) el.querySelector('#lwcAnalytics').focus();
+}
+
+function show({ fromTrigger = null } = {}) {
+  if (!el) build();
+  const c = getConsent();
+  const signal = privacySignal();
+  reopened = Boolean(fromTrigger);
+  returnTo = fromTrigger;
+  const box = el.querySelector('#lwcAnalytics');
+  box.checked = c.analytics;
+  box.disabled = Boolean(signal);
+  const note = el.querySelector('#lwcSignal');
+  note.hidden = !signal;
+  note.textContent = signal ? `Your browser sends ${signal === 'gpc' ? 'Global Privacy Control' : 'Do Not Track'}, so analytics stays off and nothing is counted.` : '';
+  el.querySelector('[data-act="decline"]').hidden = Boolean(signal);
+  el.querySelector('[data-act="settings"]').hidden = Boolean(signal);
+  el.querySelector('[data-act="close"]').hidden = !reopened;
+  el.hidden = false;
+  togglePanel(Boolean(signal) || reopened);
+  syncHeight();
+  requestAnimationFrame(() => el.classList.add('is-in'));
+  if (reopened) el.querySelector(signal ? '[data-act="close"]' : '#lwcAnalytics').focus();
+}
+
+function hide() {
+  if (!el) return;
+  const hadFocus = el.contains(document.activeElement);
+  el.classList.remove('is-in');
+  el.hidden = true;
+  syncHeight();
+  if (returnTo && document.contains(returnTo)) returnTo.focus();
+  else if (hadFocus) {
+    const main = document.querySelector('main') || document.body;
+    if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
+    main.focus({ preventScroll: true });
+  }
+  returnTo = null;
+  reopened = false;
+}
+
+export function openConsent(trigger = null) { show({ fromTrigger: trigger || document.activeElement || document.body }); }
+
+function init() {
+  document.addEventListener('click', (e) => {
+    const t = e.target instanceof Element ? e.target.closest('[data-consent-open]') : null;
+    if (!t) return;
+    e.preventDefault();
+    openConsent(t);
+  });
+  if (getConsent().decided) return;
+  // Wait for the web fonts (max 1.5 s): showing the banner before they swap in would reflow its
+  // text and count as a layout shift.
+  let shown = false;
+  const go = () => { if (!shown && !getConsent().decided) { shown = true; show(); } };
+  try { document.fonts.ready.then(go, go); } catch { go(); }
+  setTimeout(go, 1500);
+}
+
+window.leewayConsent = { get: getConsent, set: setConsent, open: openConsent, onChange: onConsent };
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
+else init();
