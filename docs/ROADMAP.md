@@ -58,7 +58,7 @@ Goal: fewer taps for the owner without giving up control.
 | Expiry | Approved requests expire if they are not used in time | ✅ |
 | Parallel spends | Every allowed spend is re-checked and reserved under the ledger lock right before signing | ✅ |
 
-### 0.7.3 · Robinhood stocks, one-click installs ✅ in `main` · npm release pending
+### 0.7.3 · Robinhood stocks, one-click installs ✅ in `main` · released to npm with the next release
 
 | Area | What | Status |
 |---|---|---|
@@ -99,7 +99,7 @@ Most people find MCP servers through a registry, a directory or a one-click butt
 
 | Area | What | Status |
 |---|---|---|
-| npm release | Publish 0.7.3 (needed before any registry listing: the registry checks the npm package) | 🔨 |
+| npm release | Publish the next release, which carries the 0.7.3 features (needed before any registry listing: the registry checks the npm package) | 🔨 |
 | Official MCP Registry | Publish `server/server.json` under a clear title, so Leeway is not confused with unrelated servers that use the same word. Other directories and clients read from this registry. Owner steps: [docs/REGISTRY.md](REGISTRY.md) | 🔨 manifest ready |
 | Directories | Glama, PulseMCP, mcp.so, Smithery (now a directory only), and a pull request to awesome-mcp-servers | 🧭 |
 | Claude plugin | A Claude Code plugin that installs the MCP server together with a short "check before you pay" skill, since the Claude directory takes local servers through plugins | 🧭 |
