@@ -59,7 +59,7 @@ const refresh = (a) => {
   if (a.status === 'approved' && !a.used && past(a.useBy ?? a.expiresAt)) a.status = 'expired';
   return a;
 };
-const pub = (a, usedInLedger = false) => ({ id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
+const pub = (a, usedInLedger = false) => ({ id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
 // what the owner signs when approving: this request, these exact parameters, until this time
 const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1, id, paramsHash, decision: 'approve', useBy });
 
@@ -75,9 +75,12 @@ const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1
 const ID_BYTES = 8;
 export const APPROVAL_ID_RE = /^([0-9A-F]{16}|[0-9A-F]{6})$/i;
 export const LEGACY_ID = /^[0-9A-F]{6}$/i;
-export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null }) {
+// `agentId` (multi-agent mode): the agent that asked. Only that agent can use the approval (consume), and a grant
+// or session the owner makes from it (Telegram) is bound to that agent too. The executor also puts the agent into
+// the hashed parameters, so the owner's signature covers it.
+export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null }) {
   const now = Date.now();
-  const a = { id: null, kind, summary, valueUsd, reasons, counterparty, ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
+  const a = { id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
   locked(() => {
     const db = read();
     const taken = new Set(db.items.map((x) => String(x?.id).toUpperCase()));
@@ -110,13 +113,16 @@ export function callbackTag(id, op, extra = '') {
   return a ? tagOf(a, op, extra) : null;
 }
 
-export function getApproval(id) {
+const mineOnly = (a, agent) => agent === undefined || (a.agentId ?? null) === (agent ?? null);
+/** `agent` (multi-agent mode): another agent's approval reads as not found. */
+export function getApproval(id, { agent } = {}) {
   const { a } = only(read().items, id);
-  return a ? pub(refresh(a), approvalUsedInLedger(a.id)) : null;
+  return a && mineOnly(a, agent) ? pub(refresh(a), approvalUsedInLedger(a.id)) : null;
 }
 
-export function listApprovals() {
-  return read().items.map(refresh).slice(-20).reverse().map((a) => pub(a, approvalUsedInLedger(a.id)));
+/** The 20 most recent approval requests (`agent`: only that agent's). */
+export function listApprovals({ agent } = {}) {
+  return read().items.filter((a) => mineOnly(a, agent)).map(refresh).slice(-20).reverse().map((a) => pub(a, approvalUsedInLedger(a.id)));
 }
 
 /**
@@ -146,7 +152,7 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null }
     // One approval_decided ledger entry per decision (approve or deny), written before the decision is stored and
     // never rate-limited: a ledger later emptied while an approved request can still be used reads as a rewind (D-6),
     // and spend radar counts approvals, denials and approvals expiring unused from the same entry.
-    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null }, now);
+    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null }, now);
     write(db);
     return pub(a);
   });
@@ -155,8 +161,11 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null }
 // In-process record of used approvals: an approval restored to "unused" in the file is still refused here.
 const usedHere = new Set();
 
-/** Uses an approval for exactly these params. Returns null if it may proceed, or the reason it may not. */
-export function consume(id, params) {
+/**
+ * Uses an approval for exactly these params. Returns null if it may proceed, or the reason it may not.
+ * `agentId`: the agent using it (multi-agent mode); an approval another agent requested is refused.
+ */
+export function consume(id, params, agentId = null) {
   return locked(() => {
     const db = read();
     const { a, error } = only(db.items, id);
@@ -166,12 +175,13 @@ export function consume(id, params) {
     if (a.used || usedHere.has(a.id)) return `approval ${a.id} was already used`;
     if (a.status === 'expired' && a.decidedAt) return `approval ${a.id} expired: it had to be used by ${a.useBy ?? a.expiresAt}. Ask the owner for a new approval`;
     if (a.status !== 'approved') return `approval ${a.id} is ${a.status}`;
+    if ((a.agentId ?? null) !== (agentId == null || agentId === '' ? null : String(agentId))) return `approval ${a.id} was requested by another agent: it can only be used by the agent that asked for it`;
     const hash = hashParams(params);
     if (a.paramsHash !== hash) return `approval ${a.id} was granted for different parameters`;
     // the signature covers the id, the parameters actually being executed and the use-by time
     if (ownerKeyConfigured() && !verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof)) return `approval ${a.id} carries no valid owner signature`;
     // the durable single-use record: written to the hash-chained ledger first, refused if it is already there
-    const spent = markApprovalUsed(a.id, hash);
+    const spent = markApprovalUsed(a.id, hash, Date.now(), a.agentId ?? null);
     if (spent) return spent;
     a.used = true;
     a.usedAt = new Date().toISOString();

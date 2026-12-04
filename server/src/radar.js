@@ -528,6 +528,15 @@ export function radarAlerts({ hours, now = Date.now(), cfg = radarConfig, snapsh
   };
 }
 
+/**
+ * The verified ledger as one agent sees it (multi-agent mode: the agent's tools report only its own entries, like
+ * spending_report); the owner's radar and its alerts still run over the whole ledger. `agent` null: everything.
+ */
+export function snapshotFor(agent = null) {
+  const s = ledgerSnapshot();
+  return agent == null || !s.ok ? s : { ...s, entries: s.entries.filter((e) => (e.agentId ?? null) === agent) };
+}
+
 /** Data for /dashboard/radar. */
 export function radarDashboardData({ days = 30, now = Date.now(), cfg = radarConfig } = {}) {
   const snapshot = ledgerSnapshot();

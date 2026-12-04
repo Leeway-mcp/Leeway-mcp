@@ -79,7 +79,7 @@ const pay = (host, usd, extra = {}) => payX402(x402ctx, { url: `http://${host}/p
 
 /* ================= tool exposure ================= */
 check('readonly profile: list_intents and intent_status are read tools, propose_intent is not there', READ_TOOLS.includes('list_intents') && READ_TOOLS.includes('intent_status') && PROFILES.readonly.includes('intent_status') && !PROFILES.readonly.includes('propose_intent'));
-check('payments and full profiles carry propose_intent', PROFILES.payments.includes('propose_intent') && PROFILES.full.includes('propose_intent') && resolveTools({ LEEWAY_PROFILE: 'full' }).tools.length === 32);
+check('payments and full profiles carry propose_intent', PROFILES.payments.includes('propose_intent') && PROFILES.full.includes('propose_intent') && resolveTools({ LEEWAY_PROFILE: 'full' }).tools.length === 33);
 check('no tool approves or ends an intent (only propose and read)', !PROFILES.full.some((t) => /approve_intent|end_intent|decide_intent|intent_approve/.test(t)));
 check('LEEWAY_TOOLS accepts the new names', resolveTools({ LEEWAY_TOOLS: 'propose_intent,list_intents,intent_status' }).tools.length === 3);
 
@@ -378,7 +378,7 @@ console.log(JSON.stringify(out));`);
   // the stub is preloaded so nothing leaves the machine; no Telegram in the child (the notification would go out)
   await client.connect(new StdioClientTransport({ command: process.execPath, args: ['--import', pathToFileURL(path.join(HERE, 'fixtures', 'chain-stub.mjs')).href, path.join(HERE, '..', 'src', 'index.js')], env: { ...process.env, LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_PROFILE: 'payments' }, stderr: 'ignore' }));
   const names = (await client.listTools()).tools.map((t) => t.name);
-  check('MCP (payments profile): propose_intent, list_intents and intent_status are listed', ['propose_intent', 'list_intents', 'intent_status'].every((n) => names.includes(n)) && names.length === 28, `${names.length} tools`);
+  check('MCP (payments profile): propose_intent, list_intents and intent_status are listed', ['propose_intent', 'list_intents', 'intent_status'].every((n) => names.includes(n)) && names.length === 29, `${names.length} tools`);
   const call = async (name, args) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
   const out = await call('propose_intent', { action: 'x402', chain: 'base-sepolia', counterparties: [HOST2], max_total_usd: 3, max_per_tx_usd: 1, valid_hours: 1, max_transactions: 3, purpose: 'mcp test', status: 'approved', approved: true, signer: 'telegram', proof: { via: 'telegram', sig: 'x' } });
   check('propose_intent creates a pending request whatever extra fields the agent sends', out.status === 'pending' && /^M[0-9A-F]{16}$/.test(out.id) && !out.signed_via && /intent approve/.test(out.next), out.status);

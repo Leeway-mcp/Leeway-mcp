@@ -35,7 +35,8 @@ export function sessionOffer(a) {
   const budgetUsd = Math.min(Math.max(SESSION_USD, price), policy.grantMaxUsd, policy.hardCapUsd);
   const hours = Math.min(SESSION_HOURS, policy.sessionMaxHours);
   if (!(budgetUsd >= price) || !(hours > 0)) return null;
-  return { merchant: a.session_host, budgetUsd: Number(budgetUsd.toFixed(6)), perPaymentUsd: price, hours };
+  // multi-agent mode: the session is for the agent that asked, never for every agent
+  return { merchant: a.session_host, budgetUsd: Number(budgetUsd.toFixed(6)), perPaymentUsd: price, hours, ...(a.agent_id && { agent: a.agent_id }) };
 }
 
 // 0.8 on-chain limits (only with LEEWAY_ONCHAIN_LIMITS on; the module is loaded lazily): /limits in the
@@ -65,11 +66,12 @@ export async function onchainReminder({ summary = olSummary, send = (text) => ap
   return sent;
 }
 
-/** Message text: request, value and counterparty, then the simulation summary, policy reasons and expiry. */
+/** Message text: request, the agent that asked (multi-agent mode), value and counterparty, then the simulation summary, policy reasons and expiry. */
 export function approvalText(a) {
   const d = a.details || {};
   return [
     `<b>Leeway · approval needed</b>  <code>${a.id}</code>`,
+    a.agent_id ? `Agent: <b>${esc(a.agent_name ?? a.agent_id)}</b> (<code>${esc(a.agent_id)}</code>)` : null,
     esc(a.summary),
     '',
     `Value: <b>$${a.value_usd ?? '?'}</b>${a.counterparty ? `  ·  to <code>${esc(a.counterparty)}</code>` : ''}`,
@@ -86,7 +88,7 @@ export function approvalText(a) {
 // Binds the session button to the offer the owner saw: callback_data carries a hash of (approval, merchant,
 // budget, cap, hours). The press is refused unless the offer recomputed from the stored approval hashes the same,
 // so editing approvals.json after the message (another host, a higher price) starts no session.
-const offerTag = (id, o) => createHash('sha256').update(JSON.stringify(['leeway-session-offer', String(id), o.merchant, o.budgetUsd, o.perPaymentUsd, o.hours])).digest('hex').slice(0, 16);
+const offerTag = (id, o) => createHash('sha256').update(JSON.stringify(['leeway-session-offer', String(id), o.merchant, o.budgetUsd, o.perPaymentUsd, o.hours, ...(o.agent ? [o.agent] : [])])).digest('hex').slice(0, 16);
 
 /**
  * The grant the "Approve + grant" button would create for approval `a`, or null: transfers and swaps that name
@@ -96,7 +98,7 @@ const offerTag = (id, o) => createHash('sha256').update(JSON.stringify(['leeway-
 export function grantOffer(a) {
   if (!a?.grantable || a.kind === 'x402' || !(a.grant_scope || a.counterparty)) return null;
   const amountUsd = Number(Math.min(Math.max(Number(a.value_usd) || 0, policy.perTxLimitUsd), policy.grantMaxUsd, policy.hardCapUsd).toFixed(6));
-  return amountUsd > 0 ? { counterparty: a.grant_scope || a.counterparty, amountUsd, hours: GRANT_HOURS } : null;
+  return amountUsd > 0 ? { counterparty: a.grant_scope || a.counterparty, amountUsd, hours: GRANT_HOURS, ...(a.agent_id && { agent: a.agent_id }) } : null;
 }
 
 /** Approve once (bound to the exact parameters, single use), Approve + $X grant (only when the request allows one), Approve + start a $X session (x402 only), Deny. */
@@ -149,8 +151,8 @@ export function handleCallback(q) {
       if (!offer || !tag || tag !== offerTag(req.id, offer)) return 'No session is offered for this request: use Approve once';
       decide(id, 'approve', by, { signer: 'telegram' });
       try {
-        const s = createSession({ merchants: [offer.merchant], budgetUsd: offer.budgetUsd, perPaymentUsd: offer.perPaymentUsd, hours: offer.hours, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
-        return `✅ Approved + session ${s.id}: $${s.maxUsdTotal} for ${s.merchants.join(', ')}, ≤$${s.maxUsdPerPayment}/call, ${offer.hours}h`;
+        const s = createSession({ merchants: [offer.merchant], budgetUsd: offer.budgetUsd, perPaymentUsd: offer.perPaymentUsd, hours: offer.hours, agent: offer.agent ?? null, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
+        return `✅ Approved + session ${s.id}: $${s.maxUsdTotal} for ${s.merchants.join(', ')}, ≤$${s.maxUsdPerPayment}/call, ${offer.hours}h${s.agentId ? ` (agent ${s.agentId})` : ''}`;
       } catch (e) { return `✅ Approved once (no session: ${e.message})`; }
     }
     if (op === 'gr') {
@@ -162,8 +164,8 @@ export function handleCallback(q) {
       decide(id, 'approve', by, { signer: 'telegram', tag: tag ? { op: 'gr', value: tag, extra: offer.amountUsd } : null });
       try {
         // swaps: the grant covers only selling the same token on the same chain (req.grant_scope)
-        const g = createGrant({ counterparty: offer.counterparty, maxUsdTotal: offer.amountUsd, hours: offer.hours, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
-        return `✅ Approved + grant ${g.id}: $${g.maxUsdTotal} to ${g.counterparty} for ${offer.hours}h`;
+        const g = createGrant({ counterparty: offer.counterparty, maxUsdTotal: offer.amountUsd, hours: offer.hours, agent: offer.agent ?? null, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
+        return `✅ Approved + grant ${g.id}: $${g.maxUsdTotal} to ${g.counterparty} for ${offer.hours}h${g.agentId ? ` (agent ${g.agentId})` : ''}`;
       } catch (e) { return `✅ Approved once (no grant: ${e.message})`; }
     }
     if (op === 'ap' && !tag && !legacy) return NO_TAG;
@@ -186,6 +188,7 @@ export function intentText(i) {
     `<b>Leeway · intent mandate</b>  <code>${esc(i.id)}</code>`,
     `Purpose (written by the agent): <i>${esc(s.purpose ?? '')}</i>`,
     '',
+    s.agent ? `Agent: <code>${esc(s.agent)}</code> (the mandate covers this agent only)` : null,
     `Action: <b>${esc(s.action)}</b> on <b>${esc(s.chain)}</b>`,
     s.action === 'swap' ? `Sell: ${assetLine(s.assets || [])}` : s.assets?.length ? `Assets that may leave the wallet: ${assetLine(s.assets)}` : 'Assets that may leave the wallet: none',
     s.buy_assets ? `Buy: ${assetLine(s.buy_assets)}` : null,

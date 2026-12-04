@@ -39,6 +39,19 @@ const FORBIDDEN = {
   LEEWAY_OWNER_PUBKEY: 'the owner key pin is a trust anchor: set it in the MCP client config env',
   LEEWAY_OWNER_KEY_FILE: 'the owner key file is a trust anchor: set it in the MCP client config env',
 };
+// Environment only, even in a trusted file: ignored (and reported by doctor). Multi-agent mode (agents.js): the agent
+// registry, its path and the stdio agent's identity come from the environment
+// only. Not even a trusted file sets them, so the file can neither add an agent nor point at another registry; it
+// can still tighten the global limits, which clamp every agent.
+export const ENV_ONLY = {
+  LEEWAY_AGENTS: 'the agent registry is env-only: a config file cannot add agents',
+  LEEWAY_AGENTS_FILE: 'the agent registry path is env-only: a config file cannot point at another registry',
+  LEEWAY_AGENT_ID: 'the stdio agent identity is env-only: a config file cannot switch agents',
+  // LEEWAY_POLICY_FILE names the policy file (policyfile.js); it can only tighten anyway, but which reviewed file is in
+  // force is the owner's call, made in the client config env, never something a writable file can point elsewhere or
+  // switch off
+  LEEWAY_POLICY_FILE: 'the policy file path is env-only: set it in the MCP client config env',
+};
 export const KEY_GROUPS = [
   ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
   ['LEEWAY_OWNER_PUBKEY', 'LEEWAY_OWNER_KEY_FILE'],
@@ -82,10 +95,6 @@ const UNION = ['LEEWAY_RADAR_PAUSE_ON', 'LEEWAY_RADAR_QUIET_HOURS_UTC'];
 const OFF_WORDS = ['off', 'false', '0', 'no'];
 const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on' };
 const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR']; // unset = widest, so any value narrows (the digest only adds a message)
-// Environment only, even in a trusted file: ignored (and reported by doctor). LEEWAY_POLICY_FILE names the policy file
-// (policyfile.js); it can only tighten anyway, but which reviewed file is in force is the owner's call, made in the
-// client config env, never something a writable file can point elsewhere or switch off.
-export const ENV_ONLY = { LEEWAY_POLICY_FILE: 'the policy file path is env-only: set it in the MCP client config env' };
 const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
 
 const isSet = (env, k) => env[k] != null && String(env[k]).trim() !== '';

@@ -30,7 +30,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant } from './policy.js';
+import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent } from './policy.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { readNumEnv } from './config.js';
 import { CHAINS } from './data.js';
@@ -124,7 +124,10 @@ export function canonScope(input = {}) {
   const purpose = String(input.purpose ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').trim();
   if (!purpose || purpose.length > 280) throw new Error('purpose must be 1 to 280 characters');
   const deny = (x) => { if (policy.denylist.includes(x)) throw new Error(`${x} is on the denylist`); };
-  const scope = { v: 1, action, chain, assets: [], buyAssets: null, counterparties: null, contract: null, methods: null, allowances: null, maxSlippageBps: null, maxTotalUsd, maxPerTxUsd, hours: round(hours), maxTx, purpose };
+  // multi-agent mode: a mandate is bound to the one agent that proposed it (part of the scope and its hash, so the owner
+  // approves and signs it); single-agent mode: no agent, and the scope is as before
+  const agent = checkGrantAgent(input.agent ?? null);
+  const scope = { v: 1, action, chain, assets: [], buyAssets: null, counterparties: null, contract: null, methods: null, allowances: null, maxSlippageBps: null, maxTotalUsd, maxPerTxUsd, hours: round(hours), maxTx, purpose, ...(agent && { agent }) };
   const must = (cond, msg) => { if (!cond) throw new Error(msg); };
   const forbid = (names) => { for (const n of names) must(none(input[n]), `${n} does not apply to ${action} mandates`); };
   const list = (v, name, max) => { must(Array.isArray(v) && v.length >= 1 && v.length <= max, `${name} must list 1 to ${max} entries`); return v; };
@@ -207,6 +210,7 @@ const pubScope = (s) => ({
   ...(s.allowances && { allowances: s.allowances.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })) }),
   ...(s.maxSlippageBps != null && { max_slippage_bps: s.maxSlippageBps }),
   max_total_usd: s.maxTotalUsd, max_per_tx_usd: s.maxPerTxUsd, hours: s.hours, max_transactions: s.maxTx, purpose: s.purpose,
+  ...(s.agent && { agent: s.agent }),
 });
 
 function view(i, now = Date.now(), u = null) {
@@ -245,10 +249,12 @@ export function proposeIntent(input, now = Date.now()) {
   });
 }
 /** intent_status: one request or mandate, with spent and remaining budget from the ledger. */
-export function getIntent(id, now = Date.now()) { const i = only(read(), id); return i ? view(i, now) : null; }
+const mineOnly = (i, agent) => agent === undefined || (i?.scope?.agent ?? null) === (agent ?? null);
+/** One intent (`agent`, multi-agent mode: another agent's intent reads as not found). */
+export function getIntent(id, now = Date.now(), { agent } = {}) { const i = only(read(), id); return i && mineOnly(i, agent) ? view(i, now) : null; }
 /** list_intents: the newest requests and mandates (active ones first). */
-export function listIntents({ now = Date.now() } = {}) {
-  const out = read().map((i) => view(i, now));
+export function listIntents({ now = Date.now(), agent } = {}) {
+  const out = read().filter((i) => mineOnly(i, agent)).map((i) => view(i, now));
   return [...out.filter((x) => x.status === 'active'), ...out.filter((x) => x.status !== 'active').reverse()].slice(0, MAX_LIST);
 }
 
@@ -275,13 +281,13 @@ export function decideIntent(id, decision, by = 'owner', { signer = null, tag = 
     if (!hash || hash !== i.scopeHash) throw new Error(`intent ${i.id} was changed after it was proposed (its scope no longer matches its hash): nothing was decided; check ${intentsFile}`);
     if (decision === 'approve') {
       // the scope must still pass today's rules (limits may have been tightened since the proposal)
-      const again = canonScope({ action: i.scope.action, chain: i.scope.chain, assets: i.scope.assets, buy_assets: i.scope.buyAssets, counterparties: i.scope.counterparties, contract: i.scope.contract, methods: i.scope.methods, allowances: i.scope.allowances?.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })), max_slippage_bps: i.scope.maxSlippageBps, max_total_usd: i.scope.maxTotalUsd, max_per_tx_usd: i.scope.maxPerTxUsd, hours: i.scope.hours, max_transactions: i.scope.maxTx, purpose: i.scope.purpose });
+      const again = canonScope({ action: i.scope.action, chain: i.scope.chain, assets: i.scope.assets, buy_assets: i.scope.buyAssets, counterparties: i.scope.counterparties, contract: i.scope.contract, methods: i.scope.methods, allowances: i.scope.allowances?.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })), max_slippage_bps: i.scope.maxSlippageBps, max_total_usd: i.scope.maxTotalUsd, max_per_tx_usd: i.scope.maxPerTxUsd, hours: i.scope.hours, max_transactions: i.scope.maxTx, purpose: i.scope.purpose, agent: i.scope.agent ?? null });
       if (scopeHashOf(again) !== hash) throw new Error(`intent ${i.id} is not in canonical form: nothing was decided`);
       if (!mandateLedgerOk()) throw new Error('the ledger fails verification or went backwards: no mandate can be approved until the owner checks it');
       const validFrom = new Date(now).toISOString(), validUntil = new Date(now + i.scope.hours * HOUR_MS).toISOString();
       const proof = proofFor(signer, mandatePayload({ id: i.id, scopeHash: hash, validFrom, validUntil }));
       if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: intent mandates must be signed with it (run `leeway-mcp intent approve <id>` in a terminal and enter the owner passphrase) or approved in the Telegram owner chat');
-      recordMandateCreated({ mandate: i.id, scopeHash: hash, validUntil, now });
+      recordMandateCreated({ mandate: i.id, scopeHash: hash, validUntil, agentId: i.scope.agent ?? null, now });
       Object.assign(i, { status: 'approved', validFrom, validUntil, ...(proof && { proof }) });
     } else if (decision === 'deny') i.status = 'denied';
     else throw new Error('decision must be approve or deny');
@@ -305,7 +311,7 @@ export function endIntent(id, by = 'owner', now = Date.now()) {
     write(all);
     return i;
   });
-  recordMandateEnded(v.id, by, now);
+  recordMandateEnded(v.id, by, now, v.scope?.agent ?? null);
   return view(v, now);
 }
 
@@ -376,7 +382,8 @@ function factRefusal(fact, prior) {
  */
 export function coverByMandate(fact, prior, now = Date.now()) {
   const kind = (a) => (a === 'transfer' || a === 'contract-call' ? 'tx' : a);
-  const cands = read().filter((i) => i.status === 'approved' && i.scope && kind(i.scope.action) === fact.action && i.scope.chain === fact.chain);
+  // a mandate covers only the agent it was approved for (multi-agent mode), never another one
+  const cands = read().filter((i) => i.status === 'approved' && i.scope && kind(i.scope.action) === fact.action && i.scope.chain === fact.chain && (i.scope.agent ?? null) === (fact.agent ?? null));
   if (!cands.length) return { refused: [] };
   const why = factRefusal(fact, prior);
   if (why) return { refused: [{ why: `no mandate covers this: ${why}` }] };

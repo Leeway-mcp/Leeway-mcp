@@ -33,7 +33,7 @@
 
 | | For | What it is |
 |---|---|---|
-| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 32 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks, spend analytics and a policy-gated wallet. [`server/`](server/) |
+| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 33 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks, spend analytics and a policy-gated wallet. [`server/`](server/) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
 ## Why
@@ -78,11 +78,24 @@ _New in the next release._ Every tool an agent can see costs context and is atta
 
 | `LEEWAY_PROFILE` | Tools | What the agent can do |
 |---|---|---|
-| `readonly` | 22 | The 18 read-only tools plus the 4 equity tools. Nothing can sign. Used by the one-click installs |
-| `payments` | 28 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`, `propose_intent`. Pays x402 merchants within policy; cannot send, swap or revoke |
-| `full` (default) | 32 | Everything, as before profiles existed |
+| `readonly` | 23 | The 19 read-only tools plus the 4 equity tools. Nothing can sign. Used by the one-click installs |
+| `payments` | 29 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`, `propose_intent`. Pays x402 merchants within policy; cannot send, swap or revoke |
+| `full` (default) | 33 | Everything, as before profiles existed |
 
 `LEEWAY_TOOLS=get_price,scan_token,simulate_tx` exposes an explicit list instead (it replaces the profile). An unknown profile or tool name stops the server with a message naming it: it never falls back to all tools. Profiles only hide tools; limits, strict contract calls, the owner key and velocity limits apply as before. `doctor` shows the active profile.
+
+## Multi-agent mode
+
+_New in the next release._ One Leeway server can guard a **team** of agents. Each agent gets its own identity (a token of which only the SHA-256 is stored), its own tool profile and its own budget (daily, per-tx, hard cap, velocity, allowlist, chains), under the shared treasury limits. Every per-agent value is clamped by the global one, so an agent can never exceed a global setting.
+
+```bash
+npx leeway-mcp agents add buyer --name "API buyer" --profile payments --daily 5 --per-tx 0.5   # prints the token once
+export LEEWAY_AGENTS_FILE=~/.leeway-mcp/agents.json      # env only, never config.env
+npx leeway-mcp http                                       # each agent: Authorization: Bearer <its token>
+LEEWAY_AGENT_ID=buyer npx leeway-mcp                      # or stdio, as one agent
+```
+
+A spend counts against the agent's own budget and the treasury's. Approvals, grants, budget sessions and intent mandates are bound to the agent that asked: agent B cannot use agent A's approval, grant, session or mandate. Every ledger entry carries the agent id (inside the hash chain: spends, approvals used and decided, grants, sessions, mandates and radar events), Telegram approvals name the agent, `my_budget` shows an agent what it has left, and the owner console shows per-agent spend today and over 7 days with the last actions. `agents list | rotate <id> | disable <id>` are owner-only; with an owner key they need the passphrase in a terminal and sign the registry. Details: [docs/MULTI_AGENT.md](docs/MULTI_AGENT.md).
 
 ## Setup wizard
 
@@ -233,7 +246,7 @@ From then on, a transaction that would need approval passes without one only if 
 ## Tools
 
 <details>
-<summary><b>Read-only (18)</b>: market, risk, simulation, policy, sessions, spend radar, intents</summary>
+<summary><b>Read-only (19)</b>: market, risk, simulation, policy, budget, sessions, spend radar, intents</summary>
 
 | Tool | What it does |
 |---|---|
@@ -249,6 +262,7 @@ From then on, a transaction that would need approval passes without one only if 
 | `policy_explain` | Dry-runs a proposed action (type, value, chain, counterparty, assets, contract, method, slippage) through the environment limits and the [policy file](docs/POLICY.md): the decision, the decision without the file, and the rule trace (every rule, matched or the condition that failed, budgets used today) |
 | `x402_quote` | Payment options of an HTTP 402 resource (x402 v1 body or v2 `PAYMENT-REQUIRED` header), with the policy decision. Never pays |
 | `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active spend grants and budget sessions, active limits |
+| `my_budget` | What the calling agent may still spend: its own daily, per-tx and hard-cap limits, spent today, hourly velocity, plus the shared treasury budget (multi-agent mode; the global limits otherwise). Also the `leeway://my-budget` resource |
 | `list_sessions` | x402 budget sessions the owner started: merchants, budget used and left, per-payment cap, payments, expiry, plus the templates. Read-only: the agent cannot start, extend or end a session |
 | `list_intents` | Intent mandates: pending, active and recent, with the exact scope, spent and remaining USD and transactions left. Read-only |
 | `intent_status` | One intent request or mandate and its status (pending, active, used_up, expired, ended, unsigned, unrecorded). Read-only |
@@ -296,7 +310,7 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robin
 ```bash
 node server/src/index.js doctor
 #   ✓ config file          ~/.leeway-mcp/config.env · untrusted: can only tighten · 5 settings applied
-#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 22 tools · read-only: no tool can sign
+#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 23 tools · read-only: no tool can sign
 #   ✓ policy limits        daily $50.00 · per-tx $25.00 · hard cap $500.00 · micro $1.00
 #   ✓ execution            base-sepolia (testnet only)
 #   ✓ rpc base-sepolia     chainId 84532 · 210 ms
