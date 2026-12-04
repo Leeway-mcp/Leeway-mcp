@@ -1,0 +1,44 @@
+# Edge Caddy site for Leeway Ops: /opt/edge/sites/leeway-ops.caddy on the shared VPS (copy, then reload the edge:
+#   docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+#   docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
+# Needs a DNS A record ops.leeway.icu -> the VPS. Upstream: leeway-ops:8790 (docker-compose.yml on the edge network);
+# with the systemd unit on a host-level Caddy use 127.0.0.1:8790 instead.
+
+ops.leeway.icu {
+	encode gzip
+	# No access log for the dashboard and the API: the service logs nothing per request, and an edge log line would
+	# hold the visitor's full IP.
+	log_skip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+
+	@ops path /ops /ops/* /api/*
+	handle @ops {
+		reverse_proxy leeway-ops:8790 {
+			# Overwrite (not append) X-Forwarded-For with the real peer address, so a client cannot spoof its IP.
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+	handle {
+		redir * /ops/ 302
+	}
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Same-origin API for the site (recommended: no CORS round trip, no third-party-looking request). Add these lines
+# INSIDE the existing leeway.icu block of /opt/edge/sites/leeway.caddy, before its catch-all proxy to leeway-web:
+#
+#	@opsapi path /api/t/event /api/tickets /api/health
+#	handle @opsapi {
+#		log_skip
+#		reverse_proxy leeway-ops:8790 {
+#			header_up X-Forwarded-For {remote_host}
+#		}
+#	}
+#
+# The dashboard (/ops/*) is deliberately NOT exposed on leeway.icu: it lives on its own origin, so its session cookie
+# is never sent to the public site and a bug on a site page cannot reach it.

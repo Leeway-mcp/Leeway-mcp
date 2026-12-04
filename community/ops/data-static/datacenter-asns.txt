@@ -1,0 +1,46 @@
+# Leeway Ops: well-known cloud / hosting / VPN-egress ASNs (maintained in this repo, MIT like the rest of it).
+# Visitors from these networks are flagged as "datacenter" (excluded from the main traffic numbers) and shown as
+# "hosting / VPN likely" in the IP checker. scripts/refresh-geo.mjs merges this file with brianhama/bad-asn-list (MIT).
+# Format: AS<number> # name
+AS16509 # Amazon AWS
+AS14618 # Amazon AWS (us-east-1)
+AS8987 # Amazon Data Services Ireland
+AS15169 # Google
+AS396982 # Google Cloud
+AS19527 # Google Cloud
+AS8075 # Microsoft Azure
+AS8068 # Microsoft
+AS14061 # DigitalOcean
+AS16276 # OVH
+AS35540 # OVH Telecom
+AS24940 # Hetzner Online
+AS213230 # Hetzner Cloud
+AS63949 # Akamai Connected Cloud (Linode)
+AS20473 # Vultr (Choopa)
+AS51167 # Contabo
+AS141995 # Contabo Asia
+AS45102 # Alibaba Cloud
+AS37963 # Alibaba (Hangzhou)
+AS132203 # Tencent Cloud
+AS45090 # Tencent
+AS31898 # Oracle Cloud
+AS12876 # Scaleway
+AS60781 # Leaseweb Netherlands
+AS30633 # Leaseweb USA
+AS28753 # Leaseweb Germany
+AS9009 # M247 (frequent VPN egress)
+AS60068 # Datacamp / CDN77 (frequent VPN egress)
+AS212238 # Datacamp
+AS62240 # Clouvider
+AS36352 # ColoCrossing
+AS46606 # Unified Layer
+AS26496 # GoDaddy
+AS398101 # GoDaddy
+AS47583 # Hostinger
+AS8560 # IONOS
+AS197540 # netcup
+AS49981 # WorldStream
+AS53667 # FranTech / BuyVM
+AS62567 # DigitalOcean (legacy)
+AS9370 # Sakura Internet
+AS7506 # GMO Internet
