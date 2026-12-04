@@ -525,12 +525,20 @@ export function recordApprovalDecision({ approval, paramsHash, decision = 'appro
   });
 }
 const CTRL_RE = /[\u0000-\u001f]/g;
-// approved requests in approvals.json still inside their use window (used or not): each one has an approval_decided entry
+// Approved requests in approvals.json still inside their use window (used or not): each one has an approval_decided
+// entry. Counted from what makes an approval usable (status approved, or a use-by time or owner proof, inside the same
+// window consume() checks), never from decidedAt, which consume() does not need and which can be deleted.
+// Upgrade from 0.7.4: requests created before 0.7.5 have 3-byte ids (approvals.js LEGACY_ID) and, when 0.7.4 approved
+// them, no approval_decided entry; they are not a rewind signal. 0.7.5 only creates 8-byte ids and never approves a
+// 3-byte one (approvals.js decide: the agent requests it again), so every approved 3-byte request was decided by 0.7.4;
+// the id is part of what the owner signs, so a 0.7.5 approval cannot be relabelled as a legacy one when an owner key is set.
 const approvalsFile = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
+const LEGACY_APPROVAL_ID = /^[0-9A-F]{6}$/i;
 function readDecidedApprovals(t) {
   try {
     const d = JSON.parse(fs.readFileSync(approvalsFile, 'utf8'));
-    return (Array.isArray(d.items) ? d.items : []).filter((a) => a && a.status === 'approved' && a.decidedAt && t <= Date.parse(a.useBy ?? a.expiresAt)).length;
+    return (Array.isArray(d.items) ? d.items : []).filter((a) => a && typeof a === 'object' && !LEGACY_APPROVAL_ID.test(String(a.id ?? ''))
+      && (a.status === 'approved' || a.useBy != null || a.proof != null) && t <= Date.parse(a.useBy ?? a.expiresAt)).length;
   } catch { return 0; }
 }
 /** True when the ledger records approval `id` as used. */

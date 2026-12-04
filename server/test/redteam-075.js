@@ -139,7 +139,10 @@ const legacy = { id: 'ABC123', kind: 'tx', summary: 'legacy request', valueUsd: 
 const db2 = JSON.parse(fs.readFileSync(process.env.LEEWAY_APPROVALS, 'utf8'));
 db2.items.push(legacy);
 fs.writeFileSync(process.env.LEEWAY_APPROVALS, JSON.stringify(db2));
-check('A-F2: a pending pre-upgrade approval (3-byte id) still takes its untagged Approve button', chat('ap:ABC123') === '✅ Approved' && A.consume('ABC123', { n: 'legacy' }) === null);
+// 0.7.5 (release gate F-3): a pre-upgrade request is never approved by 0.7.5; the agent requests it again
+const legacyNote = chat('ap:ABC123');
+check('A-F2/F-3: a pending pre-upgrade approval (3-byte id) is not approved by its untagged button: the agent requests it again', /request it again/.test(legacyNote) && A.getApproval('ABC123').status === 'pending' && typeof A.consume('ABC123', { n: 'legacy' }) === 'string', legacyNote);
+check('A-F2/F-3: ...it can still be denied from Telegram', chat('dn:ABC123') === '✕ Denied');
 
 /* ================= A-F1: no broad grant from an x402 approval; grants never match a loose URL ================= */
 const r1 = await pay(cents(1.5));
@@ -242,7 +245,7 @@ const pad = (h) => String(h).toLowerCase().replace(/^0x/, '').padStart(64, '0');
 const simCtx = (logs, extra = {}) => ({
   CHAINS: data.CHAINS,
   rpc: async (chain, method, params) => {
-    if (method === 'eth_simulateV1') return [{ number: '0x10', calls: params[0].blockStateCalls[0].calls.map(() => ({ status: '0x1', gasUsed: '0xc350', logs })) }];
+    if (method === 'eth_simulateV1') return params[0].blockStateCalls.map((b, i) => ({ number: '0x' + (16 + i).toString(16), calls: b.calls.map(() => ({ status: '0x1', gasUsed: '0xc350', logs })) }));
     if (method === 'eth_getCode') return '0x6080604052';
     if (method === 'eth_gasPrice') return '0x3b9aca00';
     if (method === 'eth_call') return '0x' + pad(1);

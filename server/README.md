@@ -22,7 +22,7 @@ MCP server that gives Claude, Cursor and any AI agent safe, policy-guarded acces
 
 Every spend is simulated, checked by a policy engine enforced in code (`allow` / `needs_approval` / `deny`), and parked for your approval in Telegram when needed. The agent signs only on chains you enable (default: Base Sepolia testnet).
 
-Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia, Sepolia and Polygon Amoy.
+Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia, Sepolia and Polygon Amoy. On Avalanche no public RPC supports `eth_simulateV1`, so if you enable it in `LEEWAY_EXECUTION_CHAINS`, contract calls (token transfers and swaps included) will always need a human; `doctor` warns about it.
 
 x402: `exact` and `upto` (x402 v2) in Circle USDC at pinned addresses on Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; CAIP-2 network ids (`eip155:137`) or legacy names. An `upto` payment is always charged its authorised maximum (limits, sessions, grants, ledger). `batch-settlement` is refused (escrow deposits cannot be bounded per payment).
 

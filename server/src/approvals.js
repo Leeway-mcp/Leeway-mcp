@@ -70,8 +70,9 @@ const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1
 // they come from the executor, never from agent input.
 // x402 approvals never offer a spend grant: the owner gets the budget-session button instead (telegram.js).
 // Ids: 8 random bytes (16 hex characters), drawn under the store lock and drawn again if the id is already stored
-// or recorded as used in the ledger, so a decision can never land on another request. Pending requests created
-// before 0.7.5 keep their 3-byte ids (LEGACY_ID) until they expire.
+// or recorded as used in the ledger, so a decision can never land on another request. Requests created before 0.7.5
+// keep their 3-byte ids (LEGACY_ID) until they expire, but 0.7.5 never approves one (decide): the agent requests it
+// again and gets a new id. Only a legacy request 0.7.4 already approved stays usable, inside its use window.
 const ID_BYTES = 8;
 export const APPROVAL_ID_RE = /^([0-9A-F]{16}|[0-9A-F]{6})$/i;
 export const LEGACY_ID = /^[0-9A-F]{6}$/i;
@@ -140,6 +141,9 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null }
     if (tag && tagOf(a, tag.op, tag.extra) !== tag.value) throw new Error(`this button does not match approval ${a.id} any more: nothing was decided`);
     refresh(a);
     if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
+    // a pre-0.7.5 id carries no approval_decided history and is left out of the rewind check (policy.js
+    // readDecidedApprovals): approving one now would make that exception cover a 0.7.5 decision
+    if (decision === 'approve' && LEGACY_ID.test(a.id)) throw new Error(`approval ${a.id} was requested before 0.7.5 and can no longer be approved: deny it, and ask the agent to request it again (the new request gets a new id)`);
     const now = Date.now();
     if (decision === 'approve') {
       const useBy = new Date(now + USE_MIN * 60_000).toISOString();

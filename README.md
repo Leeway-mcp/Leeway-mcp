@@ -313,7 +313,7 @@ From then on, a transaction that would need approval passes without one only if 
 | `propose_intent` | Asks the owner to approve one scoped intent as a mandate ([intent mandates](#intent-mandates)). Creates a pending request only; signs and approves nothing |
 </details>
 
-Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia, Sepolia and Polygon Amoy (x402 USDC). Data: PublicNode RPC (Robinhood's own public RPC for Robinhood Chain), GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
+Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia, Sepolia and Polygon Amoy (x402 USDC). On Avalanche no public RPC supports `eth_simulateV1` (with the state overrides balance measurement needs), so with `avalanche` in `LEEWAY_EXECUTION_CHAINS` every contract call, token transfers and swaps included, always needs a human; only plain AVAX transfers can pass on their own, and `doctor` warns about it. Data: PublicNode RPC (Robinhood's own public RPC for Robinhood Chain), GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
 
 ## Owner console
 

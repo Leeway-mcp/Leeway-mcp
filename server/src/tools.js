@@ -9,7 +9,7 @@ import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOnchainPermission } from './execute.js';
 import { getApproval, listApprovals } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
-import { contractCallCheck } from './contracts.js';
+import { contractCallCheck, accountTargets, knownTokenList } from './contracts.js';
 import { telegramEnabled, notifyIntent } from './telegram.js';
 import { proposeIntent, getIntent, listIntents, INTENT_ACTIONS } from './intents.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
@@ -17,8 +17,9 @@ import { activeTools, onchainLimitsOn } from './profiles.js';
 import { spendReport, radarAlerts, snapshotFor } from './radar.js';
 import { getAgent } from './agents.js';
 
-// contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide
-export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck };
+// contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
+// accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
+export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck, accountTargets, knownTokens: knownTokenList };
 
 /**
  * The execution context of one agent (agents.js): every policy evaluation is made for that agent (its own budget,
@@ -49,7 +50,7 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  *   `agent` (agents.js): the agent this server answers for; every tool then works for that agent only.
  */
 export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools } = {}) {
-  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.4' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.5' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
   const ctx = contextFor(agent);

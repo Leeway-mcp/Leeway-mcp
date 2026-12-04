@@ -7,9 +7,14 @@
 //  - KyberSwap / GoPlus / DefiLlama / CoinGecko -> canned answers
 //  - anything else -> blocked
 // Env: STUB_LOG (jsonl record), STUB_NO_SIMV1=1 (node without eth_simulateV1), STUB_ALLOWANCE,
-// STUB_KYBER_MODE (normal | extra-approval | token-as-router), STUB_GOPLUS (ok | 4029).
+// STUB_KYBER_MODE (normal | extra-approval | token-as-router), STUB_GOPLUS (ok | 4029),
+// STUB_BALANCE_READS (ok | unsupported | revert: how eth_simulateV1 answers the balance reads, see sim-v1.mjs),
+// STUB_NO_TRACE_TRANSFERS=1 (a node that ignores traceTransfers: no 0xeeee logs, balances still move),
+// STUB_ACCOUNTS (smart accounts: execute / executeBatch / multicall / Safe execTransaction run as the account),
+// STUB_ROLES + STUB_ROLES_AVATAR (a Zodiac Roles modifier and its avatar), STUB_ALLOWANCE_MODULE (Safe AllowanceModule).
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { simulateV1Answer } from './sim-v1.mjs';
 const require = createRequire(import.meta.url);
 const viem = require('viem');
 
@@ -42,7 +47,8 @@ const DEC = { [A.USDC_BS]: 6, [A.USDC_BASE]: 6, [A.USDC_POLYGON]: 6, [A.USDC_AMO
 // name() where it differs from the symbol: Circle USDC's EIP-712 domain name on mainnets
 const NAME = { [A.USDC_BASE]: 'USD Coin', [A.USDC_POLYGON]: 'USD Coin' };
 const SYM = { [A.USDC_BS]: 'USDC', [A.USDC_BASE]: 'USDC', [A.USDC_POLYGON]: 'USDC', [A.USDC_AMOY]: 'USDC', [A.WETH_BASE]: 'WETH', [A.UNKNOWN]: 'UNK', [A.MCTOKEN]: 'MCT', [A.NOLOG]: 'NOLOG', [A.E777]: 'E777', [A.AAVE_DEBT]: 'variableDebtUSDC' };
-const CONTRACTS = new Set([...ERC20S, A.NFT, A.E1155, A.SPENDER_C, A.PERMIT2, A.MULTICALL3, A.KROUTER, A.PROTO, A.ENTRYPOINT06, A.UPTO_PROXY, ...(process.env.LEEWAY_ACCOUNT === 'smart' ? [SMART] : [])]);
+const CONTRACTS = new Set([...ERC20S, A.NFT, A.E1155, A.SPENDER_C, A.PERMIT2, A.MULTICALL3, A.KROUTER, A.PROTO, A.ENTRYPOINT06, A.UPTO_PROXY, ...(process.env.LEEWAY_ACCOUNT === 'smart' ? [SMART] : []),
+  ...[process.env.STUB_ROLES, process.env.STUB_ROLES_AVATAR, process.env.STUB_ALLOWANCE_MODULE].filter(Boolean).map(lc)]);
 
 const T = {
   TRANSFER: '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
@@ -53,7 +59,14 @@ const T = {
   AUTH_OP: '0xf4caeb2d6ca8932a215a353d0703c326ec2d81fc68170f320eb2ab49e9df61f9',
   BORROW_DELEG: '0xda919360433220e13b51e8c211e490d148e61a3bd53de8c097194e458b97f3e1',
   ADD_OWNER: '0x38109edc26e166b5579352ce56a50813177eb25208fd90d61f2f378386220220',
+  WITHDRAWAL: '0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65', // WETH9 Withdrawal(address,uint256)
+  DEPOSIT: '0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c', // WETH9 Deposit(address,uint256)
+  T1155_SINGLE: '0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62',
+  T1155_BATCH: '0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb',
 };
+const MSCO = new Set(['0x40a2accbd92bca938b02010e17a5b8929b49130d', '0xa1dabef33b3b82c7814b6d82a79e50f4ac44102b', '0x9641d764fc13c8b624c04430c7356c1c7c8102e2', '0xa83c336b20401af773b6219ba5027174338d1836']);
+const ROLES = lc(process.env.STUB_ROLES || ''), ROLES_AVATAR = lc(process.env.STUB_ROLES_AVATAR || '');
+const ALLOWANCE_MODULE = lc(process.env.STUB_ALLOWANCE_MODULE || '');
 const log = (address, topics, data = '0x') => ({ address, topics: topics.map((t) => (t.length === 66 ? t : '0x' + pad(t))), data });
 const w = (args, i) => args.slice(i * 64, i * 64 + 64).padEnd(64, '0'); // old-Solidity semantics: missing bytes read as zero
 const addrW = (x) => '0x' + x.slice(24);
@@ -99,14 +112,45 @@ function exec(from, to, data, value = 0n, depth = 0) {
     }
     if (sel === '0x0f0f3f24') logs.push(log(SMART, [T.ADD_OWNER, word(1)], viem.encodeAbiParameters([{ type: 'bytes' }], ['0x' + w(a, 0)])));
   }
-  // STUB_ACCOUNT_EXEC=1: an account in STUB_ACCOUNTS executes what it is told (msg.sender = the account) and its
-  // transfers are traced; off by default (the account suites assert on calls whose transfers are not modelled)
-  if (process.env.STUB_ACCOUNT_EXEC === '1' && STUB_ACCOUNTS.includes(to) && to !== SMART) {
-    if (sel === '0xb61d27f6') { const [t, v, d] = viem.decodeAbiParameters([{ type: 'address' }, { type: 'uint256' }, { type: 'bytes' }], '0x' + a); logs.push(...exec(to, t, d, v, depth + 1)); }
-    if (sel === '0x34fcd5be') {
-      const [calls] = viem.decodeAbiParameters([{ type: 'tuple[]', components: [{ name: 'target', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }] }], '0x' + a);
-      for (const c of calls) logs.push(...exec(to, c.target, c.data, c.value, depth + 1));
-    }
+  if (STUB_ACCOUNTS.includes(to)) { // a smart account / Safe the agent drives: the inner calls run as the account
+    const dec = (types) => viem.decodeAbiParameters(types.map((type) => (typeof type === 'string' ? { type } : type)), '0x' + a);
+    try {
+      if (sel === '0xb61d27f6') { const [t, v, d] = dec(['address', 'uint256', 'bytes']); logs.push(...exec(to, t, d, v, depth + 1)); }
+      if (sel === '0x34fcd5be') { const [cs] = dec([{ type: 'tuple[]', components: [{ type: 'address' }, { type: 'uint256' }, { type: 'bytes' }] }]); for (const c of cs) logs.push(...exec(to, c[0], c[2], c[1], depth + 1)); }
+      if (sel === '0xac9650d8') { const [xs] = dec(['bytes[]']); for (const x of xs) logs.push(...exec(from, to, x, 0n, depth + 1)); } // delegatecall to itself
+      if (sel === '0x6a761202') {
+        const r = dec(['address', 'uint256', 'bytes', 'uint8', 'uint256', 'uint256', 'uint256', 'address', 'address', 'bytes']);
+        if (r[3] === 0) logs.push(...exec(to, r[0], r[2], r[1], depth + 1));
+        else if (MSCO.has(lc(r[0])) && lc(r[2]).startsWith('0x8d80ff0a')) {
+          const [packed] = viem.decodeAbiParameters([{ type: 'bytes' }], '0x' + lc(r[2]).slice(10));
+          const b = packed.slice(2);
+          for (let p = 0; p < b.length;) {
+            const op = parseInt(b.slice(p, p + 2), 16), et = '0x' + b.slice(p + 2, p + 42), ev = BigInt('0x' + b.slice(p + 42, p + 106)), len = Number(BigInt('0x' + b.slice(p + 106, p + 170)));
+            const ed = '0x' + b.slice(p + 170, p + 170 + len * 2);
+            if (op === 0) logs.push(...exec(to, et === '0x' + '0'.repeat(40) ? to : et, ed, ev, depth + 1));
+            p += 170 + len * 2;
+          }
+        }
+      }
+    } catch { /* not decodable: nothing runs */ }
+  }
+  if (ROLES && to === ROLES && (sel === '0xc6fe8747' || sel === '0x2b99e506')) { // Zodiac Roles: its avatar runs the call
+    const [t, v, d, op] = viem.decodeAbiParameters(['address', 'uint256', 'bytes', 'uint8', 'bytes32', 'bool'].map((type) => ({ type })), '0x' + a);
+    if (op === 0 && ROLES_AVATAR) logs.push(...exec(ROLES_AVATAR, t, d, v, depth + 1));
+  }
+  if (ALLOWANCE_MODULE && to === ALLOWANCE_MODULE && sel === '0x4515641a') { // Safe AllowanceModule: moves `amount` of `token` out of the Safe
+    const [safe, token, dst, amount] = viem.decodeAbiParameters(['address', 'address', 'address', 'uint96', 'address', 'uint96', 'address', 'bytes'].map((type) => ({ type })), '0x' + a);
+    logs.push(log(/^0x0{40}$/.test(token) ? '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' : lc(token), [T.TRANSFER, lc(safe), lc(dst)], word(amount)));
+  }
+  if (to === A.WETH_BASE && sel === '0x2e1a7d4d') { // WETH9.withdraw: a Withdrawal event, no Transfer; the ETH comes back traced
+    const wad = big(w(a, 0));
+    logs.push(log(to, [T.WITHDRAWAL, from], word(wad)), log('0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', [T.TRANSFER, to, from], word(wad)));
+  }
+  if (to === A.WETH_BASE && sel === '0xd0e30db0' && value > 0n) logs.push(log(to, [T.DEPOSIT, from], word(value)));
+  if (to === A.E1155 && sel === '0xf242432a') logs.push(log(to, [T.T1155_SINGLE, from, addrW(w(a, 0)), addrW(w(a, 1))], '0x' + w(a, 2) + w(a, 3))); // safeTransferFrom
+  if (to === A.E1155 && sel === '0x2eb2c2d6') { // safeBatchTransferFrom(from, to, ids, amounts, data)
+    const [f, t, ids, vals] = viem.decodeAbiParameters(['address', 'address', 'uint256[]', 'uint256[]', 'bytes'].map((type) => ({ type })), '0x' + a);
+    logs.push(log(to, [T.T1155_BATCH, from, lc(f), lc(t)], viem.encodeAbiParameters([{ type: 'uint256[]' }, { type: 'uint256[]' }], [ids, vals])));
   }
   if (to === A.KROUTER && sel === '0xe21fd0e9') { // mock aggregator router: sellToken, amountIn, buyToken, amountOut
     const sell = addrW(w(a, 0)), amtIn = big(w(a, 1)), buy = addrW(w(a, 2)), amtOut = big(w(a, 3));
@@ -130,6 +174,7 @@ function ethCall(c) {
     if (ACCOUNTS.has(to) && sel === '0xb0d691fe') return word(BigInt(A.ENTRYPOINT06));
     throw { code: 3, message: 'execution reverted' };
   }
+  if (ROLES && to === ROLES && (sel === '0x5aef7de6' || sel === '0xd4b83992')) return word(ROLES_AVATAR ? BigInt(ROLES_AVATAR) : 0); // avatar() / target()
   if (sel === '0x250b1b41') return word(BigInt(SMART)); // Coinbase factory getAddress -> fixed smart account
   if (sel === '0x35567e1a') return word(0); // EntryPoint getNonce
   if (sel === '0x313ce567') return ERC20S.has(to) ? word(DEC[to] ?? 18) : '0x';
@@ -162,8 +207,8 @@ function rpc(host, { method, params = [] }) {
     case 'eth_call': return ethCall(params[0]);
     case 'eth_simulateV1': {
       if (NO_SIMV1) throw { code: -32601, message: 'the method eth_simulateV1 does not exist/is not available' };
-      const calls = params[0].blockStateCalls[0].calls;
-      return [{ number: '0x1000', calls: calls.map((c) => ({ status: '0x1', gasUsed: '0xc350', returnData: word(1), logs: exec(c.from, c.to, c.data || c.input, BigInt(c.value || 0)) })) }];
+      // balances follow the traced logs; the balance reads simulateTx appends are answered from them (sim-v1.mjs)
+      return simulateV1Answer(params, (c) => exec(c.from, c.to, c.data || c.input, BigInt(c.value || 0)), { number: '0x1000', balanceReads: process.env.STUB_BALANCE_READS || 'ok', noTraceTransfers: process.env.STUB_NO_TRACE_TRANSFERS === '1' });
     }
     case 'eth_sendRawTransaction': {
       let tx = null; try { const p = viem.parseTransaction(params[0]); tx = { to: p.to, data: p.data, value: String(p.value ?? 0n), chainId: p.chainId }; } catch (e) { tx = { parseError: e.message }; }
@@ -197,7 +242,11 @@ globalThis.fetch = async (input, init = {}) => {
     for (const k of keys) { if (k === 'coingecko:ethereum') coins[k] = { price: 3000 }; if (k.endsWith(A.USDC_BASE) || k.endsWith(A.USDC_BS)) coins[k] = { price: 1 }; if (k.endsWith(A.WETH_BASE)) coins[k] = { price: 3000 }; }
     return json({ coins });
   }
-  if (url.host === 'api.coingecko.com') return json(url.pathname.includes('simple/price') ? { ethereum: { usd: 3000 } } : {});
+  if (url.host === 'api.coingecko.com') { // USDC on Base and Base Sepolia at $1, like the DefiLlama answer above
+    if (url.pathname.includes('simple/price')) return json({ ethereum: { usd: 3000 } });
+    const asked = lc(url.searchParams.get('contract_addresses') || '').split(',');
+    return json(Object.fromEntries(asked.filter((a) => a === A.USDC_BS || a === A.USDC_BASE).map((a) => [a, { usd: 1 }])));
+  }
   if (url.host === 'aggregator-api.kyberswap.com') {
     if (url.pathname.endsWith('/routes')) {
       const tin = lc(url.searchParams.get('tokenIn')), tout = lc(url.searchParams.get('tokenOut')), amt = BigInt(url.searchParams.get('amountIn'));

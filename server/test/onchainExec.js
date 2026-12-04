@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { decodeFunctionData, encodeAbiParameters, pad } from 'viem';
 import { FIXTURE_WALLET } from './fixtures/smartWallet.js';
+import { simulateV1Answer } from './fixtures/sim-v1.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-olx-'));
@@ -97,24 +98,30 @@ let agentUsdc = 0n;
 const word = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
 const rpc = async (c, method, params) => {
   if (method === 'eth_simulateV1') {
+    // 0.7.5: the answer models balances (sim-v1.mjs), so the before / after balance reads around the transaction see
+    // the pull and the payment; the agent's USDC starts at agentUsdc, and a transfer above it reverts
     let bal = agentUsdc;
-    const out = params[0].blockStateCalls[0].calls.map((x) => {
+    const reverted = new Set();
+    const logsFor = (x) => {
       const to = x.to.toLowerCase();
       if (to === MANAGER && x.data.startsWith('0x415a9735')) {
         const v = decodeFunctionData({ abi: OL.MANAGER_ABI, data: x.data }).args[1];
         bal += v;
-        return { status: '0x1', gasUsed: '0x1000', logs: [{ address: USDC, topics: [T_TRANSFER, pad(OWNER_WALLET.toLowerCase()), pad(x.from)], data: word(v) }] };
+        return [{ address: USDC, topics: [T_TRANSFER, pad(OWNER_WALLET.toLowerCase()), pad(x.from)], data: word(v) }];
       }
-      if (to === MANAGER) return { status: '0x1', gasUsed: '0x1000', logs: [] };
+      if (to === MANAGER) return [];
       if (to === USDC && x.data.startsWith('0xa9059cbb')) {
         const rcpt = '0x' + x.data.slice(34, 74), v = BigInt('0x' + x.data.slice(74, 138));
-        if (v > bal) return { status: '0x0', gasUsed: '0x800', logs: [], error: { message: 'execution reverted: ERC20: transfer amount exceeds balance' } };
+        if (v > bal) { reverted.add(x); return []; }
         bal -= v;
-        return { status: '0x1', gasUsed: '0x1000', logs: [{ address: USDC, topics: [T_TRANSFER, pad(x.from), pad(rcpt)], data: word(v) }] };
+        return [{ address: USDC, topics: [T_TRANSFER, pad(x.from), pad(rcpt)], data: word(v) }];
       }
-      return { status: '0x1', gasUsed: '0x5208', logs: [] };
+      return [];
+    };
+    return simulateV1Answer(params, logsFor, {
+      start: (a, t) => (a === agent.toLowerCase() && t === USDC ? agentUsdc : 10n ** 30n),
+      result: (x) => (reverted.has(x) ? { status: '0x0', gasUsed: '0x800', error: { message: 'execution reverted: ERC20: transfer amount exceeds balance' } } : {}),
     });
-    return [{ number: '0x10', calls: out }];
   }
   if (method === 'eth_getCode') return params[0].toLowerCase() === USDC ? '0x6080' : '0x';
   if (method === 'eth_gasPrice') return '0x1';

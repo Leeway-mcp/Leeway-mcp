@@ -10,6 +10,7 @@
 //  D-6 an owner approval is never used while the ledger counts as rewound; decided approvals are a rewind signal.
 //  D-7 IPv4-mapped / NAT64 / IPv4-compatible IPv6 hosts are their IPv4 address; malformed entries are refused.
 // Offline: every chain read is a local mock.
+import { simulateV1Answer } from './fixtures/sim-v1.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -86,7 +87,7 @@ const sctx = {
   rpc: async (chain, method, params) => {
     if (method === 'eth_simulateV1') {
       if (simMode === 'untraced') throw Object.assign(new Error('the method eth_simulateV1 does not exist/is not available'), { code: -32601 });
-      return [{ number: '0x10', calls: params[0].blockStateCalls[0].calls.map((c) => ({ status: '0x1', gasUsed: '0xc350', logs: emit(c) })) }];
+      return simulateV1Answer(params, (c) => emit(c));
     }
     if (method === 'eth_getCode') return '0x6080604052';
     if (method === 'eth_gasPrice') return '0x3b9aca00';
@@ -144,9 +145,11 @@ check('D-1: a traced simulation that returns no logs for the account call needs 
 const s11 = await simulate(ACCT, e('execute', [USDC, 0n, e('transfer', [FRIEND, 10n ** 6n])]), [xferLog(USDC, ACCT, FRIEND, 10n ** 6n)]);
 check('D-1 legit: a $1 transfer from the account to a clean recipient stays inside the micro-allowance', s11.policy.decision === 'allow' && s11.value_out_usd === 1, `${s11.value_out_usd} · ${s11.policy.reasons.join('; ')}`);
 const s12 = await simulate(USDC, e('transfer', [FRIEND, 10n ** 6n]), [xferLog(USDC, agent, FRIEND, 10n ** 6n)], { mode: 'untraced' });
-check('D-1 legit: an untraced plain transfer by the agent itself keeps its old decision (no account involved)', !s12.policy.reasons.some((r) => /account/i.test(r)), s12.policy.reasons.join('; '));
+// 0.7.5 (red team E): without eth_simulateV1 the balances cannot be measured, so any call with calldata needs a human
+check('D-1: an untraced ERC-20 transfer by the agent itself needs a human (balances could not be measured), with no smart-account reason', s12.policy.decision === 'needs_approval' && s12.policy.reasons.some((r) => /could not measure account balances/.test(r)) && !s12.policy.reasons.some((r) => /smart account or Safe/.test(r)), s12.policy.reasons.join('; '));
 const s13 = await simulate(ACCT, e('execute', [USDC, 0n, e('transfer', [FRIEND, 10n ** 6n])]), [xferLog(USDC, ACCT, FRIEND, 10n ** 6n), xferLog(USDC, FRIEND, ACCT, 10n ** 6n)]);
-check('D-1 legit: money coming back into the account in the same transaction nets out', s13.value_out_usd === 0 || s13.value_out_usd == null, `${s13.value_out_usd}`);
+// 0.7.5 (red team E): outflows are gross per account and asset; what comes back in the same transaction is listed as in, never netted
+check('D-1: money that leaves the account counts even if it comes back in the same transaction (gross outflow)', s13.value_out_usd === 1 && s13.asset_changes.some((x) => x.direction === 'in'), `${s13.value_out_usd}`);
 const s14 = await simulate(ACCT, e('execute', [ATTACKER, 10n ** 18n, '0x']), [xferLog(NATIVE, agent, ACCT, 10n ** 18n), xferLog(NATIVE, ACCT, ATTACKER, 10n ** 18n)]);
 check('D-1: value the agent forwards through the account to a denylisted address is counted once and denied', s14.value_out_usd >= 3000 && s14.value_out_usd < 6001 && denied(s14, ATTACKER), `${s14.value_out_usd}`);
 

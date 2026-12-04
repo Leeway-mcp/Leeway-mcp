@@ -6,6 +6,7 @@
 //  C-3 a grant is recorded in the ledger; an emptied ledger with live grants counts as a rewind.
 //  C-4 the owner-token throttle never blocks the right token.
 // Offline: every chain read is a local mock.
+import { simulateV1Answer } from './fixtures/sim-v1.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -181,7 +182,7 @@ let emit = () => [];
 const sctx = {
   CHAINS: (await import('../src/data.js')).CHAINS,
   rpc: async (chain, method, params) => {
-    if (method === 'eth_simulateV1') return [{ number: '0x10', calls: params[0].blockStateCalls[0].calls.map((c) => ({ status: '0x1', gasUsed: '0xc350', logs: emit(c) })) }];
+    if (method === 'eth_simulateV1') return simulateV1Answer(params, emit);
     if (method === 'eth_getCode') return '0x6080604052';
     if (method === 'eth_gasPrice') return '0x3b9aca00';
     if (method === 'eth_getStorageAt') return '0x' + pad(0);

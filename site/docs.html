@@ -443,6 +443,7 @@ node test/execution.js</code></pre></div>
         <article class="tool-doc" id="t-simulate_tx">
           <header><h3><code>simulate_tx</code></h3><span class="pill pill--ro">read-only</span><span class="pill">risk</span><span class="pill pill--gold">new in 0.2</span></header>
           <p>Dry-runs any EVM transaction against live chain state (<code>eth_simulateV1</code> with transfer tracing) and reports what it would actually do to the sender: assets leaving and entering with USD values, approvals granted, NFTs leaving, the revert reason, gas cost, counterparty reputation and the policy decision. This is the answer to the most common way agents and people lose funds: signing calldata they did not write.</p>
+          <p><strong>Avalanche:</strong> no public RPC supports <code>eth_simulateV1</code>, so balances cannot be measured there and the result fails closed. With <code>avalanche</code> in <code>LEEWAY_EXECUTION_CHAINS</code>, contract calls (token transfers and swaps included) will always need a human; only plain AVAX transfers can pass on their own. <code>doctor</code> warns about it.</p>
           <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead>
             <tbody><tr><td><code>chain</code></td><td>enum</td><td>Default <code>ethereum</code></td></tr>
             <tr><td><code>from</code> <i>required</i></td><td>0x…</td><td>Sender (the agent wallet)</td></tr>

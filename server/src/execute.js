@@ -10,7 +10,7 @@ import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled } from './notify.js';
 import { record, recordEvent, reserveSpend, releaseClaim, normCounterparty, sessionHostOf, urlKeyOf, policy as limits } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
-import { contractCallCheck } from './contracts.js';
+import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList } from './contracts.js';
 import { coverByMandate, txFact } from './intents.js';
 import { randomBytes } from 'node:crypto';
 import { isAddress, getAddress } from 'viem';
@@ -52,6 +52,9 @@ function settle(results, calls, pulls) {
   const pulled = pulls > 0 && failedAt >= pulls;
   return { ok: false, out: { step: failedAt < pulls ? 'pull' : 'payment', results, ...(pulled && { pulled_unspent: true }), note: pulled ? 'EOA mode is not atomic: the USDC was pulled from the owner wallet but the payment did not confirm. It is in the agent wallet; nothing was paid' : 'the pull did not confirm: nothing was paid' } };
 }
+// The simulation measures the balances of every address this host treats as account-like (#account entries, detected
+// account targets) and of every known token, whatever context the caller passed: enforced here, like contractCallCheck.
+const measuring = (ctx) => ({ ...ctx, accountTargets: hostAccountTargets, knownTokens: knownTokenList });
 export const howToApprove = (id) => [
   telegramEnabled ? 'tap Approve in the Telegram message' : null,
   webhookEnabled() ? 'use the approval notification (webhook)' : null,
@@ -217,7 +220,8 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
  */
 export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, params, grantable = false, summaryOf, next, agent = ctx?.agent ?? null }) {
   const main = calls[calls.length - 1], pre = calls.slice(0, -1);
-  const sim = await simulateTx(ctx, { chain, from, to: main.to, data: main.data, valueWei: main.valueWei, preCalls: pre });
+  // balance-diff measurement of every account-like address and known token, as for send_transaction
+  const sim = await simulateTx(measuring(ctx), { chain, from, to: main.to, data: main.data, valueWei: main.valueWei, preCalls: pre });
   // fail closed: a transaction that could not be simulated is never signed
   if (sim.status === 'unavailable') return { ok: false, out: { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim } };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { ok: false, out: { status: 'blocked', reason: sim.verdict, simulation: sim } };
@@ -259,7 +263,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   if (f?.route === 'block') return olBlocked(ol, f);
   const funded = f?.route === 'permission';
   const view = f ? { onchain: ol.view(f) } : {};
-  const sim = await simulateTx(ctx, { chain, from, to, data, valueWei, ...(funded && { preCalls: f.calls, funding: ol.simFunding(f) }) });
+  const sim = await simulateTx(measuring(ctx), { chain, from, to, data, valueWei, ...(funded && { preCalls: f.calls, funding: ol.simFunding(f) }) });
   // fail closed: a transaction that could not be simulated is never signed
   if (sim.status === 'unavailable') return { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim, ...view };
   // not covered on chain and the agent wallet cannot pay it yet: still ask the owner (approving never signs a call
@@ -328,7 +332,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   const funded = f?.route === 'permission';
   const view = f ? { onchain: ol.view(f) } : {};
   const fundingOpts = (calls) => (funded ? { fundingCalls: calls, funding: ol.simFunding(f) } : {});
-  const q = await swapQuote(ctx, { chain, sell, buy, amount, slippageBps, sender, ...fundingOpts(f?.calls) });
+  const q = await swapQuote(measuring(ctx), { chain, sell, buy, amount, slippageBps, sender, ...fundingOpts(f?.calls) });
   // not covered on chain and the agent wallet cannot fund the sale yet: still ask the owner (the approved retry is
   // quoted, simulated and checked again, and blocked if it would still revert)
   const askAnyway = f?.route === 'approval' && !approvalId && q.simulation?.status === 'reverted' && q.checks.filter((c) => c.status === 'fail').every((c) => c.check === 'simulation');
@@ -366,7 +370,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
     pull = again.plan.calls;
   }
   // rebuild right before sending so the route is fresh; min_out still protects the trade
-  const fresh = await swapQuote(ctx, { chain, sell, buy, amount, slippageBps, sender, includeTx: true, ...fundingOpts(pull) }).catch((e) => { releaseClaim(g.claim); throw e; });
+  const fresh = await swapQuote(measuring(ctx), { chain, sell, buy, amount, slippageBps, sender, includeTx: true, ...fundingOpts(pull) }).catch((e) => { releaseClaim(g.claim); throw e; });
   // The rebuilt route is checked again, as strictly as the one that was approved: it must simulate cleanly
   // (traced, unless the owner approved this swap), call the pinned router, grant no allowance beyond its own exact approve, and fail no check.
   // A swap that went through without a human must also pass every check except the policy line (the

@@ -323,11 +323,11 @@ const ACCT = '0xacc0acc0acc0acc0acc0acc0acc0acc0acc0acc0';
 const ATTACKER = '0xbad0bad0bad0bad0bad0bad0bad0bad0bad0bad0';
 const FRIEND = '0x3456789012345678901234567890123456789012';
 const PROTO = '0xabababababababababababababababababababab';
-const ACC_ABI = parseAbi(['function execute(address,uint256,bytes)', 'function executeBatch((address,uint256,bytes)[])']);
+const ACC_ABI = parseAbi(['function execute(address,uint256,bytes)', 'function executeBatch((address,uint256,bytes)[])', 'function multicall(bytes[])']);
 const exe = (to, data, value = 0n) => encodeFunctionData({ abi: ACC_ABI, functionName: 'execute', args: [to, value, data] });
 const ETH300 = 300n * 10n ** 18n; // $900,000 at the stub's $3000 (testnet USDC has no price source, so the drain is in ETH)
 const D3 = dirOf('p3');
-const E3 = baseEnv(D3, { STUB_ACCOUNTS: ACCT, STUB_ACCOUNT_EXEC: '1', LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${ACCT}#account`, LEEWAY_DENYLIST: ATTACKER });
+const E3 = baseEnv(D3, { STUB_ACCOUNTS: ACCT, LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${ACCT}#account`, LEEWAY_DENYLIST: ATTACKER });
 const P3 = await freePort();
 const p3 = await startProxy(E3, ['--upstream', UP, '--port', String(P3)]);
 n = seen.length;
@@ -338,6 +338,13 @@ n = seen.length;
 const d2 = await rpc(P3, 'wallet_sendCalls', [{ version: '2.0.0', chainId: '0x14a34', from: SENDER, atomicRequired: true, calls: [{ to: RECIP, value: wei(0.1) }, { to: ACCT, data: encodeFunctionData({ abi: ACC_ABI, functionName: 'executeBatch', args: [[[ATTACKER, ETH300, '0x']]] }) }] }]);
 check('D-1 via wallet_sendCalls: an executeBatch drain inside a batch counts and is refused', d2.error?.code === -32041 && d2.error.data?.simulation?.value_out_usd >= 900000, JSON.stringify(d2.error ?? d2.result));
 check('D-1 via wallet_sendCalls: the batch is not forwarded', !sawSince(n, 'wallet_sendCalls'));
+n = seen.length;
+// E-1 with the measured-balance model (0.7.5): the account's own multicall of an execution call is a drain as well
+const me1 = await rpc(P3, 'eth_sendTransaction', [{ from: SENDER, to: ACCT, data: encodeFunctionData({ abi: ACC_ABI, functionName: 'multicall', args: [[exe(ATTACKER, '0x', ETH300)]] }) }]);
+check('E-1 via eth_sendTransaction: multicall([execute(attacker, 300 ETH)]) on the account counts the measured outflow and is refused', me1.error?.code === -32041 && me1.error.data?.simulation?.value_out_usd >= 900000 && !sawSince(n, 'eth_sendTransaction'), JSON.stringify(me1.error ?? me1.result));
+n = seen.length;
+const me2 = await rpc(P3, 'wallet_sendCalls', [{ version: '2.0.0', chainId: '0x14a34', from: SENDER, atomicRequired: true, calls: [{ to: ACCT, data: encodeFunctionData({ abi: ACC_ABI, functionName: 'multicall', args: [[exe(ATTACKER, '0x', ETH300)]] }) }] }]);
+check('E-1 via wallet_sendCalls: the same multicall drain in a batch is refused and not forwarded', me2.error?.code === -32041 && me2.error.data?.simulation?.value_out_usd >= 900000 && !sawSince(n, 'wallet_sendCalls'), JSON.stringify(me2.error ?? me2.result));
 n = seen.length;
 const d3 = await rpc(P3, 'eth_sendTransaction', [{ from: SENDER, to: ACCT, data: exe(PROTO, '0x12345678' + '00'.repeat(32)) }]);
 check('D-3 via eth_sendTransaction: the account calling a contract that is not allowlisted needs a human (strict inner-call rule)', d3.error?.code === -32040 && /account calls/.test(d3.error.data?.reason ?? ''), JSON.stringify(d3.error ?? d3.result));
