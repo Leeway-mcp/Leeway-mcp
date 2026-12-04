@@ -33,7 +33,7 @@ import crypto from 'node:crypto';
 import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent } from './policy.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { readNumEnv } from './config.js';
-import { CHAINS } from './data.js';
+import { CHAINS, X402_USDC as X402_PINS } from './data.js';
 import { TOKENS } from './onchain.js';
 import { ACCOUNT_CALL } from './contracts.js';
 
@@ -44,7 +44,11 @@ const round = (n) => Number(Number(n).toFixed(6));
 export const INTENT_ACTIONS = ['swap', 'transfer', 'x402', 'contract-call'];
 export const INTENT_ID_RE = /^M[0-9A-F]{16}$/i;
 const ADDR = /^0x[0-9a-f]{40}$/;
-const X402_USDC = { base: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'base-sepolia': '0x036cbd53842c5426634e7929541ec2318f3dcf7e' };
+// x402 settles in Circle USDC at its pinned address per chain (data.js X402_USDC, every network x402_pay settles on)
+const X402_USDC = Object.fromEntries(Object.entries(X402_PINS).map(([c, p]) => [c, p.address]));
+// x402 schemes a mandate may name: exact (one EIP-3009 authorization for the price) and upto (Permit2, charged at the
+// maximum). A mandate covers only the schemes it names; without any, exact only.
+export const X402_SCHEMES = ['exact', 'upto'];
 const MAX_PENDING = 10, MAX_LIST = 20, MAX_TX = 1000, MAX_UNLIMITED = 2n ** 255n;
 // a pending request expires like an approval request (LEEWAY_APPROVAL_TTL_MIN, validated in approvals.js)
 const ttlMin = () => readNumEnv('LEEWAY_APPROVAL_TTL_MIN', 15, { min: 0, max: 1440, minExclusive: true, failClosed: 0 }).value;
@@ -111,7 +115,7 @@ export function canonScope(input = {}) {
   if (!INTENT_ACTIONS.includes(action)) throw new Error(`action must be one of ${INTENT_ACTIONS.join(', ')}`);
   const chain = String(input.chain ?? '');
   if (!CHAINS[chain]) throw new Error(`unknown chain "${chain}"`);
-  if (action === 'x402' && !X402_USDC[chain]) throw new Error('x402 mandates settle in USDC on base or base-sepolia only');
+  if (action === 'x402' && !X402_USDC[chain]) throw new Error(`x402 mandates settle in USDC on the networks x402_pay pays on only (${Object.keys(X402_USDC).join(', ')})`);
   const maxTotalUsd = usdNum(input.max_total_usd, 'max_total_usd'), maxPerTxUsd = usdNum(input.max_per_tx_usd, 'max_per_tx_usd');
   const cap = Math.min(policy.intentMaxUsd, policy.hardCapUsd);
   if (maxTotalUsd > cap) throw new Error(`max_total_usd $${maxTotalUsd} is above LEEWAY_INTENT_MAX_USD ($${cap})`);
@@ -131,6 +135,7 @@ export function canonScope(input = {}) {
   const must = (cond, msg) => { if (!cond) throw new Error(msg); };
   const forbid = (names) => { for (const n of names) must(none(input[n]), `${n} does not apply to ${action} mandates`); };
   const list = (v, name, max) => { must(Array.isArray(v) && v.length >= 1 && v.length <= max, `${name} must list 1 to ${max} entries`); return v; };
+  if (action !== 'x402') forbid(['schemes']);
   if (action === 'swap') {
     forbid(['counterparties', 'contract', 'methods', 'allowances']);
     scope.assets = set(list(input.assets, 'assets (the tokens that may be sold)', 10).map((a) => asset(chain, a)));
@@ -146,6 +151,9 @@ export function canonScope(input = {}) {
     forbid(['buy_assets', 'contract', 'methods', 'allowances', 'max_slippage_bps']);
     if (!none(input.assets)) for (const a of input.assets) must(asset(chain, a) === X402_USDC[chain], 'x402 mandates pay in USDC only');
     scope.assets = [X402_USDC[chain]];
+    const schemes = none(input.schemes) ? ['exact'] : list(input.schemes, 'schemes', 2).map((x) => String(x).trim().toLowerCase());
+    for (const x of schemes) must(X402_SCHEMES.includes(x), `x402 schemes must be exact or upto ("${x}")`);
+    scope.schemes = set(schemes);
     scope.counterparties = set(list(input.counterparties, 'counterparties (merchant hosts)', 20).map((x) => {
       must(!String(x).trim().startsWith('*'), `x402 mandates name exact merchant hosts, not wildcards ("${x}")`);
       const h = normSessionMerchant(x);
@@ -209,6 +217,7 @@ const pubScope = (s) => ({
   ...(s.contract && { contract: s.contract, methods: s.methods }),
   ...(s.allowances && { allowances: s.allowances.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })) }),
   ...(s.maxSlippageBps != null && { max_slippage_bps: s.maxSlippageBps }),
+  ...(s.schemes && { schemes: s.schemes }),
   max_total_usd: s.maxTotalUsd, max_per_tx_usd: s.maxPerTxUsd, hours: s.hours, max_transactions: s.maxTx, purpose: s.purpose,
   ...(s.agent && { agent: s.agent }),
 });
@@ -281,7 +290,7 @@ export function decideIntent(id, decision, by = 'owner', { signer = null, tag = 
     if (!hash || hash !== i.scopeHash) throw new Error(`intent ${i.id} was changed after it was proposed (its scope no longer matches its hash): nothing was decided; check ${intentsFile}`);
     if (decision === 'approve') {
       // the scope must still pass today's rules (limits may have been tightened since the proposal)
-      const again = canonScope({ action: i.scope.action, chain: i.scope.chain, assets: i.scope.assets, buy_assets: i.scope.buyAssets, counterparties: i.scope.counterparties, contract: i.scope.contract, methods: i.scope.methods, allowances: i.scope.allowances?.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })), max_slippage_bps: i.scope.maxSlippageBps, max_total_usd: i.scope.maxTotalUsd, max_per_tx_usd: i.scope.maxPerTxUsd, hours: i.scope.hours, max_transactions: i.scope.maxTx, purpose: i.scope.purpose, agent: i.scope.agent ?? null });
+      const again = canonScope({ action: i.scope.action, chain: i.scope.chain, assets: i.scope.assets, buy_assets: i.scope.buyAssets, counterparties: i.scope.counterparties, contract: i.scope.contract, methods: i.scope.methods, allowances: i.scope.allowances?.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })), max_slippage_bps: i.scope.maxSlippageBps, max_total_usd: i.scope.maxTotalUsd, max_per_tx_usd: i.scope.maxPerTxUsd, hours: i.scope.hours, max_transactions: i.scope.maxTx, purpose: i.scope.purpose, agent: i.scope.agent ?? null, ...(i.scope.schemes && { schemes: i.scope.schemes }) });
       if (scopeHashOf(again) !== hash) throw new Error(`intent ${i.id} is not in canonical form: nothing was decided`);
       if (!mandateLedgerOk()) throw new Error('the ledger fails verification or went backwards: no mandate can be approved until the owner checks it');
       const validFrom = new Date(now).toISOString(), validUntil = new Date(now + i.scope.hours * HOUR_MS).toISOString();
@@ -341,6 +350,8 @@ export function scopeMismatch(s, fact) {
     if (fact.action !== 'x402') return `this is not an x402 payment (${fact.action})`;
     if (!fact.host || !s.counterparties.includes(fact.host)) return `merchant ${fact.host ?? '(no https host a mandate may cover)'} is not one of the mandate's merchants (${s.counterparties.join(', ')})`;
     if (lc(fact.asset) !== s.assets[0]) return 'the payment asset is not USDC';
+    const schemes = s.schemes ?? ['exact'];
+    if (!schemes.includes(String(fact.scheme ?? 'exact'))) return `scheme ${fact.scheme} is not one the mandate names (${schemes.join(', ')})`;
     return null;
   }
   if (fact.action !== 'tx') return `this is not a transaction (${fact.action})`;

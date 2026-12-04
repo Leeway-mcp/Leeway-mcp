@@ -167,6 +167,7 @@ switch (cmd) {
       console.log(`  ${s.action === 'swap' ? 'sell:      ' : 'assets:    '} ${s.assets.map((a) => `${a.symbol ?? ''} ${a.asset}`.trim()).join(', ') || 'none may leave the wallet'}`);
       if (s.buy_assets) console.log(`  buy:        ${s.buy_assets.map((a) => `${a.symbol ?? ''} ${a.asset}`.trim()).join(', ')}`);
       if (s.max_slippage_bps != null) console.log(`  slippage:   at most ${s.max_slippage_bps} bps`);
+      if (s.schemes) console.log(`  schemes:    ${s.schemes.join(', ')}${s.schemes.includes('upto') ? ' (upto is charged at its maximum)' : ''}`);
       if (s.counterparties) console.log(`  ${s.action === 'x402' ? 'merchants: ' : 'recipients:'} ${s.counterparties.join(', ')}`);
       if (s.contract) console.log(`  contract:   ${s.contract}  methods ${s.methods.join(', ')}`);
       if (s.action === 'contract-call') console.log(`  allowances: ${s.allowances ? s.allowances.map((x) => `${x.amount_atomic} of ${x.token} to ${x.spender}`).join('; ') : 'none'}`);

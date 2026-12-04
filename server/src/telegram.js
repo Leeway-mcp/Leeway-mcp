@@ -193,6 +193,7 @@ export function intentText(i) {
     s.action === 'swap' ? `Sell: ${assetLine(s.assets || [])}` : s.assets?.length ? `Assets that may leave the wallet: ${assetLine(s.assets)}` : 'Assets that may leave the wallet: none',
     s.buy_assets ? `Buy: ${assetLine(s.buy_assets)}` : null,
     s.max_slippage_bps != null ? `Max slippage: ${s.max_slippage_bps} bps` : null,
+    s.schemes ? `x402 schemes: ${s.schemes.map((x) => `<code>${esc(x)}</code>`).join(', ')}${s.schemes.includes('upto') ? ' (upto is charged at its maximum)' : ''}` : null,
     s.counterparties ? `${s.action === 'x402' ? 'Merchants' : 'Recipients'}: ${s.counterparties.map((c) => `<code>${short(c)}</code>`).join(', ')}` : null,
     s.contract ? `Contract: <code>${esc(s.contract)}</code> · methods ${s.methods.map((m) => `<code>${esc(m)}</code>`).join(', ')}` : null,
     s.allowances ? `Allowances it may grant (exact): ${s.allowances.map((x) => `<code>${esc(x.amount_atomic)}</code> of <code>${esc(x.token)}</code> to <code>${esc(x.spender)}</code>`).join('; ')}` : (s.action === 'contract-call' ? 'Allowances it may grant: none' : null),

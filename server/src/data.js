@@ -13,10 +13,31 @@ export const CHAINS = {
   // testnets: where agent execution is enabled by default (test ETH is still valued at the ETH price, so limits behave like mainnet)
   'base-sepolia': { id: 84532, rpc: 'https://base-sepolia-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum', testnet: true, explorer: 'https://sepolia.basescan.org' },
   sepolia: { id: 11155111, rpc: 'https://ethereum-sepolia-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum', testnet: true, explorer: 'https://sepolia.etherscan.io' },
+  // Polygon PoS testnet: added for x402 (Circle USDC on Amoy). Gas is test POL; execution still needs LEEWAY_EXECUTION_CHAINS.
+  'polygon-amoy': { id: 80002, rpc: 'https://polygon-amoy-bor-rpc.publicnode.com', symbol: 'POL', cg: 'polygon-ecosystem-token', testnet: true, explorer: 'https://amoy.polygonscan.com' },
 };
 const EXPLORERS = { ethereum: 'https://etherscan.io', base: 'https://basescan.org', arbitrum: 'https://arbiscan.io', optimism: 'https://optimistic.etherscan.io', polygon: 'https://polygonscan.com', bsc: 'https://bscscan.com', avalanche: 'https://snowtrace.io', robinhood: 'https://robinhoodchain.blockscout.com' };
 for (const [k, v] of Object.entries(EXPLORERS)) CHAINS[k].explorer = v;
 export const CHAIN_NAMES = Object.keys(CHAINS);
+
+// x402: Circle's native USDC (FiatToken v2.2, EIP-3009 transferWithAuthorization) per chain, pinned. An x402 option
+// is settled only for exactly this address on exactly this chain, and only when the token's EIP-712 domain read from
+// the chain equals the pinned name / version (and decimals 6). Every entry was checked against Circle's address list
+// (developers.circle.com/stablecoins/usdc-contract-addresses) and on chain on 2026-12-04: contract code present,
+// name(), symbol() USDC, version() 2, decimals() 6, DOMAIN_SEPARATOR() equal to the domain built from these values,
+// TRANSFER_WITH_AUTHORIZATION_TYPEHASH() the EIP-3009 typehash. Networks are those the x402 spec and its reference
+// implementation (coinbase/x402, mechanisms/evm defaultAssets + v1 network names) list with this USDC.
+// Unknown assets stay refused. Mainnets still need LEEWAY_EXECUTION_CHAINS to opt in, like any other signing.
+export const X402_USDC = Object.freeze({
+  base: Object.freeze({ address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', name: 'USD Coin', version: '2', decimals: 6 }),
+  'base-sepolia': Object.freeze({ address: '0x036cbd53842c5426634e7929541ec2318f3dcf7e', name: 'USDC', version: '2', decimals: 6 }),
+  polygon: Object.freeze({ address: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', name: 'USD Coin', version: '2', decimals: 6 }),
+  'polygon-amoy': Object.freeze({ address: '0x41e94eb019c0762f9bfcf9fb1e58725bfb0e7582', name: 'USDC', version: '2', decimals: 6 }),
+  ethereum: Object.freeze({ address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', name: 'USD Coin', version: '2', decimals: 6 }),
+  sepolia: Object.freeze({ address: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', name: 'USDC', version: '2', decimals: 6 }),
+  arbitrum: Object.freeze({ address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', name: 'USD Coin', version: '2', decimals: 6 }),
+  avalanche: Object.freeze({ address: '0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e', name: 'USD Coin', version: '2', decimals: 6 }),
+});
 
 const UA = { 'User-Agent': 'leeway-mcp/0.1', Accept: 'application/json' };
 const TIMEOUT = 12_000;

@@ -247,7 +247,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
 
   server.registerTool('x402_quote', {
     title: 'Quote an x402 paywalled resource',
-    description: 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (price, asset, network, pay-to address, whether x402_pay can settle it) plus the policy decision for paying the cheapest priced option. Does not pay.',
+    description: 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.',
     inputSchema: { url: z.string().url() },
     annotations: READ,
   }, safe(({ url }) => quoteX402(ctx, { url })));
@@ -460,10 +460,10 @@ function registerExecutionTools(server, ctx, mine = {}) {
 
   server.registerTool('x402_pay', {
     title: 'Pay for an x402 resource',
-    description: 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in USDC on Base / Base Sepolia with an EIP-3009 signed authorization, within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval.',
+    description: 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS) with scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval.',
     inputSchema: {
       url: z.string().url(),
-      max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price is above this'),
+      max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price (for upto: the maximum) is above this'),
       approval_id: ApprovalId,
     },
     annotations: WRITE,
@@ -501,7 +501,8 @@ function registerExecutionTools(server, ctx, mine = {}) {
     description: 'Asks the owner to approve ONE intent in advance, as a scoped mandate, instead of approving every payment. Describe exactly what you will do: action (swap, transfer, x402, contract-call), chain, assets (swap: tokens to sell; transfer: tokens to send; contract-call: tokens that may leave, may be empty; x402: USDC), buy_assets and max_slippage_bps (swaps), counterparties (transfer: recipient 0x addresses; x402: exact merchant hosts), contract and methods (contract-call: 4-byte selectors), optional exact allowance pins (contract-call), max_total_usd, max_per_tx_usd, valid_hours, max_transactions and a short purpose. This only creates a PENDING request: the owner sees the whole scope in Telegram or the CLI and approves or denies it. Once approved, a transaction that would need approval passes without one only if every field is within the mandate (approved_by mandate:<id>); anything outside it takes the normal approval flow. A mandate never overrides a deny, the hard cap, velocity limits, counterparty budgets or unknown reputation, and never covers authority changes or tokenized-stock buys. Ask for the narrowest scope that does the job.',
     inputSchema: {
       action: z.enum(INTENT_ACTIONS).describe('swap, transfer, x402 or contract-call'),
-      chain: z.enum(data.CHAIN_NAMES).describe('Chain the transactions run on (x402: base or base-sepolia)'),
+      chain: z.enum(data.CHAIN_NAMES).describe('Chain the transactions run on (x402: a network x402_pay settles on, e.g. base, base-sepolia, polygon, polygon-amoy)'),
+      schemes: z.array(z.enum(['exact', 'upto'])).min(1).max(2).optional().describe('x402 only: the payment schemes covered (default exact; upto is charged at its maximum)'),
       assets: z.array(z.string().min(1)).max(10).optional().describe('Tokens that may leave the wallet: native, a curated symbol (USDC) or a 0x address'),
       buy_assets: z.array(z.string().min(1)).max(10).optional().describe('Swaps only: tokens that may be bought'),
       max_slippage_bps: z.number().int().min(1).max(300).optional().describe('Swaps only: highest slippage allowed, in basis points'),

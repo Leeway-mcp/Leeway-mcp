@@ -109,7 +109,7 @@ for (const [label, input, re] of [
   ['swap with counterparties', SWAP({ counterparties: [R1] }), /does not apply/],
   ['transfer with a contract', XFER({ contract: A.USDC_BS }), /does not apply/],
   ['x402 wildcard merchant', X402({ counterparties: ['*.example.com'] }), /wildcard/],
-  ['x402 on a chain without USDC settlement', X402({ chain: 'ethereum' }), /base or base-sepolia/],
+  ['x402 on a chain without pinned USDC settlement (bsc)', X402({ chain: 'bsc' }), /networks x402_pay pays on/],
   ['total above LEEWAY_INTENT_MAX_USD', X402({ max_total_usd: 60, max_per_tx_usd: 1 }), /LEEWAY_INTENT_MAX_USD/],
   ['per-tx above total', X402({ max_total_usd: 2, max_per_tx_usd: 3 }), /at most max_total_usd/],
   ['hours above LEEWAY_INTENT_MAX_HOURS', X402({ hours: 25 }), /LEEWAY_INTENT_MAX_HOURS/],

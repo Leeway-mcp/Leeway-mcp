@@ -24,11 +24,12 @@ Three tools. `propose_intent` is in the `payments` and `full` profiles. `list_in
 | Field | Applies to | Meaning |
 |---|---|---|
 | `action` | all | `swap`, `transfer`, `x402` or `contract-call` |
-| `chain` | all | the chain the transactions run on (`x402`: `base` or `base-sepolia`) |
-| `assets` | all | tokens that may leave the wallet: `native`, a curated symbol (`USDC`) or a 0x address. For a swap, the tokens that may be sold. For `x402`, always USDC. For `contract-call`, it may be empty, which means no value may leave |
+| `chain` | all | the chain the transactions run on (`x402`: a network `x402_pay` settles on: Base, Base Sepolia, Polygon, Polygon Amoy, Ethereum, Sepolia, Arbitrum, Avalanche) |
+| `assets` | all | tokens that may leave the wallet: `native`, a curated symbol (`USDC`) or a 0x address. For a swap, the tokens that may be sold. For `x402`, always USDC (Circle's, at its pinned address on the chain). For `contract-call`, it may be empty, which means no value may leave |
 | `buy_assets` | swap | tokens that may be bought (required) |
 | `max_slippage_bps` | swap | highest slippage allowed (required, 1 to 300) |
 | `counterparties` | transfer, x402 | `transfer`: recipient addresses; `x402`: exact merchant hosts (`api.example.com`, `api.example.com:8443`), never wildcards |
+| `schemes` | x402 | the x402 schemes covered: `exact` (default) and/or `upto`. An `upto` payment is charged its authorised maximum against the mandate |
 | `contract`, `methods` | contract-call | the contract and the 4-byte selectors that may be called (required) |
 | `allowances` | contract-call | exact allowance pins `{token, spender, amount_atomic}`. Without a pin, no allowance is covered. Unlimited amounts are refused |
 | `max_total_usd` | all | budget for the whole mandate. At most `LEEWAY_INTENT_MAX_USD` (default: the daily limit) and never above the hard cap |
@@ -52,7 +53,7 @@ The validity window starts at the approval. The approval is written to the ledge
 A mandate is considered only when the transaction would otherwise need a human. Micro-payments the policy already allows are not charged to it. Then **every** check below must pass:
 
 - **All actions:** the same chain; the USD value is priced and at most `max_per_tx_usd`; the mandate is active (approved, signed when required, recorded in the ledger, inside its window, not ended); the value fits in what is left of `max_total_usd` after recorded and in-flight spends; at least one of `max_transactions` is left.
-- **x402:** the canonical host of the paid URL (`https`, no credentials, default port unless named) is one of the named merchants, and the asset is USDC.
+- **x402:** the canonical host of the paid URL (`https`, no credentials, default port unless named) is one of the named merchants, the asset is the pinned USDC, and the scheme is one the mandate names (`exact` unless the owner approved `upto`; `upto` counts at its maximum).
 - **swap:** the sold token is in `assets`, the bought token is in `buy_assets`, and the slippage is at most `max_slippage_bps`. Every quote check except the policy line passes (price impact, gas share, token risk, simulation, allowances, router). The route simulated with tracing, and the token bought is not a tokenized stock.
 - **transfer:** a plain native transfer, or a plain ERC-20 `transfer(address,uint256)`, to a named recipient, of a named asset. No other asset leaves the wallet and no allowance is granted.
 - **contract-call:** the pinned contract, a pinned method, and only assets in `assets` leave the wallet. Every allowance the simulation sees is a plain ERC-20 or Permit2 allowance whose token, spender and amount equal a pin exactly. Operator rights, NFT approvals and approvals of other owners are never covered.
