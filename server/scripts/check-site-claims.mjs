@@ -4,11 +4,14 @@
 //   2. the version the homepage shows as "latest release" is published on npm;
 //   3. every downloadable bundle the site links to (a .mcpb or a GitHub release asset) really exists.
 //   4. the static burn figures in index.html (shown before JS runs) match site/token/burns.json (offline check).
+//   5. treasury: site/treasury/ledger.json verifies, and no treasury number is shown until
+//      site/treasury/config.json has an address (offline check, see site-claims-treasury.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const allowOffline = process.argv.includes('--allow-offline');
@@ -31,6 +34,9 @@ const shown = home.match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*lates
   const got = { heroBurnPct: grab(/id="heroBurnPct">([^<]*)</), burnTotal: grab(/id="burnTotal">([^<]*)</), burnPct: grab(/id="burnPct">([^<]*)</), burnCount: grab(/id="burnCount">([^<]*)</), bar: grab(/class="burns__bar"[^>]*><span style="--p:([^"]*)"/) };
   for (const k of Object.keys(want)) check(`burn fallback ${k} matches token/burns.json`, got[k] === want[k], `page ${got[k]} · snapshot ${want[k]}`);
 }
+
+// Treasury: numbers only once the public config has an address, and the published ledger must verify.
+for (const [name, ok, extra] of checkTreasury(readTreasuryFiles(root))) check(name, ok, extra);
 
 let registry;
 try {
