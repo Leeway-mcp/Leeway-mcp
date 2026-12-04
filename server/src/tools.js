@@ -8,13 +8,14 @@ import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { executeTx, executeSwap, payX402, quoteX402, accountRefusal } from './execute.js';
 import { getApproval, listApprovals } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
-import { contractCallCheck } from './contracts.js';
+import { contractCallCheck, accountTargets, knownTokenList } from './contracts.js';
 import { telegramEnabled } from './telegram.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
 import { activeTools } from './profiles.js';
 
-// contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide
-export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck };
+// contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
+// accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
+export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck, accountTargets, knownTokens: knownTokenList };
 
 
 const ok = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });

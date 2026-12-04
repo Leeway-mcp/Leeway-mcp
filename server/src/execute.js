@@ -10,11 +10,14 @@ import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled } from './notify.js';
 import { record, reserveSpend, releaseClaim, normCounterparty, sessionHostOf } from './policy.js';
 import { CHAINS } from './data.js';
-import { contractCallCheck } from './contracts.js';
+import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList } from './contracts.js';
 import { randomBytes } from 'node:crypto';
 import { isAddress, getAddress } from 'viem';
 
 const lc = (s) => String(s).toLowerCase();
+// The simulation measures the balances of every address this host treats as account-like (#account entries, detected
+// account targets) and of every known token, whatever context the caller passed: enforced here, like contractCallCheck.
+const measuring = (ctx) => ({ ...ctx, accountTargets: hostAccountTargets, knownTokens: knownTokenList });
 const howToApprove = (id) => [
   telegramEnabled ? 'tap Approve in the Telegram message' : null,
   webhookEnabled() ? 'use the approval notification (webhook)' : null,
@@ -130,7 +133,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   // the agent's own account and the contracts that manage it: refused, never parked (only plain value to itself passes)
   const refusal = await accountRefusal(ctx, chain, from, to, params.data);
   if (refusal) return { status: 'blocked', reason: refusal, account_mode: accountMode };
-  const sim = await simulateTx(ctx, { chain, from, to, data, valueWei });
+  const sim = await simulateTx(measuring(ctx), { chain, from, to, data, valueWei });
   // fail closed: a transaction that could not be simulated is never signed
   if (sim.status === 'unavailable') return { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { status: 'blocked', reason: sim.verdict, simulation: sim };
@@ -164,7 +167,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   assertCanExecute(chain);
   const sender = await agentAddress(chain);
   const params = { kind: 'swap', chain, sell: lc(sell), buy: lc(buy), amount: String(amount), slippageBps };
-  const q = await swapQuote(ctx, { chain, sell, buy, amount, slippageBps, sender });
+  const q = await swapQuote(measuring(ctx), { chain, sell, buy, amount, slippageBps, sender });
   if (q.verdict === 'DO_NOT_SWAP' || q.simulation?.status !== 'success') {
     const sim = q.simulation;
     const reason = sim?.status === 'reverted' ? `simulation reverts: ${sim.revert_reason}${sim.hint ? ` (${sim.hint})` : ''}` : sim?.note || q.verdict;
@@ -186,7 +189,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   const g = await gate({ kind: 'swap', params, summary: `Swap ${amount} ${q.sell.symbol} → ≥${q.buy.min_out} ${q.buy.symbol} on ${chain} via ${q.route.aggregator} (${steps}${accountMode === 'smart' ? ', atomic' : ''})`, valueUsd: q.value_in_usd, policy, verdict: q.verdict, approvalId, details: simDetails(q.simulation, `${q.verdict}${q.token_risk ? `, token risk ${q.token_risk.risk_score}/100` : ''}`), grantable: !stock });
   if (!g.ok) return { ...g.out, plan: q.plan, ...(equity && { equity }), quote: q };
   // rebuild right before sending so the route is fresh; min_out still protects the trade
-  const fresh = await swapQuote(ctx, { chain, sell, buy, amount, slippageBps, sender, includeTx: true }).catch((e) => { releaseClaim(g.claim); throw e; });
+  const fresh = await swapQuote(measuring(ctx), { chain, sell, buy, amount, slippageBps, sender, includeTx: true }).catch((e) => { releaseClaim(g.claim); throw e; });
   // The rebuilt route is checked again, as strictly as the one that was approved: it must simulate cleanly
   // (traced, unless the owner approved this swap), call the pinned router, grant no allowance beyond its own exact approve, and fail no check.
   // A swap that went through without a human must also pass every check except the policy line (the

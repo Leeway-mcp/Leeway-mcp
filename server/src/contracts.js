@@ -25,8 +25,10 @@
 //     known token, or a proven revoke of the account's own allowance), or a human decides. Inside, any delegatecall
 //     except into a pinned Safe MultiSendCallOnly counts as an authority change, and approvals, operator rights and
 //     owner / threshold / module / guard / validator / AllowanceModule events of any account in the wrapper chain
-//     count too. The simulation counts value that leaves any account of the chain toward the limits, the denylist
-//     and the reputation check, and a call through an account whose transfers could not be traced needs a human.
+//     count too. The simulation measures, by balance diffs, the value that leaves the sender and every address treated
+//     as account-like here (accountTargets: #account entries, detected targets, their wrapper chains) toward the limits,
+//     the denylist and the reputation check; balances it cannot measure, and a call through an account whose transfers
+//     could not be traced, need a human.
 // The pinned KyberSwap router is NOT exempt here: only the swap route execute_swap builds and re-checks itself
 // is sent to it automatically. LEEWAY_STRICT_CONTRACT_CALLS=off restores the pre-0.7.4 behaviour: unsafe.
 import { TOKENS, isRevokeCall, accountWalk, rpcFailure } from './onchain.js';
@@ -153,8 +155,43 @@ async function innerCallCheck(chain, { caller, to, data }, { from, rpc }, depth)
   return 'that contract is not on LEEWAY_CONTRACT_ALLOWLIST (the call is not a plain transfer of a known token or a proven revoke)';
 }
 
+/**
+ * Every address this host treats as account-like for these steps ([{ to, data }]), for the simulation's balance
+ * measurement (onchain.js simulateTx): every #account entry for the chain, every allowlisted target that is marked or
+ * detected account-like, the accounts of its wrapper chain (accountWalk), and, recursively, every allowlisted
+ * account-like contract those accounts call. Throws only if the chain reader throws in an unexpected way (the
+ * simulation then fails closed).
+ * @returns {Promise<Set<string>>}
+ */
+export async function accountTargets(chain, steps, { from, rpc } = {}) {
+  const c = lc(chain), out = new Set();
+  for (const e of contractAllowEntries.values()) if (e.account && (e.chain === '*' || e.chain === c)) out.add(lc(e.address));
+  const seen = new Set();
+  const visit = async (to, data, depth) => {
+    const t = lc(to), d = lc(data || '0x');
+    const entry = allowEntry(c, t);
+    if (!entry || d === '0x' || depth > MAX_INNER_DEPTH || seen.has(`${t} ${d}`)) return;
+    seen.add(`${t} ${d}`);
+    const acct = entry.account || (await detectAccount(c, t, from, rpc));
+    if (!acct) return;
+    out.add(t);
+    const w = accountWalk(t, d, { pins: entry.methods, collect: true });
+    for (const a of w.accounts) out.add(a);
+    for (const x of w.calls) await visit(x.to, x.data, depth + 1);
+  };
+  for (const s of steps || []) await visit(s.to, s.data, 0);
+  return out;
+}
+
 // Tokens whose plain transfer() is a known quantity: the curated list, verified tokenized stocks, x402 USDC.
 const X402_USDC = { base: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'base-sepolia': '0x036cbd53842c5426634e7929541ec2318f3dcf7e' };
+/** Known tokens beyond the curated list (x402 USDC, verified tokenized stocks) on `chain`: their balances are measured too. */
+export function knownTokenList(chain) {
+  const out = new Set();
+  if (X402_USDC[chain]) out.add(X402_USDC[chain]);
+  for (const list of Object.values(TOKENIZED)) for (const t of list) if (t.chains?.[chain]) out.add(lc(t.chains[chain]));
+  return [...out];
+}
 export function knownToken(chain, address) {
   const a = lc(address);
   if (Object.values(TOKENS[chain] || {}).some(([t]) => lc(t) === a)) return true;
