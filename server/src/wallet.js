@@ -112,7 +112,9 @@ export async function sendCalls(name, calls) {
     } catch (e) {
       const msg = String(e.shortMessage || e.message || e);
       const hint = /AA21|prefund|insufficient|sufficient funds/i.test(msg) ? ` Fund the smart account ${account.address} or set LEEWAY_PAYMASTER_URL for sponsored gas.` : '';
-      throw new Error(`bundler rejected the user operation: ${msg.split('\n')[0]}.${hint}`);
+      const err = new Error(`bundler rejected the user operation: ${msg.split('\n')[0]}.${hint}`);
+      err.details = e.details;
+      throw tag(err, rpcRejected(e) ? 'not_sent' : 'maybe');
     }
     let r = null;
     try { r = await bundler.waitForUserOperationReceipt({ hash: userOpHash, timeout: 60_000 }); } catch { /* still pending */ }
@@ -132,11 +134,29 @@ export async function sendCalls(name, calls) {
   return out;
 }
 
-/** Signs and broadcasts one plain transaction from the EOA, then waits briefly for the receipt. */
+// A JSON-RPC error answer (it carries a numeric code) means the node or bundler rejected the request: nothing
+// was accepted. No answer at all (timeout, connection reset, HTTP failure) leaves the outcome unknown.
+const rpcRejected = (e) => {
+  for (let x = e, i = 0; x && i < 8; x = x.cause, i++) if (typeof x.code === 'number' && x.name !== 'TimeoutError' && x.name !== 'HttpRequestError') return true;
+  return false;
+};
+const tag = (e, broadcast) => Object.assign(e instanceof Error ? e : new Error(String(e)), { broadcast });
+
+/**
+ * Signs and broadcasts one plain transaction from the EOA, then waits briefly for the receipt. A thrown error
+ * carries `broadcast`: 'not_sent' (preparing / signing failed, or the node rejected the raw transaction) or
+ * 'maybe' (the broadcast request failed without an answer).
+ */
 export async function sendTransaction(name, { to, data = '0x', valueWei = 0n }) {
   const account = assertCanExecute(name);
   const wallet = createWalletClient({ account, chain: viemChain(name), transport: http(CHAINS[name].rpc) });
-  const hash = await wallet.sendTransaction({ to, data, value: valueWei });
+  let serializedTransaction;
+  try {
+    const request = await wallet.prepareTransactionRequest({ to, data, value: valueWei });
+    serializedTransaction = await wallet.signTransaction(request);
+  } catch (e) { throw tag(e, 'not_sent'); }
+  let hash;
+  try { hash = await wallet.sendRawTransaction({ serializedTransaction }); } catch (e) { throw tag(e, rpcRejected(e) ? 'not_sent' : 'maybe'); }
   let receipt = null;
   try { receipt = await publicClient(name).waitForTransactionReceipt({ hash, timeout: 45_000 }); } catch { /* still pending */ }
   return {

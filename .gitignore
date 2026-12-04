@@ -22,3 +22,4 @@ community/quests/data/
 community/bounties/data/
 # holders chat: Telegram ids, wallets, invite links: private, never commit
 community/holders/data/
+server/LICENSE

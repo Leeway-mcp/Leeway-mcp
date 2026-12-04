@@ -10,15 +10,24 @@ export const configErrors = [];
  * @param {{min?: number, max?: number, minExclusive?: boolean, failClosed: number}} opts
  *   failClosed: the value used when the setting is invalid (the most restrictive one)
  */
-export function numEnv(name, def, { min = 0, max = Number.MAX_SAFE_INTEGER, minExclusive = false, failClosed }) {
+export function numEnv(name, def, opts) {
+  const r = readNumEnv(name, def, opts);
+  if (r.error) configErrors.push(r.error);
+  return r.value;
+}
+/**
+ * The same validation without recording an error: for settings read again at call time (they may change in
+ * tests), so an invalid value can never turn into NaN (which passes every comparison) after start-up.
+ * @returns {{value: number|null, error: string|null}}
+ */
+export function readNumEnv(name, def, { min = 0, max = Number.MAX_SAFE_INTEGER, minExclusive = false, failClosed }) {
   const raw = process.env[name];
-  if (raw == null || String(raw).trim() === '') return def;
+  if (raw == null || String(raw).trim() === '') return { value: def, error: null };
   const s = String(raw).trim();
   const n = /^[+]?(\d+(\.\d*)?|\.\d+)$/.test(s) ? Number(s) : NaN;
   const low = minExclusive ? n > min : n >= min;
   if (!Number.isFinite(n) || !low || n > max) {
-    configErrors.push(`${name}="${raw}" is invalid: expected a number ${minExclusive ? 'above' : 'from'} ${min}${max < Number.MAX_SAFE_INTEGER ? ` up to ${max}` : ''}`);
-    return failClosed;
+    return { value: failClosed, error: `${name}="${raw}" is invalid: expected a number ${minExclusive ? 'above' : 'from'} ${min}${max < Number.MAX_SAFE_INTEGER ? ` up to ${max}` : ''}` };
   }
-  return n;
+  return { value: n, error: null };
 }

@@ -89,13 +89,45 @@ function goplusResult(d, what) {
   if (!d.result || typeof d.result !== 'object' || Array.isArray(d.result)) throw new Error(`GoPlus ${what} unavailable: malformed result`);
   return d.result;
 }
+// GoPlus's free endpoint allows roughly 30 calls a minute. After a rate-limit answer (code 4029) requests are
+// spaced out for a minute and the limited request is retried once after a pause; if it is still limited, it
+// throws (fail closed, as above).
+const GOPLUS = { spacingMs: 1000, retryMs: 1500, spacedForMs: 60_000 };
+let spacedUntil = 0, lastAt = 0, queue = Promise.resolve();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function goplusGet(url) {
+  if (Date.now() < spacedUntil) {
+    const turn = queue.then(async () => { const w = lastAt + GOPLUS.spacingMs - Date.now(); if (w > 0) await sleep(w); lastAt = Date.now(); });
+    queue = turn.catch(() => {});
+    await turn;
+  }
+  let d = await getJSON(url);
+  if (d?.code === 4029) {
+    spacedUntil = Date.now() + GOPLUS.spacedForMs;
+    await sleep(GOPLUS.retryMs);
+    lastAt = Date.now();
+    d = await getJSON(url);
+  }
+  return d;
+}
 export async function tokenSecurity(chain, address) {
   const c = CHAINS[chain];
   if (!c) throw new Error(`Unsupported chain "${chain}"`);
-  const d = await getJSON(`https://api.gopluslabs.io/api/v1/token_security/${c.id}?contract_addresses=${address}`);
+  const d = await goplusGet(`https://api.gopluslabs.io/api/v1/token_security/${c.id}?contract_addresses=${address}`);
   return goplusResult(d, 'token security')[address.toLowerCase()] ?? null;
 }
+// Successful address lookups are cached in this process for 10 minutes, so a loop of small payments to the
+// same counterparty does not hit the rate limit. Failures and "unavailable" are never cached.
+const REPUTATION_TTL_MS = 10 * 60 * 1000;
+const reputationCache = new Map();
 export async function addressSecurity(address) {
-  const d = await getJSON(`https://api.gopluslabs.io/api/v1/address_security/${address}`);
-  return goplusResult(d, 'address security');
+  const key = String(address).toLowerCase();
+  const hit = reputationCache.get(key);
+  if (hit && Date.now() - hit.at < REPUTATION_TTL_MS) return { ...hit.result };
+  const result = goplusResult(await goplusGet(`https://api.gopluslabs.io/api/v1/address_security/${address}`), 'address security');
+  reputationCache.set(key, { at: Date.now(), result });
+  if (reputationCache.size > 5000) reputationCache.delete(reputationCache.keys().next().value);
+  return { ...result };
 }
+/** Test hook: empties the reputation cache and the rate-limit spacing. */
+export function resetReputationCache() { reputationCache.clear(); spacedUntil = 0; lastAt = 0; }

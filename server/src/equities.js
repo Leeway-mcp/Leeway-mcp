@@ -3,6 +3,18 @@
 // reference price, DefiLlama (by contract) with a CoinGecko fallback for xStocks / Ondo tokens, and
 // the issuer's Chainlink feed read on-chain for Robinhood Chain stock tokens.
 import { getJSON, rpc as chainRpc } from './data.js';
+import { numEnv, readNumEnv } from './config.js';
+
+// Equity settings, validated like every other numeric setting: an invalid value refuses start-up (index.js),
+// and code reading it later gets the most restrictive value, never NaN (which would pass every check).
+const EQ = {
+  LEEWAY_EQ_MAX_TRADE_USD: [100, { min: 0, failClosed: 0 }], // 0: every equity buy needs a human
+  LEEWAY_EQ_MAX_POSITION_USD: [500, { min: 0, failClosed: 0 }], // 0: every buy exceeds the position cap
+  LEEWAY_EQ_PARITY_BAND_PCT: [0.5, { min: 0, max: 100, failClosed: 0 }], // 0: the tightest band
+  LEEWAY_EQ_FEED_MAX_AGE_S: [null, { min: 0, minExclusive: true, failClosed: 0 }], // 0: every feed counts as stale
+};
+for (const [k, [def, o]] of Object.entries(EQ)) numEnv(k, def, o);
+const eqSetting = (k) => readNumEnv(k, EQ[k][0], EQ[k][1]).value;
 
 const BROWSER = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36', Accept: 'application/json' };
 const round = (v, d = 2) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10 ** d) / 10 ** d);
@@ -92,8 +104,8 @@ export async function readRobinhoodToken(entry, { rpc = chainRpc } = {}) {
 
 /** Max feed age: the registry heartbeat, optionally tightened (never loosened) by LEEWAY_EQ_FEED_MAX_AGE_S. */
 export function feedMaxAge(entry) {
-  const hb = entry.robinhood.heartbeat_s, env = Number(process.env.LEEWAY_EQ_FEED_MAX_AGE_S);
-  return Number.isFinite(env) && env > 0 ? Math.min(hb, env) : hb;
+  const hb = entry.robinhood.heartbeat_s, env = eqSetting('LEEWAY_EQ_FEED_MAX_AGE_S');
+  return env == null ? hb : Math.min(hb, env); // invalid → 0: no feed is fresh enough (fail closed)
 }
 
 /**
@@ -335,7 +347,7 @@ export async function equityQuote({ ticker, rpc, now = new Date() }) {
 /** Parity Guard: may an agent buy the tokenized version at this price? `rpc`, `reference`, `prices` and `now` are injectable (tests). */
 export async function parityCheck({ ticker, bandPct, rpc, reference = referenceQuote, prices, now = new Date(), onlyToken }) {
   const t = ticker.toUpperCase();
-  const band = Number(bandPct ?? process.env.LEEWAY_EQ_PARITY_BAND_PCT ?? 0.5);
+  const band = bandPct != null ? Number(bandPct) : eqSetting('LEEWAY_EQ_PARITY_BAND_PCT');
   const all = TOKENIZED[t];
   const tokens = all && onlyToken ? all.filter((x) => x.token === onlyToken) : all;
   if (!tokens) return { ticker: t, verdict: 'NO_TOKENIZED_VERSION', note: `no verified tokenized version of ${t}; supported: ${Object.keys(TOKENIZED).join(', ')}` };
@@ -396,8 +408,8 @@ export async function equityGuard({ ticker, token, valueUsd, chain, owner, rpc, 
   if (!entry) return { ticker: t, decision: 'deny', checks: [{ check: 'registry', status: 'fail', detail: `${token} is not a verified tokenized ${t}` }] };
   const env = process.env;
   const hoursOnly = (env.LEEWAY_EQ_MARKET_HOURS_ONLY ?? 'true') !== 'false';
-  const maxTrade = Number(env.LEEWAY_EQ_MAX_TRADE_USD ?? 100);
-  const maxPosition = Number(env.LEEWAY_EQ_MAX_POSITION_USD ?? 500);
+  const maxTrade = eqSetting('LEEWAY_EQ_MAX_TRADE_USD');
+  const maxPosition = eqSetting('LEEWAY_EQ_MAX_POSITION_USD');
   const checks = [];
   const add = (check, status, detail) => checks.push({ check, status, detail });
 

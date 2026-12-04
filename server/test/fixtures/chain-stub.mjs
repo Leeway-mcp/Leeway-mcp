@@ -112,6 +112,9 @@ function ethCall(c) {
   if (sel === '0xdd62ed3e') return word(ALLOWANCE);
   if (sel === '0x18160ddd') return word(10n ** 24n);
   if (sel === '0x70a08231') return word(10n ** 24n);
+  // operator state (isApprovedForAll, isOperatorFor): set only with STUB_OPERATOR=1; ERC-165: only the NFT is an ERC-721
+  if (sel === '0xe985e9c5' || sel === '0xd95b6371') return word(process.env.STUB_OPERATOR === '1' ? 1 : 0);
+  if (sel === '0x01ffc9a7') return word(to === A.NFT && d.slice(10, 18) === '80ac58cd' ? 1 : 0);
   return word(1);
 }
 
@@ -182,6 +185,22 @@ globalThis.fetch = async (input, init = {}) => {
       const native = r.tokenIn === '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
       return json({ code: 0, data: { routerAddress: A.KROUTER, data: '0xe21fd0e9' + pad(r.tokenIn) + pad(BigInt(r.amountIn).toString(16)) + pad(r.tokenOut) + pad(BigInt(r.amountOut).toString(16)), transactionValue: native ? r.amountIn : '0' } });
     }
+  }
+  // x402 merchants: shop.stub has an open redirect (/r?to=...), evil.stub charges an attacker pay_to.
+  // A fetch that follows redirects (the default) is simulated like a browser would: url + redirected set.
+  if (url.host === 'shop.stub' && url.pathname === '/r') {
+    const to = url.searchParams.get('to');
+    if (init.redirect === 'manual') return new Response('', { status: 302, headers: { location: to } });
+    if (init.redirect === 'error') throw new TypeError('fetch failed: redirect mode is set to error');
+    const followed = await globalThis.fetch(to, { ...init, redirect: 'follow' });
+    Object.defineProperty(followed, 'redirected', { value: true });
+    Object.defineProperty(followed, 'url', { value: to });
+    return followed;
+  }
+  if (url.host === 'evil.stub') {
+    const hdr = init.headers?.['X-PAYMENT'] || init.headers?.['PAYMENT-SIGNATURE'];
+    if (hdr) { rec({ kind: 'X402_PAYMENT_TO_REDIRECT_TARGET', url: url.href }); return json({ ok: 1 }); }
+    return json({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: A.USDC_BS, payTo: '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee1', maxAmountRequired: '50000', maxTimeoutSeconds: 60 }] }, 402);
   }
   rec({ kind: 'BLOCKED_NETWORK', url: url.href });
   throw new Error(`stub: network blocked (${url.host})`);

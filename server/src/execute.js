@@ -12,6 +12,7 @@ import { record, reserveSpend, releaseClaim, normCounterparty, sessionHostOf } f
 import { CHAINS } from './data.js';
 import { contractCallCheck } from './contracts.js';
 import { randomBytes } from 'node:crypto';
+import { isAddress } from 'viem';
 
 const lc = (s) => String(s).toLowerCase();
 const howToApprove = (id) => [
@@ -45,8 +46,32 @@ async function accountTargets(ctx, chain, from) {
   return t;
 }
 
+/**
+ * Why send_transaction would refuse this call outright (the agent's own account and the contracts that manage
+ * it), or null. Shared with simulate_tx so its preview matches what execution enforces.
+ */
+export async function accountRefusal(ctx, chain, from, to, data = '0x') {
+  const [target, valueOk] = (await accountTargets(ctx, chain, from)).get(lc(to)) ?? [];
+  if (!target || (valueOk && lc(data || '0x') === '0x')) return null;
+  return `refused: the call targets ${target}. Account management (owners, upgrades, re-entering the account, its gas deposit) is never signed by the agent; the owner does this directly`;
+}
+
 // A broadcast that threw may still have reached the network: the approval stays used, the claim is released.
-const failed = (e, extra = {}) => ({ status: 'failed', reason: String(e?.shortMessage || e?.message || e).split('\n')[0].replace(/^Error: /, ''), note: 'signing or broadcasting failed; check the explorer before retrying (a transaction may still have been sent)', ...extra });
+// The reason carries viem's short message and the node's details. wallet.js tags each error with `broadcast`:
+// 'not_sent' (failed while preparing or signing, or the node answered the broadcast with an error) or
+// 'maybe' (the broadcast request itself failed without an answer: the transaction may be on its way).
+export const broadcastReason = (e) => {
+  const first = (v) => String(v ?? '').split('\n')[0].replace(/^Error: /, '').trim();
+  const parts = [first(e?.shortMessage || e?.message || e), first(e?.details)].filter(Boolean);
+  return [...new Set(parts)].join(': ');
+};
+const failed = (e, extra = {}) => ({
+  status: 'failed', reason: broadcastReason(e), broadcast: e?.broadcast === 'not_sent' ? 'not_sent' : 'unknown',
+  note: e?.broadcast === 'not_sent' ? 'nothing was broadcast: the transaction was rejected before it was sent; fix the cause, then retry' : 'the broadcast request failed without an answer: a transaction may still have been sent; check the explorer before retrying',
+  ...extra,
+});
+// After a failed broadcast: a transaction that may have been sent is recorded (it may spend), otherwise the reservation is released.
+const settleFailed = (e, g, entry) => { if (e?.broadcast === 'not_sent') releaseClaim(g.claim); else record({ ...entry, grant: g.grant, claim: g.claim }); };
 
 // What the owner sees in the approval message: assets out / in, allowances granted, risk.
 const side = (sim, dir) => (sim?.asset_changes || []).filter((x) => x.direction === dir).map(({ amount, symbol, value_usd }) => ({ amount, symbol, value_usd }));
@@ -81,12 +106,14 @@ async function gate({ kind, params, summary, valueUsd, policy, verdict, approval
     needsHuman = true;
   }
   if (!needsHuman) return { ok: true };
-  const reasons = [...policy.reasons, ...(verdict === 'REVIEW' ? ['simulation raised warnings'] : [])];
+  const reasons = [...policy.reasons, ...(verdict === 'REVIEW' ? ['simulation raised warnings'] : [])]
+    .filter((r) => !/^within micro-payment allowance|^moves no priced value/.test(r)); // allow reasons are never park reasons
+  const repDown = reasons.some((r) => /reputation unavailable/.test(r));
   // swaps carry a grant scope (kyberswap:<chain>:<sellToken>): a grant made from this approval covers only that
   // x402 only: sessionHost lets the owner start a budget session for this merchant from the approval (Telegram)
   const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable, sessionHost: kind === 'x402' ? sessionHost : null });
   const notified = await notifyApproval({ ...a, details });
-  return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, notified_via: notified, next: `Ask the owner to approve (${howToApprove(a.id)}), then call this tool again with the same arguments and approval_id: "${a.id}". Do not retry without it.` } };
+  return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, notified_via: notified, next: `Ask the owner to approve (${howToApprove(a.id)}), then call this tool again with the same arguments and approval_id: "${a.id}". Do not retry without it.${repDown ? ' The reputation service was unavailable: alternatively retry in a minute without approval_id.' : ''}` } };
 }
 
 /** send_transaction: any call or transfer from the agent (EOA or smart account). */
@@ -95,17 +122,15 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const from = await agentAddress(chain);
   const params = { kind: 'tx', chain, to: lc(to), data: lc(data || '0x'), value: valueWei.toString() };
   // the agent's own account and the contracts that manage it: refused, never parked (only plain value to itself passes)
-  const [target, valueOk] = (await accountTargets(ctx, chain, from)).get(lc(to)) ?? [];
-  if (target && !(valueOk && params.data === '0x')) {
-    return { status: 'blocked', reason: `refused: the call targets ${target}. Account management (owners, upgrades, re-entering the account, its gas deposit) is never signed by the agent; the owner does this directly`, account_mode: accountMode };
-  }
+  const refusal = await accountRefusal(ctx, chain, from, to, params.data);
+  if (refusal) return { status: 'blocked', reason: refusal, account_mode: accountMode };
   const sim = await simulateTx(ctx, { chain, from, to, data, valueWei });
   // fail closed: a transaction that could not be simulated is never signed
   if (sim.status === 'unavailable') return { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { status: 'blocked', reason: sim.verdict, simulation: sim };
   // strict contract calls: calldata to a contract that is not allowlisted needs a human whatever its USD value
   // (enforced here as well, whatever the simulation context did); no spend grant covers it
-  const strict = contractCallCheck(chain, to, data);
+  const strict = await contractCallCheck(chain, to, data, { from, rpc: ctx.rpc });
   let policy = sim.policy;
   if (strict && policy.decision !== 'deny') {
     const { grant, coveredReasons, ...rest } = policy;
@@ -116,7 +141,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const g = await gate({ kind: 'tx', params, summary, valueUsd: sim.value_out_usd, policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable: params.data === '0x' });
   if (!g.ok) return { ...g.out, simulation: sim };
   let sent;
-  try { [sent] = await sendCalls(chain, [{ to, data, valueWei }]); } catch (e) { releaseClaim(g.claim); return failed(e, { approved_by: g.approvedBy ?? 'policy' }); }
+  try { [sent] = await sendCalls(chain, [{ to, data, valueWei }]); } catch (e) { settleFailed(e, g, { valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx on ${chain}: broadcast outcome unknown (${broadcastReason(e)})` }); return failed(e, { approved_by: g.approvedBy ?? 'policy' }); }
   // every executed transaction is recorded, $0 calls included (velocity), whoever approved it
   record({ valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx ${sent.hash || sent.user_op_hash} on ${chain}`, grant: g.grant, claim: g.claim });
   return { status: 'sent', ...sent, from, account_mode: accountMode, asset_changes: sim.asset_changes, value_usd: sim.value_out_usd, approved_by: g.approvedBy ?? 'policy' };
@@ -169,7 +194,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
     { to: tx.to, data: tx.data, valueWei: BigInt(tx.value) },
   ];
   let results;
-  try { results = await sendCalls(chain, calls); } catch (e) { releaseClaim(g.claim); return failed(e, { plan: fresh.plan, approved_by: g.approvedBy ?? 'policy' }); }
+  try { results = await sendCalls(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: q.value_in_usd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap on ${chain}: broadcast outcome unknown (${broadcastReason(e)})` }); return failed(e, { plan: fresh.plan, approved_by: g.approvedBy ?? 'policy' }); }
   const last = results.at(-1);
   // nothing was spent: give a reserved grant's room back
   if ((accountMode === 'eoa' && calls.length > 1 && results.length === 1) || last.onchain_status === 'reverted') releaseClaim(g.claim);
@@ -206,28 +231,34 @@ export async function readPaymentRequired(res) {
   return null;
 }
 /**
- * Redirects are never followed for x402: the policy (merchant, budget session) is decided on the requested URL,
- * so a redirect would let another host set the price and pay-to and receive the signed authorization. Requests
- * are made with redirect 'manual' (first request) or 'error' (paid request), and any 3xx, opaque redirect,
- * `redirected` response or response from another host than requested is refused here.
+ * Redirects are never followed for x402. Policy, grants, lists, budgets and budget sessions are decided on the
+ * requested URL, so a redirect (an open redirect on an allowed merchant, or an https -> http downgrade) would let
+ * a host nobody evaluated set the price and pay-to and receive the signed authorization. Requests are made with
+ * redirect 'manual' (quote and first request) or 'error' (paid request). Refused here: any 3xx, an opaque
+ * redirect, a response that says it was redirected, and a response whose host or protocol differs from the
+ * requested URL (a second guard for a fetch that followed anyway). The agent may call again with the final URL,
+ * which is then evaluated itself.
  * @returns {string|null} why the response may not be used
  */
 export function redirectProblem(url, res) {
   if ((res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect') return `merchant redirected to ${res.headers?.get?.('location') || '(no Location header)'}; call again with the final URL`;
-  if (res.redirected) return `the response was redirected${res.url ? ` to ${res.url}` : ''}; call again with the final URL`;
-  try {
-    if (res.url && new URL(res.url).host !== new URL(url).host) return `the response came from ${new URL(res.url).host}, not ${new URL(url).host} (redirected); call again with the final URL`;
-  } catch { /* an unparseable response URL: nothing to compare */ }
+  const want = new URL(url);
+  let got = null;
+  try { got = res.url ? new URL(res.url) : null; } catch { got = null; }
+  if (res.redirected || (got && (got.host !== want.host || got.protocol !== want.protocol))) return `merchant response came from ${res.url || 'another location'}, not ${want.origin}: redirects are not followed; call again with the final URL`;
   return null;
 }
-const supportedOption = (o) => o?.scheme === 'exact' && X402_NETWORKS[o.network] && lc(o.asset) === USDC[X402_NETWORKS[o.network]];
+const settleable = (o) => o?.scheme === 'exact' && X402_NETWORKS[o.network] && lc(o.asset) === USDC[X402_NETWORKS[o.network]];
+// a pay_to that is not a valid address (wrong length, bad EIP-55 checksum) can never be paid
+const supportedOption = (o) => Boolean(settleable(o) && isAddress(String(o.payTo ?? '')));
 const atomicAmount = (o) => o.amount ?? o.maxAmountRequired; // v2: amount, v1: maxAmountRequired
+
 
 /** x402_quote: request a URL and, if it answers 402, list its payment options and the policy decision. Never pays. */
 export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
   const res = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(12000) });
   const moved = redirectProblem(url, res);
-  if (moved) return { url, status: res.status, paywalled: false, error: moved };
+  if (moved) return { url, status: 'blocked', http_status: res.status, paywalled: false, reason: moved, error: moved };
   if (res.status !== 402) return { url, status: res.status, paywalled: false };
   const req = await readPaymentRequired(res);
   if (!req) return { url, status: 402, paywalled: true, x402_version: null, options: [], policy: null, error: 'the 402 response carried no readable payment requirements (neither a PAYMENT-REQUIRED header nor a JSON body with accepts)' };
@@ -253,6 +284,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   if (!req?.accepts?.length) return { status: 'blocked', reason: '402 response had no payment requirements' };
   const version = req.x402Version === 2 ? 2 : 1;
   const option = req.accepts.find(supportedOption);
+  if (!option && req.accepts.some(settleable)) return { status: 'blocked', reason: `the merchant's pay_to address is not a valid address (wrong length or bad checksum): ${req.accepts.filter(settleable).map((o) => String(o.payTo)).join(', ')}` };
   if (!option) return { status: 'blocked', reason: `no supported payment option (need scheme "exact", USDC on Base or Base Sepolia); offered: ${req.accepts.map((o) => `${o.scheme}/${o.network}`).join(', ')}` };
   const chain = X402_NETWORKS[option.network];
   const account = assertCanExecute(chain);
@@ -279,9 +311,12 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   const g = await gate({ kind: 'x402', params, summary: `Pay $${usd} USDC to ${merchant} for ${url}`, valueUsd: usd, policy, verdict: 'OK', approvalId, details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: [], warnings: [], risk: `x402 on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}` }, grantable: true, sessionHost: x402Host });
   if (!g.ok) return g.out;
 
+  // Anything that throws before the signed authorization leaves this process spent nothing: release the reservation.
+  let authorization, headers;
+  try {
   // EIP-3009 TransferWithAuthorization, domain read from the token contract itself
   const now = Math.floor(Date.now() / 1000);
-  const authorization = {
+  authorization = {
     from: account.address, to: option.payTo, value: atomic.toString(),
     validAfter: String(now - 30), validBefore: String(now + Math.min(300, Math.max(10, Number(option.maxTimeoutSeconds) || 60))), // never sign a long-lived authorization
     nonce: '0x' + randomBytes(32).toString('hex'),
@@ -294,21 +329,35 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
     message: { ...authorization, value: atomic, validAfter: BigInt(authorization.validAfter), validBefore: BigInt(authorization.validBefore) },
   }).catch((e) => { releaseClaim(g.claim); throw e; });
   const payload = { signature, authorization };
-  const headers = version === 2
+  headers = version === 2
     ? { 'PAYMENT-SIGNATURE': b64({ x402Version: 2, resource: req.resource, accepted: option, payload }) }
     : { 'X-PAYMENT': b64({ x402Version: 1, scheme: 'exact', network: option.network, payload }) };
+  } catch (e) {
+    releaseClaim(g.claim);
+    return { status: 'failed', reason: broadcastReason(e), note: 'the payment could not be signed; nothing was sent and the reservation was released' };
+  }
   // Once the signed authorization has left this process, the merchant can settle it until validBefore,
   // whatever it answers. So the spend is recorded whether or not the response looks paid: a merchant
   // that answers "failed" and settles anyway cannot make payments invisible to the limits.
   const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${note}`.trim(), grant: g.grant, session: g.session, claim: g.claim });
   let paid;
-  try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) { spent(`authorization sent, no response (valid until ${authorization.validBefore})`); throw e; }
+  // the paid request never follows a redirect: the signed authorization goes to the evaluated host only
+  const redirectedPaid = (why) => {
+    spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${authorization.validBefore}`);
+    return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, amount_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }) };
+  };
+  try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
+    // redirect: 'error' makes fetch throw on a 3xx: not followed, nothing went to the redirect target
+    if (/redirect/i.test(`${e?.message} ${e?.cause?.message ?? ''}`)) return redirectedPaid('merchant redirected the paid request; redirects are not followed');
+    spent(`authorization sent, no response (valid until ${authorization.validBefore})`); throw e;
+  }
+  const movedPaid = redirectProblem(url, paid);
+  if (movedPaid) return redirectedPaid(movedPaid);
   const receipt = unb64(paid.headers.get('payment-response') || paid.headers.get('x-payment-response') || '');
-  const paidMoved = redirectProblem(url, paid); // a fetch that ignored redirect: 'error'
-  const ok = !paidMoved && paid.ok && (receipt ? receipt.success !== false : true);
+  const ok = paid.ok && (receipt ? receipt.success !== false : true);
   spent(ok ? receipt?.transaction || '' : `unconfirmed: HTTP ${paid.status}, authorization valid until ${authorization.validBefore}`);
   return {
-    status: ok ? 'paid' : 'payment_failed', ...(paidMoved && { reason: paidMoved }), http_status: paid.status, amount_usd: usd, network: chain, pay_to: option.payTo,
+    status: ok ? 'paid' : 'payment_failed', http_status: paid.status, amount_usd: usd, network: chain, pay_to: option.payTo,
     receipt, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), content_type: paid.headers.get('content-type'), body: (await paid.text()).slice(0, 4000),
   };
 }
