@@ -14,16 +14,26 @@ import { createWalletClient, createPublicClient, http } from 'viem';
 import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
 import { createBundlerClient, createPaymasterClient, toCoinbaseSmartAccount } from 'viem/account-abstraction';
 import { CHAINS } from './data.js';
+import { configErrors } from './config.js';
 
 const env = process.env;
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 export const keyFile = env.LEEWAY_AGENT_KEY_FILE || path.join(os.homedir(), '.leeway-mcp', 'agent-key.json');
 export const accountMode = (env.LEEWAY_ACCOUNT || 'eoa').toLowerCase() === 'smart' ? 'smart' : 'eoa';
 
+// LEEWAY_EXECUTION: `on` (or true / 1 / yes, unset or empty) or `off` (or false / 0 / no, as an MCP Bundle boolean
+// toggle sends). Any other word (disabled, none, nope…) is a configuration error, and execution stays off.
+function executionSwitch() {
+  const v = String(env.LEEWAY_EXECUTION ?? '').trim().toLowerCase();
+  if (['', 'on', 'true', '1', 'yes'].includes(v)) return true;
+  if (['off', 'false', '0', 'no'].includes(v)) return false;
+  configErrors.push(`LEEWAY_EXECUTION="${env.LEEWAY_EXECUTION}" is invalid: expected on or off (also true / 1 / yes, false / 0 / no)`);
+  return false;
+}
+
 // Execution is opt-in per chain. Default: Base Sepolia testnet only. Mainnet needs an explicit list.
 export const execution = {
-  // `off` (or `false`/`0`/`no`, as an MCP Bundle boolean toggle sends) disables every signing tool.
-  enabled: !['off', 'false', '0', 'no'].includes(String(env.LEEWAY_EXECUTION ?? 'on').trim().toLowerCase()),
+  enabled: executionSwitch(),
   chains: list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => CHAINS[c]),
 };
 

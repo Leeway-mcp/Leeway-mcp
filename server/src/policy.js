@@ -7,25 +7,29 @@ import { createHash, randomBytes } from 'node:crypto';
 import { domainToASCII } from 'node:url';
 import { CHAINS } from './data.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
-import { numEnv, configErrors } from './config.js';
+import { numEnv, configErrors, normCounterparty } from './config.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
-/**
- * Canonical counterparty: lower case, no trailing dots, no port. "API.Shop.:8443" and "api.shop" are the
- * same merchant for budgets, lists, grants and the ledger. 0x addresses and grant scopes pass unchanged.
- */
-export const normCounterparty = (v) => {
-  const s = String(v ?? '').trim().toLowerCase();
-  if (/^0x[0-9a-f]{40}$/.test(s) || s.startsWith('kyberswap:')) return s;
-  return s.replace(/:\d{1,5}$/, '').replace(/\.+$/, '');
-};
+// Canonical counterparty (lower case, no trailing dots, no port): see config.js.
+export { normCounterparty };
 const list = (v) => (v ? v.split(',').map((s) => normCounterparty(s)).filter(Boolean) : []);
-// "api.example.com=5,0xabc...=20" -> { 'api.example.com': 5, '0xabc...': 20 }
-const budgets = (v) => Object.fromEntries((v ? v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean) : []).map((p) => {
-  const i = p.lastIndexOf('=');
-  return [normCounterparty(p.slice(0, i)), i > 0 ? Number(p.slice(i + 1)) : NaN];
-}).filter(([k, n]) => k && Number.isFinite(n) && n >= 0));
+// "api.example.com=5,0xabc...=20" -> { 'api.example.com': 5, '0xabc...': 20 }. Names are normalised, and a name
+// given twice (or in two spellings: case, trailing dot, port) keeps the LOWEST budget. A malformed entry is a
+// configuration error (the server refuses to start), never silently dropped.
+function budgets(v) {
+  const out = Object.create(null);
+  for (const p of String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
+    const i = p.lastIndexOf('='), name = i > 0 ? normCounterparty(p.slice(0, i)) : '', raw = i > 0 ? p.slice(i + 1).trim() : '';
+    if (!name || /[\s=]/.test(name) || !/^[+]?(\d+(\.\d*)?|\.\d+)$/.test(raw)) {
+      configErrors.push(`LEEWAY_COUNTERPARTY_LIMITS entry "${p}" is invalid: expected <merchant host or 0x address>=<USD>`);
+      continue;
+    }
+    const n = Number(raw);
+    out[name] = name in out ? Math.min(out[name], n) : n;
+  }
+  return out; // no prototype: a counterparty named "constructor" has no budget unless one is set
+}
 
 // Numeric limits are validated (config.js): an invalid value refuses to start the server, and falls back to
 // the most restrictive value (0) for any code that imports this module directly.
@@ -97,8 +101,12 @@ function withLock(fn, lock = logFile + '.lock') {
 // Ledger cache: every line is parsed once. Later calls read only the bytes appended since (by this
 // or another process), so evaluate() costs O(new lines). A shrunk file, a changed mtime at the same
 // size or a changed last line means the file was rewritten: start over. verifyLedger() always reads it all.
+// File clocks can be coarse (NTFS updates the write time on a timer tick, FAT keeps 2 s): two writes within one
+// tick get the same mtime, so a same-size in-place edit (or its restore) would look unchanged. While the last
+// write seen is that recent ("unsettled"), the bytes already ingested are compared with their running digest.
+const SETTLE_MS = 2000;
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), ended: new Set(), consumed: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), ended: new Set(), consumed: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
 // verifyLedger() per payment. `mark` is the highest entry this process has seen; when the file is rewritten,
 // the re-read must still contain that entry with the same hash, or the ledger went backwards (truncated or
@@ -119,6 +127,8 @@ function ingest(c, line) {
   if (e?.kind === 'approval_used' && typeof e.approval === 'string') { c.consumed.add(e.approval); c.valid++; c.last = e; return; }
   // an ended budget session (see endSession): not a spend; the session stays ended whatever sessions.json says
   if (e?.kind === 'session_ended' && typeof e.session === 'string') { c.ended.add(e.session); endedSeen.add(e.session); c.valid++; c.last = e; return; }
+  // a started budget session (see createSession): not a spend
+  if (e?.kind === 'session_started' && typeof e.session === 'string') { c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number') return;
   c.valid++; c.last = e;
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
@@ -134,7 +144,12 @@ function sync() {
     if (cache && cache.size) {
       const tail = Buffer.from(cache.lastLine + '\n');
       const moved = st.size < cache.size || (st.size === cache.size && st.mtimeMs !== cache.mtimeMs);
-      if (moved || !readAt(fd, cache.size - tail.length, tail.length).equals(tail)) cache = null;
+      let rewritten = moved || !readAt(fd, cache.size - tail.length, tail.length).equals(tail);
+      // same mtime as a write seen within one clock tick: compare what was ingested, byte for byte (by digest)
+      if (!rewritten && cache.unsettled && st.mtimeMs === cache.mtimeMs) {
+        rewritten = createHash('sha256').update(readAt(fd, 0, cache.size)).digest('hex') !== cache.digest.copy().digest('hex');
+      }
+      if (rewritten) cache = null;
     }
     const fresh = !cache;
     cache ??= emptyCache();
@@ -142,10 +157,13 @@ function sync() {
       const buf = readAt(fd, cache.size, st.size - cache.size);
       const end = buf.lastIndexOf(0x0a) + 1; // complete lines only; a half-written line waits
       for (const s of buf.subarray(0, end).toString('utf8').split('\n')) if (s.trim()) ingest(cache, s);
+      cache.digest.update(buf.subarray(0, end));
       cache.size += end;
       cache.tail = readAt(fd, Math.max(0, cache.size - 64), Math.min(64, cache.size));
     }
     cache.mtimeMs = st.mtimeMs;
+    cache.unsettled = !(Date.now() - st.mtimeMs >= SETTLE_MS); // a clock behind the file's counts as recent
+
     // a re-read (the file was rewritten) that lost the highest entry seen so far, or changed it: went backwards
     if (fresh && mark && !rewoundHere && (cache.lines < mark.seq || cache.hashAtMark !== mark.hash)) {
       rewoundHere = `the ledger went backwards: entry ${mark.seq} (${String(mark.hash).slice(0, 12)}…) seen by this process is ${cache.lines < mark.seq ? `gone (${cache.lines} entries now)` : 'different now'}`;
@@ -184,20 +202,45 @@ export function ledgerRewind() {
   const c = readLog();
   if (rewoundHere) return { rewound: true, detail: rewoundHere };
   const m = readMark();
-  if (!m) return { rewound: false };
+  // every append writes the marker, and the first start after the upgrade writes it for an older ledger (see
+  // initHeadMarker): a ledger with entries and no marker was rebuilt, or the marker was removed
+  if (!m) {
+    if (c.lines) return { rewound: true, detail: `the ledger has ${c.lines} entries but no head marker (ledger.head.json is missing)` };
+    // every session start is recorded in the ledger: sessions without any ledger entry mean the ledger was emptied
+    const n = readSessions().length;
+    return n ? { rewound: true, detail: `sessions.json lists ${n} budget session(s), but the ledger is empty and has no head marker` } : { rewound: false };
+  }
   if (c.lines < m.seq) return { rewound: true, detail: `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)` };
   let e = null;
-  try { e = JSON.parse(readLines()[m.seq - 1]); } catch { /* reported below */ }
+  try { e = JSON.parse(c.lines === m.seq ? c.lastLine : readLines()[m.seq - 1]); } catch { /* reported below */ }
   return e?.hash === m.hash ? { rewound: false } : { rewound: true, detail: `entry ${m.seq} of the ledger is not the one written earlier (ledger.head.json names ${m.hash.slice(0, 12)}…)` };
 }
-// Cheap check for the payment path: incremental chain state, this process's memory, and the head marker.
+// The payment path: incremental chain state, this process's memory, and the head marker, checked like
+// ledgerRewind (the entry at the marker's seq must carry the marker's hash, whether or not entries follow it).
+// The marker normally names the last entry, so the common case reads nothing beyond the cache.
 function sessionLedgerOk(c) {
   if (!c.chainOk || rewoundHere) return false;
-  const m = readMark();
-  if (!m) return true;
-  if (c.lines < m.seq) return false;
-  if (c.lines === m.seq) { try { return JSON.parse(c.lastLine).hash === m.hash; } catch { return false; } }
-  return true;
+  return !ledgerRewind().rewound;
+}
+
+// First start after the upgrade: a ledger written before head markers existed has entries and no marker. The marker
+// is written once, at start-up, when the chain verifies and nothing in the ledger or sessions.json comes from a
+// version that writes markers (no budget session exists, none is recorded). Otherwise a missing marker stays a
+// rewind (ledgerRewind): deleting it while the server is stopped does not re-arm a rebuilt ledger.
+function initHeadMarker() {
+  try {
+    if (readMark() || fs.existsSync(headFile)) return;
+    const lines = readLines();
+    if (!lines.length || readSessions().length) return;
+    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended'; } catch { return true; } })) return;
+    withLock(() => {
+      if (readMark() || fs.existsSync(headFile)) return;
+      const v = verifyLedger();
+      if (!v.ok || !v.entries) return;
+      const last = JSON.parse(readLines()[v.entries - 1]);
+      fs.writeFileSync(headFile, JSON.stringify({ seq: v.entries, hash: v.head, at: last.at, init: 'first start with head markers' }));
+    });
+  } catch { /* best effort: without a marker, sessions stay off and doctor says why */ }
 }
 function append({ at, valueUsd, counterparty, memo, grant, session }) {
   return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }) });
@@ -267,7 +310,7 @@ function stateAt(c, now, claims = readClaims()) {
  * id and `coveredReasons` what it waived.
  * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[], remainingTodayUsd: number, counterparty: string, lastHour: {transactions: number, microPayments: number}, grantScope?: string, grant?: string, coveredReasons?: string[]}}
  */
-export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], x402Host = '', now = Date.now() }) {
+export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], x402 = false, x402Host = '', sessions = true, now = Date.now() }) {
   const c = readLog();
   const l = stateAt(c, now);
   const remaining = Math.max(0, policy.dailyLimitUsd - l.spentUsd);
@@ -309,20 +352,24 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
   if (reputationUnavailable) ask('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute');
   if (decision === 'allow' && !reasons.length) reasons.push('within all limits');
   const scope = String(grantScope || '').toLowerCase();
-  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(scope && { grantScope: scope }) };
   // Budget sessions cover x402 payments only: the executor passes x402Host (sessionHostOf the paid URL) from
   // payX402 / x402_quote and nowhere else. A session never overrides a deny, never waives a velocity limit
   // or unknown reputation, and must name this exact host (or a wildcard suffix of it).
   const host = typeof x402Host === 'string' ? x402Host : '';
+  const isX402 = x402 === true || Boolean(host);
+  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }) };
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
   // to a session. A ledger that fails its chain or went backwards stops every session.
-  if (host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && valueUsd > 0 && sessionLedgerOk(c)) {
+  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && valueUsd > 0 && sessionLedgerOk(c)) {
     const s = matchSession(c, host, valueUsd, now);
-    if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} ($${s.remainingUsd.toFixed(2)} of $${s.maxUsdTotal} left, max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, x402Host: host, ...base };
+    if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} ($${s.remainingUsd.toFixed(2)} of $${s.maxUsdTotal} left, max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, ...base };
   }
-  // deny is sticky above, so needs_approval here only ever carries approval-type reasons
-  // (per-tx limit, daily budget, owner approval, velocity, counterparty budget): those a grant may waive
-  const g = decision === 'needs_approval' && grants && !reputationUnavailable && who && valueUsd > 0 ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now) : null;
+  // deny is sticky above, so needs_approval here only ever carries approval-type reasons (per-tx limit, daily
+  // budget, owner approval, counterparty budget): those a grant may waive. A velocity limit is never waived.
+  // An x402 payment matches a grant only when its URL's canonical key (sessionHostOf: https, no credentials, no
+  // trailing dot, default port) IS the grant's host: http, another port or userinfo never borrow a host's grant.
+  const x402Ok = !isX402 || (host !== '' && host === who);
+  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && x402Ok && who && valueUsd > 0 ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now) : null;
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
   return { decision, reasons, ...base };
 }
@@ -491,7 +538,8 @@ export function reserveSpend(prior, valueUsd, now = Date.now()) {
     // a session is used only if `prior` was covered by one, and only while the ledger's chain holds and it did
     // not go backwards (checked incrementally in evaluate, see sessionLedgerOk): editing or deleting session
     // spends or a session_ended entry stops every session instead of freeing budget
-    const p = evaluate({ ...args, x402Host: prior?.session ? prior.x402Host || '' : '' });
+    // an x402 spend is re-evaluated as one (its canonical host decides whether a grant may cover it)
+    const p = evaluate({ ...args, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', sessions: Boolean(prior?.session) });
     if (p.decision !== 'allow') return { policy: p };
     const claims = readClaims();
     const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), usd: Number(valueUsd), who: p.counterparty, at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
@@ -574,8 +622,9 @@ const LOOPBACK = (h) => h === 'localhost' || /^127(\.\d{1,3}){3}$/.test(h);
 // Public Suffix List (ICANN + private sections), vendored and pinned: src/public_suffix_list.dat, refreshed
 // only by scripts/update-psl.mjs. A wildcard on a public suffix, or on a name above one (amazonaws.com sits above
 // s3.amazonaws.com), would cover hosts that belong to strangers. Missing or unreadable list: no wildcard at all.
+const PSL_LOCAL = ['modal.run', 'gradio.live', 'loca.lt', 'localtunnel.me', 'serveo.net', 'pinggy.link', 'lhr.life', 'glitch.me'];
 const PSL = (() => {
-  const out = { version: null, count: 0, private: false, rules: new Set(), wild: new Set(), except: new Set(), above: new Set() };
+  const out = { version: null, count: 0, local: 0, private: false, rules: new Set(), wild: new Set(), except: new Set(), above: new Set() };
   try {
     const text = fs.readFileSync(new URL('./public_suffix_list.dat', import.meta.url), 'utf8');
     for (const raw of text.split('\n')) {
@@ -592,12 +641,19 @@ const PSL = (() => {
       for (let k = wc ? 0 : 1; k < labels.length; k++) out.above.add(labels.slice(k).join('.'));
     }
     out.version = /^\/\/ VERSION: (\S+)/m.exec(text)?.[1] ?? null;
+    // Local supplement: shared hosts that hand out subdomains to anyone but are not on the upstream list (checked
+    // against the 2026-12-03 list). Treated like private-section rules; only ever refuses more wildcards.
+    for (const s of PSL_LOCAL) {
+      out.rules.add(s); out.local++;
+      const labels = s.split('.');
+      for (let k = 1; k < labels.length; k++) out.above.add(labels.slice(k).join('.'));
+    }
   } catch { /* fail closed below */ }
   return out;
 })();
 const isPublicSuffix = (h) => !PSL.except.has(h) && (!h.includes('.') || PSL.rules.has(h) || PSL.wild.has(h.slice(h.indexOf('.') + 1)));
 /** Version and size of the vendored Public Suffix List. */
-export const publicSuffixList = () => ({ version: PSL.version, rules: PSL.count, private: PSL.private });
+export const publicSuffixList = () => ({ version: PSL.version, rules: PSL.count, private: PSL.private, local: PSL.local });
 const SESSION_MAX_MERCHANTS = 20;
 const SESSION_MAX_PAYMENTS = 100000;
 
@@ -751,6 +807,13 @@ export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxP
   const proof = proofFor(signer, sessionPayload(s));
   if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: sessions must be signed with it (run `leeway-mcp session start ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
   if (proof) s.proof = proof;
+  // recorded in the ledger first (kind session_started, not a spend): a ledger that has sessions always has entries
+  // and a head marker, so emptying it and removing the marker is seen as a rewind too (ledgerRewind)
+  withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(t).toISOString();
+    appendEntry({ at, day: dayOf(at), kind: 'session_started', session: s.id });
+  });
   withLock(() => writeSessions([...readSessions().filter((x) => !(t - Date.parse(x.expiresAt) >= 7 * 24 * HOUR_MS)), s]), sessionsFile + '.lock');
   return sessionView(s, readLog(), now);
 }
@@ -788,5 +851,25 @@ export function listSessions({ now = Date.now(), sinceHours = 24 } = {}) {
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
 
+/**
+ * Sessions whose end the ledger and sessions.json disagree on, for `doctor`: the ledger records session_ended but
+ * the file lost endedAt (edited to revive it: a running server keeps it ended, a fresh one too while that ledger
+ * entry exists), or the file says ended without a ledger entry (the entry was removed). endedAt is not part of
+ * what the owner signs, so the two records are compared instead.
+ * @returns {{id: string, problem: string}[]}
+ */
+export function sessionEndMismatches() {
+  const c = readLog();
+  const out = [];
+  for (const s of readSessions()) {
+    if (typeof s.id !== 'string') continue;
+    if (c.ended.has(s.id) && !s.endedAt) out.push({ id: s.id, problem: 'the ledger records it as ended, but sessions.json has no endedAt (the file was edited)' });
+    else if (s.endedAt && !c.ended.has(s.id)) out.push({ id: s.id, problem: `sessions.json says it ended at ${s.endedAt}, but the ledger has no session_ended entry for it (the ledger was rebuilt)` });
+  }
+  return out;
+}
+
 /** Paths of the state files, for `doctor`. */
 export const stateFiles = { ledgerLog: logFile, grantsFile, sessionsFile, ledgerHead: headFile };
+
+initHeadMarker();

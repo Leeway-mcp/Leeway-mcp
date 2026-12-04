@@ -66,7 +66,7 @@ check('zero allowance: nothing_to_revoke, nothing signed', none.status === 'noth
 const granted = { ...ctx, rpc: (chain, method, params) => (method === 'eth_call' && params[0]?.data?.startsWith('0xdd62ed3e') ? Promise.resolve('0x' + 'f'.repeat(64)) : ctx.rpc(chain, method, params)) };
 const asking = { ...granted, evaluate: (a) => ({ ...ctx.evaluate(a), decision: 'needs_approval', reasons: ['owner requires approval for every signing action'] }) };
 const pend = await attempt(revokeAllowance(asking, { chain: 'base-sepolia', token: USDC_SEPOLIA, spender: SPENDER }));
-check('revoke is simulated and parks as pending_approval when policy asks', pend.status === 'pending_approval' && /^[0-9A-F]{6}$/.test(pend.approval_id) && pend.simulation?.status === 'success' && !pend.hash && /signing action/.test(pend.note || ''), pend.error || `id ${pend.approval_id} · ${pend.simulation?.method} · prev ${pend.revoke?.previous_allowance}`);
+check('revoke is simulated and parks as pending_approval when policy asks', pend.status === 'pending_approval' && /^[0-9A-F]{16}$/.test(pend.approval_id) && pend.simulation?.status === 'success' && !pend.hash && /signing action/.test(pend.note || ''), pend.error || `id ${pend.approval_id} · ${pend.simulation?.method} · prev ${pend.revoke?.previous_allowance}`);
 if (pend.approval_id) {
   decide(pend.approval_id, 'approve', 'test');
   const other = await attempt(revokeAllowance(asking, { chain: 'base-sepolia', token: USDC_SEPOLIA, spender: '0x4444444444444444444444444444444444444444', approvalId: pend.approval_id }));

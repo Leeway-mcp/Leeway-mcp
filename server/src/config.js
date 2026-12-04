@@ -31,3 +31,14 @@ export function readNumEnv(name, def, { min = 0, max = Number.MAX_SAFE_INTEGER, 
   }
   return { value: n, error: null };
 }
+
+/**
+ * Canonical counterparty: lower case, no trailing dots, no port. "API.Shop.:8443" and "api.shop" are the
+ * same merchant for budgets, lists, grants and the ledger. 0x addresses and grant scopes pass unchanged.
+ * Pure (no environment): the config-file merge (configfile.js) uses it before any other module loads.
+ */
+export const normCounterparty = (v) => {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (/^0x[0-9a-f]{40}$/.test(s) || s.startsWith('kyberswap:')) return s;
+  return s.replace(/:\d{1,5}$/, '').replace(/\.+$/, '');
+};

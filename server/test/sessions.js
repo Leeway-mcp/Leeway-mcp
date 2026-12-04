@@ -172,7 +172,7 @@ endAll();
 const sPar = createSession({ merchants: [LOCAL], budgetUsd: 0.2, perPaymentUsd: 0.05, hours: 1 });
 const par = await Promise.all(Array.from({ length: 8 }, () => pay(cents(0.05))));
 const parPaid = par.filter((r) => r.status === 'paid' && r.session === sPar.id).length;
-const spentPar = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.session === sPar.id).reduce((a, e) => a + e.valueUsd, 0);
+const spentPar = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.session === sPar.id && typeof e.valueUsd === 'number').reduce((a, e) => a + e.valueUsd, 0);
 check('8 parallel payments against a $0.20 session: exactly 4 pass, the rest ask', parPaid === 4 && par.filter((r) => r.status === 'pending_approval').length === 4, par.map((r) => r.status).join(','));
 check('the session never overspends', Math.abs(spentPar - 0.2) < 1e-9, `$${spentPar}`);
 endAll();
@@ -203,7 +203,7 @@ const runRacer = (sid, usd, startAt) => new Promise((ok, bad) => {
 const sRace = createSession({ merchants: [LOCAL], budgetUsd: 1, perPaymentUsd: 0.15, hours: 1 });
 const t0 = Date.now() + 1500;
 const races = await Promise.all([runRacer(sRace.id, 0.15, t0), runRacer(sRace.id, 0.15, t0)]);
-const raceSpent = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.session === sRace.id).reduce((a, e) => a + e.valueUsd, 0);
+const raceSpent = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.session === sRace.id && typeof e.valueUsd === 'number').reduce((a, e) => a + e.valueUsd, 0);
 check('two processes racing for one $1 session never exceed it', raceSpent <= 1 + 1e-9, `$${raceSpent.toFixed(2)} · ${races.map((r) => `${r.spends}/${r.refused}`).join(' vs ')}`);
 check('the session is used as far as it goes: 6 x $0.15', races.reduce((a, r) => a + r.spends, 0) === 6 && Math.abs(raceSpent - 0.9) < 1e-9);
 check('no claim left behind, ledger one valid chain', listSessions().find((x) => x.id === sRace.id)?.inFlight === 0 && verifyLedger().ok);
@@ -218,7 +218,7 @@ check('x402 approval offers "Approve + start a $X session"', Boolean(ssBtn) && /
 const txA = createApproval({ kind: 'tx', params: { n: 1 }, summary: 'transfer', valueUsd: 0.06, reasons: ['x'], counterparty: '0x1111111111111111111111111111111111111111', grantable: true, sessionHost: LOCAL });
 check('no session button (or session) for a transaction approval', !approvalButtons(getApproval(txA.id)).flat().some((b) => b.callback_data.startsWith('ss:')) && /No session is offered/.test(handleCallback({ message: { chat: { id: 4242 } }, data: `ss:${txA.id}`, from: { username: 'owner' } })) && getApproval(txA.id).status === 'pending');
 check('a press from another chat is refused', handleCallback({ message: { chat: { id: 999 } }, data: `ss:${tgA.id}`, from: { username: 'x' } }) === 'Not authorised');
-check('the session button binds the offer it showed (hash in callback_data)', /^ss:[0-9A-F]{6}:[0-9a-f]{16}$/.test(ssBtn?.callback_data ?? ''), ssBtn?.callback_data);
+check('the session button binds the offer it showed (hash in callback_data)', /^ss:[0-9A-F]{16}:[0-9a-f]{16}$/.test(ssBtn?.callback_data ?? ''), ssBtn?.callback_data);
 check('a session press without the offer hash is refused', /No session is offered/.test(handleCallback({ message: { chat: { id: 4242 } }, data: `ss:${tgA.id}`, from: { username: 'owner' } })) && getApproval(tgA.id).status === 'pending');
 const note = handleCallback({ message: { chat: { id: 4242 } }, data: ssBtn.callback_data, from: { username: 'owner' } });
 const tgS = listSessions().find((x) => x.status === 'active');

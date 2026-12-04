@@ -9,7 +9,10 @@
 //     setApprovalForAll(operator, false) / revokeOperator(operator) while that operator is approved on-chain
 //   - calls to contracts listed in LEEWAY_CONTRACT_ALLOWLIST ("0xabc…" for every chain, "base:0xabc…" for one).
 //     Allowlisting a contract means trusting ALL calldata sent to it, except allowance, operator and
-//     authority changes (ownership, admin, roles, upgrades, owners, modules), which always need a human.
+//     authority changes (ownership, admin, roles, upgrades, owners, modules, guards), which always need a human.
+//     Allowlisting a Safe or smart account does NOT exempt its authority changes: wrappers and batches are
+//     unwrapped, any delegatecall (except to Safe's MultiSendCallOnly, whose entries are checked) counts as one,
+//     and owner / threshold / module / guard events from any touched contract count too (onchain.js approvalCalls).
 // The pinned KyberSwap router is NOT exempt here: only the swap route execute_swap builds and re-checks itself
 // is sent to it automatically. LEEWAY_STRICT_CONTRACT_CALLS=off restores the pre-0.7.4 behaviour: unsafe.
 import { TOKENS, isRevokeCall } from './onchain.js';

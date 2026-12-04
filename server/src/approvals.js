@@ -68,20 +68,50 @@ const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1
 // `sessionHost` (x402 only: the exact merchant host of the paid URL, see policy.js sessionHostOf) lets the owner
 // start a budget session for that merchant from the approval;
 // they come from the executor, never from agent input.
+// x402 approvals never offer a spend grant: the owner gets the budget-session button instead (telegram.js).
+// Ids: 8 random bytes (16 hex characters), drawn under the store lock and drawn again if the id is already stored
+// or recorded as used in the ledger, so a decision can never land on another request. Pending requests created
+// before 0.7.5 keep their 3-byte ids (LEGACY_ID) until they expire.
+const ID_BYTES = 8;
+export const APPROVAL_ID_RE = /^([0-9A-F]{16}|[0-9A-F]{6})$/i;
+export const LEGACY_ID = /^[0-9A-F]{6}$/i;
 export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null }) {
-  const id = crypto.randomBytes(3).toString('hex').toUpperCase();
   const now = Date.now();
-  const a = { id, kind, summary, valueUsd, reasons, counterparty, ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
+  const a = { id: null, kind, summary, valueUsd, reasons, counterparty, ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
   locked(() => {
     const db = read();
+    const taken = new Set(db.items.map((x) => String(x?.id).toUpperCase()));
+    for (let i = 0; ; i++) {
+      const id = crypto.randomBytes(ID_BYTES).toString('hex').toUpperCase();
+      if (!taken.has(id) && !approvalUsedInLedger(id)) { a.id = id; break; }
+      if (i >= 16) throw new Error('could not draw an unused approval id');
+    }
     db.items = [...db.items.map(refresh).filter((x) => now - Date.parse(x.createdAt) < 7 * 864e5), a];
     write(db);
   });
   return pub(a);
 }
 
+// The one stored approval with this id. Two items sharing an id (a hand-edited file) are never acted on.
+function only(items, id) {
+  const key = String(id).toUpperCase();
+  const all = items.filter((x) => x?.id === key);
+  if (all.length > 1) return { a: null, error: `approval ${key} is ambiguous: ${all.length} stored requests share this id; check ${file}` };
+  return { a: all[0] ?? null, error: null };
+}
+
+/**
+ * Short tag bound to an approval's exact parameters (its paramsHash), for Telegram callback data: a press is only
+ * accepted for the request the message was built from. `extra` binds what the button offered (a grant amount).
+ */
+const tagOf = (a, op, extra = '') => crypto.createHash('sha256').update(JSON.stringify(['leeway-callback', String(op), a.id, a.paramsHash, String(extra)])).digest('hex').slice(0, 12);
+export function callbackTag(id, op, extra = '') {
+  const { a } = only(read().items, id);
+  return a ? tagOf(a, op, extra) : null;
+}
+
 export function getApproval(id) {
-  const a = read().items.find((x) => x.id === String(id).toUpperCase());
+  const { a } = only(read().items, id);
   return a ? pub(refresh(a), approvalUsedInLedger(a.id)) : null;
 }
 
@@ -94,11 +124,14 @@ export function listApprovals() {
  * unlocked owner private key (CLI on a terminal) or 'telegram' (callback from the owner chat). Without
  * an owner key it is optional. Denying never needs a signature.
  */
-export function decide(id, decision, by = 'owner', { signer = null } = {}) {
+export function decide(id, decision, by = 'owner', { signer = null, tag = null } = {}) {
   return locked(() => {
     const db = read();
-    const a = db.items.find((x) => x.id === String(id).toUpperCase());
+    const { a, error } = only(db.items, id);
+    if (error) throw new Error(error);
     if (!a) throw new Error(`no approval with id ${id}`);
+    // a Telegram press: the tag in its callback data must match this stored request (checked under the lock)
+    if (tag && tagOf(a, tag.op, tag.extra) !== tag.value) throw new Error(`this button does not match approval ${a.id} any more: nothing was decided`);
     refresh(a);
     if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
     const now = Date.now();
@@ -122,7 +155,8 @@ const usedHere = new Set();
 export function consume(id, params) {
   return locked(() => {
     const db = read();
-    const a = db.items.find((x) => x.id === String(id).toUpperCase());
+    const { a, error } = only(db.items, id);
+    if (error) return error;
     if (!a) return `no approval with id ${id}`;
     refresh(a);
     if (a.used || usedHere.has(a.id)) return `approval ${a.id} was already used`;
@@ -146,7 +180,7 @@ export function consume(id, params) {
 export function setMeta(id, meta) {
   locked(() => {
     const db = read();
-    const a = db.items.find((x) => x.id === id);
+    const { a } = only(db.items, id);
     if (a) { Object.assign(a, meta); write(db); }
   });
 }

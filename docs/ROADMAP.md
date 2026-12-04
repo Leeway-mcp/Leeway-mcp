@@ -34,7 +34,7 @@ Goal: fewer taps for the owner without giving up control. Live on npm as `leeway
 | Area | What | Status |
 |---|---|---|
 | Spend grants | Time-boxed, scoped grants: the owner approves once "up to $X to counterparty Y for N hours"; matching spends pass without a new prompt, everything else still asks. Grants never override a deny, never cover tokenized-stock buys, are revocable and recorded in the ledger | ✅ |
-| Approval UX | The Telegram approval message carries the simulation summary (what leaves, what arrives, risk) and offers Approve once / Approve + 1h grant / Deny | ✅ |
+| Approval UX | The Telegram approval message carries the simulation summary (what leaves, what arrives, risk) and offers Approve once / Approve + $X grant (x402: start a budget session) / Deny | ✅ |
 | Ledger performance | Evaluation keeps an in-memory index and reads only what was appended since the last call | ✅ |
 | Owner console | `leeway-mcp doctor` (config, RPC, approval channel, ledger integrity) and a read-only local dashboard on the HTTP transport, protected by the owner token | ✅ |
 

@@ -234,7 +234,7 @@ export function createServer({ tools = activeTools.tools } = {}) {
 /* ---------------- execution (phase 3): the only tools that can move funds ---------------- */
 const WRITE = { readOnlyHint: false, destructiveHint: true, openWorldHint: true };
 const ExecChain = z.enum(data.CHAIN_NAMES).default('base-sepolia');
-const ApprovalId = z.string().regex(/^[0-9A-Fa-f]{6}$/).optional().describe('Id of an approval the owner granted for exactly these arguments');
+const ApprovalId = z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/).optional().describe('Id of an approval the owner granted for exactly these arguments');
 const Decimal = z.string().regex(/^\d+(\.\d+)?$/, 'must be a decimal number');
 
 /* ---------------- Equity Rails (phase 4, read-only) ---------------- */
@@ -366,7 +366,7 @@ function registerExecutionTools(server) {
   server.registerTool('approval_status', {
     title: 'Approval status',
     description: 'Status of an approval request: pending, approved, denied or expired. Agents cannot approve; only the owner can (Telegram, CLI or admin endpoint).',
-    inputSchema: { approval_id: z.string().regex(/^[0-9A-Fa-f]{6}$/) },
+    inputSchema: { approval_id: z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/) },
     annotations: { readOnlyHint: true },
   }, safe(({ approval_id }) => getApproval(approval_id) ?? { error: `no approval with id ${approval_id}` }));
 

@@ -16,7 +16,34 @@ import { loaded as configLoaded } from './configfile.js';
 import { strictContractCalls, contractAllowlist } from './contracts.js';
 
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
-const mask = (s) => (s ? `${String(s).slice(0, 4)}…` : '(unset)');
+// A token shorter than 16 characters is masked entirely: four characters of a short secret are too much of it.
+const mask = (s) => (!s ? '(unset)' : String(s).length < 16 ? '(set, hidden)' : `${String(s).slice(0, 4)}…`);
+
+/* ---------------- failed owner-token attempts ---------------- */
+// The admin endpoint and the dashboard share one throttle: after FAIL_MAX failed attempts from an address within
+// FAIL_WINDOW_MS, every owner request from it gets 429 (even with the right token) until the window has passed; past
+// FAIL_GLOBAL failures from all addresses together, every address waits. Guessing a token stays impractical even
+// for short ones (which the server refuses at start anyway).
+const FAIL_MAX = 10, FAIL_GLOBAL = 100, FAIL_WINDOW_MS = 15 * 60_000;
+const failures = new Map(); // address -> timestamps of failed attempts
+const failuresAll = [];
+const prune = (xs, now) => { while (xs.length && now - xs[0] > FAIL_WINDOW_MS) xs.shift(); return xs; };
+const peer = (req) => String(req?.socket?.remoteAddress ?? 'unknown');
+/** Seconds until owner requests from `req`'s address are accepted again (0 = now). */
+export function adminThrottled(req, now = Date.now()) {
+  const mine = prune(failures.get(peer(req)) ?? [], now);
+  prune(failuresAll, now);
+  if (mine.length >= FAIL_MAX) return Math.max(1, Math.ceil((FAIL_WINDOW_MS - (now - mine[mine.length - FAIL_MAX])) / 1000));
+  if (failuresAll.length >= FAIL_GLOBAL) return Math.max(1, Math.ceil((FAIL_WINDOW_MS - (now - failuresAll[failuresAll.length - FAIL_GLOBAL])) / 1000));
+  return 0;
+}
+/** Records a failed owner-token attempt from `req`'s address. */
+export function adminFailed(req, now = Date.now()) {
+  const k = peer(req);
+  const xs = prune(failures.get(k) ?? [], now);
+  xs.push(now); failures.set(k, xs); failuresAll.push(now);
+  if (failures.size > 10_000) for (const [a, ts] of failures) if (!prune(ts, now).length) failures.delete(a);
+}
 const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
 const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`timed out after ${ms / 1000}s`)), ms).unref())]);
 
@@ -24,6 +51,8 @@ const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() 
 export const redactUrls = (s) => String(s).replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^\s/?#@]*@)?([^\s/?#]*)([^\s?#]*)(\?[^\s#]*)?(#\S*)?/gi, (m, scheme, user, host, p, q, h) => `${scheme}${user ? '…@' : ''}${host}${p}${q ? (/^\?([\w-]+=<[A-Z_]+>&?)+$/.test(q) ? q : '?…') : ''}${h ? '#…' : ''}`);
 
 /* ---------------- doctor ---------------- */
+
+const ownerKeyError = (x) => /^LEEWAY_OWNER_PUBKEY is set|^owner key file /.test(x);
 
 /** Prints the checklist and resolves to the exit code: 0 when nothing is ✗, 1 otherwise. */
 export async function doctor({ env = process.env, out = console.log, host, port, version = '' } = {}) {
@@ -62,7 +91,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const limits = { LEEWAY_DAILY_LIMIT_USD: p.dailyLimitUsd, LEEWAY_PER_TX_LIMIT_USD: p.perTxLimitUsd, LEEWAY_HARD_CAP_USD: p.hardCapUsd, LEEWAY_MICRO_ALLOWANCE_USD: p.microAllowanceUsd, LEEWAY_MAX_TX_PER_HOUR: p.maxTxPerHour, LEEWAY_MAX_MICRO_PER_HOUR: p.maxMicroPerHour };
   // invalid numeric settings (config.js): the server refuses to start with them
   const broken = [...new Set([...Object.keys(limits).filter((k) => !(limits[k] >= 0)), ...configErrors.map((e) => e.split('=')[0]).filter((k) => k in limits)])];
-  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits) && !tp.errors.includes(x) && !(cf?.errors || []).includes(x))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
+  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits) && !tp.errors.includes(x) && !(cf?.errors || []).includes(x) && !ownerKeyError(x))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
   if (broken.length) bad('policy limits', `not a valid non-negative number: ${broken.join(', ')} (the server refuses to start)`, `set ${broken[0]} to a number, or unset it for the default`);
   else {
     ok('policy limits', `daily ${usd(p.dailyLimitUsd)} · per-tx ${usd(p.perTxLimitUsd)} · hard cap ${usd(p.hardCapUsd)} · micro ${usd(p.microAllowanceUsd)}`);
@@ -147,6 +176,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // the chain cannot see a truncated or rebuilt file; the head marker (only ever moves forward) can
   const rw = typeof ledger.ledgerRewind === 'function' ? ledger.ledgerRewind() : { rewound: false };
   if (rw.rewound) bad('ledger head', rw.detail, 'the ledger was truncated or rebuilt after that entry was written: restore it from a backup; budget sessions cover nothing meanwhile');
+  // the end of a session is recorded twice (sessions.json endedAt, ledger session_ended): they must agree
+  for (const x of typeof ledger.sessionEndMismatches === 'function' ? ledger.sessionEndMismatches() : []) bad('sessions', `session ${x.id}: ${x.problem}`, 'restore sessions.json and the ledger from a backup; a running server keeps every session it saw ended');
   const r = report();
   if (r.spentUsd >= p.dailyLimitUsd) warn('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent: daily limit reached`, 'every further spend needs your approval until 00:00 UTC');
   else ok('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent · ${usd(r.remainingUsd)} left · ${r.lastHour.transactions} spends in the last hour`);
@@ -160,7 +191,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   }
 
   // who can approve: without an owner key, anything running as this OS user can
-  if (ownerKeyConfigured() && env.LEEWAY_OWNER_PUBKEY) ok('owner key', `approvals, grants and sessions must be signed (pinned by LEEWAY_OWNER_PUBKEY · ${ownerKeyFingerprint(ownerPublicKeyB64())}); the admin endpoint can only deny`);
+  const keyErrors = configErrors.filter(ownerKeyError);
+  if (keyErrors.length) for (const e of keyErrors) bad('owner key', e, 'the server and every command refuse to start until the owner key is valid again (it is never ignored)');
+  else if (ownerKeyConfigured() && env.LEEWAY_OWNER_PUBKEY) ok('owner key', `approvals, grants and sessions must be signed (pinned by LEEWAY_OWNER_PUBKEY · ${ownerKeyFingerprint(ownerPublicKeyB64())}); the admin endpoint can only deny`);
   else if (ownerKeyConfigured()) warn('owner key', `on, but not pinned in the environment: trusted from ${ownerKeyFile}, which anything running as this OS user could replace (${ownerKeyFingerprint(ownerPublicKeyB64())})`, `set LEEWAY_OWNER_PUBKEY=${ownerPublicKeyB64()} in the MCP client config env`);
   else warn('owner key', 'NONE: any process running as this OS user (an agent with a shell) can approve its own requests through the CLI, the admin endpoint or approvals.json', 'run `leeway-mcp owner-key init` in a terminal, then set LEEWAY_OWNER_PUBKEY to the printed key');
   const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.sessionsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
@@ -178,7 +211,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (open && !ownerT) warn('http bind', `${h} is reachable from the network and no owner token is set`, 'bind to 127.0.0.1 (LEEWAY_HTTP_HOST) or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
   if (ownerT && agentT && ownerT === agentT) bad('owner token', 'LEEWAY_ADMIN_TOKEN equals LEEWAY_HTTP_TOKEN', 'use a different token, or the agent could approve its own spends');
   else if (!ownerT) warn('owner console', 'dashboard disabled: no owner token', 'set LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) and run `leeway-mcp http`');
-  else if (ownerT.length < 16) warn('owner console', `owner token ${mask(ownerT)} is shorter than 16 chars`, 'use a long random token: LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24)');
+  else if (ownerT.length < 16) bad('owner token', `LEEWAY_ADMIN_TOKEN ${mask(ownerT)} is shorter than 16 chars: \`leeway-mcp http\` refuses to start`, 'use a long random token: LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24)');
   else ok('owner console', `http://${open ? '127.0.0.1' : h}:${prt}/dashboard?token=<LEEWAY_ADMIN_TOKEN> · token ${mask(ownerT)}`);
 
   // print, scrubbing any secret that slipped into an error message
@@ -242,7 +275,10 @@ export async function serveDashboard(req, res, url, ownerToken, version) {
   const given = bearer || (page ? url.searchParams.get('token') || '' : '');
   const nonce = crypto.randomBytes(16).toString('base64');
   const html = (code, body) => send(code, 'text/html; charset=utf-8', body.replaceAll('__NONCE__', nonce), { 'Content-Security-Policy': csp(nonce) });
-  if (!given || !sameToken(given, ownerToken)) return page ? html(401, LOGIN) : send(401, 'application/json', '{"error":"owner token required"}', { 'WWW-Authenticate': 'Bearer' });
+  const wait = adminThrottled(req);
+  if (wait) return send(429, 'application/json', JSON.stringify({ error: `too many failed owner-token attempts: retry in ${wait}s` }), { 'Retry-After': String(wait) });
+  // the login page itself (no token given) is not a failed attempt
+  if (!given || !sameToken(given, ownerToken)) { if (given) adminFailed(req); return page ? html(401, LOGIN) : send(401, 'application/json', '{"error":"owner token required"}', { 'WWW-Authenticate': 'Bearer' }); }
   if (page) return html(200, PAGE);
   return json(200, await dashboardData(version));
 }

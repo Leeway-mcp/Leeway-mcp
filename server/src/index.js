@@ -27,7 +27,7 @@ import { initWallet, loadAccount, execution, keyFile } from './wallet.js';
 import { decide, listApprovals } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy } from './policy.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
-import { doctor, serveDashboard } from './console.js';
+import { doctor, serveDashboard, adminThrottled, adminFailed } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, promptPassphrase } from './owner.js';
 import { configErrors } from './config.js';
 import { activeTools } from './profiles.js';
@@ -182,6 +182,7 @@ async function serveHttp() {
   const adminToken = process.env.LEEWAY_ADMIN_TOKEN;
   if (!agentToken || agentToken.length < 16) { log('refusing to start: set LEEWAY_HTTP_TOKEN (16+ chars) for agent access'); process.exit(1); }
   if (adminToken && adminToken === agentToken) { log('refusing to start: LEEWAY_ADMIN_TOKEN must differ from LEEWAY_HTTP_TOKEN, or the agent could approve its own spends'); process.exit(1); }
+  if (adminToken && adminToken.length < 16) { log('refusing to start: LEEWAY_ADMIN_TOKEN is shorter than 16 characters; use a long random token (openssl rand -hex 24) or unset it'); process.exit(1); }
 
   const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
   const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
@@ -199,9 +200,13 @@ async function serveHttp() {
 
       // owner-only: approve / deny. Uses a separate token the agent never sees.
       if (url.pathname.startsWith('/approvals')) {
-        if (!adminToken || !same(bearer(req), adminToken)) return send(res, 401, { error: 'admin token required' });
+        if (!adminToken) return send(res, 401, { error: 'admin token required' });
+        // failed attempts are throttled per address (shared with the dashboard); meanwhile even the right token waits
+        const wait = adminThrottled(req);
+        if (wait) { res.setHeader('Retry-After', String(wait)); return send(res, 429, { error: `too many failed owner-token attempts: retry in ${wait}s` }); }
+        if (!same(bearer(req), adminToken)) { adminFailed(req); return send(res, 401, { error: 'admin token required' }); }
         if (req.method === 'GET' && url.pathname === '/approvals') return send(res, 200, listApprovals());
-        const m = url.pathname.match(/^\/approvals\/([0-9A-Fa-f]{6})\/(approve|deny)$/);
+        const m = url.pathname.match(/^\/approvals\/([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})\/(approve|deny)$/);
         // with an owner key, approving needs the owner's signature: the admin endpoint can only deny
         if (req.method === 'POST' && m && m[2] === 'approve' && ownerKeyConfigured()) return send(res, 403, { error: 'an owner key is configured: approve with `leeway-mcp approve <id>` in a terminal (owner passphrase) or in the Telegram owner chat. This endpoint can still deny.' });
         if (req.method === 'POST' && m) return send(res, 200, decide(m[1], m[2], 'admin-http'));

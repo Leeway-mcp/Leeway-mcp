@@ -43,7 +43,8 @@ export function resolveTools(env = process.env) {
   const rawTools = String(env.LEEWAY_TOOLS ?? '').trim();
   const rawProfile = String(env.LEEWAY_PROFILE ?? '').trim().toLowerCase();
   const errors = [];
-  if (rawProfile && !PROFILES[rawProfile]) errors.push(`LEEWAY_PROFILE="${env.LEEWAY_PROFILE}" is invalid: expected ${Object.keys(PROFILES).join(', ')}`);
+  // own keys only: "constructor", "__proto__" or "toString" are not profiles (Object.hasOwn, not PROFILES[name])
+  if (rawProfile && !Object.hasOwn(PROFILES, rawProfile)) errors.push(`LEEWAY_PROFILE="${env.LEEWAY_PROFILE}" is invalid: expected ${Object.keys(PROFILES).join(', ')}`);
   if (rawTools) {
     const names = rawTools.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
     const unknown = names.filter((n) => !ALL_TOOLS.includes(n));
@@ -53,7 +54,7 @@ export function resolveTools(env = process.env) {
     return { profile: 'custom', source: 'LEEWAY_TOOLS', tools, errors };
   }
   const profile = rawProfile || DEFAULT_PROFILE;
-  return { profile, source: rawProfile ? 'LEEWAY_PROFILE' : 'default', tools: errors.length ? [] : [...PROFILES[profile]], errors };
+  return { profile, source: rawProfile ? 'LEEWAY_PROFILE' : 'default', tools: errors.length || !Object.hasOwn(PROFILES, profile) ? [] : [...PROFILES[profile]], errors };
 }
 
 /** The tool set of this process, read once at start (after the config file was applied by index.js). */

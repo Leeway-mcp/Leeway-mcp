@@ -134,6 +134,9 @@ const AUTHORITY_CALLS = {
   '0xab033ea9': ['setGovernance(address)', 1], '0x0abb6035': ['setPendingGovernance(address)', 1], '0xd38bfff4': ['transferGovernance(address)', 1], '0x238efcbc': ['acceptGovernance()', 0],
   '0x983b2d56': ['addMinter(address)', 1], '0xfca3b5aa': ['setMinter(address)', 1], '0xd0ebdbe7': ['setManager(address)', 1],
   '0xca5eb5e1': ['setDelegate(address)', 1], '0x92eefe9b': ['setController(address)', 1], '0x5c19a95c': ['delegate(address) · ERC20Votes', 1],
+  // Safe pre-approval of any transaction hash as this owner, ERC-7579 modules, recovery guardians (selectors checked with keccak-256)
+  '0xd4d9bdcd': ['approveHash(bytes32) · Safe', 1], '0x9517e29f': ['installModule(uint256,address,bytes) · ERC-7579', 3],
+  '0xa71763a8': ['uninstallModule(uint256,address,bytes) · ERC-7579', 3], '0x8a0dac4a': ['setGuardian(address)', 1],
 };
 // Revokes outside the table above (they never grant): ERC-777 revokeOperator, DAI-style nope, decreaseAllowance.
 const REVOKE_CALLS = { '0xfad8b32a': 1, '0xdc4d20fa': 1, '0xa457c2d7': 2 };
@@ -141,11 +144,86 @@ const REVOKE_CALLS = { '0xfad8b32a': 1, '0xdc4d20fa': 1, '0xa457c2d7': 2 };
 // approve inside a token's multicall is the sender's approve. Value: index of the bytes[] argument.
 // Multicall3-style aggregators (msg.sender = the aggregator) are not listed on purpose.
 const SELF_MULTICALLS = { '0xac9650d8': 0, '0x5ae401dc': 1, '0x1f0464d1': 1, '0xd2423b51': 0 }; // + BoringBatchable batch(bytes[],bool)
-// Wrappers that run one inner call (a Safe, a smart account, a DSProxy): the inner calldata is decoded like
-// a top-level call, so a rights change cannot hide inside one; inner calldata that cannot be decoded counts
-// as a grant. Value: index of the bytes argument.
-const WRAPPERS = { '0x6a761202': [2, 'execTransaction(...) · Safe'], '0xb61d27f6': [2, 'execute(address,uint256,bytes)'], '0x1cff79cd': [1, 'execute(address,bytes) · DSProxy'] };
-const MAX_MULTICALL_DEPTH = 3;
+// Wrappers that run one inner call (a smart account): the inner calldata is decoded like a top-level call, so a
+// rights change cannot hide inside one; inner calldata that cannot be decoded counts as a grant. Value: index of
+// the bytes argument. Selectors checked with keccak-256.
+const WRAPPERS = {
+  '0xb61d27f6': [3, 2, 'execute(address,uint256,bytes)'],
+  '0x1f8b5215': [4, 3, 'call(address,address,uint256,bytes) · EVC'],
+};
+// Batches of calls made by the account itself. Value: [label, decoder] (each item's inner calldata is decoded).
+const BATCHES = {
+  '0x34fcd5be': ['executeBatch((address,uint256,bytes)[])', (a) => decodeTupleBytes(a, 0, 3, 2)],
+  '0x18dfb3c7': ['executeBatch(address[],bytes[])', (a) => decodeBytesArray(a, 1)],
+  '0x47e1da2a': ['executeBatch(address[],uint256[],bytes[])', (a) => decodeBytesArray(a, 2)],
+  '0xc16ae7a4': ['batch((address,address,uint256,bytes)[]) · EVC', (a) => decodeTupleBytes(a, 0, 4, 3)],
+};
+// Calls that carry an operation (0 call, 1 delegatecall): Safe execTransaction and module transactions. Value:
+// [label, static words, word of `to`, argument index of the data, word of the operation].
+const SAFE_CALLS = {
+  '0x6a761202': ['execTransaction(...) · Safe', 10, 0, 2, 3],
+  '0x468721a7': ['execTransactionFromModule(address,uint256,bytes,uint8) · Safe module', 4, 0, 2, 3],
+  '0x5229073f': ['execTransactionFromModuleReturnData(address,uint256,bytes,uint8) · Safe module', 4, 0, 2, 3],
+};
+// ERC-7579 execute(bytes32 mode, bytes executionCalldata) / executeFromExecutor: the first mode byte is the call type
+const ERC7579 = { '0xe9ae5c53': 'execute(bytes32,bytes) · ERC-7579', '0xd691c964': 'executeFromExecutor(bytes32,bytes) · ERC-7579' };
+const MULTISEND = '0x8d80ff0a'; // multiSend(bytes): packed (operation, to, value, length, data) entries
+// DSProxy execute(address,bytes) always delegatecalls its target: arbitrary code with the proxy's storage and owner.
+const DSPROXY_EXECUTE = '0x1cff79cd';
+// Safe MultiSendCallOnly (1.3.0 canonical and EIP-155 deployments, 1.4.1): its multiSend runs every entry as a CALL,
+// so a delegatecall into it is how a Safe batches calls. A delegatecall to anything else runs foreign code with the
+// account's storage (owners, modules, guard): an authority change, whatever the inner calldata says.
+const MULTISEND_CALL_ONLY = new Set(['0x40a2accbd92bca938b02010e17a5b8929b49130d', '0xa1dabef33b3b82c7814b6d82a79e50f4ac44102b', '0x9641d764fc13c8b624c04430c7356c1c7c8102e2']);
+const MAX_MULTICALL_DEPTH = 4;
+const DELEGATECALL = (label, why) => ({ label: `${label}: ${why}`, grant: true, authority: true });
+
+// (tuple[] with a bytes member) at argument `index` of `args`: each tuple has `words` head words and its bytes
+// offset at word `bytesAt`. Returns the inner bytes of every tuple, bounds-checked; null if malformed.
+function decodeTupleBytes(args, index, words, bytesAt) {
+  const n = (pos) => { const w = args.slice(pos * 2, pos * 2 + 64); return w.length === 64 && /^0{48}/.test(w) ? Number(BigInt('0x' + w)) : -1; };
+  const size = args.length / 2;
+  const head = n(index * 32);
+  if (head < 0 || head % 32 || head + 32 > size) return null;
+  const count = n(head);
+  if (count < 0 || count > 64 || head + 32 + count * 32 > size) return null;
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const off = n(head + 32 + i * 32);
+    if (off < 0 || off % 32) return null;
+    const at = head + 32 + off;
+    if (at + words * 32 > size) return null;
+    const bo = n(at + bytesAt * 32);
+    if (bo < 0 || bo % 32) return null;
+    const len = n(at + bo);
+    if (len < 0 || at + bo + 32 + len > size) return null;
+    out.push('0x' + args.slice((at + bo + 32) * 2, (at + bo + 32 + len) * 2));
+  }
+  return out;
+}
+// multiSend(bytes) payload -> [{ op, to, data }], or null if it does not parse exactly
+function decodeMultiSend(hex) {
+  const b = lc(hex).replace(/^0x/, '');
+  const out = [];
+  for (let p = 0; p < b.length;) {
+    if (b.length - p < (1 + 20 + 32 + 32) * 2 || out.length >= 64) return null;
+    const op = parseInt(b.slice(p, p + 2), 16), to = '0x' + b.slice(p + 2, p + 42);
+    const lenWord = b.slice(p + 106, p + 170);
+    if (!/^0{48}/.test(lenWord)) return null;
+    const len = Number(BigInt('0x' + lenWord)), start = p + 170;
+    if (start + len * 2 > b.length) return null;
+    out.push({ op, to, data: '0x' + b.slice(start, start + len * 2) });
+    p = start + len * 2;
+  }
+  return out;
+}
+// the entries of a multiSend run by the account itself: a nested delegatecall is an authority change
+function multiSendCalls(inner, depth, label) {
+  if (inner.slice(0, 10) !== MULTISEND) return [{ label, grant: true, malformed: 'delegatecall to MultiSendCallOnly without multiSend(bytes)' }];
+  const payload = decodeBytes(inner.slice(10), 0);
+  const entries = payload == null ? null : decodeMultiSend(payload);
+  if (!entries) return [{ label: `${label} → multiSend(bytes)`, grant: true, malformed: 'undecodable multiSend payload' }];
+  return entries.flatMap((x) => (x.op === 0 ? approvalCalls(x.data, depth + 1) : [DELEGATECALL('multiSend entry', `delegatecall to ${x.to}`)]));
+}
 
 // bytes at argument `index` of ABI-encoded `args` (hex, no 0x), bounds-checked; null if malformed
 function decodeBytes(args, index) {
@@ -191,11 +269,58 @@ export function approvalCalls(data, depth = 0) {
     if (!inner) return [{ label: 'multicall(bytes[])', grant: true, malformed: depth < MAX_MULTICALL_DEPTH ? 'undecodable multicall' : 'multicall nested too deep' }];
     return inner.flatMap((c) => approvalCalls(c, depth + 1));
   }
+  const deep = depth >= MAX_MULTICALL_DEPTH;
   if (sel in WRAPPERS) {
-    const [index, label] = WRAPPERS[sel];
-    const inner = depth < MAX_MULTICALL_DEPTH ? decodeBytes(a, index) : null;
-    if (inner == null || (inner !== '0x' && !/^0x([0-9a-f]{2})*$/.test(inner))) return [{ label, grant: true, malformed: depth < MAX_MULTICALL_DEPTH ? 'undecodable inner call' : 'wrapped calls nested too deep' }];
+    const [words, index, label] = WRAPPERS[sel];
+    const inner = !deep && a.length >= words * 64 ? decodeBytes(a, index) : null;
+    if (inner == null) return [{ label, grant: true, malformed: deep ? 'wrapped calls nested too deep' : 'undecodable inner call' }];
     return approvalCalls(inner, depth + 1);
+  }
+  if (sel in BATCHES) {
+    const [label, decode] = BATCHES[sel];
+    const inner = deep ? null : decode(a);
+    if (!inner) return [{ label, grant: true, malformed: deep ? 'wrapped calls nested too deep' : 'undecodable batch' }];
+    return inner.flatMap((c) => approvalCalls(c, depth + 1));
+  }
+  if (sel in SAFE_CALLS) {
+    const [label, words, toWord, index, opWord] = SAFE_CALLS[sel];
+    const inner = !deep && a.length >= words * 64 ? decodeBytes(a, index) : null;
+    const toW = word(a, toWord), opW = word(a, opWord);
+    if (inner == null || !/^0{24}/.test(toW) || !/^0{62}0[01]$/.test(opW)) return [{ label, grant: true, malformed: deep ? 'wrapped calls nested too deep' : 'undecodable inner call or operation' }];
+    const to = '0x' + toW.slice(24);
+    if (opW.endsWith('0')) return approvalCalls(inner, depth + 1); // a CALL made by the account
+    if (MULTISEND_CALL_ONLY.has(to)) return multiSendCalls(inner, depth, label);
+    return [DELEGATECALL(label, `delegatecall to ${to}`)];
+  }
+  if (sel === MULTISEND) {
+    const payload = deep ? null : decodeBytes(a, 0);
+    const entries = payload == null ? null : decodeMultiSend(payload);
+    if (!entries) return [{ label: 'multiSend(bytes)', grant: true, malformed: deep ? 'wrapped calls nested too deep' : 'undecodable multiSend payload' }];
+    return entries.flatMap((x) => (x.op === 0 ? approvalCalls(x.data, depth + 1) : [DELEGATECALL('multiSend entry', `delegatecall to ${x.to}`)]));
+  }
+  if (sel in ERC7579) {
+    const label = ERC7579[sel];
+    const ec = deep ? null : decodeBytes(a, 1);
+    const callType = word(a, 0).slice(0, 2);
+    if (ec == null) return [{ label, grant: true, malformed: deep ? 'wrapped calls nested too deep' : 'undecodable execution calldata' }];
+    const body = ec.slice(2);
+    if (callType === '00') { // single: target (20 bytes), value (32), calldata
+      if (body.length < 52 * 2) return [{ label, grant: true, malformed: 'truncated single execution' }];
+      return approvalCalls('0x' + body.slice(104), depth + 1);
+    }
+    if (callType === '01') { // batch: abi.encode(Execution[] (address target, uint256 value, bytes callData))
+      const inner = decodeTupleBytes(body, 0, 3, 2);
+      if (!inner) return [{ label, grant: true, malformed: 'undecodable batch execution' }];
+      return inner.flatMap((c) => approvalCalls(c, depth + 1));
+    }
+    if (callType === 'ff') return [DELEGATECALL(label, `delegatecall to 0x${body.slice(0, 40)}`)];
+    return [{ label, grant: true, malformed: `unsupported call type 0x${callType}` }];
+  }
+  if (sel === DSPROXY_EXECUTE) {
+    const inner = !deep && a.length >= 2 * 64 ? decodeBytes(a, 1) : null;
+    if (inner == null) return [{ label: 'execute(address,bytes) · DSProxy', grant: true, malformed: deep ? 'wrapped calls nested too deep' : 'undecodable inner call' }];
+    // still decoded, so the owner sees what the delegated code was asked to do
+    return [DELEGATECALL('execute(address,bytes) · DSProxy', `delegatecall to 0x${word(a, 0).slice(24)}`), ...approvalCalls(inner, depth + 1)];
   }
   const auth = AUTHORITY_CALLS[sel];
   if (auth) return [{ label: auth[0], grant: true, authority: true, ...(a.length < auth[1] * 64 && { malformed: 'truncated arguments' }) }];
@@ -250,6 +375,21 @@ const T_ACCOUNT_CHANGE = {
   '0x38109edc26e166b5579352ce56a50813177eb25208fd90d61f2f378386220220': 'adds an owner to the account', // Coinbase Smart Wallet AddOwner
   '0xcf95bbfe6f870f8cc40482dc3dccdafd268f0e9ce0a4f24ea1bea9be64e505ff': 'removes an owner of the account', // RemoveOwner
   '0xbc7cd75a20ee27fd9adebab32041f755214dbc6bffa90cc0225b39da2e5c2d3b': 'upgrades the account to new code', // ERC-1967 Upgraded
+};
+// Authority changes announced by any contract the transaction touches (a Safe or smart account the agent controls,
+// or one it was allowlisted to call): owners, threshold, modules, guards, fallback handler. Topics checked with
+// keccak-256 of the event signature (indexing does not change topic 0).
+const T_AUTHORITY_EVENTS = {
+  '0x9465fa0c962cc76958e6373a993326400c1c94f8be2fe3a952adfa7f60b2ea26': 'AddedOwner(address) · Safe',
+  '0xf8d49fc529812e9a7c5c50e69c20f0dccc0db8fa95c98bc58cc9a4f1c1299eaf': 'RemovedOwner(address) · Safe',
+  '0x610f7ff2b304ae8903c3de74c60c6ab1f7d6226b3f52c5161905bb5ad4039c93': 'ChangedThreshold(uint256) · Safe',
+  '0xecdf3a3effea5783a3c4c2140e677577666428d44ed9d474a0b3a4c9943f8440': 'EnabledModule(address) · Safe',
+  '0xaab4fa2b463f581b2b32cb3b7e3b704b9ce37cc209b5fb4d77e593ace4054276': 'DisabledModule(address) · Safe',
+  '0x1151116914515bc0891ff9047a6cb32cf902546f83066499bcf8ba33d2353fa2': 'ChangedGuard(address) · Safe',
+  '0xcd1966d6be16bc0c030cc741a06c6e0efaf8d00de2c8b6a9e11827e125de8bb8': 'ChangedModuleGuard(address) · Safe',
+  '0x5ac6c46c93c8d0e53714ba3b53db3e7c046da994313d7ed0d192028bc7c228b0': 'ChangedFallbackHandler(address) · Safe',
+  '0xd21d0b289f126c4b473ea641963e766833c2f13866e4ff480abd787c100ef123': 'ModuleInstalled(uint256,address) · ERC-7579',
+  '0x341347516a9de374859dfda710fa4828b2d48cb57d4fbe4c1149612b8e02276e': 'ModuleUninstalled(uint256,address) · ERC-7579',
 };
 
 /* ---------------- units ---------------- */
@@ -495,7 +635,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
 
   // what happens to the sender
   const delta = new Map(); // token -> bigint
-  const approvals = [], nfts = [], recipients = new Set(), accountChanges = [];
+  const approvals = [], nfts = [], recipients = new Set(), accountChanges = [], logAuthority = [];
   const dataNonZero = (d) => /[1-9a-f]/i.test(String(d || '0x').slice(2));
   for (const l of logs) {
     const t0 = l.topics?.[0];
@@ -531,6 +671,8 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       approvals.push({ token, spender: topicAddr(l.topics[2]), operator: `ERC-6909 allowance for id ${BigInt(l.topics[3])}` });
     } else if (T_ACCOUNT_CHANGE[t0] && token === from) {
       accountChanges.push(T_ACCOUNT_CHANGE[t0]);
+    } else if (T_AUTHORITY_EVENTS[t0] && !logAuthority.some((x) => x.to === token && x.label === T_AUTHORITY_EVENTS[t0])) {
+      logAuthority.push({ to: token, label: T_AUTHORITY_EVENTS[t0] });
     }
   }
   const granting = (a) => Boolean(a.all || a.nft || a.operator || a.raw > 0n);
@@ -604,12 +746,15 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     .filter(({ to: t, g }) => !(g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && isExpected(t, g.spender, g.amount)))
     .filter(({ to: t, g }) => g.authority || !approvals.some((a) => (a.token === t || a.permit2 === t) && granting(a) && !expected(a)));
   for (const { g } of calldataGrants) if (g.malformed) warn('medium', `${g.label}: ${g.malformed}; treated as a grant`);
-  // ownership / admin / role / upgrade calls: control of a contract or account changes hands
-  const authority = calldataGrants.filter(({ g }) => g.authority);
+  // ownership / admin / role / upgrade calls: control of a contract or account changes hands. Read from the
+  // calldata and from authority events any touched contract emitted (whatever selector or wrapper got it there).
+  const logGrants = logAuthority.map(({ to: t, label }) => ({ to: t, g: { label, grant: true, authority: true } }));
+  const authority = [...calldataGrants.filter(({ g }) => g.authority), ...logGrants];
   for (const { to: t, g } of authority) warn('medium', `${g.label} on ${short(t)}: changes who controls that contract or account`);
   const grantedAllowances = [
     ...approvals.filter((a) => granting(a) && !expected(a)).map((a) => ({ token: a.token, spender: a.spender, ...(a.all ? { all: true } : a.nft ? { token_id: a.nft } : a.operator ? { operator: a.operator } : { amount: a.raw.toString() }) })),
     ...calldataGrants.map(({ to: t, g }) => ({ token: t, from_calldata: g.label, ...(g.authority && { authority: true }), ...(g.spender && { spender: g.spender }), ...(g.malformed && { malformed: g.malformed }) })),
+    ...logGrants.map(({ to: t, g }) => ({ token: t, from_logs: g.label, authority: true })),
   ];
   const approving = grantedAllowances.length > 0;
   // Optional host rule (the MCP server's strict contract calls): calldata to a contract the owner has not

@@ -12,7 +12,7 @@ import { record, reserveSpend, releaseClaim, normCounterparty, sessionHostOf } f
 import { CHAINS } from './data.js';
 import { contractCallCheck } from './contracts.js';
 import { randomBytes } from 'node:crypto';
-import { isAddress } from 'viem';
+import { isAddress, getAddress } from 'viem';
 
 const lc = (s) => String(s).toLowerCase();
 const howToApprove = (id) => [
@@ -119,6 +119,12 @@ async function gate({ kind, params, summary, valueUsd, policy, verdict, approval
 /** send_transaction: any call or transfer from the agent (EOA or smart account). */
 export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, approvalId }) {
   assertCanExecute(chain);
+  // `to` is validated and normalised before anything else (above all before an approval is used): all lower or all
+  // upper case hex, or a valid EIP-55 checksum. A mixed-case address with a bad checksum is likely a typo: refused.
+  if (!/^0x[0-9a-fA-F]{40}$/.test(String(to)) || !isAddress(String(to), { strict: !/^0x([0-9a-f]{40}|[0-9A-F]{40})$/.test(String(to)) })) {
+    return { status: 'blocked', reason: `"to" is not a valid address (${String(to)}): use the EIP-55 checksummed form or all lower case. Nothing was signed and no approval was used` };
+  }
+  to = getAddress(String(to));
   const from = await agentAddress(chain);
   const params = { kind: 'tx', chain, to: lc(to), data: lc(data || '0x'), value: valueWei.toString() };
   // the agent's own account and the contracts that manage it: refused, never parked (only plain value to itself passes)
@@ -269,9 +275,18 @@ export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
     const payable = Boolean(supportedOption(a));
     return { scheme: a.scheme, network: a.network, asset: a.asset, pay_to: a.payTo, amount_atomic: atomic, amount_usd: payable && atomic ? Number(atomic) / 1e6 : null, payable, description: a.description ?? req.resource?.description };
   });
-  const cheapest = options.filter((o) => o.amount_usd != null).sort((a, b) => a.amount_usd - b.amount_usd)[0];
+  // the option x402_pay would settle (the first supported one, not the cheapest), with its pay-to as a party, so
+  // the verdict matches what pay decides (denylist included), except for the pay-to's reputation, which only pay reads
+  const settle = req.accepts.find(supportedOption);
+  const atomic = settle && /^\d+$/.test(String(atomicAmount(settle) ?? '')) ? String(atomicAmount(settle)) : null;
   const merchant = normCounterparty(new URL(url).host);
-  return { url, status: 402, paywalled: true, x402_version: req.x402Version, options, policy: cheapest ? ctx.evaluate({ valueUsd: cheapest.amount_usd, merchant, x402Host: sessionHostOf(url) || '' }) : null };
+  const policy = atomic ? ctx.evaluate({ valueUsd: Number(atomic) / 1e6, merchant, parties: [settle.payTo], x402: true, x402Host: sessionHostOf(url) || '' }) : null;
+  return {
+    url, status: 402, paywalled: true, x402_version: req.x402Version, options,
+    ...(atomic && { settles: { network: settle.network, pay_to: settle.payTo, amount_usd: Number(atomic) / 1e6 } }),
+    policy,
+    ...(policy && { policy_note: 'decided for the option x402_pay settles, without the pay-to reputation check that x402_pay runs before paying' }),
+  };
 }
 
 /** x402_pay: fetch a paywalled URL, pay it in USDC if policy allows, return the content. */
@@ -305,10 +320,10 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   } catch { reputationUnavailable = true; }
   // budget sessions: only x402 passes the exact merchant host a session can match (null: no session may cover this URL)
   const x402Host = sessionHostOf(url);
-  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402Host: x402Host || '' });
+  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402: true, x402Host: x402Host || '' });
   if (policy.decision === 'deny') return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }) };
   const params = { kind: 'x402', url, payTo: lc(option.payTo), asset: lc(option.asset), amount: atomic.toString(), network: chain };
-  const g = await gate({ kind: 'x402', params, summary: `Pay $${usd} USDC to ${merchant} for ${url}`, valueUsd: usd, policy, verdict: 'OK', approvalId, details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: [], warnings: [], risk: `x402 on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}` }, grantable: true, sessionHost: x402Host });
+  const g = await gate({ kind: 'x402', params, summary: `Pay $${usd} USDC to ${merchant} for ${url}`, valueUsd: usd, policy, verdict: 'OK', approvalId, details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: [], warnings: [], risk: `x402 on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}` }, grantable: false, sessionHost: x402Host });
   if (!g.ok) return g.out;
 
   // Anything that throws before the signed authorization leaves this process spent nothing: release the reservation.

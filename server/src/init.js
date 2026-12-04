@@ -96,7 +96,7 @@ export async function runWizard(io) {
   out(`  readonly  ${PROFILES.readonly.length} tools: prices, risk scans, simulation, policy checks, stocks. Cannot spend. Recommended to start.`);
   out(`  payments  ${PROFILES.payments.length} tools: readonly + x402_pay, wallet and approval / grant status.`);
   out(`  full      ${PROFILES.full.length} tools: everything, including send_transaction, execute_swap and revoke_allowance.`);
-  const curProfile = PROFILES[String(existing.LEEWAY_PROFILE || '').toLowerCase()] ? existing.LEEWAY_PROFILE.toLowerCase() : 'readonly';
+  const curProfile = Object.hasOwn(PROFILES, String(existing.LEEWAY_PROFILE || '').toLowerCase()) ? existing.LEEWAY_PROFILE.toLowerCase() : 'readonly';
   v.LEEWAY_PROFILE = await choose('Profile', Object.keys(PROFILES), curProfile);
   const canSpend = v.LEEWAY_PROFILE !== 'readonly';
 

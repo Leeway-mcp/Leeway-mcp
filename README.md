@@ -154,12 +154,12 @@ On npm: `npx -y leeway-mcp` ([npmjs.com/package/leeway-mcp](https://www.npmjs.co
 ```bash
 node server/src/index.js init-wallet     # agent hot wallet, key stays on this machine
 node server/src/index.js approvals       # see parked actions
-node server/src/index.js approve 4E9496  # or tap Approve in Telegram
+node server/src/index.js approve 4E9496A1C07B23D5  # or tap Approve in Telegram
 ```
 
 The agent can only sign on **Base Sepolia** until you opt in with `LEEWAY_EXECUTION_CHAINS`. Fund the wallet with what you are willing to let it spend.
 
-**Fewer taps with spend grants.** A grant is a time-boxed pre-approval for one counterparty: matching spends inside its room pass without a new prompt, everything else still asks. Swap grants are scoped to the token sold on one chain (`kyberswap:<chain>:<sellTokenAddress>`), so a grant from one swap never covers selling something else. Tap *Approve + 1h grant* in Telegram, or:
+**Fewer taps with spend grants.** A grant is a time-boxed pre-approval for one counterparty: matching spends inside its room pass without a new prompt, everything else still asks. Swap grants are scoped to the token sold on one chain (`kyberswap:<chain>:<sellTokenAddress>`), so a grant from one swap never covers selling something else. Tap *Approve + $X grant* in Telegram (plain transfers and swaps; the button shows the amount), or:
 
 ```bash
 node server/src/index.js grant api.example.com 20 4 --per-tx 5   # up to $20 to api.example.com for 4 hours, max $5 per spend
@@ -168,7 +168,7 @@ node server/src/index.js grant kyberswap:base:0x833589fcd6edb6e08f4c7c32d4f71b54
 node server/src/index.js revoke-grant G3F9A1C
 ```
 
-Grants only lift approval prompts (per-tx limit, daily budget, owner approval, velocity, counterparty budget). They never override a deny (hard cap, denylist, flagged counterparty, allowlist miss) and never cover tokenized-stock buys. Swap grants made before 0.7.1 (plain `kyberswap`, every swap) no longer cover anything: they show as `unscoped` until they expire.
+Grants only lift approval prompts (per-tx limit, daily budget, owner approval, counterparty budget). They never override a deny (hard cap, denylist, flagged counterparty, allowlist miss), never waive a velocity limit and never cover tokenized-stock buys. x402 approvals offer a budget session instead of a grant (below); a grant for a host covers an x402 payment only over https, on the default port, without credentials in the URL. Swap grants made before 0.7.1 (plain `kyberswap`, every swap) no longer cover anything: they show as `unscoped` until they expire.
 
 ### Budget sessions (x402)
 
@@ -305,7 +305,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_MAX_TX_PER_HOUR` | `20` | More transactions than this in a rolling hour need approval; every executed transaction counts, $0 calls included |
 | `LEEWAY_COUNTERPARTY_LIMITS` | (empty) | Daily USD budget per merchant or recipient, e.g. `api.example.com=5,0xabc…=20`; above it, approval |
 | `LEEWAY_ALLOWLIST` / `LEEWAY_DENYLIST` | (empty) | Allowlist: if set, only these merchants or recipients (swaps count as `kyberswap`) may receive more than the micro allowance, still within every limit. Denylist: always denied |
-| `LEEWAY_CONTRACT_ALLOWLIST` | (empty) | Contracts the agent may call with calldata without a human decision, still within every limit: `0xabc…` (every chain) or `base:0xabc…` (one chain), comma-separated. Allowlisting a contract means trusting **all** calldata sent to it, except allowances, operator rights and authority changes (ownership, admin, roles, upgrades, owners, modules, also inside batch / Safe / `execute` wrappers), which always need a human |
+| `LEEWAY_CONTRACT_ALLOWLIST` | (empty) | Contracts the agent may call with calldata without a human decision, still within every limit: `0xabc…` (every chain) or `base:0xabc…` (one chain), comma-separated. Allowlisting a contract means trusting **all** calldata sent to it, except allowances, operator rights and authority changes (ownership, admin, roles, upgrades, owners, modules, guards, also inside batch / Safe / smart-account `execute` wrappers and from the events they emit), which always need a human. Allowlisting a Safe or smart account does not exempt its authority changes: owner, threshold, module and guard changes, `approveHash`, and any delegatecall (except to Safe's MultiSendCallOnly, whose entries are checked one by one) still need a human |
 | `LEEWAY_STRICT_CONTRACT_CALLS` | `on` | Calldata to a contract that is not on `LEEWAY_CONTRACT_ALLOWLIST` needs a human, whatever its USD value. Automatic: plain native transfers, plain ERC-20 `transfer` on curated / verified tokens, genuine revokes proven on-chain (a live allowance or operator approval being removed), the route `execute_swap` builds (raw calldata to the router is not exempt). Also accepts `true` / `1` / `yes` and `false` / `0` / `no`. `off` restores the pre-0.7.4 behaviour: **unsafe**, any $0 call then passes as a micro-payment |
 | `LEEWAY_REQUIRE_APPROVAL` | `true` | Ask for approval on every non-micro spend |
 | `LEEWAY_EXECUTION_CHAINS` | `base-sepolia` | Chains where the agent may sign; mainnet is opt-in |
@@ -313,7 +313,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_AGENT_KEY` / `LEEWAY_AGENT_KEY_FILE` | `~/.leeway-mcp/agent-key.json` | Agent key, or where it is stored |
 | `LEEWAY_ACCOUNT` | `eoa` | `smart`: ERC-4337 Coinbase Smart Wallet owned by the agent key |
 | `LEEWAY_BUNDLER_URL` / `LEEWAY_PAYMASTER_URL` | Pimlico public / (empty) | Bundler and paymaster for smart mode (`{chainId}` placeholder) |
-| `LEEWAY_TELEGRAM_BOT_TOKEN` / `LEEWAY_TELEGRAM_CHAT_ID` | (empty) | Telegram approvals with the simulation summary and Approve once / Approve + 1h grant / Deny; only that chat is accepted |
+| `LEEWAY_TELEGRAM_BOT_TOKEN` / `LEEWAY_TELEGRAM_CHAT_ID` | (empty) | Telegram approvals with the simulation summary and Approve once / Approve + $X grant / Deny (x402: Approve + start a $X session instead of the grant); only that chat is accepted, and approve buttons are bound to the request they were sent for |
 | `LEEWAY_APPROVAL_WEBHOOK` / `LEEWAY_APPROVAL_WEBHOOK_SECRET` | (empty) | POST approvals anywhere (email via Zapier, Make, n8n), HMAC-signed |
 | `LEEWAY_APPROVALS` / `LEEWAY_APPROVAL_TTL_MIN` / `LEEWAY_APPROVAL_USE_MIN` | `~/.leeway-mcp/approvals.json` / `15` / `15` | Approval store, lifetime of an undecided request (at most 1440), and how long an approved one stays usable (at most 60) |
 | `LEEWAY_OWNER_KEY_FILE` / `LEEWAY_OWNER_PUBKEY` | `~/.leeway-mcp/owner-key.json` / (empty) | Owner approval key (`leeway-mcp owner-key init`); the public key env var pins it |

@@ -117,16 +117,20 @@ check('CLI: revoke-grant <id>', rv.status === 0 && rv.stdout.startsWith(`${cliId
 check('CLI: revoke-grant of an unknown id fails', cli('revoke-grant', 'GFFFFFF').status === 1);
 
 /* ---------- Telegram approval message and callback ---------- */
-const params = { kind: 'x402', url: 'https://tg.shop/a', amount: '8000000' };
-const a = createApproval({ kind: 'x402', params, summary: 'Pay $8 USDC to tg.shop', valueUsd: 8, reasons: ['owner requires approval for non-micro spends'], counterparty: 'tg.shop', grantable: true });
+// a plain transfer that names its real recipient (x402 approvals offer a budget session instead, never a grant)
+const params = { kind: 'tx', to: 'tg.shop', amount: '8000000' };
+const a = createApproval({ kind: 'tx', params, summary: 'Pay $8 USDC to tg.shop', valueUsd: 8, reasons: ['owner requires approval for non-micro spends'], counterparty: 'tg.shop', grantable: true });
+const ax = createApproval({ kind: 'x402', params: { kind: 'x402', url: 'https://tg.shop/a' }, summary: 'Pay $8 USDC to tg.shop', valueUsd: 8, reasons: [], counterparty: 'tg.shop', grantable: true });
+check('an x402 approval is never grantable and has no grant button', ax.grantable === false && !approvalButtons(ax).flat().some((x) => x.callback_data.startsWith('gr:')));
+const btn = (appr, op) => approvalButtons(appr).flat().find((x) => x.callback_data.startsWith(`${op}:`));
 const text = approvalText({ ...a, details: { out: [{ amount: '8', symbol: 'USDC', value_usd: 8 }], in: [{ amount: '0.002', symbol: 'ETH', value_usd: 7.9 }], approvals: ['8 USDC → 0xrouter'], warnings: ['gas is high'], risk: 'SAFE_TO_SIGN' } });
 check('message carries the simulation summary', ['to <code>tg.shop</code>', 'Out: 8 USDC ($8.00)', 'In: 0.002 ETH ($7.90)', 'Allowances: 8 USDC → 0xrouter', 'Risk: SAFE_TO_SIGN · gas is high', 'Why: owner requires approval'].every((s) => text.includes(s)), text.split('\n').slice(3, 6).join(' | '));
 const buttons = approvalButtons(a).flat().map((b) => b.callback_data);
-check('buttons: Approve once, Approve + 1h grant, Deny', buttons.join(',') === `ap:${a.id},gr:${a.id},dn:${a.id}`);
+check('buttons: Approve once, Approve + $25 grant, Deny (approve and grant carry a request tag)', new RegExp(`^ap:${a.id}:[0-9a-f]{12},gr:${a.id}:[0-9a-f]{12},dn:${a.id}$`).test(buttons.join(',')) && btn(a, 'gr').text.includes('$25'), buttons.join(','));
 check('a non-grantable request has no grant button', approvalButtons({ ...a, grantable: false }).flat().length === 2);
-const stranger = handleCallback({ data: `gr:${a.id}`, message: { chat: { id: 999 } }, from: { id: 1 } });
+const stranger = handleCallback({ data: btn(a, 'gr').callback_data, message: { chat: { id: 999 } }, from: { id: 1 } });
 check('callbacks from another chat are refused', stranger === 'Not authorised' && getApproval(a.id).status === 'pending' && !listGrants().some((x) => x.counterparty === 'tg.shop'));
-const note = handleCallback({ data: `gr:${a.id}`, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
+const note = handleCallback({ data: btn(a, 'gr').callback_data, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
 const tg = listGrants().find((x) => x.counterparty === 'tg.shop');
 check('Approve + 1h grant: approves and creates the grant', note.startsWith('✅ Approved + grant') && getApproval(a.id).status === 'approved' && Boolean(tg), note);
 check('grant is max(request value, per-tx limit) for 1 hour', tg?.maxUsdTotal === 25 && Math.abs(Date.parse(tg.expiresAt) - Date.parse(tg.createdAt) - HOUR) < 1000 && tg.createdVia.startsWith('telegram:owner'), `$${tg?.maxUsdTotal} until ${tg?.expiresAt}`);
@@ -136,7 +140,7 @@ const b = createApproval({ kind: 'tx', params: { n: 2 }, summary: 'call contract
 const refused = handleCallback({ data: `gr:${b.id}`, message: { chat: { id: 4242 } }, from: { id: 7 } });
 check('grant button on a non-grantable request decides nothing', /No grant/.test(refused) && getApproval(b.id).status === 'pending', refused);
 const c = createApproval({ kind: 'tx', params: { n: 3 }, summary: 'call contract', valueUsd: 8, reasons: [] });
-check('Approve once and Deny still work', handleCallback({ data: `ap:${b.id}`, message: { chat: { id: 4242 } }, from: { id: 7 } }) === '✅ Approved' && getApproval(b.id).status === 'approved'
+check('Approve once and Deny still work', handleCallback({ data: btn(b, 'ap').callback_data, message: { chat: { id: 4242 } }, from: { id: 7 } }) === '✅ Approved' && getApproval(b.id).status === 'approved'
   && handleCallback({ data: `dn:${c.id}`, message: { chat: { id: 4242 } }, from: { id: 7 } }) === '✕ Denied' && getApproval(c.id).status === 'denied');
 
 /* ---------- ledger: grant ids in the chain, old entries, cache ---------- */
@@ -209,11 +213,11 @@ check('it can still be revoked', revokeGrant(legacy.id, 'test').status === 'revo
 // Telegram "Approve + 1h grant" on a swap approval creates the scoped grant
 const sa = createApproval({ kind: 'swap', params: { kind: 'swap', sell: 'weth' }, summary: 'Swap 0.004 WETH → USDC on base', valueUsd: 10, reasons: ['owner requires approval for non-micro spends'], counterparty: 'kyberswap', grantScope: swapGrantScope('base', WETH_BASE), grantable: true });
 check('swap approval carries its grant scope', sa.grant_scope === swapGrantScope('base', WETH_BASE) && sa.counterparty === 'kyberswap');
-const snote = handleCallback({ data: `gr:${sa.id}`, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
+const snote = handleCallback({ data: btn(sa, 'gr').callback_data, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
 const sg = listGrants().find((x) => x.createdVia?.includes(sa.id));
 check('Telegram swap grant is scoped to selling WETH on base', snote.startsWith('✅ Approved + grant') && sg?.counterparty === swapGrantScope('base', WETH_BASE) && evaluate({ valueUsd: 10, merchant: 'kyberswap', grantScope: swapGrantScope('base', WETH_BASE) }).grant === sg.id && evaluate({ valueUsd: 10, merchant: 'kyberswap', grantScope: swapGrantScope('base', '0x1111111111111111111111111111111111111111') }).decision === 'needs_approval', snote);
 const oldA = createApproval({ kind: 'swap', params: { kind: 'swap', n: 9 }, summary: 'old swap approval', valueUsd: 10, reasons: [], counterparty: 'kyberswap', grantable: true });
-const onote = handleCallback({ data: `gr:${oldA.id}`, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
+const onote = handleCallback({ data: btn(oldA, 'gr').callback_data, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
 check('an unscoped (pre-0.7.1) swap approval is approved once, without a grant', /^✅ Approved once \(no grant: swap grants are scoped/.test(onote) && getApproval(oldA.id).status === 'approved', onote);
 const cliSwap = cli('grant', `kyberswap:base:${USDC_BASE}`, '5', '1');
 check('CLI: grant kyberswap:<chain>:<sellToken> <usd> <hours>', cliSwap.status === 0 && cliSwap.stdout.includes(`to kyberswap:base:${USDC_BASE}`), cliSwap.stdout.trim() || cliSwap.stderr.trim());

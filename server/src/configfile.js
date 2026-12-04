@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { normCounterparty } from './config.js';
 
 export const DEFAULT_CONFIG_FILE = path.join(os.homedir(), '.leeway-mcp', 'config.env');
 export const MAX_CONFIG_BYTES = 64 * 1024;
@@ -155,16 +156,19 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
     } else if (k === 'LEEWAY_DENYLIST') {
       set(k, [...new Set([...items(env[k]), ...items(fv)])].join(','), how);
     } else if (k === 'LEEWAY_COUNTERPARTY_LIMITS') {
-      const budgets = new Map();
+      const budgets = new Map(), bad = [];
       const add = (s, fromFile) => {
         for (const part of String(s ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
-          const i = part.lastIndexOf('='), name = part.slice(0, i).trim().toLowerCase(), n = Number(part.slice(i + 1));
-          if (i <= 0 || !NUM_RE.test(part.slice(i + 1).trim())) { if (fromFile) st.errors.push(`LEEWAY_COUNTERPARTY_LIMITS entry "${part}" in the config file is invalid`); continue; }
+          // names are normalised like policy.js does (case, trailing dots, port), so a variant of a name cannot add a
+          // second, higher budget for the same counterparty
+          const i = part.lastIndexOf('='), name = normCounterparty(part.slice(0, i)), n = Number(part.slice(i + 1));
+          // a malformed entry: an error in the file; from the environment it is kept as is, so policy.js reports it
+          if (i <= 0 || !name || !NUM_RE.test(part.slice(i + 1).trim())) { if (fromFile) st.errors.push(`LEEWAY_COUNTERPARTY_LIMITS entry "${part}" in the config file is invalid`); else bad.push(part); continue; }
           budgets.set(name, budgets.has(name) ? Math.min(budgets.get(name), n) : n);
         }
       };
       add(env[k], false); add(fv, true);
-      set(k, [...budgets].map(([a, b]) => `${a}=${b}`).join(','), how);
+      set(k, [...[...budgets].map(([a, b]) => `${a}=${b}`), ...bad].join(','), how);
     } else if (FILL.includes(k)) {
       if (isSet(env, k)) st.overridden.push(k); else set(k, fv);
     } else ignore(k, 'only the client config env or a trusted (root-owned, POSIX) config file can set this');

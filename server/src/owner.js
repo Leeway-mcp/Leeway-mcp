@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { configErrors } from './config.js';
 
 const env = process.env;
 export const ownerKeyFile = env.LEEWAY_OWNER_KEY_FILE || path.join(os.homedir(), '.leeway-mcp', 'owner-key.json');
@@ -24,11 +25,36 @@ const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`
   : JSON.stringify(v ?? null));
 
-function loadPublic() {
+// An Ed25519 SPKI public key in base64, or null. Strict: canonical base64 of a DER that parses as an Ed25519 key.
+function parsePublic(b64) {
+  const s = String(b64 ?? '').trim();
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s) || Buffer.from(s, 'base64').toString('base64') !== s) return null;
   try {
-    const b64 = env.LEEWAY_OWNER_PUBKEY || JSON.parse(fs.readFileSync(ownerKeyFile, 'utf8')).publicKey;
-    return b64 ? crypto.createPublicKey({ key: Buffer.from(String(b64).trim(), 'base64'), format: 'der', type: 'spki' }) : null;
+    const k = crypto.createPublicKey({ key: Buffer.from(s, 'base64'), format: 'der', type: 'spki' });
+    return k.asymmetricKeyType === 'ed25519' ? k : null;
   } catch { return null; }
+}
+// Fail closed: an owner key that is configured but unusable (a set LEEWAY_OWNER_PUBKEY that is not a valid
+// Ed25519 key, an owner key file that exists but cannot be read or parsed) is a configuration error. The server and
+// every CLI command refuse to start (doctor names it); it never falls back to "no owner key", which would let
+// unsigned approvals count. Only a key file that does not exist means no owner key.
+function loadPublic() {
+  const pinned = String(env.LEEWAY_OWNER_PUBKEY ?? '').trim();
+  if (pinned) {
+    const k = parsePublic(pinned);
+    if (!k) configErrors.push('LEEWAY_OWNER_PUBKEY is set but is not a valid Ed25519 public key (base64 SPKI, as `leeway-mcp owner-key show` prints it): fix or unset it; the owner key is never ignored');
+    return k;
+  }
+  let text;
+  try { text = fs.readFileSync(ownerKeyFile, 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    configErrors.push(`owner key file ${ownerKeyFile} exists but cannot be read (${e.code || e.message}): fix its permissions or move it away`);
+    return null;
+  }
+  let k = null;
+  try { k = parsePublic(JSON.parse(text)?.publicKey); } catch { /* reported below */ }
+  if (!k) configErrors.push(`owner key file ${ownerKeyFile} is corrupt (not JSON with a valid Ed25519 publicKey): restore it from a backup or move it away`);
+  return k;
 }
 let pub = loadPublic(); // pinned at start: a key created or swapped later takes effect only after a restart
 

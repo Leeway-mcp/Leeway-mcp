@@ -103,7 +103,7 @@ const cap = await call('x402_pay', { url: `${base}/big`, max_usd: 1 });
 check('max_usd guard refuses a $5 price', cap.status === 'blocked' && /above max_usd/.test(cap.reason));
 
 const pending = await call('x402_pay', { url: `${base}/big` });
-check('$5 payment parks as pending_approval', pending.status === 'pending_approval' && /^[0-9A-F]{6}$/.test(pending.approval_id), `id ${pending.approval_id} · ${pending.reasons?.join('; ')}`);
+check('$5 payment parks as pending_approval', pending.status === 'pending_approval' && /^[0-9A-F]{16}$/.test(pending.approval_id), `id ${pending.approval_id} · ${pending.reasons?.join('; ')}`);
 const hook = hooks.find((h) => h.body.approval?.id === pending.approval_id);
 check('webhook receives the approval request, HMAC-signed', Boolean(hook) && hook.sigOk && hook.body.type === 'approval_requested' && hook.body.approval.value_usd === 5, hook ? hook.body.approve_hint : 'no webhook call');
 check('pending response lists the webhook channel', Array.isArray(pending.notified_via) && pending.notified_via.includes('webhook'), JSON.stringify(pending.notified_via));
@@ -127,12 +127,13 @@ check('approved $5 payment goes through', paid.status === 'paid' && paid.approve
 const replay = await call('x402_pay', { url: `${base}/big`, approval_id: pending.approval_id });
 check('approval cannot be replayed', replay.status === 'blocked' && /already used/.test(replay.reason));
 
-// spend grant: the owner pre-approves this merchant from the CLI; the next $5 payment needs no tap
-check('pending approval offers a grant for the merchant', st.grantable === true && st.counterparty === new URL(base).hostname);
+// spend grant: an x402 approval offers none (the budget-session button is the narrow version), and a grant the owner
+// makes for the host from the CLI covers only https on the default port: never this plain-http merchant on another port
+check('an x402 approval offers no spend grant', st.grantable === false && st.counterparty === new URL(base).hostname);
 const grantOut = execFileSync(process.execPath, ['src/index.js', 'grant', new URL(base).host, '6', '1'], { env: ENV, encoding: 'utf8' });
 const grantId = grantOut.match(/^(G[0-9A-F]{6})/)?.[1];
 const covered = await call('x402_pay', { url: `${base}/big?grant` });
-check('grant covers the next $5 payment without a new approval', covered.status === 'paid' && covered.approved_by === `grant:${grantId}` && verified.at(-1) === true, `${covered.status} · ${covered.approved_by}`);
+check('a grant for the host does not cover plain http on another port: it asks again', Boolean(grantId) && covered.status === 'pending_approval' && !covered.approved_by, `${covered.status} · ${covered.approved_by}`);
 const beyond = await call('x402_pay', { url: `${base}/big?again` });
 check('beyond the grant room it asks again', beyond.status === 'pending_approval', beyond.reasons?.join('; '));
 
@@ -147,12 +148,12 @@ const nat = await call('execute_swap', { chain: 'base', sell: 'ETH', buy: 'USDC'
 check('native sell keeps working: single step, blocked when unfunded', nat.status === 'blocked' && nat.plan?.length === 1 && nat.plan[0].step === 'swap' && !nat.hash, nat.reason?.slice(0, 70));
 
 const rep = await call('spending_report', {});
-check('ledger recorded the spends', Math.abs(rep.spentUsd - 10.04) < 1e-6, `$${rep.spentUsd} spent today`);
-check('the covered spend carries the grant id', rep.entries.filter((e) => e.grant === grantId).length === 1);
-check('spends are recorded per counterparty', rep.entries.length === 4 && rep.entries.every((e) => e.counterparty === new URL(base).hostname), rep.entries.map((e) => e.counterparty).join(', '));
+check('ledger recorded the spends', Math.abs(rep.spentUsd - 5.04) < 1e-6, `$${rep.spentUsd} spent today`);
+check('no spend was charged to the grant', rep.entries.filter((e) => e.grant === grantId).length === 0);
+check('spends are recorded per counterparty', rep.entries.length === 3 && rep.entries.every((e) => e.counterparty === new URL(base).hostname), rep.entries.map((e) => e.counterparty).join(', '));
 const proof = await call('verify_ledger', {});
-// 4 spends + 1 record of the owner approval that was used (single use is kept in the ledger since 0.7.4)
-check('verify_ledger: hash chain intact', proof.ok === true && proof.entries === 5, `${proof.entries} entries · ${proof.head?.slice(0, 16)}`);
+// 3 spends + 1 record of the owner approval that was used (single use is kept in the ledger since 0.7.4)
+check('verify_ledger: hash chain intact', proof.ok === true && proof.entries === 4, `${proof.entries} entries · ${proof.head?.slice(0, 16)}`);
 await client.close();
 
 /* ---------- HTTP transport ---------- */
