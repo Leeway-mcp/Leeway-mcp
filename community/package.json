@@ -18,7 +18,9 @@
     "test:payments": "node payments/test/verify-burn.test.mjs",
     "test:radar-bot": "node radar-bot/test/radar-bot.test.mjs",
     "radar-bot": "node radar-bot/bot.mjs",
-    "test:supply": "node supply/test/supply.test.mjs"
+    "test:supply": "node supply/test/supply.test.mjs",
+    "test:ops": "node ops/test/ops.test.mjs",
+    "ops": "node ops/server.mjs"
   },
   "dependencies": {
     "viem": "2.57.17"

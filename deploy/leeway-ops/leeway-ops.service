@@ -1,0 +1,47 @@
+# Leeway Ops as a systemd service on the host (alternative to docker-compose.yml). Use this only when the reverse
+# proxy can reach the host's 127.0.0.1 (a Caddy running on the host itself). On the shared VPS the edge Caddy runs in
+# docker, so use docker-compose.yml there. Requires Node >= 22.13 (node:sqlite). See docs/OPS.md.
+#
+#   sudo useradd --system --home /var/lib/leeway-ops --shell /usr/sbin/nologin leeway-ops
+#   sudo install -d -o leeway-ops -g leeway-ops -m 700 /var/lib/leeway-ops
+#   sudo install -m 600 -o root -g root /dev/null /etc/leeway-ops.env   # then fill it (docs/OPS.md)
+#   sudo cp leeway-ops.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now leeway-ops
+[Unit]
+Description=Leeway Ops (analytics, tickets, owner dashboard)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=leeway-ops
+Group=leeway-ops
+WorkingDirectory=/opt/leeway/repo/community
+EnvironmentFile=/etc/leeway-ops.env
+Environment=OPS_HOST=127.0.0.1 OPS_PORT=8790 OPS_DATA_DIR=/var/lib/leeway-ops OPS_SITE_DIR=/opt/leeway/repo/site OPS_TRUST_PROXY=1 TZ=UTC
+ExecStart=/usr/bin/node ops/server.mjs
+# geo.db refreshed by scripts/refresh-geo.mjs: `systemctl reload leeway-ops` makes it take effect at once
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+# hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/leeway-ops
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+UMask=0077
+MemoryMax=160M
+CPUQuota=25%
+
+[Install]
+WantedBy=multi-user.target

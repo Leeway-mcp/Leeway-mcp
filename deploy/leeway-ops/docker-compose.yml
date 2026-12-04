@@ -1,0 +1,50 @@
+# Leeway Ops on the shared VPS (recommended): one small Node container on the existing `edge` docker network, so the
+# shared edge Caddy (itself a container) can reach it as leeway-ops:8790. No host port is published: like a service on
+# 127.0.0.1, nothing outside the docker network can connect to it. See docs/OPS.md, "Runbook".
+#
+#   live copy: /opt/leeway/ops/docker-compose.yml   secrets: /opt/leeway/ops/ops.env (chmod 600, never in git)
+#   data:      /var/lib/leeway-ops (ops.db, geo.db)   code: /opt/leeway/repo (read-only, auto-pulled from main)
+name: leeway-ops
+
+services:
+  ops:
+    image: node:24-alpine # pin a digest when deploying (docker pull node:24-alpine && docker images --digests)
+    container_name: leeway-ops
+    restart: unless-stopped
+    user: "1000:1000"
+    working_dir: /repo/community
+    command: ["node", "ops/server.mjs"]
+    env_file: ./ops.env
+    environment:
+      OPS_HOST: 0.0.0.0 # inside the container only; the port is not published on the host
+      OPS_PORT: "8790"
+      OPS_DATA_DIR: /data
+      OPS_SITE_DIR: /repo/site
+      OPS_TRUST_PROXY: "1"
+      OPS_ALLOWED_ORIGINS: https://leeway.icu
+      OPS_PUBLIC_URL: https://ops.leeway.icu
+      TZ: UTC
+    volumes:
+      - /opt/leeway/repo:/repo:ro
+      - /var/lib/leeway-ops:/data
+    read_only: true
+    tmpfs: [/tmp:size=16m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 160m
+    memswap_limit: 160m
+    cpus: 0.25
+    pids_limit: 64
+    networks: [edge]
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "3" }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8790/api/health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+
+networks:
+  edge:
+    external: true

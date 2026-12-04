@@ -34,3 +34,5 @@ docs/twitter/creatives/**/frames/
 docs/twitter/creatives/**/cap/
 docs/twitter/creatives/**/node_modules/
 server/LICENSE
+# Leeway Ops: database (events, tickets with contacts and IPs, sessions), geo.db and downloads: private, never commit
+community/ops/data/
