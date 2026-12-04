@@ -157,6 +157,25 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null }
 // In-process record of used approvals: an approval restored to "unused" in the file is still refused here.
 const usedHere = new Set();
 
+// Why approval `a` (refreshed) may not be used for these params, or null.
+function unusable(a, hash) {
+  if (a.used || usedHere.has(a.id)) return `approval ${a.id} was already used`;
+  if (a.status === 'expired' && a.decidedAt) return `approval ${a.id} expired: it had to be used by ${a.useBy ?? a.expiresAt}. Ask the owner for a new approval`;
+  if (a.status !== 'approved') return `approval ${a.id} is ${a.status}`;
+  if (a.paramsHash !== hash) return `approval ${a.id} was granted for different parameters`;
+  // the signature covers the id, the parameters actually being executed and the use-by time
+  if (ownerKeyConfigured() && !verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof)) return `approval ${a.id} carries no valid owner signature`;
+  return null;
+}
+
+/** Whether an approval could be used for exactly these params, without using it. Null if it could, else why not. */
+export function checkApproval(id, params) {
+  const { a, error } = only(read().items, id);
+  if (error) return error;
+  if (!a) return `no approval with id ${id}`;
+  return unusable(refresh(a), hashParams(params));
+}
+
 /** Uses an approval for exactly these params. Returns null if it may proceed, or the reason it may not. */
 export function consume(id, params) {
   return locked(() => {
@@ -165,13 +184,9 @@ export function consume(id, params) {
     if (error) return error;
     if (!a) return `no approval with id ${id}`;
     refresh(a);
-    if (a.used || usedHere.has(a.id)) return `approval ${a.id} was already used`;
-    if (a.status === 'expired' && a.decidedAt) return `approval ${a.id} expired: it had to be used by ${a.useBy ?? a.expiresAt}. Ask the owner for a new approval`;
-    if (a.status !== 'approved') return `approval ${a.id} is ${a.status}`;
     const hash = hashParams(params);
-    if (a.paramsHash !== hash) return `approval ${a.id} was granted for different parameters`;
-    // the signature covers the id, the parameters actually being executed and the use-by time
-    if (ownerKeyConfigured() && !verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof)) return `approval ${a.id} carries no valid owner signature`;
+    const why = unusable(a, hash);
+    if (why) return why;
     // the durable single-use record: written to the hash-chained ledger first, refused if it is already there
     const spent = markApprovalUsed(a.id, hash);
     if (spent) return spent;

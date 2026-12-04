@@ -2,10 +2,10 @@
 //   1. simulate on live state   2. policy decision   3. human approval when asked
 //   4. sign + broadcast         5. record the spend in the ledger
 import { simulateTx, swapQuote, NATIVE } from './onchain.js';
-import { assertCanExecute, publicClient, agentAddress, sendCalls, accountMode, loadAccount } from './wallet.js';
+import { assertCanExecute, publicClient, agentAddress, sendCalls, accountMode, loadAccount, preflightTransaction } from './wallet.js';
 import { ownerKeyConfigured } from './owner.js';
 import { findTokenized, equityGuard } from './equities.js';
-import { createApproval, consume } from './approvals.js';
+import { createApproval, consume, checkApproval } from './approvals.js';
 import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled } from './notify.js';
 import { record, reserveSpend, releaseClaim, normCounterparty, sessionHostOf } from './policy.js';
@@ -65,14 +65,24 @@ export async function accountRefusal(ctx, chain, from, to, data = '0x') {
 // 'maybe' (the broadcast request itself failed without an answer: the transaction may be on its way).
 export const broadcastReason = (e) => {
   const first = (v) => String(v ?? '').split('\n')[0].replace(/^Error: /, '').trim();
-  const parts = [first(e?.shortMessage || e?.message || e), first(e?.details)].filter(Boolean);
-  return [...new Set(parts)].join(': ');
+  const parts = [...new Set([first(e?.shortMessage || e?.message || e), first(e?.details)].filter(Boolean))];
+  // "Transaction creation failed.: insufficient funds" reads badly: no stop before the colon
+  return parts.map((p, i) => (i < parts.length - 1 ? p.replace(/[.:]+$/, '') : p)).join(': ');
 };
-const failed = (e, extra = {}) => ({
-  status: 'failed', reason: broadcastReason(e), broadcast: e?.broadcast === 'not_sent' ? 'not_sent' : 'unknown',
-  note: e?.broadcast === 'not_sent' ? 'nothing was broadcast: the transaction was rejected before it was sent; fix the cause, then retry' : 'the broadcast request failed without an answer: a transaction may still have been sent; check the explorer before retrying',
-  ...extra,
-});
+// An owner approval is used (recorded in the ledger) before anything is signed, and is never released afterwards: a
+// release record could be forged by anyone who can append to the ledger and would re-arm an owner-signed approval.
+// What can fail before signing is checked first instead (preflightTransaction), so that failure leaves it unused.
+const failed = (e, extra = {}, { approvalId = null } = {}) => {
+  const notSent = e?.broadcast === 'not_sent';
+  const earlier = e?.sentBefore?.length ? ` An earlier step was sent: ${e.sentBefore.map((s) => s.hash || s.user_op_hash).join(', ')}.` : '';
+  const retry = approvalId ? `approval ${approvalId} was used by this attempt: fix the cause, then call again without approval_id to request a new approval` : 'fix the cause, then retry';
+  return {
+    status: 'failed', reason: broadcastReason(e), broadcast: notSent ? 'not_sent' : 'unknown',
+    note: notSent ? `nothing was broadcast: the transaction was rejected before it was sent; ${retry}.${earlier}` : `the broadcast request failed without an answer: a transaction may still have been sent; check the explorer before retrying${approvalId ? ` (approval ${approvalId} was used)` : ''}.${earlier}`,
+    ...(approvalId && { approval_used: true }),
+    ...extra,
+  };
+};
 // After a failed broadcast: a transaction that may have been sent is recorded (it may spend), otherwise the reservation is released.
 const settleFailed = (e, g, entry) => { if (e?.broadcast === 'not_sent') releaseClaim(g.claim); else record({ ...entry, grant: g.grant, claim: g.claim }); };
 
@@ -146,11 +156,18 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== strict), strict] };
   }
   const summary = `${sim.method} → ${to} on ${chain}` + (sim.value_out_usd ? `, sends $${sim.value_out_usd}` : '');
+  // with an approval: what the node would refuse before signing (no funds for gas, a failing estimate) is checked
+  // before the approval is used, so that failure leaves it usable for a retry
+  if (approvalId && policy.decision !== 'deny' && !checkApproval(approvalId, params)) {
+    try { await preflightTransaction(chain, { to, data, valueWei }); } catch (e) {
+      return { status: 'failed', reason: broadcastReason(e), broadcast: 'not_sent', approval_used: false, note: `nothing was signed or broadcast, and approval ${approvalId} was not used: fix the cause (for example fund ${from} for gas), then call again with the same approval_id before it expires` };
+    }
+  }
   // a grant from this approval would cover any call to `to`; only plain transfers name the real recipient
   const g = await gate({ kind: 'tx', params, summary, valueUsd: sim.value_out_usd, policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable: params.data === '0x' });
   if (!g.ok) return { ...g.out, simulation: sim };
   let sent;
-  try { [sent] = await sendCalls(chain, [{ to, data, valueWei }]); } catch (e) { settleFailed(e, g, { valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx on ${chain}: broadcast outcome unknown (${broadcastReason(e)})` }); return failed(e, { approved_by: g.approvedBy ?? 'policy' }); }
+  try { [sent] = await sendCalls(chain, [{ to, data, valueWei }]); } catch (e) { settleFailed(e, g, { valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx on ${chain}: broadcast outcome unknown (${broadcastReason(e)})` }); return failed(e, { approved_by: g.approvedBy ?? 'policy' }, { approvalId }); }
   // every executed transaction is recorded, $0 calls included (velocity), whoever approved it
   record({ valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx ${sent.hash || sent.user_op_hash} on ${chain}`, grant: g.grant, claim: g.claim });
   return { status: 'sent', ...sent, from, account_mode: accountMode, asset_changes: sim.asset_changes, value_usd: sim.value_out_usd, approved_by: g.approvedBy ?? 'policy' };
@@ -203,7 +220,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
     { to: tx.to, data: tx.data, valueWei: BigInt(tx.value) },
   ];
   let results;
-  try { results = await sendCalls(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: q.value_in_usd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap on ${chain}: broadcast outcome unknown (${broadcastReason(e)})` }); return failed(e, { plan: fresh.plan, approved_by: g.approvedBy ?? 'policy' }); }
+  try { results = await sendCalls(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: q.value_in_usd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap on ${chain}: broadcast outcome unknown (${broadcastReason(e)})` }); return failed(e, { plan: fresh.plan, approved_by: g.approvedBy ?? 'policy' }, { approvalId }); }
   const last = results.at(-1);
   // nothing was spent: give a reserved grant's room back
   if ((accountMode === 'eoa' && calls.length > 1 && results.length === 1) || last.onchain_status === 'reverted') releaseClaim(g.claim);
@@ -352,7 +369,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
     : { 'X-PAYMENT': b64({ x402Version: 1, scheme: 'exact', network: option.network, payload }) };
   } catch (e) {
     releaseClaim(g.claim);
-    return { status: 'failed', reason: broadcastReason(e), note: 'the payment could not be signed; nothing was sent and the reservation was released' };
+    return { status: 'failed', reason: broadcastReason(e), note: `the payment could not be signed; nothing was sent and the reservation was released${approvalId ? `. Approval ${approvalId} was used by this attempt: call again without approval_id to request a new approval` : ''}`, ...(approvalId && { approval_used: true }) };
   }
   // Once the signed authorization has left this process, the merchant can settle it until validBefore,
   // whatever it answers. So the spend is recorded whether or not the response looks paid: a merchant

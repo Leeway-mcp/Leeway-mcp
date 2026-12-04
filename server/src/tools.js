@@ -213,7 +213,7 @@ export function createServer({ tools = activeTools.tools } = {}) {
   }, safe(() => {
     // a ledger that went backwards (truncated or rebuilt) stops every session; say so instead of looking normal
     const rw = ledgerRewind();
-    return { sessions: listSessions(), templates: sessionTemplates(), limits: { maxHours: policy.sessionMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd), dailyCapUsd: policy.sessionDailyCapUsd }, ledger: rw.rewound ? { rewound: true, detail: rw.detail, note: 'no session covers anything until the owner checks the ledger and restarts the server' } : { rewound: false } };
+    return { sessions: listSessions(), templates: sessionTemplates(), limits: { maxHours: policy.sessionMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd), dailyCapUsd: policy.sessionDailyCapUsd }, ledger: rw.rewound ? { rewound: true, detail: rw.detail, note: 'no session or grant covers anything and no approval can be used until the owner restores the ledger from a backup or runs `leeway-mcp ledger acknowledge-rewind` in a terminal, then restarts the server' } : { rewound: false } };
   }));
 
   server.registerTool('verify_ledger', {
@@ -328,7 +328,7 @@ function registerExecutionTools(server) {
 
   server.registerTool('x402_pay', {
     title: 'Pay for an x402 resource',
-    description: 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in USDC on Base / Base Sepolia with an EIP-3009 signed authorization, within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval.',
+    description: 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in USDC on Base / Base Sepolia with an EIP-3009 signed authorization, within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).',
     inputSchema: {
       url: z.string().url(),
       max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price is above this'),
@@ -369,7 +369,7 @@ function registerExecutionTools(server) {
     description: 'Status of an approval request: pending, approved, denied or expired. Agents cannot approve; only the owner can (Telegram, CLI or admin endpoint).',
     inputSchema: { approval_id: z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/) },
     annotations: { readOnlyHint: true },
-  }, safe(({ approval_id }) => getApproval(approval_id) ?? { error: `no approval with id ${approval_id}` }));
+  }, async ({ approval_id }) => { try { const a = getApproval(approval_id); return a ? ok(a) : fail(`no approval with id ${approval_id}`); } catch (e) { return fail(e); } });
 
   server.registerTool('list_approvals', {
     title: 'Recent approvals',

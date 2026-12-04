@@ -70,11 +70,11 @@ One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.co
 claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
 ```
 
-**Claude Desktop**: a one-click `leeway.mcpb` bundle (double-click to install, limits and Telegram in a settings form) is coming with the next release. Until then, use the `claude_desktop_config.json` block below with `"command": "npx", "args": ["-y", "leeway-mcp"]`.
+**Claude Desktop**: a one-click `leeway.mcpb` bundle (double-click to install, limits and Telegram in a settings form) is planned; no release has one attached yet. Use the `claude_desktop_config.json` block below with `"command": "npx", "args": ["-y", "leeway-mcp"]`.
 
 ## Tool profiles
 
-_New in the next release._ Every tool an agent can see costs context and is attack surface ([OWASP MCP Top 10](https://owasp.org/www-project-mcp-top-10/): excessive tool exposure). `LEEWAY_PROFILE` limits what the server lists; a hidden tool cannot be listed or called. **Start with `readonly`.**
+_Since 0.7.5._ Every tool an agent can see costs context and is attack surface ([OWASP MCP Top 10](https://owasp.org/www-project-mcp-top-10/): excessive tool exposure). `LEEWAY_PROFILE` limits what the server lists; a hidden tool cannot be listed or called. **Start with `readonly`.**
 
 | `LEEWAY_PROFILE` | Tools | What the agent can do |
 |---|---|---|
@@ -86,20 +86,20 @@ _New in the next release._ Every tool an agent can see costs context and is atta
 
 ## Setup wizard
 
-_New in the next release._
+_Since 0.7.5._
 
 ```bash
 npx -y leeway-mcp init     # interactive
 ```
 
-It asks for the profile, the network (Base Sepolia testnet by default), daily / per-tx / hard-cap limits, Telegram approvals (the bot token is read hidden and never printed back; optional test message), an owner key (runs `owner-key init`, or shows the SHA-256 fingerprint of the existing one to compare with `leeway-mcp owner-key show`) and, for `full`, strict contract calls and a contract allowlist. It writes `~/.leeway-mcp/config.env` atomically (mode 600 where supported) and prints the config for Claude Desktop, Claude Code, Cursor and VS Code. The owner key pin, Telegram (with a placeholder for the token, which is never written or printed) and every choice that loosens a default go into the client config's `env`, not into the file.
+It asks for the profile, the network (Base Sepolia testnet by default), daily / per-tx / hard-cap limits, Telegram approvals (the bot token is read hidden and never printed back; optional test message), an owner key (runs `owner-key init`, or shows the SHA-256 fingerprint of the existing one to compare with `leeway-mcp owner-key show`) and, for `full`, strict contract calls and a contract allowlist. It writes `~/.leeway-mcp/config.env` atomically (mode 600 where supported) and prints the config for Claude Desktop, Claude Code, Cursor and VS Code. The owner key pin, Telegram (with a placeholder for the token, which is never written or printed) and every choice that loosens a default go into the client config's `env`, not into the file. The profile and limits you chose go into the client config's `env` as well as into the file: the file is untrusted, and an agent that deletes it would otherwise loosen them back to the defaults.
 
 **The config file is untrusted: it can only tighten.** It is usually owned by the user the agent runs as, so an agent with a shell could edit it. Therefore:
 - `LEEWAY_OWNER_PUBKEY` / `LEEWAY_OWNER_KEY_FILE` in it stop the server: trust anchors live in the client config env only.
 - Related keys follow the environment as a group (profile / tool list, state paths, agent key, Telegram): if the environment sets one, the file's keys of that group are ignored.
 - Limits become min(environment or default, file); the approval requirement, strict contract calls and market-hours-only can only be turned on, execution only off; execution chains and the contract allowlist are intersected, the denylist is a union.
 - Approval channels, tokens, webhooks, the HTTP bind host, state and key paths and bundler URLs are ignored (`doctor` lists them). Only a root-owned file on Linux / macOS (server running as another user, parent directories root-owned and not group/other-writable) may widen; on Windows the file is never trusted.
-- Only `LEEWAY_*` keys. An unknown key, duplicate key, malformed line, unclosed quote, control character, file over 64 KB, symlink or (POSIX) a file or directory other users can write stops the server. `LEEWAY_CONFIG=<file>` uses another file, `LEEWAY_CONFIG=none` ignores it.
+- Only `LEEWAY_*` keys. An unknown key (`unknown setting LEEWAY_DAILY_LIMT_USD; did you mean LEEWAY_DAILY_LIMIT_USD?`), duplicate key, malformed line, unclosed quote, control character, file over 64 KB, symlink or (POSIX) a file or directory other users can write stops the server. `LEEWAY_CONFIG=<file>` uses another file (it must exist: a missing file stops the server), `LEEWAY_CONFIG=none` ignores it.
 
 Refusing to run without a terminal keeps the wizard out of scripts and logs; it is not a security boundary (an agent with a shell can fake a terminal). The protection is where the settings land.
 
@@ -287,6 +287,8 @@ The page moves the token into the tab's `sessionStorage` and removes it from the
 - **Approvals cannot be forged or replayed.** Bound to a hash of the exact parameters, single use; a request expires after 15 minutes and an approved one must be used within 15 minutes of the decision. The agent has no tool that approves. Over HTTP, the owner token must differ from the agent token.
 - **Owner key.** `leeway-mcp owner-key init` creates a passphrase-protected Ed25519 key. With it, approvals and grants count only when signed on a terminal with the passphrase or pressed in the Telegram owner chat, so an agent that can run the CLI or edit files as the same OS user cannot approve itself. It still could change the server's config: run the server as a separate OS user or in a container (see the [threat model](docs/THREAT_MODEL.md)).
 - **Grants are owner-only.** Spend grants are created from Telegram (owner chat only) or the CLI, capped by `LEEWAY_GRANT_MAX_USD` and `LEEWAY_GRANT_MAX_HOURS`, and re-checked and reserved right before signing under the cross-process ledger lock, so two Leeway processes sharing a ledger cannot both spend the same room. The agent's only grant tool is read-only. Spends under a grant are recorded with the grant id in the hash-chained ledger.
+- **A ledger that goes backwards stops automatic spending.** Every ledger append moves a head marker (`ledger.head.json`) forward. When the ledger is shorter than the marker, differs at it, or is empty while grants, sessions or approvals that 0.7.5 records in it still exist, `doctor` shows ✗ ledger head with the case, no approval is used and no grant or session covers anything. Restore `ledger.jsonl` and `ledger.head.json` from a backup, or, if the change was yours, run `leeway-mcp ledger acknowledge-rewind` yourself in a terminal (with the owner passphrase when an owner key is set): it records a `rewind_acknowledged` entry and resets the marker. Restart the server afterwards. Upgrading from 0.7.4 does not trigger it: grants and approvals made by 0.7.4 carry no ledger entry and are not counted.
+- **Failed x402 payments still count.** Once the signed payment authorization has left the server, the merchant can settle it until it expires, whatever it answers. So an `x402_pay` that ends in `payment_failed` (an error status, a redirect, no answer) is recorded in the ledger as `unconfirmed` and counts against the daily limit, budgets and sessions like a payment that went through.
 - **Allowance hygiene.** `list_allowances` shows the approvals the agent wallet already granted (GoPlus index checked against live `allowance()` reads) and flags the ones to revoke; `revoke_allowance` resets one to zero through the normal signing gate, never around it.
 - **Testnet by default.** Mainnet signing is an explicit opt-in per chain.
 

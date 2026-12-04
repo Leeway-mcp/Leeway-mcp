@@ -24,6 +24,15 @@ const SECRET_KEYS = ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_AGENT_KEY', 'LEEWAY_HT
 /** Written into the client snippets instead of the bot token, which the wizard never prints. */
 export const TOKEN_PLACEHOLDER = 'PASTE_YOUR_BOT_TOKEN_HERE';
 const NEVER_IN_FILE = ['LEEWAY_OWNER_PUBKEY', 'LEEWAY_OWNER_KEY_FILE', 'LEEWAY_CONFIG'];
+/** Tightening choices also written to the client env snippets, so removing config.env does not loosen them. */
+export const TIGHTEN_IN_ENV = ['LEEWAY_PROFILE', 'LEEWAY_EXECUTION', 'LEEWAY_EXECUTION_CHAINS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_STRICT_CONTRACT_CALLS'];
+export const CONFIG_HEADER = [
+  'Leeway MCP config, written by `leeway-mcp init`.',
+  'Untrusted: it can only make settings stricter, never looser. A limit here applies only when it is lower than the',
+  'MCP client config env or the default; protections can only be turned on and execution only off. LEEWAY_PROFILE and',
+  'LEEWAY_TOOLS here are ignored when the client env sets either. An unknown LEEWAY_* key stops the server.',
+  'The wizard also put your profile and limits in the client config env, so deleting this file does not loosen them.',
+];
 const TOKEN_RE = /^\d{5,}:[A-Za-z0-9_-]{20,}$/;
 const MAX_TRIES = 5;
 
@@ -172,7 +181,14 @@ export async function runWizard(io) {
     else out('  Not pinned. Run `leeway-mcp owner-key show` and pin the key you trust by hand.');
   } else if (ownerKey && await yes('Create an owner key now? (recommended)', true)) {
     try {
-      const k = await ownerKey.init();
+      // a passphrase that is too short or not repeated the same can be entered again (three tries)
+      let k = null;
+      for (let i = 0; !k; i++) {
+        try { k = await ownerKey.init(); } catch (e) {
+          if (i < 2 && /at least 10 characters|passphrases differ/.test(e.message)) out(`  ✕ ${e.message}: try again.`);
+          else throw e;
+        }
+      }
       pin = k.publicKey;
       out(`  ✓ owner key created: ${k.file}`);
       out(`  Fingerprint (SHA-256 of the public key): ${ownerKeyFingerprint(k.publicKey)}. It is pinned in the client config below.`);
@@ -205,15 +221,19 @@ export async function runWizard(io) {
   const kept = Object.fromEntries(Object.entries(existing).filter(([k]) => !MANAGED_KEYS.includes(k) && !NEVER_IN_FILE.includes(k)));
   const split = splitForUntrustedFile(v);
   const fileValues = { ...kept, ...split.file };
-  const clientEnv = { ...split.env, ...(pin && { LEEWAY_OWNER_PUBKEY: pin }) };
-  writeFile(file, formatConfig(fileValues, ['Leeway MCP config, written by `leeway-mcp init`.', 'Untrusted: it can only tighten settings. Environment variables in the MCP client config override it.']));
+  // the tightening choices go in the client env as well: config.env is untrusted and an agent that can delete it would
+  // otherwise loosen the profile and limits back to the defaults; the file still holds them for a client without env
+  const tight = Object.fromEntries(Object.entries(split.file).filter(([k]) => TIGHTEN_IN_ENV.includes(k)));
+  const clientEnv = { ...tight, ...split.env, ...(pin && { LEEWAY_OWNER_PUBKEY: pin }) };
+  writeFile(file, formatConfig(fileValues, CONFIG_HEADER));
 
   out(`\n✓ wrote ${file}${process.platform === 'win32' ? '' : ' (mode 600)'}`);
   for (const [k, val] of Object.entries(fileValues)) out(redactUrls(`  ${k}=${SECRET_KEYS.includes(k) ? '(set, hidden)' : val}`));
   if (dropped.length) out(`  removed from the file (never read from it): ${dropped.join(', ')}`);
   const snippets = clientSnippets({ file, env: clientEnv });
   if (Object.keys(clientEnv).length) {
-    out('\nThese settings go in the MCP client config env, because config.env cannot loosen a default or set a trust anchor:');
+    out('\nThe MCP client config env below carries your profile and limits too (an agent that edits or deletes config.env cannot loosen them),');
+    out('plus what config.env cannot hold (anything looser than a default, approval channels, the owner key pin):');
     for (const [k, val] of Object.entries(clientEnv)) out(redactUrls(`  ${k}=${val}`));
     if (clientEnv.LEEWAY_TELEGRAM_BOT_TOKEN) out(`  Replace ${TOKEN_PLACEHOLDER} with the bot token you entered.`);
   }

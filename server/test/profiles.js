@@ -211,7 +211,7 @@ check('payments: strict-call question skipped (no tool makes arbitrary calls), n
 // e. mainnet needs an explicit confirmation
 h = harness(['payments', 'mainnet', 'base,nowhere', 'base', 'n', '', '', '', 'n', 'n']);
 res = await runWizard(h.io);
-check('mainnet: unknown chains re-asked; declining the confirmation falls back to testnet', res.values.LEEWAY_EXECUTION_CHAINS === 'base-sepolia' && !res.clientEnv.LEEWAY_EXECUTION_CHAINS && h.lines.some((l) => /unknown chain: nowhere/.test(l)));
+check('mainnet: unknown chains re-asked; declining the confirmation falls back to testnet', res.values.LEEWAY_EXECUTION_CHAINS === 'base-sepolia' && res.clientEnv.LEEWAY_EXECUTION_CHAINS === 'base-sepolia' && h.lines.some((l) => /unknown chain: nowhere/.test(l)));
 h = harness(['full', 'mainnet', 'base', 'y', '', '', '', 'n', 'n', '', '']);
 res = await runWizard(h.io);
 check('mainnet: confirmed chains go to the client env (a file can only narrow the testnet default)', res.clientEnv.LEEWAY_EXECUTION_CHAINS === 'base' && !res.values.LEEWAY_EXECUTION_CHAINS && JSON.parse(res.snippets['Claude Desktop'].text).mcpServers.leeway.env.LEEWAY_EXECUTION_CHAINS === 'base');

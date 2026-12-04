@@ -131,7 +131,7 @@ check('approval cannot be replayed', replay.status === 'blocked' && /already use
 // makes for the host from the CLI covers only https on the default port: never this plain-http merchant on another port
 check('an x402 approval offers no spend grant', st.grantable === false && st.counterparty === new URL(base).hostname);
 const grantOut = execFileSync(process.execPath, ['src/index.js', 'grant', new URL(base).host, '6', '1'], { env: ENV, encoding: 'utf8' });
-const grantId = grantOut.match(/^(G[0-9A-F]{6})/)?.[1];
+const grantId = grantOut.match(/^(G[0-9A-F]{16})/)?.[1];
 const covered = await call('x402_pay', { url: `${base}/big?grant` });
 check('a grant for the host does not cover plain http on another port: it asks again', Boolean(grantId) && covered.status === 'pending_approval' && !covered.approved_by, `${covered.status} · ${covered.approved_by}`);
 const beyond = await call('x402_pay', { url: `${base}/big?again` });

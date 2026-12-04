@@ -142,6 +142,8 @@ function ingest(c, line) {
   if (e?.kind === 'grant_created' && typeof e.grant === 'string') { c.valid++; c.last = e; return; }
   // an owner approval decided (see recordApprovalDecision): not a spend
   if (e?.kind === 'approval_decided' && typeof e.approval === 'string') { c.valid++; c.last = e; return; }
+  // the owner accepted a ledger that went backwards (see acknowledgeRewind): not a spend
+  if (e?.kind === 'rewind_acknowledged') { c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number') return;
   c.valid++; c.last = e;
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
@@ -203,38 +205,62 @@ function appendEntry(body) {
 const headFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.head.json');
 const readMark = () => { try { const m = JSON.parse(fs.readFileSync(headFile, 'utf8')); return Number.isInteger(m?.seq) && typeof m.hash === 'string' ? m : null; } catch { return null; } };
 
+// What to tell the owner about a ledger that went backwards, per case. The recovery is the same for every case:
+// restore the newest copy from a backup, or accept the ledger as it is now (an owner-only terminal command).
+const REWIND_RECOVERY = 'or, if you changed it on purpose and accept the ledger as it is now, run `leeway-mcp ledger acknowledge-rewind` in a terminal; then restart the server';
+const REWIND_FIX = {
+  process: `this running server saw a ledger entry that is gone or different now: the ledger was truncated, rebuilt or replaced while it ran. Restore the newest copy of the ledger from a backup, ${REWIND_RECOVERY}`,
+  shorter: `the ledger was truncated or restored from an older copy after ledger.head.json recorded a later entry. Restore the newest copy of the ledger from a backup, ${REWIND_RECOVERY}`,
+  different: `the ledger was rebuilt or replaced after ledger.head.json recorded its head. Restore the matching ledger from a backup, ${REWIND_RECOVERY}`,
+  'no-marker': `ledger.head.json was deleted (or the ledger comes from another setup). Restore ledger.head.json together with the ledger from a backup, ${REWIND_RECOVERY}`,
+  emptied: `the ledger was emptied or deleted (and ledger.head.json with it) while state that 0.7.5 records in the ledger still exists. Restore ledger.jsonl and ledger.head.json from a backup, ${REWIND_RECOVERY}`,
+};
+const rewound = (kind, detail) => ({ rewound: true, kind, detail, fix: REWIND_FIX[kind] });
+// Upgrade from 0.7.4: grants created before 0.7.5 have 3-byte ids (G + 6 hex) and no grant_created ledger entry. 0.7.5
+// creates 8-byte ids (G + 16 hex) and records every one in the ledger first. The id is part of what the owner signs.
+const LEGACY_GRANT_ID = /^G[0-9A-F]{6}$/i;
+// State that every 0.7.5 write records in the ledger first (session_started, grant_created, approval_decided): any of it
+// alongside an empty ledger means the ledger was emptied. State from before 0.7.5 (legacy ids) is counted apart.
+function stateNeedingEntries(t = Date.now()) {
+  const live = readGrants().filter((g) => g && typeof g === 'object' && !g.revokedAt && t < Date.parse(g.expiresAt));
+  const legacyGrants = live.filter((g) => LEGACY_GRANT_ID.test(String(g.id ?? ''))).length;
+  return { sessions: readSessions().length, grants: live.length - legacyGrants, legacyGrants, approvals: readDecidedApprovals(t), legacyApprovals: readDecidedApprovals(t, true) };
+}
+
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
  * marker (ledger.head.json, written on every append and never moved back) names an entry the ledger no longer
- * has. The hash chain alone cannot see a truncated or rebuilt file. An agent that can write the state files can
- * also rewrite the marker, so this flags a rewind; it does not prove there was none. Used by doctor and
- * list_sessions; while it holds, no budget session covers anything in this process.
- * @returns {{rewound: boolean, detail?: string}}
+ * has, or the ledger is empty while state that 0.7.5 records in it exists. The hash chain alone cannot see a
+ * truncated or rebuilt file. An agent that can write the state files can also rewrite the marker, so this flags
+ * a rewind; it does not prove there was none. Used by doctor, list_sessions and the payment path; while it holds,
+ * no approval is used and no grant or budget session covers anything.
+ * @returns {{rewound: boolean, kind?: string, detail?: string, fix?: string}}
  */
 export function ledgerRewind() {
   const c = readLog();
-  if (rewoundHere) return { rewound: true, detail: rewoundHere };
+  if (rewoundHere) return rewound('process', rewoundHere);
   const m = readMark();
-  // every append writes the marker, and the first start after the upgrade writes it for an older ledger (see
-  // initHeadMarker): a ledger with entries and no marker was rebuilt, or the marker was removed
-  if (!m) {
-    if (c.lines) return { rewound: true, detail: `the ledger has ${c.lines} entries but no head marker (ledger.head.json is missing)` };
-    // every session start and every grant is recorded in the ledger: sessions, or grants that can still cover a
-    // spend, without any ledger entry mean the ledger was emptied
-    const n = readSessions().length;
-    if (n) return { rewound: true, detail: `sessions.json lists ${n} budget session(s), but the ledger is empty and has no head marker` };
-    const t = Date.now(), live = readGrants().filter((g) => !g.revokedAt && t < Date.parse(g.expiresAt)).length;
-    if (live) return { rewound: true, detail: `grants.json lists ${live} unexpired grant(s), but the ledger is empty and has no head marker` };
-    // every approval decision is recorded in the ledger too (approval_decided): a decided approval that can still be
-    // used, without any ledger entry, means the ledger was emptied (and with it the record that it was used)
-    const decided = readDecidedApprovals(t);
-    return decided ? { rewound: true, detail: `approvals.json lists ${decided} approved request(s) still inside their use window, but the ledger is empty and has no head marker` } : { rewound: false };
+  // the first start of 0.7.5 writes the marker (see initHeadMarker): seq 0 on an empty ledger, the head of an older
+  // ledger otherwise. A ledger with entries and no marker was rebuilt, or the marker was removed.
+  if (!m && c.lines) return rewound('no-marker', `the ledger has ${c.lines} entries but no head marker (ledger.head.json is missing)`);
+  if (!m || m.seq === 0) {
+    if (c.lines) return { rewound: false };
+    const s = stateNeedingEntries();
+    const none = m ? 'its head marker records no entry' : 'there is no head marker';
+    if (s.sessions) return rewound('emptied', `sessions.json lists ${s.sessions} budget session(s), but the ledger is empty and ${none}`);
+    if (s.grants) return rewound('emptied', `grants.json lists ${s.grants} unexpired grant(s) created by 0.7.5, but the ledger is empty and ${none}`);
+    // every 0.7.5 approval decision is recorded in the ledger too (approval_decided): a decided approval that can still
+    // be used, without any ledger entry, means the ledger was emptied (and with it the record that it was used)
+    if (s.approvals) return rewound('emptied', `approvals.json lists ${s.approvals} approved request(s) still inside their use window, but the ledger is empty and ${none}`);
+    return { rewound: false };
   }
-  if (c.lines < m.seq) return { rewound: true, detail: `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)` };
+  if (c.lines < m.seq) return rewound('shorter', `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)`);
   let e = null;
   try { e = JSON.parse(c.lines === m.seq ? c.lastLine : readLines()[m.seq - 1]); } catch { /* reported below */ }
-  return e?.hash === m.hash ? { rewound: false } : { rewound: true, detail: `entry ${m.seq} of the ledger is not the one written earlier (ledger.head.json names ${m.hash.slice(0, 12)}…)` };
+  return e?.hash === m.hash ? { rewound: false } : rewound('different', `entry ${m.seq} of the ledger is not the one written earlier (ledger.head.json names ${m.hash.slice(0, 12)}…)`);
 }
+/** The head marker as stored (ledger.head.json), or null. For doctor. */
+export const ledgerHead = () => readMark();
 // The payment path: incremental chain state, this process's memory, and the head marker, checked like
 // ledgerRewind (the entry at the marker's seq must carry the marker's hash, whether or not entries follow it).
 // The marker normally names the last entry, so the common case reads nothing beyond the cache.
@@ -243,16 +269,32 @@ function sessionLedgerOk(c) {
   return !ledgerRewind().rewound;
 }
 
-// First start after the upgrade: a ledger written before head markers existed has entries and no marker. The marker
-// is written once, at start-up, when the chain verifies and nothing in the ledger or sessions.json comes from a
-// version that writes markers (no budget session exists, none is recorded). Otherwise a missing marker stays a
-// rewind (ledgerRewind): deleting it while the server is stopped does not re-arm a rebuilt ledger.
+// First start of 0.7.5 (no marker has ever been written):
+//  - an older ledger with entries gets a marker for its head, when the chain verifies and nothing in the ledger or
+//    sessions.json comes from a version that writes markers (no budget session exists, none is recorded);
+//  - an empty ledger gets a seq-0 marker ("first start"), unless state that 0.7.5 records in the ledger exists
+//    (sessions, grants with 0.7.5 ids, approvals 0.7.5 decided): then the ledger was emptied, and that stays a rewind.
+//    Grants and approved requests from 0.7.4 (legacy ids) carry no ledger entry and are not a rewind signal.
+// Otherwise a missing marker stays a rewind (ledgerRewind): deleting it while the server is stopped does not re-arm a
+// rebuilt ledger. After this first start every append moves the marker forward.
 function initHeadMarker() {
   try {
     if (readMark() || fs.existsSync(headFile)) return;
     const lines = readLines();
-    if (!lines.length || readSessions().length) return;
-    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided'; } catch { return true; } })) return;
+    if (!lines.length) {
+      if (legacyEntries().length) return; // a pre-0.6 ledger.json is imported on the first read, which writes the marker
+      // nothing is created for an install that has no state directory yet (`--version`, `doctor` on a new machine)
+      if (!fs.existsSync(path.dirname(headFile))) return;
+      const s = stateNeedingEntries();
+      if (s.sessions || s.grants || s.approvals) return;
+      withLock(() => {
+        if (readMark() || fs.existsSync(headFile) || readLines().length) return;
+        fs.writeFileSync(headFile, JSON.stringify({ seq: 0, hash: GENESIS, at: new Date().toISOString(), init: 'first start of 0.7.5 on an empty ledger', ...(s.legacyGrants && { legacyGrants: s.legacyGrants }), ...(s.legacyApprovals && { legacyApprovals: s.legacyApprovals }) }));
+      });
+      return;
+    }
+    if (readSessions().length) return;
+    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided' || e?.kind === 'rewind_acknowledged'; } catch { return true; } })) return;
     withLock(() => {
       if (readMark() || fs.existsSync(headFile)) return;
       const v = verifyLedger();
@@ -261,6 +303,33 @@ function initHeadMarker() {
       fs.writeFileSync(headFile, JSON.stringify({ seq: v.entries, hash: v.head, at: last.at, init: 'first start with head markers' }));
     });
   } catch { /* best effort: without a marker, sessions stay off and doctor says why */ }
+}
+
+/**
+ * Owner-only (`leeway-mcp ledger acknowledge-rewind`, on a terminal): accepts the ledger as it is now after it went
+ * backwards. Appends a rewind_acknowledged entry (what was detected, the previous marker, who acknowledged, and the
+ * owner's signature when an owner key is configured) and moves the head marker to that entry. Refuses when the chain
+ * does not verify (restore that from a backup) or when nothing went backwards. Spends, grant and session usage and
+ * single-use approval records that the lost entries held are gone for good: that is what the owner accepts.
+ * A running server keeps refusing until it is restarted (it remembers what it saw).
+ */
+export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() } = {}) {
+  return withLock(() => {
+    const v = verifyLedger();
+    if (!v.ok) throw new Error(`the ledger fails verification (${v.error}, entry ${v.firstBadSeq}): acknowledge-rewind only accepts a ledger whose chain is intact; restore ${v.file} from a backup`);
+    const rw = ledgerRewind();
+    if (!rw.rewound) throw new Error('the ledger has not gone backwards: nothing to acknowledge');
+    const prev = readMark();
+    const at = new Date(now).toISOString();
+    const payload = { t: 'leeway-rewind-ack', v: 1, detail: rw.detail, entries: v.entries, head: v.head, at };
+    const proof = signer && signer !== 'telegram' ? proofFor(signer, payload) : null;
+    if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: the acknowledgement must be signed with it (run `leeway-mcp ledger acknowledge-rewind` in a terminal and enter the owner passphrase)');
+    const entry = appendEntry({ at, day: dayOf(at), kind: 'rewind_acknowledged', by: String(by), detail: rw.detail, previousHead: prev ? { seq: prev.seq, hash: prev.hash } : null, ...(proof && { proof }) });
+    // the marker only ever moves forward on append; here it is reset to the new head on purpose
+    fs.writeFileSync(headFile, JSON.stringify({ seq: entry.seq, hash: entry.hash, at, acknowledged: true }));
+    mark = { seq: entry.seq, hash: entry.hash };
+    return { seq: entry.seq, detail: rw.detail, kind: rw.kind, previous: prev, signed_via: proof?.via ?? null, file: v.file };
+  });
 }
 function append({ at, valueUsd, counterparty, memo, grant, session }) {
   return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }) });
@@ -280,7 +349,7 @@ export function markApprovalUsed(id, paramsHash, now = Date.now()) {
     if (!v.ok) return `the spend ledger fails verification (${v.error}, entry ${v.firstBadSeq}): approvals are refused until the owner checks ${v.file}`;
     // a ledger that went backwards may have lost the record that this approval was used: no approval is used meanwhile
     const rw = ledgerRewind();
-    if (rw.rewound) return `the spend ledger went backwards (${rw.detail}): approvals are refused until the owner checks ${v.file} (restore it from a backup) and restarts the server`;
+    if (rw.rewound) return rewindRefusal(rw);
     if (sync().consumed.has(String(id))) return `approval ${id} was already used`;
     const at = new Date(now).toISOString();
     appendEntry({ at, day: dayOf(at), kind: 'approval_used', approval: String(id), paramsHash: String(paramsHash) });
@@ -308,13 +377,15 @@ export function recordApprovalDecision(id, paramsHash, now = Date.now()) {
 // the id is part of what the owner signs, so a 0.7.5 approval cannot be relabelled as a legacy one when an owner key is set.
 const approvalsFile = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
 const LEGACY_APPROVAL_ID = /^[0-9A-F]{6}$/i;
-function readDecidedApprovals(t) {
+function readDecidedApprovals(t, legacy = false) {
   try {
     const d = JSON.parse(fs.readFileSync(approvalsFile, 'utf8'));
-    return (Array.isArray(d.items) ? d.items : []).filter((a) => a && typeof a === 'object' && !LEGACY_APPROVAL_ID.test(String(a.id ?? ''))
+    return (Array.isArray(d.items) ? d.items : []).filter((a) => a && typeof a === 'object' && LEGACY_APPROVAL_ID.test(String(a.id ?? '')) === legacy
       && (a.status === 'approved' || a.useBy != null || a.proof != null) && t <= Date.parse(a.useBy ?? a.expiresAt)).length;
   } catch { return 0; }
 }
+/** What the agent is told while the ledger reads as rewound (approvals refused, grants and sessions off). */
+export const rewindRefusal = (rw) => `the spend ledger went backwards (${rw.detail}): no approval can be used and no grant or session covers anything until the owner restores the ledger from a backup or runs \`leeway-mcp ledger acknowledge-rewind\` in a terminal, then restarts the server`;
 /** True when the ledger records approval `id` as used. */
 export const approvalUsedInLedger = (id) => readLog().consumed.has(String(id));
 
@@ -422,7 +493,36 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
   const x402Ok = !isX402 || (host !== '' && host === who);
   const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && x402Ok && who && valueUsd > 0 ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now) : null;
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
+  // a session or grant names this merchant but does not cover the payment: say why, so the agent does not just retry
+  if (decision === 'needs_approval' && who && valueUsd > 0) {
+    const why = uncoveredReason(c, { who, host, isX402, scope: scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, velocity, reputationUnavailable, grants, sessions, now });
+    if (why) reasons.push(why);
+  }
   return { decision, reasons, ...base };
+}
+
+// Why the sessions and grants that name this counterparty do not cover a payment that needs approval, or null.
+function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, reputationUnavailable, grants, sessions, now }) {
+  const bare = (h) => String(h).replace(/:\d+$/, '');
+  const ss = isX402 && sessions ? readSessions().map((s) => sessionView(s, c, now)).filter((s) => s.merchants.some((m) => (host ? sessionMerchantMatches(m, host) : false) || bare(m) === bare(who) || (m.startsWith('*.') && bare(who).endsWith(m.slice(1))))) : [];
+  const gs = grants ? readGrants().map((g) => grantView(g, c, now)).filter((g) => g.counterparty === (isX402 ? who : scope) || (isX402 && bare(g.counterparty) === bare(who))) : [];
+  if (!ss.length && !gs.length) return null;
+  const names = [...ss.map((s) => `session ${s.id}`), ...gs.map((g) => `grant ${g.id}`)].join(', ');
+  const not = (what) => `${names} ${ss.length + gs.length > 1 ? 'do' : 'does'} not cover this payment: ${what}`;
+  if (velocity) return not('a velocity limit was hit, and sessions and grants never waive one');
+  if (reputationUnavailable) return not('the counterparty reputation is unknown, and sessions and grants never cover that');
+  if (!c.chainOk || rewoundHere || ledgerRewind().rewound) return not('the spend ledger fails verification or went backwards, so no session or grant covers anything');
+  if (isX402 && !host) return not(`the URL is not a plain https URL (sessions and grants cover https only; plain http only for a loopback host with LEEWAY_SESSION_HTTP_LOOPBACK=on; no credentials in the URL)`);
+  const x = ss[0] ?? gs[0];
+  if (ss.length && host && !ss.some((s) => s.merchants.some((m) => sessionMerchantMatches(m, host)))) return not(`it names ${ss[0].merchants.join(', ')}, not ${host} (host and port must match exactly)`);
+  if (gs.length && !ss.length && isX402 && host !== who) return not(`grant ${gs[0].id} is for ${gs[0].counterparty}; an x402 payment matches a grant only for the exact https host, without another port`);
+  if (x.status !== 'active') return not(`${x === ss[0] ? 'session' : 'grant'} ${x.id} is ${x.status.replace('_', ' ')}`);
+  if (ss[0] && valueUsd > ss[0].maxUsdPerPayment) return not(`$${valueUsd} is above the per-payment cap of $${ss[0].maxUsdPerPayment}`);
+  if (ss[0] && ss[0].paymentsLeft === 0) return not(`all ${ss[0].maxPayments} payments of session ${ss[0].id} are used`);
+  if (x.remainingUsd < valueUsd) return not(`only $${x.remainingUsd} of $${x.maxUsdTotal} is left`);
+  if (gs[0] && gs[0].maxUsdPerTx != null && valueUsd > gs[0].maxUsdPerTx) return not(`$${valueUsd} is above the per-transaction cap of $${gs[0].maxUsdPerTx}`);
+  if (ss[0]) return not(`the daily cap for all sessions (LEEWAY_SESSION_DAILY_CAP_USD, $${policy.sessionDailyCapUsd}) would be exceeded`);
+  return null;
 }
 
 /**
@@ -626,7 +726,7 @@ export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, cre
   if (!(h > 0)) throw new Error('grant duration must be a positive number of hours');
   if (h > policy.grantMaxHours) throw new Error(`grant duration ${h}h is above LEEWAY_GRANT_MAX_HOURS (${policy.grantMaxHours}h)`);
   const t = new Date(now).getTime();
-  const g = { id: 'G' + randomBytes(3).toString('hex').toUpperCase(), counterparty: who, maxUsdTotal: round(total), ...(perTx != null && { maxUsdPerTx: round(perTx) }), expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia) };
+  const g = { id: 'G' + randomBytes(8).toString('hex').toUpperCase(), counterparty: who, maxUsdTotal: round(total), ...(perTx != null && { maxUsdPerTx: round(perTx) }), expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia) };
   const proof = proofFor(signer, grantPayload(g));
   if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: grants must be signed with it (run `leeway-mcp grant ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
   if (proof) g.proof = proof;

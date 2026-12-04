@@ -95,6 +95,7 @@ export function initOwnerKey(passphrase, file = ownerKeyFile) {
 export async function initOwnerKeyInteractive(prompt = promptPassphrase) {
   if (ownerKeyConfigured()) throw new Error(`an owner key is already configured (${env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY' : ownerKeyFile})`);
   const pass = await prompt('New owner passphrase (10+ chars): ');
+  if (typeof pass !== 'string' || pass.length < 10) throw new Error('the passphrase must be at least 10 characters');
   if (pass !== await prompt('Repeat it: ')) throw new Error('the passphrases differ');
   return initOwnerKey(pass);
 }

@@ -10,6 +10,11 @@ import { encodeAbiParameters, getAddress } from 'viem';
 import { generatePrivateKey } from 'viem/accounts';
 
 process.env.LEEWAY_AGENT_KEY = generatePrivateKey();
+// state files in a scratch folder: the policy module (imported through execute.js) never touches ~/.leeway-mcp
+{
+  const dir = fs.mkdtempSync(`${(await import('node:os')).tmpdir()}/leeway-rh-stocks-`);
+  Object.assign(process.env, { LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: `${dir}/ledger.json`, LEEWAY_LEDGER_LOG: `${dir}/ledger.jsonl`, LEEWAY_APPROVALS: `${dir}/approvals.json`, LEEWAY_GRANTS: `${dir}/grants.json`, LEEWAY_SESSIONS: `${dir}/sessions.json` });
+}
 delete process.env.LEEWAY_EXECUTION_CHAINS;
 delete process.env.LEEWAY_EXECUTION;
 delete process.env.LEEWAY_EQ_FEED_MAX_AGE_S;
