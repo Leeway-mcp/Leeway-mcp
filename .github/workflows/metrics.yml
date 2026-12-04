@@ -1,0 +1,65 @@
+name: Weekly public metrics
+# Refreshes the public metrics page (https://leeway.icu/metrics.html): runs
+# community/metrics/snapshot.mjs, which reads only public sources (GitHub API, npm registry and
+# downloads API, Firefox Add-ons API, the Chrome Web Store listing, Robinhood Chain RPC) and writes
+# site/metrics/latest.json + site/metrics/history.json, then commits those two files back to main.
+# Unavailable sources are recorded as null with a note; nothing is estimated.
+#
+# Schedule: weekly (Monday 06:17 UTC) and on demand (Actions > Weekly public metrics > Run workflow).
+# To stop it: Actions > Weekly public metrics > "..." > Disable workflow (or delete this file).
+# Every action is pinned by full commit SHA. Only this job can write, and only repository contents.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-metrics
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    name: Snapshot and commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # push the two JSON files back to main
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: community/package-lock.json
+
+      - name: Install community tools
+        working-directory: community
+        run: npm ci --no-audit --no-fund
+
+      - name: Snapshot tests (offline, mocked sources)
+        working-directory: community
+        run: npm run test:metrics
+
+      - name: Take the snapshot
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # read-only use: higher GitHub API rate limit
+        run: node community/metrics/snapshot.mjs
+
+      - name: Commit the JSON files if anything changed
+        run: |
+          git add site/metrics/latest.json site/metrics/history.json
+          if git diff --cached --quiet; then
+            echo "No change in the metrics files."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Weekly public metrics: $(date -u +%G-W%V)"
+          git push origin HEAD:main
