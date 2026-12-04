@@ -8,8 +8,8 @@
   <meta name="robots" content="noindex" />
   <meta name="referrer" content="no-referrer" />
   <meta name="theme-color" content="#06060a" />
-  <!-- static signing page: scripts only from this site and the pinned Base Account SDK (loaded on demand, SRI) -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@base-org/account@2.6.0/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https:; frame-src https://keys.coinbase.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <!-- static signing page: scripts only from this site (the Base Account SDK is self-hosted under /vendor/, loaded on demand with SRI) -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self';style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https:; frame-src https://keys.coinbase.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

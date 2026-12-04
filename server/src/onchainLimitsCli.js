@@ -32,7 +32,8 @@ export async function runCli(args, env = process.env) {
     return 0;
   }
   try {
-    const cfg = OL.spConfig(env);
+    // the agent's kill switch must work in any account mode; everything else needs smart mode (or LEEWAY_SP_ALLOW_EOA=1)
+    const cfg = OL.spConfig(env, { requireSmart: sub !== 'revoke-as-spender' });
     const file = opt('file', cfg.file);
     const { policy, ledgerEntries } = await import('./policy.js');
     const spender = async () => opt('spender', env.LEEWAY_SP_SPENDER) || (await (await import('./wallet.js')).agentAddress(cfg.chain));
@@ -92,7 +93,7 @@ export async function runCli(args, env = process.env) {
     if (sub === 'revoke-as-spender') {
       if (!flag('yes')) { console.error('This sends revokeAsSpender from the agent wallet (gas only, moves no funds) and permanently disables the permission. Re-run with --yes.'); return 1; }
       const { defaultFunding } = await import('./onchainFunding.js');
-      const r = await (await defaultFunding(env)).revokeSelf();
+      const r = await (await defaultFunding(env, { requireSmart: false })).revokeSelf();
       console.log(`revokeAsSpender sent: ${r.hash || r.user_op_hash} (${r.onchain_status}) · permission ${r.permission}`);
       return r.onchain_status === 'reverted' ? 1 : 0;
     }

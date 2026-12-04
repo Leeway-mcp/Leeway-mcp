@@ -37,7 +37,7 @@ const origin = `http://127.0.0.1:${srv.address().port}`;
 /* ---------- a permission, signed in Node by the "owner" ---------- */
 const owner = privateKeyToAccount(generatePrivateKey());
 const agent = privateKeyToAccount(generatePrivateKey()).address;
-const cfg = { ...OL.spConfig({ LEEWAY_SP_ACCOUNT: owner.address }), permitUrl: `${origin}/permit.html` };
+const cfg = { ...OL.spConfig({ LEEWAY_ACCOUNT: 'smart', LEEWAY_SP_ACCOUNT: owner.address }), permitUrl: `${origin}/permit.html` };
 const policy = { dailyLimitUsd: 50, hardCapUsd: 500 };
 const p = OL.permissionFromPolicy({ policy, chain: 'base-sepolia', account: owner.address, spender: agent, now: Date.now() / 1000, salt: 123456789n });
 const realSig = await owner.signTypedData(OL.typedData(p, cfg.chainId));
@@ -90,6 +90,21 @@ try {
   check('Base Account (passkey) option is offered, SDK not loaded until clicked', (await page.locator('.pm-wallet--sdk').count()) === 1 && !(await page.evaluate(() => !!window.createBaseAccountSDK)));
   check('no console errors (desktop)', errors.length === 0, errors.join(' | '));
   await page.screenshot({ path: path.join(os.tmpdir(), 'leeway-permit-desktop.png'), fullPage: true });
+  await ctx.close();
+
+  /* 1b. Base Account SDK: self-hosted under /vendor/, integrity-checked, nothing from a CDN */
+  ({ page, ctx } = await open(link));
+  const scriptUrls = [];
+  page.on('request', (r) => { if (r.resourceType() === 'script') scriptUrls.push(r.url()); });
+  await page.click('.pm-wallet--sdk');
+  await page.waitForFunction(() => !!window.createBaseAccountSDK, null, { timeout: 15000 }).catch(() => {});
+  check('passkey button loads the SDK from this site (/vendor/base-account-2.6.0.min.js) and it passes SRI', (await page.evaluate(() => !!window.createBaseAccountSDK)) && scriptUrls.includes(`${origin}/vendor/base-account-2.6.0.min.js`) && scriptUrls.every((u) => u.startsWith(origin)), scriptUrls.join(' '));
+  await ctx.close();
+  ({ page, ctx } = await open(link));
+  await page.route(`${origin}/vendor/base-account-2.6.0.min.js`, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: 'window.createBaseAccountSDK = function () { throw new Error("tampered"); };' }));
+  await page.click('.pm-wallet--sdk');
+  await page.waitForSelector('.pm-status--bad', { timeout: 15000 }).catch(() => {});
+  check('a changed SDK file is refused by the integrity check (never executed)', /could not load the Base Account SDK/.test(await page.textContent('#status')) && !(await page.evaluate(() => !!window.createBaseAccountSDK)));
   await ctx.close();
 
   /* 2. phone */

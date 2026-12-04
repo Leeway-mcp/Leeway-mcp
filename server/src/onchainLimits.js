@@ -14,6 +14,8 @@
 //   LEEWAY_SP_PERMIT_URL                      owner signing page (default https://leeway.icu/permit.html)
 //   LEEWAY_SP_RPC                             RPC for permission reads (default: a public node for the chain)
 //   LEEWAY_SP_FILE                            permission JSON (default ~/.leeway-mcp/spend-permission.json)
+//   LEEWAY_SP_ALLOW_EOA                       1: allow the flag with LEEWAY_ACCOUNT=eoa (default: smart account mode only,
+//                                             because in EOA mode pull and payment are two transactions, not one atomic batch)
 //
 // Model: the OWNER's Coinbase Smart Wallet (account) holds the funds and has the manager as an owner.
 // The agent is only the `spender`: it can pull at most `allowance` of `token` per `period` between
@@ -224,8 +226,10 @@ export async function readStatus(client, p, { chainId, stateOverride } = {}) {
     client.readContract({ ...m, functionName: 'isRevoked', args: [p] }),
     client.readContract({ ...m, functionName: 'getLastUpdatedPeriod', args: [p] }),
   ]);
-  const deployed = !!accountCode && accountCode !== '0x';
-  const managerIsOwner = deployed ? await client.readContract({ address: p.account, abi: SMART_WALLET_ABI, functionName: 'isOwnerAddress', args: [SPEND_PERMISSION_MANAGER] }).catch(() => null) : null;
+  // a test override may give the account code (a counterfactual fixture wallet "deployed" for eth_call)
+  const codeOverride = stateOverride?.find((o) => o.code && isAddressEqual(o.address, p.account))?.code;
+  const deployed = Boolean(codeOverride) || (!!accountCode && accountCode !== '0x');
+  const managerIsOwner = deployed ? await client.readContract({ address: p.account, abi: SMART_WALLET_ABI, functionName: 'isOwnerAddress', args: [SPEND_PERMISSION_MANAGER], ...(stateOverride && { stateOverride }) }).catch(() => null) : null;
   const balance = p.token === NATIVE_TOKEN ? await client.getBalance({ address: p.account }) : await client.readContract({ address: p.token, abi: ERC20_ABI, functionName: 'balanceOf', args: [p.account], ...(stateOverride && { stateOverride }) }).catch(() => null);
   const now = Number(block.timestamp);
   let period = null, periodError = null;
@@ -307,10 +311,25 @@ export function tokenInfo(chain, token) {
 
 export const FALLBACKS = ['approval', 'block'];
 /**
- * The owner's choices, from the environment. Defaults (owner decisions for 0.8): 1-day period, 7-day
- * permission, USDC only, spends the permission does not cover go to the normal owner approval flow.
+ * Smart account mode only by default: with LEEWAY_ACCOUNT=smart the pull and the payment are one atomic
+ * UserOperation. In EOA mode they are two transactions, and a payment that fails after its pull leaves
+ * the USDC in the agent wallet (`pulled_unspent`). LEEWAY_SP_ALLOW_EOA=1 accepts that explicitly.
+ * Returns { accountMode, allowEoa }; throws when the flag is used in EOA mode without the opt-in.
  */
-export function spConfig(env = process.env) {
+export function spAccountMode(env = process.env) {
+  const accountMode = String(env.LEEWAY_ACCOUNT || 'eoa').trim().toLowerCase() === 'smart' ? 'smart' : 'eoa';
+  const allowEoa = ['1', 'true', 'yes'].includes(String(env.LEEWAY_SP_ALLOW_EOA ?? '').trim().toLowerCase());
+  if (accountMode === 'eoa' && !allowEoa) throw new Error('on-chain limits need smart account mode: set LEEWAY_ACCOUNT=smart (pull and payment in one atomic UserOperation). To use EOA mode anyway (two transactions, not atomic), set LEEWAY_SP_ALLOW_EOA=1');
+  return { accountMode, allowEoa };
+}
+
+/**
+ * The owner's choices, from the environment. Defaults (owner decisions for 0.8): 1-day period, 7-day
+ * permission, renewal reminder 48h before the end, USDC only, smart account mode only, spends the
+ * permission does not cover go to the normal owner approval flow. `requireSmart: false` skips the
+ * account-mode check (only the agent's kill switch uses it: revoking must always work).
+ */
+export function spConfig(env = process.env, { requireSmart = true } = {}) {
   const chain = String(env.LEEWAY_SP_CHAIN || 'base-sepolia').trim().toLowerCase();
   if (!SP_CHAINS[chain]) throw new Error(`LEEWAY_SP_CHAIN="${chain}" is not supported. Use one of: ${Object.keys(SP_CHAINS).join(', ')}`);
   const token = String(env.LEEWAY_SP_TOKEN || 'USDC').trim().toUpperCase();
@@ -323,8 +342,9 @@ export function spConfig(env = process.env) {
   if (!FALLBACKS.includes(fallback)) throw new Error(`LEEWAY_SP_FALLBACK="${fallback}" is not valid. Use one of: ${FALLBACKS.join(', ')}`);
   const account = env.LEEWAY_SP_ACCOUNT ? addr(env.LEEWAY_SP_ACCOUNT, 'LEEWAY_SP_ACCOUNT') : null;
   const [tokenAddress, decimals] = SP_CHAINS[chain].tokens[token];
+  const { accountMode, allowEoa } = requireSmart ? spAccountMode(env) : { accountMode: String(env.LEEWAY_ACCOUNT || 'eoa').trim().toLowerCase() === 'smart' ? 'smart' : 'eoa', allowEoa: true };
   return {
-    chain, chainId: SP_CHAINS[chain].id, token, tokenAddress: getAddress(tokenAddress), decimals, period, days, renewHours, fallback, account,
+    chain, chainId: SP_CHAINS[chain].id, token, tokenAddress: getAddress(tokenAddress), decimals, period, days, renewHours, fallback, account, accountMode, allowEoa,
     permitUrl: env.LEEWAY_SP_PERMIT_URL || 'https://leeway.icu/permit.html', rpc: env.LEEWAY_SP_RPC || SP_CHAINS[chain].rpc, file: permissionFile(env),
   };
 }

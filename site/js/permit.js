@@ -4,7 +4,7 @@
 //
 // It rebuilds the EIP-712 SpendPermission from the fragment, recomputes its hash here (keccak-256 below,
 // no library), shows it in plain words, connects YOUR wallet (EIP-6963 / injected EIP-1193 providers, or
-// the Base Account SDK for passkey wallets, loaded on demand from a pinned version with SRI), asks it to
+// the Base Account SDK for passkey wallets, self-hosted on this site and loaded on demand with SRI), asks it to
 // sign the typed data, and shows the signature to paste back: `leeway-mcp onchain-limits store-signature`.
 // With action=revoke it asks your wallet to call SpendPermissionManager.revoke(permission) instead.
 (function () {
@@ -14,8 +14,9 @@
     84532: { name: 'Base Sepolia (testnet)', short: 'Base Sepolia', testnet: true, usdc: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', explorer: 'https://sepolia.basescan.org', rpc: 'https://sepolia.base.org' },
     8453: { name: 'Base', short: 'Base', testnet: false, usdc: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', explorer: 'https://basescan.org', rpc: 'https://mainnet.base.org' },
   };
-  // Base Account SDK (passkey wallets without a browser extension): exact version, subresource integrity
-  var BASE_SDK = { src: 'https://cdn.jsdelivr.net/npm/@base-org/account@2.6.0/dist/base-account.min.js', integrity: 'sha384-DNBwtXm4do92aT9ti14+PEDNkrikClcyGA7x7UolT2UoB0+wSKTqs6jBSH837C9H' };
+  // Base Account SDK (passkey wallets without a browser extension): @base-org/account 2.6.0 from npm, served
+  // from this site (no CDN), with subresource integrity. Provenance: server/scripts/vendor-base-account.mjs
+  var BASE_SDK = { src: '/vendor/base-account-2.6.0.min.js', version: '2.6.0', integrity: 'sha384-DNBwtXm4do92aT9ti14+PEDNkrikClcyGA7x7UolT2UoB0+wSKTqs6jBSH837C9H' };
 
   /* ---------------- keccak-256 (Keccak-f[1600], 64-bit lanes as BigInt) ---------------- */
   var RC = ['0x1', '0x8082', '0x800000000000808a', '0x8000000080008000', '0x808b', '0x80000001', '0x8000000080008081', '0x8000000000008009', '0x8a', '0x88', '0x80008009', '0x8000000a', '0x8000808b', '0x800000000000008b', '0x8000000000008089', '0x8000000000008003', '0x8000000000008002', '0x8000000000000080', '0x800a', '0x800000008000000a', '0x8000000080008081', '0x8000000000008080', '0x80000001', '0x8000000080008008'].map(function (h) { return BigInt(h); });
@@ -130,7 +131,7 @@
     var sdk = document.createElement('button');
     sdk.type = 'button'; sdk.className = 'pm-wallet pm-wallet--sdk';
     sdk.textContent = 'Base Account / Coinbase Smart Wallet (passkey)';
-    sdk.title = 'Loads the Base Account SDK ' + BASE_SDK.src.split('@').pop().split('/')[0] + ' from jsDelivr (pinned version, integrity-checked)';
+    sdk.title = 'Loads the Base Account SDK ' + BASE_SDK.version + ' from this site (pinned version, integrity-checked)';
     sdk.addEventListener('click', connectBaseAccount);
     sdk.disabled = Boolean(state && state.blocked);
     box.appendChild(sdk);
@@ -138,7 +139,7 @@
   function loadScript(src, integrity) {
     return new Promise(function (resolve, reject) {
       var s = document.createElement('script');
-      s.src = src; s.integrity = integrity; s.crossOrigin = 'anonymous'; s.referrerPolicy = 'no-referrer';
+      s.src = src; s.integrity = integrity; s.referrerPolicy = 'no-referrer';
       s.onload = resolve; s.onerror = function () { reject(new Error('could not load the Base Account SDK (blocked or changed)')); };
       document.head.appendChild(s);
     });

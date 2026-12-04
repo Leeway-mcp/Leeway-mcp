@@ -217,7 +217,7 @@ function registerOnchainLimitTools(server) {
     description: 'Kill switch: the agent gives up its on-chain spend permission for good (SpendPermissionManager.revokeAsSpender). Moves no funds, costs gas. Use it if you believe the agent key or this machine is compromised, or when the owner asks. Only the owner can create a new permission.',
     inputSchema: { confirm: z.literal(true).describe('Must be true') },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
-  }, safe(async () => (await funding()).revokeSelf()));
+  }, safe(async () => (await (await import('./onchainFunding.js')).defaultFunding(process.env, { requireSmart: false })).revokeSelf())); // the kill switch works in any account mode
 }
 
 /* ---------------- execution (phase 3): the only tools that can move funds ---------------- */

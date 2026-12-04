@@ -12,15 +12,16 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { decodeFunctionData, encodeAbiParameters, pad } from 'viem';
+import { FIXTURE_WALLET } from './fixtures/smartWallet.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-olx-'));
 const agentKey = generatePrivateKey();
 const agent = privateKeyToAccount(agentKey).address;
 const owner = privateKeyToAccount(generatePrivateKey());
-const OWNER_WALLET = '0x6F442337EEba844E3a9b10B4117FEF34887dfcC6';
+const OWNER_WALLET = FIXTURE_WALLET; // deterministic counterfactual Coinbase Smart Wallet (test/fixtures/smartWallet.js)
 Object.assign(process.env, {
-  LEEWAY_ONCHAIN_LIMITS: 'spend-permissions', LEEWAY_AGENT_KEY: agentKey, LEEWAY_ACCOUNT: 'eoa', LEEWAY_EXECUTION_CHAINS: 'base-sepolia',
+  LEEWAY_ONCHAIN_LIMITS: 'spend-permissions', LEEWAY_AGENT_KEY: agentKey, LEEWAY_ACCOUNT: 'eoa', LEEWAY_SP_ALLOW_EOA: '1', LEEWAY_EXECUTION_CHAINS: 'base-sepolia',
   LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_SP_FILE: path.join(dir, 'sp.json'),
   LEEWAY_SP_ACCOUNT: OWNER_WALLET, LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '', LEEWAY_OWNER_KEY_FILE: path.join(dir, 'no-owner-key.json'), LEEWAY_OWNER_PUBKEY: '',
   LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '500', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '100', LEEWAY_MAX_MICRO_PER_HOUR: '100',
@@ -35,6 +36,13 @@ const { CHAINS } = await import('../src/data.js');
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
 const cfg = OL.spConfig(process.env);
+// EOA mode is refused unless the owner opts in (LEEWAY_SP_ALLOW_EOA=1, set above: this file tests the EOA path)
+{
+  const t = (env) => { try { OL.spConfig(env); return 'ok'; } catch (e) { return e.message; } };
+  check('EOA mode without LEEWAY_SP_ALLOW_EOA: configuration refused, says how to fix it', /need smart account mode: set LEEWAY_ACCOUNT=smart/.test(t({ LEEWAY_ACCOUNT: 'eoa' })) && /LEEWAY_SP_ALLOW_EOA=1/.test(t({})));
+  check('smart mode: accepted; EOA with LEEWAY_SP_ALLOW_EOA=1: accepted', t({ LEEWAY_ACCOUNT: 'smart' }) === 'ok' && t({ LEEWAY_SP_ALLOW_EOA: '1' }) === 'ok' && OL.spConfig({ LEEWAY_ACCOUNT: 'smart' }).accountMode === 'smart');
+  check('the kill switch config skips the account-mode check', OL.spConfig({ LEEWAY_ACCOUNT: 'eoa' }, { requireSmart: false }).chain === 'base-sepolia');
+}
 const USDC = cfg.tokenAddress.toLowerCase();
 const MANAGER = OL.SPEND_PERMISSION_MANAGER.toLowerCase();
 const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';

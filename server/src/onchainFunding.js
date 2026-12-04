@@ -23,6 +23,7 @@ const when = (t) => new Date(t * 1000).toISOString().slice(0, 16).replace('T', '
 // viem's array state override → the eth_simulateV1 object form
 const rpcOverrides = (so) => Object.fromEntries((so || []).map((o) => [o.address, {
   ...(o.balance != null && { balance: `0x${BigInt(o.balance).toString(16)}` }),
+  ...(o.code && { code: o.code }),
   ...(o.stateDiff && { stateDiff: Object.fromEntries(o.stateDiff.map((d) => [d.slot, d.value])) }),
 }]));
 
@@ -161,9 +162,9 @@ export function createFunding({ cfg, adapter, send, policy, ledgerEntries = () =
 }
 
 /** The production planner: configuration from the environment, public RPC, wallet.js for sending. */
-export async function defaultFunding(env = process.env) {
+export async function defaultFunding(env = process.env, { requireSmart = true } = {}) {
   OL.onchainLimitsMode(env); // throws on an unsupported value: fail closed
-  const cfg = OL.spConfig(env);
+  const cfg = OL.spConfig(env, { requireSmart }); // throws in EOA mode without LEEWAY_SP_ALLOW_EOA=1: fail closed
   const [{ sendCalls }, ledger] = await Promise.all([import('./wallet.js'), import('./policy.js')]);
   return createFunding({ cfg, adapter: realAdapter(cfg), send: sendCalls, policy: ledger.policy, ledgerEntries: () => ledger.ledgerEntries({ days: Math.ceil(cfg.period / 86400) + 1 }) });
 }

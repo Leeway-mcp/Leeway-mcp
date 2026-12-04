@@ -251,6 +251,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_ONCHAIN_LIMITS` | `off` | `spend-permissions`: on-chain limits (0.8, unreleased); see [docs/ONCHAIN_LIMITS.md](docs/ONCHAIN_LIMITS.md) |
 | `LEEWAY_SP_ACCOUNT` / `LEEWAY_SP_CHAIN` / `LEEWAY_SP_PERIOD` / `LEEWAY_SP_DAYS` / `LEEWAY_SP_RENEW_HOURS` / `LEEWAY_SP_FALLBACK` | (empty) / `base-sepolia` / `86400` / `7` / `48` / `approval` | On-chain limits: your smart wallet, chain, period, term, renewal reminder, and what happens to spends the permission does not cover (`approval` or `block`) |
 | `LEEWAY_SP_PERMIT_URL` / `LEEWAY_SP_RPC` / `LEEWAY_SP_FILE` | `https://leeway.icu/permit.html` / public node / `~/.leeway-mcp/spend-permission.json` | Signing page, RPC for permission reads, permission store |
+| `LEEWAY_SP_ALLOW_EOA` | (empty) | On-chain limits need `LEEWAY_ACCOUNT=smart` (atomic pull + payment); `1` allows EOA mode (two transactions, not atomic) |
 | `LEEWAY_HTTP_TOKEN` / `LEEWAY_ADMIN_TOKEN` / `LEEWAY_HTTP_HOST` / `PORT` | (empty) / (empty) / `127.0.0.1` / `3333` | HTTP mode: agent token (16+ chars, required), owner token for approvals and the dashboard, bind address, port (`--host` / `--port` override) |
 </details>
 

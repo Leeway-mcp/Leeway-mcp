@@ -20,7 +20,7 @@ Status: unreleased (0.8.0). Off by default. Flag off means exactly the 0.7 behav
 | Enforced on chain | At most `allowance` USDC per period (default: min(daily limit, hard cap) per UTC day), only between `start` and `end` (default 7 days), only USDC, only to the agent, never after you revoke |
 | Still off-chain | Per-transaction limit, velocity limits, counterparty budgets, allow and deny lists, approvals, grants, equity guardrails |
 | Residual risk | If the agent key or the server is compromised, the attacker can still pull **what is left this period, then the full allowance of each later period until the end or until you revoke**. `onchain-limits status` prints this "worst case". With the defaults: at most 7 × your daily limit |
-| Supported | USDC on Base Sepolia and Base. Owner wallet: Coinbase Smart Wallet / Base Account (passkey). Amount only: the recipient is not enforced on chain yet (that needs Coinbase's SpendRouter, not deployed) |
+| Supported | USDC on Base Sepolia and Base. Owner wallet: Coinbase Smart Wallet / Base Account (passkey). Agent: smart account mode (`LEEWAY_ACCOUNT=smart`); EOA mode only with `LEEWAY_SP_ALLOW_EOA=1`. Amount only: the recipient is not enforced on chain yet (that needs Coinbase's SpendRouter, not deployed) |
 
 ## How a spend is paid
 
@@ -31,9 +31,9 @@ For a USDC payment on the permission's chain, after all the normal checks:
    with `SpendPermissionManager.spend` and pays it **in the same batch**:
    - smart account mode (`LEEWAY_ACCOUNT=smart`, recommended): one atomic UserOperation
      `[approveWithSignature (first time only), spend, payment]`. If anything fails, nothing happens.
-   - EOA mode: the same calls as transactions in order. Not atomic: if the payment fails after the pull
-     confirmed, the USDC waits in the agent wallet (the result says `pulled_unspent`, and the
-     reconciliation shows it).
+   - EOA mode (only with `LEEWAY_SP_ALLOW_EOA=1`, see Setup): the same calls as transactions in order.
+     Not atomic: if the payment fails after the pull confirmed, the USDC waits in the agent wallet (the
+     result says `pulled_unspent`, and the reconciliation shows it).
    - x402: the merchant settles a signed authorization separately, so the pull is sent and confirmed
      first, then the authorization (valid at most 5 minutes) is signed for exactly that amount.
    - swaps selling USDC: `[spend, exact approve, swap]`, simulated together.
@@ -53,6 +53,7 @@ Anything that is not a USDC payment on that chain (ETH transfers, other tokens, 
 
    ```
    LEEWAY_ONCHAIN_LIMITS=spend-permissions
+   LEEWAY_ACCOUNT=smart                # required: pull + payment in one atomic UserOperation
    LEEWAY_SP_ACCOUNT=0xYourSmartWallet
    # optional, these are the defaults:
    LEEWAY_SP_CHAIN=base-sepolia        # or base
@@ -63,7 +64,12 @@ Anything that is not a USDC payment on that chain (ETH transfers, other tokens, 
    LEEWAY_SP_PERMIT_URL=https://leeway.icu/permit.html
    LEEWAY_SP_RPC=                      # default: a public node
    LEEWAY_SP_FILE=~/.leeway-mcp/spend-permission.json
+   LEEWAY_SP_ALLOW_EOA=                # 1 = allow LEEWAY_ACCOUNT=eoa (two transactions, not atomic)
    ```
+
+   With the flag on and `LEEWAY_ACCOUNT=eoa` (or unset), the on-chain limits refuse to run (`doctor` says
+   why, spends fail closed) unless you set `LEEWAY_SP_ALLOW_EOA=1`. The agent's kill switch
+   (`revoke-as-spender`, `revoke_onchain_permission`) works in either mode.
 
    The allowance is `min(LEEWAY_DAILY_LIMIT_USD, LEEWAY_HARD_CAP_USD)` USDC per period. Start is today
    00:00 UTC, so on-chain days are the ledger's days.
@@ -76,7 +82,7 @@ Anything that is not a USDC payment on that chain (ETH transfers, other tokens, 
    It prints a link to the signing page with the whole permission in the URL fragment (the part after
    `#`, which never reaches a server). Open it **on your own device**, check the numbers, connect your
    wallet (browser wallets via EIP-6963, or "Base Account / Coinbase Smart Wallet (passkey)", which loads
-   the Base Account SDK 2.6.0 from jsDelivr with an integrity hash), and sign. The page shows the
+   the Base Account SDK 2.6.0 from leeway.icu itself, `site/vendor/`, with an integrity hash; no CDN), and sign. The page shows the
    signature and the command to run:
 
    ```
@@ -143,7 +149,7 @@ key**. Leeway does not move funds for you. To switch:
 4. Turn the flag on, `onchain-limits init`, sign, `store-signature`, `status`.
 5. From now on the agent wallet only holds gas and whatever was pulled for a payment in flight.
 
-EOA mode works too (the agent EOA is the spender), but pull and payment are two transactions.
+EOA mode works too (the agent EOA is the spender) if you set `LEEWAY_SP_ALLOW_EOA=1`, but pull and payment are then two transactions, not atomic.
 
 ## Commands
 
@@ -160,5 +166,16 @@ EOA mode works too (the agent EOA is the spender), but pull and payment are two 
 | `onchain-limits revoke-as-spender --yes` | Agent kill switch: sends `revokeAsSpender` |
 
 MCP tools, only with the flag on: `onchain_limits` (status, read-only), `revoke_onchain_permission`.
+
+## Checking it yourself
+
+- **The contract.** `node scripts/verify-spend-permission-manager.mjs [--recompile]` (in `server/`) reads the
+  deployed SpendPermissionManager on Base and Base Sepolia and compares it byte for byte with the verified
+  source (Sourcify, the official repo at the deploy commit, optionally your own solc-js build).
+- **The whole flow on Base Sepolia.** [E2E-0.8.md](E2E-0.8.md): a dry run without keys, then a real run with
+  test funds (sign, two covered payments, one over the allowance, revoke, a verification table from the chain).
+- **The signing page's SDK file.** `node scripts/vendor-base-account.mjs` downloads `@base-org/account@2.6.0`
+  from npm, checks the tarball's npm integrity and the file's SRI hash, and rewrites `site/vendor/`;
+  `--check` (part of `npm test`) checks the committed file offline.
 
 Design notes and verified contract facts: [design/0.8-onchain-limits.md](design/0.8-onchain-limits.md).

@@ -6,6 +6,9 @@
 //
 // Known vectors: real permissions approved on chain. The hash is what the manager itself emitted in
 // SpendPermissionApproved(hash, permission), so our EIP-712 encoding is checked against the contract.
+// Those vectors are only hashed (getHash is a pure function); no check depends on the current state of a
+// wallet Leeway does not control. Approved / deployed / funded states come from test/fixtures/smartWallet.js:
+// a deterministic counterfactual Coinbase Smart Wallet plus eth_call state overrides.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +19,7 @@ import { toCoinbaseSmartAccount } from 'viem/account-abstraction';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import * as OL from '../src/onchainLimits.js';
+import * as FX from './fixtures/smartWallet.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = path.join(here, '..', 'src');
@@ -51,7 +55,7 @@ check('typed data: domain is "Spend Permission Manager" v1 at the manager addres
 check('typed data JSON is wallet-ready (EIP712Domain listed, bigints as strings)', td.primaryType === 'SpendPermission' && td.types.EIP712Domain.length === 4 && td.message.allowance === '29990000' && typeof td.message.salt === 'string' && !!JSON.stringify(td));
 check('field order matches the Solidity struct', td.types.SpendPermission.map((f) => `${f.type} ${f.name}`).join(',') === OL.SPEND_PERMISSION_TYPE.slice(16, -1));
 
-const ok = { account: '0x6F442337EEba844E3a9b10B4117FEF34887dfcC6', spender: '0x1111111111111111111111111111111111111111', token: OL.NATIVE_TOKEN, allowance: 5n, period: 60, start: 100, end: 200 };
+const ok = { account: FX.FIXTURE_WALLET, spender: '0x1111111111111111111111111111111111111111', token: OL.NATIVE_TOKEN, allowance: 5n, period: 60, start: 100, end: 200 };
 check('validation: zero allowance rejected', throws(() => OL.buildPermission({ ...ok, allowance: 0n }), /allowance/));
 check('validation: zero period rejected', throws(() => OL.buildPermission({ ...ok, period: 0 }), /period/));
 check('validation: start >= end rejected', throws(() => OL.buildPermission({ ...ok, start: 200 }), /start/));
@@ -93,9 +97,10 @@ check('policy → permission: explicit ETH allowance in token units', OL.permiss
 check('policy → permission: renewal starts exactly when the current one ends', OL.permissionFromPolicy({ policy: { dailyLimitUsd: 50, hardCapUsd: 500 }, account: ok.account, spender: ok.spender, start: mp.end, now }).start === mp.end);
 
 /* ---------- configuration ---------- */
-const cfg = OL.spConfig({ LEEWAY_SP_ACCOUNT: ok.account, LEEWAY_SP_FILE: path.join(tmp, 'sp.json') });
-check('config defaults: base-sepolia, USDC, 1-day period, 7 days, 48h reminder, approval fallback, leeway.icu signing page', cfg.chain === 'base-sepolia' && cfg.token === 'USDC' && cfg.period === 86400 && cfg.days === 7 && cfg.renewHours === 48 && cfg.fallback === 'approval' && cfg.permitUrl === 'https://leeway.icu/permit.html');
-check('config: every default is configurable', (() => { const c = OL.spConfig({ LEEWAY_SP_CHAIN: 'base', LEEWAY_SP_PERIOD: '3600', LEEWAY_SP_DAYS: '3', LEEWAY_SP_RENEW_HOURS: '12', LEEWAY_SP_FALLBACK: 'block', LEEWAY_SP_PERMIT_URL: 'https://x.test/p.html' }); return c.chainId === 8453 && c.period === 3600 && c.days === 3 && c.renewHours === 12 && c.fallback === 'block' && c.permitUrl === 'https://x.test/p.html'; })());
+const cfg = OL.spConfig({ LEEWAY_ACCOUNT: 'smart', LEEWAY_SP_ACCOUNT: ok.account, LEEWAY_SP_FILE: path.join(tmp, 'sp.json') });
+check('config defaults: base-sepolia, USDC, 1-day period, 7 days, 48h reminder, approval fallback, smart mode, leeway.icu signing page', cfg.accountMode === 'smart' && !cfg.allowEoa && cfg.chain === 'base-sepolia' && cfg.token === 'USDC' && cfg.period === 86400 && cfg.days === 7 && cfg.renewHours === 48 && cfg.fallback === 'approval' && cfg.permitUrl === 'https://leeway.icu/permit.html');
+check('config: every default is configurable', (() => { const c = OL.spConfig({ LEEWAY_ACCOUNT: 'smart', LEEWAY_SP_CHAIN: 'base', LEEWAY_SP_PERIOD: '3600', LEEWAY_SP_DAYS: '3', LEEWAY_SP_RENEW_HOURS: '12', LEEWAY_SP_FALLBACK: 'block', LEEWAY_SP_PERMIT_URL: 'https://x.test/p.html' }); return c.chainId === 8453 && c.period === 3600 && c.days === 3 && c.renewHours === 12 && c.fallback === 'block' && c.permitUrl === 'https://x.test/p.html'; })());
+check('config: smart account mode only by default; EOA mode needs LEEWAY_SP_ALLOW_EOA=1', throws(() => OL.spConfig({}), /smart account mode/) && throws(() => OL.spConfig({ LEEWAY_ACCOUNT: 'eoa' }), /LEEWAY_SP_ALLOW_EOA=1/) && OL.spConfig({ LEEWAY_SP_ALLOW_EOA: '1' }).accountMode === 'eoa' && OL.spConfig({ LEEWAY_ACCOUNT: 'smart' }).accountMode === 'smart');
 check('config: tokens other than USDC are refused for now', throws(() => OL.spConfig({ LEEWAY_SP_TOKEN: 'ETH' }), /USDC only/));
 check('config: unknown chain, bad period, bad fallback refused', throws(() => OL.spConfig({ LEEWAY_SP_CHAIN: 'ethereum' }), /not supported/) && throws(() => OL.spConfig({ LEEWAY_SP_PERIOD: '0' }), /not valid/) && throws(() => OL.spConfig({ LEEWAY_SP_FALLBACK: 'escalate' }), /not valid/));
 const pol = { dailyLimitUsd: 50, hardCapUsd: 500 };
@@ -231,7 +236,9 @@ try {
   const { doctor } = await import('../src/console.js');
   const run = async (extra) => { const out = []; await doctor({ env: { LEEWAY_EXECUTION: 'off', LEEWAY_SP_FILE: path.join(tmp, 'none.json'), ...extra }, out: (l) => out.push(l) }); return out.join('\n'); };
   const d0 = await run({});
-  const d1 = await run({ LEEWAY_ONCHAIN_LIMITS: 'spend-permissions', LEEWAY_SP_ACCOUNT: ok.account });
+  const d1 = await run({ LEEWAY_ONCHAIN_LIMITS: 'spend-permissions', LEEWAY_SP_ACCOUNT: ok.account, LEEWAY_SP_ALLOW_EOA: '1' });
+  const d2 = await run({ LEEWAY_ONCHAIN_LIMITS: 'spend-permissions', LEEWAY_SP_ACCOUNT: ok.account, LEEWAY_ACCOUNT: 'eoa' });
+  check('doctor, flag on in EOA mode without LEEWAY_SP_ALLOW_EOA: blocked with the fix', /on-chain limits need smart account mode/.test(d2) && /LEEWAY_SP_ALLOW_EOA=1/.test(d2));
   check('doctor, flag off: no on-chain rows', !/on-chain/.test(d0));
   check('doctor, flag on: on-chain row with the next step', /on-chain limits\s+no permission yet/.test(d1) && /onchain-limits init/.test(d1));
 }
@@ -245,7 +252,25 @@ async function probe(rpc) {
 const ERC20 = parseAbi(['function decimals() view returns (uint8)', 'function symbol() view returns (string)', 'function balanceOf(address) view returns (uint256)']);
 const USDC_SEP = OL.SP_CHAINS['base-sepolia'].tokens.USDC[0];
 // FiatToken (USDC) keeps balances in the mapping at slot 9
-const usdcBalance = (account, units) => ({ address: USDC_SEP, stateDiff: [{ slot: keccak256(encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }], [account, 9n])), value: `0x${units.toString(16).padStart(64, '0')}` }] });
+const usdcBalance = (account, units) => FX.usdcBalanceOverride(USDC_SEP, account, units)[0];
+
+// The fixture wallet: deterministic address from the official factory, deployed state from an override.
+async function fixtureWalletChecks(c, name) {
+  const FACTORY_ABI = parseAbi(['function getAddress(bytes[] owners, uint256 nonce) view returns (address)', 'function implementation() view returns (address)']);
+  const enc = (a) => encodeAbiParameters([{ type: 'address' }], [a]);
+  const predicted = await c.readContract({ address: FX.CSW_FACTORY, abi: FACTORY_ABI, functionName: 'getAddress', args: [FX.FIXTURE_OWNERS.map(enc), 0n] });
+  check(`live ${name}: factory.getAddress([fixture owner, manager], 0) = the pinned fixture wallet ${FX.FIXTURE_WALLET}`, predicted === FX.FIXTURE_WALLET, predicted);
+  check(`live ${name}: factory implementation is Coinbase Smart Wallet v1.1`, (await c.readContract({ address: FX.CSW_FACTORY, abi: FACTORY_ABI, functionName: 'implementation' })) === FX.CSW_IMPLEMENTATION);
+  const so = FX.deployedWalletOverride();
+  const W = { address: FX.FIXTURE_WALLET, abi: OL.SMART_WALLET_ABI, stateOverride: so };
+  const [mOwner, oOwner, stranger, count] = await Promise.all([
+    c.readContract({ ...W, functionName: 'isOwnerAddress', args: [OL.SPEND_PERMISSION_MANAGER] }),
+    c.readContract({ ...W, functionName: 'isOwnerAddress', args: [FX.FIXTURE_OWNER.address] }),
+    c.readContract({ ...W, functionName: 'isOwnerAddress', args: ['0x000000000000000000000000000000000000bEEF'] }),
+    c.readContract({ ...W, functionName: 'ownerCount' }),
+  ]);
+  check(`live ${name}: fixture wallet under the deployed-state override: owners = fixture owner + manager, nobody else`, mOwner && oOwner && !stranger && count === 2n, `count ${count}`);
+}
 
 async function liveSepolia(c) {
   const m = { address: OL.SPEND_PERMISSION_MANAGER, abi: OL.MANAGER_ABI };
@@ -254,13 +279,12 @@ async function liveSepolia(c) {
   check('live sepolia: SPEND_PERMISSION_TYPEHASH matches', (await c.readContract({ ...m, functionName: 'SPEND_PERMISSION_TYPEHASH' })) === OL.SPEND_PERMISSION_TYPEHASH);
   const real = OL.buildPermission(V.sepNative.p);
   check('live sepolia: getHash(real permission) = local hash', (await c.readContract({ ...m, functionName: 'getHash', args: [real] })) === V.sepNative.hash);
-  check('live sepolia: isApproved(real permission) = true', await c.readContract({ ...m, functionName: 'isApproved', args: [real] }));
-  check('live sepolia: manager is an owner of that Coinbase Smart Wallet', await c.readContract({ address: real.account, abi: OL.SMART_WALLET_ABI, functionName: 'isOwnerAddress', args: [OL.SPEND_PERMISSION_MANAGER] }));
+  await fixtureWalletChecks(c, 'sepolia');
   check('live sepolia: USDC token has 6 decimals', (await c.readContract({ address: USDC_SEP, abi: ERC20, functionName: 'decimals' })) === 6);
 
   const block = await c.getBlock();
   const nowS = Number(block.timestamp);
-  const syn = OL.permissionFromPolicy({ policy: { dailyLimitUsd: 50, hardCapUsd: 500 }, chain: 'base-sepolia', account: real.account, spender: '0x000000000000000000000000000000000000dEaD', now: nowS, salt: 424242n });
+  const syn = OL.permissionFromPolicy({ policy: { dailyLimitUsd: 50, hardCapUsd: 500 }, chain: 'base-sepolia', account: FX.FIXTURE_WALLET, spender: '0x000000000000000000000000000000000000dEaD', now: nowS, salt: 424242n });
   check('live sepolia: getHash(USDC permission mapped from the policy) = local EIP-712 hash', (await c.readContract({ ...m, functionName: 'getHash', args: [syn] })) === OL.permissionHash(syn, 84532));
   const s = await OL.readStatus(c, syn, { chainId: 84532 });
   check('live sepolia: status of a fresh permission: hash matches, not approved, not ok', s.hashMatches && !s.approved && !s.ok && /not approved/.test(s.reason), s.reason);
@@ -272,18 +296,20 @@ async function liveSepolia(c) {
   check('live sepolia: only the spender may call spend (InvalidSender)', wrong === 'InvalidSender', wrong);
 
   // The real contract, approved via eth_call state override (no tx, no signature): 0.01 ETH per day
-  const eth = OL.buildPermission({ account: real.account, spender: '0x000000000000000000000000000000000000dEaD', token: OL.NATIVE_TOKEN, allowance: 10n ** 16n, period: 86400, start: nowS - 3600, end: nowS + 30 * 86400, salt: 7n });
-  const fresh = OL.approvedStateOverride(eth, 84532, { accountBalance: 10n ** 18n });
+  // the fixture wallet, "deployed" with the manager as owner by a state override (FX.deployedWalletOverride)
+  const eth = OL.buildPermission({ account: FX.FIXTURE_WALLET, spender: '0x000000000000000000000000000000000000dEaD', token: OL.NATIVE_TOKEN, allowance: 10n ** 16n, period: 86400, start: nowS - 3600, end: nowS + 30 * 86400, salt: 7n });
+  const deployed = FX.deployedWalletOverride();
+  const fresh = FX.mergeOverrides(deployed, OL.approvedStateOverride(eth, 84532, { accountBalance: 10n ** 18n }));
   check('live sepolia: storage override marks the permission approved (slot layout confirmed)', await c.readContract({ ...m, functionName: 'isApproved', args: [eth], stateOverride: fresh }));
   const inRange = await OL.simulateSpend(c, eth, 4n * 10n ** 15n, { stateOverride: fresh });
   check('live sepolia: approved spend within the allowance succeeds end to end (manager pulls ETH from the smart wallet)', inRange.ok, inRange.error);
   const over = await OL.simulateSpend(c, eth, 2n * 10n ** 16n, { stateOverride: fresh });
   check('live sepolia: spend above the per-period allowance reverts (ExceededSpendPermission)', over.error === 'ExceededSpendPermission', over.error);
   const cur = OL.currentPeriod(eth, nowS);
-  const used = OL.approvedStateOverride(eth, 84532, { accountBalance: 10n ** 18n, lastPeriod: { ...cur, spend: 8n * 10n ** 15n } });
+  const used = FX.mergeOverrides(deployed, OL.approvedStateOverride(eth, 84532, { accountBalance: 10n ** 18n, lastPeriod: { ...cur, spend: 8n * 10n ** 15n } }));
   const second = await OL.simulateSpend(c, eth, 4n * 10n ** 15n, { stateOverride: used });
   check('live sepolia: earlier spend in the same period counts (0.008 spent + 0.004 > 0.01)', second.error === 'ExceededSpendPermission', second.error);
-  const stale = OL.approvedStateOverride(eth, 84532, { accountBalance: 10n ** 18n, lastPeriod: { start: cur.start - 86400, end: cur.start, spend: 10n ** 16n } });
+  const stale = FX.mergeOverrides(deployed, OL.approvedStateOverride(eth, 84532, { accountBalance: 10n ** 18n, lastPeriod: { start: cur.start - 86400, end: cur.start, spend: 10n ** 16n } }));
   const next = await OL.simulateSpend(c, eth, 4n * 10n ** 15n, { stateOverride: stale });
   check('live sepolia: allowance resets in the next period', next.ok, next.error);
 
@@ -320,14 +346,14 @@ async function liveSepolia(c) {
   const broke = await simulatePull(cc, sp, 5_000000n, { signature: swSig, approved: false });
   check('live sepolia: owner wallet without USDC: the pull reverts in the token transfer', !broke.ok, broke.error);
 
-  // the planner against the real contract: a deployed wallet that has the manager as owner, the permission
+  // the planner against the real contract: the fixture wallet (deployed by override) with the manager as owner, the permission
   // approved and 48 of 50 USDC already spent this period (storage override)
-  const pp = OL.permissionFromPolicy({ policy: { dailyLimitUsd: 50, hardCapUsd: 500 }, chain: 'base-sepolia', account: real.account, spender: agentAddr, now: nowS, salt: 99n });
+  const pp = OL.permissionFromPolicy({ policy: { dailyLimitUsd: 50, hardCapUsd: 500 }, chain: 'base-sepolia', account: FX.FIXTURE_WALLET, spender: agentAddr, now: nowS, salt: 99n });
   const pcur = OL.currentPeriod(pp, nowS);
-  const ov = [...OL.approvedStateOverride(pp, 84532, { lastPeriod: { ...pcur, spend: 48_000000n } }), usdcBalance(real.account, 1000_000000n)];
+  const ov = FX.mergeOverrides(deployed, OL.approvedStateOverride(pp, 84532, { lastPeriod: { ...pcur, spend: 48_000000n } }), FX.usdcBalanceOverride(USDC_SEP, FX.FIXTURE_WALLET, 1000_000000n));
   const sfile = path.join(tmp, 'live-sp.json');
   OL.writeStore(sfile, OL.serializePermission(pp, { chain: 'base-sepolia', signature: '0x' + '22'.repeat(65) }));
-  const lcfg = { ...OL.spConfig({ LEEWAY_SP_ACCOUNT: real.account }), file: sfile };
+  const lcfg = { ...OL.spConfig({ LEEWAY_SP_ACCOUNT: FX.FIXTURE_WALLET, LEEWAY_ACCOUNT: 'smart' }), file: sfile };
   const planner = createFunding({ cfg: lcfg, adapter: realAdapter(lcfg, { client: cc, stateOverride: ov }), send: null, policy: { dailyLimitUsd: 50, hardCapUsd: 500 } });
   const overPlan = await planner.plan({ chain: 'base-sepolia', token: USDC_SEP, amount: 5_000000n, spender: agentAddr });
   check('live sepolia: planner, 48 of 50 spent on chain, 5 USDC → owner approval (not covered)', overPlan.route === 'approval' && /above the on-chain allowance left this period \(2 USDC/.test(overPlan.reason), overPlan.reason);
@@ -345,7 +371,15 @@ async function liveBase(c) {
   check('live base: eip712Domain() chainId 8453, same name/version/address', d[1] === 'Spend Permission Manager' && d[2] === '1' && d[3] === 8453n && d[4] === OL.SPEND_PERMISSION_MANAGER);
   const real = OL.buildPermission(V.baseUsdc.p);
   check('live base: getHash(real USDC permission) = local hash', (await c.readContract({ ...m, functionName: 'getHash', args: [real] })) === V.baseUsdc.hash);
-  check('live base: isApproved(real USDC permission) = true', await c.readContract({ ...m, functionName: 'isApproved', args: [real] }));
+  await fixtureWalletChecks(c, 'base');
+  const usdc = OL.SP_CHAINS.base.tokens.USDC[0];
+  const nowB = Number((await c.getBlock()).timestamp);
+  const bp = OL.permissionFromPolicy({ policy: { dailyLimitUsd: 50, hardCapUsd: 500 }, chain: 'base', account: FX.FIXTURE_WALLET, spender: '0x000000000000000000000000000000000000dEaD', now: nowB, salt: 5n });
+  const bov = FX.mergeOverrides(FX.deployedWalletOverride(), OL.approvedStateOverride(bp, 8453), FX.usdcBalanceOverride(usdc, FX.FIXTURE_WALLET, 100_000000n));
+  check('live base: isApproved(fixture USDC permission) under the approved-state override', await c.readContract({ ...m, functionName: 'isApproved', args: [bp], stateOverride: bov }));
+  const bIn = await OL.simulateSpend(c, bp, 5_000000n, { stateOverride: bov });
+  const bOver = await OL.simulateSpend(c, bp, 60_000000n, { stateOverride: bov });
+  check('live base: real mainnet contract (eth_call only): 5 USDC of 50/day pulls, 60 reverts with ExceededSpendPermission', bIn.ok && bOver.error === 'ExceededSpendPermission', `${bIn.error || 'ok'} / ${bOver.error}`);
 }
 
 for (const [name, rpcs, fn] of [['base-sepolia', ['https://base-sepolia-rpc.publicnode.com', 'https://sepolia.base.org'], liveSepolia], ['base', ['https://base-rpc.publicnode.com', 'https://mainnet.base.org'], liveBase]]) {
