@@ -9,6 +9,7 @@ import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
 import { describeRule } from './policyfile.js';
 import { listApprovals, approvalsFile } from './approvals.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
+import { activeSigner, signerProblem } from './signers/index.js';
 import { CHAINS, CHAIN_NAMES, rpc } from './data.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint } from './owner.js';
 import { configErrors } from './config.js';
@@ -172,6 +173,21 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // transaction with calldata parks (fail closed); only plain native transfers can pass without the owner
   if (execution.chains.includes('avalanche')) warn('avalanche', 'no public RPC supports eth_simulateV1; contract calls will always need a human', 'expected: only plain AVAX transfers can pass without you; token transfers, swaps and other contract calls on avalanche always ask you first');
 
+  // pluggable signer (signers/): which one, its non-secret identifiers, and whether it can be reached; never a credential
+  const signer = activeSigner();
+  if (!['local', 'smart'].includes(signer.name)) {
+    const problem = signerProblem(signer);
+    if (problem) bad('signer', `${signer.name}: ${problem}`, 'fix the signer settings in the MCP client config env (docs/SIGNERS.md)');
+    else {
+      const info = signer.describe();
+      const ids = Object.entries(info).filter(([k]) => k !== 'signer').map(([k, v]) => `${k} ${Array.isArray(v) ? v.join('|') : v}`).join(' · ');
+      const chain = signer.chains?.[0] ?? execution.chains[0] ?? 'base-sepolia';
+      try { ok('signer', `${signer.name} · account ${await within(signer.getAddress(chain), 8000)} · ${ids}`); }
+      catch (e) { warn('signer', `${signer.name} · ${ids} · account unresolved (${e.message})`, 'check the provider credentials and that its API is reachable'); }
+      if (signer.chains && !signer.chains.every((c) => execution.chains.includes(c))) warn('signer chain', `${signer.chains.join(', ')} is not in LEEWAY_EXECUTION_CHAINS (${execution.chains.join(', ') || 'none'})`, `add ${signer.chains.join(',')} to LEEWAY_EXECUTION_CHAINS, or nothing can be signed`);
+      if (signer.capabilities.proposes) ok('safe proposals', `${signer.open().length} open (proposed, not spent until executed)`);
+    }
+  }
   // wallet: address and where the key comes from, never the key
   let account = null;
   try { account = loadAccount(); } catch (e) { bad('wallet', e.message, 'fix LEEWAY_AGENT_KEY or the key file, or move the file away and run `leeway-mcp init-wallet`'); }
@@ -181,7 +197,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       try { ok('wallet', `smart ${await within(agentAddress(execution.chains[0] || 'base-sepolia'), 8000)} · owner ${account.address} · key from ${from}`); }
       catch (e) { warn('wallet', `smart · owner ${account.address} · smart account address unresolved (${e.message})`, 'check RPC reachability for the first execution chain'); }
     } else ok('wallet', `eoa ${account.address} · key from ${from}`);
-  } else if (!rows.some((r) => r[1] === 'wallet')) {
+  } else if (!rows.some((r) => r[1] === 'wallet') && !rows.some((r) => r[1] === 'signer' && r[0] === '✓')) {
     if (execution.enabled) warn('wallet', 'none: read-only mode', 'run `leeway-mcp init-wallet`, then fund the address with a small amount');
     else ok('wallet', 'none: read-only mode');
   }

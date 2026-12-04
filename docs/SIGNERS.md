@@ -1,0 +1,280 @@
+# Pluggable signers (preview)
+
+**Guard the wallet you already have.** `LEEWAY_SIGNER` chooses what signs once Leeway's checks have passed: the local agent key, a smart account, a Privy server wallet, a Turnkey wallet, a Safe that spends through its AllowanceModule, or a Safe whose owners sign every transaction in their Safe app.
+
+The signer is always the **last** step. Every request first goes through the same gate as before:
+
+1. simulation on live state, with balance diffs of the sender and every account the call reaches (for a Safe signer, the Safe itself)
+2. strict contract calls (calldata to a contract that is not allowlisted needs a human)
+3. the policy: environment limits, grants, budget sessions, intent mandates, the policy file and the spend radar pause
+4. owner approval when the policy asks for one
+5. a reservation of the spend under the ledger lock
+
+Only then does the request reach the signer. Afterwards the spend is recorded in the hash-chained ledger, and spend radar sees it. A request that is denied, parked, would revert or could not be simulated never reaches the signer.
+
+> Status: preview, unreleased (built on `next/0.9`). It is tested offline against mock servers that follow each provider's documented API. It has not been run against the live Privy, Turnkey or Safe services yet.
+
+## Signers
+
+| `LEEWAY_SIGNER` | What signs | Account whose funds move | Sends | Swaps | x402 |
+|---|---|---|---|---|---|
+| `local` (default) | the agent key on this machine (`LEEWAY_AGENT_KEY` or the key file) | the agent EOA | one transaction per call | yes | yes |
+| `smart` (same as `LEEWAY_ACCOUNT=smart`) | the agent key, as owner of a Coinbase Smart Wallet (ERC-4337) | the smart account | one atomic user operation | yes | yes (the owner key pays) |
+| `privy` | a Privy server wallet, over Privy's REST API | the Privy wallet | one transaction per call | yes | yes |
+| `turnkey` | a Turnkey wallet account, over Turnkey's API | the Turnkey account | one transaction per call | yes | yes |
+| `safe-allowance` | the delegate key (`LEEWAY_SAFE_KEY_SIGNER`: local, privy or turnkey) calls the Safe AllowanceModule | the Safe | transfers only, within the allowance the Safe owners set | no | no |
+| `safe-propose` | nothing is executed: the proposer key signs a proposal for the Safe Transaction Service, and the Safe owners sign the transaction | the Safe | a proposal per call | no (propose the swap call with `send_transaction`) | no |
+
+Every signer setting is **environment only**. A `config.env` cannot pick the signer, point it at another wallet, Safe, module or service, or hold a credential, even when the file is trusted. The one exception is a move that only tightens: a config file may change `LEEWAY_SIGNER=safe-allowance` to `safe-propose`, so the same Safe stops spending through its allowance and the owners sign every spend instead. `doctor` lists anything it ignored.
+
+The 0.8 on-chain limits (`LEEWAY_ONCHAIN_LIMITS`) work with `local` and `smart` only. Any other combination is a configuration error.
+
+## Privy
+
+Privy holds the key in its infrastructure. Leeway sends authenticated REST requests:
+
+| | Request |
+|---|---|
+| Wallet address | `GET https://api.privy.io/v1/wallets/{wallet_id}` (read once, `chain_type` must be `ethereum`) |
+| Sign (default) | `POST /v1/wallets/{wallet_id}/rpc` with `{"method":"eth_signTransaction","params":{"transaction":{...}}}`: Leeway fills `chain_id`, `nonce`, `gas_limit` and EIP-1559 fees from the chain, Privy returns `data.signed_transaction`. Leeway then checks the signed transaction field by field (chain, nonce, recipient, value, calldata, gas, fees) and its signer, and broadcasts it itself. A different transaction is refused and nothing is broadcast. |
+| Send (`LEEWAY_PRIVY_BROADCAST=privy`) | `{"method":"eth_sendTransaction","caip2":"eip155:<chainId>","chain_type":"ethereum","params":{"transaction":{"to","data","value","chain_id"}}}`: Privy fills nonce and gas and broadcasts, and returns `data.hash`. Leeway cannot check the signed bytes in this mode. |
+| Typed data (x402) | `{"method":"eth_signTypedData_v4","params":{"typed_data":{"domain","types","message","primary_type"}}}`. The returned signature must recover to the wallet. |
+
+Headers: `Authorization: Basic base64(<app id>:<app secret>)`, `privy-app-id`, `privy-idempotency-key` (a new UUID per request) and `privy-request-expiry` (one minute ahead). When the wallet has an owner, `privy-authorization-signature` too: ECDSA P-256 with SHA-256 over the RFC 8785 canonical JSON of `{version: 1, method, url, body, headers}`, where `headers` holds only the `privy-*` headers, base64 DER, signed with the authorization key.
+
+Setup:
+
+1. In the Privy dashboard, create an app and note the app id and app secret.
+2. Create an authorization key (P-256). Privy shows the private key once, as `wallet-auth:<base64 PKCS#8>`.
+3. Create the wallet with that key as its owner (`POST /v1/wallets` with `chain_type: "ethereum"` and `owner: {"public_key": ...}`, or a key quorum with `owner_id`), and attach a policy (below).
+4. Set:
+
+```bash
+LEEWAY_SIGNER=privy
+LEEWAY_PRIVY_APP_ID=<app id>
+LEEWAY_PRIVY_APP_SECRET=<app secret>
+LEEWAY_PRIVY_WALLET_ID=<wallet id>
+LEEWAY_PRIVY_AUTHORIZATION_KEY=wallet-auth:<base64>      # when the wallet has an owner (recommended)
+# LEEWAY_PRIVY_BROADCAST=privy                            # Privy broadcasts (default: leeway checks and broadcasts)
+```
+
+A key quorum that needs more than one signature cannot be satisfied by Leeway alone (it holds one authorization key). Privy then refuses the request; nothing was sent and the reservation is released.
+
+### Mirror the limits in a Privy policy
+
+A Privy policy is evaluated by Privy on every request, whoever sends it. Rules are deny by default, a `DENY` wins over an `ALLOW`, and a method without a rule is denied. With the default broadcast mode the method to allow is `eth_signTransaction`; with `LEEWAY_PRIVY_BROADCAST=privy` it is `eth_sendTransaction`. For example, allow only Base Sepolia, only the USDC contract, and at most 25 USDC per `transfer`:
+
+```json
+{
+  "version": "1.0",
+  "name": "leeway-agent",
+  "chain_type": "ethereum",
+  "rules": [
+    {
+      "name": "USDC transfers up to 25 on Base Sepolia",
+      "method": "eth_signTransaction",
+      "conditions": [
+        { "field_source": "ethereum_transaction", "field": "chain_id", "operator": "eq", "value": "84532" },
+        { "field_source": "ethereum_transaction", "field": "to", "operator": "eq", "value": "0x036CbD53842c5426634e7929541eC2318f3dCF7e" },
+        { "field_source": "ethereum_calldata", "field": "transfer.amount", "operator": "lte", "value": "0x17D7840",
+          "abi": [{ "type": "function", "name": "transfer", "inputs": [{ "name": "recipient", "type": "address" }, { "name": "amount", "type": "uint256" }], "outputs": [{ "type": "bool" }], "stateMutability": "nonpayable" }] }
+      ],
+      "action": "ALLOW"
+    },
+    {
+      "name": "x402 authorizations for USDC on Base Sepolia",
+      "method": "eth_signTypedData_v4",
+      "conditions": [
+        { "field_source": "ethereum_typed_data_domain", "field": "chainId", "operator": "eq", "value": "84532" },
+        { "field_source": "ethereum_typed_data_domain", "field": "verifyingContract", "operator": "eq", "value": "0x036CbD53842c5426634e7929541eC2318f3dCF7e" }
+      ],
+      "action": "ALLOW"
+    }
+  ]
+}
+```
+
+Create it with `POST https://api.privy.io/v1/policies` (same Basic auth and `privy-app-id`) and attach its id to the wallet (`policy_ids`). Values are strings, amounts in hex. String comparisons are case sensitive, so write addresses in the form you expect to see. A Privy policy cannot express Leeway's daily budget, velocity limits or reputation checks; it is a second fence on the per-request shape.
+
+## Turnkey
+
+Turnkey holds the key in its secure enclaves. Leeway prepares the transaction from the chain and submits activities, each request stamped with an API key:
+
+| | Request |
+|---|---|
+| Sign a transaction | `POST https://api.turnkey.com/public/v1/submit/sign_transaction`, `{"type":"ACTIVITY_TYPE_SIGN_TRANSACTION_V2","timestampMs":"<ms>","organizationId":"<org>","parameters":{"signWith":"<address>","unsignedTransaction":"<hex, no 0x>","type":"TRANSACTION_TYPE_ETHEREUM"}}`. The result is `activity.result.signTransactionResult.signedTransaction`. Leeway checks it field by field and its signer, then broadcasts it. |
+| Sign typed data (x402) | `POST /public/v1/submit/sign_raw_payload`, `ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2` with `encoding: PAYLOAD_ENCODING_EIP712`, `hashFunction: HASH_FUNCTION_NO_OP` and the serialized typed data as the payload (as `@turnkey/viem` sends it), so Turnkey policies can read `eth.eip_712.*`. The result `{r, s, v}` is assembled and must recover to the account. |
+| A pending activity | `POST /public/v1/query/get_activity` with `{organizationId, activityId}`, polled for about ten seconds. |
+
+`X-Stamp`: base64url of `{"publicKey":"<compressed P-256 hex>","scheme":"SIGNATURE_SCHEME_TK_API_P256","signature":"<hex DER>"}`, where the signature is ECDSA P-256 with SHA-256 over the exact request body.
+
+Setup:
+
+1. Create an API-only user in your Turnkey organization with a P-256 API key pair.
+2. Create a wallet and an Ethereum account. Leeway signs with the account **address**.
+3. Write policies for that user (below).
+4. Set:
+
+```bash
+LEEWAY_SIGNER=turnkey
+LEEWAY_TURNKEY_ORGANIZATION_ID=<organization id>
+LEEWAY_TURNKEY_API_PUBLIC_KEY=<compressed public key, 66 hex>
+LEEWAY_TURNKEY_API_PRIVATE_KEY=<private key, 64 hex>
+LEEWAY_TURNKEY_SIGN_WITH=0x<wallet account address>
+```
+
+Leeway checks at start that the private key belongs to the public key.
+
+### Mirror the limits in a Turnkey policy
+
+Turnkey evaluates its policies for every activity. Examples in Turnkey's policy language:
+
+```json
+{ "policyName": "leeway: Base Sepolia USDC only", "effect": "EFFECT_ALLOW",
+  "condition": "activity.type == 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' && eth.tx.chain_id == 84532 && eth.tx.to == '0x036cbd53842c5426634e7929541ec2318f3dcf7e'" }
+{ "policyName": "leeway: x402 USDC authorizations", "effect": "EFFECT_ALLOW",
+  "condition": "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && eth.eip_712.domain.chain_id == 84532 && eth.eip_712.domain.verifying_contract == '0x036cbd53842c5426634e7929541ec2318f3dcf7e' && eth.eip_712.primary_type == 'TransferWithAuthorization'" }
+```
+
+`eth.tx.value` limits native value. Limits on token amounts use `eth.tx.contract_call_args`, which needs the contract's ABI uploaded to Turnkey. Turnkey warns that `eth.eip_712.domain.name` is set by whoever builds the payload, so pin the chain id and the verifying contract instead.
+
+A policy with `consensus` makes an activity wait for approvers (`ACTIVITY_STATUS_CONSENSUS_NEEDED`). Leeway then stops waiting and reports the outcome as **unknown**: it broadcasts nothing, but once an approver approves in Turnkey the signed transaction exists there, and anyone with API access to the organization could read and broadcast it. The spend therefore stays counted against the limits.
+
+## Safe: spending through the AllowanceModule (`safe-allowance`)
+
+The agent spends from a Safe within an allowance the Safe owners set for its key in the Safe AllowanceModule (Safe{Wallet} calls this "spending limits"). A spend request is a native transfer, or an ERC-20 `transfer(address,uint256)`, from the Safe. Leeway turns it into the module call the delegate sends:
+
+```
+delegate -> AllowanceModule.executeAllowanceTransfer(safe, token, to, amount, 0x0, 0, delegate, 0x)
+```
+
+The token is `0x0` for the native coin. With an empty signature the module uses `msg.sender` as the delegate (both released versions, `v0.1.0` and `v0.1.1`). That exact call is what Leeway simulates. The Safe is a measured account: its balance diff is the spend, and anything else that leaves it is counted too. An extra transfer to another address is caught, and a balance drop no event explains needs a human. Before anything is signed Leeway reads the module enabled on the Safe (`isModuleEnabled`) and the delegate's remaining allowance for the token (`getTokenAllowance`). A spend above it is refused with the amount left. The signer only ever sends module calls it planned for the configured Safe and delegate, with no payment and no signature.
+
+Setup:
+
+1. In Safe{Wallet}, add a spending limit for the agent's key (this enables the AllowanceModule and adds the key as a delegate), per token, with a reset period. Set the allowance at or below Leeway's daily limit, and the reset period to a day.
+2. Fund the delegate key with a little native coin for gas. The spent funds stay in the Safe until each transfer.
+3. Set:
+
+```bash
+LEEWAY_SIGNER=safe-allowance
+LEEWAY_SAFE_ADDRESS=0x<Safe>
+LEEWAY_SAFE_CHAIN=base                      # the Safe's chain; must also be in LEEWAY_EXECUTION_CHAINS
+# LEEWAY_SAFE_KEY_SIGNER=local              # the delegate key: local (default), privy or turnkey (their settings as above)
+# LEEWAY_SAFE_ALLOWANCE_MODULE=0x...        # required where no official deployment is known (Base Sepolia, Polygon Amoy)
+```
+
+Pinned module deployments, from `safe-global/safe-modules-deployments`. The one enabled on your Safe is used:
+
+| Chain | AllowanceModule |
+|---|---|
+| Base | `0xAA46724893dedD72658219405185Fb0Fc91e091C` (v0.1.1), `0xCFbFaC74C26F8647cBDb8c5caf80BB5b32E43134` (v0.1.0) |
+| Ethereum, BNB Chain, Sepolia | `0xCFbFaC74C26F8647cBDb8c5caf80BB5b32E43134` (v0.1.0) |
+| Arbitrum, Optimism, Robinhood Chain | `0xAA46724893dedD72658219405185Fb0Fc91e091C` (v0.1.1) |
+| Polygon | `0xAA46724893dedD72658219405185Fb0Fc91e091C` (v0.1.1), `0x1Fb403834C911eB98d56E74F5182b0d64C3b3b4D` (v0.1.0) |
+| Avalanche | `0x1Fb403834C911eB98d56E74F5182b0d64C3b3b4D` (v0.1.0) |
+
+Swaps, approvals, other contract calls and x402 payments are not possible this way: the module only moves funds as transfers. Use `safe-propose` for those.
+
+## Safe: proposals the owners sign (`safe-propose`)
+
+Nothing is executed. A request that passes Leeway's checks becomes a Safe transaction, proposed to the Safe Transaction Service and signed by a **proposer** key. The owners then see it in the queue of their Safe app, sign it and execute it. The Safe owners are the approval channel: Leeway parks nothing for a proposal and reserves nothing. It still refuses, and never proposes:
+
+- a policy deny (hard cap, denylist, allowlist, flagged counterparty) or a call that would revert or looks malicious (`DO_NOT_SIGN`)
+- account management: calldata to the Safe itself, and any call that changes owners, threshold, modules, guards, roles or code
+- more proposals per hour than `LEEWAY_MAX_TX_PER_HOUR`, so the owners' queue cannot be flooded
+
+A request the policy would park (above the per-transaction limit, a contract that is not allowlisted) is proposed, and the reason is in the proposal's `origin` (`{"name":"Leeway","url":"https://leeway.icu","note":"…"}`), so the owners see why Leeway would have asked. Every proposal is a `CALL` (never a delegatecall), with no gas refund, at the next free nonce: the Safe's on-chain nonce, or one above the highest pending proposal.
+
+**Ledger semantics: proposed is not spent.** A proposal is recorded as `safe_proposed` with its simulated value in `usd`, never `valueUsd`, so it counts against no limit. It becomes a spend only when the Safe executed it. Before every new proposal (and in `wallet_info` and `leeway-mcp safe-proposals`), Leeway checks the open proposals with the service:
+
+- executed, and the transaction receipt shows the Safe's `ExecutionSuccess` for that safeTxHash: one spend entry, with `safeTx: {hash, tx, nonce, safe}`, recorded exactly once under the ledger lock. When the receipt cannot be read it is still counted, the conservative side
+- executed with `ExecutionFailure` (or reported unsuccessful): `safe_settled` failed, not spent
+- not executed while the Safe's nonce moved past it (the owners executed or rejected something else with that nonce): `safe_settled` replaced, not spent
+
+An executed proposal therefore counts against the daily budget before the next request is decided.
+
+Setup:
+
+1. In Safe{Wallet}, Settings, Setup, Proposers: add the agent's key as a proposer. A proposer can propose but cannot sign or execute.
+2. Create an API key at developer.safe.global. The hosted service requires it.
+3. Set:
+
+```bash
+LEEWAY_SIGNER=safe-propose
+LEEWAY_SAFE_ADDRESS=0x<Safe>
+LEEWAY_SAFE_CHAIN=base
+LEEWAY_SAFE_API_KEY=<Safe API key>
+# LEEWAY_SAFE_KEY_SIGNER=local                    # the proposer key: local (default), privy or turnkey
+# LEEWAY_SAFE_TX_SERVICE_URL=https://.../api      # your own Transaction Service (required on Polygon Amoy)
+```
+
+Requests: `POST https://api.safe.global/tx-service/<short name>/api/v2/safes/<safe>/multisig-transactions/` with the SafeTx fields, `contractTransactionHash`, `sender`, `signature` and `origin`. `GET .../v2/multisig-transactions/<safeTxHash>/` reads the status, and `GET .../v2/safes/<safe>/multisig-transactions/?executed=false&nonce__gte=<n>` reads the pending queue. All carry `Authorization: Bearer <API key>`. Short names: `eth`, `base`, `basesep`, `sep`, `arb1`, `oeth`, `pol`, `bnb`, `avax`, `robinhood`. The safeTxHash is the EIP-712 hash of `SafeTx` with the domain `{chainId, verifyingContract}`, so Safe 1.3.0 or later is required.
+
+`leeway-mcp safe-proposals [--json]` settles what executed and lists what is still open.
+
+## Zodiac Roles
+
+There is no Roles signer yet. Leeway's simulation already decodes the Roles modifier's `execTransactionWithRole(address,uint256,bytes,uint8,bytes32,bool)` and measures the Safe behind it (`avatar()` / `target()`). With the modifier in `LEEWAY_CONTRACT_ALLOWLIST` as `#account`, an agent key that is a role member can route calls through it with the `local` signer. The relayed variant `execTransactionWithSignature` is not decoded, so it needs a human.
+
+## Security model
+
+What Leeway guarantees, whichever signer:
+
+- **Order.** Simulation, strict contract calls, the policy, approval and the reservation run before any request reaches the signer.
+- **What is signed is what was checked.** With Privy (default mode) and Turnkey, the signed transaction is parsed and compared field by field with the one Leeway prepared, and its signer is recovered, before it is broadcast. Typed-data signatures must recover to the wallet. The Safe signers send only the module call or proposal they built.
+- **Errors keep the limits honest.** A request the provider refused, a failed signature, a signed transaction that does not match, and a raw transaction the node rejected all leave nothing on the network: the reservation is released. No answer at all, a provider error while Privy broadcasts, and a Turnkey activity still waiting for consensus are an unknown outcome: the spend stays counted.
+- **Credentials.** Environment only, never `config.env`. They are never logged or returned. Every provider error is scrubbed of them, including one that echoes the request's `Authorization` header back. `wallet_info` and `doctor` show identifiers only (wallet id, organization id, Safe address, a truncated public key).
+- **Provider URLs.** Must be https (plain http only on loopback, for local tests), with no credentials or query in the URL. Redirects are not followed.
+
+### Honest limits
+
+**Leeway is the gate only if the agent cannot call the provider directly.** The Privy app secret and authorization key, the Turnkey API key, and the local delegate or proposer key all sit in Leeway's environment. If the agent can read them (same OS user, same container, environment visible to its tools), it can sign through the provider itself and Leeway never sees it. Pair the remote signers with:
+
+- **isolation:** run Leeway as a separate OS user, in its own container or on another machine (HTTP mode), and give the agent no shell there (THREAT_MODEL L2)
+- **provider-side controls**, which hold even when the credentials leak:
+
+| Signer | What still holds if the agent gets the credentials |
+|---|---|
+| `privy` | the Privy policy on the wallet (chains, contracts, amounts per request); a key quorum that needs a signer Leeway does not hold |
+| `turnkey` | Turnkey policies on the API user (chains, contracts, typed-data domains), and consensus for anything you want a human to approve |
+| `safe-allowance` | the AllowanceModule allowance: an on-chain cap per token and reset period, enforced by the module, plus the delegate key's own balance |
+| `safe-propose` | the Safe owners' signatures: a proposer cannot sign or execute. The agent could still propose directly and set any `origin`, so owners must not treat a "Leeway" origin as proof that Leeway checked it. Leeway's ledger lists what it proposed. |
+
+Other limits:
+
+- **`LEEWAY_PRIVY_BROADCAST=privy`:** Privy fills nonce and gas and broadcasts, so Leeway cannot compare the signed bytes before they go out. The default mode can.
+- **Remote signers send one transaction per call.** An ERC-20 swap that needs an exact approve is two transactions. If the swap fails after the approve was mined, that allowance covers only the amount (as in local EOA mode). Use `smart` for atomic batches.
+- **Safe signers live on one chain** (`LEEWAY_SAFE_CHAIN`). They support no swaps and no x402 payments (a Safe cannot sign an EIP-3009 or Permit2 authorization without its owners).
+- **`safe-propose` simulates the call as the Safe would make it** (from the Safe, before owner signatures). It does not run a Safe guard, and it cannot know what else the owners execute first. The owners see the real transaction in their app.
+- **Executed status comes from the Transaction Service.** It is confirmed against the Safe's `ExecutionSuccess` / `ExecutionFailure` event in the receipt when the chain can be read. An unreadable receipt counts the spend.
+- **Not live-tested yet.** The request formats follow each provider's current documentation (below) and are checked by mock servers in `server/test/`. A live end-to-end run on testnets is still to do.
+
+## Configuration reference
+
+| Variable | Signer | Meaning |
+|---|---|---|
+| `LEEWAY_SIGNER` | all | `local` (default), `smart`, `privy`, `turnkey`, `safe-allowance`, `safe-propose` |
+| `LEEWAY_PRIVY_APP_ID`, `LEEWAY_PRIVY_APP_SECRET`, `LEEWAY_PRIVY_WALLET_ID` | privy | app id, app secret (credential), wallet id |
+| `LEEWAY_PRIVY_AUTHORIZATION_KEY` | privy | `wallet-auth:<base64 PKCS#8 P-256>` (credential), when the wallet has an owner |
+| `LEEWAY_PRIVY_BROADCAST` | privy | `leeway` (default: Privy signs, Leeway checks and broadcasts) or `privy` |
+| `LEEWAY_PRIVY_API_URL` | privy | default `https://api.privy.io` |
+| `LEEWAY_TURNKEY_ORGANIZATION_ID`, `LEEWAY_TURNKEY_SIGN_WITH` | turnkey | organization id, wallet account address |
+| `LEEWAY_TURNKEY_API_PUBLIC_KEY`, `LEEWAY_TURNKEY_API_PRIVATE_KEY` | turnkey | API key pair (the private key is a credential) |
+| `LEEWAY_TURNKEY_API_URL` | turnkey | default `https://api.turnkey.com` |
+| `LEEWAY_SAFE_ADDRESS`, `LEEWAY_SAFE_CHAIN` | safe-* | the Safe and its chain |
+| `LEEWAY_SAFE_KEY_SIGNER` | safe-* | `local` (default), `privy` or `turnkey`: the delegate / proposer key |
+| `LEEWAY_SAFE_ALLOWANCE_MODULE` | safe-allowance | module address, where no official deployment is pinned |
+| `LEEWAY_SAFE_API_KEY` | safe-propose | Safe API key (credential), required for `api.safe.global` |
+| `LEEWAY_SAFE_TX_SERVICE_URL` | safe-propose | your own Transaction Service, ending in `/api` |
+
+## Sources
+
+Read on 2026-12-04:
+
+- Privy API reference: `eth_signTransaction`, `eth_sendTransaction`, `eth_signTypedData_v4` (docs.privy.io/api-reference/wallets/ethereum/…), create wallet and create policy (`/v1/wallets`, `/v1/policies`), authorization signatures (docs.privy.io/controls/authorization-keys/using-owners/sign/direct-implementation), policies overview and Ethereum examples (docs.privy.io/controls/policies/…). SDK: `@privy-io/node` 0.42.0 (`@privy-io/server-auth` is deprecated).
+- Turnkey API reference: `sign_transaction`, `sign_raw_payload`, `get_activity` (docs.turnkey.com/api-reference/…), stamps (docs.turnkey.com/developer-reference/api-overview/stamps), policy language and Ethereum examples (docs.turnkey.com/features/policies/language, docs.turnkey.com/concepts/policies/examples/ethereum). `@turnkey/api-key-stamper` source (`X-Stamp`, SHA-256, hex DER), `@turnkey/viem` source (EIP-712 payload, unsigned transaction without 0x). SDKs: `@turnkey/sdk-server` 8.11.0, `@turnkey/http` 6.9.0, `@turnkey/api-key-stamper` 0.6.20, `@turnkey/viem` 0.14.52.
+- Safe: `AllowanceModule.sol` at tags `v0.1.0` and `allowance/v0.1.1` of safe-global/safe-modules (`executeAllowanceTransfer`, empty signature means `msg.sender`, `getTokenAllowance`); deployments from safe-global/safe-modules-deployments (`allowance-module/v0.1.0`, `v0.1.1`); `@safe-global/api-kit` 5.0.4 (hosted service URL and short names, Bearer API key, `proposeTransaction`, `getTransaction`, `getPendingTransactions`); `@safe-global/protocol-kit` 8.0.13 (SafeTx EIP-712 types and domain); help.safe.global (proposers); docs.safe.global/core-api/how-to-use-api-keys.
+- Zodiac Roles: `Roles.sol` on the main branch of gnosisguild/zodiac-modifier-roles (`execTransactionWithRole`, `execTransactionWithSignature`). SDK: `zodiac-roles-sdk` 4.2.0.
+
+Leeway uses none of these SDKs: the requests are built with Node's crypto and viem (already a dependency), so the server's runtime dependencies stay at three.

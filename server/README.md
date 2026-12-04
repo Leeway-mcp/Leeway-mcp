@@ -32,6 +32,8 @@ Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain
 
 **Spend radar.** Analytics and anomaly alerts over the verified ledger (first-ever counterparty, spend spikes, denial bursts, limit probing, new contract methods, unusual hours, x402 price changes, approvals expiring unused), sent to your Telegram chat and webhook. Alerts never block unless you list a rule in `LEEWAY_RADAR_PAUSE_ON`. See [docs/RADAR.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/RADAR.md).
 
+**Pluggable signers (preview).** `LEEWAY_SIGNER=privy|turnkey|safe-allowance|safe-propose` keeps your wallet and puts Leeway in front of it: a Privy or Turnkey wallet signs after Leeway's checks (the signed transaction is checked field by field before broadcast), a Safe spends through its AllowanceModule within the owners' allowance, or Leeway proposes Safe transactions the owners sign. Credentials are environment only. If the agent can read them it can bypass Leeway, so isolate it or mirror the limits in the provider's policies. See [docs/SIGNERS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SIGNERS.md).
+
 **Profiles.** `LEEWAY_PROFILE=readonly` (23 read-only tools, nothing can sign: start here), `payments` (29: adds `x402_pay`, approval / grant status and `propose_intent`) or `full` (all 33, the default); `LEEWAY_TOOLS=a,b,c` for an explicit list. An unknown name stops the server.
 
 ```bash

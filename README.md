@@ -367,6 +367,19 @@ npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com     # li
 
 Integration snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, error codes, approval binding, settings and the full threat model: [docs/FIREWALL.md](docs/FIREWALL.md).
 
+## Pluggable signers (preview, unreleased)
+
+**Keep your wallet, put Leeway in front of it.** `LEEWAY_SIGNER` chooses what signs after Leeway's checks: the local key (`local`, the default), a smart account (`smart`), a **Privy** server wallet (`privy`), a **Turnkey** wallet (`turnkey`), a **Safe** spending through its AllowanceModule within the allowance its owners set (`safe-allowance`), or a Safe whose owners sign every transaction in their Safe app (`safe-propose`).
+
+The signer is the last step. Simulation (with balance diffs, for a Safe on the Safe itself), strict contract calls, the policy, approval and the reservation all run first, and a denied or parked request never reaches it. With Privy and Turnkey, Leeway checks the signed transaction field by field before it broadcasts it. With `safe-propose` nothing is executed: the proposal goes to the Safe Transaction Service, and the ledger records it as proposed, not spent, until the Safe executes it.
+
+```bash
+LEEWAY_SIGNER=privy LEEWAY_PRIVY_APP_ID=... LEEWAY_PRIVY_APP_SECRET=... LEEWAY_PRIVY_WALLET_ID=... LEEWAY_PRIVY_AUTHORIZATION_KEY=wallet-auth:...
+LEEWAY_SIGNER=safe-propose LEEWAY_SAFE_ADDRESS=0x... LEEWAY_SAFE_CHAIN=base LEEWAY_SAFE_API_KEY=...
+```
+
+Credentials are environment only, never `config.env`, never logged. **Honest limit:** if the agent can read the provider credentials, it can call the provider without Leeway. Isolate Leeway, or mirror the limits in Privy or Turnkey policies (examples in the docs). For a Safe, the module allowance and the owners' signatures still hold. Not yet live-tested against the providers. Setup per provider, the security model and the verified API details: [docs/SIGNERS.md](docs/SIGNERS.md).
+
 ## Security model
 
 - **The key never reaches the model.** It lives in the server process (or `~/.leeway-mcp/agent-key.json`, mode 600). No tool returns it.

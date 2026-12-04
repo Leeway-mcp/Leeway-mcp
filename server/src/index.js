@@ -22,6 +22,7 @@
 //   leeway-mcp agents add <id> [--name N] [--profile P | --tools a,b] [--daily USD] [--per-tx USD] [--hard-cap USD]
 //                    [--max-tx-per-hour N] [--max-micro-per-hour N] [--allowlist h1,h2] [--chains c1,c2]
 //   leeway-mcp agents list | rotate <id> | disable <id>     multi-agent mode (docs/MULTI_AGENT.md)
+//   leeway-mcp safe-proposals [--json]   LEEWAY_SIGNER=safe-propose: settle executed proposals, list the open ones
 //
 // Settings: environment variables, then ~/.leeway-mcp/config.env for anything the environment leaves unset.
 // LEEWAY_PROFILE (readonly | payments | full) or LEEWAY_TOOLS (comma list) choose the tools the agent sees.
@@ -31,7 +32,7 @@ import crypto from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createServer } from './tools.js';
-import { initWallet, loadAccount, execution, keyFile } from './wallet.js';
+import { initWallet, loadAccount, execution, keyFile, signerSettings } from './wallet.js';
 import { decide, listApprovals } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy } from './policy.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
@@ -268,9 +269,23 @@ switch (cmd) {
     process.exitCode = await policyMain(argv);
     break;
   }
+  case 'safe-proposals': {
+    // LEEWAY_SIGNER=safe-propose: proposals the Safe executed become spends in the ledger (once), the rest stay open
+    const { activeSigner, signerProblem } = await import('./signers/index.js');
+    const s = activeSigner();
+    const problem = s.name !== 'safe-propose' ? `safe-proposals needs LEEWAY_SIGNER=safe-propose (the signer is ${s.name})` : signerProblem(s);
+    if (problem) { console.error(problem); process.exit(1); }
+    const settled = await s.reconcile();
+    const open = s.open();
+    if (argv.includes('--json')) { console.log(JSON.stringify({ settled, open }, null, 2)); break; }
+    for (const e of settled) console.log(e.kind === 'safe_settled' ? `settled  ${e.safeTxHash}  ${e.outcome} (not spent)` : `executed ${e.safeTx.hash}  $${e.valueUsd} to ${e.counterparty}  recorded as a spend (seq ${e.seq})`);
+    if (!open.length) console.log(settled.length ? 'No open proposals.' : 'No open proposals; nothing to settle.');
+    for (const p of open) console.log(`open     ${p.safeTxHash}  nonce ${p.nonce}  $${p.usd} to ${p.counterparty || '?'}  proposed ${p.at.slice(0, 16).replace('T', ' ')} UTC  (${p.decision})`);
+    break;
+  }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | doctor | onchain-limits <command>]');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | doctor | onchain-limits <command> | safe-proposals [--json]]');
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict)');
     break;
   case 'http':
@@ -301,8 +316,9 @@ switch (cmd) {
 
 function banner(mode, agent = null) {
   const a = loadAccount();
+  const remote = !['local', 'smart'].includes(signerSettings.name) ? ` · signer ${signerSettings.name}` : '';
   const tools = agent?.bindId ? `agent ${agent.id} · tools ${agent.profile} (${agent.tools.length})` : agentsEnabled() ? `multi-agent (${listAgents().filter((x) => x.status === 'active').length} active agents)` : `tools ${activeTools.profile} (${activeTools.tools.length})`;
-  log(`v${VERSION} ready over ${mode} · wallet ${a ? a.address : 'none (read-only)'} · execution ${execution.enabled && a ? execution.chains.join(', ') : 'off'} · approvals ${telegramEnabled ? 'telegram + cli' : 'cli'}${ownerKeyConfigured() ? ' · owner key on' : ''} · ${tools}`);
+  log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${execution.enabled && (a || remote) ? execution.chains.join(', ') : 'off'} · approvals ${telegramEnabled ? 'telegram + cli' : 'cli'}${ownerKeyConfigured() ? ' · owner key on' : ''} · ${tools}`);
   if (!ownerKeyConfigured()) log('warning: no owner key. Any process running as this OS user (an agent with a shell, for example) can approve through the CLI, the admin endpoint or the approvals file. Run `leeway-mcp owner-key init`, and run the server as a separate OS user.');
 }
 

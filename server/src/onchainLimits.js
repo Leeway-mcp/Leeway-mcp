@@ -315,8 +315,10 @@ export const FALLBACKS = ['approval', 'block'];
  * the USDC in the agent wallet (`pulled_unspent`). LEEWAY_SP_ALLOW_EOA=1 accepts that explicitly.
  * Returns { accountMode, allowEoa }; throws when the flag is used in EOA mode without the opt-in.
  */
+// smart account mode: LEEWAY_ACCOUNT=smart, or the pluggable signer LEEWAY_SIGNER=smart (signers/config.js)
+const smartMode = (env) => String(env.LEEWAY_ACCOUNT || '').trim().toLowerCase() === 'smart' || String(env.LEEWAY_SIGNER || '').trim().toLowerCase() === 'smart';
 export function spAccountMode(env = process.env) {
-  const accountMode = String(env.LEEWAY_ACCOUNT || 'eoa').trim().toLowerCase() === 'smart' ? 'smart' : 'eoa';
+  const accountMode = smartMode(env) ? 'smart' : 'eoa';
   const allowEoa = ['1', 'true', 'yes'].includes(String(env.LEEWAY_SP_ALLOW_EOA ?? '').trim().toLowerCase());
   if (accountMode === 'eoa' && !allowEoa) throw new Error('on-chain limits need smart account mode: set LEEWAY_ACCOUNT=smart (pull and payment in one atomic UserOperation). To use EOA mode anyway (two transactions, not atomic), set LEEWAY_SP_ALLOW_EOA=1');
   return { accountMode, allowEoa };
@@ -341,7 +343,7 @@ export function spConfig(env = process.env, { requireSmart = true } = {}) {
   if (!FALLBACKS.includes(fallback)) throw new Error(`LEEWAY_SP_FALLBACK="${fallback}" is not valid. Use one of: ${FALLBACKS.join(', ')}`);
   const account = env.LEEWAY_SP_ACCOUNT ? addr(env.LEEWAY_SP_ACCOUNT, 'LEEWAY_SP_ACCOUNT') : null;
   const [tokenAddress, decimals] = SP_CHAINS[chain].tokens[token];
-  const { accountMode, allowEoa } = requireSmart ? spAccountMode(env) : { accountMode: String(env.LEEWAY_ACCOUNT || 'eoa').trim().toLowerCase() === 'smart' ? 'smart' : 'eoa', allowEoa: true };
+  const { accountMode, allowEoa } = requireSmart ? spAccountMode(env) : { accountMode: smartMode(env) ? 'smart' : 'eoa', allowEoa: true };
   return {
     chain, chainId: SP_CHAINS[chain].id, token, tokenAddress: getAddress(tokenAddress), decimals, period, days, renewHours, fallback, account, accountMode, allowEoa,
     permitUrl: env.LEEWAY_SP_PERMIT_URL || 'https://leeway.icu/permit.html', rpc: env.LEEWAY_SP_RPC || SP_CHAINS[chain].rpc, file: permissionFile(env),

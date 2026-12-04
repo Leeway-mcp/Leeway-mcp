@@ -17,6 +17,9 @@
 //     from approve to refuse; LEEWAY_PROXY_PORT and LEEWAY_PROXY_CHAIN fill in (a chain only adds a constraint: the
 //     upstream must serve it); the upstream URL, tokens, bind host and allowed browser origins are env-only (even in a
 //     trusted file, like the agent registry and the policy file path)
+//   - pluggable signers (signers/config.js): LEEWAY_SIGNER, the Privy / Turnkey wallet and credentials, the Safe, its
+//     module and Transaction Service and the Safe API key are env-only (even in a trusted file). The one move a file may
+//     make is LEEWAY_SIGNER safe-allowance -> safe-propose (same Safe, the owners then sign every spend): it only tightens
 //   - everything else (approval channels, tokens, bind host, webhooks, state and key paths, bundler
 //     URLs, unknown keys) is ignored and reported by `doctor`
 // A TRUSTED file may also widen and set those keys (env still wins). Trusted means, on POSIX only: owned
@@ -33,6 +36,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { normCounterparty, counterpartyEntryError, parseContractAllowlist, formatAllowEntry } from './config.js';
+import { SIGNER_ENV_KEYS } from './signers/config.js';
 
 export const DEFAULT_CONFIG_FILE = path.join(os.homedir(), '.leeway-mcp', 'config.env');
 export const MAX_CONFIG_BYTES = 64 * 1024;
@@ -43,6 +47,9 @@ const FORBIDDEN = {
   LEEWAY_OWNER_PUBKEY: 'the owner key pin is a trust anchor: set it in the MCP client config env',
   LEEWAY_OWNER_KEY_FILE: 'the owner key file is a trust anchor: set it in the MCP client config env',
 };
+// Pluggable signers: which signer, which wallet / Safe / service, and every credential. A config file pointing the signer
+// at another wallet, Safe or service, or holding a provider secret, is ignored (and reported by doctor).
+const SIGNER_ENV_ONLY = 'signer settings and credentials are env-only: set them in the MCP client config env (never in config.env)';
 // Environment only, even in a trusted file: ignored (and reported by doctor). Multi-agent mode (agents.js): the agent
 // registry, its path and the stdio agent's identity come from the environment
 // only. Not even a trusted file sets them, so the file can neither add an agent nor point at another registry; it
@@ -55,6 +62,7 @@ export const ENV_ONLY = {
   // force is the owner's call, made in the client config env, never something a writable file can point elsewhere or
   // switch off
   LEEWAY_POLICY_FILE: 'the policy file path is env-only: set it in the MCP client config env',
+  ...Object.fromEntries(SIGNER_ENV_KEYS.filter((k) => k !== 'LEEWAY_SIGNER').map((k) => [k, SIGNER_ENV_ONLY])),
 };
 export const KEY_GROUPS = [
   ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
@@ -177,6 +185,15 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
   for (const g of KEY_GROUPS) if (g.some((k) => isSet(env, k))) for (const k of g) if (k in values) { grouped.add(k); st.overridden.push(k); }
   for (const k of keys) {
     if (grouped.has(k)) continue;
+    if (k === 'LEEWAY_SIGNER') {
+      // env-only, trusted file or not, except one tightening move: a Safe spending through its AllowanceModule becomes a
+      // Safe whose owners sign every spend (proposals). Anything else would change whose key or wallet signs.
+      const fv = String(values[k]).trim().toLowerCase(), ev = String(env[k] ?? '').trim().toLowerCase();
+      if (fv === 'safe-propose' && ev === 'safe-allowance') set(k, 'safe-propose', 'tightened');
+      else if (fv === ev) st.overridden.push(k);
+      else ignore(k, 'the signer is env-only: a config file can only move LEEWAY_SIGNER from safe-allowance to safe-propose (the Safe owners then sign every spend)');
+      continue;
+    }
     if (ENV_ONLY[k]) { ignore(k, ENV_ONLY[k]); continue; }
     const fv = String(values[k]).trim();
     const how = isSet(env, k) ? 'tightened' : 'applied';

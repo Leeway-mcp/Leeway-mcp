@@ -1,0 +1,89 @@
+// Pluggable signers (LEEWAY_SIGNER): the last step of every action. execute.js runs simulation (balance diffs), strict
+// contract calls, the policy (environment limits, grants, sessions, mandates, the policy file, the radar pause), human
+// approval, the reservation and the ledger first; only then does a request reach the signer. A signer implements:
+//   name, capabilities, describe()                 what it is and can do (never a secret)
+//   getAddress(chain)                              the account whose funds move (the Safe for safe-*)
+//   sender?(chain)                                 the key that sends, when it is another address (Safe delegate / proposer)
+//   signTransaction(chain, call) -> signed tx      sendTransaction(chain, call) -> { hash, onchain_status, ... }
+//   sendCalls(chain, calls)                        several calls (atomic for smart, else one by one)
+//   signTypedData(chain, typedData) -> signature
+//   plan?(ctx, chain, call)                        safe-allowance: the module call that is simulated and sent instead
+//   propose?(ctx, chain, call), reconcile?(ctx)     safe-propose: the proposal instead of execution, and its settlement
+// Errors carry `broadcast` ('not_sent' | 'maybe') so the executor releases a reservation only when nothing can have
+// reached the network.
+import * as data from '../data.js';
+import { execution, loadAccount } from '../wallet.js';
+import { signerConfig, usesLocalKey } from './config.js';
+import { localSigner, smartSigner, localKeySigner } from './local.js';
+import { privySigner } from './privy.js';
+import { turnkeySigner } from './turnkey.js';
+import { safeAllowanceSigner } from './safe-allowance.js';
+import { safeProposeSigner } from './safe-propose.js';
+import { signerError } from './common.js';
+
+export { signerConfig } from './config.js';
+
+function refusing(cfg) {
+  const why = `the signer configuration is invalid: ${cfg.errors[0] ?? 'unknown signer'}`;
+  const no = async () => { throw signerError(why, 'not_sent'); };
+  return { name: cfg.name, capabilities: {}, describe: () => ({ signer: cfg.name, errors: cfg.errors }), getAddress: no, sendTransaction: no, sendCalls: no, signTransaction: no, signTypedData: no };
+}
+
+/**
+ * Builds the signer `cfg` describes. `deps` (tests, or a host with its own transport): rpc(chain, method, params),
+ * fetch, now(), receipt ({ timeoutMs, intervalMs }), turnkeyPolls / turnkeyPollMs.
+ */
+export function createSigner(cfg = signerConfig(process.env), deps = {}) {
+  const d = { rpc: deps.rpc ?? data.rpc, fetch: deps.fetch ?? ((...a) => globalThis.fetch(...a)), now: deps.now ?? Date.now, receipt: deps.receipt ?? {}, turnkeyPolls: deps.turnkeyPolls, turnkeyPollMs: deps.turnkeyPollMs };
+  if (cfg.errors.length) return Object.assign(refusing(cfg), { cfg });
+  const keySigner = (name) => (name === 'privy' ? privySigner(cfg.privy, d) : name === 'turnkey' ? turnkeySigner(cfg.turnkey, d) : localKeySigner(d));
+  let s;
+  switch (cfg.name) {
+    case 'local': s = localSigner(d); break;
+    case 'smart': s = smartSigner(d); break;
+    case 'privy': s = privySigner(cfg.privy, d); break;
+    case 'turnkey': s = turnkeySigner(cfg.turnkey, d); break;
+    case 'safe-allowance': s = safeAllowanceSigner(cfg.safe, keySigner(cfg.safe.keySigner), d); break;
+    case 'safe-propose': s = safeProposeSigner(cfg.safe, keySigner(cfg.safe.keySigner), d); break;
+    default: s = refusing(cfg);
+  }
+  return Object.assign(s, { cfg });
+}
+
+let active = null;
+/** The signer this process's environment selects (built once). */
+export const activeSigner = () => (active ??= createSigner(signerConfig(process.env)));
+/** The signer for one execution context: ctx.signer (tests, hosts) or the configured one. */
+export const signerFor = (ctx) => {
+  const s = ctx?.signer;
+  return s && typeof s === 'object' && typeof s.sendTransaction === 'function' && s.capabilities ? s : activeSigner();
+};
+
+/** Whether this signer can be used at all: its configuration is complete and, when it needs one, the local key exists. */
+export function signerProblem(signer) {
+  const cfg = signer.cfg ?? { errors: [] };
+  if (cfg.errors?.length) return `the signer configuration is invalid: ${cfg.errors[0]}`;
+  if (usesLocalKey(cfg) && !loadAccount()) return 'no agent wallet configured. Run `npx leeway-mcp init-wallet` (or set LEEWAY_AGENT_KEY), then fund the address with a small amount';
+  return null;
+}
+/** True when a signer is configured (read-only mode otherwise). */
+export const signerConfigured = (signer = activeSigner()) => signerProblem(signer) == null;
+
+/**
+ * The execution gate every signing path starts with (same messages as wallet.js assertCanExecute for the local key):
+ * a usable signer, execution on, the chain enabled, and the chain the signer is bound to (a Safe lives on one chain).
+ */
+export function assertSignerReady(signer, chain) {
+  const p = signerProblem(signer);
+  if (p) throw new Error(p);
+  if (!execution.enabled) throw new Error('execution is turned off (LEEWAY_EXECUTION=off)');
+  if (!execution.chains.includes(chain)) throw new Error(`execution on ${chain} is not enabled. Enabled: ${execution.chains.join(', ') || 'none'}. Set LEEWAY_EXECUTION_CHAINS to opt in`);
+  if (signer.chains && !signer.chains.includes(chain)) throw new Error(`the ${signer.name} signer works on ${signer.chains.join(', ')} only (LEEWAY_SAFE_CHAIN)`);
+  return signer;
+}
+
+/** What signs x402 authorizations: { address, signTypedData(typed) }. The local and smart signers use the local key. */
+export async function payerFor(signer, chain) {
+  if (signer.payer) return signer.payer(chain);
+  return { address: await signer.getAddress(chain), signTypedData: (typed) => signer.signTypedData(chain, typed) };
+}
