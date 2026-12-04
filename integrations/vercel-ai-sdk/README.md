@@ -8,7 +8,7 @@ Give an [AI SDK](https://ai-sdk.dev) agent Leeway's tools through the AI SDK MCP
 | `agent.mjs` | `generateText` agent with the guard instructions. Without `OPENAI_API_KEY` it calls the guard tools directly, so you can see them work. |
 | `leeway.mjs` | Connection (stdio or Streamable HTTP), the read-only tool filter and the guard instructions. |
 
-Pinned versions: `ai` 7.1.0, `@ai-sdk/mcp` 2.0.110, `@ai-sdk/openai` 4.0.129, `zod` 4.6.7, `leeway-mcp` 0.7.4. Node 22 or newer (the AI SDK 7 requirement).
+Pinned versions: `ai` 7.1.0, `@ai-sdk/mcp` 2.0.110, `@ai-sdk/openai` 4.0.129, `zod` 4.6.7, `leeway-mcp` 0.7.5. Node 22 or newer (the AI SDK 7 requirement).
 
 ## Run it
 

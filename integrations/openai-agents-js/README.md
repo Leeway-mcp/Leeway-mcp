@@ -8,7 +8,7 @@ Attach Leeway to an [OpenAI Agents SDK](https://openai.github.io/openai-agents-j
 | `agent.mjs` | `Agent` + `run()` with the guard instructions. Without `OPENAI_API_KEY` it calls the guard tools directly through `server.callTool`. |
 | `leeway.mjs` | Server construction (stdio or HTTP), the static tool filter and the guard instructions. |
 
-Pinned versions: `@openai/agents` 0.23.1, `zod` 4.6.7, `leeway-mcp` 0.7.4. Node 22 or newer.
+Pinned versions: `@openai/agents` 0.23.1, `zod` 4.6.7, `leeway-mcp` 0.7.5. Node 22 or newer.
 
 ## Run it
 

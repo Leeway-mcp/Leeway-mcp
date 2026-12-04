@@ -10,7 +10,7 @@ Load Leeway's tools into a [LangChain](https://docs.langchain.com/oss/python/lan
 | `agent.py` | `create_agent` with the guard instructions. Without `OPENAI_API_KEY` it invokes the guard tools directly. |
 | `leeway.py` | Adapter config (stdio or HTTP), the read-only filter and the guard instructions. |
 
-Pinned versions: `langchain[mcp]` 1.5.2 (brings `fastmcp` and `mcp`), `langchain-openai` 1.8.6, Python 3.11+, `leeway-mcp` 0.7.4. Node 18+ must be on `PATH` for `npx`.
+Pinned versions: `langchain[mcp]` 1.5.2 (brings `fastmcp` and `mcp`), `langchain-openai` 1.8.6, Python 3.11+, `leeway-mcp` 0.7.5. Node 18+ must be on `PATH` for `npx`.
 
 ## Run it
 

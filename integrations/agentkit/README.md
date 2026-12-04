@@ -14,7 +14,7 @@
 | `wallet.mjs` | A throwaway in-memory key on Base Sepolia that holds nothing. Replace it with your wallet provider. |
 | `telemetry.mjs` | Answers AgentKit's analytics requests locally (see below). |
 
-Pinned versions: `@coinbase/agentkit` 0.10.4, `@modelcontextprotocol/sdk` 1.32.2, `ai` 7.1.0, `@ai-sdk/openai` 4.0.129, `viem` 2.38.3, `zod` 3.25.76 (AgentKit 0.10 uses zod 3), `leeway-mcp` 0.7.4. Node 22 or newer.
+Pinned versions: `@coinbase/agentkit` 0.10.4, `@modelcontextprotocol/sdk` 1.32.2, `ai` 7.1.0, `@ai-sdk/openai` 4.0.129, `viem` 2.38.3, `zod` 3.25.76 (AgentKit 0.10 uses zod 3), `leeway-mcp` 0.7.5. Node 22 or newer.
 
 The published AgentKit framework packages lag behind: `@coinbase/agentkit-langchain` 0.3.0 still depends on `@langchain/core` 0.3 and `@coinbase/agentkit-vercel-ai-sdk` 0.1.0 on `ai` 4. That is why this example turns AgentKit actions into AI SDK 7 tools itself (a few lines in `agent.mjs`).
 

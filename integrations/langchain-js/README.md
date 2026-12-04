@@ -8,7 +8,7 @@ Load Leeway's tools into a [LangChain](https://docs.langchain.com/oss/javascript
 | `agent.mjs` | `createAgent` from `langchain` with the guard instructions. Without `OPENAI_API_KEY` it invokes the guard tools directly. |
 | `leeway.mjs` | Adapter config (stdio or HTTP), the read-only filter and the guard instructions. |
 
-Pinned versions: `@langchain/mcp-adapters` 2.0.3, `langchain` 1.6.10, `@langchain/core` 1.5.2, `@langchain/langgraph` 1.7.7, `@langchain/openai` 1.8.6, `leeway-mcp` 0.7.4. Node 20 or newer.
+Pinned versions: `@langchain/mcp-adapters` 2.0.3, `langchain` 1.6.10, `@langchain/core` 1.5.2, `@langchain/langgraph` 1.7.7, `@langchain/openai` 1.8.6, `leeway-mcp` 0.7.5. Node 20 or newer.
 
 ## Run it
 

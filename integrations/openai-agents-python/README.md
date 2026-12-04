@@ -8,7 +8,7 @@ Attach Leeway to an [OpenAI Agents SDK](https://openai.github.io/openai-agents-p
 | `agent.py` | `Agent` + `Runner.run` with the guard instructions. Without `OPENAI_API_KEY` it calls the guard tools directly through `server.call_tool`. |
 | `leeway.py` | Server construction (stdio or HTTP), the static tool filter and the guard instructions. |
 
-Pinned versions: `openai-agents` 0.26.2 (Python 3.10+), `leeway-mcp` 0.7.4. Node 18+ must be on `PATH` for `npx`.
+Pinned versions: `openai-agents` 0.26.2 (Python 3.10+), `leeway-mcp` 0.7.5. Node 18+ must be on `PATH` for `npx`.
 
 ## Run it
 
