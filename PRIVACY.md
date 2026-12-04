@@ -1,13 +1,14 @@
 # Privacy
 
-Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot. Last updated 3 December 2026.
+Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot. Last updated 4 December 2026.
 Web version: https://leeway.icu/privacy.html
 
 ## In short
 - The extension and the MCP server collect nothing. No accounts, no analytics, no telemetry, no backend of ours behind them.
 - Both products run on your device. To do their job they query a few public APIs directly from your device, listed below.
 - Neither product can read, store or use your private keys, seed phrase or wallet password.
-- The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. No cookies, no trackers, no third parties.
+- The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. One first-party cookie remembers your cookie choice; page-view analytics run on our own server and only with your consent (only a shortened IP is kept). No third-party trackers.
+- If you send a ticket through the feedback form, we keep what you typed (contact details only if you give them), and your full IP address for at most 14 days to prevent abuse. IP lookups run offline.
 - The Telegram community bot stores only what it needs to run contests and seasons. Only wallets and points are published.
 
 ## 1. Leeway Guard (browser extension)
@@ -57,9 +58,29 @@ This section is about the website only. It does not change anything above: the e
 
 - **Server access logs.** Like most web servers, ours writes a line for each request: a shortened IP address (the last part is removed, for example `203.0.113.0`), the browser's user agent, the page requested, the referring page and the time. We use these logs only to see aggregate traffic, such as how many people visit and which pages they read.
 - **Kept for up to 30 days.** Log files are rotated daily and deleted automatically after 30 days. The traffic report built from them is private and holds only aggregate numbers.
-- **No cookies, no trackers, no third parties.** The site sets no cookies and runs no analytics or tracking scripts. Logs stay on our server and are never sold or shared. Fonts are loaded from Google Fonts, which receives your IP address as with any website you visit.
+- **No third-party trackers.** The site runs no third-party analytics, advertising or tracking scripts. Its only cookie remembers your cookie choice, and page-view analytics are first-party and opt-in (section 4). Logs stay on our server and are never sold or shared. Fonts are loaded from Google Fonts, which receives your IP address as with any website you visit.
 
-## 4. Community bot (Telegram)
+## 4. Cookies and analytics (website)
+- **The one cookie.** Your choice in the cookie banner is stored in a first-party cookie `leeway_consent` and in local storage: only `analytics` or `necessary`, 180 days, `SameSite=Lax`, never shared. It is strictly necessary and always on. No cookie is used for analytics beyond this banner choice; no third-party cookies.
+- **Analytics only with consent.** Nothing is counted until you press *Accept analytics*; *Decline* means no analytics request is ever sent. After you accept, each page sends one request to our own server (`leeway.icu/api/t/event`), without cookies, carrying the path (no query string), the referrer (only the domain for other sites, the previous page for leeway.icu), the `utm_source` / `utm_medium` / `utm_campaign` fields, the browser language and the screen size rounded to 10 px.
+- **On the server.** Country and network type come from an offline database; only a shortened IP is kept. The daily visitor code uses a secret that changes every day and is never stored. Raw records are kept 90 days, then only daily totals. Legal basis: consent.
+- **Global Privacy Control / Do Not Track** count as a decline: no banner, nothing counted.
+- **Changing your mind.** *Cookie settings* in the footer of every page lets you accept or withdraw at any time, effective immediately. You can also delete the cookie and the site's local storage.
+
+## 5. Feedback tickets (website)
+The feedback form sends a ticket to our own server only when you press *Send*.
+
+- **What is stored.** The message, the page, the kind, the rating (reviews) and your contact only if you give it.
+- **IP address.** The full IP is kept at most 14 days, for abuse prevention.
+- **How long.** Spam is deleted after 30 days; contact details 180 days after the ticket closes; closed reports after 2 years.
+- **Credit** only with your consent.
+- **Security issues** go via [GitHub private reporting](https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new) or security@leeway.icu, not the form. Never send keys or seed phrases.
+- **Legal basis:** legitimate interest.
+- **Deletion.** Write to support@leeway.icu with the ticket number (`T-xxxxxx`).
+
+**IP lookups** stay offline on our server. Attribution: [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0), plus the Tor Project exit list.
+
+## 6. Community bot (Telegram)
 If you use the Leeway community bot on Telegram for contests or seasons, it stores:
 
 - your Telegram user id and username, and the wallet address you link;
@@ -68,8 +89,8 @@ If you use the Leeway community bot on Telegram for contests or seasons, it stor
 
 This data is used only to run contests and seasons: checking eligibility, counting points and sending rewards. Only wallet addresses and points are published (for example on the rewards page), never your Telegram or GitHub identity. To have your data deleted, write to support@leeway.icu with your Telegram username; published on-chain transactions cannot be removed.
 
-## 5. Open source
+## 7. Open source
 The extension, the MCP server, the community bot and this website are open source under the MIT license, so every statement on this page can be checked in the code.
 
-## 6. Changes and contact
+## 8. Changes and contact
 If this policy changes, we will update this page and the date above. Questions: support@leeway.icu, [Telegram](https://t.me/leewaymcp), [X](https://x.com/Leewayicu) or an [issue on GitHub](https://github.com/Leeway-mcp/Leeway-mcp/issues).
