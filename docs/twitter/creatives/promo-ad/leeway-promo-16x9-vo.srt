@@ -1,0 +1,72 @@
+1
+00:00:00,350 --> 00:00:02,200
+Your AI agent can move money.
+
+2
+00:00:02,250 --> 00:00:03,950
+But if its limits live in a prompt,
+
+3
+00:00:04,000 --> 00:00:05,895
+one injection erases them.
+
+4
+00:00:05,950 --> 00:00:07,680
+Leeway puts the limits in code.
+
+5
+00:00:07,750 --> 00:00:10,450
+A policy-gated wallet for AI agents.
+
+6
+00:00:10,500 --> 00:00:12,850
+Every spend is simulated first,
+
+7
+00:00:12,900 --> 00:00:14,100
+checked against your limits,
+
+8
+00:00:14,150 --> 00:00:16,550
+and sent to your Telegram when it matters.
+
+9
+00:00:16,600 --> 00:00:18,000
+Watch it catch a drainer, live.
+
+10
+00:00:18,050 --> 00:00:19,280
+Try to trick the policy.
+
+11
+00:00:19,330 --> 00:00:20,400
+It won't budge.
+
+12
+00:00:20,450 --> 00:00:21,520
+Install in one click.
+
+13
+00:00:21,570 --> 00:00:23,200
+Guard your own wallet, too.
+
+14
+00:00:23,250 --> 00:00:24,600
+Open source, MIT.
+
+15
+00:00:24,650 --> 00:00:26,500
+25 MCP tools.
+
+16
+00:00:26,550 --> 00:00:29,450
+And a security release, on npm now.
+
+17
+00:00:29,500 --> 00:00:31,700
+Give your agents leeway, not a private key.
+
+18
+00:00:31,750 --> 00:00:33,660
+leeway.icu
+

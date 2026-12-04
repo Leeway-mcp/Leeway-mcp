@@ -1,0 +1,77 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>Leeway agent receipt</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#07070b; --g1:#fff2c4; --g2:#e7b94f; --tx:#f3f3f6; --paper:#f4ecd8; --ink:#1c1a16; --ok:#1f9d55; --bad:#d63031; --wait:#b7791f; }
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:1080px; height:1350px; overflow:hidden; background:var(--bg); color:var(--tx); font-family:Inter,sans-serif; }
+  body::before { content:''; position:absolute; inset:0; background:radial-gradient(55% 40% at 50% 58%, rgba(231,185,79,.16), transparent 70%), radial-gradient(70% 45% at 50% 105%, #101a3a, transparent 70%); }
+  .gold { background:linear-gradient(120deg,var(--g1),var(--g2) 45%,#a8741f); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  header { position:absolute; left:0; right:0; top:56px; text-align:center; z-index:2; }
+  .brand { display:inline-flex; align-items:center; gap:12px; font:600 19px 'Instrument Sans'; letter-spacing:.3em; }
+  .brand img { width:32px; }
+  h1 { margin-top:24px; font:500 66px/1.0 'Instrument Sans'; letter-spacing:-.03em; }
+  /* receipt */
+  .rc { position:absolute; left:50%; top:238px; width:680px; margin-left:-340px; transform:rotate(-1.6deg); z-index:2;
+        background:var(--paper); color:var(--ink); padding:34px 46px 34px; font:500 17px/1.45 'JetBrains Mono';
+        box-shadow:0 50px 120px rgba(0,0,0,.65), 0 0 0 1px rgba(0,0,0,.2);
+        -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 26px 100%; }
+  .rc::before { content:''; position:absolute; inset:0; background:repeating-linear-gradient(0deg, rgba(0,0,0,.018) 0 2px, transparent 2px 4px), radial-gradient(120% 80% at 30% 0%, rgba(255,255,255,.5), transparent 60%); pointer-events:none; }
+  .rh { text-align:center; }
+  .rh img { width:38px; filter:saturate(.9) brightness(.85); }
+  .rh b { display:block; margin-top:10px; font:600 26px 'Instrument Sans'; letter-spacing:.32em; padding-left:.32em; }
+  .rh span { display:block; margin-top:6px; font:500 14px 'JetBrains Mono'; letter-spacing:.18em; color:#6b6457; text-transform:uppercase; }
+  .cut { margin:16px 0; border-top:2px dashed rgba(28,26,22,.35); }
+  .ln { display:grid; grid-template-columns:64px 1fr auto; gap:12px; align-items:baseline; padding:4px 0; }
+  .ln .t { color:#7d7565; font-size:16px; }
+  .ln .d small { display:block; font-size:14px; color:#7d7565; line-height:1.35; }
+  .ln .a { text-align:right; font-weight:600; }
+  .tag { display:inline-block; margin-top:5px; font:600 12px 'JetBrains Mono'; letter-spacing:.12em; padding:3px 7px; border-radius:3px; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .wait { color:var(--wait); }
+  .tag.bad { background:rgba(214,48,49,.12); } .tag.wait { background:rgba(183,121,31,.14); } .tag.ok { background:rgba(31,157,85,.12); }
+  .x { text-decoration:line-through; color:#a09a8c; }
+  .tot { display:grid; grid-template-columns:1fr auto; gap:6px 14px; font-size:19px; }
+  .tot .big { font:600 27px 'JetBrains Mono'; }
+  .bar { grid-column:1/-1; height:12px; border-radius:6px; background:rgba(28,26,22,.12); overflow:hidden; margin:6px 0 4px; }
+  .bar i { display:block; height:100%; width:41%; background:linear-gradient(90deg,#8a5a17,#e7b94f); }
+  .foot { text-align:center; margin-top:10px; font-size:14px; color:#7d7565; letter-spacing:.06em; }
+  .bc { margin:12px auto 0; width:300px; height:30px; background:repeating-linear-gradient(90deg, var(--ink) 0 2px, transparent 2px 4px, var(--ink) 4px 7px, transparent 7px 9px, var(--ink) 9px 10px, transparent 10px 13px); opacity:.85; }
+  .bottom { position:absolute; left:0; right:0; bottom:54px; text-align:center; z-index:2; }
+  .bottom b { display:block; font:500 34px/1.15 'Instrument Sans'; letter-spacing:-.015em; }
+  .bottom > span { display:block; margin-top:14px; font:500 15px 'JetBrains Mono'; letter-spacing:.24em; color:#9a9aa8; text-transform:uppercase; }
+</style></head>
+<body>
+<header>
+  <div class="brand"><img src="../brand/leeway-mark-gold.svg" alt="">LEEWAY</div>
+  <h1>What your agent <span class="gold">did today.</span></h1>
+</header>
+
+<div class="rc">
+  <div class="rh"><img src="../brand/leeway-mark-gold.svg" alt=""><b>LEEWAY</b><span>Agent ledger · spending_report</span></div>
+  <div class="cut"></div>
+  <div class="ln"><span class="t">09:14</span><span class="d">x402 · market data API<small>paid per request, USDC</small></span><span class="a">$0.01 <span class="ok">✓</span></span></div>
+  <div class="ln"><span class="t">09:15</span><span class="d">x402 · news feed</span><span class="a">$0.02 <span class="ok">✓</span></span></div>
+  <div class="ln"><span class="t">11:02</span><span class="d">swap 0.012 ETH → USDC<small>simulated · best route · base</small></span><span class="a">$40.00 <span class="ok">✓</span></span></div>
+  <div class="ln"><span class="t">13:40</span><span class="d">approve unlimited USDC → 0x2222…<br><span class="tag bad">BLOCKED · DRAINER PATTERN</span></span><span class="a x">all USDC</span></div>
+  <div class="ln"><span class="t">15:05</span><span class="d">buy $150 TSLAx<br><span class="tag wait">WAITING FOR YOU · TELEGRAM</span></span><span class="a wait">$150</span></div>
+  <div class="ln"><span class="t">16:30</span><span class="d">x402 · premium dataset</span><span class="a">$0.50 <span class="ok">✓</span></span></div>
+  <div class="cut"></div>
+  <div class="tot">
+    <span>Spent today</span><span class="big">$40.53</span>
+    <div class="bar"><i></i></div>
+    <span style="color:#7d7565">Daily budget $100 · per-tx $50</span><span style="color:#7d7565">$59.47 left</span>
+  </div>
+  <div class="cut"></div>
+  <div class="tot" style="font-size:17px">
+    <span>Blocked</span><span class="bad">1</span>
+    <span>Waiting for approval</span><span class="wait">1</span>
+    <span>Private keys shown to the model</span><span>0</span>
+  </div>
+  <div class="bc"></div>
+  <div class="foot">EXAMPLE DAY · EVERY LINE SIMULATED, CHECKED, RECORDED</div>
+</div>
+
+<div class="bottom"><b>Give your agents leeway, <span class="gold">not a private key.</span></b><span>Open source · github.com/Leeway-mcp</span></div>
+<script>document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => {})))).then(() => { window.__ready = true; });</script>
+</body></html>

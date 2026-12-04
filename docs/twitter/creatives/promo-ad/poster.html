@@ -1,0 +1,60 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Leeway promo poster</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="lw.css">
+<style>
+#c { width: 1600px; height: 900px; }
+#stage { position: absolute; inset: 0; perspective: 1700px; }
+#stage .win { position: absolute; left: 0; top: 0; transform-origin: 50% 50%; }
+.kl .w i { transform: none; }
+#corner { position: absolute; left: 64px; top: 52px; display: flex; align-items: center; gap: 12px; font: 600 19px 'Instrument Sans'; letter-spacing: .32em; }
+#corner2 { position: absolute; right: 64px; top: 56px; font: 500 16px 'JetBrains Mono'; color: var(--mut); }
+.feat { position: absolute; left: 92px; top: 566px; display: grid; grid-template-columns: auto auto; gap: 12px 30px; font: 500 17px 'JetBrains Mono'; color: #d8d1bf; }
+.feat span::before { content: ''; display: inline-block; width: 7px; height: 7px; background: var(--g2); margin-right: 12px; vertical-align: 3px; transform: rotate(45deg); }
+.cta { position: absolute; left: 92px; top: 690px; display: flex; gap: 16px; }
+.cta div { padding: 15px 26px; border-radius: 12px; font: 500 26px 'JetBrains Mono'; white-space: nowrap; }
+.cta .a { background: linear-gradient(180deg, #f6d77e, #d3a23d 60%, #a8741f); color: #160f03; font-family: 'Instrument Sans'; font-weight: 700; }
+.cta .b { border: 1px solid rgba(231,185,79,.5); color: #efe7d2; background: rgba(12,12,16,.85); }
+.trust { position: absolute; left: 92px; top: 790px; font: 500 15px 'JetBrains Mono'; letter-spacing: .16em; text-transform: uppercase; color: var(--mut); }
+.trust b { color: var(--g2); font-weight: 500; }
+.badge { position: absolute; padding: 9px 14px; border-radius: 9px; font: 600 14px 'JetBrains Mono'; letter-spacing: .1em; background: rgba(10,10,14,.92); white-space: nowrap; }
+</style></head>
+<body><div id="c">
+  <canvas id="bg"></canvas>
+  <div id="stage"></div>
+  <div id="ui"></div>
+</div>
+<script src="cursors.js"></script>
+<script src="lw.js"></script>
+<script>
+const MARK = (s) => `<svg viewBox="0 0 40 40" width="${s}" height="${s}"><defs><linearGradient id="g${s}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs><g fill="url(#g${s})"><g transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></g></svg>`;
+const ui = $('#ui'), stage = $('#stage');
+const drawBG = makeBG($('#bg'), 1600, 900, 2, 31);
+mk('div', '', `${MARK(30)}<span>LEEWAY</span>`, ui).id = 'corner';
+mk('div', '', 'leeway.icu', ui).id = 'corner2';
+const eb = mk('div', 'eyebrow', 'Policy-gated wallet <b>· for AI agents</b>', ui); Object.assign(eb.style, { left: '94px', top: '214px' });
+const a = kline(ui, 'Limits in *code,*'); Object.assign(a.style, { left: '90px', top: '250px', fontSize: '106px' });
+const b = kline(ui, 'not in the prompt.'); Object.assign(b.style, { left: '90px', top: '372px', fontSize: '84px' });
+mk('div', 'feat', '<span>Simulate before signing</span><span>Limits enforced in code</span><span>Approve in Telegram</span><span>Hash-chained proof ledger</span>', ui);
+mk('div', 'cta', '<div class="a">leeway.icu</div><div class="b"><span style="color:#e7b94f">$</span> npx -y leeway-mcp</div>', ui);
+mk('div', 'trust', 'Open source · <b>MIT</b> · <b>25</b> MCP tools · security release <b>0.7.2</b> on npm', ui);
+// windows: policy (back) + playground result (front)
+const wB = makeWin(stage, { url: 'leeway.icu/#playground', w: 700 }); wB.vp.style.height = '330px';
+const wF = makeWin(stage, { url: 'leeway.icu/#playground', w: 700 }); wF.vp.style.height = '248px';
+wB.el.style.transform = 'translate3d(905px, 150px, -220px) rotateY(-14deg) rotateX(3deg)';
+wF.el.style.transform = 'translate3d(830px, 430px, 30px) rotateY(-11deg) rotateX(2deg)';
+const bd1 = mk('div', 'badge', '<span style="color:#ff6b6b">DENY</span> · exceeds hard cap of $500', ui); Object.assign(bd1.style, { left: '1080px', top: '96px', border: '1px solid rgba(255,77,77,.6)', color: '#efe7d2' });
+const bd2 = mk('div', 'badge', '<span style="color:#3ddc84">LIVE</span> · real eth_simulateV1', ui); Object.assign(bd2.style, { left: '1150px', top: '760px', border: '1px solid rgba(61,220,132,.5)', color: '#efe7d2' });
+function renderAt(t) {
+  PEND.length = 0;
+  drawBG(0, 0, 1, .66, .45, 0);
+  showFrame(wB, 'policy', 300, { x: 234, y: 112, s: 1.42 });
+  showFrame(wF, 'sim', 203, { x: 545, y: 420, s: 1.62 });
+  [wB, wF].forEach((w) => { w.cur.style.display = 'none'; w.rip.style.display = 'none'; });
+  [a, b].forEach((L) => kin(L, 10, 0));
+  return Promise.all(PEND);
+}
+window.renderAt = renderAt;
+document.fonts.ready.then(() => document.fonts.load('italic 40px "Instrument Serif"')).then(() => renderAt(0)).then(() => { window.__ready = true; });
+</script></body></html>

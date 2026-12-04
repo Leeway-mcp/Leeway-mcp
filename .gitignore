@@ -22,3 +22,12 @@ community/quests/data/
 community/bounties/data/
 # holders chat: Telegram ids, wallets, invite links: private, never commit
 community/holders/data/
+
+# Rendered media stays local (heavy); sources, posters, gifs and copy are tracked
+docs/twitter/creatives/**/*.mp4
+docs/twitter/creatives/**/*.webm
+docs/twitter/creatives/**/*.wav
+docs/twitter/creatives/**/*.mp3
+docs/twitter/creatives/**/frames/
+docs/twitter/creatives/**/cap/
+docs/twitter/creatives/**/node_modules/

@@ -1,0 +1,79 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>Leeway fix log</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#07070b; --g1:#fff2c4; --g2:#e7b94f; --g3:#8a5a17; --tx:#f3f3f6; --mu:#9a9aa8; --ok:#7fd99a; }
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:1600px; height:900px; overflow:hidden; background:var(--bg); color:var(--tx); font-family:Inter,sans-serif; }
+  #amb { position:absolute; inset:0; background:radial-gradient(42% 60% at 76% 50%, rgba(231,185,79,.11), transparent 70%), radial-gradient(45% 60% at 12% 85%, rgba(16,24,60,.75), transparent 72%); }
+  #lines { position:absolute; inset:0; background-image:repeating-linear-gradient(90deg, rgba(255,255,255,.018) 0 1px, transparent 1px 80px); -webkit-mask-image:linear-gradient(90deg, #000, transparent 55%); }
+  .gold { background:linear-gradient(120deg,var(--g1),var(--g2) 45%,#a8741f); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .brand { position:absolute; left:84px; top:58px; display:flex; align-items:center; gap:13px; font:600 19px 'Instrument Sans'; letter-spacing:.3em; }
+  .brand img { width:32px; }
+  #eb { position:absolute; left:84px; top:180px; display:flex; align-items:center; gap:12px; font:500 14px 'JetBrains Mono'; letter-spacing:.24em; color:#c9b27a; text-transform:uppercase; }
+  #eb i { width:34px; height:1px; background:linear-gradient(90deg, var(--g2), transparent); }
+  h1 { position:absolute; left:80px; top:218px; width:640px; font:500 88px/.98 'Instrument Sans'; letter-spacing:-.045em; }
+  h1 .it { display:block; font:400 italic 98px/1.02 'Instrument Serif'; letter-spacing:-.02em; padding-right:20px; }
+  #sub { position:absolute; left:84px; top:440px; width:560px; font:400 19px/1.55 Inter; color:#b9b9c6; }
+  #sub b { color:#fff; font-weight:600; }
+  #proof { position:absolute; left:84px; top:600px; display:flex; gap:0; }
+  .f { padding:0 26px; border-left:1px solid rgba(255,255,255,.1); }
+  .f:first-child { padding-left:0; border-left:0; }
+  .f b { display:block; font:600 34px/1 'Instrument Sans'; letter-spacing:-.02em; }
+  .f b.ok { color:var(--ok); }
+  .f small { display:block; margin-top:9px; font:500 11.5px 'JetBrains Mono'; letter-spacing:.14em; color:#8d8d9b; text-transform:uppercase; }
+  #cta { position:absolute; left:84px; top:742px; display:flex; gap:12px; }
+  #cta span { display:flex; align-items:center; gap:10px; font:500 15px 'JetBrains Mono'; letter-spacing:.05em; padding:13px 18px; border-radius:4px; }
+  #cta .a { color:#07070b; background:linear-gradient(120deg,var(--g1),var(--g2) 50%,#c8922c); box-shadow:0 0 40px rgba(231,185,79,.25); font-weight:600; }
+  #cta .b { color:#e9e2cc; border:1px solid rgba(231,185,79,.38); background:rgba(231,185,79,.05); }
+  #cta svg { width:16px; height:16px; }
+
+  /* fix log panel */
+  #log { position:absolute; left:760px; top:150px; width:770px; border-radius:14px; overflow:hidden; background:linear-gradient(175deg,#121219,#0b0b10); border:1px solid rgba(255,255,255,.09); box-shadow:0 60px 140px rgba(0,0,0,.7), 0 0 0 1px rgba(231,185,79,.07), 0 0 100px rgba(231,185,79,.06); }
+  #log .hd { display:flex; align-items:center; justify-content:space-between; padding:18px 24px; border-bottom:1px solid rgba(255,255,255,.07); background:rgba(255,255,255,.015); }
+  #log .hd .l { display:flex; align-items:center; gap:12px; font:600 15px 'Instrument Sans'; }
+  #log .hd .l img { width:20px; }
+  #log .hd .l em { font:500 12px 'JetBrains Mono'; color:#8d8d9b; font-style:normal; letter-spacing:.06em; }
+  #log .hd .r { display:flex; gap:8px; }
+  .pill { font:600 11px 'JetBrains Mono'; letter-spacing:.12em; padding:5px 10px; border-radius:999px; }
+  .pill.ok { color:var(--ok); background:rgba(127,217,154,.1); border:1px solid rgba(127,217,154,.4); }
+  .pill.wip { color:#f2c46b; background:rgba(242,196,107,.08); border:1px solid rgba(242,196,107,.4); }
+  .row { display:grid; grid-template-columns:30px 1fr; gap:14px; padding:15px 24px; border-bottom:1px solid rgba(255,255,255,.055); }
+  .row:last-child { border-bottom:0; }
+  .ic { width:26px; height:26px; border-radius:50%; display:grid; place-items:center; margin-top:1px; }
+  .ic.ok { background:rgba(127,217,154,.13); border:1px solid rgba(127,217,154,.55); color:var(--ok); }
+  .ic.wip { background:rgba(242,196,107,.1); border:1px solid rgba(242,196,107,.5); color:#f2c46b; }
+  .ic svg { width:13px; height:13px; }
+  .was { font:400 13.5px 'Inter'; color:#7c7c8a; text-decoration:line-through; text-decoration-color:rgba(255,110,110,.7); text-decoration-thickness:1.5px; }
+  .now { margin-top:4px; font:500 16px/1.4 'Inter'; color:#ececf2; }
+  .now code { font:500 13.5px 'JetBrains Mono'; color:#ffd98a; }
+  .now .tag { margin-left:8px; font:500 10.5px 'JetBrains Mono'; letter-spacing:.12em; color:#8d8d9b; vertical-align:2px; }
+  .row.new { background:linear-gradient(90deg, rgba(231,185,79,.07), transparent 70%); }
+  .row.new .was { text-decoration:none; color:#c9b27a; font:500 11px 'JetBrains Mono'; letter-spacing:.2em; }
+</style></head>
+<body>
+<div id="amb"></div><div id="lines"></div>
+<div class="brand"><img src="../brand/leeway-mark-gold.svg" alt="">LEEWAY</div>
+<div id="eb"><i></i>Public review · fix log · Dec 3</div>
+<h1>You flagged it.<span class="it gold">We fixed it.</span></h1>
+<div id="sub">A reviewer called parts of our site <b>broken or fake</b>. Fair. Same day: every item fixed in public, in the open repo, with the receipts.</div>
+<div id="proof">
+  <div class="f"><b class="ok">7 / 7</b><small>fixed same day</small></div>
+  <div class="f"><b>Node 18 + 22</b><small>CI green</small></div>
+  <div class="f"><b>0 diffs</b><small>independent re-check</small></div>
+</div>
+<div id="cta"><span class="a">leeway.icu</span><span class="b"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Leeway-mcp/Leeway-mcp</span></div>
+
+<div id="log">
+  <div class="hd"><div class="l"><img src="../brand/leeway-mark-gold.svg" alt="">fix log <em>· main · 63e6051</em></div><div class="r"><span class="pill ok">7 / 7 FIXED</span></div></div>
+  <div class="row"><div class="ic ok"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M3 8.5l3.2 3L13 4.5"/></svg></div><div><div class="was">Newsletter said "You're on the list" and sent nothing</div><div class="now">Removed. Real channels instead: X, Telegram, GitHub</div></div></div>
+  <div class="row"><div class="ic ok"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M3 8.5l3.2 3L13 4.5"/></svg></div><div><div class="was">Placeholder articles by authors nobody can find</div><div class="now">Shipping log: every entry links to its source</div></div></div>
+  <div class="row"><div class="ic ok"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M3 8.5l3.2 3L13 4.5"/></svg></div><div><div class="was"><code style="font:inherit">x402_quote</code> returned a canned answer</div><div class="now">Real fetch in the browser. Every result says where it came from</div></div></div>
+  <div class="row"><div class="ic ok"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M3 8.5l3.2 3L13 4.5"/></svg></div><div><div class="was">Invented stats and a "live" feed that was a simulation</div><div class="now">Real numbers: <code>25</code> tools, <code>3</code> deps. Simulations labelled as such</div></div></div>
+  <div class="row"><div class="ic ok"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M3 8.5l3.2 3L13 4.5"/></svg></div><div><div class="was">No robots.txt or sitemap · red CI runs on GitHub</div><div class="now">robots + sitemap live · CI green on Node 18 and 22</div></div></div>
+  <div class="row"><div class="ic ok"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M3 8.5l3.2 3L13 4.5"/></svg></div><div><div class="was"><code style="font:inherit">npx -y leeway-mcp</code> failed: not on npm yet</div><div class="now">Live on npm: <code>npx -y leeway-mcp</code>, verified on a clean machine</div></div></div>
+  <div class="row new"><div class="ic ok"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M3 8.5l3.2 3L13 4.5"/></svg></div><div><div class="was">ALSO SHIPPED TODAY</div><div class="now">Holder rewards page + engine, math re-implemented by a second reviewer: <code>0</code> diffs on chain data</div></div></div>
+</div>
+<script>Promise.all([document.fonts.ready, ...[...document.images].map(i=>i.decode().catch(()=>{}))]).then(()=>{window.__ready=true});</script>
+</body></html>

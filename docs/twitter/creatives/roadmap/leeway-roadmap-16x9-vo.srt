@@ -1,0 +1,60 @@
+1
+00:00:00,700 --> 00:00:01,910
+What we're building next.
+
+2
+00:00:03,500 --> 00:00:06,480
+Now: token allowances always need a human.
+
+3
+00:00:06,530 --> 00:00:09,545
+Approvals are owner-signed, and expire unused.
+
+4
+00:00:10,000 --> 00:00:13,120
+Next, 0.8 puts limits on chain,
+
+5
+00:00:13,170 --> 00:00:14,950
+with Coinbase Spend Permissions.
+
+6
+00:00:15,000 --> 00:00:16,870
+Even if the server is compromised,
+
+7
+00:00:16,920 --> 00:00:20,035
+the contract refuses anything over the allowance.
+
+8
+00:00:20,300 --> 00:00:22,210
+Plus Robinhood stock tokens,
+
+9
+00:00:22,260 --> 00:00:24,620
+priced by Chainlink, under Parity Guard.
+
+10
+00:00:25,000 --> 00:00:26,820
+Then: one-click installs,
+
+11
+00:00:26,870 --> 00:00:30,430
+the MCP Registry and Smithery, and an external audit.
+
+12
+00:00:30,480 --> 00:00:33,300
+Verifiable seasons are already underway.
+
+13
+00:00:33,350 --> 00:00:37,040
+29.2 million $LEEWAY tokens, already burned.
+
+14
+00:00:37,090 --> 00:00:38,475
+And more burns are planned.
+
+15
+00:00:40,100 --> 00:00:42,705
+Give your agents leeway, not a private key.
+

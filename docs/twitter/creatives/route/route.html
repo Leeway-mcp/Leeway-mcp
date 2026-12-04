@@ -1,0 +1,272 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>Leeway: the route of one transaction</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,500;0,600;1,500&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#07070b; --g1:#fff2c4; --g2:#e7b94f; --g3:#8a5a17; --tx:#f3f3f6; --mu:#9a9aa8; --ok:#21d36b; --bad:#ff3b3b; }
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:1920px; height:1080px; overflow:hidden; background:var(--bg); color:var(--tx); font-family:Inter,sans-serif; }
+  .gold { background:linear-gradient(120deg,var(--g1),var(--g2) 45%,#a8741f); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .mono { font-family:'JetBrains Mono',monospace; }
+  #amb { position:absolute; inset:0; background:radial-gradient(50% 60% at 30% 60%, rgba(16,26,58,.75), transparent 70%), radial-gradient(40% 40% at 80% 40%, rgba(231,185,79,.07), transparent 70%); }
+  header { position:absolute; left:110px; top:78px; }
+  .eyebrow { font:500 16px/1 'JetBrains Mono'; letter-spacing:.32em; color:var(--g2); text-transform:uppercase; }
+  h1 { margin-top:20px; font:500 62px/1.04 'Instrument Sans'; letter-spacing:-.02em; }
+  h1 em { font-style:normal; color:#8b8b98; }
+  #chart { position:absolute; left:110px; top:250px; width:1060px; height:740px; border:1px solid rgba(231,185,79,.22); background:linear-gradient(180deg, rgba(16,26,58,.25), rgba(7,7,11,.2)); overflow:hidden; }
+  #chart svg { position:absolute; inset:0; }
+  .coords { position:absolute; left:26px; top:22px; font:500 14px/1 'JetBrains Mono'; letter-spacing:.14em; color:var(--g2); }
+  .foot { position:absolute; right:22px; bottom:16px; font:500 11px/1 'JetBrains Mono'; letter-spacing:.2em; color:#5d5d6a; text-transform:uppercase; }
+  .wl { font:500 12px 'JetBrains Mono'; letter-spacing:.16em; fill:#c9a65a; text-transform:uppercase; }
+  .reef { font:italic 500 15px 'Instrument Sans'; fill:#8b7a55; }
+  /* right panel */
+  #steps { position:absolute; left:1240px; top:250px; width:570px; display:flex; gap:14px; align-items:center; font:500 14px 'JetBrains Mono'; color:#4e4e5a; letter-spacing:.1em; }
+  #steps b { font-weight:500; }
+  #steps b.on { color:var(--g2); }
+  #steps i { flex:1; height:1px; background:rgba(231,185,79,.18); position:relative; }
+  #steps i s { position:absolute; left:0; top:0; bottom:0; background:var(--g2); }
+  .card { position:absolute; left:1240px; top:300px; width:570px; height:690px; border:1px solid rgba(231,185,79,.28); background:linear-gradient(180deg, rgba(20,20,28,.85), rgba(10,10,15,.85)); padding:40px 40px; opacity:0; }
+  .card::before { content:''; position:absolute; left:-1px; top:-1px; width:22px; height:22px; border-left:2px solid var(--g2); border-top:2px solid var(--g2); }
+  .num { font:500 96px/1 'Instrument Sans'; letter-spacing:-.04em; color:transparent; -webkit-text-stroke:1.4px var(--g2); }
+  .num small { font:500 18px 'JetBrains Mono'; -webkit-text-stroke:0; color:#6c6c78; margin-left:8px; letter-spacing:.1em; }
+  .card h2 { margin-top:26px; font:500 44px/1.05 'Instrument Sans'; letter-spacing:-.02em; }
+  .card p { margin-top:16px; font:400 19px/1.5 Inter; color:#a9a9b6; }
+  .term { margin-top:28px; border:1px solid rgba(255,255,255,.08); background:#08080c; padding:18px 20px; font:400 15.5px/1.75 'JetBrains Mono'; color:#c8c8d2; white-space:pre; }
+  .term .k { color:var(--g2); } .term .c { color:#5f5f6c; } .term .ok { color:var(--ok); } .term .bad { color:var(--bad); } .term .w { color:var(--tx); }
+  .chip { position:absolute; left:40px; bottom:38px; display:inline-flex; align-items:center; gap:10px; padding:11px 16px; border-radius:999px; font:500 14px 'JetBrains Mono'; letter-spacing:.14em; text-transform:uppercase; border:1px solid; }
+  .chip::before { content:''; width:8px; height:8px; border-radius:50%; background:currentColor; box-shadow:0 0 12px currentColor; }
+  .chip.g { color:var(--g2); border-color:rgba(231,185,79,.45); background:rgba(231,185,79,.06); }
+  .chip.ok { color:var(--ok); border-color:rgba(33,211,107,.4); background:rgba(33,211,107,.06); }
+  /* telegram approval */
+  .tg { margin-top:26px; border:1px solid rgba(255,255,255,.09); background:#0d1018; border-radius:14px; padding:18px 20px 16px; font:400 16px/1.55 Inter; color:#d6d6de; }
+  .tg .who { display:flex; align-items:center; gap:10px; font:600 15px Inter; color:var(--tx); margin-bottom:8px; }
+  .tg .who img { width:26px; height:26px; }
+  .tg .who span { font:500 12px 'JetBrains Mono'; color:#6c6c78; letter-spacing:.08em; margin-left:auto; }
+  .tg .row { font:400 14.5px/1.7 'JetBrains Mono'; color:#b9b9c4; }
+  .tg .btns { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:14px; }
+  .tg .btns div { text-align:center; padding:12px; border-radius:9px; background:#171b26; font:600 16px Inter; color:#cfd3dc; border:1px solid rgba(255,255,255,.06); }
+  .tg .btns .ap { position:relative; overflow:hidden; }
+  .tg .btns .ap.on { background:linear-gradient(120deg,var(--g1),var(--g2) 55%,#c8922c); color:#07070b; box-shadow:0 0 30px rgba(231,185,79,.35); }
+  .note { margin-top:16px; font:500 13px 'JetBrains Mono'; letter-spacing:.12em; color:#6c6c78; text-transform:uppercase; }
+  /* finale */
+  #fin { position:absolute; inset:0; display:grid; place-items:center; text-align:center; opacity:0; background:radial-gradient(45% 50% at 50% 46%, rgba(231,185,79,.12), transparent 70%), radial-gradient(70% 55% at 50% 115%, #101a3a, transparent 70%), var(--bg); }
+  #fin .in { display:flex; flex-direction:column; align-items:center; }
+  #fin img { width:150px; height:150px; filter:drop-shadow(0 0 30px rgba(231,185,79,.45)); }
+  #fin .word { margin-top:22px; font:600 64px/1 'Instrument Sans'; letter-spacing:.3em; padding-left:.3em; }
+  #fin .chips { margin-top:44px; display:flex; gap:12px; flex-wrap:wrap; justify-content:center; max-width:1700px; }
+  #fin .chips span { padding:13px 20px; border:1px solid rgba(231,185,79,.35); border-radius:999px; font:500 17px 'JetBrains Mono'; letter-spacing:.1em; color:#e9e2cc; background:rgba(231,185,79,.05); }
+  #fin .chips span b { color:var(--g2); font-weight:500; }
+  #fin .tl { margin-top:44px; font:500 46px/1.1 'Instrument Sans'; letter-spacing:-.015em; }
+  #fin .url { margin-top:34px; display:inline-block; font:500 21px/1 'JetBrains Mono'; letter-spacing:.24em; color:#07070b; padding:16px 28px 16px 34px; border-radius:4px; background:linear-gradient(120deg,var(--g1),var(--g2) 50%,#c8922c); box-shadow:0 0 50px rgba(231,185,79,.32); }
+  .w { display:inline-block; }
+  #ex { position:absolute; left:1240px; top:1004px; font:500 11px 'JetBrains Mono'; letter-spacing:.2em; color:#4a4a55; text-transform:uppercase; }
+  #grain { position:absolute; inset:0; width:100%; height:100%; opacity:.06; mix-blend-mode:overlay; }
+  #fade { position:absolute; inset:0; background:#000; }
+</style></head>
+<body>
+<div id="amb"></div>
+<header>
+  <div class="eyebrow" id="eb">[ How Leeway works ]</div>
+  <h1 id="hl"><span class="w">One</span> <span class="w">request.</span> <em><span class="w">Five</span> <span class="w">checkpoints</span> <span class="w">before</span> <span class="w">it</span> <span class="w">sails.</span></em></h1>
+</header>
+
+<div id="chart">
+  <div class="coords" id="coords">LAT 24.00°N · LON 13.55°E · HDG 088°</div>
+  <svg viewBox="0 0 1060 740" width="1060" height="740" id="svg">
+    <defs>
+      <linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient>
+      <radialGradient id="rg"><stop offset="0" stop-color="#e7b94f" stop-opacity=".5"/><stop offset="1" stop-color="#e7b94f" stop-opacity="0"/></radialGradient>
+      <symbol id="mark" viewBox="0 0 40 40"><g fill="url(#gg)"><g transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></g></symbol>
+    </defs>
+    <g id="grid" stroke="rgba(231,185,79,.07)" stroke-width="1"></g>
+    <g id="reefs" fill="none" stroke="#8b7a55" stroke-opacity=".55"></g>
+    <path id="route" fill="none" stroke="#e7b94f" stroke-opacity=".55" stroke-width="1.6" stroke-dasharray="2 9" stroke-linecap="round"/>
+    <path id="trail" fill="none" stroke="url(#gg)" stroke-width="2.4" stroke-linecap="round"/>
+    <g id="wps"></g>
+    <g id="star" transform="translate(990 108)"><path d="M0-22 5-5 22 0 5 5 0 22-5 5-22 0-5-5Z" fill="url(#gg)"/></g>
+    <text class="wl" x="960" y="72">Settled</text>
+    <g id="boatg"><circle r="46" fill="url(#rg)"/><use href="#mark" x="-26" y="-34" width="52" height="52"/></g>
+    <text class="wl" x="40" y="726">Agent harbor</text>
+  </svg>
+  <div class="foot">Leeway · chart of a single transaction · 1:1</div>
+</div>
+
+<div id="steps"><b>01</b><i><s></s></i><b>02</b><i><s></s></i><b>03</b><i><s></s></i><b>04</b><i><s></s></i><b>05</b></div>
+
+<div class="card" id="k1">
+  <div class="num">01<small>/05</small></div>
+  <h2>The agent asks</h2>
+  <p>A typed MCP tool call from Claude, Cursor or any agent. Bad arguments are rejected before anything runs.</p>
+<div class="term"><span class="c"># agent → leeway</span>
+<span class="k">execute_swap</span>({
+  sell: <span class="w">"0.05 ETH"</span>,
+  buy:  <span class="w">"USDC"</span>,
+  chain: <span class="w">"base"</span>
+})</div>
+  <div class="chip g">Request received</div>
+</div>
+
+<div class="card" id="k2">
+  <div class="num">02<small>/05</small></div>
+  <h2>Simulate on live chain</h2>
+  <p>The exact transaction is dry-run first: assets in and out, approvals, reverts, token risk.</p>
+<div class="term"><span class="k">simulate_tx</span>  <span class="c">eth_simulateV1 · base</span>
+  out     <span class="w">−0.05 ETH</span>
+  in      <span class="w">+USDC</span>   <span class="c">best route</span>
+  approvals  <span class="ok">none</span>
+  revert     <span class="ok">none</span>
+  <span class="k">scan_token</span>  risk <span class="ok">8/100</span></div>
+  <div class="chip ok">Safe to sign</div>
+</div>
+
+<div class="card" id="k3">
+  <div class="num">03<small>/05</small></div>
+  <h2>Policy in code</h2>
+  <p>Your limits live in code, not in a prompt. No model can talk its way past them.</p>
+<div class="term"><span class="k">policy_check</span>
+  per-tx limit   <span class="w">$100</span>
+  daily budget   <span class="w">$500</span>
+  allowlist      <span class="ok">✓ KyberSwap</span>
+  spend          <span class="w">$150</span>  <span class="bad">&gt; per-tx</span>
+<span class="c">→</span> <span class="k">needs_approval</span></div>
+  <div class="chip g">Needs approval</div>
+</div>
+
+<div class="card" id="k4">
+  <div class="num">04<small>/05</small></div>
+  <h2>Ask the captain</h2>
+  <p>Over your line? It waits for you in Telegram.</p>
+  <div class="tg">
+    <div class="who"><img src="../brand/leeway-mark-gold.svg" alt="">Leeway<span>approval 4E9496</span></div>
+    <div class="row">swap 0.05 ETH → USDC · base<br>$150 · over per-tx limit $100</div>
+    <div class="btns"><div class="ap" id="ap">Approve</div><div>Deny</div></div>
+  </div>
+  <div class="note">Exact params · single use · 15 min</div>
+  <div class="chip ok" id="apchip" style="opacity:0">Approved by owner</div>
+</div>
+
+<div class="card" id="k5">
+  <div class="num">05<small>/05</small></div>
+  <h2>Sign &amp; record</h2>
+  <p>Only now the agent wallet signs: an EOA or an ERC-4337 smart account. The spend lands in the ledger.</p>
+<div class="term"><span class="k">signed</span>   <span class="c">smart account · atomic</span>
+  tx       <span class="w">0x9c4e…a71b</span>  <span class="ok">confirmed</span>
+  ledger   <span class="w">+$150</span>
+  today    <span class="w">$150 / $500</span>
+<span class="c"># private key never left the server</span></div>
+  <div class="chip ok">Settled</div>
+</div>
+<div id="ex">Example values</div>
+
+<div id="fin"><div class="in">
+  <img src="../brand/leeway-mark-gold.svg" alt="">
+  <div class="word">LEEWAY</div>
+  <div class="chips">
+    <span><b>21</b> MCP tools</span><span>Swaps</span><span>x402 payments</span><span>Tokenized stocks</span><span>Smart accounts</span><span><b>7</b> chains</span><span>Telegram approvals</span>
+  </div>
+  <div class="tl">Give your agents leeway, <span class="gold">not a private key.</span></div>
+  <div><span class="url">LEEWAY.ICU</span></div>
+</div></div>
+
+<canvas id="grain" width="480" height="270"></canvas>
+<div id="fade"></div>
+<script>
+const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
+const NS = 'http://www.w3.org/2000/svg';
+const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent && parent.appendChild(e); return e; };
+// chart grid
+const grid = $('#grid');
+for (let x = 70; x < 1060; x += 140) el('line', { x1: x, y1: 0, x2: x, y2: 740 }, grid);
+for (let y = 60; y < 740; y += 140) el('line', { x1: 0, y1: y, x2: 1060, y2: y }, grid);
+// reefs as contour rings
+const reefs = $('#reefs');
+const reef = (cx, cy, r, name) => { for (let i = 0; i < 4; i++) el('ellipse', { cx, cy, rx: r * (1 + i * .32), ry: r * .72 * (1 + i * .3), 'stroke-opacity': .5 - i * .1, transform: `rotate(${-12 + i * 4} ${cx} ${cy})` }, reefs); const t = el('text', { x: cx - 60, y: cy + r * 1.75, class: 'reef' }, reefs); t.textContent = name; };
+reef(300, 300, 44, 'Honeypot Shoals'); reef(700, 610, 40, 'Drainer Reef'); reef(880, 450, 30, 'Slippage Straits');
+// route through waypoints (Catmull-Rom → cubic Bézier)
+const P = [[70, 690], [210, 560], [420, 520], [560, 380], [770, 330], [880, 190], [990, 108]];
+let d = `M${P[0]}`;
+for (let i = 0; i < P.length - 1; i++) { const p0 = P[i - 1] || P[i], p1 = P[i], p2 = P[i + 1], p3 = P[i + 2] || p2;
+  d += ` C${p1[0] + (p2[0] - p0[0]) / 6},${p1[1] + (p2[1] - p0[1]) / 6} ${p2[0] - (p3[0] - p1[0]) / 6},${p2[1] - (p3[1] - p1[1]) / 6} ${p2[0]},${p2[1]}`; }
+const route = $('#route'), trail = $('#trail'); route.setAttribute('d', d); trail.setAttribute('d', d);
+const LEN = route.getTotalLength();
+const near = (pt) => { let best = 0, bd = 1e9; for (let l = 0; l <= LEN; l += 1) { const q = route.getPointAtLength(l); const dd = (q.x - pt[0]) ** 2 + (q.y - pt[1]) ** 2; if (dd < bd) { bd = dd; best = l; } } return best; };
+const WL = P.map(near);
+const names = ['Ask', 'Simulate', 'Policy', 'Captain', 'Sign'];
+const wps = $('#wps'); const W = [];
+for (let i = 1; i <= 5; i++) { const [x, y] = P[i]; const g = el('g', { transform: `translate(${x} ${y})` }, wps);
+  const ring = el('circle', { r: 26, fill: 'none', stroke: '#e7b94f', 'stroke-opacity': 0 }, g);
+  el('circle', { r: 13, fill: '#0b0b10', stroke: '#e7b94f', 'stroke-width': 1.4 }, g);
+  const t = el('text', { y: 4.5, 'text-anchor': 'middle', class: 'wl', style: 'font-size:11px;letter-spacing:0' }, g); t.textContent = '0' + i;
+  const lab = el('text', { y: 40, 'text-anchor': 'middle', class: 'wl' }, g); lab.textContent = names[i - 1];
+  W.push({ g, ring, lab }); }
+trail.style.strokeDasharray = LEN; route.style.strokeDasharray = '2 9';
+
+const clamp = (x) => Math.max(0, Math.min(1, x)), p = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (x) => 1 - Math.pow(1 - x, 4), eio = (x) => x < .5 ? 8 * x ** 4 : 1 - Math.pow(-2 * x + 2, 4) / 2;
+const rev = (e, k, dy = 22, blur = 10, dx = 0) => { e.style.opacity = k; e.style.transform = `translate(${(1 - k) * dx}px,${(1 - k) * dy}px)`; e.style.filter = k >= 1 ? 'none' : `blur(${(1 - k) * blur}px)`; };
+const HW = $$('#hl .w'), cards = [1, 2, 3, 4, 5].map(i => $('#k' + i));
+const S0 = 2.4, SD = 3.1;                       // first stop start, stop duration
+const g2 = $('#grain').getContext('2d'), img = g2.createImageData(480, 270);
+let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const steps = $$('#steps b'), bars = $$('#steps s');
+
+window.renderAt = (t) => {
+  $('#fade').style.opacity = 1 - eo(p(t, 0, .5));
+  rev($('#eb'), eo(p(t, .2, .8)), 12, 6);
+  HW.forEach((w, i) => rev(w, eo(p(t, .35 + i * .06, 1.0 + i * .06))));
+  rev($('#chart'), eo(p(t, .5, 1.3)), 30, 0);
+  rev($('#steps'), eo(p(t, 1.4, 2.0)), 0, 6);
+  route.style.strokeDashoffset = 0; route.style.opacity = eo(p(t, 1.0, 2.0));
+  $('#coords').textContent = `LAT ${(24 + t * .37).toFixed(2)}°N · LON ${(13.55 + t * .21).toFixed(2)}°E · HDG ${String(88 - Math.round(t * 2)).padStart(3, '0')}°`;
+  // boat position: harbor → each waypoint at the start of its stop, glide in .95 s
+  let L = WL[0];
+  for (let i = 0; i < 6; i++) { const a = i === 5 ? 16.85 : S0 + i * SD; const k = eio(p(t, a, a + .95)); if (t >= a) L = WL[i] + (WL[i + 1] - WL[i]) * k; }
+  if (t < S0) L = WL[0] + (WL[1] - WL[0]) * 0;
+  const q = route.getPointAtLength(L), q2 = route.getPointAtLength(Math.min(LEN, L + 2));
+  const bob = Math.sin(t * 2.4) * 2;
+  $('#boatg').setAttribute('transform', `translate(${q.x} ${q.y + bob - 6})`);
+  $('#boatg').style.opacity = eo(p(t, 1.4, 2.0));
+  trail.style.strokeDashoffset = LEN - L;
+  // waypoints + cards
+  let active = -1;
+  for (let i = 0; i < 5; i++) {
+    const a = S0 + i * SD, arrive = a + .85;
+    const reached = t >= arrive; if (t >= a) active = i;
+    const pulse = p(t, arrive, arrive + 1.1);
+    W[i].ring.setAttribute('r', 16 + 30 * eo(pulse)); W[i].ring.setAttribute('stroke-opacity', pulse > 0 && pulse < 1 ? (1 - pulse) * .9 : 0);
+    W[i].g.querySelector('circle:nth-of-type(2)').setAttribute('fill', reached ? '#e7b94f' : '#0b0b10');
+    W[i].g.querySelector('text').style.fill = reached ? '#07070b' : '#c9a65a';
+    W[i].g.style.opacity = eo(p(t, 1.5 + i * .1, 2.1 + i * .1));
+    const cin = eo(p(t, a + .45, a + 1.05)), cout = i < 4 ? eo(p(t, a + SD - .1, a + SD + .3)) : eo(p(t, 17.6, 18.1));
+    const k = cin * (1 - cout);
+    cards[i].style.opacity = k; cards[i].style.transform = `translateX(${(1 - cin) * 40 - cout * 30}px)`; cards[i].style.filter = k >= .999 ? 'none' : `blur(${(1 - k) * 10}px)`;
+    // stagger inner lines
+    const inner = cards[i].querySelectorAll('.num, h2, p, .term, .tg, .note, .chip:not(#apchip)');
+    inner.forEach((e, j) => rev(e, eo(p(t, a + .55 + j * .09, a + 1.15 + j * .09)), 16, 6));
+    steps[i].classList.toggle('on', t >= a + .5);
+    if (i < 4) bars[i].style.width = (eo(p(t, S0 + (i + 1) * SD, S0 + (i + 1) * SD + .9)) * 100) + '%';
+  }
+  // captain approves
+  const at = S0 + 3 * SD + 1.9;
+  $('#ap').classList.toggle('on', t >= at);
+  $('#ap').style.transform = `scale(${1 - .05 * Math.sin(Math.PI * p(t, at - .08, at + .16))})`;
+  rev($('#apchip'), eo(p(t, at + .15, at + .6)), 10, 6);
+  $('#star').setAttribute('transform', `translate(990 108) scale(${1 + .35 * Math.sin(Math.PI * p(t, S0 + 5 * SD - .2, S0 + 5 * SD + .6))}) rotate(${t * 12})`);
+  $('#ex').style.opacity = eo(p(t, 3, 3.6)) * (1 - p(t, 17.6, 18));
+  // finale
+  const F = 17.9;
+  const fk = eo(p(t, F, F + .7));
+  $('#fin').style.opacity = fk; $('#fin').style.filter = fk >= 1 ? 'none' : `blur(${(1 - fk) * 12}px)`;
+  rev($('#fin img'), eo(p(t, F + .1, F + .9)), 0, 14);
+  $('#fin img').style.transform = `scale(${.9 + .1 * eo(p(t, F + .1, F + 1.2))})`;
+  rev($('#fin .word'), eo(p(t, F + .4, F + 1.1)), 14, 12);
+  $$('#fin .chips span').forEach((c, j) => rev(c, eo(p(t, F + .8 + j * .08, F + 1.4 + j * .08)), 14, 6));
+  rev($('#fin .tl'), eo(p(t, F + 1.6, F + 2.3)), 18, 8);
+  rev($('#fin .url'), eo(p(t, F + 2.1, F + 2.8)), 14, 6);
+  seed = Math.floor(t * 30) * 7919 + 1;
+  for (let i = 0; i < img.data.length; i += 4) { const v = rnd() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+  g2.putImageData(img, 0, 0);
+};
+document.fonts.ready.then(() => Promise.all($$('img').map(i => i.decode().catch(() => {})))).then(() => { window.__ready = true; });
+</script>
+</body></html>

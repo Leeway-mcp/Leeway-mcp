@@ -1,0 +1,164 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>Leeway approval mechanics</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#07070b; --g1:#fff2c4; --g2:#e7b94f; --tx:#f3f3f6; --mu:#9a9aa8; --ok:#21d36b; --bad:#ff3b3b; }
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:1920px; height:1080px; overflow:hidden; background:var(--bg); color:var(--tx); font-family:Inter,sans-serif; }
+  #amb { position:absolute; inset:0; background:radial-gradient(40% 55% at 28% 55%, rgba(16,26,58,.95), transparent 70%), radial-gradient(40% 45% at 75% 50%, rgba(231,185,79,.08), transparent 70%); }
+  #red { position:absolute; inset:0; background:radial-gradient(40% 45% at 72% 60%, rgba(255,59,59,.14), transparent 70%); opacity:0; }
+  .gold { background:linear-gradient(120deg,var(--g1),var(--g2) 45%,#a8741f); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .w { display:inline-block; }
+  .brand { position:absolute; left:110px; top:70px; display:flex; align-items:center; gap:12px; font:600 20px 'Instrument Sans'; letter-spacing:.3em; }
+  .brand img { width:34px; }
+  .hd { position:absolute; left:760px; top:120px; width:1060px; height:150px; }
+  .h { position:absolute; left:0; top:0; opacity:0; }
+  .h .eb { font:500 15px 'JetBrains Mono'; letter-spacing:.3em; color:var(--g2); text-transform:uppercase; }
+  .h h1 { margin-top:14px; font:500 60px/1.04 'Instrument Sans'; letter-spacing:-.025em; }
+  /* phone */
+  #ph { position:absolute; left:150px; top:150px; width:470px; height:860px; border-radius:58px; background:#0c0d12; border:2px solid #2a2a33; box-shadow:0 50px 140px rgba(0,0,0,.7), 0 0 0 10px #111218, 0 0 90px rgba(231,185,79,.1); overflow:hidden; }
+  #ph .notch { position:absolute; left:50%; top:14px; width:130px; height:32px; margin-left:-65px; border-radius:20px; background:#000; z-index:3; }
+  .tgh { position:absolute; left:0; right:0; top:0; height:118px; padding:62px 22px 0; display:flex; align-items:center; gap:12px; background:#151821; border-bottom:1px solid rgba(255,255,255,.05); }
+  .tgh .av { width:42px; height:42px; border-radius:50%; background:#0b0b10; border:1px solid rgba(231,185,79,.5); display:grid; place-items:center; }
+  .tgh .av img { width:24px; }
+  .tgh b { font:600 18px Inter; } .tgh small { display:block; font:400 13px Inter; color:#7f8796; }
+  .chat { position:absolute; left:0; right:0; top:118px; bottom:0; padding:22px 16px; background:linear-gradient(180deg,#0e1118,#0b0d13); }
+  .msg { width:380px; padding:16px 18px 14px; border-radius:16px 16px 16px 4px; background:#1b1f2b; font:400 16px/1.55 Inter; color:#dcdfe6; opacity:0; }
+  .msg b { color:#fff; }
+  .msg .k { font:400 14px/1.7 'JetBrains Mono'; color:#b8bdc9; margin-top:8px; }
+  .msg .k span { color:var(--g2); }
+  .msg .tm { text-align:right; font:400 12px Inter; color:#6b7385; margin-top:6px; }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:6px; width:380px; margin-top:6px; opacity:0; }
+  .btns div { padding:13px; text-align:center; border-radius:10px; background:#232838; font:600 16px Inter; color:#cfd6e4; }
+  #apd { display:none; grid-column:1/-1; background:rgba(33,211,107,.14); color:#7ff0b0; border:1px solid rgba(33,211,107,.35); }
+  .msg2 { margin-top:18px; }
+  #tap { position:absolute; width:64px; height:64px; margin:-32px 0 0 -32px; border-radius:50%; border:2px solid rgba(255,255,255,.85); opacity:0; z-index:5; }
+  #fing { position:absolute; width:46px; height:46px; margin:-23px 0 0 -23px; border-radius:50%; background:rgba(255,255,255,.22); border:2px solid rgba(255,255,255,.7); opacity:0; z-index:5; }
+  /* terminal */
+  #term { position:absolute; left:760px; top:330px; width:1060px; height:600px; border:1px solid rgba(231,185,79,.25); border-radius:14px; background:rgba(9,9,13,.92); box-shadow:0 40px 120px rgba(0,0,0,.6); overflow:hidden; }
+  #term .bar { display:flex; align-items:center; gap:8px; padding:14px 18px; border-bottom:1px solid rgba(255,255,255,.06); }
+  #term .bar i { width:11px; height:11px; border-radius:50%; background:#2a2a33; }
+  #term .bar span { margin-left:12px; font:500 14px 'JetBrains Mono'; color:#8b8b98; }
+  #lines { padding:20px 26px; font:400 19px/1.62 'JetBrains Mono'; color:#c9c9d3; }
+  .ln { opacity:0; white-space:pre; }
+  .c { color:#5d5d6a; } .k2 { color:var(--g2); } .ok { color:var(--ok); } .bad { color:var(--bad); } .wh { color:var(--tx); }
+  .sep { height:1px; background:rgba(255,255,255,.07); margin:12px 0; opacity:0; }
+  /* lockup */
+  #lock { position:absolute; inset:0; display:grid; place-items:center; text-align:center; opacity:0; background:radial-gradient(50% 50% at 50% 48%, rgba(231,185,79,.12), transparent 70%), radial-gradient(70% 55% at 50% 112%, #101a3a, transparent 70%), var(--bg); }
+  #lock .in { display:flex; flex-direction:column; align-items:center; }
+  #lock img { width:110px; filter:drop-shadow(0 0 26px rgba(231,185,79,.45)); }
+  #lock h2 { margin-top:26px; font:500 86px/1.02 'Instrument Sans'; letter-spacing:-.03em; }
+  #lock .rules { margin-top:44px; display:flex; gap:14px; }
+  #lock .rules span { font:500 18px 'JetBrains Mono'; letter-spacing:.1em; color:#e9e2cc; padding:15px 22px; border:1px solid rgba(231,185,79,.4); border-radius:999px; background:rgba(231,185,79,.06); }
+  #lock .rules b { color:var(--g2); font-weight:500; margin-right:8px; }
+  #lock p { margin-top:44px; font:500 34px 'Instrument Sans'; color:#c9c9d3; }
+  #lock .url { margin-top:30px; display:inline-block; font:500 20px 'JetBrains Mono'; letter-spacing:.24em; color:#07070b; padding:15px 28px 15px 34px; border-radius:4px; background:linear-gradient(120deg,var(--g1),var(--g2) 50%,#c8922c); box-shadow:0 0 50px rgba(231,185,79,.32); }
+  #grain { position:absolute; inset:0; width:100%; height:100%; opacity:.06; mix-blend-mode:overlay; z-index:30; }
+  #fade { position:absolute; inset:0; background:#000; z-index:31; }
+</style></head>
+<body>
+<div id="amb"></div><div id="red"></div>
+<div class="brand" id="brand"><img src="../brand/leeway-mark-gold.svg" alt="">LEEWAY</div>
+<div class="hd">
+  <div class="h" id="h1"><div class="eb">[ How approvals work ]</div><h1><span class="w">You</span> <span class="w">approve</span> <span class="w gold">exactly</span> <span class="w gold">this.</span></h1></div>
+  <div class="h" id="h2"><div class="eb">[ Then the agent tries to cheat ]</div><h1><span class="w">Change</span> <span class="w">it.</span> <span class="w">Replay</span> <span class="w">it.</span> <span class="w gold">Denied.</span></h1></div>
+</div>
+
+<div id="ph"><div class="notch"></div>
+  <div class="tgh"><div class="av"><img src="../brand/leeway-mark-gold.svg" alt=""></div><div><b>Leeway</b><small>bot · approvals</small></div></div>
+  <div class="chat">
+    <div class="msg" id="m1"><b>⚓ Approval 4E9496</b><br>Your agent wants to:<div class="k">swap <span>0.05 ETH → USDC</span><br>chain  base<br>value  <span>$150</span><br>reason over per-tx limit $100<br>expires in 15 min</div><div class="tm">03:12</div></div>
+    <div class="btns" id="bt"><div id="ap">✅ Approve</div><div id="dn">✕ Deny</div><div id="apd">✅ Approved by you</div></div>
+    <div class="msg msg2" id="m2"><b>✓ Executed</b><div class="k">tx confirmed · ledger +$150<br>approval 4E9496 · <span>used</span></div><div class="tm">03:12</div></div>
+  </div>
+</div>
+<div id="tap"></div><div id="fing"></div>
+
+<div id="term">
+  <div class="bar"><i></i><i></i><i></i><span>leeway · approvals.js</span></div>
+  <div id="lines">
+<div class="ln" id="t1"><span class="c">agent →</span> <span class="k2">execute_swap</span>({ sell: <span class="wh">"0.05 ETH"</span>, buy: <span class="wh">"USDC"</span> })</div>
+<div class="ln" id="t2"><span class="c">  policy</span>   $150 &gt; per-tx $100 <span class="c">→</span> <span class="k2">needs_approval</span></div>
+<div class="ln" id="t3"><span class="c">  parked</span>   4E9496 · sha256(params) = <span class="k2">9f3c…a21e</span></div>
+<div class="ln" id="t4"><span class="c">  owner </span>   approved in Telegram <span class="ok">✓</span></div>
+<div class="ln" id="t5"><span class="c">  sign  </span>   hash 9f3c…a21e == 9f3c…a21e <span class="ok">✓ executed</span></div>
+<div class="sep" id="s1"></div>
+<div class="ln" id="t6"><span class="c">agent →</span> same call again, approval 4E9496</div>
+<div class="ln" id="t7"><span class="bad">  ✗ approval 4E9496 was already used</span></div>
+<div class="ln" id="t8"><span class="c">agent →</span> sell <span class="wh">"5 ETH"</span>, approval 4E9496  <span class="c">41b7…0c9d ≠ 9f3c…a21e</span></div>
+<div class="ln" id="t9"><span class="bad">  ✗ approval 4E9496 was granted for different parameters</span></div>
+<div class="ln" id="t10"><span class="c">agent →</span> approval 7C21A0, 16 minutes later</div>
+<div class="ln" id="t11"><span class="bad">  ✗ approval 7C21A0 is expired</span></div>
+<div class="ln" id="t12"><span class="c">stranger →</span> taps Approve from another chat</div>
+<div class="ln" id="t13"><span class="bad">  ✗ Not authorised</span></div>
+  </div>
+</div>
+
+<div id="lock"><div class="in">
+  <img src="../brand/leeway-mark-gold.svg" alt="">
+  <h2>One tap. <span class="gold">One exact action.</span></h2>
+  <div class="rules"><span><b>#</b>Bound to exact params</span><span><b>1×</b>Single use</span><span><b>15′</b>Expires</span><span><b>⚓</b>Your chat only</span></div>
+  <p>Give your agents leeway, not a private key.</p>
+  <div><span class="url">LEEWAY.ICU</span></div>
+</div></div>
+<canvas id="grain" width="480" height="270"></canvas><div id="fade"></div>
+<script>
+const $ = (q) => document.querySelector(q), $$ = (q) => [...document.querySelectorAll(q)];
+const clamp = (x) => Math.max(0, Math.min(1, x)), p = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (x) => 1 - Math.pow(1 - x, 4), eio = (x) => x < .5 ? 8 * x ** 4 : 1 - Math.pow(-2 * x + 2, 4) / 2;
+const back = (x) => { const c = 1.5; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const rev = (e, k, dy = 16, blur = 8, dx = 0) => { e.style.opacity = k; e.style.transform = `translate(${(1 - k) * dx}px,${(1 - k) * dy}px)`; e.style.filter = k >= 1 ? 'none' : `blur(${(1 - k) * blur}px)`; };
+const head = (id, a, b) => { const h = $(id); const out = b == null ? 0 : eo(p(T, b, b + .35)); h.style.opacity = 1 - out; h.style.filter = out ? `blur(${out * 10}px)` : 'none';
+  rev(h.querySelector('.eb'), eo(p(T, a, a + .5)), 10, 6); h.querySelectorAll('.w').forEach((w, i) => rev(w, eo(p(T, a + .1 + i * .07, a + .7 + i * .07)), 20, 10)); };
+let T = 0;
+// terminal line times
+const LT = { t1: 1.6, t2: 2.3, t3: 3.0, t4: 5.6, t5: 6.3, s1: 7.6, t6: 8.4, t7: 9.0, t8: 10.0, t9: 10.6, t10: 11.6, t11: 12.2, t12: 13.2, t13: 13.8 };
+const BAD = [9.0, 10.6, 12.2, 13.8];
+const TAP = 4.9;
+const g = $('#grain').getContext('2d'), img = g.createImageData(480, 270);
+let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+window.renderAt = (t) => {
+  T = t;
+  $('#fade').style.opacity = 1 - eo(p(t, 0, .45));
+  rev($('#brand'), eo(p(t, .1, .6)), 10, 6);
+  head('#h1', .3, 7.5); head('#h2', 7.9, 15.0);
+  rev($('#ph'), eo(p(t, .4, 1.2)), 40, 0);
+  rev($('#term'), eo(p(t, .7, 1.4)), 30, 0);
+  // telegram flow
+  const m1 = p(t, 3.4, 3.9); $('#m1').style.opacity = eo(m1); $('#m1').style.transform = `translateY(${(1 - back(m1)) * 30}px) scale(${.96 + .04 * back(m1)})`;
+  rev($('#bt'), eo(p(t, 3.8, 4.2)), 10, 4);
+  const fx = 150 + 22 + 16 + 95, fy = 150 + 118 + 22 + 0; // approve button centre (approx), set below
+  const apR = $('#ap').getBoundingClientRect();
+  const cx = apR.left + apR.width / 2, cy = apR.top + apR.height / 2;
+  const fin = p(t, 4.2, 4.8), fout = p(t, 5.3, 5.7);
+  $('#fing').style.left = (cx + 160 * (1 - eio(fin))) + 'px'; $('#fing').style.top = (cy + 220 * (1 - eio(fin))) + 'px';
+  $('#fing').style.opacity = eo(fin) * (1 - fout);
+  $('#fing').style.transform = `scale(${1 - .2 * Math.sin(Math.PI * p(t, TAP - .08, TAP + .16))})`;
+  const tp = p(t, TAP, TAP + .45); $('#tap').style.left = cx + 'px'; $('#tap').style.top = cy + 'px';
+  $('#tap').style.opacity = tp > 0 && tp < 1 ? 1 - tp : 0; $('#tap').style.transform = `scale(${.4 + 1.2 * eo(tp)})`;
+  const approved = t >= TAP + .12;
+  $('#ap').style.display = approved ? 'none' : ''; $('#dn').style.display = approved ? 'none' : ''; $('#apd').style.display = approved ? 'block' : 'none';
+  const m2 = p(t, 6.5, 7.0); $('#m2').style.opacity = eo(m2); $('#m2').style.transform = `translateY(${(1 - back(m2)) * 30}px)`;
+  // terminal lines
+  for (const [id, a] of Object.entries(LT)) { const e = $('#' + id); const k = eo(p(t, a, a + .35)); e.style.opacity = k; e.style.clipPath = id === 's1' ? 'none' : `inset(0 ${(1 - k) * 100}% 0 0)`; }
+  // red pulse + shake on every denial
+  let r = 0, sh = 0; for (const b of BAD) { const k = p(t, b, b + .8); if (k > 0 && k < 1) { r = Math.max(r, Math.sin(Math.PI * k)); sh = Math.max(sh, (1 - k) * (k < .4 ? 1 : 0)); } }
+  $('#red').style.opacity = r * .9;
+  $('#term').style.transform = `translateX(${sh ? Math.sin(t * 95) * 6 * sh : 0}px)`;
+  $('#term').style.borderColor = r > .2 ? `rgba(255,59,59,${.25 + .35 * r})` : 'rgba(231,185,79,.25)';
+  // lockup
+  const L = 15.1, lk = eo(p(t, L, L + .7));
+  $('#lock').style.opacity = lk; $('#lock').style.filter = lk >= 1 ? 'none' : `blur(${(1 - lk) * 12}px)`;
+  rev($('#lock img'), eo(p(t, L + .1, L + .8)), 0, 14); $('#lock img').style.transform = `scale(${.9 + .1 * eo(p(t, L + .1, L + 1.1))})`;
+  rev($('#lock h2'), eo(p(t, L + .35, L + 1.05)), 20, 12);
+  $$('#lock .rules span').forEach((s, i) => rev(s, eo(p(t, L + .9 + i * .14, L + 1.5 + i * .14)), 14, 6));
+  rev($('#lock p'), eo(p(t, L + 1.7, L + 2.3)), 14, 8);
+  rev($('#lock .url'), eo(p(t, L + 2.0, L + 2.6)), 12, 6);
+  seed = Math.floor(t * 30) * 7919 + 1;
+  for (let i = 0; i < img.data.length; i += 4) { const v = rnd() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+  g.putImageData(img, 0, 0);
+};
+document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => {})))).then(() => { window.__ready = true; });
+</script>
+</body></html>

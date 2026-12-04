@@ -1,0 +1,295 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<title>Leeway Robinhood Chain motion</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#07070b; --g1:#fff2c4; --g2:#e7b94f; --g3:#8a5a17; --tx:#f3f3f6; --mu:#9a9aa8; --ok:#21d36b; }
+  * { margin:0; box-sizing:border-box; }
+  html,body { width:1600px; height:900px; overflow:hidden; background:var(--bg); color:var(--tx); font-family:Inter,sans-serif; }
+  #amb { position:absolute; inset:0; background:radial-gradient(60% 50% at 50% 45%, rgba(231,185,79,.07), transparent 70%), radial-gradient(50% 60% at 10% 95%, rgba(16,26,58,.75), transparent 70%), radial-gradient(40% 50% at 95% 5%, rgba(16,26,58,.55), transparent 70%); }
+  .gold { background:linear-gradient(120deg,var(--g1),var(--g2) 45%,#a8741f); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  #cam { position:absolute; left:0; top:0; width:1600px; height:900px; transform-origin:0 0; }
+  #board { position:absolute; left:121px; top:190px; padding:20px; border-radius:18px; background:linear-gradient(180deg,#14151d,#0c0d13); border:1px solid rgba(255,255,255,.08); box-shadow:0 40px 90px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.06), 0 0 0 6px rgba(231,185,79,.04); }
+  #board .plate { position:absolute; left:20px; right:20px; top:-30px; display:flex; justify-content:space-between; font:500 12px 'JetBrains Mono'; letter-spacing:.24em; color:#7f7a6c; }
+  #grid { position:relative; display:grid; grid-template-columns:repeat(40, 30px); grid-auto-rows:44px; column-gap:3px; row-gap:4px; }
+  .cell { position:relative; width:30px; height:44px; perspective:220px; }
+  .h { position:absolute; left:0; right:0; height:22px; overflow:hidden; background:#181922; }
+  .h.t { top:0; border-radius:4px 4px 0 0; background:linear-gradient(180deg,#1d1e28,#171821); }
+  .h.b { top:22px; border-radius:0 0 4px 4px; background:linear-gradient(180deg,#14151d,#181922); }
+  .h span { position:absolute; left:0; right:0; top:0; height:44px; line-height:44px; text-align:center; font:600 27px 'JetBrains Mono'; color:#ece6d6; }
+  .h.b span { top:-22px; }
+  .f { position:absolute; left:0; right:0; height:22px; overflow:hidden; backface-visibility:hidden; display:none; }
+  .f.top { top:0; transform-origin:50% 100%; border-radius:4px 4px 0 0; background:linear-gradient(180deg,#22232e,#1a1b24); }
+  .f.bot { top:22px; transform-origin:50% 0%; border-radius:0 0 4px 4px; background:linear-gradient(180deg,#14151d,#1c1d27); }
+  .f span { position:absolute; left:0; right:0; top:0; height:44px; line-height:44px; text-align:center; font:600 27px 'JetBrains Mono'; color:#ece6d6; }
+  .f.bot span { top:-22px; }
+  .cell::after { content:''; position:absolute; left:0; right:0; top:21.5px; height:1px; background:rgba(0,0,0,.75); z-index:3; }
+
+  .brand { position:absolute; left:80px; top:52px; display:flex; align-items:center; gap:13px; font:600 19px 'Instrument Sans'; letter-spacing:.3em; }
+  .brand svg { width:32px; height:32px; }
+  #chip { position:absolute; right:80px; top:54px; font:500 12.5px 'JetBrains Mono'; color:#a9a9b8; letter-spacing:.06em; padding:7px 12px; border-radius:8px; border:1px solid rgba(255,255,255,.1); background:rgba(255,255,255,.03); }
+  #chip b { color:var(--g2); font-weight:600; }
+
+  #h1wrap { position:absolute; left:0; right:0; top:560px; height:260px; background:radial-gradient(50% 50% at 50% 50%, rgba(7,7,11,.96), rgba(7,7,11,.75) 60%, transparent 100%); }
+  #h1 { position:absolute; left:0; right:0; top:600px; text-align:center; font:400 italic 128px/1 'Instrument Serif'; letter-spacing:-.02em; padding-bottom:10px; }
+  #cap { position:absolute; left:0; right:0; top:788px; text-align:center; font:500 21px Inter; color:#c9c9d4; }
+  #cap code { font:500 18px 'JetBrains Mono'; color:var(--g1); padding:4px 10px; border-radius:6px; background:rgba(231,185,79,.1); margin-left:6px; }
+  #cap2 { position:absolute; left:0; right:0; top:778px; text-align:center; }
+  #cap2 code { font:500 26px 'JetBrains Mono'; color:var(--g1); }
+  #cap2 small { display:block; margin-top:8px; font:500 13px 'JetBrains Mono'; letter-spacing:.18em; color:var(--mu); text-transform:uppercase; }
+
+  /* boarding pass */
+  #pass { position:absolute; left:210px; top:205px; width:1180px; height:470px; display:flex; filter:drop-shadow(0 40px 60px rgba(0,0,0,.6)); }
+  #pass .main { position:relative; width:820px; height:100%; border-radius:20px 0 0 20px; background:linear-gradient(160deg,#f7f1e1,#efe5cb); color:#17140c; padding:30px 36px; -webkit-mask:radial-gradient(circle 16px at 100% 0, transparent 15.5px, #000 16px) top right/100% 51% no-repeat, radial-gradient(circle 16px at 100% 100%, transparent 15.5px, #000 16px) bottom right/100% 51% no-repeat; }
+  #pass .stub { position:relative; width:360px; height:100%; border-radius:0 20px 20px 0; background:linear-gradient(160deg,#efe6cd,#e6d9b8); color:#17140c; padding:30px 30px; border-left:2px dashed rgba(23,20,12,.25); -webkit-mask:radial-gradient(circle 16px at 0 0, transparent 15.5px, #000 16px) top left/100% 51% no-repeat, radial-gradient(circle 16px at 0 100%, transparent 15.5px, #000 16px) bottom left/100% 51% no-repeat; }
+  .ph { display:flex; justify-content:space-between; align-items:center; font:600 13px 'JetBrains Mono'; letter-spacing:.2em; color:#6b5a32; }
+  .ph .lw { display:flex; align-items:center; gap:10px; color:#17140c; font:700 17px 'Instrument Sans'; letter-spacing:.28em; }
+  .ph .lw svg { width:26px; height:26px; }
+  .route { margin-top:20px; display:flex; align-items:flex-end; gap:22px; }
+  .route .big { font:600 64px/1 'Instrument Sans'; letter-spacing:-.03em; }
+  .route .sm { font:500 13px 'JetBrains Mono'; color:#6b5a32; letter-spacing:.14em; margin-bottom:8px; }
+  .route .sm b { display:block; color:#17140c; font:600 18px 'JetBrains Mono'; letter-spacing:.02em; margin-top:4px; }
+  .fields { margin-top:22px; display:grid; grid-template-columns:repeat(4, auto); gap:16px 34px; justify-content:start; }
+  .fl { font:500 11px 'JetBrains Mono'; letter-spacing:.16em; color:#7a6a45; }
+  .fl b { display:block; margin-top:5px; font:600 18px 'JetBrains Mono'; letter-spacing:0; color:#17140c; }
+  .risk { position:absolute; right:36px; top:84px; text-align:right; }
+  .risk .n { font:600 96px/1 'Instrument Sans'; letter-spacing:-.04em; color:#17140c; }
+  .risk .n small { font:500 22px 'JetBrains Mono'; color:#7a6a45; letter-spacing:0; }
+  .risk .l { font:500 11px 'JetBrains Mono'; letter-spacing:.16em; color:#7a6a45; }
+  .verdict { position:absolute; left:36px; right:36px; bottom:30px; display:flex; align-items:center; gap:16px; padding-top:18px; border-top:1px solid rgba(23,20,12,.15); }
+  .verdict .ok { font:600 17px Inter; color:#0d7a3c; padding:8px 14px; border-radius:999px; background:rgba(33,211,107,.16); border:1px solid rgba(13,122,60,.3); }
+  .verdict .fg { font:500 14px 'JetBrains Mono'; color:#5d4f2d; }
+  .stub .k { font:500 11px 'JetBrains Mono'; letter-spacing:.16em; color:#7a6a45; margin-top:16px; }
+  .stub .k:first-of-type { margin-top:22px; }
+  .stub .v { margin-top:5px; font:600 19px 'JetBrains Mono'; color:#17140c; }
+  .stub .v small { font-size:14px; color:#5d4f2d; }
+  #stamp { position:absolute; left:26px; top:250px; width:308px; padding:12px 10px; text-align:center; border:4px solid #b2321f; border-radius:10px; color:#b2321f; font:700 30px 'JetBrains Mono'; letter-spacing:.04em; transform-origin:50% 50%; mix-blend-mode:multiply; }
+  #stamp small { display:block; margin-top:4px; font:600 12.5px 'JetBrains Mono'; letter-spacing:.02em; }
+  #why { position:absolute; left:30px; right:30px; bottom:30px; font:500 13px/1.45 'JetBrains Mono'; color:#5d4f2d; }
+  #why b { color:#17140c; }
+  #bars { position:absolute; right:30px; top:30px; display:flex; gap:2px; height:34px; align-items:stretch; }
+  #bars i { background:#17140c; }
+  #ptag { position:absolute; left:210px; top:170px; font:500 12.5px 'JetBrains Mono'; letter-spacing:.22em; color:#c9b27a; display:flex; gap:10px; align-items:center; }
+  #ptag i { width:28px; height:1px; background:var(--g2); }
+
+  /* lockup */
+  #lock { position:absolute; left:0; right:0; top:240px; text-align:center; }
+  #lock svg { width:92px; height:92px; }
+  #lock h2 { margin-top:18px; font:500 86px/1 'Instrument Sans'; letter-spacing:-.045em; }
+  #lock h2 .it { font:400 italic 94px 'Instrument Serif'; letter-spacing:-.02em; }
+  #lock .row { margin-top:34px; display:flex; justify-content:center; gap:14px; }
+  #lock .row span { font:500 17px 'JetBrains Mono'; padding:11px 18px; border-radius:10px; border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.035); color:#d6d6e0; }
+  #lock .row span.g { border-color:rgba(231,185,79,.5); color:var(--g1); background:rgba(231,185,79,.08); }
+  #lock .url { margin-top:30px; font:600 22px 'JetBrains Mono'; letter-spacing:.12em; color:var(--g2); }
+  #flash { position:absolute; inset:0; background:#fff2c4; opacity:0; pointer-events:none; }
+</style></head>
+<body>
+<div id="amb"></div>
+<div id="cam"><div id="board"><div class="plate"><span>LEEWAY · DEPARTURES</span><span>MCP SERVER · CHAIN SUPPORT</span></div><div id="grid"></div></div></div>
+<div class="brand" id="brand"><svg viewBox="0 0 40 40"><defs><linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs><g fill="url(#mg)"><g transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></g></svg>LEEWAY</div>
+<div id="chip">in the repo · <b>next npm release</b></div>
+<div id="h1wrap"></div>
+<div id="h1" class="gold">Under policy.</div>
+<div id="cap">Execution stays off until the owner opts in, per chain<code>LEEWAY_EXECUTION_CHAINS=robinhood</code></div>
+<div id="cap2"><code>parity = feed ÷ (reference × uiMultiplier) − 1</code><small>Chainlink feeds on Robinhood Chain · research, not shipped</small></div>
+
+<div id="ptag"><i></i>live output · scan_token + swap_quote · 3 Dec 2026</div>
+<div id="pass">
+  <div class="main">
+    <div class="ph"><span class="lw"><svg viewBox="0 0 40 40"><g fill="#17140c"><g transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></g></svg>LEEWAY</span><span>SCAN_TOKEN · GOPLUS SECURITY</span></div>
+    <div class="route"><div class="big">LEEWAY</div><div class="sm">CHAIN<b>robinhood · 4663</b></div></div>
+    <div class="fields">
+      <div class="fl">NAME<b>Leeway</b></div>
+      <div class="fl">ADDRESS<b>0x5be2…b986</b></div>
+      <div class="fl">HOLDERS<b>124</b></div>
+      <div class="fl">TOTAL SUPPLY<b>1000000000</b></div>
+      <div class="fl">BUY TAX<b>0%</b></div>
+      <div class="fl">SELL TAX<b>0%</b></div>
+      <div class="fl">TOP 10 HOLDERS<b>60.09%</b></div>
+      <div class="fl">LP LOCKED<b>0%</b></div>
+    </div>
+    <div class="risk"><div class="n"><span id="rn">22</span><small>/100</small></div><div class="l">RISK SCORE · LOWER = SAFER</div></div>
+    <div class="verdict"><span class="ok">No major red flags found</span><span class="fg">flags: top 10 holders own 60.1% · only 0% of LP locked</span></div>
+  </div>
+  <div class="stub">
+    <div id="bars"></div>
+    <div class="ph"><span>SWAP_QUOTE</span></div>
+    <div class="k">SELL / BUY</div><div class="v">0.01 ETH <small>/ LEEWAY</small></div>
+    <div class="k">ROUTE</div><div class="v">KyberSwap <small>· uniswap-v4-fee</small></div>
+    <div class="k">VALUE IN</div><div class="v">$16.05</div>
+    <div id="stamp">NEEDS_APPROVAL<small>policy decision · quote only</small></div>
+    <div id="why">why: <b>owner requires approval for non-micro spends</b><br>execution on robinhood: <b>off</b></div>
+  </div>
+</div>
+
+<div id="lock">
+  <svg viewBox="0 0 40 40"><defs><linearGradient id="mg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs><g fill="url(#mg2)"><g transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></g></svg>
+  <h2>Robinhood Chain. <span class="it gold">Under policy.</span></h2>
+  <div class="row"><span class="g">chain "robinhood" · 4663</span><span>in the repo · next npm release</span><span>MIT open source</span></div>
+  <div class="url">LEEWAY.ICU</div>
+</div>
+<div id="flash"></div>
+
+<script>
+const COLS = 40, ROWS = 11, STEP = 0.042, DUR = 15.0;
+const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const eo3 = (x) => 1 - Math.pow(1 - cl(x), 3);
+const eo5 = (x) => 1 - Math.pow(1 - cl(x), 5);
+const eio = (x) => { x = cl(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+const bo = (x) => { x = cl(x); const c1 = 1.5, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+const seg = (t, a, b) => cl((t - a) / (b - a));
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const R = rng(4663);
+const CHARS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.·/';
+const C = { w: '#ece6d6', g: '#f0c75e', ok: '#3fe08a', d: '#7d7d8c', s: '#b9b9c6' };
+
+// grid
+const grid = document.getElementById('grid');
+const cells = [];
+for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+  const el = document.createElement('div'); el.className = 'cell';
+  el.innerHTML = '<div class="h t"><span></span></div><div class="h b"><span></span></div><div class="f top"><span></span></div><div class="f bot"><span></span></div>';
+  grid.appendChild(el);
+  const q = el.querySelectorAll('span'), fs = el.querySelectorAll('.f');
+  cells.push({ el, top: q[0], bot: q[1], ft: q[2], fb: q[3], fte: fs[0], fbe: fs[1], ev: [], last: ' ', lastColor: C.w, sig: '' });
+}
+const cell = (r, c) => cells[r * COLS + c];
+const flipTimes = [];
+
+// line spec: array of [text, col, color]
+function setRow(r, parts, t0, o = {}) {
+  const st = o.stagger ?? 0.016, nmin = o.n?.[0] ?? 3, nmax = o.n?.[1] ?? 6;
+  const chars = Array(COLS).fill(' '), cols = Array(COLS).fill(C.w);
+  for (const [txt, c0, col] of parts) { const c = c0 === 'c' ? Math.floor((COLS - [...txt].length) / 2) : c0; [...txt].forEach((ch, i) => { if (c + i < COLS) { chars[c + i] = ch; cols[c + i] = col || C.w; } }); }
+  for (let c = 0; c < COLS; c++) {
+    const ce = cell(r, c), target = chars[c];
+    if (target === ce.last && cols[c] === ce.lastColor) continue;
+    if (target === ce.last) { ce.ev.push({ ts: t0 + c * st, n: 0, seq: [target], color: cols[c] }); ce.lastColor = cols[c]; continue; }
+    const n = nmin + Math.floor(R() * (nmax - nmin + 1));
+    const seq = [ce.last];
+    for (let k = 1; k < n; k++) seq.push(CHARS[1 + Math.floor(R() * (CHARS.length - 1))]);
+    seq.push(target);
+    const ts = t0 + c * st + (o.jit ?? 0.01) * R();
+    ce.ev.push({ ts, n, seq, color: cols[c] });
+    for (let k = 0; k < n; k++) flipTimes.push(+(ts + k * STEP).toFixed(4));
+    ce.last = target; ce.lastColor = cols[c];
+  }
+}
+const blank = (r, t0, o) => setRow(r, [], t0, o);
+
+/* ---------- schedule (keep in sync with robinhood-audio.py) ---------- */
+// A: chain name cycles and lands (0.0 - 2.6)
+setRow(3, [['NEW CHAIN · MCP SERVER', 'c', C.d]], 0.05, { n: [2, 4], stagger: .008 });
+const cyc = [['ETHEREUM', .12], ['BASE', .34], ['ARBITRUM', .54], ['AVALANCHE', .74]];
+for (const [nm, t] of cyc) setRow(4, [[nm, 'c', C.s]], t, { n: [2, 3], stagger: .006 });
+setRow(4, [['ROBINHOOD CHAIN', 'c', C.w]], 0.95, { n: [3, 6], stagger: .02 });
+setRow(5, [['ID 4663 · GAS IN ETH', 'c', C.g]], 1.35, { n: [3, 5], stagger: .012 });
+// B: tool board (2.7 - 7.0)
+setRow(0, [['ROBINHOOD CHAIN · 4663', 0, C.g], ['TOOLS', 35, C.d]], 3.05, { stagger: .01 });
+for (const r of [3, 4, 5]) blank(r, 2.72 + (r - 3) * .04, { n: [2, 4], stagger: .008 });
+setRow(1, [['TOOL', 0, C.d], ['STATUS', 16, C.d], ['VIA / NOTE', 26, C.d]], 3.2, { stagger: .008 });
+const TOOLS = [
+  ['get_balance', 'LIVE', C.ok, 'ETH'],
+  ['get_gas', 'LIVE', C.ok, 'GWEI'],
+  ['scan_token', 'LIVE', C.ok, 'GOPLUS'],
+  ['swap_quote', 'LIVE', C.ok, 'KYBERSWAP'],
+  ['simulate_tx', 'LIVE', C.ok, 'eth_simulateV1'],
+  ['policy_check', 'LIVE', C.ok, 'EVERY SPEND'],
+  ['execution', 'OPT-IN', C.g, 'PER CHAIN'],
+  ['list_allowances', 'LIMITED', C.s, 'PAIRS ONLY'],
+  ['x402_pay', 'BASE ONLY', C.s, 'USDC'],
+];
+TOOLS.forEach(([tl, stt, col, note], i) => setRow(2 + i, [[tl, 0, C.w], [stt, 16, col], [note, 26, C.d]], 3.38 + i * .28, { stagger: .012 }));
+// D: next, tokenized stocks (10.25 - 12.9)
+setRow(0, [['NEXT · RESEARCH, NOT SHIPPED', 0, C.g]], 10.25, { stagger: .01 });
+setRow(1, [['TOKENIZED STOCKS UNDER PARITY GUARD', 0, C.w]], 10.35, { stagger: .01 });
+blank(2, 10.4, { stagger: .006 });
+setRow(3, [['TICKER', 0, C.d], ['TOKEN', 8, C.d], ['UIMULTIPLIER', 21, C.d], ['STATUS', 34, C.d]], 10.45, { stagger: .006 });
+const STK = [['TSLA', '0x322F…3b2d', '1.000000'], ['AAPL', '0xaF3D…93f9', '1.001091'], ['NVDA', '0xd060…9EEC', '1.001882'], ['MSFT', '0xe932…2e74', '1.001737'], ['SPY', '0x117c…4C0C', '1.001718']];
+STK.forEach(([tk, ad, m], i) => setRow(4 + i, [[tk, 0, C.w], [ad, 8, C.g], [m, 21, C.s], ['NEXT', 34, C.g]], 10.6 + i * .2, { stagger: .01 }));
+for (const r of [9, 10]) blank(r, 10.6, { stagger: .006 });
+// E: wipe to blank for the lockup (12.9)
+for (let r = 0; r < ROWS; r++) blank(r, 12.85 + r * .025, { n: [2, 4], stagger: .006 });
+flipTimes.sort((a, b) => a - b);
+window.flipTimes = flipTimes;
+window.EVENTS = { stamp: 9.0, passIn: 7.05, passOut: 10.1, zoomOut: 2.65, lock: 12.95, riskStart: 7.65 };
+
+function cellState(ce, t) {
+  let ev = null;
+  for (let i = ce.ev.length - 1; i >= 0; i--) if (ce.ev[i].ts <= t) { ev = ce.ev[i]; break; }
+  if (!ev) return { s: ' ', color: C.w };
+  const el = t - ev.ts, k = Math.floor(el / STEP);
+  if (k >= ev.n) return { s: ev.seq[ev.n], color: ev.color };
+  return { old: ev.seq[k], nw: ev.seq[k + 1], p: (el - k * STEP) / STEP, color: k + 1 >= ev.n ? ev.color : C.w };
+}
+function drawCell(ce, t) {
+  const st = cellState(ce, t);
+  let sig;
+  if (st.s !== undefined) {
+    sig = 's' + st.s + st.color;
+    if (sig === ce.sig) return; ce.sig = sig;
+    ce.top.textContent = ce.bot.textContent = st.s;
+    ce.top.style.color = ce.bot.style.color = st.color;
+    ce.fte.style.display = ce.fbe.style.display = 'none';
+    return;
+  }
+  const ph = st.p < .5 ? 0 : 1, a = ph ? (1 - (st.p - .5) / .5) * 90 : (st.p / .5) * -90;
+  ce.sig = 'f';
+  ce.top.textContent = st.nw; ce.bot.textContent = st.old;
+  ce.top.style.color = ce.bot.style.color = C.w;
+  if (!ph) { ce.fte.style.display = 'block'; ce.fbe.style.display = 'none'; ce.ft.textContent = st.old; ce.ft.style.color = C.w; ce.fte.style.transform = `rotateX(${a}deg)`; ce.fte.style.filter = `brightness(${1 - st.p * .8})`; }
+  else { ce.fbe.style.display = 'block'; ce.fte.style.display = 'none'; ce.fb.textContent = st.nw; ce.fb.style.color = st.color; ce.fbe.style.transform = `rotateX(${a}deg)`; ce.fbe.style.filter = `brightness(${.5 + (st.p - .5)})`; }
+}
+
+const $ = (id) => document.getElementById(id);
+const bars = $('bars'); { const rb = rng(77); for (let i = 0; i < 34; i++) { const b = document.createElement('i'); b.style.width = (1 + Math.floor(rb() * 3)) + 'px'; bars.appendChild(b); } }
+const set = (id, o, tf) => { const e = $(id); e.style.opacity = o; if (tf !== undefined) e.style.transform = tf; e.style.visibility = o <= 0.001 ? 'hidden' : 'visible'; };
+
+// camera: focus point F on board (row 4 centre) -> P on screen at scale S
+const F = { x: 800, y: 190 + 20 + 4 * 48 + 22 }, P = { x: 800, y: 372 }, S0 = 1.65;
+window.renderAt = (t) => {
+  for (const ce of cells) drawCell(ce, t);
+  // camera
+  const z = eio(seg(t, 2.65, 3.55));
+  let s = S0 + (1 - S0) * z, tx = (P.x - S0 * F.x) * (1 - z), ty = (P.y - S0 * F.y) * (1 - z);
+  s *= 1 + 0.012 * seg(t, 0, 2.65);
+  // C: board recedes for the pass
+  const dimIn = eo3(seg(t, 6.95, 7.45)), dimOut = eo3(seg(t, 10.05, 10.5));
+  const lockDim = eo3(seg(t, 12.95, 13.6));
+  const rec = dimIn * (1 - dimOut);
+  const s2 = 1 - 0.05 * rec - 0.08 * lockDim;
+  // shake on stamp
+  const sk = t > 9.0 ? Math.exp(-(t - 9.0) * 10) * 5 : 0;
+  const shx = sk * Math.sin(t * 90), shy = sk * Math.cos(t * 77);
+  const cs = s * s2, ctx = tx * s2 + 800 * (1 - s2) + shx, cty = ty * s2 + 450 * (1 - s2) + shy;
+  $('cam').style.transform = `translate(${ctx}px,${cty}px) scale(${cs})`;
+  $('cam').style.opacity = 1 - 0.75 * rec - 0.8 * lockDim;
+  // headline A
+  const hIn = eo5(seg(t, 1.7, 2.2)), hOut = eo3(seg(t, 2.55, 2.9));
+  set('h1', hIn * (1 - hOut), `translateY(${(1 - hIn) * 40 - hOut * 30}px)`);
+  set('h1wrap', hIn * (1 - hOut));
+  // caption B
+  const cIn = eo3(seg(t, 6.3, 6.6)), cOut = eo3(seg(t, 6.85, 7.1));
+  set('cap', cIn * (1 - cOut), `translateY(${(1 - cIn) * 16}px)`);
+  // pass C
+  const pIn = bo(seg(t, 7.05, 7.6)), pOut = eo3(seg(t, 10.05, 10.4));
+  set('pass', cl(seg(t, 7.05, 7.25)) * (1 - pOut), `translateY(${(1 - pIn) * 520 - pOut * 640}px) rotate(${(1 - pIn) * -2.5}deg)`);
+  set('ptag', eo3(seg(t, 7.4, 7.7)) * (1 - pOut));
+  $('rn').textContent = Math.round(22 * eo3(seg(t, 7.65, 8.45)));
+  const stp = seg(t, 9.0, 9.22);
+  set('stamp', t < 9.0 ? 0 : cl(stp * 3), `rotate(-7deg) scale(${t < 9.0 ? 1.6 : 1.6 - 0.6 * bo(stp)})`);
+  set('why', eo3(seg(t, 9.3, 9.6)));
+  // caption D
+  const dIn = eo3(seg(t, 11.7, 12.1)), dOut = eo3(seg(t, 12.75, 12.95));
+  set('cap2', dIn * (1 - dOut), `translateY(${(1 - dIn) * 16}px)`);
+  // lockup E
+  const lIn = eo5(seg(t, 13.2, 13.85));
+  set('lock', lIn, `translateY(${(1 - lIn) * 30}px) scale(${0.97 + 0.03 * lIn})`);
+  set('chip', 1 - lIn);
+  // flashes
+  const fl = (a, g) => (t >= a ? Math.exp(-(t - a) * 9) * g : 0);
+  $('flash').style.opacity = fl(0.95 + 0.3, .06) + fl(9.0, .12) + fl(13.2, .08);
+};
+document.fonts.ready.then(() => { renderAt(0); window.__ready = true; });
+</script>
+</body></html>
