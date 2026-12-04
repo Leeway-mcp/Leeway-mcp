@@ -14,7 +14,7 @@
 //   leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> --hours <h> [--max-payments <n>] [--template <name>]
 //   leeway-mcp session list | end <id> | templates     x402 budget sessions
 //   leeway-mcp radar [--days 7] [--json]   spend radar: analytics and anomaly alerts from the verified ledger
-//   leeway-mcp intent list | show <id> | approve <id> | deny <id> | end <id>     intent mandates (agent proposes, owner decides)
+//   leeway-mcp intent list | show <id> | approve <id> [--as <approver>] | deny <id> [--as <approver>] | end <id>     intent mandates (agent proposes, owner decides)
 //   leeway-mcp doctor                check config, RPC, approval channel and ledger (exit 1 on a problem)
 //   leeway-mcp owner-key init|show   owner approval key: approvals and grants must then be signed with it
 //   leeway-mcp init                  interactive setup wizard: writes ~/.leeway-mcp/config.env, prints client configs
@@ -22,6 +22,9 @@
 //   leeway-mcp agents add <id> [--name N] [--profile P | --tools a,b] [--daily USD] [--per-tx USD] [--hard-cap USD]
 //                    [--max-tx-per-hour N] [--max-micro-per-hour N] [--allowlist h1,h2] [--chains c1,c2]
 //   leeway-mcp agents list | rotate <id> | disable <id>     multi-agent mode (docs/MULTI_AGENT.md)
+//   leeway-mcp approver-key init <id> | show <id>          an approver's own Ed25519 key (team approvals)
+//   leeway-mcp approvers list | add <id> --public-key K [--name N] [--telegram <user id>] [--roles a,b] | disable <id>
+//   leeway-mcp approve <id> --as <approver>   team approvals: one signed vote per approver (docs/TEAM_APPROVALS.md)
 //   leeway-mcp verified issue [--expires 7d] [--disclose onchain,policy,lists,wallet] [--agent <id>]
 //   leeway-mcp verified show [--agent <id>] [--json] | verify <file|url> [--key K] [--ledger F] [--wallet 0x..] [--offline]
 //                                    Leeway Verified (preview): signed policy statement (docs/VERIFIED.md)
@@ -32,6 +35,7 @@
 // LEEWAY_PROFILE (readonly | payments | full) or LEEWAY_TOOLS (comma list) choose the tools the agent sees.
 import './load-config.js'; // first: the config file fills process.env before any module reads it
 import http from 'node:http';
+import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -41,7 +45,9 @@ import { decide, listApprovals, getApproval } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind } from './policy.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
 import { doctor, serveDashboard, ownerAuthGate } from './console.js';
-import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, promptPassphrase } from './owner.js';
+import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase } from './owner.js';
+import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE } from './team.js';
+import { recordApproverEvent } from './policy.js';
 import { configErrors } from './config.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
@@ -51,8 +57,8 @@ import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken
 const VERSION = '0.7.5';
 const argv = process.argv.slice(2);
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | verified issue|show|verify (preview) | ledger acknowledge-rewind | doctor | onchain-limits <command> | --version]';
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'radar', 'owner-key', 'policy', 'verified', 'ledger', 'doctor', 'onchain-limits', 'help', 'version'];
+const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | verified issue|show|verify (preview) | ledger acknowledge-rewind | doctor | onchain-limits <command> | --version]';
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'policy', 'verified', 'ledger', 'doctor', 'onchain-limits', 'help', 'version'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(1);
@@ -66,12 +72,33 @@ const log = (...a) => console.error('[leeway-mcp]', ...a);
 // `policy` only reads (check, test, replay): it runs so that `policy check` can show what is wrong with the policy file
 // `verified verify` checks someone else's statement and needs no local configuration at all
 const verifyOnly = cmd === 'verified' && argv[1] === 'verify';
-if (configErrors.length && !verifyOnly && !['doctor', 'init', 'help', 'version', 'policy'].includes(cmd)) { // doctor, help and version still run (doctor lists them); init can rewrite the file
+// `approvers` and `approver-key` manage the team registry itself: they run while it is missing or cannot meet the quorum yet
+if (configErrors.length && !verifyOnly && !['doctor', 'init', 'help', 'version', 'policy', 'approvers', 'approver-key'].includes(cmd)) { // doctor, help and version still run (doctor lists them); init can rewrite the file
   console.error(`[leeway-mcp] refusing to start: invalid configuration\n  ${configErrors.join('\n  ')}`);
   process.exit(1);
 }
+// Before a passphrase is typed (owner or approver), the request being signed is shown; only a pending one can be decided.
+const showRequest = (id) => {
+  const a = getApproval(id);
+  if (!a) throw new Error(`no approval with id ${id}`);
+  console.error(`${a.id}  ${a.status}  ${a.summary}${a.value_usd != null ? `  (${a.value_usd})` : ''}${a.reasons?.length ? `\n  why it asks you: ${a.reasons.join('; ')}` : ''}${a.quorum ? `\n  quorum: ${a.quorum.progress}` : ''}`);
+  if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
+};
 // With an owner key, approving and granting from the CLI needs the owner passphrase, typed in a terminal.
 const ownerSigner = async () => (ownerKeyConfigured() ? unlockOwnerKey(await promptPassphrase('Owner passphrase (signs this decision): ')) : null);
+// Team approvals: every --as <approver> unlocks that approver's own key with that approver's passphrase (a terminal
+// prompt each); --key-file overrides the key path when one approver signs.
+const approverSigners = async () => {
+  const ids = [...new Set(opts('as'))];
+  const out = [];
+  for (const id of ids) {
+    if (!APPROVER_ID_RE.test(id)) throw new Error(`--as ${id}: not a valid approver id`);
+    const file = ids.length === 1 && opt('key-file') ? opt('key-file') : approverKeyFile(id);
+    out.push({ id, key: unlockKeyFile(await promptPassphrase(`Passphrase of approver ${id} (signs this decision): `), file) });
+  }
+  return out;
+};
+const needAs = (what) => { throw new Error(`team approvals are on: ${what} needs the approvers' signatures: add --as <approver> (repeat it, or a comma list, for each approver; each one types their own passphrase)`); };
 
 switch (cmd) {
   case 'init-wallet': {
@@ -91,15 +118,22 @@ switch (cmd) {
   }
   case 'approve':
   case 'deny': {
-    if (!argv[1]) { console.error(`usage: leeway-mcp ${cmd} <id>`); process.exit(1); }
+    if (!argv[1] || argv[1].startsWith('--')) { console.error(`usage: leeway-mcp ${cmd} <id>${teamEnabled() ? ' --as <approver>' : ''}`); process.exit(1); }
     try {
-      // with an owner key, show what is being signed before asking for the passphrase
-      if (cmd === 'approve' && ownerKeyConfigured()) {
-        const a = getApproval(argv[1]);
-        if (!a) throw new Error(`no approval with id ${argv[1]}`);
-        console.error(`${a.id}  ${a.status}  ${a.summary}${a.value_usd != null ? `  ($${a.value_usd})` : ''}${a.reasons?.length ? `\n  why it asks you: ${a.reasons.join('; ')}` : ''}`);
-        if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
+      if (teamEnabled()) {
+        // one signed vote per approver; the request is approved when its quorum is met. There is no owner override:
+        // approving needs --as, and the owner key signs nothing here
+        if (cmd === 'approve' && !opts('as').length) needAs('approving');
+        if (cmd === 'approve') showRequest(argv[1]);
+        const signers = await approverSigners();
+        let a = null;
+        if (!signers.length) a = decide(argv[1], cmd, 'cli', {});
+        for (const s of signers) a = decide(argv[1], cmd, `cli:${s.id}`, { signer: s.key, approver: s.id });
+        console.log(`${a.id} ${a.status}: ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}${a.status === 'approved' && a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`);
+        break;
       }
+      // with an owner key, show what is being signed before asking for the passphrase
+      if (cmd === 'approve' && ownerKeyConfigured()) showRequest(argv[1]);
       const signer = cmd === 'approve' ? await ownerSigner() : null;
       const a = decide(argv[1], cmd, 'cli', { signer });
       console.log(`${a.id} ${a.status}: ${a.summary}${a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`);
@@ -114,10 +148,12 @@ switch (cmd) {
   }
   case 'grant': {
     // owner-only: the agent has no tool that creates or extends a grant
-    const [who, usd, hours] = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--per-tx' && all[i - 1] !== '--agent');
+    const [who, usd, hours] = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && !['--per-tx', '--agent', '--as', '--key-file'].includes(all[i - 1]));
     if (!who || !usd || !hours) { console.error(`usage: leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>]   (counterparty: merchant host, 0x address or kyberswap:<chain>:<sellTokenAddress>; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h)`); process.exit(1); }
     try {
-      const g = createGrant({ counterparty: who, maxUsdTotal: usd, hours, maxUsdPerTx: opt('per-tx'), agent: opt('agent'), createdVia: 'cli', signer: await ownerSigner() });
+      const team = teamEnabled() ? await approverSigners() : null;
+      if (team && !team.length) needAs('a grant');
+      const g = createGrant({ counterparty: who, maxUsdTotal: usd, hours, maxUsdPerTx: opt('per-tx'), agent: opt('agent'), createdVia: 'cli', ...(team ? { approvers: team } : { signer: await ownerSigner() }) });
       console.log(`${g.id} granted: up to $${g.maxUsdTotal} to ${g.counterparty}${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''} until ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC${g.agentId ? ` for agent ${g.agentId}` : ''}`);
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
@@ -153,7 +189,9 @@ switch (cmd) {
         const merchants = opts('merchant');
         const tplMerchants = template ? sessionTemplates().find((t) => t.name === template.toLowerCase())?.merchants.length : 0;
         if (template ? !merchants.length && !tplMerchants : !merchants.length || !opt('budget') || !opt('per-payment') || !opt('hours')) throw new Error(usage());
-        const s = createSession({ merchants: merchants.length ? merchants : undefined, budgetUsd: opt('budget'), perPaymentUsd: opt('per-payment'), hours: opt('hours'), maxPayments: opt('max-payments'), template, agent: opt('agent'), createdVia: 'cli', signer: await ownerSigner() });
+        const team = teamEnabled() ? await approverSigners() : null;
+        if (team && !team.length) needAs('a session');
+        const s = createSession({ merchants: merchants.length ? merchants : undefined, budgetUsd: opt('budget'), perPaymentUsd: opt('per-payment'), hours: opt('hours'), maxPayments: opt('max-payments'), template, agent: opt('agent'), createdVia: 'cli', ...(team ? { approvers: team } : { signer: await ownerSigner() }) });
         console.log(`${s.id} started: x402 payments to ${s.merchants.join(', ')}, up to $${s.maxUsdTotal} in total, max $${s.maxUsdPerPayment} per payment${s.maxPayments != null ? `, at most ${s.maxPayments} payments` : ''}, until ${when(s.expiresAt)}${s.signed_via ? ` (signed: ${s.signed_via})` : ''}`);
       } else throw new Error(usage());
     } catch (e) { console.error(e.message); process.exit(1); }
@@ -210,8 +248,16 @@ switch (cmd) {
         else {
           // the owner sees the whole scope before deciding (and before typing the passphrase)
           if (sub === 'approve') show(i);
-          const v = decideIntent(argv[2], sub, 'cli', { signer: sub === 'approve' ? await ownerSigner() : null });
-          console.log(sub === 'approve' ? `${v.id} approved: valid until ${when(v.valid_until)}${v.signed_via ? ` (signed: ${v.signed_via})` : ''}` : `${v.id} denied`);
+          if (teamEnabled()) {
+            const signers = await approverSigners();
+            if (!signers.length && sub === 'approve') needAs('approving a mandate');
+            let v = signers.length ? null : decideIntent(argv[2], sub, 'cli');
+            for (const s of signers) v = decideIntent(argv[2], sub, `cli:${s.id}`, { signer: s.key, approver: s.id });
+            console.log(`${v.id} ${v.status}${v.valid_until ? `: valid until ${when(v.valid_until)}` : ''}${v.quorum ? `  · quorum ${v.quorum.progress}` : ''}`);
+          } else {
+            const v = decideIntent(argv[2], sub, 'cli', { signer: sub === 'approve' ? await ownerSigner() : null });
+            console.log(sub === 'approve' ? `${v.id} approved: valid until ${when(v.valid_until)}${v.signed_via ? ` (signed: ${v.signed_via})` : ''}` : `${v.id} denied`);
+          }
         }
       } else throw new Error('usage: leeway-mcp intent list | show <id> | approve <id> | deny <id> | end <id>');
     } catch (e) { console.error(e.message); process.exit(1); }
@@ -333,6 +379,49 @@ switch (cmd) {
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
+  case 'approver-key': {
+    // an approver's own Ed25519 key, encrypted with that approver's passphrase (read from a terminal only)
+    try {
+      const id = argv[2];
+      if (!['init', 'show'].includes(argv[1]) || !id || !APPROVER_ID_RE.test(id)) throw new Error('usage: leeway-mcp approver-key init <approver id> [--key-file <path>] | show <approver id> [--key-file <path>]');
+      const file = opt('key-file') || approverKeyFile(id);
+      if (argv[1] === 'init') {
+        const pass = await promptPassphrase(`New passphrase for approver ${id} (10+ chars): `);
+        if (pass !== await promptPassphrase('Repeat it: ')) throw new Error('the passphrases differ');
+        const k = initOwnerKey(pass, file);
+        console.log(`Approver key for ${id} created: ${k.file}\n  public key  ${k.publicKey}\n  fingerprint ${approverFingerprint(k.publicKey)}`);
+        console.log(`The owner registers it with: leeway-mcp approvers add ${id} --public-key ${k.publicKey} [--name "..."] [--telegram <user id>] [--roles a,b]`);
+      } else {
+        const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+        console.log(`approver ${id}: ${d.publicKey}  (fingerprint ${approverFingerprint(d.publicKey)}, ${file})`);
+      }
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
+  case 'approvers': {
+    // owner-only: who may approve. With an owner key, add and disable sign the registry entry with it
+    const sub = argv[1] || 'list';
+    try {
+      if (sub === 'list') {
+        const src = approverSource();
+        if (!src.kind) console.log(`Team approvals are off (single owner). Register approvers with "leeway-mcp approvers add <id> --public-key <key>", then set LEEWAY_APPROVERS_FILE=${DEFAULT_APPROVERS_FILE} in the server env.`);
+        for (const e of teamErrors()) console.error(`registry error: ${e}`);
+        for (const a of src.kind ? listApprovers() : []) console.log(`${a.id.padEnd(16)} ${a.status.padEnd(9)} ${a.name !== a.id ? `"${a.name}" ` : ''}key ${a.fingerprint}${a.telegram ? `  telegram ${a.telegram}` : ''}${a.roles.length ? `  roles ${a.roles.join(',')}` : ''}`);
+        if (src.kind) console.log(`quorum: ${formatQuorum(quorumRules())}  · deny veto ${denyVeto() ? 'on' : 'off'}`);
+      } else if (sub === 'add') {
+        const id = argv[2] && !argv[2].startsWith('--') ? argv[2] : null;
+        if (!id || !opt('public-key')) throw new Error('usage: leeway-mcp approvers add <id> --public-key <base64 SPKI> [--name "Alice"] [--telegram <user id>] [--roles treasurer,ops]');
+        const r = addApprover(id, { name: opt('name'), publicKey: opt('public-key'), telegram: opt('telegram'), roles: opt('roles') }, { signer: await ownerSigner() });
+        console.log(`Approver ${r.approver.id} added to ${r.file}.`);
+        if (!approverSource().kind) console.log(`Turn team approvals on: set LEEWAY_APPROVERS_FILE=${r.file} in the server env (env only, never config.env), and LEEWAY_QUORUM (for example default=2).`);
+      } else if (sub === 'disable') {
+        if (!argv[2]) throw new Error('usage: leeway-mcp approvers disable <id>');
+        const r = disableApprover(argv[2], { signer: await ownerSigner(), record: (approverId) => recordApproverEvent('approver_disabled', { approverId }) });
+        console.log(`Approver ${r.approver.id} disabled: their votes no longer count (recorded in the ledger).`);
+      } else throw new Error('usage: leeway-mcp approvers list | add <id> --public-key <key> [options] | disable <id>');
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
   case 'init': {
     const { wizardMain } = await import('./init.js');
     process.exitCode = await wizardMain();
@@ -447,6 +536,7 @@ async function serveHttp() {
         if (req.method === 'GET' && url.pathname === '/approvals') return send(res, 200, listApprovals());
         const m = url.pathname.match(/^\/approvals\/([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})\/(approve|deny)$/);
         // with an owner key, approving needs the owner's signature: the admin endpoint can only deny
+        if (req.method === 'POST' && m && m[2] === 'approve' && teamEnabled()) return send(res, 403, { error: 'team approvals are on: each approver approves with `leeway-mcp approve <id> --as <approver>` or their own button in the Telegram group. This endpoint can still deny.' });
         if (req.method === 'POST' && m && m[2] === 'approve' && ownerKeyConfigured()) return send(res, 403, { error: 'an owner key is configured: approve with `leeway-mcp approve <id>` in a terminal (owner passphrase) or in the Telegram owner chat. This endpoint can still deny.' });
         if (req.method === 'POST' && m) return send(res, 200, decide(m[1], m[2], 'admin-http'));
         return send(res, 404, { error: 'not found' });

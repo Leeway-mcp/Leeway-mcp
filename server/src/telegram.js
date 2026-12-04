@@ -5,11 +5,17 @@
 // its message was built from. x402 approvals never offer a spend grant: the session button is the narrow version.
 // Setup: create a bot with @BotFather, send it any message, then set
 //   LEEWAY_TELEGRAM_BOT_TOKEN=<token>  LEEWAY_TELEGRAM_CHAT_ID=<your chat id>
+// Team approvals (team.js): LEEWAY_TELEGRAM_CHAT_ID is the team's group chat. Each approver presses their own button: a
+// press counts only when the Telegram user who pressed it is a registered approver (their user id in the registry), and
+// it is one signed vote for that approver. Anyone else in the group is refused. The request is approved when its quorum
+// is met; the buttons stay until then. Grant and session buttons are not offered in team mode (create those from the
+// CLI with --as for each approver).
 import { decide, getApproval, setMeta, callbackTag, LEGACY_ID } from './approvals.js';
 import { createHash } from 'node:crypto';
 import { createGrant, createSession, normSessionMerchant, policy } from './policy.js';
 import { numEnv } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
+import { teamEnabled, approverByTelegram, formatRule } from './team.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -87,6 +93,7 @@ export function approvalText(a) {
     d.onchain ? `On-chain: ${ecut(d.onchain, 300)}` : null,
     d.risk ? `Risk: ${ecut(d.risk, 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings, 160, 3), 250)}` : ''}` : null,
     a.reasons?.length ? `Why: ${ecut(cutList(a.reasons, 300), 800)}` : null,
+    a.quorum ? `Quorum: <b>${a.quorum.required}</b> approver(s) · ${ecut(a.quorum.rules.map(formatRule).join(', '), 300)} · each approver presses their own button${a.quorum.rules.some((r) => r.via === 'key') ? ' (rules marked via:key count only votes signed with the approver\x27s key: <code>leeway-mcp approve &lt;id&gt; --as &lt;approver&gt;</code>)' : ''}` : null,
     `Expires: ${String(a.expires_at).slice(11, 16)} UTC`,
   ].filter((l) => l != null).join('\n');
 }
@@ -109,8 +116,9 @@ export function grantOffer(a) {
 
 /** Approve once (bound to the exact parameters, single use), Approve + $X grant (only when the request allows one), Approve + start a $X session (x402 only), Deny. */
 export function approvalButtons(a) {
-  const offer = sessionOffer(a);
-  const grant = grantOffer(a);
+  // team mode: Approve and Deny only (one vote per approver); grants and sessions need their own quorum (CLI)
+  const offer = teamEnabled() ? null : sessionOffer(a);
+  const grant = teamEnabled() ? null : grantOffer(a);
   return [
     [{ text: '✅ Approve once', callback_data: `ap:${a.id}:${callbackTag(a.id, 'ap')}` }, ...(grant ? [{ text: `✅ Approve + $${grant.amountUsd} grant (${grant.hours}h)`, callback_data: `gr:${a.id}:${callbackTag(a.id, 'gr', grant.amountUsd)}` }] : [])],
     ...(offer ? [[{ text: `✅ Approve + start a $${offer.budgetUsd} session (${offer.hours}h, ≤$${offer.perPaymentUsd}/call)`, callback_data: `ss:${a.id}:${offerTag(a.id, offer)}` }]] : []),
@@ -146,6 +154,7 @@ export function handleCallback(q) {
   if (String(q.message?.chat?.id) !== String(chatId)) return 'Not authorised';
   const [op, id, tag, ...rest] = String(q.data).split(':');
   if (!['ap', 'gr', 'ss', 'dn', 'ia', 'id'].includes(op) || !id || rest.length) return 'Nothing to do';
+  if (teamEnabled()) return handleTeamCallback(q, op, id, tag);
   const by = `telegram:${q.from?.username || q.from?.id}`;
   if (op === 'ia' || op === 'id') { try { return handleIntentCallback(op, id, tag, by); } catch (e) { return e.message; } }
   const legacy = LEGACY_ID.test(id);
@@ -179,6 +188,31 @@ export function handleCallback(q) {
     // the server attests decisions from the owner chat, so they count when an owner key is configured
     const a = decide(id, op === 'ap' ? 'approve' : 'deny', by, { signer: 'telegram', tag: tag && op === 'ap' ? { op: 'ap', value: tag } : null });
     return a.status === 'approved' ? '✅ Approved' : '✕ Denied';
+  } catch (e) { return e.message; }
+}
+
+/**
+ * Team mode: the press is one vote of the approver whose Telegram user id pressed it (never of the chat). A user id that
+ * is not in the approver registry is refused. A partial vote leaves the buttons in place for the other approvers.
+ */
+function handleTeamCallback(q, op, id, tag) {
+  const ap = approverByTelegram(q.from?.id);
+  if (!ap) return 'Not authorised: you are not a registered approver';
+  const by = `telegram:${ap.id}`;
+  const signer = { telegram: String(q.from.id) };
+  try {
+    if (op === 'gr' || op === 'ss') return 'Team approvals: grants and sessions are created from the CLI with their quorum (--as for each approver). Use Approve or Deny here';
+    if (op === 'ia' || op === 'id') {
+      if (op === 'ia' && !tag) return 'This button carries no scope tag: use the latest intent message';
+      if (!getIntent(id)) return `no intent with id ${id}`;
+      const i = decideIntent(id, op === 'ia' ? 'approve' : 'deny', by, { signer, approver: ap.id, tag: op === 'ia' ? tag : null });
+      if (i.status === 'pending') return `Vote recorded for ${ap.id}: ${i.quorum?.progress ?? ''}`;
+      return i.status === 'denied' ? `✕ Denied intent ${i.id}` : `✅ Approved mandate ${i.id} (${i.quorum?.progress ?? 'quorum met'})`;
+    }
+    if (op === 'ap' && !tag) return NO_TAG;
+    const a = decide(id, op === 'ap' ? 'approve' : 'deny', by, { signer, approver: ap.id, tag: tag && op === 'ap' ? { op: 'ap', value: tag } : null });
+    if (a.status === 'pending') return `Vote recorded for ${ap.id}: ${a.quorum?.progress ?? ''}${a.quorum?.rules?.some((r) => r.via === 'key') ? '. Rules marked via:key count only key-signed votes: approve from the CLI with --as' : ''}`;
+    return a.status === 'approved' ? `✅ Approved (${a.quorum?.progress ?? 'quorum met'})` : '✕ Denied';
   } catch (e) { return e.message; }
 }
 

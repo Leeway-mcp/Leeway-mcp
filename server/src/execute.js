@@ -210,7 +210,7 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   const repDown = reasons.some((r) => /reputation unavailable/.test(r));
   // swaps carry a grant scope (kyberswap:<chain>:<sellToken>): a grant made from this approval covers only that
   // x402 only: sessionHost lets the owner start a budget session for this merchant from the approval (Telegram)
-  const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable, sessionHost: kind === 'x402' ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null });
+  const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable, sessionHost: kind === 'x402' ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
   recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, counterparty: policy.counterparty || '', expiresAt: a.expires_at });
   const notified = await notifyApproval({ ...a, details });
   if (next) return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, ...(mandateRefused.length && { mandate_refused: mandateRefused }), notified_via: notified, next: next(a.id) } };

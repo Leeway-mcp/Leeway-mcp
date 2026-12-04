@@ -10,6 +10,7 @@ import { numEnv, configErrors, normCounterparty, counterpartyEntryError } from '
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
 import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank } from './policyfile.js';
+import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, sigHash, progressText, SUBJECTS } from './team.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
@@ -163,9 +164,9 @@ function withLock(fn, lock = logFile + '.lock') {
 // write seen is that recent ("unsettled"), the bytes already ingested are compared with their running digest.
 const SETTLE_MS = 2000;
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
-const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set();
+const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
 // verifyLedger() per payment. `mark` is the highest entry this process has seen; when the file is rewritten,
 // the re-read must still contain that entry with the same hash, or the ledger went backwards (truncated or
@@ -194,6 +195,16 @@ function ingest(c, line) {
   if (e?.kind === 'grant_created' && typeof e.grant === 'string') { c.valid++; c.last = e; return; }
   // an owner approval decided (see recordApprovalDecision): not a spend; spend radar reads its decision too
   if (e?.kind === 'approval_decided' && typeof e.approval === 'string') { c.valid++; c.last = e; return; }
+  // team approvals (team.js): one approver's signed vote (on an approval, a grant, a session or a mandate), the quorum a
+  // request needs (written when it is created) and a disabled approver; not spends
+  if (e?.kind === 'approval_vote' && typeof e.target === 'string' && typeof e.subject === 'string') {
+    const k = `${e.subject}:${e.target}`;
+    if (!c.votes.has(k)) c.votes.set(k, []);
+    c.votes.get(k).push({ approver: String(e.approver), decision: e.decision === 'approve' ? 'approve' : 'deny', via: e.via === 'telegram' ? 'telegram' : 'key', sigHash: String(e.sigHash), hash: String(e.hash ?? '') });
+    c.valid++; c.last = e; return;
+  }
+  if (e?.kind === 'approval_quorum' && typeof e.approval === 'string') { if (!c.quorumNeed.has(e.approval)) c.quorumNeed.set(e.approval, { paramsHash: String(e.paramsHash), useBy: e.useBy == null ? null : String(e.useBy), need: Array.isArray(e.need) ? e.need : [] }); c.valid++; c.last = e; return; }
+  if (e?.kind === 'approver_disabled' && typeof e.approver === 'string') { c.approversDisabled.add(e.approver); approversDisabledSeen.add(e.approver); c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
   if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested') { c.valid++; c.last = e; return; }
   // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
@@ -312,7 +323,7 @@ function stateNeedingEntries(t = Date.now()) {
 }
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|radar_pause|policy_denied|approval_requested)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|radar_pause|policy_denied|approval_requested)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -338,7 +349,7 @@ export function ledgerRewind() {
     if (s.grants) return rewound('emptied', `grants.json lists ${s.grants} unexpired grant(s) created by 0.7.5, but the ledger is empty and ${none}`);
     // every 0.7.5 approval decision is recorded in the ledger too (approval_decided): a decided approval that can still
     // be used, without any ledger entry, means the ledger was emptied (and with it the record that it was used)
-    if (s.approvals) return rewound('emptied', `approvals.json lists ${s.approvals} approved request(s) still inside their use window, but the ledger is empty and ${none}`);
+    if (s.approvals) return rewound('emptied', `approvals.json lists ${s.approvals} approved (or team-voted) request(s) still inside their use window, but the ledger is empty and ${none}`);
     // every approved intent mandate is recorded in the ledger (mandate_created) before it can cover anything
     if (s.mandates) return rewound('emptied', `intents.json lists ${s.mandates} approved intent mandate(s), but the ledger is empty and ${none}`);
     // every Leeway Verified statement is recorded in the ledger (verified_issued) before it is stored
@@ -647,6 +658,75 @@ export function recordApprovalDecision({ approval, paramsHash, decision = 'appro
   });
 }
 const CTRL_RE = /[\u0000-\u001f]/g;
+
+/* ---------------- team approvals (team.js) ---------------- */
+/**
+ * Records one approver's signed decision in the hash-chained ledger: kind approval_vote, for an approval, a grant, a
+ * session or a mandate (`subject`), with the hash it is bound to and a hash of the signature. Written before the vote
+ * is stored, never rate-limited, and it throws when the ledger cannot be written (then nothing is decided). A vote
+ * counts only while its entry is in the ledger, and a deny recorded here stands whatever the JSON files say.
+ */
+export function recordVote({ subject, id, hash, vote, agentId = null }, now = Date.now()) {
+  if (!SUBJECTS.includes(subject)) throw new Error(`unknown vote subject ${subject}`);
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'approval_vote', subject, target: String(id), hash: String(hash), approver: String(vote.approver), decision: vote.decision === 'approve' ? 'approve' : 'deny', via: vote.via === 'telegram' ? 'telegram' : 'key', sigHash: sigHash(vote.sig), ...agentTag(agentId) });
+  });
+}
+/** The approval_vote entries the ledger holds for one subject: [{approver, decision, sigHash, hash}]. */
+export const ledgerVotes = (subject, id) => [...(sync().votes.get(`${subject}:${id}`) ?? [])];
+/**
+ * Team mode: records the quorum an approval request needs when it is created (kind approval_quorum), so editing the
+ * request's value, kind or agent in approvals.json cannot lower it, nor its use-by time be stretched before the approvers
+ * sign it. Throws when the ledger cannot be written.
+ */
+export function recordQuorumNeed({ approval, paramsHash, need, useBy = null, agentId = null }, now = Date.now()) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'approval_quorum', approval: String(approval), paramsHash: String(paramsHash), need: need.map((r) => ({ key: String(r.key), n: Number(r.n), role: r.role ?? null, ...(r.via === 'key' && { via: 'key' }) })), ...(useBy && { useBy: String(useBy) }), ...agentTag(agentId) });
+  });
+}
+/** The quorum recorded for approval `id` when it was created, or null. */
+export const ledgerQuorumNeed = (id) => sync().quorumNeed.get(String(id)) ?? null;
+/** Owner-only (approvers CLI): an approver disabled for good, in the ledger. */
+export function recordApproverEvent(kind, { approverId, by = 'cli', now = Date.now() } = {}) {
+  if (kind !== 'approver_disabled') throw new Error(`unknown approver event ${kind}`);
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind, approver: String(approverId), by: String(by) });
+  });
+}
+/** Approver ids disabled in the ledger or seen disabled by this process. */
+export const approverRevocations = () => new Set([...sync().approversDisabled, ...approversDisabledSeen]); // sync(), not readLog(): never takes the lock (called from inside it)
+setApproverRevocations(approverRevocations);
+
+// A grant or session in team mode counts only with the votes its quorum needs (team.js): signatures over the payload
+// hash and expiry, each recorded in the ledger (approval_vote). Teams create grants and sessions from the CLI only, so
+// only key-signed votes count (a Telegram attestation never does). `c` is the ledger cache (no lock is taken here).
+function teamQuorum(c, subject, id, payload, useBy, votes, ctx) {
+  const ref = { subject, id, hash: payloadHash(payload), useBy };
+  return tally(ref, votes, requirementFor(ctx), { ledger: c.votes.get(`${subject}:${id}`) ?? [], keyOnly: true });
+}
+// Team mode creation, from the CLI only: every given approver signs with their own key (`approvers`: [{id, key}], each
+// key unlocked with that approver's passphrase on a terminal; the same approver twice counts once). No Telegram press,
+// owner key or other channel creates a team grant or session. The votes must meet the quorum, and they are written to
+// the ledger before the grant or session is stored.
+function teamCreate(subject, id, payload, useBy, approvers, ctx) {
+  const ref = { subject, id, hash: payloadHash(payload), useBy };
+  const seen = new Set(), votes = [];
+  for (const a of Array.isArray(approvers) ? approvers : []) {
+    if (!a || seen.has(String(a.id))) continue;
+    if (!a.key || typeof a.key !== 'object' || a.key.asymmetricKeyType !== 'ed25519') throw new Error(`team approvals: ${subject}s are created from the CLI only, each approver signing with their own key (\`--as ${a.id}\` and that approver's passphrase)`);
+    seen.add(String(a.id));
+    votes.push(castVote({ ...ref, decision: 'approve', approver: a.id, signer: a.key }));
+  }
+  const t = tally(ref, votes, requirementFor(ctx), { keyOnly: true });
+  if (!t.met) throw new Error(`team approvals: this ${subject} needs its quorum (${progressText(t)}): sign it with \`--as <approver>\` for each approver`);
+  return { ref, votes };
+}
 // Approved requests in approvals.json still inside their use window (used or not): each one has an approval_decided
 // entry. Counted from what makes an approval usable (status approved, or a use-by time or owner proof, inside the same
 // window consume() checks), never from decidedAt, which consume() does not need and which can be deleted.
@@ -660,7 +740,7 @@ function readDecidedApprovals(t, legacy = false) {
   try {
     const d = JSON.parse(fs.readFileSync(approvalsFile, 'utf8'));
     return (Array.isArray(d.items) ? d.items : []).filter((a) => a && typeof a === 'object' && LEGACY_APPROVAL_ID.test(String(a.id ?? '')) === legacy
-      && (a.status === 'approved' || a.useBy != null || a.proof != null) && t <= Date.parse(a.useBy ?? a.expiresAt)).length;
+      && (a.status === 'approved' || a.useBy != null || a.proof != null || (Array.isArray(a.votes) && a.votes.length > 0)) && t <= Date.parse(a.useBy ?? a.expiresAt)).length;
   } catch { return 0; }
 }
 /** What the agent is told while the ledger reads as rewound (approvals refused, grants and sessions off). */
@@ -1089,7 +1169,9 @@ function dropClaim(pred) {
 // The agent a grant is bound to (multi-agent mode) is signed too, only when set, so grants made before keep verifying.
 const grantPayload = (g) => ({ t: 'leeway-grant', v: 1, id: g.id, counterparty: g.counterparty, maxUsdTotal: g.maxUsdTotal, maxUsdPerTx: g.maxUsdPerTx ?? null, expiresAt: g.expiresAt, createdAt: g.createdAt, ...(g.agentId != null && { agentId: g.agentId }) });
 // with an owner key, a grant without a valid owner signature or Telegram attestation covers nothing
-const unsigned = (g) => ownerKeyConfigured() && !verifyProof(grantPayload(g), g.proof);
+// team mode (team.js): the owner signature is replaced by the quorum of approver votes, recorded in the ledger
+const grantCtx = (g) => ({ kind: 'grant', valueUsd: g.maxUsdTotal, agentId: g.agentId ?? null });
+const unsigned = (g, c = readLog()) => (teamEnabled() ? !teamQuorum(c, 'grant', g.id, grantPayload(g), g.expiresAt, g.quorum, grantCtx(g)).met : ownerKeyConfigured() && !verifyProof(grantPayload(g), g.proof));
 
 function grantView(g, c, now, claims = readClaims()) {
   const t = new Date(now).getTime();
@@ -1097,9 +1179,9 @@ function grantView(g, c, now, claims = readClaims()) {
   const remainingUsd = Math.max(0, round(g.maxUsdTotal - spentUsd - claims.filter((x) => x.grant === g.id).reduce((a, x) => a + x.usd, 0)));
   const scope = scopeOf(g.counterparty);
   // !(t < expiry): an unparseable or missing expiry counts as expired, never as forever
-  const status = g.revokedAt ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g) ? 'unsigned' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
-  const { proof, ...rest } = g;
-  return { ...rest, maxUsdPerTx: g.maxUsdPerTx ?? null, scope, spentUsd, remainingUsd, status, ...(proof && { signed_via: proof.via }) };
+  const status = g.revokedAt ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g, c) ? 'unsigned' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
+  const { proof, quorum, ...rest } = g;
+  return { ...rest, maxUsdPerTx: g.maxUsdPerTx ?? null, scope, spentUsd, remainingUsd, status, ...(proof && { signed_via: proof.via }), ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }) };
 }
 function matchGrant(c, key, valueUsd, now, agentId = null) {
   if (!key || UNSCOPED.has(key)) return null; // a swap evaluated without its scope is never covered by a grant
@@ -1167,7 +1249,7 @@ export function releaseClaim(claim) {
  * Owner-only: create a grant. Never exposed as an MCP tool.
  * Limits: hours <= LEEWAY_GRANT_MAX_HOURS, maxUsdTotal <= LEEWAY_GRANT_MAX_USD (and the hard cap).
  */
-export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, agent = null, createdVia = 'owner', signer = null, now = Date.now() }) {
+export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, agent = null, createdVia = 'owner', signer = null, approvers = null, now = Date.now() }) {
   const who = normCounterparty(counterparty);
   const total = Number(maxUsdTotal), perTx = maxUsdPerTx == null ? null : Number(maxUsdPerTx), h = Number(hours);
   const maxUsd = Math.min(policy.grantMaxUsd, policy.hardCapUsd);
@@ -1184,9 +1266,14 @@ export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, age
   const agentId = checkGrantAgent(agent);
   const t = new Date(now).getTime();
   const g = { id: 'G' + randomBytes(8).toString('hex').toUpperCase(), counterparty: who, maxUsdTotal: round(total), ...(perTx != null && { maxUsdPerTx: round(perTx) }), expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia), ...(agentId && { agentId }) };
-  const proof = proofFor(signer, grantPayload(g));
-  if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: grants must be signed with it (run `leeway-mcp grant ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
-  if (proof) g.proof = proof;
+  const team = teamEnabled() ? teamCreate('grant', g.id, grantPayload(g), g.expiresAt, approvers, grantCtx(g)) : null;
+  if (team) g.quorum = team.votes;
+  else {
+    const proof = proofFor(signer, grantPayload(g));
+    if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: grants must be signed with it (run `leeway-mcp grant ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+    if (proof) g.proof = proof;
+  }
+  if (team) for (const v of team.votes) recordVote({ subject: 'grant', id: g.id, hash: team.ref.hash, vote: v, agentId: g.agentId ?? null }, t);
   // recorded in the ledger first (kind grant_created, not a spend), like a session start: a ledger with live grants
   // always has entries and a head marker, so emptying it and removing the marker is seen as a rewind (ledgerRewind)
   withLock(() => {
@@ -1290,6 +1377,7 @@ function writeSessions(sessions) {
 }
 // What the owner signs when starting a session (owner key mode): every field that decides what it covers.
 const sessionPayload = (s) => ({ t: 'leeway-session', v: 1, id: s.id, scope: 'x402', merchants: s.merchants, maxUsdTotal: s.maxUsdTotal, maxUsdPerPayment: s.maxUsdPerPayment, maxPayments: s.maxPayments ?? null, expiresAt: s.expiresAt, createdAt: s.createdAt, ...(s.agentId != null && { agentId: s.agentId }) });
+const sessionCtx = (s) => ({ kind: 'session', valueUsd: s.maxUsdTotal, agentId: s.agentId ?? null });
 // a stored session that is not well formed covers nothing (a hand-edited file, a future format)
 const wellFormed = (s) => /^S[0-9A-F]{16}$/.test(s.id) && Date.parse(s.expiresAt) - Date.parse(s.createdAt) <= policy.sessionMaxHours * HOUR_MS + 1000 && Array.isArray(s.merchants) && s.merchants.length > 0 && s.merchants.length <= SESSION_MAX_MERCHANTS && s.merchants.every((m) => { try { return normSessionMerchant(m) === m; } catch { return false; } })
   && s.maxUsdTotal > 0 && s.maxUsdPerPayment > 0 && s.maxUsdPerPayment <= s.maxUsdTotal && (s.maxPayments == null || (Number.isInteger(s.maxPayments) && s.maxPayments >= 1));
@@ -1303,10 +1391,10 @@ function sessionView(s, c, now, claims = readClaims()) {
   if (s.endedAt || c.ended.has(s.id)) endedSeen.add(s.id);
   const ended = endedSeen.has(s.id);
   const status = !wellFormed(s) ? 'invalid' : ended ? 'ended' : !(t < Date.parse(s.expiresAt)) ? 'expired'
-    : ownerKeyConfigured() && !verifyProof(sessionPayload(s), s.proof) ? 'unsigned'
+    : (teamEnabled() ? !teamQuorum(c, 'session', s.id, sessionPayload(s), s.expiresAt, s.quorum, sessionCtx(s)).met : ownerKeyConfigured() && !verifyProof(sessionPayload(s), s.proof)) ? 'unsigned'
     : remainingUsd <= 0 || paymentsLeft === 0 ? 'used_up' : 'active';
-  const { proof, ...rest } = s;
-  return { ...rest, scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: used.usd, payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(proof && { signed_via: proof.via }) };
+  const { proof, quorum, ...rest } = s;
+  return { ...rest, ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }), scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: used.usd, payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(proof && { signed_via: proof.via }) };
 }
 function matchSession(c, key, valueUsd, now, agentId = null) {
   const claims = readClaims();
@@ -1325,7 +1413,7 @@ function matchSession(c, key, valueUsd, now, agentId = null) {
  * hard cap), per-payment cap <= budget, 1..20 merchants. With an owner key, `signer` (the unlocked owner key or
  * 'telegram') is required.
  */
-export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxPayments, template, agent = null, createdVia = 'owner', signer = null, now = Date.now() } = {}) {
+export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxPayments, template, agent = null, createdVia = 'owner', signer = null, approvers = null, now = Date.now() } = {}) {
   let tpl = null;
   if (template != null && template !== '') {
     tpl = sessionTemplatesAll[String(template).trim().toLowerCase()];
@@ -1349,9 +1437,14 @@ export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxP
   const agentId = checkGrantAgent(agent);
   const t = new Date(now).getTime();
   const s = { id: 'S' + randomBytes(8).toString('hex').toUpperCase(), scope: 'x402', merchants: pats, maxUsdTotal: round(total), maxUsdPerPayment: round(per), maxPayments: n, expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia), ...(tpl && { template: String(template).trim().toLowerCase() }), ...(agentId && { agentId }) };
-  const proof = proofFor(signer, sessionPayload(s));
-  if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: sessions must be signed with it (run `leeway-mcp session start ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
-  if (proof) s.proof = proof;
+  const team = teamEnabled() ? teamCreate('session', s.id, sessionPayload(s), s.expiresAt, approvers, sessionCtx(s)) : null;
+  if (team) s.quorum = team.votes;
+  else {
+    const proof = proofFor(signer, sessionPayload(s));
+    if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: sessions must be signed with it (run `leeway-mcp session start ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+    if (proof) s.proof = proof;
+  }
+  if (team) for (const v of team.votes) recordVote({ subject: 'session', id: s.id, hash: team.ref.hash, vote: v, agentId: s.agentId ?? null }, t);
   // recorded in the ledger first (kind session_started, not a spend): a ledger that has sessions always has entries
   // and a head marker, so emptying it and removing the marker is seen as a rewind too (ledgerRewind)
   withLock(() => {
