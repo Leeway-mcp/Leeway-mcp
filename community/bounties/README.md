@@ -12,7 +12,11 @@ community/bounties/
   bounties.mjs          owner CLI: list | sync | award | payout | export
   bot-module.mjs        /bounties in the community bot
   test/bounties.test.mjs
-  data/                 gitignored: state.json (sync cache), events.jsonl (hash-chained), payouts/bounty-<id>.json
+  program.json          Break Leeway (bug bounty): tier amounts in $LEEWAY / USDC, pool, payout wallet (all null until launch)
+  security-awards.json  public record of every Break Leeway award: report, tier, currency, amount, wallet, payment tx
+  security.mjs          owner CLI for security bounties: show | award | payout | verify (never sends anything)
+  test/security.test.mjs
+  data/                 gitignored: state.json (sync cache), events.jsonl (hash-chained), payouts/bounty-<id>.json, payouts/security-<id>.json
 site/bounties/latest.json   public export for site/bounties.html
 site/bounties/demo/         clearly labelled demo data (bounties.html?demo=1)
 ```
@@ -125,6 +129,38 @@ Batch files have `id: "batch-<12 hex>"` and one recipient per bounty. The file s
 
 ---
 
+## Break Leeway: security bounties
+
+Bounty type `security`, with severity tiers `critical`, `high`, `medium`, `low`. Public page: [site/break-leeway.html](../../site/break-leeway.html) (leeway.icu/break-leeway.html); policy: [SECURITY.md](../../SECURITY.md). Reports come in privately (GitHub private advisory or security@leeway.icu), never through GitHub issues, so this type does not use the issue registry, the bot proofs or `pay.mjs`.
+
+**The owner always sends the payment.** `security.mjs` holds no key and sends nothing: it records the award, prepares the payout list, and after the owner's transfer checks the receipt on Robinhood Chain and records the tx.
+
+`program.json` is the only source of amounts:
+- `tiers.<tier>.LEEWAY` / `tiers.<tier>.USDC`: whole tokens as strings, `null` = not announced. A tier can have one or both currencies; the owner picks the currency per award.
+- `pool.LEEWAY` / `pool.USDC`: total set aside, `null` = not announced.
+- `payoutWallet`: the only address payments are accepted from. Loading refuses any amount while it is `null`.
+- `currencies.USDC.token`: the USDC contract on Robinhood Chain; loading refuses a USDC amount while it is `null`.
+- `pledges.enabled`: stays `false` until a real pledge mechanism exists (the site then says "coming at launch").
+
+`server/scripts/check-site-claims.mjs` (CI) fails if the page shows an amount that differs from `program.json`, shows any amount while `payoutWallet` is unset, or puts a number in a placeholder. To show amounts on the page, replace the text of each `data-reward="<tier|pool>"` element with e.g. `50,000 $LEEWAY` or `50,000 $LEEWAY or 1,000 USDC` (same values as `program.json`, full numbers, no "50K"), and the `data-payout-wallet` element with the address.
+
+```bash
+cd community
+node bounties/security.mjs show
+node bounties/security.mjs award sec-2027-01 --report GHSA-xxxx-xxxx-xxxx --tier high --currency LEEWAY --wallet 0x… [--researcher @name] [--fixed-in 0.7.5]
+git add bounties/security-awards.json && git commit -m "Break Leeway award sec-2027-01"
+node bounties/security.mjs payout sec-2027-01          # bounties/data/payouts/security-sec-2027-01.json: from, token, to, base units
+#   → send that exact transfer yourself, from the payout wallet
+node bounties/security.mjs verify sec-2027-01 --tx 0x…  # receipt: success, chain 4663, Transfer(payoutWallet → wallet, exact amount, right token)
+git add bounties/security-awards.json && git commit -m "Break Leeway award sec-2027-01 paid"
+```
+
+`award` refuses: a tier/currency without an amount, no payout wallet, a report id already awarded (one report per issue; duplicates get credit only and no entry), an excluded wallet (registry exclusions, rewards exclusions + treasury, the payout wallet, zero, dEaD, the tokens). `payout` re-derives every amount from `program.json` and refuses if it changed since the award. `verify` refuses a failed tx, another chain, another token, another sender or recipient, a different amount, an award already paid, and a tx already used for another award. Add the researcher to the Hall of Fame on the page by hand, in the wording of the CHANGELOG.
+
+Tests: `npm run test:security-bounty` (also part of `npm run test:bounties`; offline, fake RPC).
+
+---
+
 ## Owner decisions
 
 - [ ] Real bounties: which issues, how much each (replace the three PLACEHOLDER examples in `bounties.json`).
@@ -136,3 +172,6 @@ Batch files have `id: "batch-<12 hex>"` and one recipient per bounty. The file s
 - [ ] `awards.json` is public and holds each winner's wallet and GitHub id + login (needed to rebuild the payout from git). Tell winners before awarding.
 - [ ] Whether winners must also be in `@leewaymcp` (not enforced today).
 - [x] `rewards/payouts/bounty-*.jsonl` journals are committed (mandatory, see the runbook; they hold wallet addresses and tx hashes, both public on chain).
+- [ ] Break Leeway: tier amounts (`program.json` `tiers`, $LEEWAY and/or USDC), the pool (`pool`), the payout wallet (`payoutWallet`) and, for USDC, the USDC contract on Robinhood Chain (`currencies.USDC.token`). Then put the same numbers on `site/break-leeway.html`.
+- [ ] Break Leeway: create and monitor `security@leeway.icu` (the page and SECURITY.md use it; support@ stays the fallback).
+- [ ] Break Leeway: holder pledges. Design a real mechanism before setting `pledges.enabled`; until then the page says "coming at launch".

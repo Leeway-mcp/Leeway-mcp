@@ -24,7 +24,7 @@ Older versions get no fixes. Please upgrade first and check whether the problem 
 Report privately, in this order of preference:
 
 1. **GitHub private vulnerability reporting:** go to the repository's **Security** tab and click **Report a vulnerability**, or open [this link](https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new) directly. Only the maintainers can see the report. We can work on the fix with you in a private fork and credit you in the published advisory.
-2. **Email:** [support@leeway.icu](mailto:support@leeway.icu) with `SECURITY` in the subject. If you want to encrypt the details, say so in your first email and we will set up an encrypted channel with you.
+2. **Email:** [security@leeway.icu](mailto:security@leeway.icu) with `SECURITY` in the subject ([support@leeway.icu](mailto:support@leeway.icu) with the same subject also reaches us). If you want to encrypt the details, say so in your first email and we will set up an encrypted channel with you.
 
 Please include what you can:
 
@@ -47,7 +47,17 @@ Use throwaway keys and testnets for your proof of concept. Never send us a real 
 
 These are targets for a small team, not guarantees. If we are going to miss one, we will tell you. We keep you updated until the issue is closed, and we credit you in the advisory and the [CHANGELOG](CHANGELOG.md) unless you prefer to stay anonymous.
 
-**Rewards.** We do not run a paid bug bounty at the moment. Rewards for valid reports are at our discretion. If a formal bounty program is set up, its scope and amounts will be announced on this page and in our official channels.
+## Bug bounty: Break Leeway
+
+Valid reports are eligible for **[Break Leeway](https://leeway.icu/break-leeway.html)**, our public bug bounty. Everything on this page still applies: report through the private channels above, and the scope and safe harbour below are the program's scope and safe harbour. The program page adds:
+
+- **Severity tiers.** Critical: an agent spends past its limits or gets around owner approval without the owner key being compromised. High: a deny list or simulation bypass that leads to a loss. Medium: a defense-in-depth gap. Low: an information leak or a UX problem with a security angle.
+- **Rules.** Test only on testnets and your own wallets; no mainnet theft; report privately; keep details private for 90 days after your report or until the fix is published on npm, whichever comes first (or a date we agree on); one report per issue; the first valid report wins, and duplicates get credit only.
+- **Rewards.** Paid in $LEEWAY or USDC, as the owner decides per award. Amounts per tier, the pool and the payout wallet are set only in [`community/bounties/program.json`](community/bounties/program.json); until they are set, reward amounts are announced at launch. Payments are sent by the owner from the payout wallet and recorded in [`community/bounties/security-awards.json`](community/bounties/security-awards.json) after an on-chain check ([`security.mjs`](community/bounties/README.md#break-leeway-security-bounties)).
+- **Holder pledges** (holders topping up the reward for a specific target) are coming at launch; no pledge mechanism exists yet, so never send tokens to anyone for a pledge.
+- **Hall of Fame** of credited researchers, matching the CHANGELOG.
+
+Rewards are payment for security work, not an investment, interest or yield, and $LEEWAY is not required to use Leeway. Rewards are not available where prohibited by law.
 
 ## Scope
 
@@ -102,7 +112,7 @@ Scammers impersonate crypto projects. Our rules are simple:
 - **We will never ask for your seed phrase, private key or wallet password.** Not in a DM, not by email, not in a "support form", not "to verify" anything. Anyone who asks is a scammer.
 - **We never DM first.** No Leeway team member will message you first on Telegram, X, Discord or anywhere else to offer help, an airdrop, a "reward claim" or a security fix. If someone does, it is not us.
 - We never ask you to connect your wallet to a site to "fix", "sync", "validate" or "claim" anything. Rewards are paid as plain token transfers to your address; you never need to sign anything to receive them.
-- Official channels: this repository, [leeway.icu](https://leeway.icu), [support@leeway.icu](mailto:support@leeway.icu), Telegram [t.me/leewaymcp](https://t.me/leewaymcp) and X [@Leewayicu](https://x.com/Leewayicu). The only official $LEEWAY contract is `0x5be29ba60b02e87e50c50b7a75b28cba204ab986` on Robinhood Chain.
+- Official channels: this repository, [leeway.icu](https://leeway.icu), [support@leeway.icu](mailto:support@leeway.icu), [security@leeway.icu](mailto:security@leeway.icu) (vulnerability reports only), Telegram [t.me/leewaymcp](https://t.me/leewaymcp) and X [@Leewayicu](https://x.com/Leewayicu). The only official $LEEWAY contract is `0x5be29ba60b02e87e50c50b7a75b28cba204ab986` on Robinhood Chain.
 
 To report an account impersonating Leeway, email [support@leeway.icu](mailto:support@leeway.icu).
 

@@ -65,7 +65,7 @@ Repository → **Settings → Advanced Security** (called **Code security** on s
 
 When a report arrives: **Security → Advisories →** the draft. Use **Start a temporary private fork** to prepare the fix, **Request CVE** if it affects published versions, then **Publish advisory** after the fixed release is out. Reply to the reporter within 72 hours (the target in SECURITY.md).
 
-Also check that **support@leeway.icu** is monitored: it is the fallback channel in SECURITY.md and the contact in the Code of Conduct.
+Also check that **security@leeway.icu** and **support@leeway.icu** are monitored: security@ is the email channel in SECURITY.md and on the Break Leeway page (`site/break-leeway.html`), support@ is its fallback and the contact in the Code of Conduct.
 
 ## 4. Branch protection on `main`
 

@@ -4,11 +4,14 @@
 //   2. the version the homepage shows as "latest release" is published on npm;
 //   3. every downloadable bundle the site links to (a .mcpb or a GitHub release asset) really exists.
 //   4. the static burn figures in index.html (shown before JS runs) match site/token/burns.json (offline check).
+//   5. break-leeway.html shows no reward amount, payout wallet or red-team count that differs from
+//      community/bounties/program.json and CHANGELOG.md; placeholders carry no numbers (offline, break-leeway-claims.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const allowOffline = process.argv.includes('--allow-offline');
@@ -31,6 +34,9 @@ const shown = home.match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*lates
   const got = { heroBurnPct: grab(/id="heroBurnPct">([^<]*)</), burnTotal: grab(/id="burnTotal">([^<]*)</), burnPct: grab(/id="burnPct">([^<]*)</), burnCount: grab(/id="burnCount">([^<]*)</), bar: grab(/class="burns__bar"[^>]*><span style="--p:([^"]*)"/) };
   for (const k of Object.keys(want)) check(`burn fallback ${k} matches token/burns.json`, got[k] === want[k], `page ${got[k]} · snapshot ${want[k]}`);
 }
+
+// Bug bounty page: amounts only from community/bounties/program.json, never invented.
+for (const c of checkBreakLeewayFiles(root)) check(c.name, c.ok, c.ok ? '' : c.extra);
 
 let registry;
 try {

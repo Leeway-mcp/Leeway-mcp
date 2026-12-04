@@ -1,0 +1,4 @@
+{
+  "_README": "Public record of every Break Leeway award (community/bounties/README.md, section \"Break Leeway\"). Written by security.mjs award/verify; commit it with every change. Amounts always come from program.json. Duplicates get credit only and have no entry here.",
+  "awards": {}
+}
