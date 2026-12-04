@@ -55,7 +55,7 @@
         <a href="#playground">Playground</a>
         <a href="#guard">Extension</a>
         <a href="sea.html" class="nav-sea">Sea <i class="nav-live" aria-hidden="true"></i></a>
-        <a href="#token">Token</a>
+        <a href="token.html">Token</a>
         <a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a>
         <a href="#roadmap">Roadmap</a>
         <a href="docs.html">Docs</a>
@@ -70,7 +70,7 @@
       </div>
     </div>
     <div class="mobile-menu" id="mobileMenu">
-      <a href="#top">Home</a><a href="#protocol">Protocol</a><a href="#playground">Playground</a><a href="#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="#token">Token</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="#roadmap">Roadmap</a><a href="#news">Updates</a><a href="docs.html">Docs</a>
+      <a href="#top">Home</a><a href="#protocol">Protocol</a><a href="#playground">Playground</a><a href="#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="token.html">Token</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="#roadmap">Roadmap</a><a href="#news">Updates</a><a href="docs.html">Docs</a>
       <a href="#install" class="btn btn--gold">Get started ✦</a>
     </div>
   </header>
@@ -191,15 +191,15 @@
             <span class="wn__go">About Guard →</span>
           </a>
           <a class="wn__card wn__card--soon corners reveal" href="bounties.html">
-            <span class="wn__top"><span class="chip">Community</span><em class="st">Coming soon</em></span>
+            <span class="wn__top"><span class="chip">Community</span><em class="st">Next</em></span>
             <b class="wn__title">Seasons, bounties, holder chat</b>
-            <p>Coming soon: activity seasons with a public leaderboard, bounties paid in $LEEWAY for merged fixes, and a holder-gated chat.</p>
+            <p>In progress: Season 1 of the activity seasons starts soon, with a public leaderboard, bounties paid in $LEEWAY for merged fixes, and a holder-gated chat.</p>
             <span class="wn__go">How bounties work →</span>
           </a>
           <a class="wn__card wn__card--soon corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ROADMAP.md" target="_blank" rel="noopener">
-            <span class="wn__top"><span class="chip">Roadmap</span><em class="st">Coming next</em></span>
+            <span class="wn__top"><span class="chip">Roadmap</span><em class="st">Next</em></span>
             <b class="wn__title">Docker isolation, Slack / Discord / email approvals</b>
-            <p>Coming next, now in review: run the server as a separate user in Docker, and approve from Slack, Discord or email with the same card as Telegram.</p>
+            <p>Next, now in review: run the server as a separate user in Docker, and approve from Slack, Discord or email with the same card as Telegram.</p>
             <span class="wn__go">Roadmap ↗</span>
           </a>
         </div>
@@ -622,7 +622,7 @@
             </div>
             <div class="burns__bar" aria-hidden="true"><span style="--p:4.21%"></span></div>
           </div>
-          <div class="burns__cols" aria-hidden="true"><span>Burn</span><span>Amount</span><span>Date</span><span>Progress</span><span>Status</span><span>Transaction</span></div>
+          <div class="burns__cols" aria-hidden="true"><span>Burn</span><span>Amount</span><span>Date</span><span>Share of supply</span><span>Status</span><span>Transaction</span></div>
           <div class="burns__rows" role="table" aria-label="$LEEWAY burns"></div>
           <p class="burns__note"><span id="burnUpdated">read from Robinhood Chain</span> · every row links to its transaction · <a href="https://robinhoodchain.blockscout.com/token/0x5be29ba60b02e87e50c50b7a75b28cba204ab986" target="_blank" rel="noopener">Verify on Blockscout ↗</a></p>
         </div>
@@ -751,8 +751,8 @@
       <div class="container">
         <header class="sec-head reveal">
           <p class="label">[ Roadmap ]</p>
-          <h2 class="title">The Ascent to a Trillion <span class="fade">Agent Calls</span></h2>
-          <p class="sec-sub">Seven phases from open-source tool to the trust layer for agents trading crypto <em>and</em> stocks. Shipped work is checked off as it lands.</p>
+          <h2 class="title">From Open-Source Tool <span class="fade">to Trust Layer</span></h2>
+          <p class="sec-sub">Seven phases from open-source tool to the trust layer for agents that spend money, on crypto <em>and</em> tokenized stocks. Shipped work is checked off as it lands; every item matches <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ROADMAP.md" target="_blank" rel="noopener">docs/ROADMAP.md ↗</a>.</p>
         </header>
 
         <div class="ascent-stats reveal">
@@ -792,7 +792,7 @@
               <header><em>Now</em><span class="st st--now">In progress</span></header>
               <h3>Wallets &amp; Payments</h3>
               <p>Agents act, inside limits you set.</p>
-              <ul><li class="ok">Agent wallet with policy-gated execution (testnet first)</li><li class="ok">x402 settlement in USDC (v1 + v2)</li><li class="ok">Human approvals via Telegram, CLI &amp; admin HTTP</li><li class="ok">Streamable HTTP transport for remote agents</li><li class="ok">ERC-4337 smart accounts (atomic, sponsored gas)</li><li class="ok">Email approvals · ERC-20 sells with exact allowances</li><li class="ok">Leeway Guard extension live on Chrome &amp; Firefox</li><li class="ok">Velocity limits, per-counterparty budgets, hash-chained ledger (0.6)</li><li class="ok">Allowance hygiene: list &amp; revoke ERC-20 approvals (0.6)</li><li class="ok">Spend grants, Telegram one-tap grants, <code>doctor</code> &amp; owner dashboard (0.7)</li><li>0.7.5 (next): budget sessions for x402, tool profiles, <code>leeway-mcp init</code> setup wizard</li><li>0.8: on-chain limits via Coinbase Spend Permissions</li><li>Independent security audit #1</li></ul>
+              <ul><li class="ok">Agent wallet with policy-gated execution (testnet first)</li><li class="ok">x402 settlement in USDC (v1 + v2)</li><li class="ok">Human approvals via Telegram, CLI &amp; admin HTTP</li><li class="ok">Streamable HTTP transport for remote agents</li><li class="ok">ERC-4337 smart accounts (atomic, sponsored gas)</li><li class="ok">Approval webhooks (email via Zapier, Make, n8n, Resend) · ERC-20 sells with exact allowances</li><li class="ok">Leeway Guard extension live on Chrome &amp; Firefox</li><li class="ok">Velocity limits, per-counterparty budgets, hash-chained ledger (0.6)</li><li class="ok">Allowance hygiene: list &amp; revoke ERC-20 approvals (0.6)</li><li class="ok">Spend grants, Telegram one-tap grants, <code>doctor</code> &amp; owner dashboard (0.7)</li><li>0.7.5 (next): budget sessions for x402, tool profiles, <code>leeway-mcp init</code> setup wizard</li><li>0.8: on-chain limits via Coinbase Spend Permissions</li><li>Planned: external security audit #1, right after 0.8</li></ul>
               <div class="stage__kpi"><span>GOAL</span>$1M agent volume under policy</div>
             </div>
           </article>
@@ -808,7 +808,7 @@
                 <div class="parity__row"><span class="parity__tk parity__tk--ref">TSLA</span><span>exchange ref.</span><b>$250.80</b></div>
                 <div class="parity__verdict"><i>●</i> Parity Guard · premium 0.09% · <b>within 0.5% band</b> · example</div>
               </div>
-              <ul><li class="ok">Tokenized stock quotes: xStocks &amp; Ondo for TSLA, AAPL, NVDA, SPY</li><li class="ok"><b>Parity Guard</b>: blocks buys above the real exchange price</li><li class="ok">Market hours (NYSE calendar)</li><li class="ok">Equity guardrails: trade &amp; position caps, no leverage</li><li>Dividend &amp; split awareness · sector limits</li><li>Quotes on Solana &amp; Base</li><li>Read-only brokerage portfolio sync</li></ul>
+              <ul><li class="ok">Tokenized stock quotes: xStocks &amp; Ondo for TSLA, AAPL, NVDA, SPY</li><li class="ok"><b>Parity Guard</b>: blocks buys above the real exchange price</li><li class="ok">Market hours (NYSE calendar)</li><li class="ok">Equity guardrails: trade &amp; position caps, no leverage</li><li class="ok">Robinhood stock tokens (TSLA, AAPL, NVDA, MSFT, SPY) on Robinhood Chain under Parity Guard, failing closed on a stale feed or a paused token (0.7.3, on npm in 0.7.4)</li><li>Next: a reproducible Parity Guard demo</li></ul>
               <div class="stage__kpi"><span>GOAL</span>$10M tokenized equity volume under policy</div>
             </div>
           </article>
@@ -819,8 +819,8 @@
               <header><em>Dec 2026</em><span class="st st--gold">Live</span></header>
               <h3>Token Launch</h3>
               <p>$LEEWAY launched on Pons, the launchpad on Robinhood Chain. MCP and Guard stay free and never require it; no revenue share, no staking yield.</p>
-              <ul><li class="ok">$LEEWAY live on Pons · Robinhood Chain</li><li class="ok">Live burn ledger, read from the chain</li><li class="ok"><a href="token.html">"What $LEEWAY does and doesn't" page</a></li><li>Next: <a href="break-leeway.html">Break Leeway</a>, a bug bounty paid in $LEEWAY</li><li>Next: <a href="treasury.html">treasury</a> run through Leeway, with a public ledger</li><li>Next: Radar alerts bot paid by burning $LEEWAY</li><li>Planned: hosted betas for holders</li><li>First external security audit: after 0.8, none done yet</li><li>CoinGecko &amp; CoinMarketCap listing applications</li></ul>
-              <div class="stage__kpi"><span>GOAL</span>5,000 holders · $2M locked liquidity</div>
+              <ul><li class="ok">$LEEWAY live on Pons · Robinhood Chain</li><li class="ok">Live burn ledger, read from the chain</li><li class="ok"><a href="token.html">"What $LEEWAY does and doesn't" page</a></li><li>Next: <a href="break-leeway.html">Break Leeway</a>, a bug bounty paid in $LEEWAY</li><li>Next: <a href="treasury.html">treasury</a> run through Leeway, with a public ledger</li><li>Next: Radar alerts bot, priced in $LEEWAY (prices not set yet)</li><li>Planned: hosted betas for holders</li><li>Planned: first external security audit, after 0.8 (none done yet)</li><li>Planned: CoinGecko &amp; CoinMarketCap listing applications</li></ul>
+              <div class="stage__kpi"><span>GOAL</span>First Break Leeway payout · public treasury ledger</div>
             </div>
           </article>
 
@@ -838,11 +838,11 @@
           <article class="stage reveal">
             <div class="stage__node">07</div>
             <div class="stage__card">
-              <header><em>No date</em><span class="st">Vision</span></header>
-              <h3>The Agent Economy</h3>
-              <p>Agents hire, pay and audit each other, with Leeway as the trust layer.</p>
-              <ul><li>Agent-to-agent services marketplace</li><li>Tier-1 exchange listings &amp; perpetuals</li><li>SDKs for Python, Rust, Go</li><li>On-chain governance by $LEEWAY holders</li></ul>
-              <div class="stage__kpi"><span>GOAL</span>1B+ agent calls settled</div>
+              <header><em>No date</em><span class="st">Planned</span></header>
+              <h3>Any Signer, Any Channel</h3>
+              <p>Leeway decides and records; the wallet you already trust signs. Later ideas from the roadmap, in no fixed order.</p>
+              <ul><li>Pluggable signers: Safe, Privy, Turnkey</li><li>Approval cards inside Claude or ChatGPT (MCP Apps)</li><li>Ledger export (CSV / PDF) for accounting and audit</li><li>Recipient screening as a policy rule</li></ul>
+              <div class="stage__kpi"><span>GOAL</span>One policy and one ledger, whichever wallet signs</div>
             </div>
           </article>
         </div>
@@ -859,8 +859,6 @@
             <div class="rung" style="--h:36"><div class="rung__bar"><span>2</span></div><b>External audit</b><small>First external security audit, after 0.8</small><em class="st">planned</em></div>
             <div class="rung" style="--h:50"><div class="rung__bar"><span>3</span></div><b>Trackers</b><small>CoinGecko &amp; CoinMarketCap applications</small><em class="st">planned</em></div>
             <div class="rung" style="--h:64"><div class="rung__bar"><span>4</span></div><b>Deeper liquidity</b><small>More DEX pools and aggregators</small><em class="st">planned</em></div>
-            <div class="rung" style="--h:80"><div class="rung__bar"><span>5</span></div><b>Tier-2 CEX</b><small>Spot listings, market makers</small><em class="st">planned</em></div>
-            <div class="rung" style="--h:100"><div class="rung__bar"><span>6</span></div><b>Tier-1 CEX</b><small>Spot + perpetuals, global access</small><em class="st">planned</em></div>
           </div>
           <p class="ladder-note">$LEEWAY launched on Pons in December 2026. Everything after rung 1 is a forward-looking plan with no promised dates, not a promise: it depends on audits, usage and market conditions. Not financial advice.</p>
         </div>
@@ -1009,7 +1007,7 @@
             </div>
           </div>
         </div>
-        <div class="fbox"><h3>Quick links</h3><a href="#top">Home</a><a href="#protocol">Protocol</a><a href="#playground">Playground</a><a href="#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="#tools">Tools</a><a href="#token">Token</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="token.html">Token utility</a><a href="treasury.html">Treasury</a><a href="#roadmap">Roadmap</a></div>
+        <div class="fbox"><h3>Quick links</h3><a href="#top">Home</a><a href="#protocol">Protocol</a><a href="#playground">Playground</a><a href="#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="#tools">Tools</a><a href="token.html">Token utility</a><a href="#burns">Burns</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="treasury.html">Treasury</a><a href="#roadmap">Roadmap</a></div>
         <div class="fbox"><h3>Developers</h3><a href="docs.html">Documentation</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a><a href="docs.html#quickstart">Quickstart</a><a href="docs.html#tools">Tool reference</a><a href="docs.html#guard">Extension docs</a><a href="#terminal">Scripted demo</a></div>
         <div class="fbox"><h3>Support</h3><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram channel</a><a href="https://t.me/+j7N96cmnZ24yMGQ1" target="_blank" rel="noopener">Community chat</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
       </div>

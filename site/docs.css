@@ -184,3 +184,6 @@ details p { padding: 0 20px 6px; margin: 0 0 12px !important; }
 
 /* long inline identifiers (addresses, scopes) wrap instead of widening the page on phones */
 .docs-main p code, .docs-main li code, .docs-main td code { overflow-wrap: anywhere; }
+/* compact footer under the docs layout */
+.docs-foot { margin-top: -60px; }
+.docs-foot a { display: inline-flex; align-items: center; min-height: 40px; }

@@ -134,3 +134,20 @@
 }
 /* "Planned": later than "coming soon", kept visibly quieter */
 .st--planned { color: var(--muted); border-style: dashed; background: transparent; }
+/* Supply & allocation box */
+.tu-supply { margin-top: 44px; padding: 30px; }
+.tu-supply__head h2 { font-family: var(--f-head); font-weight: 500; font-size: 24px; letter-spacing: -0.015em; margin: 0 0 6px; }
+.tu-supply__head p { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
+.tu-supply__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tu-supply__wide { grid-column: 1 / -1; }
+.tu-supply__grid b { color: var(--text); font-weight: 600; margin-right: 6px; }
+.tu-supply__grid a { color: var(--gold-2); }
+.tu-supply__ca { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.tu-copy { min-height: 40px; min-width: 64px; padding: 9px 14px; }
+/* Radar as a sub-item of hosted services */
+.tu-sub { margin-top: 12px; padding: 12px 14px; border-left: 2px solid var(--line-2); background: rgba(255, 255, 255, 0.02); }
+.tu-sub p { margin: 6px 0 0; }
+/* tap targets on small screens */
+.tu-tap { min-height: 40px; }
+@media (max-width: 900px) { .tu-supply__grid { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .tu-supply { padding: 24px 20px; } }

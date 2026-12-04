@@ -22,6 +22,21 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 
 ## Shipped ✅
 
+### Earlier releases: 0.1 to 0.5 ✅
+
+The first phases on the [homepage roadmap](https://leeway.icu/#roadmap) (Genesis, Guardrails, the start of Wallets & Payments and Equity Rails). Details in the [CHANGELOG](../CHANGELOG.md).
+
+| Release | What | Status |
+|---|---|---|
+| 0.1 | MCP server on stdio, MIT licensed; market and wallet tools on 7 EVM chains; zero-key setup on free public data; policy engine with a persistent ledger; token risk scanner and address reputation; x402 payment quotes | ✅ |
+| 0.2 | Guarded swap quotes (DEX aggregator) with risk and policy checks; pre-sign transaction simulation | ✅ |
+| 0.3 | Agent wallet with policy-gated execution (testnet first); x402 settlement in USDC (v1 and v2); human approvals via Telegram, CLI and an owner-only HTTP endpoint; Streamable HTTP transport | ✅ |
+| 0.3.1 | ERC-20 sells with exact allowances; approval webhooks (email through Zapier, Make, n8n, Resend) | ✅ |
+| 0.4 | Equity Rails, read only: tokenized stock quotes (xStocks and Ondo for TSLA, AAPL, NVDA, SPY), Parity Guard, market hours (NYSE calendar) | ✅ |
+| 0.5 | ERC-4337 smart accounts (atomic approve + swap, optional sponsored gas); equity guardrails: trade and position caps, 1:1 tokens only, no leverage | ✅ |
+| Site and package | Docs, live playground and policy simulator on leeway.icu; npm package live (`npx -y leeway-mcp`) | ✅ |
+| Leeway Guard | Browser extension live on Chrome and Firefox | ✅ |
+
 ### 0.6 · Control & Proof ✅
 
 | Area | What | Status |
@@ -252,13 +267,17 @@ Status keys for this section: ✅ live · ⏭ next (being prepared, opens first)
 
 | Item | What | Status |
 |---|---|---|
+| Launch on Pons | $LEEWAY live on Pons, the launchpad on Robinhood Chain (December 2026); pool LEEWAY/WETH on Pons V3 | ✅ live |
 | Live burn ledger | Every transfer to `0x…dEaD`, the total and each transaction, read from the chain at [leeway.icu/#burns](https://leeway.icu/#burns) | ✅ live |
 | "What $LEEWAY does and doesn't" page | One plain page: what the token is used for, what it is not used for, and how to check each claim on chain, at [leeway.icu/token.html](https://leeway.icu/token.html) | ✅ live |
 | Break Leeway | A bug bounty paid in $LEEWAY for proven ways around Leeway's limits and approvals. The page with rules and scope is up at [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html) and private reporting through [SECURITY.md](../SECURITY.md) is open; reward amounts are announced at launch | ⏭ next |
 | Treasury run through Leeway | The community treasury spends through Leeway itself: limits in code, human approvals, and a public ledger anyone can verify. [leeway.icu/treasury.html](https://leeway.icu/treasury.html) shows "setup in progress" until the treasury address is published ([docs/TREASURY.md](TREASURY.md)) | ⏭ next |
-| Radar alerts bot | A hosted bot that sends Spend radar alerts, paid by burning $LEEWAY at a price set in dollars. The code stays MIT, so anyone can run their own. Code and tests are in `community/radar-bot` ([docs/RADAR_BOT.md](RADAR_BOT.md)); prices are not set, so it takes no payment yet, and USDC payment is planned | ⏭ next |
+| Radar alerts bot | A hosted bot that sends Spend radar alerts, priced in $LEEWAY; prices not set yet. Every payment is burned. The code stays MIT, so anyone can run their own. Code and tests are in `community/radar-bot` ([docs/RADAR_BOT.md](RADAR_BOT.md)); prices are not set, so it takes no payment yet, and USDC payment is planned | ⏭ next |
 | Hosted betas for holders | Early access to hosted betas (not to code: the code is open to everyone) | 🧭 planned |
 | Holder rewards | Rewards move toward activity-based seasons (bounties, testing, Break Leeway finds) rather than balance alone | 🧭 planned |
+| Tracker listings | CoinGecko and CoinMarketCap listing applications | 🧭 planned |
+| Deeper liquidity | More DEX pools and aggregators | 🧭 planned |
+| First Break Leeway payout, public treasury ledger | The goal for this phase: a first bounty paid from the Break Leeway pool, and the treasury ledger published and verifiable on [leeway.icu/treasury.html](https://leeway.icu/treasury.html) | ⏭ next |
 
 Nothing in this section is a promise of returns or of a price. Not financial advice.
 

@@ -104,3 +104,14 @@
 @media (prefers-reduced-motion: reduce) { .sea-intro, .sea-log, .sea-legend, .sea-log li { animation: none; } .sea-live i { animation: none; } }
 .no-webgl .sea-hint { display: none; }
 .sea-sim { display: block; margin-top: 6px; font-style: normal; font-family: var(--f-mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: #cfc3a0; }
+/* compact site footer, part of the HUD */
+.sea-foot { position: absolute; right: clamp(16px, 3vw, 36px); bottom: 26px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; max-width: min(640px, calc(100vw - 32px)); padding: 8px 14px; font-size: 12px; color: var(--dim); }
+.sea-foot a { display: inline-flex; align-items: center; min-height: 32px; color: #d6d6de; transition: color 0.2s; }
+.sea-foot a:hover { color: var(--gold-1); }
+.sea-hint { bottom: 84px; }
+@media (max-width: 760px) {
+  .sea-foot { left: 16px; right: 16px; bottom: 12px; max-width: none; justify-content: center; padding: 4px 10px; gap: 0 14px; }
+  .sea-foot span { display: none; }
+  .sea-foot a { min-height: 40px; }
+  .sea-log { bottom: 112px; }
+}
