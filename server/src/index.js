@@ -17,6 +17,8 @@
 //   leeway-mcp intent list | show <id> | approve <id> | deny <id> | end <id>     intent mandates (agent proposes, owner decides)
 //   leeway-mcp doctor                check config, RPC, approval channel and ledger (exit 1 on a problem)
 //   leeway-mcp owner-key init|show   owner approval key: approvals and grants must then be signed with it
+//   leeway-mcp decision-secret init|show   secret that signs decision links (Slack, Discord, email)
+//   leeway-mcp decisions [--port 3334] [--host 127.0.0.1]   serve decision links only (/decide)
 //   leeway-mcp init                  interactive setup wizard: writes ~/.leeway-mcp/config.env, prints client configs
 //   leeway-mcp policy check | test <dir> | replay [--since 7d] [--policy file]   policy as code (LEEWAY_POLICY_FILE)
 //   leeway-mcp agents add <id> [--name N] [--profile P | --tools a,b] [--daily USD] [--per-tx USD] [--hard-cap USD]
@@ -34,7 +36,7 @@ import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile } from './wallet.js';
 import { decide, listApprovals } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy } from './policy.js';
-import { startTelegramPolling, telegramEnabled } from './telegram.js';
+import { startTelegramPolling } from './telegram.js';
 import { doctor, serveDashboard, ownerAuthGate } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, promptPassphrase } from './owner.js';
 import { configErrors } from './config.js';
@@ -42,6 +44,8 @@ import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE } from './agents.js';
+import { handleDecision, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl } from './decisions.js';
+import { enabledChannels } from './notify.js';
 
 const VERSION = '0.7.5';
 const argv = process.argv.slice(2);
@@ -268,10 +272,30 @@ switch (cmd) {
     process.exitCode = await policyMain(argv);
     break;
   }
+  case 'decision-secret': {
+    try {
+      if (argv[1] === 'init') {
+        const f = initDecisionSecret();
+        console.log(`Decision-link secret created: ${f} (mode 600)`);
+        console.log('Keep it where the agent cannot read it (run the server as a separate OS user). Set LEEWAY_DECISION_BASE_URL to the address you open links on (e.g. http://127.0.0.1:3334), then run `leeway-mcp decisions` (or set LEEWAY_DECISION_PORT).');
+      } else if (argv[1] === 'show') {
+        if (!decisionSecretLoaded()) console.log(`no decision-link secret at ${decisionSecretFile}: run \`leeway-mcp decision-secret init\``);
+        else console.log(`decision-link secret loaded from ${decisionSecretFile} · ${decisionBaseUrl() ? `links point to ${decisionBaseUrl()}/decide` : 'LEEWAY_DECISION_BASE_URL is not set, so messages carry no links'}`);
+      } else throw new Error('usage: leeway-mcp decision-secret init | show');
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
+  case 'decisions': {
+    if (!decisionSecretLoaded()) { log(`refusing to start: no decision-link secret at ${decisionSecretFile} (run \`leeway-mcp decision-secret init\`)`); process.exit(1); }
+    await startDecisionServer({ port: opt('port', process.env.LEEWAY_DECISION_PORT || 3334), host: opt('host', process.env.LEEWAY_DECISION_HOST || '127.0.0.1'), log });
+    if (!decisionBaseUrl()) log('warning: LEEWAY_DECISION_BASE_URL is not set, so approval messages carry no links');
+    if (ownerKeyConfigured()) log('owner key on: approving from a link needs the owner passphrase on the confirmation page');
+    break;
+  }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | doctor | onchain-limits <command>]');
-    console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict)');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | doctor | onchain-limits <command>]');
+    console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict). Approval channels (Slack, Discord, email, webhook) and decision links: environment only (docs/APPROVAL_CHANNELS.md)');
     break;
   case 'http':
     await serveHttp();
@@ -295,14 +319,26 @@ switch (cmd) {
     await server.connect(new StdioServerTransport());
     startTelegramPolling();
     startRadar();
+    await startStdioDecisions();
     banner('stdio', agent);
+  }
+}
+
+// stdio: serve decision links in-process when LEEWAY_DECISION_PORT is set. Several stdio servers can share
+// one port: the first one listens, the others skip (they all share the approvals store).
+async function startStdioDecisions() {
+  const port = process.env.LEEWAY_DECISION_PORT;
+  if (!port || !decisionSecretLoaded()) return;
+  // unref: the listener never keeps the process alive after the MCP client goes away
+  try { (await startDecisionServer({ port, host: process.env.LEEWAY_DECISION_HOST || '127.0.0.1', log })).unref(); } catch (e) {
+    log(e.code === 'EADDRINUSE' ? `decision port ${port} is in use (another Leeway process serves decision links)` : `decision links not served: ${e.code || 'error'}`);
   }
 }
 
 function banner(mode, agent = null) {
   const a = loadAccount();
   const tools = agent?.bindId ? `agent ${agent.id} · tools ${agent.profile} (${agent.tools.length})` : agentsEnabled() ? `multi-agent (${listAgents().filter((x) => x.status === 'active').length} active agents)` : `tools ${activeTools.profile} (${activeTools.tools.length})`;
-  log(`v${VERSION} ready over ${mode} · wallet ${a ? a.address : 'none (read-only)'} · execution ${execution.enabled && a ? execution.chains.join(', ') : 'off'} · approvals ${telegramEnabled ? 'telegram + cli' : 'cli'}${ownerKeyConfigured() ? ' · owner key on' : ''} · ${tools}`);
+  log(`v${VERSION} ready over ${mode} · wallet ${a ? a.address : 'none (read-only)'} · execution ${execution.enabled && a ? execution.chains.join(', ') : 'off'} · approvals ${[...enabledChannels(), 'cli'].join(' + ')}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''} · ${tools}`);
   if (!ownerKeyConfigured()) log('warning: no owner key. Any process running as this OS user (an agent with a shell, for example) can approve through the CLI, the admin endpoint or the approvals file. Run `leeway-mcp owner-key init`, and run the server as a separate OS user.');
 }
 
@@ -334,6 +370,10 @@ async function serveHttp() {
     const url = new URL(req.url, 'http://localhost');
     try {
       if (url.pathname === '/health') return send(res, 200, { ok: true, name: 'leeway-mcp', version: VERSION });
+
+      // decision links (Slack, Discord, email): authorised by the one-time link token alone, never by a
+      // bearer token; GET only shows a confirmation page, POST decides (decisions.js)
+      if (url.pathname === '/decide') return await handleDecision(req, res, url);
 
       // owner-only: approve / deny. Uses a separate token the agent never sees.
       if (url.pathname.startsWith('/approvals')) {

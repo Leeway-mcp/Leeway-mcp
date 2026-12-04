@@ -1,6 +1,6 @@
 // Human-in-the-loop approvals. When the policy says "needs_approval", the action is parked here
-// and the owner decides from Telegram, the CLI or the admin HTTP endpoint. The agent itself has
-// no tool that can approve anything.
+// and the owner decides from Telegram, a decision link (Slack, Discord, email: decisions.js), the CLI or the admin
+// HTTP endpoint. The agent itself has no tool that can approve anything.
 //
 // An approval is bound to a hash of the exact action parameters and can be used once, so an
 // approved $5 payment cannot be swapped for a $500 one, or replayed. A pending request expires after
@@ -121,6 +121,15 @@ export function getApproval(id, { agent } = {}) {
   return a && mineOnly(a, agent) ? pub(refresh(a), approvalUsedInLedger(a.id)) : null;
 }
 
+/**
+ * The full stored record (with paramsHash and agentId) for server-side checks such as decision links (decisions.js).
+ * No tool returns it. Null when there is no such request, or when two stored requests share the id.
+ */
+export function getApprovalRecord(id) {
+  const { a } = only(read().items, id);
+  return a ? { ...refresh(a) } : null;
+}
+
 /** The 20 most recent approval requests (`agent`: only that agent's). */
 export function listApprovals({ agent } = {}) {
   return read().items.filter((a) => mineOnly(a, agent)).map(refresh).slice(-20).reverse().map((a) => pub(a, approvalUsedInLedger(a.id)));
@@ -128,10 +137,12 @@ export function listApprovals({ agent } = {}) {
 
 /**
  * Records the owner's decision. `signer` proves an approval when an owner key is configured: the
- * unlocked owner private key (CLI on a terminal) or 'telegram' (callback from the owner chat). Without
- * an owner key it is optional. Denying never needs a signature.
+ * unlocked owner private key (CLI on a terminal, or a decision link confirmed with the owner passphrase) or
+ * 'telegram' (callback from the owner chat). Without an owner key it is optional. Denying never needs a signature.
+ * `guard(record)` (decision links): re-checks, under the store lock, that the stored request is still the one the
+ * link was issued for; a returned string refuses the decision with that message.
  */
-export function decide(id, decision, by = 'owner', { signer = null, tag = null } = {}) {
+export function decide(id, decision, by = 'owner', { signer = null, tag = null, guard = null } = {}) {
   return locked(() => {
     const db = read();
     const { a, error } = only(db.items, id);
@@ -139,6 +150,7 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null }
     if (!a) throw new Error(`no approval with id ${id}`);
     // a Telegram press: the tag in its callback data must match this stored request (checked under the lock)
     if (tag && tagOf(a, tag.op, tag.extra) !== tag.value) throw new Error(`this button does not match approval ${a.id} any more: nothing was decided`);
+    if (guard) { const why = guard({ ...a }); if (why) throw new Error(why); }
     refresh(a);
     if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
     // a pre-0.7.5 id carries no approval_decided history and is left out of the rewind check (policy.js
@@ -148,7 +160,7 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null }
     if (decision === 'approve') {
       const useBy = new Date(now + USE_MIN * 60_000).toISOString();
       const proof = proofFor(signer, decisionPayload(a.id, a.paramsHash, useBy));
-      if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+      if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat, or from a decision link confirmed with the owner passphrase');
       Object.assign(a, { status: 'approved', useBy, ...(proof && { proof }) });
     } else a.status = 'denied';
     a.decidedBy = by;

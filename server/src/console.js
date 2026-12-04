@@ -3,6 +3,8 @@
 // Strictly read-only: nothing here can sign, change a limit or decide an approval, and no key or
 // token is ever printed or returned.
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import * as ledger from './policy.js';
 import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
@@ -18,6 +20,9 @@ import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource } from './agents.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
+import { urlError, loopbackAllowed } from './outbound.js';
+
+const LOOPBACK = ['localhost', '127.0.0.1', '[::1]', '::1'];
 
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 // A token shorter than 16 characters is masked entirely: four characters of a short secret are too much of it.
@@ -75,6 +80,81 @@ export const redactUrls = (s) => String(s).replace(/\b([a-z][a-z0-9+.-]*:\/\/)([
 /* ---------------- doctor ---------------- */
 
 const ownerKeyError = (x) => /^LEEWAY_OWNER_PUBKEY is set|^owner key file /.test(x);
+
+/**
+ * Slack, Discord, email and decision links. Returns the configured channel names. Never prints a webhook path, token,
+ * password or the secret; flags setups where a decision could be forged or sniffed. Webhook URLs get the checks the
+ * sender applies (outbound.js): a URL the sender would refuse is a problem here.
+ */
+function channelChecks(env, { ok, warn, bad }) {
+  const on = [];
+  const allowLoopback = loopbackAllowed(env);
+  const hookUrl = (label, key, hostRe) => {
+    const why = urlError(env[key], { allowLoopback });
+    if (why) { bad(label, why === 'not a valid URL' ? `${key} is not a valid URL` : / is not https$/.test(why) ? `${showUrl(env[key])} is not https` : `${showUrl(env[key])} refused: ${why}`, 'use the https webhook URL the service gave you (a public host, no credentials in it)'); return false; }
+    const u = new URL(env[key]);
+    if (hostRe && !hostRe.test(u.hostname) && !allowLoopback) warn(label, `${showUrl(u)} is not a ${label} host`, 'check the webhook URL; approval requests go wherever it points');
+    return showUrl(u);
+  };
+  if (env.LEEWAY_SLACK_WEBHOOK_URL) { const s = hookUrl('slack', 'LEEWAY_SLACK_WEBHOOK_URL', /(^|\.)slack\.com$/); if (s) { ok('slack', `incoming webhook ${s}`); on.push('slack'); } }
+  else if (env.LEEWAY_SLACK_BOT_TOKEN || env.LEEWAY_SLACK_CHANNEL) {
+    if (!(env.LEEWAY_SLACK_BOT_TOKEN && env.LEEWAY_SLACK_CHANNEL)) bad('slack', 'needs both LEEWAY_SLACK_BOT_TOKEN and LEEWAY_SLACK_CHANNEL', 'set the missing one, or use LEEWAY_SLACK_WEBHOOK_URL instead');
+    else if (env.LEEWAY_SLACK_API_URL && !hookUrl('slack', 'LEEWAY_SLACK_API_URL', /(^|\.)slack\.com$/)) { /* reported by hookUrl */ }
+    else { ok('slack', `bot ${mask(env.LEEWAY_SLACK_BOT_TOKEN)} → ${env.LEEWAY_SLACK_CHANNEL}`); on.push('slack'); }
+  }
+  if (env.LEEWAY_DISCORD_WEBHOOK_URL) { const s = hookUrl('discord', 'LEEWAY_DISCORD_WEBHOOK_URL', /(^|\.)(discord\.com|discordapp\.com)$/); if (s) { ok('discord', `webhook ${s}`); on.push('discord'); } }
+  const smtp = env.LEEWAY_SMTP_HOST, from = env.LEEWAY_EMAIL_FROM, to = env.LEEWAY_EMAIL_TO;
+  if (smtp || from || to) {
+    if (!(smtp && from && to)) bad('email', 'needs LEEWAY_SMTP_HOST, LEEWAY_EMAIL_FROM and LEEWAY_EMAIL_TO', 'set all three (and LEEWAY_SMTP_USER / LEEWAY_SMTP_PASS if your server needs a login)');
+    else {
+      const port = Number(env.LEEWAY_SMTP_PORT || (env.LEEWAY_SMTP_SECURITY === 'tls' ? 465 : env.LEEWAY_SMTP_SECURITY === 'none' ? 25 : 587));
+      const sec = env.LEEWAY_SMTP_SECURITY || (port === 465 ? 'tls' : 'starttls');
+      const local = LOOPBACK.includes(smtp.toLowerCase());
+      if (!['tls', 'starttls', 'none'].includes(sec)) bad('email', `LEEWAY_SMTP_SECURITY=${sec} is not tls, starttls or none`, 'use tls (port 465) or starttls (port 587)');
+      else if (sec === 'none' && env.LEEWAY_SMTP_USER && !local) bad('email', `${smtp}:${port} without TLS but with a login: the password would travel in clear`, 'use LEEWAY_SMTP_SECURITY=tls or starttls (Leeway refuses to send the login)');
+      else if (sec === 'none' && !local) warn('email', `${smtp}:${port} without TLS: approval links travel in clear`, 'use LEEWAY_SMTP_SECURITY=tls or starttls');
+      else { ok('email', `${smtp}:${port} (${sec}) → ${to.split(',').length} recipient(s)`); on.push('email'); }
+    }
+  }
+  if (allowLoopback && (on.length || env.LEEWAY_APPROVAL_WEBHOOK)) warn('webhooks', 'LEEWAY_WEBHOOK_ALLOW_LOOPBACK is on: webhook URLs may point at this machine, over plain http', 'unset it outside tests and local relays');
+
+  // decision links: what lets Slack, Discord and email decide
+  const base = env.LEEWAY_DECISION_BASE_URL;
+  const file = env.LEEWAY_DECISION_SECRET_FILE || path.join(os.homedir(), '.leeway-mcp', 'decision-link.key');
+  let st = null, valid = false;
+  try { st = fs.statSync(file); valid = /^[0-9a-f]{64,}$/i.test(fs.readFileSync(file, 'utf8').trim()); } catch { /* missing or unreadable */ }
+  if (base || on.length) {
+    if (!base) warn('decision links', `off: ${on.join(', ')} messages say "run leeway-mcp approve" instead of carrying links`, 'run `leeway-mcp decision-secret init`, set LEEWAY_DECISION_BASE_URL and run `leeway-mcp decisions`');
+    else {
+      let u = null;
+      try { u = new URL(base); } catch { bad('decision links', 'LEEWAY_DECISION_BASE_URL is not a valid URL', 'set it to the address you open links on, e.g. http://127.0.0.1:3334'); }
+      if (u) {
+        const local = LOOPBACK.includes(u.hostname.toLowerCase());
+        const ttl = String(env.LEEWAY_DECISION_LINK_TTL_MIN ?? '').trim() || '15';
+        if (!st) bad('decision links', `no secret file at ${file}`, 'run `leeway-mcp decision-secret init` as the user that runs the server');
+        else if (!valid) bad('decision links', `${file} is not a 64+ hex char secret`, 'move it away and run `leeway-mcp decision-secret init`');
+        else if (u.protocol !== 'https:' && !local) warn('decision links', `${showUrl(u)} is plain http on a non-local host: links${ownerKeyConfigured() ? '' : ' and decisions'} travel in clear and anyone on the path can use them`, 'put a TLS reverse proxy in front and use an https LEEWAY_DECISION_BASE_URL');
+        else ok('decision links', `${showUrl(u)}/decide · GET shows, POST decides (CSRF-checked) · links last ${ttl} min at most · ${ownerKeyConfigured() ? 'approving needs the owner passphrase' : 'approving needs the typed code only (no owner key)'}`);
+        if (u.protocol !== 'https:' && local && on.includes('email')) warn('decision links', `${u.host} only opens on this machine`, 'links in email or chat work only in a browser on this machine; use an https address to decide from your phone');
+        if (ownerKeyConfigured() && u.protocol !== 'https:' && !local) warn('decision links', 'with an owner key the confirmation page refuses the passphrase over plain http from another host', 'use https, or approve those requests in a terminal or in Telegram');
+        // TODO(team-approvals): replace with the quorum rules once team.js is on this branch (decisions.js header)
+        if (['LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM'].some((k) => String(env[k] ?? '').trim())) warn('decision links', 'team settings are present: links can deny, but not approve (quorum support for links is not in this build)', 'approve with each approver\'s key in a terminal');
+      }
+      if (st) {
+        // who can read the secret: whoever can read it can mint links (without an owner key: approve)
+        if (process.platform !== 'win32' && (st.mode & 0o077)) warn('decision secret', `${file} is readable by group or others (mode ${(st.mode & 0o777).toString(8)})`, `chmod 600 ${file}`);
+        const agentUid = env.LEEWAY_AGENT_UID != null && env.LEEWAY_AGENT_UID !== '' ? Number(env.LEEWAY_AGENT_UID) : null;
+        if (process.platform !== 'win32' && agentUid != null && (st.uid === agentUid || (st.mode & 0o004))) warn('decision secret', `readable by the agent's user (uid ${agentUid}, LEEWAY_AGENT_UID)`, 'run the server as a separate OS user that owns the secret');
+        let readable = false;
+        try { fs.accessSync(file, fs.constants.R_OK); readable = true; } catch { /* not readable by this user */ }
+        if (readable && !ownerKeyConfigured()) warn('decision secret', 'readable by the user running doctor and there is no owner key: an agent running as this user could mint a link and approve', 'run the server as a separate OS user, or run `leeway-mcp owner-key init` (links then need the passphrase to approve)');
+        else if (process.platform === 'win32') ok('decision secret', `${file} (Windows ACLs not checked: keep it out of the agent user's reach, e.g. icacls)`);
+        else ok('decision secret', `${file}${ownerKeyConfigured() ? ' · a leaked secret could deny, never approve (owner key on)' : ''}`);
+      }
+    }
+  }
+  return on;
+}
 
 /** Prints the checklist and resolves to the exit code: 0 when nothing is ✗, 1 otherwise. */
 export async function doctor({ env = process.env, out = console.log, host, port, version = '' } = {}) {
@@ -210,16 +290,17 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     } catch (e) { warn('telegram', `api.telegram.org unreachable (${e.message}) · token ${mask(tg)}`, 'check your network; until then approvals work from the CLI'); }
   }
   if (hook) {
-    try {
-      const u = new URL(hook);
-      const shown = `${u.protocol}//${u.host}${u.pathname.length > 1 || u.search ? '/…' : ''}`;
-      const local = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
-      if (u.protocol !== 'https:' && !local) warn('approval webhook', `${shown} is not https`, 'use an https URL so approval requests are not sent in clear');
-      else if (!env.LEEWAY_APPROVAL_WEBHOOK_SECRET) warn('approval webhook', `${shown} · unsigned`, 'set LEEWAY_APPROVAL_WEBHOOK_SECRET so the receiver can verify X-Leeway-Signature');
-      else ok('approval webhook', `${shown} · HMAC-signed`);
-    } catch { bad('approval webhook', 'LEEWAY_APPROVAL_WEBHOOK is not a valid URL', 'set it to the full https URL of your receiver'); }
+    // the sender's own checks (outbound.js): https, a public host, no credentials in the URL
+    const why = urlError(hook, { allowLoopback: loopbackAllowed(env) });
+    const shown = showUrl(hook);
+    if (why === 'not a valid URL') bad('approval webhook', 'LEEWAY_APPROVAL_WEBHOOK is not a valid URL', 'set it to the full https URL of your receiver');
+    else if (why) bad('approval webhook', / is not https$/.test(why) ? `${shown} is not https` : `${shown} refused: ${why}`, 'use an https URL on a public host (LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on allows this machine): Leeway refuses to send to it');
+    else if (!env.LEEWAY_APPROVAL_WEBHOOK_SECRET) warn('approval webhook', `${shown} · unsigned`, 'set LEEWAY_APPROVAL_WEBHOOK_SECRET so the receiver can verify X-Leeway-Signature');
+    else if (env.LEEWAY_APPROVAL_WEBHOOK_SECRET.length < 16) warn('approval webhook', `${shown} · secret shorter than 16 chars`, 'use a long random secret: LEEWAY_APPROVAL_WEBHOOK_SECRET=$(openssl rand -hex 32)');
+    else ok('approval webhook', `${shown} · HMAC-signed with timestamp (X-Leeway-Signature-256) · notifies only, cannot decide`);
   }
-  if (!tg && !chat && !hook) warn('approval channel', 'CLI only: `leeway-mcp approve <id>` on this machine', 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone');
+  const linkChannels = channelChecks(env, { ok, warn, bad });
+  if (!tg && !chat && !hook && !linkChannels.length) warn('approval channel', 'CLI only: `leeway-mcp approve <id>` on this machine', 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone, or Slack / Discord / email with decision links');
 
   // ledger and approvals store
   const v = verifyLedger();
@@ -304,7 +385,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   }
 
   // print, scrubbing any secret that slipped into an error message
-  const secrets = [...fw.tokens.map((t) => t.token), env.LEEWAY_PROXY_UPSTREAM, tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL].filter((s) => s && s.length >= 8);
+  const decisionSecret = (() => { try { return fs.readFileSync(env.LEEWAY_DECISION_SECRET_FILE || path.join(os.homedir(), '.leeway-mcp', 'decision-link.key'), 'utf8').trim(); } catch { return null; } })();
+  const secrets = [...fw.tokens.map((t) => t.token), env.LEEWAY_PROXY_UPSTREAM, tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL,
+    env.LEEWAY_SLACK_WEBHOOK_URL, env.LEEWAY_SLACK_BOT_TOKEN, env.LEEWAY_DISCORD_WEBHOOK_URL, env.LEEWAY_SMTP_PASS, decisionSecret].filter((s) => s && s.length >= 8);
   const scrub = (s) => redactUrls(secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s)));
   out(`Leeway doctor${version ? ` · v${version}` : ''}`);
   for (const [mark, label, detail, fix] of rows) {

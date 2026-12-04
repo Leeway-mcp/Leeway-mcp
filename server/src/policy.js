@@ -163,7 +163,7 @@ function withLock(fn, lock = logFile + '.lock') {
 // write seen is that recent ("unsettled"), the bytes already ingested are compared with their running digest.
 const SETTLE_MS = 2000;
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), ended: new Set(), consumed: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), ended: new Set(), consumed: new Set(), decided: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -193,7 +193,7 @@ function ingest(c, line) {
   // a created spend grant (see createGrant): not a spend
   if (e?.kind === 'grant_created' && typeof e.grant === 'string') { c.valid++; c.last = e; return; }
   // an owner approval decided (see recordApprovalDecision): not a spend; spend radar reads its decision too
-  if (e?.kind === 'approval_decided' && typeof e.approval === 'string') { c.valid++; c.last = e; return; }
+  if (e?.kind === 'approval_decided' && typeof e.approval === 'string') { c.decided.add(e.approval); c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
   if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested') { c.valid++; c.last = e; return; }
   // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
@@ -576,6 +576,8 @@ function readDecidedApprovals(t) {
 }
 /** True when the ledger records approval `id` as used. */
 export const approvalUsedInLedger = (id) => readLog().consumed.has(String(id));
+/** True when the ledger already records a decision (approve or deny) on approval `id`: decision links refuse a second one. */
+export const approvalDecidedInLedger = (id) => readLog().decided.has(String(id));
 
 // Today's entries from a pre-0.6 ledger.json, imported once into an empty log.
 function legacyEntries() {

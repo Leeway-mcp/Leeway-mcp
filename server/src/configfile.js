@@ -17,8 +17,12 @@
 //     from approve to refuse; LEEWAY_PROXY_PORT and LEEWAY_PROXY_CHAIN fill in (a chain only adds a constraint: the
 //     upstream must serve it); the upstream URL, tokens, bind host and allowed browser origins are env-only (even in a
 //     trusted file, like the agent registry and the policy file path)
-//   - everything else (approval channels, tokens, bind host, webhooks, state and key paths, bundler
-//     URLs, unknown keys) is ignored and reported by `doctor`
+//   - approval channels beyond Telegram (Slack, Discord, email, the approval webhook) and decision links: every URL,
+//     token, password, address, secret file, bind host and port is env-only (CHANNEL_ENV_ONLY, even in a trusted
+//     file: where approval requests and their links go, and who can mint a link, is the owner's call); the decision
+//     link lifetime (LEEWAY_DECISION_LINK_TTL_MIN) can only be lowered
+//   - everything else (Telegram, tokens, bind host, state and key paths, bundler URLs, unknown keys) is ignored and
+//     reported by `doctor`
 // A TRUSTED file may also widen and set those keys (env still wins). Trusted means, on POSIX only: owned
 // by root while the server runs as another user, not group/other-writable, every parent directory owned by
 // root and not group/other-writable. On Windows the file is never trusted.
@@ -88,6 +92,8 @@ const NUM = {
   // intent mandates widen what passes without a prompt too: an untrusted file may only shorten or shrink them (the daily
   // cap for everything mandates cover follows the effective daily limit, like the session cap)
   LEEWAY_INTENT_MAX_HOURS: 24, LEEWAY_INTENT_MAX_USD: null, LEEWAY_INTENT_DAILY_CAP_USD: null,
+  // decision links (decisions.js): a shorter lifetime only makes a link expire sooner
+  LEEWAY_DECISION_LINK_TTL_MIN: 15,
 };
 // spend radar settings where a HIGHER value is stricter (a longer denial window, a longer pause, more alerts per hour,
 // a longer look-back): an untrusted file may only raise them
@@ -110,6 +116,33 @@ Object.assign(ENV_ONLY, {
   LEEWAY_PROXY_HOST: 'the firewall bind address decides who can reach it: set it in the environment',
   LEEWAY_PROXY_ALLOWED_ORIGINS: 'allowed browser origins open the firewall to web pages: set them in the environment',
 });
+// Approval channels beyond Telegram and decision links (notify.js, decisions.js, outbound.js): environment only, even
+// in a trusted file. Each one either says where approval requests and their decision links are delivered (a changed
+// Slack / Discord / webhook URL, Slack channel or API URL, mail server or recipient would hand the links, or the bot
+// token and SMTP login, to someone else), holds a secret, decides where links point (a phishing page could collect the
+// owner passphrase) or who can mint them (the secret file), opens a listener, or widens the SSRF guard.
+export const CHANNEL_ENV_ONLY = {
+  LEEWAY_SLACK_WEBHOOK_URL: 'a Slack webhook URL is a secret and decides where approval links go',
+  LEEWAY_SLACK_BOT_TOKEN: 'the Slack bot token is a secret',
+  LEEWAY_SLACK_CHANNEL: 'the Slack channel decides who receives approval links',
+  LEEWAY_SLACK_API_URL: 'the Slack API URL receives the bot token',
+  LEEWAY_DISCORD_WEBHOOK_URL: 'a Discord webhook URL is a secret and decides where approval links go',
+  LEEWAY_SMTP_HOST: 'the mail server receives the SMTP login and the approval links',
+  LEEWAY_SMTP_PORT: 'mail settings come from the environment as a group',
+  LEEWAY_SMTP_SECURITY: 'TLS for approval emails is set in the environment (a file could turn it off)',
+  LEEWAY_SMTP_USER: 'the SMTP login is a secret',
+  LEEWAY_SMTP_PASS: 'the SMTP password is a secret',
+  LEEWAY_EMAIL_FROM: 'mail settings come from the environment as a group',
+  LEEWAY_EMAIL_TO: 'the recipients receive the approval links',
+  LEEWAY_APPROVAL_WEBHOOK: 'the approval webhook URL decides where approval requests go',
+  LEEWAY_APPROVAL_WEBHOOK_SECRET: 'the webhook signing secret is a secret',
+  LEEWAY_DECISION_BASE_URL: 'decision links point there: a changed base URL could send the owner (and the passphrase) to another page',
+  LEEWAY_DECISION_SECRET_FILE: 'the decision-link secret mints links: a file the agent can read would let it mint one',
+  LEEWAY_DECISION_PORT: 'the decision endpoint listener is set in the environment',
+  LEEWAY_DECISION_HOST: 'the decision endpoint bind address decides who can reach it',
+  LEEWAY_WEBHOOK_ALLOW_LOOPBACK: 'allowing loopback webhook hosts widens the SSRF guard',
+};
+Object.assign(ENV_ONLY, Object.fromEntries(Object.entries(CHANNEL_ENV_ONLY).map(([k, why]) => [k, `${why}: set it in the environment (approval channels are env-only)`])));
 const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
 
 const isSet = (env, k) => env[k] != null && String(env[k]).trim() !== '';

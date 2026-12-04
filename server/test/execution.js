@@ -71,6 +71,7 @@ const hookSrv = http.createServer((req, res) => {
 });
 await new Promise((r) => hookSrv.listen(0, '127.0.0.1', r));
 ENV.LEEWAY_APPROVAL_WEBHOOK = `http://127.0.0.1:${hookSrv.address().port}/hook`;
+ENV.LEEWAY_WEBHOOK_ALLOW_LOOPBACK = 'on'; // the receiver is a local mock over plain http (SSRF guard, outbound.js)
 
 /* ---------- stdio client ---------- */
 const client = new Client({ name: 'leeway-exec-test', version: '0.0.1' });

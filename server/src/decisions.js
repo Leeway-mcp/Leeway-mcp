@@ -1,0 +1,302 @@
+// Decision links: how the owner decides from Slack, Discord or email, where Leeway cannot receive button presses.
+// Each message carries two URLs (Approve once, Deny) to the owner's Leeway decision endpoint.
+//
+// What a link token is. HMAC-SHA256, keyed by the decision-link secret (a random 32-byte file the owner creates with
+// `leeway-mcp decision-secret init` and keeps out of the agent's reach, like the owner key), over:
+//   {v: 2, id, h: the approval's paramsHash, a: the agent that asked (multi-agent mode) or null, c: a digest of what
+//    the owner is shown (summary, value, reasons, counterparty, agent, expiry), d: approve | deny, iat, exp}
+// A token is valid for that one approval, those exact parameters, that agent, that text, that one decision, and only
+// until exp = min(the approval's expiry, issued + LEEWAY_DECISION_LINK_TTL_MIN, default 15 min, at most 60). All of it
+// is checked again against the stored request, and once more under the approvals lock when the decision is written.
+// Tokens are derived, never stored: approvals.json holds nothing that mints a link, and no tool returns one.
+//
+// Single use. A decision moves the approval out of "pending", and the ledger's approval_decided entry for it makes a
+// second decision through any link fail even if approvals.json is put back to "pending".
+//
+// GET never decides. Opening a link (Slack and Discord unfurlers, mail scanners and link prefetchers all GET it) only
+// renders a confirmation page. The decision is a POST from that page, which needs:
+//   - the CSRF pair the page set: an HttpOnly SameSite=Strict cookie with a random nonce, and a hidden field holding
+//     HMAC(secret, token, nonce); a POST from any other page, or without the cookie, decides nothing;
+//   - a same-origin request: a POST whose Origin is not the decision base URL's origin, or whose Sec-Fetch-Site is
+//     cross-site / same-site, is refused;
+//   - to approve without an owner key: typing the 4-character code shown on the page (a scanner that "clicks" every
+//     button still does not approve); with an owner key: the owner passphrase.
+// With an owner key (owner.js), the server signs the decision with the owner key after the passphrase unlocks it,
+// exactly like `leeway-mcp approve <id>` in a terminal: a leaked link, or a leaked link secret, can deny, never approve.
+// The passphrase is only accepted over https or from a loopback address (a local browser, or a TLS reverse proxy on
+// the same host); five wrong passphrases lock the link for that request. Denying never needs the passphrase or code.
+//
+// Team approvals (quorum, feat/team-approvals) are not on this branch. TODO(team-approvals): when team.js lands, a
+// decision link approval is ONE non-key vote (channel "link", the server's attestation, like a Telegram press), it is
+// refused outright when any matching quorum rule requires via:key, and it is recorded as an approval_vote ledger entry
+// before approval_decided. Until then, any team setting in the environment (LEEWAY_APPROVERS, LEEWAY_APPROVERS_FILE,
+// LEEWAY_QUORUM) turns link approvals off (fail closed): messages carry only the Deny link.
+//
+//   LEEWAY_DECISION_BASE_URL=https://leeway.example.com   (or http://127.0.0.1:3334 on this machine)   env only
+//   LEEWAY_DECISION_SECRET_FILE=~/.leeway-mcp/decision-link.key   (default; created by decision-secret init)   env only
+//   served by `leeway-mcp decisions`, by `leeway-mcp http` at /decide, or by the stdio server when
+//   LEEWAY_DECISION_PORT is set (LEEWAY_DECISION_HOST, default 127.0.0.1)   env only
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { getApprovalRecord, decide, APPROVAL_ID_RE, LEGACY_ID } from './approvals.js';
+import { ownerKeyConfigured, ownerKeyFile, unlockOwnerKey } from './owner.js';
+import { approvalDecidedInLedger } from './policy.js';
+import { approvalLines, formats } from './content.js';
+import { numEnv } from './config.js';
+
+const env = process.env;
+export const decisionSecretFile = env.LEEWAY_DECISION_SECRET_FILE || path.join(os.homedir(), '.leeway-mcp', 'decision-link.key');
+// how long a link works at most (it never outlives its approval). Lower is stricter: a config file may only lower it.
+const LINK_TTL_MIN = numEnv('LEEWAY_DECISION_LINK_TTL_MIN', 15, { min: 0, max: 60, minExclusive: true, failClosed: 0 });
+const MAX_TTL_MS = 60 * 60_000;
+const SKEW_MS = 2 * 60_000;
+const MAX_PASS_TRIES = 5;
+
+function loadSecret(file = decisionSecretFile) {
+  try {
+    const hex = fs.readFileSync(file, 'utf8').trim();
+    return /^[0-9a-f]{64,}$/i.test(hex) ? Buffer.from(hex, 'hex') : null;
+  } catch { return null; }
+}
+let secret = loadSecret(); // pinned at start, like the owner public key
+const macKey = () => (secret ? crypto.createHmac('sha256', secret).update('leeway-decision-link-v2').digest() : null);
+const hmac = (k, s) => crypto.createHmac('sha256', k).update(s).digest();
+
+// TODO(team-approvals): replace with the team module's own check once it is on this branch (see the header).
+const TEAM_KEYS = ['LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM'];
+/** True when a team setting is present: link approvals are then off until quorum support lands (fail closed). */
+export const teamModeRequested = (e = env) => TEAM_KEYS.some((k) => String(e[k] ?? '').trim() !== '');
+
+export const decisionBaseUrl = () => (env.LEEWAY_DECISION_BASE_URL || '').trim().replace(/\/+$/, '');
+/** True when messages can carry decision links: a base URL and a valid secret file. */
+export const decisionLinksEnabled = () => Boolean(decisionBaseUrl() && secret);
+export const decisionSecretLoaded = () => Boolean(secret);
+export const decisionLinkTtlMin = () => LINK_TTL_MIN;
+
+/** Creates the decision-link secret file (mode 600). Refuses to overwrite one. */
+export function initDecisionSecret(file = decisionSecretFile) {
+  if (fs.existsSync(file)) throw new Error(`a decision-link secret already exists: ${file}`);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, crypto.randomBytes(32).toString('hex') + '\n', { mode: 0o600, flag: 'wx' });
+  if (file === decisionSecretFile) secret = loadSecret(file);
+  return file;
+}
+
+const b64u = (b) => Buffer.from(b).toString('base64url');
+const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
+  ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
+  : JSON.stringify(v ?? null));
+// binds the link to what the owner was shown: editing the stored summary, value, reasons, counterparty, agent or expiry voids it
+const contentDigest = (r) => crypto.createHash('sha256').update(stable({ id: r.id, kind: r.kind ?? null, summary: r.summary ?? null, valueUsd: r.valueUsd ?? null, reasons: r.reasons ?? [], counterparty: r.counterparty ?? null, agentId: r.agentId ?? null, agentName: r.agentName ?? null, expiresAt: r.expiresAt ?? null })).digest('base64url').slice(0, 22);
+
+/** Mints the token for one decision on one stored approval record. */
+export function mintToken(record, decision, now = Date.now()) {
+  const k = macKey();
+  if (!k) throw new Error('no decision-link secret');
+  const exp = Math.min(Date.parse(record.expiresAt), now + LINK_TTL_MIN * 60_000);
+  const body = b64u(stable({ v: 2, id: record.id, h: record.paramsHash, a: record.agentId ?? null, c: contentDigest(record), d: decision, iat: now, exp }));
+  return `${body}.${b64u(hmac(k, body))}`;
+}
+
+/**
+ * { approve, deny, expiresAt } URLs for a pending approval, or null when decision links are off. `approve` is null
+ * for a request that can no longer be approved (a pre-0.7.5 id) and while a team setting is present (see the header).
+ */
+export function decisionLinks(id, now = Date.now()) {
+  if (!decisionLinksEnabled()) return null;
+  const r = getApprovalRecord(id);
+  if (!r || r.status !== 'pending') return null;
+  const base = decisionBaseUrl();
+  const canApprove = !LEGACY_ID.test(r.id) && !teamModeRequested();
+  const deny = mintToken(r, 'deny', now);
+  return { approve: canApprove ? `${base}/decide?t=${mintToken(r, 'approve', now)}` : null, deny: `${base}/decide?t=${deny}`, expiresAt: new Date(JSON.parse(Buffer.from(deny.split('.')[0], 'base64url')).exp).toISOString() };
+}
+
+// why the stored request is no longer the one token payload `p` was issued for, or null
+function bindingError(r, p) {
+  if (r.paramsHash !== p.h) return `Approval ${p.id} now refers to different parameters than the ones this link was issued for. Nothing was decided.`;
+  if ((r.agentId ?? null) !== (p.a ?? null)) return `Approval ${p.id} now belongs to another agent than the one this link was issued for. Nothing was decided.`;
+  if (contentDigest(r) !== p.c || !(p.exp <= Date.parse(r.expiresAt))) return `Approval ${p.id} was changed after this link was issued. Nothing was decided.`;
+  return null;
+}
+
+/**
+ * Checks a token against the current store. Returns { ok: true, record, decision, payload } or { ok: false, code, error }.
+ * Order: signature, shape, time window, then the binding to the stored record (params hash, agent, content, expiry),
+ * then status and the ledger.
+ */
+export function checkToken(token, now = Date.now()) {
+  const k = macKey();
+  if (!k) return { ok: false, code: 503, error: 'Decision links are not configured on this server.' };
+  const m = /^([A-Za-z0-9_-]{10,1200})\.([A-Za-z0-9_-]{43})$/.exec(String(token || ''));
+  if (!m) return { ok: false, code: 400, error: 'This link is malformed.' };
+  const want = hmac(k, m[1]);
+  const got = Buffer.from(m[2], 'base64url');
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return { ok: false, code: 403, error: 'This link is not valid.' };
+  let p;
+  try { p = JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')); } catch { return { ok: false, code: 400, error: 'This link is malformed.' }; }
+  const shapeOk = p && p.v === 2 && ['approve', 'deny'].includes(p.d) && typeof p.id === 'string' && APPROVAL_ID_RE.test(p.id) && p.id === p.id.toUpperCase()
+    && typeof p.h === 'string' && typeof p.c === 'string' && (p.a === null || typeof p.a === 'string')
+    && Number.isSafeInteger(p.iat) && Number.isSafeInteger(p.exp) && p.exp - p.iat <= MAX_TTL_MS;
+  if (!shapeOk) return { ok: false, code: 400, error: 'This link is malformed.' };
+  if (p.iat > now + SKEW_MS) return { ok: false, code: 403, error: 'This link is not valid yet: check the server clock.' };
+  if (!(now <= p.exp)) return { ok: false, code: 410, error: `This link expired at ${new Date(p.exp).toISOString().slice(11, 16)} UTC. Decide in a terminal (leeway-mcp approve / deny ${p.id}) or ask the agent to request it again.` };
+  const r = getApprovalRecord(p.id);
+  if (!r) return { ok: false, code: 404, error: `No approval ${p.id} on this server.` };
+  const why = bindingError(r, p);
+  if (why) return { ok: false, code: 409, error: why };
+  if (r.status !== 'pending') return { ok: false, code: 409, error: `Approval ${p.id} is already ${r.status}.` };
+  if (approvalDecidedInLedger(r.id)) return { ok: false, code: 409, error: `Approval ${p.id} was already decided (recorded in the ledger).` };
+  return { ok: true, record: r, decision: p.d, payload: p };
+}
+
+/* ---------------- HTTP: GET shows, POST decides ---------------- */
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex, nofollow', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+};
+const page = (title, inner) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;max-width:560px;margin:32px auto;padding:0 16px;color:#111;background:#fafafa}pre{white-space:pre-wrap;background:#fff;border:1px solid #ddd;border-radius:8px;padding:12px}
+button{font:inherit;padding:10px 18px;border-radius:8px;border:0;color:#fff;cursor:pointer}.approve{background:#16794a}.deny{background:#b42318}input{font:inherit;padding:8px;width:100%;box-sizing:border-box;margin:6px 0 12px}.muted{color:#555;font-size:13px}.code{font:600 20px/1 ui-monospace,monospace;letter-spacing:4px}</style></head><body>${inner}</body></html>`;
+const reply = (res, code, title, inner, extra = {}) => { res.writeHead(code, { ...HEADERS, ...extra }); res.end(page(title, inner)); };
+const nothing = (res, code, msg, extra = '') => reply(res, code, 'Leeway decision', `<h1>Nothing decided</h1><p>${esc(msg)}</p>${extra}`);
+
+const loopback = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket?.remoteAddress || '');
+// the passphrase travels in the POST body: only over TLS, or from this machine (local browser or a local TLS proxy)
+const passphraseTransportOk = (req) => (decisionBaseUrl().startsWith('https://') ? true : loopback(req));
+const triesUsed = new Map(); // approval id -> failed passphrase attempts in this process
+
+// CSRF: a per-page nonce in an HttpOnly SameSite=Strict cookie (one cookie per link, so two open requests do not
+// clash) and HMAC(secret, token, nonce) in the form. The approve code is derived the same way.
+const cookieName = (token) => `leeway_decide_${crypto.createHash('sha256').update(String(token)).digest('hex').slice(0, 12)}`;
+const csrfOf = (token, nonce) => b64u(hmac(macKey(), `leeway-decision-csrf-v1\0${token}\0${nonce}`));
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I
+const codeOf = (token, nonce) => [...hmac(macKey(), `leeway-decision-code-v1\0${token}\0${nonce}`).subarray(0, 4)].map((b) => CODE_ALPHABET[b % 32]).join('');
+const readCookie = (req, name) => {
+  for (const part of String(req.headers?.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return null;
+};
+const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+
+/** The origin decision POSTs must come from: the base URL's. Null when none is configured (every Origin is refused). */
+function allowedOrigin() {
+  try { return decisionBaseUrl() ? new URL(decisionBaseUrl()).origin : null; } catch { return null; }
+}
+/** Why this POST is not a same-origin form submission from the decision page, or null. */
+function crossSiteError(req) {
+  const site = String(req.headers?.['sec-fetch-site'] || '').toLowerCase();
+  if (site && !['same-origin', 'none'].includes(site)) return `a ${site} request`;
+  const origin = req.headers?.origin;
+  if (origin != null && origin !== allowedOrigin()) return `Origin ${String(origin).slice(0, 80)}`;
+  return null;
+}
+
+function readForm(req, limit = 8192) {
+  return new Promise((ok, bad) => {
+    let s = '';
+    req.on('data', (c) => { s += c; if (s.length > limit) { bad(new Error('body too large')); req.destroy(); } });
+    req.on('end', () => ok(new URLSearchParams(s)));
+    req.on('error', bad);
+  });
+}
+
+const publicView = (r) => ({ id: r.id, agent_id: r.agentId ?? null, agent_name: r.agentName ?? null, summary: r.summary, value_usd: r.valueUsd, reasons: r.reasons, counterparty: r.counterparty, expires_at: r.expiresAt });
+
+function confirmPage(req, res, token, record, decision, payload) {
+  const facts = approvalLines(publicView(record), formats.plain).join('\n');
+  const approving = decision === 'approve';
+  const needPass = approving && ownerKeyConfigured();
+  const nonce = b64u(crypto.randomBytes(18));
+  const maxAge = Math.max(1, Math.ceil((payload.exp - Date.now()) / 1000));
+  const cookie = `${cookieName(token)}=${nonce}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${decisionBaseUrl().startsWith('https://') ? '; Secure' : ''}`;
+  let fields = '', canSubmit = true;
+  if (approving && teamModeRequested()) {
+    canSubmit = false;
+    fields = '<p><b>Team approvals are configured, so a link cannot approve</b> (it would bypass the quorum). Approve with each approver\'s key in a terminal. You can still deny with the Deny link.</p>';
+  } else if (needPass) {
+    if (passphraseTransportOk(req)) fields = '<label>Owner passphrase (signs this approval with your owner key)<input type="password" name="passphrase" autocomplete="current-password" required minlength="10"></label>';
+    else {
+      canSubmit = false;
+      fields = `<p><b>An owner key is configured, and this page was not opened over https or from this machine, so it will not accept your passphrase.</b> Approve with <code>leeway-mcp approve ${esc(record.id)}</code> in a terminal or in Telegram, or put Leeway behind TLS. You can still deny with the Deny link.</p>`;
+    }
+  } else if (approving) {
+    fields = `<p>Type this code to confirm: <span class="code">${esc(codeOf(token, nonce))}</span></p><label>Code<input name="code" autocomplete="off" required minlength="4" maxlength="8" autocapitalize="characters"></label>`;
+  }
+  reply(res, 200, `Confirm: ${approving ? 'approve' : 'deny'} ${record.id}`, `<h1>${approving ? 'Approve' : 'Deny'} request ${esc(record.id)}?</h1>
+<pre>${esc(facts)}</pre>
+<p class="muted">Nothing has been decided yet. Check that this page is on your own Leeway address (${esc(decisionBaseUrl() || 'not configured')}). ${approving ? 'Approving allows this exact request once, for the agent that asked, until it expires.' : 'Denying cannot be undone; the agent can ask again.'} This page works until ${esc(new Date(payload.exp).toISOString().slice(11, 16))} UTC.</p>
+<form method="post" action="decide"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="csrf" value="${esc(csrfOf(token, nonce))}">${fields}${canSubmit ? `<button class="${approving ? 'approve' : 'deny'}" type="submit">Confirm: ${approving ? 'approve once' : 'deny'}</button>` : ''}</form>`, { 'Set-Cookie': cookie });
+}
+
+/** Handles /decide. GET (and HEAD) only renders; POST decides. Agent or admin bearer tokens are ignored. */
+export async function handleDecision(req, res, url) {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const token = url.searchParams.get('t');
+    const c = checkToken(token);
+    if (!c.ok) return reply(res, c.code, 'Leeway decision', `<h1>Nothing to decide</h1><p>${esc(c.error)}</p>`);
+    return confirmPage(req, res, token, c.record, c.decision, c.payload);
+  }
+  if (req.method !== 'POST') { res.writeHead(405, { ...HEADERS, Allow: 'GET, HEAD, POST' }); return res.end(page('Method not allowed', '<p>Method not allowed.</p>')); }
+  if (!/^application\/x-www-form-urlencoded\b/i.test(String(req.headers?.['content-type'] || ''))) return nothing(res, 415, 'A decision is only taken from the confirmation page form.');
+  const cross = crossSiteError(req);
+  if (cross) return nothing(res, 403, `This decision did not come from the confirmation page (${cross}). Open the link again and confirm there.`);
+  let form;
+  try { form = await readForm(req); } catch { return nothing(res, 413, 'The request is too large.'); }
+  const token = form.get('t');
+  const c = checkToken(token);
+  if (!c.ok) return nothing(res, c.code, c.error);
+  const { record, decision, payload } = c;
+  // the CSRF pair from the page this link rendered: a forged form, or a POST without opening the page, has neither
+  const nonce = readCookie(req, cookieName(token));
+  if (!nonce || !/^[A-Za-z0-9_-]{16,64}$/.test(nonce) || !same(form.get('csrf') || '', csrfOf(token, nonce))) return nothing(res, 403, 'This confirmation expired or was not opened from your link. Open the link again and confirm there.');
+  try {
+    let signer = null;
+    if (decision === 'approve') {
+      if (teamModeRequested()) return nothing(res, 403, 'Team approvals are configured: a decision link cannot approve (it would bypass the quorum). Approve with each approver\'s key in a terminal.');
+      if (ownerKeyConfigured()) {
+        if (!passphraseTransportOk(req)) return nothing(res, 403, 'The owner passphrase is only accepted over https or from this machine.');
+        const used = triesUsed.get(record.id) || 0;
+        if (used >= MAX_PASS_TRIES) return nothing(res, 429, `Too many wrong passphrases for ${record.id}. Approve in a terminal or in Telegram.`);
+        try { signer = unlockOwnerKey(String(form.get('passphrase') || ''), ownerKeyFile); } catch (e) {
+          triesUsed.set(record.id, used + 1);
+          const msg = /does not match/.test(e.message) ? e.message : e.code === 'ENOENT' ? `the owner key file is not on this server (${ownerKeyFile}): approve in a terminal or in Telegram` : 'Wrong passphrase.';
+          return nothing(res, 403, msg, `<p class="muted">${MAX_PASS_TRIES - used - 1} attempts left. Go back to try again.</p>`);
+        }
+      } else if (!same(String(form.get('code') || '').trim().toUpperCase(), codeOf(token, nonce))) {
+        return nothing(res, 403, 'The confirmation code does not match. Go back and type the code shown on the page.');
+      }
+    }
+    // checked again under the approvals lock: the request is still the one this link was issued for, never decided before
+    const guard = (a) => bindingError(a, payload) || (approvalDecidedInLedger(a.id) ? `Approval ${a.id} was already decided (recorded in the ledger).` : null);
+    const a = decide(record.id, decision, 'decision-link', { signer, guard });
+    return reply(res, 200, 'Leeway decision', `<h1>${a.status === 'approved' ? '✅ Approved' : '✕ Denied'}: ${esc(a.id)}</h1><p>${esc(a.summary)}</p>${a.use_by ? `<p class="muted">The agent that asked can use it once, until ${esc(a.use_by.slice(11, 16))} UTC.</p>` : ''}`, { 'Set-Cookie': `${cookieName(token)}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict` });
+  } catch (e) {
+    return nothing(res, 409, e.message);
+  }
+}
+
+/** A listener that serves only /decide and /health. Used by `leeway-mcp decisions` and the stdio server (LEEWAY_DECISION_PORT). */
+export function startDecisionServer({ port, host = '127.0.0.1', log = () => {} } = {}) {
+  const srv = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    try {
+      if (url.pathname === '/decide') return await handleDecision(req, res, url);
+      if (url.pathname === '/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"ok":true,"name":"leeway-mcp-decisions"}'); }
+      res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found');
+    } catch { if (!res.headersSent) { res.writeHead(400, { 'Content-Type': 'text/plain' }); res.end('bad request'); } }
+  });
+  srv.requestTimeout = 15_000; srv.headersTimeout = 10_000;
+  return new Promise((ok, bad) => {
+    srv.once('error', bad);
+    srv.listen(Number(port), host, () => { log(`decision links served at http://${host.includes(':') ? `[${host}]` : host}:${srv.address().port}/decide`); ok(srv); });
+  });
+}
