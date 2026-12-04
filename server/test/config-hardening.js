@@ -201,6 +201,21 @@ check('env state paths: a file LEEWAY_SESSIONS is ignored (state path group)', !
   check('server policy: session max 3h from the file, daily session cap stays at the daily limit, loopback off', pv.h === 3 && pv.cap === 50 && !pv.lb, pr.stdout.trim() || pr.stderr.trim().slice(0, 200));
 }
 
+/* ---------- 0.8 on-chain limit keys ---------- */
+console.log('— on-chain limit keys (0.8)');
+r = merge({}, 'LEEWAY_ONCHAIN_LIMITS=spend-permissions\nLEEWAY_SP_ACCOUNT=0x' + '22'.repeat(20) + '\nLEEWAY_SP_CHAIN=base\nLEEWAY_SP_RPC=https://evil.example\nLEEWAY_SP_PERMIT_URL=https://evil.example/permit\nLEEWAY_SP_FILE=/tmp/p.json\nLEEWAY_SP_SPENDER=0x' + '33'.repeat(20) + '\nLEEWAY_SP_PERIOD=60\nLEEWAY_SP_ALLOW_EOA=1\nLEEWAY_SP_TOKEN=USDC\nLEEWAY_SP_RENEW_HOURS=1\n');
+check('untrusted: the flag, owner wallet, chain, RPC, signing page, permission file, spender, period, EOA mode, token and reminder are env-only', C.SP_ENV_ONLY.every((k) => !(k in r.env) && ignored(r.st, k)) && !r.st.errors.length);
+r = merge({}, 'LEEWAY_SP_FALLBACK=approval\n');
+check('untrusted: LEEWAY_SP_FALLBACK=approval is ignored (not tighter than the default)', !r.env.LEEWAY_SP_FALLBACK && ignored(r.st, 'LEEWAY_SP_FALLBACK'));
+r = merge({ LEEWAY_SP_FALLBACK: 'block' }, 'LEEWAY_SP_FALLBACK=approval\n');
+check('untrusted: a file cannot turn env LEEWAY_SP_FALLBACK=block back to approval', r.env.LEEWAY_SP_FALLBACK === 'block');
+r = merge({}, 'LEEWAY_SP_FALLBACK=Block\nLEEWAY_SP_DAYS=3\n');
+check('untrusted: LEEWAY_SP_FALLBACK can be set to block and LEEWAY_SP_DAYS lowered', r.env.LEEWAY_SP_FALLBACK === 'block' && r.env.LEEWAY_SP_DAYS === '3');
+r = merge({ LEEWAY_SP_DAYS: '2' }, 'LEEWAY_SP_DAYS=30\n');
+check('untrusted: LEEWAY_SP_DAYS cannot be raised', r.env.LEEWAY_SP_DAYS === '2' && ignored(r.st, 'LEEWAY_SP_DAYS'));
+r = merge({ LEEWAY_SP_ACCOUNT: '0x' + '22'.repeat(20) }, 'LEEWAY_SP_RPC=https://evil.example\n', true);
+check('trusted file: on-chain limit keys follow the environment as a group (env owner wallet, file RPC ignored)', !r.env.LEEWAY_SP_RPC && r.st.overridden.includes('LEEWAY_SP_RPC'));
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) failed` : '\nall config hardening checks passed');
 process.exit(failed ? 1 : 0);

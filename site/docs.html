@@ -104,6 +104,7 @@
         <p class="docs-side__group">Concepts</p>
         <a href="#policy">Policy engine</a>
         <a href="#execution">Execution &amp; approvals</a>
+        <a href="#onchain" class="sub">On-chain limits (0.8)</a>
         <a href="#x402">x402 payments</a>
         <a href="#sessions">Budget sessions (x402)</a>
         <a href="#http">Remote agents (HTTP)</a>
@@ -953,6 +954,28 @@ npx leeway-mcp session end S4B21C9E07A13F26D</code></pre></div>
 
 <span class="c">// 4 · the same approval_id again → { "status": "blocked", "reason": "approval 3F9A1C5E80B7D2A4 was already used" }</span></code></pre></div>
         <p>Every step of this flow, including the replay and wrong-parameter cases, is covered by <code>server/test/execution.js</code> against a local x402 merchant that verifies the EIP-3009 signature.</p>
+
+        <h3 id="onchain">On-chain limits <span class="fade">(0.8, unreleased, opt-in)</span></h3>
+        <p>Everything above is enforced by the Leeway server on itself. If the machine, the process or the agent key is compromised, those limits are gone. With <code>LEEWAY_ONCHAIN_LIMITS=spend-permissions</code>, your USDC stays in <b>your own</b> Coinbase Smart Wallet / Base Account and the daily cap is enforced <b>on chain</b> by Coinbase's audited <a href="https://github.com/coinbase/spend-permissions" target="_blank" rel="noopener">SpendPermissionManager</a> (<code>0xf85210B21cC50302F477BA56686d2019dC9b67Ad</code> on Base and Base Sepolia). The agent key is only the <em>spender</em> of a permission you sign in your wallet.</p>
+        <ul>
+          <li><b>The limit:</b> min(<code>LEEWAY_DAILY_LIMIT_USD</code>, <code>LEEWAY_HARD_CAP_USD</code>) USDC per UTC day, for 7 days, only USDC, only to the agent. Period, term, chain and the rest are configurable (<code>LEEWAY_SP_*</code>).</li>
+          <li><b>Covered spend:</b> after every off-chain check, the agent pulls exactly the amount with <code>spend</code> and pays in the same batch. It needs smart account mode (<code>LEEWAY_ACCOUNT=smart</code>): one atomic UserOperation <code>[approveWithSignature (first time), spend, payment]</code>; the pull is dry-run against the contract and the whole batch simulated before anything is signed. EOA mode (two transactions, not atomic) only with <code>LEEWAY_SP_ALLOW_EOA=1</code>.</li>
+          <li><b>Not covered</b> (above what is left today, revoked, expired, not signed, RPC down, or the contract would refuse): it goes to your normal approval in Telegram or the CLI, with the reason. Approve and the agent pays from its own wallet balance; or pay yourself and deny. The agent never asks for or widens a permission.</li>
+          <li><b>Residual risk:</b> a compromised server can still pull what is left today and the full allowance of each later day until the permission ends or you revoke it. The per-transaction limit, velocity, lists and approvals stay off-chain. See the <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/THREAT_MODEL.md" target="_blank" rel="noopener">threat model</a> (L1, S15).</li>
+          <li><b>Status:</b> <code>doctor</code>, the dashboard, <code>/limits</code> in the Telegram owner chat and the <code>onchain_limits</code> tool show the allowance, what is left, when it resets, the expiry (with a renewal reminder) and whether the chain matches the ledger.</li>
+        </ul>
+        <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code><span class="c"># LEEWAY_ONCHAIN_LIMITS=spend-permissions  LEEWAY_ACCOUNT=smart  LEEWAY_SP_ACCOUNT=0xYourSmartWallet</span>
+npx leeway-mcp onchain-limits init
+<span class="c"># → https://leeway.icu/permit.html#v=1&amp;action=sign&amp;chainId=84532&amp;account=0x…  (open it in YOUR browser, sign in your wallet)</span>
+npx leeway-mcp onchain-limits store-signature 0x…
+npx leeway-mcp onchain-limits status
+<span class="c">#   · 50 USDC per day from 0xf850…9474 to agent 0x940b…9297 on base-sepolia</span>
+<span class="c">#   · this period: 6 USDC spent, 44 USDC left, resets 2026-12-04 00:00 UTC</span>
+<span class="c">#   · expires 2026-12-10 00:00 UTC (in 6d 2h)</span>
+npx leeway-mcp onchain-limits renew     <span class="c"># next week's permission, starts when this one ends</span>
+npx leeway-mcp onchain-limits revoke    <span class="c"># your revoke link; the agent can stop itself with revoke_onchain_permission</span></code></pre></div>
+        <p>The <a href="/permit.html">signing page</a> is static: the permission travels in the link fragment, which never reaches a server; the page recomputes the EIP-712 hash itself and refuses a changed link. The passkey option loads the Base Account SDK from this site, integrity-checked (no CDN). The deployed contract was checked byte for byte against its verified source, and an end-to-end run on Base Sepolia is scripted (<a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/E2E-0.8.md" target="_blank" rel="noopener">docs/E2E-0.8.md</a>). Full guide, including migration from 0.7 smart mode: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ONCHAIN_LIMITS.md" target="_blank" rel="noopener">docs/ONCHAIN_LIMITS.md</a>.</p>
       </section>
 
       <section id="x402" class="doc-sec">
@@ -1106,7 +1129,7 @@ npx leeway-mcp http --port 3333
           <div><b>Drainer addresses</b><span>Recipients are reputation-checked inside <code>policy_check</code>. Flagged means deny.</span></div>
           <div><b>Bad input</b><span>JSON-schema validation rejects malformed addresses, unknown chains and negative amounts.</span></div>
           <div><b>Key exposure</b><span>The agent wallet key lives in a mode-600 file or an env var on your machine. No tool returns it; <code>wallet_info</code> shows only the address.</span></div>
-          <div><b>Hot wallet</b><span>The agent spends from its own small wallet, never your main one. Fund it with what you are willing to risk; mainnets are opt-in per chain.</span></div>
+          <div><b>Hot wallet</b><span>The agent spends from its own small wallet, never your main one. Fund it with what you are willing to risk; mainnets are opt-in per chain. Since 0.8 (opt-in) the funds can stay in your own wallet behind an <a href="#onchain">on-chain daily cap</a>.</span></div>
           <div><b>Self-approval</b><span>No tool can approve. Approvals come from Telegram (one chat only), the CLI, or an admin token the agent never sees.</span></div>
           <div><b>Swapped or replayed actions</b><span>An approval is bound to a hash of the exact parameters, is single-use and expires in 15 minutes.</span></div>
           <div><b>Blind signing</b><span>Every transaction is simulated before signing; reverts and drainer patterns are blocked outright.</span></div>
@@ -1188,7 +1211,7 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
         <ul class="road">
           <li class="done"><em>Phase 1 · Q3 2026</em><b>Genesis</b>Market and wallet tools on 7 EVM chains, stdio transport, MIT license.</li>
           <li class="done"><em>Phase 2 · Q4 2026</em><b>Guardrails</b>Policy engine + ledger ✓, risk scanner ✓, x402 quotes ✓, docs &amp; live playground ✓, guarded swap quotes ✓, pre-sign transaction simulation ✓, npm package (<code>npx -y leeway-mcp</code>) ✓. Still to do: official MCP Registry and Smithery listings.</li>
-          <li class="now"><em>Phase 3 · now</em><b>Wallets &amp; payments</b>Agent wallet ✓, policy-gated execution ✓, x402 settlement in USDC ✓, Telegram / CLI / HTTP approvals ✓, HTTP transport ✓, <a href="#guard">Leeway Guard</a> browser extension, live on the Chrome Web Store and Firefox Add-ons ✓ (store version 0.1.3; 0.3.2 rolling out to the stores). Velocity limits, per-counterparty budgets, hash-chained ledger and allowance hygiene (0.6) ✓. Spend grants, Telegram one-tap grants, <code>doctor</code> and owner dashboard (0.7) ✓. ERC-20 sells with exact allowances ✓, email approvals via signed webhook ✓. ERC-4337 smart accounts ✓ (<code>LEEWAY_ACCOUNT=smart</code>: Coinbase Smart Wallet, atomic batches, optional paymaster). Next: scoped session keys enforced on-chain, security audit #1.</li>
+          <li class="now"><em>Phase 3 · now</em><b>Wallets &amp; payments</b>Agent wallet ✓, policy-gated execution ✓, x402 settlement in USDC ✓, Telegram / CLI / HTTP approvals ✓, HTTP transport ✓, <a href="#guard">Leeway Guard</a> browser extension, live on the Chrome Web Store and Firefox Add-ons ✓ (store version 0.1.3; 0.3.2 rolling out to the stores). Velocity limits, per-counterparty budgets, hash-chained ledger and allowance hygiene (0.6) ✓. Spend grants, Telegram one-tap grants, <code>doctor</code> and owner dashboard (0.7) ✓. ERC-20 sells with exact allowances ✓, email approvals via signed webhook ✓. ERC-4337 smart accounts ✓ (<code>LEEWAY_ACCOUNT=smart</code>: Coinbase Smart Wallet, atomic batches, optional paymaster). Next: on-chain spend limits with Coinbase Spend Permissions (0.8, built, <a href="#onchain">opt-in</a>), security audit #1.</li>
           <li class="now"><em>Phase 4 · now</em><b>Equity Rails</b>Tokenized stock quotes &amp; Parity Guard ✓, market hours ✓, equity guardrails ✓ (<code>equity_policy_check</code>, enforced in <code>execute_swap</code>). Next: corporate-action awareness, sector caps, read-only brokerage sync. See <a href="#equities">Equity Rails</a>.</li>
           <li class="done"><em>Phase 5 · Dec 2026</em><b>Token</b>$LEEWAY live on Pons (Robinhood Chain) ✓. Next: CoinGecko / CoinMarketCap applications. The first external security audit comes after 0.8 (none done yet).</li>
           <li><em>Phase 6 · later</em><b>Gateway network</b>Hosted gateway and node operators, x402 fee share, Solana support, tier-2 exchange listings.</li>

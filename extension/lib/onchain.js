@@ -123,6 +123,10 @@ const AUTHORITY_CALLS = {
   '0x2f2ff15d': ['grantRole(bytes32,address) · AccessControl', 2], '0xd547741f': ['revokeRole(bytes32,address) · AccessControl', 2], '0x36568abe': ['renounceRole(bytes32,address) · AccessControl', 2],
   '0x1c10893f': ['grantRoles(address,uint256)', 2], '0x4a4ee7b1': ['revokeRoles(address,uint256)', 2], '0x183a4f6e': ['renounceRoles(uint256)', 1],
   '0x7a9e5e4b': ['setAuthority(address) · ds-auth', 1], '0x9c52a7f1': ['deny(address) · DAI-style ward', 1],
+  // Coinbase SpendPermissionManager (0.8): approving a spend permission lets its spender pull the account's tokens every
+  // period until it ends, so it is an authority grant (keccak-256 selectors, checked in test/onchainLimits.js)
+  '0x33211c30': ['approve(SpendPermission) · SpendPermissionManager', 1], '0xb9ffc8e1': ['approveWithSignature(SpendPermission,bytes) · SpendPermissionManager', 2],
+  '0x7000882d': ['approveWithRevoke(SpendPermission,SpendPermission,PeriodSpend) · SpendPermissionManager', 5],
   // Coinbase Smart Wallet owner management
   '0x0f0f3f24': ['addOwnerAddress(address) · smart wallet', 1], '0x29565e3b': ['addOwnerPublicKey(bytes32,bytes32) · smart wallet', 2],
   '0x89625b57': ['removeOwnerAtIndex(uint256,bytes) · smart wallet', 2], '0xb8197367': ['removeLastOwner(uint256,bytes) · smart wallet', 2],
@@ -485,6 +489,43 @@ export function isRevokeCall(data) {
 /** The pinned KyberSwap router for `chain` (the only contract execute_swap calls besides the exact approve), or null. */
 export const pinnedRouter = (chain) => KYBER_ROUTER[chain] ?? null;
 
+/* ---------- Coinbase SpendPermissionManager (0.8 on-chain limits) ---------- */
+// Same address on Base and Base Sepolia (CREATE2); verified against Coinbase's repo and the deployed bytecode (see
+// docs/design/0.8-onchain-limits.md §3). Selectors and the event topic are keccak-256 of the signatures.
+export const SPEND_PERMISSION_MANAGER = '0xf85210b21cc50302f477ba56686d2019dc9b67ad';
+const SP_SPEND = '0x415a9735', SP_APPROVE_WITH_SIGNATURE = '0xb9ffc8e1';
+const T_SP_APPROVED = '0x40a18f36db551498d122b5bfe203819b4c710502e7401e2bd6d2ccc6d2ceb558'; // SpendPermissionApproved(bytes32,SpendPermission)
+// account and spender of an ABI-encoded SpendPermission tuple starting at byte `at` of `hex` (no 0x); null if malformed
+function spTuple(hex, at) {
+  const w = (i) => hex.slice((at + i * 32) * 2, (at + i * 32 + 32) * 2);
+  const [account, spender] = [w(0), w(1)];
+  if (at < 0 || hex.length < (at + 9 * 32) * 2 || !/^0{24}[0-9a-f]{40}$/.test(account) || !/^0{24}[0-9a-f]{40}$/.test(spender)) return null;
+  return { account: '0x' + account.slice(24), spender: '0x' + spender.slice(24) };
+}
+/**
+ * The one SpendPermissionManager call that is not an authority grant by the agent: the 0.8 owner-signed flow, where the
+ * planner (onchainFunding.js) prepends approveWithSignature of the permission the OWNER signed in their own wallet
+ * and spend() of it. True only for a call to the manager whose selector is spend or approveWithSignature, whose
+ * permission names the sender as spender and `account` (the owner wallet from the configuration, never the sender
+ * itself) as the account. Anything else that approves a spend permission (approve, approveWithRevoke, a permission
+ * for the agent's own wallet, another spender) stays an authority change and needs a human.
+ */
+export function spendPermissionPull(to, data, sender, account) {
+  const d = lc(data || '0x'), s = lc(sender || ''), a = lc(account || '');
+  if (lc(to) !== SPEND_PERMISSION_MANAGER || !/^0x([0-9a-f]{2})*$/.test(d) || !/^0x[0-9a-f]{40}$/.test(s) || !/^0x[0-9a-f]{40}$/.test(a) || s === a) return false;
+  const sel = d.slice(0, 10), args = d.slice(10);
+  if (sel !== SP_SPEND && sel !== SP_APPROVE_WITH_SIGNATURE) return false;
+  if (args.length < 64 || BigInt('0x' + args.slice(0, 64)) !== 64n) return false; // both take (SpendPermission, x): the tuple starts after two head words
+  const p = spTuple(args, 64);
+  return Boolean(p && p.spender === s && p.account === a);
+}
+// account and spender of a SpendPermissionApproved event (data = abi.encode(SpendPermission)); null if malformed
+function spApprovedEvent(l) {
+  const d = lc(l?.data || '0x').slice(2);
+  if (d.length < 64 || BigInt('0x' + d.slice(0, 64)) !== 32n) return null;
+  return spTuple(d, 32);
+}
+
 // Operator / delegation rights announced by events (the log path; calldata is checked as well).
 const T_AUTHORIZED_OPERATOR = '0xf4caeb2d6ca8932a215a353d0703c326ec2d81fc68170f320eb2ab49e9df61f9'; // ERC-777 AuthorizedOperator(operator, holder)
 const T_BORROW_DELEGATED = '0xda919360433220e13b51e8c211e490d148e61a3bd53de8c097194e458b97f3e1'; // BorrowAllowanceDelegated(from, to, asset, amount)
@@ -537,6 +578,8 @@ const T_AUTHORITY_EVENTS = {
   // Safe AllowanceModule: a new delegate, or an allowance for one, lets someone else pull tokens from the Safe later
   '0x2fd5b26f00131bd8ca0fc556207292b85a6bec241341df82724333227458e630': 'AddDelegate(address,address) · Safe AllowanceModule',
   '0x49caa04c5e1e168069c09df7f88c07ca87be980b0bf4570ab77fe9aae3ca7eba': 'SetAllowance(address,address,address,uint96,uint16) · Safe AllowanceModule',
+  // a spend permission approved by any account the transaction touches (0.8; see spendPermissionPull for the one exemption)
+  [T_SP_APPROVED]: 'SpendPermissionApproved(bytes32,SpendPermission) · SpendPermissionManager',
 };
 
 /* ---------------- units ---------------- */
@@ -726,8 +769,11 @@ export async function onchainTokenScan(ctx, chain, address, reason = 'no third-p
  * Dry-runs a transaction against live chain state (eth_simulateV1 with transfer tracing) and
  * reports what would actually happen to the sender: assets out/in, approvals granted, revert
  * reason, gas, counterparty reputation and the policy decision. Never signs or broadcasts.
+ * `funding` ({ from, token, usd }, on-chain limits only): a pre-call pulls `token` from `from` into the
+ * sender to pay with; that inflow is funding, not income, so it does not offset the outgoing value, and
+ * `token` is valued at `usd` when no price source has it (USDC on testnets).
  */
-export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [], swapRoute = false }) {
+export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [], swapRoute = false, funding = null }) {
   const c = ctx.CHAINS[chain];
   if (!c) throw new Error(`unsupported chain "${chain}"`);
   from = lc(from); to = lc(to);
@@ -791,6 +837,13 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const move = (o, token, v) => { const k = `${o} ${token}`; delta.set(k, (delta.get(k) ?? 0n) + v); };
   const approvals = [], nfts = [], recipients = new Set(), accountChanges = [], logAuthority = [];
   const dataNonZero = (d) => /[1-9a-f]/i.test(String(d || '0x').slice(2));
+  // 0.8 on-chain limits: the pull the planner prepended (exactly one of funding.calls, and the owner-signed flow by
+  // spendPermissionPull) is not the agent's grant, nor a raw contract call; its SpendPermissionApproved event neither
+  const fundingAccount = funding?.from ? lc(funding.from) : null;
+  const isFundingCall = (x) => Boolean(fundingAccount && (funding.calls || []).some((c) => lc(c.to) === x.to && lc(c.data) === lc(x.data)) && spendPermissionPull(x.to, x.data, from, fundingAccount));
+  const registers = pre.some((x) => isFundingCall(x) && lc(x.data).startsWith(SP_APPROVE_WITH_SIGNATURE));
+  // the planner's pull into the sender is funding, not income: it never offsets what leaves the sender or an account
+  const isFundingIn = (a, b, token) => Boolean(funding && b === from && a === lc(funding.from) && token === lc(funding.token));
   const ownerOf = (t) => (owners.has(topicAddr(t)) ? topicAddr(t) : null);
   const byOther = (o) => (o && o !== from ? { owner: o } : {});
   for (const l of logs) {
@@ -799,7 +852,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     if (t0 === T_TRANSFER && l.topics.length === 3) {
       const a = topicAddr(l.topics[1]), b = topicAddr(l.topics[2]), amt = BigInt(l.data === '0x' ? 0 : l.data);
       if (owners.has(a)) { move(a, token, -amt); if (b !== from) recipients.add(b); }
-      if (owners.has(b)) move(b, token, amt);
+      if (owners.has(b) && !isFundingIn(a, b, token)) move(b, token, amt);
     } else if (t0 === T_TRANSFER && l.topics.length === 4 && ownerOf(l.topics[1])) {
       const b = topicAddr(l.topics[2]);
       nfts.push({ collection: token, token_id: BigInt(l.topics[3]).toString(), to: b, ...byOther(ownerOf(l.topics[1])) });
@@ -829,6 +882,12 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       approvals.push({ token, spender: topicAddr(l.topics[2]), operator: `ERC-6909 allowance for id ${BigInt(l.topics[3])}`, ...byOther(ownerOf(l.topics[1])) });
     } else if (T_ACCOUNT_CHANGE[t0] && token === from) {
       accountChanges.push(T_ACCOUNT_CHANGE[t0]);
+    } else if (t0 === T_SP_APPROVED && token === SPEND_PERMISSION_MANAGER && registers && ((e) => e && e.spender === from && e.account === fundingAccount)(spApprovedEvent(l))) {
+      // the owner-signed permission the planner registers for this very pull (see isFundingCall): not a grant by the agent
+    } else if (T_AUTHORITY_EVENTS[t0] && registers && token === fundingAccount) {
+      // registering an owner signature for a wallet that is not deployed yet deploys it (ERC-6492): the owner wallet emits
+      // its own Upgraded / AddOwner events. Its address is fixed by the owners the owner chose, so these events cannot
+      // hand anything to the agent; events from any other contract still count
     } else if (T_AUTHORITY_EVENTS[t0] && !logAuthority.some((x) => x.to === token && x.label === T_AUTHORITY_EVENTS[t0])) {
       logAuthority.push({ to: token, label: T_AUTHORITY_EVENTS[t0] });
     }
@@ -845,6 +904,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   ]);
   const flagged = rep.flagged;
   const meta = Object.fromEntries(metas.map((m) => [lc(m.address), m]));
+  if (funding?.usd != null && px[lc(funding.token)] == null) px[lc(funding.token)] = funding.usd;
 
   const warnings = [];
   const warn = (severity, message) => warnings.push({ severity, message });
@@ -907,7 +967,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // calldata grants (every step, and inside the target's own multicall). One already seen as an unexpected
   // grant in the logs for the same token is not listed twice; everything else counts, including calldata
   // that cannot be decoded safely.
-  const calldataGrants = [...pre, call].flatMap((x) => approvalCalls(x.data).filter((g) => g.grant).map((g) => ({ to: lc(x.to), g })))
+  const calldataGrants = [...pre, call].filter((x) => !isFundingCall(x)).flatMap((x) => approvalCalls(x.data).filter((g) => g.grant).map((g) => ({ to: lc(x.to), g })))
     .filter(({ to: t, g }) => !(g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && isExpected(t, g.spender, g.amount)))
     .filter(({ to: t, g }) => g.authority || !approvals.some((a) => (a.token === t || a.permit2 === t) && granting(a) && !expected(a)));
   for (const { g } of calldataGrants) if (g.malformed) warn('medium', `${g.label}: ${g.malformed}; treated as a grant`);
@@ -926,7 +986,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // allowlisted needs a human whatever its USD value. The exact approve a swap planned is not counted.
   // A swap route built by swapQuote (router already pinned) is not a raw contract call.
   const contractReasons = typeof ctx.contractCallCheck === 'function'
-    ? [...new Set((await Promise.all([...pre, ...(swapRoute ? [] : [call])].filter((x) => x.data !== '0x' && !approvalCalls(x.data).some((g) => g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && isExpected(lc(x.to), g.spender, g.amount)))
+    ? [...new Set((await Promise.all([...pre, ...(swapRoute ? [] : [call])].filter((x) => x.data !== '0x' && !isFundingCall(x) && !approvalCalls(x.data).some((g) => g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && isExpected(lc(x.to), g.spender, g.amount)))
       .map((x) => ctx.contractCallCheck(chain, x.to, x.data, { from, rpc: ctx.rpc })))).filter(Boolean))]
     : [];
   const reputationUnavailable = rep.unavailable.length > 0;
@@ -1025,9 +1085,10 @@ const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 /**
  * Best-route swap quote from the KyberSwap aggregator, wrapped in Leeway's checks: price
  * impact, gas share, risk scan of the token being bought and the policy decision. With a
- * `sender` it also builds the exact router calldata and simulates it.
+ * `sender` it also builds the exact router calldata and simulates it. `fundingCalls` (on-chain limits
+ * only) run first in the simulation: the pull that funds the sale; `funding` is passed to simulateTx.
  */
-export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 50, sender, fundSender = false, includeTx = false }) {
+export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 50, sender, fundSender = false, includeTx = false, fundingCalls = [], funding = null }) {
   const slug = KYBER_SLUG[chain];
   if (!slug) throw new Error(`swaps are not supported on "${chain}"`);
   const [tin, tout] = await Promise.all([resolveToken(ctx, chain, sell), resolveToken(ctx, chain, buy)]);
@@ -1094,7 +1155,7 @@ export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 5
           plan = [{ step: 'approve', token: tin.address, symbol: tin.symbol, spender: router, amount: formatUnits(amountIn, tin.decimals, tin.decimals), exact: true, current_allowance: formatUnits(allowance, tin.decimals, tin.decimals) }, ...plan];
         }
       }
-      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, swapRoute: true, preCalls: approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [], expectedApprovals: tin.native ? [] : [{ token: tin.address, spender: router, max: amountIn.toString() }] });
+      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, swapRoute: true, preCalls: [...fundingCalls.map((c) => ({ to: c.to, data: c.data })), ...(approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [])], ...(funding && { funding: { ...funding, calls: fundingCalls } }), expectedApprovals: tin.native ? [] : [{ token: tin.address, spender: router, max: amountIn.toString() }] });
       if (simulation.status === 'reverted' && !tin.native) simulation.hint = `selling an ERC-20 needs enough ${tin.symbol} in the wallet${approveTx ? '' : ' and an allowance for the router ' + router}`;
       // fail closed: a swap that could not be simulated is never OK_TO_SWAP
       check('simulation', simulation.status === 'success' ? 'pass' : 'fail', simulation.status === 'success' ? `succeeds on block ${simulation.block}, receives ${simulation.asset_changes.find((x) => x.direction === 'in')?.amount ?? '?'} ${tout.symbol}`

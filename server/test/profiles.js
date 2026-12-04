@@ -20,7 +20,7 @@ let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
 const node = (args, env = {}, input = '') => spawnSync(process.execPath, ['src/index.js', ...args], { env: { ...process.env, ...BASE, ...env }, encoding: 'utf8', input, timeout: 30000 });
 
-const { resolveTools, PROFILES, ALL_TOOLS, READ_TOOLS, EQUITY_TOOLS, SESSION_WRITE_TOOLS } = await import('../src/profiles.js');
+const { resolveTools, PROFILES, ALL_TOOLS, READ_TOOLS, EQUITY_TOOLS, SESSION_WRITE_TOOLS, KNOWN_TOOLS, ONCHAIN_LIMIT_TOOLS, catalogue } = await import('../src/profiles.js');
 const { createServer } = await import('../src/tools.js');
 const listed = async (tools) => {
   const server = createServer(tools ? { tools } : undefined);
@@ -42,7 +42,18 @@ check('the profile catalogue names every registered tool exactly once (no drift)
 // every tool tools.js registers must be in the catalogue: a tool missing from ALL_TOOLS is silently hidden in
 // every profile (B-L7: list_sessions was registered but never visible)
 const registered = [...fs.readFileSync('src/tools.js', 'utf8').matchAll(/server\.registerTool\('([a-z0-9_]+)'/g)].map((m) => m[1]);
-check('every tool registered in tools.js is in the profile catalogue', same(registered, ALL_TOOLS), registered.filter((t) => !ALL_TOOLS.includes(t)).concat(ALL_TOOLS.filter((t) => !registered.includes(t))).join(', ') || `${registered.length} tools`);
+check('every tool registered in tools.js is in the profile catalogue', same(registered, KNOWN_TOOLS), registered.filter((t) => !KNOWN_TOOLS.includes(t)).concat(KNOWN_TOOLS.filter((t) => !registered.includes(t))).join(', ') || `${registered.length} tools`);
+// 0.8 on-chain limits: with the flag on, every registered tool is in a profile; the two extra tools exist only then
+const OLENV = { LEEWAY_ONCHAIN_LIMITS: 'spend-permissions' };
+const olCat = catalogue(OLENV);
+check('flag on: the catalogue is every registered tool (on-chain limit tools included)', same(olCat.all, registered) && same(olCat.profiles.full, registered), `${olCat.all.length} tools`);
+check('flag on: every registered tool is in at least one profile', registered.every((t) => Object.values(olCat.profiles).some((p) => p.includes(t))));
+check('flag off: no profile holds an on-chain limit tool', ONCHAIN_LIMIT_TOOLS.every((t) => !ALL_TOOLS.includes(t) && Object.values(PROFILES).every((p) => !p.includes(t))));
+check('flag on: onchain_limits (read-only) in every profile; the kill switch (signs) in payments and full only', ['readonly', 'payments', 'full'].every((p) => olCat.profiles[p].includes('onchain_limits')) && !olCat.profiles.readonly.includes('revoke_onchain_permission') && ['payments', 'full'].every((p) => olCat.profiles[p].includes('revoke_onchain_permission')));
+check('flag on: readonly still exposes no tool that can sign', !resolveTools({ ...OLENV, LEEWAY_PROFILE: 'readonly' }).tools.some((t) => [...SIGNERS, 'revoke_onchain_permission'].includes(t)));
+const olOff = resolveTools({ LEEWAY_TOOLS: 'get_price,onchain_limits' });
+check('flag off: LEEWAY_TOOLS naming an on-chain limit tool fails closed, naming the flag', olOff.tools.length === 0 && /only with LEEWAY_ONCHAIN_LIMITS/.test(olOff.errors.join()), olOff.errors.join(' | '));
+check('flag on: LEEWAY_TOOLS accepts the on-chain limit tools', same(resolveTools({ ...OLENV, LEEWAY_TOOLS: 'onchain_limits,revoke_onchain_permission' }).tools, ONCHAIN_LIMIT_TOOLS));
 const ro = resolveTools({ LEEWAY_PROFILE: 'readonly' });
 check('readonly = the 13 read-only + 4 equity tools', ro.tools.length === 17 && same(ro.tools, [...READ_TOOLS, ...EQUITY_TOOLS]) && !ro.errors.length, `${ro.tools.length}`);
 check('readonly exposes no tool that can sign', !ro.tools.some((t) => SIGNERS.includes(t)));
