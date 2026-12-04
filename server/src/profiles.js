@@ -1,0 +1,61 @@
+// Tool profiles: expose only the tools a deployment needs. Every tool an agent can see is context it
+// spends and attack surface it carries (OWASP MCP Top 10: excessive tool exposure), so a first install
+// should start with `readonly`.
+//
+//   LEEWAY_PROFILE=readonly   the 17 read-only tools: market, risk, simulation, policy, sessions, equity reads
+//   LEEWAY_PROFILE=payments   readonly + x402_pay, wallet_info and approval / grant status
+//   LEEWAY_PROFILE=full       all 26 tools (the default, for compatibility)
+//   LEEWAY_TOOLS=a,b,c        an explicit list of tool names; replaces the profile
+//
+// An unknown profile or tool name is a configuration error: the server refuses to start (fail closed),
+// it never falls back to exposing everything. Profiles only hide tools: the policy engine, strict
+// contract calls, owner key and velocity limits apply exactly as before to whatever stays visible.
+import { configErrors } from './config.js';
+
+/**
+ * Read-only market, risk, simulation and policy tools (README "Read-only (13)"). `list_sessions` only reads
+ * budget sessions: no tool can create, extend or end one (that takes the owner, through the CLI or
+ * Telegram), so it belongs here and is visible in every profile. A future tool that creates or ends a
+ * session goes in SESSION_WRITE_TOOLS instead: only in profiles that may pay (payments, full), never readonly.
+ */
+export const READ_TOOLS = ['get_price', 'trending_tokens', 'get_gas', 'get_balance', 'scan_token', 'swap_quote', 'simulate_tx', 'check_address', 'policy_check', 'x402_quote', 'spending_report', 'list_sessions', 'verify_ledger'];
+/** Equity Rails, all read-only. */
+export const EQUITY_TOOLS = ['get_equity_quote', 'parity_check', 'market_hours', 'equity_policy_check'];
+/** Execution and approvals: the only tools that can sign, plus approval / grant / wallet status. */
+export const EXECUTION_TOOLS = ['wallet_info', 'send_transaction', 'execute_swap', 'x402_pay', 'list_allowances', 'revoke_allowance', 'approval_status', 'list_approvals', 'list_grants'];
+/** Tools that create or end a budget session (none today: sessions are started and ended by the owner only). */
+export const SESSION_WRITE_TOOLS = [];
+export const ALL_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS];
+
+export const PROFILES = {
+  readonly: [...READ_TOOLS, ...EQUITY_TOOLS],
+  payments: [...READ_TOOLS, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS],
+  full: ALL_TOOLS,
+};
+export const DEFAULT_PROFILE = 'full';
+
+/**
+ * Resolves the visible tool set from the environment. Never throws: errors are returned, and the
+ * tool set is empty when there is any error (fail closed).
+ * @returns {{profile: string, source: string, tools: string[], errors: string[]}}
+ */
+export function resolveTools(env = process.env) {
+  const rawTools = String(env.LEEWAY_TOOLS ?? '').trim();
+  const rawProfile = String(env.LEEWAY_PROFILE ?? '').trim().toLowerCase();
+  const errors = [];
+  if (rawProfile && !PROFILES[rawProfile]) errors.push(`LEEWAY_PROFILE="${env.LEEWAY_PROFILE}" is invalid: expected ${Object.keys(PROFILES).join(', ')}`);
+  if (rawTools) {
+    const names = rawTools.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
+    const unknown = names.filter((n) => !ALL_TOOLS.includes(n));
+    if (unknown.length) errors.push(`LEEWAY_TOOLS has unknown tool name${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')} (valid: ${ALL_TOOLS.join(', ')})`);
+    if (!names.length) errors.push('LEEWAY_TOOLS is set but lists no tool');
+    const tools = errors.length ? [] : ALL_TOOLS.filter((n) => names.includes(n));
+    return { profile: 'custom', source: 'LEEWAY_TOOLS', tools, errors };
+  }
+  const profile = rawProfile || DEFAULT_PROFILE;
+  return { profile, source: rawProfile ? 'LEEWAY_PROFILE' : 'default', tools: errors.length ? [] : [...PROFILES[profile]], errors };
+}
+
+/** The tool set of this process, read once at start (after the config file was applied by index.js). */
+export const activeTools = resolveTools();
+configErrors.push(...activeTools.errors);

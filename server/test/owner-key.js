@@ -95,7 +95,9 @@ srv.kill();
 
 /* ---------- doctor ---------- */
 const doc = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...process.env }, encoding: 'utf8', timeout: 60000 });
-check('doctor: owner key reported', /✓ owner key/.test(doc.stdout));
+check('doctor: owner key from the key file only is reported with a warning to pin it in the environment', /! owner key\s+on, but not pinned/.test(doc.stdout));
+const docPinned = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...process.env, LEEWAY_OWNER_PUBKEY: publicKey }, encoding: 'utf8', timeout: 60000 });
+check('doctor: owner key pinned by LEEWAY_OWNER_PUBKEY is reported ✓', /✓ owner key/.test(docPinned.stdout));
 const docNo = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...process.env, LEEWAY_OWNER_KEY_FILE: path.join(dir, 'missing.json') }, encoding: 'utf8', timeout: 60000 });
 check('doctor: no owner key is a loud warning with a fix', /! owner key +NONE/.test(docNo.stdout) && /owner-key init/.test(docNo.stdout));
 check('doctor: state files writable by this user are flagged', /! state files/.test(docNo.stdout) && /separate OS user/.test(docNo.stdout));

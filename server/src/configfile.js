@@ -1,0 +1,286 @@
+// Config file: ~/.leeway-mcp/config.env, written by `leeway-mcp init`. Plain KEY=VALUE lines, # comments.
+//
+// The file is usually owned by the same OS user the agent runs as, so an agent with a shell can edit it.
+// It is therefore UNTRUSTED by default and can only make Leeway stricter:
+//   - trust anchors never come from it: LEEWAY_OWNER_PUBKEY / LEEWAY_OWNER_KEY_FILE there stop the server
+//   - related keys follow the environment as a group: if the environment sets any key of a group
+//     (profile / tool list, ledger and state paths, agent key, Telegram), the file's keys of that group
+//     are ignored, so the file cannot add LEEWAY_TOOLS next to an env LEEWAY_PROFILE, for example
+//   - numeric limits (session duration and daily session cap included) become min(environment or default, file); REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
+//     EQ_MARKET_HOURS_ONLY can only be turned on, EXECUTION only off; execution chains and the contract
+//     allowlist are intersected with the environment (or default), the denylist is a union, counterparty
+//     budgets take the lower value per name; a profile or merchant allowlist (narrowing by nature) fills in
+//   - everything else (approval channels, tokens, bind host, webhooks, state and key paths, bundler
+//     URLs, unknown keys) is ignored and reported by `doctor`
+// A TRUSTED file may also widen and set those keys (env still wins). Trusted means, on POSIX only: owned
+// by root while the server runs as another user, not group/other-writable, every parent directory owned by
+// root and not group/other-writable. On Windows the file is never trusted.
+//
+// Reading (POSIX): opened with O_NOFOLLOW, checked with fstat on the descriptor (regular file, owner is us
+// or root, no group/other write bits, parent directory not group/other-writable, at most 64 KB) and read
+// from that descriptor. Any other key than LEEWAY_*, a malformed line, a duplicate key, an unclosed quote
+// or a control character is a configuration error and the server refuses to start.
+// LEEWAY_CONFIG points at another file; LEEWAY_CONFIG=none disables the file.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+export const DEFAULT_CONFIG_FILE = path.join(os.homedir(), '.leeway-mcp', 'config.env');
+export const MAX_CONFIG_BYTES = 64 * 1024;
+const KEY = /^LEEWAY_[A-Z0-9_]+$/;
+const CTRL = /[\u0000-\u0008\u000a-\u001f\u007f\u2028\u2029]/;
+const FORBIDDEN = {
+  LEEWAY_CONFIG: 'the config file cannot redirect itself',
+  LEEWAY_OWNER_PUBKEY: 'the owner key pin is a trust anchor: set it in the MCP client config env',
+  LEEWAY_OWNER_KEY_FILE: 'the owner key file is a trust anchor: set it in the MCP client config env',
+};
+export const KEY_GROUPS = [
+  ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
+  ['LEEWAY_OWNER_PUBKEY', 'LEEWAY_OWNER_KEY_FILE'],
+  ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG', 'LEEWAY_GRANTS', 'LEEWAY_APPROVALS', 'LEEWAY_SESSIONS'],
+  ['LEEWAY_AGENT_KEY', 'LEEWAY_AGENT_KEY_FILE'],
+  ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID'],
+];
+// numeric settings where a lower value is stricter, with their defaults (null: the effective daily limit)
+const NUM = {
+  LEEWAY_DAILY_LIMIT_USD: 50, LEEWAY_PER_TX_LIMIT_USD: 25, LEEWAY_HARD_CAP_USD: 500, LEEWAY_MICRO_ALLOWANCE_USD: 1,
+  LEEWAY_MAX_TX_PER_HOUR: 20, LEEWAY_MAX_MICRO_PER_HOUR: 10, LEEWAY_GRANT_MAX_HOURS: 24, LEEWAY_GRANT_MAX_USD: null,
+  LEEWAY_APPROVAL_TTL_MIN: 15, LEEWAY_APPROVAL_USE_MIN: 15, LEEWAY_EQ_MAX_TRADE_USD: 100, LEEWAY_EQ_MAX_POSITION_USD: 500,
+  LEEWAY_EQ_PARITY_BAND_PCT: 0.5, LEEWAY_EQ_FEED_MAX_AGE_S: Infinity,
+  // budget sessions widen what passes without a prompt, so an untrusted file may only lower them
+  LEEWAY_SESSION_MAX_HOURS: 24, LEEWAY_SESSION_DAILY_CAP_USD: null, LEEWAY_TELEGRAM_SESSION_USD: 2, LEEWAY_TELEGRAM_SESSION_HOURS: 4,
+};
+// LEEWAY_SESSION_HTTP_LOOPBACK (plain-http sessions) and LEEWAY_SESSION_TEMPLATES (preset budgets) only widen:
+// they fall through to "ignored" below, so only the client config env or a trusted file can set them
+const OFF_WORDS = ['off', 'false', '0', 'no'];
+const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true' };
+const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST']; // unset = widest, so any value narrows
+const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
+
+const isSet = (env, k) => env[k] != null && String(env[k]).trim() !== '';
+const items = (v) => String(v ?? '').split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+/** Path of the config file for this environment, or null when disabled (LEEWAY_CONFIG=none). */
+export function configFilePath(env = process.env) {
+  const v = String(env.LEEWAY_CONFIG ?? '').trim();
+  if (['none', 'off'].includes(v.toLowerCase())) return null;
+  return v || DEFAULT_CONFIG_FILE;
+}
+
+/** True when `file` lies inside `home` (case-insensitive on Windows). */
+export function insideProfile(file, home = os.homedir(), platform = process.platform) {
+  const P = platform === 'win32' ? path.win32 : path.posix;
+  const norm = (s) => (platform === 'win32' ? P.resolve(s).toLowerCase() : P.resolve(s));
+  const rel = P.relative(norm(home), norm(file));
+  return Boolean(rel) && !rel.startsWith('..') && !P.isAbsolute(rel);
+}
+
+/** Parses config.env text. @returns {{values: Record<string,string>, errors: string[]}} */
+export function parseConfig(text, file = 'config.env') {
+  const values = {}, errors = [];
+  const s = String(text);
+  if (Buffer.byteLength(s) > MAX_CONFIG_BYTES) return { values: {}, errors: [`${file} is larger than 64 KB`] };
+  s.replace(/^﻿/, '').split('\n').forEach((raw, i) => {
+    const at = `${file}:${i + 1}`;
+    const line = raw.replace(/\r$/, '');
+    // control characters (anything but tab), a lone CR, Unicode line separators: never part of a value
+    if (CTRL.test(line)) { errors.push(`${at} contains a control character`); return; }
+    const t = line.trim();
+    if (!t || t.startsWith('#')) return;
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(t);
+    if (!m) { errors.push(`${at} is not KEY=VALUE`); return; }
+    const [, key, rest] = m;
+    if (!KEY.test(key)) { errors.push(`${at}: ${key} is not allowed in the config file (only LEEWAY_* settings)`); return; }
+    let v;
+    const q = rest[0];
+    if (q === '"' || q === "'") {
+      const end = rest.indexOf(q, 1);
+      if (end < 0) { errors.push(`${at}: unclosed ${q} quote`); return; }
+      const after = rest.slice(end + 1).trim();
+      if (after && !after.startsWith('#')) { errors.push(`${at}: unexpected text after the closing quote`); return; }
+      v = rest.slice(1, end);
+    } else v = rest.replace(/\s+#.*$/, '').trim();
+    if (key in values) { errors.push(`${at}: duplicate key ${key}`); return; }
+    values[key] = v;
+  });
+  return { values, errors };
+}
+
+/**
+ * Merges parsed file values into `env` (mutates it), with the group, trust-anchor and tighten-only rules.
+ * @returns {{applied: string[], tightened: string[], overridden: string[], ignored: {key: string, why: string}[], errors: string[]}}
+ */
+export function mergeConfig(env, values, { trusted = false } = {}) {
+  const st = { applied: [], tightened: [], overridden: [], ignored: [], errors: [] };
+  const set = (k, v, how = 'applied') => { env[k] = String(v); st[how].push(k); };
+  const ignore = (k, why) => st.ignored.push({ key: k, why });
+  // the daily limit first: defaults that follow it (grant and session caps) then see the tightened value
+  const keys = Object.keys(values).sort((x, y) => (y === 'LEEWAY_DAILY_LIMIT_USD') - (x === 'LEEWAY_DAILY_LIMIT_USD'));
+  for (const k of keys) if (FORBIDDEN[k]) st.errors.push(`${k} is not allowed in the config file: ${FORBIDDEN[k]}`);
+  if (st.errors.length) return st;
+  const grouped = new Set();
+  for (const g of KEY_GROUPS) if (g.some((k) => isSet(env, k))) for (const k of g) if (k in values) { grouped.add(k); st.overridden.push(k); }
+  for (const k of keys) {
+    if (grouped.has(k)) continue;
+    const fv = String(values[k]).trim();
+    const how = isSet(env, k) ? 'tightened' : 'applied';
+    if (trusted) { if (isSet(env, k)) st.overridden.push(k); else set(k, fv); continue; }
+    if (k in NUM) {
+      if (!NUM_RE.test(fv)) { st.errors.push(`${k}="${values[k]}" in the config file is not a valid number`); continue; }
+      const daily = String(env.LEEWAY_DAILY_LIMIT_USD ?? '').trim();
+      const def = NUM[k] ?? (NUM_RE.test(daily) ? Number(daily) : NUM.LEEWAY_DAILY_LIMIT_USD);
+      const envV = isSet(env, k) ? String(env[k]).trim() : null;
+      if (envV != null && !NUM_RE.test(envV)) { st.overridden.push(k); continue; } // an invalid env value stops the server anyway
+      const cur = envV != null ? Number(envV) : def;
+      const n = Number(fv);
+      if (n < cur) set(k, fv, how);
+      else if (envV != null) { st.overridden.push(k); if (n > cur) ignore(k, `above ${cur}: an untrusted config file cannot raise a limit`); }
+      else { set(k, String(cur)); if (n > cur) ignore(k, `above the default ${cur}: an untrusted config file cannot raise a limit`); }
+    } else if (k in ON_ONLY) {
+      const word = fv.toLowerCase();
+      if (OFF_WORDS.includes(word)) { ignore(k, 'an untrusted config file cannot turn this protection off'); continue; }
+      // an unrecognised STRICT value is passed on, so contracts.js reports it and the server refuses to start
+      set(k, k === 'LEEWAY_STRICT_CONTRACT_CALLS' && !['on', 'true', '1', 'yes'].includes(word) ? fv : ON_ONLY[k], how);
+    } else if (k === 'LEEWAY_EXECUTION') {
+      if (OFF_WORDS.includes(fv.toLowerCase())) set(k, 'off', how);
+      else ignore(k, 'an untrusted config file can only turn execution off');
+    } else if (k === 'LEEWAY_EXECUTION_CHAINS') {
+      const cur = items(isSet(env, k) ? env[k] : 'base-sepolia');
+      set(k, items(fv).filter((c) => cur.includes(c)).join(','), how);
+    } else if (k === 'LEEWAY_CONTRACT_ALLOWLIST') {
+      if (!isSet(env, k)) { ignore(k, 'an untrusted config file cannot allowlist contracts: set it in the client config env'); continue; }
+      const cur = items(env[k]);
+      set(k, items(fv).filter((c) => cur.includes(c)).join(','), how);
+    } else if (k === 'LEEWAY_DENYLIST') {
+      set(k, [...new Set([...items(env[k]), ...items(fv)])].join(','), how);
+    } else if (k === 'LEEWAY_COUNTERPARTY_LIMITS') {
+      const budgets = new Map();
+      const add = (s, fromFile) => {
+        for (const part of String(s ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
+          const i = part.lastIndexOf('='), name = part.slice(0, i).trim().toLowerCase(), n = Number(part.slice(i + 1));
+          if (i <= 0 || !NUM_RE.test(part.slice(i + 1).trim())) { if (fromFile) st.errors.push(`LEEWAY_COUNTERPARTY_LIMITS entry "${part}" in the config file is invalid`); continue; }
+          budgets.set(name, budgets.has(name) ? Math.min(budgets.get(name), n) : n);
+        }
+      };
+      add(env[k], false); add(fv, true);
+      set(k, [...budgets].map(([a, b]) => `${a}=${b}`).join(','), how);
+    } else if (FILL.includes(k)) {
+      if (isSet(env, k)) st.overridden.push(k); else set(k, fv);
+    } else ignore(k, 'only the client config env or a trusted (root-owned, POSIX) config file can set this');
+  }
+  return st;
+}
+
+/** Reads the config file with the checks above. @returns {{exists, text, trusted, mode, errors, warnings}} */
+export function readConfigFile(file, { platform = process.platform, home = os.homedir() } = {}) {
+  const r = { exists: false, text: null, trusted: false, mode: null, errors: [], warnings: [] };
+  if (platform === 'win32') {
+    let lst;
+    try { lst = fs.lstatSync(file); } catch (e) { if (e.code !== 'ENOENT') { r.exists = true; r.errors.push(`${file} could not be read: ${e.message}`); } return r; }
+    r.exists = true;
+    r.mode = lst.mode & 0o777;
+    if (lst.isSymbolicLink()) r.errors.push(`${file} is a symlink: refusing to follow it`);
+    else if (!lst.isFile()) r.errors.push(`${file} is not a regular file`);
+    else if (lst.size > MAX_CONFIG_BYTES) r.errors.push(`${file} is larger than 64 KB`);
+    if (r.errors.length) return r;
+    if (!insideProfile(file, home, platform)) r.warnings.push(`${file} is outside your user profile: other accounts may be able to edit it (an untrusted file can only tighten settings)`);
+    const buf = fs.readFileSync(file);
+    if (buf.length > MAX_CONFIG_BYTES) { r.errors.push(`${file} is larger than 64 KB`); return r; }
+    r.text = buf.toString('utf8');
+    return r; // never trusted on Windows
+  }
+  let fd;
+  try { fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)); }
+  catch (e) {
+    if (e.code === 'ENOENT') return r;
+    r.exists = true;
+    r.errors.push(e.code === 'ELOOP' ? `${file} is a symlink: refusing to follow it` : `${file} could not be read: ${e.message}`);
+    return r;
+  }
+  r.exists = true;
+  try {
+    const st = fs.fstatSync(fd);
+    r.mode = st.mode & 0o777;
+    const me = process.getuid?.() ?? -1;
+    if (!st.isFile()) r.errors.push(`${file} is not a regular file`);
+    else if (st.uid !== me && st.uid !== 0) r.errors.push(`${file} is owned by another user (uid ${st.uid})`);
+    else if (st.mode & 0o022) r.errors.push(`${file} is writable by other users (mode ${r.mode.toString(8)}): run chmod 600 ${file}`);
+    else if (st.size > MAX_CONFIG_BYTES) r.errors.push(`${file} is larger than 64 KB`);
+    if (r.errors.length) return r;
+    const dir = path.dirname(path.resolve(file));
+    if (fs.statSync(dir).mode & 0o022) { r.errors.push(`${dir}: the directory holding the config file is writable by other users: run chmod 700 on it`); return r; }
+    r.trusted = st.uid === 0 && me !== 0 && parentsTrusted(dir);
+    const buf = Buffer.alloc(Math.min(st.size, MAX_CONFIG_BYTES) + 1);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    if (n > MAX_CONFIG_BYTES) { r.errors.push(`${file} is larger than 64 KB`); return r; }
+    r.text = buf.subarray(0, n).toString('utf8');
+    return r;
+  } finally { fs.closeSync(fd); }
+}
+
+function parentsTrusted(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    try { const s = fs.lstatSync(d); if (s.isSymbolicLink() || s.uid !== 0 || s.mode & 0o022) return false; } catch { return false; }
+    if (path.dirname(d) === d) return true;
+  }
+}
+
+/**
+ * Reads the config file and merges it into `env`.
+ * @returns {{file, exists, trusted, mode, applied, tightened, overridden, ignored, errors, warnings}}
+ */
+export function applyConfigFile(env = process.env, { file = configFilePath(env), platform = process.platform } = {}) {
+  const status = { file, exists: false, trusted: false, mode: null, applied: [], tightened: [], overridden: [], ignored: [], errors: [], warnings: [] };
+  if (!file) return status;
+  const r = readConfigFile(file, { platform });
+  Object.assign(status, { exists: r.exists, trusted: r.trusted, mode: r.mode, errors: r.errors, warnings: r.warnings });
+  if (r.errors.length || r.text == null) return status;
+  const { values, errors } = parseConfig(r.text, file);
+  if (errors.length) { status.errors.push(...errors); return status; } // a half-applied file is worse than none
+  const m = mergeConfig(env, values, { trusted: r.trusted });
+  if (m.errors.length) { status.errors.push(...m.errors); return status; }
+  return Object.assign(status, { applied: m.applied, tightened: m.tightened, overridden: m.overridden, ignored: m.ignored });
+}
+
+/** Splits settings into what an untrusted file applies unchanged (on a default environment) and what belongs in the client env. */
+export function splitForUntrustedFile(values) {
+  const file = {}, env = {};
+  for (const [k, v] of Object.entries(values)) {
+    if (v == null || v === '') continue;
+    const e = {};
+    const m = mergeConfig(e, { [k]: String(v) });
+    if (!m.errors.length && !m.ignored.length && e[k] === String(v)) file[k] = String(v); else env[k] = String(v);
+  }
+  return { file, env };
+}
+
+/** Set by load-config.js when the entry point applied the file; null in library use. */
+export const loaded = { status: null };
+
+/** Serialises settings as config.env text. Throws on a value that cannot be written back unchanged. */
+export function formatConfig(values, header = []) {
+  const quote = (k, v) => {
+    const s = String(v);
+    if (CTRL.test(s)) throw new Error(`${k}: control characters (newline, CR, ...) cannot be written to the config file`);
+    if (/^[^\s"'#]*$/.test(s)) return s;
+    if (!s.includes('"')) return `"${s}"`;
+    if (!s.includes("'")) return `'${s}'`;
+    throw new Error(`${k}: a value with both quote kinds cannot be written to the config file`);
+  };
+  return [...header.map((h) => `# ${h}`), ...Object.entries(values).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}=${quote(k, v)}`), ''].join('\n');
+}
+
+/** Writes the config file atomically (temp file opened wx 0600, fsync, rename); directory 700 where supported. */
+export function writeConfigFile(file, text) {
+  const d = path.dirname(path.resolve(file));
+  fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(d, 0o700); } catch { /* Windows: ACLs, not modes */ }
+  const tmp = path.join(d, `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+  const fd = fs.openSync(tmp, 'wx', 0o600);
+  try { fs.writeSync(fd, text); fs.fsyncSync(fd); fs.closeSync(fd); }
+  catch (e) { try { fs.closeSync(fd); } catch { /* closed */ } fs.rmSync(tmp, { force: true }); throw e; }
+  try { fs.renameSync(tmp, file); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+  try { fs.chmodSync(file, 0o600); } catch { /* Windows */ }
+  return file;
+}

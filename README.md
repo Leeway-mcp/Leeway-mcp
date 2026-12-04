@@ -56,22 +56,52 @@ AI agents are turning into economic actors. They buy data, call paid APIs and so
 
 ## Install
 
-One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts **read-only** (`LEEWAY_EXECUTION=off`, $50/day and $25/tx limits ready for when you turn signing on).
+One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts with the **`readonly` profile** (`LEEWAY_PROFILE=readonly`: the 17 read-only tools, none can sign; `LEEWAY_EXECUTION=off`; $50/day and $25/tx limits ready for when you turn signing on). Widen it later with a [profile](#tool-profiles) or the [setup wizard](#setup-wizard).
 
 <p>
-  <a href="https://cursor.com/install-mcp?name=leeway&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9FWEVDVVRJT04iOiJvZmYiLCJMRUVXQVlfREFJTFlfTElNSVRfVVNEIjoiNTAiLCJMRUVXQVlfUEVSX1RYX0xJTUlUX1VTRCI6IjI1In19"><img src=".github/assets/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" height="32" /></a>
-  <a href="https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code-Install_Leeway-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code" height="32" /></a>
-  <a href="https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code_Insiders-Install_Leeway-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code Insiders" height="32" /></a>
+  <a href="https://cursor.com/install-mcp?name=leeway&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9QUk9GSUxFIjoicmVhZG9ubHkiLCJMRUVXQVlfRVhFQ1VUSU9OIjoib2ZmIiwiTEVFV0FZX0RBSUxZX0xJTUlUX1VTRCI6IjUwIiwiTEVFV0FZX1BFUl9UWF9MSU1JVF9VU0QiOiIyNSJ9fQ=="><img src=".github/assets/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" height="32" /></a>
+  <a href="https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_PROFILE%2522%253A%2522readonly%2522%252C%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code-Install_Leeway-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code" height="32" /></a>
+  <a href="https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_PROFILE%2522%253A%2522readonly%2522%252C%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code_Insiders-Install_Leeway-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code Insiders" height="32" /></a>
 </p>
 
 **Claude Code**
 
 ```bash
-claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
-# read-only: claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
+claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
 ```
 
 **Claude Desktop**: a one-click `leeway.mcpb` bundle (double-click to install, limits and Telegram in a settings form) is coming with the next release. Until then, use the `claude_desktop_config.json` block below with `"command": "npx", "args": ["-y", "leeway-mcp"]`.
+
+## Tool profiles
+
+_New in the next release._ Every tool an agent can see costs context and is attack surface ([OWASP MCP Top 10](https://owasp.org/www-project-mcp-top-10/): excessive tool exposure). `LEEWAY_PROFILE` limits what the server lists; a hidden tool cannot be listed or called. **Start with `readonly`.**
+
+| `LEEWAY_PROFILE` | Tools | What the agent can do |
+|---|---|---|
+| `readonly` | 17 | The 13 read-only tools plus the 4 equity tools. Nothing can sign. Used by the one-click installs |
+| `payments` | 22 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`. Pays x402 merchants within policy; cannot send, swap or revoke |
+| `full` (default) | 26 | Everything, as before profiles existed |
+
+`LEEWAY_TOOLS=get_price,scan_token,simulate_tx` exposes an explicit list instead (it replaces the profile). An unknown profile or tool name stops the server with a message naming it: it never falls back to all tools. Profiles only hide tools; limits, strict contract calls, the owner key and velocity limits apply as before. `doctor` shows the active profile.
+
+## Setup wizard
+
+_New in the next release._
+
+```bash
+npx -y leeway-mcp init     # interactive
+```
+
+It asks for the profile, the network (Base Sepolia testnet by default), daily / per-tx / hard-cap limits, Telegram approvals (the bot token is read hidden and never printed back; optional test message), an owner key (runs `owner-key init`, or shows the SHA-256 fingerprint of the existing one to compare with `leeway-mcp owner-key show`) and, for `full`, strict contract calls and a contract allowlist. It writes `~/.leeway-mcp/config.env` atomically (mode 600 where supported) and prints the config for Claude Desktop, Claude Code, Cursor and VS Code. The owner key pin, Telegram (with a placeholder for the token, which is never written or printed) and every choice that loosens a default go into the client config's `env`, not into the file.
+
+**The config file is untrusted: it can only tighten.** It is usually owned by the user the agent runs as, so an agent with a shell could edit it. Therefore:
+- `LEEWAY_OWNER_PUBKEY` / `LEEWAY_OWNER_KEY_FILE` in it stop the server: trust anchors live in the client config env only.
+- Related keys follow the environment as a group (profile / tool list, state paths, agent key, Telegram): if the environment sets one, the file's keys of that group are ignored.
+- Limits become min(environment or default, file); the approval requirement, strict contract calls and market-hours-only can only be turned on, execution only off; execution chains and the contract allowlist are intersected, the denylist is a union.
+- Approval channels, tokens, webhooks, the HTTP bind host, state and key paths and bundler URLs are ignored (`doctor` lists them). Only a root-owned file on Linux / macOS (server running as another user, parent directories root-owned and not group/other-writable) may widen; on Windows the file is never trusted.
+- Only `LEEWAY_*` keys. An unknown key, duplicate key, malformed line, unclosed quote, control character, file over 64 KB, symlink or (POSIX) a file or directory other users can write stops the server. `LEEWAY_CONFIG=<file>` uses another file, `LEEWAY_CONFIG=none` ignores it.
+
+Refusing to run without a terminal keeps the wizard out of scripts and logs; it is not a security boundary (an agent with a shell can fake a terminal). The protection is where the settings land.
 
 ## Quick start (from source)
 
@@ -172,7 +202,7 @@ node server/src/index.js session templates                                      
 ## Tools
 
 <details>
-<summary><b>Read-only (12)</b>: market, risk, simulation, policy</summary>
+<summary><b>Read-only (13)</b>: market, risk, simulation, policy, sessions</summary>
 
 | Tool | What it does |
 |---|---|
@@ -187,6 +217,7 @@ node server/src/index.js session templates                                      
 | `policy_check` | Would this spend be allowed? Decision, reasons, remaining budget, counterparty, last-hour counts and the grant that covers it, if any |
 | `x402_quote` | Payment options of an HTTP 402 resource (x402 v1 body or v2 `PAYMENT-REQUIRED` header), with the policy decision. Never pays |
 | `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active spend grants and budget sessions, active limits |
+| `list_sessions` | x402 budget sessions the owner started: merchants, budget used and left, per-payment cap, payments, expiry, plus the templates. Read-only: the agent cannot start, extend or end a session |
 | `verify_ledger` | Recomputes the ledger's hash chain; reports the first edited, removed or inserted entry |
 </details>
 
@@ -217,7 +248,6 @@ node server/src/index.js session templates                                      
 | `approval_status` | Pending, approved, denied or expired |
 | `list_approvals` | Recent approval requests |
 | `list_grants` | Spend grants the owner created: active and recently expired, with scope, spent and remaining USD. Read-only: the agent cannot create or extend a grant |
-| `list_sessions` | x402 budget sessions the owner started: merchants, budget used and left, per-payment cap, payments, expiry, plus the templates. Read-only: the agent cannot start, extend or end a session |
 </details>
 
 Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia. Data: PublicNode RPC (Robinhood's own public RPC for Robinhood Chain), GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
@@ -228,6 +258,8 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robin
 
 ```bash
 node server/src/index.js doctor
+#   ✓ config file          ~/.leeway-mcp/config.env · untrusted: can only tighten · 5 settings applied
+#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 17 tools · read-only: no tool can sign
 #   ✓ policy limits        daily $50.00 · per-tx $25.00 · hard cap $500.00 · micro $1.00
 #   ✓ execution            base-sepolia (testnet only)
 #   ✓ rpc base-sepolia     chainId 84532 · 210 ms

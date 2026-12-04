@@ -11,6 +11,7 @@ import { listAllowances, revokeAllowance } from './allowances.js';
 import { contractCallCheck } from './contracts.js';
 import { telegramEnabled } from './telegram.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
+import { activeTools } from './profiles.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide
 export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck };
@@ -26,8 +27,15 @@ const READ = { readOnlyHint: true, openWorldHint: true };
 
 const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether', tao: 'bittensor', fet: 'fetch-ai', render: 'render-token', near: 'near', virtual: 'virtual-protocol', avax: 'avalanche-2', pol: 'polygon-ecosystem-token', arb: 'arbitrum', op: 'optimism', link: 'chainlink', doge: 'dogecoin' };
 
-export function createServer() {
+/**
+ * @param {{tools?: string[]}} [opts] tool names to expose (default: the active profile, profiles.js).
+ *   A tool outside the set is never registered, so the client cannot list or call it.
+ */
+export function createServer({ tools = activeTools.tools } = {}) {
   const server = new McpServer({ name: 'leeway-mcp', version: '0.7.4' });
+  const visible = new Set(tools);
+  const register = server.registerTool.bind(server);
+  server.registerTool = (name, ...rest) => (visible.has(name) ? register(name, ...rest) : undefined);
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
     title: 'Get token prices',

@@ -32,6 +32,10 @@ function loadPublic() {
 }
 let pub = loadPublic(); // pinned at start: a key created or swapped later takes effect only after a restart
 
+/** SHA-256 of the SPKI DER of a base64 public key, as colon-separated hex: compare it out of band. */
+export const ownerKeyFingerprint = (b64) => crypto.createHash('sha256').update(Buffer.from(String(b64).trim(), 'base64')).digest('hex').toUpperCase().match(/../g).join(':');
+/** Where the pinned key came from: the environment pin or the key file path. */
+export const ownerKeySource = () => (env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY (environment)' : ownerKeyFile);
 /** True when decisions must be signed. */
 export const ownerKeyConfigured = () => Boolean(pub);
 /** Base64 SPKI of the pinned owner public key, or null. */
@@ -56,6 +60,17 @@ export function initOwnerKey(passphrase, file = ownerKeyFile) {
   fs.writeFileSync(file, JSON.stringify(out, null, 2), { mode: 0o600 });
   if (file === ownerKeyFile && !env.LEEWAY_OWNER_PUBKEY) pub = loadPublic();
   return { file, publicKey: out.publicKey };
+}
+
+/**
+ * The `leeway-mcp owner-key init` flow: asks for a new passphrase twice on the terminal and creates the
+ * key. Used by the CLI command and by the `init` wizard. `prompt` is injectable for tests.
+ */
+export async function initOwnerKeyInteractive(prompt = promptPassphrase) {
+  if (ownerKeyConfigured()) throw new Error(`an owner key is already configured (${env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY' : ownerKeyFile})`);
+  const pass = await prompt('New owner passphrase (10+ chars): ');
+  if (pass !== await prompt('Repeat it: ')) throw new Error('the passphrases differ');
+  return initOwnerKey(pass);
 }
 
 /** Decrypts the owner private key. Throws on a wrong passphrase. */
