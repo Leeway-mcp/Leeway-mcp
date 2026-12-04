@@ -7,7 +7,9 @@ import { ownerKeyConfigured } from './owner.js';
 import { findTokenized, equityGuard } from './equities.js';
 import { createApproval, consume, checkApproval } from './approvals.js';
 import { telegramEnabled } from './telegram.js';
-import { notifyApproval, webhookEnabled } from './notify.js';
+import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
+import { decisionLinksEnabled } from './decisions.js';
+import { linkCanApprove } from './team.js';
 import { record, recordEvent, reserveSpend, releaseClaim, normCounterparty, sessionHostOf, urlKeyOf, policy as limits } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList } from './contracts.js';
@@ -55,13 +57,19 @@ function settle(results, calls, pulls) {
 // The simulation measures the balances of every address this host treats as account-like (#account entries, detected
 // account targets) and of every known token, whatever context the caller passed: enforced here, like contractCallCheck.
 const measuring = (ctx) => ({ ...ctx, accountTargets: hostAccountTargets, knownTokens: knownTokenList });
-export const howToApprove = (id) => [
+export const howToApprove = (id) => (!linkCanApprove() ? [
+  // team mode: one signed vote per approver until the quorum is met; a decision link (Slack, Discord, email) can only deny
+  `each approver runs \`npx leeway-mcp approve ${id} --as <approver>\` (their own key)`,
+  telegramEnabled ? 'or presses their own Approve button in the Telegram group' : null,
+  decisionLinksEnabled() && (slackEnabled() || discordEnabled() || emailEnabled()) ? 'the Slack / Discord / email links can only deny' : null,
+] : [
   telegramEnabled ? 'tap Approve in the Telegram message' : null,
+  decisionLinksEnabled() && (slackEnabled() || discordEnabled() || emailEnabled()) ? `open the decision link in the ${[slackEnabled() && 'Slack', discordEnabled() && 'Discord', emailEnabled() && 'email'].filter(Boolean).join(' / ')} message` : null,
   webhookEnabled() ? 'use the approval notification (webhook)' : null,
   `run \`npx leeway-mcp approve ${id}\``,
   // the admin endpoint exists only with an owner token, and cannot approve once an owner key is configured
   process.env.LEEWAY_ADMIN_TOKEN && !ownerKeyConfigured() ? 'or POST /approvals/' + id + '/approve on the admin endpoint' : null,
-].filter(Boolean).join(', ');
+]).filter(Boolean).join(', ');
 
 // Contracts that manage the agent's own account. A call to any of them can add an owner, swap the code,
 // re-enter the account with arbitrary calls or withdraw its gas deposit: a full takeover, and never
@@ -212,7 +220,9 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   // x402 only: sessionHost lets the owner start a budget session for this merchant from the approval (Telegram)
   const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable, sessionHost: kind === 'x402' ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
   recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, counterparty: policy.counterparty || '', expiresAt: a.expires_at });
-  const notified = await notifyApproval({ ...a, details });
+  // every channel names the agent that asked: the bound agent (multi-agent mode, agent_id), or the LEEWAY_AGENT_ID label
+  // of a single-agent server (agent_label: shown only, it binds nothing and no button or offer is computed from it)
+  const notified = await notifyApproval({ ...a, details, ...(a.agent_id == null && label && { agent_label: String(label) }) });
   if (next) return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, ...(mandateRefused.length && { mandate_refused: mandateRefused }), notified_via: notified, next: next(a.id) } };
   return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, ...(mandateRefused.length && { mandate_refused: mandateRefused }), notified_via: notified, next: `Ask the owner to approve (${howToApprove(a.id)}), then call this tool again with the same arguments and approval_id: "${a.id}". Do not retry without it.${repDown ? ' The reputation service was unavailable: alternatively retry in a minute without approval_id.' : ''}` } };
 }

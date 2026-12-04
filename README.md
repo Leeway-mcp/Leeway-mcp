@@ -179,6 +179,20 @@ LEEWAY_HTTP_TOKEN=<agent token, 16+ chars> LEEWAY_ADMIN_TOKEN=<owner token> \
 ```
 </details>
 
+<details>
+<summary><b>Docker</b> · isolated from the agent (unreleased: build from this checkout)</summary>
+
+```bash
+cd deploy/docker
+cp leeway.env.example leeway.env && chmod 600 leeway.env   # tokens, limits, owner public key
+docker compose build && docker compose up -d leeway       # HTTP on 127.0.0.1:3333, read-only, non-root
+docker compose run --rm leeway init-wallet
+docker compose --profile firewall up -d firewall            # optional: Leeway Firewall on 127.0.0.1:8545
+```
+
+Node.js 24 on Alpine pinned by digest, no package manager at run time, non-root (UID 65532), read-only root filesystem, all state in the `/data` volume, no secret in the image, health checked by `leeway-mcp doctor --health`. Stdio clients can start it with `docker run -i --rm`. No image is published on GHCR yet. Setup, client config and what it does not protect against: [docs/ISOLATION.md](docs/ISOLATION.md).
+</details>
+
 On npm: `npx -y leeway-mcp` ([npmjs.com/package/leeway-mcp](https://www.npmjs.com/package/leeway-mcp)).
 
 **Let the agent spend (testnet first):**
@@ -201,6 +215,15 @@ node server/src/index.js revoke-grant G3F9A1C
 ```
 
 Grants only lift approval prompts (per-tx limit, daily budget, owner approval, counterparty budget). They never override a deny (hard cap, denylist, flagged counterparty, allowlist miss), never waive a velocity limit and never cover tokenized-stock buys. x402 approvals offer a budget session instead of a grant (below); a grant for a host covers an x402 payment only over https, on the default port, without credentials in the URL. Swap grants made before 0.7.1 (plain `kyberswap`, every swap) no longer cover anything: they show as `unscoped` until they expire.
+
+**Approve from Slack, Discord or email** (unreleased). Besides Telegram, approval requests can go to Slack, Discord and email (all off until configured, same content as the Telegram message). Leeway usually runs on your own machine, so those channels decide through **decision links**: short-lived URLs to your Leeway decision endpoint, HMAC-bound to that request, its exact parameters and the agent that asked. Opening a link only shows the request; the confirmation page's form decides (CSRF-checked, same origin), with a code you type from the page or, with an owner key, your owner passphrase, so link previews and mail scanners cannot approve. A link works once and expires after 15 minutes at most. With team approvals a link can only deny: approvers approve with their own key (`approve <id> --as <approver>`) or their own Telegram button. Webhook URLs are SSRF-guarded (https, public hosts only). Setup, the Slack app steps and the security model: [docs/APPROVAL_CHANNELS.md](docs/APPROVAL_CHANNELS.md).
+
+```bash
+leeway-mcp decision-secret init                        # as the user that runs the server
+export LEEWAY_DECISION_BASE_URL=http://127.0.0.1:3334   # or https://… behind your TLS proxy
+export LEEWAY_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/…   # and/or Discord, SMTP
+leeway-mcp decisions                                    # serves /decide (leeway-mcp http serves it too)
+```
 
 ### x402 payments
 
@@ -350,7 +373,7 @@ node server/src/index.js doctor
 #   ✓ ledger               ~/.leeway-mcp/ledger.jsonl · 12 entries · chain intact · head 3f9a1c0e7b2d…
 ```
 
-It covers Node, every limit (velocity and counterparty budgets too), execution chains (with a warning when a mainnet is on), the wallet address (never the key), RPC reachability, the Telegram, webhook or CLI approval channel, ledger integrity and today's spend, the approvals store, and the HTTP bind. Tokens are masked to their first 4 characters.
+It covers Node, every limit (velocity and counterparty budgets too), execution chains (with a warning when a mainnet is on), the wallet address (never the key), RPC reachability, the Telegram, Slack, Discord, email, webhook or CLI approval channel (webhook URLs checked like the sender checks them), decision links (TLS, secret present, who can read it), ledger integrity and today's spend, the approvals store, and the HTTP bind. Tokens are masked to their first 4 characters.
 
 **Dashboard.** When `LEEWAY_ADMIN_TOKEN` is set, the HTTP transport also serves a read-only owner dashboard. It shows today's spend against the limit, per-counterparty budgets, last-hour velocity, 30 days of history, ledger integrity, pending and recent approvals, spend grants, budget sessions (budget used and left, expiry), the wallet and enabled chains. It refreshes every 10 s and has no buttons that change anything.
 
@@ -411,6 +434,7 @@ npx leeway-mcp verified verify statement.json --key <owner fingerprint> [--ledge
 - **Simulation before signature.** Unlimited approvals to wallets, `setApprovalForAll`, flagged counterparties and reverting transactions are blocked before signing. Any token allowance or NFT approval the agent would grant (ERC-20 `approve` / `increaseAllowance`, Permit2, ERC-721) needs a human whatever its size; only the exact approve step of a swap is exempt. Unpriced value fails closed to `needs_approval`.
 - **Approvals cannot be forged or replayed.** Bound to a hash of the exact parameters, single use; a request expires after 15 minutes and an approved one must be used within 15 minutes of the decision. The agent has no tool that approves. Over HTTP, the owner token must differ from the agent token.
 - **Owner key.** `leeway-mcp owner-key init` creates a passphrase-protected Ed25519 key. With it, approvals and grants count only when signed on a terminal with the passphrase or pressed in the Telegram owner chat, so an agent that can run the CLI or edit files as the same OS user cannot approve itself. It still could change the server's config: run the server as a separate OS user or in a container (see the [threat model](docs/THREAT_MODEL.md)).
+- **Isolation from the agent.** Limits hold against anything that talks to Leeway through MCP, not against a program running as the same OS user. Run the server where the agent's user cannot reach it: the Docker image (non-root, read-only root filesystem, state only in `/data`, the agent container gets only the agent token; unreleased), a dedicated user with the hardened systemd units, or another machine. Docker isolates only if the agent cannot use Docker. `doctor` reports the isolation signals it can detect. Guide: [docs/ISOLATION.md](docs/ISOLATION.md).
 - **Grants are owner-only.** Spend grants are created from Telegram (owner chat only) or the CLI, capped by `LEEWAY_GRANT_MAX_USD` and `LEEWAY_GRANT_MAX_HOURS`, and re-checked and reserved right before signing under the cross-process ledger lock, so two Leeway processes sharing a ledger cannot both spend the same room. The agent's only grant tool is read-only. Spends under a grant are recorded with the grant id in the hash-chained ledger.
 - **A ledger that goes backwards stops automatic spending.** Every ledger append moves a head marker (`ledger.head.json`) forward. When the ledger is shorter than the marker, differs at it, or is empty while grants, sessions, approvals or intent mandates that Leeway records in it (since 0.7.5) still exist, `doctor` shows ✗ ledger head with the case, no approval is used and no grant, session or intent mandate covers anything. Restore `ledger.jsonl` and `ledger.head.json` from a backup, or, if the change was yours, run `leeway-mcp ledger acknowledge-rewind` yourself in a terminal (with the owner passphrase when an owner key is set): it records a `rewind_acknowledged` entry and resets the marker. Restart the server afterwards. Upgrading from 0.7.4 does not trigger it: grants and approvals made by 0.7.4 carry no ledger entry and are not counted.
 - **Failed x402 payments still count.** Once the signed payment authorization has left the server, the merchant can settle it until it expires, whatever it answers. So an `x402_pay` that ends in `payment_failed` (an error status, a redirect, no answer) is recorded in the ledger as `unconfirmed` and counts against the daily limit, budgets and sessions like a payment that went through.
@@ -444,7 +468,13 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_ACCOUNT` | `eoa` | `smart`: ERC-4337 Coinbase Smart Wallet owned by the agent key |
 | `LEEWAY_BUNDLER_URL` / `LEEWAY_PAYMASTER_URL` | Pimlico public / (empty) | Bundler and paymaster for smart mode (`{chainId}` placeholder) |
 | `LEEWAY_TELEGRAM_BOT_TOKEN` / `LEEWAY_TELEGRAM_CHAT_ID` | (empty) | Telegram approvals with the simulation summary and Approve once / Approve + $X grant / Deny (x402: Approve + start a $X session instead of the grant); only that chat is accepted, and approve buttons are bound to the request they were sent for |
-| `LEEWAY_APPROVAL_WEBHOOK` / `LEEWAY_APPROVAL_WEBHOOK_SECRET` | (empty) | POST approvals anywhere (email via Zapier, Make, n8n), HMAC-signed |
+| `LEEWAY_APPROVAL_WEBHOOK` / `LEEWAY_APPROVAL_WEBHOOK_SECRET` | (empty) | POST every approval request (and radar alerts) as JSON to your own integration; it only notifies (no links, no secrets). With a secret: `X-Leeway-Signature` (body HMAC, as before) plus `X-Leeway-Timestamp`, `X-Leeway-Event-Id` and `X-Leeway-Signature-256: t=<ts>,v1=<HMAC(ts.body)>`. https and a public host only (SSRF guard). Env only |
+| `LEEWAY_SLACK_WEBHOOK_URL`, or `LEEWAY_SLACK_BOT_TOKEN` + `LEEWAY_SLACK_CHANNEL` | (empty) | Slack approvals (incoming webhook or `chat.postMessage`), decided with decision links (unreleased). Env only |
+| `LEEWAY_DISCORD_WEBHOOK_URL` | (empty) | Discord approvals (channel webhook, mentions and embeds off), decided with decision links (unreleased). Env only |
+| `LEEWAY_SMTP_HOST` / `_PORT` / `_SECURITY` / `_USER` / `_PASS`, `LEEWAY_EMAIL_FROM` / `LEEWAY_EMAIL_TO` | (empty) / `587` / `starttls` | Email approvals over SMTP (built in) with decision links (unreleased). `starttls` is enforced when chosen; a login is never sent without TLS to a remote host. Env only |
+| `LEEWAY_DECISION_BASE_URL` / `LEEWAY_DECISION_SECRET_FILE` | (empty) / `~/.leeway-mcp/decision-link.key` | Where decision links point, and the secret that signs them (`leeway-mcp decision-secret init`, keep it out of the agent's reach). Env only |
+| `LEEWAY_DECISION_PORT` / `LEEWAY_DECISION_HOST` / `LEEWAY_DECISION_LINK_TTL_MIN` | (empty) / `127.0.0.1` / `15` | Serve `/decide` from the stdio server (or run `leeway-mcp decisions`); link lifetime, at most 60, a config file can only lower it |
+| `LEEWAY_WEBHOOK_ALLOW_LOOPBACK` | off | Allow webhook URLs on this machine (and plain http to them): tests and local relays only. Env only |
 | `LEEWAY_APPROVALS` / `LEEWAY_APPROVAL_TTL_MIN` / `LEEWAY_APPROVAL_USE_MIN` | `~/.leeway-mcp/approvals.json` / `15` / `15` | Approval store, lifetime of an undecided request (at most 1440), and how long an approved one stays usable (at most 60) |
 | `LEEWAY_OWNER_KEY_FILE` / `LEEWAY_OWNER_PUBKEY` | `~/.leeway-mcp/owner-key.json` / (empty) | Owner approval key (`leeway-mcp owner-key init`); the public key env var pins it |
 | `LEEWAY_LEDGER_LOG` | `~/.leeway-mcp/ledger.jsonl` | Append-only, hash-chained spend ledger (one JSON line per spend) |
@@ -474,6 +504,8 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_PROXY_TOKEN` / `LEEWAY_PROXY_CLIENT_TOKENS` / `LEEWAY_PROXY_ALLOWED_ORIGINS` | (empty) | Firewall client tokens: shared, and per client as `name=token,…` (16+ chars each, environment only); browser origins allowed to call it |
 | `LEEWAY_PROXY_PERSONAL_SIGN` / `LEEWAY_PROXY_TYPED_DATA` | `approve` / `approve` | Firewall: `personal_sign`, and typed data it cannot decode, need a human (`approve`) or are refused (`refuse`); a config file can only move them to `refuse` |
 | `LEEWAY_HTTP_TOKEN` / `LEEWAY_ADMIN_TOKEN` / `LEEWAY_HTTP_HOST` / `PORT` | (empty) / (empty) / `127.0.0.1` / `3333` | HTTP mode: agent token (16+ chars, required), owner token for approvals and the dashboard, bind address, port (`--host` / `--port` override) |
+
+In the Docker image, every state path points into the `/data` volume (`/data/agent-key.json`, `/data/approvals.json`, `/data/ledger.jsonl`, `/data/grants.json`, `/data/sessions.json`, `/data/intents.json`, `/data/decision-link.key`), `LEEWAY_OWNER_KEY_FILE` is `/run/leeway-owner/owner-key.json` (mounted only into the on-demand owner container) and `LEEWAY_HTTP_HOST` is `0.0.0.0` inside the container; the compose file publishes 3333 (and 8545 for the firewall) on `127.0.0.1` only. Put the rest in an env file with mode 600 that the agent cannot read or edit, not in the MCP client config. See [docs/ISOLATION.md](docs/ISOLATION.md).
 </details>
 
 ## Leeway Guard

@@ -44,6 +44,15 @@ globalThis.fetch = async (url, opts = {}) => {
   return stubFetch(url, opts);
 };
 
+// webhooks go through the SSRF-guarded transport (outbound.js), not fetch: captured the same way
+const { transport } = await import('../src/outbound.js');
+transport.post = async (url, body, opts = {}) => {
+  const u = String(url);
+  if (!u.startsWith('https://hooks.example.com/')) throw Object.assign(new Error('blocked in tests'), { code: 'ELEEWAYSSRF' });
+  sent.push({ url: u, body: typeof body === 'string' ? body : JSON.stringify(body), headers: opts.headers ?? {} });
+  return { ok: true, status: 200, text: '' };
+};
+
 const P = await import('../src/policy.js');
 const { evaluate, record, recordEvent, verifyLedger, ledgerSnapshot, radarPause, _clearRadarPause, urlKeyOf } = P;
 const R = await import('../src/radar.js');

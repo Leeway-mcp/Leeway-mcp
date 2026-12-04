@@ -11,6 +11,7 @@ import { getApproval, listApprovals } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
 import { contractCallCheck, accountTargets, knownTokenList } from './contracts.js';
 import { telegramEnabled, notifyIntent } from './telegram.js';
+import { enabledChannels } from './notify.js';
 import { proposeIntent, getIntent, listIntents, INTENT_ACTIONS } from './intents.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
 import { activeTools, onchainLimitsOn } from './profiles.js';
@@ -439,7 +440,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
       }
       catch (e) { return { chain: c, error: e.message }; }
     }));
-    return { configured: true, account_mode: accountMode, owner_address: a.address, address: accountMode === 'smart' ? balances[0]?.address ?? null : a.address, ...(accountMode === 'smart' && { smart_account: 'Coinbase Smart Wallet (ERC-4337, EntryPoint v0.6), owned by the agent key; deployed on the first user operation', x402_payer: a.address }), key_source: a.keySource, execution_enabled: execution.enabled, execution_chains: execution.chains, balances, approvals: telegramEnabled ? 'telegram + cli' : 'cli / admin endpoint (set LEEWAY_TELEGRAM_BOT_TOKEN and LEEWAY_TELEGRAM_CHAT_ID for Telegram)' };
+    return { configured: true, account_mode: accountMode, owner_address: a.address, address: accountMode === 'smart' ? balances[0]?.address ?? null : a.address, ...(accountMode === 'smart' && { smart_account: 'Coinbase Smart Wallet (ERC-4337, EntryPoint v0.6), owned by the agent key; deployed on the first user operation', x402_payer: a.address }), key_source: a.keySource, execution_enabled: execution.enabled, execution_chains: execution.chains, balances, approvals: enabledChannels().length ? `${enabledChannels().join(' + ')} + cli` : 'cli / admin endpoint (set LEEWAY_TELEGRAM_BOT_TOKEN and LEEWAY_TELEGRAM_CHAT_ID for Telegram)' };
   }));
 
   server.registerTool('send_transaction', {
@@ -537,7 +538,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
 
   server.registerTool('approval_status', {
     title: 'Approval status',
-    description: 'Status of an approval request: pending, approved, denied or expired. Agents cannot approve; only the owner can (Telegram, CLI or admin endpoint).',
+    description: 'Status of an approval request: pending, approved, denied or expired. Agents cannot approve; only the owner can (Telegram, a decision link from Slack / Discord / email, CLI or admin endpoint).',
     inputSchema: { approval_id: z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/) },
     annotations: { readOnlyHint: true },
   }, async ({ approval_id }) => { try { const a = getApproval(approval_id, mine); return a ? ok(a) : fail(`no approval with id ${approval_id}`); } catch (e) { return fail(e); } });

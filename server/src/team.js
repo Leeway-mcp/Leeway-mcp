@@ -83,6 +83,20 @@ export function registrySource(e = env) {
 /** Team mode: an approver registry is configured. Without it, single-owner mode is unchanged. */
 export const teamEnabled = () => registrySource().kind != null;
 
+// Decision links (decisions.js: the Approve / Deny links in Slack, Discord and email) carry no approver identity and no
+// approver signature. In team mode a link can only DENY the request, never approve it and never count as a vote: approvals
+// go through votes signed with an approver's own key (CLI --as) or presses of an identified approver in the Telegram
+// group. "Team mode" for links is any team setting in the environment (registry or quorum rules), so a quorum set without
+// a registry, or a registry that fails to load, also leaves links deny-only (fail closed). A `via:key` rule treats any
+// link action as non-key: a link never reaches castVote, and a vote whose `via` is not 'key' or 'telegram' never verifies.
+export const TEAM_SETTINGS = ['LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM'];
+/** True when any team setting is present in the environment (LEEWAY_APPROVERS, LEEWAY_APPROVERS_FILE, LEEWAY_QUORUM). */
+export const teamRequested = (e = env) => TEAM_SETTINGS.some((k) => String(e[k] ?? '').trim() !== '');
+/** Whether a decision link may approve: only in single-owner mode. In team mode a link can only deny. */
+export const linkCanApprove = (e = env) => !teamRequested(e);
+/** The `by` label of a decision taken through a decision link (decisions.js); never an approver's vote. */
+export const LINK_DECIDER = 'decision-link';
+
 const approverPayload = (e) => { const { proof, ...rest } = e; return { t: 'leeway-approver', v: 1, ...rest }; };
 const signedOk = (e) => !ownerKeyConfigured() || (e.proof?.via === 'owner' && verifyProof(approverPayload(e), e.proof));
 
@@ -253,7 +267,9 @@ export function mergeNeeds(a = [], b = []) {
 }
 /** True when some rule of the requirement counts key-signed votes only. */
 export const needsKeyVotes = (need) => need.some((r) => r.via === 'key');
-const byKey = (signer) => Boolean(signer && typeof signer === 'object' && !('telegram' in signer));
+// a key-signed vote comes only from an approver's unlocked Ed25519 private key (CLI --as): a Telegram press, a decision
+// link or any other object is not one, so it can never stand in for a key vote under a `via:key` rule
+export const byKey = (signer) => Boolean(signer && typeof signer === 'object' && signer.type === 'private' && signer.asymmetricKeyType === 'ed25519');
 /**
  * Each approver decides once. One exception: an approver whose Telegram approval does not count for a `via:key` rule
  * may add the same approval signed with their own key (CLI `--as`). `prior`: this approver's votes so far (the stored

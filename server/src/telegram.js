@@ -15,7 +15,8 @@ import { createHash } from 'node:crypto';
 import { createGrant, createSession, normSessionMerchant, policy } from './policy.js';
 import { numEnv } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
-import { teamEnabled, approverByTelegram, formatRule } from './team.js';
+import { teamEnabled, approverByTelegram } from './team.js';
+import { agentLine, quorumLine, formats } from './content.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -83,7 +84,8 @@ export function approvalText(a) {
   const asset = (xs, n) => ecut(xs.slice(0, 8).map((x) => `${cut(x.amount, 40)} ${cut(x.symbol, 48)} (${usd(x.value_usd)})`).join(', ') + (xs.length > 8 ? `, +${xs.length - 8} more` : ''), n);
   return [
     `<b>Leeway · approval needed</b>  <code>${ecut(a.id, 32)}</code>`,
-    a.agent_id ? `Agent: <b>${ecut(a.agent_name ?? a.agent_id, 64)}</b> (<code>${ecut(a.agent_id, 64)}</code>)` : null,
+    // the agent that asked (multi-agent mode, or the single-agent LEEWAY_AGENT_ID label): the line every channel shows
+    agentLine(a, formats.telegram),
     ecut(a.summary, 400),
     '',
     `Value: <b>$${ecut(a.value_usd ?? '?', 24)}</b>${a.counterparty ? `  ·  to <code>${ecut(a.counterparty, 100)}</code>` : ''}`,
@@ -93,7 +95,8 @@ export function approvalText(a) {
     d.onchain ? `On-chain: ${ecut(d.onchain, 300)}` : null,
     d.risk ? `Risk: ${ecut(d.risk, 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings, 160, 3), 250)}` : ''}` : null,
     a.reasons?.length ? `Why: ${ecut(cutList(a.reasons, 300), 800)}` : null,
-    a.quorum ? `Quorum: <b>${a.quorum.required}</b> approver(s) · ${ecut(a.quorum.rules.map(formatRule).join(', '), 300)} · each approver presses their own button${a.quorum.rules.some((r) => r.via === 'key') ? ' (rules marked via:key count only votes signed with the approver\x27s key: <code>leeway-mcp approve &lt;id&gt; --as &lt;approver&gt;</code>)' : ''}` : null,
+    // team mode: the same quorum line as Slack, Discord, email and the webhook (content.js)
+    quorumLine(a, formats.telegram),
     `Expires: ${String(a.expires_at).slice(11, 16)} UTC`,
   ].filter((l) => l != null).join('\n');
 }

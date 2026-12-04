@@ -2,3 +2,9 @@
 *.js text eol=lf
 *.mjs text eol=lf
 site/vendor/* -text
+Dockerfile text eol=lf
+.dockerignore text eol=lf
+*.yml text eol=lf
+*.service text eol=lf
+*.env.example text eol=lf
+deploy/systemd/leeway-owner text eol=lf
