@@ -9,3 +9,9 @@ const src = path.join(server, '..', 'CHANGELOG.md');
 if (!fs.existsSync(src)) { console.error(`copy-changelog: ${src} not found`); process.exit(1); }
 fs.copyFileSync(src, path.join(server, 'CHANGELOG.md'));
 console.error('copied CHANGELOG.md into the package'); // stderr: keeps `npm pack --json` output clean
+
+// MIT requires the licence text to ship with the package.
+const lic = path.join(server, '..', 'LICENSE');
+if (!fs.existsSync(lic)) { console.error(`copy-changelog: ${lic} not found`); process.exit(1); }
+fs.copyFileSync(lic, path.join(server, 'LICENSE'));
+console.error('copied LICENSE into the package');
