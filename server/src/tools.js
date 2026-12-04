@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, verifyLedger, listGrants, policy } from './policy.js';
+import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, policy } from './policy.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { executeTx, executeSwap, payX402, quoteX402 } from './execute.js';
@@ -176,7 +176,7 @@ export function createServer() {
 
   server.registerTool('spending_report', {
     title: 'Agent spending report',
-    description: 'What the agent has spent today, the remaining budget, per-counterparty totals, transactions in the last hour, per-day totals for recent days, active spend grants and the active policy limits.',
+    description: 'What the agent has spent today, the remaining budget, per-counterparty totals, transactions in the last hour, per-day totals for recent days, active spend grants, active x402 budget sessions (budget used and left, payments, expiry) and the active policy limits.',
     inputSchema: { days: z.number().int().min(1).max(30).default(1).describe('How many UTC days of per-day totals to include (today counts as 1)') },
     annotations: { readOnlyHint: true },
   }, safe(({ days }) => report({ days })));
@@ -187,6 +187,13 @@ export function createServer() {
     inputSchema: {},
     annotations: { readOnlyHint: true },
   }, safe(() => ({ grants: listGrants(), limits: { maxHours: policy.grantMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd) } })));
+
+  server.registerTool('list_sessions', {
+    title: 'x402 budget sessions',
+    description: 'Budget sessions the owner started for x402 payments: "up to $B in total, at most $P per payment, to these merchant hosts (exact host, host:port, or *.suffix for its subdomains), until T, optionally at most N payments". Lists active sessions and those that ended, expired or ran out in the last 24 hours, with spent and remaining USD, payments made and left, and expiry, plus the templates the owner can start by name. An x402_pay to a covered merchant within the session passes without a new approval (approved_by session:<id>); the session never covers send_transaction, swaps, allowances or contract calls, never overrides a deny and never waives a velocity limit. Read-only: only the owner can start or end a session (CLI or Telegram).',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, safe(() => ({ sessions: listSessions(), templates: sessionTemplates(), limits: { maxHours: policy.grantMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd) } })));
 
   server.registerTool('verify_ledger', {
     title: 'Verify the spend ledger',
@@ -300,7 +307,7 @@ function registerExecutionTools(server) {
 
   server.registerTool('x402_pay', {
     title: 'Pay for an x402 resource',
-    description: 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in USDC on Base / Base Sepolia with an EIP-3009 signed authorization, within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance go through automatically; larger ones return pending_approval.',
+    description: 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in USDC on Base / Base Sepolia with an EIP-3009 signed authorization, within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval.',
     inputSchema: {
       url: z.string().url(),
       max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price is above this'),

@@ -18,7 +18,7 @@ MCP server that gives Claude, Cursor and any AI agent safe, policy-guarded acces
 }
 ```
 
-**25 tools.** Read-only: `get_price`, `trending_tokens`, `get_gas`, `get_balance`, `scan_token`, `check_address`, `swap_quote`, `simulate_tx`, `policy_check`, `x402_quote`, `spending_report`, `verify_ledger`. Equity Rails: `get_equity_quote`, `parity_check`, `market_hours`, `equity_policy_check`. Execution: `wallet_info`, `send_transaction`, `execute_swap`, `x402_pay`, `list_allowances`, `revoke_allowance`, `approval_status`, `list_approvals`, `list_grants`.
+**26 tools.** Read-only: `get_price`, `trending_tokens`, `get_gas`, `get_balance`, `scan_token`, `check_address`, `swap_quote`, `simulate_tx`, `policy_check`, `x402_quote`, `spending_report`, `verify_ledger`. Equity Rails: `get_equity_quote`, `parity_check`, `market_hours`, `equity_policy_check`. Execution: `wallet_info`, `send_transaction`, `execute_swap`, `x402_pay`, `list_allowances`, `revoke_allowance`, `approval_status`, `list_approvals`, `list_grants`, `list_sessions`.
 
 Every spend is simulated, checked by a policy engine enforced in code (`allow` / `needs_approval` / `deny`), and parked for your approval in Telegram when needed. The agent signs only on chains you enable (default: Base Sepolia testnet).
 
@@ -30,6 +30,7 @@ Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain
 npx leeway-mcp init-wallet     # agent hot wallet
 npx leeway-mcp approve <id>    # approve a parked spend
 npx leeway-mcp grant api.example.com 20 4   # owner pre-approves up to $20 to one merchant for 4h
+npx leeway-mcp session start --budget 2 --per-payment 0.05 --merchant api.example.com --hours 4   # x402 budget session
 npx leeway-mcp doctor         # check the setup, one fix per problem
 npx leeway-mcp http            # remote agents over Streamable HTTP
 ```

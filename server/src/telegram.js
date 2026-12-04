@@ -1,10 +1,11 @@
 // Telegram approvals: the owner gets a message with the simulation summary and Approve once /
-// Approve + 1h grant / Deny buttons for every action that needs a human. Only callbacks from the
+// Approve + 1h grant / (x402) Approve + start a $X session / Deny buttons for every action that needs a human. Only callbacks from the
 // configured chat are accepted.
 // Setup: create a bot with @BotFather, send it any message, then set
 //   LEEWAY_TELEGRAM_BOT_TOKEN=<token>  LEEWAY_TELEGRAM_CHAT_ID=<your chat id>
 import { decide, getApproval, setMeta } from './approvals.js';
-import { createGrant, policy } from './policy.js';
+import { createGrant, createSession, policy } from './policy.js';
+import { numEnv } from './config.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -16,6 +17,20 @@ const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
 const assets = (xs) => xs.map((x) => `${esc(x.amount)} ${esc(x.symbol)} (${usd(x.value_usd)})`).join(', ');
 export const GRANT_HOURS = 1;
+// "Approve + start a $X session" on an x402 approval: budget $X (at least the request's price), per-payment cap =
+// this request's price, for SESSION_HOURS (both capped by the grant limits). An invalid value offers no session.
+const SESSION_USD = numEnv('LEEWAY_TELEGRAM_SESSION_USD', 2, { min: 0, minExclusive: true, failClosed: 0 });
+const SESSION_HOURS = numEnv('LEEWAY_TELEGRAM_SESSION_HOURS', 4, { min: 0, max: 720, minExclusive: true, failClosed: 0 });
+
+/** The session the Telegram button would start for approval `a`, or null when none is offered. */
+export function sessionOffer(a) {
+  const price = Number(a?.value_usd);
+  if (a?.kind !== 'x402' || !a.session_host || !(price > 0) || !(SESSION_USD > 0) || !(SESSION_HOURS > 0)) return null;
+  const budgetUsd = Math.min(Math.max(SESSION_USD, price), policy.grantMaxUsd, policy.hardCapUsd);
+  const hours = Math.min(SESSION_HOURS, policy.grantMaxHours);
+  if (!(budgetUsd >= price) || !(hours > 0)) return null;
+  return { merchant: a.session_host, budgetUsd: Number(budgetUsd.toFixed(6)), perPaymentUsd: price, hours };
+}
 
 /** Message text: request, value and counterparty, then the simulation summary, policy reasons and expiry. */
 export function approvalText(a) {
@@ -34,10 +49,12 @@ export function approvalText(a) {
   ].filter((l) => l != null).join('\n');
 }
 
-/** Approve once (bound to the exact parameters, single use), Approve + 1h grant (only when the request allows one), Deny. */
+/** Approve once (bound to the exact parameters, single use), Approve + 1h grant (only when the request allows one), Approve + start a $X session (x402 only), Deny. */
 export function approvalButtons(a) {
+  const offer = sessionOffer(a);
   return [
     [{ text: '✅ Approve once', callback_data: `ap:${a.id}` }, ...(a.grantable ? [{ text: `✅ Approve + ${GRANT_HOURS}h grant`, callback_data: `gr:${a.id}` }] : [])],
+    ...(offer ? [[{ text: `✅ Approve + start a $${offer.budgetUsd} session (${offer.hours}h, ≤$${offer.perPaymentUsd}/call)`, callback_data: `ss:${a.id}` }]] : []),
     [{ text: '✕ Deny', callback_data: `dn:${a.id}` }],
   ];
 }
@@ -60,9 +77,21 @@ export async function notifyApproval(a) {
 export function handleCallback(q) {
   if (String(q.message?.chat?.id) !== String(chatId)) return 'Not authorised';
   const [op, id] = String(q.data).split(':');
-  if (!['ap', 'gr', 'dn'].includes(op) || !id) return 'Nothing to do';
+  if (!['ap', 'gr', 'ss', 'dn'].includes(op) || !id) return 'Nothing to do';
   const by = `telegram:${q.from?.username || q.from?.id}`;
   try {
+    if (op === 'ss') {
+      // x402 only: approve this payment once and start a budget session for its exact merchant host. The offer
+      // is recomputed from the stored approval (kind, session host, price), never taken from the button data.
+      const req = getApproval(id);
+      const offer = sessionOffer(req);
+      if (!offer) return 'No session is offered for this request: use Approve once';
+      decide(id, 'approve', by, { signer: 'telegram' });
+      try {
+        const s = createSession({ merchants: [offer.merchant], budgetUsd: offer.budgetUsd, perPaymentUsd: offer.perPaymentUsd, hours: offer.hours, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
+        return `✅ Approved + session ${s.id}: $${s.maxUsdTotal} for ${s.merchants.join(', ')}, ≤$${s.maxUsdPerPayment}/call, ${offer.hours}h`;
+      } catch (e) { return `✅ Approved once (no session: ${e.message})`; }
+    }
     if (op === 'gr') {
       const req = getApproval(id);
       if (!req?.grantable) return 'No grant is offered for this request: use Approve once';

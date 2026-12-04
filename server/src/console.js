@@ -127,12 +127,12 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   }
 
   // who can approve: without an owner key, anything running as this OS user can
-  if (ownerKeyConfigured()) ok('owner key', `approvals and grants must be signed (${env.LEEWAY_OWNER_PUBKEY ? 'pinned by LEEWAY_OWNER_PUBKEY' : ownerKeyFile}); the admin endpoint can only deny`);
+  if (ownerKeyConfigured()) ok('owner key', `approvals, grants and sessions must be signed (${env.LEEWAY_OWNER_PUBKEY ? 'pinned by LEEWAY_OWNER_PUBKEY' : ownerKeyFile}); the admin endpoint can only deny`);
   else warn('owner key', 'NONE: any process running as this OS user (an agent with a shell) can approve its own requests through the CLI, the admin endpoint or approvals.json', 'run `leeway-mcp owner-key init` in a terminal, then set LEEWAY_OWNER_PUBKEY to the printed key');
-  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile].filter(Boolean).filter((f) => {
+  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.sessionsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile].filter(Boolean).filter((f) => {
     try { fs.accessSync(fs.existsSync(f) ? f : (f.replace(/[\\/][^\\/]*$/, '') || '.'), fs.constants.W_OK); return true; } catch { return false; }
   });
-  if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants or key');
+  if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants, sessions or key');
 
   // HTTP transport and owner console
   const h = host || env.LEEWAY_HTTP_HOST || '127.0.0.1', prt = port || env.PORT || 3333;
@@ -192,6 +192,8 @@ async function dashboardData(version) {
     },
     policy: { requireApproval: p.requireApproval, allowlist: p.allowlist.length, denylist: p.denylist.length },
     grants: typeof ledger.listGrants === 'function' ? await ledger.listGrants() : null,
+    // x402 budget sessions: active ones plus those that ended, expired or ran out in the last 24 h
+    sessions: typeof ledger.listSessions === 'function' ? ledger.listSessions().map(({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt, template, createdVia }) => ({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt: endedAt ?? null, template: template ?? null, createdVia })) : null,
   };
 }
 
@@ -294,6 +296,7 @@ out+=card('Wallet',(W.address?'<div class="mono">'+esc(W.address)+'</div>':'<div
 out+=card('Spend · last '+d.history.length+' days',hist(d.history,T.limitUsd),'wide');
 out+=card('Counterparties · today',d.counterparties.length?d.counterparties.map(function(c){return meter(short(c.counterparty),c.spentUsd,c.limitUsd,usd)}).join(''):'<div class="empty">no spends today, no budgets set</div>');
 if(d.grants){out+=card('Spend grants',d.grants.length?d.grants.map(function(g){var max=g.maxUsdTotal!=null?g.maxUsdTotal:(g.maxUsd!=null?g.maxUsd:g.limitUsd);var ex=g.expiresAt||g.expires_at;return meter(short(g.counterparty||g.scope||g.id),g.spentUsd!=null?g.spentUsd:(g.usedUsd||0),max,usd)+'<div class="empty">'+esc(g.id||'')+(ex?' · expires '+esc(ago(ex)):'')+'</div>'}).join(''):'<div class="empty">no active grants</div>')}
+if(d.sessions){out+=card('Budget sessions · x402',d.sessions.length?d.sessions.map(function(x){var left=x.status==='active'?(x.paymentsLeft!=null?' · '+x.paymentsLeft+' payments left':' · '+x.payments+' payments')+' · expires '+esc(ago(x.expiresAt)):' · '+esc(x.status);return meter((x.merchants||[]).join(', '),x.spentUsd,x.maxUsdTotal,usd)+'<div class="empty">'+esc(x.id)+' · max '+esc(usd(x.maxUsdPerPayment))+'/payment · '+esc(usd(x.remainingUsd))+' left'+left+'</div>'}).join(''):'<div class="empty">no budget sessions</div>')}
 out+=card('Pending approvals',approvals(d.approvals.pending,true),'wide');
 out+=card('Recent approvals',approvals(d.approvals.recent,false),'wide');
 document.getElementById('app').innerHTML=out}

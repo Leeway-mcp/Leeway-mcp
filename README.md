@@ -33,7 +33,7 @@
 
 | | For | What it is |
 |---|---|---|
-| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 25 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks and a policy-gated wallet. [`server/`](server/) |
+| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 26 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks and a policy-gated wallet. [`server/`](server/) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
 ## Why
@@ -140,6 +140,27 @@ node server/src/index.js revoke-grant G3F9A1C
 
 Grants only lift approval prompts (per-tx limit, daily budget, owner approval, velocity, counterparty budget). They never override a deny (hard cap, denylist, flagged counterparty, allowlist miss) and never cover tokenized-stock buys. Swap grants made before 0.7.1 (plain `kyberswap`, every swap) no longer cover anything: they show as `unscoped` until they expire.
 
+### Budget sessions (x402)
+
+Most x402 payments are cents, and approving each one by hand costs more attention than the payment is worth. A **budget session** closes that approval gap: the owner approves a budget once, and the agent pays covered merchants inside it without a prompt.
+
+A session is an owner-signed spend grant scoped to x402 payments: a total budget, a per-payment cap, one or more merchant hosts, an expiry and optionally a maximum number of payments. Start one from the CLI, from a template, or with *Approve + start a $X session* on an x402 approval in Telegram:
+
+```bash
+node server/src/index.js session start --budget 2 --per-payment 0.05 --merchant api.example.com --hours 4
+node server/src/index.js session start --template data-apis --merchant api.example.com      # $1/day, $0.05 per call
+node server/src/index.js session start --budget 5 --per-payment 0.25 --hours 8 --max-payments 100 \
+  --merchant api.example.com --merchant '*.data.example.com'                                # several hosts, subdomains
+node server/src/index.js session list                                                       # budget used / left, expiry
+node server/src/index.js session end S4B21C9
+node server/src/index.js session templates                                                  # data-apis, research + LEEWAY_SESSION_TEMPLATES
+```
+
+- **x402 only.** A session covers `x402_pay` to its merchants and nothing else: never `send_transaction`, swaps, token allowances, operator rights or contract calls.
+- **Exact merchants.** `api.example.com` matches that host on the default port only; `api.example.com:8443` names one port; `*.api.example.com` matches its subdomains (not `api.example.com` itself, not `evilapi.example.com`). Hosts are compared after URL canonicalisation (lower case, IDN as punycode), so lookalikes, trailing dots, other ports and credentials in the URL never match. Sessions only cover `https://` URLs (plain `http://` only on localhost). Wildcards on shared hosting or public suffixes (`*.vercel.app`, `*.co.uk`) are refused.
+- **Limits still apply.** A session only turns "needs approval" into "allow": it never overrides a deny, never waives a velocity limit or unknown reputation, and payments above its per-payment cap or remaining budget, to other merchants, or after it expired or ended take the normal approval flow.
+- **Owner only, and auditable.** The agent can read sessions (`list_sessions`, `spending_report`, the dashboard) but no tool can start, extend or end one. With an owner key, sessions must be signed (passphrase on a terminal, or the Telegram owner chat). Every payment is recorded in the hash-chained ledger with its session id, in-flight payments are reserved under the cross-process ledger lock so parallel calls cannot overspend, and ending a session is recorded in the ledger too. Budgets and durations are capped by `LEEWAY_GRANT_MAX_USD` and `LEEWAY_GRANT_MAX_HOURS`.
+
 ## See it
 
 | Leeway Guard blocks a drainer approval | The live playground runs the same engine |
@@ -165,7 +186,7 @@ Grants only lift approval prompts (per-tx limit, daily budget, owner approval, v
 | `simulate_tx` | Dry-run of any transaction: assets in/out, approvals, reverts, gas → `SAFE_TO_SIGN` / `REVIEW` / `NEEDS_APPROVAL` / `DO_NOT_SIGN` / `WILL_REVERT` (or `SIMULATION_UNAVAILABLE` when the RPC is unreachable: never treated as safe) |
 | `policy_check` | Would this spend be allowed? Decision, reasons, remaining budget, counterparty, last-hour counts and the grant that covers it, if any |
 | `x402_quote` | Payment options of an HTTP 402 resource (x402 v1 body or v2 `PAYMENT-REQUIRED` header), with the policy decision. Never pays |
-| `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active spend grants, active limits |
+| `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active spend grants and budget sessions, active limits |
 | `verify_ledger` | Recomputes the ledger's hash chain; reports the first edited, removed or inserted entry |
 </details>
 
@@ -196,6 +217,7 @@ Grants only lift approval prompts (per-tx limit, daily budget, owner approval, v
 | `approval_status` | Pending, approved, denied or expired |
 | `list_approvals` | Recent approval requests |
 | `list_grants` | Spend grants the owner created: active and recently expired, with scope, spent and remaining USD. Read-only: the agent cannot create or extend a grant |
+| `list_sessions` | x402 budget sessions the owner started: merchants, budget used and left, per-payment cap, payments, expiry, plus the templates. Read-only: the agent cannot start, extend or end a session |
 </details>
 
 Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia. Data: PublicNode RPC (Robinhood's own public RPC for Robinhood Chain), GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
@@ -216,7 +238,7 @@ node server/src/index.js doctor
 
 It covers Node, every limit (velocity and counterparty budgets too), execution chains (with a warning when a mainnet is on), the wallet address (never the key), RPC reachability, the Telegram, webhook or CLI approval channel, ledger integrity and today's spend, the approvals store, and the HTTP bind. Tokens are masked to their first 4 characters.
 
-**Dashboard.** When `LEEWAY_ADMIN_TOKEN` is set, the HTTP transport also serves a read-only owner dashboard. It shows today's spend against the limit, per-counterparty budgets, last-hour velocity, 30 days of history, ledger integrity, pending and recent approvals, spend grants, the wallet and enabled chains. It refreshes every 10 s and has no buttons that change anything.
+**Dashboard.** When `LEEWAY_ADMIN_TOKEN` is set, the HTTP transport also serves a read-only owner dashboard. It shows today's spend against the limit, per-counterparty budgets, last-hour velocity, 30 days of history, ledger integrity, pending and recent approvals, spend grants, budget sessions (budget used and left, expiry), the wallet and enabled chains. It refreshes every 10 s and has no buttons that change anything.
 
 ```bash
 LEEWAY_HTTP_TOKEN=<agent token> LEEWAY_ADMIN_TOKEN=<owner token> node server/src/index.js http
@@ -268,6 +290,9 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_GRANTS` | `grants.json` next to the ledger log | Spend grant store (in-flight reservations: `ledger.claims.json` next to the ledger log) |
 | `LEEWAY_GRANT_MAX_HOURS` | `24` | Longest grant the owner can create (at most 720) |
 | `LEEWAY_GRANT_MAX_USD` | daily limit | Largest grant total (never above the hard cap) |
+| `LEEWAY_SESSIONS` | `sessions.json` next to the ledger log | x402 budget session store (budgets and durations capped like grants) |
+| `LEEWAY_SESSION_TEMPLATES` | (empty) | Extra session templates: `name=budget/perPayment/hours[/maxPayments][@merchant\|merchant]`, comma-separated. Built in: `data-apis` ($1/day, $0.05 per call), `research` ($5/day, $0.25 per call). An invalid entry stops the server |
+| `LEEWAY_TELEGRAM_SESSION_USD` / `LEEWAY_TELEGRAM_SESSION_HOURS` | `2` / `4` | Budget and duration of *Approve + start a $X session* in Telegram (per-payment cap: the approved request's price) |
 | `LEEWAY_EQ_PARITY_BAND_PCT` | `0.5` | Parity Guard band |
 | `LEEWAY_EQ_MAX_TRADE_USD` / `LEEWAY_EQ_MAX_POSITION_USD` / `LEEWAY_EQ_MARKET_HOURS_ONLY` | `100` / `500` / `true` | Equity guardrails |
 | `LEEWAY_EQ_FEED_MAX_AGE_S` | feed heartbeat (86400) | Robinhood Chain tokens: max Chainlink feed age; can only tighten the heartbeat |

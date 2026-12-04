@@ -59,17 +59,19 @@ const refresh = (a) => {
   if (a.status === 'approved' && !a.used && past(a.useBy ?? a.expiresAt)) a.status = 'expired';
   return a;
 };
-const pub = (a, usedInLedger = false) => ({ id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
+const pub = (a, usedInLedger = false) => ({ id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
 // what the owner signs when approving: this request, these exact parameters, until this time
 const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1, id, paramsHash, decision: 'approve', useBy });
 
 // `counterparty` + `grantable` let the owner turn this approval into a spend grant (Telegram button);
 // `grantScope` (swaps: kyberswap:<chain>:<sellToken>) narrows that grant to what this request did;
+// `sessionHost` (x402 only: the exact merchant host of the paid URL, see policy.js sessionHostOf) lets the owner
+// start a budget session for that merchant from the approval;
 // they come from the executor, never from agent input.
-export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false }) {
+export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null }) {
   const id = crypto.randomBytes(3).toString('hex').toUpperCase();
   const now = Date.now();
-  const a = { id, kind, summary, valueUsd, reasons, counterparty, ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
+  const a = { id, kind, summary, valueUsd, reasons, counterparty, ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
   locked(() => {
     const db = read();
     db.items = [...db.items.map(refresh).filter((x) => now - Date.parse(x.createdAt) < 7 * 864e5), a];

@@ -96,12 +96,14 @@
         <a href="#t-approval_status" class="sub">approval_status</a>
         <a href="#t-list_approvals" class="sub">list_approvals</a>
         <a href="#t-list_grants" class="sub">list_grants</a>
+        <a href="#t-list_sessions" class="sub">list_sessions</a>
         <a href="#resources">Resources</a>
         <a href="#config">Configuration</a>
         <p class="docs-side__group">Concepts</p>
         <a href="#policy">Policy engine</a>
         <a href="#execution">Execution &amp; approvals</a>
         <a href="#x402">x402 payments</a>
+        <a href="#sessions">Budget sessions (x402)</a>
         <a href="#http">Remote agents (HTTP)</a>
         <a href="#console" class="sub">Owner console</a>
         <a href="#guard">Leeway Guard (extension)</a>
@@ -124,7 +126,7 @@
         <p class="lead">Leeway is an open-source <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">Model Context Protocol</a> server that gives AI agents safe, policy-guarded access to on-chain value. Plug it into Claude, Cursor or any MCP client, and your agent can read markets, check wallets, scan tokens for scams and price x402 payments. Every spend goes through a policy engine that you configure, and nothing the agent says can change it.</p>
         <div class="doc-cards">
           <a href="#quickstart" class="doc-card"><b>Quick start →</b><span>Install and connect your agent in under a minute.</span></a>
-          <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 25 tools: 16 read-only (4 for stocks), 9 for execution and approvals.</span></a>
+          <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 26 tools: 16 read-only (4 for stocks), 10 for execution, approvals, grants and sessions.</span></a>
           <a href="#guard" class="doc-card"><b>Leeway Guard →</b><span>The browser extension: see what you sign before your wallet does.</span></a>
         </div>
         <figure class="shot">
@@ -308,7 +310,7 @@ node test/execution.js</code></pre></div>
     }
   }
 }</code></pre></div>
-            <p>Restart the app. "leeway" with 25 tools appears in the tools menu.</p>
+            <p>Restart the app. "leeway" with 26 tools appears in the tools menu.</p>
           </div>
           <div class="tabs__panel" data-panel="code">
             <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
@@ -341,7 +343,7 @@ node test/execution.js</code></pre></div>
         <p>Every tool returns JSON as text content. Errors come back with <code>isError: true</code> and a readable message, so the agent can recover. Tools marked <span class="pill pill--ro">read-only</span> never move funds; tools marked <span class="pill pill--gold">write · policy-gated</span> can, only through the <a href="#execution">execution gate</a>.</p>
         <figure class="shot shot--tight">
           <img src="docs/img/landing-tools.jpg" alt="Tool catalog on the landing page showing live and upcoming tools" loading="lazy" width="1212" height="387" />
-          <figcaption>The tool catalog on the landing page (an older screenshot). Today the catalog lists exactly the 25 tools documented below.</figcaption>
+          <figcaption>The tool catalog on the landing page (an older screenshot). Today the catalog lists exactly the 26 tools documented below.</figcaption>
         </figure>
 
         <article class="tool-doc" id="t-get_price">
@@ -482,7 +484,7 @@ node test/execution.js</code></pre></div>
 
         <article class="tool-doc" id="t-spending_report">
           <header><h3><code>spending_report</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">policy</span></header>
-          <p>Today's spend (UTC day), the remaining budget, today's ledger entries, spend per counterparty (with its budget, if one is set), spends in the last hour against the velocity limits, per-day totals for recent days, the active spend grants and the active policy limits.</p>
+          <p>Today's spend (UTC day), the remaining budget, today's ledger entries, spend per counterparty (with its budget, if one is set), spends in the last hour against the velocity limits, per-day totals for recent days, the active spend grants, the active <a href="#sessions">budget sessions</a> (budget used and left, payments, expiry) and the active policy limits.</p>
           <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead><tbody>
             <tr><td><code>days</code></td><td>integer 1–30</td><td>How many UTC days of per-day totals to return in <code>history</code>, newest first. Default 1 (today)</td></tr></tbody></table>
           <div class="code"><div class="code__bar"><em>response · days: 2</em></div><pre><code>{ <span class="k">"day"</span>: <span class="s">"2026-11-20"</span>, <span class="k">"spentUsd"</span>: 1.5, <span class="k">"remainingUsd"</span>: 48.5,
@@ -689,6 +691,16 @@ node test/execution.js</code></pre></div>
     <span class="k">"createdVia"</span>: <span class="s">"telegram:owner (approval 3F9A1C)"</span>, <span class="k">"scope"</span>: { <span class="k">"kind"</span>: <span class="s">"counterparty"</span> }, <span class="k">"status"</span>: <span class="s">"active"</span> }],
   <span class="k">"limits"</span>: { <span class="k">"maxHours"</span>: 24, <span class="k">"maxUsd"</span>: 50 } }</code></pre></div>
         </article>
+
+        <article class="tool-doc" id="t-list_sessions">
+          <header><h3><code>list_sessions</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">approvals</span><span class="pill">payments</span></header>
+          <p>x402 budget sessions the owner started (see <a href="#sessions">Budget sessions</a>): active sessions plus those that ended, expired or ran out in the last 24 hours, newest first, with merchants, total budget, per-payment cap, spent and remaining USD, payments made and left, and expiry, plus the templates the owner can start by name. <code>status</code> is <code>active</code>, <code>used_up</code>, <code>expired</code>, <code>ended</code>, <code>unsigned</code> (owner key mode, no valid signature: covers nothing) or <code>invalid</code>. The agent can read sessions but no tool can start, extend or end one. No parameters.</p>
+          <div class="code"><div class="code__bar"><em>response</em></div><pre><code>{ <span class="k">"sessions"</span>: [{ <span class="k">"id"</span>: <span class="s">"S4B21C9"</span>, <span class="k">"scope"</span>: <span class="s">"x402"</span>, <span class="k">"merchants"</span>: [<span class="s">"api.meteo.xyz"</span>], <span class="k">"maxUsdTotal"</span>: 2, <span class="k">"maxUsdPerPayment"</span>: 0.05,
+    <span class="k">"maxPayments"</span>: null, <span class="k">"spentUsd"</span>: 0.35, <span class="k">"remainingUsd"</span>: 1.65, <span class="k">"payments"</span>: 7, <span class="k">"paymentsLeft"</span>: null, <span class="k">"inFlight"</span>: 0,
+    <span class="k">"expiresAt"</span>: <span class="s">"2026-11-24T16:02:00.000Z"</span>, <span class="k">"createdVia"</span>: <span class="s">"cli"</span>, <span class="k">"signed_via"</span>: <span class="s">"owner"</span>, <span class="k">"status"</span>: <span class="s">"active"</span> }],
+  <span class="k">"templates"</span>: [{ <span class="k">"name"</span>: <span class="s">"data-apis"</span>, <span class="k">"budgetUsd"</span>: 1, <span class="k">"perPaymentUsd"</span>: 0.05, <span class="k">"hours"</span>: 24, … }, …],
+  <span class="k">"limits"</span>: { <span class="k">"maxHours"</span>: 24, <span class="k">"maxUsd"</span>: 50 } }</code></pre></div>
+        </article>
       </section>
 
       <section id="resources" class="doc-sec">
@@ -722,6 +734,9 @@ node test/execution.js</code></pre></div>
           <tr><td><code>LEEWAY_GRANTS</code></td><td>grants.json next to the ledger log</td><td>Where <a href="#grants">spend grants</a> are stored. In-flight grant reservations live next to the ledger log (<code>ledger.claims.json</code>)</td></tr>
           <tr><td><code>LEEWAY_GRANT_MAX_HOURS</code></td><td>24</td><td>Longest spend grant the owner can create (at most 720)</td></tr>
           <tr><td><code>LEEWAY_GRANT_MAX_USD</code></td><td>daily limit</td><td>Largest spend grant total (never above the hard cap)</td></tr>
+          <tr><td><code>LEEWAY_SESSIONS</code></td><td>sessions.json next to the ledger log</td><td>Where <a href="#sessions">x402 budget sessions</a> are stored. Budgets and durations are capped by the two grant limits above</td></tr>
+          <tr><td><code>LEEWAY_SESSION_TEMPLATES</code></td><td>(unset)</td><td>Extra session templates, <code>name=budget/perPayment/hours[/maxPayments][@merchant|merchant]</code>, comma-separated (built in: <code>data-apis</code>, <code>research</code>). An invalid entry stops the server</td></tr>
+          <tr><td><code>LEEWAY_TELEGRAM_SESSION_USD</code> · <code>LEEWAY_TELEGRAM_SESSION_HOURS</code></td><td>2 · 4</td><td>Budget and duration of <b>Approve + start a $X session</b> in Telegram</td></tr>
         </tbody></table>
         <h3>Execution, approvals and HTTP</h3>
         <table class="params"><thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
@@ -807,7 +822,7 @@ node test/execution.js</code></pre></div>
         <p>Every spend Leeway makes is appended as one line to <code>~/.leeway-mcp/ledger.jsonl</code>. Lines are never rewritten, so history is kept across days and restarts, and daily totals, per-counterparty totals and the hourly window are all computed from it. Each line is hash-chained to the one before:</p>
         <div class="code"><div class="code__bar"><em>ledger.jsonl · one line</em></div><pre><code>{ <span class="k">"seq"</span>: 7, <span class="k">"at"</span>: <span class="s">"2026-11-20T09:12:04.511Z"</span>, <span class="k">"day"</span>: <span class="s">"2026-11-20"</span>, <span class="k">"valueUsd"</span>: 1.5, <span class="k">"counterparty"</span>: <span class="s">"api.example.com"</span>,
   <span class="k">"memo"</span>: <span class="s">"x402 api.example.com 0x…"</span>, <span class="k">"prev"</span>: <span class="s">"41d0…"</span>, <span class="k">"hash"</span>: <span class="s">"9c1f…"</span> }</code></pre></div>
-        <p><code>hash</code> is the SHA-256 of the entry's canonical JSON (keys sorted, without <code>hash</code>) and <code>prev</code> is the hash of the previous entry (64 zeros for the first). Changing, deleting or inserting any line breaks the chain from that point, and <a href="#t-verify_ledger"><code>verify_ledger</code></a> reports where. Spends made under a <a href="#grants">spend grant</a> carry a <code>grant</code> field with its id, inside the hash. A ledger written by an older version (<code>ledger.json</code>) is imported once, for today's entries.</p>
+        <p><code>hash</code> is the SHA-256 of the entry's canonical JSON (keys sorted, without <code>hash</code>) and <code>prev</code> is the hash of the previous entry (64 zeros for the first). Changing, deleting or inserting any line breaks the chain from that point, and <a href="#t-verify_ledger"><code>verify_ledger</code></a> reports where. Spends made under a <a href="#grants">spend grant</a> carry a <code>grant</code> field with its id, inside the hash, and payments under a <a href="#sessions">budget session</a> a <code>session</code> field. A ledger written by an older version (<code>ledger.json</code>) is imported once, for today's entries.</p>
       </section>
 
       <section id="execution" class="doc-sec">
@@ -837,7 +852,7 @@ node test/execution.js</code></pre></div>
         <h3>Approvals</h3>
         <p>An approval request is bound to a SHA-256 hash of the exact action parameters (chain, recipient, value, calldata; or URL, payee, asset and amount for x402). It can be used once: its use is recorded in the hash-chained ledger before anything is signed, so it cannot be used again. A request nobody decides expires after 15 minutes (<code>LEEWAY_APPROVAL_TTL_MIN</code>); an approved one must be used within 15 minutes of the decision (<code>LEEWAY_APPROVAL_USE_MIN</code>), after that it expires. An approved $5 payment therefore cannot be swapped for a $500 one or replayed. The agent has <strong>no tool that can approve</strong>: it can only read the status.</p>
         <div class="threats">
-          <div><b>Telegram</b><span>Set <code>LEEWAY_TELEGRAM_BOT_TOKEN</code> and <code>LEEWAY_TELEGRAM_CHAT_ID</code>. Each request arrives as a compact message with the simulation summary (assets out and in with USD, allowances granted, risk verdict, counterparty, policy reasons) and three buttons: <b>Approve once</b> (single use, bound to the exact parameters), <b>Approve + 1h grant</b> (also creates a <a href="#grants">spend grant</a> for that counterparty) and <b>Deny</b>. Only callbacks from that chat are accepted.</span></div>
+          <div><b>Telegram</b><span>Set <code>LEEWAY_TELEGRAM_BOT_TOKEN</code> and <code>LEEWAY_TELEGRAM_CHAT_ID</code>. Each request arrives as a compact message with the simulation summary (assets out and in with USD, allowances granted, risk verdict, counterparty, policy reasons) and three buttons: <b>Approve once</b> (single use, bound to the exact parameters), <b>Approve + 1h grant</b> (also creates a <a href="#grants">spend grant</a> for that counterparty), for x402 payments <b>Approve + start a $X session</b> (also starts a <a href="#sessions">budget session</a> for that merchant) and <b>Deny</b>. Only callbacks from that chat are accepted.</span></div>
           <div><b>CLI</b><span><code>npx leeway-mcp approvals</code> lists requests; <code>npx leeway-mcp approve &lt;id&gt;</code> or <code>deny &lt;id&gt;</code> decides. <code>grant</code>, <code>grants</code> and <code>revoke-grant</code> manage spend grants. Works with no extra setup.</span></div>
           <div><b>Admin HTTP</b><span><code>POST /approvals/&lt;id&gt;/approve</code> (or <code>/deny</code>) with <code>Authorization: Bearer $LEEWAY_ADMIN_TOKEN</code>. The admin token must differ from the agent token; the server refuses to start otherwise. With an owner key configured this endpoint can only deny.</span></div>
           <div><b>Webhook · email</b><span>Set <code>LEEWAY_APPROVAL_WEBHOOK</code> and every request is POSTed as JSON within 5 s (a slow or broken endpoint never blocks the tool). Point it at Zapier, Make, n8n or a small function that sends an email (e.g. via Resend). With <code>LEEWAY_APPROVAL_WEBHOOK_SECRET</code> the body is signed with HMAC-SHA256 in <code>X-Leeway-Signature</code>.</span></div>
@@ -872,6 +887,25 @@ npx leeway-mcp grants
 <span class="c"># G7C21E0  active   api.meteo.xyz  $20 of $20 left (max $5/tx)  expires 2026-11-24 16:02 UTC</span>
 npx leeway-mcp grant kyberswap:base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913 30 2   <span class="c"># swaps selling USDC on Base</span>
 npx leeway-mcp revoke-grant G7C21E0</code></pre></div>
+
+        <h3 id="sessions">Budget sessions (x402) <span class="fade">(unreleased)</span></h3>
+        <p>Most x402 payments are cents. Approving each one by hand costs the owner more than the payment is worth, so agents either stall or get a blanket allowance: the <em>approval gap</em>. A budget session closes it without widening anything else. The owner approves a budget once, <em>up to $B in total, at most $P per payment, to these merchant hosts, for N hours (and at most K payments)</em>, and the agent's <code>x402_pay</code> calls to those merchants pass inside it without a prompt, with <code>approved_by: "session:S4B21C9"</code>. Everything else still asks.</p>
+        <ul>
+          <li><b>x402 only:</b> a session is a spend grant scoped to x402 payments. It never covers <code>send_transaction</code>, swaps, token allowances, operator rights or contract calls: only the x402 code path hands the policy the merchant host a session can match.</li>
+          <li><b>Merchants:</b> <code>api.meteo.xyz</code> matches that host on the default port; <code>api.meteo.xyz:8443</code> names one port; <code>*.meteo.xyz</code> matches its subdomains, not <code>meteo.xyz</code> itself and not <code>evilmeteo.xyz</code>. Up to 20 per session. Hosts are compared after URL canonicalisation (lower case, IDN as punycode, default port dropped): a lookalike, a trailing dot, another port or credentials in the URL never match. Sessions cover <code>https://</code> URLs only (plain <code>http://</code> only on localhost). A wildcard on a shared hosting or public suffix (<code>*.vercel.app</code>, <code>*.github.io</code>, <code>*.co.uk</code>) is refused.</li>
+          <li><b>What a session can waive:</b> like a grant, the per-transaction limit, the remaining daily budget, "owner requires approval" and per-counterparty budgets, for a payment that fits its per-payment cap, its remaining budget and its payment count.</li>
+          <li><b>What it never touches:</b> a deny (hard cap, denylist, flagged pay-to, allowlist miss), velocity limits and unknown reputation. Over the cap or the budget, another merchant, an expired or ended session: the normal approval flow.</li>
+          <li><b>Room and audit:</b> every payment under a session is written to the hash-chained ledger with a <code>session</code> field; the budget left is computed from those entries plus in-flight reservations, made right before signing under the cross-process ledger lock, so parallel calls (also from two Leeway processes) cannot overspend it. Ending a session is recorded in the ledger as well, and a session pays only while the ledger verifies.</li>
+          <li><b>Owner only:</b> sessions are started from the CLI or Telegram, never by the agent. With an <a href="#execution">owner key</a> they count only when signed (passphrase on a terminal, or the Telegram owner chat). <code>LEEWAY_GRANT_MAX_USD</code> and <code>LEEWAY_GRANT_MAX_HOURS</code> cap every session. The agent sees them through <a href="#t-list_sessions"><code>list_sessions</code></a>, <code>spending_report</code> and <code>x402_quote</code> (which says whether a session would cover the price); the owner dashboard shows budget used and left and the expiry.</li>
+        </ul>
+        <p><b>Templates:</b> <code>data-apis</code> ($1/day, $0.05 per call) and <code>research</code> ($5/day, $0.25 per call) are built in; <code>LEEWAY_SESSION_TEMPLATES</code> adds more as <code>name=budget/perPayment/hours[/maxPayments][@merchant|merchant]</code>. <b>Approve + start a $X session</b> on an x402 approval in Telegram approves that payment once and starts a session for its exact host: budget <code>LEEWAY_TELEGRAM_SESSION_USD</code> ($2), per-payment cap the approved price, for <code>LEEWAY_TELEGRAM_SESSION_HOURS</code> (4 h).</p>
+        <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code>npx leeway-mcp session start --budget 2 --per-payment 0.05 --merchant api.meteo.xyz --hours 4
+<span class="c"># S4B21C9 started: x402 payments to api.meteo.xyz, up to $2 in total, max $0.05 per payment, until 2026-11-24 16:02 UTC</span>
+npx leeway-mcp session start --template research --merchant '*.papers.example'
+npx leeway-mcp session list
+<span class="c"># S4B21C9  active   api.meteo.xyz  $1.65 of $2 left  (max $0.05/payment, 7 payments)  expires 2026-11-24 16:02 UTC</span>
+npx leeway-mcp session end S4B21C9</code></pre></div>
 
         <h3>Allowance hygiene</h3>
         <p>Simulation stops a bad approval before it is signed, but approvals the wallet granted earlier stay open until someone revokes them. <a href="#t-list_allowances"><code>list_allowances</code></a> lists them with a verdict per row (<code>REVOKE</code>, <code>REVIEW</code>, <code>OK</code>), and <a href="#t-revoke_allowance"><code>revoke_allowance</code></a> sets one back to zero through the same gate as every other signing action. A zero approval grants nothing, so the simulation does not block a revoke because its spender is flagged; that is exactly the case where revoking matters most.</p>

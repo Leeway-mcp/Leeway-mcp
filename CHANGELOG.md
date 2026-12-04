@@ -2,6 +2,16 @@
 
 ## Server
 
+### Unreleased
+- **Budget sessions for x402.** Most x402 payments are cents, and approving each one by hand costs more than the payment. A budget session is an owner-signed spend grant scoped to x402 payments: a total budget, a per-payment cap, one or more merchant hosts (`api.example.com`, `api.example.com:8443` or `*.api.example.com`), an expiry and optionally a maximum number of payments. Covered `x402_pay` calls pass without a prompt (`approved_by: "session:<id>"`); payments over the cap or the budget, to other merchants, or after the session expired or ended take the normal approval flow. Sessions never cover `send_transaction`, swaps, allowances, rights or contract calls, never override a deny and never waive a velocity limit or unknown reputation
+- CLI: `leeway-mcp session start --budget 2 --per-payment 0.05 --merchant api.example.com --hours 4 [--max-payments N] [--template NAME]`, `session list`, `session end <id>`, `session templates`. With an owner key the passphrase signs the session
+- Templates: `data-apis` ($1/day, $0.05 per call) and `research` ($5/day, $0.25 per call) built in, more via `LEEWAY_SESSION_TEMPLATES` (`name=budget/perPayment/hours[/maxPayments][@merchant|merchant]`; an invalid entry stops the server)
+- Telegram: x402 approvals offer **Approve + start a $X session** (`LEEWAY_TELEGRAM_SESSION_USD`, default $2, per-payment cap the approved price, for `LEEWAY_TELEGRAM_SESSION_HOURS`, default 4)
+- New read-only tool `list_sessions` (26 tools); `spending_report`, `x402_quote` and the owner dashboard show sessions (budget used and left, payments, expiry). Every payment under a session is recorded in the ledger with its `session` id, in-flight payments are reserved under the cross-process ledger lock, and ending a session is recorded in the ledger too. Store: `LEEWAY_SESSIONS` (`sessions.json` next to the ledger log)
+- Merchant matching is strict: hosts are canonicalised by the URL parser (lower case, IDN as punycode, default port dropped) and matched exactly; lookalikes, trailing dots, other ports, credentials in the URL and plain `http://` (except localhost) never match; wildcards on shared hosting or public suffixes are refused
+- x402: a signing error before the payment leaves the process now releases the reserved budget right away
+- Tests: `test/sessions.js` (mock x402 merchant, normalisation attacks, no tool can create or extend a session, parallel payments in one process and across two, owner-key signatures, ledger tampering)
+
 ### 0.7.4 · Security
 Upgrade recommended for everyone, in particular in smart account mode (`LEEWAY_ACCOUNT=smart`) and with an owner key. Details will be published in a security advisory.
 

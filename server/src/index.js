@@ -9,6 +9,8 @@
 //   leeway-mcp grants                list spend grants
 //   leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>]   (swaps: kyberswap:<chain>:<sellToken>)
 //   leeway-mcp revoke-grant <id>
+//   leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> --hours <h> [--max-payments <n>] [--template <name>]
+//   leeway-mcp session list | end <id> | templates     x402 budget sessions
 //   leeway-mcp doctor                check config, RPC, approval channel and ledger (exit 1 on a problem)
 //   leeway-mcp owner-key init|show   owner approval key: approvals and grants must then be signed with it
 import http from 'node:http';
@@ -18,7 +20,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile } from './wallet.js';
 import { decide, listApprovals } from './approvals.js';
-import { createGrant, revokeGrant, listGrants, policy } from './policy.js';
+import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy } from './policy.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
 import { doctor, serveDashboard } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKey, unlockOwnerKey, promptPassphrase } from './owner.js';
@@ -28,6 +30,8 @@ const VERSION = '0.7.4';
 const argv = process.argv.slice(2);
 const cmd = argv[0] && !argv[0].startsWith('--') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
 const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] ? argv[i + 1] : def; };
+// every value of a repeatable option: --merchant a.com --merchant b.com (each may also be a comma list)
+const opts = (name) => argv.flatMap((a, i) => (a === `--${name}` && argv[i + 1] ? argv[i + 1].split(',') : [])).map((x) => x.trim()).filter(Boolean);
 const log = (...a) => console.error('[leeway-mcp]', ...a);
 // Fail closed on configuration: a limit, window or grant cap that is not a valid number stops every command
 // (server and CLI) instead of silently disabling the check it controls.
@@ -88,6 +92,35 @@ switch (cmd) {
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
+  case 'sessions':
+  case 'session': {
+    // owner-only: the agent has no tool that starts, extends or ends a session
+    const sub = cmd === 'sessions' ? 'list' : argv[1] || 'list';
+    const when = (iso) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
+    const line = (s) => `${s.id}  ${s.status.padEnd(8)} ${s.merchants.join(', ')}  $${s.remainingUsd} of $${s.maxUsdTotal} left  (max $${s.maxUsdPerPayment}/payment${s.maxPayments != null ? `, ${s.paymentsLeft} of ${s.maxPayments} payments left` : `, ${s.payments} payments`})  ${s.status === 'ended' ? `ended ${when(s.endedAt ?? s.expiresAt)}` : `expires ${when(s.expiresAt)}`}${s.template ? `  [${s.template}]` : ''}`;
+    const usage = () => `usage: leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> [--merchant <host>...] --hours <h> [--max-payments <n>]\n       leeway-mcp session start --template <name> --merchant <host>   (templates: ${sessionTemplates().map((t) => t.name).join(', ')})\n       leeway-mcp session list | end <id> | templates\nmerchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h`;
+    try {
+      if (sub === 'list') {
+        const items = listSessions();
+        if (!items.length) console.log('No budget sessions.');
+        for (const s of items) console.log(line(s));
+      } else if (sub === 'templates') {
+        for (const t of sessionTemplates()) console.log(`${t.name.padEnd(12)} ${t.description}${t.merchants.length ? `  merchants: ${t.merchants.join(', ')}` : ''}`);
+      } else if (sub === 'end') {
+        if (!argv[2]) throw new Error('usage: leeway-mcp session end <id>');
+        const s = endSession(argv[2], 'cli');
+        console.log(`${s.id} ended: ${s.merchants.join(', ')}, $${s.spentUsd} of $${s.maxUsdTotal} was used in ${s.payments} payment(s)`);
+      } else if (sub === 'start') {
+        const template = opt('template');
+        const merchants = opts('merchant');
+        const tplMerchants = template ? sessionTemplates().find((t) => t.name === template.toLowerCase())?.merchants.length : 0;
+        if (template ? !merchants.length && !tplMerchants : !merchants.length || !opt('budget') || !opt('per-payment') || !opt('hours')) throw new Error(usage());
+        const s = createSession({ merchants: merchants.length ? merchants : undefined, budgetUsd: opt('budget'), perPaymentUsd: opt('per-payment'), hours: opt('hours'), maxPayments: opt('max-payments'), template, createdVia: 'cli', signer: await ownerSigner() });
+        console.log(`${s.id} started: x402 payments to ${s.merchants.join(', ')}, up to $${s.maxUsdTotal} in total, max $${s.maxUsdPerPayment} per payment${s.maxPayments != null ? `, at most ${s.maxPayments} payments` : ''}, until ${when(s.expiresAt)}${s.signed_via ? ` (signed: ${s.signed_via})` : ''}`);
+      } else throw new Error(usage());
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
   case 'doctor': {
     // exitCode, not exit(): a hard exit while fetch sockets close can abort on Windows
     process.exitCode = await doctor({ host: opt('host'), port: opt('port'), version: VERSION });
@@ -112,7 +145,7 @@ switch (cmd) {
   }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | owner-key init|show | doctor]');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | session start|list|end <id>|templates | owner-key init|show | doctor]');
     break;
   case 'http':
     await serveHttp();

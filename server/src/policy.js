@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { CHAINS } from './data.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
-import { numEnv } from './config.js';
+import { numEnv, configErrors } from './config.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
@@ -84,18 +84,21 @@ function withLock(fn, lock = logFile + '.lock') {
 // or another process), so evaluate() costs O(new lines). A shrunk file, a changed mtime at the same
 // size or a changed last line means the file was rewritten: start over. verifyLedger() always reads it all.
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), consumed: new Set() });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), ended: new Set(), consumed: new Set() });
 function ingest(c, line) {
   c.lines++; c.lastLine = line;
   let e = null;
   try { e = JSON.parse(line); } catch { return; }
   // a used owner approval (see markApprovalUsed): not a spend, never counted against limits
   if (e?.kind === 'approval_used' && typeof e.approval === 'string') { c.consumed.add(e.approval); c.valid++; c.last = e; return; }
+  // an ended budget session (see endSession): not a spend; the session stays ended whatever sessions.json says
+  if (e?.kind === 'session_ended' && typeof e.session === 'string') { c.ended.add(e.session); c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number') return;
   c.valid++; c.last = e;
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
   c.byDay.get(e.day).push(e);
   if (e.grant) c.byGrant.set(e.grant, round((c.byGrant.get(e.grant) ?? 0) + e.valueUsd));
+  if (e.session) { const u = c.bySession.get(e.session) ?? { usd: 0, n: 0 }; c.bySession.set(e.session, { usd: round(u.usd + e.valueUsd), n: u.n + 1 }); }
 }
 function readAt(fd, pos, len) { const b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, pos); return b; }
 function sync() {
@@ -130,8 +133,8 @@ function appendEntry(body) {
   sync();
   return entry;
 }
-function append({ at, valueUsd, counterparty, memo, grant }) {
-  return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }) });
+function append({ at, valueUsd, counterparty, memo, grant, session }) {
+  return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }) });
 }
 
 /**
@@ -198,7 +201,7 @@ function stateAt(c, now, claims = readClaims()) {
  * id and `coveredReasons` what it waived.
  * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[], remainingTodayUsd: number, counterparty: string, lastHour: {transactions: number, microPayments: number}, grantScope?: string, grant?: string, coveredReasons?: string[]}}
  */
-export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], now = Date.now() }) {
+export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], x402Host = '', now = Date.now() }) {
   const c = readLog();
   const l = stateAt(c, now);
   const remaining = Math.max(0, policy.dailyLimitUsd - l.spentUsd);
@@ -207,6 +210,7 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
   let decision = 'allow';
   const deny = (r) => { decision = 'deny'; reasons.push(r); };
   const ask = (r) => { if (decision !== 'deny') decision = 'needs_approval'; reasons.push(r); };
+  let velocity = false; // a velocity limit was hit: no budget session waives it
 
   if (!(valueUsd >= 0)) deny('value must be a non-negative number');
   if (flagged) deny('counterparty is flagged as malicious');
@@ -222,8 +226,8 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
     const microOk = micro && l.spentUsd + valueUsd <= policy.dailyLimitUsd;
     // velocity: a loop of small spends surfaces to a human instead of quietly draining the budget
     // $0 actions count toward the transaction limit only (they are recorded too, see execute.js gate)
-    if (micro && valueUsd > 0 && l.lastHour.microPayments >= policy.maxMicroPerHour) ask(`more than ${policy.maxMicroPerHour} micro-payments in the last hour`);
-    if (l.lastHour.transactions >= policy.maxTxPerHour) ask(`more than ${policy.maxTxPerHour} transactions in the last hour`);
+    if (micro && valueUsd > 0 && l.lastHour.microPayments >= policy.maxMicroPerHour) { velocity = true; ask(`more than ${policy.maxMicroPerHour} micro-payments in the last hour`); }
+    if (l.lastHour.transactions >= policy.maxTxPerHour) { velocity = true; ask(`more than ${policy.maxTxPerHour} transactions in the last hour`); }
     const cap = who ? policy.counterpartyLimits[who] : undefined;
     const spentWho = l.byCounterparty[who] ?? 0;
     if (cap != null && spentWho + valueUsd > cap) ask(`above daily budget for ${who} ($${spentWho.toFixed(2)} of $${cap})`);
@@ -240,6 +244,14 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
   if (decision === 'allow' && !reasons.length) reasons.push('within all limits');
   const scope = String(grantScope || '').toLowerCase();
   const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(scope && { grantScope: scope }) };
+  // Budget sessions cover x402 payments only: the executor passes x402Host (sessionHostOf the paid URL) from
+  // payX402 / x402_quote and nowhere else. A session never overrides a deny, never waives a velocity limit
+  // or unknown reputation, and must name this exact host (or a wildcard suffix of it).
+  const host = typeof x402Host === 'string' ? x402Host : '';
+  if (host && who && normCounterparty(host) === who && decision !== 'deny' && !velocity && !reputationUnavailable && valueUsd > 0) {
+    const s = matchSession(c, host, valueUsd, now);
+    if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} ($${s.remainingUsd.toFixed(2)} of $${s.maxUsdTotal} left, max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, x402Host: host, ...base };
+  }
   // deny is sticky above, so needs_approval here only ever carries approval-type reasons
   // (per-tx limit, daily budget, owner approval, velocity, counterparty budget): those a grant may waive
   const g = decision === 'needs_approval' && grants && !reputationUnavailable && who && valueUsd > 0 ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now) : null;
@@ -252,13 +264,14 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
  * A spend under a grant passes the `claim` id claimGrant() returned: the entry is appended and the claim
  * released under the same ledger lock, so the grant's room is never counted twice or not at all.
  */
-export function record({ valueUsd, counterparty = '', memo, grant, claim, now = Date.now() }) {
+export function record({ valueUsd, counterparty = '', memo, grant, session, claim, now = Date.now() }) {
   const at = new Date(now).toISOString();
   return withLock(() => {
     if (!sync().lines) importLegacy();
-    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant });
+    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session });
     if (claim) dropClaim((x) => x.id === claim);
     else if (grant) dropClaim((x) => x.grant === grant && x.pid === process.pid);
+    else if (session) dropClaim((x) => x.session === session && x.pid === process.pid);
     return entry;
   });
 }
@@ -297,12 +310,13 @@ export function report({ days = 1, now = Date.now() } = {}) {
   const counterparties = Object.fromEntries(Object.entries(l.byCounterparty).map(([k, v]) => [k, { spentUsd: v, ...(policy.counterpartyLimits[k] != null && { limitUsd: policy.counterpartyLimits[k] }) }]));
   return {
     day: l.day, spentUsd: l.spentUsd, remainingUsd: Math.max(0, policy.dailyLimitUsd - l.spentUsd),
-    entries: l.today.map(({ seq, at, valueUsd, counterparty, memo, grant }) => ({ seq, at, valueUsd, counterparty, memo, grant })),
+    entries: l.today.map(({ seq, at, valueUsd, counterparty, memo, grant, session }) => ({ seq, at, valueUsd, counterparty, memo, grant, ...(session && { session }) })),
     counterparties,
     lastHour: { ...l.lastHour, maxTransactions: policy.maxTxPerHour, maxMicroPayments: policy.maxMicroPerHour },
     history,
     ledger: { file: logFile, entries: c.valid, head: c.last?.hash ?? GENESIS },
     grants: listGrants({ now }).filter((g) => g.status === 'active'),
+    sessions: listSessions({ now }).filter((x) => x.status === 'active').map(({ id, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, template }) => ({ id, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, ...(template && { template }) })),
     policy,
   };
 }
@@ -405,12 +419,16 @@ export function claimGrant(id, valueUsd, now = Date.now()) {
 export function reserveSpend(prior, valueUsd, now = Date.now()) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
-    const p = evaluate({ valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', now });
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', now };
+    // a session is used only if `prior` was covered by one, and only while the ledger verifies: deleting
+    // session spends or a session_ended entry from the ledger stops every session instead of freeing budget
+    let p = evaluate({ ...args, x402Host: prior?.session ? prior.x402Host || '' : '' });
+    if (p.session && !verifyLedger().ok) p = evaluate(args);
     if (p.decision !== 'allow') return { policy: p };
     const claims = readClaims();
-    const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), usd: Number(valueUsd), who: p.counterparty, at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), usd: Number(valueUsd), who: p.counterparty, at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
-    return { claim: claim.id, ...(p.grant && { grant: p.grant }), policy: p };
+    return { claim: claim.id, ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), policy: p };
   });
 }
 
@@ -472,5 +490,203 @@ export function listGrants({ now = Date.now(), sinceHours = 24 } = {}) {
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
 
+/* ---------------- budget sessions (x402) ---------------- */
+// A budget session is an owner-signed spend grant scoped to x402 payments: "up to $B in total, at most $P per
+// payment, to these merchant hosts, until T (and at most N payments)". It closes the approval gap for cents-sized
+// paywalls without widening anything else: only payX402 / x402_quote pass the host a session can match (see
+// evaluate), so send_transaction, swaps, allowances, rights and contract calls are never covered. Like grants,
+// it only turns needs_approval into allow (never a deny), never waives a velocity limit or unknown reputation,
+// and is created only by the owner (CLI, Telegram): no MCP tool writes sessions.json. Usage is summed from
+// ledger entries carrying the session id, in-flight payments are reserved under the ledger lock (claims), and
+// ending a session is written to the hash-chained ledger as well.
+const sessionsFile = env.LEEWAY_SESSIONS || path.join(path.dirname(logFile), 'sessions.json');
+const HOST_RE = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
+const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
+const LOOPBACK = (h) => h === 'localhost' || /^127(\.\d{1,3}){3}$/.test(h);
+// Multi-tenant suffixes: anyone can get a subdomain there, so a wildcard on them would cover strangers.
+const SHARED_SUFFIXES = new Set(['vercel.app', 'netlify.app', 'github.io', 'githubusercontent.com', 'pages.dev', 'workers.dev', 'herokuapp.com', 'onrender.com', 'fly.dev', 'railway.app', 'amazonaws.com', 'cloudfront.net', 'azurewebsites.net', 'azureedge.net', 'appspot.com', 'web.app', 'firebaseapp.com', 'ngrok.io', 'ngrok-free.app', 'ngrok.app', 'replit.dev', 'repl.co', 'glitch.me', 'deno.dev', 'surge.sh', 'trycloudflare.com', 'blogspot.com', 'co.uk', 'org.uk', 'com.au', 'co.jp', 'com.br', 'co.in', 'com.cn', 'co.kr', 'com.tr', 'com.mx']);
+const SESSION_MAX_MERCHANTS = 20;
+const SESSION_MAX_PAYMENTS = 100000;
+
+/**
+ * The exact merchant key a session must name for an x402 payment to `url`: host[:port] as the WHATWG URL
+ * parser canonicalises it (lower case, IDN as punycode, default port dropped). null when no session may cover
+ * the URL at all: unparseable, credentials in the URL, a host with a trailing dot, an IPv6 literal, or not
+ * https (plain http only on loopback, so nobody on the path can swap the pay-to under a session).
+ */
+export function sessionHostOf(url) {
+  let u;
+  try { u = new URL(String(url)); } catch { return null; }
+  const h = u.hostname;
+  if (u.username || u.password || !HOST_RE.test(h)) return null;
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && LOOPBACK(h))) return null;
+  return u.port ? `${h}:${u.port}` : h;
+}
+
+/**
+ * Owner input -> canonical merchant pattern: "api.example.com", "api.example.com:8443" (that port only) or
+ * "*.api.example.com" (any subdomain of api.example.com, default port only, not api.example.com itself).
+ * IDNs are stored as punycode. Throws on anything else: paths, credentials, trailing dots, inner or bare
+ * wildcards, wildcards on IP addresses, on a single label or on a shared hosting suffix.
+ */
+export function normSessionMerchant(raw) {
+  let s = String(raw ?? '').trim();
+  const bad = (why) => { throw new Error(`invalid session merchant "${raw}": ${why}`); };
+  if (!s) bad('empty');
+  const wild = s.startsWith('*.');
+  if (wild) s = s.slice(2);
+  if (s.includes('*')) bad('a wildcard is only allowed as a leading "*." label');
+  if (/[\s/\\@?#%]/.test(s) || /^[a-z][a-z0-9+.-]*:\/\//i.test(s)) bad('give a host name only (no scheme, path, credentials or spaces)');
+  if (/\.(:\d+)?$/.test(s)) bad('remove the trailing dot');
+  let u;
+  try { u = new URL(`https://${s}`); } catch { bad('not a valid host name'); }
+  const h = u.hostname;
+  if (!HOST_RE.test(h)) bad('not a valid host name (IPv6 literals are not supported)');
+  if (wild) {
+    if (u.port || /:\d+$/.test(s)) bad('a wildcard pattern cannot name a port');
+    if (IPV4_RE.test(h)) bad('a wildcard cannot cover an IP address');
+    if (h.split('.').length < 2 || /^\d+$/.test(h.split('.').at(-1))) bad('a wildcard needs at least two labels after "*."');
+    if (SHARED_SUFFIXES.has(h)) bad(`${h} is a shared hosting or public suffix: anyone can get a subdomain there`);
+    return `*.${h}`;
+  }
+  return u.port ? `${h}:${u.port}` : h;
+}
+
+/** True when merchant pattern `p` (normSessionMerchant) covers exact key `key` (sessionHostOf). */
+export const sessionMerchantMatches = (p, key) => {
+  if (typeof p !== 'string' || typeof key !== 'string' || !key) return false;
+  if (!p.startsWith('*.')) return p === key;
+  const suffix = p.slice(1); // ".api.example.com"
+  return !key.includes(':') && key.length > suffix.length && key.endsWith(suffix);
+};
+
+// Built-in templates the owner can start by name; LEEWAY_SESSION_TEMPLATES adds or overrides them:
+// "name=budget/perPayment/hours[/maxPayments][@merchant|merchant...]", comma-separated. An invalid entry is a
+// configuration error (the server refuses to start) and is never offered.
+const BUILTIN_TEMPLATES = {
+  'data-apis': { budgetUsd: 1, perPaymentUsd: 0.05, hours: 24, maxPayments: null, merchants: [], description: '$1/day, $0.05 per call' },
+  research: { budgetUsd: 5, perPaymentUsd: 0.25, hours: 24, maxPayments: null, merchants: [], description: '$5/day, $0.25 per call' },
+};
+function parseTemplates(v) {
+  const out = {};
+  for (const item of String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
+    const m = /^([a-z0-9][a-z0-9_-]{0,31})=(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)(?:\/(\d+))?(?:@(.+))?$/i.exec(item);
+    try {
+      if (!m) throw new Error('expected name=budget/perPayment/hours[/maxPayments][@merchant|merchant]');
+      const [, name, b, pp, h, n, ms] = m;
+      const t = { budgetUsd: Number(b), perPaymentUsd: Number(pp), hours: Number(h), maxPayments: n ? Number(n) : null, merchants: ms ? ms.split('|').map(normSessionMerchant) : [] };
+      if (!(t.budgetUsd > 0 && t.perPaymentUsd > 0 && t.perPaymentUsd <= t.budgetUsd && t.hours > 0)) throw new Error('budget, per-payment cap and hours must be positive, per-payment at most the budget');
+      if (t.maxPayments != null && !(t.maxPayments >= 1 && t.maxPayments <= SESSION_MAX_PAYMENTS)) throw new Error(`max payments must be 1..${SESSION_MAX_PAYMENTS}`);
+      t.description = `$${t.budgetUsd} per ${t.hours}h, $${t.perPaymentUsd} per call${t.maxPayments ? `, at most ${t.maxPayments} calls` : ''}`;
+      out[name.toLowerCase()] = t;
+    } catch (e) { configErrors.push(`LEEWAY_SESSION_TEMPLATES entry "${item}" is invalid: ${e.message}`); }
+  }
+  return out;
+}
+const sessionTemplatesAll = { ...BUILTIN_TEMPLATES, ...parseTemplates(env.LEEWAY_SESSION_TEMPLATES) };
+/** Session templates by name (built-in plus LEEWAY_SESSION_TEMPLATES). */
+export const sessionTemplates = () => Object.entries(sessionTemplatesAll).map(([name, t]) => ({ name, ...t, merchants: [...t.merchants] }));
+
+const readSessions = () => { try { const d = JSON.parse(fs.readFileSync(sessionsFile, 'utf8')); return Array.isArray(d.sessions) ? d.sessions.filter((x) => x && typeof x === 'object') : []; } catch { return []; } };
+function writeSessions(sessions) {
+  fs.mkdirSync(path.dirname(sessionsFile), { recursive: true });
+  const tmp = `${sessionsFile}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ sessions }, null, 2));
+  fs.renameSync(tmp, sessionsFile);
+}
+// What the owner signs when starting a session (owner key mode): every field that decides what it covers.
+const sessionPayload = (s) => ({ t: 'leeway-session', v: 1, id: s.id, scope: 'x402', merchants: s.merchants, maxUsdTotal: s.maxUsdTotal, maxUsdPerPayment: s.maxUsdPerPayment, maxPayments: s.maxPayments ?? null, expiresAt: s.expiresAt, createdAt: s.createdAt });
+// a stored session that is not well formed covers nothing (a hand-edited file, a future format)
+const wellFormed = (s) => /^S[0-9A-F]{6}$/.test(s.id) && Array.isArray(s.merchants) && s.merchants.length > 0 && s.merchants.length <= SESSION_MAX_MERCHANTS && s.merchants.every((m) => { try { return normSessionMerchant(m) === m; } catch { return false; } })
+  && s.maxUsdTotal > 0 && s.maxUsdPerPayment > 0 && s.maxUsdPerPayment <= s.maxUsdTotal && (s.maxPayments == null || (Number.isInteger(s.maxPayments) && s.maxPayments >= 1));
+
+function sessionView(s, c, now, claims = readClaims()) {
+  const t = new Date(now).getTime();
+  const used = c.bySession.get(s.id) ?? { usd: 0, n: 0 };
+  const open = claims.filter((x) => x.session === s.id);
+  const remainingUsd = Math.max(0, round(Number(s.maxUsdTotal) - used.usd - open.reduce((a, x) => a + x.usd, 0)));
+  const paymentsLeft = s.maxPayments == null ? null : Math.max(0, s.maxPayments - used.n - open.length);
+  const ended = Boolean(s.endedAt) || c.ended.has(s.id);
+  const status = !wellFormed(s) ? 'invalid' : ended ? 'ended' : !(t < Date.parse(s.expiresAt)) ? 'expired'
+    : ownerKeyConfigured() && !verifyProof(sessionPayload(s), s.proof) ? 'unsigned'
+    : remainingUsd <= 0 || paymentsLeft === 0 ? 'used_up' : 'active';
+  const { proof, ...rest } = s;
+  return { ...rest, scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: used.usd, payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(proof && { signed_via: proof.via }) };
+}
+function matchSession(c, key, valueUsd, now) {
+  const claims = readClaims();
+  return readSessions().map((s) => sessionView(s, c, now, claims))
+    .filter((s) => s.status === 'active' && s.merchants.some((m) => sessionMerchantMatches(m, key)) && valueUsd <= s.maxUsdPerPayment && s.remainingUsd >= valueUsd && (s.paymentsLeft == null || s.paymentsLeft >= 1))
+    .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))[0] ?? null;
+}
+
+/**
+ * Owner-only: start a budget session. Never exposed as an MCP tool. `template` (a name from sessionTemplates())
+ * fills in what is not given. Limits: hours <= LEEWAY_GRANT_MAX_HOURS, budget <= LEEWAY_GRANT_MAX_USD (and the
+ * hard cap), per-payment cap <= budget, 1..20 merchants. With an owner key, `signer` (the unlocked owner key or
+ * 'telegram') is required.
+ */
+export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxPayments, template, createdVia = 'owner', signer = null, now = Date.now() } = {}) {
+  let tpl = null;
+  if (template != null && template !== '') {
+    tpl = sessionTemplatesAll[String(template).trim().toLowerCase()];
+    if (!tpl) throw new Error(`unknown session template "${template}" (available: ${Object.keys(sessionTemplatesAll).join(', ')})`);
+  }
+  const given = (v) => v != null && v !== '';
+  const list = (Array.isArray(merchants) ? merchants : given(merchants) ? String(merchants).split(',') : tpl?.merchants ?? []).map((m) => String(m).trim()).filter(Boolean);
+  const pats = [...new Set(list.map(normSessionMerchant))];
+  const total = Number(given(budgetUsd) ? budgetUsd : tpl?.budgetUsd), per = Number(given(perPaymentUsd) ? perPaymentUsd : tpl?.perPaymentUsd), h = Number(given(hours) ? hours : tpl?.hours);
+  const n = given(maxPayments) ? Number(maxPayments) : tpl?.maxPayments ?? null;
+  const maxUsd = Math.min(policy.grantMaxUsd, policy.hardCapUsd);
+  if (!pats.length) throw new Error('a session needs at least one merchant host (--merchant api.example.com, a comma list, or *.api.example.com)');
+  if (pats.length > SESSION_MAX_MERCHANTS) throw new Error(`a session covers at most ${SESSION_MAX_MERCHANTS} merchants`);
+  for (const p of pats) if (!p.startsWith('*.') && policy.denylist.includes(normCounterparty(p))) throw new Error(`${normCounterparty(p)} is on the denylist`);
+  if (!(total > 0)) throw new Error('session budget must be a positive USD value');
+  if (total > maxUsd) throw new Error(`session budget $${total} is above LEEWAY_GRANT_MAX_USD ($${maxUsd})`);
+  if (!(per > 0 && per <= total)) throw new Error('per-payment cap must be positive and at most the session budget');
+  if (!(h > 0)) throw new Error('session duration must be a positive number of hours');
+  if (h > policy.grantMaxHours) throw new Error(`session duration ${h}h is above LEEWAY_GRANT_MAX_HOURS (${policy.grantMaxHours}h)`);
+  if (n != null && !(Number.isInteger(n) && n >= 1 && n <= SESSION_MAX_PAYMENTS)) throw new Error(`max payments must be a whole number from 1 to ${SESSION_MAX_PAYMENTS}`);
+  const t = new Date(now).getTime();
+  const s = { id: 'S' + randomBytes(3).toString('hex').toUpperCase(), scope: 'x402', merchants: pats, maxUsdTotal: round(total), maxUsdPerPayment: round(per), maxPayments: n, expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia), ...(tpl && { template: String(template).trim().toLowerCase() }) };
+  const proof = proofFor(signer, sessionPayload(s));
+  if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: sessions must be signed with it (run `leeway-mcp session start ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+  if (proof) s.proof = proof;
+  withLock(() => writeSessions([...readSessions().filter((x) => !(t - Date.parse(x.expiresAt) >= 7 * 24 * HOUR_MS)), s]), sessionsFile + '.lock');
+  return sessionView(s, readLog(), now);
+}
+
+/**
+ * Owner-only: end a session now. Payments already recorded (or in flight) under it stay in the ledger. The end
+ * is written to sessions.json and, durably, to the hash-chained ledger (kind session_ended), so restoring the
+ * file does not bring the session back. Ending needs no signature: it only takes permission away.
+ */
+export function endSession(id, by = 'owner', now = Date.now()) {
+  const key = String(id).trim().toUpperCase();
+  const v = withLock(() => {
+    const all = readSessions();
+    const s = all.find((x) => x.id === key);
+    if (!s) throw new Error(`no session with id ${id}`);
+    if (s.endedAt || readLog().ended.has(key)) throw new Error(`session ${key} has already ended`);
+    Object.assign(s, { endedAt: new Date(now).toISOString(), endedBy: String(by) });
+    writeSessions(all);
+    return s;
+  }, sessionsFile + '.lock');
+  withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    appendEntry({ at, day: dayOf(at), kind: 'session_ended', session: key, by: String(by) });
+  });
+  return sessionView(v, readLog(), now);
+}
+
+/** Active sessions plus those that ended, expired or ran out in the last `sinceHours` hours. Newest first. */
+export function listSessions({ now = Date.now(), sinceHours = 24 } = {}) {
+  const c = readLog(), t = new Date(now).getTime(), claims = readClaims();
+  return readSessions().map((s) => sessionView(s, c, now, claims))
+    .filter((s) => s.status === 'active' || !(t - Math.min(t, Date.parse(s.endedAt ?? s.expiresAt)) >= sinceHours * HOUR_MS))
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+
 /** Paths of the state files, for `doctor`. */
-export const stateFiles = { ledgerLog: logFile, grantsFile };
+export const stateFiles = { ledgerLog: logFile, grantsFile, sessionsFile };
