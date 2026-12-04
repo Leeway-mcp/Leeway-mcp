@@ -6,6 +6,7 @@
 // plus the structural fix: strict contract calls (calldata to a non-allowlisted contract needs a human).
 // In-process and offline, in the mocked-context style of test/security.js. The local JSON-RPC stub
 // ACCEPTS transactions here (it mines nothing, it just answers), so the velocity test sees real "sent" results.
+import { simulateV1Answer } from './fixtures/sim-v1.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -88,10 +89,12 @@ function logsFor(c) {
 const sctx = {
   CHAINS: data.CHAINS,
   rpc: async (chain, method, params) => {
-    if (method === 'eth_simulateV1') return [{ number: '0x10', calls: params[0].blockStateCalls[0].calls.map((c) => ({ status: '0x1', gasUsed: '0xc350', logs: logsFor(c) })) }];
+    if (method === 'eth_simulateV1') return simulateV1Answer(params, logsFor);
     if (method === 'eth_getCode') return '0x6080604052';
     if (method === 'eth_gasPrice') return '0x3b9aca00';
     if (method === 'eth_getStorageAt') return '0x' + pad(0);
+    // smart-account probes (getOwners, entryPoint, accountId, getThreshold) revert, as on a token or protocol contract
+    if (method === 'eth_call' && ['0xa0e67e2b', '0xb0d691fe', '0x9cfd7cff', '0xe75235b8'].includes(params[0].data)) throw new Error('execution reverted');
     if (method === 'eth_call') return params[0].data === '0x313ce567' ? '0x' + pad(6) : '0x' + pad(1);
     throw new Error(`unexpected ${method}`);
   },

@@ -14,16 +14,26 @@ import { createWalletClient, createPublicClient, http } from 'viem';
 import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
 import { createBundlerClient, createPaymasterClient, toCoinbaseSmartAccount } from 'viem/account-abstraction';
 import { CHAINS } from './data.js';
+import { configErrors } from './config.js';
 
 const env = process.env;
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 export const keyFile = env.LEEWAY_AGENT_KEY_FILE || path.join(os.homedir(), '.leeway-mcp', 'agent-key.json');
 export const accountMode = (env.LEEWAY_ACCOUNT || 'eoa').toLowerCase() === 'smart' ? 'smart' : 'eoa';
 
+// LEEWAY_EXECUTION: `on` (or true / 1 / yes, unset or empty) or `off` (or false / 0 / no, as an MCP Bundle boolean
+// toggle sends). Any other word (disabled, none, nope…) is a configuration error, and execution stays off.
+function executionSwitch() {
+  const v = String(env.LEEWAY_EXECUTION ?? '').trim().toLowerCase();
+  if (['', 'on', 'true', '1', 'yes'].includes(v)) return true;
+  if (['off', 'false', '0', 'no'].includes(v)) return false;
+  configErrors.push(`LEEWAY_EXECUTION="${env.LEEWAY_EXECUTION}" is invalid: expected on or off (also true / 1 / yes, false / 0 / no)`);
+  return false;
+}
+
 // Execution is opt-in per chain. Default: Base Sepolia testnet only. Mainnet needs an explicit list.
 export const execution = {
-  // `off` (or `false`/`0`/`no`, as an MCP Bundle boolean toggle sends) disables every signing tool.
-  enabled: !['off', 'false', '0', 'no'].includes(String(env.LEEWAY_EXECUTION ?? 'on').trim().toLowerCase()),
+  enabled: executionSwitch(),
   chains: list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => CHAINS[c]),
 };
 
@@ -127,11 +137,34 @@ export async function sendCalls(name, calls) {
   }
   const out = [];
   for (const c of calls) {
-    const sent = await sendTransaction(name, c);
+    let sent;
+    // a later step that fails still leaves the earlier ones on chain: the error says so (execute.js failed)
+    try { sent = await sendTransaction(name, c); } catch (e) { if (out.length) e.sentBefore = out; throw e; }
     out.push(sent);
     if (sent.onchain_status !== 'confirmed') break;
   }
   return out;
+}
+
+/**
+ * Prepares (nonce, gas estimate, fees) what sendTransaction would sign for one EOA call and checks the balance against
+ * value + gas * max fee, without signing or sending anything. Throws, tagged 'not_sent', when that would fail: a
+ * failing gas estimate, or a balance the node would refuse the signed transaction for. execute.js runs it before an owner approval is used, so such a failure does not use it up.
+ * Smart accounts: null (the bundler decides when the user operation is sent).
+ */
+export async function preflightTransaction(name, { to, data = '0x', valueWei = 0n }) {
+  if (accountMode === 'smart') return null;
+  const account = assertCanExecute(name);
+  const wallet = createWalletClient({ account, chain: viemChain(name), transport: http(CHAINS[name].rpc) });
+  let req;
+  try { req = await wallet.prepareTransactionRequest({ to, data, value: valueWei }); } catch (e) { throw tag(e, 'not_sent'); }
+  // the node checks this when the signed transaction arrives (and refuses it): balance >= value + gas * max fee.
+  // An L2's L1 data fee comes on top, so this catches the clear cases only.
+  let balance = null;
+  try { balance = await publicClient(name).getBalance({ address: account.address }); } catch { /* unknown: the send decides */ }
+  const want = BigInt(valueWei) + BigInt(req.gas ?? 0n) * BigInt(req.maxFeePerGas ?? req.gasPrice ?? 0n);
+  if (balance != null && balance < want) throw tag(Object.assign(new Error(`insufficient funds for gas * price + value: have ${balance} want ${want}`), { shortMessage: 'insufficient funds for gas * price + value', details: `have ${balance} want ${want}` }), 'not_sent');
+  return true;
 }
 
 // A JSON-RPC error answer (it carries a numeric code) means the node or bundler rejected the request: nothing

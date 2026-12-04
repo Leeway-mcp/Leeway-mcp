@@ -2,18 +2,20 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, verifyLedger, listGrants, policy } from './policy.js';
+import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, ledgerRewind, policy } from './policy.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { executeTx, executeSwap, payX402, quoteX402, accountRefusal } from './execute.js';
 import { getApproval, listApprovals } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
-import { contractCallCheck } from './contracts.js';
+import { contractCallCheck, accountTargets, knownTokenList } from './contracts.js';
 import { telegramEnabled } from './telegram.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
+import { activeTools } from './profiles.js';
 
-// contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide
-export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck };
+// contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
+// accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
+export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck, accountTargets, knownTokens: knownTokenList };
 
 
 const ok = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
@@ -26,8 +28,15 @@ const READ = { readOnlyHint: true, openWorldHint: true };
 
 const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether', tao: 'bittensor', fet: 'fetch-ai', render: 'render-token', near: 'near', virtual: 'virtual-protocol', avax: 'avalanche-2', pol: 'polygon-ecosystem-token', arb: 'arbitrum', op: 'optimism', link: 'chainlink', doge: 'dogecoin' };
 
-export function createServer() {
-  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.4' });
+/**
+ * @param {{tools?: string[]}} [opts] tool names to expose (default: the active profile, profiles.js).
+ *   A tool outside the set is never registered, so the client cannot list or call it.
+ */
+export function createServer({ tools = activeTools.tools } = {}) {
+  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.5' });
+  const visible = new Set(tools);
+  const register = server.registerTool.bind(server);
+  server.registerTool = (name, ...rest) => (visible.has(name) ? register(name, ...rest) : undefined);
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
     title: 'Get token prices',
@@ -184,7 +193,7 @@ export function createServer() {
 
   server.registerTool('spending_report', {
     title: 'Agent spending report',
-    description: 'What the agent has spent today, the remaining budget, per-counterparty totals, transactions in the last hour, per-day totals for recent days, active spend grants and the active policy limits.',
+    description: 'What the agent has spent today, the remaining budget, per-counterparty totals, transactions in the last hour, per-day totals for recent days, active spend grants, active x402 budget sessions (budget used and left, payments, expiry) and the active policy limits.',
     inputSchema: { days: z.number().int().min(1).max(30).default(1).describe('How many UTC days of per-day totals to include (today counts as 1)') },
     annotations: { readOnlyHint: true },
   }, safe(({ days }) => report({ days })));
@@ -195,6 +204,17 @@ export function createServer() {
     inputSchema: {},
     annotations: { readOnlyHint: true },
   }, safe(() => ({ grants: listGrants(), limits: { maxHours: policy.grantMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd) } })));
+
+  server.registerTool('list_sessions', {
+    title: 'x402 budget sessions',
+    description: 'Budget sessions the owner started for x402 payments: "up to $B in total, at most $P per payment, to these merchant hosts (exact host, host:port, or *.suffix for its subdomains), until T, optionally at most N payments". Lists active sessions and those that ended, expired or ran out in the last 24 hours, with spent and remaining USD, payments made and left, and expiry, plus the templates the owner can start by name. An x402_pay to a covered merchant within the session passes without a new approval (approved_by session:<id>); the session never covers send_transaction, swaps, allowances or contract calls, never overrides a deny and never waives a velocity limit; ledger.rewound is true when the ledger went backwards (then no session covers anything). Read-only: only the owner can start or end a session (CLI or Telegram).',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, safe(() => {
+    // a ledger that went backwards (truncated or rebuilt) stops every session; say so instead of looking normal
+    const rw = ledgerRewind();
+    return { sessions: listSessions(), templates: sessionTemplates(), limits: { maxHours: policy.sessionMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd), dailyCapUsd: policy.sessionDailyCapUsd }, ledger: rw.rewound ? { rewound: true, detail: rw.detail, note: 'no session or grant covers anything and no approval can be used until the owner restores the ledger from a backup or runs `leeway-mcp ledger acknowledge-rewind` in a terminal, then restarts the server' } : { rewound: false } };
+  }));
 
   server.registerTool('verify_ledger', {
     title: 'Verify the spend ledger',
@@ -215,7 +235,7 @@ export function createServer() {
 /* ---------------- execution (phase 3): the only tools that can move funds ---------------- */
 const WRITE = { readOnlyHint: false, destructiveHint: true, openWorldHint: true };
 const ExecChain = z.enum(data.CHAIN_NAMES).default('base-sepolia');
-const ApprovalId = z.string().regex(/^[0-9A-Fa-f]{6}$/).optional().describe('Id of an approval the owner granted for exactly these arguments');
+const ApprovalId = z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/).optional().describe('Id of an approval the owner granted for exactly these arguments');
 const Decimal = z.string().regex(/^\d+(\.\d+)?$/, 'must be a decimal number');
 
 /* ---------------- Equity Rails (phase 4, read-only) ---------------- */
@@ -308,7 +328,7 @@ function registerExecutionTools(server) {
 
   server.registerTool('x402_pay', {
     title: 'Pay for an x402 resource',
-    description: 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in USDC on Base / Base Sepolia with an EIP-3009 signed authorization, within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance go through automatically; larger ones return pending_approval.',
+    description: 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in USDC on Base / Base Sepolia with an EIP-3009 signed authorization, within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).',
     inputSchema: {
       url: z.string().url(),
       max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price is above this'),
@@ -347,9 +367,9 @@ function registerExecutionTools(server) {
   server.registerTool('approval_status', {
     title: 'Approval status',
     description: 'Status of an approval request: pending, approved, denied or expired. Agents cannot approve; only the owner can (Telegram, CLI or admin endpoint).',
-    inputSchema: { approval_id: z.string().regex(/^[0-9A-Fa-f]{6}$/) },
+    inputSchema: { approval_id: z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/) },
     annotations: { readOnlyHint: true },
-  }, safe(({ approval_id }) => getApproval(approval_id) ?? { error: `no approval with id ${approval_id}` }));
+  }, async ({ approval_id }) => { try { const a = getApproval(approval_id); return a ? ok(a) : fail(`no approval with id ${approval_id}`); } catch (e) { return fail(e); } });
 
   server.registerTool('list_approvals', {
     title: 'Recent approvals',

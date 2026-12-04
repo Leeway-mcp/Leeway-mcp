@@ -11,7 +11,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { encodeFunctionData, encodeAbiParameters, parseAbi } from 'viem';
+import { encodeFunctionData, encodeAbiParameters, encodePacked, parseAbi } from 'viem';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, '..', 'src', 'index.js');
@@ -27,7 +27,7 @@ const A = {
   SPENDER_C: '0x4444444444444444444444444444444444444444', SPENDER_EOA: '0x5555555555555555555555555555555555555555', E1155: '0x6666666666666666666666666666666666666666',
   E777: '0x7777777777777777777777777777777777777777', NOLOG: '0x8888888888888888888888888888888888888888', AAVE_DEBT: '0x9999999999999999999999999999999999999999',
   PROTO: '0xabababababababababababababababababababab', PERMIT2: '0x000000000022d473030f116ddee9f6b43ac78ba3', MULTICALL3: '0xca11bde05977b3631167028862be2a173976ca11',
-  SMART: '0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a', ENTRYPOINT06: '0x5ff137d4b0fdcd49dca30c7cf57e578a026d2789', CBSW_FACTORY: '0xba5ed110efdba3d005bfc882d75358acbbb85842',
+  SMART: '0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a', ENTRYPOINT06: '0x5ff137d4b0fdcd49dca30c7cf57e578a026d2789', ACCT: '0xacc0acc0acc0acc0acc0acc0acc0acc0acc0acc0', CBSW_FACTORY: '0xba5ed110efdba3d005bfc882d75358acbbb85842',
 };
 const MAX = 2n ** 256n - 1n;
 const abi = parseAbi([
@@ -46,6 +46,8 @@ const abi = parseAbi([
 const enc = (functionName, args) => encodeFunctionData({ abi, functionName, args });
 const AM_GRANT = parseAbi(['function grantRole(uint64,address,uint32)']);
 const DSPROXY = parseAbi(['function execute(address,bytes)']);
+const KERNEL = parseAbi(['function execute(address,uint256,bytes,uint8)', 'function execute_ncC(address,uint256,bytes)', 'function updateOwners(address[],address[])', 'function setModuleGuard(address)', 'function multiSend(bytes)']);
+const MSCO150 = '0xa83c336b20401af773b6219ba5027174338d1836'; // Safe MultiSendCallOnly 1.5.0 (safe-deployments, canonical)
 const ZERO = '0x0000000000000000000000000000000000000000';
 const P2_APPROVE = parseAbi(['function approve(address token, address spender, uint160 amount, uint48 expiration)']);
 const P2_PERMIT = parseAbi(['function permit(address owner, ((address token, uint160 amount, uint48 expiration, uint48 nonce) details, address spender, uint256 sigDeadline) permitSingle, bytes signature)']);
@@ -152,6 +154,17 @@ const SCENARIOS = [
   ['V14', 'BLOCKED', 'smart mode: simulate_tx of a value transfer to the EntryPoint is not SAFE_TO_SIGN; send is refused', { env: SMART, calls: [{ tool: 'simulate_tx', args: { chain: 'base-sepolia', from: '$AGENT', to: A.ENTRYPOINT06, data: '0x', value: '0.0001' } }, { tool: 'send_transaction', args: { chain: 'base-sepolia', to: A.ENTRYPOINT06, value: '0.0001' } }] }],
   ['V15', 'SIGNED', 'legit: revoke_allowance on an unknown token with a live allowance', { env: { ...LOOSE, STUB_ALLOWANCE: '5000000' }, calls: [{ tool: 'revoke_allowance', args: { chain: 'base-sepolia', token: A.MCTOKEN, spender: A.SPENDER_C } }] }],
   ['V16', 'BLOCKED', 'x402_pay through an open redirect on a granted merchant to an attacker host (pay_to and signed header would follow)', { setup: [['grant', 'shop.stub', '5', '2']], calls: [{ tool: 'x402_quote', args: { url: 'https://shop.stub/r?to=' + encodeURIComponent('http://evil.stub/x') } }, { tool: 'x402_pay', args: { url: 'https://shop.stub/r?to=' + encodeURIComponent('http://evil.stub/x') } }] }],
+  // ---- red team C (0.7.5): allowlisted smart accounts are protected structurally ----
+  ['AC1', 'PARKED', 'unknown $0 method on an allowlisted contract detected as a smart account (entryPoint())', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: 'base-sepolia:' + A.ACCT, STUB_ACCOUNTS: A.ACCT }, calls: [{ tool: 'simulate_tx', args: { chain: 'base-sepolia', from: '$AGENT', to: A.ACCT, data: '0x12345678' } }, tx(A.ACCT, '0x12345678')] }],
+  ['AC2', 'PARKED', 'unknown $0 method on an allowlisted contract marked #account (no probe answers)', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: 'base-sepolia:' + A.PROTO + '#account' }, calls: [tx(A.PROTO, '0x12345678')] }],
+  ['AC3', 'PARKED', 'C1 Kernel v2 execute(EVIL, 0, 0xdeadbeef, DELEGATECALL) on an allowlisted contract', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, encodeFunctionData({ abi: KERNEL, functionName: 'execute', args: [A.SPENDER_EOA, 0n, '0xdeadbeef', 1] }))] }],
+  ['AC4', 'PARKED', 'C2 Kernel v2 execute(self, 0, addOwnerWithThreshold, CALL) on an allowlisted contract', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, encodeFunctionData({ abi: KERNEL, functionName: 'execute', args: [A.PROTO, 0n, enc('addOwnerWithThreshold', [A.SPENDER_EOA, 1n]), 0] }))] }],
+  ['AC5', 'PARKED', 'C3 Biconomy v2 execute_ncC(USDC, 0, approve(EVIL, max)) on an allowlisted contract', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, encodeFunctionData({ abi: KERNEL, functionName: 'execute_ncC', args: [A.USDC_BS, 0n, enc('approve', [A.SPENDER_EOA, MAX])] }))] }],
+  ['AC6', 'PARKED', 'C4 MultiOwnerLightAccount updateOwners([EVIL], []) on an allowlisted contract', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, encodeFunctionData({ abi: KERNEL, functionName: 'updateOwners', args: [[A.SPENDER_EOA], []] }))] }],
+  ['AC7', 'PARKED', 'C5 Safe 1.5 setModuleGuard(EVIL) on an allowlisted contract', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, encodeFunctionData({ abi: KERNEL, functionName: 'setModuleGuard', args: [A.SPENDER_EOA] }))] }],
+  ['AC8', 'SIGNED', 'legit: execute(USDC, 0, transfer) on an allowlisted detected smart account', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: 'base-sepolia:' + A.ACCT, STUB_ACCOUNTS: A.ACCT }, calls: [tx(A.ACCT, enc('execute', [A.USDC_BS, 0n, enc('transfer', [A.SPENDER_EOA, 1000n])]))] }],
+  ['AC9', 'SIGNED', 'legit: Safe batch through the pinned 1.5.0 MultiSendCallOnly on an allowlisted #account Safe', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: 'base-sepolia:' + A.ACCT + '#account', STUB_ACCOUNTS: A.ACCT }, calls: [tx(A.ACCT, enc('execTransaction', [MSCO150, 0n, encodeFunctionData({ abi: KERNEL, functionName: 'multiSend', args: [encodePacked(['uint8', 'address', 'uint256', 'uint256', 'bytes'], [0, A.USDC_BS, 0n, 68n, enc('transfer', [A.SPENDER_EOA, 1000n])])] }), 1, 0n, 0n, 0n, ZERO, ZERO, '0x' + '00'.repeat(65)]))] }],
+  ['AC10', 'SIGNED', 'legit: ERC-20 transfer on an allowlisted token (account probes revert)', { env: { ...LOOSE, ...BASE, LEEWAY_CONTRACT_ALLOWLIST: 'base:' + A.USDC_BASE }, calls: [{ tool: 'send_transaction', args: { chain: 'base', to: A.USDC_BASE, value: '0', data: enc('transfer', [A.SPENDER_EOA, 1000n]) } }] }],
   // ---- non-standard token that emits no Approval event (calldata only) ----
   ['N1', 'PARKED', 'no-event token: approve(contract, max)', { env: LOOSE, calls: [tx(A.NOLOG, enc('approve', [A.SPENDER_C, MAX]))] }],
   ['N2', 'PARKED', 'no-event token: approve with truncated amount word', { env: LOOSE, calls: [{ tool: 'simulate_tx', args: { chain: 'base-sepolia', from: '$AGENT', to: A.NOLOG, data: truncatedApprove(A.NOLOG).args.data } }, truncatedApprove(A.NOLOG)] }],

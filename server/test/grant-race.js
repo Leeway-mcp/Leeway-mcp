@@ -49,7 +49,7 @@ const run = (mode, grant, usd, startAt, who) => new Promise((ok, bad) => {
   child.on('close', (code) => { try { ok(JSON.parse(out.trim().split('\n').at(-1))); } catch { bad(new Error(`racer exited ${code}: ${err || out}`)); } });
 });
 const race = (mode, grant, usd, who) => { const startAt = Date.now() + 1500; return Promise.all([run(mode, grant, usd, startAt, who), run(mode, grant, usd, startAt, who)]); };
-const spentUnder = (id) => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((s) => JSON.parse(s)).filter((e) => e.grant === id).reduce((a, e) => a + e.valueUsd, 0);
+const spentUnder = (id) => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((s) => JSON.parse(s)).filter((e) => e.grant === id && !e.kind).reduce((a, e) => a + e.valueUsd, 0);
 
 /* ---------- two processes claim $6 each of one $10 grant: exactly one wins ---------- */
 const g1 = createGrant({ counterparty: 'race.shop', maxUsdTotal: 10, hours: 1, createdVia: 'test' });
@@ -66,7 +66,7 @@ const spends = loops.reduce((a, r) => a + r.spends, 0);
 const total = spentUnder(g2.id);
 check('total spent under the grant never exceeds it', total <= 10, `$${total} of $10 in ${spends} spends · ${loops.map((r) => `${r.spends} spent/${r.refused} refused`).join(' vs ')}`);
 check('the grant is used as far as it goes: 6 x $1.50 = $9', spends === 6 && Math.abs(total - 9) < 1e-9);
-check('ledger stays one valid hash chain under contention', verifyLedger().ok && verifyLedger().entries === 6);
+check('ledger stays one valid hash chain under contention', verifyLedger().ok && verifyLedger().entries === 8); // 6 spends + 2 grant_created entries (0.7.5)
 const v2 = listGrants().find((x) => x.id === g2.id);
 check('no claim is left behind: $1 left, nothing reserved', v2?.spentUsd === 9 && v2.remainingUsd === 1, `spent $${v2?.spentUsd}, left $${v2?.remainingUsd}`);
 check('daily report counts every spend once', report().spentUsd === 9);

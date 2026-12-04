@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { simulateV1Answer } from './fixtures/sim-v1.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-sec-'));
 const key = generatePrivateKey();
@@ -75,7 +76,7 @@ function logsFor(c) {
 const sctx = {
   CHAINS: data.CHAINS,
   rpc: async (chain, method, params) => {
-    if (method === 'eth_simulateV1') return [{ number: '0x10', calls: params[0].blockStateCalls[0].calls.map((c) => ({ status: '0x1', gasUsed: '0xc350', logs: logsFor(c) })) }];
+    if (method === 'eth_simulateV1') return simulateV1Answer(params, logsFor); // balances follow the logs (fixtures/sim-v1.mjs)
     if (method === 'eth_getCode') return '0x6080604052';
     if (method === 'eth_gasPrice') return '0x3b9aca00';
     if (method === 'eth_call') return params[0].data === '0x313ce567' ? '0x' + pad(6) : '0x' + Buffer.from('USDC').toString('hex').padEnd(64, '0');
@@ -119,7 +120,7 @@ const routeCtx = (extraLogs) => ({
   ...sctx,
   getJSON: async (url) => (url.includes('/routes?') ? { code: 0, data: { routeSummary: { amountOut: '4000000000000000', amountInUsd: '0.5', amountOutUsd: '0.5', gasUsd: '0.001', route: [[{ exchange: 'uniswap-v3' }]] } } }
     : url.includes('/route/build') ? { code: 0, data: { routerAddress: ROUTER, data: '0xe21fd0e9' + '00'.repeat(32), transactionValue: '0' } } : sctx.getJSON(url)),
-  rpc: async (c, m, p) => (m === 'eth_simulateV1' ? [{ number: '0x10', calls: p[0].blockStateCalls[0].calls.map((x) => ({ status: '0x1', gasUsed: '0xc350', logs: x.to === ROUTER ? extraLogs(x) : logsFor(x) })) }]
+  rpc: async (c, m, p) => (m === 'eth_simulateV1' ? simulateV1Answer(p, (x) => (x.to === ROUTER ? extraLogs(x) : logsFor(x)))
     : m === 'eth_call' && p[0].data?.startsWith('0xdd62ed3e') ? '0x0' : sctx.rpc(c, m, p)),
 });
 const honest = await swapQuote(routeCtx(() => []), { chain: 'base', sell: 'USDC', buy: 'WETH', amount: '0.5', sender: agent });

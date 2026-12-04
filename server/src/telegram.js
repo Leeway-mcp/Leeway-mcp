@@ -1,10 +1,14 @@
 // Telegram approvals: the owner gets a message with the simulation summary and Approve once /
-// Approve + 1h grant / Deny buttons for every action that needs a human. Only callbacks from the
-// configured chat are accepted.
+// Approve + $X grant (1h, transfers and swaps) / Approve + start a $X session (x402) / Deny buttons for every action
+// that needs a human. Only callbacks from the configured chat are accepted. Approve and grant buttons carry a short
+// tag bound to the request's exact parameters (and the grant amount shown), so a press only decides the request
+// its message was built from. x402 approvals never offer a spend grant: the session button is the narrow version.
 // Setup: create a bot with @BotFather, send it any message, then set
 //   LEEWAY_TELEGRAM_BOT_TOKEN=<token>  LEEWAY_TELEGRAM_CHAT_ID=<your chat id>
-import { decide, getApproval, setMeta } from './approvals.js';
-import { createGrant, policy } from './policy.js';
+import { decide, getApproval, setMeta, callbackTag, LEGACY_ID } from './approvals.js';
+import { createHash } from 'node:crypto';
+import { createGrant, createSession, normSessionMerchant, policy } from './policy.js';
+import { numEnv } from './config.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -16,6 +20,22 @@ const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
 const assets = (xs) => xs.map((x) => `${esc(x.amount)} ${esc(x.symbol)} (${usd(x.value_usd)})`).join(', ');
 export const GRANT_HOURS = 1;
+// "Approve + start a $X session" on an x402 approval: budget $X (at least the request's price), per-payment cap =
+// this request's price, for SESSION_HOURS (both capped by the grant limits). An invalid value offers no session.
+const SESSION_USD = numEnv('LEEWAY_TELEGRAM_SESSION_USD', 2, { min: 0, minExclusive: true, failClosed: 0 });
+const SESSION_HOURS = numEnv('LEEWAY_TELEGRAM_SESSION_HOURS', 4, { min: 0, max: 720, minExclusive: true, failClosed: 0 });
+
+/** The session the Telegram button would start for approval `a`, or null when none is offered. */
+export function sessionOffer(a) {
+  const price = Number(a?.value_usd);
+  if (a?.kind !== 'x402' || typeof a.session_host !== 'string' || !(price > 0) || !(SESSION_USD > 0) || !(SESSION_HOURS > 0)) return null;
+  // an exact, canonical host only: never a wildcard, whatever the approvals file says
+  try { if (a.session_host.startsWith('*') || normSessionMerchant(a.session_host) !== a.session_host) return null; } catch { return null; }
+  const budgetUsd = Math.min(Math.max(SESSION_USD, price), policy.grantMaxUsd, policy.hardCapUsd);
+  const hours = Math.min(SESSION_HOURS, policy.sessionMaxHours);
+  if (!(budgetUsd >= price) || !(hours > 0)) return null;
+  return { merchant: a.session_host, budgetUsd: Number(budgetUsd.toFixed(6)), perPaymentUsd: price, hours };
+}
 
 /** Message text: request, value and counterparty, then the simulation summary, policy reasons and expiry. */
 export function approvalText(a) {
@@ -34,10 +54,29 @@ export function approvalText(a) {
   ].filter((l) => l != null).join('\n');
 }
 
-/** Approve once (bound to the exact parameters, single use), Approve + 1h grant (only when the request allows one), Deny. */
+// Binds the session button to the offer the owner saw: callback_data carries a hash of (approval, merchant,
+// budget, cap, hours). The press is refused unless the offer recomputed from the stored approval hashes the same,
+// so editing approvals.json after the message (another host, a higher price) starts no session.
+const offerTag = (id, o) => createHash('sha256').update(JSON.stringify(['leeway-session-offer', String(id), o.merchant, o.budgetUsd, o.perPaymentUsd, o.hours])).digest('hex').slice(0, 16);
+
+/**
+ * The grant the "Approve + grant" button would create for approval `a`, or null: transfers and swaps that name
+ * their real recipient (grantable), never x402. Amount: max(request value, per-tx limit), capped by
+ * LEEWAY_GRANT_MAX_USD and the hard cap, for GRANT_HOURS. The amount is shown on the button and bound in its tag.
+ */
+export function grantOffer(a) {
+  if (!a?.grantable || a.kind === 'x402' || !(a.grant_scope || a.counterparty)) return null;
+  const amountUsd = Number(Math.min(Math.max(Number(a.value_usd) || 0, policy.perTxLimitUsd), policy.grantMaxUsd, policy.hardCapUsd).toFixed(6));
+  return amountUsd > 0 ? { counterparty: a.grant_scope || a.counterparty, amountUsd, hours: GRANT_HOURS } : null;
+}
+
+/** Approve once (bound to the exact parameters, single use), Approve + $X grant (only when the request allows one), Approve + start a $X session (x402 only), Deny. */
 export function approvalButtons(a) {
+  const offer = sessionOffer(a);
+  const grant = grantOffer(a);
   return [
-    [{ text: '✅ Approve once', callback_data: `ap:${a.id}` }, ...(a.grantable ? [{ text: `✅ Approve + ${GRANT_HOURS}h grant`, callback_data: `gr:${a.id}` }] : [])],
+    [{ text: '✅ Approve once', callback_data: `ap:${a.id}:${callbackTag(a.id, 'ap')}` }, ...(grant ? [{ text: `✅ Approve + $${grant.amountUsd} grant (${grant.hours}h)`, callback_data: `gr:${a.id}:${callbackTag(a.id, 'gr', grant.amountUsd)}` }] : [])],
+    ...(offer ? [[{ text: `✅ Approve + start a $${offer.budgetUsd} session (${offer.hours}h, ≤$${offer.perPaymentUsd}/call)`, callback_data: `ss:${a.id}:${offerTag(a.id, offer)}` }]] : []),
     [{ text: '✕ Deny', callback_data: `dn:${a.id}` }],
   ];
 }
@@ -53,28 +92,48 @@ export async function notifyApproval(a) {
 
 /**
  * Handles one button press and returns the note shown to the owner. Only the owner chat is accepted.
- * "gr" approves the request once and adds a grant for its counterparty (for a swap: its grant scope,
- * kyberswap:<chain>:<sellToken>, so the grant covers only selling that token): max(request value, per-tx limit)
- * in total for 1 hour, capped by LEEWAY_GRANT_MAX_USD. The grant covers later requests, not this one.
+ * "gr" approves the request once and adds the grant its button showed (grantOffer: for a swap its grant scope,
+ * kyberswap:<chain>:<sellToken>, so the grant covers only selling that token). The grant covers later requests,
+ * not this one. "ap" and "gr" must carry the tag of the stored request (callbackTag). A request created before the
+ * upgrade (3-byte id, untagged buttons) reaches decide(), which refuses to approve it (the agent requests it again);
+ * it can still be denied. x402 approvals never create a grant.
  */
+const NO_TAG = 'This button carries no request tag: use the buttons of the latest approval message, or `leeway-mcp approve <id>`';
 export function handleCallback(q) {
   if (String(q.message?.chat?.id) !== String(chatId)) return 'Not authorised';
-  const [op, id] = String(q.data).split(':');
-  if (!['ap', 'gr', 'dn'].includes(op) || !id) return 'Nothing to do';
+  const [op, id, tag, ...rest] = String(q.data).split(':');
+  if (!['ap', 'gr', 'ss', 'dn'].includes(op) || !id || rest.length) return 'Nothing to do';
   const by = `telegram:${q.from?.username || q.from?.id}`;
+  const legacy = LEGACY_ID.test(id);
   try {
-    if (op === 'gr') {
+    if (op === 'ss') {
+      // x402 only: approve this payment once and start a budget session for its exact merchant host. The offer
+      // is recomputed from the stored approval (kind, session host, price), never taken from the button data.
       const req = getApproval(id);
-      if (!req?.grantable) return 'No grant is offered for this request: use Approve once';
+      const offer = sessionOffer(req);
+      if (!offer || !tag || tag !== offerTag(req.id, offer)) return 'No session is offered for this request: use Approve once';
       decide(id, 'approve', by, { signer: 'telegram' });
       try {
+        const s = createSession({ merchants: [offer.merchant], budgetUsd: offer.budgetUsd, perPaymentUsd: offer.perPaymentUsd, hours: offer.hours, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
+        return `✅ Approved + session ${s.id}: $${s.maxUsdTotal} for ${s.merchants.join(', ')}, ≤$${s.maxUsdPerPayment}/call, ${offer.hours}h`;
+      } catch (e) { return `✅ Approved once (no session: ${e.message})`; }
+    }
+    if (op === 'gr') {
+      // the offer is recomputed from the stored approval; x402 never gets one (a pre-upgrade item may still say grantable)
+      const req = getApproval(id);
+      const offer = grantOffer(req);
+      if (!offer) return req?.kind === 'x402' ? 'x402 payments get no spend grant: use Approve once or the session button' : 'No grant is offered for this request: use Approve once';
+      if (!tag && !legacy) return NO_TAG;
+      decide(id, 'approve', by, { signer: 'telegram', tag: tag ? { op: 'gr', value: tag, extra: offer.amountUsd } : null });
+      try {
         // swaps: the grant covers only selling the same token on the same chain (req.grant_scope)
-        const g = createGrant({ counterparty: req.grant_scope || req.counterparty, maxUsdTotal: Math.min(Math.max(Number(req.value_usd) || 0, policy.perTxLimitUsd), policy.grantMaxUsd, policy.hardCapUsd), hours: GRANT_HOURS, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
-        return `✅ Approved + grant ${g.id}: $${g.maxUsdTotal} to ${g.counterparty} for ${GRANT_HOURS}h`;
+        const g = createGrant({ counterparty: offer.counterparty, maxUsdTotal: offer.amountUsd, hours: offer.hours, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
+        return `✅ Approved + grant ${g.id}: $${g.maxUsdTotal} to ${g.counterparty} for ${offer.hours}h`;
       } catch (e) { return `✅ Approved once (no grant: ${e.message})`; }
     }
+    if (op === 'ap' && !tag && !legacy) return NO_TAG;
     // the server attests decisions from the owner chat, so they count when an owner key is configured
-    const a = decide(id, op === 'ap' ? 'approve' : 'deny', by, { signer: 'telegram' });
+    const a = decide(id, op === 'ap' ? 'approve' : 'deny', by, { signer: 'telegram', tag: tag && op === 'ap' ? { op: 'ap', value: tag } : null });
     return a.status === 'approved' ? '✅ Approved' : '✕ Denied';
   } catch (e) { return e.message; }
 }

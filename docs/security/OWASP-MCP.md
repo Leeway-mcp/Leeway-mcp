@@ -51,13 +51,12 @@ This page maps Leeway against the [OWASP MCP Top 10](https://owasp.org/www-proje
 - Budget sessions (spend grants) are capped by `LEEWAY_GRANT_MAX_USD` (never above the hard cap) and `LEEWAY_GRANT_MAX_HOURS`, never override a deny, never cover token allowances or tokenized-stock buys, and a swap session covers one sold token on one chain (`server/src/policy.js` `createGrant`, `matchGrant`, `claimGrant`). Threat model S8.
 - Any token allowance or operator right the agent would grant needs a human, whatever its size (`server/src/onchain.js` `grantsAllowance`, `server/src/execute.js`). Threat model S4.
 - Tools carry `readOnlyHint` / `destructiveHint` annotations so clients can treat signing tools differently (`server/src/tools.js`).
+- Tool profiles (since 0.7.5): `LEEWAY_PROFILE=readonly` (17 tools, none can sign), `payments` (22) or `full` (26, the default), or an explicit `LEEWAY_TOOLS` list; a hidden tool is never registered, so it cannot be listed or called (`server/src/profiles.js`).
 
 **Gaps**
-- All 25 tools are registered in every session, even when the owner only wants read-only use; `LEEWAY_EXECUTION=off` makes signing tools refuse, but they are still listed to the model.
 - An agent with a shell as the server's OS user can still change the server's configuration and restart it (L2).
 
 **Planned**
-- Named tool profiles (read-only / payments / full) that register only the tools a profile needs (After).
 - Process isolation (in review) for L2; on-chain limits (0.8) so the allowance holds even if configuration is changed.
 
 ## MCP03 · Tool Poisoning

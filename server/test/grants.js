@@ -34,7 +34,7 @@ const old = [1, 2].map((seq) => {
 });
 fs.writeFileSync(log, old.join('\n') + '\n');
 
-const { evaluate, record, report, verifyLedger, createGrant, revokeGrant, listGrants, claimGrant, swapGrantScope, policy } = await import('../src/policy.js');
+const { evaluate, record, report, verifyLedger, createGrant, revokeGrant, listGrants, claimGrant, swapGrantScope, policy, ledgerRewind } = await import('../src/policy.js');
 const { createApproval, getApproval, consume } = await import('../src/approvals.js');
 const { handleCallback, approvalText, approvalButtons } = await import('../src/telegram.js');
 
@@ -49,7 +49,7 @@ check('defaults: grants up to 24h and up to the daily limit', policy.grantMaxHou
 /* ---------- a grant converts needs_approval to allow, within its room ---------- */
 check('without a grant a $10 spend needs approval', evaluate({ valueUsd: 10, merchant: 'api.shop' }).decision === 'needs_approval');
 const g = createGrant({ counterparty: 'API.Shop', maxUsdTotal: 30, maxUsdPerTx: 12, hours: 2, createdVia: 'test' });
-check('grant is stored lowercased with id, expiry and origin', /^G[0-9A-F]{6}$/.test(g.id) && g.counterparty === 'api.shop' && g.status === 'active' && g.remainingUsd === 30 && g.createdVia === 'test' && fs.existsSync(process.env.LEEWAY_GRANTS), g.id);
+check('grant is stored lowercased with id, expiry and origin', /^G[0-9A-F]{16}$/.test(g.id) && g.counterparty === 'api.shop' && g.status === 'active' && g.remainingUsd === 30 && g.createdVia === 'test' && fs.existsSync(process.env.LEEWAY_GRANTS), g.id);
 const r1 = evaluate({ valueUsd: 10, merchant: 'api.shop' });
 check('grant covers a matching spend', r1.decision === 'allow' && r1.grant === g.id && new RegExp(`^covered by grant ${g.id} \\(\\$30\\.00 of \\$30 left, expires \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC\\)$`).test(r1.reasons[0]), r1.reasons[0]);
 check('the waived reasons stay visible', r1.coveredReasons?.includes('owner requires approval for non-micro spends'), r1.coveredReasons?.join('; '));
@@ -105,7 +105,7 @@ check('revoked grant no longer covers', evaluate({ valueUsd: 5, merchant: 'deny.
 /* ---------- CLI ---------- */
 const cli = (...args) => spawnSync(process.execPath, ['src/index.js', ...args], { env: process.env, encoding: 'utf8' });
 const made = cli('grant', 'cli.shop', '20', '2', '--per-tx', '5');
-const cliId = made.stdout.match(/^(G[0-9A-F]{6}) granted/)?.[1];
+const cliId = made.stdout.match(/^(G[0-9A-F]{16}) granted/)?.[1];
 check('CLI: grant <counterparty> <usd> <hours> --per-tx', made.status === 0 && Boolean(cliId) && /up to \$20 to cli\.shop \(max \$5\/tx\)/.test(made.stdout), made.stdout.trim() || made.stderr.trim());
 check('CLI grant is used by this process (created via cli)', evaluate({ valueUsd: 4, merchant: 'cli.shop' }).grant === cliId && evaluate({ valueUsd: 6, merchant: 'cli.shop' }).decision === 'needs_approval' && listGrants().find((x) => x.id === cliId)?.createdVia === 'cli');
 const big = cli('grant', 'cli.shop', '999', '1');
@@ -117,16 +117,20 @@ check('CLI: revoke-grant <id>', rv.status === 0 && rv.stdout.startsWith(`${cliId
 check('CLI: revoke-grant of an unknown id fails', cli('revoke-grant', 'GFFFFFF').status === 1);
 
 /* ---------- Telegram approval message and callback ---------- */
-const params = { kind: 'x402', url: 'https://tg.shop/a', amount: '8000000' };
-const a = createApproval({ kind: 'x402', params, summary: 'Pay $8 USDC to tg.shop', valueUsd: 8, reasons: ['owner requires approval for non-micro spends'], counterparty: 'tg.shop', grantable: true });
+// a plain transfer that names its real recipient (x402 approvals offer a budget session instead, never a grant)
+const params = { kind: 'tx', to: 'tg.shop', amount: '8000000' };
+const a = createApproval({ kind: 'tx', params, summary: 'Pay $8 USDC to tg.shop', valueUsd: 8, reasons: ['owner requires approval for non-micro spends'], counterparty: 'tg.shop', grantable: true });
+const ax = createApproval({ kind: 'x402', params: { kind: 'x402', url: 'https://tg.shop/a' }, summary: 'Pay $8 USDC to tg.shop', valueUsd: 8, reasons: [], counterparty: 'tg.shop', grantable: true });
+check('an x402 approval is never grantable and has no grant button', ax.grantable === false && !approvalButtons(ax).flat().some((x) => x.callback_data.startsWith('gr:')));
+const btn = (appr, op) => approvalButtons(appr).flat().find((x) => x.callback_data.startsWith(`${op}:`));
 const text = approvalText({ ...a, details: { out: [{ amount: '8', symbol: 'USDC', value_usd: 8 }], in: [{ amount: '0.002', symbol: 'ETH', value_usd: 7.9 }], approvals: ['8 USDC → 0xrouter'], warnings: ['gas is high'], risk: 'SAFE_TO_SIGN' } });
 check('message carries the simulation summary', ['to <code>tg.shop</code>', 'Out: 8 USDC ($8.00)', 'In: 0.002 ETH ($7.90)', 'Allowances: 8 USDC → 0xrouter', 'Risk: SAFE_TO_SIGN · gas is high', 'Why: owner requires approval'].every((s) => text.includes(s)), text.split('\n').slice(3, 6).join(' | '));
 const buttons = approvalButtons(a).flat().map((b) => b.callback_data);
-check('buttons: Approve once, Approve + 1h grant, Deny', buttons.join(',') === `ap:${a.id},gr:${a.id},dn:${a.id}`);
+check('buttons: Approve once, Approve + $25 grant, Deny (approve and grant carry a request tag)', new RegExp(`^ap:${a.id}:[0-9a-f]{12},gr:${a.id}:[0-9a-f]{12},dn:${a.id}$`).test(buttons.join(',')) && btn(a, 'gr').text.includes('$25'), buttons.join(','));
 check('a non-grantable request has no grant button', approvalButtons({ ...a, grantable: false }).flat().length === 2);
-const stranger = handleCallback({ data: `gr:${a.id}`, message: { chat: { id: 999 } }, from: { id: 1 } });
+const stranger = handleCallback({ data: btn(a, 'gr').callback_data, message: { chat: { id: 999 } }, from: { id: 1 } });
 check('callbacks from another chat are refused', stranger === 'Not authorised' && getApproval(a.id).status === 'pending' && !listGrants().some((x) => x.counterparty === 'tg.shop'));
-const note = handleCallback({ data: `gr:${a.id}`, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
+const note = handleCallback({ data: btn(a, 'gr').callback_data, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
 const tg = listGrants().find((x) => x.counterparty === 'tg.shop');
 check('Approve + 1h grant: approves and creates the grant', note.startsWith('✅ Approved + grant') && getApproval(a.id).status === 'approved' && Boolean(tg), note);
 check('grant is max(request value, per-tx limit) for 1 hour', tg?.maxUsdTotal === 25 && Math.abs(Date.parse(tg.expiresAt) - Date.parse(tg.createdAt) - HOUR) < 1000 && tg.createdVia.startsWith('telegram:owner'), `$${tg?.maxUsdTotal} until ${tg?.expiresAt}`);
@@ -136,12 +140,13 @@ const b = createApproval({ kind: 'tx', params: { n: 2 }, summary: 'call contract
 const refused = handleCallback({ data: `gr:${b.id}`, message: { chat: { id: 4242 } }, from: { id: 7 } });
 check('grant button on a non-grantable request decides nothing', /No grant/.test(refused) && getApproval(b.id).status === 'pending', refused);
 const c = createApproval({ kind: 'tx', params: { n: 3 }, summary: 'call contract', valueUsd: 8, reasons: [] });
-check('Approve once and Deny still work', handleCallback({ data: `ap:${b.id}`, message: { chat: { id: 4242 } }, from: { id: 7 } }) === '✅ Approved' && getApproval(b.id).status === 'approved'
+check('Approve once and Deny still work', handleCallback({ data: btn(b, 'ap').callback_data, message: { chat: { id: 4242 } }, from: { id: 7 } }) === '✅ Approved' && getApproval(b.id).status === 'approved'
   && handleCallback({ data: `dn:${c.id}`, message: { chat: { id: 4242 } }, from: { id: 7 } }) === '✕ Denied' && getApproval(c.id).status === 'denied');
 
 /* ---------- ledger: grant ids in the chain, old entries, cache ---------- */
 const lines = fs.readFileSync(log, 'utf8').trim().split('\n').map((s) => JSON.parse(s));
-check('ledger entries carry the grant id; others have no grant field', lines.filter((e) => e.grant === g.id).length === 3 && !('grant' in lines[0]) && !('grant' in lines[1]));
+// every grant is recorded when it is created (kind grant_created, 0.7.5); spends under it carry its id too
+check('ledger entries carry the grant id; others have no grant field', lines.filter((e) => e.grant === g.id && !e.kind).length === 3 && lines.some((e) => e.kind === 'grant_created' && e.grant === g.id) && lines.filter((e) => !e.kind).slice(0, 2).every((e) => !('grant' in e)));
 const v = verifyLedger();
 check('mixed ledger (old entries without grant + new with grant) verifies', v.ok && v.entries === lines.length, `${v.entries} entries`);
 const tampered = fs.readFileSync(log, 'utf8').replace(`"grant":"${g.id}"`, '"grant":"GAAAAAA"');
@@ -150,18 +155,6 @@ fs.writeFileSync(log, tampered);
 check('changing a grant id breaks the chain', !verifyLedger().ok);
 fs.writeFileSync(log, original);
 
-const before = report().ledger.entries;
-const writer = `const p = await import(process.argv[1]); p.record({ valueUsd: 2, counterparty: 'ext.shop', memo: 'other process' });`;
-execFileSync(process.execPath, ['--input-type=module', '-e', writer, pathToFileURL(path.resolve('src/policy.js')).href], { env: process.env });
-const after = report();
-check('cache picks up a line appended by another writer', after.ledger.entries === before + 1 && after.entries.some((e) => e.memo === 'other process') && verifyLedger().ok, `${before} → ${after.ledger.entries}`);
-record({ valueUsd: 1.5, counterparty: 'ext.shop', memo: 'this process' });
-check('appending after an external write keeps the chain intact', verifyLedger().ok && report().ledger.entries === before + 2);
-const trimmed = fs.readFileSync(log, 'utf8').trim().split('\n').slice(0, 2).join('\n') + '\n';
-fs.writeFileSync(log, trimmed);
-check('a rewritten (shorter) log is re-read from scratch', report().ledger.entries === 2 && report().spentUsd === 0);
-fs.writeFileSync(log, original);
-check('restored log is picked up again', report().ledger.entries === lines.length && verifyLedger().ok);
 
 /* ---------- swap grants: scoped to the sold token on one chain ---------- */
 const USDC_BASE = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', WETH_BASE = '0x4200000000000000000000000000000000000006';
@@ -209,15 +202,31 @@ check('it can still be revoked', revokeGrant(legacy.id, 'test').status === 'revo
 // Telegram "Approve + 1h grant" on a swap approval creates the scoped grant
 const sa = createApproval({ kind: 'swap', params: { kind: 'swap', sell: 'weth' }, summary: 'Swap 0.004 WETH → USDC on base', valueUsd: 10, reasons: ['owner requires approval for non-micro spends'], counterparty: 'kyberswap', grantScope: swapGrantScope('base', WETH_BASE), grantable: true });
 check('swap approval carries its grant scope', sa.grant_scope === swapGrantScope('base', WETH_BASE) && sa.counterparty === 'kyberswap');
-const snote = handleCallback({ data: `gr:${sa.id}`, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
+const snote = handleCallback({ data: btn(sa, 'gr').callback_data, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
 const sg = listGrants().find((x) => x.createdVia?.includes(sa.id));
 check('Telegram swap grant is scoped to selling WETH on base', snote.startsWith('✅ Approved + grant') && sg?.counterparty === swapGrantScope('base', WETH_BASE) && evaluate({ valueUsd: 10, merchant: 'kyberswap', grantScope: swapGrantScope('base', WETH_BASE) }).grant === sg.id && evaluate({ valueUsd: 10, merchant: 'kyberswap', grantScope: swapGrantScope('base', '0x1111111111111111111111111111111111111111') }).decision === 'needs_approval', snote);
 const oldA = createApproval({ kind: 'swap', params: { kind: 'swap', n: 9 }, summary: 'old swap approval', valueUsd: 10, reasons: [], counterparty: 'kyberswap', grantable: true });
-const onote = handleCallback({ data: `gr:${oldA.id}`, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
+const onote = handleCallback({ data: btn(oldA, 'gr').callback_data, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
 check('an unscoped (pre-0.7.1) swap approval is approved once, without a grant', /^✅ Approved once \(no grant: swap grants are scoped/.test(onote) && getApproval(oldA.id).status === 'approved', onote);
 const cliSwap = cli('grant', `kyberswap:base:${USDC_BASE}`, '5', '1');
 check('CLI: grant kyberswap:<chain>:<sellToken> <usd> <hours>', cliSwap.status === 0 && cliSwap.stdout.includes(`to kyberswap:base:${USDC_BASE}`), cliSwap.stdout.trim() || cliSwap.stderr.trim());
 check('CLI: bare kyberswap is refused with the scoped form', /kyberswap:<chain>:<sellTokenAddress>/.test(cli('grant', 'kyberswap', '5', '1').stderr));
+
+/* ---------- ledger cache: external writers, rewrites (last: a rewrite is a rewind and stops grants) ---------- */
+const before = report().ledger.entries;
+const writer = `const p = await import(process.argv[1]); p.record({ valueUsd: 2, counterparty: 'ext.shop', memo: 'other process' });`;
+execFileSync(process.execPath, ['--input-type=module', '-e', writer, pathToFileURL(path.resolve('src/policy.js')).href], { env: process.env });
+const after = report();
+check('cache picks up a line appended by another writer', after.ledger.entries === before + 1 && after.entries.some((e) => e.memo === 'other process') && verifyLedger().ok, `${before} → ${after.ledger.entries}`);
+record({ valueUsd: 1.5, counterparty: 'ext.shop', memo: 'this process' });
+check('appending after an external write keeps the chain intact', verifyLedger().ok && report().ledger.entries === before + 2);
+const full = fs.readFileSync(log, 'utf8');
+const trimmed = full.trim().split('\n').slice(0, 2).join('\n') + '\n';
+fs.writeFileSync(log, trimmed);
+check('a rewritten (shorter) log is re-read from scratch', report().ledger.entries === 2 && report().spentUsd === 0);
+check('a rewritten (shorter) log is a rewind (from then on no grant covers anything in this process)', ledgerRewind().rewound);
+fs.writeFileSync(log, full);
+check('restored log is picked up again', report().ledger.entries === before + 2 && verifyLedger().ok);
 
 /* ---------- MCP surface: one read-only grant tool, nothing that writes grants ---------- */
 const client = new Client({ name: 'leeway-grants-test', version: '0.0.1' });

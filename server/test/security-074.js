@@ -82,7 +82,7 @@ function logsFor(c) {
 const sctx = {
   CHAINS: data.CHAINS,
   rpc: async (chain, method, params) => {
-    if (method === 'eth_simulateV1') return [{ number: '0x10', calls: params[0].blockStateCalls[0].calls.map((c) => ({ status: '0x1', gasUsed: '0xc350', logs: logsFor(c) })) }];
+    if (method === 'eth_simulateV1') return params[0].blockStateCalls.map((b, i) => ({ number: '0x' + (16 + i).toString(16), calls: b.calls.map((c) => ({ status: '0x1', gasUsed: '0xc350', logs: logsFor(c) })) }));
     if (method === 'eth_getCode') return '0x6080604052';
     if (method === 'eth_gasPrice') return '0x3b9aca00';
     if (method === 'eth_estimateGas') return '0xc350';

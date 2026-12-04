@@ -1,6 +1,7 @@
 // 0.7.4 regressions and UX (independent verifier B): equity settings validated, --help, x402 reservation
 // release and pay_to validity, reputation cache + rate-limit spacing, park messages, broadcast error detail,
 // doctor output. In-process and offline: a local JSON-RPC stub, a stubbed GoPlus endpoint, mocked merchants.
+import { simulateV1Answer } from './fixtures/sim-v1.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -100,7 +101,7 @@ const pad = (h) => String(h).toLowerCase().replace(/^0x/, '').padStart(64, '0');
 const sctx = {
   CHAINS: data.CHAINS,
   rpc: async (chain, method, params) => {
-    if (method === 'eth_simulateV1') return [{ number: '0x10', calls: params[0].blockStateCalls[0].calls.map(() => ({ status: '0x1', gasUsed: '0x5208', logs: [] })) }];
+    if (method === 'eth_simulateV1') return simulateV1Answer(params, () => []);
     if (method === 'eth_getCode') return '0x';
     if (method === 'eth_gasPrice') return '0x3b9aca00';
     if (method === 'eth_getStorageAt') return '0x' + pad(0);
@@ -166,7 +167,7 @@ check('messages: the pending_approval next hint offers "retry in a minute"', rep
 const { simulateTx } = await import('../src/onchain.js');
 const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const UNPRICED = '0x1111111111111111111111111111111111111111';
-const uctx = { ...sctx, rpc: async (c, m, p) => (m === 'eth_simulateV1' ? [{ number: '0x10', calls: [{ status: '0x1', gasUsed: '0x5208', logs: [{ address: UNPRICED, topics: [T_TRANSFER, '0x' + pad(agent), '0x' + pad(SPENDER)], data: '0x' + pad(1000) }] }] }] : sctx.rpc(c, m, p)) };
+const uctx = { ...sctx, rpc: async (c, m, p) => (m === 'eth_simulateV1' ? simulateV1Answer(p, () => [{ address: UNPRICED, topics: [T_TRANSFER, '0x' + pad(agent), '0x' + pad(SPENDER)], data: '0x' + pad(1000) }]) : sctx.rpc(c, m, p)) };
 const un = await simulateTx(uctx, { chain: 'base-sepolia', from: agent, to: UNPRICED, data: '0xa9059cbb' + pad(SPENDER) + pad(1000) });
 check('messages: an unpriced token transfer gives one clear reason (no "moves no priced value" next to "could not be priced")', un.policy.decision === 'needs_approval' && un.policy.reasons.length === 1 && /could not be priced/.test(un.policy.reasons[0]), un.policy.reasons.join(' | '));
 

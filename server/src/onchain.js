@@ -8,6 +8,9 @@
 //     addressSecurity(addr), evaluate({ valueUsd, recipient, merchant, flagged, grants, grantScope }) }
 
 export const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+// EIP-7708: chains where it is active (Sepolia; mainnets at their fork) emit a Transfer(from, to, value) log from this
+// system address for every native transfer, and eth_simulateV1 reports traced native transfers there instead of 0xeeee
+export const SYSTEM_7708 = '0xfffffffffffffffffffffffffffffffffffffffe';
 export const ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
 
 const KYBER_SLUG = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avalanche', robinhood: 'robinhood' };
@@ -133,6 +136,20 @@ const AUTHORITY_CALLS = {
   '0xab033ea9': ['setGovernance(address)', 1], '0x0abb6035': ['setPendingGovernance(address)', 1], '0xd38bfff4': ['transferGovernance(address)', 1], '0x238efcbc': ['acceptGovernance()', 0],
   '0x983b2d56': ['addMinter(address)', 1], '0xfca3b5aa': ['setMinter(address)', 1], '0xd0ebdbe7': ['setManager(address)', 1],
   '0xca5eb5e1': ['setDelegate(address)', 1], '0x92eefe9b': ['setController(address)', 1], '0x5c19a95c': ['delegate(address) · ERC20Votes', 1],
+  // Safe pre-approval of any transaction hash as this owner, ERC-7579 modules, recovery guardians (selectors checked with keccak-256)
+  '0xd4d9bdcd': ['approveHash(bytes32) · Safe', 1], '0x9517e29f': ['installModule(uint256,address,bytes) · ERC-7579', 3],
+  '0xa71763a8': ['uninstallModule(uint256,address,bytes) · ERC-7579', 3], '0x8a0dac4a': ['setGuardian(address)', 1],
+  // smart account validators, executors, owners and guards (0.7.5; selectors checked with keccak-256)
+  '0x55b14f50': ['setDefaultValidator(address,bytes) · Kernel v2', 2], '0x29f8b174': ['setExecution(bytes4,address,address,uint48,uint48,bytes) · Kernel v2', 6],
+  '0x39ebd319': ['disableMode(bytes4,uint48,uint48) · Kernel v2', 3], '0x52141cd9': ['changeRootValidator(bytes21,address,bytes,bytes) · Kernel v3', 4],
+  '0x9198bdf5': ['installValidations(...) · Kernel v3', 4], '0xe6f3d50a': ['uninstallValidation(bytes21,bytes,bytes) · Kernel v3', 3],
+  '0xb9b82941': ['grantAccess(bytes21,bytes4,bool) · Kernel v3', 3], '0x1f1b92e3': ['invalidateNonce(uint32) · Kernel v3', 1],
+  '0x39562247': ['updateOwners(address[],address[]) · LightAccount', 2], '0xe068df37': ['setModuleGuard(address) · Safe 1.5', 1],
+  '0x025b22bc': ['updateImplementation(address) · Biconomy', 1], '0x5305dd27': ['setupAndEnableModule(address,bytes) · Biconomy', 2],
+  '0x7065cb48': ['addOwner(address) · MultiSigWallet', 1], '0x173825d9': ['removeOwner(address) · MultiSigWallet', 1],
+  '0xe20056e6': ['replaceOwner(address,address) · MultiSigWallet', 2], '0xba51a6df': ['changeRequirement(uint256) · MultiSigWallet', 1],
+  // Safe AllowanceModule ("spending limits"): a delegate with an allowance pulls tokens from the Safe later (0.7.5; keccak-256)
+  '0xe71bdf41': ['addDelegate(address) · Safe AllowanceModule', 1], '0xbeaeb388': ['setAllowance(address,address,uint96,uint16,uint32) · Safe AllowanceModule', 5],
 };
 // Revokes outside the table above (they never grant): ERC-777 revokeOperator, DAI-style nope, decreaseAllowance.
 const REVOKE_CALLS = { '0xfad8b32a': 1, '0xdc4d20fa': 1, '0xa457c2d7': 2 };
@@ -140,35 +157,155 @@ const REVOKE_CALLS = { '0xfad8b32a': 1, '0xdc4d20fa': 1, '0xa457c2d7': 2 };
 // approve inside a token's multicall is the sender's approve. Value: index of the bytes[] argument.
 // Multicall3-style aggregators (msg.sender = the aggregator) are not listed on purpose.
 const SELF_MULTICALLS = { '0xac9650d8': 0, '0x5ae401dc': 1, '0x1f0464d1': 1, '0xd2423b51': 0 }; // + BoringBatchable batch(bytes[],bool)
-// Wrappers that run one inner call (a Safe, a smart account, a DSProxy): the inner calldata is decoded like
-// a top-level call, so a rights change cannot hide inside one; inner calldata that cannot be decoded counts
-// as a grant. Value: index of the bytes argument.
-const WRAPPERS = { '0x6a761202': [2, 'execTransaction(...) · Safe'], '0xb61d27f6': [2, 'execute(address,uint256,bytes)'], '0x1cff79cd': [1, 'execute(address,bytes) · DSProxy'] };
-const MAX_MULTICALL_DEPTH = 3;
+// Execution containers: calls a smart account, Safe, multisig, EntryPoint or EVC makes on the caller's behalf. The
+// inner calls are decoded like top-level calls, so a rights change cannot hide inside one; inner calldata that cannot
+// be decoded counts as a grant. Every selector checked with keccak-256 of its signature. An inner call's `to` is an
+// address, or SELF (the contract that received the wrapper call: Coinbase executeWithoutChainIdValidation).
+// op: 0 call, 1 delegatecall (foreign code with the account's storage: owners, modules, guard).
+const SELF = 'self';
+// One inner call. Value: [label, static words, word of `to`, argument index of the data, operation: word index,
+// -1 (always a call) or 'D' (always a delegatecall)].
+const SINGLE_CALLS = {
+  '0xb61d27f6': ['execute(address,uint256,bytes)', 3, 0, 2, -1],
+  '0x51945447': ['execute(address,uint256,bytes,uint8) · Kernel v2', 4, 0, 2, 3],
+  '0x0000189a': ['execute_ncC(address,uint256,bytes) · Biconomy v2', 3, 0, 2, -1],
+  '0x9e5d4c49': ['executeCall(address,uint256,bytes) · Biconomy v1', 3, 0, 2, -1],
+  '0xae9411ab': ['executeFromModule(address,uint256,bytes)', 3, 0, 2, -1],
+  '0xc6427474': ['submitTransaction(address,uint256,bytes) · MultiSigWallet', 3, 0, 2, -1],
+  '0x1f8b5215': ['call(address,address,uint256,bytes) · EVC', 4, 0, 3, -1],
+  '0x6a761202': ['execTransaction(...) · Safe', 10, 0, 2, 3],
+  '0x468721a7': ['execTransactionFromModule(address,uint256,bytes,uint8) · Safe module', 4, 0, 2, 3],
+  '0x5229073f': ['execTransactionFromModuleReturnData(address,uint256,bytes,uint8) · Safe module', 4, 0, 2, 3],
+  // DSProxy execute(address,bytes) and Kernel executeDelegateCall always delegatecall their target
+  '0x1cff79cd': ['execute(address,bytes) · DSProxy', 2, 0, 1, 'D'],
+  '0xb68df16d': ['executeDelegateCall(address,bytes) · Kernel', 2, 0, 1, 'D'],
+  // Zodiac Roles modifier (a Safe module the agent may drive): its avatar (the Safe, read from the module) runs the call
+  '0xc6fe8747': ['execTransactionWithRole(address,uint256,bytes,uint8,bytes32,bool) · Zodiac Roles', 6, 0, 2, 3],
+  '0x2b99e506': ['execTransactionWithRoleReturnData(address,uint256,bytes,uint8,bytes32,bool) · Zodiac Roles', 6, 0, 2, 3],
+};
+// Module calls whose executing account is not in the calldata: the module's avatar() / target() (read from the chain)
+const AVATAR_MODULES = new Set(['0xc6fe8747', '0x2b99e506']);
+// Safe AllowanceModule executeAllowanceTransfer(safe, token, to, amount, paymentToken, payment, delegate, signature):
+// the module moves `amount` of `token` (0x0: the native coin) out of `safe`, as if the Safe had called transfer itself
+const ALLOWANCE_TRANSFER = '0x4515641a';
+// Batches. Value: [label, decoder(args) -> [{ to, data, op, account? }] | null (malformed) | string (why not decoded)].
+// `account: true`: the target is an account by definition (an ERC-4337 user operation's sender).
+const BATCH_CALLS = {
+  '0x34fcd5be': ['executeBatch((address,uint256,bytes)[])', (a) => decodeTupleCalls(a, 0, 3, 0, 2)],
+  '0x3f707e6b': ['execute((address,uint256,bytes)[])', (a) => decodeTupleCalls(a, 0, 3, 0, 2)],
+  '0xc16ae7a4': ['batch((address,address,uint256,bytes)[]) · EVC', (a) => decodeTupleCalls(a, 0, 4, 0, 3)],
+  '0x18dfb3c7': ['executeBatch(address[],bytes[])', (a) => decodeArrayCalls(a, 0, 1)],
+  '0x47e1da2a': ['executeBatch(address[],uint256[],bytes[])', (a) => decodeArrayCalls(a, 0, 2)],
+  '0x00004680': ['executeBatch_y6U(address[],uint256[],bytes[]) · Biconomy v2', (a) => decodeArrayCalls(a, 0, 2)],
+  '0x912ccaa3': ['executeBatchCall(address[],uint256[],bytes[]) · Biconomy v1', (a) => decodeArrayCalls(a, 0, 2)],
+  '0xbab5adcb': ['executeBatch(address[],uint256[],bytes[],uint8[])', (a) => decodeArrayCalls(a, 0, 2, 3)],
+  '0x2c2abd1e': ['executeWithoutChainIdValidation(bytes[]) · Coinbase Smart Wallet', (a) => decodeBytesArray(a, 0)?.map((data) => ({ to: SELF, data, op: 0 })) ?? null],
+  '0x765e827f': ['handleOps(PackedUserOperation[],address) · EntryPoint v0.7', (a) => decodeTupleCalls(a, 0, 9, 0, 3)?.map((c) => ({ ...c, account: true })) ?? null],
+  '0x1fad948c': ['handleOps(UserOperation[],address) · EntryPoint v0.6', (a) => decodeTupleCalls(a, 0, 11, 0, 3)?.map((c) => ({ ...c, account: true })) ?? null],
+  '0xdbed18e0': ['handleAggregatedOps(...) · EntryPoint', () => 'aggregated user operations are not decoded'],
+};
+// ERC-7579 execute(bytes32 mode, bytes executionCalldata) / executeFromExecutor: the first mode byte is the call type
+const ERC7579 = { '0xe9ae5c53': 'execute(bytes32,bytes) · ERC-7579', '0xd691c964': 'executeFromExecutor(bytes32,bytes) · ERC-7579' };
+const MULTISEND = '0x8d80ff0a'; // multiSend(bytes): packed (operation, to, value, length, data) entries
+// Safe MultiSendCallOnly 1.3.0 (canonical and EIP-155 deployments), 1.4.1 and 1.5.0 (canonical; address checked
+// against safe-global/safe-deployments src/assets/v1.5.0/multi_send_call_only.json): its multiSend runs every entry
+// as a CALL, so a delegatecall into it is how a Safe batches calls. A delegatecall to anything else runs foreign code
+// with the account's storage (owners, modules, guard): an authority change, whatever the inner calldata says.
+const MULTISEND_CALL_ONLY = new Set(['0x40a2accbd92bca938b02010e17a5b8929b49130d', '0xa1dabef33b3b82c7814b6d82a79e50f4ac44102b', '0x9641d764fc13c8b624c04430c7356c1c7c8102e2', '0xa83c336b20401af773b6219ba5027174338d1836']);
+const MAX_MULTICALL_DEPTH = 4;
+const DELEGATECALL = (label, why) => ({ label: `${label}: ${why}`, grant: true, authority: true });
+
+// unsigned word at byte offset `pos` of `args` (hex, no 0x) as a small number, or -1 if it does not fit
+const smallAt = (args, pos) => { const w = args.slice(pos * 2, pos * 2 + 64); return w.length === 64 && /^0{48}/.test(w) ? Number(BigInt('0x' + w)) : -1; };
+const addrAt = (args, pos) => { const w = args.slice(pos * 2, pos * 2 + 64); return w.length === 64 && /^0{24}/.test(w) ? '0x' + w.slice(24) : null; };
+// (tuple[] with an address and a bytes member) at argument `index` of `args`: each tuple has `words` head words, its
+// address at word `toAt` and its bytes offset at word `bytesAt`. Returns [{ to, data, op: 0 }], bounds-checked; null if malformed.
+function decodeTupleCalls(args, index, words, toAt, bytesAt) {
+  const size = args.length / 2;
+  const head = smallAt(args, index * 32);
+  if (head < 0 || head % 32 || head + 32 > size) return null;
+  const count = smallAt(args, head);
+  if (count < 0 || count > 64 || head + 32 + count * 32 > size) return null;
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const off = smallAt(args, head + 32 + i * 32);
+    if (off < 0 || off % 32) return null;
+    const at = head + 32 + off;
+    if (at + words * 32 > size) return null;
+    const to = addrAt(args, at + toAt * 32), bo = smallAt(args, at + bytesAt * 32);
+    if (!to || bo < 0 || bo % 32) return null;
+    const len = smallAt(args, at + bo);
+    if (len < 0 || at + bo + 32 + len > size) return null;
+    out.push({ to, data: '0x' + args.slice((at + bo + 32) * 2, (at + bo + 32 + len) * 2), op: 0 });
+  }
+  return out;
+}
+// static-word array (address[] / uint8[]) at argument `index`: the words as hex strings; null if malformed
+function decodeWordArray(args, index) {
+  const size = args.length / 2;
+  const head = smallAt(args, index * 32);
+  if (head < 0 || head % 32 || head + 32 > size) return null;
+  const count = smallAt(args, head);
+  if (count < 0 || count > 64 || head + 32 + count * 32 > size) return null;
+  return Array.from({ length: count }, (_, i) => args.slice((head + 32 + i * 32) * 2, (head + 64 + i * 32) * 2));
+}
+// parallel arrays: address[] at `toIdx`, bytes[] at `dataIdx`, optional uint8[] operations at `opIdx` (same length)
+function decodeArrayCalls(args, toIdx, dataIdx, opIdx = -1) {
+  const tos = decodeWordArray(args, toIdx), datas = decodeBytesArray(args, dataIdx), ops = opIdx >= 0 ? decodeWordArray(args, opIdx) : null;
+  if (!tos || !datas || tos.length !== datas.length || (opIdx >= 0 && (!ops || ops.length !== tos.length))) return null;
+  if (tos.some((w) => !/^0{24}/.test(w)) || (ops && ops.some((w) => !/^0{63}[01]$/.test(w)))) return null;
+  return tos.map((w, i) => ({ to: '0x' + w.slice(24), data: datas[i], op: ops ? Number(ops[i].slice(-1)) : 0 }));
+}
+// multiSend(bytes) payload -> [{ op, to, data }], or null if it does not parse exactly
+function decodeMultiSend(hex) {
+  const b = lc(hex).replace(/^0x/, '');
+  const out = [];
+  for (let p = 0; p < b.length;) {
+    if (b.length - p < (1 + 20 + 32 + 32) * 2 || out.length >= 64) return null;
+    const op = parseInt(b.slice(p, p + 2), 16), to = '0x' + b.slice(p + 2, p + 42);
+    const lenWord = b.slice(p + 106, p + 170);
+    if (!/^0{48}/.test(lenWord)) return null;
+    const len = Number(BigInt('0x' + lenWord)), start = p + 170;
+    if (start + len * 2 > b.length) return null;
+    out.push({ op, to, data: '0x' + b.slice(start, start + len * 2) });
+    p = start + len * 2;
+  }
+  return out;
+}
+// the entries of multiSend(bytes) calldata: { calls } or { malformed }. Safe 1.5.0 MultiSendCallOnly runs an entry
+// with to = 0x0 against address(this), which under the account's delegatecall is the account itself: such an entry's
+// `to` is SELF (for every pinned version, to be safe).
+const ZERO_ADDR = '0x' + '0'.repeat(40);
+const selfIfZero = (x) => (x.to === ZERO_ADDR ? { ...x, to: SELF } : x);
+function multiSendEntries(data) {
+  const d = lc(data);
+  if (d.slice(0, 10) !== MULTISEND) return { malformed: 'delegatecall to MultiSendCallOnly without multiSend(bytes)' };
+  const payload = decodeBytes(d.slice(10), 0);
+  const entries = payload == null ? null : decodeMultiSend(payload);
+  return entries ? { calls: entries.map(selfIfZero) } : { malformed: 'undecodable multiSend payload' };
+}
 
 // bytes at argument `index` of ABI-encoded `args` (hex, no 0x), bounds-checked; null if malformed
 function decodeBytes(args, index) {
-  const n = (pos) => { const w = args.slice(pos * 2, pos * 2 + 64); return w.length === 64 && /^0{48}/.test(w) ? Number(BigInt('0x' + w)) : -1; };
   const size = args.length / 2;
-  const head = n(index * 32);
+  const head = smallAt(args, index * 32);
   if (head < 0 || head % 32 || head + 32 > size) return null;
-  const len = n(head);
+  const len = smallAt(args, head);
   if (len < 0 || head + 32 + len > size) return null;
   return '0x' + args.slice((head + 32) * 2, (head + 32 + len) * 2);
 }
 // bytes[] at argument `index` of ABI-encoded `args` (hex, no 0x), bounds-checked; null if malformed
 function decodeBytesArray(args, index) {
-  const n = (pos) => { const w = args.slice(pos * 2, pos * 2 + 64); return w.length === 64 && /^0{48}/.test(w) ? Number(BigInt('0x' + w)) : -1; };
   const size = args.length / 2;
-  const head = n(index * 32);
+  const head = smallAt(args, index * 32);
   if (head < 0 || head % 32 || head + 32 > size) return null;
-  const count = n(head);
+  const count = smallAt(args, head);
   if (count < 0 || count > 64 || head + 32 + count * 32 > size) return null;
   const out = [];
   for (let i = 0; i < count; i++) {
-    const off = n(head + 32 + i * 32);
+    const off = smallAt(args, head + 32 + i * 32);
     if (off < 0 || off % 32) return null;
-    const at = head + 32 + off, len = n(at);
+    const at = head + 32 + off, len = smallAt(args, at);
     if (len < 0 || at + 32 + len > size) return null;
     out.push('0x' + args.slice((at + 32) * 2, (at + 32 + len) * 2));
   }
@@ -176,8 +313,66 @@ function decodeBytesArray(args, index) {
 }
 
 /**
- * The allowance / operator grants in this calldata, recursing into the contract's own multicall.
- * Each item: { label, grant, malformed?, spender?, amount? } (spender/amount only for a well-formed
+ * The calls an execution container runs: null when `sel` is not one, { label, malformed } when its arguments cannot
+ * be decoded safely, else { label, calls: [{ to, data, op, account? }] } (op 1 = delegatecall; to may be SELF).
+ */
+function containerCalls(sel, a, deep) {
+  let label = null, calls = null, why = null;
+  if (sel in SINGLE_CALLS) {
+    const [l, words, toWord, index, opSpec] = SINGLE_CALLS[sel];
+    label = l;
+    const inner = !deep && a.length >= words * 64 ? decodeBytes(a, index) : null;
+    const toW = word(a, toWord), opW = typeof opSpec === 'number' && opSpec >= 0 ? word(a, opSpec) : null;
+    if (inner != null && /^0{24}/.test(toW) && (opW == null || /^0{62}0[01]$/.test(opW))) {
+      calls = [{ to: '0x' + toW.slice(24), data: inner, op: opSpec === 'D' ? 1 : opW == null ? 0 : Number(opW.slice(-1)) }];
+    } else why = deep ? 'wrapped calls nested too deep' : 'undecodable inner call or operation';
+  } else if (sel in BATCH_CALLS) {
+    const [l, decode] = BATCH_CALLS[sel];
+    label = l;
+    const r = deep ? null : decode(a);
+    if (Array.isArray(r)) calls = r;
+    else why = deep ? 'wrapped calls nested too deep' : typeof r === 'string' ? r : 'undecodable batch';
+  } else if (sel === MULTISEND) {
+    label = 'multiSend(bytes)';
+    const payload = deep ? null : decodeBytes(a, 0);
+    const entries = payload == null ? null : decodeMultiSend(payload);
+    if (entries) calls = entries.map((x) => ({ ...selfIfZero(x), entry: true }));
+    else why = deep ? 'wrapped calls nested too deep' : 'undecodable multiSend payload';
+  } else if (sel in ERC7579) {
+    label = ERC7579[sel];
+    const ec = deep ? null : decodeBytes(a, 1);
+    const callType = word(a, 0).slice(0, 2);
+    const body = ec == null ? '' : ec.slice(2);
+    if (ec == null) why = deep ? 'wrapped calls nested too deep' : 'undecodable execution calldata';
+    else if (callType === '00') { // single: target (20 bytes), value (32), calldata
+      if (body.length < 52 * 2) why = 'truncated single execution';
+      else calls = [{ to: '0x' + body.slice(0, 40), data: '0x' + body.slice(104), op: 0 }];
+    } else if (callType === '01') { // batch: abi.encode(Execution[] (address target, uint256 value, bytes callData))
+      calls = decodeTupleCalls(body, 0, 3, 0, 2);
+      if (!calls) why = 'undecodable batch execution';
+    } else if (callType === 'ff') { // delegatecall: target (20 bytes), calldata
+      if (body.length < 20 * 2) why = 'truncated delegatecall execution';
+      else calls = [{ to: '0x' + body.slice(0, 40), data: '0x' + body.slice(40), op: 1 }];
+    } else why = `unsupported call type 0x${callType}`;
+  } else if (sel === ALLOWANCE_TRANSFER) {
+    label = 'executeAllowanceTransfer(...) · Safe AllowanceModule';
+    const safe = addrAt(a, 0), token = addrAt(a, 32), to = addrAt(a, 64), amountW = word(a, 3);
+    if (deep) why = 'wrapped calls nested too deep';
+    else if (a.length < 8 * 64 || !safe || !token || !to || !/^0{40}/.test(amountW)) why = 'undecodable allowance transfer';
+    else {
+      // `via`: the account the call runs as (the Safe), not the contract that received the wrapper call
+      calls = [token === ZERO_ADDR ? { to, data: '0x', op: 0, via: safe } : { to: token, data: '0xa9059cbb' + to.slice(2).padStart(64, '0') + amountW, op: 0, via: safe }];
+    }
+  } else return null;
+  return calls ? { label, calls } : { label, malformed: why };
+}
+// True for a selector containerCalls decodes (an execution call that runs calls on someone's behalf)
+const isContainerSel = (sel) => sel in SINGLE_CALLS || sel in BATCH_CALLS || sel === MULTISEND || sel in ERC7579 || sel === ALLOWANCE_TRANSFER;
+
+/**
+ * The allowance / operator grants and authority changes in this calldata, recursing into the contract's own
+ * multicall and into execution containers (smart account, Safe, multisig, EntryPoint, EVC, multiSend).
+ * Each item: { label, grant, authority?, malformed?, spender?, amount? } (spender/amount only for a well-formed
  * approve(address,uint256)). Unknown selectors yield nothing.
  */
 export function approvalCalls(data, depth = 0) {
@@ -190,11 +385,10 @@ export function approvalCalls(data, depth = 0) {
     if (!inner) return [{ label: 'multicall(bytes[])', grant: true, malformed: depth < MAX_MULTICALL_DEPTH ? 'undecodable multicall' : 'multicall nested too deep' }];
     return inner.flatMap((c) => approvalCalls(c, depth + 1));
   }
-  if (sel in WRAPPERS) {
-    const [index, label] = WRAPPERS[sel];
-    const inner = depth < MAX_MULTICALL_DEPTH ? decodeBytes(a, index) : null;
-    if (inner == null || (inner !== '0x' && !/^0x([0-9a-f]{2})*$/.test(inner))) return [{ label, grant: true, malformed: depth < MAX_MULTICALL_DEPTH ? 'undecodable inner call' : 'wrapped calls nested too deep' }];
-    return approvalCalls(inner, depth + 1);
+  const u = containerCalls(sel, a, depth >= MAX_MULTICALL_DEPTH);
+  if (u) {
+    if (u.malformed) return [{ label: u.label, grant: true, malformed: u.malformed }];
+    return u.calls.flatMap((c) => innerFindings(c, depth, c.entry ? 'multiSend entry' : u.label));
   }
   const auth = AUTHORITY_CALLS[sel];
   if (auth) return [{ label: auth[0], grant: true, authority: true, ...(a.length < auth[1] * 64 && { malformed: 'truncated arguments' }) }];
@@ -207,6 +401,92 @@ export function approvalCalls(data, depth = 0) {
   const out = { label, grant: Boolean(grants(w)) };
   if (erc20) { out.spender = '0x' + w[erc20[0]].slice(24); out.amount = BigInt('0x' + w[erc20[1]]); }
   return [out];
+}
+// findings for one call a container runs: a CALL is decoded like a top-level call; a delegatecall is an authority
+// change (its calldata still decoded, so the owner sees what the foreign code was asked to do), except a delegatecall
+// into a pinned MultiSendCallOnly from the account itself, whose entries are checked one by one
+function innerFindings(c, depth, label) {
+  if (c.op !== 1) return approvalCalls(c.data, depth + 1);
+  if (!c.entry && MULTISEND_CALL_ONLY.has(c.to) && depth + 1 < MAX_MULTICALL_DEPTH) {
+    const m = multiSendEntries(c.data);
+    if (m.malformed) return [{ label: `${label} → multiSend(bytes)`, grant: true, malformed: m.malformed }];
+    return m.calls.flatMap((x) => innerFindings({ ...x, entry: true }, depth + 1, 'multiSend entry'));
+  }
+  return [DELEGATECALL(label, `delegatecall to ${c.to}`), ...approvalCalls(c.data, depth + 1)];
+}
+
+/**
+ * Structural check for a call to an account-like contract (a Safe or smart account the owner allowlisted): every call
+ * that reaches the account itself, or any account in the wrapper chain, must be a decoded execution call (its inner
+ * calls checked the same way) or a method the owner pinned for the account (`pins`). An unknown method there could
+ * change owners, validators, modules, hooks or anything else that controls the account. Calls an account of the chain
+ * makes to other contracts (with calldata) are returned in `calls` ({ caller, to, data }): the host decides on each
+ * (contracts.js applies the strict contract rule to them), and approvalCalls and the simulation check them as well.
+ * Also returns the accounts of the wrapper chain (whose transfers, approvals and events count as the sender's), and the
+ * module contracts whose executing account is their avatar (`modules`: the host reads avatar() / target()).
+ * A contract whose own multicall runs execution calls on itself is an account too (thirdweb-style AccountCore).
+ * `collect: true` walks everything (the measured accounts of the simulation) instead of stopping at the first problem.
+ * @returns {{ problem: string|null, accounts: Set<string>, calls: {caller: string, to: string, data: string}[], modules: Set<string> }}
+ */
+export function accountWalk(account, data, { pins = null, assumeAccount = true, collect = false } = {}) {
+  const top = lc(account);
+  const accounts = new Set(assumeAccount ? [top] : []);
+  const calls = [], modules = new Set(), problems = [];
+  // a structural problem: the first one ends the walk, unless every account is being collected
+  const fail = (p) => { problems.push(p); return collect ? null : p; };
+  // a call an account makes: to itself or another account of the chain, the structural rule decides; to anything
+  // else, it is also handed to the host as an outside call
+  const outside = (caller, target, d, isAccount) => {
+    if (!isAccount && !accounts.has(target) && lc(d || '0x') !== '0x') calls.push({ caller, to: target, data: lc(d) });
+  };
+  const walk = (to, d, depth, isAccount) => {
+    d = lc(d || '0x');
+    if (isAccount) accounts.add(to);
+    if (d === '0x') return null;
+    const where = to === top ? 'the account' : `account ${to}`;
+    if (!/^0x([0-9a-f]{2})*$/.test(d) || d.length < 10) return accounts.has(to) ? fail(`calldata to ${where} that cannot be decoded`) : null;
+    const sel = d.slice(0, 10), a = d.slice(10), deep = depth >= MAX_MULTICALL_DEPTH;
+    const u = containerCalls(sel, a, deep);
+    if (!u) {
+      if (sel in SELF_MULTICALLS) {
+        // a contract's own multicall runs every entry with itself as the executing contract: walked whether or not it
+        // is known to be an account yet, since an entry that is an execution call makes it one (E-1)
+        const inner = deep ? null : decodeBytesArray(a, SELF_MULTICALLS[sel]);
+        if (!inner) return accounts.has(to) ? fail(`multicall on ${where} that cannot be decoded`) : null;
+        if (inner.some((c) => isContainerSel(lc(c).slice(0, 10)))) accounts.add(to);
+        for (const c of inner) { const p = walk(to, c, depth + 1, false); if (p) return p; }
+        return null;
+      }
+      if (!accounts.has(to)) return null; // a call to another contract: approvalCalls and the simulation check it
+      if (to === top && pins?.has(sel)) return null;
+      return fail(`method ${sel}${SELECTORS[sel] ? ` (${SELECTORS[sel]})` : ''} on ${where} is not a known execution call${pins?.size ? ' and not one of its pinned methods' : ''}`);
+    }
+    accounts.add(to); // it runs calls on someone's behalf: an account in the wrapper chain
+    if (AVATAR_MODULES.has(sel)) modules.add(to);
+    if (u.malformed) return fail(`${u.label} on ${where}: ${u.malformed}`);
+    for (const c of u.calls) {
+      const caller = c.via ?? to; // a module call runs as the Safe named in it (AllowanceModule)
+      if (c.via) accounts.add(c.via);
+      const target = c.to === SELF ? caller : c.to;
+      if (c.op === 1) {
+        if (c.entry || !MULTISEND_CALL_ONLY.has(target)) { const p = fail(`${c.entry ? 'multiSend entry' : u.label}: delegatecall to ${target}`); if (p) return p; continue; }
+        const m = multiSendEntries(c.data);
+        if (m.malformed) { const p = fail(`${u.label} → multiSend(bytes): ${m.malformed}`); if (p) return p; continue; }
+        for (const x of m.calls) {
+          const xt = x.to === SELF ? caller : x.to; // to = 0x0: the delegating account itself
+          if (x.op !== 0) { const p = fail(`multiSend entry: delegatecall to ${xt}`); if (p) return p; continue; }
+          outside(caller, xt, x.data, false);
+          const p = walk(xt, x.data, depth + 2, false); if (p) return p;
+        }
+        continue;
+      }
+      outside(caller, target, c.data, Boolean(c.account));
+      const p = walk(target, c.data, depth + 1, Boolean(c.account)); if (p) return p;
+    }
+    return null;
+  };
+  const problem = walk(top, data, 0, assumeAccount);
+  return { problem: collect ? problems[0] ?? null : problem, accounts, calls, modules };
 }
 /** True when this calldata grants an allowance or operator right (anything but a revoke), or cannot be decoded safely. */
 export function grantsAllowance(data) {
@@ -249,6 +529,46 @@ const T_ACCOUNT_CHANGE = {
   '0x38109edc26e166b5579352ce56a50813177eb25208fd90d61f2f378386220220': 'adds an owner to the account', // Coinbase Smart Wallet AddOwner
   '0xcf95bbfe6f870f8cc40482dc3dccdafd268f0e9ce0a4f24ea1bea9be64e505ff': 'removes an owner of the account', // RemoveOwner
   '0xbc7cd75a20ee27fd9adebab32041f755214dbc6bffa90cc0225b39da2e5c2d3b': 'upgrades the account to new code', // ERC-1967 Upgraded
+};
+// Authority changes announced by any contract the transaction touches (a Safe or smart account the agent controls,
+// or one it was allowlisted to call): owners, threshold, modules, guards, fallback handler. Topics checked with
+// keccak-256 of the event signature (indexing does not change topic 0).
+const T_AUTHORITY_EVENTS = {
+  '0x9465fa0c962cc76958e6373a993326400c1c94f8be2fe3a952adfa7f60b2ea26': 'AddedOwner(address) · Safe',
+  '0xf8d49fc529812e9a7c5c50e69c20f0dccc0db8fa95c98bc58cc9a4f1c1299eaf': 'RemovedOwner(address) · Safe',
+  '0x610f7ff2b304ae8903c3de74c60c6ab1f7d6226b3f52c5161905bb5ad4039c93': 'ChangedThreshold(uint256) · Safe',
+  '0xecdf3a3effea5783a3c4c2140e677577666428d44ed9d474a0b3a4c9943f8440': 'EnabledModule(address) · Safe',
+  '0xaab4fa2b463f581b2b32cb3b7e3b704b9ce37cc209b5fb4d77e593ace4054276': 'DisabledModule(address) · Safe',
+  '0x1151116914515bc0891ff9047a6cb32cf902546f83066499bcf8ba33d2353fa2': 'ChangedGuard(address) · Safe',
+  '0xcd1966d6be16bc0c030cc741a06c6e0efaf8d00de2c8b6a9e11827e125de8bb8': 'ChangedModuleGuard(address) · Safe',
+  '0x5ac6c46c93c8d0e53714ba3b53db3e7c046da994313d7ed0d192028bc7c228b0': 'ChangedFallbackHandler(address) · Safe',
+  '0xd21d0b289f126c4b473ea641963e766833c2f13866e4ff480abd787c100ef123': 'ModuleInstalled(uint256,address) · ERC-7579',
+  '0x341347516a9de374859dfda710fa4828b2d48cb57d4fbe4c1149612b8e02276e': 'ModuleUninstalled(uint256,address) · ERC-7579',
+  // smart account owners, validators and code (0.7.5): Kernel, LightAccount, Biconomy, MultiSigWallet, Coinbase
+  '0xa35f5cdc5fbabb614b4cd5064ce5543f43dc8fab0e4da41255230eb8aba2531c': 'DefaultValidatorChanged(address,address) · Kernel v2',
+  '0xed03d2572564284398470d3f266a693e29ddfff3eba45fc06c5e91013d321353': 'ExecutionChanged(bytes4,address,address) · Kernel v2',
+  '0x381c0d11398486654573703c51ee8210ce9461764d133f9f0e53b6a539705331': 'OwnerChanged(address,address,address) · Kernel ECDSA validator',
+  '0xa5e1f8b4009110f5525798d04ae2125421a12d0590aa52c13682ff1bd3c492ca': 'OwnerRegistered(address,address) · Kernel v3 ECDSA validator',
+  '0x6789ec0c85d6458d897a36a70129b101f8b4d84c6e218046c3107373dbcbae88': 'RootValidatorUpdated(bytes21) · Kernel v3',
+  '0x472e89c0e6e95883bfdbfd3259a00530cf76c4e3cb8cbd75a5fcde80b15bed90': 'ValidatorInstalled(address,uint32) · Kernel v3',
+  '0x84b4cb4cbaee414a5f9babad727ed2359fcc4625a6a7230b787c5d75ce0893e7': 'PermissionInstalled(bytes4,uint32) · Kernel v3',
+  '0x9d17cd6d095ac90a655405ab29f30a7ee7e88ef3974c1bf7544bf591043bb71a': 'SelectorSet(bytes4,bytes21,bool) · Kernel v3',
+  '0x8be0079c531659141344cd1fd0a4f28419497f9722a3daafe3b4186f6b6457e0': 'OwnershipTransferred(address,address) · LightAccount / Ownable',
+  '0x9e21fe49fba3f7d0d12e8f5eef3747a76c62e19def530ce9764932707e1f12dd': 'OwnersUpdated(address[],address[]) · MultiOwnerLightAccount',
+  '0xc8894f26f396ce8c004245c8b7cd1b92103a6e4302fcbab883987149ac01b7ec': 'OwnershipTransferred(address,address,address) · Biconomy ECDSA module',
+  '0xf2c2b1b5312b1e31ad49a7d85acd6322ae6facc51488810b882ecdb4df861cd4': 'EOAChanged(address,address,address) · Biconomy v1',
+  '0xaa3f731066a578e5f39b4215468d826cdd15373cbc0dfc9cb9bdc649718ef7da': 'ImplementationUpdated(address,address) · Biconomy',
+  '0xf39e6e1eb0edcf53c221607b54b00cd28f3196fed0a24994dc308b8f611b682d': 'OwnerAddition(address) · MultiSigWallet',
+  '0x8001553a916ef2f495d26a907cc54d96ed840d7bda71e73194bf5a9df7a76b90': 'OwnerRemoval(address) · MultiSigWallet',
+  '0xa3f1ee9126a074d9326c682f561767f710e927faa811f7a99829d49dc421797a': 'RequirementChange(uint256) · MultiSigWallet',
+  // Coinbase Smart Wallet owner events and ERC-1967 upgrades from an account other than the sender (the sender's own
+  // are reported by T_ACCOUNT_CHANGE above)
+  '0x38109edc26e166b5579352ce56a50813177eb25208fd90d61f2f378386220220': 'AddOwner(uint256,bytes) · Coinbase Smart Wallet',
+  '0xcf95bbfe6f870f8cc40482dc3dccdafd268f0e9ce0a4f24ea1bea9be64e505ff': 'RemoveOwner(uint256,bytes) · Coinbase Smart Wallet',
+  '0xbc7cd75a20ee27fd9adebab32041f755214dbc6bffa90cc0225b39da2e5c2d3b': 'Upgraded(address) · ERC-1967',
+  // Safe AllowanceModule: a new delegate, or an allowance for one, lets someone else pull tokens from the Safe later
+  '0x2fd5b26f00131bd8ca0fc556207292b85a6bec241341df82724333227458e630': 'AddDelegate(address,address) · Safe AllowanceModule',
+  '0x49caa04c5e1e168069c09df7f88c07ca87be980b0bf4570ab77fe9aae3ca7eba': 'SetAllowance(address,address,address,uint96,uint16) · Safe AllowanceModule',
 };
 
 /* ---------------- units ---------------- */
@@ -369,8 +689,13 @@ export function scoreToken(s) {
 // Reputation of the counterparties. Fails closed: an address whose reputation could not be read (service
 // down or rate-limited, malformed answer, beyond the lookup cap) is listed in `unavailable`, never
 // treated as clean.
+// GoPlus marks some curated token contracts (Optimism USDC, the WETH predeploy) honeypot_related_address, a flag about
+// who interacted with them rather than about the contract: it is not applied to a curated token called as `to`.
+// Every other flag still applies to it, and an unavailable lookup still fails closed.
 const REPUTATION_LOOKUPS = 8;
-async function reputationOf(ctx, addrs) {
+const CURATED_EXEMPT = new Set(['honeypot_related_address']);
+const curatedToken = (chain, a) => Object.values(TOKENS[chain] || {}).some(([t]) => lc(t) === lc(a));
+async function reputationOf(ctx, addrs, { curatedTo = null } = {}) {
   const flagged = {}, unavailable = [];
   const all = [...new Set(addrs.map(lc))];
   unavailable.push(...all.slice(REPUTATION_LOOKUPS));
@@ -378,7 +703,7 @@ async function reputationOf(ctx, addrs) {
     try {
       const r = await ctx.addressSecurity(a);
       if (!r || typeof r !== 'object' || r.unavailable) { unavailable.push(a); return; }
-      const bad = Object.entries(r).filter(([k, v]) => v === '1' && k !== 'contract_address').map(([k]) => k.replace(/_/g, ' '));
+      const bad = Object.entries(r).filter(([k, v]) => v === '1' && k !== 'contract_address' && !(a === lc(curatedTo) && CURATED_EXEMPT.has(k))).map(([k]) => k.replace(/_/g, ' '));
       if (bad.length) flagged[a] = bad;
     } catch { unavailable.push(a); }
   }));
@@ -434,10 +759,51 @@ export async function onchainTokenScan(ctx, chain, address, reason = 'no third-p
 }
 
 /* ---------------- simulate_tx ---------------- */
+// Value outflows are measured by BALANCE DIFFS (0.7.5). The sender and every account-like address the transaction
+// reaches are read in eth_simulateV1 before and after the transaction (three consecutive simulated blocks on one state): the native balance through a
+// reader that a state override gives code, and balanceOf for every curated or known token. Measured: the sender, every
+// account of the decoded wrapper chain (execution calls, a contract's own multicall of execution calls, module calls:
+// the Safe an AllowanceModule transfer names, the avatar() and target() a Zodiac Roles modifier reads), and from the
+// host (ctx.accountTargets) every #account entry and every detected account target. Any decrease counts, per account
+// and per asset: one account is never netted against another, nor one asset against another. The traced logs stay a
+// second signal: they name the recipients (denylist, reputation) and cover assets that are not read (other ERC-20s,
+// ERC-721, ERC-1155, ERC-6909, WETH Withdrawal). A balance drop that no log explains, reads that fail or are not
+// supported, and value sent without a traced native transfer all need a human. A plain native transfer is the one
+// exception: nothing but its declared value can leave, and its recipient is `to`.
+const BALANCE_READER = '0x1ee700000000000000000000000000000000ba1a';
+const READ_CALLER = '0x1ee700000000000000000000000000000000ca11';
+// runtime code of the reader: return BALANCE(calldataload(0)) (PUSH1 0 CALLDATALOAD BALANCE PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN)
+export const BALANCE_READER_CODE = '0x6000353160005260206000f3';
+// 80k per read: a node that counts each call's gas LIMIT against the block gas limit (BSC's default RPC) still fits
+// MAX_MEASURED accounts, now that the reads have blocks of their own
+const READ_GAS = '0x13880';
+const MAX_MEASURED = 24;
+// topics checked with keccak-256 of the event signatures
+const T_WITHDRAWAL = '0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65'; // WETH9 Withdrawal(address indexed src, uint256)
+const T_DEPOSIT = '0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c'; // WETH9 Deposit(address indexed dst, uint256)
+const T_1155_SINGLE = '0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62'; // TransferSingle(operator, from, to, id, value)
+const T_1155_BATCH = '0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb'; // TransferBatch(operator, from, to, ids, values)
+const T_6909_TRANSFER = '0x1b3d7edb2e9c0b0e7c525b20aaaef0f5940d2ed71663c7d39266ecafac728859'; // ERC-6909 Transfer(caller, sender, receiver, id, amount)
+// the wrapped native coin of each chain: its Withdrawal burns the token without a Transfer event
+const WRAPPED_NATIVE = new Set(Object.values(TOKENS).flatMap((t) => ['WETH', 'WBNB', 'WPOL', 'WAVAX'].filter((s) => t[s]).map((s) => lc(t[s][0]))));
+const word64 = (a) => lc(a).replace(/^0x/, '').padStart(64, '0');
+const firstWord = (d) => { const w = String(d || '0x').slice(2, 66); return /^[0-9a-fA-F]+$/.test(w) ? BigInt('0x' + w) : 0n; };
+const maxOf = (...xs) => xs.reduce((m, x) => (x > m ? x : m), 0n);
+// F-1 (EIP-7708): within one call's logs, a Transfer from the system address is the native transfer. A node that
+// also traces it at 0xeeee (traceTransfers) reports the same transfer twice: then the 0xeeee logs are kept and the
+// system-address ones dropped, so nothing is counted twice. Other events of the system address are left as they are.
+const T_TRANSFER_7708 = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const is7708Transfer = (l) => lc(l?.address) === SYSTEM_7708 && l.topics?.[0] === T_TRANSFER_7708 && l.topics.length === 3;
+export function normalizeNativeLogs(result) {
+  if (!result || !Array.isArray(result.logs) || !result.logs.some(is7708Transfer)) return result;
+  const traced = result.logs.some((l) => lc(l?.address) === NATIVE);
+  return { ...result, logs: result.logs.flatMap((l) => (!is7708Transfer(l) ? [l] : traced ? [] : [{ ...l, address: NATIVE }])) };
+}
+
 /**
- * Dry-runs a transaction against live chain state (eth_simulateV1 with transfer tracing) and
- * reports what would actually happen to the sender: assets out/in, approvals granted, revert
- * reason, gas, counterparty reputation and the policy decision. Never signs or broadcasts.
+ * Dry-runs a transaction against live chain state (eth_simulateV1 with transfer tracing and balance reads) and
+ * reports what would actually happen to the sender and the accounts it reaches: assets out/in, approvals granted,
+ * revert reason, gas, counterparty reputation and the policy decision. Never signs or broadcasts.
  */
 export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [], swapRoute = false }) {
   const c = ctx.CHAINS[chain];
@@ -449,15 +815,81 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // optional earlier steps (e.g. an exact approve) run first in the same simulated block, so the
   // main call sees their state changes
   const pre = preCalls.map((p) => ({ from, to: lc(p.to), data: p.data || '0x', value: '0x' + BigInt(p.valueWei ?? 0n).toString(16) }));
-  const overrides = fundSender ? { [from]: { balance: '0x' + (valueWei + 10n ** 20n).toString(16) } } : undefined;
+  const all = [...pre, call];
+  const plainTransfer = !pre.length && data === '0x';
+  const declaredWei = all.reduce((s, x) => s + BigInt(x.value), 0n);
+  const fundOverride = fundSender ? { [from]: { balance: '0x' + (valueWei + 10n ** 20n).toString(16) } } : undefined;
 
+  // Which accounts to measure: the sender, every account of the wrapper chain, module avatars, the host's account targets
+  const walks = all.map((x) => accountWalk(x.to, x.data, { assumeAccount: false, collect: true }));
+  const measured = new Set([from]);
+  for (const w of walks) for (const a of w.accounts) measured.add(a);
+  const unmeasured = []; // why the balances could not be measured (fail closed)
+  if (typeof ctx.accountTargets === 'function') {
+    try {
+      for (const a of await ctx.accountTargets(chain, all.map((x) => ({ to: x.to, data: x.data })), { from, rpc: ctx.rpc })) measured.add(lc(a));
+    } catch (e) { unmeasured.push(`the account-like targets could not be listed (${e?.message ?? e})`); }
+  }
+  await Promise.all([...new Set(walks.flatMap((w) => [...w.modules]))].map(async (m) => {
+    for (const [sel, name] of [['0x5aef7de6', 'avatar()'], ['0xd4b83992', 'target()']]) {
+      const r = await Promise.resolve().then(() => ctx.rpc(chain, 'eth_call', [{ to: m, data: sel }, 'latest'])).catch(() => null);
+      const a = typeof r === 'string' && /^0x0{24}[0-9a-fA-F]{40}$/.test(r) && /[1-9a-fA-F]/.test(r.slice(2)) ? '0x' + r.slice(26).toLowerCase() : null;
+      if (a) measured.add(a); else unmeasured.push(`the ${name} of module ${m} could not be read`);
+    }
+  }));
+  if (measured.size > MAX_MEASURED) unmeasured.push(`${measured.size} accounts to measure, more than ${MAX_MEASURED}`);
+  if (measured.has(BALANCE_READER) || measured.has(READ_CALLER)) unmeasured.push('an account of the transaction is the balance reader');
+  const hostTokens = typeof ctx.knownTokens === 'function' ? ctx.knownTokens(chain) || [] : [];
+  const readTokens = [...new Set([...Object.values(TOKENS[chain] || {}).map(([a]) => a), ...hostTokens, ...expectedApprovals.map((x) => x.token)].map(lc))].filter((t) => ADDRESS_RE.test(t) && t !== NATIVE);
+  const reads = unmeasured.length ? [] : [...measured].flatMap((a) => [
+    { account: a, asset: NATIVE, call: { from: READ_CALLER, to: BALANCE_READER, data: '0x' + word64(a), gas: READ_GAS } },
+    ...readTokens.map((t) => ({ account: a, asset: t, call: { from: READ_CALLER, to: t, data: '0x70a08231' + word64(a), gas: READ_GAS } })),
+  ]);
+  const R = reads.length, n = all.length, readCalls = reads.map((r) => r.call);
+  const simOverrides = { ...(R && { [BALANCE_READER]: { code: BALANCE_READER_CODE } }), ...fundOverride };
+
+  // F-2: the balance reads run in blocks of their own, before and after the transaction: three consecutive simulated
+  // blocks on one state. The overrides (reader code, funded sender) are set in the first block only and must carry
+  // over: a node that drops them answers the after-reads without the reader's code, and those reads fail closed.
+  const ovr = Object.keys(simOverrides).length ? { stateOverrides: simOverrides } : {};
+  const blockStateCalls = R ? [{ ...ovr, calls: readCalls }, { calls: all }, { calls: readCalls }] : [{ ...ovr, calls: all }];
   const [sim, code, gasPriceHex] = await Promise.all([
-    ctx.rpc(chain, 'eth_simulateV1', [{ blockStateCalls: [{ ...(overrides && { stateOverrides: overrides }), calls: [...pre, call] }], traceTransfers: true, validation: false }, 'latest'])
-      .then((r) => ({ ok: true, block: r[0], all: r[0].calls, res: r[0].calls[r[0].calls.length - 1] }))
+    ctx.rpc(chain, 'eth_simulateV1', [{ blockStateCalls, traceTransfers: true, validation: false }, 'latest'])
+      .then((r) => {
+        const norm = (calls) => calls.map(normalizeNativeLogs);
+        if (!Array.isArray(r) || !r.length || r.some((b) => !Array.isArray(b?.calls))) throw new Error('eth_simulateV1 answered no blocks');
+        if (R && r.length === 3) {
+          const [b0, b1, b2] = r;
+          if (b0.calls.length !== R || b1.calls.length !== n || b2.calls.length !== R) throw new Error(`eth_simulateV1 answered ${r.map((b) => b.calls.length).join('/')} results for ${R}/${n}/${R} calls`);
+          const num = (b) => { try { return BigInt(b.number); } catch { return null; } };
+          const [x0, x1, x2] = [num(b0), num(b1), num(b2)];
+          if (x0 == null || x1 !== x0 + 1n || x2 !== x1 + 1n) throw new Error(`eth_simulateV1 answered non-consecutive blocks (${r.map((b) => b.number).join(', ')})`);
+          return { ok: true, block: b1, all: norm(b1.calls), before: b0.calls, after: b2.calls };
+        }
+        if (r.length === 1 && r[0].calls.length === n) return { ok: true, block: r[0], all: norm(r[0].calls), before: null, after: null }; // the reads were not run
+        throw new Error(`eth_simulateV1 answered ${r.length} blocks (${r.map((b) => b.calls.length).join('/')} results) for ${blockStateCalls.length} blocks`);
+      })
       .catch((e) => ({ ok: false, err: e })),
     ctx.rpc(chain, 'eth_getCode', [to, 'latest']).catch(() => null),
     ctx.rpc(chain, 'eth_gasPrice').catch(() => '0x0'),
   ]);
+
+  // The sender cannot pay value + gas: eth_simulateV1 then refuses the whole simulation (-38014 "insufficient funds for
+  // gas * price + value"). That is an answer about the sender, not a node without eth_simulateV1: report it as such, and
+  // trace the call again with the sender's balance overridden (tracing only) so the asset changes are still shown.
+  const errMsg = sim.ok ? '' : String(sim.err?.message ?? sim.err ?? '').replace(/^RPC error:\s*/, '');
+  if (!sim.ok && !fundSender && (sim.err?.code === -38014 || /insufficient funds/i.test(errMsg))) {
+    const traced = await simulateTx(ctx, { chain, from, to, data, valueWei, fundSender: true, merchant, grantScope, preCalls, expectedApprovals, swapRoute });
+    const why = `sender has insufficient funds (${errMsg})`;
+    return {
+      ...traced, verdict: 'WILL_REVERT', status: 'reverted', revert_reason: why,
+      warnings: [{ severity: 'high', message: `transaction would fail: ${why}; fund ${from} first (the asset changes shown were traced with a hypothetical balance)` }, ...(traced.warnings || []).filter((w) => !/^transaction would revert/.test(w.message))],
+      simulated_with: 'eth_simulateV1 on live state: the sender cannot pay; asset changes traced with the sender balance overridden (tracing only)',
+      note: 'Simulation only. Nothing was signed or broadcast.',
+    };
+  }
+  // why eth_simulateV1 gave no result: a node without the method, or an error answer for this transaction
+  const noSimV1 = sim.ok ? null : rpcFailure(sim.err) === 'unsupported' ? 'the node does not support eth_simulateV1' : `eth_simulateV1 answered an error (${errMsg || 'no message'})`;
 
   let status, revert = null, gasUsed = 0n, logs = [], method = 'eth_simulateV1', block = null, steps = null;
   if (sim.ok) {
@@ -468,7 +900,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     logs = sim.all.flatMap((r) => r.logs || []);
     block = sim.block?.number ? Number(BigInt(sim.block.number)) : null;
     if (pre.length) {
-      steps = [...pre, call].map((c, i) => {
+      steps = all.map((c, i) => {
         const r = sim.all[i] || {};
         return { step: i + 1, to: c.to, method: c.data === '0x' ? 'native transfer' : SELECTORS[c.data.slice(0, 10)] ?? `unknown (${c.data.slice(0, 10)})`, status: r.status === '0x1' ? 'success' : 'reverted', gas_used: Number(BigInt(r.gasUsed || 0)), ...(r.error && { revert_reason: cleanRevert(r.error.message) }) };
       });
@@ -480,7 +912,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     if (pre.length) { status = 'reverted'; revert = 'multi-step simulation needs eth_simulateV1'; }
   }
   if (!sim.ok && !pre.length) {
-    const args = overrides ? [call, 'latest', overrides] : [call, 'latest'];
+    const args = fundOverride ? [call, 'latest', fundOverride] : [call, 'latest'];
     try {
       await ctx.rpc(chain, 'eth_call', args);
       status = 'success';
@@ -489,70 +921,139 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       // only a node that ran the call and answered with an execution error makes this a revert
       if (rpcFailure(e) !== 'reverted') return simulationUnavailable({ chain, from, to, data, pre, error: e });
       status = 'reverted'; revert = cleanRevert(e.message);
+      if (/OutOfFunds|insufficient funds/i.test(revert)) revert = `sender has insufficient funds (${revert})`;
     }
   }
 
-  // what happens to the sender
-  const delta = new Map(); // token -> bigint
-  const approvals = [], nfts = [], recipients = new Set(), accountChanges = [];
+  // Balance diffs: after minus before, per measured account and asset. A read that failed or returned no word fails closed.
+  const word256 = (x) => (x && x.status === '0x1' && /^0x[0-9a-fA-F]{64}$/.test(String(x.returnData ?? '')) ? BigInt(x.returnData) : null);
+  const balDelta = new Map(); // `${account} ${asset}` -> bigint
+  if (method !== 'eth_simulateV1') unmeasured.push(noSimV1 ?? 'the node does not support eth_simulateV1');
+  else if (R && !sim.before?.length) unmeasured.push('the node did not run the balance reads');
+  else if (R) {
+    const bad = reads.filter((r, i) => {
+      const b = word256(sim.before[i]), a = word256(sim.after[i]);
+      if (b == null || a == null) return true;
+      if (a !== b) balDelta.set(`${r.account} ${r.asset}`, a - b);
+      return false;
+    });
+    if (bad.length) unmeasured.push(`${bad.length} of ${R} balance reads failed or are not supported by the node (first: ${bad[0].asset === NATIVE ? 'native balance' : `balanceOf on ${bad[0].asset}`} of ${bad[0].account})`);
+  }
+
+  // The logs: recipients and parties, assets that are not read, grants and authority changes, for every measured account
+  const viaAccount = walks.map((w) => w.accounts.size > 0);
+  const logOut = new Map(), logIn = new Map(); // `${account} ${asset}` -> gross amount (never netted)
+  const bump = (m, k, v) => m.set(k, (m.get(k) ?? 0n) + v);
+  const approvals = [], nfts = [], recipients = new Set(), accountChanges = [], logAuthority = [];
   const dataNonZero = (d) => /[1-9a-f]/i.test(String(d || '0x').slice(2));
+  const ownerOf = (t) => (measured.has(topicAddr(t)) ? topicAddr(t) : null);
+  const byOther = (o) => (o && o !== from ? { owner: o } : {});
   for (const l of logs) {
     const t0 = l.topics?.[0];
     const token = lc(l.address);
     if (t0 === T_TRANSFER && l.topics.length === 3) {
-      const a = topicAddr(l.topics[1]), b = topicAddr(l.topics[2]), amt = BigInt(l.data === '0x' ? 0 : l.data);
-      if (a === from) { delta.set(token, (delta.get(token) ?? 0n) - amt); recipients.add(b); }
-      if (b === from) delta.set(token, (delta.get(token) ?? 0n) + amt);
-    } else if (t0 === T_TRANSFER && l.topics.length === 4 && topicAddr(l.topics[1]) === from) {
-      nfts.push({ collection: token, token_id: BigInt(l.topics[3]).toString(), to: topicAddr(l.topics[2]) });
-    } else if (t0 === T_APPROVAL && l.topics.length === 3 && topicAddr(l.topics[1]) === from) {
-      approvals.push({ token, spender: topicAddr(l.topics[2]), raw: BigInt(l.data === '0x' ? 0 : l.data) });
-    } else if (t0 === T_APPROVAL && l.topics.length === 4 && topicAddr(l.topics[1]) === from && BigInt(l.topics[2]) !== 0n) {
+      const a = topicAddr(l.topics[1]), b = topicAddr(l.topics[2]), amt = firstWord(l.data);
+      if (a !== b && measured.has(a)) { bump(logOut, `${a} ${token}`, amt); if (b !== from) recipients.add(b); }
+      if (a !== b && measured.has(b)) bump(logIn, `${b} ${token}`, amt);
+    } else if (t0 === T_TRANSFER && l.topics.length === 4 && ownerOf(l.topics[1])) {
+      const b = topicAddr(l.topics[2]);
+      nfts.push({ collection: token, token_id: BigInt(l.topics[3]).toString(), to: b, ...byOther(ownerOf(l.topics[1])) });
+      if (b !== from) recipients.add(b);
+    } else if (t0 === T_WITHDRAWAL && l.topics.length === 2 && WRAPPED_NATIVE.has(token) && ownerOf(l.topics[1])) {
+      bump(logOut, `${topicAddr(l.topics[1])} ${token}`, firstWord(l.data)); // wrapped coin burned (the coin paid back is traced as native in)
+    } else if (t0 === T_DEPOSIT && l.topics.length === 2 && WRAPPED_NATIVE.has(token) && ownerOf(l.topics[1])) {
+      bump(logIn, `${topicAddr(l.topics[1])} ${token}`, firstWord(l.data));
+    } else if ((t0 === T_1155_SINGLE || t0 === T_1155_BATCH) && l.topics.length === 4 && ownerOf(l.topics[2])) {
+      const src = topicAddr(l.topics[2]), dst = topicAddr(l.topics[3]);
+      if (src !== dst) {
+        const body = String(l.data || '0x').slice(2).toLowerCase();
+        let items = null;
+        if (/^([0-9a-f]{2})*$/.test(body)) {
+          if (t0 === T_1155_SINGLE) items = body.length >= 128 ? [[BigInt('0x' + body.slice(0, 64)), BigInt('0x' + body.slice(64, 128))]] : null;
+          else { const ids = decodeWordArray(body, 0), vals = decodeWordArray(body, 1); items = ids && vals && ids.length === vals.length ? ids.map((x, i) => [BigInt('0x' + x), BigInt('0x' + vals[i])]) : null; }
+        }
+        for (const [id, amount] of items ?? [[null, null]]) nfts.push({ standard: 'ERC-1155', collection: token, token_id: id == null ? 'undecodable' : id.toString(), amount: amount == null ? 'unknown' : amount.toString(), to: dst, ...byOther(src) });
+        if (dst !== from) recipients.add(dst);
+      }
+    } else if (t0 === T_6909_TRANSFER && l.topics.length === 4 && ownerOf(l.topics[1])) {
+      const src = topicAddr(l.topics[1]), dst = topicAddr(l.topics[2]);
+      if (src !== dst) {
+        const amt = String(l.data || '0x').slice(66, 130);
+        nfts.push({ standard: 'ERC-6909', collection: token, token_id: BigInt(l.topics[3]).toString(), amount: /^[0-9a-fA-F]{64}$/.test(amt) ? BigInt('0x' + amt).toString() : 'unknown', to: dst, ...byOther(src) });
+        if (dst !== from) recipients.add(dst);
+      }
+    } else if (t0 === T_APPROVAL && l.topics.length === 3 && ownerOf(l.topics[1])) {
+      approvals.push({ token, spender: topicAddr(l.topics[2]), raw: BigInt(l.data === '0x' ? 0 : l.data), ...byOther(ownerOf(l.topics[1])) });
+    } else if (t0 === T_APPROVAL && l.topics.length === 4 && ownerOf(l.topics[1]) && BigInt(l.topics[2]) !== 0n) {
       // ERC-721 approve(spender, tokenId): that NFT can be taken later
-      approvals.push({ token, spender: topicAddr(l.topics[2]), nft: BigInt(l.topics[3]).toString() });
-    } else if (t0 === T_APPROVAL_ALL && topicAddr(l.topics[1]) === from && BigInt(l.data) === 1n) {
-      approvals.push({ token, spender: topicAddr(l.topics[2]), all: true });
-    } else if ((t0 === T_PERMIT2_APPROVAL || t0 === T_PERMIT2_PERMIT) && l.topics.length === 4 && topicAddr(l.topics[1]) === from) {
+      approvals.push({ token, spender: topicAddr(l.topics[2]), nft: BigInt(l.topics[3]).toString(), ...byOther(ownerOf(l.topics[1])) });
+    } else if (t0 === T_APPROVAL_ALL && l.topics.length === 3 && ownerOf(l.topics[1]) && BigInt(l.data) === 1n) {
+      approvals.push({ token, spender: topicAddr(l.topics[2]), all: true, ...byOther(ownerOf(l.topics[1])) });
+    } else if ((t0 === T_PERMIT2_APPROVAL || t0 === T_PERMIT2_PERMIT) && l.topics.length === 4 && ownerOf(l.topics[1])) {
       // Permit2 allowance (amount = first data word): the spender can pull the token through Permit2 later
       const amt = BigInt('0x' + (String(l.data).slice(2, 66) || '0'));
-      if (amt > 0n) approvals.push({ token: topicAddr(l.topics[2]), spender: topicAddr(l.topics[3]), raw: amt, permit2: token });
-    } else if (t0 === T_AUTHORIZED_OPERATOR && l.topics.length === 3 && topicAddr(l.topics[2]) === from) {
-      approvals.push({ token, spender: topicAddr(l.topics[1]), operator: 'ERC-777 operator: can send the whole balance' });
-    } else if (t0 === T_BORROW_DELEGATED && l.topics.length === 4 && topicAddr(l.topics[1]) === from && dataNonZero(l.data)) {
-      approvals.push({ token, spender: topicAddr(l.topics[2]), operator: 'credit delegation: can borrow against the collateral' });
-    } else if (t0 === T_MORPHO_AUTH && l.topics.length === 4 && topicAddr(l.topics[2]) === from && dataNonZero(l.data)) {
-      approvals.push({ token, spender: topicAddr(l.topics[3]), operator: 'authorization: can manage the positions' });
-    } else if (t0 === T_RELAYER && l.topics.length === 3 && topicAddr(l.topics[2]) === from && dataNonZero(l.data)) {
-      approvals.push({ token, spender: topicAddr(l.topics[1]), operator: 'relayer approval: can move the balances' });
-    } else if (t0 === T_OPERATOR_SET && l.topics.length === 3 && topicAddr(l.topics[1]) === from && dataNonZero(l.data)) {
-      approvals.push({ token, spender: topicAddr(l.topics[2]), operator: 'ERC-6909 operator: can move every id' });
-    } else if (t0 === T_6909_APPROVAL && l.topics.length === 4 && topicAddr(l.topics[1]) === from && dataNonZero(l.data)) {
-      approvals.push({ token, spender: topicAddr(l.topics[2]), operator: `ERC-6909 allowance for id ${BigInt(l.topics[3])}` });
+      if (amt > 0n) approvals.push({ token: topicAddr(l.topics[2]), spender: topicAddr(l.topics[3]), raw: amt, permit2: token, ...byOther(ownerOf(l.topics[1])) });
+    } else if (t0 === T_AUTHORIZED_OPERATOR && l.topics.length === 3 && ownerOf(l.topics[2])) {
+      approvals.push({ token, spender: topicAddr(l.topics[1]), operator: 'ERC-777 operator: can send the whole balance', ...byOther(ownerOf(l.topics[2])) });
+    } else if (t0 === T_BORROW_DELEGATED && l.topics.length === 4 && ownerOf(l.topics[1]) && dataNonZero(l.data)) {
+      approvals.push({ token, spender: topicAddr(l.topics[2]), operator: 'credit delegation: can borrow against the collateral', ...byOther(ownerOf(l.topics[1])) });
+    } else if (t0 === T_MORPHO_AUTH && l.topics.length === 4 && ownerOf(l.topics[2]) && dataNonZero(l.data)) {
+      approvals.push({ token, spender: topicAddr(l.topics[3]), operator: 'authorization: can manage the positions', ...byOther(ownerOf(l.topics[2])) });
+    } else if (t0 === T_RELAYER && l.topics.length === 3 && ownerOf(l.topics[2]) && dataNonZero(l.data)) {
+      approvals.push({ token, spender: topicAddr(l.topics[1]), operator: 'relayer approval: can move the balances', ...byOther(ownerOf(l.topics[2])) });
+    } else if (t0 === T_OPERATOR_SET && l.topics.length === 3 && ownerOf(l.topics[1]) && dataNonZero(l.data)) {
+      approvals.push({ token, spender: topicAddr(l.topics[2]), operator: 'ERC-6909 operator: can move every id', ...byOther(ownerOf(l.topics[1])) });
+    } else if (t0 === T_6909_APPROVAL && l.topics.length === 4 && ownerOf(l.topics[1]) && dataNonZero(l.data)) {
+      approvals.push({ token, spender: topicAddr(l.topics[2]), operator: `ERC-6909 allowance for id ${BigInt(l.topics[3])}`, ...byOther(ownerOf(l.topics[1])) });
     } else if (T_ACCOUNT_CHANGE[t0] && token === from) {
       accountChanges.push(T_ACCOUNT_CHANGE[t0]);
+    } else if (T_AUTHORITY_EVENTS[t0] && !logAuthority.some((x) => x.to === token && x.label === T_AUTHORITY_EVENTS[t0])) {
+      logAuthority.push({ to: token, label: T_AUTHORITY_EVENTS[t0] });
     }
   }
+
+  // Outflow per account and asset: the largest of the balance decrease, the gross outflow the logs show and (native, the
+  // sender) the declared value. Inflow: the larger of the balance increase and the gross inflow the logs show.
+  const gasAllowance = gasUsed * BigInt(gasPriceHex || 0) * 2n; // a node that charges gas in the simulation
+  const keys = new Set([...logOut.keys(), ...logIn.keys(), ...balDelta.keys(), ...(declaredWei > 0n ? [`${from} ${NATIVE}`] : [])]);
+  const outs = [], ins = [], unattributed = [];
+  for (const k of [...keys].sort()) {
+    const [o, t] = k.split(' ');
+    const d = balDelta.get(k) ?? 0n, dec = d < 0n ? -d : 0n;
+    const declared = o === from && t === NATIVE ? declaredWei : 0n;
+    const lo = logOut.get(k) ?? 0n;
+    const out = maxOf(dec, lo, declared);
+    if (out > 0n) outs.push([o, t, out]);
+    const inn = maxOf(d > 0n ? d : 0n, logIn.get(k) ?? 0n);
+    if (inn > 0n) ins.push([o, t, inn]);
+    // a balance that dropped by more than the traced transfers (and the declared value) explain: no recipient for it
+    if (dec > lo + declared + (o === from && t === NATIVE ? gasAllowance : 0n)) unattributed.push([o, t]);
+  }
   const granting = (a) => Boolean(a.all || a.nft || a.operator || a.raw > 0n);
-  const tokens = [...new Set([...delta.keys(), ...approvals.filter((a) => !a.all && !a.nft && !a.operator).map((a) => a.token)])];
+  const moved = [...new Set([...outs, ...ins].map(([, t]) => t))];
+  const tokens = [...new Set([...moved.filter((t) => t !== NATIVE), ...approvals.filter((a) => !a.all && !a.nft && !a.operator).map((a) => a.token)])];
   const [metas, px, spenderCode, rep] = await Promise.all([
     Promise.all(tokens.map((t) => tokenMeta(ctx, chain, t).catch(() => ({ address: t, symbol: '???', decimals: 18 })))),
-    usdPrices(ctx, chain, [...new Set([...delta.keys(), NATIVE])]),
+    usdPrices(ctx, chain, [...new Set([...moved, NATIVE])]),
     Promise.all(approvals.map((a) => ctx.rpc(chain, 'eth_getCode', [a.spender, 'latest']).catch(() => null))),
     // a zero approval (a revoke) grants nothing, so its spender's reputation does not block it
-    reputationOf(ctx, [to, ...approvals.filter(granting).map((a) => a.spender), ...recipients]),
+    reputationOf(ctx, [to, ...approvals.filter(granting).map((a) => a.spender), ...recipients], { curatedTo: curatedToken(chain, to) ? to : null }),
   ]);
   const flagged = rep.flagged;
   const meta = Object.fromEntries(metas.map((m) => [lc(m.address), m]));
+  meta[NATIVE] = { symbol: c.symbol, decimals: 18 };
+  const symOf = (t) => (meta[t] ?? { symbol: '???' }).symbol;
 
   const warnings = [];
   const warn = (severity, message) => warnings.push({ severity, message });
-  const changes = [...delta.entries()].filter(([, v]) => v !== 0n).map(([t, v]) => {
+  const change = ([o, t, v], direction) => {
     const m = meta[t] ?? { symbol: '???', decimals: 18 };
-    const amount = formatUnits(v < 0n ? -v : v, m.decimals);
+    const amount = formatUnits(v, m.decimals);
     const usd = px[t] != null ? round(Number(amount) * px[t]) : null;
-    if (v < 0n && usd == null) warn('medium', `could not price outgoing ${m.symbol}; policy value may be understated`);
-    return { direction: v < 0n ? 'out' : 'in', symbol: m.symbol, token: t === NATIVE ? 'native' : t, amount, value_usd: usd };
-  });
+    if (direction === 'out' && usd == null) warn('medium', `could not price outgoing ${m.symbol}; policy value may be understated`);
+    return { direction, symbol: m.symbol, token: t === NATIVE ? 'native' : t, amount, value_usd: usd, ...(o !== from && { account: o }) };
+  };
+  const changes = [...outs.map((x) => change(x, 'out')), ...ins.map((x) => change(x, 'in'))];
   const outUsd = changes.filter((x) => x.direction === 'out').reduce((a, x) => a + (x.value_usd ?? 0), 0);
   const inUsd = changes.filter((x) => x.direction === 'in').reduce((a, x) => a + (x.value_usd ?? 0), 0);
 
@@ -576,39 +1077,57 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     else if (isEoa && a.raw > 0n) warn('high', `${m.symbol} approval to a wallet (not a contract) ${short(a.spender)}: a classic drainer pattern`);
     return { type: a.permit2 ? 'permit2' : 'erc20', symbol: m.symbol, token: a.token, spender: a.spender, amount: unlimited ? 'unlimited' : formatUnits(a.raw, m.decimals), spender_is_contract: !isEoa, ...(a.permit2 && { via: a.permit2 }) };
   });
-  for (const n of nfts) warn('medium', `NFT #${n.token_id} from ${short(n.collection)} leaves the wallet`);
+  for (const n of nfts) warn('medium', n.standard ? `${n.amount} of id ${n.token_id} (${n.standard}) from ${short(n.collection)} leaves ${n.owner ? `account ${short(n.owner)}` : 'the wallet'}` : `NFT #${n.token_id} from ${short(n.collection)} leaves the wallet`);
   for (const [a, f] of Object.entries(flagged)) warn('high', `${short(a)} is flagged: ${f.join(', ')}`);
   if (data !== '0x' && (!code || code === '0x')) warn('medium', `calling function data on ${short(to)}, which has no contract code`);
   if (status === 'reverted') warn('high', `transaction would revert${revert ? `: ${revert}` : ''}; it would only burn gas`);
-  if (method !== 'eth_simulateV1') warn('medium', 'node does not support eth_simulateV1: asset changes were not traced');
+  if (method !== 'eth_simulateV1') warn('medium', `${noSimV1 ?? 'the node does not support eth_simulateV1'}: asset changes were not traced`);
   // the sender's own account: calling it with data is account management (owners, upgrades, batches)
-  if ([...pre, call].some((x) => x.to === from && x.data !== '0x')) warn('medium', 'calls the sender\'s own account: account management (owners, upgrades, batched calls)');
+  if (all.some((x) => x.to === from && x.data !== '0x')) warn('medium', 'calls the sender\'s own account: account management (owners, upgrades, batched calls)');
   for (const c of new Set(accountChanges)) warn('high', `this transaction ${c}: whoever controls it controls every asset in the account`);
   if (rep.unavailable.length) warn('medium', `reputation unavailable for ${rep.unavailable.map(short).join(', ')}: treated as unknown, not as clean`);
 
   const gasUsd = round(Number(gasUsed * BigInt(gasPriceHex || 0)) / 1e18 * (px[NATIVE] ?? 0), 4);
-  // fail closed: value that cannot be priced is never waved through as a micro-payment, nor by a spend grant
-  const unpriced = changes.some((x) => x.direction === 'out' && x.value_usd == null);
+  // fail closed: value that cannot be priced is never waved through as a micro-payment, nor by a spend grant (an NFT,
+  // ERC-1155 or ERC-6909 position leaving the wallet or an account of the chain has no price here)
+  const unpriced = changes.some((x) => x.direction === 'out' && x.value_usd == null) || nfts.length > 0;
+  // a call through an account (execute, batch, Safe transaction, module call) moves the account's own funds: without
+  // its logs (no eth_simulateV1, or no logs for that call) the recipients are unknown
+  const untracedAccount = viaAccount.some(Boolean) && (method !== 'eth_simulateV1' || all.some((x, i) => viaAccount[i] && !Array.isArray(sim.all?.[i]?.logs)));
+  if (untracedAccount) warn('medium', 'the call goes through a smart account or Safe, but its transfers could not be traced: what leaves the account is unknown');
+  // balances that could not be measured (a plain native transfer is exempt: its declared value is all that can leave)
+  const unmeasuredBlocks = unmeasured.length > 0 && !plainTransfer;
+  if (unmeasuredBlocks) warn('medium', `could not measure account balances (${unmeasured.join('; ')}): what leaves the sender and the accounts it reaches is unknown`);
+  for (const [o, t] of unattributed) warn('medium', `the ${symOf(t)} balance of ${o === from ? 'the sender' : `account ${short(o)}`} dropped by more than the traced transfers explain: no recipient can be attributed`);
+  // E-5: a call that sends value must show it as a traced native transfer (traceTransfers); a node that drops those
+  // logs leaves the recipients unknown. A plain native transfer is exempt: its recipient is `to`. EIP-7708 transfer logs
+  // of the system address were normalised to 0xeeee above (normalizeNativeLogs), so they count as traced here.
+  const nativeTraced = (i) => (sim.all?.[i]?.logs || []).some((l) => lc(l.address) === NATIVE);
+  const untracedValue = method === 'eth_simulateV1' && status === 'success' && !plainTransfer && all.some((x, i) => BigInt(x.value) > 0n && !nativeTraced(i));
+  if (untracedValue) warn('medium', 'the call sends native value, but the node returned no traced native transfer for it (traceTransfers): the simulation is untraced');
   // An allowance moves nothing when signed, so it is worth $0 at signing time, yet the spender can take up
   // to the approved amount (or the NFTs) later. Any allowance a call grants needs a human, whatever its
   // size; no micro-allowance or spend grant covers it. Only approvals the caller planned itself are
   // expected (the exact approve step of a swap, bound to that swap). Revokes (amount 0) grant nothing.
   // An expected approval is matched on token AND spender AND amount, on the log path and the calldata path alike.
   const isExpected = (token, spender, raw) => expectedApprovals.some((e) => lc(e.token) === token && lc(e.spender) === spender && raw <= BigInt(e.max));
-  const expected = (a) => !a.all && !a.nft && !a.permit2 && !a.operator && isExpected(a.token, a.spender, a.raw);
+  const expected = (a) => !a.owner && !a.all && !a.nft && !a.permit2 && !a.operator && isExpected(a.token, a.spender, a.raw);
   // calldata grants (every step, and inside the target's own multicall). One already seen as an unexpected
   // grant in the logs for the same token is not listed twice; everything else counts, including calldata
   // that cannot be decoded safely.
-  const calldataGrants = [...pre, call].flatMap((x) => approvalCalls(x.data).filter((g) => g.grant).map((g) => ({ to: lc(x.to), g })))
+  const calldataGrants = all.flatMap((x) => approvalCalls(x.data).filter((g) => g.grant).map((g) => ({ to: lc(x.to), g })))
     .filter(({ to: t, g }) => !(g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && isExpected(t, g.spender, g.amount)))
     .filter(({ to: t, g }) => g.authority || !approvals.some((a) => (a.token === t || a.permit2 === t) && granting(a) && !expected(a)));
   for (const { g } of calldataGrants) if (g.malformed) warn('medium', `${g.label}: ${g.malformed}; treated as a grant`);
-  // ownership / admin / role / upgrade calls: control of a contract or account changes hands
-  const authority = calldataGrants.filter(({ g }) => g.authority);
+  // ownership / admin / role / upgrade calls: control of a contract or account changes hands. Read from the
+  // calldata and from authority events any touched contract emitted (whatever selector or wrapper got it there).
+  const logGrants = logAuthority.map(({ to: t, label }) => ({ to: t, g: { label, grant: true, authority: true } }));
+  const authority = [...calldataGrants.filter(({ g }) => g.authority), ...logGrants];
   for (const { to: t, g } of authority) warn('medium', `${g.label} on ${short(t)}: changes who controls that contract or account`);
   const grantedAllowances = [
-    ...approvals.filter((a) => granting(a) && !expected(a)).map((a) => ({ token: a.token, spender: a.spender, ...(a.all ? { all: true } : a.nft ? { token_id: a.nft } : a.operator ? { operator: a.operator } : { amount: a.raw.toString() }) })),
+    ...approvals.filter((a) => granting(a) && !expected(a)).map((a) => ({ token: a.token, spender: a.spender, ...(a.owner && { owner: a.owner }), ...(a.all ? { all: true } : a.nft ? { token_id: a.nft } : a.operator ? { operator: a.operator } : { amount: a.raw.toString() }) })),
     ...calldataGrants.map(({ to: t, g }) => ({ token: t, from_calldata: g.label, ...(g.authority && { authority: true }), ...(g.spender && { spender: g.spender }), ...(g.malformed && { malformed: g.malformed }) })),
+    ...logGrants.map(({ to: t, g }) => ({ token: t, from_logs: g.label, authority: true })),
   ];
   const approving = grantedAllowances.length > 0;
   // Optional host rule (the MCP server's strict contract calls): calldata to a contract the owner has not
@@ -619,18 +1138,25 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       .map((x) => ctx.contractCallCheck(chain, x.to, x.data, { from, rpc: ctx.rpc })))).filter(Boolean))]
     : [];
   const reputationUnavailable = rep.unavailable.length > 0;
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)] });
+  const unknownOutflow = unmeasuredBlocks || unattributed.length > 0 || untracedValue;
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)] });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
+  const park = (reason) => {
+    if (policy.decision === 'deny') return;
+    const { grant, coveredReasons, ...rest } = policy;
+    policy = { ...rest, decision: 'needs_approval', reasons: [...parkReasons(policy), reason].filter((r, i, a) => a.indexOf(r) === i) };
+  };
   if (unpriced && policy.decision === 'allow') {
     const { grant, coveredReasons, ...rest } = policy;
     policy = { ...rest, decision: 'needs_approval', reasons: ['outgoing value could not be priced: a human decides (the micro-allowance and grants do not apply to unpriced value)'] };
   }
+  if (untracedAccount) park('the call goes through a smart account or Safe and its transfers could not be traced: what leaves the account is unknown, so a human decides');
+  if (unmeasuredBlocks) park(`could not measure account balances (${unmeasured.join('; ')}): what leaves the sender and the accounts it reaches is unknown, so a human decides`);
+  if (unattributed.length) park(`a measured balance dropped by more than the traced transfers explain (${unattributed.map(([o, t]) => `${symOf(t)} of ${o === from ? 'the sender' : o}`).join(', ')}): no recipient can be attributed, so a human decides`);
+  if (untracedValue) park('the call sends native value but the node did not trace it (no traceTransfers log): the simulation is untraced, so a human decides');
   // missing reputation data is never read as "not flagged": a human decides (also when ctx.evaluate ignores it)
-  if (reputationUnavailable && policy.decision === 'allow') {
-    const { grant, coveredReasons, ...rest } = policy;
-    policy = { ...rest, decision: 'needs_approval', reasons: [...parkReasons(policy), 'counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute'].filter((r, i, a) => a.indexOf(r) === i) };
-  }
+  if (reputationUnavailable && policy.decision === 'allow') park('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute');
   if (approving && policy.decision !== 'deny') {
     const { grant, coveredReasons, ...rest } = policy;
     const why = [
@@ -658,7 +1184,8 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     asset_changes: changes, approvals: approvalsOut, ...(approving && { granted_allowances: grantedAllowances }), ...(nfts.length && { nfts_out: nfts }),
     value_out_usd: round(outUsd), value_in_usd: round(inUsd),
     gas: { used: Number(gasUsed), cost_usd: gasUsd },
-    warnings, policy, reputation: reputationUnavailable ? 'unavailable' : 'checked', traced: method === 'eth_simulateV1',
+    warnings, policy, reputation: reputationUnavailable ? 'unavailable' : 'checked', traced: method === 'eth_simulateV1' && !untracedValue && !unmeasuredBlocks,
+    balances: unmeasured.length ? { measured: false, why: unmeasured } : { measured: true, accounts: [...measured] },
     simulated_with: fundSender ? `${method}, sender balance overridden (hypothetical funds)` : `${method} on live state`,
     note: 'Simulation only. Nothing was signed or broadcast.',
   };
@@ -671,13 +1198,13 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
  * else means the transaction was NOT checked.
  */
 const UNSUPPORTED_RE = /method not found|method .*(not supported|not available|does not exist)|unsupported method|unknown method|not implemented/i;
-const UNAVAILABLE_RE = /responded (40[89]|42[59]|5\d\d)|rate.?limit|too many requests|limit exceeded|exceeded .*(quota|capacity|limit)|capacity|quota|timed? ?out|timeout|aborted|fetch failed|failed to fetch|networkerror|network error|load failed|could not be read|did not answer|econn|enotfound|eai_again|socket|service unavailable|temporarily unavailable|bad gateway|try again|overloaded|header not found|missing trie node|unknown block|internal error/i;
+const UNAVAILABLE_RE = /responded (40[89]|42[59]|5\d\d)|rate.?limit|too many requests|limit exceeded|exceeded .*(quota|capacity|limit)|capacity|quota|timed? ?out|timeout|aborted|fetch failed|failed to fetch|networkerror|network error|load failed|could not be read|did not answer|econn|enotfound|eai_again|socket|service unavailable|temporarily unavailable|bad gateway|try again|overloaded|request limit|header not found|missing trie node|unknown block|internal error/i;
 export function rpcFailure(e) {
   const msg = String(e?.message ?? e ?? '');
   const code = typeof e?.code === 'number' ? e.code : null;
   if (code === 3 || /revert/i.test(msg)) return 'reverted';
   if (code === -32601 || UNSUPPORTED_RE.test(msg)) return 'unsupported';
-  if (typeof e?.status === 'number' || [-32005, -32029, -32603, 429].includes(code) || ['TimeoutError', 'AbortError', 'TypeError'].includes(e?.name) || UNAVAILABLE_RE.test(msg)) return 'unavailable';
+  if (typeof e?.status === 'number' || [-32005, -32007, -32029, -32603, 429].includes(code) || ['TimeoutError', 'AbortError', 'TypeError'].includes(e?.name) || UNAVAILABLE_RE.test(msg)) return 'unavailable';
   // any other JSON-RPC error is an answer from a node that executed the call (e.g. insufficient funds)
   if (code != null || /^RPC error:/.test(msg) || /out of gas|insufficient funds|invalid opcode|gas required exceeds|execution/i.test(msg)) return 'reverted';
   return 'unavailable'; // unknown failure: never call it a revert, never call it safe

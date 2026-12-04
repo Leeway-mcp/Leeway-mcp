@@ -30,7 +30,8 @@ const ownerKey = owner.unlockOwnerKey(PASS);
 
 const { createApproval, decide, consume, getApproval, approvalsFile } = await import('../src/approvals.js');
 const { createGrant, evaluate, listGrants, claimGrant } = await import('../src/policy.js');
-const { handleCallback } = await import('../src/telegram.js');
+const { handleCallback, approvalButtons } = await import('../src/telegram.js');
+const press = (a, op) => approvalButtons(a).flat().find((b) => b.callback_data.startsWith(`${op}:`))?.callback_data;
 const params = (n) => ({ kind: 'x402', url: `https://shop.example/${n}`, payTo: '0x2222222222222222222222222222222222222222', amount: '5000000', network: 'base-sepolia' });
 const newReq = (n) => createApproval({ kind: 'x402', params: params(n), summary: `Pay $5 #${n}`, valueUsd: 5, reasons: ['owner requires approval'], counterparty: 'shop.example', grantable: true });
 
@@ -64,9 +65,10 @@ it3.useBy = new Date(Date.now() + 7 * 864e5).toISOString(); // stretch the signe
 fs.writeFileSync(approvalsFile, JSON.stringify(db3));
 check('extending a signed approval\'s use-by time by hand breaks its signature', /no valid owner signature/.test(consume(r3.id, params(3)) || ''));
 const r4 = newReq(4);
-check('Telegram Approve once from the owner chat works (server attestation)', handleCallback({ data: `ap:${r4.id}`, message: { chat: { id: 4242 } }, from: { id: 1 } }) === '✅ Approved' && consume(r4.id, params(4)) === null);
-const r5 = newReq(5);
-const note = handleCallback({ data: `gr:${r5.id}`, message: { chat: { id: 4242 } }, from: { username: 'owner' } });
+check('Telegram Approve once from the owner chat works (server attestation)', handleCallback({ data: press(r4, 'ap'), message: { chat: { id: 4242 } }, from: { id: 1 } }) === '✅ Approved' && consume(r4.id, params(4)) === null);
+// a plain transfer to the merchant (x402 approvals offer a budget session, never a grant)
+const r5 = createApproval({ kind: 'tx', params: { kind: 'tx', n: 5 }, summary: 'Pay $5 #5', valueUsd: 5, reasons: ['owner requires approval'], counterparty: 'shop.example', grantable: true });
+const note = handleCallback({ data: press(r5, 'gr'), message: { chat: { id: 4242 } }, from: { username: 'owner' } });
 const tg = listGrants().find((g) => g.counterparty === 'shop.example' && g.status === 'active');
 check('Telegram Approve + grant creates a grant that covers the next spend', note.startsWith('✅ Approved + grant') && tg?.signed_via === 'telegram' && evaluate({ valueUsd: 5, merchant: 'shop.example' }).grant === tg.id, note);
 const gAll = JSON.parse(fs.readFileSync(gfile, 'utf8'));
@@ -95,7 +97,9 @@ srv.kill();
 
 /* ---------- doctor ---------- */
 const doc = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...process.env }, encoding: 'utf8', timeout: 60000 });
-check('doctor: owner key reported', /✓ owner key/.test(doc.stdout));
+check('doctor: owner key from the key file only is reported with a warning to pin it in the environment', /! owner key\s+on, but not pinned/.test(doc.stdout));
+const docPinned = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...process.env, LEEWAY_OWNER_PUBKEY: publicKey }, encoding: 'utf8', timeout: 60000 });
+check('doctor: owner key pinned by LEEWAY_OWNER_PUBKEY is reported ✓', /✓ owner key/.test(docPinned.stdout));
 const docNo = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...process.env, LEEWAY_OWNER_KEY_FILE: path.join(dir, 'missing.json') }, encoding: 'utf8', timeout: 60000 });
 check('doctor: no owner key is a loud warning with a fix', /! owner key +NONE/.test(docNo.stdout) && /owner-key init/.test(docNo.stdout));
 check('doctor: state files writable by this user are flagged', /! state files/.test(docNo.stdout) && /separate OS user/.test(docNo.stdout));

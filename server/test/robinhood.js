@@ -10,6 +10,11 @@ import path from 'node:path';
 
 // a throwaway key so the execution gate gets past "no wallet" and reaches the chain check
 process.env.LEEWAY_AGENT_KEY = generatePrivateKey();
+// state files in a scratch folder: the policy module (imported through allowances.js) never touches ~/.leeway-mcp
+{
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-robinhood-'));
+  Object.assign(process.env, { LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(scratch, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(scratch, 'ledger.jsonl'), LEEWAY_APPROVALS: path.join(scratch, 'approvals.json'), LEEWAY_GRANTS: path.join(scratch, 'grants.json'), LEEWAY_SESSIONS: path.join(scratch, 'sessions.json') });
+}
 delete process.env.LEEWAY_EXECUTION_CHAINS;
 delete process.env.LEEWAY_EXECUTION;
 

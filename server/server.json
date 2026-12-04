@@ -9,16 +9,37 @@
     "source": "github",
     "subfolder": "server"
   },
-  "version": "0.7.4",
+  "version": "0.7.5",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "leeway-mcp",
-      "version": "0.7.4",
+      "version": "0.7.5",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
+        {
+          "name": "LEEWAY_PROFILE",
+          "description": "Tools the agent sees: readonly (17, nothing can sign; start here), payments (22: adds x402_pay and approval status) or full (26, the default)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "LEEWAY_CONFIG",
+          "description": "Config file to read (default ~/.leeway-mcp/config.env, written by `leeway-mcp init`; it can only tighten settings and must exist when named), or none to read no file",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "LEEWAY_OWNER_PUBKEY",
+          "description": "Owner public key (base64, as `leeway-mcp owner-key show` prints it): approvals, grants and sessions count only when signed with it. Set it here, never in the config file",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
         {
           "name": "LEEWAY_DAILY_LIMIT_USD",
           "description": "Daily spend limit in USD (default 50)",

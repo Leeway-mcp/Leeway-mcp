@@ -33,7 +33,7 @@
 
 | | For | What it is |
 |---|---|---|
-| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 25 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks and a policy-gated wallet. [`server/`](server/) |
+| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 26 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks and a policy-gated wallet. [`server/`](server/) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
 ## Why
@@ -56,22 +56,52 @@ AI agents are turning into economic actors. They buy data, call paid APIs and so
 
 ## Install
 
-One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts **read-only** (`LEEWAY_EXECUTION=off`, $50/day and $25/tx limits ready for when you turn signing on).
+One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts with the **`readonly` profile** (`LEEWAY_PROFILE=readonly`: the 17 read-only tools, none can sign; `LEEWAY_EXECUTION=off`; $50/day and $25/tx limits ready for when you turn signing on). Widen it later with a [profile](#tool-profiles) or the [setup wizard](#setup-wizard).
 
 <p>
-  <a href="https://cursor.com/install-mcp?name=leeway&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9FWEVDVVRJT04iOiJvZmYiLCJMRUVXQVlfREFJTFlfTElNSVRfVVNEIjoiNTAiLCJMRUVXQVlfUEVSX1RYX0xJTUlUX1VTRCI6IjI1In19"><img src=".github/assets/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" height="32" /></a>
-  <a href="https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code-Install_Leeway-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code" height="32" /></a>
-  <a href="https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code_Insiders-Install_Leeway-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code Insiders" height="32" /></a>
+  <a href="https://cursor.com/install-mcp?name=leeway&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9QUk9GSUxFIjoicmVhZG9ubHkiLCJMRUVXQVlfRVhFQ1VUSU9OIjoib2ZmIiwiTEVFV0FZX0RBSUxZX0xJTUlUX1VTRCI6IjUwIiwiTEVFV0FZX1BFUl9UWF9MSU1JVF9VU0QiOiIyNSJ9fQ=="><img src=".github/assets/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" height="32" /></a>
+  <a href="https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_PROFILE%2522%253A%2522readonly%2522%252C%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code-Install_Leeway-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code" height="32" /></a>
+  <a href="https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_PROFILE%2522%253A%2522readonly%2522%252C%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code_Insiders-Install_Leeway-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code Insiders" height="32" /></a>
 </p>
 
 **Claude Code**
 
 ```bash
-claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
-# read-only: claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
+claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
 ```
 
-**Claude Desktop**: a one-click `leeway.mcpb` bundle (double-click to install, limits and Telegram in a settings form) is coming with the next release. Until then, use the `claude_desktop_config.json` block below with `"command": "npx", "args": ["-y", "leeway-mcp"]`.
+**Claude Desktop**: a one-click `leeway.mcpb` bundle (double-click to install, limits and Telegram in a settings form) is planned; no release has one attached yet. Use the `claude_desktop_config.json` block below with `"command": "npx", "args": ["-y", "leeway-mcp"]`.
+
+## Tool profiles
+
+_Since 0.7.5._ Every tool an agent can see costs context and is attack surface ([OWASP MCP Top 10](https://owasp.org/www-project-mcp-top-10/): excessive tool exposure). `LEEWAY_PROFILE` limits what the server lists; a hidden tool cannot be listed or called. **Start with `readonly`.**
+
+| `LEEWAY_PROFILE` | Tools | What the agent can do |
+|---|---|---|
+| `readonly` | 17 | The 13 read-only tools plus the 4 equity tools. Nothing can sign. Used by the one-click installs |
+| `payments` | 22 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`. Pays x402 merchants within policy; cannot send, swap or revoke |
+| `full` (default) | 26 | Everything, as before profiles existed |
+
+`LEEWAY_TOOLS=get_price,scan_token,simulate_tx` exposes an explicit list instead (it replaces the profile). An unknown profile or tool name stops the server with a message naming it: it never falls back to all tools. Profiles only hide tools; limits, strict contract calls, the owner key and velocity limits apply as before. `doctor` shows the active profile.
+
+## Setup wizard
+
+_Since 0.7.5._
+
+```bash
+npx -y leeway-mcp init     # interactive
+```
+
+It asks for the profile, the network (Base Sepolia testnet by default), daily / per-tx / hard-cap limits, Telegram approvals (the bot token is read hidden and never printed back; optional test message), an owner key (runs `owner-key init`, or shows the SHA-256 fingerprint of the existing one to compare with `leeway-mcp owner-key show`) and, for `full`, strict contract calls and a contract allowlist. It writes `~/.leeway-mcp/config.env` atomically (mode 600 where supported) and prints the config for Claude Desktop, Claude Code, Cursor and VS Code. The owner key pin, Telegram (with a placeholder for the token, which is never written or printed) and every choice that loosens a default go into the client config's `env`, not into the file. The profile and limits you chose go into the client config's `env` as well as into the file: the file is untrusted, and an agent that deletes it would otherwise loosen them back to the defaults.
+
+**The config file is untrusted: it can only tighten.** It is usually owned by the user the agent runs as, so an agent with a shell could edit it. Therefore:
+- `LEEWAY_OWNER_PUBKEY` / `LEEWAY_OWNER_KEY_FILE` in it stop the server: trust anchors live in the client config env only.
+- Related keys follow the environment as a group (profile / tool list, state paths, agent key, Telegram): if the environment sets one, the file's keys of that group are ignored.
+- Limits become min(environment or default, file); the approval requirement, strict contract calls and market-hours-only can only be turned on, execution only off; execution chains and the contract allowlist are intersected, the denylist is a union.
+- Approval channels, tokens, webhooks, the HTTP bind host, state and key paths and bundler URLs are ignored (`doctor` lists them). Only a root-owned file on Linux / macOS (server running as another user, parent directories root-owned and not group/other-writable) may widen; on Windows the file is never trusted.
+- Only `LEEWAY_*` keys. An unknown key (`unknown setting LEEWAY_DAILY_LIMT_USD; did you mean LEEWAY_DAILY_LIMIT_USD?`), duplicate key, malformed line, unclosed quote, control character, file over 64 KB, symlink or (POSIX) a file or directory other users can write stops the server. `LEEWAY_CONFIG=<file>` uses another file (it must exist: a missing file stops the server), `LEEWAY_CONFIG=none` ignores it.
+
+Refusing to run without a terminal keeps the wizard out of scripts and logs; it is not a security boundary (an agent with a shell can fake a terminal). The protection is where the settings land.
 
 ## Use with your framework
 
@@ -128,12 +158,12 @@ On npm: `npx -y leeway-mcp` ([npmjs.com/package/leeway-mcp](https://www.npmjs.co
 ```bash
 node server/src/index.js init-wallet     # agent hot wallet, key stays on this machine
 node server/src/index.js approvals       # see parked actions
-node server/src/index.js approve 4E9496  # or tap Approve in Telegram
+node server/src/index.js approve 4E9496A1C07B23D5  # or tap Approve in Telegram
 ```
 
 The agent can only sign on **Base Sepolia** until you opt in with `LEEWAY_EXECUTION_CHAINS`. Fund the wallet with what you are willing to let it spend.
 
-**Fewer taps with spend grants.** A grant is a time-boxed pre-approval for one counterparty: matching spends inside its room pass without a new prompt, everything else still asks. Swap grants are scoped to the token sold on one chain (`kyberswap:<chain>:<sellTokenAddress>`), so a grant from one swap never covers selling something else. Tap *Approve + 1h grant* in Telegram, or:
+**Fewer taps with spend grants.** A grant is a time-boxed pre-approval for one counterparty: matching spends inside its room pass without a new prompt, everything else still asks. Swap grants are scoped to the token sold on one chain (`kyberswap:<chain>:<sellTokenAddress>`), so a grant from one swap never covers selling something else. Tap *Approve + $X grant* in Telegram (plain transfers and swaps; the button shows the amount), or:
 
 ```bash
 node server/src/index.js grant api.example.com 20 4 --per-tx 5   # up to $20 to api.example.com for 4 hours, max $5 per spend
@@ -142,7 +172,28 @@ node server/src/index.js grant kyberswap:base:0x833589fcd6edb6e08f4c7c32d4f71b54
 node server/src/index.js revoke-grant G3F9A1C
 ```
 
-Grants only lift approval prompts (per-tx limit, daily budget, owner approval, velocity, counterparty budget). They never override a deny (hard cap, denylist, flagged counterparty, allowlist miss) and never cover tokenized-stock buys. Swap grants made before 0.7.1 (plain `kyberswap`, every swap) no longer cover anything: they show as `unscoped` until they expire.
+Grants only lift approval prompts (per-tx limit, daily budget, owner approval, counterparty budget). They never override a deny (hard cap, denylist, flagged counterparty, allowlist miss), never waive a velocity limit and never cover tokenized-stock buys. x402 approvals offer a budget session instead of a grant (below); a grant for a host covers an x402 payment only over https, on the default port, without credentials in the URL. Swap grants made before 0.7.1 (plain `kyberswap`, every swap) no longer cover anything: they show as `unscoped` until they expire.
+
+### Budget sessions (x402)
+
+Most x402 payments are cents, and approving each one by hand costs more attention than the payment is worth. A **budget session** closes that approval gap: the owner approves a budget once, and the agent pays covered merchants inside it without a prompt.
+
+A session is an owner-signed spend grant scoped to x402 payments: a total budget, a per-payment cap, one or more merchant hosts, an expiry and optionally a maximum number of payments. Start one from the CLI, from a template, or with *Approve + start a $X session* on an x402 approval in Telegram:
+
+```bash
+node server/src/index.js session start --budget 2 --per-payment 0.05 --merchant api.example.com --hours 4
+node server/src/index.js session start --template data-apis --merchant api.example.com      # $1/day, $0.05 per call
+node server/src/index.js session start --budget 5 --per-payment 0.25 --hours 8 --max-payments 100 \
+  --merchant api.example.com --merchant '*.data.example.com'                                # several hosts, subdomains
+node server/src/index.js session list                                                       # budget used / left, expiry
+node server/src/index.js session end S4B21C9E07A13F26D
+node server/src/index.js session templates                                                  # data-apis, research + LEEWAY_SESSION_TEMPLATES
+```
+
+- **x402 only.** A session covers `x402_pay` to its merchants and nothing else: never `send_transaction`, swaps, token allowances, operator rights or contract calls.
+- **Exact merchants.** `api.example.com` matches that host on the default port only; `api.example.com:8443` names one port; `*.api.example.com` matches its subdomains (not `api.example.com` itself, not `evilapi.example.com`). Hosts are compared after URL canonicalisation (lower case, IDN as punycode), so lookalikes, trailing dots, other ports and credentials in the URL never match. Sessions only cover `https://` URLs; plain `http://` on localhost only with `LEEWAY_SESSION_HTTP_LOOPBACK=on`, for local development. A wildcard on a public suffix, or on a name above one, is refused, using a vendored copy of the [Public Suffix List](https://publicsuffix.org) (ICANN and private sections: `*.co.uk`, `*.vercel.app`, `*.s3.amazonaws.com`, `*.amazonaws.com` and so on). x402 requests never follow redirects: a merchant that redirects gets `merchant redirected to <Location>; call again with the final URL`, so a session never pays a host it does not name.
+- **What it waives, what it doesn't.** A session only turns "needs approval" into "allow". Like a grant, it waives the per-transaction limit, the remaining daily budget, the owner-approval rule and counterparty budgets, so the owner's session budgets come on top of the daily limit; everything spent under sessions in one UTC day is capped by `LEEWAY_SESSION_DAILY_CAP_USD` (default: the daily limit). It never overrides a deny and never waives a velocity limit or unknown reputation. Payments above its per-payment cap or remaining budget, to other merchants, or after it expired or ended take the normal approval flow. Micro-payments the policy already allows are not charged to a session.
+- **Owner only, and auditable.** The agent can read sessions (`list_sessions`, `spending_report`, the dashboard) but no tool can start, extend or end one. With an owner key, sessions must be signed (passphrase on a terminal, or the Telegram owner chat). Every payment is recorded in the hash-chained ledger with its session id, in-flight payments are reserved under the cross-process ledger lock so parallel calls cannot overspend, and ending a session is recorded in the ledger too; a running server remembers every session it saw ended, and stops all sessions if the ledger's chain breaks or the ledger goes backwards (truncated or rebuilt; `doctor` and `list_sessions` flag it). Budgets are capped by `LEEWAY_GRANT_MAX_USD`, durations by `LEEWAY_SESSION_MAX_HOURS` (24).
 
 ## See it
 
@@ -155,7 +206,7 @@ Grants only lift approval prompts (per-tx limit, daily budget, owner approval, v
 ## Tools
 
 <details>
-<summary><b>Read-only (12)</b>: market, risk, simulation, policy</summary>
+<summary><b>Read-only (13)</b>: market, risk, simulation, policy, sessions</summary>
 
 | Tool | What it does |
 |---|---|
@@ -169,7 +220,8 @@ Grants only lift approval prompts (per-tx limit, daily budget, owner approval, v
 | `simulate_tx` | Dry-run of any transaction: assets in/out, approvals, reverts, gas → `SAFE_TO_SIGN` / `REVIEW` / `NEEDS_APPROVAL` / `DO_NOT_SIGN` / `WILL_REVERT` (or `SIMULATION_UNAVAILABLE` when the RPC is unreachable: never treated as safe) |
 | `policy_check` | Would this spend be allowed? Decision, reasons, remaining budget, counterparty, last-hour counts and the grant that covers it, if any |
 | `x402_quote` | Payment options of an HTTP 402 resource (x402 v1 body or v2 `PAYMENT-REQUIRED` header), with the policy decision. Never pays |
-| `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active spend grants, active limits |
+| `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active spend grants and budget sessions, active limits |
+| `list_sessions` | x402 budget sessions the owner started: merchants, budget used and left, per-payment cap, payments, expiry, plus the templates. Read-only: the agent cannot start, extend or end a session |
 | `verify_ledger` | Recomputes the ledger's hash chain; reports the first edited, removed or inserted entry |
 </details>
 
@@ -202,7 +254,7 @@ Grants only lift approval prompts (per-tx limit, daily budget, owner approval, v
 | `list_grants` | Spend grants the owner created: active and recently expired, with scope, spent and remaining USD. Read-only: the agent cannot create or extend a grant |
 </details>
 
-Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia. Data: PublicNode RPC (Robinhood's own public RPC for Robinhood Chain), GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
+Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia. On Avalanche no public RPC supports `eth_simulateV1` (with the state overrides balance measurement needs), so with `avalanche` in `LEEWAY_EXECUTION_CHAINS` every contract call, token transfers and swaps included, always needs a human; only plain AVAX transfers can pass on their own, and `doctor` warns about it. Data: PublicNode RPC (Robinhood's own public RPC for Robinhood Chain), GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
 
 ## Owner console
 
@@ -210,6 +262,8 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robin
 
 ```bash
 node server/src/index.js doctor
+#   ✓ config file          ~/.leeway-mcp/config.env · untrusted: can only tighten · 5 settings applied
+#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 17 tools · read-only: no tool can sign
 #   ✓ policy limits        daily $50.00 · per-tx $25.00 · hard cap $500.00 · micro $1.00
 #   ✓ execution            base-sepolia (testnet only)
 #   ✓ rpc base-sepolia     chainId 84532 · 210 ms
@@ -220,7 +274,7 @@ node server/src/index.js doctor
 
 It covers Node, every limit (velocity and counterparty budgets too), execution chains (with a warning when a mainnet is on), the wallet address (never the key), RPC reachability, the Telegram, webhook or CLI approval channel, ledger integrity and today's spend, the approvals store, and the HTTP bind. Tokens are masked to their first 4 characters.
 
-**Dashboard.** When `LEEWAY_ADMIN_TOKEN` is set, the HTTP transport also serves a read-only owner dashboard. It shows today's spend against the limit, per-counterparty budgets, last-hour velocity, 30 days of history, ledger integrity, pending and recent approvals, spend grants, the wallet and enabled chains. It refreshes every 10 s and has no buttons that change anything.
+**Dashboard.** When `LEEWAY_ADMIN_TOKEN` is set, the HTTP transport also serves a read-only owner dashboard. It shows today's spend against the limit, per-counterparty budgets, last-hour velocity, 30 days of history, ledger integrity, pending and recent approvals, spend grants, budget sessions (budget used and left, expiry), the wallet and enabled chains. It refreshes every 10 s and has no buttons that change anything.
 
 ```bash
 LEEWAY_HTTP_TOKEN=<agent token> LEEWAY_ADMIN_TOKEN=<owner token> node server/src/index.js http
@@ -237,6 +291,8 @@ The page moves the token into the tab's `sessionStorage` and removes it from the
 - **Approvals cannot be forged or replayed.** Bound to a hash of the exact parameters, single use; a request expires after 15 minutes and an approved one must be used within 15 minutes of the decision. The agent has no tool that approves. Over HTTP, the owner token must differ from the agent token.
 - **Owner key.** `leeway-mcp owner-key init` creates a passphrase-protected Ed25519 key. With it, approvals and grants count only when signed on a terminal with the passphrase or pressed in the Telegram owner chat, so an agent that can run the CLI or edit files as the same OS user cannot approve itself. It still could change the server's config: run the server as a separate OS user or in a container (see the [threat model](docs/THREAT_MODEL.md)).
 - **Grants are owner-only.** Spend grants are created from Telegram (owner chat only) or the CLI, capped by `LEEWAY_GRANT_MAX_USD` and `LEEWAY_GRANT_MAX_HOURS`, and re-checked and reserved right before signing under the cross-process ledger lock, so two Leeway processes sharing a ledger cannot both spend the same room. The agent's only grant tool is read-only. Spends under a grant are recorded with the grant id in the hash-chained ledger.
+- **A ledger that goes backwards stops automatic spending.** Every ledger append moves a head marker (`ledger.head.json`) forward. When the ledger is shorter than the marker, differs at it, or is empty while grants, sessions or approvals that 0.7.5 records in it still exist, `doctor` shows ✗ ledger head with the case, no approval is used and no grant or session covers anything. Restore `ledger.jsonl` and `ledger.head.json` from a backup, or, if the change was yours, run `leeway-mcp ledger acknowledge-rewind` yourself in a terminal (with the owner passphrase when an owner key is set): it records a `rewind_acknowledged` entry and resets the marker. Restart the server afterwards. Upgrading from 0.7.4 does not trigger it: grants and approvals made by 0.7.4 carry no ledger entry and are not counted.
+- **Failed x402 payments still count.** Once the signed payment authorization has left the server, the merchant can settle it until it expires, whatever it answers. So an `x402_pay` that ends in `payment_failed` (an error status, a redirect, no answer) is recorded in the ledger as `unconfirmed` and counts against the daily limit, budgets and sessions like a payment that went through.
 - **Allowance hygiene.** `list_allowances` shows the approvals the agent wallet already granted (GoPlus index checked against live `allowance()` reads) and flags the ones to revoke; `revoke_allowance` resets one to zero through the normal signing gate, never around it.
 - **Testnet by default.** Mainnet signing is an explicit opt-in per chain.
 
@@ -254,8 +310,8 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_MAX_MICRO_PER_HOUR` | `10` | More micro-payments than this in a rolling hour need approval |
 | `LEEWAY_MAX_TX_PER_HOUR` | `20` | More transactions than this in a rolling hour need approval; every executed transaction counts, $0 calls included |
 | `LEEWAY_COUNTERPARTY_LIMITS` | (empty) | Daily USD budget per merchant or recipient, e.g. `api.example.com=5,0xabc…=20`; above it, approval |
-| `LEEWAY_ALLOWLIST` / `LEEWAY_DENYLIST` | (empty) | Allowlist: if set, only these merchants or recipients (swaps count as `kyberswap`) may receive more than the micro allowance, still within every limit. Denylist: always denied |
-| `LEEWAY_CONTRACT_ALLOWLIST` | (empty) | Contracts the agent may call with calldata without a human decision, still within every limit: `0xabc…` (every chain) or `base:0xabc…` (one chain), comma-separated. Allowlisting a contract means trusting **all** calldata sent to it, except allowances, operator rights and authority changes (ownership, admin, roles, upgrades, owners, modules, also inside batch / Safe / `execute` wrappers), which always need a human |
+| `LEEWAY_ALLOWLIST` / `LEEWAY_DENYLIST` | (empty) | Allowlist: if set, only these merchants or recipients (swaps count as `kyberswap`) may receive more than the micro allowance, still within every limit. Denylist: always denied. Names in both lists and in `LEEWAY_COUNTERPARTY_LIMITS` are compared in canonical form (case, port and trailing dot dropped, IDN as punycode, IPv6 in brackets); an entry that is not a host name, IP address or 0x address stops the server |
+| `LEEWAY_CONTRACT_ALLOWLIST` | (empty) | Contracts the agent may call with calldata without a human decision, still within every limit: `0xabc…` (every chain) or `base:0xabc…` (one chain), comma-separated. Allowances, operator rights and authority changes (ownership, admin, roles, upgrades, owners, modules, guards, also inside batch / Safe / smart-account `execute` wrappers and from the events they emit) always need a human. Flags after `#`: `base:0xabc…#account` marks a Safe or smart account, and selectors pin methods: `base:0xabc…#0xa9059cbb,0x095ea7b3` (only those methods sign without a human; join several flags with `+`, as in `#account+0xa9059cbb`). A Safe or smart account (marked, or detected on-chain through `getOwners()`, `entryPoint()`, `accountId()`, `owner()` = the agent or `getThreshold()`; probes that fail on a contract with code count as an account) signs without a human only decoded execution calls (`execute`, `executeBatch`, Safe `execTransaction`, ERC-7579, `multiSend` through a pinned MultiSendCallOnly …) and pinned methods; any other method on it needs a human, and so does any delegatecall except to Safe's MultiSendCallOnly (1.3.0, 1.4.1, 1.5.0), whose entries are checked one by one |
 | `LEEWAY_STRICT_CONTRACT_CALLS` | `on` | Calldata to a contract that is not on `LEEWAY_CONTRACT_ALLOWLIST` needs a human, whatever its USD value. Automatic: plain native transfers, plain ERC-20 `transfer` on curated / verified tokens, genuine revokes proven on-chain (a live allowance or operator approval being removed), the route `execute_swap` builds (raw calldata to the router is not exempt). Also accepts `true` / `1` / `yes` and `false` / `0` / `no`. `off` restores the pre-0.7.4 behaviour: **unsafe**, any $0 call then passes as a micro-payment |
 | `LEEWAY_REQUIRE_APPROVAL` | `true` | Ask for approval on every non-micro spend |
 | `LEEWAY_EXECUTION_CHAINS` | `base-sepolia` | Chains where the agent may sign; mainnet is opt-in |
@@ -263,7 +319,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_AGENT_KEY` / `LEEWAY_AGENT_KEY_FILE` | `~/.leeway-mcp/agent-key.json` | Agent key, or where it is stored |
 | `LEEWAY_ACCOUNT` | `eoa` | `smart`: ERC-4337 Coinbase Smart Wallet owned by the agent key |
 | `LEEWAY_BUNDLER_URL` / `LEEWAY_PAYMASTER_URL` | Pimlico public / (empty) | Bundler and paymaster for smart mode (`{chainId}` placeholder) |
-| `LEEWAY_TELEGRAM_BOT_TOKEN` / `LEEWAY_TELEGRAM_CHAT_ID` | (empty) | Telegram approvals with the simulation summary and Approve once / Approve + 1h grant / Deny; only that chat is accepted |
+| `LEEWAY_TELEGRAM_BOT_TOKEN` / `LEEWAY_TELEGRAM_CHAT_ID` | (empty) | Telegram approvals with the simulation summary and Approve once / Approve + $X grant / Deny (x402: Approve + start a $X session instead of the grant); only that chat is accepted, and approve buttons are bound to the request they were sent for |
 | `LEEWAY_APPROVAL_WEBHOOK` / `LEEWAY_APPROVAL_WEBHOOK_SECRET` | (empty) | POST approvals anywhere (email via Zapier, Make, n8n), HMAC-signed |
 | `LEEWAY_APPROVALS` / `LEEWAY_APPROVAL_TTL_MIN` / `LEEWAY_APPROVAL_USE_MIN` | `~/.leeway-mcp/approvals.json` / `15` / `15` | Approval store, lifetime of an undecided request (at most 1440), and how long an approved one stays usable (at most 60) |
 | `LEEWAY_OWNER_KEY_FILE` / `LEEWAY_OWNER_PUBKEY` | `~/.leeway-mcp/owner-key.json` / (empty) | Owner approval key (`leeway-mcp owner-key init`); the public key env var pins it |
@@ -272,6 +328,12 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_GRANTS` | `grants.json` next to the ledger log | Spend grant store (in-flight reservations: `ledger.claims.json` next to the ledger log) |
 | `LEEWAY_GRANT_MAX_HOURS` | `24` | Longest grant the owner can create (at most 720) |
 | `LEEWAY_GRANT_MAX_USD` | daily limit | Largest grant total (never above the hard cap) |
+| `LEEWAY_SESSIONS` | `sessions.json` next to the ledger log | x402 budget session store (budgets capped by `LEEWAY_GRANT_MAX_USD`) |
+| `LEEWAY_SESSION_MAX_HOURS` | `24` | Longest budget session the owner can start (at most 720) |
+| `LEEWAY_SESSION_DAILY_CAP_USD` | daily limit | Most that all budget sessions together may spend per UTC day |
+| `LEEWAY_SESSION_HTTP_LOOPBACK` | `off` | `on` lets sessions cover plain `http://` merchants on localhost / 127.x (local development only) |
+| `LEEWAY_SESSION_TEMPLATES` | (empty) | Extra session templates: `name=budget/perPayment/hours[/maxPayments][@merchant\|merchant]`, comma-separated. Built in: `data-apis` ($1/day, $0.05 per call), `research` ($5/day, $0.25 per call). An invalid entry stops the server |
+| `LEEWAY_TELEGRAM_SESSION_USD` / `LEEWAY_TELEGRAM_SESSION_HOURS` | `2` / `4` | Budget and duration of *Approve + start a $X session* in Telegram (per-payment cap: the approved request's price) |
 | `LEEWAY_EQ_PARITY_BAND_PCT` | `0.5` | Parity Guard band |
 | `LEEWAY_EQ_MAX_TRADE_USD` / `LEEWAY_EQ_MAX_POSITION_USD` / `LEEWAY_EQ_MARKET_HOURS_ONLY` | `100` / `500` / `true` | Equity guardrails |
 | `LEEWAY_EQ_FEED_MAX_AGE_S` | feed heartbeat (86400) | Robinhood Chain tokens: max Chainlink feed age; can only tighten the heartbeat |

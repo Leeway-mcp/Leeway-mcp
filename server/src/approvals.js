@@ -18,7 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { numEnv } from './config.js';
-import { markApprovalUsed, approvalUsedInLedger } from './policy.js';
+import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision } from './policy.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
@@ -59,27 +59,60 @@ const refresh = (a) => {
   if (a.status === 'approved' && !a.used && past(a.useBy ?? a.expiresAt)) a.status = 'expired';
   return a;
 };
-const pub = (a, usedInLedger = false) => ({ id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
+const pub = (a, usedInLedger = false) => ({ id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
 // what the owner signs when approving: this request, these exact parameters, until this time
 const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1, id, paramsHash, decision: 'approve', useBy });
 
 // `counterparty` + `grantable` let the owner turn this approval into a spend grant (Telegram button);
 // `grantScope` (swaps: kyberswap:<chain>:<sellToken>) narrows that grant to what this request did;
+// `sessionHost` (x402 only: the exact merchant host of the paid URL, see policy.js sessionHostOf) lets the owner
+// start a budget session for that merchant from the approval;
 // they come from the executor, never from agent input.
-export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false }) {
-  const id = crypto.randomBytes(3).toString('hex').toUpperCase();
+// x402 approvals never offer a spend grant: the owner gets the budget-session button instead (telegram.js).
+// Ids: 8 random bytes (16 hex characters), drawn under the store lock and drawn again if the id is already stored
+// or recorded as used in the ledger, so a decision can never land on another request. Requests created before 0.7.5
+// keep their 3-byte ids (LEGACY_ID) until they expire, but 0.7.5 never approves one (decide): the agent requests it
+// again and gets a new id. Only a legacy request 0.7.4 already approved stays usable, inside its use window.
+const ID_BYTES = 8;
+export const APPROVAL_ID_RE = /^([0-9A-F]{16}|[0-9A-F]{6})$/i;
+export const LEGACY_ID = /^[0-9A-F]{6}$/i;
+export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null }) {
   const now = Date.now();
-  const a = { id, kind, summary, valueUsd, reasons, counterparty, ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
+  const a = { id: null, kind, summary, valueUsd, reasons, counterparty, ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
   locked(() => {
     const db = read();
+    const taken = new Set(db.items.map((x) => String(x?.id).toUpperCase()));
+    for (let i = 0; ; i++) {
+      const id = crypto.randomBytes(ID_BYTES).toString('hex').toUpperCase();
+      if (!taken.has(id) && !approvalUsedInLedger(id)) { a.id = id; break; }
+      if (i >= 16) throw new Error('could not draw an unused approval id');
+    }
     db.items = [...db.items.map(refresh).filter((x) => now - Date.parse(x.createdAt) < 7 * 864e5), a];
     write(db);
   });
   return pub(a);
 }
 
+// The one stored approval with this id. Two items sharing an id (a hand-edited file) are never acted on.
+function only(items, id) {
+  const key = String(id).toUpperCase();
+  const all = items.filter((x) => x?.id === key);
+  if (all.length > 1) return { a: null, error: `approval ${key} is ambiguous: ${all.length} stored requests share this id; check ${file}` };
+  return { a: all[0] ?? null, error: null };
+}
+
+/**
+ * Short tag bound to an approval's exact parameters (its paramsHash), for Telegram callback data: a press is only
+ * accepted for the request the message was built from. `extra` binds what the button offered (a grant amount).
+ */
+const tagOf = (a, op, extra = '') => crypto.createHash('sha256').update(JSON.stringify(['leeway-callback', String(op), a.id, a.paramsHash, String(extra)])).digest('hex').slice(0, 12);
+export function callbackTag(id, op, extra = '') {
+  const { a } = only(read().items, id);
+  return a ? tagOf(a, op, extra) : null;
+}
+
 export function getApproval(id) {
-  const a = read().items.find((x) => x.id === String(id).toUpperCase());
+  const { a } = only(read().items, id);
   return a ? pub(refresh(a), approvalUsedInLedger(a.id)) : null;
 }
 
@@ -92,18 +125,26 @@ export function listApprovals() {
  * unlocked owner private key (CLI on a terminal) or 'telegram' (callback from the owner chat). Without
  * an owner key it is optional. Denying never needs a signature.
  */
-export function decide(id, decision, by = 'owner', { signer = null } = {}) {
+export function decide(id, decision, by = 'owner', { signer = null, tag = null } = {}) {
   return locked(() => {
     const db = read();
-    const a = db.items.find((x) => x.id === String(id).toUpperCase());
+    const { a, error } = only(db.items, id);
+    if (error) throw new Error(error);
     if (!a) throw new Error(`no approval with id ${id}`);
+    // a Telegram press: the tag in its callback data must match this stored request (checked under the lock)
+    if (tag && tagOf(a, tag.op, tag.extra) !== tag.value) throw new Error(`this button does not match approval ${a.id} any more: nothing was decided`);
     refresh(a);
     if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
+    // a pre-0.7.5 id carries no approval_decided history and is left out of the rewind check (policy.js
+    // readDecidedApprovals): approving one now would make that exception cover a 0.7.5 decision
+    if (decision === 'approve' && LEGACY_ID.test(a.id)) throw new Error(`approval ${a.id} was requested before 0.7.5 and can no longer be approved: deny it, and ask the agent to request it again (the new request gets a new id)`);
     const now = Date.now();
     if (decision === 'approve') {
       const useBy = new Date(now + USE_MIN * 60_000).toISOString();
       const proof = proofFor(signer, decisionPayload(a.id, a.paramsHash, useBy));
       if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+      // recorded in the ledger first: a ledger later emptied while this approval can still be used reads as a rewind
+      recordApprovalDecision(a.id, a.paramsHash, now);
       Object.assign(a, { status: 'approved', useBy, ...(proof && { proof }) });
     } else a.status = 'denied';
     a.decidedBy = by;
@@ -116,20 +157,36 @@ export function decide(id, decision, by = 'owner', { signer = null } = {}) {
 // In-process record of used approvals: an approval restored to "unused" in the file is still refused here.
 const usedHere = new Set();
 
+// Why approval `a` (refreshed) may not be used for these params, or null.
+function unusable(a, hash) {
+  if (a.used || usedHere.has(a.id)) return `approval ${a.id} was already used`;
+  if (a.status === 'expired' && a.decidedAt) return `approval ${a.id} expired: it had to be used by ${a.useBy ?? a.expiresAt}. Ask the owner for a new approval`;
+  if (a.status !== 'approved') return `approval ${a.id} is ${a.status}`;
+  if (a.paramsHash !== hash) return `approval ${a.id} was granted for different parameters`;
+  // the signature covers the id, the parameters actually being executed and the use-by time
+  if (ownerKeyConfigured() && !verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof)) return `approval ${a.id} carries no valid owner signature`;
+  return null;
+}
+
+/** Whether an approval could be used for exactly these params, without using it. Null if it could, else why not. */
+export function checkApproval(id, params) {
+  const { a, error } = only(read().items, id);
+  if (error) return error;
+  if (!a) return `no approval with id ${id}`;
+  return unusable(refresh(a), hashParams(params));
+}
+
 /** Uses an approval for exactly these params. Returns null if it may proceed, or the reason it may not. */
 export function consume(id, params) {
   return locked(() => {
     const db = read();
-    const a = db.items.find((x) => x.id === String(id).toUpperCase());
+    const { a, error } = only(db.items, id);
+    if (error) return error;
     if (!a) return `no approval with id ${id}`;
     refresh(a);
-    if (a.used || usedHere.has(a.id)) return `approval ${a.id} was already used`;
-    if (a.status === 'expired' && a.decidedAt) return `approval ${a.id} expired: it had to be used by ${a.useBy ?? a.expiresAt}. Ask the owner for a new approval`;
-    if (a.status !== 'approved') return `approval ${a.id} is ${a.status}`;
     const hash = hashParams(params);
-    if (a.paramsHash !== hash) return `approval ${a.id} was granted for different parameters`;
-    // the signature covers the id, the parameters actually being executed and the use-by time
-    if (ownerKeyConfigured() && !verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof)) return `approval ${a.id} carries no valid owner signature`;
+    const why = unusable(a, hash);
+    if (why) return why;
     // the durable single-use record: written to the hash-chained ledger first, refused if it is already there
     const spent = markApprovalUsed(a.id, hash);
     if (spent) return spent;
@@ -144,7 +201,7 @@ export function consume(id, params) {
 export function setMeta(id, meta) {
   locked(() => {
     const db = read();
-    const a = db.items.find((x) => x.id === id);
+    const { a } = only(db.items, id);
     if (a) { Object.assign(a, meta); write(db); }
   });
 }

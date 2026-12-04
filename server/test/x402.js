@@ -32,6 +32,8 @@ const v2Req = (price = '30000') => ({ x402Version: 2, resource: { url: '/r', des
 
 /* ---------- mock merchant: one path per variant ---------- */
 const routes = {
+  // a redirect to another host: never followed (the policy was decided on the requested URL)
+  '/redir': (res) => { res.writeHead(302, { location: 'http://localhost:9/v1' }); res.end(); },
   '/free': (res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":true}'); },
   '/v1': (res) => { res.writeHead(402, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v1Body())); },
   '/v2': (res) => { res.writeHead(402, { 'PAYMENT-REQUIRED': b64(v2Req()) }); res.end('{}'); },
@@ -97,6 +99,11 @@ const payBad = await payX402(ctx, { url: base + '/bad-header' });
 check('x402_pay: malformed requirements are blocked before any signing', payBad.status === 'blocked' && /no payment requirements/.test(payBad.reason), payBad.reason);
 const payOther = await payX402(ctx, { url: base + '/header-no-accepts' });
 check('x402_pay: header without accepts is blocked', payOther.status === 'blocked');
+
+const qr = await quote('/redir');
+check('x402_quote: a redirect is not followed', qr.paywalled === false && /merchant redirected to http:\/\/localhost:9\/v1; call again with the final URL/.test(qr.error ?? ''), qr.error);
+const pr = await payX402(ctx, { url: base + '/redir' });
+check('x402_pay: a redirect is blocked before anything is signed', pr.status === 'blocked' && /merchant redirected to/.test(pr.reason ?? ''), pr.reason);
 
 /* ---------- the MCP tool is wired to the shared code ---------- */
 const client = new Client({ name: 'leeway-x402-test', version: '0.0.1' });

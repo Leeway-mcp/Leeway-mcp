@@ -9,16 +9,64 @@ import { policy, report, verifyLedger } from './policy.js';
 import { listApprovals, approvalsFile } from './approvals.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { CHAINS, CHAIN_NAMES, rpc } from './data.js';
-import { ownerKeyConfigured, ownerKeyFile } from './owner.js';
+import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint } from './owner.js';
 import { configErrors } from './config.js';
-import { strictContractCalls, contractAllowlist } from './contracts.js';
+import { activeTools, resolveTools, PROFILES } from './profiles.js';
+import { loaded as configLoaded } from './configfile.js';
+import { strictContractCalls, contractAllowlistText } from './contracts.js';
 
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
-const mask = (s) => (s ? `${String(s).slice(0, 4)}…` : '(unset)');
+// A token shorter than 16 characters is masked entirely: four characters of a short secret are too much of it.
+const mask = (s) => (!s ? '(unset)' : String(s).length < 16 ? '(set, hidden)' : `${String(s).slice(0, 4)}…`);
+
+/* ---------------- failed owner-token attempts ---------------- */
+// The admin endpoint and the dashboard share one throttle, applied to wrong tokens only: after FAIL_MAX failed
+// attempts from an address within FAIL_WINDOW_MS, further wrong tokens from it get 429 until the window has passed;
+// past FAIL_GLOBAL failures from all addresses together, wrong tokens from every address get 429. The right token is
+// never throttled, so a local process (the agent) that sends bad tokens cannot lock the owner out. Guessing stays
+// impractical: the server refuses tokens under 16 characters at start, and the throttle slows a guesser down.
+const FAIL_MAX = 10, FAIL_GLOBAL = 100, FAIL_WINDOW_MS = 15 * 60_000;
+const failures = new Map(); // address -> timestamps of failed attempts
+const failuresAll = [];
+const prune = (xs, now) => { while (xs.length && now - xs[0] > FAIL_WINDOW_MS) xs.shift(); return xs; };
+const peer = (req) => String(req?.socket?.remoteAddress ?? 'unknown');
+/** Seconds until owner requests from `req`'s address are accepted again (0 = now). */
+export function adminThrottled(req, now = Date.now()) {
+  const mine = prune(failures.get(peer(req)) ?? [], now);
+  prune(failuresAll, now);
+  if (mine.length >= FAIL_MAX) return Math.max(1, Math.ceil((FAIL_WINDOW_MS - (now - mine[mine.length - FAIL_MAX])) / 1000));
+  if (failuresAll.length >= FAIL_GLOBAL) return Math.max(1, Math.ceil((FAIL_WINDOW_MS - (now - failuresAll[failuresAll.length - FAIL_GLOBAL])) / 1000));
+  return 0;
+}
+/** Records a failed owner-token attempt from `req`'s address. */
+export function adminFailed(req, now = Date.now()) {
+  const k = peer(req);
+  const xs = prune(failures.get(k) ?? [], now);
+  xs.push(now); failures.set(k, xs); failuresAll.push(now);
+  if (failures.size > 10_000) for (const [a, ts] of failures) if (!prune(ts, now).length) failures.delete(a);
+}
+/**
+ * Decides an owner-token request: the right token always passes (200); a wrong or missing one gets 401, or 429 with
+ * `wait` seconds once its address (or all addresses together) are over the failure limit. Attempts made while
+ * throttled are not recorded, so a flood cannot grow memory or extend the window without bound.
+ * @returns {{status: 200|401|429, wait?: number}}
+ */
+export function ownerAuthGate(req, tokenOk, now = Date.now()) {
+  if (tokenOk) return { status: 200 };
+  const wait = adminThrottled(req, now);
+  if (wait) return { status: 429, wait };
+  adminFailed(req, now);
+  return { status: 401 };
+}
 const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
 const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`timed out after ${ms / 1000}s`)), ms).unref())]);
 
+/** Masks the userinfo and query string of every URL in `s` (API keys live there: bundler, paymaster, webhooks); `?token=<PLACEHOLDER>` stays readable. */
+export const redactUrls = (s) => String(s).replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^\s/?#@]*@)?([^\s/?#]*)([^\s?#]*)(\?[^\s#]*)?(#\S*)?/gi, (m, scheme, user, host, p, q, h) => `${scheme}${user ? '…@' : ''}${host}${p}${q ? (/^\?([\w-]+=<[A-Z_]+>&?)+$/.test(q) ? q : '?…') : ''}${h ? '#…' : ''}`);
+
 /* ---------------- doctor ---------------- */
+
+const ownerKeyError = (x) => /^LEEWAY_OWNER_PUBKEY is set|^owner key file /.test(x);
 
 /** Prints the checklist and resolves to the exit code: 0 when nothing is ✗, 1 otherwise. */
 export async function doctor({ env = process.env, out = console.log, host, port, version = '' } = {}) {
@@ -32,11 +80,33 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (maj > 18 || (maj === 18 && min >= 17)) ok('node', `v${process.versions.node}`);
   else bad('node', `v${process.versions.node}`, 'install Node.js 18.17 or newer');
 
+  // config file (`leeway-mcp init`) and tool profile
+  const cf = configLoaded.status;
+  if (!cf) ok('config file', 'not loaded (library use)');
+  else if (!cf.file) ok('config file', 'disabled (LEEWAY_CONFIG=none)');
+  else if (cf.errors.length) bad('config file', `${cf.file}: ${cf.exists ? 'not applied' : 'missing'}`, cf.errors.length > 1 ? cf.errors.join('; ') : cf.errors[0]);
+  else if (!cf.exists) ok('config file', `none at ${cf.file} · environment only (run \`leeway-mcp init\` to create one)`);
+  else {
+    const n = cf.applied.length + cf.tightened.length;
+    const detail = `${cf.file} · ${cf.trusted ? 'trusted (root-owned)' : 'untrusted: can only make settings stricter than the environment or the defaults'} · ${n} setting${n === 1 ? '' : 's'} applied${cf.tightened.length ? ` (stricter than the environment: ${cf.tightened.join(', ')})` : ''}${cf.overridden.length ? ` · overridden by the environment: ${cf.overridden.join(', ')}` : ''}`;
+    if (process.platform !== 'win32' && cf.mode != null && cf.mode & 0o077) warn('config file', `${detail} · mode ${cf.mode.toString(8)}`, `chmod 600 ${cf.file}`);
+    else ok('config file', detail);
+    if (cf.ignored.length) warn('config file keys', `ignored: ${cf.ignored.map((x) => `${x.key} (${x.why})`).join('; ')}`, 'set these in the MCP client config env: the file can only make settings stricter, never looser, and cannot set channels, tokens or paths');
+    for (const w of cf.warnings) warn('config file', w, 'keep the config file inside your user profile');
+  }
+  const tp = env === process.env ? activeTools : resolveTools(env);
+  if (tp.errors.length) bad('tool profile', tp.errors.join('; '), `use LEEWAY_PROFILE=${Object.keys(PROFILES).join('|')} or a valid LEEWAY_TOOLS list; the server refuses to start until then`);
+  else {
+    const writes = tp.tools.filter((t) => ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance'].includes(t));
+    ok('tool profile', `${tp.profile} (${tp.source}) · ${tp.tools.length} tools · ${writes.length ? `can sign: ${writes.join(', ')}` : 'read-only: no tool can sign'}`);
+    if (tp.source === 'LEEWAY_TOOLS' && String(env.LEEWAY_PROFILE ?? '').trim()) warn('tool profile', `LEEWAY_TOOLS replaces LEEWAY_PROFILE=${String(env.LEEWAY_PROFILE).trim()}: the profile is not applied`, 'unset one of them; LEEWAY_TOOLS wins whenever it is set');
+  }
+
   // policy
   const limits = { LEEWAY_DAILY_LIMIT_USD: p.dailyLimitUsd, LEEWAY_PER_TX_LIMIT_USD: p.perTxLimitUsd, LEEWAY_HARD_CAP_USD: p.hardCapUsd, LEEWAY_MICRO_ALLOWANCE_USD: p.microAllowanceUsd, LEEWAY_MAX_TX_PER_HOUR: p.maxTxPerHour, LEEWAY_MAX_MICRO_PER_HOUR: p.maxMicroPerHour };
   // invalid numeric settings (config.js): the server refuses to start with them
   const broken = [...new Set([...Object.keys(limits).filter((k) => !(limits[k] >= 0)), ...configErrors.map((e) => e.split('=')[0]).filter((k) => k in limits)])];
-  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
+  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits) && !tp.errors.includes(x) && !(cf?.errors || []).includes(x) && !ownerKeyError(x))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
   if (broken.length) bad('policy limits', `not a valid non-negative number: ${broken.join(', ')} (the server refuses to start)`, `set ${broken[0]} to a number, or unset it for the default`);
   else {
     ok('policy limits', `daily ${usd(p.dailyLimitUsd)} · per-tx ${usd(p.perTxLimitUsd)} · hard cap ${usd(p.hardCapUsd)} · micro ${usd(p.microAllowanceUsd)}`);
@@ -48,7 +118,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (ignored > 0) warn('counterparty budgets', `${ignored} malformed entr${ignored > 1 ? 'ies' : 'y'} ignored`, 'use name=usd pairs: LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"');
   ok('counterparty budgets', budgets.length ? budgets.map(([k, v]) => `${k} ${usd(v)}`).join(' · ') : 'none (LEEWAY_COUNTERPARTY_LIMITS)');
   ok('allow / deny lists', `${p.allowlist.length} allowed · ${p.denylist.length} denied`);
-  const contracts = [...contractAllowlist].map((e) => (e.startsWith('*:') ? e.slice(2) : e));
+  const contracts = contractAllowlistText();
   if (strictContractCalls) ok('contract calls', `strict: calldata to a contract not on the allowlist asks you first · allowlist: ${contracts.length ? contracts.join(', ') : 'empty (LEEWAY_CONTRACT_ALLOWLIST)'}`);
   else warn('contract calls', `strict mode OFF (LEEWAY_STRICT_CONTRACT_CALLS=${env.LEEWAY_STRICT_CONTRACT_CALLS}): any $0 contract call passes as a micro-payment${contracts.length ? ` · allowlist: ${contracts.join(', ')}` : ''}`, 'unset LEEWAY_STRICT_CONTRACT_CALLS and list the contracts your agent needs in LEEWAY_CONTRACT_ALLOWLIST');
   if (p.requireApproval) ok('approval rule', 'every non-micro spend asks you first');
@@ -57,13 +127,19 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // execution
   const unknown = list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => !CHAINS[c]);
   if (unknown.length) warn('execution chains', `unknown, ignored: ${unknown.join(', ')}`, `valid names: ${CHAIN_NAMES.join(', ')}`);
+  // the startup banner says the same: execution needs a wallet to sign with
+  const hasWallet = (() => { try { return Boolean(loadAccount()); } catch { return false; } })();
+  const noWallet = hasWallet ? '' : ' · no wallet yet, so nothing can sign (`leeway-mcp init-wallet`)';
   if (!execution.enabled) ok('execution', 'off (LEEWAY_EXECUTION=off): no tool can sign');
   else if (!execution.chains.length) warn('execution', 'on, but no chain enabled', 'set LEEWAY_EXECUTION_CHAINS=base-sepolia');
   else {
     const mains = execution.chains.filter((c) => !CHAINS[c].testnet);
-    if (mains.length) warn('execution', `${execution.chains.join(', ')} · MAINNET enabled: ${mains.join(', ')}`, 'real funds move on mainnet; keep LEEWAY_EXECUTION_CHAINS=base-sepolia until your limits are proven');
-    else ok('execution', `${execution.chains.join(', ')} (testnet only)`);
+    if (mains.length) warn('execution', `${execution.chains.join(', ')} · MAINNET enabled: ${mains.join(', ')}${noWallet}`, 'real funds move on mainnet; keep LEEWAY_EXECUTION_CHAINS=base-sepolia until your limits are proven');
+    else ok('execution', `${execution.chains.join(', ')} (testnet only)${noWallet}`);
   }
+  // no public Avalanche RPC answers eth_simulateV1 with state overrides: balances cannot be measured, so every
+  // transaction with calldata parks (fail closed); only plain native transfers can pass without the owner
+  if (execution.chains.includes('avalanche')) warn('avalanche', 'no public RPC supports eth_simulateV1; contract calls will always need a human', 'expected: only plain AVAX transfers can pass without you; token transfers, swaps and other contract calls on avalanche always ask you first');
 
   // wallet: address and where the key comes from, never the key
   let account = null;
@@ -118,6 +194,17 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const v = verifyLedger();
   if (v.ok) ok('ledger', `${v.file} · ${v.entries} entries · chain intact · head ${v.head.slice(0, 12)}…`);
   else bad('ledger', `${v.file} · broken at seq ${v.firstBadSeq}: ${v.error}`, `entry ${v.firstBadSeq} was edited, removed or reordered; restore the file from a backup and never edit it by hand`);
+  // the chain cannot see a truncated or rebuilt file; the head marker (only ever moves forward) can
+  const rw = typeof ledger.ledgerRewind === 'function' ? ledger.ledgerRewind() : { rewound: false };
+  if (rw.rewound) bad('ledger head', `${rw.detail}: no approval can be used and no grant or session covers anything until this is resolved`, rw.fix ?? 'restore the ledger from a backup, or run `leeway-mcp ledger acknowledge-rewind` in a terminal; then restart the server');
+  else {
+    const head = typeof ledger.ledgerHead === 'function' ? ledger.ledgerHead() : null;
+    const legacy = head?.seq === 0 ? [head.legacyGrants && `${head.legacyGrants} grant(s)`, head.legacyApprovals && `${head.legacyApprovals} approved request(s)`].filter(Boolean) : [];
+    if (head?.seq === 0) ok('ledger head', `first 0.7.5 start recorded on an empty ledger (${head.at?.slice(0, 16).replace('T', ' ')} UTC)${legacy.length ? ` · ${legacy.join(' and ')} from before 0.7.5 carry no ledger entry and stay usable until they expire` : ''}`);
+    else if (head) ok('ledger head', `entry ${head.seq} · matches the ledger${head.acknowledged ? ' · reset by `ledger acknowledge-rewind`' : ''}`);
+  }
+  // the end of a session is recorded twice (sessions.json endedAt, ledger session_ended): they must agree
+  for (const x of typeof ledger.sessionEndMismatches === 'function' ? ledger.sessionEndMismatches() : []) bad('sessions', `session ${x.id}: ${x.problem}`, 'restore sessions.json and the ledger from a backup; a running server keeps every session it saw ended');
   const r = report();
   if (r.spentUsd >= p.dailyLimitUsd) warn('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent: daily limit reached`, 'every further spend needs your approval until 00:00 UTC');
   else ok('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent · ${usd(r.remainingUsd)} left · ${r.lastHour.transactions} spends in the last hour`);
@@ -131,12 +218,15 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   }
 
   // who can approve: without an owner key, anything running as this OS user can
-  if (ownerKeyConfigured()) ok('owner key', `approvals and grants must be signed (${env.LEEWAY_OWNER_PUBKEY ? 'pinned by LEEWAY_OWNER_PUBKEY' : ownerKeyFile}); the admin endpoint can only deny`);
+  const keyErrors = configErrors.filter(ownerKeyError);
+  if (keyErrors.length) for (const e of keyErrors) bad('owner key', e, 'the server and every command refuse to start until the owner key is valid again (it is never ignored)');
+  else if (ownerKeyConfigured() && env.LEEWAY_OWNER_PUBKEY) ok('owner key', `approvals, grants and sessions must be signed (pinned by LEEWAY_OWNER_PUBKEY · ${ownerKeyFingerprint(ownerPublicKeyB64())}); the admin endpoint can only deny`);
+  else if (ownerKeyConfigured()) warn('owner key', `on, but not pinned in the environment: trusted from ${ownerKeyFile}, which anything running as this OS user could replace (${ownerKeyFingerprint(ownerPublicKeyB64())})`, `set LEEWAY_OWNER_PUBKEY=${ownerPublicKeyB64()} in the MCP client config env`);
   else warn('owner key', 'NONE: any process running as this OS user (an agent with a shell) can approve its own requests through the CLI, the admin endpoint or approvals.json', 'run `leeway-mcp owner-key init` in a terminal, then set LEEWAY_OWNER_PUBKEY to the printed key');
-  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile].filter(Boolean).filter((f) => {
+  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.sessionsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
     try { fs.accessSync(fs.existsSync(f) ? f : (f.replace(/[\\/][^\\/]*$/, '') || '.'), fs.constants.W_OK); return true; } catch { return false; }
   });
-  if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants or key');
+  if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants, sessions, key or config file');
 
   // HTTP transport and owner console
   const h = host || env.LEEWAY_HTTP_HOST || '127.0.0.1', prt = port || env.PORT || 3333;
@@ -148,12 +238,12 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (open && !ownerT) warn('http bind', `${h} is reachable from the network and no owner token is set`, 'bind to 127.0.0.1 (LEEWAY_HTTP_HOST) or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
   if (ownerT && agentT && ownerT === agentT) bad('owner token', 'LEEWAY_ADMIN_TOKEN equals LEEWAY_HTTP_TOKEN', 'use a different token, or the agent could approve its own spends');
   else if (!ownerT) warn('owner console', 'dashboard disabled: no owner token', 'set LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) and run `leeway-mcp http`');
-  else if (ownerT.length < 16) warn('owner console', `owner token ${mask(ownerT)} is shorter than 16 chars`, 'use a long random token: LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24)');
+  else if (ownerT.length < 16) bad('owner token', `LEEWAY_ADMIN_TOKEN ${mask(ownerT)} is shorter than 16 chars: \`leeway-mcp http\` refuses to start`, 'use a long random token: LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24)');
   else ok('owner console', `http://${open ? '127.0.0.1' : h}:${prt}/dashboard?token=<LEEWAY_ADMIN_TOKEN> · token ${mask(ownerT)}`);
 
   // print, scrubbing any secret that slipped into an error message
-  const secrets = [tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook].filter((s) => s && s.length >= 8);
-  const scrub = (s) => secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s));
+  const secrets = [tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL].filter((s) => s && s.length >= 8);
+  const scrub = (s) => redactUrls(secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s)));
   out(`Leeway doctor${version ? ` · v${version}` : ''}`);
   for (const [mark, label, detail, fix] of rows) {
     out(scrub(`  ${mark} ${label.padEnd(20)} ${detail}`));
@@ -196,6 +286,8 @@ async function dashboardData(version) {
     },
     policy: { requireApproval: p.requireApproval, allowlist: p.allowlist.length, denylist: p.denylist.length },
     grants: typeof ledger.listGrants === 'function' ? await ledger.listGrants() : null,
+    // x402 budget sessions: active ones plus those that ended, expired or ran out in the last 24 h
+    sessions: typeof ledger.listSessions === 'function' ? ledger.listSessions().map(({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt, template, createdVia }) => ({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt: endedAt ?? null, template: template ?? null, createdVia })) : null,
   };
 }
 
@@ -210,7 +302,11 @@ export async function serveDashboard(req, res, url, ownerToken, version) {
   const given = bearer || (page ? url.searchParams.get('token') || '' : '');
   const nonce = crypto.randomBytes(16).toString('base64');
   const html = (code, body) => send(code, 'text/html; charset=utf-8', body.replaceAll('__NONCE__', nonce), { 'Content-Security-Policy': csp(nonce) });
-  if (!given || !sameToken(given, ownerToken)) return page ? html(401, LOGIN) : send(401, 'application/json', '{"error":"owner token required"}', { 'WWW-Authenticate': 'Bearer' });
+  // the login page itself (no token given) is not a failed attempt; only wrong tokens are throttled, never the right one
+  if (!given) return page ? html(401, LOGIN) : send(401, 'application/json', '{"error":"owner token required"}', { 'WWW-Authenticate': 'Bearer' });
+  const auth = ownerAuthGate(req, sameToken(given, ownerToken));
+  if (auth.status === 429) return send(429, 'application/json', JSON.stringify({ error: `too many failed owner-token attempts: retry in ${auth.wait}s` }), { 'Retry-After': String(auth.wait) });
+  if (auth.status !== 200) return page ? html(401, LOGIN) : send(401, 'application/json', '{"error":"owner token required"}', { 'WWW-Authenticate': 'Bearer' });
   if (page) return html(200, PAGE);
   return json(200, await dashboardData(version));
 }
@@ -298,6 +394,7 @@ out+=card('Wallet',(W.address?'<div class="mono">'+esc(W.address)+'</div>':'<div
 out+=card('Spend · last '+d.history.length+' days',hist(d.history,T.limitUsd),'wide');
 out+=card('Counterparties · today',d.counterparties.length?d.counterparties.map(function(c){return meter(short(c.counterparty),c.spentUsd,c.limitUsd,usd)}).join(''):'<div class="empty">no spends today, no budgets set</div>');
 if(d.grants){out+=card('Spend grants',d.grants.length?d.grants.map(function(g){var max=g.maxUsdTotal!=null?g.maxUsdTotal:(g.maxUsd!=null?g.maxUsd:g.limitUsd);var ex=g.expiresAt||g.expires_at;return meter(short(g.counterparty||g.scope||g.id),g.spentUsd!=null?g.spentUsd:(g.usedUsd||0),max,usd)+'<div class="empty">'+esc(g.id||'')+(ex?' · expires '+esc(ago(ex)):'')+'</div>'}).join(''):'<div class="empty">no active grants</div>')}
+if(d.sessions){out+=card('Budget sessions · x402',d.sessions.length?d.sessions.map(function(x){var left=x.status==='active'?(x.paymentsLeft!=null?' · '+x.paymentsLeft+' payments left':' · '+x.payments+' payments')+' · expires '+esc(ago(x.expiresAt)):' · '+esc(x.status);return meter((x.merchants||[]).join(', '),x.spentUsd,x.maxUsdTotal,usd)+'<div class="empty">'+esc(x.id)+' · max '+esc(usd(x.maxUsdPerPayment))+'/payment · '+esc(usd(x.remainingUsd))+' left'+left+'</div>'}).join(''):'<div class="empty">no budget sessions</div>')}
 out+=card('Pending approvals',approvals(d.approvals.pending,true),'wide');
 out+=card('Recent approvals',approvals(d.approvals.recent,false),'wide');
 document.getElementById('app').innerHTML=out}
