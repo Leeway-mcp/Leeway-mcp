@@ -921,6 +921,23 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     ctx.rpc(chain, 'eth_gasPrice').catch(() => '0x0'),
   ]);
 
+  // The sender cannot pay value + gas: eth_simulateV1 then refuses the whole simulation (-38014 "insufficient funds for
+  // gas * price + value"). That is an answer about the sender, not a node without eth_simulateV1: report it as such, and
+  // trace the call again with the sender's balance overridden (tracing only) so the asset changes are still shown.
+  const errMsg = sim.ok ? '' : String(sim.err?.message ?? sim.err ?? '').replace(/^RPC error:\s*/, '');
+  if (!sim.ok && !fundSender && (sim.err?.code === -38014 || /insufficient funds/i.test(errMsg))) {
+    const traced = await simulateTx(ctx, { chain, from, to, data, valueWei, fundSender: true, merchant, grantScope, preCalls, expectedApprovals, swapRoute });
+    const why = `sender has insufficient funds (${errMsg})`;
+    return {
+      ...traced, verdict: 'WILL_REVERT', status: 'reverted', revert_reason: why,
+      warnings: [{ severity: 'high', message: `transaction would fail: ${why}; fund ${from} first (the asset changes shown were traced with a hypothetical balance)` }, ...(traced.warnings || []).filter((w) => !/^transaction would revert/.test(w.message))],
+      simulated_with: 'eth_simulateV1 on live state: the sender cannot pay; asset changes traced with the sender balance overridden (tracing only)',
+      note: 'Simulation only. Nothing was signed or broadcast.',
+    };
+  }
+  // why eth_simulateV1 gave no result: a node without the method, or an error answer for this transaction
+  const noSimV1 = sim.ok ? null : rpcFailure(sim.err) === 'unsupported' ? 'the node does not support eth_simulateV1' : `eth_simulateV1 answered an error (${errMsg || 'no message'})`;
+
   let status, revert = null, gasUsed = 0n, logs = [], method = 'eth_simulateV1', block = null, steps = null;
   if (sim.ok) {
     const failed = sim.all.find((r) => r.status !== '0x1');
@@ -951,13 +968,14 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       // only a node that ran the call and answered with an execution error makes this a revert
       if (rpcFailure(e) !== 'reverted') return simulationUnavailable({ chain, from, to, data, pre, error: e });
       status = 'reverted'; revert = cleanRevert(e.message);
+      if (/OutOfFunds|insufficient funds/i.test(revert)) revert = `sender has insufficient funds (${revert})`;
     }
   }
 
   // Balance diffs: after minus before, per measured account and asset. A read that failed or returned no word fails closed.
   const word256 = (x) => (x && x.status === '0x1' && /^0x[0-9a-fA-F]{64}$/.test(String(x.returnData ?? '')) ? BigInt(x.returnData) : null);
   const balDelta = new Map(); // `${account} ${asset}` -> bigint
-  if (method !== 'eth_simulateV1') unmeasured.push('the node does not support eth_simulateV1');
+  if (method !== 'eth_simulateV1') unmeasured.push(noSimV1 ?? 'the node does not support eth_simulateV1');
   else if (R && !sim.before?.length) unmeasured.push('the node did not run the balance reads');
   else if (R) {
     const bad = reads.filter((r, i) => {
@@ -1130,7 +1148,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   for (const [a, f] of Object.entries(flagged)) warn('high', `${short(a)} is flagged: ${f.join(', ')}`);
   if (data !== '0x' && (!code || code === '0x')) warn('medium', `calling function data on ${short(to)}, which has no contract code`);
   if (status === 'reverted') warn('high', `transaction would revert${revert ? `: ${revert}` : ''}; it would only burn gas`);
-  if (method !== 'eth_simulateV1') warn('medium', 'node does not support eth_simulateV1: asset changes were not traced');
+  if (method !== 'eth_simulateV1') warn('medium', `${noSimV1 ?? 'the node does not support eth_simulateV1'}: asset changes were not traced`);
   // the sender's own account: calling it with data is account management (owners, upgrades, batches)
   if (all.some((x) => x.to === from && x.data !== '0x')) warn('medium', 'calls the sender\'s own account: account management (owners, upgrades, batched calls)');
   for (const c of new Set(accountChanges)) warn('high', `this transaction ${c}: whoever controls it controls every asset in the account`);

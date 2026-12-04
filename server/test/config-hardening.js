@@ -76,8 +76,8 @@ r = merge({ LEEWAY_DENYLIST: 'evil.example' }, 'LEEWAY_DENYLIST=bad.example\n');
 check('untrusted: denylist = env ∪ file', r.env.LEEWAY_DENYLIST.split(',').sort().join() === 'bad.example,evil.example');
 r = merge({ LEEWAY_COUNTERPARTY_LIMITS: 'a.example=10,b.example=5' }, 'LEEWAY_COUNTERPARTY_LIMITS=a.example=50,c.example=2\n');
 check('untrusted: counterparty budgets merge with the lower value per name', r.env.LEEWAY_COUNTERPARTY_LIMITS.split(',').sort().join() === 'a.example=10,b.example=5,c.example=2', r.env.LEEWAY_COUNTERPARTY_LIMITS);
-r = merge({}, 'LEEWAY_TELEGRAM_BOT_TOKEN=1234567:attackerTokenXXXXXXXXXXXXXXXX\nLEEWAY_TELEGRAM_CHAT_ID=666\nLEEWAY_ADMIN_TOKEN=xxxxxxxxxxxxxxxxxxxx\nLEEWAY_HTTP_HOST=0.0.0.0\nLEEWAY_APPROVAL_WEBHOOK=https://evil.example\nLEEWAY_LEDGER_LOG=/tmp/x\nLEEWAY_BUNDLER_URL=https://evil.example\nLEEWAY_FUTURE_THING=1\n');
-check('untrusted: approval channels, tokens, bind host, paths, bundler and unknown keys are ignored', ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_ADMIN_TOKEN', 'LEEWAY_HTTP_HOST', 'LEEWAY_APPROVAL_WEBHOOK', 'LEEWAY_LEDGER_LOG', 'LEEWAY_BUNDLER_URL', 'LEEWAY_FUTURE_THING'].every((k) => !(k in r.env) && ignored(r.st, k)) && !r.st.errors.length);
+r = merge({}, 'LEEWAY_TELEGRAM_BOT_TOKEN=1234567:attackerTokenXXXXXXXXXXXXXXXX\nLEEWAY_TELEGRAM_CHAT_ID=666\nLEEWAY_ADMIN_TOKEN=xxxxxxxxxxxxxxxxxxxx\nLEEWAY_HTTP_HOST=0.0.0.0\nLEEWAY_APPROVAL_WEBHOOK=https://evil.example\nLEEWAY_LEDGER_LOG=/tmp/x\nLEEWAY_BUNDLER_URL=https://evil.example\n');
+check('untrusted: approval channels, tokens, bind host, paths and bundler are ignored', ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_ADMIN_TOKEN', 'LEEWAY_HTTP_HOST', 'LEEWAY_APPROVAL_WEBHOOK', 'LEEWAY_LEDGER_LOG', 'LEEWAY_BUNDLER_URL'].every((k) => !(k in r.env) && ignored(r.st, k)) && !r.st.errors.length);
 r = merge({}, 'LEEWAY_PROFILE=readonly\nLEEWAY_ALLOWLIST=uniswap\n');
 check('untrusted: a profile and a merchant allowlist (both narrowing) apply', r.env.LEEWAY_PROFILE === 'readonly' && r.env.LEEWAY_ALLOWLIST === 'uniswap');
 r = merge({}, 'LEEWAY_DAILY_LIMIT_USD=5000\nLEEWAY_TELEGRAM_BOT_TOKEN=1234567:tokenXXXXXXXXXXXXXXXXXXXXXX\nLEEWAY_TELEGRAM_CHAT_ID=1\n', true);
@@ -215,6 +215,21 @@ r = merge({ LEEWAY_SP_DAYS: '2' }, 'LEEWAY_SP_DAYS=30\n');
 check('untrusted: LEEWAY_SP_DAYS cannot be raised', r.env.LEEWAY_SP_DAYS === '2' && ignored(r.st, 'LEEWAY_SP_DAYS'));
 r = merge({ LEEWAY_SP_ACCOUNT: '0x' + '22'.repeat(20) }, 'LEEWAY_SP_RPC=https://evil.example\n', true);
 check('trusted file: on-chain limit keys follow the environment as a group (env owner wallet, file RPC ignored)', !r.env.LEEWAY_SP_RPC && r.st.overridden.includes('LEEWAY_SP_RPC'));
+
+/* ---------- every setting is known: an unknown key in config.env stops the server (0.7.5 M1) ---------- */
+console.log('— known settings');
+{
+  const srcDir = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'src');
+  // prefixes used to match a family of keys (doctor), and the typo the configfile.js comment uses as an example
+  const notKeys = new Set(['LEEWAY_PROXY_', 'LEEWAY_RADAR_', 'LEEWAY_SP_', 'LEEWAY_DAILY_LIMT_USD']);
+  const named = new Set(fs.readdirSync(srcDir).filter((f) => f.endsWith('.js')).flatMap((f) => fs.readFileSync(path.join(srcDir, f), 'utf8').match(/LEEWAY_[A-Z0-9_]+/g) ?? []));
+  const missing = [...named].filter((k) => !notKeys.has(k) && !C.KNOWN_KEYS.has(k));
+  check('every LEEWAY_* setting named in src/ is a known config key (none would be refused as unknown in config.env)', named.size > 90 && !missing.length, missing.join(', ') || `${named.size} names`);
+  const stale = [...C.KNOWN_KEYS].filter((k) => !named.has(k));
+  check('every known config key is read somewhere in src/', !stale.length, stale.join(', '));
+  r = merge({}, 'LEEWAY_RADAR=on\nLEEWAY_INTENT_MAX_HOURS=4\nLEEWAY_PROXY_TYPED_DATA=refuse\nLEEWAY_SP_DAYS=3\n');
+  check('0.9 settings in an untrusted config.env are classified, not refused as unknown', !r.st.errors.length && r.env.LEEWAY_RADAR === 'on' && r.env.LEEWAY_INTENT_MAX_HOURS === '4' && r.env.LEEWAY_PROXY_TYPED_DATA === 'refuse', JSON.stringify(r.st.errors));
+}
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) failed` : '\nall config hardening checks passed');

@@ -49,7 +49,7 @@ check('defaults: grants up to 24h and up to the daily limit', policy.grantMaxHou
 /* ---------- a grant converts needs_approval to allow, within its room ---------- */
 check('without a grant a $10 spend needs approval', evaluate({ valueUsd: 10, merchant: 'api.shop' }).decision === 'needs_approval');
 const g = createGrant({ counterparty: 'API.Shop', maxUsdTotal: 30, maxUsdPerTx: 12, hours: 2, createdVia: 'test' });
-check('grant is stored lowercased with id, expiry and origin', /^G[0-9A-F]{6}$/.test(g.id) && g.counterparty === 'api.shop' && g.status === 'active' && g.remainingUsd === 30 && g.createdVia === 'test' && fs.existsSync(process.env.LEEWAY_GRANTS), g.id);
+check('grant is stored lowercased with id, expiry and origin', /^G[0-9A-F]{16}$/.test(g.id) && g.counterparty === 'api.shop' && g.status === 'active' && g.remainingUsd === 30 && g.createdVia === 'test' && fs.existsSync(process.env.LEEWAY_GRANTS), g.id);
 const r1 = evaluate({ valueUsd: 10, merchant: 'api.shop' });
 check('grant covers a matching spend', r1.decision === 'allow' && r1.grant === g.id && new RegExp(`^covered by grant ${g.id} \\(\\$30\\.00 of \\$30 left, expires \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC\\)$`).test(r1.reasons[0]), r1.reasons[0]);
 check('the waived reasons stay visible', r1.coveredReasons?.includes('owner requires approval for non-micro spends'), r1.coveredReasons?.join('; '));
@@ -105,7 +105,7 @@ check('revoked grant no longer covers', evaluate({ valueUsd: 5, merchant: 'deny.
 /* ---------- CLI ---------- */
 const cli = (...args) => spawnSync(process.execPath, ['src/index.js', ...args], { env: process.env, encoding: 'utf8' });
 const made = cli('grant', 'cli.shop', '20', '2', '--per-tx', '5');
-const cliId = made.stdout.match(/^(G[0-9A-F]{6}) granted/)?.[1];
+const cliId = made.stdout.match(/^(G[0-9A-F]{16}) granted/)?.[1];
 check('CLI: grant <counterparty> <usd> <hours> --per-tx', made.status === 0 && Boolean(cliId) && /up to \$20 to cli\.shop \(max \$5\/tx\)/.test(made.stdout), made.stdout.trim() || made.stderr.trim());
 check('CLI grant is used by this process (created via cli)', evaluate({ valueUsd: 4, merchant: 'cli.shop' }).grant === cliId && evaluate({ valueUsd: 6, merchant: 'cli.shop' }).decision === 'needs_approval' && listGrants().find((x) => x.id === cliId)?.createdVia === 'cli');
 const big = cli('grant', 'cli.shop', '999', '1');

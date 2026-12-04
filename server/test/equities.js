@@ -2,6 +2,9 @@
 // three tools over stdio (reference quotes, tokenized prices, Parity Guard).
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { sessionFor, marketStatus, nyseCalendar } from '../src/equities.js';
 
 let failed = 0;
@@ -25,7 +28,10 @@ check('holiday counts: 10 per year', Object.keys(c26.holidays).length === 10 && 
 
 /* ---------- live tools ---------- */
 const client = new Client({ name: 'leeway-eq-test', version: '0.0.1' });
-await client.connect(new StdioClientTransport({ command: process.execPath, args: ['src/index.js'], env: { ...process.env, LEEWAY_TELEGRAM_BOT_TOKEN: '' } }));
+// the spawned server keeps its state in a scratch folder, never in ~/.leeway-mcp
+const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-equities-'));
+const STATE = { LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(stateDir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(stateDir, 'ledger.jsonl'), LEEWAY_APPROVALS: path.join(stateDir, 'approvals.json'), LEEWAY_GRANTS: path.join(stateDir, 'grants.json'), LEEWAY_SESSIONS: path.join(stateDir, 'sessions.json') };
+await client.connect(new StdioClientTransport({ command: process.execPath, args: ['src/index.js'], env: { ...process.env, ...STATE, LEEWAY_TELEGRAM_BOT_TOKEN: '' } }));
 const call = async (name, args) => {
   const r = await client.callTool({ name, arguments: args });
   const text = r.content?.[0]?.text ?? '';

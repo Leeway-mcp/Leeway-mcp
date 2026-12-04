@@ -92,14 +92,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const cf = configLoaded.status;
   if (!cf) ok('config file', 'not loaded (library use)');
   else if (!cf.file) ok('config file', 'disabled (LEEWAY_CONFIG=none)');
+  else if (cf.errors.length) bad('config file', `${cf.file}: ${cf.exists ? 'not applied' : 'missing'}`, cf.errors.length > 1 ? cf.errors.join('; ') : cf.errors[0]);
   else if (!cf.exists) ok('config file', `none at ${cf.file} · environment only (run \`leeway-mcp init\` to create one)`);
-  else if (cf.errors.length) bad('config file', `${cf.file}: not applied`, cf.errors[0]);
   else {
     const n = cf.applied.length + cf.tightened.length;
-    const detail = `${cf.file} · ${cf.trusted ? 'trusted (root-owned)' : 'untrusted: can only tighten'} · ${n} setting${n === 1 ? '' : 's'} applied${cf.tightened.length ? ` (tightened over the environment: ${cf.tightened.join(', ')})` : ''}${cf.overridden.length ? ` · overridden by the environment: ${cf.overridden.join(', ')}` : ''}`;
+    const detail = `${cf.file} · ${cf.trusted ? 'trusted (root-owned)' : 'untrusted: can only make settings stricter than the environment or the defaults'} · ${n} setting${n === 1 ? '' : 's'} applied${cf.tightened.length ? ` (stricter than the environment: ${cf.tightened.join(', ')})` : ''}${cf.overridden.length ? ` · overridden by the environment: ${cf.overridden.join(', ')}` : ''}`;
     if (process.platform !== 'win32' && cf.mode != null && cf.mode & 0o077) warn('config file', `${detail} · mode ${cf.mode.toString(8)}`, `chmod 600 ${cf.file}`);
     else ok('config file', detail);
-    if (cf.ignored.length) warn('config file keys', `ignored: ${cf.ignored.map((x) => `${x.key} (${x.why})`).join('; ')}`, 'set these in the MCP client config env (it always wins over the file)');
+    if (cf.ignored.length) warn('config file keys', `ignored: ${cf.ignored.map((x) => `${x.key} (${x.why})`).join('; ')}`, 'set these in the MCP client config env: the file can only make settings stricter, never looser, and cannot set channels, tokens or paths');
     for (const w of cf.warnings) warn('config file', w, 'keep the config file inside your user profile');
   }
   const tp = env === process.env ? activeTools : resolveTools(env);
@@ -107,6 +107,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else {
     const writes = tp.tools.filter((t) => ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance'].includes(t));
     ok('tool profile', `${tp.profile} (${tp.source}) · ${tp.tools.length} tools · ${writes.length ? `can sign: ${writes.join(', ')}` : 'read-only: no tool can sign'}`);
+    if (tp.source === 'LEEWAY_TOOLS' && String(env.LEEWAY_PROFILE ?? '').trim()) warn('tool profile', `LEEWAY_TOOLS replaces LEEWAY_PROFILE=${String(env.LEEWAY_PROFILE).trim()}: the profile is not applied`, 'unset one of them; LEEWAY_TOOLS wins whenever it is set');
   }
   // multi-agent mode (agents.js)
   if (env === process.env && agentsEnabled()) {
@@ -161,12 +162,15 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // execution
   const unknown = list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => !CHAINS[c]);
   if (unknown.length) warn('execution chains', `unknown, ignored: ${unknown.join(', ')}`, `valid names: ${CHAIN_NAMES.join(', ')}`);
+  // the startup banner says the same: execution needs a wallet to sign with
+  const hasWallet = (() => { try { return Boolean(loadAccount()); } catch { return false; } })();
+  const noWallet = hasWallet ? '' : ' · no wallet yet, so nothing can sign (`leeway-mcp init-wallet`)';
   if (!execution.enabled) ok('execution', 'off (LEEWAY_EXECUTION=off): no tool can sign');
   else if (!execution.chains.length) warn('execution', 'on, but no chain enabled', 'set LEEWAY_EXECUTION_CHAINS=base-sepolia');
   else {
     const mains = execution.chains.filter((c) => !CHAINS[c].testnet);
-    if (mains.length) warn('execution', `${execution.chains.join(', ')} · MAINNET enabled: ${mains.join(', ')}`, 'real funds move on mainnet; keep LEEWAY_EXECUTION_CHAINS=base-sepolia until your limits are proven');
-    else ok('execution', `${execution.chains.join(', ')} (testnet only)`);
+    if (mains.length) warn('execution', `${execution.chains.join(', ')} · MAINNET enabled: ${mains.join(', ')}${noWallet}`, 'real funds move on mainnet; keep LEEWAY_EXECUTION_CHAINS=base-sepolia until your limits are proven');
+    else ok('execution', `${execution.chains.join(', ')} (testnet only)${noWallet}`);
   }
   // no public Avalanche RPC answers eth_simulateV1 with state overrides: balances cannot be measured, so every
   // transaction with calldata parks (fail closed); only plain native transfers can pass without the owner
@@ -227,7 +231,13 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else bad('ledger', `${v.file} · broken at seq ${v.firstBadSeq}: ${v.error}`, `entry ${v.firstBadSeq} was edited, removed or reordered; restore the file from a backup and never edit it by hand`);
   // the chain cannot see a truncated or rebuilt file; the head marker (only ever moves forward) can
   const rw = typeof ledger.ledgerRewind === 'function' ? ledger.ledgerRewind() : { rewound: false };
-  if (rw.rewound) bad('ledger head', rw.detail, 'the ledger was truncated or rebuilt after that entry was written: restore it from a backup; budget sessions and intent mandates cover nothing meanwhile');
+  if (rw.rewound) bad('ledger head', `${rw.detail}: no approval can be used and no grant, session or intent mandate covers anything until this is resolved`, rw.fix ?? 'restore the ledger from a backup, or run `leeway-mcp ledger acknowledge-rewind` in a terminal; then restart the server');
+  else {
+    const head = typeof ledger.ledgerHead === 'function' ? ledger.ledgerHead() : null;
+    const legacy = head?.seq === 0 ? [head.legacyGrants && `${head.legacyGrants} grant(s)`, head.legacyApprovals && `${head.legacyApprovals} approved request(s)`].filter(Boolean) : [];
+    if (head?.seq === 0) ok('ledger head', `first 0.7.5 start recorded on an empty ledger (${head.at?.slice(0, 16).replace('T', ' ')} UTC)${legacy.length ? ` · ${legacy.join(' and ')} from before 0.7.5 carry no ledger entry and stay usable until they expire` : ''}`);
+    else if (head) ok('ledger head', `entry ${head.seq} · matches the ledger${head.acknowledged ? ' · reset by `ledger acknowledge-rewind`' : ''}`);
+  }
   // the end of a session is recorded twice (sessions.json endedAt, ledger session_ended): they must agree
   for (const x of typeof ledger.sessionEndMismatches === 'function' ? ledger.sessionEndMismatches() : []) bad('sessions', `session ${x.id}: ${x.problem}`, 'restore sessions.json and the ledger from a backup; a running server keeps every session it saw ended');
   // spend radar: alerts to the owner, never blocks unless LEEWAY_RADAR_PAUSE_ON lists a rule

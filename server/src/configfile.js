@@ -26,8 +26,9 @@
 // Reading (POSIX): opened with O_NOFOLLOW, checked with fstat on the descriptor (regular file, owner is us
 // or root, no group/other write bits, parent directory not group/other-writable, at most 64 KB) and read
 // from that descriptor. Any other key than LEEWAY_*, a malformed line, a duplicate key, an unclosed quote
-// or a control character is a configuration error and the server refuses to start.
-// LEEWAY_CONFIG points at another file; LEEWAY_CONFIG=none disables the file.
+// or a control character is a configuration error and the server refuses to start, and so is a LEEWAY_* key that
+// is not a Leeway setting (a typo such as LEEWAY_DAILY_LIMT_USD would otherwise leave the limit at its default).
+// LEEWAY_CONFIG points at another file (which must exist); LEEWAY_CONFIG=none disables the file.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -112,6 +113,47 @@ Object.assign(ENV_ONLY, {
 });
 const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
 
+/**
+ * Every setting Leeway reads. A LEEWAY_* key in the config file that is not one of these is an error. test/config-hardening.js
+ * checks that every LEEWAY_* name in src/ is listed here, so a new setting cannot be forgotten.
+ */
+export const KNOWN_KEYS = new Set([
+  'LEEWAY_ACCOUNT', 'LEEWAY_ADMIN_TOKEN', 'LEEWAY_AGENTS', 'LEEWAY_AGENTS_FILE', 'LEEWAY_AGENT_ID', 'LEEWAY_AGENT_KEY',
+  'LEEWAY_AGENT_KEY_FILE', 'LEEWAY_ALLOWLIST', 'LEEWAY_APPROVALS', 'LEEWAY_APPROVAL_TTL_MIN', 'LEEWAY_APPROVAL_USE_MIN',
+  'LEEWAY_APPROVAL_WEBHOOK', 'LEEWAY_APPROVAL_WEBHOOK_SECRET', 'LEEWAY_BUNDLER_URL', 'LEEWAY_CONFIG', 'LEEWAY_CONTRACT_ALLOWLIST',
+  'LEEWAY_COUNTERPARTY_LIMITS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_DENYLIST', 'LEEWAY_EQ_FEED_MAX_AGE_S', 'LEEWAY_EQ_MARKET_HOURS_ONLY',
+  'LEEWAY_EQ_MAX_POSITION_USD', 'LEEWAY_EQ_MAX_TRADE_USD', 'LEEWAY_EQ_PARITY_BAND_PCT', 'LEEWAY_EXECUTION', 'LEEWAY_EXECUTION_CHAINS',
+  'LEEWAY_GRANTS', 'LEEWAY_GRANT_MAX_HOURS', 'LEEWAY_GRANT_MAX_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_HTTP_HOST', 'LEEWAY_HTTP_TOKEN',
+  'LEEWAY_INTENTS', 'LEEWAY_INTENT_DAILY_CAP_USD', 'LEEWAY_INTENT_MAX_HOURS', 'LEEWAY_INTENT_MAX_USD', 'LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG',
+  'LEEWAY_MAX_MICRO_PER_HOUR', 'LEEWAY_MAX_TX_PER_HOUR', 'LEEWAY_MICRO_ALLOWANCE_USD', 'LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_OWNER_KEY_FILE',
+  'LEEWAY_OWNER_PUBKEY', 'LEEWAY_PAYMASTER_URL', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_POLICY_FILE', 'LEEWAY_PROFILE',
+  'LEEWAY_PROXY_ALLOWED_ORIGINS', 'LEEWAY_PROXY_CHAIN', 'LEEWAY_PROXY_CLIENT_TOKENS', 'LEEWAY_PROXY_HOST', 'LEEWAY_PROXY_PERSONAL_SIGN',
+  'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_TOKEN', 'LEEWAY_PROXY_TYPED_DATA', 'LEEWAY_PROXY_UPSTREAM', 'LEEWAY_RADAR', 'LEEWAY_RADAR_DEDUP_MIN',
+  'LEEWAY_RADAR_DENIAL_BURST', 'LEEWAY_RADAR_DENIAL_WINDOW_MIN', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_RADAR_EXPIRED_APPROVALS',
+  'LEEWAY_RADAR_LOOKBACK_HOURS', 'LEEWAY_RADAR_MAX_ALERTS_PER_HOUR', 'LEEWAY_RADAR_NEAR_LIMIT_COUNT', 'LEEWAY_RADAR_NEAR_LIMIT_PCT',
+  'LEEWAY_RADAR_NEW_COUNTERPARTY_MIN_USD', 'LEEWAY_RADAR_NEW_METHOD_MIN_USD', 'LEEWAY_RADAR_PAUSE_MIN', 'LEEWAY_RADAR_PAUSE_ON',
+  'LEEWAY_RADAR_PRICE_CHANGE_PCT', 'LEEWAY_RADAR_QUIET_HOURS_UTC', 'LEEWAY_RADAR_SPIKE_FACTOR', 'LEEWAY_RADAR_SPIKE_MIN_USD',
+  'LEEWAY_RADAR_UNUSUAL_HOUR_MIN_HISTORY', 'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_SESSIONS', 'LEEWAY_SESSION_DAILY_CAP_USD',
+  'LEEWAY_SESSION_HTTP_LOOPBACK', 'LEEWAY_SESSION_MAX_HOURS', 'LEEWAY_SESSION_TEMPLATES', 'LEEWAY_SP_ACCOUNT', 'LEEWAY_SP_ALLOW_EOA',
+  'LEEWAY_SP_CHAIN', 'LEEWAY_SP_DAYS', 'LEEWAY_SP_FALLBACK', 'LEEWAY_SP_FILE', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_PERMIT_URL',
+  'LEEWAY_SP_RENEW_HOURS', 'LEEWAY_SP_RPC', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_TOKEN', 'LEEWAY_STRICT_CONTRACT_CALLS',
+  'LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_TELEGRAM_SESSION_HOURS', 'LEEWAY_TELEGRAM_SESSION_USD', 'LEEWAY_TOOLS',
+]);
+// Levenshtein distance, for "did you mean" on an unknown key
+function distance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+/** The known setting closest to `key` (at most 3 edits away), or null. */
+export function suggestKey(key) {
+  let best = null, bd = 4;
+  for (const k of KNOWN_KEYS) { const x = distance(key, k); if (x < bd) { bd = x; best = k; } }
+  return best;
+}
+const unknownKeyError = (k) => { const s = suggestKey(k); return `unknown setting ${k} in the config file${s ? `; did you mean ${s}?` : ''}`; };
+
 const isSet = (env, k) => env[k] != null && String(env[k]).trim() !== '';
 const items = (v) => String(v ?? '').split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
 
@@ -172,6 +214,7 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
   // the daily limit first: defaults that follow it (grant and session caps) then see the tightened value
   const keys = Object.keys(values).sort((x, y) => (y === 'LEEWAY_DAILY_LIMIT_USD') - (x === 'LEEWAY_DAILY_LIMIT_USD'));
   for (const k of keys) if (FORBIDDEN[k]) st.errors.push(`${k} is not allowed in the config file: ${FORBIDDEN[k]}`);
+  for (const k of keys) if (!FORBIDDEN[k] && !KNOWN_KEYS.has(k)) st.errors.push(unknownKeyError(k));
   if (st.errors.length) return st;
   const grouped = new Set();
   for (const g of KEY_GROUPS) if (g.some((k) => isSet(env, k))) for (const k of g) if (k in values) { grouped.add(k); st.overridden.push(k); }
@@ -191,7 +234,9 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       const n = Number(fv);
       if (n < cur) set(k, fv, how);
       else if (envV != null) { st.overridden.push(k); if (n > cur) ignore(k, `above ${cur}: an untrusted config file cannot raise a limit`); }
-      else { set(k, String(cur)); if (n > cur) ignore(k, `above the default ${cur}: an untrusted config file cannot raise a limit`); }
+      // a value above the default pins the default (so values derived from it stay put) and is not counted as applied
+      else if (n > cur) { env[k] = String(cur); ignore(k, `above the default ${cur}: an untrusted config file cannot raise a limit`); }
+      else set(k, String(cur));
     } else if (k in NUM_HIGHER) {
       if (!NUM_RE.test(fv)) { st.errors.push(`${k}="${values[k]}" in the config file is not a valid number`); continue; }
       const envV = isSet(env, k) ? String(env[k]).trim() : null;
@@ -332,6 +377,8 @@ export function applyConfigFile(env = process.env, { file = configFilePath(env),
   if (!file) return status;
   const r = readConfigFile(file, { platform });
   Object.assign(status, { exists: r.exists, trusted: r.trusted, mode: r.mode, errors: r.errors, warnings: r.warnings });
+  // a file named explicitly must exist: a mistyped LEEWAY_CONFIG would otherwise drop every tightening it holds unnoticed
+  if (!r.exists && !r.errors.length && String(env.LEEWAY_CONFIG ?? '').trim()) status.errors.push(`LEEWAY_CONFIG names ${file}, which does not exist: fix the path, create the file (\`leeway-mcp init\` writes it), or set LEEWAY_CONFIG=none to use no config file`);
   if (r.errors.length || r.text == null) return status;
   const { values, errors } = parseConfig(r.text, file);
   if (errors.length) { status.errors.push(...errors); return status; } // a half-applied file is worse than none

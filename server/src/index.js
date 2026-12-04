@@ -22,6 +22,8 @@
 //   leeway-mcp agents add <id> [--name N] [--profile P | --tools a,b] [--daily USD] [--per-tx USD] [--hard-cap USD]
 //                    [--max-tx-per-hour N] [--max-micro-per-hour N] [--allowlist h1,h2] [--chains c1,c2]
 //   leeway-mcp agents list | rotate <id> | disable <id>     multi-agent mode (docs/MULTI_AGENT.md)
+//   leeway-mcp ledger acknowledge-rewind   owner, on a terminal: accept a ledger that went backwards (README)
+//   leeway-mcp --version
 //
 // Settings: environment variables, then ~/.leeway-mcp/config.env for anything the environment leaves unset.
 // LEEWAY_PROFILE (readonly | payments | full) or LEEWAY_TOOLS (comma list) choose the tools the agent sees.
@@ -32,8 +34,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile } from './wallet.js';
-import { decide, listApprovals } from './approvals.js';
-import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy } from './policy.js';
+import { decide, listApprovals, getApproval } from './approvals.js';
+import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind } from './policy.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
 import { doctor, serveDashboard, ownerAuthGate } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, promptPassphrase } from './owner.js';
@@ -45,7 +47,13 @@ import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken
 
 const VERSION = '0.7.5';
 const argv = process.argv.slice(2);
-const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
+const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
+const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | ledger acknowledge-rewind | doctor | onchain-limits <command> | --version]';
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'radar', 'owner-key', 'policy', 'ledger', 'doctor', 'onchain-limits', 'help', 'version'];
+if (!COMMANDS.includes(cmd)) {
+  console.error(`unknown command "${cmd}"\n${USAGE}`);
+  process.exit(1);
+}
 const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] ? argv[i + 1] : def; };
 // every value of a repeatable option: --merchant a.com --merchant b.com (each may also be a comma list)
 const opts = (name) => argv.flatMap((a, i) => (a === `--${name}` && argv[i + 1] ? argv[i + 1].split(',') : [])).map((x) => x.trim()).filter(Boolean);
@@ -53,7 +61,7 @@ const log = (...a) => console.error('[leeway-mcp]', ...a);
 // Fail closed on configuration: a limit, window or grant cap that is not a valid number stops every command
 // (server and CLI) instead of silently disabling the check it controls.
 // `policy` only reads (check, test, replay): it runs so that `policy check` can show what is wrong with the policy file
-if (configErrors.length && !['doctor', 'init', 'help', '--help', 'policy'].includes(cmd)) { // doctor and help still run (doctor lists them); init can rewrite the file
+if (configErrors.length && !['doctor', 'init', 'help', 'version', 'policy'].includes(cmd)) { // doctor, help and version still run (doctor lists them); init can rewrite the file
   console.error(`[leeway-mcp] refusing to start: invalid configuration\n  ${configErrors.join('\n  ')}`);
   process.exit(1);
 }
@@ -80,6 +88,13 @@ switch (cmd) {
   case 'deny': {
     if (!argv[1]) { console.error(`usage: leeway-mcp ${cmd} <id>`); process.exit(1); }
     try {
+      // with an owner key, show what is being signed before asking for the passphrase
+      if (cmd === 'approve' && ownerKeyConfigured()) {
+        const a = getApproval(argv[1]);
+        if (!a) throw new Error(`no approval with id ${argv[1]}`);
+        console.error(`${a.id}  ${a.status}  ${a.summary}${a.value_usd != null ? `  ($${a.value_usd})` : ''}${a.reasons?.length ? `\n  why it asks you: ${a.reasons.join('; ')}` : ''}`);
+        if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
+      }
       const signer = cmd === 'approve' ? await ownerSigner() : null;
       const a = decide(argv[1], cmd, 'cli', { signer });
       console.log(`${a.id} ${a.status}: ${a.summary}${a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`);
@@ -253,6 +268,24 @@ switch (cmd) {
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
+  case 'ledger': {
+    // owner-only recovery after the ledger went backwards: needs a terminal, and the owner passphrase when an owner key is set
+    try {
+      if (argv[1] !== 'acknowledge-rewind') throw new Error('usage: leeway-mcp ledger acknowledge-rewind');
+      if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('acknowledge-rewind is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
+      const rw = ledgerRewind();
+      if (!rw.rewound) { console.log('The ledger has not gone backwards: nothing to acknowledge.'); break; }
+      console.error(`The spend ledger went backwards: ${rw.detail}.`);
+      console.error('Acknowledging accepts the ledger as it is now: spends, grant and session usage and used-approval records in the lost entries are gone for good.');
+      console.error('If you have a backup of the newest ledger.jsonl and ledger.head.json, restore those instead (Ctrl+C to cancel).');
+      const answer = await promptLine('Type "acknowledge" to accept the ledger as it is now: ');
+      if (answer.trim().toLowerCase() !== 'acknowledge') throw new Error('not acknowledged: nothing was changed');
+      const r = acknowledgeRewind({ by: 'cli', signer: await ownerSigner() });
+      console.log(`Acknowledged: ledger entry ${r.seq} (rewind_acknowledged${r.signed_via ? `, signed: ${r.signed_via}` : ''}) records it, and the head marker now names it.`);
+      console.log('Restart the server: a running server keeps refusing approvals until it restarts.');
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
   case 'init': {
     const { wizardMain } = await import('./init.js');
     process.exitCode = await wizardMain();
@@ -268,9 +301,11 @@ switch (cmd) {
     process.exitCode = await policyMain(argv);
     break;
   }
+  case 'version':
+    console.log(VERSION);
+    break;
   case 'help':
-  case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | doctor | onchain-limits <command>]');
+    console.log(USAGE);
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict)');
     break;
   case 'http':
@@ -299,10 +334,30 @@ switch (cmd) {
   }
 }
 
+// One line from the controlling terminal (echoed). Refuses without a TTY, like the passphrase prompt.
+function promptLine(question) {
+  if (!process.stdin.isTTY || !process.stderr.isTTY) return Promise.reject(new Error('this answer is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal'));
+  return new Promise((resolve, reject) => {
+    const input = process.stdin;
+    let s = '';
+    process.stderr.write(question);
+    input.setRawMode(true); input.resume(); input.setEncoding('utf8');
+    const done = (err) => { input.setRawMode(false); input.pause(); input.removeListener('data', on); process.stderr.write('\n'); err ? reject(err) : resolve(s); };
+    const on = (ch) => {
+      for (const c of ch) {
+        if (c === '\r' || c === '\n') return done();
+        if (c === '\u0003') return done(new Error('cancelled'));
+        if (c === '\u007f' || c === '\b') { if (s) { s = s.slice(0, -1); process.stderr.write('\b \b'); } } else { s += c; process.stderr.write(c); }
+      }
+    };
+    input.on('data', on);
+  });
+}
+
 function banner(mode, agent = null) {
   const a = loadAccount();
   const tools = agent?.bindId ? `agent ${agent.id} · tools ${agent.profile} (${agent.tools.length})` : agentsEnabled() ? `multi-agent (${listAgents().filter((x) => x.status === 'active').length} active agents)` : `tools ${activeTools.profile} (${activeTools.tools.length})`;
-  log(`v${VERSION} ready over ${mode} · wallet ${a ? a.address : 'none (read-only)'} · execution ${execution.enabled && a ? execution.chains.join(', ') : 'off'} · approvals ${telegramEnabled ? 'telegram + cli' : 'cli'}${ownerKeyConfigured() ? ' · owner key on' : ''} · ${tools}`);
+  log(`v${VERSION} ready over ${mode} · wallet ${a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${telegramEnabled ? 'telegram + cli' : 'cli'}${ownerKeyConfigured() ? ' · owner key on' : ''} · ${tools}`);
   if (!ownerKeyConfigured()) log('warning: no owner key. Any process running as this OS user (an agent with a shell, for example) can approve through the CLI, the admin endpoint or the approvals file. Run `leeway-mcp owner-key init`, and run the server as a separate OS user.');
 }
 

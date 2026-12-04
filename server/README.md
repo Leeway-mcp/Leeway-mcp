@@ -12,7 +12,7 @@ MCP server that gives Claude, Cursor and any AI agent safe, policy-guarded acces
     "leeway": {
       "command": "npx",
       "args": ["-y", "leeway-mcp"],
-      "env": { "LEEWAY_DAILY_LIMIT_USD": "50", "LEEWAY_PER_TX_LIMIT_USD": "25" }
+      "env": { "LEEWAY_PROFILE": "readonly", "LEEWAY_DAILY_LIMIT_USD": "50", "LEEWAY_PER_TX_LIMIT_USD": "25" }
     }
   }
 }
@@ -42,6 +42,7 @@ npx leeway-mcp radar --days 7  # spend radar: analytics and anomaly alerts from 
 npx leeway-mcp grant api.example.com 20 4   # owner pre-approves up to $20 to one merchant for 4h
 npx leeway-mcp session start --budget 2 --per-payment 0.05 --merchant api.example.com --hours 4   # x402 budget session
 npx leeway-mcp doctor         # check the setup, one fix per problem
+npx leeway-mcp ledger acknowledge-rewind   # owner, in a terminal: accept a ledger that went backwards (see the main README)
 npx leeway-mcp http            # remote agents over Streamable HTTP
 npx leeway-mcp proxy --upstream <rpc-url>   # Leeway Firewall: the same policy in front of any wallet (JSON-RPC proxy on 127.0.0.1:8545)
 ```
