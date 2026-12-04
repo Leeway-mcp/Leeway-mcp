@@ -1623,3 +1623,8 @@ a.gd-store--live:hover { border-color: rgba(33, 211, 107, 0.8); background: rgba
 }
 @media (prefers-reduced-motion: reduce) { .ib__panel.is-on { animation: none; } .ib__badge, .ib__btn { transition: none; } }
 .doc-sec .ib__cmd code { background: none; border: 0; padding: 0; border-radius: 0; font-size: 13px; }
+
+/* four community cards: X, Telegram channel, community chat, GitHub */
+.crew { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 1100px) { .crew { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 600px) { .crew { grid-template-columns: 1fr; } }
