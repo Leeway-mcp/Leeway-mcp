@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "description": "x402 API agent: pays for data APIs in USDC on Base, nothing else. Pair it with LEEWAY_PROFILE=payments and budget sessions for the merchants you use; a session never overrides these rules.",
+  "rules": [
+    {
+      "name": "x402-only",
+      "description": "This agent only pays for APIs: transfers, swaps and contract calls are refused (revoking an allowance stays possible)",
+      "when": { "action": ["transfer", "contract_call", "swap"] },
+      "effect": "deny"
+    },
+    {
+      "name": "usdc-on-base",
+      "description": "x402 payments settle in USDC on Base or Base Sepolia; any other network is refused",
+      "when": { "action": "x402", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "sepolia"] },
+      "effect": "deny"
+    },
+    {
+      "name": "known-data-apis",
+      "description": "The data APIs this agent uses: at most $0.25 per call and $5 a day across them",
+      "when": { "action": "x402", "counterparty": ["*.example-data.com", "api.example-weather.com"] },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 0.25, "daily_usd": 5, "over": "needs_approval" }
+    },
+    {
+      "name": "x402-daily-ceiling",
+      "description": "All x402 payments together: $10 a day, then refused until the next UTC day",
+      "when": { "action": "x402" },
+      "effect": "allow",
+      "budget": { "daily_usd": 10, "over": "deny" }
+    },
+    {
+      "name": "pricey-call",
+      "description": "A single API call of $1 or more is unusual: the owner looks at it",
+      "when": { "action": "x402", "usd": { "min": 1 } },
+      "effect": "needs_approval"
+    }
+  ]
+}

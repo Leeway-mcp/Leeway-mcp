@@ -1,0 +1,14 @@
+{
+  "description": "Run: leeway-mcp policy test examples/policies/tests/team-treasury --policy examples/policies/team-treasury.json",
+  "cases": [
+    { "name": "$1,500 USDC to a known vendor on a weekday", "input": { "action": "transfer", "chain": "base", "counterparty": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "parties": ["0x1111111111111111111111111111111111111111"], "asset": ["usdc"], "value_usd": 1500, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "allow", "rules": ["vendors"] } },
+    { "name": "$2,500 to a vendor gets a second look", "input": { "action": "transfer", "chain": "base", "parties": ["0x2222222222222222222222222222222222222222"], "asset": ["usdc"], "value_usd": 2500, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "needs_approval", "rules": ["vendors"] } },
+    { "name": "native ETH is refused", "input": { "action": "transfer", "chain": "base", "counterparty": "0x1111111111111111111111111111111111111111", "asset": ["native", "eth"], "value_usd": 100, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "deny", "rules": ["stablecoins-only", "vendors"] } },
+    { "name": "no swaps", "input": { "action": "swap", "chain": "base", "value_usd": 100, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "deny", "rules": ["no-trading"] } },
+    { "name": "no contract calls", "input": { "action": "contract_call", "chain": "base", "value_usd": 0, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "deny", "rules": ["contract-calls"] } },
+    { "name": "a revoke still works", "input": { "action": "revoke", "chain": "base", "value_usd": 0, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "allow", "rules": [] } },
+    { "name": "an evening payment waits", "input": { "action": "transfer", "chain": "base", "asset": ["usdc"], "value_usd": 30, "at": "2026-12-02T20:00:00Z" }, "expect": { "decision": "needs_approval", "rules": ["off-hours"] } },
+    { "name": "$15,000 is refused", "input": { "action": "transfer", "chain": "base", "parties": ["0x1111111111111111111111111111111111111111"], "asset": ["usdc"], "value_usd": 15000, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "deny", "rules": ["treasury-ceiling", "vendors"] } },
+    { "name": "the vendor daily budget counts today's payments", "input": { "action": "transfer", "chain": "base", "parties": ["0x1111111111111111111111111111111111111111"], "asset": ["usdc"], "value_usd": 1500, "at": "2026-12-02T15:00:00Z" }, "history": [ { "action": "transfer", "chain": "base", "parties": ["0x2222222222222222222222222222222222222222"], "value_usd": 1900, "at": "2026-12-02T09:00:00Z" }, { "action": "transfer", "chain": "base", "parties": ["0x1111111111111111111111111111111111111111"], "value_usd": 1900, "at": "2026-12-02T11:00:00Z" } ], "expect": { "decision": "needs_approval", "rules": ["vendors"] } }
+  ]
+}

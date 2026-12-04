@@ -1,0 +1,15 @@
+{
+  "description": "Run: leeway-mcp policy test examples/policies/tests/trading-agent --policy examples/policies/trading-agent.json",
+  "cases": [
+    { "name": "a $20 swap on Base at 0.3% slippage", "input": { "action": "swap", "chain": "base", "counterparty": "kyberswap", "asset": ["usdc", "weth"], "slippage_bps": 30, "value_usd": 20, "at": "2026-12-02T15:00:00Z" }, "expect": { "decision": "allow", "rules": ["trade-size"] } },
+    { "name": "1.5% slippage is refused", "input": { "action": "swap", "chain": "base", "slippage_bps": 150, "value_usd": 20, "at": "2026-12-02T15:00:00Z" }, "expect": { "decision": "deny", "rules": ["max-slippage", "trade-size"] } },
+    { "name": "0.8% slippage asks", "input": { "action": "swap", "chain": "base", "slippage_bps": 80, "value_usd": 20, "at": "2026-12-02T15:00:00Z" }, "expect": { "decision": "needs_approval", "rules": ["slippage-review", "trade-size"] } },
+    { "name": "a $60 trade is over the per-trade budget", "input": { "action": "swap", "chain": "base", "slippage_bps": 30, "value_usd": 60, "at": "2026-12-02T15:00:00Z" }, "expect": { "decision": "needs_approval", "rules": ["trade-size"] } },
+    { "name": "TSLAx after the US session is refused", "input": { "action": "swap", "chain": "base", "asset": ["usdc", "TSLAx"], "slippage_bps": 30, "value_usd": 20, "at": "2026-12-02T22:00:00Z" }, "expect": { "decision": "deny", "rules": ["stocks-outside-us-session", "trade-size"] } },
+    { "name": "TSLAx on a Saturday is refused", "input": { "action": "swap", "chain": "base", "asset": ["usdc", "TSLAx"], "slippage_bps": 30, "value_usd": 20, "at": "2026-12-05T15:00:00Z" }, "expect": { "decision": "deny", "rules": ["no-weekend-stocks", "trade-size"] } },
+    { "name": "TSLAx during the session passes the file (Parity Guard still decides)", "input": { "action": "swap", "chain": "base", "asset": ["usdc", "TSLAx"], "slippage_bps": 30, "value_usd": 20, "at": "2026-12-02T15:00:00Z" }, "expect": { "decision": "allow", "rules": ["trade-size"] } },
+    { "name": "transfers are refused", "input": { "action": "transfer", "chain": "base", "value_usd": 1 }, "expect": { "decision": "deny", "rules": ["swaps-only"] } },
+    { "name": "swaps on Arbitrum are refused", "input": { "action": "swap", "chain": "arbitrum", "slippage_bps": 30, "value_usd": 20, "at": "2026-12-02T15:00:00Z" }, "expect": { "decision": "deny", "rules": ["base-only", "trade-size"] } },
+    { "name": "the daily trading budget", "input": { "action": "swap", "chain": "base", "slippage_bps": 30, "value_usd": 40, "at": "2026-12-02T18:00:00Z" }, "history": [ { "action": "swap", "chain": "base", "value_usd": 60, "at": "2026-12-02T14:00:00Z" }, { "action": "swap", "chain": "base", "value_usd": 60, "at": "2026-12-02T15:00:00Z" }, { "action": "swap", "chain": "base", "value_usd": 60, "at": "2026-12-02T16:00:00Z" }, { "action": "x402", "chain": "base", "value_usd": 50, "at": "2026-12-02T16:30:00Z" } ], "expect": { "decision": "needs_approval", "rules": ["trade-size"] } }
+  ]
+}

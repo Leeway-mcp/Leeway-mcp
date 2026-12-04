@@ -206,7 +206,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const memo = (h) => `tx ${h} on ${chain}${funded ? ' (spend permission)' : ''}`;
   const funding = funded ? { funding: ol.ledgerMeta(f) } : {};
   let results;
-  try { results = await (ol?.send ?? sendCalls)(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: valueUsd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx on ${chain}: broadcast outcome unknown (${broadcastReason(e)})`, ...funding }); return failed(e, { approved_by: g.approvedBy ?? 'policy', ...view }); }
+  try { results = await (ol?.send ?? sendCalls)(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: valueUsd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx on ${chain}: broadcast outcome unknown (${broadcastReason(e)})`, ...funding, policy }); return failed(e, { approved_by: g.approvedBy ?? 'policy', ...view }); }
   let sent = results.at(-1);
   if (funded) {
     const done = settle(results, calls, pulls);
@@ -214,7 +214,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
     sent = done.last;
   }
   // every executed transaction is recorded, $0 calls included (velocity), whoever approved it
-  record({ valueUsd: valueUsd || 0, counterparty: policy?.counterparty || lc(to), memo: memo(sent.hash || sent.user_op_hash), grant: g.grant, claim: g.claim, ...funding });
+  record({ valueUsd: valueUsd || 0, counterparty: policy?.counterparty || lc(to), memo: memo(sent.hash || sent.user_op_hash), grant: g.grant, claim: g.claim, ...funding, policy });
   return { status: 'sent', ...sent, from, account_mode: accountMode, asset_changes: sim.asset_changes, value_usd: valueUsd, approved_by: g.approvedBy ?? 'policy', ...view, ...(results.length > 1 && { steps: results }) };
 }
 
@@ -255,7 +255,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   const stock = q.buy.token !== 'native' ? findTokenized(chain, q.buy.token) : null;
   if (stock) {
     // spend grants never cover equity buys: decide on the plain policy
-    if (policy.grant) policy = ctx.evaluate({ valueUsd: q.value_in_usd ?? 0, merchant: 'kyberswap', grants: false });
+    if (policy.grant) policy = ctx.evaluate({ valueUsd: q.value_in_usd ?? 0, merchant: 'kyberswap', grants: false, action: q.policy?.action });
     equity = await equityGuard({ ticker: stock.ticker, token: stock.token, valueUsd: q.value_in_usd ?? 0, chain, owner: sender, rpc: ctx.rpc });
     if (equity.decision === 'deny') return { status: 'blocked', reason: 'equity guardrails', equity, quote: q, ...view };
     if (equity.decision === 'needs_approval' && policy.decision === 'allow') {
@@ -292,12 +292,12 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   const funding = funded ? { funding: ol.ledgerMeta(f) } : {};
   const memo = (h) => `swap ${h} on ${chain}${funded ? ' (spend permission)' : ''}`;
   let results;
-  try { results = await (ol?.send ?? sendCalls)(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: valueUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap on ${chain}: broadcast outcome unknown (${broadcastReason(e)})`, ...funding }); return failed(e, { plan: fresh.plan, approved_by: g.approvedBy ?? 'policy', ...view }); }
+  try { results = await (ol?.send ?? sendCalls)(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: valueUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap on ${chain}: broadcast outcome unknown (${broadcastReason(e)})`, ...funding, policy }); return failed(e, { plan: fresh.plan, approved_by: g.approvedBy ?? 'policy', ...view }); }
   if (funded) {
     const done = settle(results, calls, pull.length);
     if (!done.ok) { releaseClaim(g.claim); return { status: 'failed', ...done.out, ...view }; }
     const last = done.last;
-    record({ valueUsd: valueUsd ?? f.amountUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: memo(last.hash || last.user_op_hash), grant: g.grant, claim: g.claim, ...funding });
+    record({ valueUsd: valueUsd ?? f.amountUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: memo(last.hash || last.user_op_hash), grant: g.grant, claim: g.claim, ...funding, policy });
     return { status: 'sent', ...last, steps: results, account_mode: accountMode, plan: fresh.plan, sold: q.sell, bought_min: q.buy.min_out, symbol: q.buy.symbol, ...(equity && { equity }), approved_by: g.approvedBy ?? 'policy', ...view };
   }
   const last = results.at(-1);
@@ -305,7 +305,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   if ((accountMode === 'eoa' && calls.length > 1 && results.length === 1) || last.onchain_status === 'reverted') releaseClaim(g.claim);
   if (accountMode === 'eoa' && calls.length > 1 && results.length === 1) return { status: 'failed', step: 'approve', approve: results[0], note: 'the exact approve did not confirm; the swap was not sent', ...view };
   if (last.onchain_status === 'reverted') return { status: 'failed', step: 'swap', result: last, ...(accountMode === 'eoa' && calls.length > 1 && { note: 'the swap reverted after the exact approve was mined; that allowance only covers this amount' }), ...(accountMode === 'smart' && { note: 'the user operation reverted as a whole: nothing changed' }), ...view };
-  record({ valueUsd: valueUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: memo(last.hash || last.user_op_hash), grant: g.grant, claim: g.claim });
+  record({ valueUsd: valueUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: memo(last.hash || last.user_op_hash), grant: g.grant, claim: g.claim, policy });
   return { status: 'sent', ...last, ...(results.length > 1 && { approve: results[0] }), account_mode: accountMode, plan: fresh.plan, sold: q.sell, bought_min: q.buy.min_out, symbol: q.buy.symbol, ...(equity && { equity }), approved_by: g.approvedBy ?? 'policy', ...view };
 }
 
@@ -357,6 +357,8 @@ const settleable = (o) => o?.scheme === 'exact' && X402_NETWORKS[o.network] && l
 // a pay_to that is not a valid address (wrong length, bad EIP-55 checksum) can never be paid
 const supportedOption = (o) => Boolean(settleable(o) && isAddress(String(o.payTo ?? '')));
 const atomicAmount = (o) => o.amount ?? o.maxAmountRequired; // v2: amount, v1: maxAmountRequired
+// what the policy file's rules match on for an x402 payment (policyfile.js)
+const x402Action = (o) => ({ type: 'x402', chain: X402_NETWORKS[o.network], assets: ['usdc', lc(o.asset)] });
 
 
 /** x402_quote: request a URL and, if it answers 402, list its payment options and the policy decision. Never pays. */
@@ -379,7 +381,7 @@ export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
   const settle = req.accepts.find(supportedOption);
   const atomic = settle && /^\d+$/.test(String(atomicAmount(settle) ?? '')) ? String(atomicAmount(settle)) : null;
   const merchant = normCounterparty(new URL(url).host);
-  const policy = atomic ? ctx.evaluate({ valueUsd: Number(atomic) / 1e6, merchant, parties: [settle.payTo], x402: true, x402Host: sessionHostOf(url) || '' }) : null;
+  const policy = atomic ? ctx.evaluate({ valueUsd: Number(atomic) / 1e6, merchant, parties: [settle.payTo], x402: true, x402Host: sessionHostOf(url) || '', action: x402Action(settle) }) : null;
   return {
     url, status: 402, paywalled: true, x402_version: req.x402Version, options,
     ...(atomic && { settles: { network: settle.network, pay_to: settle.payTo, amount_usd: Number(atomic) / 1e6 } }),
@@ -419,7 +421,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   } catch { reputationUnavailable = true; }
   // budget sessions: only x402 passes the exact merchant host a session can match (null: no session may cover this URL)
   const x402Host = sessionHostOf(url);
-  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402: true, x402Host: x402Host || '' });
+  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402: true, x402Host: x402Host || '', action: x402Action(option) });
   if (policy.decision === 'deny') return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }) };
   const params = { kind: 'x402', url, payTo: lc(option.payTo), asset: lc(option.asset), amount: atomic.toString(), network: chain };
   // on-chain limits: the merchant settles an EIP-3009 authorization signed by the agent EOA, so the pull and the
@@ -480,7 +482,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   // Once the signed authorization has left this process, the merchant can settle it until validBefore,
   // whatever it answers. So the spend is recorded whether or not the response looks paid: a merchant
   // that answers "failed" and settles anyway cannot make payments invisible to the limits.
-  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${note}`.trim(), grant: g.grant, session: g.session, claim: g.claim, ...funding });
+  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${note}`.trim(), grant: g.grant, session: g.session, claim: g.claim, ...funding, policy: pol });
   let paid;
   // the paid request never follows a redirect: the signed authorization goes to the evaluated host only
   const redirectedPaid = (why) => {

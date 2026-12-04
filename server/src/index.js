@@ -14,6 +14,7 @@
 //   leeway-mcp doctor                check config, RPC, approval channel and ledger (exit 1 on a problem)
 //   leeway-mcp owner-key init|show   owner approval key: approvals and grants must then be signed with it
 //   leeway-mcp init                  interactive setup wizard: writes ~/.leeway-mcp/config.env, prints client configs
+//   leeway-mcp policy check | test <dir> | replay [--since 7d] [--policy file]   policy as code (LEEWAY_POLICY_FILE)
 //
 // Settings: environment variables, then ~/.leeway-mcp/config.env for anything the environment leaves unset.
 // LEEWAY_PROFILE (readonly | payments | full) or LEEWAY_TOOLS (comma list) choose the tools the agent sees.
@@ -41,7 +42,8 @@ const opts = (name) => argv.flatMap((a, i) => (a === `--${name}` && argv[i + 1] 
 const log = (...a) => console.error('[leeway-mcp]', ...a);
 // Fail closed on configuration: a limit, window or grant cap that is not a valid number stops every command
 // (server and CLI) instead of silently disabling the check it controls.
-if (configErrors.length && !['doctor', 'init', 'help', '--help'].includes(cmd)) { // doctor and help still run (doctor lists them); init can rewrite the file
+// `policy` only reads (check, test, replay): it runs so that `policy check` can show what is wrong with the policy file
+if (configErrors.length && !['doctor', 'init', 'help', '--help', 'policy'].includes(cmd)) { // doctor and help still run (doctor lists them); init can rewrite the file
   console.error(`[leeway-mcp] refusing to start: invalid configuration\n  ${configErrors.join('\n  ')}`);
   process.exit(1);
 }
@@ -158,10 +160,15 @@ switch (cmd) {
     process.exitCode = await (await import('./onchainLimitsCli.js')).runCli(argv.slice(1));
     break;
   }
+  case 'policy': {
+    const { policyMain } = await import('./policycli.js');
+    process.exitCode = await policyMain(argv);
+    break;
+  }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | session start|list|end <id>|templates | owner-key init|show | doctor | onchain-limits <command>]');
-    console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | session start|list|end <id>|templates | owner-key init|show | policy check|test <dir>|replay | doctor | onchain-limits <command>]');
+    console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict)');
     break;
   case 'http':
     await serveHttp();

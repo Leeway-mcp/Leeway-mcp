@@ -33,7 +33,7 @@
 
 | | For | What it is |
 |---|---|---|
-| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 26 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks and a policy-gated wallet. [`server/`](server/) |
+| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 27 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks and a policy-gated wallet. [`server/`](server/) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
 ## Why
@@ -78,9 +78,9 @@ _New in the next release._ Every tool an agent can see costs context and is atta
 
 | `LEEWAY_PROFILE` | Tools | What the agent can do |
 |---|---|---|
-| `readonly` | 17 | The 13 read-only tools plus the 4 equity tools. Nothing can sign. Used by the one-click installs |
-| `payments` | 22 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`. Pays x402 merchants within policy; cannot send, swap or revoke |
-| `full` (default) | 26 | Everything, as before profiles existed |
+| `readonly` | 18 | The 14 read-only tools plus the 4 equity tools. Nothing can sign. Used by the one-click installs |
+| `payments` | 23 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`. Pays x402 merchants within policy; cannot send, swap or revoke |
+| `full` (default) | 27 | Everything, as before profiles existed |
 
 `LEEWAY_TOOLS=get_price,scan_token,simulate_tx` exposes an explicit list instead (it replaces the profile). An unknown profile or tool name stops the server with a message naming it: it never falls back to all tools. Profiles only hide tools; limits, strict contract calls, the owner key and velocity limits apply as before. `doctor` shows the active profile.
 
@@ -191,6 +191,24 @@ node server/src/index.js session templates                                      
 - **What it waives, what it doesn't.** A session only turns "needs approval" into "allow". Like a grant, it waives the per-transaction limit, the remaining daily budget, the owner-approval rule and counterparty budgets, so the owner's session budgets come on top of the daily limit; everything spent under sessions in one UTC day is capped by `LEEWAY_SESSION_DAILY_CAP_USD` (default: the daily limit). It never overrides a deny and never waives a velocity limit or unknown reputation. Payments above its per-payment cap or remaining budget, to other merchants, or after it expired or ended take the normal approval flow. Micro-payments the policy already allows are not charged to a session.
 - **Owner only, and auditable.** The agent can read sessions (`list_sessions`, `spending_report`, the dashboard) but no tool can start, extend or end one. With an owner key, sessions must be signed (passphrase on a terminal, or the Telegram owner chat). Every payment is recorded in the hash-chained ledger with its session id, in-flight payments are reserved under the cross-process ledger lock so parallel calls cannot overspend, and ending a session is recorded in the ledger too; a running server remembers every session it saw ended, and stops all sessions if the ledger's chain breaks or the ledger goes backwards (truncated or rebuilt; `doctor` and `list_sessions` flag it). Budgets are capped by `LEEWAY_GRANT_MAX_USD`, durations by `LEEWAY_SESSION_MAX_HOURS` (24).
 
+### Policy as code
+
+_New in the next release._ Guardrails a team can review like code: `LEEWAY_POLICY_FILE` points at a `leeway.policy.json` of named rules, matched on chain, action type (`transfer`, `contract_call`, `revoke`, `swap`, `x402`), asset, counterparty or host pattern (`*.example.com`, canonicalised like the allowlist, wildcards over public suffixes refused), contract and method, USD range, UTC hours and weekdays, and swap slippage. Each rule's effect is `allow`, `needs_approval` or `deny`, with an optional per-transaction and daily budget.
+
+```json
+{ "version": 1, "description": "trading agent",
+  "rules": [
+    { "name": "max-slippage", "when": { "action": "swap", "slippage_bps": { "min": 101 } }, "effect": "deny" },
+    { "name": "trade-size", "when": { "action": "swap" }, "effect": "allow", "budget": { "per_tx_usd": 50, "daily_usd": 200 } } ] }
+```
+
+- **It can only restrict.** The file runs last, after the environment limits, grants and sessions, and the result is the stricter decision: a rule can turn allow into needs_approval or deny, or lower a budget, never loosen anything, whatever the file's owner. A spend grant or budget session never covers what a rule parks, and an owner approval never overrides a rule's deny. Why every file is treated this way, trusted or not: [docs/POLICY.md](docs/POLICY.md#why-the-file-can-only-restrict).
+- **Strict and fail-closed.** Environment-only (`config.env` cannot set it), read with the config file's checks (`O_NOFOLLOW`, `fstat`, 64 KB), JSON only, duplicate and unknown keys refused. A missing or invalid file stops the server.
+- **Traceable.** Every decision names the rules that matched; the reason appears in the approval request the owner sees, and every spend in the ledger records its action and the matched rules with the file's hash.
+- **Reviewable.** `leeway-mcp policy check` prints the rules in canonical form with a sha256; `policy test <dir>` runs fixture cases (exit 1 on a mismatch, for CI); `policy replay --since 30d --policy candidate.json` re-evaluates the real ledger under a candidate and says how many spends it would have parked or refused, by rule, without touching any state. The read-only MCP tool `policy_explain` returns the decision and the rule trace for a proposed action.
+
+Four starting points with fixture cases live in [`examples/policies/`](examples/policies/): conservative, x402 API agent, trading agent with Parity Guard, team treasury.
+
 ## See it
 
 | Leeway Guard blocks a drainer approval | The live playground runs the same engine |
@@ -202,7 +220,7 @@ node server/src/index.js session templates                                      
 ## Tools
 
 <details>
-<summary><b>Read-only (13)</b>: market, risk, simulation, policy, sessions</summary>
+<summary><b>Read-only (14)</b>: market, risk, simulation, policy, sessions</summary>
 
 | Tool | What it does |
 |---|---|
@@ -215,6 +233,7 @@ node server/src/index.js session templates                                      
 | `swap_quote` | Best DEX route with price impact, gas share, token risk and policy; with `sender`, builds and simulates the calldata |
 | `simulate_tx` | Dry-run of any transaction: assets in/out, approvals, reverts, gas → `SAFE_TO_SIGN` / `REVIEW` / `NEEDS_APPROVAL` / `DO_NOT_SIGN` / `WILL_REVERT` (or `SIMULATION_UNAVAILABLE` when the RPC is unreachable: never treated as safe) |
 | `policy_check` | Would this spend be allowed? Decision, reasons, remaining budget, counterparty, last-hour counts and the grant that covers it, if any |
+| `policy_explain` | Dry-runs a proposed action (type, value, chain, counterparty, assets, contract, method, slippage) through the environment limits and the [policy file](docs/POLICY.md): the decision, the decision without the file, and the rule trace (every rule, matched or the condition that failed, budgets used today) |
 | `x402_quote` | Payment options of an HTTP 402 resource (x402 v1 body or v2 `PAYMENT-REQUIRED` header), with the policy decision. Never pays |
 | `spending_report` | Today's spend, remaining budget, per-counterparty totals, transactions in the last hour, up to 30 days of daily totals, active spend grants and budget sessions, active limits |
 | `list_sessions` | x402 budget sessions the owner started: merchants, budget used and left, per-payment cap, payments, expiry, plus the templates. Read-only: the agent cannot start, extend or end a session |
@@ -259,7 +278,7 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robin
 ```bash
 node server/src/index.js doctor
 #   ✓ config file          ~/.leeway-mcp/config.env · untrusted: can only tighten · 5 settings applied
-#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 17 tools · read-only: no tool can sign
+#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 18 tools · read-only: no tool can sign
 #   ✓ policy limits        daily $50.00 · per-tx $25.00 · hard cap $500.00 · micro $1.00
 #   ✓ execution            base-sepolia (testnet only)
 #   ✓ rpc base-sepolia     chainId 84532 · 210 ms
@@ -288,6 +307,7 @@ The page moves the token into the tab's `sessionStorage` and removes it from the
 - **Owner key.** `leeway-mcp owner-key init` creates a passphrase-protected Ed25519 key. With it, approvals and grants count only when signed on a terminal with the passphrase or pressed in the Telegram owner chat, so an agent that can run the CLI or edit files as the same OS user cannot approve itself. It still could change the server's config: run the server as a separate OS user or in a container (see the [threat model](docs/THREAT_MODEL.md)).
 - **Grants are owner-only.** Spend grants are created from Telegram (owner chat only) or the CLI, capped by `LEEWAY_GRANT_MAX_USD` and `LEEWAY_GRANT_MAX_HOURS`, and re-checked and reserved right before signing under the cross-process ledger lock, so two Leeway processes sharing a ledger cannot both spend the same room. The agent's only grant tool is read-only. Spends under a grant are recorded with the grant id in the hash-chained ledger.
 - **Allowance hygiene.** `list_allowances` shows the approvals the agent wallet already granted (GoPlus index checked against live `allowance()` reads) and flags the ones to revoke; `revoke_allowance` resets one to zero through the normal signing gate, never around it.
+- **Policy as code only restricts.** A `leeway.policy.json` (`LEEWAY_POLICY_FILE`, environment only) can park or refuse more, never allow more, whoever owns the file; a missing or invalid file stops the server. See [docs/POLICY.md](docs/POLICY.md).
 - **Testnet by default.** Mainnet signing is an explicit opt-in per chain.
 - **On-chain limits (0.8, unreleased, opt-in).** With `LEEWAY_ONCHAIN_LIMITS=spend-permissions` your USDC stays in your own Coinbase Smart Wallet / Base Account, and the agent key is only the spender of a permission you sign in your wallet on the static page `leeway.icu/permit.html`: Coinbase's audited `SpendPermissionManager` caps it at min(daily limit, hard cap) per UTC day for 7 days. All checks above still run first; a covered USDC payment pulls exactly its amount and pays in one atomic batch (smart mode); anything not covered goes to your normal approval. A compromised server can still take what is left of the allowance each day until the permission ends or you revoke it. Guide: [docs/ONCHAIN_LIMITS.md](docs/ONCHAIN_LIMITS.md).
 
@@ -309,6 +329,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_CONTRACT_ALLOWLIST` | (empty) | Contracts the agent may call with calldata without a human decision, still within every limit: `0xabc…` (every chain) or `base:0xabc…` (one chain), comma-separated. Allowances, operator rights and authority changes (ownership, admin, roles, upgrades, owners, modules, guards, also inside batch / Safe / smart-account `execute` wrappers and from the events they emit) always need a human. Flags after `#`: `base:0xabc…#account` marks a Safe or smart account, and selectors pin methods: `base:0xabc…#0xa9059cbb,0x095ea7b3` (only those methods sign without a human; join several flags with `+`, as in `#account+0xa9059cbb`). A Safe or smart account (marked, or detected on-chain through `getOwners()`, `entryPoint()`, `accountId()`, `owner()` = the agent or `getThreshold()`; probes that fail on a contract with code count as an account) signs without a human only decoded execution calls (`execute`, `executeBatch`, Safe `execTransaction`, ERC-7579, `multiSend` through a pinned MultiSendCallOnly …) and pinned methods; any other method on it needs a human, and so does any delegatecall except to Safe's MultiSendCallOnly (1.3.0, 1.4.1, 1.5.0), whose entries are checked one by one |
 | `LEEWAY_STRICT_CONTRACT_CALLS` | `on` | Calldata to a contract that is not on `LEEWAY_CONTRACT_ALLOWLIST` needs a human, whatever its USD value. Automatic: plain native transfers, plain ERC-20 `transfer` on curated / verified tokens, genuine revokes proven on-chain (a live allowance or operator approval being removed), the route `execute_swap` builds (raw calldata to the router is not exempt). Also accepts `true` / `1` / `yes` and `false` / `0` / `no`. `off` restores the pre-0.7.4 behaviour: **unsafe**, any $0 call then passes as a micro-payment |
 | `LEEWAY_REQUIRE_APPROVAL` | `true` | Ask for approval on every non-micro spend |
+| `LEEWAY_POLICY_FILE` | (empty) | [Policy as code](docs/POLICY.md): a `leeway.policy.json` of named rules applied last, which can only park or refuse more (never loosen). Environment only (`config.env` cannot set it); a missing or invalid file stops the server. Check it with `leeway-mcp policy check` |
 | `LEEWAY_EXECUTION_CHAINS` | `base-sepolia` | Chains where the agent may sign; mainnet is opt-in |
 | `LEEWAY_EXECUTION` | `on` | `off` disables every signing tool (`false`, `0`, `no` also, since 0.7.4) |
 | `LEEWAY_AGENT_KEY` / `LEEWAY_AGENT_KEY_FILE` | `~/.leeway-mcp/agent-key.json` | Agent key, or where it is stored |

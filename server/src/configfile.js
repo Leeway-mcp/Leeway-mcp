@@ -10,6 +10,7 @@
 //     EQ_MARKET_HOURS_ONLY can only be turned on, EXECUTION only off; execution chains and the contract
 //     allowlist are intersected with the environment (or default), the denylist is a union, counterparty
 //     budgets take the lower value per name; a profile or merchant allowlist (narrowing by nature) fills in
+//   - LEEWAY_POLICY_FILE is environment-only (ignored here, trusted file or not): see ENV_ONLY
 //   - everything else (approval channels, tokens, bind host, webhooks, state and key paths, bundler
 //     URLs, unknown keys) is ignored and reported by `doctor`
 // A TRUSTED file may also widen and set those keys (env still wins). Trusted means, on POSIX only: owned
@@ -67,6 +68,10 @@ const NUM = {
 const OFF_WORDS = ['off', 'false', '0', 'no'];
 const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true' };
 const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST']; // unset = widest, so any value narrows
+// Environment only, even in a trusted file: ignored (and reported by doctor). LEEWAY_POLICY_FILE names the policy file
+// (policyfile.js); it can only tighten anyway, but which reviewed file is in force is the owner's call, made in the
+// client config env, never something a writable file can point elsewhere or switch off.
+export const ENV_ONLY = { LEEWAY_POLICY_FILE: 'the policy file path is env-only: set it in the MCP client config env' };
 const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
 
 const isSet = (env, k) => env[k] != null && String(env[k]).trim() !== '';
@@ -134,6 +139,7 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
   for (const g of KEY_GROUPS) if (g.some((k) => isSet(env, k))) for (const k of g) if (k in values) { grouped.add(k); st.overridden.push(k); }
   for (const k of keys) {
     if (grouped.has(k)) continue;
+    if (ENV_ONLY[k]) { ignore(k, ENV_ONLY[k]); continue; }
     const fv = String(values[k]).trim();
     const how = isSet(env, k) ? 'tightened' : 'applied';
     if (trusted) { if (isSet(env, k)) st.overridden.push(k); else set(k, fv); continue; }
@@ -208,7 +214,7 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
 }
 
 /** Reads the config file with the checks above. @returns {{exists, text, trusted, mode, errors, warnings}} */
-export function readConfigFile(file, { platform = process.platform, home = os.homedir() } = {}) {
+export function readConfigFile(file, { platform = process.platform, home = os.homedir(), what = 'config file' } = {}) {
   const r = { exists: false, text: null, trusted: false, mode: null, errors: [], warnings: [] };
   if (platform === 'win32') {
     let lst;
@@ -244,7 +250,7 @@ export function readConfigFile(file, { platform = process.platform, home = os.ho
     else if (st.size > MAX_CONFIG_BYTES) r.errors.push(`${file} is larger than 64 KB`);
     if (r.errors.length) return r;
     const dir = path.dirname(path.resolve(file));
-    if (fs.statSync(dir).mode & 0o022) { r.errors.push(`${dir}: the directory holding the config file is writable by other users: run chmod 700 on it`); return r; }
+    if (fs.statSync(dir).mode & 0o022) { r.errors.push(`${dir}: the directory holding the ${what} is writable by other users: run chmod 700 on it`); return r; }
     r.trusted = st.uid === 0 && me !== 0 && parentsTrusted(dir);
     const buf = Buffer.alloc(Math.min(st.size, MAX_CONFIG_BYTES) + 1);
     const n = fs.readSync(fd, buf, 0, buf.length, 0);

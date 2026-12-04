@@ -125,7 +125,7 @@ export function createFunding({ cfg, adapter, send, policy, ledgerEntries = () =
      */
     fallbackPolicy(ctx, f, { policy, valueUsd, recipient = '', merchant = '', parties = [], reverted = false }) {
       let p = policy;
-      if (reverted || !p || !((Number(valueUsd) || 0) >= f.amountUsd)) p = ctx.evaluate({ valueUsd: f.amountUsd, recipient, merchant, grants: false, parties });
+      if (reverted || !p || !((Number(valueUsd) || 0) >= f.amountUsd)) p = ctx.evaluate({ valueUsd: f.amountUsd, recipient, merchant, grants: false, parties, ...(policy?.action && { action: policy.action }) }); // the same action: policy-file rules still match
       const v = Math.max(Number(valueUsd) || 0, f.amountUsd);
       if (p.decision === 'deny') return { policy: p, valueUsd: v };
       // neither a spend grant nor a budget session covers an uncovered on-chain spend: a human decides

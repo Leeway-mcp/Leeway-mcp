@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "description": "Trading agent with Parity Guard: swaps on Base only, tight slippage, tokenized stocks only while the US market is open. Parity Guard (premium band), market hours and the per-ticker caps stay on through the LEEWAY_EQ_* settings; these rules only add to them.",
+  "rules": [
+    {
+      "name": "swaps-only",
+      "description": "The agent trades; it does not send funds, pay paywalls or call arbitrary contracts",
+      "when": { "action": ["transfer", "contract_call", "x402"] },
+      "effect": "deny"
+    },
+    {
+      "name": "base-only",
+      "when": { "action": "swap", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "sepolia"] },
+      "effect": "deny"
+    },
+    {
+      "name": "max-slippage",
+      "description": "Slippage above 1% is refused: a wide band is how a sandwich attack gets paid",
+      "when": { "action": "swap", "slippage_bps": { "min": 101 } },
+      "effect": "deny"
+    },
+    {
+      "name": "slippage-review",
+      "description": "Between 0.5% and 1% the owner looks first",
+      "when": { "action": "swap", "slippage_bps": { "min": 51, "max": 100 } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "trade-size",
+      "description": "Per-trade and daily trading budget, tighter than the environment limits",
+      "when": { "action": "swap" },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 50, "daily_usd": 200, "over": "needs_approval" }
+    },
+    {
+      "name": "stocks-outside-us-session",
+      "description": "Tokenized stocks trade only between 13:00 and 21:00 UTC (the NYSE session plus margin); Parity Guard has no live reference price outside it",
+      "when": { "action": "swap", "asset": ["tslax", "aaplx", "nvdax", "spyx", "tslaon", "aaplon", "nvdaon"], "utc_hours": { "from": 21, "to": 13 } },
+      "effect": "deny"
+    },
+    {
+      "name": "no-weekend-stocks",
+      "when": { "action": "swap", "asset": ["tslax", "aaplx", "nvdax", "spyx", "tslaon", "aaplon", "nvdaon"], "days": ["sat", "sun"] },
+      "effect": "deny"
+    }
+  ]
+}

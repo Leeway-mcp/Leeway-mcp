@@ -5,7 +5,8 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import * as ledger from './policy.js';
-import { policy, report, verifyLedger } from './policy.js';
+import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
+import { describeRule } from './policyfile.js';
 import { listApprovals, approvalsFile } from './approvals.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { CHAINS, CHAIN_NAMES, rpc } from './data.js';
@@ -109,7 +110,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const limits = { LEEWAY_DAILY_LIMIT_USD: p.dailyLimitUsd, LEEWAY_PER_TX_LIMIT_USD: p.perTxLimitUsd, LEEWAY_HARD_CAP_USD: p.hardCapUsd, LEEWAY_MICRO_ALLOWANCE_USD: p.microAllowanceUsd, LEEWAY_MAX_TX_PER_HOUR: p.maxTxPerHour, LEEWAY_MAX_MICRO_PER_HOUR: p.maxMicroPerHour };
   // invalid numeric settings (config.js): the server refuses to start with them
   const broken = [...new Set([...Object.keys(limits).filter((k) => !(limits[k] >= 0)), ...configErrors.map((e) => e.split('=')[0]).filter((k) => k in limits)])];
-  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits) && !tp.errors.includes(x) && !(cf?.errors || []).includes(x) && !ownerKeyError(x))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
+  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits) && !tp.errors.includes(x) && !(cf?.errors || []).includes(x) && !activePolicyFile().errors.includes(x) && !ownerKeyError(x))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
   if (broken.length) bad('policy limits', `not a valid non-negative number: ${broken.join(', ')} (the server refuses to start)`, `set ${broken[0]} to a number, or unset it for the default`);
   else {
     ok('policy limits', `daily ${usd(p.dailyLimitUsd)} · per-tx ${usd(p.perTxLimitUsd)} · hard cap ${usd(p.hardCapUsd)} · micro ${usd(p.microAllowanceUsd)}`);
@@ -126,6 +127,20 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else warn('contract calls', `strict mode OFF (LEEWAY_STRICT_CONTRACT_CALLS=${env.LEEWAY_STRICT_CONTRACT_CALLS}): any $0 contract call passes as a micro-payment${contracts.length ? ` · allowlist: ${contracts.join(', ')}` : ''}`, 'unset LEEWAY_STRICT_CONTRACT_CALLS and list the contracts your agent needs in LEEWAY_CONTRACT_ALLOWLIST');
   if (p.requireApproval) ok('approval rule', 'every non-micro spend asks you first');
   else warn('approval rule', 'off: non-micro spends within limits pass without you (LEEWAY_REQUIRE_APPROVAL=false)', 'unset LEEWAY_REQUIRE_APPROVAL to approve every non-micro spend');
+
+  // policy as code (LEEWAY_POLICY_FILE): only ever restricts
+  const pf = activePolicyFile();
+  if (!pf.file) ok('policy file', 'none (LEEWAY_POLICY_FILE): environment limits only');
+  else if (pf.errors.length) bad('policy file', `${pf.file}: not loaded (the server refuses to start)`, `${pf.errors[0]}${pf.errors.length > 1 ? ` (+${pf.errors.length - 1} more: run \`leeway-mcp policy check\`)` : ''}`);
+  else {
+    const d = pf.doc;
+    const effects = {};
+    for (const r of d.rules) effects[r.effect] = (effects[r.effect] ?? 0) + 1;
+    ok('policy file', `${pf.file} · ${d.rules.length} rule${d.rules.length === 1 ? '' : 's'}${d.rules.length ? ` (${Object.entries(effects).map(([k, v]) => `${v} ${k}`).join(', ')})` : ''} · sha256 ${d.sha256.slice(0, 16)}… · can only restrict`);
+    for (const r of d.rules.slice(0, 5)) ok('  rule', describeRule(r));
+    if (d.rules.length > 5) ok('  rules', `… ${d.rules.length - 5} more: \`leeway-mcp policy check\``);
+    for (const w of pf.warnings) warn('policy file', w, 'see docs/POLICY.md');
+  }
 
   // execution
   const unknown = list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => !CHAINS[c]);

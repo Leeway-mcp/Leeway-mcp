@@ -2,7 +2,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, ledgerRewind, policy } from './policy.js';
+import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty } from './policy.js';
+import { ACTIONS, methodSelector } from './policyfile.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOnchainPermission } from './execute.js';
@@ -181,6 +182,45 @@ export function createServer({ tools = activeTools.tools } = {}) {
       } catch { reputationUnavailable = true; } // reputation service down: unknown, so a human decides
     }
     return { ...evaluate({ valueUsd: value_usd, recipient, merchant, flagged, reputationUnavailable }), recipient_flags: flags, ...(recipient && { reputation: reputationUnavailable ? 'unavailable' : 'checked' }) };
+  }));
+
+  server.registerTool('policy_explain', {
+    title: 'Explain a policy decision (with the policy file rule trace)',
+    description: 'Dry-runs a proposed action through the whole policy: the environment limits (daily, per-transaction, hard cap, lists, budgets, velocity, grants, sessions) and then the owner policy file (LEEWAY_POLICY_FILE), which can only add restrictions. Returns the decision (allow, needs_approval, deny) with reasons, the decision before the policy file, and the rule trace: every rule, whether it matched, which condition did not, and per-rule budgets used today. Give as much as you know (chain, asset, contract, method, slippage): a rule condition on a field you leave out does not match here, while execution always fills it in. Does not check reputation, simulate, sign or record anything.',
+    inputSchema: {
+      action: z.enum(ACTIONS).describe('transfer (native or ERC-20 transfer), contract_call, revoke, swap or x402'),
+      value_usd: z.number().nonnegative().max(1e9).describe('USD value of the proposed action'),
+      chain: z.enum(data.CHAIN_NAMES).optional(),
+      counterparty: z.string().max(300).optional().describe('Merchant host, recipient 0x address, or "kyberswap" for swaps (the default for action swap)'),
+      url: z.string().url().optional().describe('x402 only: the paid URL (decides the merchant host)'),
+      asset: z.array(z.string().min(1).max(64)).max(16).optional().describe('Assets the action moves: symbols (USDC, ETH), "native" or token addresses'),
+      contract: Address.optional().describe('Contract called (contract_call, revoke)'),
+      method: z.string().max(200).optional().describe('4-byte selector (0xa9059cbb) or function signature (transfer(address,uint256))'),
+      slippage_bps: z.number().int().min(0).max(10000).optional().describe('Swap slippage in basis points'),
+      parties: z.array(Address).max(16).optional().describe('Other addresses that receive value (pay-to, token recipients, spenders)'),
+    },
+    annotations: { readOnlyHint: true },
+  }, safe(({ action, value_usd, chain, counterparty, url, asset, contract, method, slippage_bps, parties = [] }) => {
+    let sel;
+    if (method != null) { sel = methodSelector(method); if (!sel) throw new Error(`method "${method}" is not a 4-byte selector or a function signature`); }
+    let who = counterparty ?? (action === 'swap' ? 'kyberswap' : '');
+    if (url) { if (action !== 'x402') throw new Error('url is for action x402 only'); who = normCounterparty(new URL(url).host); }
+    const addr = /^0x[0-9a-fA-F]{40}$/.test(String(who));
+    const act = { type: action, chain, assets: asset, contract, method: sel, slippageBps: slippage_bps };
+    const args = { valueUsd: value_usd, ...(addr ? { recipient: who } : { merchant: who }), parties, action: act, ...(action === 'x402' && { x402: true }), trace: true };
+    const full = evaluate(args);
+    const env = evaluate({ ...args, policyDoc: null });
+    const pf = activePolicyFile();
+    const { policy_file: info, ...decision } = full;
+    return {
+      ...decision,
+      environment_decision: { decision: env.decision, reasons: env.reasons },
+      policy_file: pf.doc
+        ? { file: pf.file, version: pf.doc.version, ...(pf.doc.description && { description: pf.doc.description }), sha256: pf.doc.sha256, rules: pf.doc.rules.length, matched: info?.matched ?? [], tightened: env.decision !== full.decision }
+        : { file: null, note: 'no policy file (LEEWAY_POLICY_FILE is unset): only the environment limits apply' },
+      rule_trace: info?.trace ?? [],
+      note: 'Dry run: reputation is not checked and nothing is simulated, signed or recorded; for x402, budget sessions are not considered (x402_quote shows whether one covers a price). Execution runs the same policy on the simulated action.',
+    };
   }));
 
   server.registerTool('x402_quote', {

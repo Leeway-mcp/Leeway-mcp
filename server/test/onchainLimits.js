@@ -220,15 +220,17 @@ async function serverView(extra) {
     return { tools: Object.fromEntries(tools.map((t) => [t.name, JSON.stringify(t)])), out };
   } finally { await c.close(); }
 }
+// tools registered with the flag off (the two on-chain limit tools come on top with the flag on)
+const BASE_TOOLS = 27;
 try {
   const unset = await serverView({ LEEWAY_ONCHAIN_LIMITS: undefined });
   const off = await serverView({ LEEWAY_ONCHAIN_LIMITS: 'off' });
   const on = await serverView({ LEEWAY_ONCHAIN_LIMITS: 'spend-permissions', LEEWAY_SP_ACCOUNT: ok.account });
   const names = (v) => Object.keys(v.tools).sort();
-  check('flag off: 26 tools', names(off).length === 26 && names(unset).join() === names(off).join(), `${names(off).length} tools`);
+  check(`flag off: ${BASE_TOOLS} tools`, names(off).length === BASE_TOOLS && names(unset).join() === names(off).join(), `${names(off).length} tools`);
   check('flag off = flag unset: identical tool definitions and outputs', JSON.stringify(unset) === JSON.stringify(off));
-  check('flag on: exactly two more tools (onchain_limits, revoke_onchain_permission)', names(on).filter((n) => !off.tools[n]).join() === 'onchain_limits,revoke_onchain_permission' && names(on).length === 28, names(on).filter((n) => !off.tools[n]).join());
-  check('flag on: the 25 existing tool definitions are unchanged', names(off).every((n) => on.tools[n] === off.tools[n]));
+  check('flag on: exactly two more tools (onchain_limits, revoke_onchain_permission)', names(on).filter((n) => !off.tools[n]).join() === 'onchain_limits,revoke_onchain_permission' && names(on).length === BASE_TOOLS + 2, names(on).filter((n) => !off.tools[n]).join());
+  check(`flag on: the ${BASE_TOOLS} existing tool definitions are unchanged`, names(off).every((n) => on.tools[n] === off.tools[n]));
   check('flag on: outputs of the read tools are unchanged', JSON.stringify(on.out) === JSON.stringify(off.out), Object.keys(off.out).filter((k) => on.out[k] !== off.out[k]).join());
 } catch (err) { check('flag: MCP server starts with and without the flag', false, err.message); }
 

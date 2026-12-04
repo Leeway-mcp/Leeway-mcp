@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "description": "Conservative starter policy: small budgets, nothing large or off-hours without the owner, nothing on chains you did not plan for. Layer it over the defaults; it can only restrict.",
+  "rules": [
+    {
+      "name": "base-and-testnets-only",
+      "description": "Anything on a chain other than Base or the testnets is refused outright",
+      "when": { "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood"] },
+      "effect": "deny"
+    },
+    {
+      "name": "no-large-spends",
+      "description": "Nothing above $100 in one action, whoever approves",
+      "when": { "usd": { "min": 100.01 } },
+      "effect": "deny"
+    },
+    {
+      "name": "overall-budget",
+      "description": "Tighter than the defaults: $10 per action and $25 per UTC day, then the owner decides",
+      "effect": "allow",
+      "budget": { "per_tx_usd": 10, "daily_usd": 25, "over": "needs_approval" }
+    },
+    {
+      "name": "contract-calls-ask",
+      "description": "Every contract call other than a revoke asks the owner, whatever its value",
+      "when": { "action": "contract_call" },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "quiet-hours",
+      "description": "Between 22:00 and 07:00 UTC nobody is watching: park everything that moves value",
+      "when": { "utc_hours": { "from": 22, "to": 7 }, "usd": { "min": 0.01 } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "weekends",
+      "description": "Weekend spends of $1 or more wait for the owner",
+      "when": { "days": ["sat", "sun"], "usd": { "min": 1 } },
+      "effect": "needs_approval"
+    }
+  ]
+}
