@@ -8,8 +8,8 @@ import { findTokenized, equityGuard } from './equities.js';
 import { createApproval, consume } from './approvals.js';
 import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled } from './notify.js';
-import { record, reserveSpend, releaseClaim, normCounterparty, sessionHostOf } from './policy.js';
-import { CHAINS } from './data.js';
+import { record, reserveSpend, releaseClaim, normCounterparty, sessionHostOf, policy as limits } from './policy.js';
+import { CHAINS, X402_USDC } from './data.js';
 import { contractCallCheck } from './contracts.js';
 import { randomBytes } from 'node:crypto';
 import { isAddress, getAddress } from 'viem';
@@ -211,9 +211,20 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
 }
 
 /* ---------------- x402 ---------------- */
-// Payment networks we can settle on (EIP-3009 USDC); execution must also be enabled for the chain.
-const X402_NETWORKS = { base: 'base', 'eip155:8453': 'base', 'base-sepolia': 'base-sepolia', 'eip155:84532': 'base-sepolia' };
-const USDC = { base: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'base-sepolia': '0x036cbd53842c5426634e7929541ec2318f3dcf7e' };
+// Payment networks: Circle USDC pinned per chain in data.js (X402_USDC). x402 v2 names networks in CAIP-2 form
+// (eip155:<chainId>, decimal, no leading zero); the x402 v1 legacy names are accepted too. Execution must also be
+// enabled for the chain (mainnets only with LEEWAY_EXECUTION_CHAINS).
+const X402_LEGACY = ['base', 'base-sepolia', 'polygon', 'polygon-amoy', 'ethereum', 'sepolia', 'avalanche'];
+const X402_NETWORKS = Object.freeze(Object.fromEntries([
+  ...Object.keys(X402_USDC).map((c) => [`eip155:${CHAINS[c].id}`, c]),
+  ...X402_LEGACY.map((c) => [c, c]),
+]));
+/** The Leeway chain an x402 network id names (CAIP-2 or legacy), or null. */
+export const x402Chain = (network) => (typeof network === 'string' && Object.hasOwn(X402_NETWORKS, network) ? X402_NETWORKS[network] : null);
+// upto (x402 v2, EVM): Permit2 permitWitnessTransferFrom to the x402UptoPermit2Proxy. Both pinned; the proxy is
+// deployed with CREATE2 at the same address on every chain (code checked on chain for every pinned network, 2026-12-04).
+const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
+const UPTO_PROXY = '0x4020A4f3b7b90ccA423B9fabCc0CE57C6C240002';
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64');
 const unb64 = (s) => { try { return JSON.parse(Buffer.from(s, 'base64').toString('utf8')); } catch { return null; } };
 const ERC20_META = [
@@ -221,6 +232,19 @@ const ERC20_META = [
   { type: 'function', name: 'version', stateMutability: 'view', inputs: [], outputs: [{ type: 'string' }] },
   { type: 'function', name: 'decimals', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
 ];
+const ERC20_PERMIT2 = [
+  { type: 'function', name: 'allowance', stateMutability: 'view', inputs: [{ type: 'address' }, { type: 'address' }], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'nonces', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'uint256' }] },
+];
+const UPTO_TYPES = {
+  PermitWitnessTransferFrom: [{ name: 'permitted', type: 'TokenPermissions' }, { name: 'spender', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }, { name: 'witness', type: 'Witness' }],
+  TokenPermissions: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint256' }],
+  Witness: [{ name: 'to', type: 'address' }, { name: 'facilitator', type: 'address' }, { name: 'validAfter', type: 'uint256' }],
+};
+const PERMIT_TYPES = { Permit: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] };
+const EIP2612_EXT = 'eip2612GasSponsoring';
+// batch-settlement is refused, not merely unsupported (THREAT_MODEL.md, x402 section)
+export const BATCH_REFUSAL = 'scheme "batch-settlement" is refused: it starts with an escrow deposit into a payment channel sized by the merchant (minDeposit), which leaves the wallet before any service and is drawn down later by cumulative vouchers, while the unspent part comes back only through a merchant refund or a timed withdrawal. Per-payment limits, budget sessions and grants could not bound what leaves the wallet per request, so Leeway pays only "exact" and "upto" (one bounded authorization per request)';
 
 /**
  * Payment requirements of a 402 response, shared by x402_quote and x402_pay. x402 v2 sends them
@@ -254,11 +278,44 @@ export function redirectProblem(url, res) {
   if (res.redirected || (got && (got.host !== want.host || got.protocol !== want.protocol))) return `merchant response came from ${res.url || 'another location'}, not ${want.origin}: redirects are not followed; call again with the final URL`;
   return null;
 }
-const settleable = (o) => o?.scheme === 'exact' && X402_NETWORKS[o.network] && lc(o.asset) === USDC[X402_NETWORKS[o.network]];
-// a pay_to that is not a valid address (wrong length, bad EIP-55 checksum) can never be paid
-const supportedOption = (o) => Boolean(settleable(o) && isAddress(String(o.payTo ?? '')));
-const atomicAmount = (o) => o.amount ?? o.maxAmountRequired; // v2: amount, v1: maxAmountRequired
-
+const atomicAmount = (o) => o.amount ?? o.maxAmountRequired; // v2: amount (upto: the maximum), v1: maxAmountRequired
+const atomicOf = (o) => (/^\d+$/.test(String(atomicAmount(o) ?? '')) ? BigInt(atomicAmount(o)) : null);
+const pinOf = (o) => X402_USDC[x402Chain(o?.network)] ?? null;
+const usdOf = (o) => Number(atomicOf(o)) / 10 ** pinOf(o).decimals;
+// pinned USDC on a known network, in a scheme Leeway signs
+const settleable = (o) => Boolean(o && typeof o === 'object' && (o.scheme === 'exact' || o.scheme === 'upto') && pinOf(o) && lc(o.asset) === pinOf(o).address);
+/**
+ * Why a settleable option still cannot be paid, or null. Shared by x402_quote and x402_pay, so the option quote
+ * prices is the option pay settles. upto: the amount is the authorised MAXIMUM, and the maximum is what is charged.
+ */
+function optionProblem(o, version) {
+  const pin = pinOf(o);
+  // a pay_to that is not a valid address (wrong length, bad EIP-55 checksum) can never be paid
+  if (!isAddress(String(o.payTo ?? ''))) return `the merchant's pay_to address is not a valid address (wrong length or bad checksum): ${String(o.payTo)}`;
+  const atomic = atomicOf(o);
+  if (o.scheme === 'upto') {
+    if (version !== 2) return 'scheme "upto" is defined for x402 v2 only (PAYMENT-REQUIRED header); this 402 is x402 v1';
+    if (atomic == null || atomic === 0n) return 'the "upto" option names no maximum amount (amount must be a positive whole number of atomic units): an unbounded authorization is never signed';
+    if (usdOf(o) > limits.hardCapUsd) return `the "upto" maximum $${usdOf(o)} is above the hard cap of $${limits.hardCapUsd}: refused`;
+    if (!isAddress(String(o.extra?.facilitatorAddress ?? ''))) return 'the "upto" option has no valid extra.facilitatorAddress (the facilitator the Permit2 witness binds)';
+  } else {
+    if (atomic == null) return 'the option names no amount';
+    if (o.extra?.assetTransferMethod != null && o.extra.assetTransferMethod !== 'eip3009') return `"exact" with assetTransferMethod "${o.extra.assetTransferMethod}" is not supported: USDC is paid with EIP-3009 only`;
+  }
+  // the merchant's view of the EIP-712 domain, when it states one, must be the pinned domain
+  if (o.extra?.name != null && String(o.extra.name) !== pin.name) return `EIP-712 domain name "${o.extra.name}" does not match the pinned USDC domain name "${pin.name}" on ${x402Chain(o.network)}: refused`;
+  if (o.extra?.version != null && String(o.extra.version) !== pin.version) return `EIP-712 domain version "${o.extra.version}" does not match the pinned USDC domain version "${pin.version}" on ${x402Chain(o.network)}: refused`;
+  return null;
+}
+const supportedOption = (version) => (o) => settleable(o) && !optionProblem(o, version);
+// why no option of a 402 can be paid: the problems of the settleable ones, else what Leeway pays
+function noOptionReason(req, version) {
+  const accepts = req.accepts.filter((o) => o && typeof o === 'object');
+  const problems = accepts.filter(settleable).map((o) => `${o.scheme}/${o.network}: ${optionProblem(o, version)}`);
+  if (problems.length) return problems.join('; ');
+  if (accepts.some((o) => o.scheme === 'batch-settlement')) return BATCH_REFUSAL;
+  return `no supported payment option (need scheme "exact" or "upto", Circle USDC at its pinned address on ${Object.keys(X402_USDC).join(', ')}; network as eip155:<chainId> or a legacy name); offered: ${accepts.map((o) => `${o.scheme}/${o.network}`).join(', ')}`;
+}
 
 /** x402_quote: request a URL and, if it answers 402, list its payment options and the policy decision. Never pays. */
 export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
@@ -268,24 +325,31 @@ export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
   if (res.status !== 402) return { url, status: res.status, paywalled: false };
   const req = await readPaymentRequired(res);
   if (!req) return { url, status: 402, paywalled: true, x402_version: null, options: [], policy: null, error: 'the 402 response carried no readable payment requirements (neither a PAYMENT-REQUIRED header nor a JSON body with accepts)' };
+  const version = req.x402Version === 2 ? 2 : 1;
   const options = req.accepts.filter((a) => a && typeof a === 'object').map((a) => {
     const raw = atomicAmount(a);
     const atomic = /^\d+$/.test(String(raw ?? '')) ? String(raw) : null;
-    // only USDC on a network x402_pay settles on is priced (6 decimals); other assets are listed unpriced
-    const payable = Boolean(supportedOption(a));
-    return { scheme: a.scheme, network: a.network, asset: a.asset, pay_to: a.payTo, amount_atomic: atomic, amount_usd: payable && atomic ? Number(atomic) / 1e6 : null, payable, description: a.description ?? req.resource?.description };
+    // only an option x402_pay can settle (pinned USDC on a supported network, no problem) is priced; others are listed unpriced
+    const problem = settleable(a) ? optionProblem(a, version) : a.scheme === 'batch-settlement' ? BATCH_REFUSAL : null;
+    const priced = settleable(a) && !problem;
+    return {
+      scheme: a.scheme, network: a.network, chain: x402Chain(a.network), asset: a.asset, pay_to: a.payTo, amount_atomic: atomic, amount_usd: priced ? usdOf(a) : null,
+      ...(a.scheme === 'upto' && { amount_is: 'maximum', charged_usd: priced ? usdOf(a) : null }),
+      payable: priced, ...(problem && { problem }), description: a.description ?? req.resource?.description,
+    };
   });
   // the option x402_pay would settle (the first supported one, not the cheapest), with its pay-to as a party, so
-  // the verdict matches what pay decides (denylist included), except for the pay-to's reputation, which only pay reads
-  const settle = req.accepts.find(supportedOption);
-  const atomic = settle && /^\d+$/.test(String(atomicAmount(settle) ?? '')) ? String(atomicAmount(settle)) : null;
+  // the verdict matches what pay decides (denylist included), except for the pay-to's reputation, which only pay
+  // reads. upto: decided and charged at the maximum, exactly like pay.
+  const settle = req.accepts.find(supportedOption(version));
   const merchant = normCounterparty(new URL(url).host);
-  const policy = atomic ? ctx.evaluate({ valueUsd: Number(atomic) / 1e6, merchant, parties: [settle.payTo], x402: true, x402Host: sessionHostOf(url) || '' }) : null;
+  const decision = settle ? ctx.evaluate({ valueUsd: usdOf(settle), merchant, parties: [settle.payTo], x402: true, x402Host: sessionHostOf(url) || '' }) : null;
   return {
     url, status: 402, paywalled: true, x402_version: req.x402Version, options,
-    ...(atomic && { settles: { network: settle.network, pay_to: settle.payTo, amount_usd: Number(atomic) / 1e6 } }),
-    policy,
-    ...(policy && { policy_note: 'decided for the option x402_pay settles, without the pay-to reputation check that x402_pay runs before paying' }),
+    ...(settle && { settles: { scheme: settle.scheme, network: settle.network, chain: x402Chain(settle.network), pay_to: settle.payTo, amount_usd: usdOf(settle), charged_usd: usdOf(settle), ...(settle.scheme === 'upto' && { note: 'upto: the merchant may settle less, but limits, sessions, grants and the ledger are charged the full maximum' }) } }),
+    ...(!settle && options.length && { reason: noOptionReason(req, version) }),
+    policy: decision,
+    ...(decision && { policy_note: 'decided for the option x402_pay settles, without the pay-to reputation check that x402_pay runs before paying' }),
   };
 }
 
@@ -298,18 +362,36 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   const req = await readPaymentRequired(first);
   if (!req?.accepts?.length) return { status: 'blocked', reason: '402 response had no payment requirements' };
   const version = req.x402Version === 2 ? 2 : 1;
-  const option = req.accepts.find(supportedOption);
-  if (!option && req.accepts.some(settleable)) return { status: 'blocked', reason: `the merchant's pay_to address is not a valid address (wrong length or bad checksum): ${req.accepts.filter(settleable).map((o) => String(o.payTo)).join(', ')}` };
-  if (!option) return { status: 'blocked', reason: `no supported payment option (need scheme "exact", USDC on Base or Base Sepolia); offered: ${req.accepts.map((o) => `${o.scheme}/${o.network}`).join(', ')}` };
-  const chain = X402_NETWORKS[option.network];
+  const option = req.accepts.find(supportedOption(version));
+  if (!option) return { status: 'blocked', reason: noOptionReason(req, version) };
+  const upto = option.scheme === 'upto';
+  const chain = x402Chain(option.network);
+  const pin = X402_USDC[chain];
   const account = assertCanExecute(chain);
   const client = publicClient(chain);
-  const [name, ver, decimals] = await Promise.all(ERC20_META.map((f) => client.readContract({ address: option.asset, abi: ERC20_META, functionName: f.name })));
-  const atomic = BigInt(atomicAmount(option));
-  const usd = Number(atomic) / 10 ** Number(decimals);
+  const asset = getAddress(pin.address);
+  // the pinned EIP-712 domain must be what the contract on chain reports (a wrong name or version signs for nothing,
+  // or for a different token behind the same address)
+  const [name, ver, decimals] = await Promise.all(ERC20_META.map((f) => client.readContract({ address: asset, abi: ERC20_META, functionName: f.name })));
+  if (name !== pin.name || String(ver) !== pin.version || Number(decimals) !== pin.decimals) return { status: 'blocked', reason: `USDC on ${chain} reports domain "${name}" version "${ver}" with ${decimals} decimals, not the pinned "${pin.name}" version "${pin.version}" with ${pin.decimals}: refused, nothing signed` };
+  const atomic = atomicOf(option);
+  const usd = usdOf(option); // upto: the authorised maximum, the amount every limit is charged
   const merchant = normCounterparty(new URL(url).host);
   if (/^0x[0-9a-f]{40}$/.test(merchant)) return { status: 'blocked', reason: 'merchant host looks like an address: x402 merchants are identified by their domain' };
-  if (maxUsd != null && usd > maxUsd) return { status: 'blocked', reason: `price $${usd} is above max_usd $${maxUsd}` };
+  if (maxUsd != null && usd > maxUsd) return { status: 'blocked', reason: `${upto ? 'upto maximum' : 'price'} $${usd} is above max_usd $${maxUsd}` };
+  // upto: Permit2 and the pinned proxy must exist on this chain, and Permit2 must be able to move up to the maximum:
+  // either an allowance the wallet already has, or a gasless EIP-2612 permit for exactly the maximum when the
+  // merchant's facilitator offers eip2612GasSponsoring. Leeway never sends a standing approval for x402.
+  let permitNonce = null;
+  if (upto) {
+    const [p2, proxy] = await Promise.all([client.getCode({ address: PERMIT2 }), client.getCode({ address: UPTO_PROXY })]);
+    if (!p2 || p2 === '0x' || !proxy || proxy === '0x') return { status: 'blocked', reason: `Permit2 or the x402 upto proxy (${UPTO_PROXY}) has no code on ${chain}: refused, nothing signed` };
+    const allowance = await client.readContract({ address: asset, abi: ERC20_PERMIT2, functionName: 'allowance', args: [account.address, PERMIT2] });
+    if (allowance < atomic) {
+      if (!req.extensions || typeof req.extensions !== 'object' || !req.extensions[EIP2612_EXT]) return { status: 'blocked', reason: `scheme "upto" pays through Permit2, and Permit2 may not move this wallet's USDC on ${chain} (allowance ${allowance}, maximum ${atomic}); the merchant offers no ${EIP2612_EXT}. Leeway does not send standing approvals for x402: nothing was signed` };
+      permitNonce = await client.readContract({ address: asset, abi: ERC20_PERMIT2, functionName: 'nonces', args: [account.address] });
+    }
+  }
   // the merchant chooses where the money goes: check that address like any other counterparty
   // reputation that cannot be read is unknown, never clean: the payment then needs a human (no grant covers it)
   let flags = [], reputationUnavailable = false;
@@ -320,60 +402,91 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   } catch { reputationUnavailable = true; }
   // budget sessions: only x402 passes the exact merchant host a session can match (null: no session may cover this URL)
   const x402Host = sessionHostOf(url);
-  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402: true, x402Host: x402Host || '' });
-  if (policy.decision === 'deny') return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }) };
-  const params = { kind: 'x402', url, payTo: lc(option.payTo), asset: lc(option.asset), amount: atomic.toString(), network: chain };
-  const g = await gate({ kind: 'x402', params, summary: `Pay $${usd} USDC to ${merchant} for ${url}`, valueUsd: usd, policy, verdict: 'OK', approvalId, details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: [], warnings: [], risk: `x402 on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}` }, grantable: false, sessionHost: x402Host });
+  const decision = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402: true, x402Host: x402Host || '' });
+  if (decision.decision === 'deny') return { status: 'blocked', reason: 'policy denied', policy: decision, ...(flags.length && { pay_to_flags: flags }) };
+  // an approval is bound to the scheme (and, for upto, the facilitator the witness names) as well as the amount
+  const params = { kind: 'x402', url, payTo: lc(option.payTo), asset: lc(option.asset), amount: atomic.toString(), network: chain, ...(upto && { scheme: 'upto', facilitator: lc(option.extra.facilitatorAddress) }) };
+  const what = upto ? `up to $${usd} USDC (upto, charged at the maximum)` : `$${usd} USDC`;
+  const g = await gate({ kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${url}`, valueUsd: usd, policy: decision, verdict: 'OK', approvalId, details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} USDC → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: upto ? ['upto: the merchant decides the final amount, up to this maximum'] : [], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}` }, grantable: false, sessionHost: x402Host });
   if (!g.ok) return g.out;
 
   // Anything that throws before the signed authorization leaves this process spent nothing: release the reservation.
-  let authorization, headers;
+  let headers, validUntil;
   try {
-  // EIP-3009 TransferWithAuthorization, domain read from the token contract itself
-  const now = Math.floor(Date.now() / 1000);
-  authorization = {
-    from: account.address, to: option.payTo, value: atomic.toString(),
-    validAfter: String(now - 30), validBefore: String(now + Math.min(300, Math.max(10, Number(option.maxTimeoutSeconds) || 60))), // never sign a long-lived authorization
-    nonce: '0x' + randomBytes(32).toString('hex'),
-  };
-  // nothing has left this process yet: a signing error gives a reserved session or grant room back
-  const signature = await account.signTypedData({
-    domain: { name, version: ver, chainId: CHAINS[chain].id, verifyingContract: option.asset },
-    types: { TransferWithAuthorization: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' }] },
-    primaryType: 'TransferWithAuthorization',
-    message: { ...authorization, value: atomic, validAfter: BigInt(authorization.validAfter), validBefore: BigInt(authorization.validBefore) },
-  }).catch((e) => { releaseClaim(g.claim); throw e; });
-  const payload = { signature, authorization };
-  headers = version === 2
-    ? { 'PAYMENT-SIGNATURE': b64({ x402Version: 2, resource: req.resource, accepted: option, payload }) }
-    : { 'X-PAYMENT': b64({ x402Version: 1, scheme: 'exact', network: option.network, payload }) };
+    const now = Math.floor(Date.now() / 1000);
+    validUntil = String(now + Math.min(300, Math.max(10, Number(option.maxTimeoutSeconds) || 60))); // never sign a long-lived authorization
+    let payload, extensions;
+    if (!upto) {
+      // EIP-3009 TransferWithAuthorization, pinned domain (checked against the contract above)
+      const authorization = { from: account.address, to: option.payTo, value: atomic.toString(), validAfter: String(now - 30), validBefore: validUntil, nonce: '0x' + randomBytes(32).toString('hex') };
+      const signature = await account.signTypedData({
+        domain: { name: pin.name, version: pin.version, chainId: CHAINS[chain].id, verifyingContract: asset },
+        types: { TransferWithAuthorization: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' }] },
+        primaryType: 'TransferWithAuthorization',
+        message: { ...authorization, value: atomic, validAfter: BigInt(authorization.validAfter), validBefore: BigInt(authorization.validBefore) },
+      });
+      payload = { signature, authorization };
+    } else {
+      // Permit2 witness transfer: at most `atomic` of the pinned USDC, only to pay_to, only through the pinned proxy,
+      // only by the named facilitator, single use (random Permit2 nonce), until validUntil
+      const permit2Authorization = {
+        from: account.address, permitted: { token: asset, amount: atomic.toString() }, spender: UPTO_PROXY,
+        nonce: BigInt('0x' + randomBytes(32).toString('hex')).toString(), deadline: validUntil,
+        witness: { to: getAddress(option.payTo), facilitator: getAddress(option.extra.facilitatorAddress), validAfter: String(now - 30) },
+      };
+      const signature = await account.signTypedData({
+        domain: { name: 'Permit2', chainId: CHAINS[chain].id, verifyingContract: PERMIT2 }, types: UPTO_TYPES, primaryType: 'PermitWitnessTransferFrom',
+        message: { permitted: { token: asset, amount: atomic }, spender: UPTO_PROXY, nonce: BigInt(permit2Authorization.nonce), deadline: BigInt(validUntil), witness: { ...permit2Authorization.witness, validAfter: BigInt(permit2Authorization.witness.validAfter) } },
+      });
+      payload = { signature, permit2Authorization };
+      if (permitNonce != null) {
+        // EIP-2612 permit for Permit2, for exactly the maximum (the proxy requires value == permitted.amount), same deadline
+        const permitSig = await account.signTypedData({
+          domain: { name: pin.name, version: pin.version, chainId: CHAINS[chain].id, verifyingContract: asset }, types: PERMIT_TYPES, primaryType: 'Permit',
+          message: { owner: account.address, spender: PERMIT2, value: atomic, nonce: permitNonce, deadline: BigInt(validUntil) },
+        });
+        extensions = { [EIP2612_EXT]: { info: { from: account.address, asset, spender: PERMIT2, amount: atomic.toString(), nonce: permitNonce.toString(), deadline: validUntil, signature: permitSig, version: '1' } } };
+      }
+    }
+    headers = version === 2
+      ? { 'PAYMENT-SIGNATURE': b64({ x402Version: 2, resource: req.resource, accepted: option, payload, ...(extensions && { extensions }) }) }
+      : { 'X-PAYMENT': b64({ x402Version: 1, scheme: 'exact', network: option.network, payload }) };
   } catch (e) {
     releaseClaim(g.claim);
     return { status: 'failed', reason: broadcastReason(e), note: 'the payment could not be signed; nothing was sent and the reservation was released' };
   }
-  // Once the signed authorization has left this process, the merchant can settle it until validBefore,
-  // whatever it answers. So the spend is recorded whether or not the response looks paid: a merchant
-  // that answers "failed" and settles anyway cannot make payments invisible to the limits.
-  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${note}`.trim(), grant: g.grant, session: g.session, claim: g.claim });
+  // Once the signed authorization has left this process, the merchant can settle it until it expires, whatever it
+  // answers. So the spend is recorded whether or not the response looks paid: a merchant that answers "failed" and
+  // settles anyway cannot make payments invisible to the limits. upto: always recorded at the authorised maximum.
+  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : ''}${merchant} ${note}`.trim(), grant: g.grant, session: g.session, claim: g.claim });
+  const common = { scheme: option.scheme, amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }) };
   let paid;
   // the paid request never follows a redirect: the signed authorization goes to the evaluated host only
   const redirectedPaid = (why) => {
-    spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${authorization.validBefore}`);
-    return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, amount_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }) };
+    spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`);
+    return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, ...common };
   };
   try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
     // redirect: 'error' makes fetch throw on a 3xx: not followed, nothing went to the redirect target
     if (/redirect/i.test(`${e?.message} ${e?.cause?.message ?? ''}`)) return redirectedPaid('merchant redirected the paid request; redirects are not followed');
-    spent(`authorization sent, no response (valid until ${authorization.validBefore})`); throw e;
+    spent(`authorization sent, no response (valid until ${validUntil})`); throw e;
   }
   const movedPaid = redirectProblem(url, paid);
   if (movedPaid) return redirectedPaid(movedPaid);
   const receipt = unb64(paid.headers.get('payment-response') || paid.headers.get('x-payment-response') || '');
   const ok = paid.ok && (receipt ? receipt.success !== false : true);
-  spent(ok ? receipt?.transaction || '' : `unconfirmed: HTTP ${paid.status}, authorization valid until ${authorization.validBefore}`);
+  // upto: the settled amount the merchant reports is information only. It is not provable from here, so the ledger
+  // entry, the session, the grant and the daily budget stay charged at the maximum (no reconciliation entry).
+  let reported = null;
+  if (upto && receipt && /^\d+$/.test(String(receipt.amount ?? ''))) {
+    const s = BigInt(receipt.amount);
+    reported = s <= atomic ? { settled_reported_usd: Number(s) / 10 ** pin.decimals } : { settled_reported_note: `merchant reported ${receipt.amount} atomic units, above the authorised maximum ${atomic}: ignored` };
+  }
+  const info = reported?.settled_reported_usd != null ? ` merchant reports $${reported.settled_reported_usd} settled (information only, charged at the $${usd} maximum)` : '';
+  spent(ok ? `${upto ? `max $${usd}` : ''}${info} ${receipt?.transaction || ''}`.trim() : `unconfirmed: HTTP ${paid.status}, authorization valid until ${validUntil}`);
   return {
-    status: ok ? 'paid' : 'payment_failed', http_status: paid.status, amount_usd: usd, network: chain, pay_to: option.payTo,
-    receipt, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), content_type: paid.headers.get('content-type'), body: (await paid.text()).slice(0, 4000),
+    status: ok ? 'paid' : 'payment_failed', http_status: paid.status, ...common, ...(reported ?? {}),
+    receipt, content_type: paid.headers.get('content-type'), body: (await paid.text()).slice(0, 4000),
   };
 }
 export { NATIVE };

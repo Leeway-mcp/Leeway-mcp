@@ -25,7 +25,7 @@
 // is sent to it automatically. LEEWAY_STRICT_CONTRACT_CALLS=off restores the pre-0.7.4 behaviour: unsafe.
 import { TOKENS, isRevokeCall, accountWalk, rpcFailure } from './onchain.js';
 import { TOKENIZED } from './equities.js';
-import { CHAINS } from './data.js';
+import { CHAINS, X402_USDC } from './data.js';
 import { configErrors, parseContractAllowlist, formatAllowEntry } from './config.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -117,11 +117,10 @@ async function allowlistedCheck(chain, t, d, entry, { from, rpc }) {
 }
 
 // Tokens whose plain transfer() is a known quantity: the curated list, verified tokenized stocks, x402 USDC.
-const X402_USDC = { base: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'base-sepolia': '0x036cbd53842c5426634e7929541ec2318f3dcf7e' };
 export function knownToken(chain, address) {
   const a = lc(address);
   if (Object.values(TOKENS[chain] || {}).some(([t]) => lc(t) === a)) return true;
-  if (X402_USDC[chain] === a) return true;
+  if (X402_USDC[chain]?.address === a) return true;
   return Object.values(TOKENIZED).some((list) => list.some((t) => lc(t.chains[chain]) === a));
 }
 const isPlainTransfer = (data) => /^0xa9059cbb0{24}[0-9a-f]{40}[0-9a-f]{64}$/.test(lc(data));

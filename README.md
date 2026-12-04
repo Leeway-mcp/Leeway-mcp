@@ -170,6 +170,17 @@ node server/src/index.js revoke-grant G3F9A1C
 
 Grants only lift approval prompts (per-tx limit, daily budget, owner approval, counterparty budget). They never override a deny (hard cap, denylist, flagged counterparty, allowlist miss), never waive a velocity limit and never cover tokenized-stock buys. x402 approvals offer a budget session instead of a grant (below); a grant for a host covers an x402 payment only over https, on the default port, without credentials in the URL. Swap grants made before 0.7.1 (plain `kyberswap`, every swap) no longer cover anything: they show as `unscoped` until they expire.
 
+### x402 payments
+
+`x402_quote` lists the payment options of an HTTP 402 resource; `x402_pay` pays one within policy. Both read x402 v1 (JSON body) and v2 (`PAYMENT-REQUIRED` header) and pick the same option, so the quoted price and policy decision are the ones the payment gets.
+
+- **Assets.** Only Circle's native USDC, at an address pinned per chain: Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets. Every address was checked against [Circle's list](https://developers.circle.com/stablecoins/usdc-contract-addresses) and on chain (code, `name`, `symbol`, `decimals`, `version`, `DOMAIN_SEPARATOR`, the EIP-3009 typehash). Before signing, the token's EIP-712 domain read from the chain must equal the pinned name and version, and a merchant that states another domain (`extra.name` / `extra.version`) is refused. Any other asset (bridged USDC.e, look-alikes, the right address on the wrong chain) is listed unpriced and never paid.
+- **Networks.** CAIP-2 ids (`eip155:137`, `eip155:80002`, `eip155:8453`, ...) and the x402 v1 names (`polygon`, `polygon-amoy`, `base`, ...). Signing on a chain still needs it in `LEEWAY_EXECUTION_CHAINS`; mainnets are never enabled by default.
+- **`exact`.** An EIP-3009 `transferWithAuthorization` for the exact price, valid for at most 300 seconds, random nonce.
+- **`upto`** (x402 v2). The merchant names a maximum and settles what the request used. Leeway signs a Permit2 witness transfer for at most that maximum, only to `payTo`, only through the pinned x402 upto proxy (`0x4020A4f3b7b90ccA423B9fabCc0CE57C6C240002`), only by the facilitator the merchant names, single use, for at most 300 seconds. If Permit2 may not already move the wallet's USDC, Leeway signs a gasless EIP-2612 permit for exactly the maximum when the facilitator offers `eip2612GasSponsoring`, and otherwise refuses: it never sends a standing approval for x402. **Policy, limits, sessions, grants and the ledger are always charged the maximum**, never the expected amount. The amount the merchant reports as settled is shown (`settled_reported_usd`) and noted in the ledger memo as information only; there is no reconciliation that gives budget back. An `upto` with no maximum, a zero maximum or a maximum above the hard cap is refused; one above the per-transaction limit or a session's per-payment cap parks for approval.
+- **`batch-settlement`** is refused. It opens a payment channel with an escrow deposit sized by the merchant, before any service, and draws it down later with cumulative vouchers; the unspent part comes back only through a merchant refund or a timed withdrawal. That cannot be bounded per payment by limits, sessions or grants. When a merchant also offers `exact` or `upto`, that option is paid instead.
+- **Redirects** are never followed (quote, first request and paid request).
+
 ### Budget sessions (x402)
 
 Most x402 payments are cents, and approving each one by hand costs more attention than the payment is worth. A **budget session** closes that approval gap: the owner approves a budget once, and the agent pays covered merchants inside it without a prompt.
@@ -242,7 +253,7 @@ node server/src/index.js session templates                                      
 | `wallet_info` | Agent address (EOA or smart account), enabled chains, balances. Never returns key material |
 | `send_transaction` | Any transfer or call: simulated, policy-checked, approved if needed, then signed |
 | `execute_swap` | Best-route swap; ERC-20 sells use an exact allowance, approve + swap simulated together (atomic in smart mode) |
-| `x402_pay` | Pays an HTTP 402 resource in USDC (x402 v1 and v2, EIP-3009) and returns the content and receipt |
+| `x402_pay` | Pays an HTTP 402 resource in pinned Circle USDC (x402 v1 and v2; `exact` via EIP-3009, `upto` via Permit2 charged at its maximum; Base, Polygon and more, CAIP-2 network ids) and returns the content and receipt |
 | `list_allowances` | Active ERC-20 approvals of the agent wallet (or any owner) with spender risk and a `REVOKE` / `REVIEW` / `OK` verdict per row |
 | `revoke_allowance` | `approve(spender, 0)` through the same simulate, policy and approval gate as `send_transaction` |
 | `approval_status` | Pending, approved, denied or expired |
@@ -250,7 +261,7 @@ node server/src/index.js session templates                                      
 | `list_grants` | Spend grants the owner created: active and recently expired, with scope, spent and remaining USD. Read-only: the agent cannot create or extend a grant |
 </details>
 
-Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia. Data: PublicNode RPC (Robinhood's own public RPC for Robinhood Chain), GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
+Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia, Sepolia and Polygon Amoy (x402 USDC). Data: PublicNode RPC (Robinhood's own public RPC for Robinhood Chain), GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
 
 ## Owner console
 
