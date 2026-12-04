@@ -56,7 +56,7 @@
         },
         {
           "name": "LEEWAY_STRICT_CONTRACT_CALLS",
-          "description": "on (default): calldata to a contract not on LEEWAY_CONTRACT_ALLOWLIST needs a human decision. off restores the pre-0.7.4 behaviour (unsafe)",
+          "description": "on (default; also true/1/yes): calldata to a contract not on LEEWAY_CONTRACT_ALLOWLIST needs a human decision. off (also false/0/no) restores the pre-0.7.4 behaviour (unsafe)",
           "isRequired": false,
           "format": "string",
           "isSecret": false

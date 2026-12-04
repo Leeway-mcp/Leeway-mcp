@@ -621,13 +621,16 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     : [];
   const reputationUnavailable = rep.unavailable.length > 0;
   let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)] });
+  // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
+  const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   if (unpriced && policy.decision === 'allow') {
-    policy = { ...policy, decision: 'needs_approval', reasons: [...policy.reasons, 'outgoing value could not be priced'] };
+    const { grant, coveredReasons, ...rest } = policy;
+    policy = { ...rest, decision: 'needs_approval', reasons: ['outgoing value could not be priced: a human decides (the micro-allowance and grants do not apply to unpriced value)'] };
   }
   // missing reputation data is never read as "not flagged": a human decides (also when ctx.evaluate ignores it)
   if (reputationUnavailable && policy.decision === 'allow') {
     const { grant, coveredReasons, ...rest } = policy;
-    policy = { ...rest, decision: 'needs_approval', reasons: ['counterparty reputation unavailable (reputation service down or rate-limited): treated as unknown, a human must check'] };
+    policy = { ...rest, decision: 'needs_approval', reasons: [...parkReasons(policy), 'counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute'].filter((r, i, a) => a.indexOf(r) === i) };
   }
   if (approving && policy.decision !== 'deny') {
     const { grant, coveredReasons, ...rest } = policy;

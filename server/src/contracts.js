@@ -20,7 +20,7 @@ import { configErrors } from './config.js';
 const lc = (s) => String(s ?? '').toLowerCase();
 const ON = ['on', 'true', '1', 'yes'], OFF = ['off', 'false', '0', 'no'];
 const rawStrict = lc(process.env.LEEWAY_STRICT_CONTRACT_CALLS).trim();
-if (rawStrict && !ON.includes(rawStrict) && !OFF.includes(rawStrict)) configErrors.push(`LEEWAY_STRICT_CONTRACT_CALLS="${process.env.LEEWAY_STRICT_CONTRACT_CALLS}" is invalid: expected on or off`);
+if (rawStrict && !ON.includes(rawStrict) && !OFF.includes(rawStrict)) configErrors.push(`LEEWAY_STRICT_CONTRACT_CALLS="${process.env.LEEWAY_STRICT_CONTRACT_CALLS}" is invalid: expected on or off (also true / 1 / yes, false / 0 / no)`);
 /** True unless the owner explicitly turned strict contract calls off (an invalid value keeps it on). */
 export const strictContractCalls = !OFF.includes(rawStrict);
 

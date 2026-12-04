@@ -174,12 +174,12 @@ Grants only lift approval prompts (per-tx limit, daily budget, owner approval, v
 
 | Tool | What it does |
 |---|---|
-| `get_equity_quote` | US stock reference price plus on-chain prices of verified tokenized versions (xStocks, Ondo Global Markets; Robinhood Chain stock tokens from the next release) |
+| `get_equity_quote` | US stock reference price plus on-chain prices of verified tokenized versions (xStocks, Ondo Global Markets; Robinhood Chain stock tokens since 0.7.4) |
 | `parity_check` | **Parity Guard**: premium or discount of each tokenized share vs the real stock; `ABOVE_BAND` blocks buys |
 | `market_hours` | NYSE session now, next open and close, holidays and early closes |
 | `equity_policy_check` | Market hours, Parity Guard, per-trade cap and per-ticker position cap; enforced by `execute_swap` |
 
-**Robinhood Chain stock tokens** (next release; TSLA, AAPL, NVDA, MSFT, SPY as `RHTSLA` … `RHSPY`): priced from the issuer's Chainlink feed read on-chain (`latestRoundData`), compared after `uiMultiplier()` (parity = feed / (reference × uiMultiplier) − 1). A paused token, a feed older than its 24 h heartbeat, a changed beacon or a missing reference price means **deny**: no price, no trade. They are tokenized shares with their own rules, not the stock: the issuer can pause them, controls mint/burn and contract upgrades, and Robinhood Chain screens transactions at the chain level, so a swap that simulated fine can still be dropped. Buying needs `LEEWAY_EXECUTION_CHAINS=robinhood`. Maintainers re-verify the list with `npm run robinhood-stocks` (prints a diff, never edits the registry).
+**Robinhood Chain stock tokens** (since 0.7.4; TSLA, AAPL, NVDA, MSFT, SPY as `RHTSLA` … `RHSPY`): priced from the issuer's Chainlink feed read on-chain (`latestRoundData`), compared after `uiMultiplier()` (parity = feed / (reference × uiMultiplier) − 1). A paused token, a feed older than its 24 h heartbeat, a changed beacon or a missing reference price means **deny**: no price, no trade. They are tokenized shares with their own rules, not the stock: the issuer can pause them, controls mint/burn and contract upgrades, and Robinhood Chain screens transactions at the chain level, so a swap that simulated fine can still be dropped. Buying needs `LEEWAY_EXECUTION_CHAINS=robinhood`. Maintainers re-verify the list with `npm run robinhood-stocks` (prints a diff, never edits the registry).
 </details>
 
 <details>
@@ -252,10 +252,10 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_COUNTERPARTY_LIMITS` | (empty) | Daily USD budget per merchant or recipient, e.g. `api.example.com=5,0xabc…=20`; above it, approval |
 | `LEEWAY_ALLOWLIST` / `LEEWAY_DENYLIST` | (empty) | Allowlist: if set, only these merchants or recipients (swaps count as `kyberswap`) may receive more than the micro allowance, still within every limit. Denylist: always denied |
 | `LEEWAY_CONTRACT_ALLOWLIST` | (empty) | Contracts the agent may call with calldata without a human decision, still within every limit: `0xabc…` (every chain) or `base:0xabc…` (one chain), comma-separated. Allowlisting a contract means trusting **all** calldata sent to it, except allowances, operator rights and authority changes (ownership, admin, roles, upgrades, owners, modules, also inside batch / Safe / `execute` wrappers), which always need a human |
-| `LEEWAY_STRICT_CONTRACT_CALLS` | `on` | Calldata to a contract that is not on `LEEWAY_CONTRACT_ALLOWLIST` needs a human, whatever its USD value. Automatic: plain native transfers, plain ERC-20 `transfer` on curated / verified tokens, genuine revokes proven on-chain (a live allowance or operator approval being removed), the route `execute_swap` builds (raw calldata to the router is not exempt). `off` restores the pre-0.7.4 behaviour: **unsafe**, any $0 call then passes as a micro-payment |
+| `LEEWAY_STRICT_CONTRACT_CALLS` | `on` | Calldata to a contract that is not on `LEEWAY_CONTRACT_ALLOWLIST` needs a human, whatever its USD value. Automatic: plain native transfers, plain ERC-20 `transfer` on curated / verified tokens, genuine revokes proven on-chain (a live allowance or operator approval being removed), the route `execute_swap` builds (raw calldata to the router is not exempt). Also accepts `true` / `1` / `yes` and `false` / `0` / `no`. `off` restores the pre-0.7.4 behaviour: **unsafe**, any $0 call then passes as a micro-payment |
 | `LEEWAY_REQUIRE_APPROVAL` | `true` | Ask for approval on every non-micro spend |
 | `LEEWAY_EXECUTION_CHAINS` | `base-sepolia` | Chains where the agent may sign; mainnet is opt-in |
-| `LEEWAY_EXECUTION` | `on` | `off` disables every signing tool (`false`, `0`, `no` also from the next release) |
+| `LEEWAY_EXECUTION` | `on` | `off` disables every signing tool (`false`, `0`, `no` also, since 0.7.4) |
 | `LEEWAY_AGENT_KEY` / `LEEWAY_AGENT_KEY_FILE` | `~/.leeway-mcp/agent-key.json` | Agent key, or where it is stored |
 | `LEEWAY_ACCOUNT` | `eoa` | `smart`: ERC-4337 Coinbase Smart Wallet owned by the agent key |
 | `LEEWAY_BUNDLER_URL` / `LEEWAY_PAYMASTER_URL` | Pimlico public / (empty) | Bundler and paymaster for smart mode (`{chainId}` placeholder) |

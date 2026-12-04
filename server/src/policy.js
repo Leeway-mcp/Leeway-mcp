@@ -227,7 +227,7 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
     const cap = who ? policy.counterpartyLimits[who] : undefined;
     const spentWho = l.byCounterparty[who] ?? 0;
     if (cap != null && spentWho + valueUsd > cap) ask(`above daily budget for ${who} ($${spentWho.toFixed(2)} of $${cap})`);
-    if (microOk && decision === 'allow') {
+    if (microOk && decision === 'allow' && !reputationUnavailable) {
       reasons.push(valueUsd === 0 ? `moves no priced value (counts toward the limit of ${policy.maxTxPerHour} transactions per hour)` : `within micro-payment allowance ($${policy.microAllowanceUsd})`);
     } else if (!microOk) {
       if (valueUsd > policy.perTxLimitUsd) ask(`above per-transaction limit of $${policy.perTxLimitUsd}`);
@@ -236,7 +236,7 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
     }
   }
   // reputation that could not be read is unknown, not clean: a human decides, and no grant waives it
-  if (reputationUnavailable) ask('counterparty reputation unavailable (reputation service down or rate-limited): treated as unknown');
+  if (reputationUnavailable) ask('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute');
   if (decision === 'allow' && !reasons.length) reasons.push('within all limits');
   const scope = String(grantScope || '').toLowerCase();
   const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(scope && { grantScope: scope }) };
