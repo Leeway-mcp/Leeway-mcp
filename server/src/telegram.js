@@ -19,7 +19,6 @@ const api = (method, body) => fetch(`https://api.telegram.org/bot${token}/${meth
 }).then((r) => r.json());
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
-const assets = (xs) => xs.map((x) => `${esc(x.amount)} ${esc(x.symbol)} (${usd(x.value_usd)})`).join(', ');
 export const GRANT_HOURS = 1;
 // "Approve + start a $X session" on an x402 approval: budget $X (at least the request's price), per-payment cap =
 // this request's price, for SESSION_HOURS (both capped by the grant limits). An invalid value offers no session.
@@ -67,21 +66,28 @@ export async function onchainReminder({ summary = olSummary, send = (text) => ap
 }
 
 /** Message text: request, the agent that asked (multi-agent mode), value and counterparty, then the simulation summary, policy reasons and expiry. */
+// Telegram refuses messages above 4096 characters: every part that can carry text from a request (summaries name
+// typed-data types and app names, reasons, allowances, token symbols) is cut to a bounded length before it is escaped
+const cut = (v, n) => { const t = String(v ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+// escaped text of at most n characters (an entity is never split)
+const ecut = (v, n) => { const e = esc(v); if (e.length <= n) return e; return e.slice(0, n - 1).replace(/&[a-z#0-9]*$/i, '') + '…'; };
+const cutList = (xs, each, k = 10) => (xs ?? []).slice(0, k).map((x) => cut(x, each)).join('; ') + ((xs?.length ?? 0) > k ? `; +${xs.length - k} more` : '');
 export function approvalText(a) {
   const d = a.details || {};
+  const asset = (xs, n) => ecut(xs.slice(0, 8).map((x) => `${cut(x.amount, 40)} ${cut(x.symbol, 48)} (${usd(x.value_usd)})`).join(', ') + (xs.length > 8 ? `, +${xs.length - 8} more` : ''), n);
   return [
-    `<b>Leeway · approval needed</b>  <code>${a.id}</code>`,
-    a.agent_id ? `Agent: <b>${esc(a.agent_name ?? a.agent_id)}</b> (<code>${esc(a.agent_id)}</code>)` : null,
-    esc(a.summary),
+    `<b>Leeway · approval needed</b>  <code>${ecut(a.id, 32)}</code>`,
+    a.agent_id ? `Agent: <b>${ecut(a.agent_name ?? a.agent_id, 64)}</b> (<code>${ecut(a.agent_id, 64)}</code>)` : null,
+    ecut(a.summary, 400),
     '',
-    `Value: <b>$${a.value_usd ?? '?'}</b>${a.counterparty ? `  ·  to <code>${esc(a.counterparty)}</code>` : ''}`,
-    d.out?.length ? `Out: ${assets(d.out)}` : null,
-    d.in?.length ? `In: ${assets(d.in)}` : null,
-    d.approvals?.length ? `Allowances: ${esc(d.approvals.join('; '))}` : null,
-    d.onchain ? `On-chain: ${esc(d.onchain)}` : null,
-    d.risk ? `Risk: ${esc(d.risk)}${d.warnings?.length ? ` · ${esc(d.warnings.slice(0, 3).join('; '))}` : ''}` : null,
-    a.reasons?.length ? `Why: ${esc(a.reasons.join('; '))}` : null,
-    `Expires: ${a.expires_at.slice(11, 16)} UTC`,
+    `Value: <b>$${ecut(a.value_usd ?? '?', 24)}</b>${a.counterparty ? `  ·  to <code>${ecut(a.counterparty, 100)}</code>` : ''}`,
+    d.out?.length ? `Out: ${asset(d.out, 300)}` : null,
+    d.in?.length ? `In: ${asset(d.in, 300)}` : null,
+    d.approvals?.length ? `Allowances: ${ecut(cutList(d.approvals, 160), 500)}` : null,
+    d.onchain ? `On-chain: ${ecut(d.onchain, 300)}` : null,
+    d.risk ? `Risk: ${ecut(d.risk, 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings, 160, 3), 250)}` : ''}` : null,
+    a.reasons?.length ? `Why: ${ecut(cutList(a.reasons, 300), 800)}` : null,
+    `Expires: ${String(a.expires_at).slice(11, 16)} UTC`,
   ].filter((l) => l != null).join('\n');
 }
 

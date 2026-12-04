@@ -155,7 +155,7 @@ export function replayEntries(doc, entries, { since = null } = {}) {
     const day = new Date(ctx.at).toISOString().slice(0, 10);
     const history = byDay.get(day) ?? [];
     if (since == null || ctx.at >= since) {
-      const r = applyRules(doc, ctx, { base: 'allow', history });
+      const r = applyRules(doc, ctx, { base: 'allow', history, failClosed: Boolean(e.action) }); // entries before 0.7.5 carry no context: matched strictly (see the note below)
       rows.push({ seq: e.seq, at: e.at, valueUsd: ctx.valueUsd, counterparty: ctx.counterparty, memo: e.memo, type: ctx.type ?? null, chain: ctx.chain ?? null, decision: r.decision, rules: r.matched.filter((m) => m.effect !== 'allow').map((m) => m.rule), effects: Object.fromEntries(r.matched.filter((m) => m.effect !== 'allow').map((m) => [m.rule, m.effect])), reasons: r.reasons, context: Boolean(e.action) });
     }
     history.push(ctx);

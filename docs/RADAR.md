@@ -42,8 +42,11 @@ Three new entry kinds carry no `valueUsd` (their amount is `usd`), so they never
 | `approval_requested` | an action was parked for the owner (with the approval id and its expiry) |
 | `approval_decided` | the owner approved or denied a request (with the use-by time of an approval) |
 
-`approval_used` (since 0.7.4) completes the picture. At most 600 of these entries are written per process per hour; the
-next one after a gap carries `dropped`, so a flood of denied calls cannot grow the ledger without bound and still shows.
+`approval_used` (since 0.7.4) completes the picture. Each kind (`policy_denied`, `approval_requested`) has its own cap of
+600 entries per process per hour, so a flood of parked requests cannot crowd out denials. Above the cap at most one entry
+per kind per minute is written, carrying `dropped` (the events of that kind not written since the last one), and a
+count left over is flushed a minute later as an entry with `aggregate: true`. Radar counts an entry as 1 + `dropped`
+(an aggregate as `dropped` alone), so `denial_burst` still sees every denial, and the ledger grows by a bounded amount.
 Entries written before 0.7.5 have no metadata: radar derives the tool and chain from their memo where it can, and shows
 `unknown` otherwise.
 
@@ -104,8 +107,11 @@ Nothing was blocked: radar only reports.
 
 - **Dedup.** An alert is sent once. A recurring one (`denial_burst`, `limit_probing`, `approvals_expired`, `spend_spike`
   for a day) is sent again only with newer evidence and after `LEEWAY_RADAR_DEDUP_MIN` (60).
-- **Rate limit.** At most `LEEWAY_RADAR_MAX_ALERTS_PER_HOUR` (10, up to 120) per hour; further alerts are held back,
-  counted, and named in the next message. They stay visible in `radar_alerts`, the CLI and the dashboard.
+- **Order.** Alerts go out highest severity first (`high`, then `warn`, then `info`).
+- **Rate limit.** At most `LEEWAY_RADAR_MAX_ALERTS_PER_HOUR` (10, up to 120) per hour. `ledger_unverified`,
+  `denial_burst` and `spend_spike` are never held back. Any other alert above the limit is queued (not marked as sent)
+  and delivered on a later pass, in the same order, as the limit allows; each message says how many are still queued.
+  The queue is kept in `radar.json`. Queued alerts are visible in `radar_alerts`, the CLI and the dashboard meanwhile.
 - **When it runs.** After every ledger entry the server writes (coalesced) and every minute.
 - **Restarts.** What was sent is kept in `radar.json` next to the ledger, read once at start so a restart does not repeat
   alerts. A running server never reads it back, so editing it cannot silence it.
@@ -140,10 +146,12 @@ budget sessions: during a pause, nothing moves without you. The pause is **tight
 - it never turns a `deny` or a `needs_approval` into anything else, and it never loosens a limit;
 - an owner approval still works (approve the parked request as usual);
 - it extends, never shortens: a second firing moves the end later, never earlier;
-- it is held in the server's memory (a running server never forgets it) and written to `ledger.pause.json` next to the
-  ledger so `doctor` and other processes see it. A pause in either place counts, so editing the file can only add one.
+- it is held in the server's memory (a running server never forgets it), recorded as a `radar_pause` entry in the
+  hash-chained ledger (every process reads it from there) and written to `ledger.pause.json` next to the ledger. A
+  pause in any of these places counts, so editing or deleting the file can only add one, never lift one.
 
-It ends on its own. To end it early, stop the server, delete `ledger.pause.json` and start it again. The alert that
+It ends on its own, at the time the alert names (at most `LEEWAY_RADAR_PAUSE_MIN`); deleting `ledger.pause.json` does not
+end it. Meanwhile the owner approves parked requests as usual. The alert that
 started the pause says so and when it ends; `doctor`, `radar_alerts`, `leeway-mcp radar` and the dashboard show it.
 
 ## Configuration file

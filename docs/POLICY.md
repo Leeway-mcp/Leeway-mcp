@@ -88,7 +88,7 @@ string is a one-entry list. Empty lists are refused (they would never match).
 | Condition | Matches | Example |
 |---|---|---|
 | `chain` | Chain name (an unknown name is an error, so a typo cannot silently disable a rule) | `["base", "base-sepolia"]` |
-| `action` | `transfer` (native coin or ERC-20 `transfer`), `contract_call` (any other calldata), `revoke` (`approve(spender, 0)`), `swap`, `x402` | `"swap"` |
+| `action` | `transfer` (native coin or ERC-20 `transfer`; through the firewall also an EIP-3009 transfer authorization), `contract_call` (any other calldata), `revoke` (`approve(spender, 0)`), `swap`, `x402`, `permit` (a signed token allowance through the firewall: EIP-2612, DAI permit, Permit2), `signature` (any other signature the firewall lets through after a human: `personal_sign`, marketplace orders, typed data it cannot decode) | `"swap"` |
 | `asset` | Any asset the action moves or touches: token symbol (any case), `native`, or a 0x token address. For a swap both the sold and the bought token count | `["usdc", "0x8335…2913"]` |
 | `counterparty` | The counterparty the policy evaluates (merchant host, recipient, `kyberswap`) or anyone who receives value (x402 pay-to, token recipients, allowance spenders). Hosts are canonicalised exactly like `LEEWAY_ALLOWLIST` (lower case, IDN as punycode, no trailing dot, no port). `*.example.com` covers every subdomain of `example.com`, not `example.com` itself; wildcards on a public suffix (`*.com`, `*.github.io`) or above one are refused, with the same pinned Public Suffix List budget sessions use | `["api.example.com", "*.example-data.com", "0x2222…2222"]` |
 | `contract` | The contract called | `"0x1111…1111"` |
@@ -99,7 +99,16 @@ string is a one-entry list. Empty lists are refused (they would never match).
 | `days` | UTC weekday | `["sat", "sun"]` |
 
 A condition on something the action does not have (slippage on a transfer, a contract on an x402 payment) does not
-match. Execution always fills in everything it knows: `send_transaction` and `revoke_allowance` from the simulation,
+match.
+
+**Unknown fields fail closed.** For a `deny` or `needs_approval` rule, a condition on a field that is unknown for this
+action counts as a match: an unknown action type, chain, USD value or time; for a known type, a field every action of
+that type has but that is missing (assets of a transfer, revoke, swap, x402 payment or permit; the counterparty of
+anything but a `signature`; the contract and method of a contract call or revoke; the slippage of a swap). So a
+restricting rule never stops applying because the caller knew less. An `allow` rule (with or without a budget) still
+matches only on known fields. `policy test` cases follow the same rule, so give `chain` and `at` in fixtures that
+should not hit chain or time rules; `policy replay` keeps matching ledger entries written before 0.7.5 (no action
+context) strictly. Execution always fills in everything it knows: `send_transaction` and `revoke_allowance` from the simulation,
 swaps from the quote (type, chain, both tokens, slippage, router), x402 payments from the payment option (chain,
 USDC).
 

@@ -163,7 +163,7 @@ function withLock(fn, lock = logFile + '.lock') {
 // write seen is that recent ("unsettled"), the bytes already ingested are compared with their running digest.
 const SETTLE_MS = 2000;
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), ended: new Set(), consumed: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), ended: new Set(), consumed: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -196,6 +196,9 @@ function ingest(c, line) {
   if (e?.kind === 'approval_decided' && typeof e.approval === 'string') { c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
   if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested') { c.valid++; c.last = e; return; }
+  // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
+  // ledger.pause.json does not lift it
+  if (e?.kind === 'radar_pause' && Number.isFinite(Date.parse(e.until))) { if (!c.pause || Date.parse(e.until) > Date.parse(c.pause.until)) c.pause = { until: new Date(Date.parse(e.until)).toISOString(), rules: Array.isArray(e.rules) ? e.rules.map(String).slice(0, 20) : [], seqs: Array.isArray(e.seqs) ? e.seqs.filter(Number.isInteger).slice(0, 50) : [], seq: e.seq }; c.valid++; c.last = e; return; }
   // intent mandates (intents.js): approved (scope hash and validity bound here) and ended; not spends. A spend under a
   // mandate is a normal spend entry of kind mandate_used carrying the mandate id (counted below)
   if (e?.kind === 'mandate_created' && typeof e.mandate === 'string') { if (!c.mandateCreated.has(e.mandate)) c.mandateCreated.set(e.mandate, { scopeHash: String(e.scopeHash), validUntil: String(e.validUntil), seq: e.seq }); c.valid++; c.last = e; return; }
@@ -383,20 +386,47 @@ export function urlKeyOf(url) {
  * per decision by recordApprovalDecision (never through here, so it is never rate-limited or dropped). These
  * entries carry no valueUsd (the amount is `usd`), so they never count against a limit; they exist so that spend
  * radar can compute approvals and denials from the verified ledger. Best effort: a failure to record never changes
- * the decision. At most EVENT_MAX_PER_HOUR are written per process per hour (a flood of denied calls cannot grow the
- * ledger without bound); the next entry written after a gap carries `dropped`, the number not written.
+ * the decision.
+ *
+ * Bounded growth without blinding the radar: each kind has its own cap of EVENT_MAX_PER_HOUR entries per process per
+ * hour (so a flood of parked requests can never use up the room denials need, and the other way round). Above the
+ * cap, events are counted, not written: at most one entry per kind per minute is still written and carries `dropped`,
+ * the number of events of that kind not written since the last one, and a counter left over is flushed a minute later
+ * as an entry with `aggregate: true` (it stands only for the dropped events). Radar counts every entry as
+ * 1 + dropped (an aggregate as dropped alone), so denial_burst sees every denial. At most cap + 60 + 60 entries per
+ * kind per hour reach the file.
  */
 const EVENT_KINDS = new Set(['policy_denied', 'approval_requested']);
-const EVENT_MAX_PER_HOUR = 600;
-const eventTimes = [];
-let eventsDropped = 0;
+const EVENT_MAX_PER_HOUR = 600, EVENT_AGG_MS = 60_000;
+const eventState = new Map(); // kind -> { times, dropped, lastAgg, timer }
+const evState = (kind) => { if (!eventState.has(kind)) eventState.set(kind, { times: [], dropped: 0, lastAgg: -Infinity, timer: null }); return eventState.get(kind); };
+function appendEvent(e, st) {
+  const dropped = st.dropped;
+  if (dropped) e.dropped = dropped;
+  return withLock(() => { if (!sync().lines) importLegacy(); const entry = appendEntry(e); st.dropped -= dropped; return entry; });
+}
+/** Writes the dropped-event counters as aggregate entries (also called by a timer a minute after events were dropped). */
+export function flushDroppedEvents(now = Date.now()) {
+  const t = new Date(now).getTime();
+  for (const [kind, st] of eventState) {
+    if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+    if (!st.dropped) continue;
+    try { const at = new Date(t).toISOString(); appendEvent({ at, day: dayOf(at), kind, aggregate: true }, st); st.lastAgg = t; } catch { /* best effort */ }
+  }
+}
 export function recordEvent(kind, body = {}, now = Date.now()) {
   if (!EVENT_KINDS.has(kind)) return null;
   try {
     const t = new Date(now).getTime();
-    while (eventTimes.length && t - eventTimes[0] > HOUR_MS) eventTimes.shift();
-    if (eventTimes.length >= EVENT_MAX_PER_HOUR) { eventsDropped++; return null; }
-    eventTimes.push(t);
+    const st = evState(kind);
+    while (st.times.length && t - st.times[0] > HOUR_MS) st.times.shift();
+    const over = st.times.length >= EVENT_MAX_PER_HOUR;
+    if (over && t - st.lastAgg < EVENT_AGG_MS) {
+      st.dropped++;
+      if (!st.timer) { st.timer = setTimeout(() => { st.timer = null; flushDroppedEvents(); }, EVENT_AGG_MS); st.timer.unref?.(); }
+      return null;
+    }
+    if (over) st.lastAgg = t; else st.times.push(t);
     const at = new Date(t).toISOString();
     const e = { at, day: dayOf(at), kind };
     if (body.usd != null && Number.isFinite(Number(body.usd))) e.usd = round(Number(body.usd));
@@ -408,9 +438,7 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     if (Array.isArray(body.reasons)) e.reasons = body.reasons.slice(0, 3).map((r) => String(r).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160));
     Object.assign(e, cleanMeta(body));
     if (typeof body.agentId === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(body.agentId)) e.agentId = body.agentId;
-    const dropped = eventsDropped;
-    if (dropped) e.dropped = dropped;
-    return withLock(() => { if (!sync().lines) importLegacy(); const entry = appendEntry(e); eventsDropped -= dropped; return entry; });
+    return appendEvent(e, st);
   } catch { return null; }
 }
 
@@ -445,10 +473,12 @@ export function ledgerSnapshot() {
 // A radar rule listed in LEEWAY_RADAR_PAUSE_ON fired: for LEEWAY_RADAR_PAUSE_MIN minutes every decision that would be
 // `allow` becomes `needs_approval` (micro-payments, grants and budget sessions included). Tighten-only: a pause never
 // turns a deny or needs_approval into anything else, and an owner approval still works. Kept in this process's memory
-// (a running server never forgets it, whatever the files say) and in ledger.pause.json for other processes; a pause in
-// either counts, so editing the file can only add one.
+// (a running server never forgets it, whatever the files say), as a radar_pause entry in the hash-chained ledger (every
+// process reads it; removing it breaks the chain) and in ledger.pause.json; a pause in any of them counts, so editing
+// or deleting the file can only add one, never lift one.
 const pauseFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.pause.json');
 let pauseMem = null;
+let pauseIgnoreSeq = null; // tests (_clearRadarPause): pause entries up to this seq are ignored
 let pauseFileCache = { mtimeMs: -1, size: -1, value: null };
 function filePause() {
   try {
@@ -463,7 +493,9 @@ function filePause() {
 /** The radar pause in force at `now`, or null. */
 export function radarPause(now = Date.now()) {
   const t = new Date(now).getTime();
-  const live = [pauseMem, filePause()].filter((p) => p && t < Date.parse(p.until));
+  let fromLedger = null;
+  try { const c = readLog(); fromLedger = c.pause && !(pauseIgnoreSeq != null && c.pause.seq <= pauseIgnoreSeq) ? c.pause : null; } catch { /* unreadable ledger: memory and file still count */ }
+  const live = [pauseMem, filePause(), fromLedger].filter((p) => p && t < Date.parse(p.until));
   if (!live.length) return null;
   live.sort((a, b) => Date.parse(b.until) - Date.parse(a.until));
   return { until: live[0].until, rules: [...new Set(live.flatMap((p) => p.rules))], seqs: [...new Set(live.flatMap((p) => p.seqs))].slice(0, 50) };
@@ -476,11 +508,12 @@ export function setRadarPause({ rules = [], minutes, seqs = [] }, now = Date.now
   const cur = radarPause(t);
   const next = { until: cur && Date.parse(cur.until) > Date.parse(until) ? cur.until : until, rules: [...new Set([...(cur?.rules ?? []), ...rules.map(String)])], seqs: [...new Set([...(cur?.seqs ?? []), ...seqs.filter(Number.isInteger)])].slice(-50), at: new Date(t).toISOString() };
   pauseMem = next;
+  try { withLock(() => { if (!sync().lines) importLegacy(); appendEntry({ at: next.at, day: dayOf(next.at), kind: 'radar_pause', until: next.until, rules: next.rules, seqs: next.seqs.slice(-20) }); }); } catch { /* memory and the file still hold it */ }
   try { fs.mkdirSync(path.dirname(pauseFile), { recursive: true }); fs.writeFileSync(pauseFile, JSON.stringify(next)); } catch { /* memory still holds it */ }
   return radarPause(t);
 }
 /** Tests only: forget the in-memory pause and remove the pause file. */
-export function _clearRadarPause() { pauseMem = null; pauseFileCache = { mtimeMs: -1, size: -1, value: null }; try { fs.rmSync(pauseFile, { force: true }); } catch { /* none */ } }
+export function _clearRadarPause() { pauseMem = null; try { pauseIgnoreSeq = sync().lines; } catch { /* none */ } pauseFileCache = { mtimeMs: -1, size: -1, value: null }; try { fs.rmSync(pauseFile, { force: true }); } catch { /* none */ } }
 
 /* ---------------- append listeners (radar) ---------------- */
 const appendListeners = new Set();
@@ -672,6 +705,11 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
     deny(`${who} is not on the allowlist`);
   } else if (A?.allowlist && who && !A.allowlist.includes(who) && valueUsd > policy.microAllowanceUsd) {
     deny(`${who} is not on the allowlist of agent ${agentId}`);
+  }
+  // a spend that names no counterparty cannot be checked against a configured allowlist or denylist: a human decides
+  // (never allowed, micro-payments included; grants and sessions need a counterparty, and mandates never waive this)
+  if (decision !== 'deny' && !who && valueUsd > 0 && (policy.allowlist.length || policy.denylist.length || A?.allowlist)) {
+    ask(`the spend names no counterparty, so the ${policy.allowlist.length || A?.allowlist ? 'allowlist' : 'denylist'} cannot be checked: a human decides`, 'counterparty_unknown');
   }
   if (decision !== 'deny') {
     const micro = valueUsd <= policy.microAllowanceUsd;

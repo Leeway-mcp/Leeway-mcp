@@ -211,7 +211,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     title: 'Explain a policy decision (with the policy file rule trace)',
     description: 'Dry-runs a proposed action through the whole policy: the environment limits (daily, per-transaction, hard cap, lists, budgets, velocity, grants, sessions) and then the owner policy file (LEEWAY_POLICY_FILE), which can only add restrictions. Returns the decision (allow, needs_approval, deny) with reasons, the decision before the policy file, and the rule trace: every rule, whether it matched, which condition did not, and per-rule budgets used today. Give as much as you know (chain, asset, contract, method, slippage): a rule condition on a field you leave out does not match here, while execution always fills it in. Does not check reputation, simulate, sign or record anything.',
     inputSchema: {
-      action: z.enum(ACTIONS).describe('transfer (native or ERC-20 transfer), contract_call, revoke, swap or x402'),
+      action: z.enum(ACTIONS).describe('transfer (native or ERC-20 transfer), contract_call, revoke, swap, x402, permit or signature (the last two: firewall signatures)'),
       value_usd: z.number().nonnegative().max(1e9).describe('USD value of the proposed action'),
       chain: z.enum(data.CHAIN_NAMES).optional(),
       counterparty: z.string().max(300).optional().describe('Merchant host, recipient 0x address, or "kyberswap" for swaps (the default for action swap)'),

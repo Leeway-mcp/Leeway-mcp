@@ -7,7 +7,8 @@
 //   - Anomaly rules are deterministic and explainable, no ML: each alert names its rule, the threshold it crossed and
 //     the ledger seq numbers of its evidence. Thresholds come from LEEWAY_RADAR_* settings; an untrusted config file
 //     can only make them stricter (configfile.js).
-//   - Delivery: the owner's Telegram chat and the approval webhook (notify.js), deduplicated and rate-limited, plus an
+//   - Delivery: the owner's Telegram chat and the approval webhook (notify.js), deduplicated, highest severity first,
+//     rate-limited except for ledger_unverified, denial_burst and spend_spike (held-back alerts are queued), plus an
 //     optional daily digest (LEEWAY_RADAR_DIGEST_UTC_HOUR). Alerts never block anything by default. Rules listed in
 //     LEEWAY_RADAR_PAUSE_ON switch every `allow` to `needs_approval` for LEEWAY_RADAR_PAUSE_MIN minutes (policy.js
 //     setRadarPause): tighten-only.
@@ -119,6 +120,9 @@ const assetOf = (e) => e.asset || (toolOf(e) === 'x402' ? 'USDC' : 'unknown');
 const timeOf = (e) => Date.parse(e.at);
 // actions the agent started (not owner decisions or bookkeeping): a spend, a parked request, a refused one
 const isAction = (e) => isSpend(e) || e.kind === 'approval_requested' || e.kind === 'policy_denied';
+// how many events a radar entry stands for: itself plus the events the per-hour cap counted but did not write
+// (policy.js recordEvent); an aggregate entry stands only for those
+const eventCount = (e) => (e.aggregate ? 0 : 1) + (Number.isInteger(e.dropped) && e.dropped > 0 ? e.dropped : 0);
 
 function brokenLedger(snap) {
   return {
@@ -210,7 +214,7 @@ export function analyze({ days = 7, now = Date.now(), snapshot = ledgerSnapshot(
     hours,
     topMerchants: groupBy(spends, (e) => e.counterparty).slice(0, 5).map(({ key, spentUsd, count }) => ({ counterparty: key, spentUsd, count })),
     approvals,
-    denials: { byPolicy: denials.length + denials.reduce((a, e) => a + (e.dropped || 0), 0), byCounterparty: groupBy(denials.map((e) => ({ ...e, valueUsd: e.usd || 0 })), (e) => e.counterparty || 'unknown').map(({ key, count }) => ({ counterparty: key, count })) },
+    denials: { byPolicy: denials.reduce((a, e) => a + eventCount(e), 0), byCounterparty: groupBy(denials.map((e) => ({ ...e, valueUsd: e.usd || 0 })), (e) => e.counterparty || 'unknown').map(({ key, count }) => ({ counterparty: key, count })) },
     grants: { created: period.filter((e) => e.kind === 'grant_created').length, used: usage('grant') },
     sessions: { started: period.filter((e) => e.kind === 'session_started').length, ended: period.filter((e) => e.kind === 'session_ended').length, used: usage('session') },
   };
@@ -287,7 +291,7 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
     if (!recent(denials[i])) continue;
     // the window ending at denial i
     let k = i, n = 0;
-    while (k >= 0 && timeOf(denials[i]) - timeOf(denials[k]) <= win) { n += 1 + (denials[k].dropped || 0); k--; }
+    while (k >= 0 && timeOf(denials[i]) - timeOf(denials[k]) <= win) { n += eventCount(denials[k]); k--; }
     if (n >= cfg.denialBurst) { burst = { end: i, start: k + 1, n }; break; }
   }
   if (burst) {
@@ -355,7 +359,7 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
 
 const stateFile = path.join(path.dirname(stateFiles.ledgerLog), 'radar.json');
 export const radarStateFile = stateFile;
-const emptyState = () => ({ v: 1, sent: {}, deliveries: [], alerts: [], lastDigestDay: null, heldBack: 0 });
+const emptyState = () => ({ v: 1, sent: {}, deliveries: [], alerts: [], queue: [], lastDigestDay: null, heldBack: 0 });
 // In memory, authoritative for this process: radar.json is read once at start (so a restart does not repeat alerts)
 // and written after every change, but never read back while running, so editing it cannot silence a running server.
 let state = emptyState();
@@ -368,6 +372,8 @@ export function loadState(file = stateFile) {
     if (Array.isArray(d?.deliveries)) state.deliveries = d.deliveries.filter(Number.isFinite).slice(-200);
     if (Array.isArray(d?.alerts)) state.alerts = d.alerts.filter((a) => a && typeof a.rule === 'string').slice(-100);
     if (typeof d?.lastDigestDay === 'string') state.lastDigestDay = d.lastDigestDay;
+    if (Array.isArray(d?.queue)) state.queue = d.queue.filter((a) => a && RULES.includes(a.rule) && typeof a.key === 'string' && Array.isArray(a.seqs)).map((a) => ({ ...a, severity: SEV[a.rule], title: TITLE[a.rule] })).slice(-100);
+    state.heldBack = state.queue.length;
   } catch { /* none yet */ }
   return state;
 }
@@ -395,7 +401,7 @@ export function alertMessage(a, { pause = null, heldBack = 0 } = {}) {
     esc(a.detail),
     `Evidence: ledger seq ${esc(a.seqs.join(', '))}${a.evidenceCount > a.seqs.length ? ` (+${a.evidenceCount - a.seqs.length} earlier)` : ''}`,
     pause ? `Paused: every action needs your approval until ${esc(pause.until.slice(11, 16))} UTC (LEEWAY_RADAR_PAUSE_ON).` : 'Nothing was blocked: radar only reports.',
-    heldBack ? `(${heldBack} earlier alert(s) were held back by the rate limit: run \`leeway-mcp radar\` to see them.)` : null,
+    heldBack ? `(${heldBack} more alert(s) are queued behind the rate limit and follow as it allows: run \`leeway-mcp radar\` to see them now.)` : null,
   ];
   return lines.filter(Boolean).join('\n');
 }
@@ -433,9 +439,17 @@ export function digestMessage({ now = Date.now(), cfg = radarConfig, snapshot = 
 }
 
 let running = null, again = false;
+const SEV_RANK = { high: 0, warn: 1, info: 2 };
+// never held back by LEEWAY_RADAR_MAX_ALERTS_PER_HOUR: a tampered ledger, a burst of denials, a spend spike
+const NEVER_LIMITED = new Set(['ledger_unverified', 'denial_burst', 'spend_spike']);
+const unlimited = (a) => a.severity === 'high' || NEVER_LIMITED.has(a.rule);
+const bySeverity = (a, b) => (SEV_RANK[a.severity] ?? 3) - (SEV_RANK[b.severity] ?? 3) || a.maxSeq - b.maxSeq || a.rule.localeCompare(b.rule);
+const queueEntry = ({ rule, key, severity, title, detail, seqs, evidenceCount, maxSeq, at, subject, pausedUntil }) => ({ rule, key, severity, title, detail, seqs, evidenceCount, maxSeq, at, ...(subject && { subject }), ...(pausedUntil && { pausedUntil }) });
 /**
  * One radar pass (the server runs it after every ledger append and every minute): detect, deduplicate, pause when a
- * rule in LEEWAY_RADAR_PAUSE_ON fired, deliver within the rate limit, send the digest when it is due.
+ * rule in LEEWAY_RADAR_PAUSE_ON fired, deliver, send the digest when it is due. Delivery goes highest severity first;
+ * ledger_unverified, denial_burst, spend_spike (and any high alert) are never rate-limited; any other alert above
+ * LEEWAY_RADAR_MAX_ALERTS_PER_HOUR is queued (not marked sent) and delivered on a later pass, in the same order.
  * `send` is injectable for tests. Never throws.
  */
 export async function check({ now = Date.now(), cfg = radarConfig, send = notifyOwner, snapshot } = {}) {
@@ -446,25 +460,39 @@ export async function check({ now = Date.now(), cfg = radarConfig, send = notify
     const res = { ledger: snap.ok ? { ok: true, entries: snap.count } : { ok: false, firstBadSeq: snap.firstBadSeq }, alerts: [], fresh: [], delivered: [], heldBack: 0, digest: null };
     try {
       res.alerts = snap.ok ? detect({ now: t, cfg, snapshot: snap }) : [ledgerAlert(snap)];
+      const queued = new Map(state.queue.map((a) => [a.key, a]));
       for (const a of res.alerts) {
+        if (queued.has(a.key)) { queued.set(a.key, { ...a, pausedUntil: queued.get(a.key).pausedUntil }); continue; } // still waiting: send its newest version
         if (!isNewAlert(a, t, cfg)) continue;
-        state.sent[a.key] = { at: t, maxSeq: a.maxSeq };
         res.fresh.push(a);
         const pause = cfg.pauseOn.includes(a.rule) ? setRadarPause({ rules: [a.rule], minutes: cfg.pauseMin, seqs: a.seqs }, t) : null;
+        if (pause) a.pausedUntil = pause.until;
+      }
+      const todo = [...queued.values(), ...res.fresh.filter((a) => !queued.has(a.key))].sort(bySeverity);
+      const waiting = new Set(todo.map((a) => a.key));
+      for (const a of todo) {
         state.deliveries = state.deliveries.filter((x) => t - x < HOUR);
+        const pause = a.pausedUntil ? { until: a.pausedUntil } : null;
         const rec = { rule: a.rule, key: a.key, severity: a.severity, detail: a.detail, seqs: a.seqs, at: new Date(t).toISOString(), ...(pause && { pausedUntil: pause.until }) };
-        if (state.deliveries.length >= cfg.maxAlertsPerHour) { state.heldBack++; res.heldBack++; rec.delivery = 'held back (rate limit)'; }
-        else {
-          state.deliveries.push(t);
-          const html = alertMessage(a, { pause, heldBack: state.heldBack });
-          let via = [];
-          try { via = await send({ html, webhook: webhookAlert(a, pause) }); } catch { via = []; }
-          rec.delivery = via?.length ? via.join(' + ') : (ownerChannels().length ? 'failed' : 'no channel configured');
-          if (via?.length) state.heldBack = 0;
-          res.delivered.push({ key: a.key, via, html });
+        if (!unlimited(a) && state.deliveries.length >= cfg.maxAlertsPerHour) {
+          // held back: queued, not marked sent, delivered on a later pass
+          if (!queued.has(a.key)) { rec.delivery = 'held back (rate limit), queued'; state.alerts = [...state.alerts, rec].slice(-100); res.heldBack++; queued.set(a.key, a); }
+          continue;
         }
+        state.deliveries.push(t);
+        waiting.delete(a.key);
+        const html = alertMessage(a, { pause, heldBack: waiting.size });
+        let via = [];
+        try { via = await send({ html, webhook: webhookAlert(a, pause) }); } catch { via = []; }
+        rec.delivery = via?.length ? via.join(' + ') : (ownerChannels().length ? 'failed' : 'no channel configured');
+        state.sent[a.key] = { at: t, maxSeq: a.maxSeq };
+        queued.delete(a.key);
+        res.delivered.push({ key: a.key, via, html });
         state.alerts = [...state.alerts, rec].slice(-100);
       }
+      // the queue survives restarts (radar.json); a queued alert older than a week is dropped
+      state.queue = [...queued.values()].filter((a) => !a.at || t - Date.parse(a.at) < 7 * DAY).sort(bySeverity).slice(-100).map(queueEntry);
+      state.heldBack = state.queue.length;
       // the digest, once per UTC day at LEEWAY_RADAR_DIGEST_UTC_HOUR (not counted against the alert rate limit)
       if (cfg.digestHour != null && new Date(t).getUTCHours() === cfg.digestHour && state.lastDigestDay !== dayOf(t)) {
         state.lastDigestDay = dayOf(t);

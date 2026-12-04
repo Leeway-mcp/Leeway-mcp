@@ -189,7 +189,7 @@ check('the Permit2 signature request is not forwarded', !sawSince(n, 'eth_signTy
 approve(E1, p2.error?.data?.approval_id);
 const p2ok = await rpc(P1, 'eth_signTypedData_v4', [SENDER, JSON.stringify(permit2)]);
 check('approved Permit2 signature is forwarded and recorded ($0, with the spender)', p2ok.result === '0x' + 'bb'.repeat(65) && ledger(D1).some((e) => /firewall eth_signTypedData_v4 permit2/.test(e.memo) && e.counterparty === SPENDER), JSON.stringify(p2ok.error ?? ''));
-const unknown = await rpc(P1, 'eth_signTypedData_v4', [SENDER, { types: { EIP712Domain: [], Mail: [{ name: 'x', type: 'string' }] }, primaryType: 'Mail', domain: { name: 'Some App' }, message: { x: 'hi' } }]);
+const unknown = await rpc(P1, 'eth_signTypedData_v4', [SENDER, { types: { EIP712Domain: [{ name: 'name', type: 'string' }], Mail: [{ name: 'x', type: 'string' }] }, primaryType: 'Mail', domain: { name: 'Some App' }, message: { x: 'hi' } }]);
 check('typed data the firewall cannot decode needs a human', unknown.error?.code === -32040 && /cannot decode/.test(unknown.error.data?.reason));
 
 // wallet_sendCalls: a hidden approve inside a batch
@@ -309,9 +309,10 @@ const wrongChain = classifyTypedData({ ...permit2, domain: { ...permit2.domain, 
 check('decoder: a signature for another chain is flagged', wrongChain.chainMismatch === true);
 check('pass-through list: reads pass, sends and signers never do', passThrough('eth_getLogs').ok && passThrough('debug_traceTransaction').ok && !passThrough('eth_sendPrivateTransaction').ok && !passThrough('debug_setHead').ok && !passThrough('personal_sign').ok);
 
-// an EIP-3009 authorization within the micro-allowance is a priced spend: forwarded and recorded
+// an EIP-3009 authorization within the micro-allowance is a priced spend: forwarded and recorded (typed data must
+// declare every field it signs: the firewall validates and re-serialises it, round G)
 n = seen.length;
-const t3009 = { types: { EIP712Domain: [], TransferWithAuthorization: [] }, primaryType: 'TransferWithAuthorization', domain: { name: 'USDC', version: '2', chainId: 84532, verifyingContract: USDC_BS }, message: { from: SENDER.toLowerCase(), to: RECIP, value: '500000', validAfter: '0', validBefore: '9999999999', nonce: '0x' + '01'.repeat(32) } };
+const t3009 = { types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], TransferWithAuthorization: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' }] }, primaryType: 'TransferWithAuthorization', domain: { name: 'USDC', version: '2', chainId: 84532, verifyingContract: USDC_BS }, message: { from: SENDER.toLowerCase(), to: RECIP, value: '500000', validAfter: '0', validBefore: '9999999999', nonce: '0x' + '01'.repeat(32) } };
 const t1 = await rpc(P1, 'eth_signTypedData_v4', [SENDER, t3009]);
 check('EIP-3009 transfer authorization of $0.50 is forwarded and recorded as a $0.50 spend', t1.result && ledger(D1).some((e) => e.valueUsd === 0.5 && /transfer:TransferWithAuthorization/.test(e.memo)), JSON.stringify(t1.error ?? ''));
 

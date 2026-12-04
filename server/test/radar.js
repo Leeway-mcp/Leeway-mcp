@@ -204,8 +204,11 @@ check('defaults: every rule documented, thresholds as in docs/RADAR.md', RULES.l
   check('rate limit: 5 new alerts, 2 sent, 3 held back', r5.fresh.length === 5 && out.length === 2 && r5.heldBack === 3 && radarState().alerts.filter((x) => /held back/.test(x.delivery)).length === 3);
   const more = snap([...many.entries.map(({ seq, at, day, ...e }) => ({ ...e, t: Date.parse(at) })), spend(NOW + 70 * MIN, 2, 'later.example')]);
   await radarCheck({ now: NOW + 71 * MIN, cfg: cfg2, send, snapshot: more });
-  check('rate limit: the next message says how many were held back', out.length === 3 && /3 earlier alert\(s\) were held back/.test(out[2].html), out[2]?.html.split('\n').at(-1));
-  check('rate limit: held-back alerts are not re-sent later (dedup)', !out.slice(2).some((m) => /m[2-4]\.example/.test(m.html)));
+  // held-back alerts are queued, not marked sent: an hour later the queue goes first (oldest evidence first, within the
+  // limit), and each message says how many are still waiting
+  check('rate limit: queued alerts are delivered on a later pass, oldest first', out.length === 4 && /m2\.example/.test(out[2].html) && /m3\.example/.test(out[3].html), out.slice(2).map((m) => m.html.split('\n')[1]).join(' | '));
+  check('rate limit: a message says how many alerts are still queued', /3 more alert\(s\) are queued behind the rate limit/.test(out[2]?.html ?? ''), out[2]?.html.split('\n').at(-1));
+  check('rate limit: the rest stays queued, nothing delivered twice', radarState().queue.length === 2 && new Set(out.map((m) => m.html.split('\n')[1])).size === out.length);
 }
 
 /* ---------------- digest format ---------------- */

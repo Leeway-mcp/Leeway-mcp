@@ -31,7 +31,21 @@ import { readConfigFile, MAX_CONFIG_BYTES } from './configfile.js';
 
 export const POLICY_VERSION = 1;
 export const MAX_RULES = 200;
-export const ACTIONS = ['transfer', 'contract_call', 'revoke', 'swap', 'x402'];
+// permit: a signed token allowance (EIP-2612, DAI, Permit2) through the firewall; signature: any other signature it
+// lets through after a human (personal_sign, marketplace orders, typed data it cannot decode). An EIP-3009
+// authorization is a transfer.
+export const ACTIONS = ['transfer', 'contract_call', 'revoke', 'swap', 'x402', 'permit', 'signature'];
+// For a known action type, the fields every action of that type has. A missing one is unknown, and an unknown value
+// matches a deny or needs_approval rule (matchRule failClosed). A field outside the list may be absent by nature (no
+// slippage on a transfer, no method on a native transfer): absent, its condition does not match; present, it is
+// tested. Not listed (chain, action, usd, utc_hours, days): every action has them.
+const APPLIES = {
+  asset: ['transfer', 'revoke', 'swap', 'x402', 'permit'],
+  counterparty: ['transfer', 'contract_call', 'revoke', 'swap', 'x402', 'permit'],
+  contract: ['contract_call', 'revoke'],
+  method: ['contract_call', 'revoke'],
+  slippage_bps: ['swap'],
+};
 export const EFFECTS = ['allow', 'needs_approval', 'deny'];
 export const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const RANK = { allow: 0, needs_approval: 1, deny: 2 };
@@ -324,14 +338,18 @@ const counterpartyHit = (pat, who) => (pat.startsWith('*.') ? sessionMerchantMat
  * Whether `rule` matches `input` ({type, chain, assets, contract, method, slippageBps, counterparty, parties, valueUsd,
  * at}). Every condition must match (AND); inside a list any entry may (OR). `unknownMatches` (budget counting over
  * ledger history, which may lack some fields) counts an unknown field as a match, which only ever counts more.
+ * `failClosed` (deny and needs_approval rules, see applyRules): a field the rule tests that is unknown counts as a match
+ * too, unless the action type is known and the field does not apply to it (APPLIES: slippage on a transfer, a method on
+ * an x402 payment). So a restricting rule never fails to apply only because the caller knew less.
  * @returns {{matched: boolean, failed: string|null}}
  */
-export function matchRule(rule, input, { unknownMatches = false } = {}) {
+export function matchRule(rule, input, { unknownMatches = false, failClosed = false } = {}) {
   const w = rule.when;
   const unknown = (v) => v == null || (Array.isArray(v) && !v.length);
+  const type = ACTIONS.includes(input.type) ? input.type : null;
   const cond = (name, value, test) => {
     if (!w[name]) return true;
-    if (unknown(value)) return unknownMatches;
+    if (unknown(value)) return unknownMatches || (failClosed && (!type || !APPLIES[name] || APPLIES[name].includes(type)));
     return test(value);
   };
   const who = [input.counterparty, ...(input.parties ?? [])].filter(Boolean);
@@ -362,13 +380,14 @@ const round = (n) => Number(n.toFixed(6));
  * input's UTC day count.
  * @returns {{decision: string, matched: {rule: string, effect: string, reasons: string[]}[], trace: object[], reasons: string[]}}
  */
-export function applyRules(doc, input, { base = 'allow', history = [] } = {}) {
+export function applyRules(doc, input, { base = 'allow', history = [], failClosed = true } = {}) {
   let decision = base;
   const matched = [], trace = [], reasons = [];
   if (!doc) return { decision, matched, trace, reasons };
   const day = input.at != null ? dayOf(input.at) : null;
   for (const rule of doc.rules) {
-    const m = matchRule(rule, input);
+    // a deny or needs_approval rule fails closed on unknown fields; an allow rule (a no-op, or a budget) matches strictly
+    const m = matchRule(rule, input, { failClosed: failClosed && rule.effect !== 'allow' });
     if (!m.matched) { trace.push({ rule: rule.name, matched: false, failed: m.failed }); continue; }
     let effect = rule.effect;
     const why = [];

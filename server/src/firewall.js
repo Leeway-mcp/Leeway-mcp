@@ -3,7 +3,7 @@
 //
 //   leeway-mcp proxy --upstream <rpc-url> [--port 8545] [--chain base] [--host 127.0.0.1]
 //
-// Point the client's RPC URL at the proxy. Reads pass through to the upstream unchanged. Everything that moves value
+// Point the client's RPC URL at the proxy. Reads pass through to the upstream. Everything that moves value
 // or signs is intercepted and runs the same gate as send_transaction (execute.js guardCalls / gate): simulation on
 // live state, strict contract calls, limits, velocity, authority rules, reputation, owner approval, the ledger.
 //   eth_sendTransaction / eth_signTransaction   the upstream (a node or wallet backend) holds the key
@@ -18,8 +18,11 @@
 // member of the request object; the member is stripped before forwarding). A refusal is -32041; a method the
 // firewall does not let through is -32042. Unknown methods are refused, never passed through.
 //
-// The proxy never holds a key and never re-signs anything: it can only forward or refuse. It protects only the
-// traffic that goes through it (docs/FIREWALL.md).
+// The proxy never holds a key and never re-signs anything: it can only forward or refuse. It never forwards the
+// client's JSON: the body is parsed strictly (duplicate keys refused at any depth, case-insensitively, as an upstream
+// written in Go would match them), and what goes upstream is a freshly built {jsonrpc, id, method, params} whose params
+// are rebuilt from the fields the firewall validated (canonical.js). It protects only the traffic that goes through it
+// (docs/FIREWALL.md).
 import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns/promises';
@@ -29,6 +32,7 @@ import { parseTransaction, recoverTransactionAddress, keccak256, isAddress, getA
 import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
 import { configErrors } from './config.js';
+import { CanonError, parseRpcJson, isPlainObject, strictAddress, txObject, quantity, canonicalTypedData, canonicalTypedDataV1 } from './canonical.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
 const HEX = /^0x([0-9a-fA-F]{2})*$/;
@@ -141,6 +145,12 @@ const STABLES = (() => {
   for (const [chain, list] of Object.entries(TOKENS)) for (const [sym, [addr, dec]] of Object.entries(list)) if (['USDC', 'USDT', 'DAI'].includes(sym)) m.set(`${chain}:${lc(addr)}`, dec);
   return m;
 })();
+// token symbols for the policy-file action context (asset conditions name symbols or addresses)
+const SYMBOLS = (() => {
+  const m = new Map([['base-sepolia:0x036cbd53842c5426634e7929541ec2318f3dcf7e', 'usdc'], ['sepolia:0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', 'usdc']]);
+  for (const [chain, list] of Object.entries(TOKENS)) for (const [sym, [addr]] of Object.entries(list)) m.set(`${chain}:${lc(addr)}`, lc(sym));
+  return m;
+})();
 const big = (v) => { try { return v == null || v === '' ? null : BigInt(typeof v === 'number' ? Math.trunc(v) : v); } catch { return null; } };
 const addrOf = (v) => (typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v) ? lc(v) : null);
 
@@ -156,7 +166,8 @@ export function classifyTypedData(typed, chainId) {
   const pt = String(t.primaryType ?? '');
   const vc = addrOf(domain.verifyingContract);
   const dcid = big(domain.chainId);
-  const out = { kind: 'other', primaryType: pt || null, app: domain.name != null ? String(domain.name).slice(0, 64) : null, verifyingContract: vc, chainMismatch: dcid != null && dcid !== BigInt(chainId), grants: [], transfer: null, order: null };
+  // primaryType and the app name are user strings: shortened for summaries, the ledger and Telegram
+  const out = { kind: 'other', primaryType: pt ? pt.slice(0, 64) : null, app: domain.name != null ? String(domain.name).slice(0, 64) : null, verifyingContract: vc, chainId: dcid, chainMismatch: dcid != null && dcid !== BigInt(chainId), grants: [], transfer: null, order: null };
   if (Array.isArray(typed)) return { ...out, primaryType: 'legacy eth_signTypedData (v1)' };
   if (vc === PERMIT2 || domain.name === 'Permit2') {
     out.kind = 'permit2';
@@ -169,8 +180,10 @@ export function classifyTypedData(typed, chainId) {
   }
   if (pt === 'Permit' && ('spender' in m)) {
     out.kind = 'permit';
-    // EIP-2612 (value) or DAI-style (allowed: true = unlimited)
-    const amount = 'value' in m ? big(m.value) : 'allowed' in m ? (m.allowed === true || m.allowed === 'true' ? 2n ** 256n - 1n : 0n) : null;
+    // EIP-2612 (value) or DAI-style (allowed: true = unlimited). "allowed" must be a JSON boolean: a string or a number
+    // is read differently by different signers ("false" is truthy to some), so it is refused (`invalid`)
+    if ('allowed' in m && typeof m.allowed !== 'boolean') out.invalid = 'DAI-style permit: "allowed" must be a JSON boolean (true or false)';
+    const amount = 'value' in m ? big(m.value) : 'allowed' in m ? (m.allowed === true ? 2n ** 256n - 1n : m.allowed === false ? 0n : null) : null;
     out.grants.push({ standard: 'value' in m ? 'EIP-2612 Permit' : 'DAI Permit', token: vc, spender: addrOf(m.spender), amount });
     return out;
   }
@@ -205,25 +218,22 @@ const rpcErr = (id, code, message, data) => ({ jsonrpc: '2.0', id: id ?? null, e
 class Refusal extends Error { constructor(code, message, data) { super(message); this.code = code; this.data = data; } }
 const bad = (msg) => new Refusal(-32602, `Leeway Firewall: invalid params: ${msg}`);
 const refuse = (msg) => new Refusal(PROXY_CODES.BLOCKED, `Leeway Firewall: refused: ${msg}`, { leeway: 'blocked', reason: msg });
-const qty = (v, what) => {
-  if (typeof v === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(v)) return BigInt(v);
-  throw bad(`"${what}" must be a hex quantity (0x…)`);
-};
-const isAddr = (v) => typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v) && isAddress(v, { strict: !/^0x([0-9a-f]{40}|[0-9A-F]{40})$/.test(v) });
+const isAddr = strictAddress;
+// a CanonError from canonical.js as the firewall's JSON-RPC error: malformed (-32602) or refused (-32041)
+const asRefusal = (e) => (e instanceof CanonError ? (e.kind === 'refused' ? refuse(e.message) : bad(e.message)) : e);
 
-/** A transaction object (eth_sendTransaction, wallet_sendCalls call) as the gate needs it; throws a Refusal. */
-function readTx(tx, chainId, what = 'transaction') {
-  if (!tx || typeof tx !== 'object' || Array.isArray(tx)) throw bad(`the ${what} must be an object`);
-  if (!isAddr(tx.from)) throw bad(`"from" must be a valid address: the firewall evaluates the sending account (set the account on the client)`);
-  if (tx.to == null || tx.to === '') throw refuse('contract creation (no "to") is not supported through the firewall');
-  if (!isAddr(tx.to)) throw bad(`"to" is not a valid address (all lower case, or a correct EIP-55 checksum)`);
-  if (tx.data != null && tx.input != null && lc(tx.data) !== lc(tx.input)) throw refuse('"data" and "input" differ: a node could run the one the firewall did not check');
-  const data = tx.input ?? tx.data ?? '0x';
-  if (typeof data !== 'string' || !HEX.test(data)) throw bad('"data" must be 0x-prefixed hex');
-  const valueWei = tx.value == null ? 0n : qty(tx.value, 'value');
-  if (tx.chainId != null && qty(tx.chainId, 'chainId') !== BigInt(chainId)) throw refuse(`the ${what} names chain id ${BigInt(tx.chainId)}, but this proxy guards chain id ${chainId}`);
-  if (tx.authorizationList != null || lc(tx.type) === '0x4') throw refuse('EIP-7702 authorizations (delegating the account\'s code) hand the account to the delegate: never forwarded');
-  return { from: getAddress(tx.from), to: getAddress(tx.to), data: lc(data), valueWei };
+/**
+ * A transaction object (eth_sendTransaction, wallet_sendCalls call) as the gate needs it, and the canonical object that
+ * is forwarded instead of the client's (canonical.js txObject: known fields only, exact keys, canonical quantities).
+ * Throws a Refusal.
+ */
+function readTx(raw, chainId, what = 'transaction', allowed) {
+  let t;
+  try { t = txObject(raw, what, allowed ? { allowed } : {}); } catch (e) { throw asRefusal(e); }
+  if (!t.from) throw bad(`"from" must be a valid address: the firewall evaluates the sending account (set the account on the client)`);
+  if (!t.to) throw refuse('contract creation (no "to") is not supported through the firewall');
+  if (t.chainId != null && t.chainId !== BigInt(chainId)) throw refuse(`the ${what} names chain id ${t.chainId}, but this proxy guards chain id ${chainId}`);
+  return { from: getAddress(t.from), to: getAddress(t.to), data: t.data, valueWei: t.valueWei, tx: t.tx };
 }
 
 /**
@@ -274,9 +284,12 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   const tag = (f) => (typeof f.resp?.result === 'string' ? f.resp.result.slice(0, 66) : typeof f.resp?.result?.id === 'string' ? f.resp.result.id.slice(0, 80) : '');
   const who = (client) => (client ? ` (client ${client})` : '');
 
-  // transactions and batches: guardCalls (simulate, strict contract calls, policy, approval), then forward
-  async function guardTx({ el, method, from, calls, params, approvalId, client, agent = null }) {
+  // transactions and batches: guardCalls (simulate, strict contract calls, policy, approval), then forward `fwd` (the
+  // rebuilt request, never the client's). In token mode the client's name is part of the approved parameters, so an
+  // approval is only matched or usable for the client that asked.
+  async function guardTx({ req, fwd, method, from, calls, params, approvalId, client, agent = null }) {
     const cx = ctxFor(agent);
+    if (client) params = { ...params, client };
     for (const c of calls) { const why = await X.foreignAccountRefusal(cx, chain, from, c.to, c.data); if (why) throw refuse(why.replace(/^refused: /, '')); }
     const main = calls[calls.length - 1];
     const r = await X.guardCalls(cx, {
@@ -284,27 +297,28 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       grantable: calls.length === 1 && main.data === '0x', // only a plain transfer names the real recipient
       summaryOf: (sim) => `Firewall${who(client)}: ${calls.length > 1 ? `batch of ${calls.length} calls (last: ${sim.method} → ${main.to})` : `${sim.method} → ${main.to}`} from ${from} on ${chain}${sim.value_out_usd ? `, sends $${sim.value_out_usd}` : ''}`,
     });
-    if (!r.ok) { log(`${client ?? 'local'} ${method} ${from} → ${main.to}: ${r.out.status === 'pending_approval' ? `parked ${r.out.approval_id}` : `refused (${r.out.reason})`}`); return toError(el.id, r.out); }
+    if (!r.ok) { log(`${client ?? 'local'} ${method} ${from} → ${main.to}: ${r.out.status === 'pending_approval' ? `parked ${r.out.approval_id}` : `refused (${r.out.reason})`}`); return toError(req.id, r.out); }
     const { sim, policy, g } = r;
-    const f = await forward(el);
-    settle(f, g, { valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(main.to), memo: `firewall ${method} ${tag(f)} on ${chain} from ${lc(from)}${who(client)}` }, { sends: method !== 'eth_signTransaction' });
+    const f = await forward(fwd);
+    settle(f, g, { valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(main.to), memo: `firewall ${method} ${tag(f)} on ${chain} from ${lc(from)}${who(client)}`, policy }, { sends: method !== 'eth_signTransaction' });
     log(`${client ?? 'local'} ${method} ${from} → ${main.to} $${sim.value_out_usd || 0}: ${f.ok ? `forwarded (${g.approvedBy ?? 'policy'})` : f.answered ? 'forwarded, the upstream refused it' : 'forwarded, no answer'}`);
     return f.resp;
   }
 
-  // signatures: decoded, evaluated (deny lists, budgets), parked unless they grant nothing, then forwarded
-  async function guardSignature({ el, method, from, payload, decoded, valueUsd = 0, counterparty = '', parties = [], forced = [], summary, details, approvalId, client, agent = null }) {
+  // signatures: decoded, evaluated (deny lists, budgets, the policy file with the signature's action context), parked
+  // unless they grant nothing, then `fwd` (rebuilt) is forwarded
+  async function guardSignature({ req, fwd, method, from, payload, decoded, valueUsd = 0, counterparty = '', parties = [], forced = [], action, summary, details, approvalId, client, agent = null }) {
     const cx = ctxFor(agent);
-    let policy = cx.evaluate({ valueUsd, recipient: counterparty, parties, grants: !forced.length });
+    let policy = cx.evaluate({ valueUsd, recipient: counterparty, parties, grants: !forced.length, action });
     if (forced.length && policy.decision !== 'deny') {
       const { grant, coveredReasons, ...rest } = policy;
       policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons), ...forced] };
     }
-    const params = { kind: 'proxy_sign', chain, method, from: lc(from), payload };
+    const params = { kind: 'proxy_sign', chain, method, from: lc(from), payload, ...(client && { client }) };
     const g = await X.gate({ kind: 'proxy_sign', params, summary: `Firewall${who(client)}: ${summary} from ${from} on ${chain}`, valueUsd, policy, verdict: 'OK', approvalId: approvalId ?? A.approvedFor(bound(params, agent)), details: { out: [], in: [], approvals: [], warnings: [], risk: null, ...details }, grantable: false, next, agent, meta: { chain } });
-    if (!g.ok) { log(`${client ?? 'local'} ${method} ${from} (${decoded}): ${g.out.status === 'pending_approval' ? `parked ${g.out.approval_id}` : 'refused'}`); return toError(el.id, g.out); }
-    const f = await forward(el);
-    settle(f, g, { valueUsd, counterparty: counterparty || decoded, memo: `firewall ${method} ${decoded} on ${chain} from ${lc(from)}${who(client)}` }, { sends: false });
+    if (!g.ok) { log(`${client ?? 'local'} ${method} ${from} (${decoded}): ${g.out.status === 'pending_approval' ? `parked ${g.out.approval_id}` : 'refused'}`); return toError(req.id, g.out); }
+    const f = await forward(fwd);
+    settle(f, g, { valueUsd, counterparty: counterparty || decoded, memo: `firewall ${method} ${decoded} on ${chain} from ${lc(from)}${who(client)}`, policy }, { sends: false });
     log(`${client ?? 'local'} ${method} ${from} (${decoded}): ${f.ok ? `forwarded (${g.approvedBy ?? 'policy'})` : 'forwarded, the upstream refused it or did not answer'}`);
     return f.resp;
   }
@@ -312,19 +326,30 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   const sha = (v) => crypto.createHash('sha256').update(typeof v === 'string' ? v : JSON.stringify(v)).digest('hex');
   const canon = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : Array.isArray(v) ? `[${v.map(canon).join(',')}]` : JSON.stringify(v));
   const short = (a) => `${String(a).slice(0, 6)}…${String(a).slice(-4)}`;
+  const chainById = (id) => (id == null ? chain : Object.entries(CHAINS).find(([, c]) => BigInt(c.id) === BigInt(id))?.[0]); // unknown id: undefined (rules fail closed)
+  const BATCH_KEYS = ['version', 'id', 'chainId', 'from', 'calls', 'atomicRequired', 'capabilities'];
+  const noCapabilities = (v, what) => {
+    if (v == null) return;
+    if (!isPlainObject(v)) throw bad(`${what} must be an object`);
+    const k = Object.keys(v);
+    if (k.length) throw refuse(`${what} ${k.slice(0, 5).map((x) => `"${x.slice(0, 40)}"`).join(', ')} not supported: the firewall forwards only what it evaluated, and a capability can change how the batch runs`);
+  };
 
+  // Each handler validates `req.params`, decides, and forwards req.build(<params rebuilt from validated fields>).
   const INTERCEPT = {
-    async eth_sendTransaction(el, x) {
-      const tx = readTx(el.params?.[0], chainId);
-      const params = { kind: 'proxy_tx', chain, method: el.method, from: lc(tx.from), to: lc(tx.to), data: tx.data, value: tx.valueWei.toString() };
-      return guardTx({ el, method: el.method, from: tx.from, calls: [tx], params, ...x });
+    async eth_sendTransaction(req, x) {
+      if (!Array.isArray(req.params) || req.params.length !== 1) throw bad('params must be [transaction]');
+      const tx = readTx(req.params[0], chainId);
+      const params = { kind: 'proxy_tx', chain, method: req.method, from: lc(tx.from), to: lc(tx.to), data: tx.data, value: tx.valueWei.toString(), tx: tx.tx };
+      return guardTx({ req, fwd: req.build([tx.tx]), method: req.method, from: tx.from, calls: [tx], params, ...x });
     },
-    async eth_sendRawTransaction(el, x) {
-      const raw = el.params?.[0];
-      if (typeof raw !== 'string' || !/^0x([0-9a-fA-F]{2})+$/.test(raw)) throw bad('params[0] must be the signed transaction as 0x hex');
+    async eth_sendRawTransaction(req, x) {
+      const raw = Array.isArray(req.params) && req.params.length === 1 ? req.params[0] : null;
+      if (typeof raw !== 'string' || !/^0x([0-9a-fA-F]{2})+$/.test(raw)) throw bad('params must be [signed transaction as 0x hex]');
       let tx;
       try { tx = parseTransaction(raw); } catch (e) { throw bad(`the signed transaction could not be decoded (${String(e?.shortMessage ?? e?.message).split('\n')[0]})`); }
       if (tx.type === 'eip7702' || tx.authorizationList) throw refuse('EIP-7702 authorizations (delegating the account\'s code) hand the account to the delegate: never forwarded');
+      if (tx.type === 'eip4844') throw refuse('blob transactions are not supported through the firewall');
       if (tx.chainId == null) throw refuse('a transaction without a chain id (pre-EIP-155) can be replayed on any chain');
       if (Number(tx.chainId) !== chainId) throw refuse(`the transaction is signed for chain id ${tx.chainId}, but this proxy guards chain id ${chainId}`);
       if (!tx.to) throw refuse('contract creation (no "to") is not supported through the firewall');
@@ -332,59 +357,96 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       try { from = await recoverTransactionAddress({ serializedTransaction: raw }); } catch { throw bad('the sender could not be recovered from the signature'); }
       const call = { to: getAddress(tx.to), data: lc(tx.data ?? '0x'), valueWei: tx.value ?? 0n };
       // bound to the exact signed bytes: the approved transaction is the one forwarded, unchanged
-      return guardTx({ el, method: el.method, from: getAddress(from), calls: [call], params: { kind: 'proxy_raw', chain, hash: keccak256(raw) }, ...x });
+      return guardTx({ req, fwd: req.build([raw]), method: req.method, from: getAddress(from), calls: [call], params: { kind: 'proxy_raw', chain, hash: keccak256(raw) }, ...x });
     },
-    async wallet_sendCalls(el, x) {
-      const p = el.params?.[0];
-      if (!p || typeof p !== 'object' || !Array.isArray(p.calls) || !p.calls.length) throw bad('params[0] must be { from, chainId, calls: [...] }');
+    async wallet_sendCalls(req, x) {
+      const p = Array.isArray(req.params) && req.params.length === 1 ? req.params[0] : null;
+      if (!isPlainObject(p) || !Array.isArray(p.calls) || !p.calls.length) throw bad('params must be [{ version, chainId, from, calls: [...] }]');
+      for (const k of Object.keys(p)) if (!BATCH_KEYS.includes(k)) throw bad(`unknown wallet_sendCalls field "${k.slice(0, 64)}" (the firewall forwards only ${BATCH_KEYS.join(', ')})`);
       if (p.calls.length > MAX_CALLS) throw refuse(`a batch of ${p.calls.length} calls is above the firewall's limit of ${MAX_CALLS}`);
-      if (p.chainId != null && qty(p.chainId, 'chainId') !== BigInt(chainId)) throw refuse(`the batch names chain id ${BigInt(p.chainId)}, but this proxy guards chain id ${chainId}`);
-      const calls = p.calls.map((c, i) => readTx({ ...c, from: p.from }, chainId, `call #${i + 1}`));
+      if (p.version != null && (typeof p.version !== 'string' || !/^[0-9][0-9A-Za-z.+-]{0,31}$/.test(p.version))) throw bad('"version" must be a version string such as "2.0.0"');
+      if (p.id != null && (typeof p.id !== 'string' || p.id.length > 4096)) throw bad('"id" must be a string of at most 4096 characters');
+      if (p.atomicRequired != null && typeof p.atomicRequired !== 'boolean') throw bad('"atomicRequired" must be a boolean');
+      if (p.atomicRequired === false) throw refuse('atomicRequired:false lets the wallet run the calls one by one (and stop half way), but the firewall simulates and decides the batch as one: send it with atomicRequired:true');
+      noCapabilities(p.capabilities, 'wallet_sendCalls capabilities');
+      let batchChain = null;
+      if (p.chainId != null) {
+        try { batchChain = quantity(p.chainId, 'chainId'); } catch (e) { throw asRefusal(e); }
+        if (batchChain !== BigInt(chainId)) throw refuse(`the batch names chain id ${batchChain}, but this proxy guards chain id ${chainId}`);
+      }
+      if (!isAddr(p.from)) throw bad('"from" must be a valid address: the firewall evaluates the sending account (set the account on the client)');
+      const calls = p.calls.map((c, i) => {
+        if (!isPlainObject(c)) throw bad(`call #${i + 1} must be an object`);
+        if (Object.hasOwn(c, 'capabilities')) noCapabilities(c.capabilities, `call #${i + 1} capabilities`);
+        const { capabilities, ...rest } = c;
+        if (Object.hasOwn(rest, 'from')) throw bad(`call #${i + 1}: "from" belongs to the batch, not to a call`);
+        return readTx({ ...rest, from: p.from }, chainId, `call #${i + 1}`, ['from', 'to', 'value', 'data']);
+      });
       const from = calls[0].from;
-      const params = { kind: 'proxy_calls', chain, from: lc(from), calls: calls.map((c) => ({ to: lc(c.to), data: c.data, value: c.valueWei.toString() })) };
-      return guardTx({ el, method: el.method, from, calls, params, ...x });
+      const batch = {
+        ...(p.version != null && { version: p.version }), ...(p.id != null && { id: p.id }), ...(batchChain != null && { chainId: '0x' + batchChain.toString(16) }),
+        from: lc(from), ...(p.atomicRequired != null && { atomicRequired: true }),
+        calls: calls.map(({ tx: { from: _f, ...c } }) => c), ...(p.capabilities != null && { capabilities: {} }),
+      };
+      const params = { kind: 'proxy_calls', chain, from: lc(from), calls: calls.map((c) => ({ to: lc(c.to), data: c.data, value: c.valueWei.toString() })), batch };
+      return guardTx({ req, fwd: req.build([batch]), method: req.method, from, calls, params, ...x });
     },
-    async eth_signTypedData_v4(el, x) {
-      const [a, b] = Array.isArray(el.params) ? el.params : [];
-      const [from, raw] = isAddr(a) ? [a, b] : isAddr(b) ? [b, a] : [null, null];
-      if (!from) throw bad('params must be [address, typedData]');
+    async eth_signTypedData_v4(req, x) {
+      const ps = Array.isArray(req.params) && req.params.length === 2 ? req.params : null;
+      if (!ps) throw bad('params must be [address, typedData]');
+      const at = isAddr(ps[0]) ? 0 : isAddr(ps[1]) ? 1 : -1;
+      if (at < 0) throw bad('params must be [address, typedData]');
+      const from = ps[at], raw = ps[1 - at], asText = typeof raw === 'string';
       let typed = raw;
-      if (typeof typed === 'string') { try { typed = JSON.parse(typed); } catch { throw bad('the typed data is not valid JSON'); } }
-      if (!typed || typeof typed !== 'object') throw bad('the typed data must be an object');
-      const c = classifyTypedData(typed, chainId);
+      if (asText) { const j = parseRpcJson(raw); if (j.error) throw bad(`the typed data is not valid, unambiguous JSON (${j.error})`); typed = j.value; }
+      let canonTyped, c;
+      try {
+        canonTyped = Array.isArray(typed) ? canonicalTypedDataV1(typed) : canonicalTypedData(typed).typed;
+        c = classifyTypedData(canonTyped, chainId);
+      } catch (e) { throw asRefusal(e); }
+      if (c.invalid) throw bad(c.invalid);
       const forced = [], parties = [];
-      let valueUsd = 0, counterparty = '', details = {}, summary;
+      let valueUsd = 0, counterparty = '', details = {}, summary, action;
       const label = `${c.primaryType ?? 'typed data'}${c.app ? ` · ${c.app}` : ''}`;
-      if (c.chainMismatch) forced.push(`the signature names chain id ${BigInt(typed.domain.chainId)}, not the proxied chain (${chainId})`);
+      const actChain = chainById(c.chainId); // the chain the signature names (the proxied one when the domain names none)
+      if (c.chainMismatch) forced.push(`the signature names chain id ${c.chainId}, not the proxied chain (${chainId})`);
       if (c.kind === 'permit' || c.kind === 'permit2') {
-        const granting = c.grants.filter((g) => g.malformed || g.amount == null || g.amount > 0n);
         for (const g of c.grants) if (g.spender) parties.push(g.spender);
         counterparty = c.grants.find((g) => g.spender)?.spender ?? '';
-        if (granting.length) forced.push(`signature grants a token allowance (${[...new Set(granting.map((g) => g.standard))].join(', ')}): the spender could move funds later; a human decides`);
+        // every permit needs a human, whatever its amount (0 too: what a signed permit is later used for is not judged here)
+        forced.push(`signature grants a token allowance (${[...new Set(c.grants.map((g) => g.standard))].join(', ')}): the spender could move funds later; a human decides`);
         details = { approvals: c.grants.map((g) => `${g.amount == null ? 'unknown amount of' : g.amount >= 2n ** 159n ? 'unlimited' : g.amount.toString()} ${g.token ?? '?'} → ${g.spender ?? '?'}${g.transfer ? ' (one transfer)' : ''}`) };
         summary = `sign ${label}: allowance to ${counterparty ? short(counterparty) : 'an unknown spender'}`;
+        const tokens = c.grants.map((g) => g.token).filter(Boolean);
+        action = { type: 'permit', chain: actChain, assets: [...tokens, ...tokens.map((t) => SYMBOLS.get(`${actChain}:${t}`)).filter(Boolean)], ...(c.verifyingContract && { contract: c.verifyingContract }) };
       } else if (c.kind === 'order') {
         forced.push(`signature creates a marketplace order (${c.app ?? 'unknown app'}${c.order.items ? `, ${c.order.items} offered item(s)` : ''}): whoever fills it takes the offered assets; a human decides`);
         counterparty = c.verifyingContract ?? '';
         details = { out: c.order.offer.map((o) => ({ amount: o.amount, symbol: o.token ?? '?', value_usd: null })) };
         summary = `sign ${label}: marketplace order`;
+        action = { type: 'signature', chain: actChain, ...(c.verifyingContract && { contract: c.verifyingContract }) };
       } else if (c.kind === 'transfer') {
-        const t = c.transfer, dec = t.token ? STABLES.get(`${chain}:${t.token}`) : undefined;
+        const t = c.transfer, dec = t.token && actChain ? STABLES.get(`${actChain}:${t.token}`) : undefined;
         if (t.to) { counterparty = t.to; parties.push(t.to); }
         if (t.from && t.from !== lc(from)) forced.push('the authorization moves funds of another account than the signer');
         if (dec != null && t.value != null) valueUsd = Number(t.value) / 10 ** dec;
         else forced.push('outgoing value could not be priced: a human decides (the micro-allowance and grants do not apply to unpriced value)');
         details = { out: [{ amount: t.value != null && dec != null ? String(valueUsd) : String(t.value ?? '?'), symbol: dec != null ? 'USD stablecoin' : t.token ?? '?', value_usd: dec != null ? valueUsd : null }] };
         summary = `sign ${label}: transfer authorization to ${t.to ? short(t.to) : '?'}${dec != null ? ` for $${valueUsd}` : ''}`;
+        // EIP-3009 moves the token like a transfer: rules on transfers, the chain and the asset apply
+        action = { type: 'transfer', chain: actChain, assets: t.token ? [t.token, SYMBOLS.get(`${actChain}:${t.token}`)].filter(Boolean) : [] };
       } else {
         if (s.typedData === 'refuse') throw refuse(`typed-data signature the firewall cannot decode (${label}); LEEWAY_PROXY_TYPED_DATA=refuse`);
         forced.push(`typed-data signature the firewall cannot decode (${label}): it may authorise anything the app accepts; a human decides`);
         summary = `sign ${label}`;
+        action = { type: 'signature', chain: actChain };
       }
-      return guardSignature({ el, method: el.method, from: getAddress(from), payload: sha(canon(typed)), decoded: `${c.kind}:${c.primaryType ?? '?'}`, valueUsd, counterparty, parties, forced, summary, details, ...x });
+      const out = asText ? JSON.stringify(canonTyped) : canonTyped;
+      return guardSignature({ req, fwd: req.build(at === 0 ? [from, out] : [out, from]), method: req.method, from: getAddress(from), payload: sha(canon(canonTyped)), decoded: `${c.kind}:${c.primaryType ?? '?'}`, valueUsd, counterparty, parties, forced, action, summary, details, ...x });
     },
-    async personal_sign(el, x) {
-      const [a, b] = Array.isArray(el.params) ? el.params : [];
+    async personal_sign(req, x) {
+      const ps = Array.isArray(req.params) && req.params.length === 2 ? req.params : [];
+      const [a, b] = ps;
       // MetaMask order is [message, address]; a few clients send [address, message]
       const [msg, from] = isAddr(b) ? [a, b] : isAddr(a) ? [b, a] : [null, null];
       if (!from || typeof msg !== 'string') throw bad('params must be [message, address]');
@@ -392,7 +454,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       const text = HEX.test(msg) ? Buffer.from(msg.slice(2), 'hex').toString('utf8') : msg;
       const shown = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 160);
       const siwe = /wants you to sign in with your Ethereum account/.test(text);
-      return guardSignature({ el, method: el.method, from: getAddress(from), payload: sha(lc(from) + '\n' + msg), decoded: siwe ? 'sign-in' : 'message', forced: [`personal_sign${siwe ? ' (Sign-In with Ethereum)' : ''}: a signed message can be a login, an off-chain order or a permission; a human decides`], summary: `personal_sign "${shown}${text.length > 160 ? '…' : ''}"`, ...x });
+      return guardSignature({ req, fwd: req.build(isAddr(b) ? [msg, from] : [from, msg]), method: req.method, from: getAddress(from), payload: sha(lc(from) + '\n' + msg), decoded: siwe ? 'sign-in' : 'message', forced: [`personal_sign${siwe ? ' (Sign-In with Ethereum)' : ''}: a signed message can be a login, an off-chain order or a permission; a human decides`], action: { type: 'signature', chain }, summary: `personal_sign "${shown}${text.length > 160 ? '…' : ''}"`, ...x });
     },
     async eth_sign() { throw refuse('eth_sign signs a raw 32-byte hash, which can be a transaction or a permit: never forwarded'); },
   };
@@ -402,23 +464,40 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   INTERCEPT.eth_signTypedData_v3 = INTERCEPT.eth_signTypedData_v4;
   INTERCEPT.eth_signTypedData_v1 = INTERCEPT.eth_signTypedData_v4;
 
+  // One JSON-RPC request object. Only jsonrpc, id, method, params and the "leeway" approval extension are accepted (the
+  // body parser already refused keys that collide up to case), and what is forwarded is built here:
+  // { jsonrpc: "2.0", id, method, params } with the handler's rebuilt params, or, for a read, the parsed params.
+  const MEMBERS = ['jsonrpc', 'id', 'method', 'params', 'leeway'];
   async function one(el, rq) {
-    if (!el || typeof el !== 'object' || Array.isArray(el) || typeof el.method !== 'string') return rpcErr(el?.id, -32600, 'Invalid Request');
+    if (!isPlainObject(el) || typeof el.method !== 'string') return rpcErr(isPlainObject(el) && (typeof el.id === 'string' || Number.isSafeInteger(el.id)) ? el.id : null, -32600, 'Invalid Request');
     const notification = !Object.hasOwn(el, 'id');
-    const { leeway, ...clean } = el; // the approval extension never reaches the upstream
-    if (!notification && clean.id === undefined) clean.id = null;
+    const id = notification ? undefined : el.id;
+    if (!notification && !(id === null || (typeof id === 'string' && id.length <= 256) || Number.isSafeInteger(id))) return rpcErr(null, -32600, 'Leeway Firewall: invalid request: "id" must be a string (at most 256 characters), a whole number or null');
+    const rid = id ?? null;
+    const fail = (msg) => (notification ? null : rpcErr(rid, -32600, `Leeway Firewall: ${msg}; nothing was forwarded`));
+    const unknown = Object.keys(el).filter((k) => !MEMBERS.includes(k));
+    if (unknown.length) return fail(`refused: unknown request member "${unknown[0].slice(0, 64)}" (only jsonrpc, id, method, params and leeway are accepted)`);
+    if (Object.hasOwn(el, 'jsonrpc') && el.jsonrpc !== '2.0') return fail('invalid request: "jsonrpc" must be "2.0"');
+    if (el.params !== undefined && !Array.isArray(el.params) && !isPlainObject(el.params)) return fail('invalid request: "params" must be a list or an object');
+    if (el.method.length > 128) return fail('invalid request: method name too long');
+    const leeway = el.leeway;
+    if (leeway !== undefined && (!isPlainObject(leeway) || Object.keys(leeway).some((k) => k !== 'approval_id'))) return fail('invalid request: "leeway" must be { "approval_id": "<id>" }');
+    const method = el.method;
+    const build = (params) => ({ jsonrpc: '2.0', ...(!notification && { id: rid }), method, ...(params !== undefined && { params }) });
+    const req = { id: rid, method, params: el.params, build };
     const approvalId = leeway?.approval_id ?? rq.headerApproval ?? null;
     let r;
     try {
       if (approvalId != null && !A.APPROVAL_ID_RE.test(String(approvalId))) throw bad('the approval id must be 16 hex characters');
-      if (Object.hasOwn(INTERCEPT, el.method)) r = await INTERCEPT[el.method](clean, { approvalId: approvalId == null ? null : String(approvalId).toUpperCase(), client: rq.client, agent: rq.agent ?? null });
+      if (Object.hasOwn(INTERCEPT, method)) r = await INTERCEPT[method](req, { approvalId: approvalId == null ? null : String(approvalId).toUpperCase(), client: rq.client, agent: rq.agent ?? null });
       else {
-        const p = passThrough(el.method);
-        r = p.ok ? (await forward(clean)).resp : rpcErr(el.id, PROXY_CODES.METHOD_REFUSED, `Leeway Firewall: ${el.method} is not allowed through the firewall: ${p.why}`, { leeway: 'method_refused', reason: p.why });
+        const p = passThrough(method);
+        r = p.ok ? (await forward(build(el.params))).resp : rpcErr(rid, PROXY_CODES.METHOD_REFUSED, `Leeway Firewall: ${method} is not allowed through the firewall: ${p.why}`, { leeway: 'method_refused', reason: p.why });
       }
-    } catch (e) {
-      if (e instanceof Refusal) { log(`${rq.client ?? 'local'} ${el.method}: ${e.message}`); r = rpcErr(el.id, e.code, e.message, e.data); }
-      else { log(`${rq.client ?? 'local'} ${el.method}: error ${String(e?.message ?? e).split('\n')[0]}`); r = rpcErr(el.id, -32603, `Leeway Firewall: internal error, nothing was forwarded (${String(e?.message ?? e).split('\n')[0]})`); }
+    } catch (e0) {
+      const e = asRefusal(e0);
+      if (e instanceof Refusal) { log(`${rq.client ?? 'local'} ${method}: ${e.message}`); r = rpcErr(rid, e.code, e.message, e.data); }
+      else { log(`${rq.client ?? 'local'} ${method}: error ${String(e?.message ?? e).split('\n')[0]}`); r = rpcErr(rid, -32603, `Leeway Firewall: internal error, nothing was forwarded (${String(e?.message ?? e).split('\n')[0]})`); }
     }
     return notification ? null : r;
   }
@@ -480,8 +559,11 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         req.on('error', no);
       });
     } catch { return send(413, rpcErr(null, -32600, 'Leeway Firewall: request body above 1 MB')); }
-    let body;
-    try { body = JSON.parse(text); } catch { return send(200, rpcErr(null, -32700, 'Parse error')); }
+    // strict parse: a body that different JSON readers would read differently (duplicate keys at any depth, keys that
+    // differ only in case, "__proto__") is refused as a whole, never forwarded
+    const parsed = parseRpcJson(text);
+    if (parsed.error) return send(200, /duplicate key|differ only in case|__proto__|nesting/.test(parsed.error) ? rpcErr(null, -32600, `Leeway Firewall: refused: ambiguous JSON (${parsed.error}); nothing was forwarded`, { leeway: 'blocked', reason: parsed.error }) : rpcErr(null, -32700, 'Parse error'));
+    const body = parsed.value;
     const batch = Array.isArray(body);
     if (batch && (!body.length || body.length > MAX_BATCH)) return send(200, rpcErr(null, -32600, `Leeway Firewall: a batch must hold 1 to ${MAX_BATCH} requests`));
     // the header carries one approval: single requests only (in a batch, use the "leeway" member per request)
