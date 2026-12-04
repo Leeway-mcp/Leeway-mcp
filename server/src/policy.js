@@ -303,8 +303,9 @@ export function recordApprovalDecision(id, paramsHash, now = Date.now()) {
 // entry. Counted from what makes an approval usable (status approved, or a use-by time or owner proof, inside the same
 // window consume() checks), never from decidedAt, which consume() does not need and which can be deleted.
 // Upgrade from 0.7.4: requests created before 0.7.5 have 3-byte ids (approvals.js LEGACY_ID) and, when 0.7.4 approved
-// them, no approval_decided entry; they are not a rewind signal. 0.7.5 only creates 8-byte ids, and the id is part of
-// what the owner signs, so a 0.7.5 approval cannot be relabelled as a legacy one when an owner key is set.
+// them, no approval_decided entry; they are not a rewind signal. 0.7.5 only creates 8-byte ids and never approves a
+// 3-byte one (approvals.js decide: the agent requests it again), so every approved 3-byte request was decided by 0.7.4;
+// the id is part of what the owner signs, so a 0.7.5 approval cannot be relabelled as a legacy one when an owner key is set.
 const approvalsFile = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
 const LEGACY_APPROVAL_ID = /^[0-9A-F]{6}$/i;
 function readDecidedApprovals(t) {

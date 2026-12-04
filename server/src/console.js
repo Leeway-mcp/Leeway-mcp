@@ -133,6 +133,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (mains.length) warn('execution', `${execution.chains.join(', ')} · MAINNET enabled: ${mains.join(', ')}`, 'real funds move on mainnet; keep LEEWAY_EXECUTION_CHAINS=base-sepolia until your limits are proven');
     else ok('execution', `${execution.chains.join(', ')} (testnet only)`);
   }
+  // no public Avalanche RPC answers eth_simulateV1 with state overrides: balances cannot be measured, so every
+  // transaction with calldata parks (fail closed); only plain native transfers can pass without the owner
+  if (execution.chains.includes('avalanche')) warn('avalanche', 'no public RPC supports eth_simulateV1; contract calls will always need a human', 'expected: only plain AVAX transfers can pass without you; token transfers, swaps and other contract calls on avalanche always ask you first');
 
   // wallet: address and where the key comes from, never the key
   let account = null;

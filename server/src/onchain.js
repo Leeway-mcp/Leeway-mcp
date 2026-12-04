@@ -8,6 +8,9 @@
 //     addressSecurity(addr), evaluate({ valueUsd, recipient, merchant, flagged, grants, grantScope }) }
 
 export const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+// EIP-7708: chains where it is active (Sepolia; mainnets at their fork) emit a Transfer(from, to, value) log from this
+// system address for every native transfer, and eth_simulateV1 reports traced native transfers there instead of 0xeeee
+export const SYSTEM_7708 = '0xfffffffffffffffffffffffffffffffffffffffe';
 export const ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
 
 const KYBER_SLUG = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avalanche', robinhood: 'robinhood' };
@@ -686,8 +689,13 @@ export function scoreToken(s) {
 // Reputation of the counterparties. Fails closed: an address whose reputation could not be read (service
 // down or rate-limited, malformed answer, beyond the lookup cap) is listed in `unavailable`, never
 // treated as clean.
+// GoPlus marks some curated token contracts (Optimism USDC, the WETH predeploy) honeypot_related_address, a flag about
+// who interacted with them rather than about the contract: it is not applied to a curated token called as `to`.
+// Every other flag still applies to it, and an unavailable lookup still fails closed.
 const REPUTATION_LOOKUPS = 8;
-async function reputationOf(ctx, addrs) {
+const CURATED_EXEMPT = new Set(['honeypot_related_address']);
+const curatedToken = (chain, a) => Object.values(TOKENS[chain] || {}).some(([t]) => lc(t) === lc(a));
+async function reputationOf(ctx, addrs, { curatedTo = null } = {}) {
   const flagged = {}, unavailable = [];
   const all = [...new Set(addrs.map(lc))];
   unavailable.push(...all.slice(REPUTATION_LOOKUPS));
@@ -695,7 +703,7 @@ async function reputationOf(ctx, addrs) {
     try {
       const r = await ctx.addressSecurity(a);
       if (!r || typeof r !== 'object' || r.unavailable) { unavailable.push(a); return; }
-      const bad = Object.entries(r).filter(([k, v]) => v === '1' && k !== 'contract_address').map(([k]) => k.replace(/_/g, ' '));
+      const bad = Object.entries(r).filter(([k, v]) => v === '1' && k !== 'contract_address' && !(a === lc(curatedTo) && CURATED_EXEMPT.has(k))).map(([k]) => k.replace(/_/g, ' '));
       if (bad.length) flagged[a] = bad;
     } catch { unavailable.push(a); }
   }));
@@ -752,7 +760,7 @@ export async function onchainTokenScan(ctx, chain, address, reason = 'no third-p
 
 /* ---------------- simulate_tx ---------------- */
 // Value outflows are measured by BALANCE DIFFS (0.7.5). The sender and every account-like address the transaction
-// reaches are read in the same eth_simulateV1 block before and after the transaction: the native balance through a
+// reaches are read in eth_simulateV1 before and after the transaction (three consecutive simulated blocks on one state): the native balance through a
 // reader that a state override gives code, and balanceOf for every curated or known token. Measured: the sender, every
 // account of the decoded wrapper chain (execution calls, a contract's own multicall of execution calls, module calls:
 // the Safe an AllowanceModule transfer names, the avatar() and target() a Zodiac Roles modifier reads), and from the
@@ -766,7 +774,9 @@ const BALANCE_READER = '0x1ee700000000000000000000000000000000ba1a';
 const READ_CALLER = '0x1ee700000000000000000000000000000000ca11';
 // runtime code of the reader: return BALANCE(calldataload(0)) (PUSH1 0 CALLDATALOAD BALANCE PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN)
 export const BALANCE_READER_CODE = '0x6000353160005260206000f3';
-const READ_GAS = '0x30d40';
+// 80k per read: a node that counts each call's gas LIMIT against the block gas limit (BSC's default RPC) still fits
+// MAX_MEASURED accounts, now that the reads have blocks of their own
+const READ_GAS = '0x13880';
 const MAX_MEASURED = 24;
 // topics checked with keccak-256 of the event signatures
 const T_WITHDRAWAL = '0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65'; // WETH9 Withdrawal(address indexed src, uint256)
@@ -779,6 +789,16 @@ const WRAPPED_NATIVE = new Set(Object.values(TOKENS).flatMap((t) => ['WETH', 'WB
 const word64 = (a) => lc(a).replace(/^0x/, '').padStart(64, '0');
 const firstWord = (d) => { const w = String(d || '0x').slice(2, 66); return /^[0-9a-fA-F]+$/.test(w) ? BigInt('0x' + w) : 0n; };
 const maxOf = (...xs) => xs.reduce((m, x) => (x > m ? x : m), 0n);
+// F-1 (EIP-7708): within one call's logs, a Transfer from the system address is the native transfer. A node that
+// also traces it at 0xeeee (traceTransfers) reports the same transfer twice: then the 0xeeee logs are kept and the
+// system-address ones dropped, so nothing is counted twice. Other events of the system address are left as they are.
+const T_TRANSFER_7708 = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const is7708Transfer = (l) => lc(l?.address) === SYSTEM_7708 && l.topics?.[0] === T_TRANSFER_7708 && l.topics.length === 3;
+export function normalizeNativeLogs(result) {
+  if (!result || !Array.isArray(result.logs) || !result.logs.some(is7708Transfer)) return result;
+  const traced = result.logs.some((l) => lc(l?.address) === NATIVE);
+  return { ...result, logs: result.logs.flatMap((l) => (!is7708Transfer(l) ? [l] : traced ? [] : [{ ...l, address: NATIVE }])) };
+}
 
 /**
  * Dry-runs a transaction against live chain state (eth_simulateV1 with transfer tracing and balance reads) and
@@ -828,14 +848,26 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const R = reads.length, n = all.length, readCalls = reads.map((r) => r.call);
   const simOverrides = { ...(R && { [BALANCE_READER]: { code: BALANCE_READER_CODE } }), ...fundOverride };
 
+  // F-2: the balance reads run in blocks of their own, before and after the transaction: three consecutive simulated
+  // blocks on one state. The overrides (reader code, funded sender) are set in the first block only and must carry
+  // over: a node that drops them answers the after-reads without the reader's code, and those reads fail closed.
+  const ovr = Object.keys(simOverrides).length ? { stateOverrides: simOverrides } : {};
+  const blockStateCalls = R ? [{ ...ovr, calls: readCalls }, { calls: all }, { calls: readCalls }] : [{ ...ovr, calls: all }];
   const [sim, code, gasPriceHex] = await Promise.all([
-    // the balance reads run before and after the transaction, in the same simulated block
-    ctx.rpc(chain, 'eth_simulateV1', [{ blockStateCalls: [{ ...(Object.keys(simOverrides).length && { stateOverrides: simOverrides }), calls: [...readCalls, ...all, ...readCalls] }], traceTransfers: true, validation: false }, 'latest'])
+    ctx.rpc(chain, 'eth_simulateV1', [{ blockStateCalls, traceTransfers: true, validation: false }, 'latest'])
       .then((r) => {
-        const res = r[0].calls;
-        if (res.length === 2 * R + n) return { ok: true, block: r[0], all: res.slice(R, R + n), before: res.slice(0, R), after: res.slice(R + n) };
-        if (res.length === n) return { ok: true, block: r[0], all: res, before: null, after: null }; // the reads were not run
-        throw new Error(`eth_simulateV1 answered ${res.length} results for ${2 * R + n} calls`);
+        const norm = (calls) => calls.map(normalizeNativeLogs);
+        if (!Array.isArray(r) || !r.length || r.some((b) => !Array.isArray(b?.calls))) throw new Error('eth_simulateV1 answered no blocks');
+        if (R && r.length === 3) {
+          const [b0, b1, b2] = r;
+          if (b0.calls.length !== R || b1.calls.length !== n || b2.calls.length !== R) throw new Error(`eth_simulateV1 answered ${r.map((b) => b.calls.length).join('/')} results for ${R}/${n}/${R} calls`);
+          const num = (b) => { try { return BigInt(b.number); } catch { return null; } };
+          const [x0, x1, x2] = [num(b0), num(b1), num(b2)];
+          if (x0 == null || x1 !== x0 + 1n || x2 !== x1 + 1n) throw new Error(`eth_simulateV1 answered non-consecutive blocks (${r.map((b) => b.number).join(', ')})`);
+          return { ok: true, block: b1, all: norm(b1.calls), before: b0.calls, after: b2.calls };
+        }
+        if (r.length === 1 && r[0].calls.length === n) return { ok: true, block: r[0], all: norm(r[0].calls), before: null, after: null }; // the reads were not run
+        throw new Error(`eth_simulateV1 answered ${r.length} blocks (${r.map((b) => b.calls.length).join('/')} results) for ${blockStateCalls.length} blocks`);
       })
       .catch((e) => ({ ok: false, err: e })),
     ctx.rpc(chain, 'eth_getCode', [to, 'latest']).catch(() => null),
@@ -987,7 +1019,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     usdPrices(ctx, chain, [...new Set([...moved, NATIVE])]),
     Promise.all(approvals.map((a) => ctx.rpc(chain, 'eth_getCode', [a.spender, 'latest']).catch(() => null))),
     // a zero approval (a revoke) grants nothing, so its spender's reputation does not block it
-    reputationOf(ctx, [to, ...approvals.filter(granting).map((a) => a.spender), ...recipients]),
+    reputationOf(ctx, [to, ...approvals.filter(granting).map((a) => a.spender), ...recipients], { curatedTo: curatedToken(chain, to) ? to : null }),
   ]);
   const flagged = rep.flagged;
   const meta = Object.fromEntries(metas.map((m) => [lc(m.address), m]));
@@ -1050,7 +1082,8 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   if (unmeasuredBlocks) warn('medium', `could not measure account balances (${unmeasured.join('; ')}): what leaves the sender and the accounts it reaches is unknown`);
   for (const [o, t] of unattributed) warn('medium', `the ${symOf(t)} balance of ${o === from ? 'the sender' : `account ${short(o)}`} dropped by more than the traced transfers explain: no recipient can be attributed`);
   // E-5: a call that sends value must show it as a traced native transfer (traceTransfers); a node that drops those
-  // logs leaves the recipients unknown. A plain native transfer is exempt: its recipient is `to`.
+  // logs leaves the recipients unknown. A plain native transfer is exempt: its recipient is `to`. EIP-7708 transfer logs
+  // of the system address were normalised to 0xeeee above (normalizeNativeLogs), so they count as traced here.
   const nativeTraced = (i) => (sim.all?.[i]?.logs || []).some((l) => lc(l.address) === NATIVE);
   const untracedValue = method === 'eth_simulateV1' && status === 'success' && !plainTransfer && all.some((x, i) => BigInt(x.value) > 0n && !nativeTraced(i));
   if (untracedValue) warn('medium', 'the call sends native value, but the node returned no traced native transfer for it (traceTransfers): the simulation is untraced');

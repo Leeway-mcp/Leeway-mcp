@@ -22,7 +22,7 @@ MCP server that gives Claude, Cursor and any AI agent safe, policy-guarded acces
 
 Every spend is simulated, checked by a policy engine enforced in code (`allow` / `needs_approval` / `deny`), and parked for your approval in Telegram when needed. The agent signs only on chains you enable (default: Base Sepolia testnet).
 
-Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia.
+Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia. On Avalanche no public RPC supports `eth_simulateV1`, so if you enable it in `LEEWAY_EXECUTION_CHAINS`, contract calls (token transfers and swaps included) will always need a human; `doctor` warns about it.
 
 Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain) and, since 0.7.4, Robinhood Chain stock tokens (TSLA, AAPL, NVDA, MSFT, SPY). Robinhood tokens are priced from their Chainlink feed on-chain, adjusted by `uiMultiplier()`, and fail closed when paused, when the feed is older than its heartbeat or when there is no reference price. They are tokenized shares with issuer rules (pause, role-gated mint/burn, chain-level transaction screening), not the stock itself. Buying them needs `LEEWAY_EXECUTION_CHAINS=robinhood`.
 

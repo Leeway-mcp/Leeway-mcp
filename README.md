@@ -250,7 +250,7 @@ node server/src/index.js session templates                                      
 | `list_grants` | Spend grants the owner created: active and recently expired, with scope, spent and remaining USD. Read-only: the agent cannot create or extend a grant |
 </details>
 
-Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia. Data: PublicNode RPC (Robinhood's own public RPC for Robinhood Chain), GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
+Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia. On Avalanche no public RPC supports `eth_simulateV1` (with the state overrides balance measurement needs), so with `avalanche` in `LEEWAY_EXECUTION_CHAINS` every contract call, token transfers and swaps included, always needs a human; only plain AVAX transfers can pass on their own, and `doctor` warns about it. Data: PublicNode RPC (Robinhood's own public RPC for Robinhood Chain), GoPlus Security, DefiLlama, CoinGecko, KyberSwap, Yahoo / Nasdaq for equities. No API keys needed.
 
 ## Owner console
 

@@ -94,8 +94,9 @@ export async function notifyApproval(a) {
  * Handles one button press and returns the note shown to the owner. Only the owner chat is accepted.
  * "gr" approves the request once and adds the grant its button showed (grantOffer: for a swap its grant scope,
  * kyberswap:<chain>:<sellToken>, so the grant covers only selling that token). The grant covers later requests,
- * not this one. "ap" and "gr" must carry the tag of the stored request (callbackTag); only approvals created before
- * the upgrade (3-byte ids, untagged buttons) are accepted without one. x402 approvals never create a grant.
+ * not this one. "ap" and "gr" must carry the tag of the stored request (callbackTag). A request created before the
+ * upgrade (3-byte id, untagged buttons) reaches decide(), which refuses to approve it (the agent requests it again);
+ * it can still be denied. x402 approvals never create a grant.
  */
 const NO_TAG = 'This button carries no request tag: use the buttons of the latest approval message, or `leeway-mcp approve <id>`';
 export function handleCallback(q) {
