@@ -89,10 +89,10 @@ function build() {
   el.innerHTML = `
     <div class="lw-consent__body">
       <p class="lw-consent__title" id="lwcTitle">Cookies &amp; analytics</p>
-      <p class="lw-consent__desc" id="lwcDesc">One first-party cookie remembers this choice. With your OK we also count page views on our own server (page, referrer, language, screen size), never with third parties. <a href="${PRIVACY}">Details</a></p>
+      <p class="lw-consent__desc" id="lwcDesc">One first-party cookie remembers this choice. With your OK we also count page views on our own server: pseudonymous, no cookies, no identifiers stored in your browser. We record the page, referring site, UTM tags, language and screen size, and look up your network (country, provider) from your IP, keeping only a shortened IP. No third parties. <a href="${PRIVACY}">Details</a></p>
       <div class="lw-consent__panel" id="lwcPanel" hidden>
         <label class="lw-consent__opt"><input type="checkbox" checked disabled /><span><b>Necessary</b><small>Always on. Only remembers this choice.</small></span></label>
-        <label class="lw-consent__opt"><input type="checkbox" id="lwcAnalytics" /><span><b>Analytics</b><small>Anonymous page views, counted by leeway.icu itself.</small></span></label>
+        <label class="lw-consent__opt"><input type="checkbox" id="lwcAnalytics" /><span><b>Analytics</b><small>Page views counted by leeway.icu's own server: pseudonymous, no cookies, no identifiers stored in your browser. Page, referring site, UTM tags, language, screen size, and a network lookup from your IP (only a shortened IP is kept).</small></span></label>
         <p class="lw-consent__signal" id="lwcSignal" hidden></p>
       </div>
     </div>

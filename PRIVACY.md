@@ -7,8 +7,8 @@ Web version: https://leeway.icu/privacy.html
 - The extension and the MCP server collect nothing. No accounts, no analytics, no telemetry, no backend of ours behind them.
 - Both products run on your device. To do their job they query a few public APIs directly from your device, listed below.
 - Neither product can read, store or use your private keys, seed phrase or wallet password.
-- The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. One first-party cookie remembers your cookie choice; page-view analytics run on our own server and only with your consent (only a shortened IP is kept). No third-party trackers.
-- If you send a ticket through the feedback form, we keep what you typed (contact details only if you give them), and your full IP address for at most 14 days to prevent abuse. IP lookups run offline.
+- The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. One first-party cookie remembers your cookie choice; page-view analytics run on our own server and only with your consent, pseudonymous: no cookies, no identifiers stored in your browser, only a shortened IP kept. No third-party trackers.
+- If you send a ticket through the feedback form, we keep what you typed (contact details only if you give them), and your full IP address for at most 14 days to prevent abuse. IP lookups run offline. Deleted data is overwritten, and backups never contain full IP addresses.
 - The Telegram community bot stores only what it needs to run contests and seasons. Only wallets and points are published.
 
 ## 1. Leeway Guard (browser extension)
@@ -62,20 +62,21 @@ This section is about the website only. It does not change anything above: the e
 
 ## 4. Cookies and analytics (website)
 - **The one cookie.** Your choice in the cookie banner is stored in a first-party cookie `leeway_consent` and in local storage: only `analytics` or `necessary`, 180 days, `SameSite=Lax`, never shared. It is strictly necessary and always on. No cookie is used for analytics beyond this banner choice; no third-party cookies.
-- **Analytics only with consent.** Nothing is counted until you press *Accept analytics*; *Decline* means no analytics request is ever sent. After you accept, each page sends one request to our own server (`leeway.icu/api/t/event`), without cookies, carrying the path (no query string), the site you came from if it was another site (its address without the page; only the domain is stored; moving between leeway.icu pages sends none), the `utm_source` / `utm_medium` / `utm_campaign` fields, the browser language and the screen size rounded to 10 px.
-- **On the server.** Your IP is used to look up the country, network (ASN) and network type in an offline database; only its shortened form is kept (`/24` for IPv4, `/48` for IPv6), and the user agent is not stored. The daily visitor code is derived from the shortened IP and the user agent with a secret that changes every day and is never written to disk. Automated visits (crawlers, headless browsers, hosting networks, no JavaScript) are flagged and left out of the counts. Raw records are kept 90 days, then only daily totals. Legal basis: consent.
+- **Analytics only with consent.** Nothing is counted until you press *Accept analytics*; *Decline* means no analytics request is ever sent. Analytics are pseudonymous: no cookies and no identifiers stored in your browser. After you accept, each page sends one request to our own server (`leeway.icu/api/t/event`), without cookies, carrying the path (no query string), the site you came from if it was another site (its address without the page; only the domain is stored; moving between leeway.icu pages sends none), the `utm_source` / `utm_medium` / `utm_campaign` fields, the browser language and the screen size rounded to 10 px.
+- **On the server.** Your IP is used to look up the country, network (ASN) and network type in an offline database; only its shortened form is kept (`/24` for IPv4, `/48` for IPv6), only so that a flood of forged page views can be found and removed (never matched against tickets, never shown in the IP checker), and the user agent is not stored. The daily visitor code is derived from the shortened IP and the user agent with a secret that changes every day and is never written to disk; the records are pseudonymous and treated as personal data. Automated visits (crawlers, headless browsers, hosting networks, no JavaScript) are flagged and left out of the counts. Raw records are kept 90 days (fewer if the database reaches its size limit), then only daily totals. Legal basis: consent.
 - **Global Privacy Control / Do Not Track** count as a decline: no banner, nothing counted.
 - **Changing your mind.** *Cookie settings* in the footer of every page lets you accept or withdraw at any time, effective immediately. You can also delete the cookie and the site's local storage.
 
 ## 5. Feedback tickets (website)
 The feedback form sends a ticket to our own server only when you press *Send*.
 
-- **What is stored.** The message, the page, the kind, the rating (reviews), the time (including your device's clock) and your contact only if you give it, plus our status and internal notes. No user agent, no cookies.
-- **IP address.** The full IP is kept at most 14 days, for abuse prevention; the shortened form (`/24` or `/48`) stays with the ticket.
+- **What is stored.** The message, the page (its path, no query string; for another site's address only that site and path), the kind, the rating (reviews), the time (including your device's clock when you pressed *Send*; more than a day off marks the ticket *suspect* for a second look) and your contact only if you give it, plus our status and internal notes. No user agent, no cookies.
+- **IP address.** The full IP is kept at most 14 days, for abuse prevention; the shortened form (`/24` or `/48`) stays with the ticket. The IP checker lists only tickets, never page-view analytics.
+- **Deletion and backups.** Deleted or erased data is overwritten in the database file. Daily backups never contain full IP addresses and are overwritten after 7 days, so a deleted ticket or contact is gone from every backup within 7 days.
 - **How long.** Spam is deleted after 30 days; contact details 180 days after the ticket is closed (unless you agreed to be credited); closed reports and their notes 2 years after closing.
 - **Notice to the maintainer.** A Telegram message with the ticket number, kind, page, rating, length and whether a contact was left; never your message or contact.
 - **Credit** only with your consent.
-- **Security issues** go via [GitHub private reporting](https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new) or security@leeway.icu, not the form. A *Security* ticket sent anyway is stored as restricted (maintainer only, never exported to a public issue). Never send keys or seed phrases.
+- **Security issues** go via [GitHub private reporting](https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new) or security@leeway.icu, not the form. A *Security* ticket sent anyway is stored as restricted: only the maintainer can open it, and it is never exported to a public issue. Never send keys or seed phrases.
 - **Legal basis:** legitimate interest.
 - **Deletion.** Write to support@leeway.icu with the ticket number (`T-xxxxxx`).
 

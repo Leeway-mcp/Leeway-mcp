@@ -1,13 +1,15 @@
 // Leeway feedback / ticket form. The "Feedback" link in every footer ([data-feedback]) opens it in
 // a modal; site/feedback.html renders the same form inline (#feedbackPage).
-// POST {apiBase}/tickets  {kind, message, page, rating?, contact?, website (honeypot), ts}
-//   -> {id: "T-xxxxxx"}; 429 when rate-limited. If the API cannot be reached the form says so and
-//   points to support@leeway.icu. Nothing here needs analytics consent: a ticket is something the
-//   visitor chooses to send, and it carries only what they typed plus the page they were on.
-//   Sent without credentials (no cookie), as docs/OPS.md asks. Kinds, length and contact rules come from
-//   ops-rules.js, which a test keeps equal to the service's own validation.
+// POST {apiBase}/tickets  {kind, message, page, rating?, contact?, website (honeypot), ts (send time)}
+//   -> {id: "T-xxxxxx"}; 429 {error, scope: "network" | "global"} when rate-limited. If the API cannot be
+//   reached the form says so and points to support@leeway.icu. Nothing here needs analytics consent: a
+//   ticket is something the visitor chooses to send, and it carries only what they typed plus the page
+//   they were on (its path, never the query string).
+//   Sent without credentials (no cookie), as docs/OPS.md asks. Kinds, length (counted in characters, as
+//   the service counts), contact rules and the security wording come from ops-rules.js, which a test keeps
+//   equal to the service's own validation.
 import { OPS, apiUrl } from './ops-config.js';
-import { MESSAGE_MAX as MAX, MESSAGE_MIN as MIN, TICKET_KINDS, contactOk, messageLength } from './ops-rules.js';
+import { MESSAGE_MAX as MAX, MESSAGE_MIN as MIN, SECURITY_RESTRICTED, TICKET_KINDS, contactOk, messageLength, pagePath } from './ops-rules.js';
 
 const LABELS = { bug: 'Bug', review: 'Review', error: 'Error on the site', question: 'Question', security: 'Security' };
 const KINDS = TICKET_KINDS.map((k) => [k, LABELS[k] || k]);
@@ -17,10 +19,10 @@ let seq = 0;
 function currentPage() {
   if (location.pathname.endsWith('/feedback.html')) {
     const p = new URLSearchParams(location.search).get('page');
-    if (p && /^\/[^\s]{0,200}$/.test(p)) return p;
-    try { const r = new URL(document.referrer); if (r.origin === location.origin && !r.pathname.endsWith('/feedback.html')) return r.pathname; } catch { /* none */ }
+    if (p && /^\/[^\s]{0,200}$/.test(p)) return pagePath(p);
+    try { const r = new URL(document.referrer); if (r.origin === location.origin && !r.pathname.endsWith('/feedback.html')) return pagePath(r.pathname); } catch { /* none */ }
   }
-  return location.pathname.slice(0, 200) || '/';
+  return pagePath(location.pathname);
 }
 
 function formHtml(id, inline) {
@@ -34,7 +36,7 @@ function formHtml(id, inline) {
     </fieldset>
     <div class="lw-fb__notice" id="${id}-sec" role="note" hidden>
       <b>Found a vulnerability? Please don't describe it here.</b>
-      <p>This form is not encrypted end to end and is read by several people. Report security issues privately: open a <a href="${OPS.advisoryUrl}" target="_blank" rel="noopener">GitHub private advisory</a>, email <a href="mailto:${OPS.securityEmail}?subject=SECURITY">${OPS.securityEmail}</a>, or read the <a href="/break-leeway.html">bug bounty rules</a>. Use this form only to ask how to reach us or to tell us you sent a report.</p>
+      <p>Report it privately through a <a href="${OPS.advisoryUrl}" target="_blank" rel="noopener">GitHub private advisory</a> or by email to <a href="mailto:${OPS.securityEmail}?subject=SECURITY">${OPS.securityEmail}</a> (see the <a href="/break-leeway.html">bug bounty rules</a>). A Security ticket is ${SECURITY_RESTRICTED}, but this form is not a private reporting channel: use it only to tell us how to reach you or that you sent a report.</p>
     </div>
     <fieldset class="lw-fb__rating" id="${id}-rating" hidden>
       <legend>Rating <small>(optional)</small></legend>
@@ -42,7 +44,7 @@ function formHtml(id, inline) {
     </fieldset>
     <div class="lw-fb__field">
       <label for="${id}-msg">Message</label>
-      <textarea id="${id}-msg" name="message" rows="${inline ? 7 : 5}" minlength="${MIN}" maxlength="${MAX}" required aria-describedby="${id}-msg-hint ${id}-msg-err"></textarea>
+      <textarea id="${id}-msg" name="message" rows="${inline ? 7 : 5}" maxlength="${MAX * 2}" required aria-describedby="${id}-msg-hint ${id}-msg-err"></textarea>
       <div class="lw-fb__meta"><small id="${id}-msg-hint">${MIN} to ${MAX} characters. No private keys or seed phrases, ever.</small><small class="lw-fb__count" aria-hidden="true"><span data-count>0</span> / ${MAX}</small></div>
       <p class="lw-fb__err" id="${id}-msg-err"></p>
     </div>
@@ -83,7 +85,6 @@ function mount(container, { inline = false } = {}) {
   const msg = form.querySelector('textarea');
   const contact = form.elements.contact;
   const send = form.querySelector('.lw-fb__send');
-  let openedAt = Date.now();
   let busy = false;
 
   const kind = () => form.querySelector('input[name="kind"]:checked')?.value || 'bug';
@@ -103,17 +104,24 @@ function mount(container, { inline = false } = {}) {
   const reset = () => {
     form.reset();
     form.elements.page.value = currentPage();
-    form.querySelector('[data-count]').textContent = '0';
+    syncCount();
     setErr(msg, ''); setErr(contact, ''); setStatus('');
     syncKind();
-    openedAt = Date.now();
   };
 
   form.addEventListener('change', (e) => { if (e.target.name === 'kind') syncKind(); });
   form.querySelector('[data-clear-rating]').addEventListener('click', () => form.querySelectorAll('input[name="rating"]').forEach((r) => { r.checked = false; }));
+  // The counter counts characters the way the service does (an emoji is one, surrounding spaces do not count).
+  const syncCount = () => {
+    const n = messageLength(msg.value);
+    const out = form.querySelector('[data-count]');
+    out.textContent = String(n);
+    out.parentElement.classList.toggle('is-over', n > MAX);
+    return n;
+  };
   msg.addEventListener('input', () => {
-    form.querySelector('[data-count]').textContent = String(msg.value.length);
-    if (msg.getAttribute('aria-invalid') === 'true' && messageLength(msg.value) >= MIN) setErr(msg, '');
+    const n = syncCount();
+    if (msg.getAttribute('aria-invalid') === 'true' && n >= MIN && n <= MAX) setErr(msg, '');
   });
   contact.addEventListener('input', () => { if (contact.getAttribute('aria-invalid') === 'true') setErr(contact, ''); });
   done.querySelector('[data-again]').addEventListener('click', () => { done.hidden = true; form.hidden = false; reset(); msg.focus(); });
@@ -140,7 +148,8 @@ function mount(container, { inline = false } = {}) {
     if (busy) return;
     const bad = validate();
     if (bad) { setStatus('Please fix the highlighted field.', 'err'); bad.focus(); return; }
-    const body = { kind: kind(), message: msg.value.trim(), page: form.elements.page.value || currentPage(), website: form.elements.website.value, ts: openedAt };
+    // ts: this device's clock when the ticket is sent (the service compares it with its own to spot bad clocks).
+    const body = { kind: kind(), message: msg.value.trim(), page: form.elements.page.value || currentPage(), website: form.elements.website.value, ts: Date.now() };
     const r = form.querySelector('input[name="rating"]:checked');
     if (body.kind === 'review' && r) body.rating = Number(r.value);
     const c = contact.value.trim();
@@ -152,14 +161,17 @@ function mount(container, { inline = false } = {}) {
     const timer = setTimeout(() => ctl.abort(), OPS.requestTimeoutMs);
     try {
       const res = await fetch(apiUrl('tickets'), { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal: ctl.signal, credentials: 'omit' });
+      let data = null;
+      try { data = await res.json(); } catch { /* not JSON */ }
       if (res.status === 429) {
         const wait = Number(res.headers.get('Retry-After'));
         const when = Number.isFinite(wait) && wait > 0 ? (wait < 90 ? `in ${Math.ceil(wait)} seconds` : `in about ${Math.ceil(wait / 60)} minutes`) : 'in a few minutes';
-        setStatus(`Too many tickets from your network right now. Please try again ${when}, or <a href="mailto:${OPS.supportEmail}">email ${OPS.supportEmail}</a>.`, 'err');
+        const lead = data && data.scope === 'global'
+          ? 'We are receiving too many tickets from everyone right now (this is not about you).'
+          : 'Too many tickets from your network right now.';
+        setStatus(`${lead} Please try again ${when}, or <a href="mailto:${OPS.supportEmail}">email ${OPS.supportEmail}</a>.`, 'err');
         return;
       }
-      let data = null;
-      try { data = await res.json(); } catch { /* not JSON */ }
       if (res.ok && data && typeof data.id === 'string' && /^T-[A-Za-z0-9]{3,24}$/.test(data.id)) {
         done.querySelector('[data-ticket]').textContent = data.id;
         const note = done.querySelector('[data-notice]');

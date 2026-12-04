@@ -1,19 +1,23 @@
 // Leeway Ops tests: fully offline (fixture IP databases, fake Telegram, fake clock, a real HTTP server on 127.0.0.1).
 // Covers event ingest + consent assumptions, tickets (validation, honeypot, rate limits, notify), auth (password, TOTP,
 // throttling, CSRF), IP lookups, retention jobs, CORS, and that no full IP reaches analytics storage.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyBot, normalizePath, parseEvent, referrerHost } from '../lib/analytics.mjs';
-import { base32Decode, base32Encode, hashPassword, hotp, otpauthUri, totp, verifyPassword, verifyTotp } from '../lib/auth.mjs';
-import { DAY, openDb } from '../lib/db.mjs';
+import { base32Decode, base32Encode, hashPassword, hotp, otpauthUri, totp, verifyPassword, verifyTotp, THROTTLE } from '../lib/auth.mjs';
+import { AUDIT_NOISE, DAY, openDb } from '../lib/db.mjs';
 import { buildGeoDb, openGeo, parseAsnList, parseCsvLine } from '../lib/geo.mjs';
-import { dailySalt, ipKey, truncateIp, visitorId } from '../lib/ip.mjs';
+import { dailySalt, inCidr, ipKey, rateKey, truncateIp, visitorId } from '../lib/ip.mjs';
 import { loadLeaderboard } from '../lib/leaderboard.mjs';
-import { githubIssueMarkdown, parseTicket, redactContacts, telegramText } from '../lib/tickets.mjs';
-import { createOps, limiter, LIMITS } from '../server.mjs';
+import { SECURITY_NOTICE, SECURITY_RESTRICTED, clipText, githubIssue, githubIssueMarkdown, parseTicket, redactContacts, telegramText } from '../lib/tickets.mjs';
+import { createOps, limiter, LIMITS, PROXY_SECRET_HEADER } from '../server.mjs';
+import { ticketsPage } from '../dashboard/render.mjs';
+
+const R_ticketsNote = (list, total) => ticketsPage({ csrf: 'x', list, total, filters: {}, counts: {}, flash: '' });
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -30,6 +34,8 @@ const tmp = fs.mkdtempSync(path.join(process.env.LEEWAY_TEST_TMP || os.tmpdir(),
   check('ip: IPv6 /48 with zero groups', truncateIp('2a01:4f8:0:1::1') === '2a01:4f8::/48', truncateIp('2a01:4f8:0:1::1'));
   check('ip: garbage is not an IP', truncateIp('1.2.3') === null && truncateIp('evil') === null && ipKey('300.1.1.1') === null);
   check('ip: key order = numeric order', Buffer.compare(ipKey('9.255.255.255'), ipKey('10.0.0.0')) < 0 && Buffer.compare(ipKey('255.255.255.255'), ipKey('2001:db8::')) < 0);
+  check('ip: rate-limit key is the IPv6 /40 (the stored prefix stays /48), IPv4 /24', rateKey('2001:db8:1:2::5') === '2001:db8::/40' && rateKey('2001:db8:3c::1') === '2001:db8::/40' && rateKey('2001:db8:ab12::1') === '2001:db8:ab00::/40' && truncateIp('2001:db8:3c::1') === '2001:db8:3c::/48' && rateKey('203.0.113.9') === '203.0.113.0/24', `${rateKey('2001:db8:1:2::5')} ${rateKey('2001:db8:ab12::1')}`);
+  check('ip: CIDR match (IPv4, IPv6, plain address, family mismatch)', inCidr('172.18.0.5', '172.16.0.0/12') && !inCidr('172.32.0.1', '172.16.0.0/12') && inCidr('10.1.2.3', '10.1.2.3') && !inCidr('10.1.2.4', '10.1.2.3') && inCidr('fd00::7', 'fd00::/8') && !inCidr('10.0.0.1', 'fd00::/8') && !inCidr('10.0.0.1', 'nonsense'));
   const s1 = Buffer.alloc(32, 1), s2 = Buffer.alloc(32, 2);
   check('visitor id: same prefix + UA + salt -> same id; other salt -> other id', visitorId(s1, '203.0.113.0/24', 'UA') === visitorId(s1, '203.0.113.0/24', 'UA') && visitorId(s1, '203.0.113.0/24', 'UA') !== visitorId(s2, '203.0.113.0/24', 'UA') && /^[0-9a-f]{16}$/.test(visitorId(s1, 'x', 'y')));
   let t = Date.parse('2026-12-04T23:59:00Z');
@@ -65,6 +71,16 @@ const tmp = fs.mkdtempSync(path.join(process.env.LEEWAY_TEST_TMP || os.tmpdir(),
   check('ticket: clock off by days -> suspect, still accepted', parseTicket({ kind: 'bug', message: 'x'.repeat(20), ts: T - 3 * DAY }, T).ticket.suspect !== null);
   const md = githubIssueMarkdown({ id: 'T-ABCDEF', created: T, kind: 'bug', message: 'Broken button\nmail me at bob@example.com or @bob_the_user, +1 555 123 4567', page: '/docs.html', contact: 'bob@example.com' });
   check('github markdown: no contact, emails/handles/phones in text removed', !md.includes('bob@example.com') && !md.includes('@bob_the_user') && !md.includes('555 123') && md.includes('[email removed]') && md.includes('T-ABCDEF') && md.includes('/docs.html'));
+  const gi = githubIssue({ id: 'T-ABCDEF', created: T, kind: 'bug', message: 'Ping @ab and @org/team, cc @x, thanks\nsecond line t.me/someone' });
+  check('github issue: title is separate from the body (not repeated in it)', gi.title.startsWith('[bug] ') && !gi.body.includes('Title:') && !gi.body.includes(gi.title));
+  check('github issue: every @mention removed, however short, team mentions too', !/@\w/.test(gi.title + gi.body) && (gi.title + gi.body).includes('[mention removed]') && gi.body.includes('[link removed]'), gi.title);
+  const family = '👨‍👩‍👧‍👦';
+  const long = githubIssue({ id: 'T-ABCDEF', created: T, kind: 'review', message: `${'x'.repeat(67)}${family}${family} and more text after it` });
+  check('github issue: a long title is cut at a whole emoji (no broken surrogate or ZWJ sequence)', long.title.endsWith('…') && !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(long.title) && !long.title.includes('‍…') && (long.title.includes(family) || !long.title.includes('👨')), JSON.stringify(long.title));
+  check('clipText counts user-perceived characters', clipText('🙂'.repeat(5), 3) === '🙂🙂…' && clipText('abc', 3) === 'abc');
+  const pg = (page) => parseTicket({ kind: 'bug', message: 'x'.repeat(20), ts: T, page }, T).ticket.page;
+  check('ticket page: own path keeps #anchor, drops the query; another site keeps origin + path only; javascript: dropped', pg('/docs.html?token=secret#install') === '/docs.html#install' && pg('https://evil.example/x/y?q=%3Cscript%3E#h') === 'https://evil.example/x/y' && pg('javascript:alert(document.cookie)') === null && pg('data:text/html,hi') === null, `${pg('https://evil.example/x/y?q=1#h')} ${pg('javascript:alert(1)')}`);
+  check('security notice: the one shared wording (restricted, maintainer only, private advisory)', SECURITY_NOTICE.includes(SECURITY_RESTRICTED) && /advisories\/new/.test(SECURITY_NOTICE) && /security@leeway\.icu/.test(SECURITY_NOTICE) && !/several people/.test(SECURITY_NOTICE));
   let threw = false; try { githubIssueMarkdown({ id: 'T-ABCDEF', created: T, kind: 'security', message: 'x', restricted: 1 }); } catch { threw = true; }
   check('github markdown: restricted ticket refused', threw);
   check('redact: t.me links removed', redactContacts('see https://t.me/someone ok') === 'see [link removed] ok');
@@ -77,6 +93,8 @@ const tmp = fs.mkdtempSync(path.join(process.env.LEEWAY_TEST_TMP || os.tmpdir(),
   check('scrypt: hash verifies, wrong password does not', (() => { const h = hashPassword('correct horse battery staple'); return h.startsWith('scrypt:32768:8:1:') && verifyPassword('correct horse battery staple', h) && !verifyPassword('correct horse battery stapl', h) && !verifyPassword('x', 'garbage'); })());
   let short = false; try { hashPassword('short'); } catch { short = true; }
   check('scrypt: refuses passwords under 12 characters', short);
+  let crlf = false; try { hashPassword('long enough password\r'); } catch { crlf = true; }
+  check('scrypt: refuses a password with a line break (it could never be typed into the sign-in form)', crlf);
   const key = Buffer.from('12345678901234567890');
   check('HOTP: RFC 4226 test vectors', ['755224', '287082', '359152', '969429', '338314', '254676', '287922', '162583', '399871', '520489'].every((v, i) => hotp(key, i) === v));
   check('TOTP: RFC 6238 vector (T=59 s -> 287082, 6-digit form of 94287082)', totp(key, 59_000) === '287082' && totp(key, 1111111109_000) === '081804');
@@ -196,7 +214,13 @@ const ticket = (ip, body = {}, extra = {}) => req('POST', '/api/tickets', { head
   // rate limit: 120 per minute per prefix
   let last = null;
   for (let i = 0; i <= LIMITS.eventPerPrefixMinute; i++) last = await event('198.18.0.' + (i % 250), { path: '/x' });
-  check('event: per-prefix rate limit -> 429', last.status === 429 && last.headers['retry-after'] === '60');
+  check('event: per-prefix rate limit -> 429 (scope "network")', last.status === 429 && last.headers['retry-after'] === '60' && last.json?.scope === 'network');
+  // IPv6: the limit counts the whole /40, so rotating /48s inside one allocation does not multiply it
+  let v6 = null; const v6codes = {};
+  for (let i = 0; i <= LIMITS.eventPerPrefixMinute; i++) { v6 = await event(`2001:db8:${(i % 60 + 1).toString(16)}::${i + 1}`, { path: '/v6' }); v6codes[v6.status] = (v6codes[v6.status] || 0) + 1; }
+  const otherV6 = await event('2001:db8:100::1', { path: '/v6' });
+  check('event: IPv6 rate limit aggregates /48s into their /40 (121st from 60 different /48s -> 429; the next /40 is fine)', v6.status === 429 && v6codes[204] === LIMITS.eventPerPrefixMinute && otherV6.status === 204, JSON.stringify(v6codes));
+  check('event: rows still store the /48 prefix', ops.store.db.prepare("SELECT ip_prefix FROM events WHERE path = '/v6' ORDER BY id LIMIT 1").get()?.ip_prefix === '2001:db8:1::/48');
   // NO FULL IP IN ANALYTICS STORAGE
   const sent = ['81.2.69.160', '81.2.69.161', '81.2.69.162', '8.8.8.8', '203.0.113.5', '203.0.113.6', '185.220.101.5', '81.2.69.170'];
   const dump = JSON.stringify(ops.store.db.prepare('SELECT * FROM events').all()) + JSON.stringify(ops.store.db.prepare('SELECT * FROM daily').all());
@@ -227,7 +251,7 @@ const ticket = (ip, body = {}, extra = {}) => req('POST', '/api/tickets', { head
   const codes = [];
   for (let i = 0; i < 3; i++) codes.push((await ticket('203.0.113.60')).status); // 2 already accepted from this /24 above
   const sixth = await ticket('203.0.113.61');
-  check('ticket: 5 per hour per /24, the 6th -> 429', codes.every((c) => c === 200) && sixth.status === 429 && sixth.headers['retry-after'] === '3600', `${codes} ${sixth.status}`);
+  check('ticket: 5 per hour per /24, the 6th -> 429 (scope "network")', codes.every((c) => c === 200) && sixth.status === 429 && sixth.headers['retry-after'] === '3600' && sixth.json?.scope === 'network', `${codes} ${sixth.status} ${sixth.text}`);
   const other = await ticket('81.2.69.200');
   check('ticket: another network is not affected', other.status === 200);
   T += 1200_000;
@@ -240,7 +264,7 @@ const ticket = (ip, body = {}, extra = {}) => req('POST', '/api/tickets', { head
   let g = null;
   for (let i = 0; i < LIMITS.ticketGlobalHour - before; i++) g = await ticket(`11.${i}.0.9`);
   const over = await ticket('11.22.33.44');
-  check('ticket: global hourly limit -> 429 with Retry-After', g.status === 200 && over.status === 429 && over.headers['retry-after'] === '3600', `${g?.status} ${over.status} ${over.headers['retry-after']}`);
+  check('ticket: global hourly limit -> 429 with Retry-After and scope "global" (its own message)', g.status === 200 && over.status === 429 && over.headers['retry-after'] === '3600' && over.json?.scope === 'global' && over.json.error !== sixth.json.error, `${g?.status} ${over.status} ${over.headers['retry-after']} ${over.text}`);
   check('ticket: telegram token never logged', !logs.join('\n').includes('SECRET-TOKEN'));
   T += 3601_000;
 }
@@ -368,12 +392,65 @@ let session = null; let csrf = null;
   check('IP checker: Tor exit flagged', torr.text.includes('Tor exit'));
   const dc = await post('/ops/ip', { ip: '8.8.8.8', csrf });
   check('IP checker: hosting / VPN hint for a datacenter ASN', dc.text.includes('hosting / datacenter'));
+  const evOnly = await post('/ops/ip', { ip: '81.2.69.160', csrf });
+  check('IP checker: tickets only, never consented analytics events (no event rows, no paths)', ops.store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE ip_prefix = '8.8.8.0/24'").get().n > 0 && !dc.text.includes('Pageview events') && dc.text.includes('Only tickets are listed') && !evOnly.text.includes('/docs.html') && !evOnly.text.includes('Pageview events'));
   const bad = await post('/ops/ip', { ip: 'not-an-ip', csrf });
   check('IP checker: invalid input -> 400', bad.status === 400);
   const lk = ops.store.auditList().filter((a) => a.action === 'ip.lookup');
-  check('IP checker: audit keeps the prefix, not the address', lk.length === 3 && lk.some((a) => a.target === '203.0.113.0/24') && !JSON.stringify(lk).includes('203.0.113.50'));
+  check('IP checker: audit keeps the prefix, not the address', lk.length === 4 && lk.some((a) => a.target === '203.0.113.0/24') && !JSON.stringify(lk).includes('203.0.113.50'));
   const live = await req('GET', '/ops/api/live', { headers: { cookie: session } });
   check('live API: JSON for the signed-in owner only', live.status === 200 && typeof live.json.visitors === 'number' && (await req('GET', '/ops/api/live')).status === 303);
+  // assets: a Map lookup, so Object.prototype names are not assets
+  const protoHits = await Promise.all(['constructor', '__proto__', 'toString', 'hasOwnProperty'].map((n) => req('GET', `/ops/assets/${n}`)));
+  check('assets: /ops/assets/constructor, __proto__, toString -> 404', protoHits.every((r) => r.status === 404), protoHits.map((r) => r.status).join(','));
+  // search, count, pagination note
+  const byContact = await req('GET', '/ops/tickets?q=REPORTER%40example', { headers: { cookie: session } });
+  check('tickets: search by contact (case-insensitive) finds the ticket', (byContact.text.match(/href="\/ops\/tickets\/T-/g) || []).length === 1 && byContact.text.includes(id) && byContact.text.includes('1 matching ticket.'));
+  const byId = await req('GET', `/ops/tickets?q=${id.toLowerCase()}`, { headers: { cookie: session } });
+  const byText = await req('GET', '/ops/tickets?q=install%20button', { headers: { cookie: session } });
+  const wild = await req('GET', '/ops/tickets?q=%25', { headers: { cookie: session } });
+  check('tickets: search by id and by text; LIKE wildcards are literal', byId.text.includes(`href="/ops/tickets/${id}"`) && (byText.text.match(/href="\/ops\/tickets\/T-/g) || []).length >= 1 && (wild.text.match(/href="\/ops\/tickets\/T-/g) || []).length === 0);
+  check('tickets: a note says when the list is cut at the newest 200', ops.store.countTickets({}) === ops.store.listTickets({}).length && (() => { const pg = R_ticketsNote(ops.store.listTickets({ limit: 2 }), 5); return pg.includes('Showing the newest 2 of 5'); })());
+  // reply link
+  const tpage = await req('GET', `/ops/tickets/${id}`, { headers: { cookie: session } });
+  check('ticket page: a mailto reply link for an email contact (subject names the ticket)', tpage.text.includes('href="mailto:reporter@example.com?subject=Re%3A%20your%20report%20to%20Leeway%20(' + id + ')"') && tpage.text.includes('Reply by email'));
+  check('ticket page: GitHub title in its own field, copied separately from the body', tpage.text.includes('id="ghtitle"') && tpage.text.includes('data-copy="ghtitle"') && tpage.text.includes('data-copy="ghmd"') && !/<textarea id="ghmd"[^>]*>[^<]*Title:/.test(tpage.text));
+  // delete: needs the confirmation box; a restricted ticket also needs its id typed in; audited without content
+  const victim = (await ticket('192.0.2.77', { contact: 'delete-me@example.com', message: 'Please delete this one, it was a mistake.' })).json.id;
+  const noConfirm = await post(`/ops/tickets/${victim}/delete`, { csrf });
+  check('delete: without the confirmation box -> 400, ticket kept', noConfirm.status === 400 && !!ops.store.getTicket(victim));
+  ops.store.addNote(victim, 'note on a deleted ticket', T);
+  const del = await post(`/ops/tickets/${victim}/delete`, { csrf, confirm: '1' });
+  const delAudit = ops.store.auditList().find((a) => a.action === 'ticket.delete' && a.target === victim);
+  check('delete: confirmed -> ticket and notes gone, redirect with a flash, audited without the content', del.status === 303 && /done=deleted/.test(del.headers.location) && !ops.store.getTicket(victim) && ops.store.notesFor(victim).length === 0 && delAudit && !JSON.stringify(delAudit).includes('delete-me') && !JSON.stringify(delAudit).includes('mistake'));
+  const flashPage = await req('GET', del.headers.location, { headers: { cookie: session } });
+  check('delete: the inbox confirms it', flashPage.text.includes(`Ticket ${victim} deleted.`));
+  const restrictedId = (await ticket('192.0.2.78', { kind: 'security', message: 'Sent you an advisory on GitHub yesterday.' })).json.id;
+  const rNoId = await post(`/ops/tickets/${restrictedId}/delete`, { csrf, confirm: '1' });
+  const rWrongId = await post(`/ops/tickets/${restrictedId}/delete`, { csrf, confirm: '1', confirm_id: 'T-AAAAAA' });
+  check('delete: a restricted ticket needs its id typed in as well', rNoId.status === 400 && rWrongId.status === 400 && !!ops.store.getTicket(restrictedId) && rNoId.text.includes('type its id'));
+  const rOk = await post(`/ops/tickets/${restrictedId}/delete`, { csrf, confirm: '1', confirm_id: restrictedId.toLowerCase() });
+  check('delete: restricted ticket with box + id -> deleted, audit says restricted', rOk.status === 303 && !ops.store.getTicket(restrictedId) && ops.store.auditList().some((a) => a.action === 'ticket.delete' && a.target === restrictedId && /restricted/.test(a.detail)));
+  // the live tile must not keep an unattended session alive
+  T += 30_000;
+  const watcher = await login('81.2.69.7');
+  const wsess = `__Host-leeway_ops=${cookieOf(watcher, '__Host-leeway_ops').value}`;
+  check('live polling: works while the session is fresh', (await req('GET', '/ops/api/live', { headers: { cookie: wsess } })).status === 200);
+  let polls = 0;
+  for (let i = 0; i < 122; i++) { T += 30_000; const r = await req('GET', '/ops/api/live', { headers: { cookie: wsess } }); if (r.status === 200) polls++; else break; }
+  check('live polling: does not extend the idle timeout (after 60 min of only polling the session is gone)', polls < 121 && polls >= 118 && (await req('GET', '/ops/', { headers: { cookie: wsess } })).status === 303, `polls ${polls}`);
+  // sign out everywhere
+  T += 30_000; const a1 = await login('81.2.69.8');
+  T += 30_000; const a2 = await login('81.2.69.9');
+  const sA = `__Host-leeway_ops=${cookieOf(a1, '__Host-leeway_ops').value}`; const sB = `__Host-leeway_ops=${cookieOf(a2, '__Host-leeway_ops').value}`;
+  const csrfA = csrfIn((await req('GET', '/ops/audit', { headers: { cookie: sA } })).text);
+  const auditPage = await req('GET', '/ops/audit', { headers: { cookie: sA } });
+  check('audit page offers "Sign out everywhere"', auditPage.text.includes('action="/ops/logout-all"'));
+  const all = await req('POST', '/ops/logout-all', { headers: { cookie: sA, origin: 'https://ops.leeway.icu', 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ csrf: csrfA }).toString() });
+  check('sign out everywhere: every session ends (both browsers), audited', all.status === 303 && (await req('GET', '/ops/', { headers: { cookie: sA } })).status === 303 && (await req('GET', '/ops/', { headers: { cookie: sB } })).status === 303 && ops.store.db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n === 0 && ops.store.auditList().some((a) => a.action === 'logout.all'));
+  T += 30_000;
+  session = `__Host-leeway_ops=${cookieOf(await login('81.2.69.10'), '__Host-leeway_ops').value}`;
+  csrf = csrfIn((await req('GET', '/ops/', { headers: { cookie: session } })).text);
   const out = await post('/ops/logout', { csrf });
   check('logout: session deleted', out.status === 303 && (await req('GET', '/ops/', { headers: { cookie: session } })).status === 303);
   T += 30_000;
@@ -422,6 +499,218 @@ let session = null; let csrf = null;
 }
 
 server.close(); ops.close();
+
+/* ---------- separate instances: guarded sign-in, alerts, audit noise, storage cap, proxy trust ---------- */
+async function instance(name, extra = {}) {
+  const dir = path.join(tmp, name); fs.mkdirSync(dir, { recursive: true });
+  const calls = [];
+  const inst = createOps({
+    now, dataDir: dir, dbFile: path.join(dir, 'ops.db'), geoFile, adminHash: hashPassword(PASSWORD), totpSecret: TOTP_SECRET,
+    trustProxy: true, allowedOrigins: ['https://leeway.icu'], publicUrl: 'https://ops.leeway.icu', siteDir: SITE,
+    telegramToken: '123:SECRET-TOKEN', telegramChatId: '42', fetchImpl: async (url, init) => { calls.push(JSON.parse(init.body).text); return { ok: true, status: 200 }; },
+    log: () => {}, ...extra,
+  });
+  const srv = http.createServer((q, s) => inst.handle(q, s));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 32 }); // hundreds of parallel requests, few sockets
+  const rq = (method, p, { headers = {}, body = null } = {}) => new Promise((resolve, reject) => {
+    const data = body === null ? null : typeof body === 'string' ? body : JSON.stringify(body);
+    const r = http.request({ host: '127.0.0.1', port, agent, method, path: p, headers: { host: 'ops.leeway.icu', 'user-agent': UA, ...(data !== null ? { 'content-length': Buffer.byteLength(data) } : {}), ...headers } }, (res) => {
+      const c = []; res.on('data', (d) => c.push(d)); res.on('end', () => { const text = Buffer.concat(c).toString('utf8'); let json = null; try { json = JSON.parse(text); } catch {} resolve({ status: res.statusCode, headers: res.headers, text, json }); });
+    });
+    r.on('error', reject); if (data !== null) r.write(data); r.end();
+  });
+  const signIn = async (ip, { password = PASSWORD, totpCode = code() } = {}) => {
+    const page = await rq('GET', '/ops/login', { headers: { 'x-forwarded-for': ip } });
+    const lc = cookieOf(page, '__Host-leeway_ops_login');
+    return rq('POST', '/ops/login', { headers: { 'x-forwarded-for': ip, origin: 'https://ops.leeway.icu', 'content-type': 'application/x-www-form-urlencoded', cookie: `__Host-leeway_ops_login=${lc.value}` }, body: new URLSearchParams({ csrf: csrfIn(page.text), password, code: totpCode }).toString() });
+  };
+  return { inst, rq, signIn, calls, dir, close: () => { agent.destroy(); srv.close(); inst.close(); } };
+}
+const otherCode = () => (code() === '000000' ? '111111' : '000000');
+
+{
+  // Item: no global lockout. 20 failures from 4 networks switch on "guarded" sign-in; the owner still gets in.
+  T += 3600_000;
+  const g = await instance('guard');
+  for (const net of ['203.0.113', '198.18.200', '192.0.2', '198.51.100']) for (let i = 0; i < 5; i++) await g.signIn(`${net}.${10 + i}`, { password: 'attacker-guess-123', totpCode: '123456' });
+  const fails = g.inst.store.loginFail.count(T - THROTTLE.windowMs);
+  check('guard: 20 failures from 4 networks are counted (the old code locked everyone out here)', fails === 20, String(fails));
+  await g.inst.flush();
+  check('guard: the owner is alerted once that sign-in is guarded (no password or code in the text)', g.calls.filter((t) => /guarded/.test(t)).length === 1 && !g.calls.join('\n').includes('attacker-guess') && !g.calls.join('\n').includes('123456'), JSON.stringify(g.calls));
+  T += 30_000;
+  const owner = await g.signIn('81.2.69.50');
+  check('guard: the owner from a clean network, correct password + current code -> signed in (bypasses the global counter)', owner.status === 303 && !!cookieOf(owner, '__Host-leeway_ops'), `${owner.status} ${(/role="alert">([^<]+)/.exec(owner.text) || [])[1]}`);
+  check('guard: that sign-in is audited as made while guarded', g.inst.store.auditList().some((a) => a.action === 'login.ok' && /guarded/.test(a.detail || '')));
+  T += 30_000;
+  const pwOnly = await g.signIn('81.2.69.51', { totpCode: otherCode() });
+  check('guard: the right password with a wrong code -> 429 with the distinct "guarded" message', pwOnly.status === 429 && /guarded/.test(pwOnly.text) && !/from your network/.test(pwOnly.text));
+  const t0 = process.hrtime.bigint();
+  for (let i = 0; i < 3; i++) await g.signIn(`100.64.${i}.1`, { password: 'another-guess-9876', totpCode: '654321' });
+  const perTry = Number(process.hrtime.bigint() - t0) / 3e6;
+  const t1 = process.hrtime.bigint(); verifyPassword('x'.repeat(16), hashPassword('y'.repeat(16))); const scryptMs = Number(process.hrtime.bigint() - t1) / 2e6;
+  check('guard: attempts without a valid code are refused before scrypt runs (cheap)', perTry < scryptMs * 0.6, `per try ${perTry.toFixed(1)} ms, one scrypt ~${scryptMs.toFixed(1)} ms`);
+  // per-network lock is kept, with a countdown
+  const locked = await g.signIn('203.0.113.99');
+  check('guard: the per-network lock stays (5 failures from that /24 -> 429 "from your network", Retry-After)', locked.status === 429 && /from your network/.test(locked.text) && /Try again in 1[45] minutes/.test(locked.text) && Number(locked.headers['retry-after']) > 800, `${locked.status} ${(/role="alert">([^<]+)/.exec(locked.text) || [])[1]} ${locked.headers['retry-after']}`);
+  // unlock script: clears the counters (here: one network), audited
+  const un = spawnSync(process.execPath, [path.join(HERE, '../scripts/unlock.mjs'), '--network', '203.0.113.0/24'], { env: { ...process.env, OPS_DATA_DIR: g.dir }, encoding: 'utf8' });
+  check('unlock.mjs --network: clears that network and logs it in the audit', un.status === 0 && /Cleared 5 failed/.test(un.stdout) && g.inst.store.loginFail.count(0, '203.0.113.0/24') === 0 && g.inst.store.auditList().some((a) => a.action === 'login.unlock' && a.target === '203.0.113.0/24'), un.stdout + un.stderr);
+  T += 30_000;
+  const afterUnlock = await g.signIn('203.0.113.99');
+  check('unlock.mjs: the network can sign in again at once (no restart)', afterUnlock.status === 303);
+  const st = spawnSync(process.execPath, [path.join(HERE, '../scripts/unlock.mjs'), '--status'], { env: { ...process.env, OPS_DATA_DIR: g.dir }, encoding: 'utf8' });
+  const all = spawnSync(process.execPath, [path.join(HERE, '../scripts/unlock.mjs'), '--sessions'], { env: { ...process.env, OPS_DATA_DIR: g.dir }, encoding: 'utf8' });
+  check('unlock.mjs --status lists networks; plain run clears all; --sessions signs everyone out', st.status === 0 && /network\(s\)/.test(st.stdout) && all.status === 0 && g.inst.store.loginFail.count(0) === 0 && g.inst.store.db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n === 0, st.stdout + all.stdout + all.stderr);
+  g.close();
+}
+{
+  // Alert: correct password + wrong code (normal mode), at most one per cooldown
+  T += 3600_000;
+  const a = await instance('alert');
+  const r1 = await a.signIn('81.2.69.60', { totpCode: otherCode() });
+  await a.inst.flush();
+  const alerts = () => a.calls.filter((t) => /correct dashboard password/.test(t));
+  check('alert: correct password with a wrong code -> 401 and one Telegram alert naming the network, no secrets', r1.status === 401 && alerts().length === 1 && alerts()[0].includes('81.2.69.0/24') && !alerts()[0].includes(PASSWORD) && !alerts()[0].includes(otherCode()), JSON.stringify(a.calls));
+  await a.signIn('81.2.69.61', { totpCode: otherCode() }); await a.inst.flush();
+  check('alert: a second one within the cooldown is not sent again (the audit keeps both)', alerts().length === 1 && a.inst.store.auditList().filter((x) => x.action === 'login.fail' && /correct password/.test(x.detail || '')).reduce((s, x) => s + Number(x.count), 0) === 2);
+  await a.signIn('81.2.69.62', { password: 'wrong-password-77' }); await a.inst.flush();
+  check('alert: a wrong password alone sends nothing', alerts().length === 1 && a.calls.length === 1);
+  // audit noise: one row per minute per network with a count; a global cap folds the rest into "*"
+  const before = a.inst.store.db.prepare('SELECT COUNT(*) AS n FROM audit').get().n;
+  const badLogin = (ip) => a.rq('POST', '/ops/login', { headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': ip }, body: 'csrf=a&password=b&code=123456' });
+  await Promise.all(Array.from({ length: 300 }, () => badLogin('203.0.113.5')));
+  const one = a.inst.store.db.prepare("SELECT COUNT(*) AS n, SUM(count) AS c FROM audit WHERE action = 'csrf.reject' AND ip_prefix = '203.0.113.0/24'").get();
+  check('audit: 300 unauthenticated bad-CSRF logins from one network -> one row, count 300', Number(one.n) === 1 && Number(one.c) === 300, JSON.stringify(one));
+  await Promise.all(Array.from({ length: 400 }, (_, i) => badLogin(`2001:db8:${(i % 40).toString(16)}0::${i + 1}`)));
+  const after = a.inst.store.db.prepare('SELECT COUNT(*) AS n FROM audit').get().n;
+  const star = a.inst.store.db.prepare("SELECT SUM(count) AS c FROM audit WHERE ip_prefix = '*'").get().c;
+  const total = a.inst.store.db.prepare("SELECT SUM(count) AS c FROM audit WHERE action = 'csrf.reject'").get().c;
+  check('audit: 400 more from 40 networks in the same minute -> at most 30 noise rows + one "*" row, every attempt still counted', after - before <= AUDIT_NOISE.perMinute + 1 && Number(star) > 0 && Number(total) === 700, `rows +${after - before}, star ${star}, total ${total}`);
+  T += 61_000;
+  await badLogin('203.0.113.5');
+  check('audit: a new minute starts a new row', Number(a.inst.store.db.prepare("SELECT COUNT(*) AS n FROM audit WHERE action = 'csrf.reject' AND ip_prefix = '203.0.113.0/24'").get().n) === 2);
+  let edit = false; try { a.inst.store.db.prepare("UPDATE audit SET detail = 'x' WHERE action = 'csrf.reject'").run(); } catch { edit = true; }
+  let down = false; try { a.inst.store.db.prepare("UPDATE audit SET count = count - 1 WHERE action = 'csrf.reject'").run(); } catch { down = true; }
+  check('audit: still append-only (no field can change; a count can only grow)', edit && down);
+  const auditHtml = await a.rq('GET', '/ops/audit', { headers: { cookie: `__Host-leeway_ops=${cookieOf(await (async () => { T += 30_000; return a.signIn('81.2.69.70'); })(), '__Host-leeway_ops').value}` } });
+  check('audit page shows the repeat count and "many networks"', /×300/.test(auditHtml.text) && auditHtml.text.includes('many networks'));
+  a.close();
+}
+{
+  // Storage cap: prune the oldest raw events, keep finished days' totals, alert, refuse events when still over
+  T += 3600_000;
+  const c = await instance('cap', { maxDbBytes: undefined });
+  const st = c.inst.store;
+  const day0 = T - 3 * DAY;
+  st.tx(() => { for (let i = 0; i < 6000; i++) st.addEvent({ ts: day0 + Math.floor(i / 2000) * DAY + i, path: `/p${i % 50}`, visitor: `v${i % 300}`, ip_prefix: '81.2.69.0/24', country: 'GB', asn_class: 'isp', ref: `ref${i % 40}.example` }); });
+  const used0 = st.usedBytes();
+  const totalsBefore = st.series(new Date(day0).toISOString().slice(0, 10), T).slice(0, 3).map((d) => d.pageviews);
+  const cap = Math.floor(used0 * 0.5);
+  const r = st.enforceSizeCap(cap, T);
+  const totalsAfter = st.series(new Date(day0).toISOString().slice(0, 10), T).slice(0, 3).map((d) => d.pageviews);
+  check('size cap: over the cap -> oldest raw events deleted until at most 90% of it', r.over && r.pruned > 0 && st.usedBytes() <= cap && r.prunedToday === 0, JSON.stringify({ ...r, used0 }));
+  check('size cap: finished days keep their totals (aggregated before pruning)', JSON.stringify(totalsBefore) === JSON.stringify(totalsAfter) && totalsBefore.every((n) => n === 2000), `${totalsBefore} -> ${totalsAfter}`);
+  const oldest = Number(st.db.prepare('SELECT MIN(ts) AS m FROM events').get().m);
+  check('size cap: the rows that went were the oldest', oldest > day0);
+  c.close();
+  // through the service: alert + audit + 503 when nothing is left to prune
+  const d = await instance('cap2', { maxDbBytes: 1 });
+  const ev = (ip) => d.rq('POST', '/api/t/event', { headers: { origin: SITE_ORIGIN, 'content-type': 'application/json', 'x-forwarded-for': ip }, body: { type: 'pageview', path: '/', screen: '1920x1080' } });
+  const full = await ev('81.2.69.80');
+  await d.inst.flush();
+  check('size cap: still over after pruning -> events refused with 503, owner alerted, audited', full.status === 503 && d.calls.some((t) => /size cap/.test(t)) && d.inst.store.auditList().some((x) => x.action === 'storage.prune'), `${full.status} ${JSON.stringify(d.calls)}`);
+  d.close();
+  // the default cap and the 80% warning
+  check('size cap: default OPS_MAX_DB_MB is 1024', LIMITS.maxDbMb === 1024);
+}
+{
+  // Erasure is real: secure_delete + WAL checkpoint after retention; a byte scan finds nothing that was erased
+  const dir = path.join(tmp, 'forensic'); fs.mkdirSync(dir);
+  const F = path.join(dir, 'ops.db');
+  const st = openDb(F);
+  check('erasure: PRAGMA secure_delete is on for the service connection', Number(Object.values(st.db.prepare('PRAGMA secure_delete').get())[0]) === 1);
+  const N0 = Date.parse('2026-12-04T12:00:00Z');
+  const ipOf = (i) => `10.77.${Math.floor(i / 200)}.${(i % 200) + 1}`;
+  for (let i = 0; i < 120; i++) st.addTicket({ id: `T-F${String(i).padStart(5, '0')}`, created: N0 + i, kind: 'bug', message: `MSG-${String(i).padStart(4, '0')}-${'lorem ipsum '.repeat(6)}`, contact: `who-${String(i).padStart(4, '0')}@example.net`, ip_full: ipOf(i), ip_prefix: '10.77.0.0/24' });
+  for (let i = 0; i < 120; i += 4) st.setSpam(`T-F${String(i).padStart(5, '0')}`, true, N0 + 1000);
+  for (let i = 1; i < 120; i += 4) st.setStatus(`T-F${String(i).padStart(5, '0')}`, 'resolved', N0 + 1000);
+  // a backup while the IPs are still on file
+  const bk = spawnSync(process.execPath, [path.join(HERE, '../scripts/backup.mjs'), path.join(dir, 'backups')], { env: { ...process.env, OPS_DATA_DIR: dir }, encoding: 'utf8' });
+  const bkFile = fs.readdirSync(path.join(dir, 'backups')).filter((f) => /^leeway-ops-[1-7]\.db$/.test(f)).map((f) => path.join(dir, 'backups', f))[0];
+  const bkBytes = bkFile ? fs.readFileSync(bkFile) : Buffer.alloc(0);
+  check('backup.mjs: a consistent copy with tickets and contacts but no full IP (none of 120 in its bytes), no sessions', bk.status === 0 && bkFile && bkBytes.includes(Buffer.from('who-0007@example.net')) && !Array.from({ length: 120 }, (_, i) => ipOf(i)).some((ip) => bkBytes.includes(Buffer.from(ip))), bk.stdout + bk.stderr);
+  // Hourly runs between daily VACUUMs: mark each day as already vacuumed, so only secure_delete, the ticket-table
+  // rebuild and the WAL checkpoint do the work (the daily VACUUM would hide a gap in them).
+  const runs = [15, 31, 181, 731].map((d) => { st.meta.set('vacuum_day', new Date(N0 + d * DAY).toISOString().slice(0, 10)); return st.runRetention(N0 + d * DAY); });
+  check('erasure: (setup) these retention runs did not VACUUM and did rebuild the ticket tables', runs.every((r) => !r.vacuum && r.scrubbed), JSON.stringify(runs.map((r) => [r.vacuum, r.scrubbed])));
+  const bytes = Buffer.concat([fs.readFileSync(F), fs.existsSync(`${F}-wal`) ? fs.readFileSync(`${F}-wal`) : Buffer.alloc(0)]);
+  const left = (xs) => xs.filter((s) => bytes.includes(Buffer.from(s)));
+  const ids = Array.from({ length: 120 }, (_, i) => i);
+  const erasedIps = left(ids.map(ipOf));
+  const spam = left(ids.filter((i) => i % 4 === 0).flatMap((i) => [`MSG-${String(i).padStart(4, '0')}-`, `who-${String(i).padStart(4, '0')}@`]));
+  const closed = left(ids.filter((i) => i % 4 === 1).flatMap((i) => [`MSG-${String(i).padStart(4, '0')}-`, `who-${String(i).padStart(4, '0')}@`]));
+  const kept = left(ids.filter((i) => i % 4 >= 2).map((i) => `who-${String(i).padStart(4, '0')}@`));
+  check('erasure: after retention no erased IP, deleted spam ticket or erased contact / deleted closed ticket is left in ops.db or ops.db-wal', erasedIps.length === 0 && spam.length === 0 && closed.length === 0, `ips ${erasedIps.length}, spam ${spam.length}, closed ${closed.length}`);
+  check('erasure: the scan is real (contacts of open tickets are still found)', kept.length === 60, String(kept.length));
+  check('erasure: the retention job truncates the WAL', !fs.existsSync(`${F}-wal`) || fs.statSync(`${F}-wal`).size === 0);
+  st.close();
+  // an old database (secure_delete off when its rows were deleted) is rewritten once on open
+  const old = path.join(dir, 'old.db');
+  const raw = new (await import('node:sqlite')).DatabaseSync(old);
+  raw.exec("PRAGMA secure_delete=OFF; CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT); CREATE TABLE junk(x TEXT); INSERT INTO junk VALUES ('OLD-ERASED-VALUE-0001'); DELETE FROM junk;");
+  raw.close();
+  check('erasure: (precondition) a database written without secure_delete keeps deleted bytes', fs.readFileSync(old).includes(Buffer.from('OLD-ERASED-VALUE-0001')));
+  const reopened = openDb(old); reopened.close();
+  check('erasure: opening it with this version rewrites it once (VACUUM), the deleted bytes are gone', !fs.readFileSync(old).includes(Buffer.from('OLD-ERASED-VALUE-0001')) && !(fs.existsSync(`${old}-wal`) && fs.readFileSync(`${old}-wal`).includes(Buffer.from('OLD-ERASED-VALUE-0001'))));
+}
+{
+  // X-Forwarded-For only from a trusted proxy: with OPS_PROXY_SECRET, only requests carrying it
+  T += 3600_000;
+  const p = await instance('proxy', { proxySecret: 'edge-secret-0123456789abcdef' });
+  const tk = (headers) => p.rq('POST', '/api/tickets', { headers: { origin: SITE_ORIGIN, 'content-type': 'application/json', ...headers }, body: { kind: 'bug', message: 'Proxy trust check message.', website: '', ts: T } });
+  const spoof = await tk({ 'x-forwarded-for': '198.51.100.200' });
+  const edge = await tk({ 'x-forwarded-for': '198.51.100.201', [PROXY_SECRET_HEADER]: 'edge-secret-0123456789abcdef' });
+  const wrong = await tk({ 'x-forwarded-for': '198.51.100.202', [PROXY_SECRET_HEADER]: 'guess' });
+  check('proxy: without the edge secret X-Forwarded-For is ignored (another container cannot pick its IP)', p.inst.store.getTicket(spoof.json.id).ip_full === '127.0.0.1' && p.inst.store.getTicket(wrong.json.id).ip_full === '127.0.0.1');
+  check('proxy: with the edge secret the forwarded client IP is used', p.inst.store.getTicket(edge.json.id).ip_full === '198.51.100.201');
+  p.close();
+  const q = await instance('proxy2', { trustedProxies: ['172.18.0.0/16'] });
+  const r = await q.rq('POST', '/api/tickets', { headers: { origin: SITE_ORIGIN, 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.203' }, body: { kind: 'bug', message: 'Proxy trust check message.', website: '', ts: T } });
+  check('proxy: loopback stays trusted next to OPS_TRUSTED_PROXIES (host-level Caddy)', q.inst.store.getTicket(r.json.id).ip_full === '198.51.100.203');
+  q.close();
+  const n = await instance('proxy3', { trustProxy: false });
+  const r3 = await n.rq('POST', '/api/tickets', { headers: { origin: SITE_ORIGIN, 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.204' }, body: { kind: 'bug', message: 'Proxy trust check message.', website: '', ts: T } });
+  check('proxy: OPS_TRUST_PROXY off -> X-Forwarded-For never used', n.inst.store.getTicket(r3.json.id).ip_full === '127.0.0.1');
+  n.close();
+}
+{
+  // hash-password.mjs in a raw-mode terminal (the tty-sim approach): typing, pastes with CR / CRLF / LF, both entries
+  // in one paste, backspace; and piped input
+  const PW = 'Review-Owner-Pass-2026';
+  const sim = path.join(FX, 'tty-sim.mjs');
+  const run = (chunks) => { const r = spawnSync(process.execPath, [sim, JSON.stringify(chunks)], { encoding: 'utf8', timeout: 30000 }); const h = /OPS_ADMIN_HASH=(\S+)/.exec(r.stdout)?.[1]; return { ok: !!h && verifyPassword(PW, h), r }; };
+  const cases = [
+    ['typed key by key, Enter = CR', [...PW, '\r', ...PW, '\r']],
+    ['pasted with the Enter inside (CR)', [PW + '\r', PW + '\r']],
+    ['pasted with CRLF (Windows terminal): the LF does not answer the next prompt', [PW + '\r\n', PW + '\r\n']],
+    ['pasted with LF', [PW + '\n', PW + '\n']],
+    ['CR and LF arriving in separate chunks', [PW + '\r', '\n' + PW + '\r', '\n']],
+    ['both entries in ONE paste', [PW + '\r' + PW + '\r']],
+    ['both entries in one paste with CRLF', [PW + '\r\n' + PW + '\r\n']],
+    ['a typo fixed with backspace', [PW + 'x', '\u007f', '\r', PW + '\r']],
+    ['an arrow key (escape sequence) is ignored', [PW.slice(0, 5), '\u001b[D', PW.slice(5) + '\r', PW + '\r']],
+  ];
+  for (const [label, chunks] of cases) { const { ok, r } = run(chunks); check(`hash-password (tty): ${label} -> a hash of the intended password`, ok, `exit ${r.status} ${r.stdout} ${r.stderr}`); }
+  const differ = run([PW + '\r', PW + 'x\r']);
+  check('hash-password (tty): two different entries -> refused, no hash', !differ.ok && differ.r.status === 1 && /differ/.test(differ.r.stderr));
+  const pipe = (input) => { const r = spawnSync(process.execPath, [path.join(HERE, '../scripts/hash-password.mjs')], { input, encoding: 'utf8' }); const h = /OPS_ADMIN_HASH=(\S+)/.exec(r.stdout)?.[1]; return { ok: !!h && verifyPassword(PW, h), r }; };
+  check('hash-password (piped): trailing LF, CRLF or CR is stripped', pipe(`${PW}\n`).ok && pipe(`${PW}\r\n`).ok && pipe(`${PW}\r`).ok && pipe(PW).ok);
+  const two = pipe(`${PW}\nsecond line\n`);
+  check('hash-password (piped): a line break inside is refused', !two.ok && two.r.status === 1 && /line break/.test(two.r.stderr));
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) failed` : '\nall ops checks passed');
 process.exitCode = failed ? 1 : 0;

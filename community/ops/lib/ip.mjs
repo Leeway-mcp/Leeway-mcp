@@ -1,11 +1,13 @@
 // IP helpers for Leeway Ops: parse IPv4/IPv6, truncate (IPv4 /24, IPv6 /48, the same masks as the site's Caddy
-// access log), 16-byte sortable keys for the offline range databases, and the daily visitor id.
-// Nothing here touches the disk or the network.
+// access log), the coarser rate-limit key (IPv6 /40), 16-byte sortable keys for the offline range databases, and the
+// daily visitor id. Nothing here touches the disk or the network.
 import { createHmac, randomBytes } from 'node:crypto';
 import net from 'node:net';
 
 export const V4_PREFIX = 24;
 export const V6_PREFIX = 48;
+/** IPv6 rate limits count a whole /40: one subscriber or server often holds many /48s, so a /48 limit is easy to rotate. */
+export const V6_RATE_PREFIX = 40;
 
 /** "::ffff:1.2.3.4" -> "1.2.3.4"; strips a zone id and brackets. Returns null when not an IP. */
 export function normalizeIp(raw) {
@@ -53,12 +55,34 @@ function v6Text(b) {
 }
 
 /** "203.0.113.77" -> "203.0.113.0/24"; "2001:db8:1:2::5" -> "2001:db8:1::/48". null when not an IP. */
-export function truncateIp(ip) {
+export function truncateIp(ip, v6Bits = V6_PREFIX) {
   const n = normalizeIp(ip);
   if (!n) return null;
   if (net.isIPv4(n)) { const p = n.split('.'); return `${p[0]}.${p[1]}.${p[2]}.0/${V4_PREFIX}`; }
-  const b = v6Bytes(n); b.fill(0, V6_PREFIX / 8);
-  return `${v6Text(b)}/${V6_PREFIX}`;
+  const b = v6Bytes(n); b.fill(0, v6Bits / 8);
+  return `${v6Text(b)}/${v6Bits}`;
+}
+
+/**
+ * Key for in-memory rate limits: IPv4 /24 (as stored), IPv6 /40 (coarser than the stored /48):
+ * "2001:db8:1:2::5" -> "2001:db8::/40", "2001:db8:ab12::1" -> "2001:db8:ab00::/40". null when not an IP.
+ */
+export const rateKey = (ip) => truncateIp(ip, V6_RATE_PREFIX);
+
+/** Does ip fall inside "a.b.c.d/n" or "x::/n" (or equal a plain address)? Both sides normalised; families must match. */
+export function inCidr(ip, cidr) {
+  const [base, bitsRaw] = String(cidr ?? '').split('/');
+  const a = ipKey(ip), b = ipKey(base);
+  if (!a || !b) return false;
+  const v4 = net.isIPv4(normalizeIp(base));
+  if (v4 !== net.isIPv4(normalizeIp(ip))) return false;
+  const max = v4 ? 32 : 128;
+  const bits = bitsRaw === undefined ? max : Number(bitsRaw);
+  if (!Number.isInteger(bits) || bits < 0 || bits > max) return false;
+  const total = (v4 ? 96 : 0) + bits; // IPv4 keys sit in the last 4 bytes of the 16-byte key
+  const full = Math.floor(total / 8), rest = total % 8;
+  if (a.subarray(0, full).compare(b.subarray(0, full)) !== 0) return false;
+  return rest === 0 || (a[full] >> (8 - rest)) === (b[full] >> (8 - rest));
 }
 
 export const ipFamily = (ip) => { const n = normalizeIp(ip); return n ? net.isIP(n) : 0; };

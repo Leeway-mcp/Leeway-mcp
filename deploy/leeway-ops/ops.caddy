@@ -1,8 +1,16 @@
-# Edge Caddy site for Leeway Ops: /opt/edge/sites/leeway-ops.caddy on the shared VPS (copy, then reload the edge:
+# Edge Caddy site for Leeway Ops: /opt/edge/sites/leeway-ops.caddy on the shared VPS (copy, put the secret in, then
+# validate and reload the edge, see docs/OPS-DEPLOY.md):
 #   docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 #   docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
 # Needs a DNS A record ops.leeway.icu -> the VPS. Upstream: leeway-ops:8790 (docker-compose.yml on the edge network);
-# with the systemd unit on a host-level Caddy use 127.0.0.1:8790 instead.
+# with the systemd unit on a host-level Caddy use 127.0.0.1:8790 and drop the X-Leeway-Proxy line.
+#
+# REPLACE_WITH_OPS_PROXY_SECRET: the same value as OPS_PROXY_SECRET in /opt/leeway/ops/ops.env (openssl rand -hex 24).
+# Leeway Ops believes X-Forwarded-For only when this header carries it: other containers on the shared edge network
+# can reach leeway-ops:8790 too, but do not know the secret. Keep this file root-only (chmod 600).
+#
+# Caddy version: `log_skip` needs Caddy 2.8 or newer (docker exec edge-caddy-1 caddy version). On 2.5-2.7 the same
+# directive is called `skip_log`: use that name instead, everything else is unchanged.
 
 ops.leeway.icu {
 	encode gzip
@@ -19,8 +27,10 @@ ops.leeway.icu {
 	@ops path /ops /ops/* /api/*
 	handle @ops {
 		reverse_proxy leeway-ops:8790 {
-			# Overwrite (not append) X-Forwarded-For with the real peer address, so a client cannot spoof its IP.
+			# Overwrite (not append) X-Forwarded-For with the real peer address, so a client cannot spoof its IP,
+			# and prove to Leeway Ops that this request really comes from the edge.
 			header_up X-Forwarded-For {remote_host}
+			header_up X-Leeway-Proxy "REPLACE_WITH_OPS_PROXY_SECRET"
 		}
 	}
 	handle {
@@ -29,15 +39,19 @@ ops.leeway.icu {
 }
 
 # ---------------------------------------------------------------------------------------------------------------
-# Same-origin API for the site (recommended: no CORS round trip, no third-party-looking request). Add these lines
-# INSIDE the existing leeway.icu block of /opt/edge/sites/leeway.caddy, before its catch-all proxy to leeway-web:
+# Same-origin API for the site (recommended: no CORS round trip, no third-party-looking request). The leeway.icu block
+# of /opt/edge/sites/leeway.caddy should end up like this (the full expected block is in docs/OPS-DEPLOY.md, step 7):
 #
 #	@opsapi path /api/t/event /api/tickets /api/health
 #	handle @opsapi {
 #		log_skip
 #		reverse_proxy leeway-ops:8790 {
 #			header_up X-Forwarded-For {remote_host}
+#			header_up X-Leeway-Proxy "REPLACE_WITH_OPS_PROXY_SECRET"
 #		}
+#	}
+#	handle {
+#		reverse_proxy leeway-web:8080
 #	}
 #
 # The dashboard (/ops/*) is deliberately NOT exposed on leeway.icu: it lives on its own origin, so its session cookie

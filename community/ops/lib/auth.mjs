@@ -9,6 +9,8 @@ const maxmem = (N, r) => 256 * N * r + 1024 * 1024;
 
 export function hashPassword(password, salt = randomBytes(16), o = SCRYPT) {
   if (typeof password !== 'string' || password.length < 12) throw new Error('password must be at least 12 characters');
+  // A line break cannot be typed into the sign-in field, so a hash of a password with one could never be used.
+  if (/[\r\n]/.test(password)) throw new Error('password must not contain a line break');
   const key = scryptSync(password.normalize('NFKC'), salt, o.keylen, { N: o.N, r: o.r, p: o.p, maxmem: maxmem(o.N, o.r) });
   return ['scrypt', o.N, o.r, o.p, salt.toString('base64url'), key.toString('base64url')].join(':');
 }
@@ -68,7 +70,14 @@ export const otpauthUri = (secretB32, { issuer = 'Leeway Ops', account = 'owner'
 
 /* ---------- sessions, CSRF, throttling ---------- */
 export const SESSION = Object.freeze({ cookie: '__Host-leeway_ops', absoluteMs: 8 * 3600_000, idleMs: 60 * 60_000 });
+/**
+ * perPrefix failures from one /24 (IPv4) or /48 (IPv6) within windowMs lock that network out. global failures from all
+ * networks together do NOT lock anyone out: they switch on "guarded" sign-in, where the authenticator code is checked
+ * first and only a valid, unused code gets the password checked (cheap refusals, and the owner still gets in).
+ */
 export const THROTTLE = Object.freeze({ windowMs: 15 * 60_000, perPrefix: 5, global: 20 });
+/** Owner alerts on Telegram, at most one per kind per cooldown (the audit log keeps every event). */
+export const ALERT_COOLDOWN_MS = 10 * 60_000;
 export const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 export const newToken = () => randomBytes(32).toString('base64url');
 export function safeEqual(a, b) {
@@ -92,39 +101,75 @@ export const loginCsrfCookie = (value) => `${LOGIN_CSRF_COOKIE}=${value}; Path=/
  * @param {string} o.adminHash   OPS_ADMIN_HASH
  * @param {string} o.totpSecret  OPS_TOTP_SECRET (base32)
  * @param {Function} o.now
+ * @param {Function} [o.alert]   (kind, text) => void: owner alert (Telegram). The text never carries a password or code.
  */
-export function createAuth({ store, adminHash, totpSecret, now }) {
+export function createAuth({ store, adminHash, totpSecret, now, alert = () => {} }) {
   const configured = !!parseHash(adminHash) && !!totpSecret;
   const totpKey = totpSecret ? base32Decode(totpSecret) : null;
   if (totpKey && totpKey.length < 16) throw new Error('OPS_TOTP_SECRET is too short (need at least 128 bits; run scripts/setup-totp.mjs)');
+  const when = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
-  /** -> { ok, session?, reason } ; reason: throttled | bad | not-configured */
+  /**
+   * -> { ok, session?, reason, retryMs? }; reason:
+   *   locked          this network has THROTTLE.perPrefix failures in the window (retryMs: until the lock lifts)
+   *   guarded         sign-in is guarded (many failures from many networks) and the code was not valid
+   *   bad             wrong password or code
+   *   not-configured
+   */
   function login({ password, code, ipPrefix }) {
     const t = now();
     if (!configured) return { ok: false, reason: 'not-configured' };
     const since = t - THROTTLE.windowMs;
-    if (store.loginFail.count(since, ipPrefix) >= THROTTLE.perPrefix || store.loginFail.count(since) >= THROTTLE.global) {
-      store.audit(t, 'login.throttled', null, null, ipPrefix);
-      return { ok: false, reason: 'throttled' };
+    if (store.loginFail.count(since, ipPrefix) >= THROTTLE.perPrefix) {
+      store.auditNoise(t, 'login.throttled', 'network locked', ipPrefix);
+      return { ok: false, reason: 'locked', retryMs: Math.max(1000, store.loginFail.nthNewest(since, ipPrefix, THROTTLE.perPrefix) + THROTTLE.windowMs - t) };
     }
-    const passOk = verifyPassword(String(password ?? ''), adminHash); // always run scrypt: no timing hint for a bad code
+    const total = store.loginFail.count(since);
+    const guarded = total >= THROTTLE.global;
     const lastStep = Number(store.meta.get('totp_last_step') ?? -1);
-    const step = passOk ? verifyTotp(totpKey, String(code ?? '').replace(/\s/g, ''), t, lastStep) : null;
-    if (!passOk || step === null) {
+    const cleanCode = String(code ?? '').replace(/\s/g, '');
+    const fail = (detail, reason) => {
       store.loginFail.add(t, ipPrefix);
-      store.audit(t, 'login.fail', null, passOk ? 'bad or reused code' : 'bad password', ipPrefix);
-      return { ok: false, reason: 'bad' };
+      store.auditNoise(t, 'login.fail', detail, ipPrefix);
+      if (!guarded && total + 1 >= THROTTLE.global) {
+        const nets = store.loginFail.byPrefix(since).length;
+        store.audit(t, 'login.guarded', null, `${total + 1} failed attempts from ${nets} network(s) in 15 min`, null);
+        alert('guarded', `Leeway Ops: ${total + 1} failed sign-in attempts from ${nets} network(s) in the last 15 minutes. Sign-in is now guarded: only a current authenticator code gets the password checked, so you can still sign in. Details: Audit log. Recovery: docs/OPS-DEPLOY.md, "Locked out".`);
+      }
+      return { ok: false, reason };
+    };
+    let step;
+    if (guarded) {
+      // Many failures from many networks: check the cheap second factor first. Attempts without a valid, unused code
+      // are refused without running scrypt (no CPU cost, one uniform answer); the owner, who has the code, gets in.
+      step = verifyTotp(totpKey, cleanCode, t, lastStep);
+      if (step === null) return fail('guarded: bad or reused code', 'guarded');
+      if (!verifyPassword(String(password ?? ''), adminHash)) {
+        alert('code-ok-password-bad', `Leeway Ops: a valid authenticator code was entered with a wrong dashboard password (network ${ipPrefix || 'unknown'}, ${when(t)}). If that was not you, your authenticator secret may be exposed: rotate OPS_TOTP_SECRET (docs/OPS-DEPLOY.md).`);
+        return fail('guarded: valid code, bad password', 'bad');
+      }
+    } else {
+      const passOk = verifyPassword(String(password ?? ''), adminHash); // always run scrypt: no timing hint for a bad code
+      if (!passOk) return fail('bad password', 'bad');
+      step = verifyTotp(totpKey, cleanCode, t, lastStep);
+      if (step === null) {
+        alert('password-ok-code-bad', `Leeway Ops: the correct dashboard password was entered with a wrong or already used authenticator code (network ${ipPrefix || 'unknown'}, ${when(t)}). If that was not you, change the password now (docs/OPS-DEPLOY.md, "Rotate the password or TOTP secret").`);
+        return fail('correct password, bad or reused code', 'bad');
+      }
     }
     store.meta.set('totp_last_step', step);
     store.loginFail.clear(ipPrefix);
     const token = newToken(); const csrf = newToken();
     store.sessions.create({ idHash: sha256(token), created: t, expires: t + SESSION.absoluteMs, csrf, ipPrefix });
-    store.audit(t, 'login.ok', null, null, ipPrefix);
+    store.audit(t, 'login.ok', null, guarded ? `while sign-in was guarded (${total} failed attempts in 15 min)` : null, ipPrefix);
     return { ok: true, session: { token, csrf } };
   }
 
-  /** Session from the request cookie, or null (expired: absolute 8 h, idle 60 min). Touches last_seen. */
-  function sessionFrom(cookieHeader) {
+  /**
+   * Session from the request cookie, or null (expired: absolute 8 h, idle 60 min). Touches last_seen unless
+   * touch is false (background polling such as the live tile must not keep an unattended session alive).
+   */
+  function sessionFrom(cookieHeader, { touch = true } = {}) {
     const token = parseCookies(cookieHeader)[SESSION.cookie];
     if (!token || !/^[A-Za-z0-9_-]{40,60}$/.test(token)) return null;
     const idHash = sha256(token);
@@ -132,9 +177,11 @@ export function createAuth({ store, adminHash, totpSecret, now }) {
     const t = now();
     if (!s) return null;
     if (s.expires < t || t - s.last_seen > SESSION.idleMs) { store.sessions.delete(idHash); return null; }
-    store.sessions.touch(idHash, t);
+    if (touch) store.sessions.touch(idHash, t);
     return { idHash, csrf: s.csrf, created: s.created };
   }
   const logout = (s, ipPrefix) => { store.sessions.delete(s.idHash); store.audit(now(), 'logout', null, null, ipPrefix); };
-  return { configured, login, sessionFrom, logout };
+  /** Sign out everywhere: every session row is deleted, this one included. */
+  const logoutAll = (ipPrefix) => { const n = store.sessions.deleteAll().changes; store.audit(now(), 'logout.all', null, `${n} session(s)`, ipPrefix); return n; };
+  return { configured, login, sessionFrom, logout, logoutAll };
 }

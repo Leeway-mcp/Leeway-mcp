@@ -1159,6 +1159,8 @@ a.gd-store--live:hover { border-color: rgba(33, 211, 107, 0.8); background: rgba
 
 /* ---------- legal pages (privacy) ---------- */
 .legal-body { background: var(--bg); }
+/* anchors (privacy.html#cookies, #tickets) land below the fixed 76 px nav, not under it */
+.legal [id] { scroll-margin-top: 96px; }
 .legal-back { font-size: 13px; color: var(--muted); transition: color 0.3s; }
 .legal-back:hover { color: var(--gold-1); }
 .legal { max-width: 820px; padding-top: 140px; padding-bottom: 80px; }

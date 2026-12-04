@@ -20,6 +20,7 @@
     "radar-bot": "node radar-bot/bot.mjs",
     "test:supply": "node supply/test/supply.test.mjs",
     "test:ops": "node ops/test/ops.test.mjs && node ops/test/site-contract.test.mjs",
+    "test:site-browser": "node ops/test/site-browser.test.mjs",
     "ops": "node ops/server.mjs"
   },
   "dependencies": {

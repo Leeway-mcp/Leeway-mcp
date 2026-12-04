@@ -32,9 +32,13 @@ search.addEventListener('keydown', (e) => {
   const first = links.find((a) => !a.classList.contains('is-hidden'));
   if (first) { location.hash = first.getAttribute('href'); closeMenu(); }
 });
+// "/" jumps to the search box, except while the visitor is typing somewhere (a field, a select, an editable area)
+// or a dialog such as the feedback form is open: there "/" is just a character ("/token.html", "t.me/name").
+const isTypingTarget = (el) => !!el && el instanceof Element && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || !!el.closest('[contenteditable]:not([contenteditable="false"])'));
+const dialogOpen = () => !!document.querySelector('.lw-modal:not([hidden])');
 addEventListener('keydown', (e) => {
-  if (e.key === '/' && document.activeElement !== search) { e.preventDefault(); search.focus(); }
-  if (e.key === 'Escape') { closeLightbox(); closeMenu(); }
+  if (e.key === '/' && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey && !dialogOpen() && !isTypingTarget(e.target) && !isTypingTarget(document.activeElement)) { e.preventDefault(); search.focus(); }
+  if (e.key === 'Escape' && !e.defaultPrevented && !dialogOpen()) { closeLightbox(); closeMenu(); }
 });
 
 /* mobile drawer */

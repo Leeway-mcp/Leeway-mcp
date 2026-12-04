@@ -58,7 +58,9 @@ h3 { font: 600 13px var(--f-head); text-transform: uppercase; letter-spacing: 0.
 .chip { padding: 4px 10px; border: 1px solid var(--line-2); border-radius: 999px; color: var(--muted); font-size: 12px; }
 .chip.on, .chip:hover { color: var(--bg); background: var(--gold-2); border-color: var(--gold-2); text-decoration: none; }
 input, select, textarea { background: var(--bg-2); color: var(--text); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 7px 10px; font: inherit; max-width: 100%; }
-textarea { width: 100%; }
+textarea, input[readonly] { width: 100%; }
+input[type="search"] { min-width: 220px; }
+dd .btn { margin-left: 6px; padding: 3px 10px; font-size: 12px; }
 input:focus, select:focus, textarea:focus, .btn:focus-visible, a:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 1px; }
 label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
 label.check { flex-direction: row; align-items: center; gap: 6px; }

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KINDS } from '../lib/db.mjs';
-import { normalizeContact, parseTicket } from '../lib/tickets.mjs';
+import { SECURITY_NOTICE, SECURITY_RESTRICTED, normalizeContact, parseTicket } from '../lib/tickets.mjs';
 import { normalizeScreen, parseEvent, referrerHost } from '../lib/analytics.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -71,6 +71,45 @@ for (const [ref, sent, kept] of refs) {
 const ev = parseEvent({ type: 'pageview', path: '/docs.html', ref: rules.referrerFor('https://www.google.com/', ORIGIN), utm_source: 'x', lang: 'en', screen: '1440x900' });
 check('a pageview as analytics.js sends it is accepted unchanged', ev.ok && ev.event.path === '/docs.html' && ev.event.ref === 'google.com' && ev.event.lang === 'en' && ev.event.screen === '1440x900' && ev.event.utm_source === 'x', ev.error);
 check('screen sizes the client rounds stay as sent', ['390x840', '1920x1080', '2560x1440'].every((s) => normalizeScreen(s) === s));
+
+// the page field: the form sends a path without query string, the API keeps exactly that
+for (const p of ['/docs.html', '/docs.html?token=secret', '/docs.html?x=1#install', '/a/b/../c.html', '/%E2%82%AC.html', '//evil.example/x']) {
+  const sent = rules.pagePath(p); const kept = ticket({ page: sent }).ticket?.page;
+  check(`page ${JSON.stringify(p)}: form sends ${JSON.stringify(sent)} (a site path, no query), API keeps it unchanged`, sent.startsWith('/') && !sent.includes('?') && kept === sent, `kept ${JSON.stringify(kept)}`);
+}
+
+// one security-ticket wording everywhere
+const read = (f) => fs.readFileSync(path.join(SITE, f), 'utf8');
+const text = (html) => html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, ' ').replace(/&#39;|&rsquo;/g, "'").replace(/\s+/g, ' ');
+const feedbackHtml = read('feedback.html'); const privacyHtml = read('privacy.html');
+check('security wording: ops-rules.js SECURITY_RESTRICTED equals the service constant', rules.SECURITY_RESTRICTED === SECURITY_RESTRICTED);
+check('security wording: the API notice, the form notice, feedback.html and privacy.html all use it', SECURITY_NOTICE.includes(SECURITY_RESTRICTED) && /is \$\{SECURITY_RESTRICTED\}/.test(feedback) && text(feedbackHtml).includes(SECURITY_RESTRICTED) && text(privacyHtml).includes(SECURITY_RESTRICTED));
+check('security wording: nothing claims the form "is read by several people"', ![feedback, feedbackHtml, privacyHtml, SECURITY_NOTICE].some((s) => /several people/.test(s)));
+
+// the form: counter, size limit, send time, distinct global 429
+check('feedback.js: the counter counts like the service (messageLength), not UTF-16 units', /const syncCount = \(\) => \{\s*const n = messageLength\(msg\.value\)/.test(feedback) && !/msg\.value\.length/.test(feedback));
+check('feedback.js: the message field has no 4000-unit maxlength (it stopped at 2000 emoji; 4000 characters are allowed)', !/maxlength="\$\{MAX\}"/.test(feedback) && /maxlength="\$\{MAX \* 2\}"/.test(feedback));
+check('feedback.js: ts is the time the ticket is sent', /ts: Date\.now\(\)/.test(feedback) && !/openedAt/.test(feedback));
+check('feedback.js: a global 429 has its own message (scope "global")', /data\.scope === 'global'/.test(feedback));
+
+// wording of the banner, the settings and the feedback page
+const consentSrc = read('js/consent.js');
+const banner = (/id="lwcDesc">([\s\S]*?)<a /.exec(consentSrc) || [])[1] || '';
+const analyticsOpt = (/id="lwcAnalytics" \/><span><b>Analytics<\/b><small>([\s\S]*?)<\/small>/.exec(consentSrc) || [])[1] || '';
+check('banner: "pseudonymous, no cookies, no identifiers stored in your browser"', banner.includes('pseudonymous, no cookies, no identifiers stored in your browser'), banner);
+check('banner: lists UTM tags and the network lookup', /UTM tags/.test(banner) && /look up your network/.test(banner) && /shortened IP/.test(banner), banner);
+check('settings: the analytics option says pseudonymous, no cookies, no identifiers stored in your browser', analyticsOpt.includes('pseudonymous, no cookies, no identifiers stored in your browser'), analyticsOpt);
+check('banner, settings and feedback.html never say "anonymous"', !/anonym/i.test(consentSrc) && !/anonym/i.test(feedbackHtml));
+// privacy.html states what the service does
+const priv = text(privacyHtml);
+check('privacy.html: the IP checker covers tickets only, never analytics', /never shown in our IP checker/.test(priv) && /lists only the tickets sent from it, never page-view analytics/.test(priv));
+check('privacy.html: the "suspect" flag and the page-path rule', /marked suspect/.test(priv) && /its path only, without any query string/.test(priv));
+check('privacy.html: real erasure and backups (7 days, no full IP)', /overwritten in our database file/.test(priv) && /backups never contain full IP addresses/.test(priv) && /within 7 days/.test(priv));
+check('privacy.html: analytics described as pseudonymous', /pseudonymous: no cookies and no identifiers stored in your browser/.test(priv));
+
+// docs.js: "/" is not a shortcut while typing or while a dialog is open (behaviour: ops/test/site-browser.test.mjs)
+const docsJs = read('js/docs.js');
+check('docs.js: the "/" shortcut skips inputs, textareas, selects, contenteditable and open .lw-modal dialogs', /INPUT\|TEXTAREA\|SELECT/.test(docsJs) && /isContentEditable/.test(docsJs) && /\.lw-modal:not\(\[hidden\]\)/.test(docsJs));
 
 console.log(failed ? `\n${failed} site contract check(s) failed` : '\nsite contract: all checks passed');
 process.exit(failed ? 1 : 0);
