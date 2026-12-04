@@ -163,7 +163,7 @@ function withLock(fn, lock = logFile + '.lock') {
 // write seen is that recent ("unsettled"), the bytes already ingested are compared with their running digest.
 const SETTLE_MS = 2000;
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), ended: new Set(), consumed: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -210,6 +210,8 @@ function ingest(c, line) {
   if (e?.kind === 'agent_token_revoked' && typeof e.tokenHash === 'string') { c.tokensRevoked.add(e.tokenHash); tokensRevokedSeen.add(e.tokenHash); c.valid++; c.last = e; return; }
   // the owner accepted a ledger that went backwards (see acknowledgeRewind): not a spend
   if (e?.kind === 'rewind_acknowledged') { c.valid++; c.last = e; return; }
+  // a Leeway Verified statement issued (see recordVerifiedIssued): not a spend; the first record of an id stands
+  if (e?.kind === 'verified_issued' && typeof e.statement === 'string') { if (!c.verifiedIssued.has(e.statement)) c.verifiedIssued.set(e.statement, { statementHash: String(e.statementHash ?? ''), seq: e.seq, expiresAt: String(e.expiresAt ?? ''), agentId: e.agentId ?? null }); c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number') return;
   c.valid++; c.last = e;
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
@@ -287,18 +289,30 @@ const rewound = (kind, detail) => ({ rewound: true, kind, detail, fix: REWIND_FI
 // Upgrade from 0.7.4: grants created before 0.7.5 have 3-byte ids (G + 6 hex) and no grant_created ledger entry. 0.7.5
 // creates 8-byte ids (G + 16 hex) and records every one in the ledger first. The id is part of what the owner signs.
 const LEGACY_GRANT_ID = /^G[0-9A-F]{6}$/i;
+// Leeway Verified statements stored in the statement folder (verified.js; LEEWAY_VERIFIED_DIR is environment-only) that
+// have not expired. Each one was recorded in the ledger (verified_issued) before it was stored.
+export const statementDirOf = (e = env) => e.LEEWAY_VERIFIED_DIR || path.join(os.homedir(), '.leeway-mcp', 'verified');
+function liveStatements(t = Date.now()) {
+  let names = [];
+  try { names = fs.readdirSync(statementDirOf()).filter((n) => n.endsWith('.json') && !n.endsWith('.wallet-proof.json')); } catch { return 0; }
+  let n = 0;
+  for (const name of names) {
+    try { const s = JSON.parse(fs.readFileSync(path.join(statementDirOf(), name), 'utf8')); if (typeof s?.payload?.id === 'string' && t < Date.parse(s.payload.expires_at)) n++; } catch { /* not a statement */ }
+  }
+  return n;
+}
 // State that every write since 0.7.5 records in the ledger first (session_started, grant_created, approval_decided,
-// mandate_created): any of it alongside an empty ledger means the ledger was emptied. State from before 0.7.5 (legacy
-// ids) is counted apart.
+// mandate_created, verified_issued): any of it alongside an empty ledger means the ledger was emptied. State from before
+// 0.7.5 (legacy ids) is counted apart.
 function stateNeedingEntries(t = Date.now()) {
   const live = readGrants().filter((g) => g && typeof g === 'object' && !g.revokedAt && t < Date.parse(g.expiresAt));
   const legacyGrants = live.filter((g) => LEGACY_GRANT_ID.test(String(g.id ?? ''))).length;
   const mandates = readIntentsRaw().filter((i) => i?.status === 'approved' && !i.endedAt && t < Date.parse(i.validUntil)).length;
-  return { sessions: readSessions().length, grants: live.length - legacyGrants, legacyGrants, approvals: readDecidedApprovals(t), legacyApprovals: readDecidedApprovals(t, true), mandates };
+  return { sessions: readSessions().length, grants: live.length - legacyGrants, legacyGrants, approvals: readDecidedApprovals(t), legacyApprovals: readDecidedApprovals(t, true), mandates, statements: liveStatements(t) };
 }
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|mandate_[a-z_]+|agent_[a-z_]+|radar_pause|policy_denied|approval_requested)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|radar_pause|policy_denied|approval_requested)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -327,6 +341,8 @@ export function ledgerRewind() {
     if (s.approvals) return rewound('emptied', `approvals.json lists ${s.approvals} approved request(s) still inside their use window, but the ledger is empty and ${none}`);
     // every approved intent mandate is recorded in the ledger (mandate_created) before it can cover anything
     if (s.mandates) return rewound('emptied', `intents.json lists ${s.mandates} approved intent mandate(s), but the ledger is empty and ${none}`);
+    // every Leeway Verified statement is recorded in the ledger (verified_issued) before it is stored
+    if (s.statements) return rewound('emptied', `the statement folder holds ${s.statements} unexpired Leeway Verified statement(s), but the ledger is empty and ${none}`);
     return { rewound: false };
   }
   if (c.lines < m.seq) return rewound('shorter', `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)`);
@@ -361,7 +377,7 @@ function initHeadMarker() {
       // nothing is created for an install that has no state directory yet (`--version`, `doctor` on a new machine)
       if (!fs.existsSync(path.dirname(headFile))) return;
       const s = stateNeedingEntries();
-      if (s.sessions || s.grants || s.approvals || s.mandates) return;
+      if (s.sessions || s.grants || s.approvals || s.mandates || s.statements) return;
       withLock(() => {
         if (readMark() || fs.existsSync(headFile) || readLines().length) return;
         fs.writeFileSync(headFile, JSON.stringify({ seq: 0, hash: GENESIS, at: new Date().toISOString(), init: 'first start of 0.7.5 on an empty ledger', ...(s.legacyGrants && { legacyGrants: s.legacyGrants }), ...(s.legacyApprovals && { legacyApprovals: s.legacyApprovals }) }));
@@ -649,6 +665,26 @@ function readDecidedApprovals(t, legacy = false) {
 }
 /** What the agent is told while the ledger reads as rewound (approvals refused, grants and sessions off). */
 export const rewindRefusal = (rw) => `the spend ledger went backwards (${rw.detail}): no approval can be used and no grant, session or intent mandate covers anything until the owner restores the ledger from a backup or runs \`leeway-mcp ledger acknowledge-rewind\` in a terminal, then restarts the server`;
+/**
+ * Leeway Verified (verified.js issueStatement): records an issued statement in the hash-chained ledger, kind
+ * verified_issued, with its id, the SHA-256 of what the owner signed, its expiry, the issuer fingerprint, the ledger
+ * head it attests and the agent it is for. Written before the statement is stored; throws when the ledger cannot be
+ * written (then nothing is stored) or when the ledger fails verification or went backwards.
+ */
+export function recordVerifiedIssued({ statement, statementHash, agentId = null, expiresAt, issuer, attestedSeq }, now = Date.now()) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const v = verifyLedger();
+    if (!v.ok) throw new Error(`the ledger fails verification (${v.error}, entry ${v.firstBadSeq}): no statement is issued`);
+    if (ledgerRewind().rewound) throw new Error('the ledger went backwards: no statement is issued until the owner checks it');
+    // the statement attests the head it was built on: an entry appended since (another process) makes it stale
+    if (attestedSeq != null && v.entries !== attestedSeq) throw new Error(`the ledger moved while the statement was being signed (entry ${v.entries}, the statement attests ${attestedSeq}): issue it again`);
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'verified_issued', statement: String(statement), statementHash: String(statementHash), expiresAt: String(expiresAt), issuer: String(issuer ?? ''), attestedSeq: Number(attestedSeq ?? 0), ...agentTag(agentId) });
+  });
+}
+/** The verified_issued record of statement `id` ({statementHash, seq, expiresAt, agentId}), or null. */
+export const ledgerVerifiedIssued = (id) => sync().verifiedIssued.get(String(id)) ?? null;
 /** True when the ledger records approval `id` as used. */
 export const approvalUsedInLedger = (id) => readLog().consumed.has(String(id));
 

@@ -18,7 +18,7 @@ MCP server that gives Claude, Cursor and any AI agent safe, policy-guarded acces
 }
 ```
 
-**33 tools.** Read-only: `get_price`, `trending_tokens`, `get_gas`, `get_balance`, `scan_token`, `check_address`, `swap_quote`, `simulate_tx`, `policy_check`, `policy_explain`, `x402_quote`, `spending_report`, `my_budget`, `list_sessions`, `list_intents`, `intent_status`, `verify_ledger`, `spend_report`, `radar_alerts`. Equity Rails: `get_equity_quote`, `parity_check`, `market_hours`, `equity_policy_check`. Execution: `wallet_info`, `send_transaction`, `execute_swap`, `x402_pay`, `list_allowances`, `revoke_allowance`, `approval_status`, `list_approvals`, `list_grants`. Intent mandates: `propose_intent` (the owner approves the scope once; see [docs/INTENTS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/INTENTS.md)).
+**34 tools.** Read-only: `get_price`, `trending_tokens`, `get_gas`, `get_balance`, `scan_token`, `check_address`, `swap_quote`, `simulate_tx`, `policy_check`, `policy_explain`, `x402_quote`, `spending_report`, `my_budget`, `list_sessions`, `list_intents`, `intent_status`, `verify_ledger`, `spend_report`, `radar_alerts`, `verified_statement` (preview: the owner-signed [Leeway Verified](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/VERIFIED.md) statement). Equity Rails: `get_equity_quote`, `parity_check`, `market_hours`, `equity_policy_check`. Execution: `wallet_info`, `send_transaction`, `execute_swap`, `x402_pay`, `list_allowances`, `revoke_allowance`, `approval_status`, `list_approvals`, `list_grants`. Intent mandates: `propose_intent` (the owner approves the scope once; see [docs/INTENTS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/INTENTS.md)).
 
 Every spend is simulated, checked by a policy engine enforced in code (`allow` / `needs_approval` / `deny`), and parked for your approval in Telegram when needed. The agent signs only on chains you enable (default: Base Sepolia testnet).
 
@@ -32,7 +32,7 @@ Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain
 
 **Spend radar.** Analytics and anomaly alerts over the verified ledger (first-ever counterparty, spend spikes, denial bursts, limit probing, new contract methods, unusual hours, x402 price changes, approvals expiring unused), sent to your Telegram chat and webhook. Alerts never block unless you list a rule in `LEEWAY_RADAR_PAUSE_ON`. See [docs/RADAR.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/RADAR.md).
 
-**Profiles.** `LEEWAY_PROFILE=readonly` (23 read-only tools, nothing can sign: start here), `payments` (29: adds `x402_pay`, approval / grant status and `propose_intent`) or `full` (all 33, the default); `LEEWAY_TOOLS=a,b,c` for an explicit list. An unknown name stops the server.
+**Profiles.** `LEEWAY_PROFILE=readonly` (24 read-only tools, nothing can sign: start here), `payments` (30: adds `x402_pay`, approval / grant status and `propose_intent`) or `full` (all 34, the default); `LEEWAY_TOOLS=a,b,c` for an explicit list. An unknown name stops the server.
 
 ```bash
 npx leeway-mcp init            # setup wizard: tighten-only ~/.leeway-mcp/config.env + client config snippets

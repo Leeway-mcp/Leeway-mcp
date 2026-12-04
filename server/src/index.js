@@ -22,6 +22,9 @@
 //   leeway-mcp agents add <id> [--name N] [--profile P | --tools a,b] [--daily USD] [--per-tx USD] [--hard-cap USD]
 //                    [--max-tx-per-hour N] [--max-micro-per-hour N] [--allowlist h1,h2] [--chains c1,c2]
 //   leeway-mcp agents list | rotate <id> | disable <id>     multi-agent mode (docs/MULTI_AGENT.md)
+//   leeway-mcp verified issue [--expires 7d] [--disclose onchain,policy,lists,wallet] [--agent <id>]
+//   leeway-mcp verified show [--agent <id>] [--json] | verify <file|url> [--key K] [--ledger F] [--wallet 0x..] [--offline]
+//                                    Leeway Verified (preview): signed policy statement (docs/VERIFIED.md)
 //   leeway-mcp ledger acknowledge-rewind   owner, on a terminal: accept a ledger that went backwards (README)
 //   leeway-mcp --version
 //
@@ -48,8 +51,8 @@ import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken
 const VERSION = '0.7.5';
 const argv = process.argv.slice(2);
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | ledger acknowledge-rewind | doctor | onchain-limits <command> | --version]';
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'radar', 'owner-key', 'policy', 'ledger', 'doctor', 'onchain-limits', 'help', 'version'];
+const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | verified issue|show|verify (preview) | ledger acknowledge-rewind | doctor | onchain-limits <command> | --version]';
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'radar', 'owner-key', 'policy', 'verified', 'ledger', 'doctor', 'onchain-limits', 'help', 'version'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(1);
@@ -61,7 +64,9 @@ const log = (...a) => console.error('[leeway-mcp]', ...a);
 // Fail closed on configuration: a limit, window or grant cap that is not a valid number stops every command
 // (server and CLI) instead of silently disabling the check it controls.
 // `policy` only reads (check, test, replay): it runs so that `policy check` can show what is wrong with the policy file
-if (configErrors.length && !['doctor', 'init', 'help', 'version', 'policy'].includes(cmd)) { // doctor, help and version still run (doctor lists them); init can rewrite the file
+// `verified verify` checks someone else's statement and needs no local configuration at all
+const verifyOnly = cmd === 'verified' && argv[1] === 'verify';
+if (configErrors.length && !verifyOnly && !['doctor', 'init', 'help', 'version', 'policy'].includes(cmd)) { // doctor, help and version still run (doctor lists them); init can rewrite the file
   console.error(`[leeway-mcp] refusing to start: invalid configuration\n  ${configErrors.join('\n  ')}`);
   process.exit(1);
 }
@@ -283,6 +288,48 @@ switch (cmd) {
       const r = acknowledgeRewind({ by: 'cli', signer: await ownerSigner() });
       console.log(`Acknowledged: ledger entry ${r.seq} (rewind_acknowledged${r.signed_via ? `, signed: ${r.signed_via}` : ''}) records it, and the head marker now names it.`);
       console.log('Restart the server: a running server keeps refusing approvals until it restarts.');
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
+  case 'verified': {
+    // Leeway Verified (preview): issue is owner-only (owner key, passphrase from a terminal, like approve); show and
+    // verify only read. The agent's MCP tool verified_statement returns the stored statement and cannot issue one.
+    const sub = argv[1] || 'show';
+    try {
+      if (sub === 'verify') {
+        const { verifyMain } = await import('./verified-verify.js');
+        process.exitCode = await verifyMain(argv.slice(2));
+      } else if (sub === 'issue') {
+        const { issueStatement, buildStatement, parseExpires, parseDisclose } = await import('./verified.js');
+        parseExpires(opt('expires', '7d')); parseDisclose(opt('disclose', ''));
+        if (!ownerKeyConfigured()) throw new Error('Leeway Verified needs an owner key: run `leeway-mcp owner-key init` first (the statement is signed with it)');
+        // the owner sees what will be signed before typing the passphrase
+        const preview = await buildStatement({ agent: opt('agent'), expires: opt('expires', '7d'), disclose: opt('disclose', '') });
+        const { summarize } = await import('./verified-core.js');
+        console.log(`About to sign (statement for ${preview.payload.subject.agent_id}, valid until ${preview.payload.expires_at}):
+  ${summarize(preview.payload)}
+  disclosed: ${preview.payload.disclosed.join(', ') || 'nothing beyond the limits, approval rules, hashes and the ledger head'}`);
+        for (const n of preview.notes) console.log(`  note: ${n}`);
+        const signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs this statement): '));
+        const r = await issueStatement({ signer, agent: opt('agent'), expires: opt('expires', '7d'), disclose: opt('disclose', '') });
+        console.log(`Issued ${r.envelope.payload.id}: ${r.file}`);
+        console.log(`  recorded in the ledger: entry ${r.ledgerEntry} (verified_issued, right after the head it attests)`);
+        console.log(`  owner key fingerprint ${r.envelope.payload.issuer.fingerprint} (publish it where merchants and auditors can compare it)`);
+        console.log(`  verify: npx leeway-mcp verified verify ${r.file} --key ${r.envelope.payload.issuer.fingerprint.replace(/:/g, '')}`);
+        console.log('  the agent can now present it with the verified_statement tool (it signs nothing and cannot change it)');
+      } else if (sub === 'show') {
+        const { currentStatement } = await import('./verified.js');
+        const s = await currentStatement({ agent: opt('agent') });
+        if (argv.includes('--json')) console.log(JSON.stringify(s.present ? s.statement : s, null, 2));
+        else if (!s.present) { console.log(s.error || s.note); process.exitCode = s.error ? 1 : 0; }
+        else {
+          console.log(`${s.statement.payload.id}  ${s.verdict.toUpperCase()}  (${s.agent_id})`);
+          console.log(`  ${s.summary}`);
+          for (const c of s.checks) console.log(`  ${c.status === 'pass' ? '✓' : c.status === 'fail' ? '✗' : '!'} ${c.id.padEnd(12)} ${c.detail}`);
+          console.log(`  ledger now: entry ${s.ledger_now.seq} (${s.ledger_now.entries_since_issue} since issue)${s.ledger_now.ok ? '' : ' · the ledger does NOT verify'}`);
+          process.exitCode = s.verdict === 'invalid' ? 1 : 0;
+        }
+      } else throw new Error('usage: leeway-mcp verified issue [--expires 7d] [--disclose onchain,policy,lists,wallet] [--agent <id>] | show [--agent <id>] [--json] | verify <file|url> [--key K] [--ledger F] [--wallet 0x..] [--rpc URL] [--offline] [--json]');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }

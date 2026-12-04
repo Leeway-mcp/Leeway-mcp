@@ -16,6 +16,7 @@ import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from '
 import { activeTools, onchainLimitsOn } from './profiles.js';
 import { spendReport, radarAlerts, snapshotFor } from './radar.js';
 import { getAgent } from './agents.js';
+import { currentStatement } from './verified.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -308,6 +309,15 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     inputSchema: {},
     annotations: { readOnlyHint: true },
   }, safe(() => verifyLedger()));
+
+  // Leeway Verified (preview, verified.js): the owner-signed policy statement this agent can show a merchant, partner
+  // or auditor. Read-only and offline: only the owner issues a statement (CLI, owner key, terminal).
+  server.registerTool('verified_statement', {
+    title: 'Leeway Verified statement (preview)',
+    description: 'Returns the current Leeway Verified statement for this agent: a JSON document the owner signed with the owner key (Ed25519) stating the spending policy (per-transaction, daily and hard caps, velocity, when a human must approve, the policy-file sha256, the ledger head at issue time, and the on-chain Coinbase Spend Permission if the owner disclosed it), with its expiry. Also returns a local check (signature, owner key, expiry) and how far the ledger moved since. Hand "statement" to a merchant, partner or auditor as is: they verify it with `npx leeway-mcp verified verify` or https://leeway.icu/verify.html. It proves what the owner configured and signed; it does not prove the agent has no other wallet or how it will behave. Read-only: only the owner can issue a statement.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, safe(() => currentStatement({ agent: bind })));
 
   /* ---------------- spend radar (radar.js): read-only analytics and anomaly alerts ---------------- */
   server.registerTool('spend_report', {

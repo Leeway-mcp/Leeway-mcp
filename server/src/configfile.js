@@ -56,6 +56,9 @@ export const ENV_ONLY = {
   // force is the owner's call, made in the client config env, never something a writable file can point elsewhere or
   // switch off
   LEEWAY_POLICY_FILE: 'the policy file path is env-only: set it in the MCP client config env',
+  // Leeway Verified (verified.js): where issued statements are kept. A writable file pointing it at another folder could
+  // make the agent present an older (looser) statement the owner signed earlier
+  LEEWAY_VERIFIED_DIR: 'the Leeway Verified statement folder is env-only: set it in the MCP client config env',
 };
 export const KEY_GROUPS = [
   ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
@@ -138,6 +141,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SP_CHAIN', 'LEEWAY_SP_DAYS', 'LEEWAY_SP_FALLBACK', 'LEEWAY_SP_FILE', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_PERMIT_URL',
   'LEEWAY_SP_RENEW_HOURS', 'LEEWAY_SP_RPC', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_TOKEN', 'LEEWAY_STRICT_CONTRACT_CALLS',
   'LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_TELEGRAM_SESSION_HOURS', 'LEEWAY_TELEGRAM_SESSION_USD', 'LEEWAY_TOOLS',
+  'LEEWAY_VERIFIED_DIR',
 ]);
 // Levenshtein distance, for "did you mean" on an unknown key
 function distance(a, b) {

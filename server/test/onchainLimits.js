@@ -194,7 +194,9 @@ const staticImporters = others.filter((f) => /^import [^\n]*['"]\.\/onchain(Limi
 const lazy = others.filter((f) => /import\('\.\/onchain(Limits|LimitsCli|Funding)\.js'\)/.test(fs.readFileSync(path.join(src, f), 'utf8'))).sort();
 const idx = fs.readFileSync(path.join(src, 'index.js'), 'utf8');
 check('flag: no static import of the 0.8 modules outside them', staticImporters.length === 0, staticImporters.join());
-check('flag: lazy imports only in index (own subcommand), execute, console, telegram, tools', lazy.join() === 'console.js,execute.js,index.js,telegram.js,tools.js' && /case 'onchain-limits'[\s\S]{0,200}await import\('\.\/onchainLimitsCli\.js'\)/.test(idx), lazy.join());
+// verified.js (Leeway Verified issuer) loads it only behind the flag; verified-verify.js (the standalone verifier, never
+// part of the server path) only to hash a permission a statement discloses
+check('flag: lazy imports only in index (own subcommand), execute, console, telegram, tools, Leeway Verified', lazy.join() === 'console.js,execute.js,index.js,telegram.js,tools.js,verified-verify.js,verified.js' && /if \(!onchainLimitsOn\(env\)\) return[^\n]*\n\s*const \{[^}]*\} = await import\('\.\/onchainLimits\.js'\)/.test(fs.readFileSync(path.join(src, 'verified.js'), 'utf8')) && /case 'onchain-limits'[\s\S]{0,200}await import\('\.\/onchainLimitsCli\.js'\)/.test(idx), lazy.join());
 for (const f of ['execute.js', 'console.js', 'telegram.js', 'profiles.js']) check(`flag: ${f} reads the flag the same way (off, false, 0, empty = off)`, fs.readFileSync(path.join(src, f), 'utf8').includes("!['', 'off', 'false', '0'].includes("));
 check('flag: tools.js reads it through profiles.js (the same helper decides which profiles list the tools)', /const OL_ON = onchainLimitsOn\(process\.env\)/.test(fs.readFileSync(path.join(src, 'tools.js'), 'utf8')));
 const { runCli } = await import('../src/onchainLimitsCli.js');
@@ -221,7 +223,7 @@ async function serverView(extra) {
   } finally { await c.close(); }
 }
 // tools registered with the flag off (the two on-chain limit tools come on top with the flag on)
-const BASE_TOOLS = 33;
+const BASE_TOOLS = 34;
 try {
   const unset = await serverView({ LEEWAY_ONCHAIN_LIMITS: undefined });
   const off = await serverView({ LEEWAY_ONCHAIN_LIMITS: 'off' });

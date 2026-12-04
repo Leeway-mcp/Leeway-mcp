@@ -186,6 +186,16 @@ export function getAgent(id) {
   return st === 'active' ? agentView(a, st) : null;
 }
 
+/**
+ * The limits an active agent's registry entry sets itself, before the global clamp (null = follows the global value),
+ * and its own allowlist. Leeway Verified (verified.js) clamps them by the global limits of the trusted environment.
+ */
+export function agentOwnLimits(id) {
+  if (!getAgent(id)) return null;
+  const a = load().agents.find((x) => x.id === String(id));
+  return { ...Object.fromEntries(LIMITS.map((k) => [k, a[k] ?? null])), allowlist: a.allowlist ?? null };
+}
+
 let compares = 0;
 /** Test hook: how many constant-time hash comparisons authenticate() has made. */
 export const authCompareCount = () => compares;
