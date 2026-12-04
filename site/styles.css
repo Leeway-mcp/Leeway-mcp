@@ -1502,8 +1502,8 @@ a.gd-store--live:hover { border-color: rgba(33, 211, 107, 0.8); background: rgba
 .install__cmd--src code { font-size: 12.5px; line-height: 1.6; word-break: break-word; overflow-wrap: anywhere; }
 .code-card__note { margin: 0; padding: 12px 24px 16px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.6; color: var(--muted); }
 .code-card__note code { font-family: var(--f-mono); font-size: 11.5px; color: var(--gold-1); overflow-wrap: anywhere; }
-.news--log { grid-template-rows: repeat(4, auto); }
-.news--log .post--big { grid-row: span 4; }
+.news--log { grid-template-rows: repeat(5, auto); }
+.news--log .post--big { grid-row: span 5; }
 .news--log .post:nth-child(n+3) { border-top: 1px solid var(--line); }
 .news--log .post { min-height: 150px; }
 .news--log .post h3 { margin-top: 20px; }

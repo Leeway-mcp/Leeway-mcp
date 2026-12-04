@@ -12,9 +12,9 @@ Last updated 2026-12-04. This page gives order, not dates: "Now" is being built,
 
 | Area | State |
 |---|---|
-| Leeway MCP | 0.7.2 live on npm (`npx -y leeway-mcp`). 0.7.3 (Robinhood stock tokens under Parity Guard, one-click installs, Claude Desktop bundle) is in `main` and goes to npm next |
+| Leeway MCP | 0.7.4 live on npm (`npx -y leeway-mcp`): a security release that also carries the 0.7.3 work (Robinhood stock tokens under Parity Guard, one-click installs, Claude Desktop bundle). 0.7.5 is next, 0.8 after it |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
-| Leeway Guard | 0.3 in the code; the store update is pending |
+| Leeway Guard | 0.3.2 in the code, rolling out to the Chrome and Firefox stores; the stores serve older versions until the update is approved |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot. No external audit yet |
 | $LEEWAY community tools | Holder rewards engine and page, hardened payout runner, provably fair contest draw. Kept separate from the developer product |
 
@@ -58,7 +58,7 @@ Goal: fewer taps for the owner without giving up control.
 | Expiry | Approved requests expire if they are not used in time | ✅ |
 | Parallel spends | Every allowed spend is re-checked and reserved under the ledger lock right before signing | ✅ |
 
-### 0.7.3 · Robinhood stocks, one-click installs ✅ in `main` · released to npm with the next release
+### 0.7.3 · Robinhood stocks, one-click installs ✅ released in 0.7.4 (on npm)
 
 | Area | What | Status |
 |---|---|---|
@@ -67,7 +67,7 @@ Goal: fewer taps for the owner without giving up control.
 | Claude Desktop bundle | `.mcpb` built and attached to each server release by CI | ✅ in `main` |
 | Robinhood Chain read support | Balances, gas, `scan_token`, `swap_quote`, `simulate_tx` on chain ID 4663; known gaps written in the changelog | ✅ (0.7.2) |
 
-### Leeway Guard 0.3 ✅ in code · store update pending
+### Leeway Guard 0.3.2 ✅ in code · rolling out to the stores
 
 Look-alike check on Permit / Permit2 spenders and typed-data recipients; EIP-5792 `wallet_sendCalls` batches decoded, simulated and judged call by call; NFT `setApprovalForAll` verdicts with the collection name. Offline unit tests run in CI.
 
@@ -93,17 +93,28 @@ $LEEWAY is live on Pons (Robinhood Chain, chain ID 4663, contract `0x5be29ba60b0
 
 ## Now 🔨
 
+### 0.7.4 · Security release ✅ (on npm, current release)
+
+Upgrade recommended for everyone; details in the security advisory. Thanks to @anakintrading94 and the internal red team.
+
+| Area | What | Status |
+|---|---|---|
+| Security | Further hardening of approval paths and contract calls; details in the advisory | ✅ |
+| Strict contract calls | Calldata to a contract that is not on `LEEWAY_CONTRACT_ALLOWLIST` needs a human by default, whatever its USD value | ✅ |
+| Carries 0.7.3 | Robinhood stock tokens under Parity Guard and one-click installs, published together with the security fixes | ✅ |
+| npm publish | `leeway-mcp@0.7.4` is `latest` on npm | ✅ |
+
 ### Distribution: be where agents and developers already look 🔨
 
 Most people find MCP servers through a registry, a directory or a one-click button, not through a repository. This moved up from "after 0.8": the code is ready, the listings are not.
 
 | Area | What | Status |
 |---|---|---|
-| npm release | Publish the next release, which carries the 0.7.3 features (needed before any registry listing: the registry checks the npm package) | 🔨 |
+| npm release | 0.7.4, which carries the 0.7.3 features, is on npm (needed before any registry listing: the registry checks the npm package) | ✅ |
 | Official MCP Registry | Publish `server/server.json` under a clear title, so Leeway is not confused with unrelated servers that use the same word. Other directories and clients read from this registry. Owner steps: [docs/REGISTRY.md](REGISTRY.md) | 🔨 manifest ready |
 | Directories | Glama, PulseMCP, mcp.so, Smithery (now a directory only), and a pull request to awesome-mcp-servers | 🧭 |
 | Claude plugin | A Claude Code plugin that installs the MCP server together with a short "check before you pay" skill, since the Claude directory takes local servers through plugins | 🧭 |
-| Guard in stores | Ship Guard 0.3 to the Chrome and Firefox stores | 🔨 |
+| Guard in stores | Ship Guard 0.3.2 to the Chrome and Firefox stores | 🔨 rolling out |
 
 ### Approval cards where users already are 🔨
 
@@ -114,21 +125,6 @@ The owner should approve from the app they already have open, with the same simu
 | Telegram | Approval card with simulation summary and buttons | ✅ |
 | Slack, Discord, email | Same content as the Telegram card, plus one-time signed decision links; with an owner key, approving still needs the owner's passphrase | 🔨 in review |
 | Process isolation | Docker and systemd setups that run the server as a separate user, so a coding agent with a shell cannot touch its files (threat model L2) | 🔨 in review |
-
-### 0.8 · On-chain enforcement 🔨
-
-Today the server enforces its limits on itself ([threat model](THREAT_MODEL.md), limitation L1). 0.8 moves the most important limit, "at most X per period", onto the chain, so it holds even if the server or the agent key is compromised. It is also the first **pluggable signer**: the owner's own Coinbase wallet holds the funds, and Leeway only spends inside what that wallet allowed.
-
-| Area | What | Status |
-|---|---|---|
-| Spend Permissions | Built on Coinbase Spend Permissions (`SpendPermissionManager`), an audited contract deployed on Base and Base Sepolia. Leeway does not write its own session-key module | 🔨 in review |
-| Owner signs once | The owner's wallet signs one readable EIP-712 permission: token, allowance, period, start, end. The agent key is only the spender | 🔨 in review |
-| Enforced by the contract | The contract refuses anything above the allowance in a period, outside the time window, or after the owner revokes. All off-chain policy (per-tx limit, velocity, counterparty budgets, approvals, ledger) keeps running on top | 🔨 in review |
-| Safe rollout | Behind a flag, off by default. With the flag on and no valid permission, spends are refused, never routed around it | 🔨 in review |
-
-### Security 🔨
-
-Further hardening is in progress. Reports about approval paths go through [SECURITY.md](../SECURITY.md), never public issues.
 
 ### Measurement 🔨
 
@@ -149,15 +145,18 @@ The server itself sends no telemetry, and that stays the default. Any opt-in usa
 
 ## Next 🧭
 
-### External audit, right after 0.8 🧭
+### 0.7.5 · Easier setup, cheaper approvals 🧭
+
+The next release after 0.7.4: faster to set up, cheaper to run for small payments, and the next round of red-team hardening.
 
 | Area | What |
 |---|---|
-| Scope | The policy engine, the execution gate, the approval paths (all channels and the owner key) and the 0.8 on-chain integration. So far reviewed internally and by independent agents (threat model L13) |
-| Output | The report published in the repository; findings and fixes listed in the changelog |
-| Bug bounty | A formal program with published scope and amounts, considered once the audit is done. Until then, rewards stay discretionary as described in [SECURITY.md](../SECURITY.md) |
+| Budget sessions for x402 | Session templates and docs in market language (below) |
+| Tool profiles | Named tool profiles (read-only / payments / full) instead of all tools at once |
+| `leeway-mcp init` wizard | A setup wizard that writes the client config and limits, instead of hand-written env vars |
+| Red-team hardening | The next round of fixes from the internal red team and outside reports. Reports about approval paths go through [SECURITY.md](../SECURITY.md), never public issues |
 
-### Budget sessions for x402 🧭
+#### Budget sessions for x402
 
 The market calls this the approval gap: an x402 payment is often a few cents, so approving each one by hand costs more than the payment. Budget sessions already close it; this makes them easy to set up and names them the way the market does.
 
@@ -166,6 +165,36 @@ The market calls this the approval gap: an x402 payment is often a few cents, so
 | Templates | Ready-made session templates such as "up to $N a day to service X, no prompt under $1 per call", created by the owner in one step |
 | Docs in market language | Spend grants documented as budget sessions, with a side-by-side of how they relate to sessions and mandates in other payment protocols |
 | More protocols | Stripe / Tempo MPP payments under the same policy as x402, once the x402 path is settled |
+
+### Robinhood stocks as a niche demo 🧭
+
+The stock-token support was built in 0.7.3 and is on npm since 0.7.4. We present it as protection against overpaying (Parity Guard), not as "an agent that trades stocks": stock tokens are not available to US residents, and their legal status varies by country.
+
+| Area | What |
+|---|---|
+| Demo | A short, reproducible demo of Parity Guard refusing a tokenized-stock buy above the band and failing closed on a stale feed |
+| Registry upkeep | `npm run robinhood-stocks` keeps the token list checked against the issuer's on-chain factory |
+
+## After 🧭
+
+### 0.8 · On-chain enforcement 🔨 in review · ships after 0.7.5
+
+Today the server enforces its limits on itself ([threat model](THREAT_MODEL.md), limitation L1). 0.8 moves the most important limit, "at most X per period", onto the chain, so it holds even if the server or the agent key is compromised. It is also the first **pluggable signer**: the owner's own Coinbase wallet holds the funds, and Leeway only spends inside what that wallet allowed.
+
+| Area | What | Status |
+|---|---|---|
+| Spend Permissions | Built on Coinbase Spend Permissions (`SpendPermissionManager`), an audited contract deployed on Base and Base Sepolia. Leeway does not write its own session-key module | 🔨 in review |
+| Owner signs once | The owner's wallet signs one readable EIP-712 permission: token, allowance, period, start, end. The agent key is only the spender | 🔨 in review |
+| Enforced by the contract | The contract refuses anything above the allowance in a period, outside the time window, or after the owner revokes. All off-chain policy (per-tx limit, velocity, counterparty budgets, approvals, ledger) keeps running on top | 🔨 in review |
+| Safe rollout | Behind a flag, off by default. With the flag on and no valid permission, spends are refused, never routed around it | 🔨 in review |
+
+### External audit, right after 0.8 🧭
+
+| Area | What |
+|---|---|
+| Scope | The policy engine, the execution gate, the approval paths (all channels and the owner key) and the 0.8 on-chain integration. So far reviewed internally and by independent agents (threat model L13) |
+| Output | The report published in the repository; findings and fixes listed in the changelog |
+| Bug bounty | A formal program with published scope and amounts, considered once the audit is done. Until then, rewards stay discretionary as described in [SECURITY.md](../SECURITY.md) |
 
 ### Pluggable signers 🧭
 
@@ -177,21 +206,12 @@ Leeway decides and records; the wallet you already trust signs. Policy, simulati
 | Safe | Allowance module or roles, for teams and treasuries that already use Safe |
 | Privy, Turnkey | Their server wallets as signers, with Leeway's checks running before the signing request |
 
-### Robinhood stocks as a niche demo 🧭
-
-The stock-token support is in 0.7.3. We present it as protection against overpaying (Parity Guard), not as "an agent that trades stocks": stock tokens are not available to US residents, and their legal status varies by country.
-
-| Area | What |
-|---|---|
-| Demo | A short, reproducible demo of Parity Guard refusing a tokenized-stock buy above the band and failing closed on a stale feed |
-| Registry upkeep | `npm run robinhood-stocks` keeps the token list checked against the issuer's on-chain factory |
-
-## After 🧭
+### Later ideas 🧭
 
 | Area | What |
 |---|---|
 | Approval cards in MCP Apps | An approval card inside Claude or ChatGPT (MCP Apps). The button must never be something the model can call, and approving stays bound to the owner key |
-| Try in 60 seconds | Named tool profiles (read-only / payments / full) instead of all tools at once, an `init` setup wizard instead of hand-written env vars, and a remote testnet-only sandbox. Real money stays local-first |
+| Try in 60 seconds | A remote testnet-only sandbox (tool profiles and the `init` wizard come in 0.7.5). Real money stays local-first |
 | Ledger export | CSV / PDF export of the ledger for accounting and audit |
 | Recipient screening | Sanctions screening of recipients as a policy rule |
 | Recipient pinning on chain | On-chain recipient limits once an audited router is deployed |
