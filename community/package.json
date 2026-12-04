@@ -14,7 +14,10 @@
     "test:holders": "node holders/test/holders.test.mjs",
     "test:info": "node info/test/info.test.mjs",
     "test:metrics": "node metrics/test/metrics.test.mjs",
-    "test:treasury": "node treasury/test/treasury.test.mjs"
+    "test:treasury": "node treasury/test/treasury.test.mjs",
+    "test:payments": "node payments/test/verify-burn.test.mjs",
+    "test:radar-bot": "node radar-bot/test/radar-bot.test.mjs",
+    "radar-bot": "node radar-bot/bot.mjs"
   },
   "dependencies": {
     "viem": "2.57.17"
