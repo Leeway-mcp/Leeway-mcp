@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { normCounterparty } from './config.js';
+import { normCounterparty, counterpartyEntryError, parseContractAllowlist, formatAllowEntry } from './config.js';
 
 export const DEFAULT_CONFIG_FILE = path.join(os.homedir(), '.leeway-mcp', 'config.env');
 export const MAX_CONFIG_BYTES = 64 * 1024;
@@ -151,8 +151,17 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       set(k, items(fv).filter((c) => cur.includes(c)).join(','), how);
     } else if (k === 'LEEWAY_CONTRACT_ALLOWLIST') {
       if (!isSet(env, k)) { ignore(k, 'an untrusted config file cannot allowlist contracts: set it in the client config env'); continue; }
-      const cur = items(env[k]);
-      set(k, items(fv).filter((c) => cur.includes(c)).join(','), how);
+      // env ∩ file, entry by entry: a file entry is kept only for an address the env allowlists (on the same chain, or
+      // on every chain), with the tighter flags of the two (#account if either has it, the intersection of method pins)
+      const cur = parseContractAllowlist(env[k]).entries, out = [];
+      for (const fe of parseContractAllowlist(fv).entries) {
+        const ee = cur.find((x) => x.address === fe.address && (x.chain === fe.chain || x.chain === '*'));
+        if (!ee) continue;
+        const methods = ee.methods && fe.methods ? new Set([...ee.methods].filter((m) => fe.methods.has(m))) : ee.methods ?? fe.methods;
+        if (methods && !methods.size) continue; // no method left in common: nothing is allowlisted
+        out.push(formatAllowEntry({ chain: fe.chain, address: fe.address, account: ee.account || fe.account, methods }));
+      }
+      set(k, out.join(','), how);
     } else if (k === 'LEEWAY_DENYLIST') {
       set(k, [...new Set([...items(env[k]), ...items(fv)])].join(','), how);
     } else if (k === 'LEEWAY_COUNTERPARTY_LIMITS') {
@@ -161,7 +170,7 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
         for (const part of String(s ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
           // names are normalised like policy.js does (case, trailing dots, port), so a variant of a name cannot add a
           // second, higher budget for the same counterparty
-          const i = part.lastIndexOf('='), name = normCounterparty(part.slice(0, i)), n = Number(part.slice(i + 1));
+          const i = part.lastIndexOf('='), name = i > 0 && !counterpartyEntryError(part.slice(0, i)) ? normCounterparty(part.slice(0, i)) : '', n = Number(part.slice(i + 1));
           // a malformed entry: an error in the file; from the environment it is kept as is, so policy.js reports it
           if (i <= 0 || !name || !NUM_RE.test(part.slice(i + 1).trim())) { if (fromFile) st.errors.push(`LEEWAY_COUNTERPARTY_LIMITS entry "${part}" in the config file is invalid`); else bad.push(part); continue; }
           budgets.set(name, budgets.has(name) ? Math.min(budgets.get(name), n) : n);

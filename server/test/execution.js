@@ -153,7 +153,8 @@ check('no spend was charged to the grant', rep.entries.filter((e) => e.grant ===
 check('spends are recorded per counterparty', rep.entries.length === 3 && rep.entries.every((e) => e.counterparty === new URL(base).hostname), rep.entries.map((e) => e.counterparty).join(', '));
 const proof = await call('verify_ledger', {});
 // 3 spends + 1 record of the owner approval that was used (single use is kept in the ledger since 0.7.4)
-check('verify_ledger: hash chain intact', proof.ok === true && proof.entries === 4, `${proof.entries} entries · ${proof.head?.slice(0, 16)}`);
+// + 1 grant_created entry (a grant is recorded in the ledger since 0.7.5)
+check('verify_ledger: hash chain intact', proof.ok === true && proof.entries === 5, `${proof.entries} entries · ${proof.head?.slice(0, 16)}`);
 await client.close();
 
 /* ---------- HTTP transport ---------- */

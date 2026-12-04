@@ -102,8 +102,19 @@ function exec(from, to, data, value = 0n, depth = 0) {
   return logs;
 }
 
+// Smart-account probes (contracts.js): only the agent's smart account and the addresses in STUB_ACCOUNTS (env,
+// comma list; given contract code) answer them (entryPoint()); every other contract reverts, as a token or protocol
+// contract does on a real chain.
+const STUB_ACCOUNTS = String(process.env.STUB_ACCOUNTS || '').toLowerCase().split(',').filter(Boolean);
+for (const a of STUB_ACCOUNTS) CONTRACTS.add(a);
+const ACCOUNTS = new Set([...STUB_ACCOUNTS, ...(process.env.LEEWAY_ACCOUNT === 'smart' ? [SMART] : [])]);
+const ACCOUNT_PROBES = new Set(['0xa0e67e2b', '0xb0d691fe', '0x9cfd7cff', '0xe75235b8']); // getOwners, entryPoint, accountId, getThreshold
 function ethCall(c) {
   const to = lc(c.to), d = lc(c.data || c.input || '0x'), sel = d.slice(0, 10);
+  if (ACCOUNT_PROBES.has(sel)) {
+    if (ACCOUNTS.has(to) && sel === '0xb0d691fe') return word(BigInt(A.ENTRYPOINT06));
+    throw { code: 3, message: 'execution reverted' };
+  }
   if (sel === '0x250b1b41') return word(BigInt(SMART)); // Coinbase factory getAddress -> fixed smart account
   if (sel === '0x35567e1a') return word(0); // EntryPoint getNonce
   if (sel === '0x313ce567') return ERC20S.has(to) ? word(DEC[to] ?? 18) : '0x';

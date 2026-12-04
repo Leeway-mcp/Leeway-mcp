@@ -13,17 +13,18 @@ import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprin
 import { configErrors } from './config.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
 import { loaded as configLoaded } from './configfile.js';
-import { strictContractCalls, contractAllowlist } from './contracts.js';
+import { strictContractCalls, contractAllowlistText } from './contracts.js';
 
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 // A token shorter than 16 characters is masked entirely: four characters of a short secret are too much of it.
 const mask = (s) => (!s ? '(unset)' : String(s).length < 16 ? '(set, hidden)' : `${String(s).slice(0, 4)}…`);
 
 /* ---------------- failed owner-token attempts ---------------- */
-// The admin endpoint and the dashboard share one throttle: after FAIL_MAX failed attempts from an address within
-// FAIL_WINDOW_MS, every owner request from it gets 429 (even with the right token) until the window has passed; past
-// FAIL_GLOBAL failures from all addresses together, every address waits. Guessing a token stays impractical even
-// for short ones (which the server refuses at start anyway).
+// The admin endpoint and the dashboard share one throttle, applied to wrong tokens only: after FAIL_MAX failed
+// attempts from an address within FAIL_WINDOW_MS, further wrong tokens from it get 429 until the window has passed;
+// past FAIL_GLOBAL failures from all addresses together, wrong tokens from every address get 429. The right token is
+// never throttled, so a local process (the agent) that sends bad tokens cannot lock the owner out. Guessing stays
+// impractical: the server refuses tokens under 16 characters at start, and the throttle slows a guesser down.
 const FAIL_MAX = 10, FAIL_GLOBAL = 100, FAIL_WINDOW_MS = 15 * 60_000;
 const failures = new Map(); // address -> timestamps of failed attempts
 const failuresAll = [];
@@ -43,6 +44,19 @@ export function adminFailed(req, now = Date.now()) {
   const xs = prune(failures.get(k) ?? [], now);
   xs.push(now); failures.set(k, xs); failuresAll.push(now);
   if (failures.size > 10_000) for (const [a, ts] of failures) if (!prune(ts, now).length) failures.delete(a);
+}
+/**
+ * Decides an owner-token request: the right token always passes (200); a wrong or missing one gets 401, or 429 with
+ * `wait` seconds once its address (or all addresses together) are over the failure limit. Attempts made while
+ * throttled are not recorded, so a flood cannot grow memory or extend the window without bound.
+ * @returns {{status: 200|401|429, wait?: number}}
+ */
+export function ownerAuthGate(req, tokenOk, now = Date.now()) {
+  if (tokenOk) return { status: 200 };
+  const wait = adminThrottled(req, now);
+  if (wait) return { status: 429, wait };
+  adminFailed(req, now);
+  return { status: 401 };
 }
 const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
 const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`timed out after ${ms / 1000}s`)), ms).unref())]);
@@ -103,7 +117,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (ignored > 0) warn('counterparty budgets', `${ignored} malformed entr${ignored > 1 ? 'ies' : 'y'} ignored`, 'use name=usd pairs: LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"');
   ok('counterparty budgets', budgets.length ? budgets.map(([k, v]) => `${k} ${usd(v)}`).join(' · ') : 'none (LEEWAY_COUNTERPARTY_LIMITS)');
   ok('allow / deny lists', `${p.allowlist.length} allowed · ${p.denylist.length} denied`);
-  const contracts = [...contractAllowlist].map((e) => (e.startsWith('*:') ? e.slice(2) : e));
+  const contracts = contractAllowlistText();
   if (strictContractCalls) ok('contract calls', `strict: calldata to a contract not on the allowlist asks you first · allowlist: ${contracts.length ? contracts.join(', ') : 'empty (LEEWAY_CONTRACT_ALLOWLIST)'}`);
   else warn('contract calls', `strict mode OFF (LEEWAY_STRICT_CONTRACT_CALLS=${env.LEEWAY_STRICT_CONTRACT_CALLS}): any $0 contract call passes as a micro-payment${contracts.length ? ` · allowlist: ${contracts.join(', ')}` : ''}`, 'unset LEEWAY_STRICT_CONTRACT_CALLS and list the contracts your agent needs in LEEWAY_CONTRACT_ALLOWLIST');
   if (p.requireApproval) ok('approval rule', 'every non-micro spend asks you first');
@@ -275,10 +289,11 @@ export async function serveDashboard(req, res, url, ownerToken, version) {
   const given = bearer || (page ? url.searchParams.get('token') || '' : '');
   const nonce = crypto.randomBytes(16).toString('base64');
   const html = (code, body) => send(code, 'text/html; charset=utf-8', body.replaceAll('__NONCE__', nonce), { 'Content-Security-Policy': csp(nonce) });
-  const wait = adminThrottled(req);
-  if (wait) return send(429, 'application/json', JSON.stringify({ error: `too many failed owner-token attempts: retry in ${wait}s` }), { 'Retry-After': String(wait) });
-  // the login page itself (no token given) is not a failed attempt
-  if (!given || !sameToken(given, ownerToken)) { if (given) adminFailed(req); return page ? html(401, LOGIN) : send(401, 'application/json', '{"error":"owner token required"}', { 'WWW-Authenticate': 'Bearer' }); }
+  // the login page itself (no token given) is not a failed attempt; only wrong tokens are throttled, never the right one
+  if (!given) return page ? html(401, LOGIN) : send(401, 'application/json', '{"error":"owner token required"}', { 'WWW-Authenticate': 'Bearer' });
+  const auth = ownerAuthGate(req, sameToken(given, ownerToken));
+  if (auth.status === 429) return send(429, 'application/json', JSON.stringify({ error: `too many failed owner-token attempts: retry in ${auth.wait}s` }), { 'Retry-After': String(auth.wait) });
+  if (auth.status !== 200) return page ? html(401, LOGIN) : send(401, 'application/json', '{"error":"owner token required"}', { 'WWW-Authenticate': 'Bearer' });
   if (page) return html(200, PAGE);
   return json(200, await dashboardData(version));
 }

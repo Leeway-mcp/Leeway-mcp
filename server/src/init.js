@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import readline from 'node:readline';
 import { PROFILES } from './profiles.js';
 import { CHAINS, CHAIN_NAMES } from './data.js';
+import { parseContractAllowlist } from './config.js';
 import { DEFAULT_CONFIG_FILE, configFilePath, parseConfig, formatConfig, writeConfigFile, splitForUntrustedFile } from './configfile.js';
 import { ownerKeyFingerprint } from './owner.js';
 import { redactUrls } from './console.js';
@@ -24,7 +25,6 @@ const SECRET_KEYS = ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_AGENT_KEY', 'LEEWAY_HT
 export const TOKEN_PLACEHOLDER = 'PASTE_YOUR_BOT_TOKEN_HERE';
 const NEVER_IN_FILE = ['LEEWAY_OWNER_PUBKEY', 'LEEWAY_OWNER_KEY_FILE', 'LEEWAY_CONFIG'];
 const TOKEN_RE = /^\d{5,}:[A-Za-z0-9_-]{20,}$/;
-const ALLOW_RE = /^(?:([a-z0-9-]+):)?(0x[0-9a-f]{40})$/;
 const MAX_TRIES = 5;
 
 /**
@@ -190,9 +190,10 @@ export async function runWizard(io) {
     } else v.LEEWAY_STRICT_CONTRACT_CALLS = 'on';
     const def = existing.LEEWAY_CONTRACT_ALLOWLIST || '';
     const allow = await retry(async () => {
-      const a = String(await ask(`Contract allowlist: 0x<address> or <chain>:0x<address>, comma-separated${def ? `; Enter keeps (${def}), - for none` : ', Enter for none'}: `, def)).trim().toLowerCase();
+      const a = String(await ask(`Contract allowlist: 0x<address> or <chain>:0x<address> (add #account for a Safe or smart account), comma-separated${def ? `; Enter keeps (${def}), - for none` : ', Enter for none'}: `, def)).trim().toLowerCase();
       const items = a === '-' ? [] : (a || def).split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
-      const bad = items.filter((s) => { const m = ALLOW_RE.exec(s); return !m || (m[1] && !CHAINS[m[1]]); });
+      const parsed = parseContractAllowlist(items.join(','));
+      const bad = [...parsed.errors.map((x) => x.replace(/^[^"]*"([^"]*)".*$/, '$1')), ...parsed.entries.filter((x) => x.chain !== '*' && !CHAINS[x.chain]).map((x) => `${x.chain}:${x.address}`)];
       return bad.length ? { ok: false, why: `invalid entr${bad.length > 1 ? 'ies' : 'y'}: ${bad.join(', ')}` } : { ok: true, value: items.join(',') };
     });
     if (allow) v.LEEWAY_CONTRACT_ALLOWLIST = allow;

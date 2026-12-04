@@ -352,7 +352,8 @@ const hit = (pathName, token) => realFetch(`http://127.0.0.1:${hp}${pathName}`, 
 const codes = [];
 for (let i = 0; i < 14; i++) codes.push(await hit('/approvals', `wrong-token-${i}-0123456789`));
 check('B-7: failed admin auth is throttled (429 after repeated failures)', codes.includes(429) && codes[0] === 401, codes.join(','));
-check('B-7: the throttle covers the dashboard and holds even for the right token meanwhile', (await hit('/dashboard/data', `wrong-${Date.now()}-0123456789`)) === 429 && (await hit('/approvals', ADMIN)) === 429);
+check('B-7: the throttle covers the dashboard for wrong tokens', (await hit('/dashboard/data', `wrong-${Date.now()}-0123456789`)) === 429);
+check('C-4: the right token is never throttled (no lockout of the owner by a local process)', (await hit('/approvals', ADMIN)) === 200 && (await hit('/dashboard/data', ADMIN)) === 200);
 srv.kill();
 const m7 = cli(['doctor'], { LEEWAY_ADMIN_TOKEN: 'Zq9short-tok', LEEWAY_HTTP_TOKEN: 'Yx7also-short' });
 check('B-7: doctor fully masks tokens under 16 characters', !/Zq9s|Yx7a/.test(m7.stdout) && /owner token|owner console/.test(m7.stdout), m7.stdout.split('\n').filter((l) => /token/.test(l)).join(' / '));

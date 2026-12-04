@@ -7,20 +7,29 @@ import { createHash, randomBytes } from 'node:crypto';
 import { domainToASCII } from 'node:url';
 import { CHAINS } from './data.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
-import { numEnv, configErrors, normCounterparty } from './config.js';
+import { numEnv, configErrors, normCounterparty, counterpartyEntryError } from './config.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
-// Canonical counterparty (lower case, no trailing dots, no port): see config.js.
+// Canonical counterparty (lower case, IDN in ASCII, no trailing dots, no port, IPv6 in brackets): see config.js.
 export { normCounterparty };
-const list = (v) => (v ? v.split(',').map((s) => normCounterparty(s)).filter(Boolean) : []);
+// A list entry that does not canonicalise to itself could never match: a configuration error (the server refuses to start).
+const list = (name) => {
+  const out = [];
+  for (const s of String(env[name] ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
+    const why = counterpartyEntryError(s);
+    if (why) configErrors.push(`${name} entry "${s}" is invalid: ${why}`);
+    else out.push(normCounterparty(s));
+  }
+  return out;
+};
 // "api.example.com=5,0xabc...=20" -> { 'api.example.com': 5, '0xabc...': 20 }. Names are normalised, and a name
 // given twice (or in two spellings: case, trailing dot, port) keeps the LOWEST budget. A malformed entry is a
 // configuration error (the server refuses to start), never silently dropped.
 function budgets(v) {
   const out = Object.create(null);
   for (const p of String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
-    const i = p.lastIndexOf('='), name = i > 0 ? normCounterparty(p.slice(0, i)) : '', raw = i > 0 ? p.slice(i + 1).trim() : '';
+    const i = p.lastIndexOf('='), name = i > 0 && !counterpartyEntryError(p.slice(0, i)) ? normCounterparty(p.slice(0, i)) : '', raw = i > 0 ? p.slice(i + 1).trim() : '';
     if (!name || /[\s=]/.test(name) || !/^[+]?(\d+(\.\d*)?|\.\d+)$/.test(raw)) {
       configErrors.push(`LEEWAY_COUNTERPARTY_LIMITS entry "${p}" is invalid: expected <merchant host or 0x address>=<USD>`);
       continue;
@@ -51,8 +60,8 @@ export const policy = {
   maxTxPerHour: numEnv('LEEWAY_MAX_TX_PER_HOUR', 20, { min: 0, failClosed: 0 }),
   maxMicroPerHour: numEnv('LEEWAY_MAX_MICRO_PER_HOUR', 10, { min: 0, failClosed: 0 }),
   counterpartyLimits: budgets(env.LEEWAY_COUNTERPARTY_LIMITS),
-  allowlist: list(env.LEEWAY_ALLOWLIST),
-  denylist: list(env.LEEWAY_DENYLIST),
+  allowlist: list('LEEWAY_ALLOWLIST'),
+  denylist: list('LEEWAY_DENYLIST'),
   requireApproval: (env.LEEWAY_REQUIRE_APPROVAL ?? 'true') !== 'false',
   // grants: at most 30 days; an invalid value allows no grant at all
   grantMaxHours: numEnv('LEEWAY_GRANT_MAX_HOURS', 24, { min: 0, max: 720, minExclusive: true, failClosed: 0 }),
@@ -129,6 +138,8 @@ function ingest(c, line) {
   if (e?.kind === 'session_ended' && typeof e.session === 'string') { c.ended.add(e.session); endedSeen.add(e.session); c.valid++; c.last = e; return; }
   // a started budget session (see createSession): not a spend
   if (e?.kind === 'session_started' && typeof e.session === 'string') { c.valid++; c.last = e; return; }
+  // a created spend grant (see createGrant): not a spend
+  if (e?.kind === 'grant_created' && typeof e.grant === 'string') { c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number') return;
   c.valid++; c.last = e;
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
@@ -206,9 +217,12 @@ export function ledgerRewind() {
   // initHeadMarker): a ledger with entries and no marker was rebuilt, or the marker was removed
   if (!m) {
     if (c.lines) return { rewound: true, detail: `the ledger has ${c.lines} entries but no head marker (ledger.head.json is missing)` };
-    // every session start is recorded in the ledger: sessions without any ledger entry mean the ledger was emptied
+    // every session start and every grant is recorded in the ledger: sessions, or grants that can still cover a
+    // spend, without any ledger entry mean the ledger was emptied
     const n = readSessions().length;
-    return n ? { rewound: true, detail: `sessions.json lists ${n} budget session(s), but the ledger is empty and has no head marker` } : { rewound: false };
+    if (n) return { rewound: true, detail: `sessions.json lists ${n} budget session(s), but the ledger is empty and has no head marker` };
+    const t = Date.now(), live = readGrants().filter((g) => !g.revokedAt && t < Date.parse(g.expiresAt)).length;
+    return live ? { rewound: true, detail: `grants.json lists ${live} unexpired grant(s), but the ledger is empty and has no head marker` } : { rewound: false };
   }
   if (c.lines < m.seq) return { rewound: true, detail: `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)` };
   let e = null;
@@ -232,7 +246,7 @@ function initHeadMarker() {
     if (readMark() || fs.existsSync(headFile)) return;
     const lines = readLines();
     if (!lines.length || readSessions().length) return;
-    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended'; } catch { return true; } })) return;
+    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created'; } catch { return true; } })) return;
     withLock(() => {
       if (readMark() || fs.existsSync(headFile)) return;
       const v = verifyLedger();
@@ -497,6 +511,8 @@ function grantView(g, c, now, claims = readClaims()) {
 }
 function matchGrant(c, key, valueUsd, now) {
   if (!key || UNSCOPED.has(key)) return null; // a swap evaluated without its scope is never covered by a grant
+  // a ledger that went backwards no longer holds what was spent under a grant: no grant covers anything
+  if (rewoundHere || ledgerRewind().rewound) return null;
   const claims = readClaims();
   return readGrants().map((g) => grantView(g, c, now, claims))
     .filter((g) => g.status === 'active' && g.counterparty === key && g.remainingUsd >= valueUsd && (g.maxUsdPerTx == null || valueUsd <= g.maxUsdPerTx))
@@ -577,6 +593,13 @@ export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, cre
   const proof = proofFor(signer, grantPayload(g));
   if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: grants must be signed with it (run `leeway-mcp grant ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
   if (proof) g.proof = proof;
+  // recorded in the ledger first (kind grant_created, not a spend), like a session start: a ledger with live grants
+  // always has entries and a head marker, so emptying it and removing the marker is seen as a rewind (ledgerRewind)
+  withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(t).toISOString();
+    appendEntry({ at, day: dayOf(at), kind: 'grant_created', grant: g.id });
+  });
   withLock(() => writeGrants([...readGrants().filter((x) => t - Date.parse(x.expiresAt) < 7 * 24 * HOUR_MS), g]), grantsFile + '.lock');
   return grantView(g, readLog(), now);
 }

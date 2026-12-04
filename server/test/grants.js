@@ -34,7 +34,7 @@ const old = [1, 2].map((seq) => {
 });
 fs.writeFileSync(log, old.join('\n') + '\n');
 
-const { evaluate, record, report, verifyLedger, createGrant, revokeGrant, listGrants, claimGrant, swapGrantScope, policy } = await import('../src/policy.js');
+const { evaluate, record, report, verifyLedger, createGrant, revokeGrant, listGrants, claimGrant, swapGrantScope, policy, ledgerRewind } = await import('../src/policy.js');
 const { createApproval, getApproval, consume } = await import('../src/approvals.js');
 const { handleCallback, approvalText, approvalButtons } = await import('../src/telegram.js');
 
@@ -145,7 +145,8 @@ check('Approve once and Deny still work', handleCallback({ data: btn(b, 'ap').ca
 
 /* ---------- ledger: grant ids in the chain, old entries, cache ---------- */
 const lines = fs.readFileSync(log, 'utf8').trim().split('\n').map((s) => JSON.parse(s));
-check('ledger entries carry the grant id; others have no grant field', lines.filter((e) => e.grant === g.id).length === 3 && !('grant' in lines[0]) && !('grant' in lines[1]));
+// every grant is recorded when it is created (kind grant_created, 0.7.5); spends under it carry its id too
+check('ledger entries carry the grant id; others have no grant field', lines.filter((e) => e.grant === g.id && !e.kind).length === 3 && lines.some((e) => e.kind === 'grant_created' && e.grant === g.id) && lines.filter((e) => !e.kind).slice(0, 2).every((e) => !('grant' in e)));
 const v = verifyLedger();
 check('mixed ledger (old entries without grant + new with grant) verifies', v.ok && v.entries === lines.length, `${v.entries} entries`);
 const tampered = fs.readFileSync(log, 'utf8').replace(`"grant":"${g.id}"`, '"grant":"GAAAAAA"');
@@ -154,18 +155,6 @@ fs.writeFileSync(log, tampered);
 check('changing a grant id breaks the chain', !verifyLedger().ok);
 fs.writeFileSync(log, original);
 
-const before = report().ledger.entries;
-const writer = `const p = await import(process.argv[1]); p.record({ valueUsd: 2, counterparty: 'ext.shop', memo: 'other process' });`;
-execFileSync(process.execPath, ['--input-type=module', '-e', writer, pathToFileURL(path.resolve('src/policy.js')).href], { env: process.env });
-const after = report();
-check('cache picks up a line appended by another writer', after.ledger.entries === before + 1 && after.entries.some((e) => e.memo === 'other process') && verifyLedger().ok, `${before} → ${after.ledger.entries}`);
-record({ valueUsd: 1.5, counterparty: 'ext.shop', memo: 'this process' });
-check('appending after an external write keeps the chain intact', verifyLedger().ok && report().ledger.entries === before + 2);
-const trimmed = fs.readFileSync(log, 'utf8').trim().split('\n').slice(0, 2).join('\n') + '\n';
-fs.writeFileSync(log, trimmed);
-check('a rewritten (shorter) log is re-read from scratch', report().ledger.entries === 2 && report().spentUsd === 0);
-fs.writeFileSync(log, original);
-check('restored log is picked up again', report().ledger.entries === lines.length && verifyLedger().ok);
 
 /* ---------- swap grants: scoped to the sold token on one chain ---------- */
 const USDC_BASE = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', WETH_BASE = '0x4200000000000000000000000000000000000006';
@@ -222,6 +211,22 @@ check('an unscoped (pre-0.7.1) swap approval is approved once, without a grant',
 const cliSwap = cli('grant', `kyberswap:base:${USDC_BASE}`, '5', '1');
 check('CLI: grant kyberswap:<chain>:<sellToken> <usd> <hours>', cliSwap.status === 0 && cliSwap.stdout.includes(`to kyberswap:base:${USDC_BASE}`), cliSwap.stdout.trim() || cliSwap.stderr.trim());
 check('CLI: bare kyberswap is refused with the scoped form', /kyberswap:<chain>:<sellTokenAddress>/.test(cli('grant', 'kyberswap', '5', '1').stderr));
+
+/* ---------- ledger cache: external writers, rewrites (last: a rewrite is a rewind and stops grants) ---------- */
+const before = report().ledger.entries;
+const writer = `const p = await import(process.argv[1]); p.record({ valueUsd: 2, counterparty: 'ext.shop', memo: 'other process' });`;
+execFileSync(process.execPath, ['--input-type=module', '-e', writer, pathToFileURL(path.resolve('src/policy.js')).href], { env: process.env });
+const after = report();
+check('cache picks up a line appended by another writer', after.ledger.entries === before + 1 && after.entries.some((e) => e.memo === 'other process') && verifyLedger().ok, `${before} → ${after.ledger.entries}`);
+record({ valueUsd: 1.5, counterparty: 'ext.shop', memo: 'this process' });
+check('appending after an external write keeps the chain intact', verifyLedger().ok && report().ledger.entries === before + 2);
+const full = fs.readFileSync(log, 'utf8');
+const trimmed = full.trim().split('\n').slice(0, 2).join('\n') + '\n';
+fs.writeFileSync(log, trimmed);
+check('a rewritten (shorter) log is re-read from scratch', report().ledger.entries === 2 && report().spentUsd === 0);
+check('a rewritten (shorter) log is a rewind (from then on no grant covers anything in this process)', ledgerRewind().rewound);
+fs.writeFileSync(log, full);
+check('restored log is picked up again', report().ledger.entries === before + 2 && verifyLedger().ok);
 
 /* ---------- MCP surface: one read-only grant tool, nothing that writes grants ---------- */
 const client = new Client({ name: 'leeway-grants-test', version: '0.0.1' });

@@ -27,7 +27,7 @@ import { initWallet, loadAccount, execution, keyFile } from './wallet.js';
 import { decide, listApprovals } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy } from './policy.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
-import { doctor, serveDashboard, adminThrottled, adminFailed } from './console.js';
+import { doctor, serveDashboard, ownerAuthGate } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, promptPassphrase } from './owner.js';
 import { configErrors } from './config.js';
 import { activeTools } from './profiles.js';
@@ -201,10 +201,10 @@ async function serveHttp() {
       // owner-only: approve / deny. Uses a separate token the agent never sees.
       if (url.pathname.startsWith('/approvals')) {
         if (!adminToken) return send(res, 401, { error: 'admin token required' });
-        // failed attempts are throttled per address (shared with the dashboard); meanwhile even the right token waits
-        const wait = adminThrottled(req);
-        if (wait) { res.setHeader('Retry-After', String(wait)); return send(res, 429, { error: `too many failed owner-token attempts: retry in ${wait}s` }); }
-        if (!same(bearer(req), adminToken)) { adminFailed(req); return send(res, 401, { error: 'admin token required' }); }
+        // wrong tokens are throttled per address and globally (shared with the dashboard); the right token never is
+        const auth = ownerAuthGate(req, same(bearer(req), adminToken));
+        if (auth.status === 429) { res.setHeader('Retry-After', String(auth.wait)); return send(res, 429, { error: `too many failed owner-token attempts: retry in ${auth.wait}s` }); }
+        if (auth.status !== 200) return send(res, 401, { error: 'admin token required' });
         if (req.method === 'GET' && url.pathname === '/approvals') return send(res, 200, listApprovals());
         const m = url.pathname.match(/^\/approvals\/([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})\/(approve|deny)$/);
         // with an owner key, approving needs the owner's signature: the admin endpoint can only deny

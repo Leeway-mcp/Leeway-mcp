@@ -92,6 +92,8 @@ const sctx = {
     if (method === 'eth_getCode') return '0x6080604052';
     if (method === 'eth_gasPrice') return '0x3b9aca00';
     if (method === 'eth_getStorageAt') return '0x' + pad(0);
+    // smart-account probes (getOwners, entryPoint, accountId, getThreshold) revert, as on a token or protocol contract
+    if (method === 'eth_call' && ['0xa0e67e2b', '0xb0d691fe', '0x9cfd7cff', '0xe75235b8'].includes(params[0].data)) throw new Error('execution reverted');
     if (method === 'eth_call') return params[0].data === '0x313ce567' ? '0x' + pad(6) : '0x' + pad(1);
     throw new Error(`unexpected ${method}`);
   },
