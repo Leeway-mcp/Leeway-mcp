@@ -26,7 +26,7 @@ const ignored = (st, k) => st.ignored.some((x) => x.key === k);
 /* ---------- B-M1: related keys follow the environment as a group ---------- */
 console.log('— key groups');
 let r = merge({ LEEWAY_PROFILE: 'readonly' }, 'LEEWAY_TOOLS=send_transaction,x402_pay,execute_swap\n');
-check('env LEEWAY_PROFILE=readonly: a file LEEWAY_TOOLS cannot widen it', !r.env.LEEWAY_TOOLS && r.st.overridden.includes('LEEWAY_TOOLS') && resolveTools(r.env).tools.length === 18);
+check('env LEEWAY_PROFILE=readonly: a file LEEWAY_TOOLS cannot widen it', !r.env.LEEWAY_TOOLS && r.st.overridden.includes('LEEWAY_TOOLS') && resolveTools(r.env).tools.length === 20);
 r = merge({ LEEWAY_TOOLS: 'get_price' }, 'LEEWAY_PROFILE=full\n', true);
 check('group rule holds for a trusted file too (env LEEWAY_TOOLS, file LEEWAY_PROFILE)', !r.env.LEEWAY_PROFILE && r.st.overridden.includes('LEEWAY_PROFILE'));
 r = merge({ LEEWAY_LEDGER: '/home/u/.leeway-mcp/ledger.json' }, 'LEEWAY_LEDGER_LOG=/tmp/fresh.jsonl\nLEEWAY_GRANTS=/tmp/g.json\n', true);

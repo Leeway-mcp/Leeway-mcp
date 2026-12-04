@@ -82,7 +82,7 @@ const call = async (name, args) => {
 };
 
 const { tools } = await client.listTools();
-check('27 tools registered', tools.length === 27, tools.map((t) => t.name).slice(11).join(', '));
+check('29 tools registered', tools.length === 29, tools.map((t) => t.name).slice(11).join(', '));
 
 const w = await call('wallet_info', {});
 check('wallet_info shows the agent address, never the key', w.address === agent && !JSON.stringify(w).includes(key.slice(2, 20)), `${w.address} · executes on ${w.execution_chains}`);
@@ -153,9 +153,14 @@ check('no spend was charged to the grant', rep.entries.filter((e) => e.grant ===
 check('spends are recorded per counterparty', rep.entries.length === 3 && rep.entries.every((e) => e.counterparty === new URL(base).hostname), rep.entries.map((e) => e.counterparty).join(', '));
 const proof = await call('verify_ledger', {});
 // 3 spends + 1 record of the owner approval that was used (single use is kept in the ledger since 0.7.4)
-// + 1 grant_created entry (a grant is recorded in the ledger since 0.7.5) + 1 approval_decided entry (the owner's
-// decision is recorded in the ledger since 0.7.5)
-check('verify_ledger: hash chain intact', proof.ok === true && proof.entries === 6, `${proof.entries} entries · ${proof.head?.slice(0, 16)}`);
+// + 1 grant_created entry (a grant is recorded in the ledger since 0.7.5) + exactly 1 approval_decided entry (the
+// owner's decision, recorded once since 0.7.5: D-6 rewind signal and spend radar alike)
+// + spend radar entries (0.7.5): approval_requested / approval_decided / policy_denied, which carry no valueUsd
+const radarKinds = new Set(['approval_requested', 'approval_decided', 'policy_denied']);
+const lines = fs.readFileSync(proof.file, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
+check('verify_ledger: hash chain intact', proof.ok === true && lines.filter((e) => !radarKinds.has(e.kind)).length === 5 && proof.entries === lines.length, `${proof.entries} entries · ${proof.head?.slice(0, 16)}`);
+check('the owner decision is recorded exactly once (one approval_decided entry, with decision, by and paramsHash)', lines.filter((e) => e.kind === 'approval_decided').length === 1 && lines.filter((e) => e.kind === 'approval_decided').every((e) => e.decision === 'approve' && e.by && e.paramsHash && e.approval), lines.filter((e) => e.kind === 'approval_decided').map((e) => JSON.stringify(e)).join(' '));
+check('radar entries are never spends (no valueUsd)', lines.filter((e) => radarKinds.has(e.kind)).every((e) => !('valueUsd' in e)) && lines.some((e) => e.kind === 'approval_requested'), lines.map((e) => e.kind || 'spend').join(','));
 await client.close();
 
 /* ---------- HTTP transport ---------- */
@@ -170,7 +175,7 @@ const hc = new Client({ name: 'leeway-http-test', version: '0.0.1' });
 await hc.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${agentToken}` } } }));
 const ht = await hc.listTools();
 const hw = await hc.callTool({ name: 'wallet_info', arguments: {} });
-check('HTTP: remote agent lists tools and calls them', ht.tools.length === 27 && JSON.parse(hw.content[0].text).address === agent);
+check('HTTP: remote agent lists tools and calls them', ht.tools.length === 29 && JSON.parse(hw.content[0].text).address === agent);
 await hc.close();
 const agentAsAdmin = await fetch(`${url}/approvals`, { headers: { Authorization: `Bearer ${agentToken}` } });
 check('HTTP: the agent token cannot reach the approval endpoint', agentAsAdmin.status === 401);

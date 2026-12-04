@@ -149,8 +149,10 @@ function ingest(c, line) {
   if (e?.kind === 'session_started' && typeof e.session === 'string') { c.valid++; c.last = e; return; }
   // a created spend grant (see createGrant): not a spend
   if (e?.kind === 'grant_created' && typeof e.grant === 'string') { c.valid++; c.last = e; return; }
-  // an owner approval decided (see recordApprovalDecision): not a spend
+  // an owner approval decided (see recordApprovalDecision): not a spend; spend radar reads its decision too
   if (e?.kind === 'approval_decided' && typeof e.approval === 'string') { c.valid++; c.last = e; return; }
+  // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
+  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested') { c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number') return;
   c.valid++; c.last = e;
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
@@ -207,6 +209,7 @@ function appendEntry(body) {
   try { m = JSON.parse(fs.readFileSync(headFile, 'utf8')); } catch { /* none yet */ }
   if (!(m?.seq >= entry.seq)) { try { fs.writeFileSync(headFile, JSON.stringify({ seq: entry.seq, hash: entry.hash, at: entry.at })); } catch { /* best effort */ } }
   sync();
+  for (const fn of appendListeners) { try { fn(entry); } catch { /* a listener never breaks a write */ } }
   return entry;
 }
 const headFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.head.json');
@@ -271,9 +274,139 @@ function initHeadMarker() {
     });
   } catch { /* best effort: without a marker, sessions stay off and doctor says why */ }
 }
-function append({ at, valueUsd, counterparty, memo, grant, session, funding, action, rules }) {
-  return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }) });
+function append({ at, valueUsd, counterparty, memo, grant, session, funding, action, rules, meta }) {
+  return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...cleanMeta(meta) });
 }
+
+// Spend radar (radar.js) metadata on ledger entries: what kind of action, where, which asset, which contract method,
+// which paid URL (as a 16-hex key: a URL can carry an API key, so the ledger never stores it). Every field is
+// optional, checked against a strict shape and dropped otherwise, so nothing free-form reaches the ledger or the
+// owner's alert messages. Entries written before 0.7.5 have none of them (radar derives tool and chain from the memo).
+const META_TOOLS = new Set(['tx', 'swap', 'x402']);
+function cleanMeta(m) {
+  if (!m || typeof m !== 'object') return {};
+  const out = {};
+  if (META_TOOLS.has(m.tool)) out.tool = m.tool;
+  if (typeof m.chain === 'string' && /^[a-z0-9-]{1,32}$/.test(m.chain)) out.chain = m.chain;
+  if (typeof m.asset === 'string' && m.asset) out.asset = /^[A-Za-z0-9._-]{1,16}$/.test(m.asset) ? m.asset : 'other';
+  if (typeof m.method === 'string' && /^0x[0-9a-f]{8}$/.test(m.method)) out.method = m.method;
+  if (typeof m.to === 'string' && /^0x[0-9a-f]{40}$/.test(m.to)) out.to = m.to;
+  if (typeof m.urlKey === 'string' && /^[0-9a-f]{16}$/.test(m.urlKey)) out.urlKey = m.urlKey;
+  return out;
+}
+/** Ledger key of a paid URL: the first 16 hex of SHA-256 over the URL without its fragment. Never the URL itself. */
+export function urlKeyOf(url) {
+  try { const u = new URL(String(url)); u.hash = ''; return createHash('sha256').update(u.href).digest('hex').slice(0, 16); } catch { return null; }
+}
+
+/**
+ * Records a decision that is not a spend: `policy_denied` (an action the policy refused at execution),
+ * or `approval_requested` (an action parked for the owner); the owner's approve / deny is `approval_decided`, written once
+ * per decision by recordApprovalDecision (never through here, so it is never rate-limited or dropped). These
+ * entries carry no valueUsd (the amount is `usd`), so they never count against a limit; they exist so that spend
+ * radar can compute approvals and denials from the verified ledger. Best effort: a failure to record never changes
+ * the decision. At most EVENT_MAX_PER_HOUR are written per process per hour (a flood of denied calls cannot grow the
+ * ledger without bound); the next entry written after a gap carries `dropped`, the number not written.
+ */
+const EVENT_KINDS = new Set(['policy_denied', 'approval_requested']);
+const EVENT_MAX_PER_HOUR = 600;
+const eventTimes = [];
+let eventsDropped = 0;
+export function recordEvent(kind, body = {}, now = Date.now()) {
+  if (!EVENT_KINDS.has(kind)) return null;
+  try {
+    const t = new Date(now).getTime();
+    while (eventTimes.length && t - eventTimes[0] > HOUR_MS) eventTimes.shift();
+    if (eventTimes.length >= EVENT_MAX_PER_HOUR) { eventsDropped++; return null; }
+    eventTimes.push(t);
+    const at = new Date(t).toISOString();
+    const e = { at, day: dayOf(at), kind };
+    if (body.usd != null && Number.isFinite(Number(body.usd))) e.usd = round(Number(body.usd));
+    if (body.counterparty) e.counterparty = normCounterparty(body.counterparty) || '';
+    if (typeof body.approval === 'string' && /^[0-9A-F]{6,16}$/i.test(body.approval)) e.approval = body.approval.toUpperCase();
+    if (body.decision === 'approve' || body.decision === 'deny') e.decision = body.decision;
+    if (body.by) e.by = String(body.by).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64);
+    for (const k of ['expiresAt', 'useBy']) if (body[k] && Number.isFinite(Date.parse(body[k]))) e[k] = new Date(Date.parse(body[k])).toISOString();
+    if (Array.isArray(body.reasons)) e.reasons = body.reasons.slice(0, 3).map((r) => String(r).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160));
+    Object.assign(e, cleanMeta(body));
+    const dropped = eventsDropped;
+    if (dropped) e.dropped = dropped;
+    return withLock(() => { if (!sync().lines) importLegacy(); const entry = appendEntry(e); eventsDropped -= dropped; return entry; });
+  } catch { return null; }
+}
+
+/**
+ * The ledger as one verified snapshot: the file is read once, its chain checked, and the parsed entries returned
+ * only when every line verifies (radar computes nothing from a ledger that does not). `rewind` reports a ledger that
+ * went backwards (see ledgerRewind): the chain itself still verifies, so it is shown as a warning, not a refusal.
+ * @returns {{ok: boolean, entries: object[], count: number, head: string, file: string, firstBadSeq?: number, error?: string, rewind: {rewound: boolean, detail?: string}}}
+ */
+export function ledgerSnapshot() {
+  const lines = readLines();
+  const out = [];
+  let prev = GENESIS;
+  for (let i = 0; i < lines.length; i++) {
+    let e = null;
+    try { e = JSON.parse(lines[i]); } catch { /* reported below */ }
+    const why = !e || typeof e !== 'object' ? 'line is not valid JSON'
+      : e.seq !== i + 1 ? `expected seq ${i + 1}, found ${e.seq}`
+      : e.prev !== prev ? 'prev does not match the hash of the previous entry'
+      : e.hash !== hashOf(e) ? 'hash does not match the entry'
+      : null;
+    if (why) return { ok: false, entries: [], count: lines.length, firstBadSeq: i + 1, error: why, head: prev, file: logFile, rewind: { rewound: false } };
+    prev = e.hash;
+    out.push(e);
+  }
+  let rewind = { rewound: false };
+  try { rewind = ledgerRewind(); } catch { /* best effort */ }
+  return { ok: true, entries: out, count: lines.length, head: prev, file: logFile, rewind };
+}
+
+/* ---------------- radar pause (LEEWAY_RADAR_PAUSE_ON) ---------------- */
+// A radar rule listed in LEEWAY_RADAR_PAUSE_ON fired: for LEEWAY_RADAR_PAUSE_MIN minutes every decision that would be
+// `allow` becomes `needs_approval` (micro-payments, grants and budget sessions included). Tighten-only: a pause never
+// turns a deny or needs_approval into anything else, and an owner approval still works. Kept in this process's memory
+// (a running server never forgets it, whatever the files say) and in ledger.pause.json for other processes; a pause in
+// either counts, so editing the file can only add one.
+const pauseFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.pause.json');
+let pauseMem = null;
+let pauseFileCache = { mtimeMs: -1, size: -1, value: null };
+function filePause() {
+  try {
+    const st = fs.statSync(pauseFile);
+    if (st.mtimeMs !== pauseFileCache.mtimeMs || st.size !== pauseFileCache.size) {
+      const d = JSON.parse(fs.readFileSync(pauseFile, 'utf8'));
+      pauseFileCache = { mtimeMs: st.mtimeMs, size: st.size, value: d && Number.isFinite(Date.parse(d.until)) ? { until: new Date(Date.parse(d.until)).toISOString(), rules: Array.isArray(d.rules) ? d.rules.map(String).slice(0, 20) : [], seqs: Array.isArray(d.seqs) ? d.seqs.filter(Number.isInteger).slice(0, 50) : [] } : null };
+    }
+    return pauseFileCache.value;
+  } catch { return null; }
+}
+/** The radar pause in force at `now`, or null. */
+export function radarPause(now = Date.now()) {
+  const t = new Date(now).getTime();
+  const live = [pauseMem, filePause()].filter((p) => p && t < Date.parse(p.until));
+  if (!live.length) return null;
+  live.sort((a, b) => Date.parse(b.until) - Date.parse(a.until));
+  return { until: live[0].until, rules: [...new Set(live.flatMap((p) => p.rules))], seqs: [...new Set(live.flatMap((p) => p.seqs))].slice(0, 50) };
+}
+/** Starts (or extends, never shortens) the radar pause. Called by radar.js when a rule in LEEWAY_RADAR_PAUSE_ON fires. */
+export function setRadarPause({ rules = [], minutes, seqs = [] }, now = Date.now()) {
+  const t = new Date(now).getTime();
+  if (!(minutes > 0)) return radarPause(t);
+  const until = new Date(t + minutes * 60_000).toISOString();
+  const cur = radarPause(t);
+  const next = { until: cur && Date.parse(cur.until) > Date.parse(until) ? cur.until : until, rules: [...new Set([...(cur?.rules ?? []), ...rules.map(String)])], seqs: [...new Set([...(cur?.seqs ?? []), ...seqs.filter(Number.isInteger)])].slice(-50), at: new Date(t).toISOString() };
+  pauseMem = next;
+  try { fs.mkdirSync(path.dirname(pauseFile), { recursive: true }); fs.writeFileSync(pauseFile, JSON.stringify(next)); } catch { /* memory still holds it */ }
+  return radarPause(t);
+}
+/** Tests only: forget the in-memory pause and remove the pause file. */
+export function _clearRadarPause() { pauseMem = null; pauseFileCache = { mtimeMs: -1, size: -1, value: null }; try { fs.rmSync(pauseFile, { force: true }); } catch { /* none */ } }
+
+/* ---------------- append listeners (radar) ---------------- */
+const appendListeners = new Set();
+/** Calls `fn(entry)` after every entry this process appends. Listener errors are ignored. */
+export function onLedgerAppend(fn) { appendListeners.add(fn); return () => appendListeners.delete(fn); }
 
 /**
  * Records that owner approval `id` is being used, in the hash-chained ledger, under the ledger lock, before
@@ -297,17 +430,22 @@ export function markApprovalUsed(id, paramsHash, now = Date.now()) {
   });
 }
 /**
- * Records that the owner approved request `id`, in the hash-chained ledger (kind approval_decided, not a spend), before
- * the decision is stored. A ledger that has decided approvals therefore always has entries and a head marker, so
- * emptying it and removing the marker while approvals.json still lists a usable approval counts as a rewind.
+ * Records the owner's decision on request `approval` (approve or deny) in the hash-chained ledger, before the decision
+ * is stored: one `approval_decided` entry per decision, never rate-limited and not best effort (it throws when the
+ * ledger cannot be written, and then nothing is decided). It carries the union of what the rewind check (D-6:
+ * `approval`, `paramsHash`) and spend radar (`decision`, `by`, `useBy`) need. A ledger that has decided
+ * approvals therefore always has entries and a head marker, so emptying it and removing the marker while
+ * approvals.json still lists a usable approval counts as a rewind. Not a spend.
  */
-export function recordApprovalDecision(id, paramsHash, now = Date.now()) {
-  withLock(() => {
+export function recordApprovalDecision({ approval, paramsHash, decision = 'approve', by = 'owner', useBy = null } = {}, now = Date.now()) {
+  return withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
-    appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(id), paramsHash: String(paramsHash) });
+    const u = useBy && Number.isFinite(Date.parse(useBy)) ? new Date(Date.parse(useBy)).toISOString() : null;
+    return appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(approval), paramsHash: String(paramsHash), decision: decision === 'approve' ? 'approve' : 'deny', by: String(by ?? 'owner').replace(CTRL_RE, ' ').slice(0, 64), ...(u && { useBy: u }) });
   });
 }
+const CTRL_RE = /[\u0000-\u001f]/g;
 // approved requests in approvals.json still inside their use window (used or not): each one has an approval_decided entry
 const approvalsFile = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
 function readDecidedApprovals(t) {
@@ -362,8 +500,26 @@ function stateAt(c, now, claims = readClaims()) {
  * id and `coveredReasons` what it waived.
  * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[], remainingTodayUsd: number, counterparty: string, lastHour: {transactions: number, microPayments: number}, grantScope?: string, grant?: string, coveredReasons?: string[]}}
  */
-export function evaluate(args) {
-  return policyLayer(evaluateEnv(args), args);
+/**
+ * The policy decision, in three layers (each spend is charged to at most one permission):
+ *   1. evaluateEnv: environment limits, then a budget session or spend grant (intent mandates: claimMandate, which
+ *      runs the same layers on the mandate's decision);
+ *   2. policyLayer: the policy file (tighten only; a tightened decision loses grant / session / mandate coverage);
+ *   3. radarLayer: the spend radar pause (tighten only).
+ */
+export function evaluate(args = {}) {
+  return radarLayer(policyLayer(evaluateEnv(args), args), args);
+}
+
+/**
+ * Spend radar pause (LEEWAY_RADAR_PAUSE_ON), the last layer: what would pass now needs the owner; no grant, session,
+ * mandate or micro-allowance covers it. Never turns a deny or needs_approval into anything else.
+ */
+function radarLayer(r, { now = Date.now() } = {}) {
+  const pause = r.decision === 'allow' ? radarPause(now) : null;
+  if (!pause) return r;
+  const { grant, session, mandate, coveredReasons, ...rest } = r;
+  return { ...rest, decision: 'needs_approval', reasons: [`spend radar pause: rule ${pause.rules.join(', ')} fired (LEEWAY_RADAR_PAUSE_ON); every action needs the owner until ${pause.until.slice(0, 16).replace('T', ' ')} UTC`], radarPause: pause };
 }
 
 /**
@@ -462,7 +618,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
  * released under the same ledger lock, so the grant's room is never counted twice or not at all.
  * `funding` (0.8 on-chain limits only) records what was pulled under which spend permission.
  */
-export function record({ valueUsd, counterparty = '', memo, grant, session, claim, funding, policy: decision, now = Date.now() }) {
+export function record({ valueUsd, counterparty = '', memo, grant, session, claim, funding, policy: decision, meta, now = Date.now() }) {
   // the action context and, with a policy file, the rules that matched (and the file's hash): replay and per-rule
   // daily budgets read them back
   const act = normAction(decision?.action);
@@ -471,7 +627,7 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, clai
   const at = new Date(now).toISOString();
   return withLock(() => {
     if (!sync().lines) importLegacy();
-    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, funding, ...tags });
+    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, funding, ...tags, meta });
     if (claim) dropClaim((x) => x.id === claim);
     else if (grant) dropClaim((x) => x.grant === grant && x.pid === process.pid);
     else if (session) dropClaim((x) => x.session === session && x.pid === process.pid);
@@ -912,6 +1068,6 @@ export function readLedgerSpends() {
 }
 
 /** Paths of the state files, for `doctor`. */
-export const stateFiles = { ledgerLog: logFile, grantsFile, sessionsFile, ledgerHead: headFile };
+export const stateFiles = { ledgerLog: logFile, grantsFile, sessionsFile, ledgerHead: headFile, radarPause: pauseFile };
 
 initHeadMarker();

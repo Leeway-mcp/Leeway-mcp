@@ -139,12 +139,14 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null }
       const useBy = new Date(now + USE_MIN * 60_000).toISOString();
       const proof = proofFor(signer, decisionPayload(a.id, a.paramsHash, useBy));
       if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
-      // recorded in the ledger first: a ledger later emptied while this approval can still be used reads as a rewind
-      recordApprovalDecision(a.id, a.paramsHash, now);
       Object.assign(a, { status: 'approved', useBy, ...(proof && { proof }) });
     } else a.status = 'denied';
     a.decidedBy = by;
     a.decidedAt = new Date(now).toISOString();
+    // One approval_decided ledger entry per decision (approve or deny), written before the decision is stored and
+    // never rate-limited: a ledger later emptied while an approved request can still be used reads as a rewind (D-6),
+    // and spend radar counts approvals, denials and approvals expiring unused from the same entry.
+    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null }, now);
     write(db);
     return pub(a);
   });

@@ -15,6 +15,7 @@ import { configErrors } from './config.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
 import { loaded as configLoaded } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
+import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
 
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 // A token shorter than 16 characters is masked entirely: four characters of a short secret are too much of it.
@@ -211,6 +212,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (rw.rewound) bad('ledger head', rw.detail, 'the ledger was truncated or rebuilt after that entry was written: restore it from a backup; budget sessions cover nothing meanwhile');
   // the end of a session is recorded twice (sessions.json endedAt, ledger session_ended): they must agree
   for (const x of typeof ledger.sessionEndMismatches === 'function' ? ledger.sessionEndMismatches() : []) bad('sessions', `session ${x.id}: ${x.problem}`, 'restore sessions.json and the ledger from a backup; a running server keeps every session it saw ended');
+  // spend radar: alerts to the owner, never blocks unless LEEWAY_RADAR_PAUSE_ON lists a rule
+  const rc = radarConfig;
+  const rch = [tg && chat && 'telegram', hook && 'webhook'].filter(Boolean);
+  if (!rc.enabled) warn('spend radar', 'off (LEEWAY_RADAR=off): no anomaly alerts', 'unset LEEWAY_RADAR to get alerts when the agent does something unusual');
+  else if (!rch.length) warn('spend radar', 'on, but no channel: alerts are only visible in `leeway-mcp radar`, radar_alerts and /dashboard/radar', 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID (or LEEWAY_APPROVAL_WEBHOOK) to be pinged');
+  else ok('spend radar', `alerts to ${rch.join(' + ')} · max ${rc.maxAlertsPerHour}/h${rc.digestHour != null ? ` · digest ${String(rc.digestHour).padStart(2, '0')}:00 UTC` : ''} · ${rc.pauseOn.length ? `pause on ${rc.pauseOn.length === RADAR_RULES.length ? 'all rules' : rc.pauseOn.join(', ')} (${rc.pauseMin} min)` : 'alerts only, never blocks'}`);
+  const pz = typeof ledger.radarPause === 'function' ? ledger.radarPause() : null;
+  if (pz) warn('radar pause', `every action needs your approval until ${pz.until.slice(0, 16).replace('T', ' ')} UTC (rule ${pz.rules.join(', ')}, evidence seq ${pz.seqs.join(', ')})`, 'run `leeway-mcp radar` to see why; it ends on its own');
   const r = report();
   if (r.spentUsd >= p.dailyLimitUsd) warn('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent: daily limit reached`, 'every further spend needs your approval until 00:00 UTC');
   else ok('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent · ${usd(r.remainingUsd)} left · ${r.lastHour.transactions} spends in the last hour`);
@@ -317,7 +326,8 @@ export async function serveDashboard(req, res, url, ownerToken, version) {
   if (!ownerToken) return json(404, { error: 'not found' });
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'application/json', '{"error":"read-only: use GET"}', { Allow: 'GET' });
   const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-  const page = url.pathname === '/dashboard';
+  const radar = url.pathname.startsWith('/dashboard/radar');
+  const page = url.pathname === '/dashboard' || url.pathname === '/dashboard/radar';
   const given = bearer || (page ? url.searchParams.get('token') || '' : '');
   const nonce = crypto.randomBytes(16).toString('base64');
   const html = (code, body) => send(code, 'text/html; charset=utf-8', body.replaceAll('__NONCE__', nonce), { 'Content-Security-Policy': csp(nonce) });
@@ -326,8 +336,8 @@ export async function serveDashboard(req, res, url, ownerToken, version) {
   const auth = ownerAuthGate(req, sameToken(given, ownerToken));
   if (auth.status === 429) return send(429, 'application/json', JSON.stringify({ error: `too many failed owner-token attempts: retry in ${auth.wait}s` }), { 'Retry-After': String(auth.wait) });
   if (auth.status !== 200) return page ? html(401, LOGIN) : send(401, 'application/json', '{"error":"owner token required"}', { 'WWW-Authenticate': 'Bearer' });
-  if (page) return html(200, PAGE.replace('/*ONCHAIN_CARD*/', olOn(process.env) ? ONCHAIN_CARD : ''));
-  return json(200, await dashboardData(version));
+  if (page) return html(200, radar ? RADAR_PAGE : PAGE.replace('/*ONCHAIN_CARD*/', olOn(process.env) ? ONCHAIN_CARD : ''));
+  return json(200, radar ? { version, generated_at: new Date().toISOString(), ...radarDashboardData() } : await dashboardData(version));
 }
 
 // Dashboard card for the on-chain limit, spliced into PAGE only when the flag is on.
@@ -348,7 +358,7 @@ const HEAD = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0 14px;border-bottom:1px solid var(--line);margin-bottom:14px}
 header h1{font:600 17px/1 var(--f-head);margin:0;letter-spacing:-.01em}header h1 b{background:linear-gradient(180deg,var(--g1),var(--g2) 55%,var(--g3));-webkit-background-clip:text;background-clip:text;color:transparent}
 .sp{flex:1}.pill{font:500 11px/1 var(--f-mono);padding:5px 8px;border:1px solid var(--line);border-radius:99px;color:var(--muted);white-space:nowrap}
-.pill.gold{color:var(--g2);border-color:rgba(231,185,79,.35)}.pill.red{color:var(--down);border-color:rgba(255,77,77,.4)}.pill.green{color:var(--up);border-color:rgba(33,211,107,.35)}
+a.pill{text-decoration:none}a.pill:hover{color:var(--text);border-color:rgba(231,185,79,.35)}.pill.gold{color:var(--g2);border-color:rgba(231,185,79,.35)}.pill.red{color:var(--down);border-color:rgba(255,77,77,.4)}.pill.green{color:var(--up);border-color:rgba(33,211,107,.35)}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--up);margin-right:6px;vertical-align:1px}.dot.off{background:var(--down)}
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}.wide{grid-column:1/-1}
 .card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:14px 14px 12px;min-width:0}
@@ -383,7 +393,7 @@ else if(s){go(s);return}
 document.getElementById('f').addEventListener('submit',function(e){e.preventDefault();var t=document.getElementById('t').value.trim();if(t)go(t)})})();
 </script></body></html>`;
 
-const PAGE = `${HEAD}<span class="sp"></span><span class="pill gold">read-only</span><span class="pill" id="live"><span class="dot"></span>loading</span></header>
+const PAGE = `${HEAD}<span class="sp"></span><a class="pill" href="dashboard/radar">spend radar</a><span class="pill gold">read-only</span><span class="pill" id="live"><span class="dot"></span>loading</span></header>
 <svg width="0" height="0" class="defs" aria-hidden="true"><defs>
 <linearGradient id="gold" x1="0" x2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".5" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient>
 <linearGradient id="goldv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".5" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs></svg>
@@ -430,4 +440,61 @@ fetch('dashboard/data',{headers:{Authorization:'Bearer '+k},cache:'no-store',cre
 if(r.status===401){try{sessionStorage.removeItem(K)}catch(e){}throw new Error('owner token rejected: reopen with ?token=')}
 if(!r.ok)throw new Error('server responded '+r.status);return r.json()}).then(function(d){render(d);err.style.display='none';status(true,'live · v'+d.version+' · '+d.generated_at.slice(11,19)+' UTC')}).catch(function(e){err.style.display='block';err.textContent=e.message;status(false,'offline')})}
 load();setInterval(load,10000)})();
+</script></body></html>`;
+
+// Spend radar page: same look as the console, charts are inline SVG drawn by the inline (nonce-allowed) script.
+const RADAR_PAGE = `${HEAD}<span class="sp"></span><a class="pill" href="../dashboard">overview</a><span class="pill gold">spend radar · read-only</span><span class="pill" id="live"><span class="dot"></span>loading</span></header>
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs>
+<linearGradient id="gold" x1="0" x2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".5" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient>
+<linearGradient id="goldv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".5" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs></svg>
+<div class="err" id="err"></div>
+<div class="grid" id="app"></div>
+</div><script nonce="__NONCE__">
+(function(){
+var K='leeway-owner-token',q=new URLSearchParams(location.search),t=q.get('token');
+try{if(t)sessionStorage.setItem(K,t)}catch(e){}
+if(q.has('token'))history.replaceState(null,'',location.pathname);
+function tok(){try{return sessionStorage.getItem(K)||t}catch(e){return t}}
+var esc=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
+var usd=function(n){return '$'+Number(n||0).toFixed(2)};
+var num=function(n){return Number.isFinite(Number(n))?Number(n):0};
+function short(a){a=String(a||'');return a.length>24?a.slice(0,10)+'…'+a.slice(-6):a}
+function card(title,body,cls){return '<section class="card'+(cls?' '+cls:'')+'"><h2>'+esc(title)+'</h2>'+body+'</section>'}
+function bar(v,max){var p=max>0?Math.min(100,v/max*100):0;return '<svg class="bar" viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="track" width="100" height="8" rx="4"/><rect class="fill" width="'+p.toFixed(2)+'" height="8" rx="4"/></svg>'}
+function rows(list,label,val,fmt){if(!list.length)return '<div class="empty">nothing in this period</div>';var max=Math.max.apply(null,list.map(function(x){return num(val(x))}))||1;
+return list.slice(0,8).map(function(x){return '<div class="row"><div class="lbl"><b>'+esc(short(label(x)))+'</b><span class="mono">'+esc(fmt(val(x)))+' · '+esc(x.count)+'</span></div>'+bar(num(val(x)),max)+'</div>'}).join('')}
+function cols(vals,labels,titles,H){var W=300,n=vals.length,bw=W/n,max=Math.max.apply(null,vals)||1;H=H||110;
+var s='<svg class="hist" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" role="img">';
+vals.forEach(function(v,i){var bh=v>0?Math.max(2,v/max*(H-4)):2;s+='<rect class="hb'+(v>0?'':' zero')+'" x="'+(i*bw+bw*.15).toFixed(2)+'" y="'+(H-bh).toFixed(2)+'" width="'+(bw*.7).toFixed(2)+'" height="'+bh.toFixed(2)+'"><title>'+esc(titles[i])+'</title></rect>'});
+return s+'</svg><div class="axis"><span>'+esc(labels[0])+'</span><span>max '+esc(labels[2])+'</span><span>'+esc(labels[1])+'</span></div>'}
+function alerts(list){if(!list.length)return '<div class="empty">no alerts in the last 7 days</div>';
+return '<div class="tw"><table><thead><tr><th>severity</th><th>rule</th><th>what</th><th class="hide-sm">evidence (seq)</th><th>delivered</th></tr></thead><tbody>'+list.slice().reverse().map(function(a){
+return '<tr><td><span class="st '+(a.severity==='high'?'denied':a.severity==='warn'?'pending':'approved')+'">'+esc(a.severity)+'</span></td><td class="mono">'+esc(a.rule)+'</td><td class="muted">'+esc(a.detail)+'</td><td class="mono hide-sm">'+esc(a.seqs.join(', '))+'</td><td class="num">'+esc(a.delivered?a.delivered.slice(5,16).replace('T',' '):'–')+'</td></tr>'}).join('')+'</tbody></table></div>'}
+function render(d){var out='';
+if(!d.ok){out+=card('Ledger fails verification','<div class="big bad">no analytics</div><p class="bad">'+esc(d.error)+'</p><div class="kv"><span>first bad seq</span><span class="bad">'+esc(d.ledger.firstBadSeq)+'</span><span>why</span><span class="bad">'+esc(d.ledger.reason)+'</span></div>','wide');document.getElementById('app').innerHTML=out;return}
+var T=d.totals,A=d.approvals,P=d.pause;
+if(P)out+=card('Radar pause','<div class="big bad">every action needs you</div><p class="muted">until '+esc(P.until.slice(0,16).replace('T',' '))+' UTC · rule '+esc(P.rules.join(', '))+' · evidence seq '+esc(P.seqs.join(', '))+'</p>','wide');
+if(d.ledger.warning)out+=card('Ledger warning','<p class="bad">'+esc(d.ledger.warning)+'</p>','wide');
+out+=card('Spent · last '+d.period.days+' days','<div class="big">'+usd(T.spentUsd)+' <small>'+T.spends+' spends</small></div><div class="kv"><span>average</span><span>'+usd(T.avgUsd)+'</span><span>largest</span><span>'+usd(T.maxUsd)+'</span><span>$0 actions</span><span>'+T.zeroValue+'</span><span>denied by policy</span><span>'+d.denials.byPolicy+'</span><span>ledger</span><span class="ok">intact · '+d.ledger.entries+'</span></div>');
+var fun=[['requested',A.requested],['approved',A.approved],['denied',A.denied],['used',A.used],['expired unused',A.expiredUnused],['pending',A.pending]],fmax=Math.max(1,A.requested);
+out+=card('Approvals',fun.map(function(f){return '<div class="row"><div class="lbl"><b>'+esc(f[0])+'</b><span class="mono">'+f[1]+'</span></div>'+bar(f[1],fmax)+'</div>'}).join(''));
+var G=d.grants,S=d.sessions;
+out+=card('Grants and sessions','<div class="kv"><span>grants created</span><span>'+G.created+'</span><span>grants used</span><span>'+G.used.length+'</span><span>sessions started</span><span>'+S.started+'</span><span>sessions ended</span><span>'+S.ended+'</span><span>sessions used</span><span>'+S.used.length+'</span></div>'+rows(G.used.concat(S.used),function(x){return x.id},function(x){return x.spentUsd},usd));
+var by=d.byDay,mx=Math.max.apply(null,by.map(function(x){return num(x.spentUsd)}));
+out+=card('Spend per day',cols(by.map(function(x){return num(x.spentUsd)}),[by[0]&&by[0].day,by[by.length-1]&&by[by.length-1].day,usd(mx)],by.map(function(x){return x.day+': '+usd(x.spentUsd)+' · '+x.count+' spends'})),'wide');
+var h=d.hours,hm=Math.max.apply(null,h.map(function(x){return x.actions}));
+out+=card('Time of day · UTC',cols(h.map(function(x){return x.actions}),['00:00','23:00',hm+' actions'],h.map(function(x){return String(x.hour).padStart(2,'0')+':00 UTC: '+x.actions+' actions · '+usd(x.spentUsd)}),90),'wide');
+out+=card('Top merchants',rows(d.topMerchants,function(x){return x.counterparty},function(x){return x.spentUsd},usd));
+out+=card('By chain',rows(d.byChain,function(x){return x.key},function(x){return x.spentUsd},usd));
+out+=card('By tool',rows(d.byTool,function(x){return x.key},function(x){return x.spentUsd},usd));
+out+=card('By asset',rows(d.byAsset,function(x){return x.key},function(x){return x.spentUsd},usd));
+out+=card('Alerts · last 7 days'+(d.radar&&d.radar.channels.length?' · to '+d.radar.channels.join(' + '):' · no channel configured'),alerts(d.alerts),'wide');
+document.getElementById('app').innerHTML=out}
+var live=document.getElementById('live'),err=document.getElementById('err');
+function status(ok,text){live.innerHTML='<span class="dot'+(ok?'':' off')+'"></span>'+esc(text)}
+function load(){var k=tok();if(!k){err.style.display='block';err.textContent='No owner token in this tab. Open /dashboard/radar?token=<LEEWAY_ADMIN_TOKEN>.';status(false,'no token');return}
+fetch('radar/data',{headers:{Authorization:'Bearer '+k},cache:'no-store',credentials:'omit'}).then(function(r){
+if(r.status===401){try{sessionStorage.removeItem(K)}catch(e){}throw new Error('owner token rejected: reopen with ?token=')}
+if(!r.ok)throw new Error('server responded '+r.status);return r.json()}).then(function(d){render(d);err.style.display='none';status(d.ok,(d.ok?'live':'LEDGER BROKEN')+' · '+new Date().toISOString().slice(11,19)+' UTC')}).catch(function(e){err.style.display='block';err.textContent=e.message;status(false,'offline')})}
+load();setInterval(load,15000)})();
 </script></body></html>`;

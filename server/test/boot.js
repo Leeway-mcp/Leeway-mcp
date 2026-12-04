@@ -17,7 +17,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? '✓' : '✕'} ${n
 const call = async (name, args) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
 
 const { tools } = await client.listTools();
-check('27 tools registered', tools.length === 27, String(tools.length));
+check('29 tools registered', tools.length === 29, String(tools.length));
 check('every tool has a description and input schema', tools.every((t) => t.description?.length > 20 && t.inputSchema));
 const micro = await call('policy_check', { value_usd: 0.5, merchant: 'api.example.com' });
 check('policy: micro-payment allowed', micro.decision === 'allow');

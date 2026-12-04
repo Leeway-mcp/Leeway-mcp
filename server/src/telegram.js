@@ -109,6 +109,12 @@ export function approvalButtons(a) {
   ];
 }
 
+/** A plain message to the owner chat (spend radar alerts and digests): no buttons, HTML-escaped by the caller. */
+export async function sendOwnerMessage(html) {
+  if (!telegramEnabled) return false;
+  try { const r = await api('sendMessage', { chat_id: chatId, text: String(html).slice(0, 4000), parse_mode: 'HTML', disable_web_page_preview: true }); return Boolean(r?.ok); } catch { return false; }
+}
+
 export async function notifyApproval(a) {
   if (!telegramEnabled) return false;
   try {
