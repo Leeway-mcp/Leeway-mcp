@@ -32,6 +32,7 @@
 //   leeway-mcp verified show [--agent <id>] [--json] | verify <file|url> [--key K] [--ledger F] [--wallet 0x..] [--offline]
 //                                    Leeway Verified (preview): signed policy statement (docs/VERIFIED.md)
 //   leeway-mcp ledger acknowledge-rewind   owner, on a terminal: accept a ledger that went backwards (README)
+//   leeway-mcp safe-proposals [--json]   LEEWAY_SIGNER=safe-propose: settle executed proposals, list the open ones
 //   leeway-mcp --version
 //
 // Settings: environment variables, then ~/.leeway-mcp/config.env for anything the environment leaves unset.
@@ -43,7 +44,7 @@ import crypto from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createServer } from './tools.js';
-import { initWallet, loadAccount, execution, keyFile } from './wallet.js';
+import { initWallet, loadAccount, execution, keyFile, signerSettings } from './wallet.js';
 import { decide, listApprovals, getApproval } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind } from './policy.js';
 import { startTelegramPolling } from './telegram.js';
@@ -62,8 +63,8 @@ import { enabledChannels } from './notify.js';
 const VERSION = '0.7.5';
 const argv = process.argv.slice(2);
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | verified issue|show|verify (preview) | ledger acknowledge-rewind | doctor [--health] | onchain-limits <command> | --version]';
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'decision-secret', 'decisions', 'policy', 'verified', 'ledger', 'doctor', 'onchain-limits', 'help', 'version'];
+const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | verified issue|show|verify (preview) | ledger acknowledge-rewind | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | --version]';
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'decision-secret', 'decisions', 'policy', 'verified', 'ledger', 'doctor', 'onchain-limits', 'safe-proposals', 'help', 'version'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(1);
@@ -465,6 +466,20 @@ switch (cmd) {
     if (ownerKeyConfigured()) log('owner key on: approving from a link needs the owner passphrase on the confirmation page');
     break;
   }
+  case 'safe-proposals': {
+    // LEEWAY_SIGNER=safe-propose: proposals the Safe executed become spends in the ledger (once), the rest stay open
+    const { activeSigner, signerProblem } = await import('./signers/index.js');
+    const s = activeSigner();
+    const problem = s.name !== 'safe-propose' ? `safe-proposals needs LEEWAY_SIGNER=safe-propose (the signer is ${s.name})` : signerProblem(s);
+    if (problem) { console.error(problem); process.exit(1); }
+    const settled = await s.reconcile();
+    const open = s.open();
+    if (argv.includes('--json')) { console.log(JSON.stringify({ settled, open }, null, 2)); break; }
+    for (const e of settled) console.log(e.kind === 'safe_settled' ? `settled  ${e.safeTxHash}  ${e.outcome} (not spent)` : `executed ${e.safeTx.hash}  $${e.valueUsd} to ${e.counterparty}  recorded as a spend (seq ${e.seq})`);
+    if (!open.length) console.log(settled.length ? 'No open proposals.' : 'No open proposals; nothing to settle.');
+    for (const p of open) console.log(`open     ${p.safeTxHash}  nonce ${p.nonce}  $${p.usd} to ${p.counterparty || '?'}  proposed ${p.at.slice(0, 16).replace('T', ' ')} UTC  (${p.decision})`);
+    break;
+  }
   case 'help':
     console.log(USAGE);
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict). Approval channels (Slack, Discord, email, webhook) and decision links: environment only (docs/APPROVAL_CHANNELS.md)');
@@ -529,8 +544,9 @@ async function startStdioDecisions() {
 
 function banner(mode, agent = null) {
   const a = loadAccount();
+  const remote = !['local', 'smart'].includes(signerSettings.name) ? ` · signer ${signerSettings.name}` : '';
   const tools = agent?.bindId ? `agent ${agent.id} · tools ${agent.profile} (${agent.tools.length})` : agentsEnabled() ? `multi-agent (${listAgents().filter((x) => x.status === 'active').length} active agents)` : `tools ${activeTools.profile} (${activeTools.tools.length})`;
-  log(`v${VERSION} ready over ${mode} · wallet ${a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), 'cli'].join(' + ')}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''} · ${tools}`);
+  log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a || remote ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), 'cli'].join(' + ')}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''} · ${tools}`);
   if (!ownerKeyConfigured()) log('warning: no owner key. Any process running as this OS user (an agent with a shell, for example) can approve through the CLI, the admin endpoint or the approvals file. Run `leeway-mcp owner-key init`, and run the server as a separate OS user.');
 }
 

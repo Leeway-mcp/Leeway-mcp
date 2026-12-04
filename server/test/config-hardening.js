@@ -222,11 +222,22 @@ console.log('— known settings');
   const srcDir = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'src');
   // prefixes used to match a family of keys (doctor), and the typo the configfile.js comment uses as an example
   const notKeys = new Set(['LEEWAY_PROXY_', 'LEEWAY_RADAR_', 'LEEWAY_SP_', 'LEEWAY_DAILY_LIMT_USD']);
-  const named = new Set(fs.readdirSync(srcDir).filter((f) => f.endsWith('.js')).flatMap((f) => fs.readFileSync(path.join(srcDir, f), 'utf8').match(/LEEWAY_[A-Z0-9_]+/g) ?? []));
+  // every .js file under src/, subfolders included (src/signers/)
+  const jsFiles = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? jsFiles(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
+  const files = jsFiles(srcDir);
+  const named = new Set(files.flatMap((f) => fs.readFileSync(f, 'utf8').match(/LEEWAY_[A-Z0-9_]+/g) ?? []));
   const missing = [...named].filter((k) => !notKeys.has(k) && !C.KNOWN_KEYS.has(k));
-  check('every LEEWAY_* setting named in src/ is a known config key (none would be refused as unknown in config.env)', named.size > 90 && !missing.length, missing.join(', ') || `${named.size} names`);
+  check('every LEEWAY_* setting named in src/ (subfolders included) is a known config key (none would be refused as unknown in config.env)', named.size > 90 && files.some((f) => /[\\/]signers[\\/]/.test(f)) && !missing.length, missing.join(', ') || `${named.size} names in ${files.length} files`);
   const stale = [...C.KNOWN_KEYS].filter((k) => !named.has(k));
   check('every known config key is read somewhere in src/', !stale.length, stale.join(', '));
+  // the signer settings and the approval channel settings are classified: env-only (ignored, even in a trusted file),
+  // except LEEWAY_SIGNER (its own tighten-only rule) and the decision-link lifetime (lower only)
+  const { SIGNER_ENV_KEYS } = await import('../src/signers/config.js');
+  const ignoredBoth = (k, v = 'x') => { const u = {}, t = {}; const su = C.mergeConfig(u, { [k]: v }), stt = C.mergeConfig(t, { [k]: v }, { trusted: true }); return !(k in u) && !(k in t) && su.ignored.some((x) => x.key === k) && stt.ignored.some((x) => x.key === k); };
+  const sigUnclassified = SIGNER_ENV_KEYS.filter((k) => k !== 'LEEWAY_SIGNER' && !(C.ENV_ONLY[k] && ignoredBoth(k)));
+  check('every signer setting is known and env-only (ignored in config.env, trusted or not)', SIGNER_ENV_KEYS.length >= 18 && SIGNER_ENV_KEYS.every((k) => C.KNOWN_KEYS.has(k)) && !sigUnclassified.length, sigUnclassified.join(', '));
+  const chUnclassified = Object.keys(C.CHANNEL_ENV_ONLY).filter((k) => !C.KNOWN_KEYS.has(k) || !ignoredBoth(k));
+  check('every approval channel and decision-link setting is known and env-only (LEEWAY_AGENT_UID included)', 'LEEWAY_AGENT_UID' in C.CHANNEL_ENV_ONLY && !chUnclassified.length, chUnclassified.join(', '));
   r = merge({}, 'LEEWAY_RADAR=on\nLEEWAY_INTENT_MAX_HOURS=4\nLEEWAY_PROXY_TYPED_DATA=refuse\nLEEWAY_SP_DAYS=3\n');
   check('0.9 settings in an untrusted config.env are classified, not refused as unknown', !r.st.errors.length && r.env.LEEWAY_RADAR === 'on' && r.env.LEEWAY_INTENT_MAX_HOURS === '4' && r.env.LEEWAY_PROXY_TYPED_DATA === 'refuse', JSON.stringify(r.st.errors));
 }

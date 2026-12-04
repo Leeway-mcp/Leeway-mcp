@@ -427,6 +427,19 @@ npx leeway-mcp verified verify statement.json --key <owner fingerprint> [--ledge
 - **The agent cannot forge or widen it:** `verified_statement` (read-only MCP tool, every profile) only returns it; issuing needs the owner key; only environment limits are attested (an untrusted `config.env` is left out, a trusted one that sets an attested limit blocks issuing); `LEEWAY_VERIFIED_DIR` is environment only; every statement is recorded in the ledger (`verified_issued`) before it is stored, so a rewound ledger is caught.
 - **In the browser:** `site/verify.html` verifies a pasted statement client-side (WebCrypto Ed25519, the same code as the CLI). Not linked from the site navigation yet.
 
+## Pluggable signers (preview, unreleased)
+
+**Keep your wallet, put Leeway in front of it.** `LEEWAY_SIGNER` chooses what signs after Leeway's checks: the local key (`local`, the default), a smart account (`smart`), a **Privy** server wallet (`privy`), a **Turnkey** wallet (`turnkey`), a **Safe** spending through its AllowanceModule within the allowance its owners set (`safe-allowance`), or a Safe whose owners sign every transaction in their Safe app (`safe-propose`).
+
+The signer is the last step. Simulation (with balance diffs, for a Safe on the Safe itself), strict contract calls, the policy, approval and the reservation all run first, and a denied or parked request never reaches it. With Privy and Turnkey, Leeway checks the signed transaction field by field before it broadcasts it. With `safe-propose` nothing is executed: the proposal goes to the Safe Transaction Service, and the ledger records it as proposed, not spent, until the Safe executes it.
+
+```bash
+LEEWAY_SIGNER=privy LEEWAY_PRIVY_APP_ID=... LEEWAY_PRIVY_APP_SECRET=... LEEWAY_PRIVY_WALLET_ID=... LEEWAY_PRIVY_AUTHORIZATION_KEY=wallet-auth:...
+LEEWAY_SIGNER=safe-propose LEEWAY_SAFE_ADDRESS=0x... LEEWAY_SAFE_CHAIN=base LEEWAY_SAFE_API_KEY=...
+```
+
+One signer per server: in multi-agent mode every agent signs through it, under its own limits. Team quorum and intent mandates apply before signing; with `safe-propose` the Safe owners are the approval (a spend the policy would park is proposed, a deny never is), and an executed proposal is a spend of the agent that proposed it, dated by its `ExecutionSuccess` block. Credentials are environment only, never `config.env`, never logged. **Honest limit:** if the agent can read the provider credentials, it can call the provider without Leeway. Isolate Leeway, or mirror the limits in Privy or Turnkey policies (examples in the docs). For a Safe, the module allowance and the owners' signatures still hold. Not yet live-tested against the providers. Setup per provider, the security model and the verified API details: [docs/SIGNERS.md](docs/SIGNERS.md).
+
 ## Security model
 
 - **The key never reaches the model.** It lives in the server process (or `~/.leeway-mcp/agent-key.json`, mode 600). No tool returns it.

@@ -6,6 +6,7 @@ import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTempla
 import { ACTIONS, methodSelector } from './policyfile.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
+import { activeSigner, signerConfigured, signerProblem } from './signers/index.js';
 import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOnchainPermission } from './execute.js';
 import { getApproval, listApprovals } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
@@ -168,7 +169,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     const sim = await simulateTx(ctx, { chain, from, to, data: calldata, valueWei: parseUnits(value, 18), fundSender: fund_sender });
     // from the agent's own account: preview what send_transaction enforces (account-management targets are refused)
     let agentFrom = null;
-    try { agentFrom = loadAccount() ? await agentAddress(chain) : null; } catch { agentFrom = null; }
+    try { agentFrom = signerConfigured() ? await agentAddress(chain) : null; } catch { agentFrom = null; }
     const refusal = agentFrom && String(from).toLowerCase() === String(agentFrom).toLowerCase() ? await accountRefusal(ctx, chain, agentFrom, to, calldata).catch(() => null) : null;
     if (!refusal) return sim;
     return { ...sim, verdict: 'DO_NOT_SIGN', warnings: [...(sim.warnings || []), { severity: 'high', message: refusal }], policy: { ...(sim.policy || {}), decision: 'deny', reasons: [...(sim.policy?.reasons || []), refusal] } };
@@ -420,7 +421,33 @@ function registerEquityTools(server, ctx) {
       chain: z.enum(data.CHAIN_NAMES).optional().describe('Chain to read current holdings on'),
     },
     annotations: READ,
-  }, safe(async ({ ticker, value_usd, token, chain }) => equityGuard({ ticker, token, valueUsd: value_usd, chain, owner: chain && loadAccount() ? await agentAddress(chain).catch(() => null) : null, rpc: data.rpc })));
+  }, safe(async ({ ticker, value_usd, token, chain }) => equityGuard({ ticker, token, valueUsd: value_usd, chain, owner: chain && signerConfigured() ? await agentAddress(chain).catch(() => null) : null, rpc: data.rpc })));
+}
+
+// wallet_info for a signer that is not the local key: what it is (describe(), never a secret), the account whose funds
+// move, the key that sends (Safe delegate / proposer), balances, and open Safe proposals (safe-propose)
+async function remoteWalletInfo(signer) {
+  const problem = signerProblem(signer);
+  if (problem) return { configured: false, signer: signer.name, problem, next: 'Owner: fix the signer settings in the MCP client config env (see docs/SIGNERS.md), then restart.' };
+  const chains = signer.chains ? execution.chains.filter((c) => signer.chains.includes(c)) : execution.chains;
+  if (signer.reconcile) await Promise.resolve().then(() => signer.reconcile()).catch(() => null);
+  const balances = await Promise.all(chains.map(async (c) => {
+    let addr = null, sender = null;
+    try {
+      addr = await signer.getAddress(c);
+      sender = signer.sender ? await signer.sender(c).catch(() => null) : null;
+      const [bal, gas] = await Promise.all([data.rpc(c, 'eth_getBalance', [addr, 'latest']), sender ? data.rpc(c, 'eth_getBalance', [sender, 'latest']).catch(() => null) : null]);
+      return { chain: c, address: addr, testnet: Boolean(data.CHAINS[c].testnet), balance: data.formatUnits(BigInt(bal)), symbol: data.CHAINS[c].symbol, ...(sender && { sender, sender_balance: gas != null ? data.formatUnits(BigInt(gas)) : null }) };
+    } catch (e) { return { chain: c, ...(addr && { address: addr }), ...(sender && { sender }), error: e.message }; }
+  }));
+  const open = signer.open ? signer.open().map((p) => ({ safe_tx_hash: p.safeTxHash, nonce: p.nonce, usd: p.usd, counterparty: p.counterparty, proposed_at: p.at })) : null;
+  return {
+    configured: true, ...signer.describe(), capabilities: signer.capabilities, address: balances.find((b) => b.address)?.address ?? null,
+    execution_enabled: execution.enabled, execution_chains: chains, balances,
+    ...(open && { open_proposals: open }),
+    approvals: enabledChannels().length ? `${enabledChannels().join(' + ')} + cli` : 'cli / admin endpoint (set LEEWAY_TELEGRAM_BOT_TOKEN and LEEWAY_TELEGRAM_CHAT_ID for Telegram)',
+    note: signer.capabilities.proposes ? 'send_transaction proposes Safe transactions; the Safe owners sign them in their Safe app. Proposed is not spent: the ledger counts a proposal once it executed.' : 'Every action is simulated and checked by Leeway before the signer sees it.',
+  };
 }
 
 function registerExecutionTools(server, ctx, mine = {}) {
@@ -430,6 +457,9 @@ function registerExecutionTools(server, ctx, mine = {}) {
     inputSchema: {},
     annotations: READ,
   }, safe(async () => {
+    const signer = activeSigner();
+    // pluggable signers (signers/): a remote wallet or a Safe; never a credential
+    if (!['local', 'smart'].includes(signer.name)) return remoteWalletInfo(signer);
     const a = loadAccount();
     if (!a) return { configured: false, next: 'Owner: run `npx leeway-mcp init-wallet`, then fund the printed address with a small amount (start on Base Sepolia).' };
     const balances = await Promise.all(execution.chains.map(async (c) => {
@@ -440,12 +470,12 @@ function registerExecutionTools(server, ctx, mine = {}) {
       }
       catch (e) { return { chain: c, error: e.message }; }
     }));
-    return { configured: true, account_mode: accountMode, owner_address: a.address, address: accountMode === 'smart' ? balances[0]?.address ?? null : a.address, ...(accountMode === 'smart' && { smart_account: 'Coinbase Smart Wallet (ERC-4337, EntryPoint v0.6), owned by the agent key; deployed on the first user operation', x402_payer: a.address }), key_source: a.keySource, execution_enabled: execution.enabled, execution_chains: execution.chains, balances, approvals: enabledChannels().length ? `${enabledChannels().join(' + ')} + cli` : 'cli / admin endpoint (set LEEWAY_TELEGRAM_BOT_TOKEN and LEEWAY_TELEGRAM_CHAT_ID for Telegram)' };
+    return { configured: true, signer: signer.name, account_mode: accountMode, owner_address: a.address, address: accountMode === 'smart' ? balances[0]?.address ?? null : a.address, ...(accountMode === 'smart' && { smart_account: 'Coinbase Smart Wallet (ERC-4337, EntryPoint v0.6), owned by the agent key; deployed on the first user operation', x402_payer: a.address }), key_source: a.keySource, execution_enabled: execution.enabled, execution_chains: execution.chains, balances, approvals: enabledChannels().length ? `${enabledChannels().join(' + ')} + cli` : 'cli / admin endpoint (set LEEWAY_TELEGRAM_BOT_TOKEN and LEEWAY_TELEGRAM_CHAT_ID for Telegram)' };
   }));
 
   server.registerTool('send_transaction', {
     title: 'Send a transaction (policy-gated)',
-    description: 'Sends a transaction from the agent wallet. It is simulated first and blocked if it would revert or looks malicious; then the policy engine decides. Calldata to a contract the owner has not allowlisted (LEEWAY_CONTRACT_ALLOWLIST) always needs a human, whatever its USD value; plain transfers, plain ERC-20 transfers of curated tokens and revokes do not. Every sent transaction, $0 calls included, counts toward the hourly transaction limit. If a human must approve, this returns status "pending_approval" with an approval_id: wait for the owner, then call again with the SAME arguments plus approval_id. Only runs on chains the owner enabled (default: base-sepolia).',
+    description: 'Sends a transaction from the agent wallet. It is simulated first and blocked if it would revert or looks malicious; then the policy engine decides. Calldata to a contract the owner has not allowlisted (LEEWAY_CONTRACT_ALLOWLIST) always needs a human, whatever its USD value; plain transfers, plain ERC-20 transfers of curated tokens and revokes do not. Every sent transaction, $0 calls included, counts toward the hourly transaction limit. If a human must approve, this returns status "pending_approval" with an approval_id: wait for the owner, then call again with the SAME arguments plus approval_id. Only runs on chains the owner enabled (default: base-sepolia). With a Safe signer (LEEWAY_SIGNER=safe-allowance) only transfers are possible, within the Safe allowance; with LEEWAY_SIGNER=safe-propose the transaction is proposed to the Safe owners instead (status "proposed": nothing moves until they sign it in their Safe app).',
     inputSchema: {
       chain: ExecChain,
       to: Address.describe('Recipient wallet or contract'),
@@ -491,7 +521,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
     },
     annotations: READ,
   }, safe(async ({ chain, owner, pairs }) => {
-    const who = owner ?? (loadAccount() ? await agentAddress(chain) : null);
+    const who = owner ?? (signerConfigured() ? await agentAddress(chain) : null);
     if (!who) throw new Error('no agent wallet configured: pass `owner`, or run `npx leeway-mcp init-wallet`');
     return listAllowances(ctx, { chain, owner: who, pairs });
   }));

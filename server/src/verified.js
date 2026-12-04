@@ -26,6 +26,7 @@ import { describeRule } from './policyfile.js';
 import { listIntents } from './intents.js';
 import { agentsEnabled, getAgent, agentOwnLimits } from './agents.js';
 import { loadAccount, accountMode, agentAddress, execution } from './wallet.js';
+import { activeSigner, signerProblem } from './signers/index.js';
 import { onchainLimitsOn } from './profiles.js';
 import { STATEMENT_TYPE, STATEMENT_VERSION, SIGNING_CONTEXT, DISCLOSE_OPTIONS, MAX_VALIDITY_SECONDS, canonicalize, signingBytes, walletCommitment, verifyStatement, summarize } from './verified-core.js';
 import { nodeVerifyEd25519, nodeSha256Hex } from './verified-verify.js';
@@ -135,6 +136,17 @@ async function onchainSection(disclose, now = Date.now()) {
 
 async function agentWallets() {
   const out = [];
+  const within8 = (p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 8000))]);
+  // a pluggable signer that is not the local key (signers/): the account whose funds move (the Privy or Turnkey wallet,
+  // the Safe) and the key that sends for it (the Safe delegate or proposer), one signer per server
+  const signer = activeSigner();
+  if (!['local', 'smart'].includes(signer.name)) {
+    const chain = signer.chains?.[0] ?? execution.chains[0];
+    if (!chain || signerProblem(signer)) return out;
+    try { const s = await within8(signer.getAddress(chain)); if (s) out.push(String(s)); } catch { /* unreachable: not disclosed */ }
+    if (signer.sender) { try { const s = await within8(signer.sender(chain)); if (s) out.push(String(s)); } catch { /* idem */ } }
+    return [...new Set(out.map((x) => x.toLowerCase()))];
+  }
   const a = loadAccount();
   if (!a) return out;
   if (accountMode === 'smart') {

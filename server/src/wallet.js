@@ -15,11 +15,17 @@ import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
 import { createBundlerClient, createPaymasterClient, toCoinbaseSmartAccount } from 'viem/account-abstraction';
 import { CHAINS } from './data.js';
 import { configErrors } from './config.js';
+import { signerConfig, usesLocalKey } from './signers/config.js';
 
 const env = process.env;
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 export const keyFile = env.LEEWAY_AGENT_KEY_FILE || path.join(os.homedir(), '.leeway-mcp', 'agent-key.json');
-export const accountMode = (env.LEEWAY_ACCOUNT || 'eoa').toLowerCase() === 'smart' ? 'smart' : 'eoa';
+// Pluggable signers (signers/): LEEWAY_SIGNER picks who signs after Leeway's checks. local and smart are this module's
+// two account modes; privy, turnkey, safe-allowance and safe-propose live in signers/. A signer setting that is not valid
+// is a configuration error (the server refuses to start).
+export const signerSettings = signerConfig(env);
+configErrors.push(...signerSettings.errors);
+export const accountMode = signerSettings.name === 'smart' ? 'smart' : 'eoa';
 
 // LEEWAY_EXECUTION: `on` (or true / 1 / yes, unset or empty) or `off` (or false / 0 / no, as an MCP Bundle boolean
 // toggle sends). Any other word (disabled, none, nope…) is a configuration error, and execution stays off.
@@ -60,7 +66,8 @@ export function initWallet() {
 
 export function assertCanExecute(chain) {
   const account = loadAccount();
-  if (!account) throw new Error('no agent wallet configured. Run `npx leeway-mcp init-wallet` (or set LEEWAY_AGENT_KEY), then fund the address with a small amount');
+  // a remote signer (privy, turnkey, a Safe with such a key) needs no key on this machine: signers/index.js checks it
+  if (!account && usesLocalKey(signerSettings)) throw new Error('no agent wallet configured. Run `npx leeway-mcp init-wallet` (or set LEEWAY_AGENT_KEY), then fund the address with a small amount');
   if (!execution.enabled) throw new Error('execution is turned off (LEEWAY_EXECUTION=off)');
   if (!execution.chains.includes(chain)) throw new Error(`execution on ${chain} is not enabled. Enabled: ${execution.chains.join(', ') || 'none'}. Set LEEWAY_EXECUTION_CHAINS to opt in`);
   return account;
@@ -87,6 +94,7 @@ export async function smartAccount(name) {
 
 /** The address the agent acts from on this chain: the smart account in smart mode, else the EOA. */
 export async function agentAddress(name) {
+  if (!['local', 'smart'].includes(signerSettings.name)) return (await import('./signers/index.js')).activeSigner().getAddress(name);
   if (accountMode === 'smart') return (await smartAccount(name)).address;
   return loadAccount()?.address;
 }

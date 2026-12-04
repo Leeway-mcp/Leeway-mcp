@@ -1,0 +1,161 @@
+// Pluggable signers: which component holds the key that signs, after every Leeway check has passed.
+//
+//   LEEWAY_SIGNER=local           the agent key on this machine signs plain transactions (default)
+//   LEEWAY_SIGNER=smart           the agent key owns an ERC-4337 Coinbase Smart Wallet (same as LEEWAY_ACCOUNT=smart)
+//   LEEWAY_SIGNER=privy           a Privy server wallet signs over Privy's REST API (app secret, optional authorization key)
+//   LEEWAY_SIGNER=turnkey         a Turnkey wallet account signs over Turnkey's API (API key stamps)
+//   LEEWAY_SIGNER=safe-allowance  the agent spends from a Safe through the Safe AllowanceModule, within the allowance the
+//                                 Safe owners set; the delegate key is LEEWAY_SAFE_KEY_SIGNER (local, privy or turnkey)
+//   LEEWAY_SIGNER=safe-propose    nothing is executed: Leeway proposes a Safe transaction to the Safe Transaction Service
+//                                 and the Safe owners sign it in their Safe app (the proposer key is LEEWAY_SAFE_KEY_SIGNER)
+//
+// Every setting here is environment-only (configfile.js: a config file cannot pick the signer, point it at another
+// wallet or service, or set a credential; the one exception is moving safe-allowance to safe-propose, which only
+// tightens). This module is pure: it reads the environment it is given and never logs or returns a secret.
+import crypto from 'node:crypto';
+import { CHAINS } from '../data.js';
+
+export const SIGNERS = ['local', 'smart', 'privy', 'turnkey', 'safe-allowance', 'safe-propose'];
+/** Signers that hold a key and can act as the Safe delegate (safe-allowance) or proposer (safe-propose). */
+export const KEY_SIGNERS = ['local', 'privy', 'turnkey'];
+/** Credentials: never logged, never returned, scrubbed from every provider error (signers/http.js). */
+export const SECRET_KEYS = ['LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_SAFE_API_KEY'];
+/** Every signer setting: environment only (configfile.js ENV_ONLY), credentials and identifiers alike. */
+export const SIGNER_ENV_KEYS = [
+  'LEEWAY_SIGNER',
+  'LEEWAY_PRIVY_APP_ID', 'LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_WALLET_ID', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_PRIVY_API_URL', 'LEEWAY_PRIVY_BROADCAST',
+  'LEEWAY_TURNKEY_ORGANIZATION_ID', 'LEEWAY_TURNKEY_API_PUBLIC_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_TURNKEY_SIGN_WITH', 'LEEWAY_TURNKEY_API_URL',
+  'LEEWAY_SAFE_ADDRESS', 'LEEWAY_SAFE_CHAIN', 'LEEWAY_SAFE_ALLOWANCE_MODULE', 'LEEWAY_SAFE_TX_SERVICE_URL', 'LEEWAY_SAFE_API_KEY', 'LEEWAY_SAFE_KEY_SIGNER',
+];
+
+// Safe AllowanceModule deployments per Leeway chain, from safe-global/safe-modules-deployments
+// (src/assets/allowance-module/v0.1.0 and v0.1.1, networkAddresses, read 2026-12-04). Both versions take the same
+// executeAllowanceTransfer(address,address,address,uint96,address,uint96,address,bytes) (selector 0x4515641a), and an
+// empty signature makes msg.sender the delegate (recoverSignature, both tags). The module actually used is the one
+// enabled on the Safe (checked on chain before every spend). Chains without an official deployment (Base Sepolia,
+// Polygon Amoy) need LEEWAY_SAFE_ALLOWANCE_MODULE.
+const AM_011 = '0xAA46724893dedD72658219405185Fb0Fc91e091C';
+const AM_010 = '0xCFbFaC74C26F8647cBDb8c5caf80BB5b32E43134';
+const AM_010_ALT = '0x1Fb403834C911eB98d56E74F5182b0d64C3b3b4D'; // v0.1.0 on Polygon and Avalanche
+export const ALLOWANCE_MODULES = Object.freeze({
+  ethereum: [AM_010], base: [AM_011, AM_010], arbitrum: [AM_011], optimism: [AM_011], polygon: [AM_011, AM_010_ALT],
+  bsc: [AM_010], avalanche: [AM_010_ALT], robinhood: [AM_011], sepolia: [AM_010],
+});
+// Safe Transaction Service, hosted by Safe: https://api.safe.global/tx-service/<EIP-3770 short name>/api, Bearer API key
+// required (@safe-global/api-kit 5.0.4, src/utils/config.ts and SafeApiKit constructor). Polygon Amoy is not hosted.
+export const TX_SERVICE_SHORT_NAMES = Object.freeze({
+  ethereum: 'eth', base: 'base', arbitrum: 'arb1', optimism: 'oeth', polygon: 'pol', bsc: 'bnb', avalanche: 'avax',
+  robinhood: 'robinhood', 'base-sepolia': 'basesep', sepolia: 'sep',
+});
+export const SAFE_HOSTED_SERVICE = 'https://api.safe.global/tx-service';
+
+const ADDR = /^0x[0-9a-fA-F]{40}$/;
+const str = (v) => String(v ?? '').trim();
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+
+/** A provider base URL: https (or http on loopback, for local mocks), no credentials, no query; trailing slash removed. */
+export function serviceUrl(v, name, errors) {
+  let u;
+  try { u = new URL(v); } catch { errors.push(`${name} is not a valid URL`); return null; }
+  if (u.username || u.password) { errors.push(`${name} must not carry credentials in the URL (credentials are separate settings)`); return null; }
+  if (u.search || u.hash) { errors.push(`${name} must not have a query string or fragment`); return null; }
+  if (!(u.protocol === 'https:' || (u.protocol === 'http:' && LOOPBACK.has(u.hostname)))) { errors.push(`${name} must use https (plain http only on loopback)`); return null; }
+  return `${u.origin}${u.pathname}`.replace(/\/+$/, '');
+}
+
+/** Privy authorization key "wallet-auth:<base64 PKCS#8 P-256>" -> KeyObject, or null with an error (the key is never echoed). */
+export function privyAuthKeyObject(v, errors = []) {
+  const s = str(v).replace(/^wallet-auth:/, '');
+  try {
+    const k = crypto.createPrivateKey({ key: Buffer.from(s, 'base64'), format: 'der', type: 'pkcs8' });
+    if (k.asymmetricKeyType !== 'ec' || k.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error('not P-256');
+    return k;
+  } catch { errors.push('LEEWAY_PRIVY_AUTHORIZATION_KEY is not a Privy authorization key (expected wallet-auth:<base64 PKCS#8 P-256 private key>)'); return null; }
+}
+
+/** Turnkey API key pair (hex) -> P-256 KeyObject, checked against the compressed public key; null with an error otherwise. */
+export function turnkeyKeyObject(pubHex, privHex, errors = []) {
+  const pub = str(pubHex).toLowerCase(), priv = str(privHex).toLowerCase().replace(/^0x/, '');
+  if (!/^0[23][0-9a-f]{64}$/.test(pub)) { errors.push('LEEWAY_TURNKEY_API_PUBLIC_KEY must be the compressed P-256 public key (66 hex characters, 02… or 03…)'); return null; }
+  if (!/^[0-9a-f]{64}$/.test(priv)) { errors.push('LEEWAY_TURNKEY_API_PRIVATE_KEY must be the 32-byte P-256 private key in hex'); return null; }
+  try {
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.setPrivateKey(Buffer.from(priv, 'hex'));
+    if (ecdh.getPublicKey('hex', 'compressed') !== pub) { errors.push('LEEWAY_TURNKEY_API_PRIVATE_KEY does not belong to LEEWAY_TURNKEY_API_PUBLIC_KEY'); return null; }
+    const point = ecdh.getPublicKey(null, 'uncompressed');
+    return crypto.createPrivateKey({ key: { kty: 'EC', crv: 'P-256', d: Buffer.from(priv, 'hex').toString('base64url'), x: point.subarray(1, 33).toString('base64url'), y: point.subarray(33, 65).toString('base64url') }, format: 'jwk' });
+  } catch { errors.push('LEEWAY_TURNKEY_API_PRIVATE_KEY is not a valid P-256 private key'); return null; }
+}
+
+function privyConfig(env, errors) {
+  const c = { appId: str(env.LEEWAY_PRIVY_APP_ID), appSecret: str(env.LEEWAY_PRIVY_APP_SECRET), walletId: str(env.LEEWAY_PRIVY_WALLET_ID), authorizationKey: str(env.LEEWAY_PRIVY_AUTHORIZATION_KEY) || null };
+  for (const [k, v] of [['LEEWAY_PRIVY_APP_ID', c.appId], ['LEEWAY_PRIVY_APP_SECRET', c.appSecret], ['LEEWAY_PRIVY_WALLET_ID', c.walletId]]) if (!v) errors.push(`${k} is required for the privy signer`);
+  if (c.walletId && !/^[a-z0-9]{8,64}$/i.test(c.walletId)) errors.push('LEEWAY_PRIVY_WALLET_ID must be the Privy wallet id (letters and digits)');
+  if (c.appId && !/^[a-z0-9_-]{4,64}$/i.test(c.appId)) errors.push('LEEWAY_PRIVY_APP_ID must be the Privy app id');
+  if (c.authorizationKey) privyAuthKeyObject(c.authorizationKey, errors);
+  c.apiUrl = serviceUrl(str(env.LEEWAY_PRIVY_API_URL) || 'https://api.privy.io', 'LEEWAY_PRIVY_API_URL', errors);
+  const b = str(env.LEEWAY_PRIVY_BROADCAST).toLowerCase() || 'leeway';
+  if (!['leeway', 'privy'].includes(b)) errors.push(`LEEWAY_PRIVY_BROADCAST="${env.LEEWAY_PRIVY_BROADCAST}" is invalid: expected leeway (Privy signs, Leeway checks the signed transaction and broadcasts it) or privy (Privy signs and broadcasts)`);
+  c.broadcast = b;
+  return c;
+}
+
+function turnkeyConfig(env, errors) {
+  const c = { organizationId: str(env.LEEWAY_TURNKEY_ORGANIZATION_ID), apiPublicKey: str(env.LEEWAY_TURNKEY_API_PUBLIC_KEY).toLowerCase(), apiPrivateKey: str(env.LEEWAY_TURNKEY_API_PRIVATE_KEY), signWith: str(env.LEEWAY_TURNKEY_SIGN_WITH) };
+  for (const [k, v] of [['LEEWAY_TURNKEY_ORGANIZATION_ID', c.organizationId], ['LEEWAY_TURNKEY_API_PUBLIC_KEY', c.apiPublicKey], ['LEEWAY_TURNKEY_API_PRIVATE_KEY', c.apiPrivateKey], ['LEEWAY_TURNKEY_SIGN_WITH', c.signWith]]) if (!v) errors.push(`${k} is required for the turnkey signer`);
+  if (c.organizationId && !/^[0-9a-f-]{8,64}$/i.test(c.organizationId)) errors.push('LEEWAY_TURNKEY_ORGANIZATION_ID must be the Turnkey organization id (a UUID)');
+  if (c.signWith && !ADDR.test(c.signWith)) errors.push('LEEWAY_TURNKEY_SIGN_WITH must be the 0x address of the Turnkey wallet account that signs');
+  if (c.apiPublicKey && c.apiPrivateKey) turnkeyKeyObject(c.apiPublicKey, c.apiPrivateKey, errors);
+  c.apiUrl = serviceUrl(str(env.LEEWAY_TURNKEY_API_URL) || 'https://api.turnkey.com', 'LEEWAY_TURNKEY_API_URL', errors);
+  return c;
+}
+
+function safeConfig(env, name, errors) {
+  const c = { address: str(env.LEEWAY_SAFE_ADDRESS), chain: str(env.LEEWAY_SAFE_CHAIN).toLowerCase(), apiKey: str(env.LEEWAY_SAFE_API_KEY) || null };
+  if (!ADDR.test(c.address)) errors.push(`LEEWAY_SAFE_ADDRESS is required for the ${name} signer (the 0x address of the Safe)`);
+  if (!CHAINS[c.chain]) errors.push(`LEEWAY_SAFE_CHAIN is required for the ${name} signer: the chain the Safe lives on (one of ${Object.keys(CHAINS).join(', ')})`);
+  c.keySigner = str(env.LEEWAY_SAFE_KEY_SIGNER).toLowerCase() || 'local';
+  if (!KEY_SIGNERS.includes(c.keySigner)) errors.push(`LEEWAY_SAFE_KEY_SIGNER="${env.LEEWAY_SAFE_KEY_SIGNER}" is invalid: expected ${KEY_SIGNERS.join(', ')} (the key that acts as the Safe ${name === 'safe-allowance' ? 'delegate' : 'proposer'})`);
+  if (name === 'safe-allowance') {
+    const m = str(env.LEEWAY_SAFE_ALLOWANCE_MODULE);
+    if (m && !ADDR.test(m)) errors.push('LEEWAY_SAFE_ALLOWANCE_MODULE must be a 0x address');
+    c.modules = m ? [m] : (ALLOWANCE_MODULES[c.chain] ?? []);
+    if (CHAINS[c.chain] && !c.modules.length) errors.push(`no official Safe AllowanceModule deployment is known on ${c.chain}: set LEEWAY_SAFE_ALLOWANCE_MODULE to the module enabled on your Safe`);
+  }
+  if (name === 'safe-propose') {
+    const u = str(env.LEEWAY_SAFE_TX_SERVICE_URL);
+    c.txServiceUrl = u ? serviceUrl(u, 'LEEWAY_SAFE_TX_SERVICE_URL', errors) : TX_SERVICE_SHORT_NAMES[c.chain] ? `${SAFE_HOSTED_SERVICE}/${TX_SERVICE_SHORT_NAMES[c.chain]}/api` : null;
+    if (CHAINS[c.chain] && !c.txServiceUrl && !u) errors.push(`Safe does not host a Transaction Service for ${c.chain}: set LEEWAY_SAFE_TX_SERVICE_URL to your own service (…/api)`);
+    // like @safe-global/api-kit: the hosted service refuses requests without an API key
+    if (c.txServiceUrl && /(^|\.)api\.(safe\.global|5afe\.dev)$/.test(new URL(c.txServiceUrl).hostname) && !c.apiKey) errors.push('LEEWAY_SAFE_API_KEY is required for the hosted Safe Transaction Service (api.safe.global): create one at developer.safe.global');
+  }
+  return c;
+}
+
+/**
+ * The signer configuration this environment selects. Pure: nothing is fetched, nothing secret is logged or returned
+ * in `errors`. @returns {{name: string, errors: string[], privy?: object, turnkey?: object, safe?: object, key?: object}}
+ */
+export function signerConfig(env = process.env) {
+  const errors = [];
+  const raw = str(env.LEEWAY_SIGNER).toLowerCase();
+  const acct = str(env.LEEWAY_ACCOUNT).toLowerCase();
+  let name = raw || (acct === 'smart' ? 'smart' : 'local');
+  if (raw && !SIGNERS.includes(raw)) { errors.push(`LEEWAY_SIGNER="${env.LEEWAY_SIGNER}" is invalid: expected ${SIGNERS.join(', ')}`); name = 'invalid'; }
+  if (raw && raw !== 'smart' && acct === 'smart') errors.push(`LEEWAY_ACCOUNT=smart conflicts with LEEWAY_SIGNER=${raw}: unset LEEWAY_ACCOUNT, or use LEEWAY_SIGNER=smart`);
+  const cfg = { name, errors };
+  if (name === 'privy') cfg.privy = privyConfig(env, errors);
+  if (name === 'turnkey') cfg.turnkey = turnkeyConfig(env, errors);
+  if (name === 'safe-allowance' || name === 'safe-propose') {
+    cfg.safe = safeConfig(env, name, errors);
+    if (cfg.safe.keySigner === 'privy') cfg.privy = privyConfig(env, errors);
+    if (cfg.safe.keySigner === 'turnkey') cfg.turnkey = turnkeyConfig(env, errors);
+  }
+  // 0.8 on-chain limits pull from the owner's wallet into the agent's own account in one batch: local or smart only
+  const ol = str(env.LEEWAY_ONCHAIN_LIMITS).toLowerCase();
+  if (ol && !['off', 'false', '0'].includes(ol) && !['local', 'smart'].includes(name)) errors.push(`LEEWAY_ONCHAIN_LIMITS works with LEEWAY_SIGNER=local or smart only (got ${name})`);
+  return cfg;
+}
+
+/** True when this signer keeps a key on this machine (LEEWAY_AGENT_KEY or the key file). */
+export const usesLocalKey = (cfg) => cfg.name === 'local' || cfg.name === 'smart' || (cfg.safe && cfg.safe.keySigner === 'local');

@@ -164,7 +164,7 @@ function withLock(fn, lock = logFile + '.lock') {
 // write seen is that recent ("unsettled"), the bytes already ingested are compared with their running digest.
 const SETTLE_MS = 2000;
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -223,8 +223,14 @@ function ingest(c, line) {
   if (e?.kind === 'rewind_acknowledged') { c.valid++; c.last = e; return; }
   // a Leeway Verified statement issued (see recordVerifiedIssued): not a spend; the first record of an id stands
   if (e?.kind === 'verified_issued' && typeof e.statement === 'string') { if (!c.verifiedIssued.has(e.statement)) c.verifiedIssued.set(e.statement, { statementHash: String(e.statementHash ?? ''), seq: e.seq, expiresAt: String(e.expiresAt ?? ''), agentId: e.agentId ?? null }); c.valid++; c.last = e; return; }
+  // Safe proposals (signers/safe-propose.js, LEEWAY_SIGNER=safe-propose): proposed is not spent. A proposal is settled
+  // once, by the spend entry that carries its safeTx (the owners executed it) or by safe_settled (it failed, or another
+  // Safe transaction used its nonce)
+  if (e?.kind === 'safe_proposed' && typeof e.safeTxHash === 'string') { c.safeProposed.set(e.safeTxHash, e); c.valid++; c.last = e; return; }
+  if (e?.kind === 'safe_settled' && typeof e.safeTxHash === 'string') { c.safeSettled.add(e.safeTxHash); c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number') return;
   c.valid++; c.last = e;
+  if (typeof e.safeTx?.hash === 'string') c.safeSettled.add(e.safeTx.hash);
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
   c.byDay.get(e.day).push(e);
   if (e.grant) c.byGrant.set(e.grant, round((c.byGrant.get(e.grant) ?? 0) + e.valueUsd));
@@ -323,7 +329,8 @@ function stateNeedingEntries(t = Date.now()) {
 }
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|radar_pause|policy_denied|approval_requested)$/;
+// (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|radar_pause|policy_denied|approval_requested|safe_proposed|safe_settled)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -435,8 +442,8 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
 }
 // `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
 // chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
-function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...cleanMeta(meta), ...agentTag(agentId) });
+function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...cleanMeta(meta), ...agentTag(agentId) });
 }
 /** `{ agentId }` for a known agent id, else nothing (single-agent entries stay as they were). */
 export const agentTag = (id) => (id != null && id !== '' ? { agentId: String(id) } : {});
@@ -1056,7 +1063,7 @@ export function report({ days = 1, now = Date.now(), agent } = {}) {
   return {
     ...(A && { agent: String(agent) }),
     day: l.day, spentUsd: l.spentUsd, remainingUsd: A ? Math.min(Math.max(0, lim.dailyLimitUsd - l.spentUsd), treasuryLeft) : treasuryLeft,
-    entries: l.today.map(({ seq, at, valueUsd, counterparty, memo, grant, session, mandate, rules }) => ({ seq, at, valueUsd, counterparty, memo, grant, ...(session && { session }), ...(mandate && { mandate }), ...(rules?.matched?.length && { rules: rules.matched }) })),
+    entries: l.today.map(({ seq, at, valueUsd, counterparty, memo, grant, session, mandate, rules, safeTx }) => ({ seq, at, valueUsd, counterparty, memo, grant, ...(session && { session }), ...(mandate && { mandate }), ...(rules?.matched?.length && { rules: rules.matched }), ...(safeTx?.hash && { safe_tx: safeTx.hash }) })),
     counterparties,
     lastHour: { ...l.lastHour, maxTransactions: lim.maxTxPerHour, maxMicroPayments: lim.maxMicroPerHour },
     history,
@@ -1606,6 +1613,74 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, usd: Number(valueUsd) || 0, who: p.counterparty, ...(p.agent && { agent: p.agent }), at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
     return { claim: claim.id, mandate: r.mandate, policy: layered };
+  });
+}
+
+/* ---------------- Safe proposals (LEEWAY_SIGNER=safe-propose) ---------------- */
+// A proposal is a request to the Safe owners, not a spend: it is recorded as safe_proposed (its simulated value in `usd`,
+// never `valueUsd`, so it counts against no limit) and becomes a spend only when the Safe executes it (settleSafeProposal,
+// from signers/safe-propose.js reconcile). Each proposal settles at most once, under the ledger lock, so two processes
+// reconciling at the same time cannot record it twice.
+const SAFE_TX_RE = /^0x[0-9a-f]{64}$/;
+const cleanText = (r) => String(r).replace(CTRL_RE, ' ').slice(0, 160);
+/** Records a Safe transaction proposed to the Safe Transaction Service (not a spend). */
+export function recordSafeProposal({ safeTxHash, safe, chain, nonce, usd, counterparty = '', decision, reasons = [], action = null, meta, agent = null, now = Date.now() }) {
+  const h = String(safeTxHash).toLowerCase();
+  if (!SAFE_TX_RE.test(h)) throw new Error('safeTxHash must be 0x followed by 64 hex characters');
+  const act = normAction(action);
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'safe_proposed', safeTxHash: h, safe: String(safe).toLowerCase(), chain: /^[a-z0-9-]{1,32}$/.test(String(chain)) ? String(chain) : '', nonce: Number(nonce), usd: round(Number(usd) || 0), counterparty: normCounterparty(counterparty) || '', decision: ['allow', 'needs_approval'].includes(decision) ? decision : 'needs_approval', reasons: reasons.slice(0, 3).map(cleanText), ...(Object.keys(act).length && { action: act }), ...cleanMeta(meta), ...agentTag(agent) });
+  });
+}
+/** Proposals not settled yet (optionally for one Safe and chain), oldest first. */
+export function openSafeProposals({ safe, chain } = {}) {
+  const c = readLog();
+  return [...c.safeProposed.values()].filter((p) => !c.safeSettled.has(p.safeTxHash) && (!safe || p.safe === String(safe).toLowerCase()) && (!chain || p.chain === chain));
+}
+/** How many proposals were recorded in the window of `ms` ending at `now` (the hourly transaction limit counts them). */
+export function recentSafeProposals(ms = HOUR_MS, now = Date.now()) {
+  const t = new Date(now).getTime();
+  return [...readLog().safeProposed.values()].filter((p) => { const at = Date.parse(p.at); return at > t - ms && at <= t; }).length;
+}
+/**
+ * Settles a proposal once: outcome 'executed' appends the spend (the proposal's simulated value, counterparty, action and
+ * agent, with `safeTx`), 'failed' or 'replaced' a safe_settled entry. Returns the entry, or null when the proposal is
+ * unknown or already settled.
+ *
+ * An executed proposal is a spend of the agent that proposed it, counted against the daily budget of the day it is dated
+ * (owner decision): it is dated by `executedAt`, the block time of the Safe's ExecutionSuccess for it (`block`: that
+ * block's number), when that time could be read and is plausible: not before the proposal was recorded (allowing
+ * SAFE_SKEW_MS of clock skew) and not after `now` (same skew). Otherwise it is dated by the record time. The memo says
+ * which, and `safeTx.dated` is 'block' or 'record'. A lying RPC can therefore move a spend at most back to the time it was
+ * proposed, never to an earlier day.
+ */
+const SAFE_SKEW_MS = 10 * 60_000;
+export function settleSafeProposal(safeTxHash, { outcome, txHash = null, executedAt = null, block = null, now = Date.now() } = {}) {
+  const h = String(safeTxHash).toLowerCase();
+  if (!['executed', 'failed', 'replaced'].includes(outcome)) throw new Error(`unknown proposal outcome ${outcome}`);
+  const tx = txHash && SAFE_TX_RE.test(String(txHash).toLowerCase()) ? String(txHash).toLowerCase() : null;
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const c = sync();
+    const p = c.safeProposed.get(h);
+    if (!p || c.safeSettled.has(h)) return null;
+    const rec = new Date(now).getTime();
+    if (outcome === 'executed') {
+      const bt = executedAt == null || executedAt === '' ? NaN : Number(executedAt);
+      const blockNo = Number.isSafeInteger(Number(block)) && Number(block) >= 0 ? Number(block) : null;
+      const proposed = Date.parse(p.at);
+      let dated = 'record', note;
+      if (!Number.isFinite(bt)) note = 'dated by the record time: the ExecutionSuccess block time was not readable';
+      else if (Number.isFinite(proposed) && bt < proposed - SAFE_SKEW_MS) note = `dated by the record time: the block time read (${new Date(bt).toISOString()}) is before the proposal`;
+      else if (bt > rec + SAFE_SKEW_MS) note = `dated by the record time: the block time read (${new Date(bt).toISOString()}) is in the future`;
+      else { dated = 'block'; note = `dated by the ExecutionSuccess block time${blockNo != null ? ` (block ${blockNo})` : ''}`; }
+      const at = new Date(dated === 'block' ? bt : rec).toISOString();
+      return append({ at, valueUsd: Number(p.usd) || 0, counterparty: p.counterparty || '', memo: `safe tx ${tx ?? '(hash unknown)'} on ${p.chain} (proposal ${h.slice(0, 10)}…, executed by the Safe owners; ${note})`, action: p.action, safeTx: { hash: h, ...(tx && { tx }), nonce: p.nonce, safe: p.safe, dated, ...(dated === 'block' && blockNo != null && { block: blockNo }) }, meta: { tool: p.tool, chain: p.chain, asset: p.asset, method: p.method, to: p.to }, agentId: p.agentId ?? null });
+    }
+    const at = new Date(rec).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'safe_settled', safeTxHash: h, outcome, ...(tx && { tx }), ...agentTag(p.agentId) });
   });
 }
 

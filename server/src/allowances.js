@@ -4,7 +4,7 @@
 import { encodeFunctionData } from 'viem';
 import { tokenMeta, formatUnits, parseUnits, unsupported } from './onchain.js';
 import { executeTx } from './execute.js';
-import { assertCanExecute, agentAddress } from './wallet.js';
+import { signerFor, assertSignerReady } from './signers/index.js';
 
 export const UNLIMITED = 2n ** 255n;
 const MAX_ROWS = 100;
@@ -153,8 +153,9 @@ export async function listAllowances(ctx, { chain, owner, pairs = [] }) {
 
 /** revoke_allowance: approve(spender, 0) from the agent wallet, through the send_transaction gate. */
 export async function revokeAllowance(ctx, { chain, token, spender, approvalId }) {
-  assertCanExecute(chain);
-  const owner = await agentAddress(chain);
+  // the account whose allowance is revoked: the agent wallet, or the Safe with a Safe signer (signers/)
+  const signer = assertSignerReady(signerFor(ctx), chain);
+  const owner = await signer.getAddress(chain);
   const [before, meta] = await Promise.all([
     readAllowance(ctx, chain, token, owner, spender),
     tokenMeta(ctx, chain, token).catch(() => ({ symbol: '???', decimals: 18 })),

@@ -24,6 +24,9 @@
 //     token, password, address, secret file, bind host and port is env-only (CHANNEL_ENV_ONLY, even in a trusted
 //     file: where approval requests and their links go, and who can mint a link, is the owner's call); the decision
 //     link lifetime (LEEWAY_DECISION_LINK_TTL_MIN) can only be lowered
+//   - pluggable signers (signers/config.js): LEEWAY_SIGNER, the Privy / Turnkey wallet and credentials, the Safe, its
+//     module and Transaction Service and the Safe API key are env-only (even in a trusted file). The one move a file may
+//     make is LEEWAY_SIGNER safe-allowance -> safe-propose (same Safe, the owners then sign every spend): it only tightens
 //   - everything else (Telegram, tokens, bind host, state and key paths, bundler URLs, unknown keys) is ignored and
 //     reported by `doctor`
 // A TRUSTED file may also widen and set those keys (env still wins). Trusted means, on POSIX only: owned
@@ -41,6 +44,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { normCounterparty, counterpartyEntryError, parseContractAllowlist, formatAllowEntry } from './config.js';
+import { SIGNER_ENV_KEYS } from './signers/config.js';
 // LEEWAY_QUORUM rule syntax, defined here because this module merges the config file before any other module reads the
 // environment; team.js parses the rules with the same expression: key=N[@role][ via:key]
 export const QUORUM_RULE_RE = /^(default|authority|over:(\d+(?:\.\d+)?)|agent:([a-z0-9][a-z0-9_-]{0,31})|kind:([a-z0-9_-]{1,32}))\s*=\s*(\d{1,2})(?:@([a-z0-9][a-z0-9_-]{0,31}))?(?:\s+via:(key))?$/;
@@ -65,6 +69,9 @@ const FORBIDDEN = {
   LEEWAY_OWNER_PUBKEY: 'the owner key pin is a trust anchor: set it in the MCP client config env',
   LEEWAY_OWNER_KEY_FILE: 'the owner key file is a trust anchor: set it in the MCP client config env',
 };
+// Pluggable signers: which signer, which wallet / Safe / service, and every credential. A config file pointing the signer
+// at another wallet, Safe or service, or holding a provider secret, is ignored (and reported by doctor).
+const SIGNER_ENV_ONLY = 'signer settings and credentials are env-only: set them in the MCP client config env (never in config.env)';
 // Environment only, even in a trusted file: ignored (and reported by doctor). Multi-agent mode (agents.js): the agent
 // registry, its path and the stdio agent's identity come from the environment
 // only. Not even a trusted file sets them, so the file can neither add an agent nor point at another registry; it
@@ -83,6 +90,7 @@ export const ENV_ONLY = {
   // team approvals (team.js): who may approve is a trust anchor, like the agent registry
   LEEWAY_APPROVERS: 'the approver registry is env-only: a config file cannot add approvers',
   LEEWAY_APPROVERS_FILE: 'the approver registry path is env-only: a config file cannot point at another registry',
+  ...Object.fromEntries(SIGNER_ENV_KEYS.filter((k) => k !== 'LEEWAY_SIGNER').map((k) => [k, SIGNER_ENV_ONLY])),
 };
 export const KEY_GROUPS = [
   ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
@@ -201,6 +209,11 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SMTP_HOST', 'LEEWAY_SMTP_PORT', 'LEEWAY_SMTP_SECURITY', 'LEEWAY_SMTP_USER', 'LEEWAY_SMTP_PASS', 'LEEWAY_EMAIL_FROM', 'LEEWAY_EMAIL_TO',
   'LEEWAY_DECISION_BASE_URL', 'LEEWAY_DECISION_SECRET_FILE', 'LEEWAY_DECISION_PORT', 'LEEWAY_DECISION_HOST', 'LEEWAY_DECISION_LINK_TTL_MIN',
   'LEEWAY_WEBHOOK_ALLOW_LOOPBACK', 'LEEWAY_AGENT_UID',
+  // pluggable signers (signers/config.js SIGNER_ENV_KEYS): env-only, except LEEWAY_SIGNER safe-allowance -> safe-propose
+  'LEEWAY_SIGNER', 'LEEWAY_PRIVY_APP_ID', 'LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_WALLET_ID', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_PRIVY_API_URL',
+  'LEEWAY_PRIVY_BROADCAST', 'LEEWAY_TURNKEY_ORGANIZATION_ID', 'LEEWAY_TURNKEY_API_PUBLIC_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_TURNKEY_SIGN_WITH',
+  'LEEWAY_TURNKEY_API_URL', 'LEEWAY_SAFE_ADDRESS', 'LEEWAY_SAFE_CHAIN', 'LEEWAY_SAFE_ALLOWANCE_MODULE', 'LEEWAY_SAFE_TX_SERVICE_URL', 'LEEWAY_SAFE_API_KEY',
+  'LEEWAY_SAFE_KEY_SIGNER',
 ]);
 // Levenshtein distance, for "did you mean" on an unknown key
 function distance(a, b) {
@@ -283,6 +296,15 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
   for (const g of KEY_GROUPS) if (g.some((k) => isSet(env, k))) for (const k of g) if (k in values) { grouped.add(k); st.overridden.push(k); }
   for (const k of keys) {
     if (grouped.has(k)) continue;
+    if (k === 'LEEWAY_SIGNER') {
+      // env-only, trusted file or not, except one tightening move: a Safe spending through its AllowanceModule becomes a
+      // Safe whose owners sign every spend (proposals). Anything else would change whose key or wallet signs.
+      const fv = String(values[k]).trim().toLowerCase(), ev = String(env[k] ?? '').trim().toLowerCase();
+      if (fv === 'safe-propose' && ev === 'safe-allowance') set(k, 'safe-propose', 'tightened');
+      else if (fv === ev) st.overridden.push(k);
+      else ignore(k, 'the signer is env-only: a config file can only move LEEWAY_SIGNER from safe-allowance to safe-propose (the Safe owners then sign every spend)');
+      continue;
+    }
     if (ENV_ONLY[k]) { ignore(k, ENV_ONLY[k]); continue; }
     const fv = String(values[k]).trim();
     const how = isSet(env, k) ? 'tightened' : 'applied';

@@ -136,6 +136,7 @@ In single-agent mode it shows the global limits. `spending_report` is scoped to 
 
 ## Limits of this design
 
+- One signer per server: every agent signs through the server's `LEEWAY_SIGNER` (the local key, a smart account, a Privy or Turnkey wallet, a Safe: [SIGNERS.md](SIGNERS.md)). A registry entry cannot carry signer settings (it is refused); for separate wallets run separate servers.
 - The agents share one wallet. Per-agent budgets are enforced by the server, like every other Leeway limit (see THREAT_MODEL L1). On-chain per-agent limits are a 0.8 topic.
 - Without an owner key, any process running as the server's OS user can edit the registry and add or widen an agent (still within the global limits). Use an owner key and run the server as a separate OS user (THREAT_MODEL L2).
 - An inline registry (`LEEWAY_AGENTS`) is edited in the client or service env; the CLI cannot change it, and disabling an inline agent means removing it from the env.

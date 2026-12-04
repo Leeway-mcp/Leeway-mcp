@@ -42,6 +42,8 @@ const CTRL = /[\u0000-\u001f\u007f\u2028\u2029]/;
 const LIMITS = ['dailyLimitUsd', 'perTxLimitUsd', 'hardCapUsd', 'maxTxPerHour', 'maxMicroPerHour'];
 const KNOWN = new Set(['id', 'name', 'tokenHash', 'profile', 'tools', ...LIMITS, 'allowlist', 'chains', 'disabled', 'createdAt', 'updatedAt', 'proof']);
 export const TOKEN_BYTES = 32;
+// fields that would give one agent its own signer (refused with their own message; every agent signs through the server's one signer)
+const SIGNER_FIELD = /signer|wallet|privy|turnkey|safe/i;
 
 /** SHA-256 (hex) of an agent token: the only form the registry stores. */
 export const hashToken = (t) => crypto.createHash('sha256').update(String(t ?? '')).digest('hex');
@@ -79,7 +81,8 @@ export function parseRegistry(text, where = 'LEEWAY_AGENTS') {
     const bad = (m) => errors.push(`${at}: ${m}`);
     if (!a || typeof a !== 'object' || Array.isArray(a)) return bad('must be an object');
     const n0 = errors.length;
-    for (const k of Object.keys(a)) if (!KNOWN.has(k)) bad(`unknown field "${k}"`);
+    // one signer per server (LEEWAY_SIGNER, docs/SIGNERS.md): an entry cannot name its own signer, wallet, Safe or provider
+    for (const k of Object.keys(a)) if (!KNOWN.has(k)) bad(SIGNER_FIELD.test(k) ? `"${k}": per-agent signer settings are not supported, one signer per server (LEEWAY_SIGNER in the server environment, docs/SIGNERS.md)` : `unknown field "${k}"`);
     if (typeof a.id !== 'string' || !AGENT_ID_RE.test(a.id)) bad('id must be 1-32 characters: a-z, 0-9, "-" or "_", starting with a letter or digit');
     else if (ids.has(a.id)) bad('duplicate id'); else ids.add(a.id);
     if (a.name != null && (typeof a.name !== 'string' || !a.name.trim() || a.name.length > 64 || CTRL.test(a.name))) bad('name must be 1-64 printable characters');
