@@ -114,6 +114,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const v = verifyLedger();
   if (v.ok) ok('ledger', `${v.file} · ${v.entries} entries · chain intact · head ${v.head.slice(0, 12)}…`);
   else bad('ledger', `${v.file} · broken at seq ${v.firstBadSeq}: ${v.error}`, `entry ${v.firstBadSeq} was edited, removed or reordered; restore the file from a backup and never edit it by hand`);
+  // the chain cannot see a truncated or rebuilt file; the head marker (only ever moves forward) can
+  const rw = typeof ledger.ledgerRewind === 'function' ? ledger.ledgerRewind() : { rewound: false };
+  if (rw.rewound) bad('ledger head', rw.detail, 'the ledger was truncated or rebuilt after that entry was written: restore it from a backup; budget sessions cover nothing meanwhile');
   const r = report();
   if (r.spentUsd >= p.dailyLimitUsd) warn('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent: daily limit reached`, 'every further spend needs your approval until 00:00 UTC');
   else ok('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent · ${usd(r.remainingUsd)} left · ${r.lastHour.transactions} spends in the last hour`);

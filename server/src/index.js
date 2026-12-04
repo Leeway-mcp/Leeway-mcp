@@ -98,7 +98,7 @@ switch (cmd) {
     const sub = cmd === 'sessions' ? 'list' : argv[1] || 'list';
     const when = (iso) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
     const line = (s) => `${s.id}  ${s.status.padEnd(8)} ${s.merchants.join(', ')}  $${s.remainingUsd} of $${s.maxUsdTotal} left  (max $${s.maxUsdPerPayment}/payment${s.maxPayments != null ? `, ${s.paymentsLeft} of ${s.maxPayments} payments left` : `, ${s.payments} payments`})  ${s.status === 'ended' ? `ended ${when(s.endedAt ?? s.expiresAt)}` : `expires ${when(s.expiresAt)}`}${s.template ? `  [${s.template}]` : ''}`;
-    const usage = () => `usage: leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> [--merchant <host>...] --hours <h> [--max-payments <n>]\n       leeway-mcp session start --template <name> --merchant <host>   (templates: ${sessionTemplates().map((t) => t.name).join(', ')})\n       leeway-mcp session list | end <id> | templates\nmerchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h`;
+    const usage = () => `usage: leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> [--merchant <host>...] --hours <h> [--max-payments <n>]\n       leeway-mcp session start --template <name> --merchant <host>   (templates: ${sessionTemplates().map((t) => t.name).join(', ')})\n       leeway-mcp session list | end <id> | templates\nmerchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.sessionMaxHours}h`;
     try {
       if (sub === 'list') {
         const items = listSessions();

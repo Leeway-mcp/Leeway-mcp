@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
+import { domainToASCII } from 'node:url';
 import { CHAINS } from './data.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { numEnv, configErrors } from './config.js';
@@ -29,6 +30,14 @@ const budgets = (v) => Object.fromEntries((v ? v.split(',').map((x) => x.trim().
 // Numeric limits are validated (config.js): an invalid value refuses to start the server, and falls back to
 // the most restrictive value (0) for any code that imports this module directly.
 const usd = (name, def) => numEnv(name, def, { min: 0, failClosed: 0 });
+// on/off switch, off when unset; any other value is a configuration error and stays off
+function onOff(name) {
+  const v = String(env[name] ?? '').trim().toLowerCase();
+  if (['', 'off', 'false', '0', 'no'].includes(v)) return false;
+  if (['on', 'true', '1', 'yes'].includes(v)) return true;
+  configErrors.push(`${name}="${env[name]}" is invalid: expected on or off`);
+  return false;
+}
 const dailyLimitUsd = usd('LEEWAY_DAILY_LIMIT_USD', 50);
 export const policy = {
   dailyLimitUsd,
@@ -44,6 +53,11 @@ export const policy = {
   // grants: at most 30 days; an invalid value allows no grant at all
   grantMaxHours: numEnv('LEEWAY_GRANT_MAX_HOURS', 24, { min: 0, max: 720, minExclusive: true, failClosed: 0 }),
   grantMaxUsd: usd('LEEWAY_GRANT_MAX_USD', dailyLimitUsd),
+  // budget sessions (x402): longest session, and a cap on everything spent under sessions per UTC day
+  sessionMaxHours: numEnv('LEEWAY_SESSION_MAX_HOURS', 24, { min: 0, max: 720, minExclusive: true, failClosed: 0 }),
+  sessionDailyCapUsd: usd('LEEWAY_SESSION_DAILY_CAP_USD', dailyLimitUsd),
+  // plain-http sessions on loopback (local development only); off by default
+  sessionHttpLoopback: onOff('LEEWAY_SESSION_HTTP_LOOPBACK'),
 };
 
 // Proof ledger: an append-only JSONL file, one spend per line, each line hash-chained to the one
@@ -84,15 +98,27 @@ function withLock(fn, lock = logFile + '.lock') {
 // or another process), so evaluate() costs O(new lines). A shrunk file, a changed mtime at the same
 // size or a changed last line means the file was rewritten: start over. verifyLedger() always reads it all.
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), ended: new Set(), consumed: new Set() });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), ended: new Set(), consumed: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+// The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
+// verifyLedger() per payment. `mark` is the highest entry this process has seen; when the file is rewritten,
+// the re-read must still contain that entry with the same hash, or the ledger went backwards (truncated or
+// rebuilt). That is remembered for the life of the process (see ledgerRewind).
+let mark = null, rewoundHere = null;
+// session ids this process has seen ended: a running server never revives one, whatever the files say later
+const endedSeen = new Set();
 function ingest(c, line) {
   c.lines++; c.lastLine = line;
   let e = null;
-  try { e = JSON.parse(line); } catch { return; }
+  try { e = JSON.parse(line); } catch { c.chainOk = false; return; }
+  if (c.chainOk) {
+    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e)) c.chainOk = false;
+    else c.prevHash = e.hash;
+  }
+  if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
   // a used owner approval (see markApprovalUsed): not a spend, never counted against limits
   if (e?.kind === 'approval_used' && typeof e.approval === 'string') { c.consumed.add(e.approval); c.valid++; c.last = e; return; }
   // an ended budget session (see endSession): not a spend; the session stays ended whatever sessions.json says
-  if (e?.kind === 'session_ended' && typeof e.session === 'string') { c.ended.add(e.session); c.valid++; c.last = e; return; }
+  if (e?.kind === 'session_ended' && typeof e.session === 'string') { c.ended.add(e.session); endedSeen.add(e.session); c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number') return;
   c.valid++; c.last = e;
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
@@ -110,6 +136,7 @@ function sync() {
       const moved = st.size < cache.size || (st.size === cache.size && st.mtimeMs !== cache.mtimeMs);
       if (moved || !readAt(fd, cache.size - tail.length, tail.length).equals(tail)) cache = null;
     }
+    const fresh = !cache;
     cache ??= emptyCache();
     if (st.size > cache.size) {
       const buf = readAt(fd, cache.size, st.size - cache.size);
@@ -119,6 +146,11 @@ function sync() {
       cache.tail = readAt(fd, Math.max(0, cache.size - 64), Math.min(64, cache.size));
     }
     cache.mtimeMs = st.mtimeMs;
+    // a re-read (the file was rewritten) that lost the highest entry seen so far, or changed it: went backwards
+    if (fresh && mark && !rewoundHere && (cache.lines < mark.seq || cache.hashAtMark !== mark.hash)) {
+      rewoundHere = `the ledger went backwards: entry ${mark.seq} (${String(mark.hash).slice(0, 12)}…) seen by this process is ${cache.lines < mark.seq ? `gone (${cache.lines} entries now)` : 'different now'}`;
+    }
+    if (cache.chainOk && cache.lines && (!mark || cache.lines >= mark.seq)) mark = { seq: cache.lines, hash: cache.prevHash };
     return cache;
   } finally { fs.closeSync(fd); }
 }
@@ -130,8 +162,42 @@ function appendEntry(body) {
   const entry = { seq: (last?.seq ?? 0) + 1, ...body, prev: last?.hash ?? GENESIS };
   entry.hash = hashOf(entry);
   fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
+  // head marker for other processes (doctor): only ever moves forward, so a later rebuild cannot hide
+  let m = null;
+  try { m = JSON.parse(fs.readFileSync(headFile, 'utf8')); } catch { /* none yet */ }
+  if (!(m?.seq >= entry.seq)) { try { fs.writeFileSync(headFile, JSON.stringify({ seq: entry.seq, hash: entry.hash, at: entry.at })); } catch { /* best effort */ } }
   sync();
   return entry;
+}
+const headFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.head.json');
+const readMark = () => { try { const m = JSON.parse(fs.readFileSync(headFile, 'utf8')); return Number.isInteger(m?.seq) && typeof m.hash === 'string' ? m : null; } catch { return null; } };
+
+/**
+ * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
+ * marker (ledger.head.json, written on every append and never moved back) names an entry the ledger no longer
+ * has. The hash chain alone cannot see a truncated or rebuilt file. An agent that can write the state files can
+ * also rewrite the marker, so this flags a rewind; it does not prove there was none. Used by doctor and
+ * list_sessions; while it holds, no budget session covers anything in this process.
+ * @returns {{rewound: boolean, detail?: string}}
+ */
+export function ledgerRewind() {
+  const c = readLog();
+  if (rewoundHere) return { rewound: true, detail: rewoundHere };
+  const m = readMark();
+  if (!m) return { rewound: false };
+  if (c.lines < m.seq) return { rewound: true, detail: `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)` };
+  let e = null;
+  try { e = JSON.parse(readLines()[m.seq - 1]); } catch { /* reported below */ }
+  return e?.hash === m.hash ? { rewound: false } : { rewound: true, detail: `entry ${m.seq} of the ledger is not the one written earlier (ledger.head.json names ${m.hash.slice(0, 12)}…)` };
+}
+// Cheap check for the payment path: incremental chain state, this process's memory, and the head marker.
+function sessionLedgerOk(c) {
+  if (!c.chainOk || rewoundHere) return false;
+  const m = readMark();
+  if (!m) return true;
+  if (c.lines < m.seq) return false;
+  if (c.lines === m.seq) { try { return JSON.parse(c.lastLine).hash === m.hash; } catch { return false; } }
+  return true;
 }
 function append({ at, valueUsd, counterparty, memo, grant, session }) {
   return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }) });
@@ -248,7 +314,9 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
   // payX402 / x402_quote and nowhere else. A session never overrides a deny, never waives a velocity limit
   // or unknown reputation, and must name this exact host (or a wildcard suffix of it).
   const host = typeof x402Host === 'string' ? x402Host : '';
-  if (host && who && normCounterparty(host) === who && decision !== 'deny' && !velocity && !reputationUnavailable && valueUsd > 0) {
+  // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
+  // to a session. A ledger that fails its chain or went backwards stops every session.
+  if (host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && valueUsd > 0 && sessionLedgerOk(c)) {
     const s = matchSession(c, host, valueUsd, now);
     if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} ($${s.remainingUsd.toFixed(2)} of $${s.maxUsdTotal} left, max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, x402Host: host, ...base };
   }
@@ -420,10 +488,10 @@ export function reserveSpend(prior, valueUsd, now = Date.now()) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', now };
-    // a session is used only if `prior` was covered by one, and only while the ledger verifies: deleting
-    // session spends or a session_ended entry from the ledger stops every session instead of freeing budget
-    let p = evaluate({ ...args, x402Host: prior?.session ? prior.x402Host || '' : '' });
-    if (p.session && !verifyLedger().ok) p = evaluate(args);
+    // a session is used only if `prior` was covered by one, and only while the ledger's chain holds and it did
+    // not go backwards (checked incrementally in evaluate, see sessionLedgerOk): editing or deleting session
+    // spends or a session_ended entry stops every session instead of freeing budget
+    const p = evaluate({ ...args, x402Host: prior?.session ? prior.x402Host || '' : '' });
     if (p.decision !== 'allow') return { policy: p };
     const claims = readClaims();
     const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), usd: Number(valueUsd), who: p.counterparty, at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
@@ -503,8 +571,33 @@ const sessionsFile = env.LEEWAY_SESSIONS || path.join(path.dirname(logFile), 'se
 const HOST_RE = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
 const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 const LOOPBACK = (h) => h === 'localhost' || /^127(\.\d{1,3}){3}$/.test(h);
-// Multi-tenant suffixes: anyone can get a subdomain there, so a wildcard on them would cover strangers.
-const SHARED_SUFFIXES = new Set(['vercel.app', 'netlify.app', 'github.io', 'githubusercontent.com', 'pages.dev', 'workers.dev', 'herokuapp.com', 'onrender.com', 'fly.dev', 'railway.app', 'amazonaws.com', 'cloudfront.net', 'azurewebsites.net', 'azureedge.net', 'appspot.com', 'web.app', 'firebaseapp.com', 'ngrok.io', 'ngrok-free.app', 'ngrok.app', 'replit.dev', 'repl.co', 'glitch.me', 'deno.dev', 'surge.sh', 'trycloudflare.com', 'blogspot.com', 'co.uk', 'org.uk', 'com.au', 'co.jp', 'com.br', 'co.in', 'com.cn', 'co.kr', 'com.tr', 'com.mx']);
+// Public Suffix List (ICANN + private sections), vendored and pinned: src/public_suffix_list.dat, refreshed
+// only by scripts/update-psl.mjs. A wildcard on a public suffix, or on a name above one (amazonaws.com sits above
+// s3.amazonaws.com), would cover hosts that belong to strangers. Missing or unreadable list: no wildcard at all.
+const PSL = (() => {
+  const out = { version: null, count: 0, private: false, rules: new Set(), wild: new Set(), except: new Set(), above: new Set() };
+  try {
+    const text = fs.readFileSync(new URL('./public_suffix_list.dat', import.meta.url), 'utf8');
+    for (const raw of text.split('\n')) {
+      const l = raw.trim();
+      if (l === '// ===BEGIN PRIVATE DOMAINS===') out.private = true;
+      if (!l || l.startsWith('//')) continue;
+      const ex = l.startsWith('!'), wc = l.startsWith('*.');
+      const ascii = domainToASCII(l.replace(/^!|^\*\./, ''));
+      if (!ascii) continue;
+      out.count++;
+      if (ex) { out.except.add(ascii); continue; }
+      (wc ? out.wild : out.rules).add(ascii);
+      const labels = ascii.split('.'); // every name above a suffix (and a wildcard rule's own parent)
+      for (let k = wc ? 0 : 1; k < labels.length; k++) out.above.add(labels.slice(k).join('.'));
+    }
+    out.version = /^\/\/ VERSION: (\S+)/m.exec(text)?.[1] ?? null;
+  } catch { /* fail closed below */ }
+  return out;
+})();
+const isPublicSuffix = (h) => !PSL.except.has(h) && (!h.includes('.') || PSL.rules.has(h) || PSL.wild.has(h.slice(h.indexOf('.') + 1)));
+/** Version and size of the vendored Public Suffix List. */
+export const publicSuffixList = () => ({ version: PSL.version, rules: PSL.count, private: PSL.private });
 const SESSION_MAX_MERCHANTS = 20;
 const SESSION_MAX_PAYMENTS = 100000;
 
@@ -519,7 +612,7 @@ export function sessionHostOf(url) {
   try { u = new URL(String(url)); } catch { return null; }
   const h = u.hostname;
   if (u.username || u.password || !HOST_RE.test(h)) return null;
-  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && LOOPBACK(h))) return null;
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && LOOPBACK(h) && policy.sessionHttpLoopback)) return null;
   return u.port ? `${h}:${u.port}` : h;
 }
 
@@ -546,7 +639,8 @@ export function normSessionMerchant(raw) {
     if (u.port || /:\d+$/.test(s)) bad('a wildcard pattern cannot name a port');
     if (IPV4_RE.test(h)) bad('a wildcard cannot cover an IP address');
     if (h.split('.').length < 2 || /^\d+$/.test(h.split('.').at(-1))) bad('a wildcard needs at least two labels after "*."');
-    if (SHARED_SUFFIXES.has(h)) bad(`${h} is a shared hosting or public suffix: anyone can get a subdomain there`);
+    if (!PSL.version || !PSL.private) bad('the public suffix list could not be loaded, so no wildcard is allowed');
+    if (isPublicSuffix(h) || PSL.above.has(h)) bad(`${h} is or sits above a public suffix (Public Suffix List): anyone can get a subdomain there`);
     return `*.${h}`;
   }
   return u.port ? `${h}:${u.port}` : h;
@@ -597,7 +691,7 @@ function writeSessions(sessions) {
 // What the owner signs when starting a session (owner key mode): every field that decides what it covers.
 const sessionPayload = (s) => ({ t: 'leeway-session', v: 1, id: s.id, scope: 'x402', merchants: s.merchants, maxUsdTotal: s.maxUsdTotal, maxUsdPerPayment: s.maxUsdPerPayment, maxPayments: s.maxPayments ?? null, expiresAt: s.expiresAt, createdAt: s.createdAt });
 // a stored session that is not well formed covers nothing (a hand-edited file, a future format)
-const wellFormed = (s) => /^S[0-9A-F]{6}$/.test(s.id) && Array.isArray(s.merchants) && s.merchants.length > 0 && s.merchants.length <= SESSION_MAX_MERCHANTS && s.merchants.every((m) => { try { return normSessionMerchant(m) === m; } catch { return false; } })
+const wellFormed = (s) => /^S[0-9A-F]{16}$/.test(s.id) && Date.parse(s.expiresAt) - Date.parse(s.createdAt) <= policy.sessionMaxHours * HOUR_MS + 1000 && Array.isArray(s.merchants) && s.merchants.length > 0 && s.merchants.length <= SESSION_MAX_MERCHANTS && s.merchants.every((m) => { try { return normSessionMerchant(m) === m; } catch { return false; } })
   && s.maxUsdTotal > 0 && s.maxUsdPerPayment > 0 && s.maxUsdPerPayment <= s.maxUsdTotal && (s.maxPayments == null || (Number.isInteger(s.maxPayments) && s.maxPayments >= 1));
 
 function sessionView(s, c, now, claims = readClaims()) {
@@ -606,7 +700,8 @@ function sessionView(s, c, now, claims = readClaims()) {
   const open = claims.filter((x) => x.session === s.id);
   const remainingUsd = Math.max(0, round(Number(s.maxUsdTotal) - used.usd - open.reduce((a, x) => a + x.usd, 0)));
   const paymentsLeft = s.maxPayments == null ? null : Math.max(0, s.maxPayments - used.n - open.length);
-  const ended = Boolean(s.endedAt) || c.ended.has(s.id);
+  if (s.endedAt || c.ended.has(s.id)) endedSeen.add(s.id);
+  const ended = endedSeen.has(s.id);
   const status = !wellFormed(s) ? 'invalid' : ended ? 'ended' : !(t < Date.parse(s.expiresAt)) ? 'expired'
     : ownerKeyConfigured() && !verifyProof(sessionPayload(s), s.proof) ? 'unsigned'
     : remainingUsd <= 0 || paymentsLeft === 0 ? 'used_up' : 'active';
@@ -615,6 +710,10 @@ function sessionView(s, c, now, claims = readClaims()) {
 }
 function matchSession(c, key, valueUsd, now) {
   const claims = readClaims();
+  // LEEWAY_SESSION_DAILY_CAP_USD: everything spent (or in flight) under any session today, this payment included
+  const day = dayOf(new Date(now).getTime());
+  const today = (c.byDay.get(day) ?? []).filter((e) => e.session).reduce((a, e) => a + e.valueUsd, 0) + claims.filter((x) => x.session).reduce((a, x) => a + x.usd, 0);
+  if (round(today + valueUsd) > policy.sessionDailyCapUsd) return null;
   return readSessions().map((s) => sessionView(s, c, now, claims))
     .filter((s) => s.status === 'active' && s.merchants.some((m) => sessionMerchantMatches(m, key)) && valueUsd <= s.maxUsdPerPayment && s.remainingUsd >= valueUsd && (s.paymentsLeft == null || s.paymentsLeft >= 1))
     .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))[0] ?? null;
@@ -645,10 +744,10 @@ export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxP
   if (total > maxUsd) throw new Error(`session budget $${total} is above LEEWAY_GRANT_MAX_USD ($${maxUsd})`);
   if (!(per > 0 && per <= total)) throw new Error('per-payment cap must be positive and at most the session budget');
   if (!(h > 0)) throw new Error('session duration must be a positive number of hours');
-  if (h > policy.grantMaxHours) throw new Error(`session duration ${h}h is above LEEWAY_GRANT_MAX_HOURS (${policy.grantMaxHours}h)`);
+  if (h > policy.sessionMaxHours) throw new Error(`session duration ${h}h is above LEEWAY_SESSION_MAX_HOURS (${policy.sessionMaxHours}h)`);
   if (n != null && !(Number.isInteger(n) && n >= 1 && n <= SESSION_MAX_PAYMENTS)) throw new Error(`max payments must be a whole number from 1 to ${SESSION_MAX_PAYMENTS}`);
   const t = new Date(now).getTime();
-  const s = { id: 'S' + randomBytes(3).toString('hex').toUpperCase(), scope: 'x402', merchants: pats, maxUsdTotal: round(total), maxUsdPerPayment: round(per), maxPayments: n, expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia), ...(tpl && { template: String(template).trim().toLowerCase() }) };
+  const s = { id: 'S' + randomBytes(8).toString('hex').toUpperCase(), scope: 'x402', merchants: pats, maxUsdTotal: round(total), maxUsdPerPayment: round(per), maxPayments: n, expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia), ...(tpl && { template: String(template).trim().toLowerCase() }) };
   const proof = proofFor(signer, sessionPayload(s));
   if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: sessions must be signed with it (run `leeway-mcp session start ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
   if (proof) s.proof = proof;
@@ -667,7 +766,8 @@ export function endSession(id, by = 'owner', now = Date.now()) {
     const all = readSessions();
     const s = all.find((x) => x.id === key);
     if (!s) throw new Error(`no session with id ${id}`);
-    if (s.endedAt || readLog().ended.has(key)) throw new Error(`session ${key} has already ended`);
+    if (s.endedAt || readLog().ended.has(key) || endedSeen.has(key)) throw new Error(`session ${key} has already ended`);
+    endedSeen.add(key);
     Object.assign(s, { endedAt: new Date(now).toISOString(), endedBy: String(by) });
     writeSessions(all);
     return s;
@@ -689,4 +789,4 @@ export function listSessions({ now = Date.now(), sinceHours = 24 } = {}) {
 }
 
 /** Paths of the state files, for `doctor`. */
-export const stateFiles = { ledgerLog: logFile, grantsFile, sessionsFile };
+export const stateFiles = { ledgerLog: logFile, grantsFile, sessionsFile, ledgerHead: headFile };

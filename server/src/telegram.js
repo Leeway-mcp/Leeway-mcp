@@ -4,7 +4,8 @@
 // Setup: create a bot with @BotFather, send it any message, then set
 //   LEEWAY_TELEGRAM_BOT_TOKEN=<token>  LEEWAY_TELEGRAM_CHAT_ID=<your chat id>
 import { decide, getApproval, setMeta } from './approvals.js';
-import { createGrant, createSession, policy } from './policy.js';
+import { createHash } from 'node:crypto';
+import { createGrant, createSession, normSessionMerchant, policy } from './policy.js';
 import { numEnv } from './config.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
@@ -25,9 +26,11 @@ const SESSION_HOURS = numEnv('LEEWAY_TELEGRAM_SESSION_HOURS', 4, { min: 0, max: 
 /** The session the Telegram button would start for approval `a`, or null when none is offered. */
 export function sessionOffer(a) {
   const price = Number(a?.value_usd);
-  if (a?.kind !== 'x402' || !a.session_host || !(price > 0) || !(SESSION_USD > 0) || !(SESSION_HOURS > 0)) return null;
+  if (a?.kind !== 'x402' || typeof a.session_host !== 'string' || !(price > 0) || !(SESSION_USD > 0) || !(SESSION_HOURS > 0)) return null;
+  // an exact, canonical host only: never a wildcard, whatever the approvals file says
+  try { if (a.session_host.startsWith('*') || normSessionMerchant(a.session_host) !== a.session_host) return null; } catch { return null; }
   const budgetUsd = Math.min(Math.max(SESSION_USD, price), policy.grantMaxUsd, policy.hardCapUsd);
-  const hours = Math.min(SESSION_HOURS, policy.grantMaxHours);
+  const hours = Math.min(SESSION_HOURS, policy.sessionMaxHours);
   if (!(budgetUsd >= price) || !(hours > 0)) return null;
   return { merchant: a.session_host, budgetUsd: Number(budgetUsd.toFixed(6)), perPaymentUsd: price, hours };
 }
@@ -49,12 +52,17 @@ export function approvalText(a) {
   ].filter((l) => l != null).join('\n');
 }
 
+// Binds the session button to the offer the owner saw: callback_data carries a hash of (approval, merchant,
+// budget, cap, hours). The press is refused unless the offer recomputed from the stored approval hashes the same,
+// so editing approvals.json after the message (another host, a higher price) starts no session.
+const offerTag = (id, o) => createHash('sha256').update(JSON.stringify(['leeway-session-offer', String(id), o.merchant, o.budgetUsd, o.perPaymentUsd, o.hours])).digest('hex').slice(0, 16);
+
 /** Approve once (bound to the exact parameters, single use), Approve + 1h grant (only when the request allows one), Approve + start a $X session (x402 only), Deny. */
 export function approvalButtons(a) {
   const offer = sessionOffer(a);
   return [
     [{ text: '✅ Approve once', callback_data: `ap:${a.id}` }, ...(a.grantable ? [{ text: `✅ Approve + ${GRANT_HOURS}h grant`, callback_data: `gr:${a.id}` }] : [])],
-    ...(offer ? [[{ text: `✅ Approve + start a $${offer.budgetUsd} session (${offer.hours}h, ≤$${offer.perPaymentUsd}/call)`, callback_data: `ss:${a.id}` }]] : []),
+    ...(offer ? [[{ text: `✅ Approve + start a $${offer.budgetUsd} session (${offer.hours}h, ≤$${offer.perPaymentUsd}/call)`, callback_data: `ss:${a.id}:${offerTag(a.id, offer)}` }]] : []),
     [{ text: '✕ Deny', callback_data: `dn:${a.id}` }],
   ];
 }
@@ -76,7 +84,7 @@ export async function notifyApproval(a) {
  */
 export function handleCallback(q) {
   if (String(q.message?.chat?.id) !== String(chatId)) return 'Not authorised';
-  const [op, id] = String(q.data).split(':');
+  const [op, id, tag] = String(q.data).split(':');
   if (!['ap', 'gr', 'ss', 'dn'].includes(op) || !id) return 'Nothing to do';
   const by = `telegram:${q.from?.username || q.from?.id}`;
   try {
@@ -85,7 +93,7 @@ export function handleCallback(q) {
       // is recomputed from the stored approval (kind, session host, price), never taken from the button data.
       const req = getApproval(id);
       const offer = sessionOffer(req);
-      if (!offer) return 'No session is offered for this request: use Approve once';
+      if (!offer || !tag || tag !== offerTag(req.id, offer)) return 'No session is offered for this request: use Approve once';
       decide(id, 'approve', by, { signer: 'telegram' });
       try {
         const s = createSession({ merchants: [offer.merchant], budgetUsd: offer.budgetUsd, perPaymentUsd: offer.perPaymentUsd, hours: offer.hours, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });

@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, policy } from './policy.js';
+import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, ledgerRewind, policy } from './policy.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { executeTx, executeSwap, payX402, quoteX402 } from './execute.js';
@@ -190,10 +190,14 @@ export function createServer() {
 
   server.registerTool('list_sessions', {
     title: 'x402 budget sessions',
-    description: 'Budget sessions the owner started for x402 payments: "up to $B in total, at most $P per payment, to these merchant hosts (exact host, host:port, or *.suffix for its subdomains), until T, optionally at most N payments". Lists active sessions and those that ended, expired or ran out in the last 24 hours, with spent and remaining USD, payments made and left, and expiry, plus the templates the owner can start by name. An x402_pay to a covered merchant within the session passes without a new approval (approved_by session:<id>); the session never covers send_transaction, swaps, allowances or contract calls, never overrides a deny and never waives a velocity limit. Read-only: only the owner can start or end a session (CLI or Telegram).',
+    description: 'Budget sessions the owner started for x402 payments: "up to $B in total, at most $P per payment, to these merchant hosts (exact host, host:port, or *.suffix for its subdomains), until T, optionally at most N payments". Lists active sessions and those that ended, expired or ran out in the last 24 hours, with spent and remaining USD, payments made and left, and expiry, plus the templates the owner can start by name. An x402_pay to a covered merchant within the session passes without a new approval (approved_by session:<id>); the session never covers send_transaction, swaps, allowances or contract calls, never overrides a deny and never waives a velocity limit; ledger.rewound is true when the ledger went backwards (then no session covers anything). Read-only: only the owner can start or end a session (CLI or Telegram).',
     inputSchema: {},
     annotations: { readOnlyHint: true },
-  }, safe(() => ({ sessions: listSessions(), templates: sessionTemplates(), limits: { maxHours: policy.grantMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd) } })));
+  }, safe(() => {
+    // a ledger that went backwards (truncated or rebuilt) stops every session; say so instead of looking normal
+    const rw = ledgerRewind();
+    return { sessions: listSessions(), templates: sessionTemplates(), limits: { maxHours: policy.sessionMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd), dailyCapUsd: policy.sessionDailyCapUsd }, ledger: rw.rewound ? { rewound: true, detail: rw.detail, note: 'no session covers anything until the owner checks the ledger and restarts the server' } : { rewound: false } };
+  }));
 
   server.registerTool('verify_ledger', {
     title: 'Verify the spend ledger',

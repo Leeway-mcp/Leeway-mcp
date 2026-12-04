@@ -205,12 +205,29 @@ export async function readPaymentRequired(res) {
   if (body && typeof body === 'object' && Array.isArray(body.accepts)) return { ...body, x402Version: body.x402Version ?? 1 };
   return null;
 }
+/**
+ * Redirects are never followed for x402: the policy (merchant, budget session) is decided on the requested URL,
+ * so a redirect would let another host set the price and pay-to and receive the signed authorization. Requests
+ * are made with redirect 'manual' (first request) or 'error' (paid request), and any 3xx, opaque redirect,
+ * `redirected` response or response from another host than requested is refused here.
+ * @returns {string|null} why the response may not be used
+ */
+export function redirectProblem(url, res) {
+  if ((res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect') return `merchant redirected to ${res.headers?.get?.('location') || '(no Location header)'}; call again with the final URL`;
+  if (res.redirected) return `the response was redirected${res.url ? ` to ${res.url}` : ''}; call again with the final URL`;
+  try {
+    if (res.url && new URL(res.url).host !== new URL(url).host) return `the response came from ${new URL(res.url).host}, not ${new URL(url).host} (redirected); call again with the final URL`;
+  } catch { /* an unparseable response URL: nothing to compare */ }
+  return null;
+}
 const supportedOption = (o) => o?.scheme === 'exact' && X402_NETWORKS[o.network] && lc(o.asset) === USDC[X402_NETWORKS[o.network]];
 const atomicAmount = (o) => o.amount ?? o.maxAmountRequired; // v2: amount, v1: maxAmountRequired
 
 /** x402_quote: request a URL and, if it answers 402, list its payment options and the policy decision. Never pays. */
 export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
-  const res = await fetchImpl(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
+  const res = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(12000) });
+  const moved = redirectProblem(url, res);
+  if (moved) return { url, status: res.status, paywalled: false, error: moved };
   if (res.status !== 402) return { url, status: res.status, paywalled: false };
   const req = await readPaymentRequired(res);
   if (!req) return { url, status: 402, paywalled: true, x402_version: null, options: [], policy: null, error: 'the 402 response carried no readable payment requirements (neither a PAYMENT-REQUIRED header nor a JSON body with accepts)' };
@@ -228,7 +245,9 @@ export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
 
 /** x402_pay: fetch a paywalled URL, pay it in USDC if policy allows, return the content. */
 export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch }) {
-  const first = await fetchImpl(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+  const first = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+  const moved = redirectProblem(url, first);
+  if (moved) return { status: 'blocked', reason: moved };
   if (first.status !== 402) return { status: 'free', http_status: first.status, body: (await first.text()).slice(0, 4000) };
   const req = await readPaymentRequired(first);
   if (!req?.accepts?.length) return { status: 'blocked', reason: '402 response had no payment requirements' };
@@ -283,12 +302,13 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   // that answers "failed" and settles anyway cannot make payments invisible to the limits.
   const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${note}`.trim(), grant: g.grant, session: g.session, claim: g.claim });
   let paid;
-  try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(30000) }); } catch (e) { spent(`authorization sent, no response (valid until ${authorization.validBefore})`); throw e; }
+  try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) { spent(`authorization sent, no response (valid until ${authorization.validBefore})`); throw e; }
   const receipt = unb64(paid.headers.get('payment-response') || paid.headers.get('x-payment-response') || '');
-  const ok = paid.ok && (receipt ? receipt.success !== false : true);
+  const paidMoved = redirectProblem(url, paid); // a fetch that ignored redirect: 'error'
+  const ok = !paidMoved && paid.ok && (receipt ? receipt.success !== false : true);
   spent(ok ? receipt?.transaction || '' : `unconfirmed: HTTP ${paid.status}, authorization valid until ${authorization.validBefore}`);
   return {
-    status: ok ? 'paid' : 'payment_failed', http_status: paid.status, amount_usd: usd, network: chain, pay_to: option.payTo,
+    status: ok ? 'paid' : 'payment_failed', ...(paidMoved && { reason: paidMoved }), http_status: paid.status, amount_usd: usd, network: chain, pay_to: option.payTo,
     receipt, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), content_type: paid.headers.get('content-type'), body: (await paid.text()).slice(0, 4000),
   };
 }

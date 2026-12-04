@@ -27,8 +27,9 @@ Object.assign(process.env, {
   LEEWAY_TELEGRAM_BOT_TOKEN: '123456:test-bot-token', LEEWAY_TELEGRAM_CHAT_ID: '4242', LEEWAY_APPROVAL_WEBHOOK: '',
   LEEWAY_AGENT_KEY: generatePrivateKey(), LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa',
   LEEWAY_SESSION_TEMPLATES: 'weather=0.5/0.01/8/3@api.weather.example',
+  LEEWAY_SESSION_HTTP_LOOPBACK: 'on', // the mock merchant is plain http on 127.0.0.1
 });
-for (const k of ['LEEWAY_GRANT_MAX_HOURS', 'LEEWAY_GRANT_MAX_USD', 'LEEWAY_TELEGRAM_SESSION_USD', 'LEEWAY_TELEGRAM_SESSION_HOURS', 'LEEWAY_CONTRACT_ALLOWLIST']) delete process.env[k];
+for (const k of ['LEEWAY_SESSION_MAX_HOURS', 'LEEWAY_SESSION_DAILY_CAP_USD', 'LEEWAY_GRANT_MAX_HOURS', 'LEEWAY_GRANT_MAX_USD', 'LEEWAY_TELEGRAM_SESSION_USD', 'LEEWAY_TELEGRAM_SESSION_HOURS', 'LEEWAY_CONTRACT_ALLOWLIST']) delete process.env[k];
 
 const realFetch = globalThis.fetch;
 await import('./fixtures/chain-stub.mjs'); // replaces globalThis.fetch: RPC answered locally, everything else blocked
@@ -37,7 +38,7 @@ const P = await import('../src/policy.js');
 const { evaluate, record, reserveSpend, report, verifyLedger, createSession, endSession, listSessions, sessionTemplates, normSessionMerchant, sessionHostOf, sessionMerchantMatches, normCounterparty, policy } = P;
 const { payX402, quoteX402 } = await import('../src/execute.js');
 const { createApproval, getApproval, listApprovals } = await import('../src/approvals.js');
-const { handleCallback, approvalButtons } = await import('../src/telegram.js');
+const { handleCallback, approvalButtons, sessionOffer } = await import('../src/telegram.js');
 const { serveDashboard } = await import('../src/console.js');
 
 let failed = 0;
@@ -90,7 +91,7 @@ check('match: exact host does not cover another port', !sessionMerchantMatches('
 
 /* ================= policy: what a session covers ================= */
 const sA = createSession({ merchants: ['api.example.com', '*.data.example.com'], budgetUsd: 2, perPaymentUsd: 0.05, hours: 4, createdVia: 'test' });
-check('session created: id, scope x402, merchants, caps, expiry', /^S[0-9A-F]{6}$/.test(sA.id) && sA.scope === 'x402' && sA.status === 'active' && sA.maxUsdTotal === 2 && sA.maxUsdPerPayment === 0.05 && sA.merchants.join() === 'api.example.com,*.data.example.com' && fs.existsSync(sessionsFile), sA.id);
+check('session created: id, scope x402, merchants, caps, expiry', /^S[0-9A-F]{16}$/.test(sA.id) && sA.scope === 'x402' && sA.status === 'active' && sA.maxUsdTotal === 2 && sA.maxUsdPerPayment === 0.05 && sA.merchants.join() === 'api.example.com,*.data.example.com' && fs.existsSync(sessionsFile), sA.id);
 const cov = evalUrl('https://api.example.com/q', 0.05);
 check('covered x402 payment is allowed by the session', cov.decision === 'allow' && cov.session === sA.id && /^covered by session S/.test(cov.reasons[0]) && cov.coveredReasons?.length > 0, why(cov));
 check('same spend without the x402 host (policy_check, send_transaction) is not covered', evaluate({ valueUsd: 0.05, merchant: 'api.example.com' }).decision === 'needs_approval' && !evaluate({ valueUsd: 0.05, merchant: 'api.example.com' }).session);
@@ -212,19 +213,21 @@ endAll();
 const tgReq = await pay(cents(0.06));
 const tgA = getApproval(tgReq.approval_id);
 const btns = approvalButtons(tgA).flat();
-const ssBtn = btns.find((b) => b.callback_data === `ss:${tgA.id}`);
+const ssBtn = btns.find((b) => b.callback_data.startsWith(`ss:${tgA.id}:`));
 check('x402 approval offers "Approve + start a $X session"', Boolean(ssBtn) && /Approve \+ start a \$2 session/.test(ssBtn.text), ssBtn?.text);
 const txA = createApproval({ kind: 'tx', params: { n: 1 }, summary: 'transfer', valueUsd: 0.06, reasons: ['x'], counterparty: '0x1111111111111111111111111111111111111111', grantable: true, sessionHost: LOCAL });
 check('no session button (or session) for a transaction approval', !approvalButtons(getApproval(txA.id)).flat().some((b) => b.callback_data.startsWith('ss:')) && /No session is offered/.test(handleCallback({ message: { chat: { id: 4242 } }, data: `ss:${txA.id}`, from: { username: 'owner' } })) && getApproval(txA.id).status === 'pending');
 check('a press from another chat is refused', handleCallback({ message: { chat: { id: 999 } }, data: `ss:${tgA.id}`, from: { username: 'x' } }) === 'Not authorised');
-const note = handleCallback({ message: { chat: { id: 4242 } }, data: `ss:${tgA.id}`, from: { username: 'owner' } });
+check('the session button binds the offer it showed (hash in callback_data)', /^ss:[0-9A-F]{6}:[0-9a-f]{16}$/.test(ssBtn?.callback_data ?? ''), ssBtn?.callback_data);
+check('a session press without the offer hash is refused', /No session is offered/.test(handleCallback({ message: { chat: { id: 4242 } }, data: `ss:${tgA.id}`, from: { username: 'owner' } })) && getApproval(tgA.id).status === 'pending');
+const note = handleCallback({ message: { chat: { id: 4242 } }, data: ssBtn.callback_data, from: { username: 'owner' } });
 const tgS = listSessions().find((x) => x.status === 'active');
 check('the button approves once and starts a session for the exact host', /^✅ Approved \+ session S/.test(note) && getApproval(tgA.id).status === 'approved' && tgS?.merchants.join() === LOCAL && tgS.maxUsdTotal === 2 && tgS.maxUsdPerPayment === 0.06 && tgS.signed_via === 'telegram' && Date.parse(tgS.expiresAt) - Date.now() > 3.9 * HOUR, note);
 const usedOnce = await pay(cents(0.06), { approvalId: tgA.id });
 check('the approved payment itself goes through on the approval', usedOnce.status === 'paid' && usedOnce.approved_by === tgA.id && !usedOnce.session, why(usedOnce));
 const next = await pay(cents(0.06));
 check('the next payment like it is covered by the new session', next.status === 'paid' && next.session === tgS.id, why(next));
-check('pressing it again does nothing', /already/.test(handleCallback({ message: { chat: { id: 4242 } }, data: `ss:${tgA.id}`, from: { username: 'owner' } })) && listSessions().filter((x) => x.status === 'active').length === 1);
+check('pressing it again does nothing', /already/.test(handleCallback({ message: { chat: { id: 4242 } }, data: ssBtn.callback_data, from: { username: 'owner' } })) && listSessions().filter((x) => x.status === 'active').length === 1);
 
 /* ================= templates and limits ================= */
 const names = sessionTemplates().map((t) => t.name);
@@ -235,7 +238,7 @@ const sW = createSession({ template: 'weather' });
 check('an env template can carry its merchants and a payment cap', sW.merchants.join() === 'api.weather.example' && sW.maxPayments === 3 && sW.maxUsdTotal === 0.5);
 check('unknown template is refused', throws(() => createSession({ template: 'nope', merchants: ['a.example'] }), /unknown session template/));
 check('limits: budget above LEEWAY_GRANT_MAX_USD refused', throws(() => createSession({ merchants: ['a.example'], budgetUsd: 51, perPaymentUsd: 1, hours: 1 }), /LEEWAY_GRANT_MAX_USD/));
-check('limits: duration above LEEWAY_GRANT_MAX_HOURS refused', throws(() => createSession({ merchants: ['a.example'], budgetUsd: 1, perPaymentUsd: 0.1, hours: 25 }), /LEEWAY_GRANT_MAX_HOURS/));
+check('limits: duration above LEEWAY_SESSION_MAX_HOURS (24) refused', throws(() => createSession({ merchants: ['a.example'], budgetUsd: 1, perPaymentUsd: 0.1, hours: 25 }), /LEEWAY_SESSION_MAX_HOURS/));
 check('limits: per-payment above the budget refused', throws(() => createSession({ merchants: ['a.example'], budgetUsd: 1, perPaymentUsd: 2, hours: 1 }), /per-payment/));
 check('limits: no merchant refused', throws(() => createSession({ budgetUsd: 1, perPaymentUsd: 0.1, hours: 1 }), /at least one merchant/));
 check('limits: denylisted merchant refused', throws(() => createSession({ merchants: ['bad.example'], budgetUsd: 1, perPaymentUsd: 0.1, hours: 1 }), /denylist/));
@@ -245,7 +248,7 @@ check('an invalid LEEWAY_SESSION_TEMPLATES refuses to start', badTpl.status === 
 /* ================= CLI (no owner key) ================= */
 const cli = (...args) => spawnSync(process.execPath, ['src/index.js', ...args], { env: process.env, encoding: 'utf8', input: '', timeout: 30000 });
 const st = cli('session', 'start', '--budget', '2', '--per-payment', '0.05', '--merchant', 'api.example.com', '--hours', '4');
-const cliId = (/^(S[0-9A-F]{6}) started/.exec(st.stdout) || [])[1];
+const cliId = (/^(S[0-9A-F]{16}) started/.exec(st.stdout) || [])[1];
 check('`session start --budget 2 --per-payment 0.05 --merchant api.example.com --hours 4`', st.status === 0 && Boolean(cliId) && listSessions().find((x) => x.id === cliId)?.createdVia === 'cli', st.stdout.trim() || st.stderr.trim());
 const multi = cli('session', 'start', '--template', 'research', '--merchant', 'a.example.com', '--merchant', '*.b.example.com,c.example.com');
 check('`session start --template research` with several merchants', multi.status === 0 && /a\.example\.com, \*\.b\.example\.com, c\.example\.com/.test(multi.stdout) && /\$5 in total/.test(multi.stdout), multi.stdout.trim() || multi.stderr.trim());
@@ -254,6 +257,86 @@ const en = cli('session', 'end', cliId);
 check('`session end <id>`', en.status === 0 && /ended/.test(en.stdout) && listSessions().find((x) => x.id === cliId)?.status === 'ended', en.stdout.trim());
 check('`session start` without the required options prints usage', cli('session', 'start', '--merchant', 'x.example').status === 1);
 check('`session start` with a bad merchant is refused', /invalid session merchant/.test(cli('session', 'start', '--budget', '1', '--per-payment', '0.1', '--hours', '1', '--merchant', '*.vercel.app').stderr));
+
+/* ================= review fixes (A-H1, A-M1, A-L1, A-L4, A-L5, A-L6) ================= */
+// A-H1: a session merchant that redirects must never make the session pay (or even quote) another host
+let evilHits = 0, evilPaid = 0;
+const evilSrv = http.createServer((req, res) => {
+  evilHits++;
+  if (req.headers['x-payment']) { evilPaid++; res.writeHead(200); return res.end('{}'); }
+  res.writeHead(402, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC_SEPOLIA, payTo: '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', maxAmountRequired: '50000', maxTimeoutSeconds: 60 }] }));
+});
+await new Promise((r) => evilSrv.listen(0, '127.0.0.1', r));
+const evilUrl = `http://localhost:${evilSrv.address().port}/x`;
+const redirSrv = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  if (u.pathname === '/late') {
+    if (req.headers['x-payment']) { res.writeHead(302, { location: evilUrl }); return res.end(); }
+    res.writeHead(402, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC_SEPOLIA, payTo: PAY_TO, maxAmountRequired: '50000', maxTimeoutSeconds: 60 }] }));
+  }
+  res.writeHead(302, { location: u.searchParams.get('to') });
+  res.end();
+});
+await new Promise((r) => redirSrv.listen(0, '127.0.0.1', r));
+const RKEY = `127.0.0.1:${redirSrv.address().port}`;
+const viaRedirect = `http://${RKEY}/r?to=${encodeURIComponent(evilUrl)}`;
+const sRedir = createSession({ merchants: [RKEY], budgetUsd: 1, perPaymentUsd: 0.05, hours: 1 });
+const ledgerLines = () => fs.readFileSync(log, 'utf8').trim().split('\n').length;
+const nLedger = ledgerLines();
+const rr = await payX402(ctx, { url: viaRedirect, fetchImpl: realFetch });
+check('A-H1: a redirect from a session merchant is blocked, never followed', rr.status === 'blocked' && /merchant redirected to http:\/\/localhost/.test(rr.reason ?? '') && /call again with the final URL/.test(rr.reason ?? '') && evilHits === 0 && ledgerLines() === nLedger, why(rr));
+const rq = await quoteX402(ctx, { url: viaRedirect, fetchImpl: realFetch });
+check('A-H1: x402_quote does not follow it either', rq.paywalled === false && /merchant redirected to/.test(rq.error ?? '') && evilHits === 0, JSON.stringify(rq).slice(0, 200));
+const following = (u, o = {}) => realFetch(u, { ...o, redirect: 'follow' }); // a fetch that follows redirects anyway
+const rf = await payX402(ctx, { url: viaRedirect, fetchImpl: following });
+check('A-H1: a response that came from another host than requested is refused', rf.status === 'blocked' && /redirect/.test(rf.reason ?? '') && !rf.approved_by && evilPaid === 0 && ledgerLines() === nLedger, why(rf));
+const late = await payX402(ctx, { url: `http://${RKEY}/late`, fetchImpl: realFetch }).catch((e) => ({ status: 'threw', reason: e.message }));
+check('A-H1: a redirect answering the paid request is not followed', late.status !== 'paid' && evilPaid === 0, why(late));
+endSession(sRedir.id, 'test');
+evilSrv.close(); redirSrv.close();
+
+// A-M1: wildcards on public suffixes (vendored Public Suffix List, ICANN + private sections)
+for (const pat of ['*.s3.amazonaws.com', '*.amazonaws.com', '*.run.app', '*.r2.dev', '*.co.za', '*.gov.uk', '*.ac.uk', '*.myshopify.com', '*.blogspot.com', '*.cloudfunctions.net', '*.foo.kawasaki.jp', '*.github.io', '*.vercel.app']) {
+  check(`A-M1: wildcard refused on a public suffix (${pat})`, throws(() => normSessionMerchant(pat), /public suffix/), (() => { try { return normSessionMerchant(pat); } catch (e) { return e.message; } })());
+}
+for (const pat of ['*.api.example.com', '*.example.com', '*.bbc.co.uk', '*.city.kawasaki.jp']) {
+  check(`A-M1: wildcard on a registrable domain still allowed (${pat})`, (() => { try { return normSessionMerchant(pat) === pat; } catch { return false; } })());
+}
+const psl = P.publicSuffixList();
+check('A-M1: the vendored list is pinned and parsed', /^\d{4}-\d\d-\d\d/.test(psl.version) && psl.rules > 5000 && psl.private === true, JSON.stringify(psl));
+
+// A-L1: the Telegram session offer is bound to what the owner saw; no wildcard host from Telegram
+const tgReq2 = await pay(cents(0.07));
+const tgA2 = getApproval(tgReq2.approval_id);
+const btn2 = approvalButtons(tgA2).flat().find((b) => b.callback_data.startsWith('ss:'));
+const adb = JSON.parse(fs.readFileSync(process.env.LEEWAY_APPROVALS, 'utf8'));
+adb.items.find((x) => x.id === tgA2.id).sessionHost = '127.0.0.1:1';
+fs.writeFileSync(process.env.LEEWAY_APPROVALS, JSON.stringify(adb));
+const tampNote = handleCallback({ message: { chat: { id: 4242 } }, data: btn2.callback_data, from: { username: 'owner' } });
+check('A-L1: an approval whose session host was edited after the message starts no session', /No session is offered/.test(tampNote) && getApproval(tgA2.id).status === 'pending' && !listSessions().some((x) => x.merchants.includes('127.0.0.1:1')), tampNote);
+check('A-L1: no Telegram session for a wildcard or non-canonical host', sessionOffer({ kind: 'x402', session_host: '*.example.com', value_usd: 0.05 }) === null && sessionOffer({ kind: 'x402', session_host: 'API.example.com', value_usd: 0.05 }) === null && sessionOffer({ kind: 'x402', session_host: 'api.example.com', value_usd: 0.05 }) !== null);
+
+// A-L4: a daily cap on everything spent under sessions
+const capWas = policy.sessionDailyCapUsd;
+check('A-L4: session daily cap defaults to the daily limit', capWas === 50);
+policy.sessionDailyCapUsd = 0;
+const capped = evalUrl(base + cents(0.06), 0.06);
+policy.sessionDailyCapUsd = capWas;
+check('A-L4: above LEEWAY_SESSION_DAILY_CAP_USD no session covers', capped.decision === 'needs_approval' && !capped.session && evalUrl(base + cents(0.06), 0.06).session === tgS.id, why(capped));
+
+// A-L5: micro-payments the policy already allows are not charged to a session
+policy.microAllowanceUsd = 1;
+const micro = evalUrl(base + cents(0.05), 0.05);
+policy.microAllowanceUsd = 0;
+check('A-L5: a payment inside the micro allowance is not charged to the session', micro.decision === 'allow' && !micro.session, why(micro));
+
+// A-L6: plain-http loopback sessions only with LEEWAY_SESSION_HTTP_LOOPBACK
+policy.sessionHttpLoopback = false;
+const httpOff = sessionHostOf(`http://127.0.0.1:${port}/x`), httpsOn = sessionHostOf(`https://127.0.0.1:${port}/x`);
+policy.sessionHttpLoopback = true;
+check('A-L6: plain-http loopback needs LEEWAY_SESSION_HTTP_LOOPBACK=on', httpOff === null && httpsOn === LOCAL && sessionHostOf(`http://127.0.0.1:${port}/x`) === LOCAL);
 
 /* ================= the agent's tools: read-only, no way to create or extend ================= */
 const hashFile = (f) => createHash('sha256').update(fs.existsSync(f) ? fs.readFileSync(f) : '').digest('hex');
@@ -311,14 +394,41 @@ const cliKey = cli('session', 'start', '--budget', '1', '--per-payment', '0.05',
 check('owner key on: `session start` without a terminal is refused, nothing written', cliKey.status === 1 && /terminal/.test(cliKey.stderr) && !fs.readFileSync(sessionsFile, 'utf8').includes('evil2.example'), cliKey.stderr.trim().split('\n').at(-1));
 
 /* ================= ledger tampering stops sessions ================= */
+const canonJ = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonJ(v[k])}`).join(',')}}` : JSON.stringify(v));
 const backup = fs.readFileSync(log, 'utf8');
 const lines = backup.trim().split('\n');
-const i = lines.findIndex((l) => JSON.parse(l).session === tgS.id && JSON.parse(l).valueUsd > 0);
-fs.writeFileSync(log, lines.filter((_, k) => k !== i).join('\n') + '\n'); // drop a session spend to free budget
+const k = lines.findIndex((l) => JSON.parse(l).session === tgS.id && JSON.parse(l).valueUsd > 0);
+lines[k] = lines[k].replace('"valueUsd":0.06', '"valueUsd":0.01'); // same length: an in-place edit, not a rewrite
+fs.writeFileSync(log, lines.join('\n') + '\n');
 const tr = reserveSpend(evalUrl(base + cents(0.06), 0.06), 0.06);
-check('a session spend deleted from the ledger: the session stops (ledger fails verification)', !verifyLedger().ok && !tr.claim && tr.policy?.decision === 'needs_approval', why(tr.policy ?? {}));
+check('A-L3: a session spend edited in the ledger: the session stops (chain checked incrementally)', !verifyLedger().ok && !tr.claim && tr.policy?.decision === 'needs_approval', why(tr.policy ?? {}));
 fs.writeFileSync(log, backup);
-check('ledger restored: verifies again', verifyLedger().ok);
+const back = reserveSpend(evalUrl(base + cents(0.06), 0.06), 0.06);
+check('ledger restored: verifies, the session covers again (an edit is not sticky)', verifyLedger().ok && back.session === tgS.id, why(back.policy ?? {}));
+P.releaseClaim(back.claim);
+
+// A-M2: an agent with a shell ends up rebuilding the chain without the session_ended entry and drops endedAt
+const sRw = createSession({ merchants: ['api.rewind.example'], budgetUsd: 1, perPaymentUsd: 0.05, hours: 1, signer: ownerKey });
+endSession(sRw.id, 'test');
+check('A-M2: no rewind flagged before', P.ledgerRewind().rewound === false);
+let prevH = '0'.repeat(64);
+const rebuilt = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => !(e.kind === 'session_ended' && e.session === sRw.id)).map((e, n) => {
+  const { hash, ...rest } = { ...e, seq: n + 1, prev: prevH };
+  const out = { ...rest, hash: createHash('sha256').update(canonJ(rest)).digest('hex') };
+  prevH = out.hash;
+  return JSON.stringify(out);
+});
+fs.writeFileSync(log, rebuilt.join('\n') + '\n');
+const sdoc = JSON.parse(fs.readFileSync(sessionsFile, 'utf8'));
+delete sdoc.sessions.find((x) => x.id === sRw.id).endedAt;
+fs.writeFileSync(sessionsFile, JSON.stringify(sdoc));
+check('A-M2: the rebuilt chain verifies (it has no external anchor)', verifyLedger().ok);
+check('A-M2: the running server never revives the ended session', listSessions().find((x) => x.id === sRw.id)?.status === 'ended' && evalUrl('https://api.rewind.example/q', 0.05).decision === 'needs_approval');
+check('A-M2: the rewind is flagged in this process', P.ledgerRewind().rewound === true, JSON.stringify(P.ledgerRewind()));
+const fresh = spawnSync(process.execPath, ['--input-type=module', '-e', `const p = await import(${JSON.stringify(pathToFileURL(path.resolve('src/policy.js')).href)}); console.log(JSON.stringify(p.ledgerRewind()));`], { env: process.env, encoding: 'utf8', timeout: 30000 });
+check('A-M2: a fresh process (doctor) flags it from the head marker', /"rewound":true/.test(fresh.stdout), fresh.stdout.trim() || fresh.stderr.trim());
+const docSrc = fs.readFileSync('src/console.js', 'utf8'), toolSrc = fs.readFileSync('src/tools.js', 'utf8');
+check('A-M2: doctor and list_sessions report it', /ledgerRewind\(/.test(docSrc) && /ledgerRewind\(/.test(toolSrc));
 
 merchant.close();
 fs.rmSync(dir, { recursive: true, force: true });
