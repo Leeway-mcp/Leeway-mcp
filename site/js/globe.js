@@ -291,7 +291,7 @@ export function initGlobe(canvas, makeStage, { reduced, isMobile, DPR }) {
       card.dataset.i = i;
       const n = o.data;
       card.innerHTML = `<div class="gc__head"><i></i><b>${n.name}</b><span>${n.country}</span></div>
-        <p class="gc__note">Illustration only: no live gateways yet. A hosted gateway network is a roadmap item (phase 6).</p>`;
+        <p class="gc__note">Illustration only: these nodes and arcs are not live gateways or real traffic.</p>`;
     }
     o.g.localToWorld(tmp.copy(o.top));
     tmp.project(camera);
