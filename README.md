@@ -73,6 +73,10 @@ claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway
 
 **Claude Desktop**: a one-click `leeway.mcpb` bundle (double-click to install, limits and Telegram in a settings form) is coming with the next release. Until then, use the `claude_desktop_config.json` block below with `"command": "npx", "args": ["-y", "leeway-mcp"]`.
 
+## Use with your framework
+
+Runnable examples for the **Vercel AI SDK**, **OpenAI Agents SDK** (JS and Python), **LangChain** (JS and Python) and **Coinbase AgentKit** are in [`integrations/`](integrations/). Each starts `npx -y leeway-mcp@0.7.4` read-only, lists the tools, and runs an agent that calls `policy_check`, `simulate_tx` and `x402_quote` before it acts. The agent cannot approve its own spends: the owner approves in Telegram.
+
 ## Quick start (from source)
 
 ```bash

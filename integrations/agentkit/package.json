@@ -1,0 +1,19 @@
+{
+  "name": "leeway-agentkit-example",
+  "private": true,
+  "type": "module",
+  "description": "Leeway MCP guardrails for a Coinbase AgentKit agent",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "list-tools": "node list-tools.mjs",
+    "agent": "node agent.mjs"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "4.0.129",
+    "@coinbase/agentkit": "0.10.4",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ai": "7.1.0",
+    "viem": "2.38.3",
+    "zod": "3.25.76"
+  }
+}

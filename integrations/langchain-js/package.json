@@ -1,0 +1,18 @@
+{
+  "name": "leeway-langchain-js-example",
+  "private": true,
+  "type": "module",
+  "description": "Leeway MCP guardrails in a LangChain.js agent",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "list-tools": "node list-tools.mjs",
+    "agent": "node agent.mjs"
+  },
+  "dependencies": {
+    "@langchain/core": "1.5.2",
+    "@langchain/langgraph": "1.7.7",
+    "@langchain/mcp-adapters": "2.0.3",
+    "@langchain/openai": "1.8.6",
+    "langchain": "1.6.10"
+  }
+}
