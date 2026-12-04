@@ -55,7 +55,7 @@ The same checks run from the command line, read-only:
 ### How a burn is tied to you: the payment code
 
 `/pay` gives you a random 6-digit code. You burn **exactly** the price plus the code in the 6 decimals after the
-point. For example, with a price of 1000 and code `004217`, you burn `1000.004217` $LEEWAY.
+point. For example, with code `004217` you burn the plan price followed by `.004217` $LEEWAY (price `N` → `N.004217`).
 
 - **Unique.** No two codes that can still be claimed are the same.
 - **Bound to time.** You must burn within 24 hours of getting the code (`payment.codeTtlHours`). You can verify for 7

@@ -200,7 +200,7 @@ Today the server enforces its limits on itself ([threat model](THREAT_MODEL.md),
 |---|---|
 | Scope | The policy engine, the execution gate, the approval paths (all channels and the owner key) and the 0.8 on-chain integration. So far reviewed internally and by independent agents (threat model L13) |
 | Output | The report published in the repository; findings and fixes listed in the changelog |
-| Bug bounty | Break Leeway, paid in $LEEWAY, is next on the [token track](#leeway-token-track); rules, scope and amounts are announced when it opens. Until then, rewards stay discretionary as described in [SECURITY.md](../SECURITY.md) |
+| Bug bounty | Break Leeway, paid in $LEEWAY, is next on the [token track](#leeway-token-track); rules and scope are on [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html), amounts are announced at launch. Until then, rewards stay discretionary as described in [SECURITY.md](../SECURITY.md) |
 
 ### 0.9 · Leeway Firewall: guard the wallet you already have 🧭
 
@@ -253,10 +253,10 @@ Status keys for this section: ✅ live · ⏭ next (being prepared, opens first)
 | Item | What | Status |
 |---|---|---|
 | Live burn ledger | Every transfer to `0x…dEaD`, the total and each transaction, read from the chain at [leeway.icu/#burns](https://leeway.icu/#burns) | ✅ live |
-| "What $LEEWAY does and doesn't" page | One plain page: what the token is used for, what it is not used for, and how to check each claim on chain | ⏭ next |
-| Break Leeway | A bug bounty paid in $LEEWAY for proven ways around Leeway's limits and approvals. Rules, scope and amounts are announced at launch; reports still go privately through [SECURITY.md](../SECURITY.md) | ⏭ next |
-| Treasury run through Leeway | The community treasury spends through Leeway itself: limits in code, human approvals, and a public ledger anyone can verify | ⏭ next |
-| Radar alerts bot | A hosted bot that sends Spend radar alerts, paid by burning $LEEWAY at a price set in dollars. The code stays MIT, so anyone can run their own | 🧭 planned |
+| "What $LEEWAY does and doesn't" page | One plain page: what the token is used for, what it is not used for, and how to check each claim on chain, at [leeway.icu/token.html](https://leeway.icu/token.html) | ✅ live |
+| Break Leeway | A bug bounty paid in $LEEWAY for proven ways around Leeway's limits and approvals. The page with rules and scope is up at [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html) and private reporting through [SECURITY.md](../SECURITY.md) is open; reward amounts are announced at launch | ⏭ next |
+| Treasury run through Leeway | The community treasury spends through Leeway itself: limits in code, human approvals, and a public ledger anyone can verify. [leeway.icu/treasury.html](https://leeway.icu/treasury.html) shows "setup in progress" until the treasury address is published ([docs/TREASURY.md](TREASURY.md)) | ⏭ next |
+| Radar alerts bot | A hosted bot that sends Spend radar alerts, paid by burning $LEEWAY at a price set in dollars. The code stays MIT, so anyone can run their own. Code and tests are in `community/radar-bot` ([docs/RADAR_BOT.md](RADAR_BOT.md)); prices are not set, so it takes no payment yet, and USDC payment is planned | ⏭ next |
 | Hosted betas for holders | Early access to hosted betas (not to code: the code is open to everyone) | 🧭 planned |
 | Holder rewards | Rewards move toward activity-based seasons (bounties, testing, Break Leeway finds) rather than balance alone | 🧭 planned |
 

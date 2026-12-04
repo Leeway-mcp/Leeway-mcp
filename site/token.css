@@ -132,3 +132,5 @@
 @media (prefers-reduced-motion: reduce) {
   .tu-body .reveal { opacity: 1; transform: none; filter: none; transition: none; }
 }
+/* "Planned": later than "coming soon", kept visibly quieter */
+.st--planned { color: var(--muted); border-style: dashed; background: transparent; }
