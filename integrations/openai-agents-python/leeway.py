@@ -4,7 +4,7 @@ import os
 
 from agents.mcp import MCPServerStdio, MCPServerStreamableHttp, create_static_tool_filter
 
-LEEWAY_PACKAGE = "leeway-mcp@0.7.4"
+LEEWAY_PACKAGE = "leeway-mcp@0.7.5"
 
 # Tools that can sign or move funds: only exposed to the agent when LEEWAY_EXECUTION=on.
 # Even then the server simulates, checks policy and parks the action for the owner's approval.
@@ -24,7 +24,7 @@ def leeway_env() -> dict[str, str]:
 
 
 def leeway_server():
-    """stdio by default; Streamable HTTP when LEEWAY_MCP_URL is set (server: `npx leeway-mcp@0.7.4 http`)."""
+    """stdio by default; Streamable HTTP when LEEWAY_MCP_URL is set (server: `npx leeway-mcp@0.7.5 http`)."""
     tool_filter = None if execution_on() else create_static_tool_filter(blocked_tool_names=SIGNING_TOOLS)
     if os.environ.get("LEEWAY_MCP_URL"):
         return MCPServerStreamableHttp(

@@ -4,7 +4,7 @@ Load Leeway's tools into a [LangChain](https://docs.langchain.com/oss/javascript
 
 | File | What it does |
 |---|---|
-| `list-tools.mjs` | Starts `npx -y leeway-mcp@0.7.4` read-only and lists its tools as LangChain tools. No LLM key needed. |
+| `list-tools.mjs` | Starts `npx -y leeway-mcp@0.7.5` read-only and lists its tools as LangChain tools. No LLM key needed. |
 | `agent.mjs` | `createAgent` from `langchain` with the guard instructions. Without `OPENAI_API_KEY` it invokes the guard tools directly. |
 | `leeway.mjs` | Adapter config (stdio or HTTP), the read-only filter and the guard instructions. |
 
@@ -14,7 +14,7 @@ Pinned versions: `@langchain/mcp-adapters` 2.0.3, `langchain` 1.6.10, `@langchai
 
 ```bash
 npm install
-npm run list-tools                 # 25 tools, 21 handed to the agent (signing tools kept back)
+npm run list-tools                 # 26 tools, 22 handed to the agent (signing tools kept back)
 npm run agent                      # no key: runs policy_check directly
 npm run agent -- --simulate        # also dry-runs a Base Sepolia transfer (needs network)
 OPENAI_API_KEY=sk-... npm run agent -- "Can I pay $5 to api.example.com for a dataset?"
@@ -28,7 +28,7 @@ import { createAgent } from 'langchain';
 
 const adapter = new MCPAdapter({
   mcpServers: {
-    leeway: { transport: 'stdio', command: 'npx', args: ['-y', 'leeway-mcp@0.7.4'], env: { LEEWAY_EXECUTION: 'off' } },
+    leeway: { transport: 'stdio', command: 'npx', args: ['-y', 'leeway-mcp@0.7.5'], env: { LEEWAY_EXECUTION: 'off' } },
   },
   prefixToolNameWithServerName: false,
 });
@@ -40,7 +40,7 @@ const agent = createAgent({ model: 'openai:gpt-4.1-mini', tools, systemPrompt: '
 **Remote server (Streamable HTTP).**
 
 ```bash
-LEEWAY_HTTP_TOKEN=<agent token> npx -y leeway-mcp@0.7.4 http --port 3333          # on the Leeway host
+LEEWAY_HTTP_TOKEN=<agent token> npx -y leeway-mcp@0.7.5 http --port 3333          # on the Leeway host
 LEEWAY_MCP_URL=http://127.0.0.1:3333/mcp LEEWAY_HTTP_TOKEN=<agent token> npm run list-tools
 ```
 
@@ -60,7 +60,7 @@ LEEWAY_MCP_URL=http://127.0.0.1:3333/mcp LEEWAY_HTTP_TOKEN=<agent token> npm run
 The agent cannot approve itself, and neither can this app.
 
 1. A signing tool (`send_transaction`, `execute_swap`, `x402_pay`, `revoke_allowance`) always runs simulate, then policy, inside the server.
-2. On `needs_approval` Leeway parks the action and returns `status: "pending_approval"` with an `approval_id`. The owner gets a Telegram message (`LEEWAY_TELEGRAM_BOT_TOKEN` + `LEEWAY_TELEGRAM_CHAT_ID`) with *Approve once*, *Approve + 1h grant* or *Deny*, or runs `npx leeway-mcp@0.7.4 approve <id>` on the Leeway machine.
+2. On `needs_approval` Leeway parks the action and returns `status: "pending_approval"` with an `approval_id`. The owner gets a Telegram message (`LEEWAY_TELEGRAM_BOT_TOKEN` + `LEEWAY_TELEGRAM_CHAT_ID`) with *Approve once*, *Approve + 1h grant* or *Deny*, or runs `npx leeway-mcp@0.7.5 approve <id>` on the Leeway machine.
 3. The approval is bound to a hash of the exact parameters, works once and expires after 15 minutes. The agent checks `approval_status`, then repeats the same call with `approval_id`.
 4. No MCP tool approves or creates grants.
 
@@ -71,5 +71,5 @@ LangChain's `humanInTheLoopMiddleware` can pause a tool call for whoever runs th
 - **Read-only by default.** `LEEWAY_EXECUTION=off`, and the signing tools are filtered out before the agent is built.
 - **The prompt rules are advice; the server is the guard.** Limits, simulation and approvals are enforced in Leeway's code. A model that skips `policy_check` still hits them.
 - **Keys stay out of the model.** The agent wallet key lives in the Leeway process. Only `LEEWAY_*` variables are passed to it, never the OpenAI key.
-- **Same OS user is not isolation.** Set an owner key (`npx leeway-mcp@0.7.4 owner-key init`), and for real funds run Leeway as a separate user or container in HTTP mode. See the [threat model](../../docs/THREAT_MODEL.md).
+- **Same OS user is not isolation.** Set an owner key (`npx leeway-mcp@0.7.5 owner-key init`), and for real funds run Leeway as a separate user or container in HTTP mode. See the [threat model](../../docs/THREAT_MODEL.md).
 - **Testnet first.** Signing is limited to Base Sepolia until the owner opts a mainnet in. Use no real keys or funds while you try this.

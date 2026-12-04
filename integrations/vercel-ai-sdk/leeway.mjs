@@ -2,7 +2,7 @@
 import { createMCPClient } from '@ai-sdk/mcp';
 import { StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio';
 
-export const LEEWAY_PACKAGE = 'leeway-mcp@0.7.4';
+export const LEEWAY_PACKAGE = 'leeway-mcp@0.7.5';
 
 // Tools that can sign or move funds. They are only handed to the model when the
 // owner turned execution on (LEEWAY_EXECUTION=on). Even then the server simulates,
@@ -22,8 +22,8 @@ export function leewayEnv() {
   return env;
 }
 
-// stdio by default (spawns npx -y leeway-mcp@0.7.4); Streamable HTTP when LEEWAY_MCP_URL is set,
-// e.g. http://127.0.0.1:3333/mcp served by `npx leeway-mcp@0.7.4 http` with LEEWAY_HTTP_TOKEN.
+// stdio by default (spawns npx -y leeway-mcp@0.7.5); Streamable HTTP when LEEWAY_MCP_URL is set,
+// e.g. http://127.0.0.1:3333/mcp served by `npx leeway-mcp@0.7.5 http` with LEEWAY_HTTP_TOKEN.
 export function connectLeeway() {
   if (process.env.LEEWAY_MCP_URL) {
     return createMCPClient({
