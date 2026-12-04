@@ -33,7 +33,7 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  *   A tool outside the set is never registered, so the client cannot list or call it.
  */
 export function createServer({ tools = activeTools.tools } = {}) {
-  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.4' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.5' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
   server.registerTool = (name, ...rest) => (visible.has(name) ? register(name, ...rest) : undefined);
