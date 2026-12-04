@@ -124,7 +124,7 @@ $LEEWAY is live on Pons (Robinhood Chain, chain ID 4663, contract `0x5be29ba60b0
 
 ### 0.7.5 · Security release, budget sessions, tool profiles, setup wizard ✅ (on npm, current release)
 
-Faster to set up, cheaper to run for small payments, and harder to misuse. Security release: upgrade recommended for everyone, especially if you allowlist a Safe or smart account; details in the security advisory. Thanks to our internal red team and an independent hands-on review.
+Faster to set up, cheaper to run for small payments, and harder to misuse. Security release: upgrade recommended for everyone, especially if you allowlist a Safe or smart account; details in the security advisory. Thanks to our internal red team and a hands-on review of the release candidate.
 
 | Area | What | Status |
 |---|---|---|
