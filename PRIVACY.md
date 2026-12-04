@@ -56,29 +56,30 @@ The MCP server runs on your own machine (or a server you control) next to your A
 ## 3. Website (leeway.icu)
 This section is about the website only. It does not change anything above: the extension and the MCP server still send nothing to us.
 
-- **Server access logs.** Like most web servers, ours writes a line for each request: a shortened IP address (the last part is removed, for example `203.0.113.0`), the browser's user agent, the page requested, the referring page and the time. We use these logs only to see aggregate traffic, such as how many people visit and which pages they read.
+- **Server access logs.** Like most web servers, ours writes a line for each request: a shortened IP address (the last part is removed, for example `203.0.113.0`), the browser's user agent, the page requested, the referring page and the time. We use these logs only to see aggregate traffic, such as how many people visit and which pages they read. Requests to the analytics and feedback endpoints (`/api/`) are not written to these logs.
 - **Kept for up to 30 days.** Log files are rotated daily and deleted automatically after 30 days. The traffic report built from them is private and holds only aggregate numbers.
 - **No third-party trackers.** The site runs no third-party analytics, advertising or tracking scripts. Its only cookie remembers your cookie choice, and page-view analytics are first-party and opt-in (section 4). Logs stay on our server and are never sold or shared. Fonts are loaded from Google Fonts, which receives your IP address as with any website you visit.
 
 ## 4. Cookies and analytics (website)
 - **The one cookie.** Your choice in the cookie banner is stored in a first-party cookie `leeway_consent` and in local storage: only `analytics` or `necessary`, 180 days, `SameSite=Lax`, never shared. It is strictly necessary and always on. No cookie is used for analytics beyond this banner choice; no third-party cookies.
-- **Analytics only with consent.** Nothing is counted until you press *Accept analytics*; *Decline* means no analytics request is ever sent. After you accept, each page sends one request to our own server (`leeway.icu/api/t/event`), without cookies, carrying the path (no query string), the referrer (only the domain for other sites, the previous page for leeway.icu), the `utm_source` / `utm_medium` / `utm_campaign` fields, the browser language and the screen size rounded to 10 px.
-- **On the server.** Country and network type come from an offline database; only a shortened IP is kept. The daily visitor code uses a secret that changes every day and is never stored. Raw records are kept 90 days, then only daily totals. Legal basis: consent.
+- **Analytics only with consent.** Nothing is counted until you press *Accept analytics*; *Decline* means no analytics request is ever sent. After you accept, each page sends one request to our own server (`leeway.icu/api/t/event`), without cookies, carrying the path (no query string), the site you came from if it was another site (its address without the page; only the domain is stored; moving between leeway.icu pages sends none), the `utm_source` / `utm_medium` / `utm_campaign` fields, the browser language and the screen size rounded to 10 px.
+- **On the server.** Your IP is used to look up the country, network (ASN) and network type in an offline database; only its shortened form is kept (`/24` for IPv4, `/48` for IPv6), and the user agent is not stored. The daily visitor code is derived from the shortened IP and the user agent with a secret that changes every day and is never written to disk. Automated visits (crawlers, headless browsers, hosting networks, no JavaScript) are flagged and left out of the counts. Raw records are kept 90 days, then only daily totals. Legal basis: consent.
 - **Global Privacy Control / Do Not Track** count as a decline: no banner, nothing counted.
 - **Changing your mind.** *Cookie settings* in the footer of every page lets you accept or withdraw at any time, effective immediately. You can also delete the cookie and the site's local storage.
 
 ## 5. Feedback tickets (website)
 The feedback form sends a ticket to our own server only when you press *Send*.
 
-- **What is stored.** The message, the page, the kind, the rating (reviews) and your contact only if you give it.
-- **IP address.** The full IP is kept at most 14 days, for abuse prevention.
-- **How long.** Spam is deleted after 30 days; contact details 180 days after the ticket closes; closed reports after 2 years.
+- **What is stored.** The message, the page, the kind, the rating (reviews), the time (including your device's clock) and your contact only if you give it, plus our status and internal notes. No user agent, no cookies.
+- **IP address.** The full IP is kept at most 14 days, for abuse prevention; the shortened form (`/24` or `/48`) stays with the ticket.
+- **How long.** Spam is deleted after 30 days; contact details 180 days after the ticket is closed (unless you agreed to be credited); closed reports and their notes 2 years after closing.
+- **Notice to the maintainer.** A Telegram message with the ticket number, kind, page, rating, length and whether a contact was left; never your message or contact.
 - **Credit** only with your consent.
-- **Security issues** go via [GitHub private reporting](https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new) or security@leeway.icu, not the form. Never send keys or seed phrases.
+- **Security issues** go via [GitHub private reporting](https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new) or security@leeway.icu, not the form. A *Security* ticket sent anyway is stored as restricted (maintainer only, never exported to a public issue). Never send keys or seed phrases.
 - **Legal basis:** legitimate interest.
 - **Deletion.** Write to support@leeway.icu with the ticket number (`T-xxxxxx`).
 
-**IP lookups** stay offline on our server. Attribution: [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0), plus the Tor Project exit list.
+**IP lookups** stay offline on our server. Attribution: [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0), plus the Tor Project exit list and public lists of hosting networks.
 
 ## 6. Community bot (Telegram)
 If you use the Leeway community bot on Telegram for contests or seasons, it stores:

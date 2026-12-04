@@ -2,27 +2,22 @@
 // analytics in the consent banner (consent.js). Declined, undecided, Global Privacy Control or
 // Do Not Track: nothing is sent, ever.
 // What is sent to {apiBase}/t/event (same origin, see ops-config.js):
-//   path (no query string), ref (the referring page: path for our own pages, origin only for
-//   other sites), utm_source / utm_medium / utm_campaign if the URL carries them, the language
-//   (primary subtag only, e.g. "en") and the screen size rounded to 10 px (e.g. "1440x900").
+//   path (no query string), ref (another site's origin only, never its page; our own pages send
+//   none, and the service keeps the host only), utm_source / utm_medium / utm_campaign if the URL
+//   carries them, the language (primary subtag only, e.g. "en") and the screen size rounded to
+//   10 px (e.g. "1440x900").
 // Sent with fetch keepalive and credentials: 'omit', so not even the consent cookie goes along.
 // The browser adds Origin itself; the backend flags events without Origin or screen as bots.
 // No cookies of its own, no client-side identifiers, no third-party scripts.
 import { getConsent, onConsent, privacySignal } from './consent.js';
 import { apiUrl } from './ops-config.js';
+import { referrerFor } from './ops-rules.js';
 
 let sent = false;
 
 const clip = (s, n = 100) => String(s).slice(0, n);
 
-function referrer() {
-  try {
-    if (!document.referrer) return '';
-    const r = new URL(document.referrer);
-    if (r.origin === location.origin) return clip(r.pathname, 200);
-    return clip(r.origin, 200);
-  } catch { return ''; }
-}
+const referrer = () => referrerFor(document.referrer, location.origin);
 
 const r10 = (n) => Math.max(0, Math.round((Number(n) || 0) / 10) * 10);
 function screenSize() {

@@ -5,7 +5,9 @@
 //   - no third-party analytics / tracking domain or snippet appears anywhere under site/;
 //   - the API base in js/ops-config.js is same-origin (a path, not a URL), and analytics.js
 //     sends nowhere else (no absolute URL) and only after a consent check;
-//   - feedback.html is in the sitemap.
+//   - feedback.html is in the sitemap;
+//   - the retention periods privacy.html promises equal the Leeway Ops constants (community/ops/lib/db.mjs RETENTION,
+//     read as text) and the consent cookie lifetime in js/consent.js.
 // checkSiteOps() returns [name, ok, extra] rows so it can be tested without touching the real files.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +29,26 @@ const before = (html, a, b) => {
   return { ia, ib };
 };
 
-export function checkSiteOps({ pages, texts, opsConfig, analytics, sitemap }) {
+/** RETENTION = Object.freeze({ rawEventsDays: 90, ... }) in community/ops/lib/db.mjs, parsed without importing it. */
+export function parseRetention(src) {
+  const block = /RETENTION\s*=\s*Object\.freeze\(\{([\s\S]*?)\}\)/.exec(String(src || ''))?.[1];
+  if (!block) return null;
+  return Object.fromEntries([...block.matchAll(/(\w+):\s*(\d+)/g)].map((m) => [m[1], Number(m[2])]));
+}
+
+/** The privacy page's retention sentences, each tied to the constant it must equal. */
+export function retentionClaims(r, cookieDays) {
+  return [
+    ['raw pageview records', `Raw records are kept for ${r.rawEventsDays} days`],
+    ['full IP on a ticket', `full IP address is kept for at most ${r.ticketFullIpDays} days`],
+    ['spam tickets', `Spam is deleted after ${r.spamTicketDays} days`],
+    ['contact after closing', `Contact details are deleted ${r.closedTicketContactDays} days after the ticket is closed`],
+    ['closed tickets', `deleted ${r.closedTicketDays % 365 === 0 ? `${r.closedTicketDays / 365} years` : `${r.closedTicketDays} days`} after closing`],
+    ['consent cookie', `lasts ${cookieDays} days`],
+  ];
+}
+
+export function checkSiteOps({ pages, texts, opsConfig, analytics, sitemap, retentionSrc = null, consent = null }) {
   const rows = [];
   const add = (name, ok, extra = '') => rows.push([name, Boolean(ok), extra]);
 
@@ -55,6 +76,17 @@ export function checkSiteOps({ pages, texts, opsConfig, analytics, sitemap }) {
   add('analytics.js: checks consent and privacy signals before sending', /getConsent\(\)/.test(analytics) && /\.analytics\b/.test(analytics) && /privacySignal\(\)/.test(analytics));
   add('analytics.js: loads no other script', !/createElement\(\s*['"]script['"]|import\(\s*['"]https?:/.test(analytics));
   add('sitemap.xml lists feedback.html', /<loc>https:\/\/leeway\.icu\/feedback\.html<\/loc>/.test(sitemap));
+
+  if (retentionSrc !== null) {
+    const r = parseRetention(retentionSrc);
+    const cookieDays = Number(/MAX_AGE_S\s*=\s*(\d+)\s*\*\s*24\s*\*\s*3600/.exec(String(consent || ''))?.[1]);
+    add('Leeway Ops RETENTION and the consent cookie lifetime are readable', r && ['rawEventsDays', 'ticketFullIpDays', 'spamTicketDays', 'closedTicketContactDays', 'closedTicketDays'].every((k) => Number.isFinite(r[k])) && Number.isFinite(cookieDays));
+    if (r && Number.isFinite(cookieDays)) {
+      const privacy = String(pages['privacy.html'] || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+      const missing = retentionClaims(r, cookieDays).filter(([, sentence]) => !privacy.includes(sentence)).map(([what, sentence]) => `${what}: "${sentence}"`);
+      add('privacy.html retention periods equal Leeway Ops RETENTION and the consent cookie lifetime', missing.length === 0, missing.join('; '));
+    }
+  }
   return rows;
 }
 
@@ -74,5 +106,7 @@ export function readSiteOpsFiles(root) {
   };
   walk(site);
   const read = (p) => fs.readFileSync(path.join(site, p), 'utf8');
-  return { pages, texts, opsConfig: read('js/ops-config.js'), analytics: read('js/analytics.js'), sitemap: read('sitemap.xml') };
+  const retentionFile = path.join(root, 'community', 'ops', 'lib', 'db.mjs');
+  return { pages, texts, opsConfig: read('js/ops-config.js'), analytics: read('js/analytics.js'), sitemap: read('sitemap.xml'),
+    retentionSrc: fs.existsSync(retentionFile) ? fs.readFileSync(retentionFile, 'utf8') : null, consent: read('js/consent.js') };
 }

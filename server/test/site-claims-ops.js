@@ -25,6 +25,17 @@ const files = readSiteOpsFiles(root);
 for (const p of ['index.html', 'docs.html', 'token.html', 'treasury.html', 'break-leeway.html', 'bounties.html', 'leaderboard.html', 'metrics.html', 'rewards.html', 'privacy.html', 'sea.html', '404.html', 'feedback.html']) {
   check(`${p} is covered by the check`, p in files.pages);
 }
+check('the retention check runs against community/ops/lib/db.mjs', files.retentionSrc !== null && checkSiteOps(files).some(([n, ok]) => /retention periods/.test(n) && ok));
+const RET = 'export const RETENTION = Object.freeze({\n  rawEventsDays: 90,\n  ticketFullIpDays: 14,\n  spamTicketDays: 30,\n  closedTicketContactDays: 180,\n  closedTicketDays: 730,\n});';
+const CONSENT = 'const MAX_AGE_S = 180 * 24 * 3600;';
+const PRIV = '<p>Raw records are kept for 90 days.</p><p>Your full IP address is kept for at most 14 days.</p><p>Spam is deleted after 30 days. Contact details are deleted 180 days after the ticket is closed, unless. Closed reports are <b>deleted 2 years after closing</b>.</p><p>It lasts 180 days.</p>';
+const withRet = (over = {}) => base({ pages: { 'index.html': GOOD_PAGE, 'privacy.html': GOOD_PAGE + PRIV }, retentionSrc: RET, consent: CONSENT, ...over });
+check('retention: a privacy page matching RETENTION passes', failing(checkSiteOps(withRet())).length === 0, failing(checkSiteOps(withRet())).join('; '));
+check('retention: raw events kept longer in code than promised fails', fails(withRet({ retentionSrc: RET.replace('rawEventsDays: 90', 'rawEventsDays: 120') }), /retention periods/));
+check('retention: full ticket IP kept longer than promised fails', fails(withRet({ retentionSrc: RET.replace('ticketFullIpDays: 14', 'ticketFullIpDays: 30') }), /retention periods/));
+check('retention: closed tickets kept 3 years in code fails against "2 years"', fails(withRet({ retentionSrc: RET.replace('closedTicketDays: 730', 'closedTicketDays: 1095') }), /retention periods/));
+check('retention: a consent cookie longer than promised fails', fails(withRet({ consent: 'const MAX_AGE_S = 365 * 24 * 3600;' }), /retention periods/));
+check('retention: unreadable RETENTION fails', fails(withRet({ retentionSrc: 'nothing here' }), /readable/));
 check('privacy.html has the cookies and tickets sections', /id="cookies"/.test(files.pages['privacy.html']) && /id="tickets"/.test(files.pages['privacy.html']));
 
 // 2. a good synthetic site passes

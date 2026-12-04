@@ -118,7 +118,7 @@
     <h2>3. Website (leeway.icu)</h2>
     <p>This section is about the website only. It does not change anything above: the extension and the MCP server still send nothing to us.</p>
     <ul class="legal-list">
-      <li><b>Server access logs.</b> Like most web servers, ours writes a line for each request: a shortened IP address (the last part is removed, for example <code>203.0.113.0</code>), the browser's user agent, the page requested, the referring page and the time. We use these logs only to see aggregate traffic, such as how many people visit and which pages they read.</li>
+      <li><b>Server access logs.</b> Like most web servers, ours writes a line for each request: a shortened IP address (the last part is removed, for example <code>203.0.113.0</code>), the browser's user agent, the page requested, the referring page and the time. We use these logs only to see aggregate traffic, such as how many people visit and which pages they read. Requests to the analytics and feedback endpoints (<code>/api/</code>) are not written to these logs.</li>
       <li><b>Kept for up to 30 days.</b> Log files are rotated daily and deleted automatically after 30 days. The traffic report built from them is private and holds only aggregate numbers.</li>
       <li><b>No third-party trackers.</b> The site runs no third-party analytics, advertising or tracking scripts. Its only cookie remembers your cookie choice, and page-view analytics are first-party and opt-in (section 4). Logs stay on our server and are never sold or shared.</li>
       <li><b>Public services your browser contacts.</b> Some pages fetch data directly from your browser. These are direct requests from your browser to each service: no Leeway server sees them or their answers. Each service receives your IP address and browser details, as with any website you visit, and handles them under its own privacy policy.</li>
@@ -146,11 +146,11 @@
     <p>Nothing is counted until you press <em>Accept analytics</em> (or tick <em>Analytics</em> in Settings). <em>Decline</em> means no analytics request is ever sent. After you accept, each page you open sends one request to our own server (<code>leeway.icu/api/t/event</code>), without cookies, carrying:</p>
     <ul class="legal-list">
       <li>the page path, without the query string (for example <code>/docs.html</code>);</li>
-      <li>the referrer: only the domain for other sites (for example <code>https://x.com</code>), or the previous page if you came from leeway.icu;</li>
+      <li>the site you came from, if it was another site: its address without the page (for example <code>https://x.com</code>), of which only the domain (<code>x.com</code>) is stored. Moving between leeway.icu pages sends no referrer;</li>
       <li>the <code>utm_source</code>, <code>utm_medium</code> and <code>utm_campaign</code> fields, if the link you followed had them;</li>
       <li>your browser language (for example <code>en</code>) and your screen size rounded to 10 px (for example <code>1440x900</code>).</li>
     </ul>
-    <p>On our server, the country and network type are looked up in an offline database (see <a href="#ip-lookups">IP lookups</a>), and only a shortened IP address is kept. To count daily visitors without following anyone from one day to the next, the server derives a daily visitor code using a secret that changes every day and is never stored. Raw records are kept for 90 days; after that only daily totals remain. <b>Legal basis:</b> your consent.</p>
+    <p>On our server, your IP address is used to look up the country, the network (ASN) and its type (internet provider, hosting or Tor) in an offline database (see <a href="#ip-lookups">IP lookups</a>), and only its shortened form is kept: the network part, for example <code>203.0.113.0/24</code> for IPv4 or the first 48 bits for IPv6. Your browser's user agent is not stored. To count daily visitors without following anyone from one day to the next, the server derives a daily visitor code from the shortened IP and the user agent with a secret that changes every day and is never written to disk. Visits that look automated (crawlers, headless browsers, hosting networks, requests without JavaScript) are flagged and left out of the counts. Raw records are kept for 90 days; after that only daily totals remain. <b>Legal basis:</b> your consent.</p>
     <h3>Global Privacy Control and Do Not Track</h3>
     <p>If your browser sends Global Privacy Control or Do Not Track, we treat it as a decline: the banner is not shown and nothing is counted.</p>
     <h3>Changing your mind</h3>
@@ -159,16 +159,17 @@
     <h2 id="tickets">5. Feedback tickets (website)</h2>
     <p>The feedback form (in the footer of every page and on the <a href="feedback.html">feedback page</a>) sends a ticket to our own server only when you press <em>Send</em>. It does not depend on analytics consent.</p>
     <ul class="legal-list">
-      <li><b>What is stored.</b> Your message, the page you were on, the kind of ticket, the rating if you leave a review, and your contact (an email or a Telegram handle) only if you give it.</li>
-      <li><b>IP address.</b> Your full IP address is kept for at most 14 days, for abuse prevention (rate limits and spam), then deleted.</li>
-      <li><b>How long.</b> Spam is deleted after 30 days. Contact details are deleted 180 days after the ticket is closed. Closed reports are deleted after 2 years.</li>
+      <li><b>What is stored.</b> Your message, the page you were on, the kind of ticket, the rating if you leave a review, the time (including your device's clock, to spot automated submissions), and your contact (an email or a Telegram handle) only if you give it. We add a status and internal notes. Your browser's user agent and cookies are not stored.</li>
+      <li><b>IP address.</b> Your full IP address is kept for at most 14 days, for abuse prevention (rate limits and spam), then deleted; only its shortened form (<code>/24</code> or <code>/48</code>) stays with the ticket.</li>
+      <li><b>How long.</b> Spam is deleted after 30 days. Contact details are deleted 180 days after the ticket is closed, unless you agreed to be credited. Closed reports and our notes on them are deleted 2 years after closing.</li>
+      <li><b>Notice to the maintainer.</b> A new ticket may send the maintainer a Telegram message with its number, kind, page, rating, length and whether a contact was left. Your message and your contact are not included.</li>
       <li><b>Credit.</b> If your report leads to a fix, we credit you publicly only with your consent.</li>
-      <li><b>Security issues</b> go through <a href="https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new" target="_blank" rel="noopener">GitHub private reporting</a> or <a href="mailto:security@leeway.icu">security@leeway.icu</a>, not the form (see the <a href="break-leeway.html">bug bounty</a>). Never put a private key, seed phrase or password in a ticket.</li>
+      <li><b>Security issues</b> go through <a href="https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new" target="_blank" rel="noopener">GitHub private reporting</a> or <a href="mailto:security@leeway.icu">security@leeway.icu</a>, not the form (see the <a href="break-leeway.html">bug bounty</a>). If you pick <em>Security</em> in the form anyway, the ticket is stored as restricted: only the maintainer can open it, it is never exported to a public issue, and the form points you to private reporting. Never put a private key, seed phrase or password in a ticket.</li>
       <li><b>Legal basis:</b> our legitimate interest in answering you, fixing what you report and keeping the form free of abuse.</li>
       <li><b>Deletion.</b> Write to <a href="mailto:support@leeway.icu">support@leeway.icu</a> with your ticket number (it looks like <code>T-xxxxxx</code>).</li>
     </ul>
     <h3 id="ip-lookups">IP lookups and attribution</h3>
-    <p>Country and network lookups for analytics and abuse prevention run offline on our server; IP addresses are never sent to a lookup service. We use <a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a> (licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) and the Tor Project's public list of exit nodes.</p>
+    <p>Country and network lookups for analytics and abuse prevention run offline on our server; IP addresses are never sent to a lookup service. We use <a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a> (licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) the Tor Project's public list of exit nodes and public lists of hosting networks.</p>
 
     <h2>6. Community bot (Telegram)</h2>
     <p>If you use the Leeway community bot on Telegram for contests or seasons, it stores:</p>

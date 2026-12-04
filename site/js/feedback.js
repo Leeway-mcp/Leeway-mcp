@@ -4,19 +4,13 @@
 //   -> {id: "T-xxxxxx"}; 429 when rate-limited. If the API cannot be reached the form says so and
 //   points to support@leeway.icu. Nothing here needs analytics consent: a ticket is something the
 //   visitor chooses to send, and it carries only what they typed plus the page they were on.
+//   Sent without credentials (no cookie), as docs/OPS.md asks. Kinds, length and contact rules come from
+//   ops-rules.js, which a test keeps equal to the service's own validation.
 import { OPS, apiUrl } from './ops-config.js';
+import { MESSAGE_MAX as MAX, MESSAGE_MIN as MIN, TICKET_KINDS, contactOk, messageLength } from './ops-rules.js';
 
-const KINDS = [
-  ['bug', 'Bug'],
-  ['review', 'Review'],
-  ['error', 'Error on the site'],
-  ['question', 'Question'],
-  ['security', 'Security'],
-];
-const MIN = 10;
-const MAX = 4000;
-const EMAIL = /^[^\s@<>"]{1,64}@[^\s@<>"]+\.[^\s@<>"]{2,}$/;
-const TG = /^@?[A-Za-z][A-Za-z0-9_]{4,31}$/;
+const LABELS = { bug: 'Bug', review: 'Review', error: 'Error on the site', question: 'Question', security: 'Security' };
+const KINDS = TICKET_KINDS.map((k) => [k, LABELS[k] || k]);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 let seq = 0;
 
@@ -119,19 +113,18 @@ function mount(container, { inline = false } = {}) {
   form.querySelector('[data-clear-rating]').addEventListener('click', () => form.querySelectorAll('input[name="rating"]').forEach((r) => { r.checked = false; }));
   msg.addEventListener('input', () => {
     form.querySelector('[data-count]').textContent = String(msg.value.length);
-    if (msg.getAttribute('aria-invalid') === 'true' && msg.value.trim().length >= MIN) setErr(msg, '');
+    if (msg.getAttribute('aria-invalid') === 'true' && messageLength(msg.value) >= MIN) setErr(msg, '');
   });
   contact.addEventListener('input', () => { if (contact.getAttribute('aria-invalid') === 'true') setErr(contact, ''); });
   done.querySelector('[data-again]').addEventListener('click', () => { done.hidden = true; form.hidden = false; reset(); msg.focus(); });
 
   const validate = () => {
     let first = null;
-    const m = msg.value.trim();
-    if (m.length < MIN) { setErr(msg, `Please write at least ${MIN} characters.`); first ||= msg; }
-    else if (m.length > MAX) { setErr(msg, `Please keep it under ${MAX} characters.`); first ||= msg; }
+    const n = messageLength(msg.value);
+    if (n < MIN) { setErr(msg, `Please write at least ${MIN} characters.`); first ||= msg; }
+    else if (n > MAX) { setErr(msg, `Please keep it under ${MAX} characters.`); first ||= msg; }
     else setErr(msg, '');
-    const c = contact.value.trim();
-    if (c && !(EMAIL.test(c) || TG.test(c))) { setErr(contact, 'Use an email address or a Telegram handle like @name, or leave it empty.'); first ||= contact; }
+    if (!contactOk(contact.value)) { setErr(contact, 'Use an email address or a Telegram handle like @name, or leave it empty.'); first ||= contact; }
     else setErr(contact, '');
     return first;
   };
@@ -158,7 +151,7 @@ function mount(container, { inline = false } = {}) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), OPS.requestTimeoutMs);
     try {
-      const res = await fetch(apiUrl('tickets'), { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal: ctl.signal, credentials: 'same-origin' });
+      const res = await fetch(apiUrl('tickets'), { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal: ctl.signal, credentials: 'omit' });
       if (res.status === 429) {
         const wait = Number(res.headers.get('Retry-After'));
         const when = Number.isFinite(wait) && wait > 0 ? (wait < 90 ? `in ${Math.ceil(wait)} seconds` : `in about ${Math.ceil(wait / 60)} minutes`) : 'in a few minutes';
