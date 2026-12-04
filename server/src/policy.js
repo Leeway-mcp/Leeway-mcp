@@ -73,6 +73,12 @@ export const policy = {
   sessionDailyCapUsd: usd('LEEWAY_SESSION_DAILY_CAP_USD', dailyLimitUsd),
   // plain-http sessions on loopback (local development only); off by default
   sessionHttpLoopback: onOff('LEEWAY_SESSION_HTTP_LOOPBACK'),
+  // intent mandates (intents.js): longest validity window and the largest total one mandate may cover
+  intentMaxHours: numEnv('LEEWAY_INTENT_MAX_HOURS', 24, { min: 0, max: 720, minExclusive: true, failClosed: 0 }),
+  intentMaxUsd: usd('LEEWAY_INTENT_MAX_USD', dailyLimitUsd),
+  // everything intent mandates cover in one UTC day, all mandates together (spent and in flight); default the daily
+  // limit. Tighten-only in the config file, like LEEWAY_SESSION_DAILY_CAP_USD.
+  intentDailyCapUsd: usd('LEEWAY_INTENT_DAILY_CAP_USD', dailyLimitUsd),
 };
 
 // Policy as code (policyfile.js): LEEWAY_POLICY_FILE, read once at start. An invalid or missing file is a
@@ -124,7 +130,7 @@ function withLock(fn, lock = logFile + '.lock') {
 // write seen is that recent ("unsettled"), the bytes already ingested are compared with their running digest.
 const SETTLE_MS = 2000;
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), ended: new Set(), consumed: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), ended: new Set(), consumed: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
 // verifyLedger() per payment. `mark` is the highest entry this process has seen; when the file is rewritten,
 // the re-read must still contain that entry with the same hash, or the ledger went backwards (truncated or
@@ -132,6 +138,8 @@ const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: create
 let mark = null, rewoundHere = null;
 // session ids this process has seen ended: a running server never revives one, whatever the files say later
 const endedSeen = new Set();
+// intent mandate ids this process has seen ended (mandate_ended in the ledger): never active again in this process
+const mandateEndedSeen = new Set();
 function ingest(c, line) {
   c.lines++; c.lastLine = line;
   let e = null;
@@ -153,12 +161,17 @@ function ingest(c, line) {
   if (e?.kind === 'approval_decided' && typeof e.approval === 'string') { c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
   if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested') { c.valid++; c.last = e; return; }
+  // intent mandates (intents.js): approved (scope hash and validity bound here) and ended; not spends. A spend under a
+  // mandate is a normal spend entry of kind mandate_used carrying the mandate id (counted below)
+  if (e?.kind === 'mandate_created' && typeof e.mandate === 'string') { if (!c.mandateCreated.has(e.mandate)) c.mandateCreated.set(e.mandate, { scopeHash: String(e.scopeHash), validUntil: String(e.validUntil), seq: e.seq }); c.valid++; c.last = e; return; }
+  if (e?.kind === 'mandate_ended' && typeof e.mandate === 'string') { c.mandateEnded.add(e.mandate); mandateEndedSeen.add(e.mandate); c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number') return;
   c.valid++; c.last = e;
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
   c.byDay.get(e.day).push(e);
   if (e.grant) c.byGrant.set(e.grant, round((c.byGrant.get(e.grant) ?? 0) + e.valueUsd));
   if (e.session) { const u = c.bySession.get(e.session) ?? { usd: 0, n: 0 }; c.bySession.set(e.session, { usd: round(u.usd + e.valueUsd), n: u.n + 1 }); }
+  if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0 }; c.byMandate.set(e.mandate, { usd: round(u.usd + e.valueUsd), n: u.n + 1 }); }
 }
 function readAt(fd, pos, len) { const b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, pos); return b; }
 function sync() {
@@ -240,7 +253,10 @@ export function ledgerRewind() {
     // every approval decision is recorded in the ledger too (approval_decided): a decided approval that can still be
     // used, without any ledger entry, means the ledger was emptied (and with it the record that it was used)
     const decided = readDecidedApprovals(t);
-    return decided ? { rewound: true, detail: `approvals.json lists ${decided} approved request(s) still inside their use window, but the ledger is empty and has no head marker` } : { rewound: false };
+    if (decided) return { rewound: true, detail: `approvals.json lists ${decided} approved request(s) still inside their use window, but the ledger is empty and has no head marker` };
+    // every approved intent mandate is recorded in the ledger (mandate_created) before it can cover anything
+    const mandates = readIntentsRaw().filter((i) => i?.status === 'approved' && !i.endedAt && t < Date.parse(i.validUntil)).length;
+    return mandates ? { rewound: true, detail: `intents.json lists ${mandates} approved intent mandate(s), but the ledger is empty and has no head marker` } : { rewound: false };
   }
   if (c.lines < m.seq) return { rewound: true, detail: `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)` };
   let e = null;
@@ -263,8 +279,8 @@ function initHeadMarker() {
   try {
     if (readMark() || fs.existsSync(headFile)) return;
     const lines = readLines();
-    if (!lines.length || readSessions().length) return;
-    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided'; } catch { return true; } })) return;
+    if (!lines.length || readSessions().length || readIntentsRaw().some((i) => i?.status === 'approved')) return;
+    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided' || /^mandate_/.test(String(e?.kind)); } catch { return true; } })) return;
     withLock(() => {
       if (readMark() || fs.existsSync(headFile)) return;
       const v = verifyLedger();
@@ -274,8 +290,8 @@ function initHeadMarker() {
     });
   } catch { /* best effort: without a marker, sessions stay off and doctor says why */ }
 }
-function append({ at, valueUsd, counterparty, memo, grant, session, funding, action, rules, meta }) {
-  return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...cleanMeta(meta) });
+function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...cleanMeta(meta) });
 }
 
 // Spend radar (radar.js) metadata on ledger entries: what kind of action, where, which asset, which contract method,
@@ -538,17 +554,17 @@ function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = fal
   const input = { ...act, counterparty: r.counterparty, parties: [...new Set(parties.map(normCounterparty))].filter(Boolean), valueUsd: Number(valueUsd) || 0, at: t };
   const history = stateAt(readLog(), t).today.map(entryContext);
   const res = applyRules(doc, input, { base: r.decision, history });
-  const info = { sha256: doc.sha256, matched: res.matched.map((m) => m.rule), ...(trace && { trace: res.trace }) };
+  const info = { sha256: doc.sha256, matched: res.matched.map((m) => m.rule), ...(input.parties.length && { parties: input.parties }), ...(trace && { trace: res.trace }) };
   const decision = stricter(r.decision, res.decision); // never looser than the environment policy, whatever applyRules says
   if (rank(decision) === rank(r.decision)) return { ...out, reasons: [...r.reasons, ...res.reasons], policy_file: info };
-  // tightened: the allow reasons (micro-allowance, grant or session coverage) no longer hold; what a grant or session
-  // waived is a reason again
-  const { grant, session, coveredReasons, ...rest } = out;
+  // tightened: the allow reasons (micro-allowance, grant, session or mandate coverage) no longer hold; what a grant,
+  // session or mandate waived is a reason again
+  const { grant, session, mandate, coveredReasons, ...rest } = out;
   const kept = r.decision === 'allow' ? (coveredReasons ?? []) : r.reasons;
   return { ...rest, decision, reasons: [...kept, ...res.reasons], policy_file: info };
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], x402 = false, x402Host = '', sessions = true, now = Date.now() }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], x402 = false, x402Host = '', sessions = true, now = Date.now(), kindsOut = null }) {
   const c = readLog();
   const l = stateAt(c, now);
   const remaining = Math.max(0, policy.dailyLimitUsd - l.spentUsd);
@@ -556,7 +572,9 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const reasons = [];
   let decision = 'allow';
   const deny = (r) => { decision = 'deny'; reasons.push(r); };
-  const ask = (r) => { if (decision !== 'deny') decision = 'needs_approval'; reasons.push(r); };
+  // kindsOut (internal, claimMandate): which kind of rule asked for a human, so an intent mandate waives only the
+  // approval-type ones (owner rule, per-transaction limit, remaining daily budget)
+  const ask = (r, kind) => { if (decision !== 'deny') decision = 'needs_approval'; reasons.push(r); if (kindsOut) kindsOut.push({ kind, reason: r }); };
   let velocity = false; // a velocity limit was hit: no budget session waives it
 
   if (!(valueUsd >= 0)) deny('value must be a non-negative number');
@@ -573,21 +591,21 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
     const microOk = micro && l.spentUsd + valueUsd <= policy.dailyLimitUsd;
     // velocity: a loop of small spends surfaces to a human instead of quietly draining the budget
     // $0 actions count toward the transaction limit only (they are recorded too, see execute.js gate)
-    if (micro && valueUsd > 0 && l.lastHour.microPayments >= policy.maxMicroPerHour) { velocity = true; ask(`more than ${policy.maxMicroPerHour} micro-payments in the last hour`); }
-    if (l.lastHour.transactions >= policy.maxTxPerHour) { velocity = true; ask(`more than ${policy.maxTxPerHour} transactions in the last hour`); }
+    if (micro && valueUsd > 0 && l.lastHour.microPayments >= policy.maxMicroPerHour) { velocity = true; ask(`more than ${policy.maxMicroPerHour} micro-payments in the last hour`, 'velocity'); }
+    if (l.lastHour.transactions >= policy.maxTxPerHour) { velocity = true; ask(`more than ${policy.maxTxPerHour} transactions in the last hour`, 'velocity'); }
     const cap = who ? policy.counterpartyLimits[who] : undefined;
     const spentWho = l.byCounterparty[who] ?? 0;
-    if (cap != null && spentWho + valueUsd > cap) ask(`above daily budget for ${who} ($${spentWho.toFixed(2)} of $${cap})`);
+    if (cap != null && spentWho + valueUsd > cap) ask(`above daily budget for ${who} ($${spentWho.toFixed(2)} of $${cap})`, 'counterparty_budget');
     if (microOk && decision === 'allow' && !reputationUnavailable) {
       reasons.push(valueUsd === 0 ? `moves no priced value (counts toward the limit of ${policy.maxTxPerHour} transactions per hour)` : `within micro-payment allowance ($${policy.microAllowanceUsd})`);
     } else if (!microOk) {
-      if (valueUsd > policy.perTxLimitUsd) ask(`above per-transaction limit of $${policy.perTxLimitUsd}`);
-      if (valueUsd > remaining) ask(`above remaining daily budget ($${remaining.toFixed(2)} of $${policy.dailyLimitUsd})`);
-      if (decision === 'allow' && policy.requireApproval && valueUsd > policy.microAllowanceUsd) ask('owner requires approval for non-micro spends');
+      if (valueUsd > policy.perTxLimitUsd) ask(`above per-transaction limit of $${policy.perTxLimitUsd}`, 'per_tx');
+      if (valueUsd > remaining) ask(`above remaining daily budget ($${remaining.toFixed(2)} of $${policy.dailyLimitUsd})`, 'daily');
+      if (decision === 'allow' && policy.requireApproval && valueUsd > policy.microAllowanceUsd) ask('owner requires approval for non-micro spends', 'owner_rule');
     }
   }
   // reputation that could not be read is unknown, not clean: a human decides, and no grant waives it
-  if (reputationUnavailable) ask('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute');
+  if (reputationUnavailable) ask('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute', 'reputation');
   if (decision === 'allow' && !reasons.length) reasons.push('within all limits');
   const scope = String(grantScope || '').toLowerCase();
   // Budget sessions cover x402 payments only: the executor passes x402Host (sessionHostOf the paid URL) from
@@ -618,19 +636,22 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
  * released under the same ledger lock, so the grant's room is never counted twice or not at all.
  * `funding` (0.8 on-chain limits only) records what was pulled under which spend permission.
  */
-export function record({ valueUsd, counterparty = '', memo, grant, session, claim, funding, policy: decision, meta, now = Date.now() }) {
+export function record({ valueUsd, counterparty = '', memo, grant, session, mandate, claim, funding, policy: decision, meta, now = Date.now() }) {
   // the action context and, with a policy file, the rules that matched (and the file's hash): replay and per-rule
   // daily budgets read them back
   const act = normAction(decision?.action);
   const pf = decision?.policy_file;
   const tags = { ...(Object.keys(act).length && { action: act }), ...(pf && { rules: { sha256: String(pf.sha256).slice(0, 16), matched: [...(pf.matched ?? [])].map(String) } }) };
   const at = new Date(now).toISOString();
+  // a spend is charged to at most one owner permission: a grant, a session or an intent mandate, never two
+  if ([grant, session, mandate].filter(Boolean).length > 1) throw new Error('a spend is charged to one grant, session or mandate, not several');
   return withLock(() => {
     if (!sync().lines) importLegacy();
-    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, funding, ...tags, meta });
+    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta });
     if (claim) dropClaim((x) => x.id === claim);
     else if (grant) dropClaim((x) => x.grant === grant && x.pid === process.pid);
     else if (session) dropClaim((x) => x.session === session && x.pid === process.pid);
+    else if (mandate) dropClaim((x) => x.mandate === mandate && x.pid === process.pid);
     return entry;
   });
 }
@@ -669,7 +690,7 @@ export function report({ days = 1, now = Date.now() } = {}) {
   const counterparties = Object.fromEntries(Object.entries(l.byCounterparty).map(([k, v]) => [k, { spentUsd: v, ...(policy.counterpartyLimits[k] != null && { limitUsd: policy.counterpartyLimits[k] }) }]));
   return {
     day: l.day, spentUsd: l.spentUsd, remainingUsd: Math.max(0, policy.dailyLimitUsd - l.spentUsd),
-    entries: l.today.map(({ seq, at, valueUsd, counterparty, memo, grant, session, rules }) => ({ seq, at, valueUsd, counterparty, memo, grant, ...(session && { session }), ...(rules?.matched?.length && { rules: rules.matched }) })),
+    entries: l.today.map(({ seq, at, valueUsd, counterparty, memo, grant, session, mandate, rules }) => ({ seq, at, valueUsd, counterparty, memo, grant, ...(session && { session }), ...(mandate && { mandate }), ...(rules?.matched?.length && { rules: rules.matched }) })),
     counterparties,
     lastHour: { ...l.lastHour, maxTransactions: policy.maxTxPerHour, maxMicroPayments: policy.maxMicroPerHour },
     history,
@@ -1063,11 +1084,93 @@ export function ledgerEntries({ days = 2, now = Date.now() } = {}) {
  */
 export function readLedgerSpends() {
   const entries = [];
-  for (const l of readLines()) { try { const e = JSON.parse(l); if (e && typeof e.valueUsd === 'number' && !e.kind) entries.push(e); } catch { /* verify reports it */ } }
+  for (const l of readLines()) { try { const e = JSON.parse(l); if (e && typeof e.valueUsd === 'number' && (!e.kind || e.kind === 'mandate_used')) entries.push(e); } catch { /* verify reports it */ } }
   return { entries, verify: verifyLedger() };
 }
 
+/* ---------------- intent mandates: ledger side (the store and the matching live in intents.js) ---------------- */
+// intents.json holds proposed and approved mandates; intents.js owns it. Read here only for rewind detection.
+export const intentsFile = env.LEEWAY_INTENTS || path.join(path.dirname(logFile), 'intents.json');
+function readIntentsRaw() { try { const d = JSON.parse(fs.readFileSync(intentsFile, 'utf8')); return Array.isArray(d.intents) ? d.intents.filter((x) => x && typeof x === 'object') : []; } catch { return []; } }
+// The rules an intent mandate may stand in for: the owner's approval rule, the per-transaction limit and the
+// remaining daily budget. Never: a deny, the hard cap, velocity limits, counterparty budgets, unknown reputation.
+const MANDATE_WAIVABLE = new Set(['owner_rule', 'per_tx', 'daily']);
+
+/**
+ * Records that the owner approved intent mandate `mandate` (kind mandate_created, not a spend), binding its scope hash
+ * and validity. A mandate whose entry is missing, or names another scope hash or end, covers nothing (intents.js).
+ * Refused while the ledger fails verification.
+ */
+export function recordMandateCreated({ mandate, scopeHash, validUntil, now = Date.now() }) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const v = verifyLedger();
+    if (!v.ok) throw new Error(`the spend ledger fails verification (${v.error}, entry ${v.firstBadSeq}): no mandate can be approved until the owner checks ${v.file}`);
+    if (sync().mandateCreated.has(String(mandate))) throw new Error(`mandate ${mandate} is already recorded in the ledger`);
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'mandate_created', mandate: String(mandate), scopeHash: String(scopeHash), validUntil: String(validUntil) });
+  });
+}
+/** Records the end of intent mandate `mandate` (kind mandate_ended). This process never treats it as active again. */
+export function recordMandateEnded(mandate, by = 'owner', now = Date.now()) {
+  mandateEndedSeen.add(String(mandate));
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'mandate_ended', mandate: String(mandate), by: String(by) });
+  });
+}
+// usage of one mandate: ledger spends (mandate_used), open claims, its mandate_created entry, whether it ended
+function mandateUsageIn(c, claims, id) {
+  const u = c.byMandate.get(id) ?? { usd: 0, n: 0 };
+  const open = claims.filter((x) => x.mandate === id);
+  return { spentUsd: u.usd, transactions: u.n, inFlightUsd: round(open.reduce((a, x) => a + x.usd, 0)), inFlight: open.length, created: c.mandateCreated.get(id) ?? null, ended: c.mandateEnded.has(id) || mandateEndedSeen.has(id) };
+}
+/** What the ledger says about intent mandate `id`: spent USD and transactions, open claims, its mandate_created entry, whether it ended. */
+export function mandateUsage(id) { return mandateUsageIn(readLog(), readClaims(), String(id)); }
+/** True while the ledger's chain holds and it did not go backwards: otherwise no mandate covers anything. */
+export const mandateLedgerOk = () => sessionLedgerOk(readLog());
+
+/**
+ * Re-checks a spend an intent mandate may cover and reserves it, right before signing, under the cross-process ledger
+ * lock. Layer 1 (environment limits, without grants and sessions, which were tried first and keep precedence): the
+ * spend must not be denied, and every rule that asks for a human must be one a mandate may waive (MANDATE_WAIVABLE).
+ * `pick(usage)` (intents.js) then chooses the mandate, with `usage(id)` reading spent, in-flight and ledger records
+ * under the same lock, so parallel spends in this or another process cannot overspend a mandate's budget or count.
+ * Everything mandates cover in one UTC day stays within LEEWAY_INTENT_DAILY_CAP_USD. The mandate's decision then goes
+ * through layers 2 and 3 like any other: a policy-file rule or the radar pause that tightens it drops the mandate
+ * coverage (the normal approval flow runs). Each spend is charged to exactly one permission.
+ * @returns {{claim?: string, mandate?: string, policy?: object, refused?: {mandate?: string, why: string}[]}}
+ */
+export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const c = sync();
+    if (!sessionLedgerOk(c)) return { refused: [{ why: 'the ledger fails verification or went backwards: no mandate covers anything until the owner checks it' }] };
+    const kinds = [];
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), now };
+    const p = evaluateEnv({ ...args, kindsOut: kinds });
+    if (p.decision === 'deny') return { refused: [{ why: `policy denies it (${p.reasons.join('; ')}): a mandate never overrides a deny` }], policy: p };
+    const hard = kinds.filter((k) => !MANDATE_WAIVABLE.has(k.kind));
+    if (hard.length) return { refused: [{ why: `a mandate never waives: ${hard.map((k) => k.reason).join('; ')}` }], policy: p };
+    const claims = readClaims();
+    // LEEWAY_INTENT_DAILY_CAP_USD: everything spent (or in flight) under any mandate today, this spend included
+    const day = dayOf(new Date(now).getTime());
+    const today = round((c.byDay.get(day) ?? []).filter((e) => e.kind === 'mandate_used').reduce((a, e) => a + e.valueUsd, 0) + claims.filter((x) => x.mandate).reduce((a, x) => a + x.usd, 0));
+    if (round(today + (Number(valueUsd) || 0)) > policy.intentDailyCapUsd) return { refused: [{ why: `$${Number(valueUsd) || 0} is above what is left today of the daily cap for mandate-covered spending ($${today.toFixed(2)} of $${policy.intentDailyCapUsd}, LEEWAY_INTENT_DAILY_CAP_USD)` }], policy: p };
+    const r = pick((id) => mandateUsageIn(c, claims, String(id)));
+    if (!r?.mandate) return { refused: r?.refused?.length ? r.refused : [{ why: 'no active mandate covers this' }], policy: p };
+    const covered = { ...p, decision: 'allow', reasons: [r.reason], ...(p.decision === 'needs_approval' && { coveredReasons: p.reasons }), mandate: r.mandate };
+    // layers 2 and 3 (tighten only): the policy file and the radar pause apply to the mandate's decision as well
+    const layered = radarLayer(policyLayer(covered, args), args);
+    if (layered.decision !== 'allow') return { refused: [{ mandate: r.mandate, why: `the mandate covers it, but ${layered.radarPause ? 'the spend radar pause' : 'the policy file'} tightens the decision: ${layered.reasons.filter((x) => !p.reasons.includes(x)).join('; ') || layered.reasons.join('; ')}` }], policy: layered };
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, usd: Number(valueUsd) || 0, who: p.counterparty, ...(p.agent && { agent: p.agent }), at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
+    writeClaims([...claims, claim]);
+    return { claim: claim.id, mandate: r.mandate, policy: layered };
+  });
+}
+
 /** Paths of the state files, for `doctor`. */
-export const stateFiles = { ledgerLog: logFile, grantsFile, sessionsFile, ledgerHead: headFile, radarPause: pauseFile };
+export const stateFiles = { ledgerLog: logFile, grantsFile, sessionsFile, intentsFile, ledgerHead: headFile, radarPause: pauseFile };
 
 initHeadMarker();

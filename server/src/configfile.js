@@ -6,7 +6,7 @@
 //   - related keys follow the environment as a group: if the environment sets any key of a group
 //     (profile / tool list, ledger and state paths, agent key, Telegram), the file's keys of that group
 //     are ignored, so the file cannot add LEEWAY_TOOLS next to an env LEEWAY_PROFILE, for example
-//   - numeric limits (session duration and daily session cap included) become min(environment or default, file); spend
+//   - numeric limits (session duration, daily session cap and intent mandate caps included) become min(environment or default, file); spend
 //     radar thresholds tighten the same way (lower fires sooner; window, pause, alert rate and look-back only go up, and
 //     LEEWAY_RADAR_PAUSE_ON / LEEWAY_RADAR_QUIET_HOURS_UTC are a union), LEEWAY_RADAR can only be turned on; REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
 //     EQ_MARKET_HOURS_ONLY can only be turned on, EXECUTION only off; execution chains and the contract
@@ -42,7 +42,7 @@ const FORBIDDEN = {
 export const KEY_GROUPS = [
   ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
   ['LEEWAY_OWNER_PUBKEY', 'LEEWAY_OWNER_KEY_FILE'],
-  ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG', 'LEEWAY_GRANTS', 'LEEWAY_APPROVALS', 'LEEWAY_SESSIONS'],
+  ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG', 'LEEWAY_GRANTS', 'LEEWAY_APPROVALS', 'LEEWAY_SESSIONS', 'LEEWAY_INTENTS'],
   ['LEEWAY_AGENT_KEY', 'LEEWAY_AGENT_KEY_FILE'],
   ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID'],
   // 0.8 on-chain limits: whose wallet funds the agent, on which chain, through which RPC and signing page
@@ -68,6 +68,9 @@ const NUM = {
   LEEWAY_RADAR_NEW_COUNTERPARTY_MIN_USD: 0, LEEWAY_RADAR_SPIKE_FACTOR: 3, LEEWAY_RADAR_SPIKE_MIN_USD: 5, LEEWAY_RADAR_DENIAL_BURST: 5,
   LEEWAY_RADAR_NEAR_LIMIT_PCT: 90, LEEWAY_RADAR_NEAR_LIMIT_COUNT: 3, LEEWAY_RADAR_NEW_METHOD_MIN_USD: 0, LEEWAY_RADAR_UNUSUAL_HOUR_MIN_HISTORY: 20,
   LEEWAY_RADAR_PRICE_CHANGE_PCT: 10, LEEWAY_RADAR_EXPIRED_APPROVALS: 3, LEEWAY_RADAR_DEDUP_MIN: 60,
+  // intent mandates widen what passes without a prompt too: an untrusted file may only shorten or shrink them (the daily
+  // cap for everything mandates cover follows the effective daily limit, like the session cap)
+  LEEWAY_INTENT_MAX_HOURS: 24, LEEWAY_INTENT_MAX_USD: null, LEEWAY_INTENT_DAILY_CAP_USD: null,
 };
 // spend radar settings where a HIGHER value is stricter (a longer denial window, a longer pause, more alerts per hour,
 // a longer look-back): an untrusted file may only raise them

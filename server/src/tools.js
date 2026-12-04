@@ -10,7 +10,8 @@ import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOncha
 import { getApproval, listApprovals } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
 import { contractCallCheck } from './contracts.js';
-import { telegramEnabled } from './telegram.js';
+import { telegramEnabled, notifyIntent } from './telegram.js';
+import { proposeIntent, getIntent, listIntents, INTENT_ACTIONS } from './intents.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
 import { activeTools, onchainLimitsOn } from './profiles.js';
 import { spendReport, radarAlerts } from './radar.js';
@@ -256,6 +257,23 @@ export function createServer({ tools = activeTools.tools } = {}) {
     return { sessions: listSessions(), templates: sessionTemplates(), limits: { maxHours: policy.sessionMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd), dailyCapUsd: policy.sessionDailyCapUsd }, ledger: rw.rewound ? { rewound: true, detail: rw.detail, note: 'no session covers anything until the owner checks the ledger and restarts the server' } : { rewound: false } };
   }));
 
+  server.registerTool('list_intents', {
+    title: 'Intent mandates',
+    description: 'Intent mandates: scoped pre-approvals the owner signed for one intent the agent proposed with propose_intent (action, chain, assets, counterparties or contract and method pins, exact allowance pins, max slippage, budget in total and per transaction, max transactions, validity). Lists active mandates first, then pending, denied, expired, used-up and ended ones, with spent and remaining USD and transactions left from the ledger. A transaction that would need approval passes without one only if it matches an active mandate exactly (approved_by mandate:<id>); a mandate never overrides a deny, the hard cap, velocity limits, counterparty budgets or unknown reputation. Read-only: only the owner approves or ends a mandate (Telegram or CLI).',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, safe(() => {
+    const rw = ledgerRewind();
+    return { intents: listIntents(), limits: { maxHours: policy.intentMaxHours, maxUsd: Math.min(policy.intentMaxUsd, policy.hardCapUsd) }, ledger: rw.rewound ? { rewound: true, detail: rw.detail, note: 'no mandate covers anything until the owner checks the ledger and restarts the server' } : { rewound: false } };
+  }));
+
+  server.registerTool('intent_status', {
+    title: 'Intent mandate status',
+    description: 'Status of one intent request or mandate: pending, approved and active, denied, expired, used_up, ended, unsigned or unrecorded, with its exact scope, scope hash, validity window, spent and remaining USD and transactions left. Agents cannot approve; only the owner can (Telegram or `leeway-mcp intent approve <id>`).',
+    inputSchema: { intent_id: z.string().regex(/^M[0-9A-Fa-f]{16}$/, 'an intent id: M followed by 16 hex characters') },
+    annotations: { readOnlyHint: true },
+  }, safe(({ intent_id }) => getIntent(intent_id) ?? { error: `no intent with id ${intent_id}` }));
+
   server.registerTool('verify_ledger', {
     title: 'Verify the spend ledger',
     description: 'Recomputes the hash chain of the append-only spend ledger. ok is false if any entry was edited, removed, reordered or inserted, with firstBadSeq pointing at the first broken entry. head is the hash of the last valid entry.',
@@ -444,6 +462,32 @@ function registerExecutionTools(server) {
     },
     annotations: WRITE,
   }, safe(({ chain, token, spender, approval_id }) => revokeAllowance(ctx, { chain, token, spender, approvalId: approval_id })));
+
+  server.registerTool('propose_intent', {
+    title: 'Propose an intent mandate (owner approves)',
+    description: 'Asks the owner to approve ONE intent in advance, as a scoped mandate, instead of approving every payment. Describe exactly what you will do: action (swap, transfer, x402, contract-call), chain, assets (swap: tokens to sell; transfer: tokens to send; contract-call: tokens that may leave, may be empty; x402: USDC), buy_assets and max_slippage_bps (swaps), counterparties (transfer: recipient 0x addresses; x402: exact merchant hosts), contract and methods (contract-call: 4-byte selectors), optional exact allowance pins (contract-call), max_total_usd, max_per_tx_usd, valid_hours, max_transactions and a short purpose. This only creates a PENDING request: the owner sees the whole scope in Telegram or the CLI and approves or denies it. Once approved, a transaction that would need approval passes without one only if every field is within the mandate (approved_by mandate:<id>); anything outside it takes the normal approval flow. A mandate never overrides a deny, the hard cap, velocity limits, counterparty budgets or unknown reputation, and never covers authority changes or tokenized-stock buys. Ask for the narrowest scope that does the job.',
+    inputSchema: {
+      action: z.enum(INTENT_ACTIONS).describe('swap, transfer, x402 or contract-call'),
+      chain: z.enum(data.CHAIN_NAMES).describe('Chain the transactions run on (x402: base or base-sepolia)'),
+      assets: z.array(z.string().min(1)).max(10).optional().describe('Tokens that may leave the wallet: native, a curated symbol (USDC) or a 0x address'),
+      buy_assets: z.array(z.string().min(1)).max(10).optional().describe('Swaps only: tokens that may be bought'),
+      max_slippage_bps: z.number().int().min(1).max(300).optional().describe('Swaps only: highest slippage allowed, in basis points'),
+      counterparties: z.array(z.string().min(1)).max(20).optional().describe('transfer: recipient 0x addresses; x402: exact merchant hosts (api.example.com or api.example.com:8443, no wildcards)'),
+      contract: Address.optional().describe('contract-call only: the contract'),
+      methods: z.array(z.string().regex(/^0x[0-9a-fA-F]{8}$/)).max(10).optional().describe('contract-call only: 4-byte selectors that may be called'),
+      allowances: z.array(z.object({ token: Address, spender: Address, amount_atomic: z.string().regex(/^\d+$/) })).max(5).optional().describe('contract-call only: allowances the calls may grant, exactly (token, spender, amount in the smallest unit). Without a pin no allowance is covered'),
+      max_total_usd: z.number().positive().describe('Budget for the whole mandate in USD'),
+      max_per_tx_usd: z.number().positive().describe('Most any one transaction may move, in USD'),
+      valid_hours: z.number().positive().describe('How long the mandate is valid after the owner approves it, in hours'),
+      max_transactions: z.number().int().min(1).max(1000).describe('Most transactions the mandate may cover'),
+      purpose: z.string().min(1).max(280).describe('One sentence for the owner: what this is for'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  }, safe(async (args) => {
+    const i = proposeIntent(args);
+    const notified = await notifyIntent(i);
+    return { ...i, notified_via: notified ? 'telegram' : null, next: `Ask the owner to approve intent ${i.id} (${telegramEnabled ? 'tap Approve mandate in the Telegram message, or ' : ''}run \`npx leeway-mcp intent approve ${i.id}\`). Check it with intent_status. Until it is approved and active, transactions take the normal approval flow.` };
+  }));
 
   server.registerTool('approval_status', {
     title: 'Approval status',

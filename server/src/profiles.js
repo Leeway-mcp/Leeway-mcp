@@ -2,8 +2,8 @@
 // spends and attack surface it carries (OWASP MCP Top 10: excessive tool exposure), so a first install
 // should start with `readonly`.
 //
-//   LEEWAY_PROFILE=readonly   the 20 read-only tools: market, risk, simulation, policy, sessions, spend radar, equity reads
-//   LEEWAY_PROFILE=payments   readonly + x402_pay, wallet_info and approval / grant status
+//   LEEWAY_PROFILE=readonly   the 22 read-only tools: market, risk, simulation, policy, sessions, spend radar, intents, equity reads
+//   LEEWAY_PROFILE=payments   readonly + x402_pay, wallet_info, approval / grant status and propose_intent
 //   LEEWAY_PROFILE=full       all 29 tools (the default, for compatibility)
 //   LEEWAY_TOOLS=a,b,c        an explicit list of tool names; replaces the profile
 //
@@ -18,24 +18,31 @@
 import { configErrors } from './config.js';
 
 /**
- * Read-only market, risk, simulation, policy and spend radar tools (README "Read-only (16)"). `list_sessions` only reads
+ * Read-only market, risk, simulation, policy, spend radar and intent tools (README "Read-only (18)"). `list_intents` and
+ * `intent_status` only read intent mandates (the owner approves and ends them). `list_sessions` only reads
  * budget sessions: no tool can create, extend or end one (that takes the owner, through the CLI or
  * Telegram), so it belongs here and is visible in every profile. A future tool that creates or ends a
  * session goes in SESSION_WRITE_TOOLS instead: only in profiles that may pay (payments, full), never readonly.
  */
-export const READ_TOOLS = ['get_price', 'trending_tokens', 'get_gas', 'get_balance', 'scan_token', 'swap_quote', 'simulate_tx', 'check_address', 'policy_check', 'policy_explain', 'x402_quote', 'spending_report', 'list_sessions', 'verify_ledger', 'spend_report', 'radar_alerts'];
+export const READ_TOOLS = ['get_price', 'trending_tokens', 'get_gas', 'get_balance', 'scan_token', 'swap_quote', 'simulate_tx', 'check_address', 'policy_check', 'policy_explain', 'x402_quote', 'spending_report', 'list_sessions', 'list_intents', 'intent_status', 'verify_ledger', 'spend_report', 'radar_alerts'];
 /** Equity Rails, all read-only. */
 export const EQUITY_TOOLS = ['get_equity_quote', 'parity_check', 'market_hours', 'equity_policy_check'];
 /** Execution and approvals: the only tools that can sign, plus approval / grant / wallet status. */
 export const EXECUTION_TOOLS = ['wallet_info', 'send_transaction', 'execute_swap', 'x402_pay', 'list_allowances', 'revoke_allowance', 'approval_status', 'list_approvals', 'list_grants'];
 /** Tools that create or end a budget session (none today: sessions are started and ended by the owner only). */
 export const SESSION_WRITE_TOOLS = [];
+/**
+ * Tools that ask the owner for an intent mandate. `propose_intent` signs nothing and approves nothing (only the owner
+ * approves, in Telegram or the CLI), but it writes a request the owner is notified about, so it is only in profiles that
+ * may pay. `list_intents` and `intent_status` only read and are in READ_TOOLS.
+ */
+export const INTENT_WRITE_TOOLS = ['propose_intent'];
 /** 0.8 on-chain limits, only with LEEWAY_ONCHAIN_LIMITS on: the read-only status and the agent's kill switch (signs). */
 export const ONCHAIN_LIMIT_READ_TOOLS = ['onchain_limits'];
 export const ONCHAIN_LIMIT_WRITE_TOOLS = ['revoke_onchain_permission'];
 export const ONCHAIN_LIMIT_TOOLS = [...ONCHAIN_LIMIT_READ_TOOLS, ...ONCHAIN_LIMIT_WRITE_TOOLS];
 /** Every tool name tools.js can register, whatever the flags (the catalogue the drift test compares against). */
-export const KNOWN_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...ONCHAIN_LIMIT_TOOLS];
+export const KNOWN_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...ONCHAIN_LIMIT_TOOLS];
 
 /** True when LEEWAY_ONCHAIN_LIMITS turns the 0.8 on-chain limits on (same reading as onchainLimits.js; an unsupported value is reported there). */
 export const onchainLimitsOn = (env = process.env) => !['', 'off', 'false', '0'].includes(String(env.LEEWAY_ONCHAIN_LIMITS ?? 'off').trim().toLowerCase());
@@ -43,12 +50,12 @@ export const onchainLimitsOn = (env = process.env) => !['', 'off', 'false', '0']
 /** The tool catalogue and profiles for an environment (the on-chain limit tools exist only with the flag on). */
 export function catalogue(env = process.env) {
   const ol = onchainLimitsOn(env);
-  const all = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : [])];
+  const all = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : [])];
   return {
     all,
     profiles: {
       readonly: [...READ_TOOLS, ...EQUITY_TOOLS, ...(ol ? ONCHAIN_LIMIT_READ_TOOLS : [])],
-      payments: [...READ_TOOLS, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : [])],
+      payments: [...READ_TOOLS, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : [])],
       full: all,
     },
   };

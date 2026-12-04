@@ -17,7 +17,7 @@
   ],
   "scripts": {
     "start": "node src/index.js",
-    "test": "node scripts/sync-site.mjs --check && node scripts/vendor-base-account.mjs --check && node ../extension/scripts/sync-core.mjs --check && node ../extension/test/poison.test.mjs && node ../extension/test/coverage.test.mjs && node test/smoke.js && node test/policy.js && node test/equities.js && node test/execution.js && node test/smart.js && node test/allowances.js && node test/grants.js && node test/grant-race.js && node test/x402.js && node test/sessions.js && node test/robinhood.js && node test/robinhood-stocks.js && node test/console.js && node test/security.js && node test/owner-key.js && node test/profiles.js && node test/config-hardening.js && node test/security-074.js && node test/security-074-ext.js && node test/ux-074.js && node test/redteam.js && node test/redteam-075.js && node test/redteam-075c.js && node test/redteam-075d.js && node ../extension/test/simulation-errors.test.mjs && node test/simulation-errors.js && node test/onchainLimits.js && node test/onchainExec.js && node test/policy-file.js && node test/radar.js",
+    "test": "node scripts/sync-site.mjs --check && node scripts/vendor-base-account.mjs --check && node ../extension/scripts/sync-core.mjs --check && node ../extension/test/poison.test.mjs && node ../extension/test/coverage.test.mjs && node test/smoke.js && node test/policy.js && node test/equities.js && node test/execution.js && node test/smart.js && node test/allowances.js && node test/grants.js && node test/grant-race.js && node test/x402.js && node test/sessions.js && node test/robinhood.js && node test/robinhood-stocks.js && node test/console.js && node test/security.js && node test/owner-key.js && node test/profiles.js && node test/config-hardening.js && node test/security-074.js && node test/security-074-ext.js && node test/ux-074.js && node test/redteam.js && node test/redteam-075.js && node test/redteam-075c.js && node test/redteam-075d.js && node ../extension/test/simulation-errors.test.mjs && node test/simulation-errors.js && node test/onchainLimits.js && node test/onchainExec.js && node test/policy-file.js && node test/radar.js && node test/intents.js && node test/intents-layers.js",
     "prepack": "node scripts/copy-changelog.mjs",
     "sync-site": "node scripts/sync-site.mjs",
     "update-psl": "node scripts/update-psl.mjs",
@@ -34,6 +34,7 @@
     "test:race": "node test/grant-race.js",
     "test:x402": "node test/x402.js",
     "test:sessions": "node test/sessions.js",
+    "test:intents": "node test/intents.js && node test/intents-layers.js",
     "test:console": "node test/console.js",
     "test:security": "node test/security.js",
     "test:owner-key": "node test/owner-key.js",

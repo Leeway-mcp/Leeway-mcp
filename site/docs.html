@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="docs.css" />
   <meta property="og:title" content="Leeway Docs" />
-  <meta property="og:description" content="How Leeway works: quick start, 29 MCP tools, policy engine, policy as code, execution and approvals, x402, Leeway Guard and security model." />
+  <meta property="og:description" content="How Leeway works: quick start, 32 MCP tools, policy engine, policy as code, execution and approvals, x402, Leeway Guard and security model." />
   <meta property="og:type" content="website" />
   <link rel="canonical" href="https://leeway.icu/docs.html" />
   <meta property="og:site_name" content="Leeway" />
@@ -24,7 +24,7 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:site" content="@Leewayicu" />
   <meta name="twitter:title" content="Leeway Docs" />
-  <meta name="twitter:description" content="How Leeway works: quick start, 29 MCP tools, policy engine, policy as code, execution and approvals, x402, Leeway Guard and security model." />
+  <meta name="twitter:description" content="How Leeway works: quick start, 32 MCP tools, policy engine, policy as code, execution and approvals, x402, Leeway Guard and security model." />
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
 </head>
 <body class="docs-body">
@@ -100,6 +100,9 @@
         <a href="#t-list_approvals" class="sub">list_approvals</a>
         <a href="#t-list_grants" class="sub">list_grants</a>
         <a href="#t-list_sessions" class="sub">list_sessions</a>
+        <a href="#t-list_intents" class="sub">list_intents</a>
+        <a href="#t-intent_status" class="sub">intent_status</a>
+        <a href="#t-propose_intent" class="sub">propose_intent</a>
         <a href="#resources">Resources</a>
         <a href="#config">Configuration</a>
         <a href="#profiles" class="sub">Profiles</a>
@@ -134,7 +137,7 @@
         <p class="lead">Leeway is an open-source <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">Model Context Protocol</a> server that gives AI agents safe, policy-guarded access to on-chain value. Plug it into Claude, Cursor or any MCP client, and your agent can read markets, check wallets, scan tokens for scams and price x402 payments. Every spend goes through a policy engine that you configure, and nothing the agent says can change it.</p>
         <div class="doc-cards">
           <a href="#quickstart" class="doc-card"><b>Quick start →</b><span>Install and connect your agent in under a minute.</span></a>
-          <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 29 tools: 20 read-only (4 for stocks, 1 for sessions, 2 for spend radar), 9 for execution and approvals.</span></a>
+          <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 32 tools: 22 read-only (4 for stocks, 1 for sessions, 2 for spend radar, 2 for intents), 10 for execution, approvals and intents.</span></a>
           <a href="#guard" class="doc-card"><b>Leeway Guard →</b><span>The browser extension: see what you sign before your wallet does.</span></a>
         </div>
         <figure class="shot">
@@ -145,7 +148,7 @@
         <div class="kv">
           <div><em>What</em><span>MCP server (Node.js, ESM, zero build step)</span></div>
           <div><em>For</em><span>AI agents that need market data, wallet reads, risk checks and spend control</span></div>
-          <div><em>Tools</em><span>29: 20 read-only (incl. 4 Equity Rails and 2 spend radar), 9 for execution and approvals</span></div>
+          <div><em>Tools</em><span>32: 22 read-only (incl. 4 for stocks, 1 for sessions, 2 for spend radar, 2 for intents), 10 for execution, approvals and intents</span></div>
           <div><em>Extension</em><span>Leeway Guard: the same checks in your browser, before every signature</span></div>
           <div><em>Chains</em><span>Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia</span></div>
           <div><em>Data</em><span>PublicNode RPC · GoPlus Security · DefiLlama · CoinGecko · KyberSwap · Yahoo / Nasdaq (equities). Free, no API keys</span></div>
@@ -233,7 +236,7 @@
 
       <section id="quickstart" class="doc-sec">
         <h2>Quick start</h2>
-        <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 20 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
+        <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 22 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
         <h3>Option A · one click <span class="fade">(recommended)</span></h3>
         <p>Pick your client. Every option runs <a href="https://www.npmjs.com/package/leeway-mcp" target="_blank" rel="noopener">the npm package</a> (<code>npx -y leeway-mcp</code>) and starts read-only; see <a href="#config">Configuration</a> to turn signing on.</p>
         <div class="ib" data-install>
@@ -245,7 +248,7 @@
           </div>
           <div class="ib__panel is-on" id="qs-p-cursor" role="tabpanel" aria-labelledby="qs-t-cursor" data-ib-panel="cursor">
             <a class="ib__badge" data-install-link="cursor" href="cursor://anysphere.cursor-deeplink/mcp/install?name=leeway&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9QUk9GSUxFIjoicmVhZG9ubHkiLCJMRUVXQVlfRVhFQ1VUSU9OIjoib2ZmIiwiTEVFV0FZX0RBSUxZX0xJTUlUX1VTRCI6IjUwIiwiTEVFV0FZX1BFUl9UWF9MSU1JVF9VU0QiOiIyNSJ9fQ=="><img src="assets/badges/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" width="126" height="28" /></a>
-            <p class="ib__note">Opens Cursor with Leeway filled in: <code>npx -y leeway-mcp</code>, read-only (<code>LEEWAY_PROFILE=readonly</code>: only the 20 read-only tools are listed, from the next release; <code>LEEWAY_EXECUTION=off</code>: nothing can sign), $50/day and $25/tx limits ready for when you turn signing on.</p>
+            <p class="ib__note">Opens Cursor with Leeway filled in: <code>npx -y leeway-mcp</code>, read-only (<code>LEEWAY_PROFILE=readonly</code>: only the 22 read-only tools are listed, from the next release; <code>LEEWAY_EXECUTION=off</code>: nothing can sign), $50/day and $25/tx limits ready for when you turn signing on.</p>
           </div>
           <div class="ib__panel" id="qs-p-vscode" role="tabpanel" aria-labelledby="qs-t-vscode" data-ib-panel="vscode" hidden>
             <div class="ib__row">
@@ -318,7 +321,7 @@ node test/execution.js</code></pre></div>
     }
   }
 }</code></pre></div>
-            <p>Restart the app. "leeway" with 29 tools appears in the tools menu.</p>
+            <p>Restart the app. "leeway" with 32 tools appears in the tools menu.</p>
           </div>
           <div class="tabs__panel" data-panel="code">
             <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
@@ -351,7 +354,7 @@ node test/execution.js</code></pre></div>
         <p>Every tool returns JSON as text content. Errors come back with <code>isError: true</code> and a readable message, so the agent can recover. Tools marked <span class="pill pill--ro">read-only</span> never move funds; tools marked <span class="pill pill--gold">write · policy-gated</span> can, only through the <a href="#execution">execution gate</a>.</p>
         <figure class="shot shot--tight">
           <img src="docs/img/landing-tools.jpg" alt="Tool catalog on the landing page showing live and upcoming tools" loading="lazy" width="1212" height="387" />
-          <figcaption>The tool catalog on the landing page (an older screenshot). Today the catalog lists exactly the 29 tools documented below.</figcaption>
+          <figcaption>The tool catalog on the landing page (an older screenshot). Today the catalog lists exactly the 32 tools documented below.</figcaption>
         </figure>
 
         <article class="tool-doc" id="t-get_price">
@@ -750,6 +753,22 @@ node test/execution.js</code></pre></div>
   <span class="k">"templates"</span>: [{ <span class="k">"name"</span>: <span class="s">"data-apis"</span>, <span class="k">"budgetUsd"</span>: 1, <span class="k">"perPaymentUsd"</span>: 0.05, <span class="k">"hours"</span>: 24, … }, …],
   <span class="k">"limits"</span>: { <span class="k">"maxHours"</span>: 24, <span class="k">"maxUsd"</span>: 50 } }</code></pre></div>
         </article>
+        <article class="tool-doc" id="t-list_intents">
+          <header><h3><code>list_intents</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">intents</span><span class="pill">next release</span></header>
+          <p>Intent mandates: scoped pre-approvals the owner signed for one intent the agent proposed with <code>propose_intent</code>. Lists pending requests and mandates with their exact scope, scope hash, validity, spent and remaining USD, transactions left and status, plus the caps in force (<code>LEEWAY_INTENT_MAX_USD</code>, <code>LEEWAY_INTENT_MAX_HOURS</code>, <code>LEEWAY_INTENT_DAILY_CAP_USD</code>). No tool approves, widens or ends a mandate. No parameters.</p>
+        </article>
+
+        <article class="tool-doc" id="t-intent_status">
+          <header><h3><code>intent_status</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">intents</span><span class="pill">next release</span></header>
+          <p>Status of one intent request or mandate: <code>pending</code>, <code>active</code>, <code>denied</code>, <code>expired</code>, <code>used_up</code>, <code>ended</code>, <code>unsigned</code> or <code>unrecorded</code>, with its scope, scope hash, validity window and remaining budget.</p>
+          <table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Description</th></tr></thead><tbody>
+            <tr><td><code>intent_id</code></td><td>string</td><td><code>M</code> followed by 16 hex characters</td></tr></tbody></table>
+        </article>
+
+        <article class="tool-doc" id="t-propose_intent">
+          <header><h3><code>propose_intent</code></h3><span class="pill pill--gold">write · request only</span><span class="pill">intents</span><span class="pill">next release</span></header>
+          <p>Asks the owner to approve one intent in advance as a scoped mandate: action (<code>swap</code>, <code>transfer</code>, <code>x402</code> or <code>contract-call</code>), chain, assets, recipients or exact merchant hosts or a contract with method pins, exact allowance pins, slippage, total and per-transaction USD, validity, transaction count and a purpose. It only creates a pending request; the owner approves it in Telegram or with <code>leeway-mcp intent approve &lt;id&gt;</code>. A covered transaction must match the scope exactly; grants and sessions are tried first, the policy file and the spend radar pause still apply, and mandates never waive deny lists, the hard cap, velocity limits, counterparty budgets, unknown reputation, warnings or authority changes. In the <code>payments</code> and <code>full</code> profiles only.</p>
+        </article>
       </section>
 
       <section id="resources" class="doc-sec">
@@ -765,9 +784,9 @@ node test/execution.js</code></pre></div>
         <h3 id="profiles">Profiles <span class="fade">(unreleased)</span></h3>
         <p>Every tool an agent can see costs context and is attack surface (OWASP MCP Top 10: excessive tool exposure). A profile limits the tools the server lists at all: a hidden tool cannot be listed or called. Profiles only hide tools; the policy engine, strict contract calls, the owner key and velocity limits apply exactly as before to the ones that stay visible.</p>
         <table class="params"><thead><tr><th><code>LEEWAY_PROFILE</code></th><th>Tools</th><th>What the agent can do</th></tr></thead><tbody>
-          <tr><td><code>readonly</code></td><td>20</td><td>The 16 read-only tools plus the 4 equity tools: prices, risk scans, simulation, policy checks, budget sessions, spend radar, stocks. <strong>Nothing can sign. Recommended for a first install</strong>, and what the one-click install buttons use</td></tr>
-          <tr><td><code>payments</code></td><td>25</td><td><code>readonly</code> plus <code>x402_pay</code>, <code>wallet_info</code>, <code>approval_status</code>, <code>list_approvals</code> and <code>list_grants</code>. Pays x402 merchants within policy; cannot send transactions, swap or revoke</td></tr>
-          <tr><td><code>full</code> (default)</td><td>29</td><td>Every tool, as before profiles existed</td></tr>
+          <tr><td><code>readonly</code></td><td>22</td><td>The 18 read-only tools plus the 4 equity tools: prices, risk scans, simulation, policy checks, budget sessions, spend radar, stocks. <strong>Nothing can sign. Recommended for a first install</strong>, and what the one-click install buttons use</td></tr>
+          <tr><td><code>payments</code></td><td>28</td><td><code>readonly</code> plus <code>x402_pay</code>, <code>wallet_info</code>, <code>approval_status</code>, <code>list_approvals</code>, <code>list_grants</code> and <code>propose_intent</code>. Pays x402 merchants within policy; cannot send transactions, swap or revoke</td></tr>
+          <tr><td><code>full</code> (default)</td><td>32</td><td>Every tool, as before profiles existed</td></tr>
         </tbody></table>
         <p><code>LEEWAY_TOOLS</code> takes an explicit comma-separated list of tool names instead, for example <code>LEEWAY_TOOLS=get_price,scan_token,simulate_tx</code>; it replaces the profile. An unknown profile or tool name fails closed: the server refuses to start and names the bad value, it never falls back to all tools. <code>leeway-mcp doctor</code> prints the active profile, its tool count and whether any visible tool can sign.</p>
 
@@ -1320,7 +1339,7 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
 
       <section id="faq" class="doc-sec">
         <h2>FAQ</h2>
-        <details><summary>Do I need an API key or wallet?</summary><p>No API keys: everything runs on free public endpoints. The 20 read-only tools need no wallet. To let the agent act, the owner creates a small agent wallet with <code>npx leeway-mcp init-wallet</code> (from source: <code>node src/index.js init-wallet</code>).</p></details>
+        <details><summary>Do I need an API key or wallet?</summary><p>No API keys: everything runs on free public endpoints. The 22 read-only tools need no wallet. To let the agent act, the owner creates a small agent wallet with <code>npx leeway-mcp init-wallet</code> (from source: <code>node src/index.js init-wallet</code>).</p></details>
         <details><summary>Can my agent actually move money today?</summary><p>Yes, from v0.3, within limits. It can send transactions, swap (native coin or ERC-20, with an exact allowance) and pay x402 merchants from its own wallet, and only after simulation, the policy engine and, when the policy asks, your approval. By default it can do this only on the Base Sepolia testnet; mainnets are opt-in through <code>LEEWAY_EXECUTION_CHAINS</code>.</p></details>
         <details><summary>Does Leeway Guard replace my wallet?</summary><p>No. It sits in front of your wallet: it reads the signature request, shows what it would do, and then passes the original request to MetaMask, Rabby or any other wallet if you continue. Your wallet still holds your keys and does the signing.</p></details>
         <details><summary>Does Leeway Guard see my keys?</summary><p>No. It never touches keys, seed phrases or passwords. It only reads the request a website sends to the wallet, before the wallet receives it. See the <a href="privacy.html">privacy policy</a>.</p></details>

@@ -106,7 +106,8 @@ export const radarConfig = loaded.cfg;
 
 /* ---------------- reading the ledger ---------------- */
 
-const isSpend = (e) => typeof e.valueUsd === 'number' && !e.kind;
+// a spend: a plain entry with valueUsd, or a spend an intent mandate covered (kind mandate_used, counted like any other)
+const isSpend = (e) => typeof e.valueUsd === 'number' && (!e.kind || e.kind === 'mandate_used');
 const amountOf = (e) => (isSpend(e) ? e.valueUsd : typeof e.usd === 'number' ? e.usd : null);
 const toolOf = (e) => e.tool || (/^tx\b/.test(e.memo || '') ? 'tx' : /^swap\b/.test(e.memo || '') ? 'swap' : /^x402\b/.test(e.memo || '') ? 'x402' : 'unknown');
 const chainOf = (e) => {

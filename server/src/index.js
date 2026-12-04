@@ -12,6 +12,7 @@
 //   leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> --hours <h> [--max-payments <n>] [--template <name>]
 //   leeway-mcp session list | end <id> | templates     x402 budget sessions
 //   leeway-mcp radar [--days 7] [--json]   spend radar: analytics and anomaly alerts from the verified ledger
+//   leeway-mcp intent list | show <id> | approve <id> | deny <id> | end <id>     intent mandates (agent proposes, owner decides)
 //   leeway-mcp doctor                check config, RPC, approval channel and ledger (exit 1 on a problem)
 //   leeway-mcp owner-key init|show   owner approval key: approvals and grants must then be signed with it
 //   leeway-mcp init                  interactive setup wizard: writes ~/.leeway-mcp/config.env, prints client configs
@@ -34,6 +35,7 @@ import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyIntera
 import { configErrors } from './config.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
+import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 
 const VERSION = '0.7.4';
 const argv = process.argv.slice(2);
@@ -145,6 +147,49 @@ switch (cmd) {
     }
     break;
   }
+  case 'intents':
+  case 'intent': {
+    // the agent proposes (propose_intent); only the owner approves, denies or ends a mandate
+    const sub = cmd === 'intents' ? 'list' : argv[1] || 'list';
+    const when = (iso) => (iso ? `${iso.slice(0, 16).replace('T', ' ')} UTC` : '?');
+    const line = (i) => `${i.id}  ${i.status.padEnd(12)} ${i.scope?.action ?? '?'} on ${i.scope?.chain ?? '?'}  $${i.remaining_usd ?? i.scope?.max_total_usd} of $${i.scope?.max_total_usd}${i.transactions_left != null ? `, ${i.transactions_left} of ${i.scope?.max_transactions} tx left` : ''}  ${i.valid_until ? `until ${when(i.valid_until)}` : `request expires ${when(i.expires_at)}`}  "${i.scope?.purpose ?? ''}"`;
+    const show = (i) => {
+      const s = i.scope;
+      console.log(`${i.id}  ${i.status}  (scope hash ${i.scope_hash})`);
+      console.log(`  purpose (written by the agent): ${s.purpose}`);
+      console.log(`  action:     ${s.action} on ${s.chain}`);
+      console.log(`  ${s.action === 'swap' ? 'sell:      ' : 'assets:    '} ${s.assets.map((a) => `${a.symbol ?? ''} ${a.asset}`.trim()).join(', ') || 'none may leave the wallet'}`);
+      if (s.buy_assets) console.log(`  buy:        ${s.buy_assets.map((a) => `${a.symbol ?? ''} ${a.asset}`.trim()).join(', ')}`);
+      if (s.max_slippage_bps != null) console.log(`  slippage:   at most ${s.max_slippage_bps} bps`);
+      if (s.counterparties) console.log(`  ${s.action === 'x402' ? 'merchants: ' : 'recipients:'} ${s.counterparties.join(', ')}`);
+      if (s.contract) console.log(`  contract:   ${s.contract}  methods ${s.methods.join(', ')}`);
+      if (s.action === 'contract-call') console.log(`  allowances: ${s.allowances ? s.allowances.map((x) => `${x.amount_atomic} of ${x.token} to ${x.spender}`).join('; ') : 'none'}`);
+      console.log(`  budget:     $${s.max_total_usd} in total, at most $${s.max_per_tx_usd} per transaction, at most ${s.max_transactions} transactions`);
+      console.log(`  validity:   ${s.hours}h from approval${i.valid_until ? ` (${when(i.valid_from)} to ${when(i.valid_until)})` : ''}`);
+      if (i.spent_usd != null) console.log(`  used:       $${i.spent_usd} in ${i.transactions} transaction(s), $${i.remaining_usd} and ${i.transactions_left} transaction(s) left`);
+      console.log('  never waived: deny lists, hard cap, velocity limits, counterparty budgets, unknown reputation, simulation warnings, authority changes');
+    };
+    try {
+      if (sub === 'list') {
+        const items = listIntents();
+        if (!items.length) console.log('No intent mandates.');
+        for (const i of items) console.log(line(i));
+      } else if (['show', 'approve', 'deny', 'end'].includes(sub)) {
+        if (!argv[2]) throw new Error(`usage: leeway-mcp intent ${sub} <id>`);
+        const i = getIntent(argv[2]);
+        if (!i) throw new Error(`no intent with id ${argv[2]}`);
+        if (sub === 'show') show(i);
+        else if (sub === 'end') { const v = endIntent(argv[2], 'cli'); console.log(`${v.id} ended: $${v.spent_usd} of $${v.scope.max_total_usd} was used in ${v.transactions} transaction(s)`); }
+        else {
+          // the owner sees the whole scope before deciding (and before typing the passphrase)
+          if (sub === 'approve') show(i);
+          const v = decideIntent(argv[2], sub, 'cli', { signer: sub === 'approve' ? await ownerSigner() : null });
+          console.log(sub === 'approve' ? `${v.id} approved: valid until ${when(v.valid_until)}${v.signed_via ? ` (signed: ${v.signed_via})` : ''}` : `${v.id} denied`);
+        }
+      } else throw new Error('usage: leeway-mcp intent list | show <id> | approve <id> | deny <id> | end <id>');
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
   case 'doctor': {
     // exitCode, not exit(): a hard exit while fetch sockets close can abort on Windows
     process.exitCode = await doctor({ host: opt('host'), port: opt('port'), version: VERSION });
@@ -183,7 +228,7 @@ switch (cmd) {
   }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | session start|list|end <id>|templates | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | doctor | onchain-limits <command>]');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | session start|list|end <id>|templates | intent list|show|approve|deny|end <id> | radar [--days 7] [--json] | owner-key init|show | policy check|test <dir>|replay | doctor | onchain-limits <command>]');
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict)');
     break;
   case 'http':
