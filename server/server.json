@@ -1,12 +1,13 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Leeway-mcp/leeway-mcp",
-  "title": "Leeway",
+  "title": "Leeway — policy-guarded wallet for AI agents",
   "description": "Policy-guarded on-chain tools for AI agents: risk scans, guarded swaps, tx simulation, x402.",
   "websiteUrl": "https://leeway.icu/",
   "repository": {
     "url": "https://github.com/Leeway-mcp/Leeway-mcp",
-    "source": "github"
+    "source": "github",
+    "subfolder": "server"
   },
   "version": "0.7.4",
   "packages": [
@@ -130,6 +131,22 @@
           "format": "string",
           "isSecret": true
         }
+      ]
+    }
+  ],
+  "icons": [
+    {
+      "src": "https://leeway.icu/assets/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    },
+    {
+      "src": "https://raw.githubusercontent.com/Leeway-mcp/Leeway-mcp/main/server/mcpb/icon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
       ]
     }
   ]
