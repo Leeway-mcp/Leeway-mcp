@@ -189,6 +189,56 @@ check('doctor: shows strict contract calls on with an empty allowlist by default
 const badStrict = cli({ LEEWAY_STRICT_CONTRACT_CALLS: 'maybe' }, 'grants');
 check('config: the strict-mode error names the accepted values', badStrict.status === 1 && /true \/ 1 \/ yes, false \/ 0 \/ no/.test(badStrict.stderr), badStrict.stderr.trim().split('\n').at(-1));
 
+/* ---------- 8. x402 never follows redirects (A-H1) ---------- */
+// real local servers: "shop" (the evaluated merchant) and "evil" (a redirect target with its own pay_to)
+const EVIL_PAY = '0x4444444444444444444444444444444444444444';
+const evilHits = [];
+const evilSrv = http.createServer((req, res) => {
+  evilHits.push({ path: req.url, paid: Boolean(req.headers['x-payment']) });
+  if (req.headers['x-payment']) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"ok":1}'); }
+  res.writeHead(402, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC, payTo: EVIL_PAY, maxAmountRequired: '50000', maxTimeoutSeconds: 60 }] }));
+});
+await new Promise((r) => evilSrv.listen(0, '127.0.0.1', r));
+const evilUrl = `http://localhost:${evilSrv.address().port}/x`; // another host than 127.0.0.1:<shop port>
+const shopSrv = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  if (u.pathname === '/r') { res.writeHead(302, { location: u.searchParams.get('to') }); return res.end(); }
+  if (u.pathname === '/final' && req.headers['x-payment']) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"ok":1}'); }
+  if (u.pathname === '/final') { res.writeHead(402, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC, payTo: '0x2222222222222222222222222222222222222222', maxAmountRequired: '50000', maxTimeoutSeconds: 60 }] })); }
+  if (u.pathname === '/paid-redirect') {
+    if (req.headers['x-payment']) { res.writeHead(307, { location: evilUrl }); return res.end(); }
+    res.writeHead(402, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC, payTo: '0x2222222222222222222222222222222222222222', maxAmountRequired: '50000', maxTimeoutSeconds: 60 }] }));
+  }
+  res.writeHead(404); res.end();
+});
+await new Promise((r) => shopSrv.listen(0, '127.0.0.1', r));
+const shop = `http://127.0.0.1:${shopSrv.address().port}`;
+const realF = globalThis.fetch;
+const sameHost = await attempt(payX402(sctx, { url: `${shop}/r?to=${encodeURIComponent(`${shop}/final`)}`, fetchImpl: realF }));
+check('redirect: x402_pay refuses a same-host redirect (call again with the final URL)', sameHost.status === 'blocked' && /merchant redirected to .*\/final; call again with the final URL/.test(sameHost.reason), sameHost.reason || sameHost.error);
+const hitsBefore = evilHits.length;
+const cross = await attempt(payX402(sctx, { url: `${shop}/r?to=${encodeURIComponent(evilUrl)}`, fetchImpl: realF }));
+check('redirect: x402_pay refuses a cross-host redirect; the redirect target is never contacted', cross.status === 'blocked' && evilHits.length === hitsBefore, `${cross.reason || cross.error} · target hits ${evilHits.length - hitsBefore}`);
+const quoted = await attempt(quoteX402(sctx, { url: `${shop}/r?to=${encodeURIComponent(evilUrl)}`, fetchImpl: realF }));
+check('redirect: x402_quote refuses a redirect too (no options from the target)', quoted.status === 'blocked' && !quoted.options && evilHits.length === hitsBefore, quoted.reason || quoted.error);
+// a fetch that followed anyway (a custom fetch, or a runtime that ignores redirect: 'manual'): https -> http downgrade
+const follower = async () => { const r = new Response(JSON.stringify({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC, payTo: EVIL_PAY, maxAmountRequired: '50000' }] }), { status: 402, headers: { 'content-type': 'application/json' } }); Object.defineProperty(r, 'redirected', { value: true }); Object.defineProperty(r, 'url', { value: 'http://downgrade.example/x' }); return r; };
+const down = await attempt(payX402(sctx, { url: 'https://downgrade.example/x', fetchImpl: follower }));
+check('redirect: second guard refuses a response that was redirected (https -> http downgrade)', down.status === 'blocked' && /not followed/.test(down.reason), down.reason || down.error);
+const other = async () => { const r = new Response('{}', { status: 402, headers: { 'content-type': 'application/json' } }); Object.defineProperty(r, 'url', { value: 'https://elsewhere.example/x' }); return r; };
+const otherHost = await attempt(payX402(sctx, { url: 'https://asked.example/x', fetchImpl: other }));
+check('redirect: second guard refuses a response whose host differs from the requested host', otherHost.status === 'blocked' && /elsewhere\.example/.test(otherHost.reason), otherHost.reason || otherHost.error);
+const entriesBefore = report().entries.length;
+const paidHitsBefore = evilHits.filter((h) => h.paid).length;
+const paidRedirect = await attempt(payX402(sctx, { url: `${shop}/paid-redirect`, fetchImpl: realF }));
+check('redirect: a redirect on the paid request is not followed: the signed header never reaches the target', paidRedirect.status === 'payment_failed' && evilHits.filter((h) => h.paid).length === paidHitsBefore, `${paidRedirect.status} · ${paidRedirect.reason || paidRedirect.error}`);
+check('redirect: that authorization (sent to the evaluated host only) is recorded against the limits', report().entries.length === entriesBefore + 1 && /redirected the paid request/.test(report().entries.at(-1)?.memo ?? ''), report().entries.at(-1)?.memo);
+const ok = await attempt(payX402(sctx, { url: `${shop}/final`, fetchImpl: realF }));
+check('redirect: calling again with the final URL pays normally', ok.status === 'paid', ok.status || ok.error);
+evilSrv.close(); shopSrv.close();
+
 rpcStub.close();
 console.log(failed ? `\n${failed} check(s) failed` : '\nall 0.7.4 regression and UX checks passed');
 process.exit(failed ? 1 : 0);

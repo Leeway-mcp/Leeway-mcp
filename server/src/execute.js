@@ -234,9 +234,25 @@ const settleable = (o) => o?.scheme === 'exact' && X402_NETWORKS[o.network] && l
 const supportedOption = (o) => Boolean(settleable(o) && isAddress(String(o.payTo ?? '')));
 const atomicAmount = (o) => o.amount ?? o.maxAmountRequired; // v2: amount, v1: maxAmountRequired
 
+// Redirects are never followed. Policy, grants, lists and budgets are decided on the requested host, so a
+// redirect (an open redirect on an allowed merchant, or an https -> http downgrade) would make the agent pay,
+// and send the signed authorization to, a host nobody evaluated. Any 3xx is refused (the agent may call
+// again with the final URL, which is then evaluated itself); as a second guard, a response that says it was
+// redirected or comes from another origin is refused too.
+function redirectRefusal(res, url) {
+  if (res.status >= 300 && res.status < 400) return `merchant redirected to ${res.headers.get('location') || '(no Location header)'}; call again with the final URL`;
+  const want = new URL(url);
+  let got = null;
+  try { got = res.url ? new URL(res.url) : null; } catch { got = null; }
+  if (res.redirected || (got && (got.host !== want.host || got.protocol !== want.protocol))) return `merchant response came from ${res.url || 'another location'}, not ${want.origin}: redirects are not followed; call again with the final URL`;
+  return null;
+}
+
 /** x402_quote: request a URL and, if it answers 402, list its payment options and the policy decision. Never pays. */
 export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
-  const res = await fetchImpl(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
+  const res = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(12000) });
+  const moved = redirectRefusal(res, url);
+  if (moved) return { url, status: 'blocked', http_status: res.status, reason: moved };
   if (res.status !== 402) return { url, status: res.status, paywalled: false };
   const req = await readPaymentRequired(res);
   if (!req) return { url, status: 402, paywalled: true, x402_version: null, options: [], policy: null, error: 'the 402 response carried no readable payment requirements (neither a PAYMENT-REQUIRED header nor a JSON body with accepts)' };
@@ -254,7 +270,9 @@ export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
 
 /** x402_pay: fetch a paywalled URL, pay it in USDC if policy allows, return the content. */
 export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch }) {
-  const first = await fetchImpl(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+  const first = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+  const moved = redirectRefusal(first, url);
+  if (moved) return { status: 'blocked', reason: moved };
   if (first.status !== 402) return { status: 'free', http_status: first.status, body: (await first.text()).slice(0, 4000) };
   const req = await readPaymentRequired(first);
   if (!req?.accepts?.length) return { status: 'blocked', reason: '402 response had no payment requirements' };
@@ -314,7 +332,18 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   // that answers "failed" and settles anyway cannot make payments invisible to the limits.
   const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${merchant} ${note}`.trim(), grant: g.grant, claim: g.claim });
   let paid;
-  try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(30000) }); } catch (e) { spent(`authorization sent, no response (valid until ${authorization.validBefore})`); throw e; }
+  // the paid request never follows a redirect: the signed authorization goes to the evaluated host only
+  const redirectedPaid = (why) => {
+    spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${authorization.validBefore}`);
+    return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, amount_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy' };
+  };
+  try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
+    // redirect: 'error' makes fetch throw on a 3xx: not followed, nothing went to the redirect target
+    if (/redirect/i.test(`${e?.message} ${e?.cause?.message ?? ''}`)) return redirectedPaid('merchant redirected the paid request; redirects are not followed');
+    spent(`authorization sent, no response (valid until ${authorization.validBefore})`); throw e;
+  }
+  const movedPaid = redirectRefusal(paid, url);
+  if (movedPaid) return redirectedPaid(movedPaid);
   const receipt = unb64(paid.headers.get('payment-response') || paid.headers.get('x-payment-response') || '');
   const ok = paid.ok && (receipt ? receipt.success !== false : true);
   spent(ok ? receipt?.transaction || '' : `unconfirmed: HTTP ${paid.status}, authorization valid until ${authorization.validBefore}`);
