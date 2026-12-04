@@ -27,10 +27,14 @@
 //   - with an owner key, a mandate counts only with the owner's signature (CLI) or the server's Telegram attestation
 //     over its id, scope hash and validity, checked on every use; the ledger records the approval (mandate_created) with
 //     the same scope hash and end, and a mandate whose record is missing or different covers nothing
+//   - team mode (team.js): a mandate is approved only when the quorum LEEWAY_QUORUM sets for it (kind:mandate, its
+//     max_total_usd as the value, its agent) has approved it, each vote signed by its approver over (id, scope hash,
+//     request expiry) and recorded in the ledger (approval_vote); the votes are checked again on every use
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent } from './policy.js';
+import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent, recordVote, ledgerVotes } from './policy.js';
+import { teamEnabled, requirementFor, tally, castVote, getApprover, progressText, needCount } from './team.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { readNumEnv } from './config.js';
 import { CHAINS, X402_USDC as X402_PINS } from './data.js';
@@ -187,6 +191,9 @@ export function canonScope(input = {}) {
 const mandatePayload = (i) => ({ t: 'leeway-intent', v: 1, id: i.id, scopeHash: i.scopeHash, validFrom: i.validFrom, validUntil: i.validUntil });
 const past = (iso, now) => !(now <= Date.parse(iso));
 const endedSeenHere = new Set();
+// team mode: what each approver signs for a mandate, and the votes counted against its quorum
+const mandateRef = (i) => ({ subject: 'mandate', id: i.id, hash: i.scopeHash, useBy: i.expiresAt ?? null });
+const mandateTally = (i) => tally(mandateRef(i), i.votes, requirementFor({ kind: 'mandate', valueUsd: i.scope?.maxTotalUsd, agentId: i.scope?.agent ?? null }), { ledger: ledgerVotes('mandate', i.id) });
 
 function statusOf(i, now, u = null) {
   if (i.status === 'pending') return past(i.expiresAt, now) ? 'expired' : 'pending';
@@ -198,7 +205,7 @@ function statusOf(i, now, u = null) {
   // the approval is recorded in the hash-chained ledger with the same scope hash and end: a file edit cannot widen it
   if (!u?.created || u.created.scopeHash !== i.scopeHash || u.created.validUntil !== i.validUntil) return 'unrecorded';
   if (i.endedAt || u.ended || endedSeenHere.has(i.id)) { endedSeenHere.add(i.id); return 'ended'; }
-  if (ownerKeyConfigured() && !verifyProof(mandatePayload(i), i.proof)) return 'unsigned';
+  if (teamEnabled() ? !mandateTally(i).met : ownerKeyConfigured() && !verifyProof(mandatePayload(i), i.proof)) return 'unsigned';
   if (!(Date.parse(i.validUntil) - Date.parse(i.validFrom) <= i.scope.hours * HOUR_MS + 1000)) return 'invalid';
   if (now < Date.parse(i.validFrom)) return 'not_yet_valid';
   if (past(i.validUntil, now) || now === Date.parse(i.validUntil)) return 'expired';
@@ -235,6 +242,7 @@ function view(i, now = Date.now(), u = null) {
       remaining_usd: Math.max(0, round(i.scope.maxTotalUsd - u.spentUsd - u.inFlightUsd)),
       transactions_left: Math.max(0, i.scope.maxTx - u.transactions - u.inFlight),
     }),
+    ...(teamEnabled() && Array.isArray(i.votes) && (() => { const t = mandateTally(i); return { quorum: { required: needCount(t.need), approved_by: t.approvers, denied_by: t.denials, met: t.met, progress: progressText(t) } }; })()),
     decided_by: i.decidedBy ?? null, ...(i.endedAt && { ended_at: i.endedAt, ended_by: i.endedBy ?? null }), ...(i.proof && { signed_via: i.proof.via }),
   };
 }
@@ -251,7 +259,7 @@ export function proposeIntent(input, now = Date.now()) {
     const taken = new Set(all.map((x) => String(x.id).toUpperCase()));
     let id;
     for (let k = 0; ; k++) { id = 'M' + crypto.randomBytes(8).toString('hex').toUpperCase(); if (!taken.has(id) && !mandateUsage(id).created) break; if (k > 16) throw new Error('could not draw an unused intent id'); }
-    const i = { id, status: 'pending', scope, scopeHash, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttlMin() * 60_000).toISOString() };
+    const i = { id, status: 'pending', scope, scopeHash, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttlMin() * 60_000).toISOString(), ...(teamEnabled() && { votes: [] }) };
     // keep approved mandates until a week after their end, everything else a week after creation
     write([...all.filter((x) => now - Date.parse(x.validUntil ?? x.createdAt) < 7 * 24 * HOUR_MS), i]);
     return view(i, now);
@@ -277,7 +285,7 @@ export function intentCallbackTag(id) { const i = only(read(), id); return i ? t
  * terminal, or 'telegram' for a press in the owner chat); a Telegram press must carry the tag of the scope its message
  * showed (`tag`). The validity window starts now. The approval is written to the ledger first (mandate_created).
  */
-export function decideIntent(id, decision, by = 'owner', { signer = null, tag = null, now = Date.now() } = {}) {
+export function decideIntent(id, decision, by = 'owner', { signer = null, tag = null, approver = null, now = Date.now() } = {}) {
   return locked(() => {
     const all = read();
     const i = only(all, id);
@@ -288,14 +296,33 @@ export function decideIntent(id, decision, by = 'owner', { signer = null, tag = 
     if (i.status !== 'pending') throw new Error(`intent ${i.id} is already ${i.status}`);
     if (past(i.expiresAt, now)) throw new Error(`intent ${i.id} expired at ${i.expiresAt}: the agent must propose it again`);
     if (!hash || hash !== i.scopeHash) throw new Error(`intent ${i.id} was changed after it was proposed (its scope no longer matches its hash): nothing was decided; check ${intentsFile}`);
+    if (decision !== 'approve' && decision !== 'deny') throw new Error('decision must be approve or deny');
+    // team mode: one approver's signed vote; the mandate is approved when its quorum is met, denied on a veto
+    let teamVotes = null;
+    if (teamEnabled()) {
+      if (!approver && decision === 'approve') throw new Error('team approvals are on: approve the mandate as a registered approver (`leeway-mcp intent approve <id> --as <approver>`, or your own button in the Telegram group)');
+      if (approver) {
+        const ap = getApprover(approver);
+        if (!ap) throw new Error(`${approver} is not an active registered approver`);
+        if ((i.votes ?? []).some((v) => v?.approver === ap.id) || ledgerVotes('mandate', i.id).some((v) => v.approver === ap.id)) throw new Error(`approver ${ap.id} has already decided on intent ${i.id}: each approver counts once`);
+        if (decision === 'approve' && !mandateLedgerOk()) throw new Error('the ledger fails verification or went backwards: no mandate can be approved until the owner checks it');
+        const vote = castVote({ ...mandateRef(i), decision, approver: ap.id, signer, now });
+        recordVote({ subject: 'mandate', id: i.id, hash: i.scopeHash, vote, agentId: i.scope.agent ?? null }, now);
+        i.votes = [...(i.votes ?? []), vote];
+        const t = mandateTally(i);
+        teamVotes = t;
+        if (!t.met && !t.denied) { write(all); return view(i, now); }
+        if (t.denied) decision = 'deny';
+      }
+    }
     if (decision === 'approve') {
       // the scope must still pass today's rules (limits may have been tightened since the proposal)
       const again = canonScope({ action: i.scope.action, chain: i.scope.chain, assets: i.scope.assets, buy_assets: i.scope.buyAssets, counterparties: i.scope.counterparties, contract: i.scope.contract, methods: i.scope.methods, allowances: i.scope.allowances?.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })), max_slippage_bps: i.scope.maxSlippageBps, max_total_usd: i.scope.maxTotalUsd, max_per_tx_usd: i.scope.maxPerTxUsd, hours: i.scope.hours, max_transactions: i.scope.maxTx, purpose: i.scope.purpose, agent: i.scope.agent ?? null, ...(i.scope.schemes && { schemes: i.scope.schemes }) });
       if (scopeHashOf(again) !== hash) throw new Error(`intent ${i.id} is not in canonical form: nothing was decided`);
       if (!mandateLedgerOk()) throw new Error('the ledger fails verification or went backwards: no mandate can be approved until the owner checks it');
       const validFrom = new Date(now).toISOString(), validUntil = new Date(now + i.scope.hours * HOUR_MS).toISOString();
-      const proof = proofFor(signer, mandatePayload({ id: i.id, scopeHash: hash, validFrom, validUntil }));
-      if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: intent mandates must be signed with it (run `leeway-mcp intent approve <id>` in a terminal and enter the owner passphrase) or approved in the Telegram owner chat');
+      const proof = teamVotes ? null : proofFor(signer, mandatePayload({ id: i.id, scopeHash: hash, validFrom, validUntil }));
+      if (!teamVotes && ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: intent mandates must be signed with it (run `leeway-mcp intent approve <id>` in a terminal and enter the owner passphrase) or approved in the Telegram owner chat');
       recordMandateCreated({ mandate: i.id, scopeHash: hash, validUntil, agentId: i.scope.agent ?? null, now });
       Object.assign(i, { status: 'approved', validFrom, validUntil, ...(proof && { proof }) });
     } else if (decision === 'deny') i.status = 'denied';

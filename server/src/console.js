@@ -17,6 +17,7 @@ import { loaded as configLoaded } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource } from './agents.js';
+import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, denyVeto } from './team.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
 
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
@@ -119,6 +120,16 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       const off = all.filter((a) => a.status !== 'active');
       (act.length ? ok : warn)('agents', `multi-agent · ${src.kind === 'file' ? src.file : 'inline LEEWAY_AGENTS'} · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id} (${a.profile}, $${a.limits.dailyLimitUsd}/day)`).join(', ')}` : ''}${off.length ? ` · not active: ${off.map((a) => `${a.id} (${a.status}${a.refusedBecause ? `: ${a.refusedBecause}` : ''})`).join(', ')}` : ''}`, act.length ? undefined : 'add one with `leeway-mcp agents add <id>`');
       if (!ownerKeyConfigured()) warn('agents', 'registry entries are not signed (no owner key): any process running as this OS user can add or widen an agent', 'run `leeway-mcp owner-key init`, then re-add the agents');
+    }
+  }
+  // team approvals (team.js)
+  if (env === process.env && teamEnabled()) {
+    const errs = teamErrors();
+    if (errs.length) bad('approvers', errs[0], 'fix the approver registry: no vote counts until then');
+    else {
+      const all = listApprovers(), act = all.filter((a) => a.status === 'active');
+      (act.length ? ok : bad)('approvers', `team approvals · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id}${a.telegram ? ' (telegram)' : ''}${a.roles.length ? ` [${a.roles.join(',')}]` : ''}`).join(', ')}` : ''}${all.length > act.length ? ` · not active: ${all.filter((a) => a.status !== 'active').map((a) => `${a.id} (${a.status})`).join(', ')}` : ''} · quorum ${formatQuorum(quorumRules())} · deny veto ${denyVeto() ? 'on' : 'off'}`, act.length ? undefined : 'register approvers with `leeway-mcp approvers add`');
+      if (!ownerKeyConfigured()) warn('approvers', 'approver entries are not signed (no owner key): any process running as this OS user that can write the registry file can add an approver', 'run `leeway-mcp owner-key init`, re-add the approvers, or keep the registry inline in LEEWAY_APPROVERS');
     }
   }
 
