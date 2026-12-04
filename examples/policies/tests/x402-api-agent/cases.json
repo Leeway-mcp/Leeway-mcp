@@ -1,0 +1,13 @@
+{
+  "description": "Run: leeway-mcp policy test examples/policies/tests/x402-api-agent --policy examples/policies/x402-api-agent.json",
+  "cases": [
+    { "name": "a cheap call to a known data API", "input": { "action": "x402", "chain": "base", "counterparty": "eu.example-data.com", "value_usd": 0.1, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "allow", "rules": ["known-data-apis", "x402-daily-ceiling"] } },
+    { "name": "a known API above $0.25 per call asks", "input": { "action": "x402", "chain": "base", "counterparty": "api.example-weather.com", "value_usd": 0.3, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "needs_approval", "rules": ["known-data-apis", "x402-daily-ceiling"] } },
+    { "name": "the wildcard covers subdomains, not the bare domain", "input": { "action": "x402", "chain": "base", "counterparty": "example-data.com", "value_usd": 0.1, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "allow", "rules": ["x402-daily-ceiling"] } },
+    { "name": "x402 on another network is refused", "input": { "action": "x402", "chain": "ethereum", "counterparty": "api.example-weather.com", "value_usd": 0.1, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "deny", "rules": ["known-data-apis", "usdc-on-base", "x402-daily-ceiling"] } },
+    { "name": "swaps are refused", "input": { "action": "swap", "chain": "base", "counterparty": "kyberswap", "value_usd": 1, "slippage_bps": 50 }, "expect": { "decision": "deny", "rules": ["x402-only"] } },
+    { "name": "revoking an allowance stays possible", "input": { "action": "revoke", "chain": "base", "value_usd": 0 }, "expect": { "decision": "allow", "rules": [] } },
+    { "name": "a $1.50 call asks", "input": { "action": "x402", "chain": "base-sepolia", "counterparty": "other-api.example", "value_usd": 1.5, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "needs_approval", "rules": ["pricey-call", "x402-daily-ceiling"] } },
+    { "name": "the $10 daily ceiling denies once spent", "input": { "action": "x402", "chain": "base", "counterparty": "other-api.example", "value_usd": 0.2, "at": "2026-12-02T20:00:00Z" }, "history": [ { "action": "x402", "chain": "base", "counterparty": "a.example", "value_usd": 9.9, "at": "2026-12-02T08:00:00Z" } ], "expect": { "decision": "deny", "rules": ["x402-daily-ceiling"] } }
+  ]
+}

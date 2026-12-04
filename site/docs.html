@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="docs.css" />
   <meta property="og:title" content="Leeway Docs" />
-  <meta property="og:description" content="How Leeway works: quick start, 26 MCP tools, policy engine, execution and approvals, x402, Leeway Guard and security model." />
+  <meta property="og:description" content="How Leeway works: quick start, 27 MCP tools, policy engine, policy as code, execution and approvals, x402, Leeway Guard and security model." />
   <meta property="og:type" content="website" />
   <link rel="canonical" href="https://leeway.icu/docs.html" />
   <meta property="og:site_name" content="Leeway" />
@@ -24,7 +24,7 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:site" content="@Leewayicu" />
   <meta name="twitter:title" content="Leeway Docs" />
-  <meta name="twitter:description" content="How Leeway works: quick start, 26 MCP tools, policy engine, execution and approvals, x402, Leeway Guard and security model." />
+  <meta name="twitter:description" content="How Leeway works: quick start, 27 MCP tools, policy engine, policy as code, execution and approvals, x402, Leeway Guard and security model." />
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
 </head>
 <body class="docs-body">
@@ -80,6 +80,7 @@
         <a href="#t-swap_quote" class="sub">swap_quote</a>
         <a href="#t-simulate_tx" class="sub">simulate_tx</a>
         <a href="#t-policy_check" class="sub">policy_check</a>
+        <a href="#t-policy_explain" class="sub">policy_explain</a>
         <a href="#t-x402_quote" class="sub">x402_quote</a>
         <a href="#t-spending_report" class="sub">spending_report</a>
         <a href="#t-verify_ledger" class="sub">verify_ledger</a>
@@ -103,6 +104,7 @@
         <a href="#setup-wizard" class="sub">Setup wizard</a>
         <p class="docs-side__group">Concepts</p>
         <a href="#policy">Policy engine</a>
+        <a href="#policy-file" class="sub">Policy as code</a>
         <a href="#execution">Execution &amp; approvals</a>
         <a href="#x402">x402 payments</a>
         <a href="#sessions">Budget sessions (x402)</a>
@@ -128,7 +130,7 @@
         <p class="lead">Leeway is an open-source <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">Model Context Protocol</a> server that gives AI agents safe, policy-guarded access to on-chain value. Plug it into Claude, Cursor or any MCP client, and your agent can read markets, check wallets, scan tokens for scams and price x402 payments. Every spend goes through a policy engine that you configure, and nothing the agent says can change it.</p>
         <div class="doc-cards">
           <a href="#quickstart" class="doc-card"><b>Quick start →</b><span>Install and connect your agent in under a minute.</span></a>
-          <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 26 tools: 17 read-only (4 for stocks, 1 for sessions), 9 for execution and approvals.</span></a>
+          <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 27 tools: 18 read-only (4 for stocks, 1 for sessions), 9 for execution and approvals.</span></a>
           <a href="#guard" class="doc-card"><b>Leeway Guard →</b><span>The browser extension: see what you sign before your wallet does.</span></a>
         </div>
         <figure class="shot">
@@ -139,7 +141,7 @@
         <div class="kv">
           <div><em>What</em><span>MCP server (Node.js, ESM, zero build step)</span></div>
           <div><em>For</em><span>AI agents that need market data, wallet reads, risk checks and spend control</span></div>
-          <div><em>Tools</em><span>26: 17 read-only (incl. 4 Equity Rails), 9 for execution and approvals</span></div>
+          <div><em>Tools</em><span>27: 18 read-only (incl. 4 Equity Rails), 9 for execution and approvals</span></div>
           <div><em>Extension</em><span>Leeway Guard: the same checks in your browser, before every signature</span></div>
           <div><em>Chains</em><span>Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia</span></div>
           <div><em>Data</em><span>PublicNode RPC · GoPlus Security · DefiLlama · CoinGecko · KyberSwap · Yahoo / Nasdaq (equities). Free, no API keys</span></div>
@@ -227,7 +229,7 @@
 
       <section id="quickstart" class="doc-sec">
         <h2>Quick start</h2>
-        <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 17 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
+        <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 18 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
         <h3>Option A · one click <span class="fade">(recommended)</span></h3>
         <p>Pick your client. Every option runs <a href="https://www.npmjs.com/package/leeway-mcp" target="_blank" rel="noopener">the npm package</a> (<code>npx -y leeway-mcp</code>) and starts read-only; see <a href="#config">Configuration</a> to turn signing on.</p>
         <div class="ib" data-install>
@@ -239,7 +241,7 @@
           </div>
           <div class="ib__panel is-on" id="qs-p-cursor" role="tabpanel" aria-labelledby="qs-t-cursor" data-ib-panel="cursor">
             <a class="ib__badge" data-install-link="cursor" href="cursor://anysphere.cursor-deeplink/mcp/install?name=leeway&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9QUk9GSUxFIjoicmVhZG9ubHkiLCJMRUVXQVlfRVhFQ1VUSU9OIjoib2ZmIiwiTEVFV0FZX0RBSUxZX0xJTUlUX1VTRCI6IjUwIiwiTEVFV0FZX1BFUl9UWF9MSU1JVF9VU0QiOiIyNSJ9fQ=="><img src="assets/badges/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" width="126" height="28" /></a>
-            <p class="ib__note">Opens Cursor with Leeway filled in: <code>npx -y leeway-mcp</code>, read-only (<code>LEEWAY_PROFILE=readonly</code>: only the 17 read-only tools are listed, from the next release; <code>LEEWAY_EXECUTION=off</code>: nothing can sign), $50/day and $25/tx limits ready for when you turn signing on.</p>
+            <p class="ib__note">Opens Cursor with Leeway filled in: <code>npx -y leeway-mcp</code>, read-only (<code>LEEWAY_PROFILE=readonly</code>: only the 18 read-only tools are listed, from the next release; <code>LEEWAY_EXECUTION=off</code>: nothing can sign), $50/day and $25/tx limits ready for when you turn signing on.</p>
           </div>
           <div class="ib__panel" id="qs-p-vscode" role="tabpanel" aria-labelledby="qs-t-vscode" data-ib-panel="vscode" hidden>
             <div class="ib__row">
@@ -312,7 +314,7 @@ node test/execution.js</code></pre></div>
     }
   }
 }</code></pre></div>
-            <p>Restart the app. "leeway" with 26 tools appears in the tools menu.</p>
+            <p>Restart the app. "leeway" with 27 tools appears in the tools menu.</p>
           </div>
           <div class="tabs__panel" data-panel="code">
             <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
@@ -345,7 +347,7 @@ node test/execution.js</code></pre></div>
         <p>Every tool returns JSON as text content. Errors come back with <code>isError: true</code> and a readable message, so the agent can recover. Tools marked <span class="pill pill--ro">read-only</span> never move funds; tools marked <span class="pill pill--gold">write · policy-gated</span> can, only through the <a href="#execution">execution gate</a>.</p>
         <figure class="shot shot--tight">
           <img src="docs/img/landing-tools.jpg" alt="Tool catalog on the landing page showing live and upcoming tools" loading="lazy" width="1212" height="387" />
-          <figcaption>The tool catalog on the landing page (an older screenshot). Today the catalog lists exactly the 26 tools documented below.</figcaption>
+          <figcaption>The tool catalog on the landing page (an older screenshot). Today the catalog lists exactly the 27 tools documented below.</figcaption>
         </figure>
 
         <article class="tool-doc" id="t-get_price">
@@ -472,6 +474,25 @@ node test/execution.js</code></pre></div>
   <span class="k">"remainingTodayUsd"</span>: 45, <span class="k">"counterparty"</span>: <span class="s">"api.meteo.xyz"</span>, <span class="k">"lastHour"</span>: { <span class="k">"transactions"</span>: 1, <span class="k">"microPayments"</span>: 0 }, <span class="k">"recipient_flags"</span>: [] }</code></pre></div>
           <p><code>counterparty</code> is the lowercased <code>merchant</code>, or the <code>recipient</code> when there is no merchant: budgets, lists and grants are matched against it. <code>lastHour</code> counts the spends in the rolling 60 minutes the velocity limits look at. When a <a href="#grants">spend grant</a> covers the spend, <code>grant</code> is its id and <code>coveredReasons</code> lists the approval reasons it waived. Swap grants are scoped to the sold token and only match inside <code>swap_quote</code> / <code>execute_swap</code>, not here.</p>
           <p>See <a href="#policy">Policy engine</a> for the full decision logic.</p>
+        </article>
+
+        <article class="tool-doc" id="t-policy_explain">
+          <header><h3><code>policy_explain</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">policy</span></header>
+          <p>Dry-runs a proposed action through the whole policy: the environment limits first, then the owner's <a href="#policy-file">policy file</a>, which can only add restrictions. Returns the decision with reasons, the decision the environment alone would reach, and the rule trace: every rule, whether it matched, the first condition that did not, and how much of a per-rule budget is used today. It does not check reputation, simulate, sign or record anything, and does not consider budget sessions (<a href="#t-x402_quote"><code>x402_quote</code></a> does). <em>From the next release.</em></p>
+          <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead><tbody>
+            <tr><td><code>action</code> <i>required</i></td><td>enum</td><td><code>transfer</code>, <code>contract_call</code>, <code>revoke</code>, <code>swap</code> or <code>x402</code></td></tr>
+            <tr><td><code>value_usd</code> <i>required</i></td><td>number ≥ 0</td><td>USD value of the action</td></tr>
+            <tr><td><code>chain</code></td><td>enum</td><td>Chain name</td></tr>
+            <tr><td><code>counterparty</code> / <code>url</code></td><td>string</td><td>Merchant host, recipient address or <code>kyberswap</code> (default for swaps); for x402, the paid URL instead</td></tr>
+            <tr><td><code>asset</code></td><td>string[]</td><td>Assets moved: symbols, <code>native</code> or token addresses</td></tr>
+            <tr><td><code>contract</code> / <code>method</code></td><td>0x… / string</td><td>Contract called and its selector or function signature</td></tr>
+            <tr><td><code>slippage_bps</code></td><td>integer</td><td>Swap slippage</td></tr>
+            <tr><td><code>parties</code></td><td>0x…[]</td><td>Other addresses that receive value</td></tr></tbody></table>
+          <div class="code"><div class="code__bar"><em>response (abridged)</em></div><pre><code>{ <span class="k">"decision"</span>: <span class="s">"deny"</span>, <span class="k">"reasons"</span>: [<span class="s">"owner requires approval for non-micro spends"</span>, <span class="s">"policy rule \"x402-only\": deny (...)"</span>],
+  <span class="k">"environment_decision"</span>: { <span class="k">"decision"</span>: <span class="s">"needs_approval"</span> },
+  <span class="k">"policy_file"</span>: { <span class="k">"sha256"</span>: <span class="s">"be2e…"</span>, <span class="k">"matched"</span>: [<span class="s">"x402-only"</span>], <span class="k">"tightened"</span>: true },
+  <span class="k">"rule_trace"</span>: [{ <span class="k">"rule"</span>: <span class="s">"x402-only"</span>, <span class="k">"matched"</span>: true, <span class="k">"effect"</span>: <span class="s">"deny"</span> },
+                 { <span class="k">"rule"</span>: <span class="s">"usdc-on-base"</span>, <span class="k">"matched"</span>: false, <span class="k">"failed"</span>: <span class="s">"chain"</span> }] }</code></pre></div>
         </article>
 
         <article class="tool-doc" id="t-x402_quote">
@@ -718,9 +739,9 @@ node test/execution.js</code></pre></div>
         <h3 id="profiles">Profiles <span class="fade">(unreleased)</span></h3>
         <p>Every tool an agent can see costs context and is attack surface (OWASP MCP Top 10: excessive tool exposure). A profile limits the tools the server lists at all: a hidden tool cannot be listed or called. Profiles only hide tools; the policy engine, strict contract calls, the owner key and velocity limits apply exactly as before to the ones that stay visible.</p>
         <table class="params"><thead><tr><th><code>LEEWAY_PROFILE</code></th><th>Tools</th><th>What the agent can do</th></tr></thead><tbody>
-          <tr><td><code>readonly</code></td><td>17</td><td>The 13 read-only tools plus the 4 equity tools: prices, risk scans, simulation, policy checks, budget sessions, stocks. <strong>Nothing can sign. Recommended for a first install</strong>, and what the one-click install buttons use</td></tr>
-          <tr><td><code>payments</code></td><td>22</td><td><code>readonly</code> plus <code>x402_pay</code>, <code>wallet_info</code>, <code>approval_status</code>, <code>list_approvals</code> and <code>list_grants</code>. Pays x402 merchants within policy; cannot send transactions, swap or revoke</td></tr>
-          <tr><td><code>full</code> (default)</td><td>26</td><td>Every tool, as before profiles existed</td></tr>
+          <tr><td><code>readonly</code></td><td>18</td><td>The 14 read-only tools plus the 4 equity tools: prices, risk scans, simulation, policy checks, budget sessions, stocks. <strong>Nothing can sign. Recommended for a first install</strong>, and what the one-click install buttons use</td></tr>
+          <tr><td><code>payments</code></td><td>23</td><td><code>readonly</code> plus <code>x402_pay</code>, <code>wallet_info</code>, <code>approval_status</code>, <code>list_approvals</code> and <code>list_grants</code>. Pays x402 merchants within policy; cannot send transactions, swap or revoke</td></tr>
+          <tr><td><code>full</code> (default)</td><td>27</td><td>Every tool, as before profiles existed</td></tr>
         </tbody></table>
         <p><code>LEEWAY_TOOLS</code> takes an explicit comma-separated list of tool names instead, for example <code>LEEWAY_TOOLS=get_price,scan_token,simulate_tx</code>; it replaces the profile. An unknown profile or tool name fails closed: the server refuses to start and names the bad value, it never falls back to all tools. <code>leeway-mcp doctor</code> prints the active profile, its tool count and whether any visible tool can sign.</p>
 
@@ -851,6 +872,29 @@ npx -y leeway-mcp doctor   <span class="c"># shows the config file, the active p
         <div class="code"><div class="code__bar"><em>ledger.jsonl · one line</em></div><pre><code>{ <span class="k">"seq"</span>: 7, <span class="k">"at"</span>: <span class="s">"2026-11-20T09:12:04.511Z"</span>, <span class="k">"day"</span>: <span class="s">"2026-11-20"</span>, <span class="k">"valueUsd"</span>: 1.5, <span class="k">"counterparty"</span>: <span class="s">"api.example.com"</span>,
   <span class="k">"memo"</span>: <span class="s">"x402 api.example.com 0x…"</span>, <span class="k">"prev"</span>: <span class="s">"41d0…"</span>, <span class="k">"hash"</span>: <span class="s">"9c1f…"</span> }</code></pre></div>
         <p><code>hash</code> is the SHA-256 of the entry's canonical JSON (keys sorted, without <code>hash</code>) and <code>prev</code> is the hash of the previous entry (64 zeros for the first). Changing, deleting or inserting any line breaks the chain from that point, and <a href="#t-verify_ledger"><code>verify_ledger</code></a> reports where. Spends made under a <a href="#grants">spend grant</a> carry a <code>grant</code> field with its id, inside the hash, and payments under a <a href="#sessions">budget session</a> a <code>session</code> field. A ledger written by an older version (<code>ledger.json</code>) is imported once, for today's entries.</p>
+      </section>
+
+      <section id="policy-file" class="doc-sec">
+        <h2>Policy as code <span class="fade">(next release)</span></h2>
+        <p>Guardrails a team reviews like code. <code>LEEWAY_POLICY_FILE</code> points at a <code>leeway.policy.json</code> of named rules that runs as the <strong>last</strong> layer of every decision. <strong>It can only restrict</strong>: a rule can turn <code>allow</code> into <code>needs_approval</code> or <code>deny</code>, or lower a budget, never loosen anything, for every file, trusted or not. A spend grant or budget session never covers what a rule parks, and an owner approval never overrides a rule's deny. Full reference: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md" target="_blank" rel="noopener">docs/POLICY.md</a>.</p>
+        <div class="code"><div class="code__bar"><em>leeway.policy.json</em></div><pre><code>{ <span class="k">"version"</span>: 1, <span class="k">"description"</span>: <span class="s">"trading agent"</span>,
+  <span class="k">"rules"</span>: [
+    { <span class="k">"name"</span>: <span class="s">"max-slippage"</span>, <span class="k">"when"</span>: { <span class="k">"action"</span>: <span class="s">"swap"</span>, <span class="k">"slippage_bps"</span>: { <span class="k">"min"</span>: 101 } }, <span class="k">"effect"</span>: <span class="s">"deny"</span> },
+    { <span class="k">"name"</span>: <span class="s">"trade-size"</span>, <span class="k">"when"</span>: { <span class="k">"action"</span>: <span class="s">"swap"</span> }, <span class="k">"effect"</span>: <span class="s">"allow"</span>,
+      <span class="k">"budget"</span>: { <span class="k">"per_tx_usd"</span>: 50, <span class="k">"daily_usd"</span>: 200, <span class="k">"over"</span>: <span class="s">"needs_approval"</span> } },
+    { <span class="k">"name"</span>: <span class="s">"quiet-hours"</span>, <span class="k">"when"</span>: { <span class="k">"utc_hours"</span>: { <span class="k">"from"</span>: 22, <span class="k">"to"</span>: 7 } }, <span class="k">"effect"</span>: <span class="s">"needs_approval"</span> } ] }</code></pre></div>
+        <ul>
+          <li><b>Conditions</b> (all must hold; a list matches any entry): <code>chain</code>, <code>action</code> (<code>transfer</code>, <code>contract_call</code>, <code>revoke</code>, <code>swap</code>, <code>x402</code>), <code>asset</code> (symbol, <code>native</code> or token address), <code>counterparty</code> (host, <code>*.example.com</code> or 0x address, canonicalised like the allowlist; wildcards over public suffixes refused; also matches pay-to, recipients and spenders), <code>contract</code>, <code>method</code> (selector or signature), <code>usd</code> and <code>slippage_bps</code> ranges, <code>utc_hours</code>, <code>days</code>.</li>
+          <li><b>Effects</b>: <code>deny</code>, <code>needs_approval</code>, or <code>allow</code> (changes nothing; used with a budget). The result is the strictest of the environment decision and every matched rule. A <code>budget</code> (<code>per_tx_usd</code>, <code>daily_usd</code>, counted from the ledger and in-flight spends) raises a matching action to <code>over</code> when exceeded.</li>
+          <li><b>Strict and fail-closed</b>: environment-only (<code>config.env</code> cannot set it), read like <code>config.env</code> (<code>O_NOFOLLOW</code>, <code>fstat</code>, 64 KB), JSON only, duplicate and unknown keys refused, unknown chains or actions refused. A missing or invalid file stops the server.</li>
+          <li><b>Traceable</b>: every decision carries the rules that matched and the file's sha256; each parking or refusing rule adds a reason, which is what the owner sees in the approval request; every spend in the ledger records its action and the matched rules.</li>
+        </ul>
+        <div class="code"><div class="code__bar"><em>terminal</em></div><pre><code>leeway-mcp policy check                       <span class="c"># validate, rules in canonical form, sha256</span>
+leeway-mcp policy test policy/tests           <span class="c"># fixture cases: exit 1 on a mismatch (CI)</span>
+leeway-mcp policy replay --since 30d --policy candidate.json
+<span class="c"># prints: would allow N · would park M · would deny K (with USD), then a breakdown by rule</span></code></pre></div>
+        <p><code>policy replay</code> re-evaluates every spend in the real ledger under a candidate file and reports what it would have parked or refused, by rule, without touching any state. <a href="#t-policy_explain"><code>policy_explain</code></a> gives the agent (or you) the decision and rule trace for a proposed action. Four examples with fixture cases live in <code>examples/policies/</code>: conservative, x402 API agent, trading agent with Parity Guard, team treasury.</p>
+        <div class="callout"><b>Why only restrict?</b> The client config env is the only channel an agent cannot write; a policy file usually sits in a repository or the home directory. Because the file can only add restrictions, editing it can at worst remove the ones it added, never go below your environment limits. It also means the same file means the same thing on every machine, whatever its owner, and that any candidate can be tested and replayed safely.</div>
       </section>
 
       <section id="execution" class="doc-sec">
@@ -1198,7 +1242,7 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
 
       <section id="faq" class="doc-sec">
         <h2>FAQ</h2>
-        <details><summary>Do I need an API key or wallet?</summary><p>No API keys: everything runs on free public endpoints. The 17 read-only tools need no wallet. To let the agent act, the owner creates a small agent wallet with <code>npx leeway-mcp init-wallet</code> (from source: <code>node src/index.js init-wallet</code>).</p></details>
+        <details><summary>Do I need an API key or wallet?</summary><p>No API keys: everything runs on free public endpoints. The 18 read-only tools need no wallet. To let the agent act, the owner creates a small agent wallet with <code>npx leeway-mcp init-wallet</code> (from source: <code>node src/index.js init-wallet</code>).</p></details>
         <details><summary>Can my agent actually move money today?</summary><p>Yes, from v0.3, within limits. It can send transactions, swap (native coin or ERC-20, with an exact allowance) and pay x402 merchants from its own wallet, and only after simulation, the policy engine and, when the policy asks, your approval. By default it can do this only on the Base Sepolia testnet; mainnets are opt-in through <code>LEEWAY_EXECUTION_CHAINS</code>.</p></details>
         <details><summary>Does Leeway Guard replace my wallet?</summary><p>No. It sits in front of your wallet: it reads the signature request, shows what it would do, and then passes the original request to MetaMask, Rabby or any other wallet if you continue. Your wallet still holds your keys and does the signing.</p></details>
         <details><summary>Does Leeway Guard see my keys?</summary><p>No. It never touches keys, seed phrases or passwords. It only reads the request a website sends to the wallet, before the wallet receives it. See the <a href="privacy.html">privacy policy</a>.</p></details>

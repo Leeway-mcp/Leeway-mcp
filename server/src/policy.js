@@ -4,10 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { domainToASCII } from 'node:url';
 import { CHAINS } from './data.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { numEnv, configErrors, normCounterparty, counterpartyEntryError } from './config.js';
+import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
+export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
+import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank } from './policyfile.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
@@ -72,6 +74,13 @@ export const policy = {
   // plain-http sessions on loopback (local development only); off by default
   sessionHttpLoopback: onOff('LEEWAY_SESSION_HTTP_LOOPBACK'),
 };
+
+// Policy as code (policyfile.js): LEEWAY_POLICY_FILE, read once at start. An invalid or missing file is a
+// configuration error (the server refuses to start). It runs last in evaluate() and can only restrict.
+const policyFile = policyFileFromEnv(env);
+configErrors.push(...policyFile.errors);
+/** The policy file in force: {file, doc, errors, warnings, mode} (file null when LEEWAY_POLICY_FILE is unset). */
+export const activePolicyFile = () => policyFile;
 
 // Proof ledger: an append-only JSONL file, one spend per line, each line hash-chained to the one
 // before it, so history survives day changes and any edit is caught by verifyLedger().
@@ -256,8 +265,8 @@ function initHeadMarker() {
     });
   } catch { /* best effort: without a marker, sessions stay off and doctor says why */ }
 }
-function append({ at, valueUsd, counterparty, memo, grant, session }) {
-  return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }) });
+function append({ at, valueUsd, counterparty, memo, grant, session, action, rules }) {
+  return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(action && { action }), ...(rules && { rules }) });
 }
 
 /**
@@ -302,7 +311,7 @@ function readLog() {
 // entries, so parallel requests cannot all pass against the same remaining budget.
 function stateAt(c, now, claims = readClaims()) {
   const t = new Date(now).getTime(), day = dayOf(t);
-  const pending = claims.filter((x) => typeof x.at === 'number' && x.at <= t).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '' }));
+  const pending = claims.filter((x) => typeof x.at === 'number' && x.at <= t).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }) }));
   const today = [...(c.byDay.get(day) ?? []), ...pending.filter((e) => e.day === day)];
   const byCounterparty = {};
   for (const e of today) if (e.counterparty) byCounterparty[e.counterparty] = round((byCounterparty[e.counterparty] ?? 0) + e.valueUsd);
@@ -324,7 +333,37 @@ function stateAt(c, now, claims = readClaims()) {
  * id and `coveredReasons` what it waived.
  * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[], remainingTodayUsd: number, counterparty: string, lastHour: {transactions: number, microPayments: number}, grantScope?: string, grant?: string, coveredReasons?: string[]}}
  */
-export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], x402 = false, x402Host = '', sessions = true, now = Date.now() }) {
+export function evaluate(args) {
+  return policyLayer(evaluateEnv(args), args);
+}
+
+/**
+ * The policy file as the final, restricting layer: matching rules can turn allow into needs_approval or deny, and
+ * needs_approval into deny, never the other way. A tightened decision loses any grant or session coverage. Every
+ * decision carries the action context (`action`, so reserveSpend re-evaluates the same action) and, with a policy file,
+ * `policy_file`: its sha256, the rules that matched and (with `trace: true`) why each other rule did not.
+ * `policyDoc` overrides the file in force (tests, policy_explain, replay); null disables it.
+ */
+function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = false, now = Date.now() }) {
+  const act = normAction(action);
+  const doc = policyDoc === undefined ? policyFile.doc : policyDoc;
+  const out = { ...r, ...(Object.keys(act).length && { action: act }) };
+  if (!doc) return out;
+  const t = new Date(now).getTime();
+  const input = { ...act, counterparty: r.counterparty, parties: [...new Set(parties.map(normCounterparty))].filter(Boolean), valueUsd: Number(valueUsd) || 0, at: t };
+  const history = stateAt(readLog(), t).today.map(entryContext);
+  const res = applyRules(doc, input, { base: r.decision, history });
+  const info = { sha256: doc.sha256, matched: res.matched.map((m) => m.rule), ...(trace && { trace: res.trace }) };
+  const decision = stricter(r.decision, res.decision); // never looser than the environment policy, whatever applyRules says
+  if (rank(decision) === rank(r.decision)) return { ...out, reasons: [...r.reasons, ...res.reasons], policy_file: info };
+  // tightened: the allow reasons (micro-allowance, grant or session coverage) no longer hold; what a grant or session
+  // waived is a reason again
+  const { grant, session, coveredReasons, ...rest } = out;
+  const kept = r.decision === 'allow' ? (coveredReasons ?? []) : r.reasons;
+  return { ...rest, decision, reasons: [...kept, ...res.reasons], policy_file: info };
+}
+
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], x402 = false, x402Host = '', sessions = true, now = Date.now() }) {
   const c = readLog();
   const l = stateAt(c, now);
   const remaining = Math.max(0, policy.dailyLimitUsd - l.spentUsd);
@@ -393,11 +432,16 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
  * A spend under a grant passes the `claim` id claimGrant() returned: the entry is appended and the claim
  * released under the same ledger lock, so the grant's room is never counted twice or not at all.
  */
-export function record({ valueUsd, counterparty = '', memo, grant, session, claim, now = Date.now() }) {
+export function record({ valueUsd, counterparty = '', memo, grant, session, claim, policy: decision, now = Date.now() }) {
+  // the action context and, with a policy file, the rules that matched (and the file's hash): replay and per-rule
+  // daily budgets read them back
+  const act = normAction(decision?.action);
+  const pf = decision?.policy_file;
+  const tags = { ...(Object.keys(act).length && { action: act }), ...(pf && { rules: { sha256: String(pf.sha256).slice(0, 16), matched: [...(pf.matched ?? [])].map(String) } }) };
   const at = new Date(now).toISOString();
   return withLock(() => {
     if (!sync().lines) importLegacy();
-    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session });
+    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, ...tags });
     if (claim) dropClaim((x) => x.id === claim);
     else if (grant) dropClaim((x) => x.grant === grant && x.pid === process.pid);
     else if (session) dropClaim((x) => x.session === session && x.pid === process.pid);
@@ -439,7 +483,7 @@ export function report({ days = 1, now = Date.now() } = {}) {
   const counterparties = Object.fromEntries(Object.entries(l.byCounterparty).map(([k, v]) => [k, { spentUsd: v, ...(policy.counterpartyLimits[k] != null && { limitUsd: policy.counterpartyLimits[k] }) }]));
   return {
     day: l.day, spentUsd: l.spentUsd, remainingUsd: Math.max(0, policy.dailyLimitUsd - l.spentUsd),
-    entries: l.today.map(({ seq, at, valueUsd, counterparty, memo, grant, session }) => ({ seq, at, valueUsd, counterparty, memo, grant, ...(session && { session }) })),
+    entries: l.today.map(({ seq, at, valueUsd, counterparty, memo, grant, session, rules }) => ({ seq, at, valueUsd, counterparty, memo, grant, ...(session && { session }), ...(rules?.matched?.length && { rules: rules.matched }) })),
     counterparties,
     lastHour: { ...l.lastHour, maxTransactions: policy.maxTxPerHour, maxMicroPayments: policy.maxMicroPerHour },
     history,
@@ -555,10 +599,10 @@ export function reserveSpend(prior, valueUsd, now = Date.now()) {
     // not go backwards (checked incrementally in evaluate, see sessionLedgerOk): editing or deleting session
     // spends or a session_ended entry stops every session instead of freeing budget
     // an x402 spend is re-evaluated as one (its canonical host decides whether a grant may cover it)
-    const p = evaluate({ ...args, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', sessions: Boolean(prior?.session) });
+    const p = evaluate({ ...args, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', sessions: Boolean(prior?.session), action: prior?.action });
     if (p.decision !== 'allow') return { policy: p };
     const claims = readClaims();
-    const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), usd: Number(valueUsd), who: p.counterparty, at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), usd: Number(valueUsd), who: p.counterparty, ...(p.action && { action: p.action }), at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
     return { claim: claim.id, ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), policy: p };
   });
@@ -639,44 +683,8 @@ export function listGrants({ now = Date.now(), sinceHours = 24 } = {}) {
 // ledger entries carrying the session id, in-flight payments are reserved under the ledger lock (claims), and
 // ending a session is written to the hash-chained ledger as well.
 const sessionsFile = env.LEEWAY_SESSIONS || path.join(path.dirname(logFile), 'sessions.json');
-const HOST_RE = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
-const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 const LOOPBACK = (h) => h === 'localhost' || /^127(\.\d{1,3}){3}$/.test(h);
-// Public Suffix List (ICANN + private sections), vendored and pinned: src/public_suffix_list.dat, refreshed
-// only by scripts/update-psl.mjs. A wildcard on a public suffix, or on a name above one (amazonaws.com sits above
-// s3.amazonaws.com), would cover hosts that belong to strangers. Missing or unreadable list: no wildcard at all.
-const PSL_LOCAL = ['modal.run', 'gradio.live', 'loca.lt', 'localtunnel.me', 'serveo.net', 'pinggy.link', 'lhr.life', 'glitch.me'];
-const PSL = (() => {
-  const out = { version: null, count: 0, local: 0, private: false, rules: new Set(), wild: new Set(), except: new Set(), above: new Set() };
-  try {
-    const text = fs.readFileSync(new URL('./public_suffix_list.dat', import.meta.url), 'utf8');
-    for (const raw of text.split('\n')) {
-      const l = raw.trim();
-      if (l === '// ===BEGIN PRIVATE DOMAINS===') out.private = true;
-      if (!l || l.startsWith('//')) continue;
-      const ex = l.startsWith('!'), wc = l.startsWith('*.');
-      const ascii = domainToASCII(l.replace(/^!|^\*\./, ''));
-      if (!ascii) continue;
-      out.count++;
-      if (ex) { out.except.add(ascii); continue; }
-      (wc ? out.wild : out.rules).add(ascii);
-      const labels = ascii.split('.'); // every name above a suffix (and a wildcard rule's own parent)
-      for (let k = wc ? 0 : 1; k < labels.length; k++) out.above.add(labels.slice(k).join('.'));
-    }
-    out.version = /^\/\/ VERSION: (\S+)/m.exec(text)?.[1] ?? null;
-    // Local supplement: shared hosts that hand out subdomains to anyone but are not on the upstream list (checked
-    // against the 2026-12-03 list). Treated like private-section rules; only ever refuses more wildcards.
-    for (const s of PSL_LOCAL) {
-      out.rules.add(s); out.local++;
-      const labels = s.split('.');
-      for (let k = 1; k < labels.length; k++) out.above.add(labels.slice(k).join('.'));
-    }
-  } catch { /* fail closed below */ }
-  return out;
-})();
-const isPublicSuffix = (h) => !PSL.except.has(h) && (!h.includes('.') || PSL.rules.has(h) || PSL.wild.has(h.slice(h.indexOf('.') + 1)));
-/** Version and size of the vendored Public Suffix List. */
-export const publicSuffixList = () => ({ version: PSL.version, rules: PSL.count, private: PSL.private, local: PSL.local });
+// HOST_RE, the Public Suffix List and merchant patterns live in hosts.js (shared with the policy file)
 const SESSION_MAX_MERCHANTS = 20;
 const SESSION_MAX_PAYMENTS = 100000;
 
@@ -695,43 +703,6 @@ export function sessionHostOf(url) {
   return u.port ? `${h}:${u.port}` : h;
 }
 
-/**
- * Owner input -> canonical merchant pattern: "api.example.com", "api.example.com:8443" (that port only) or
- * "*.api.example.com" (any subdomain of api.example.com, default port only, not api.example.com itself).
- * IDNs are stored as punycode. Throws on anything else: paths, credentials, trailing dots, inner or bare
- * wildcards, wildcards on IP addresses, on a single label or on a shared hosting suffix.
- */
-export function normSessionMerchant(raw) {
-  let s = String(raw ?? '').trim();
-  const bad = (why) => { throw new Error(`invalid session merchant "${raw}": ${why}`); };
-  if (!s) bad('empty');
-  const wild = s.startsWith('*.');
-  if (wild) s = s.slice(2);
-  if (s.includes('*')) bad('a wildcard is only allowed as a leading "*." label');
-  if (/[\s/\\@?#%]/.test(s) || /^[a-z][a-z0-9+.-]*:\/\//i.test(s)) bad('give a host name only (no scheme, path, credentials or spaces)');
-  if (/\.(:\d+)?$/.test(s)) bad('remove the trailing dot');
-  let u;
-  try { u = new URL(`https://${s}`); } catch { bad('not a valid host name'); }
-  const h = u.hostname;
-  if (!HOST_RE.test(h)) bad('not a valid host name (IPv6 literals are not supported)');
-  if (wild) {
-    if (u.port || /:\d+$/.test(s)) bad('a wildcard pattern cannot name a port');
-    if (IPV4_RE.test(h)) bad('a wildcard cannot cover an IP address');
-    if (h.split('.').length < 2 || /^\d+$/.test(h.split('.').at(-1))) bad('a wildcard needs at least two labels after "*."');
-    if (!PSL.version || !PSL.private) bad('the public suffix list could not be loaded, so no wildcard is allowed');
-    if (isPublicSuffix(h) || PSL.above.has(h)) bad(`${h} is or sits above a public suffix (Public Suffix List): anyone can get a subdomain there`);
-    return `*.${h}`;
-  }
-  return u.port ? `${h}:${u.port}` : h;
-}
-
-/** True when merchant pattern `p` (normSessionMerchant) covers exact key `key` (sessionHostOf). */
-export const sessionMerchantMatches = (p, key) => {
-  if (typeof p !== 'string' || typeof key !== 'string' || !key) return false;
-  if (!p.startsWith('*.')) return p === key;
-  const suffix = p.slice(1); // ".api.example.com"
-  return !key.includes(':') && key.length > suffix.length && key.endsWith(suffix);
-};
 
 // Built-in templates the owner can start by name; LEEWAY_SESSION_TEMPLATES adds or overrides them:
 // "name=budget/perPayment/hours[/maxPayments][@merchant|merchant...]", comma-separated. An invalid entry is a
@@ -890,6 +861,17 @@ export function sessionEndMismatches() {
     else if (s.endedAt && !c.ended.has(s.id)) out.push({ id: s.id, problem: `sessions.json says it ended at ${s.endedAt}, but the ledger has no session_ended entry for it (the ledger was rebuilt)` });
   }
   return out;
+}
+
+/**
+ * Every spend entry of the ledger, read straight from the file: no lock, no import of a legacy ledger, no cache, no
+ * write of any kind (policy replay). Lines that are not spends (approvals used, sessions, grants) are left out.
+ * @returns {{entries: object[], verify: object}}
+ */
+export function readLedgerSpends() {
+  const entries = [];
+  for (const l of readLines()) { try { const e = JSON.parse(l); if (e && typeof e.valueUsd === 'number' && !e.kind) entries.push(e); } catch { /* verify reports it */ } }
+  return { entries, verify: verifyLedger() };
 }
 
 /** Paths of the state files, for `doctor`. */

@@ -1,0 +1,231 @@
+# Policy as code: `leeway.policy.json`
+
+Leeway's guardrails come from the environment: daily and per-transaction limits, the hard cap, allow and deny
+lists, counterparty budgets, velocity limits, strict contract calls. The policy file adds a reviewed layer on top:
+named rules that a team keeps in a repository, reviews in pull requests, tests against fixtures and replays
+against the real spend ledger before rolling it out.
+
+The policy file can only add restrictions. A rule can turn an allowed action into one that needs the owner's
+approval, or refuse it, and it can set a tighter budget. It can never turn a refusal into anything else, turn
+"needs approval" into "allowed", raise a limit, add a grant or a session, or widen a list. This holds for every
+file, trusted or not ([why](#why-the-file-can-only-restrict)).
+
+```
+environment and defaults ──▶ grants / sessions ──▶ policy file (last) ──▶ decision
+   limits, lists, budgets,      may waive approval      only ever stricter:
+   velocity, strict calls       reasons                 allow → needs_approval → deny
+```
+
+## Turning it on
+
+```bash
+export LEEWAY_POLICY_FILE=/etc/leeway/leeway.policy.json   # in the MCP client config env
+leeway-mcp policy check                                    # validate, print the rules and the sha256
+leeway-mcp doctor                                          # shows the file, its rules, "can only restrict"
+```
+
+`LEEWAY_POLICY_FILE` is read from the environment only. `config.env` cannot set it or point it elsewhere, trusted
+or not (it is ignored there and `doctor` says so). The file is read once at start, so restart the server after a
+change.
+
+A configured file that is missing, unreadable or invalid stops the server and every CLI command except `doctor`,
+`help`, `init` and `policy` (fail closed): a policy whose restrictions silently disappeared would be worse than an
+error. `leeway-mcp policy check` still runs and names the problem.
+
+The file is read with the same checks as `config.env`: opened with `O_NOFOLLOW` and checked with `fstat` on the
+descriptor (regular file, owned by you or root, not writable by group or others, the directory not writable by group
+or others), at most 64 KB, and parsed strictly.
+
+## Format
+
+JSON only. YAML's implicit typing (`no`, `on`, `0x...` and dates turning into other types) is a poor fit for a
+security file, and a hand-written "strict subset" would be one more parser to get wrong. The parser refuses
+duplicate keys at any depth, unknown keys, comments, trailing commas, data after the document, nesting deeper than
+16 and anything JSON itself does not allow.
+
+```json
+{
+  "version": 1,
+  "description": "x402 API agent: pays for data APIs in USDC on Base, nothing else",
+  "rules": [
+    {
+      "name": "x402-only",
+      "description": "Transfers, swaps and contract calls are refused",
+      "when": { "action": ["transfer", "contract_call", "swap"] },
+      "effect": "deny"
+    },
+    {
+      "name": "known-data-apis",
+      "when": { "action": "x402", "counterparty": ["*.example-data.com", "api.example-weather.com"] },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 0.25, "daily_usd": 5, "over": "needs_approval" }
+    }
+  ]
+}
+```
+
+| Key | |
+|---|---|
+| `version` | Required, `1` |
+| `description` | Optional, up to 1000 characters |
+| `rules` | Required, a list of up to 200 rules |
+
+### Rules
+
+| Key | |
+|---|---|
+| `name` | Required, unique (case-insensitive), 1-64 letters, digits, `.`, `_`, `-`. Shown in decisions, approval requests, the ledger and the trace |
+| `description` | Optional, up to 500 characters. Shown in the reason: `policy rule "x402-only": deny (Transfers, swaps and contract calls are refused)` |
+| `when` | Optional conditions (below). A rule without conditions matches every action |
+| `effect` | Required: `allow`, `needs_approval` or `deny` |
+| `budget` | Optional: `per_tx_usd`, `daily_usd` (at least one) and `over` (`needs_approval`, the default, or `deny`) |
+
+### Conditions
+
+Every condition in `when` must match (AND). A condition that takes a list matches when any entry does (OR). A single
+string is a one-entry list. Empty lists are refused (they would never match).
+
+| Condition | Matches | Example |
+|---|---|---|
+| `chain` | Chain name (an unknown name is an error, so a typo cannot silently disable a rule) | `["base", "base-sepolia"]` |
+| `action` | `transfer` (native coin or ERC-20 `transfer`), `contract_call` (any other calldata), `revoke` (`approve(spender, 0)`), `swap`, `x402` | `"swap"` |
+| `asset` | Any asset the action moves or touches: token symbol (any case), `native`, or a 0x token address. For a swap both the sold and the bought token count | `["usdc", "0x8335…2913"]` |
+| `counterparty` | The counterparty the policy evaluates (merchant host, recipient, `kyberswap`) or anyone who receives value (x402 pay-to, token recipients, allowance spenders). Hosts are canonicalised exactly like `LEEWAY_ALLOWLIST` (lower case, IDN as punycode, no trailing dot, no port). `*.example.com` covers every subdomain of `example.com`, not `example.com` itself; wildcards on a public suffix (`*.com`, `*.github.io`) or above one are refused, with the same pinned Public Suffix List budget sessions use | `["api.example.com", "*.example-data.com", "0x2222…2222"]` |
+| `contract` | The contract called | `"0x1111…1111"` |
+| `method` | The 4-byte selector called, given as a selector or a function signature (stored as the selector) | `["0xa9059cbb", "approve(address,uint256)"]` |
+| `usd` | USD value, `min` and / or `max`, both inclusive | `{ "min": 100.01 }` |
+| `slippage_bps` | Swap slippage in basis points, `min` and / or `max` | `{ "min": 101 }` |
+| `utc_hours` | UTC hour of the action, `from` (inclusive, 0-23) to `to` (exclusive, 1-24); wraps past midnight | `{ "from": 22, "to": 7 }` |
+| `days` | UTC weekday | `["sat", "sun"]` |
+
+A condition on something the action does not have (slippage on a transfer, a contract on an x402 payment) does not
+match. Execution always fills in everything it knows: `send_transaction` and `revoke_allowance` from the simulation,
+swaps from the quote (type, chain, both tokens, slippage, router), x402 payments from the payment option (chain,
+USDC).
+
+### Effects and budgets
+
+All rules that match apply, and the result is the strictest of the environment decision and every matched effect:
+`deny` beats `needs_approval` beats `allow`. Order in the file does not matter.
+
+- `deny`: refused, whoever approves. An owner approval cannot override it.
+- `needs_approval`: parked for the owner (Telegram, CLI, admin endpoint, owner key if configured). An approval
+  covers that exact action once, like every other approval. A spend grant or a budget session never covers it.
+- `allow`: changes nothing. It exists for rules that only carry a budget, and so that the trace shows which rule an
+  action fell under.
+
+A `budget` is checked whenever the rule matches. `per_tx_usd` compares the action's USD value; `daily_usd` adds the
+action to today's (UTC) spends that match the same rule, read from the hash-chained ledger and from spends in flight.
+Above either, the rule's effect becomes the stricter of its `effect` and `over`. A rule without conditions and with a
+budget lowers the overall budget.
+
+When ledger history lacks a field a rule tests (entries written before 0.7.5 carry no action context), the entry is
+counted towards the rule's daily budget anyway: unknown history counts more, never less.
+
+## What a decision shows
+
+Every policy decision (`policy_check`, `simulate_tx`, `swap_quote`, `x402_quote`, `policy_explain`, the execution
+tools) carries:
+
+- `action`: the context the rules saw (`type`, `chain`, `assets`, `contract`, `method`, `slippageBps`);
+- `policy_file`: the file's `sha256` and the rules that `matched`;
+- one reason per rule that parked or refused the action, which becomes the reason in the approval request (Telegram,
+  CLI, webhook) the owner sees.
+
+Every spend written to the ledger carries `action` and, with a policy file, `rules: { sha256, matched }` (first 16
+hex characters of the file's sha256), inside the entry's hash. `spending_report` lists the matched rules per entry.
+
+### `policy_explain` (MCP, read-only)
+
+Give it a proposed action (`action`, `value_usd`, and whatever else you know: `chain`, `counterparty` or `url`,
+`asset`, `contract`, `method`, `slippage_bps`, `parties`) and it returns the decision, the decision the environment
+alone would reach, and `rule_trace`: every rule, whether it matched, the first condition that did not, and per-rule
+budget use today. It does not check reputation, simulate, sign or record anything, and does not consider budget
+sessions (`x402_quote` does). It is in every profile, `readonly` included.
+
+## The CLI
+
+### `leeway-mcp policy check [--policy <file>] [--json]`
+
+Validates the file (default: `LEEWAY_POLICY_FILE`) and prints each rule in one line, then the canonical form: keys
+sorted, lists sorted and de-duplicated, hosts canonical, methods as selectors, day names short. The sha256 is over the
+canonical form, so reformatting, reordering or respelling a host does not change it; the sha256 in `doctor`, decisions
+and ledger entries tells you which version of the rules was in force. Exit 0 when valid, 1 otherwise.
+
+### `leeway-mcp policy test <dir> [--policy <file>]`
+
+Runs fixture cases against the file (`--policy`, else `<dir>/leeway.policy.json`, else `LEEWAY_POLICY_FILE`). Every
+other `*.json` in the directory holds one case, a list of cases or `{ "cases": [...] }`:
+
+```json
+{
+  "name": "a known API above $0.25 per call asks",
+  "input": { "action": "x402", "chain": "base", "counterparty": "api.example-weather.com", "value_usd": 0.3, "at": "2026-12-02T10:00:00Z" },
+  "base": "allow",
+  "history": [ { "action": "x402", "chain": "base", "counterparty": "a.example", "value_usd": 4.9, "at": "2026-12-02T08:00:00Z" } ],
+  "expect": { "decision": "needs_approval", "rules": ["known-data-apis", "x402-daily-ceiling"] }
+}
+```
+
+`input` takes `action`, `chain`, `counterparty`, `parties`, `value_usd` (required), `at` (ISO time, for time windows
+and daily budgets), `asset`, `contract`, `method`, `slippage_bps`. `base` is the decision the environment policy
+reached (default `allow`); `history` lists earlier spends for daily budgets. `expect.rules`, when given, must equal
+the set of rules that matched (an empty list means none). Fixtures are parsed as strictly as the policy file, and an
+unknown key (a typo) is an error.
+
+Exit codes: 0 every case passed, 1 at least one mismatch (with the trace printed), 2 the policy or a fixture is
+invalid, or there are no cases. Put it in CI next to the file:
+
+```yaml
+- run: npx -y leeway-mcp policy test policy/tests --policy policy/leeway.policy.json
+```
+
+### `leeway-mcp policy replay [--policy <file>] [--since <date|7d|24h>] [--limit <n>] [--json]`
+
+Re-evaluates every spend in the ledger under a candidate file, as if the environment policy had allowed it (it did,
+or the owner approved it), with the earlier spends of the same UTC day as history for daily budgets. It prints how
+many spends the file would have allowed, parked and refused, the USD involved, a breakdown by rule and the first
+changed entries. When `--policy` names a different file than the one in force, it also says how many decisions would
+be stricter or looser than under the current file. It reports whether the ledger's hash chain verifies.
+
+Replay only reads the ledger file: no lock, no cache, no import, no write. Entries written before 0.7.5 have no
+action context: their type and chain are read from the memo where it says (`swap … on base`, `x402 …`), and a
+condition on asset, contract, method or slippage does not match them; the summary counts them.
+
+## Examples
+
+[`examples/policies/`](../examples/policies/) has four files, each with fixture cases in `examples/policies/tests/`:
+
+| File | For |
+|---|---|
+| [`conservative.json`](../examples/policies/conservative.json) | A first policy: Base and testnets only, $10 per action and $25 a day, nothing above $100, contract calls ask, quiet hours and weekends ask |
+| [`x402-api-agent.json`](../examples/policies/x402-api-agent.json) | An agent that only pays for APIs: x402 only, USDC on Base, a per-call and daily budget for known APIs, a hard daily ceiling |
+| [`trading-agent.json`](../examples/policies/trading-agent.json) | A trading agent next to Parity Guard: swaps on Base only, slippage capped at 1% (review above 0.5%), per-trade and daily budget, tokenized stocks only during the US session and never at weekends |
+| [`team-treasury.json`](../examples/policies/team-treasury.json) | A treasury paying known vendors in stablecoins: no native coin, no trading, no contract calls, vendor budgets, business hours, a hard ceiling |
+
+```bash
+leeway-mcp policy test examples/policies/tests/trading-agent --policy examples/policies/trading-agent.json
+leeway-mcp policy replay --policy examples/policies/conservative.json --since 30d
+```
+
+## Why the file can only restrict
+
+- **The environment is the only channel the agent cannot write.** The MCP client config env is set by the owner and
+  read by the client before the agent runs. A policy file usually lives in a repository checkout or under the user's
+  home directory, where an agent with a shell running as the same user can edit it. If the file could loosen
+  anything, editing one file would be a way around the owner's limits. Because it can only restrict, the worst an
+  agent can do by editing it is remove restrictions the file added, never go below the environment.
+- **Trust is not detectable everywhere.** `config.env` may widen when it is root-owned on POSIX, and never on Windows.
+  A rule that behaves differently depending on file ownership is hard to review: the same file would mean different
+  things on two machines. A file that can only restrict means the same thing everywhere.
+- **Review, tests and replay need a monotone layer.** A reviewer only has to ask "is this strict enough?", never "does
+  this open something up?". `policy test` and `policy replay` can run any candidate file without risk, and adding a
+  rule or lowering a budget can only make decisions stricter (the test suite checks this over thousands of generated
+  rules and actions).
+- **Loosening stays where it is visible and deliberate**: in the client config env, or in a grant or budget session
+  the owner signs.
+
+What the file cannot protect against: an agent that can write the file can delete its rules (back to the environment
+policy, never below it). Keep the file somewhere the agent's OS user cannot write (root-owned, or another user's)
+when its rules matter, review it like code (CODEOWNERS), and compare the sha256 `doctor` prints with the reviewed
+version. See the [threat model](THREAT_MODEL.md).

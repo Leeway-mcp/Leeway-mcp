@@ -707,7 +707,7 @@ export async function onchainTokenScan(ctx, chain, address, reason = 'no third-p
  * reports what would actually happen to the sender: assets out/in, approvals granted, revert
  * reason, gas, counterparty reputation and the policy decision. Never signs or broadcasts.
  */
-export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [], swapRoute = false }) {
+export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [], swapRoute = false, action = null }) {
   const c = ctx.CHAINS[chain];
   if (!c) throw new Error(`unsupported chain "${chain}"`);
   from = lc(from); to = lc(to);
@@ -898,7 +898,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       .map((x) => ctx.contractCallCheck(chain, x.to, x.data, { from, rpc: ctx.rpc })))).filter(Boolean))]
     : [];
   const reputationUnavailable = rep.unavailable.length > 0;
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)] });
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], action: txAction({ action, chain, to, data, changes, symbol: c.symbol }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   if (unpriced && policy.decision === 'allow') {
@@ -941,6 +941,19 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     simulated_with: fundSender ? `${method}, sender balance overridden (hypothetical funds)` : `${method} on live state`,
     note: 'Simulation only. Nothing was signed or broadcast.',
   };
+}
+// What the policy file's rules match on (server/src/policyfile.js): the action type, chain, the assets the call moves,
+// the contract and 4-byte method. A caller that knows more (a swap: type, slippage, both tokens) passes `action`,
+// which this completes with the assets the simulation saw. Hosts that ignore it (the extension) lose nothing.
+const SEL_TRANSFER = '0xa9059cbb', SEL_APPROVE = '0x095ea7b3';
+function txAction({ action, chain, to, data, changes, symbol }) {
+  const sel = data === '0x' ? null : data.slice(0, 10).toLowerCase();
+  const revoke = sel === SEL_APPROVE && data.length === 138 && /^0+$/.test(data.slice(74));
+  const assets = (changes || []).flatMap((x) => (x.token === 'native' ? ['native', symbol] : [x.token, x.symbol])).filter((x) => x && x !== '???');
+  const base = { type: !sel || sel === SEL_TRANSFER ? 'transfer' : revoke ? 'revoke' : 'contract_call', chain, ...(sel && { contract: lc(to), method: sel }) };
+  if (sel === SEL_TRANSFER || revoke) assets.push(lc(to));
+  const a = { ...base, ...(action || {}) };
+  return { ...a, assets: [...new Set([...(action?.assets || []), ...assets].map(lc))] };
 }
 /**
  * Why an RPC call failed: 'reverted' when the node ran the call and answered with a JSON-RPC
@@ -1029,7 +1042,8 @@ export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 5
   }
   // a spend grant can only cover swaps that sell this token on this chain
   const grantScope = `kyberswap:${chain}:${lc(tin.address)}`;
-  const policy = ctx.evaluate({ valueUsd: round(inUsd) ?? 0, merchant: 'kyberswap', grantScope });
+  const swapAction = { type: 'swap', chain, slippageBps, assets: [...new Set([tin.native ? 'native' : lc(tin.address), tin.symbol, tout.native ? 'native' : lc(tout.address), tout.symbol].filter(Boolean).map(lc))] };
+  const policy = ctx.evaluate({ valueUsd: round(inUsd) ?? 0, merchant: 'kyberswap', grantScope, action: swapAction });
   check('policy', policy.decision === 'allow' ? 'pass' : policy.decision === 'deny' ? 'fail' : 'warn', `${policy.decision}: ${policy.reasons.join('; ')}`);
 
   let simulation, tx, approveTx, plan;
@@ -1058,7 +1072,7 @@ export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 5
           plan = [{ step: 'approve', token: tin.address, symbol: tin.symbol, spender: router, amount: formatUnits(amountIn, tin.decimals, tin.decimals), exact: true, current_allowance: formatUnits(allowance, tin.decimals, tin.decimals) }, ...plan];
         }
       }
-      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, swapRoute: true, preCalls: approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [], expectedApprovals: tin.native ? [] : [{ token: tin.address, spender: router, max: amountIn.toString() }] });
+      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, swapRoute: true, action: { ...swapAction, contract: router }, preCalls: approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [], expectedApprovals: tin.native ? [] : [{ token: tin.address, spender: router, max: amountIn.toString() }] });
       if (simulation.status === 'reverted' && !tin.native) simulation.hint = `selling an ERC-20 needs enough ${tin.symbol} in the wallet${approveTx ? '' : ' and an allowance for the router ' + router}`;
       // fail closed: a swap that could not be simulated is never OK_TO_SWAP
       check('simulation', simulation.status === 'success' ? 'pass' : 'fail', simulation.status === 'success' ? `succeeds on block ${simulation.block}, receives ${simulation.asset_changes.find((x) => x.direction === 'in')?.amount ?? '?'} ${tout.symbol}`
