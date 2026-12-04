@@ -299,6 +299,10 @@ The same simulation engine, in front of your own wallet. It intercepts `eth_send
 | 6 · Gateway Network | Hosted MCP gateways, Solana | planned |
 | 7 · Agent Economy | Agent-to-agent marketplace, SDKs | vision |
 
+## Security notice: 
+
+if you run Leeway with LEEWAY_ACCOUNT=smart, switch back to the default (eoa) until 0.7.4 is released. A policy issue in smart account mode is being fixed. Default eoa installs are not affected by this issue. Details will be published with the fix.
+
 ## Repository
 
 ```
