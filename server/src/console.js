@@ -11,6 +11,8 @@ import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wa
 import { CHAINS, CHAIN_NAMES, rpc } from './data.js';
 import { ownerKeyConfigured, ownerKeyFile } from './owner.js';
 import { configErrors } from './config.js';
+import { activeTools, resolveTools, PROFILES } from './profiles.js';
+import { loaded as configLoaded } from './configfile.js';
 
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 const mask = (s) => (s ? `${String(s).slice(0, 4)}…` : '(unset)');
@@ -31,11 +33,29 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (maj > 18 || (maj === 18 && min >= 17)) ok('node', `v${process.versions.node}`);
   else bad('node', `v${process.versions.node}`, 'install Node.js 18.17 or newer');
 
+  // config file (`leeway-mcp init`) and tool profile
+  const cf = configLoaded.status;
+  if (!cf) ok('config file', 'not loaded (library use)');
+  else if (!cf.file) ok('config file', 'disabled (LEEWAY_CONFIG=none)');
+  else if (!cf.exists) ok('config file', `none at ${cf.file} · environment only (run \`leeway-mcp init\` to create one)`);
+  else if (cf.errors.length) bad('config file', `${cf.file}: not applied`, cf.errors[0]);
+  else {
+    const detail = `${cf.file} · ${cf.applied.length} setting${cf.applied.length === 1 ? '' : 's'} applied${cf.overridden.length ? ` · overridden by the environment: ${cf.overridden.join(', ')}` : ''}`;
+    if (process.platform !== 'win32' && cf.mode != null && cf.mode & 0o077) warn('config file', `${detail} · mode ${cf.mode.toString(8)}`, `chmod 600 ${cf.file}: it can hold your Telegram bot token`);
+    else ok('config file', detail);
+  }
+  const tp = env === process.env ? activeTools : resolveTools(env);
+  if (tp.errors.length) bad('tool profile', tp.errors.join('; '), `use LEEWAY_PROFILE=${Object.keys(PROFILES).join('|')} or a valid LEEWAY_TOOLS list; the server refuses to start until then`);
+  else {
+    const writes = tp.tools.filter((t) => ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance'].includes(t));
+    ok('tool profile', `${tp.profile} (${tp.source}) · ${tp.tools.length} tools · ${writes.length ? `can sign: ${writes.join(', ')}` : 'read-only: no tool can sign'}`);
+  }
+
   // policy
   const limits = { LEEWAY_DAILY_LIMIT_USD: p.dailyLimitUsd, LEEWAY_PER_TX_LIMIT_USD: p.perTxLimitUsd, LEEWAY_HARD_CAP_USD: p.hardCapUsd, LEEWAY_MICRO_ALLOWANCE_USD: p.microAllowanceUsd, LEEWAY_MAX_TX_PER_HOUR: p.maxTxPerHour, LEEWAY_MAX_MICRO_PER_HOUR: p.maxMicroPerHour };
   // invalid numeric settings (config.js): the server refuses to start with them
   const broken = [...new Set([...Object.keys(limits).filter((k) => !(limits[k] >= 0)), ...configErrors.map((e) => e.split('=')[0]).filter((k) => k in limits)])];
-  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
+  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits) && !tp.errors.includes(x) && !(cf?.errors || []).includes(x))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
   if (broken.length) bad('policy limits', `not a valid non-negative number: ${broken.join(', ')} (the server refuses to start)`, `set ${broken[0]} to a number, or unset it for the default`);
   else {
     ok('policy limits', `daily ${usd(p.dailyLimitUsd)} · per-tx ${usd(p.perTxLimitUsd)} · hard cap ${usd(p.hardCapUsd)} · micro ${usd(p.microAllowanceUsd)}`);
@@ -129,10 +149,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // who can approve: without an owner key, anything running as this OS user can
   if (ownerKeyConfigured()) ok('owner key', `approvals and grants must be signed (${env.LEEWAY_OWNER_PUBKEY ? 'pinned by LEEWAY_OWNER_PUBKEY' : ownerKeyFile}); the admin endpoint can only deny`);
   else warn('owner key', 'NONE: any process running as this OS user (an agent with a shell) can approve its own requests through the CLI, the admin endpoint or approvals.json', 'run `leeway-mcp owner-key init` in a terminal, then set LEEWAY_OWNER_PUBKEY to the printed key');
-  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile].filter(Boolean).filter((f) => {
+  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
     try { fs.accessSync(fs.existsSync(f) ? f : (f.replace(/[\\/][^\\/]*$/, '') || '.'), fs.constants.W_OK); return true; } catch { return false; }
   });
-  if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants or key');
+  if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants, key or config file');
 
   // HTTP transport and owner console
   const h = host || env.LEEWAY_HTTP_HOST || '127.0.0.1', prt = port || env.PORT || 3333;

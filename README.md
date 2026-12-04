@@ -56,22 +56,49 @@ AI agents are turning into economic actors. They buy data, call paid APIs and so
 
 ## Install
 
-One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts **read-only** (`LEEWAY_EXECUTION=off`, $50/day and $25/tx limits ready for when you turn signing on).
+One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts with the **`readonly` profile** (`LEEWAY_PROFILE=readonly`: the 16 read-only tools, none can sign; `LEEWAY_EXECUTION=off`; $50/day and $25/tx limits ready for when you turn signing on). Widen it later with a [profile](#tool-profiles) or the [setup wizard](#setup-wizard).
 
 <p>
-  <a href="https://cursor.com/install-mcp?name=leeway&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9FWEVDVVRJT04iOiJvZmYiLCJMRUVXQVlfREFJTFlfTElNSVRfVVNEIjoiNTAiLCJMRUVXQVlfUEVSX1RYX0xJTUlUX1VTRCI6IjI1In19"><img src=".github/assets/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" height="32" /></a>
-  <a href="https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code-Install_Leeway-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code" height="32" /></a>
-  <a href="https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code_Insiders-Install_Leeway-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code Insiders" height="32" /></a>
+  <a href="https://cursor.com/install-mcp?name=leeway&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9QUk9GSUxFIjoicmVhZG9ubHkiLCJMRUVXQVlfRVhFQ1VUSU9OIjoib2ZmIiwiTEVFV0FZX0RBSUxZX0xJTUlUX1VTRCI6IjUwIiwiTEVFV0FZX1BFUl9UWF9MSU1JVF9VU0QiOiIyNSJ9fQ=="><img src=".github/assets/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" height="32" /></a>
+  <a href="https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_PROFILE%2522%253A%2522readonly%2522%252C%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code-Install_Leeway-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code" height="32" /></a>
+  <a href="https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_PROFILE%2522%253A%2522readonly%2522%252C%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code_Insiders-Install_Leeway-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code Insiders" height="32" /></a>
 </p>
 
 **Claude Code**
 
 ```bash
-claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
-# read-only: claude mcp add -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
+claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
 ```
 
 **Claude Desktop**: a one-click `leeway.mcpb` bundle (double-click to install, limits and Telegram in a settings form) is coming with the next release. Until then, use the `claude_desktop_config.json` block below with `"command": "npx", "args": ["-y", "leeway-mcp"]`.
+
+## Tool profiles
+
+_New in the next release._ Every tool an agent can see costs context and is attack surface ([OWASP MCP Top 10](https://owasp.org/www-project-mcp-top-10/): excessive tool exposure). `LEEWAY_PROFILE` limits what the server lists; a hidden tool cannot be listed or called. **Start with `readonly`.**
+
+| `LEEWAY_PROFILE` | Tools | What the agent can do |
+|---|---|---|
+| `readonly` | 16 | The 12 read-only tools plus the 4 equity tools. Nothing can sign. Used by the one-click installs |
+| `payments` | 21 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`. Pays x402 merchants within policy; cannot send, swap or revoke |
+| `full` (default) | 25 | Everything, as before profiles existed |
+
+`LEEWAY_TOOLS=get_price,scan_token,simulate_tx` exposes an explicit list instead (it replaces the profile). An unknown profile or tool name stops the server with a message naming it: it never falls back to all tools. Profiles only hide tools; limits, strict contract calls, the owner key and velocity limits apply as before. `doctor` shows the active profile.
+
+## Setup wizard
+
+_New in the next release._
+
+```bash
+npx -y leeway-mcp init     # interactive, needs a terminal
+```
+
+It asks for the profile, the network (Base Sepolia testnet by default), daily / per-tx / hard-cap limits, Telegram approvals (the bot token is read hidden and never printed back; optional test message), an owner key (runs `owner-key init` and pins the public key) and, for `full`, strict contract calls and a contract allowlist. It writes `~/.leeway-mcp/config.env` (mode 600 where supported) and prints the config for Claude Desktop, Claude Code, Cursor and VS Code, which then needs no `env` block:
+
+```json
+{ "mcpServers": { "leeway": { "command": "npx", "args": ["-y", "leeway-mcp"] } } }
+```
+
+The server reads that file at start; **a set environment variable always wins** (an empty one counts as unset). Only `LEEWAY_*` keys are accepted, and an unknown key, a malformed line or a file other users can write (POSIX) stops the server. `LEEWAY_CONFIG=<file>` uses another file, `LEEWAY_CONFIG=none` ignores it. Treat the file like the key files: whoever can edit it can change your limits (pin `LEEWAY_OWNER_PUBKEY` in the client config too, where it wins over the file).
 
 ## Quick start (from source)
 
@@ -206,6 +233,8 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robin
 
 ```bash
 node server/src/index.js doctor
+#   ✓ config file          ~/.leeway-mcp/config.env · 9 settings applied
+#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 16 tools · read-only: no tool can sign
 #   ✓ policy limits        daily $50.00 · per-tx $25.00 · hard cap $500.00 · micro $1.00
 #   ✓ execution            base-sepolia (testnet only)
 #   ✓ rpc base-sepolia     chainId 84532 · 210 ms

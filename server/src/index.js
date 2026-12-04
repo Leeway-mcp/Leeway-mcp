@@ -11,6 +11,11 @@
 //   leeway-mcp revoke-grant <id>
 //   leeway-mcp doctor                check config, RPC, approval channel and ledger (exit 1 on a problem)
 //   leeway-mcp owner-key init|show   owner approval key: approvals and grants must then be signed with it
+//   leeway-mcp init                  interactive setup wizard: writes ~/.leeway-mcp/config.env, prints client configs
+//
+// Settings: environment variables, then ~/.leeway-mcp/config.env for anything the environment leaves unset.
+// LEEWAY_PROFILE (readonly | payments | full) or LEEWAY_TOOLS (comma list) choose the tools the agent sees.
+import './load-config.js'; // first: the config file fills process.env before any module reads it
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -21,8 +26,9 @@ import { decide, listApprovals } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, policy } from './policy.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
 import { doctor, serveDashboard } from './console.js';
-import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKey, unlockOwnerKey, promptPassphrase } from './owner.js';
+import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, unlockOwnerKey, promptPassphrase } from './owner.js';
 import { configErrors } from './config.js';
+import { activeTools } from './profiles.js';
 
 const VERSION = '0.7.4';
 const argv = process.argv.slice(2);
@@ -31,7 +37,7 @@ const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 
 const log = (...a) => console.error('[leeway-mcp]', ...a);
 // Fail closed on configuration: a limit, window or grant cap that is not a valid number stops every command
 // (server and CLI) instead of silently disabling the check it controls.
-if (configErrors.length && cmd !== 'doctor') { // doctor still runs, and lists them
+if (configErrors.length && !['doctor', 'init', 'help', '--help'].includes(cmd)) { // doctor still runs and lists them; init can rewrite the file
   console.error(`[leeway-mcp] refusing to start: invalid configuration\n  ${configErrors.join('\n  ')}`);
   process.exit(1);
 }
@@ -96,10 +102,7 @@ switch (cmd) {
   case 'owner-key': {
     try {
       if (argv[1] === 'init') {
-        if (ownerKeyConfigured()) throw new Error(`an owner key is already configured (${process.env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY' : ownerKeyFile})`);
-        const pass = await promptPassphrase('New owner passphrase (10+ chars): ');
-        if (pass !== await promptPassphrase('Repeat it: ')) throw new Error('the passphrases differ');
-        const k = initOwnerKey(pass);
+        const k = await initOwnerKeyInteractive();
         console.log(`Owner key created: ${k.file}`);
         console.log(`  public key ${k.publicKey}`);
         console.log('From the next server start, approvals and grants count only when signed with it (CLI on a terminal) or pressed in the Telegram owner chat.');
@@ -110,9 +113,15 @@ switch (cmd) {
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
+  case 'init': {
+    const { wizardMain } = await import('./init.js');
+    process.exitCode = await wizardMain();
+    break;
+  }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | owner-key init|show | doctor]');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | owner-key init|show | doctor]');
+    console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>');
     break;
   case 'http':
     await serveHttp();
@@ -127,7 +136,7 @@ switch (cmd) {
 
 function banner(mode) {
   const a = loadAccount();
-  log(`v${VERSION} ready over ${mode} · wallet ${a ? a.address : 'none (read-only)'} · execution ${execution.enabled && a ? execution.chains.join(', ') : 'off'} · approvals ${telegramEnabled ? 'telegram + cli' : 'cli'}${ownerKeyConfigured() ? ' · owner key on' : ''}`);
+  log(`v${VERSION} ready over ${mode} · wallet ${a ? a.address : 'none (read-only)'} · execution ${execution.enabled && a ? execution.chains.join(', ') : 'off'} · approvals ${telegramEnabled ? 'telegram + cli' : 'cli'}${ownerKeyConfigured() ? ' · owner key on' : ''} · tools ${activeTools.profile} (${activeTools.tools.length})`);
   if (!ownerKeyConfigured()) log('warning: no owner key. Any process running as this OS user (an agent with a shell, for example) can approve through the CLI, the admin endpoint or the approvals file. Run `leeway-mcp owner-key init`, and run the server as a separate OS user.');
 }
 

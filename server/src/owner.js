@@ -58,6 +58,17 @@ export function initOwnerKey(passphrase, file = ownerKeyFile) {
   return { file, publicKey: out.publicKey };
 }
 
+/**
+ * The `leeway-mcp owner-key init` flow: asks for a new passphrase twice on the terminal and creates the
+ * key. Used by the CLI command and by the `init` wizard. `prompt` is injectable for tests.
+ */
+export async function initOwnerKeyInteractive(prompt = promptPassphrase) {
+  if (ownerKeyConfigured()) throw new Error(`an owner key is already configured (${env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY' : ownerKeyFile})`);
+  const pass = await prompt('New owner passphrase (10+ chars): ');
+  if (pass !== await prompt('Repeat it: ')) throw new Error('the passphrases differ');
+  return initOwnerKey(pass);
+}
+
 /** Decrypts the owner private key. Throws on a wrong passphrase. */
 export function unlockOwnerKey(passphrase, file = ownerKeyFile) {
   const d = JSON.parse(fs.readFileSync(file, 'utf8'));
