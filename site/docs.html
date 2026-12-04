@@ -559,7 +559,7 @@ node test/execution.js</code></pre></div>
           <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead>
             <tbody><tr><td><code>ticker</code> <i>required</i></td><td>string</td><td>US stock ticker, e.g. <code>TSLA</code></td></tr>
             <tr><td><code>value_usd</code> <i>required</i></td><td>number</td><td>Size of the intended buy in USD</td></tr>
-            <tr><td><code>token</code></td><td>string</td><td>Tokenized version, e.g. <code>TSLAx</code>, <code>TSLAon</code> or <code>RHTSLA</code> (Robinhood Chain, next release). Default: the first verified one with a contract on <code>chain</code>, else the first verified one</td></tr>
+            <tr><td><code>token</code></td><td>string</td><td>Tokenized version, e.g. <code>TSLAx</code>, <code>TSLAon</code> or <code>RHTSLA</code> (Robinhood Chain, since 0.7.4). Default: the first verified one with a contract on <code>chain</code>, else the first verified one</td></tr>
             <tr><td><code>chain</code></td><td>enum</td><td>Chain to read current holdings on</td></tr></tbody></table>
           <p class="ask">Ask: <i>"Could I buy $80 of TSLA on-chain right now within my rules?"</i></p>
         </article>
@@ -725,7 +725,7 @@ node test/execution.js</code></pre></div>
         <table class="params"><thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
           <tr><td><code>LEEWAY_AGENT_KEY</code></td><td>(unset)</td><td>Agent wallet private key (0x + 64 hex). Overrides the key file</td></tr>
           <tr><td><code>LEEWAY_AGENT_KEY_FILE</code></td><td>~/.leeway-mcp/agent-key.json</td><td>Key file created by <code>init-wallet</code> (mode 600)</td></tr>
-          <tr><td><code>LEEWAY_EXECUTION</code></td><td>on</td><td><code>off</code> disables every execution tool (<code>false</code>, <code>0</code>, <code>no</code> also from the next release)</td></tr>
+          <tr><td><code>LEEWAY_EXECUTION</code></td><td>on</td><td><code>off</code> disables every execution tool (<code>false</code>, <code>0</code>, <code>no</code> also accepted since 0.7.4)</td></tr>
           <tr><td><code>LEEWAY_EXECUTION_CHAINS</code></td><td>base-sepolia</td><td>Comma-separated chains where the agent may sign. Mainnets are opt-in</td></tr>
           <tr><td><code>LEEWAY_APPROVALS</code></td><td>~/.leeway-mcp/approvals.json</td><td>Where approval requests are stored</td></tr>
           <tr><td><code>LEEWAY_APPROVAL_TTL_MIN</code></td><td>15</td><td>Minutes before an undecided request expires</td></tr>
@@ -916,10 +916,10 @@ npx leeway-mcp revoke-grant G7C21E0</code></pre></div>
 <pre><code>LEEWAY_HTTP_TOKEN=$(openssl rand -hex 24) \
 LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) \
 npx leeway-mcp http --port 3333
-<span class="c"># [leeway-mcp] v0.7.2 ready over http://127.0.0.1:3333/mcp · wallet 0xB6c6…445a · execution base-sepolia</span></code></pre></div>
+<span class="c"># [leeway-mcp] v0.7.4 ready over http://127.0.0.1:3333/mcp · wallet 0xB6c6…445a · execution base-sepolia</span></code></pre></div>
         <table class="params"><thead><tr><th>Endpoint</th><th>Auth</th><th>Purpose</th></tr></thead><tbody>
           <tr><td><code>POST /mcp</code></td><td>Bearer <code>LEEWAY_HTTP_TOKEN</code></td><td>MCP JSON-RPC (Streamable HTTP). Other methods return 405</td></tr>
-          <tr><td><code>GET /health</code></td><td>none</td><td><code>{ "ok": true, "name": "leeway-mcp", "version": "0.7.2" }</code></td></tr>
+          <tr><td><code>GET /health</code></td><td>none</td><td><code>{ "ok": true, "name": "leeway-mcp", "version": "0.7.4" }</code></td></tr>
           <tr><td><code>GET /approvals</code></td><td>Bearer <code>LEEWAY_ADMIN_TOKEN</code></td><td>Recent approval requests</td></tr>
           <tr><td><code>POST /approvals/&lt;id&gt;/approve</code> · <code>/deny</code></td><td>Bearer <code>LEEWAY_ADMIN_TOKEN</code></td><td>Owner decision</td></tr></tbody></table>
         <ul>
@@ -1071,7 +1071,7 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
           <tr><td>SPYon</td><td>Ondo Global Markets</td><td><code>0xfedc5f4a6c38211c1338aa411018dfaf26612c08</code></td></tr>
         </tbody></table>
         <p>xStocks are also deployed at the same address on Arbitrum and BNB Chain; Ondo tokens have separate BNB Chain contracts. All addresses are in <code>server/src/equities.js</code>.</p>
-        <h3 id="robinhood-stocks">Robinhood Chain stock tokens <span class="fade">(unreleased)</span></h3>
+        <h3 id="robinhood-stocks">Robinhood Chain stock tokens <span class="fade">(since 0.7.4)</span></h3>
         <p>Robinhood issues stock tokens on Robinhood Chain (chain id 4663) through one factory (<code>0x4783C67b63dE2B358Ac5951a7D41F47A38F3C046</code>); each token is a beacon proxy of the same contract (beacon <code>0xe10b6f6b275de231345c20d14ab812db62151b00</code>), 18 decimals. Leeway lists only tickers with a public reference price and a Chainlink feed it read on-chain. Each entry was checked on-chain: bytecode, beacon slot, <code>name()</code> / <code>symbol()</code> / <code>decimals()</code>, <code>paused()</code>, feed answer and <code>updatedAt</code>.</p>
         <table class="params"><thead><tr><th>Ticker</th><th>Token</th><th>Robinhood Chain contract</th><th>Chainlink feed (8 decimals, 24 h heartbeat)</th></tr></thead><tbody>
           <tr><td><code>TSLA</code></td><td>RHTSLA</td><td><code>0x322F0929c4625eD5bAd873c95208D54E1c003b2d</code></td><td><code>0x4A1166a659A55625345e9515b32adECea5547C38</code></td></tr>
@@ -1097,7 +1097,7 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
           <tr><td><code>LEEWAY_EQ_MAX_TRADE_USD</code></td><td>100</td><td>Per-trade cap: bigger buys need a human (live)</td></tr>
           <tr><td><code>LEEWAY_EQ_MAX_POSITION_USD</code></td><td>500</td><td>Per-ticker position cap including current holdings: above it, denied (live)</td></tr>
           <tr><td>(no setting)</td><td>always</td><td>No leverage: only verified 1:1 tokenized shares are on the registry (live)</td></tr>
-          <tr><td><code>LEEWAY_EQ_FEED_MAX_AGE_S</code></td><td>86400</td><td>Robinhood Chain tokens: max age of the Chainlink feed; defaults to the feed heartbeat and can only tighten it. Stale means deny (unreleased)</td></tr>
+          <tr><td><code>LEEWAY_EQ_FEED_MAX_AGE_S</code></td><td>86400</td><td>Robinhood Chain tokens: max age of the Chainlink feed; defaults to the feed heartbeat and can only tighten it. Stale means deny (since 0.7.4)</td></tr>
           <tr><td><code>LEEWAY_EQ_SECTOR_CAP_PCT</code></td><td>30</td><td>Caps exposure to any one sector (planned)</td></tr>
         </tbody></table>
         <h3>Tools</h3>

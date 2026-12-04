@@ -143,6 +143,73 @@
       </article>
     </section>
 
+    <!-- ============ WHAT'S NEW (0.7.4) ============ -->
+    <section class="section section--wn" id="whats-new" aria-labelledby="wn-title">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ What's new · v0.7.4 ]</p>
+          <h2 class="title" id="wn-title">The Big <span class="fade">Update</span></h2>
+          <p class="sec-sub">A security release, Robinhood stock tokens, one-click installs and a community chat. Shipped items say shipped; the rest say when they are coming.</p>
+        </header>
+        <div class="wn">
+          <!-- Community chat link: this data-community-chat href is the only place it lives (t.me/leewaymcp is the announcements channel) -->
+          <a class="wn__card wn__card--hero corners reveal" data-community-chat href="https://t.me/+j7N96cmnZ24yMGQ1" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Community</span><em class="st st--new">New</em></span>
+            <span class="wn__ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.8.8l-4.8-3.6-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2L6.4 13.2 1.7 11.7c-1-.3-1-1 .2-1.5l18.5-7.1c.9-.3 1.6.2 1.5 1.2Z"/></svg></span>
+            <b class="wn__title">Community chat on Telegram</b>
+            <p>Ask questions, share agent setups and talk to the people building Leeway. Builders and holders welcome.</p>
+            <span class="wn__btn">Join the chat ↗</span>
+          </a>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/security/advisories" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Security</span><em class="st st--done">v0.7.4</em></span>
+            <b class="wn__title">0.7.4 security release</b>
+            <p>Further hardening of approval paths and contract calls; details in the advisory. Upgrade recommended.</p>
+            <span class="wn__go">Security advisories ↗</span>
+          </a>
+          <a class="wn__card corners reveal" href="docs.html#robinhood-stocks">
+            <span class="wn__top"><span class="chip">Markets</span><em class="st st--done">Shipped</em></span>
+            <b class="wn__title">Robinhood stock tokens under Parity Guard</b>
+            <p><code>TSLA</code> <code>AAPL</code> <code>NVDA</code> <code>MSFT</code> <code>SPY</code> on Robinhood Chain, priced from Chainlink feeds read on-chain. A stale feed or a paused token means deny.</p>
+            <span class="wn__go">Tokens &amp; feeds →</span>
+          </a>
+          <a class="wn__card corners reveal" href="#install">
+            <span class="wn__top"><span class="chip">Install</span><em class="st st--done">Shipped</em></span>
+            <b class="wn__title">One-click installs</b>
+            <p>Add to Cursor, install in VS Code, or copy one <code>claude mcp add</code> line for Claude Code. Read-only by default.</p>
+            <span class="wn__go">Install now →</span>
+          </a>
+          <a class="wn__card corners reveal" href="#burns">
+            <span class="wn__top"><span class="chip">Token</span><em class="st st--done">Live</em></span>
+            <b class="wn__title">Live burn ledger</b>
+            <p>Every $LEEWAY burn to <code>0x…dEaD</code>, read from Robinhood Chain, each row linked to its transaction.</p>
+            <span class="wn__go">See the burns →</span>
+          </a>
+          <a class="wn__card corners reveal" href="#guard">
+            <span class="wn__top"><span class="chip">Leeway Guard</span><em class="st st--soon">Rolling out</em></span>
+            <b class="wn__title">Leeway Guard 0.3.2</b>
+            <p>Rolling out to the stores. Network errors read "Could not check", never "Will fail", and verdicts use one set of names everywhere.</p>
+            <span class="wn__go">About Guard →</span>
+          </a>
+          <a class="wn__card wn__card--soon corners reveal" href="bounties.html">
+            <span class="wn__top"><span class="chip">Community</span><em class="st">Coming soon</em></span>
+            <b class="wn__title">Seasons, bounties, holder chat</b>
+            <p>Coming soon: activity seasons with a public leaderboard, bounties paid in $LEEWAY for merged fixes, and a holder-gated chat.</p>
+            <span class="wn__go">How bounties work →</span>
+          </a>
+          <a class="wn__card wn__card--soon corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ROADMAP.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Roadmap</span><em class="st">Coming next</em></span>
+            <b class="wn__title">Docker isolation, Slack / Discord / email approvals</b>
+            <p>Coming next, now in review: run the server as a separate user in Docker, and approve from Slack, Discord or email with the same card as Telegram.</p>
+            <span class="wn__go">Roadmap ↗</span>
+          </a>
+        </div>
+        <div class="wn__foot reveal">
+          <a href="https://github.com/Leeway-mcp/Leeway-mcp/releases" class="link-arrow" target="_blank" rel="noopener">Release notes <i>↗</i></a>
+          <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" class="link-arrow" target="_blank" rel="noopener">Changelog <i>↗</i></a>
+        </div>
+      </div>
+    </section>
+
     <!-- ============ PROTOCOL ============ -->
     <section class="section" id="protocol">
       <div class="container">
