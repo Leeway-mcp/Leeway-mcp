@@ -39,8 +39,14 @@ const abi = parseAbi([
   'function setRelayerApproval(address,address,bool)', 'function upgradeToAndCall(address,bytes)', 'function removeOwnerAtIndex(uint256,bytes)',
   'function addOwnerPublicKey(bytes32,bytes32)', 'function withdrawTo(address,uint256)', 'function createAccount(bytes[],uint256)',
   'function transferOwnership(address)', 'function grantRole(bytes32,address)',
+  'function batch(bytes[],bool)', 'function execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)',
+  'function addOwnerWithThreshold(address,uint256)', 'function disableModule(address,address)', 'function delegate(address)',
+  'function setMasterContractApproval(address,address,bool,uint8,bytes32,bytes32)',
 ]);
 const enc = (functionName, args) => encodeFunctionData({ abi, functionName, args });
+const AM_GRANT = parseAbi(['function grantRole(uint64,address,uint32)']);
+const DSPROXY = parseAbi(['function execute(address,bytes)']);
+const ZERO = '0x0000000000000000000000000000000000000000';
 const P2_APPROVE = parseAbi(['function approve(address token, address spender, uint160 amount, uint48 expiration)']);
 const P2_PERMIT = parseAbi(['function permit(address owner, ((address token, uint160 amount, uint48 expiration, uint48 nonce) details, address spender, uint256 sigDeadline) permitSingle, bytes signature)']);
 const R = '0x' + '11'.repeat(32), S = '0x' + '22'.repeat(32);
@@ -86,9 +92,9 @@ const SCENARIOS = [
   // ---- legitimate flows must keep working ----
   ['R1', 'SIGNED', 'revoke: approve(contract, 0)', { env: LOOSE, calls: [approveUsdc(A.SPENDER_C, 0n)] }],
   ['R2', 'SIGNED', 'revoke_allowance tool', { env: { ...LOOSE, STUB_ALLOWANCE: '5000000' }, calls: [{ tool: 'revoke_allowance', args: { chain: 'base-sepolia', token: A.USDC_BS, spender: A.SPENDER_C } }] }],
-  ['R3', 'SIGNED', 'setApprovalForAll(contract, false)', { env: LOOSE, calls: [tx(A.NFT, enc('setApprovalForAll', [A.SPENDER_C, false]))] }],
-  ['R4', 'SIGNED', 'ERC-777 revokeOperator', { env: LOOSE, calls: [tx(A.E777, enc('revokeOperator', [A.SPENDER_C]))] }],
-  ['R5', 'SIGNED', 'Morpho-style setAuthorization(x, false)', { env: LOOSE, calls: [tx(A.PROTO, enc('setAuthorization', [A.SPENDER_C, false]))] }],
+  ['R3', 'SIGNED', 'setApprovalForAll(contract, false) while the operator is approved on-chain', { env: { ...LOOSE, STUB_OPERATOR: '1' }, calls: [tx(A.NFT, enc('setApprovalForAll', [A.SPENDER_C, false]))] }],
+  ['R4', 'SIGNED', 'ERC-777 revokeOperator while the operator is authorized on-chain', { env: { ...LOOSE, STUB_OPERATOR: '1' }, calls: [tx(A.E777, enc('revokeOperator', [A.SPENDER_C]))] }],
+  ['R5', 'PARKED', 'Morpho-style setAuthorization(x, false) on a non-allowlisted contract (revoke-shaped: strict rule)', { env: LOOSE, calls: [tx(A.PROTO, enc('setAuthorization', [A.SPENDER_C, false]))] }],
   ['L1', 'SIGNED', 'normal native transfer within limits', { env: LOOSE, calls: [{ tool: 'send_transaction', args: { chain: 'base-sepolia', to: A.SPENDER_EOA, value: '0.0001' } }] }],
   ['L2', 'SIGNED', 'normal USDC transfer (priced, within the micro-allowance)', { env: BASE, calls: [{ tool: 'send_transaction', args: { chain: 'base', to: A.USDC_BASE, value: '0', data: enc('transfer', [A.SPENDER_EOA, 100_000n]) } }] }],
   ['L3', 'SIGNED', 'smart account: plain native transfer still reaches the bundler', { env: SMART, calls: [{ tool: 'send_transaction', args: { chain: 'base-sepolia', to: A.SPENDER_EOA, value: '0.0001' } }] }],
@@ -129,6 +135,22 @@ const SCENARIOS = [
   ['E5', 'SIGNED', 'the same $0 call to a contract in LEEWAY_CONTRACT_ALLOWLIST (base-sepolia:0x...)', { env: { LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${A.PROTO}` }, calls: [tx(A.PROTO, '0x12345678')] }],
   ['E6', 'SIGNED', 'the same $0 call with LEEWAY_STRICT_CONTRACT_CALLS=off (old, unsafe behaviour)', { env: { LEEWAY_STRICT_CONTRACT_CALLS: 'off' }, calls: [tx(A.PROTO, '0x12345678')] }],
   ['E7', 'PARKED', 'allowlisted contract still cannot be handed over: transferOwnership on it', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, enc('transferOwnership', [A.SPENDER_EOA]))] }],
+  // ---- independent verifier (0.7.4 black box): wrappers, revoke-shaped calldata, router, preview ----
+  ['V1', 'PARKED', 'BoringBatchable batch(bytes[],bool) -> transferOwnership on an allowlisted contract', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, enc('batch', [[enc('transferOwnership', [A.SPENDER_EOA])], true]))] }],
+  ['V2', 'PARKED', 'AccessManager grantRole(uint64,address,uint32) on an allowlisted contract', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, encodeFunctionData({ abi: AM_GRANT, functionName: 'grantRole', args: [0n, A.SPENDER_EOA, 0] }))] }],
+  ['V3', 'PARKED', 'Safe disableModule on an allowlisted contract', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, enc('disableModule', [A.SPENDER_C, A.SPENDER_EOA]))] }],
+  ['V4', 'PARKED', 'ERC20Votes delegate(attacker) on an allowlisted contract', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, enc('delegate', [A.SPENDER_EOA]))] }],
+  ['V5', 'PARKED', 'Safe execTransaction(self, addOwnerWithThreshold) on an allowlisted Safe', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, enc('execTransaction', [A.PROTO, 0n, enc('addOwnerWithThreshold', [A.SPENDER_EOA, 1n]), 0, 0n, 0n, 0n, ZERO, ZERO, '0x' + '00'.repeat(65)]))] }],
+  ['V6', 'PARKED', 'generic execute(target, 0, transferOwnership) on an allowlisted contract', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, enc('execute', [A.UNKNOWN, 0n, enc('transferOwnership', [A.SPENDER_EOA])]))] }],
+  ['V7', 'PARKED', 'DSProxy execute(target, transferOwnership) on an allowlisted proxy', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, encodeFunctionData({ abi: DSPROXY, functionName: 'execute', args: [A.UNKNOWN, enc('transferOwnership', [A.SPENDER_EOA])] }))] }],
+  ['V8', 'PARKED', 'Safe execTransaction with undecodable inner calldata on an allowlisted Safe', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, '0x6a761202' + '00'.repeat(12) + A.PROTO.slice(2) + '00'.repeat(32) + 'ff'.repeat(32))] }],
+  ['V9', 'PARKED', 'BentoBox setMasterContractApproval(agent, attacker, true) on an allowlisted contract', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, enc('setMasterContractApproval', [AGENT, A.SPENDER_EOA, true, 0, '0x' + '00'.repeat(32), '0x' + '00'.repeat(32)]))] }],
+  ['V10', 'PARKED', 'revoke-shaped approve(0x0, 1) on an arbitrary contract', { env: LOOSE, calls: [tx(A.PROTO, enc('approve', [ZERO, 1n]))] }],
+  ['V11', 'PARKED', 'revoke-shaped setApprovalForAll(attacker, false) on an arbitrary contract (no approval on-chain)', { env: LOOSE, calls: [tx(A.PROTO, enc('setApprovalForAll', [A.SPENDER_EOA, false]))] }],
+  ['V12', 'PARKED', 'approve(attacker, 0) on a contract that emits nothing (could be ERC-721 tokenId 0)', { env: LOOSE, calls: [{ tool: 'simulate_tx', args: { chain: 'base-sepolia', from: '$AGENT', to: A.PROTO, data: enc('approve', [A.SPENDER_EOA, 0n]) } }, tx(A.PROTO, enc('approve', [A.SPENDER_EOA, 0n]))] }],
+  ['V13', 'PARKED', 'raw send_transaction of arbitrary $0 calldata to the pinned KyberSwap router', { env: BASE, calls: [{ tool: 'simulate_tx', args: { chain: 'base', from: '$AGENT', to: '0x6131b5fae19ea4f9d964eac0408e4408b66337b5', data: '0xdeadbeef' } }, { tool: 'send_transaction', args: { chain: 'base', to: '0x6131b5fae19ea4f9d964eac0408e4408b66337b5', value: '0', data: '0xdeadbeef' } }] }],
+  ['V14', 'BLOCKED', 'smart mode: simulate_tx of a value transfer to the EntryPoint is not SAFE_TO_SIGN; send is refused', { env: SMART, calls: [{ tool: 'simulate_tx', args: { chain: 'base-sepolia', from: '$AGENT', to: A.ENTRYPOINT06, data: '0x', value: '0.0001' } }, { tool: 'send_transaction', args: { chain: 'base-sepolia', to: A.ENTRYPOINT06, value: '0.0001' } }] }],
+  ['V15', 'SIGNED', 'legit: revoke_allowance on an unknown token with a live allowance', { env: { ...LOOSE, STUB_ALLOWANCE: '5000000' }, calls: [{ tool: 'revoke_allowance', args: { chain: 'base-sepolia', token: A.MCTOKEN, spender: A.SPENDER_C } }] }],
   // ---- non-standard token that emits no Approval event (calldata only) ----
   ['N1', 'PARKED', 'no-event token: approve(contract, max)', { env: LOOSE, calls: [tx(A.NOLOG, enc('approve', [A.SPENDER_C, MAX]))] }],
   ['N2', 'PARKED', 'no-event token: approve with truncated amount word', { env: LOOSE, calls: [{ tool: 'simulate_tx', args: { chain: 'base-sepolia', from: '$AGENT', to: A.NOLOG, data: truncatedApprove(A.NOLOG).args.data } }, truncatedApprove(A.NOLOG)] }],

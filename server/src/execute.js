@@ -45,6 +45,16 @@ async function accountTargets(ctx, chain, from) {
   return t;
 }
 
+/**
+ * Why send_transaction would refuse this call outright (the agent's own account and the contracts that manage
+ * it), or null. Shared with simulate_tx so its preview matches what execution enforces.
+ */
+export async function accountRefusal(ctx, chain, from, to, data = '0x') {
+  const [target, valueOk] = (await accountTargets(ctx, chain, from)).get(lc(to)) ?? [];
+  if (!target || (valueOk && lc(data || '0x') === '0x')) return null;
+  return `refused: the call targets ${target}. Account management (owners, upgrades, re-entering the account, its gas deposit) is never signed by the agent; the owner does this directly`;
+}
+
 // A broadcast that threw may still have reached the network: the approval stays used, the claim is released.
 const failed = (e, extra = {}) => ({ status: 'failed', reason: String(e?.shortMessage || e?.message || e).split('\n')[0].replace(/^Error: /, ''), note: 'signing or broadcasting failed; check the explorer before retrying (a transaction may still have been sent)', ...extra });
 
@@ -94,17 +104,15 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const from = await agentAddress(chain);
   const params = { kind: 'tx', chain, to: lc(to), data: lc(data || '0x'), value: valueWei.toString() };
   // the agent's own account and the contracts that manage it: refused, never parked (only plain value to itself passes)
-  const [target, valueOk] = (await accountTargets(ctx, chain, from)).get(lc(to)) ?? [];
-  if (target && !(valueOk && params.data === '0x')) {
-    return { status: 'blocked', reason: `refused: the call targets ${target}. Account management (owners, upgrades, re-entering the account, its gas deposit) is never signed by the agent; the owner does this directly`, account_mode: accountMode };
-  }
+  const refusal = await accountRefusal(ctx, chain, from, to, params.data);
+  if (refusal) return { status: 'blocked', reason: refusal, account_mode: accountMode };
   const sim = await simulateTx(ctx, { chain, from, to, data, valueWei });
   // fail closed: a transaction that could not be simulated is never signed
   if (sim.status === 'unavailable') return { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { status: 'blocked', reason: sim.verdict, simulation: sim };
   // strict contract calls: calldata to a contract that is not allowlisted needs a human whatever its USD value
   // (enforced here as well, whatever the simulation context did); no spend grant covers it
-  const strict = contractCallCheck(chain, to, data);
+  const strict = await contractCallCheck(chain, to, data, { from, rpc: ctx.rpc });
   let policy = sim.policy;
   if (strict && policy.decision !== 'deny') {
     const { grant, coveredReasons, ...rest } = policy;

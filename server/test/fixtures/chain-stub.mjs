@@ -112,6 +112,9 @@ function ethCall(c) {
   if (sel === '0xdd62ed3e') return word(ALLOWANCE);
   if (sel === '0x18160ddd') return word(10n ** 24n);
   if (sel === '0x70a08231') return word(10n ** 24n);
+  // operator state (isApprovedForAll, isOperatorFor): set only with STUB_OPERATOR=1; ERC-165: only the NFT is an ERC-721
+  if (sel === '0xe985e9c5' || sel === '0xd95b6371') return word(process.env.STUB_OPERATOR === '1' ? 1 : 0);
+  if (sel === '0x01ffc9a7') return word(to === A.NFT && d.slice(10, 18) === '80ac58cd' ? 1 : 0);
   return word(1);
 }
 

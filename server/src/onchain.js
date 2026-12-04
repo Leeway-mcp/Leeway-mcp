@@ -103,6 +103,7 @@ const APPROVAL_CALLS = {
   '0x9f5c462a': ['setAccountOperator(address,address,bool) · EVC', 3, [0, 1], (w) => nonZero(w[2])],
   '0xc14c11bf': ['setOperator(bytes19,address,uint256) · EVC', 3, [1], (w) => nonZero(w[2])],
   '0x367605ca': ['setApprovalForAll(address,address,bool)', 3, [0, 1], (w) => nonZero(w[2])],
+  '0xc0a47c93': ['setMasterContractApproval(...) · BentoBox', 6, [0, 1], (w) => nonZero(w[2])],
 };
 // Calls that change who controls a contract or account: ownership, admin, roles, guardians, code. On any
 // target they move $0, yet they can hand a contract (or a smart account / Safe the agent controls) to
@@ -127,15 +128,34 @@ const AUTHORITY_CALLS = {
   // Safe owners, threshold, modules, guard, fallback handler
   '0x0d582f13': ['addOwnerWithThreshold(address,uint256) · Safe', 2], '0xf8dc5dd9': ['removeOwner(address,address,uint256) · Safe', 3], '0xe318b52b': ['swapOwner(address,address,address) · Safe', 3],
   '0x694e80c3': ['changeThreshold(uint256) · Safe', 1], '0x610b5925': ['enableModule(address) · Safe', 1], '0xe19a9dd9': ['setGuard(address) · Safe', 1], '0xf08a0323': ['setFallbackHandler(address) · Safe', 1],
+  '0xe009cfde': ['disableModule(address,address) · Safe', 2],
+  '0x25c471a0': ['grantRole(uint64,address,uint32) · AccessManager', 3], '0x1627540c': ['nominateNewOwner(address)', 1],
+  '0xab033ea9': ['setGovernance(address)', 1], '0x0abb6035': ['setPendingGovernance(address)', 1], '0xd38bfff4': ['transferGovernance(address)', 1], '0x238efcbc': ['acceptGovernance()', 0],
+  '0x983b2d56': ['addMinter(address)', 1], '0xfca3b5aa': ['setMinter(address)', 1], '0xd0ebdbe7': ['setManager(address)', 1],
+  '0xca5eb5e1': ['setDelegate(address)', 1], '0x92eefe9b': ['setController(address)', 1], '0x5c19a95c': ['delegate(address) · ERC20Votes', 1],
 };
 // Revokes outside the table above (they never grant): ERC-777 revokeOperator, DAI-style nope, decreaseAllowance.
 const REVOKE_CALLS = { '0xfad8b32a': 1, '0xdc4d20fa': 1, '0xa457c2d7': 2 };
 // A contract's own multicall runs each inner call with the same msg.sender (delegatecall to itself), so an
 // approve inside a token's multicall is the sender's approve. Value: index of the bytes[] argument.
 // Multicall3-style aggregators (msg.sender = the aggregator) are not listed on purpose.
-const SELF_MULTICALLS = { '0xac9650d8': 0, '0x5ae401dc': 1, '0x1f0464d1': 1 };
+const SELF_MULTICALLS = { '0xac9650d8': 0, '0x5ae401dc': 1, '0x1f0464d1': 1, '0xd2423b51': 0 }; // + BoringBatchable batch(bytes[],bool)
+// Wrappers that run one inner call (a Safe, a smart account, a DSProxy): the inner calldata is decoded like
+// a top-level call, so a rights change cannot hide inside one; inner calldata that cannot be decoded counts
+// as a grant. Value: index of the bytes argument.
+const WRAPPERS = { '0x6a761202': [2, 'execTransaction(...) · Safe'], '0xb61d27f6': [2, 'execute(address,uint256,bytes)'], '0x1cff79cd': [1, 'execute(address,bytes) · DSProxy'] };
 const MAX_MULTICALL_DEPTH = 3;
 
+// bytes at argument `index` of ABI-encoded `args` (hex, no 0x), bounds-checked; null if malformed
+function decodeBytes(args, index) {
+  const n = (pos) => { const w = args.slice(pos * 2, pos * 2 + 64); return w.length === 64 && /^0{48}/.test(w) ? Number(BigInt('0x' + w)) : -1; };
+  const size = args.length / 2;
+  const head = n(index * 32);
+  if (head < 0 || head % 32 || head + 32 > size) return null;
+  const len = n(head);
+  if (len < 0 || head + 32 + len > size) return null;
+  return '0x' + args.slice((head + 32) * 2, (head + 32 + len) * 2);
+}
 // bytes[] at argument `index` of ABI-encoded `args` (hex, no 0x), bounds-checked; null if malformed
 function decodeBytesArray(args, index) {
   const n = (pos) => { const w = args.slice(pos * 2, pos * 2 + 64); return w.length === 64 && /^0{48}/.test(w) ? Number(BigInt('0x' + w)) : -1; };
@@ -170,6 +190,12 @@ export function approvalCalls(data, depth = 0) {
     if (!inner) return [{ label: 'multicall(bytes[])', grant: true, malformed: depth < MAX_MULTICALL_DEPTH ? 'undecodable multicall' : 'multicall nested too deep' }];
     return inner.flatMap((c) => approvalCalls(c, depth + 1));
   }
+  if (sel in WRAPPERS) {
+    const [index, label] = WRAPPERS[sel];
+    const inner = depth < MAX_MULTICALL_DEPTH ? decodeBytes(a, index) : null;
+    if (inner == null || (inner !== '0x' && !/^0x([0-9a-f]{2})*$/.test(inner))) return [{ label, grant: true, malformed: depth < MAX_MULTICALL_DEPTH ? 'undecodable inner call' : 'wrapped calls nested too deep' }];
+    return approvalCalls(inner, depth + 1);
+  }
   const auth = AUTHORITY_CALLS[sel];
   if (auth) return [{ label: auth[0], grant: true, authority: true, ...(a.length < auth[1] * 64 && { malformed: 'truncated arguments' }) }];
   const spec = APPROVAL_CALLS[sel];
@@ -199,12 +225,14 @@ export function isRevokeCall(data) {
   const d = lc(data || '0x');
   if (!/^0x([0-9a-f]{2})*$/.test(d) || d.length < 10) return false;
   const sel = d.slice(0, 10), a = d.slice(10);
-  if (sel in REVOKE_CALLS) return a.length === REVOKE_CALLS[sel] * 64 && word(a, 0).startsWith('0'.repeat(24));
+  // every address argument must be a real (non-zero) address: approve(0x0, 1) is not a revoke
+  const realAddr = (w) => w.startsWith('0'.repeat(24)) && w !== ZERO_WORD;
+  if (sel in REVOKE_CALLS) return a.length === REVOKE_CALLS[sel] * 64 && realAddr(word(a, 0));
   const spec = APPROVAL_CALLS[sel];
   if (!spec || a.length !== spec[1] * 64) return false;
   const [, words, addrs, grants] = spec;
   const w = Array.from({ length: words }, (_, i) => word(a, i));
-  return addrs.every((i) => w[i].startsWith('0'.repeat(24))) && !grants(w);
+  return addrs.every((i) => realAddr(w[i])) && !grants(w);
 }
 /** The pinned KyberSwap router for `chain` (the only contract execute_swap calls besides the exact approve), or null. */
 export const pinnedRouter = (chain) => KYBER_ROUTER[chain] ?? null;
@@ -411,7 +439,7 @@ export async function onchainTokenScan(ctx, chain, address, reason = 'no third-p
  * reports what would actually happen to the sender: assets out/in, approvals granted, revert
  * reason, gas, counterparty reputation and the policy decision. Never signs or broadcasts.
  */
-export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [] }) {
+export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [], swapRoute = false }) {
   const c = ctx.CHAINS[chain];
   if (!c) throw new Error(`unsupported chain "${chain}"`);
   from = lc(from); to = lc(to);
@@ -585,9 +613,10 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const approving = grantedAllowances.length > 0;
   // Optional host rule (the MCP server's strict contract calls): calldata to a contract the owner has not
   // allowlisted needs a human whatever its USD value. The exact approve a swap planned is not counted.
+  // A swap route built by swapQuote (router already pinned) is not a raw contract call.
   const contractReasons = typeof ctx.contractCallCheck === 'function'
-    ? [...new Set([...pre, call].filter((x) => x.data !== '0x' && !approvalCalls(x.data).some((g) => g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && isExpected(lc(x.to), g.spender, g.amount)))
-      .map((x) => ctx.contractCallCheck(chain, x.to, x.data)).filter(Boolean))]
+    ? [...new Set((await Promise.all([...pre, ...(swapRoute ? [] : [call])].filter((x) => x.data !== '0x' && !approvalCalls(x.data).some((g) => g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && isExpected(lc(x.to), g.spender, g.amount)))
+      .map((x) => ctx.contractCallCheck(chain, x.to, x.data, { from, rpc: ctx.rpc })))).filter(Boolean))]
     : [];
   const reputationUnavailable = rep.unavailable.length > 0;
   let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)] });
@@ -747,7 +776,7 @@ export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 5
           plan = [{ step: 'approve', token: tin.address, symbol: tin.symbol, spender: router, amount: formatUnits(amountIn, tin.decimals, tin.decimals), exact: true, current_allowance: formatUnits(allowance, tin.decimals, tin.decimals) }, ...plan];
         }
       }
-      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, preCalls: approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [], expectedApprovals: tin.native ? [] : [{ token: tin.address, spender: router, max: amountIn.toString() }] });
+      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, swapRoute: true, preCalls: approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [], expectedApprovals: tin.native ? [] : [{ token: tin.address, spender: router, max: amountIn.toString() }] });
       if (simulation.status === 'reverted' && !tin.native) simulation.hint = `selling an ERC-20 needs enough ${tin.symbol} in the wallet${approveTx ? '' : ' and an allowance for the router ' + router}`;
       // fail closed: a swap that could not be simulated is never OK_TO_SWAP
       check('simulation', simulation.status === 'success' ? 'pass' : 'fail', simulation.status === 'success' ? `succeeds on block ${simulation.block}, receives ${simulation.asset_changes.find((x) => x.direction === 'in')?.amount ?? '?'} ${tout.symbol}`

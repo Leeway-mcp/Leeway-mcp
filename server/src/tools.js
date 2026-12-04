@@ -5,7 +5,7 @@ import * as data from './data.js';
 import { evaluate, report, verifyLedger, listGrants, policy } from './policy.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
-import { executeTx, executeSwap, payX402, quoteX402 } from './execute.js';
+import { executeTx, executeSwap, payX402, quoteX402, accountRefusal } from './execute.js';
 import { getApproval, listApprovals } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
 import { contractCallCheck } from './contracts.js';
@@ -130,7 +130,15 @@ export function createServer() {
       fund_sender: z.boolean().default(false).describe('Give the sender hypothetical native balance for the simulation (what-if mode)'),
     },
     annotations: READ,
-  }, safe(({ chain, from, to, data: calldata, value, fund_sender }) => simulateTx(ctx, { chain, from, to, data: calldata, valueWei: parseUnits(value, 18), fundSender: fund_sender })));
+  }, safe(async ({ chain, from, to, data: calldata, value, fund_sender }) => {
+    const sim = await simulateTx(ctx, { chain, from, to, data: calldata, valueWei: parseUnits(value, 18), fundSender: fund_sender });
+    // from the agent's own account: preview what send_transaction enforces (account-management targets are refused)
+    let agentFrom = null;
+    try { agentFrom = loadAccount() ? await agentAddress(chain) : null; } catch { agentFrom = null; }
+    const refusal = agentFrom && String(from).toLowerCase() === String(agentFrom).toLowerCase() ? await accountRefusal(ctx, chain, agentFrom, to, calldata).catch(() => null) : null;
+    if (!refusal) return sim;
+    return { ...sim, verdict: 'DO_NOT_SIGN', warnings: [...(sim.warnings || []), { severity: 'high', message: refusal }], policy: { ...(sim.policy || {}), decision: 'deny', reasons: [...(sim.policy?.reasons || []), refusal] } };
+  }));
 
   server.registerTool('check_address', {
     title: 'Check address reputation',

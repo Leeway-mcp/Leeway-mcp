@@ -160,6 +160,27 @@ check('rights list: setApprovalForAll variants are grants; their false forms are
 const wrapped = '0xac9650d8' + pad('20') + pad(1) + pad('20') + pad('24') + ('f2fde38b' + A1).padEnd(128, '0');
 check('rights list: transferOwnership hidden in the target\'s own multicall is seen', changesAuthority(wrapped));
 check('rights list: revokeRole / renounceRole are never treated as harmless revokes', !isRevokeCall(AUTHORITY['revokeRole(bytes32,address)']) && !isRevokeCall(AUTHORITY['renounceRole(bytes32,address)']));
+// verifier gap 1: wrappers and selectors that hide rights changes
+const bytesArg = (h) => { const b = h.replace(/^0x/, ''); return pad((b.length / 2).toString(16)) + b.padEnd(Math.ceil(b.length / 64) * 64, '0'); };
+const OWN = '0xf2fde38b' + A1;
+const WRAPPED = {
+  'BoringBatchable batch(bytes[],bool)': '0xd2423b51' + pad('40') + T + pad(1) + pad('20') + bytesArg(OWN),
+  'Safe execTransaction(..., data, ...)': '0x6a761202' + pad(TARGET) + Z + pad('140') + Z + Z + Z + Z + Z + Z + pad('180') + bytesArg('0x0d582f13' + A1 + T) + bytesArg('0x' + '00'.repeat(65)),
+  'execute(address,uint256,bytes)': '0xb61d27f6' + pad(TARGET) + Z + pad('60') + bytesArg(OWN),
+  'DSProxy execute(address,bytes)': '0x1cff79cd' + pad(TARGET) + pad('40') + bytesArg(OWN),
+};
+const missedWrap = Object.entries(WRAPPED).filter(([, d]) => !changesAuthority(d)).map(([k]) => k);
+check(`wrappers: an ownership change inside ${Object.keys(WRAPPED).length} wrappers (batch, Safe execTransaction, execute, DSProxy) is seen`, !missedWrap.length, missedWrap.join(', ') || 'all');
+check('wrappers: undecodable inner calldata counts as a grant', grantsAllowance('0x6a761202' + pad(TARGET) + Z + 'ff'.repeat(32)) && grantsAllowance('0x1cff79cd' + pad(TARGET) + pad('40') + pad('ffff')));
+check('wrappers: a harmless inner call is not a grant', !grantsAllowance('0xb61d27f6' + pad(TARGET) + Z + pad('60') + bytesArg('0x12345678')));
+const MORE = {
+  'AccessManager grantRole(uint64,address,uint32)': '0x25c471a0' + Z + A1 + Z, 'nominateNewOwner': '0x1627540c' + A1, 'setGovernance': '0xab033ea9' + A1,
+  'addMinter': '0x983b2d56' + A1, 'setMinter': '0xfca3b5aa' + A1, 'setManager': '0xd0ebdbe7' + A1, 'setDelegate': '0xca5eb5e1' + A1, 'setController': '0x92eefe9b' + A1,
+  'ERC20Votes delegate': '0x5c19a95c' + A1, 'Safe disableModule': '0xe009cfde' + pad(1) + A1,
+};
+const missedMore = Object.entries(MORE).filter(([, d]) => !changesAuthority(d)).map(([k]) => k);
+check(`rights list: ${Object.keys(MORE).length} more authority selectors (AccessManager, governance, minter, manager, delegate, controller, votes, Safe disableModule)`, !missedMore.length, missedMore.join(', ') || 'all');
+check('rights list: BentoBox setMasterContractApproval(true) is a grant, (false) is not', grantsAllowance('0xc0a47c93' + pad(agent) + A1 + T + Z + Z + Z) && !grantsAllowance('0xc0a47c93' + pad(agent) + A1 + Z + Z + Z + Z));
 
 /* ---------- report item 3: $0 transactions are recorded and count toward velocity ---------- */
 const before = report();
@@ -178,22 +199,51 @@ check('report 3: nothing beyond the sent calls was broadcast', sent.length === p
 
 /* ---------- strict contract calls (default flip) ---------- */
 check('strict contract calls are on by default', strictContractCalls === true);
-const cc = (to, d, chain = 'base-sepolia') => contractCallCheck(chain, to, d);
-check('strict: calldata to a non-allowlisted contract needs a human with the documented reason', (cc(TARGET, '0x12345678') || '').startsWith(NON_ALLOWLISTED));
-check('strict: plain native value transfer (no calldata) is not affected', cc(SPENDER, '0x') === null);
-check('strict: plain ERC-20 transfer on a curated token passes (base USDC)', cc(USDC_BASE, '0xa9059cbb' + A1 + pad(100000), 'base') === null);
-check('strict: plain transfer on the x402 USDC (base-sepolia) passes', cc(USDC, '0xa9059cbb' + A1 + pad(100000)) === null);
-check('strict: transfer with trailing bytes, or on an unknown token, needs a human', cc(USDC, '0xa9059cbb' + A1 + pad(100000) + 'de'.repeat(32)) !== null && cc(TARGET, '0xa9059cbb' + A1 + pad(100000)) !== null);
-check('strict: a single revoke passes (approve 0, setApprovalForAll false, revokeOperator)', [approve(SPENDER, 0), '0xa22cb465' + A1 + Z, '0xfad8b32a' + A1].every((d) => cc(TARGET, d) === null));
-check('strict: a revoke inside a multicall is not a plain revoke', cc(TARGET, '0xac9650d8' + pad('20') + pad(1) + pad('20') + pad('44') + approve(SPENDER, 0).slice(2).padEnd(192, '0')) !== null);
-check('strict: the pinned KyberSwap router passes (execute_swap)', cc(ROUTER, '0xe21fd0e9' + Z, 'base') === null);
-check('strict: LEEWAY_CONTRACT_ALLOWLIST chain:address applies on that chain only', cc(ALLOWED, '0x12345678') === null && cc(ALLOWED, '0x12345678', 'base') !== null);
+// on-chain reads for revoke proofs: NFT is an ERC-721 (ERC-165), ERC20X a plain ERC-20 with a live allowance
+const NFT = '0x2222222222222222222222222222222222222222', ERC20X = '0x3333333333333333333333333333333333333333';
+const word = (n) => '0x' + pad(BigInt(n).toString(16));
+const chainState = { approvedForAll: false, operator: false, allowance: 5n };
+const rrpc = async (chain, method, [c]) => {
+  const to = c.to.toLowerCase(), d = c.data.toLowerCase();
+  if (d.startsWith('0x01ffc9a7')) return word(to === NFT && d.slice(10, 18) === '80ac58cd' ? 1 : 0);
+  if (d.startsWith('0x313ce567')) { if (to === ERC20X) return word(18); throw new Error('execution reverted'); }
+  if (d.startsWith('0xdd62ed3e')) { if (to === ERC20X) return word(chainState.allowance); throw new Error('execution reverted'); }
+  if (d.startsWith('0xe985e9c5')) return word(chainState.approvedForAll ? 1 : 0);
+  if (d.startsWith('0xd95b6371')) return word(chainState.operator ? 1 : 0);
+  throw new Error('execution reverted');
+};
+const cc = (to, d, chain = 'base-sepolia', rpc = rrpc) => contractCallCheck(chain, to, d, { from: agent, rpc });
+check('strict: calldata to a non-allowlisted contract needs a human with the documented reason', ((await cc(TARGET, '0x12345678')) || '').startsWith(NON_ALLOWLISTED));
+check('strict: plain native value transfer (no calldata) is not affected', (await cc(SPENDER, '0x')) === null);
+check('strict: plain ERC-20 transfer on a curated token passes (base USDC)', (await cc(USDC_BASE, '0xa9059cbb' + A1 + pad(100000), 'base')) === null);
+check('strict: plain transfer on the x402 USDC (base-sepolia) passes', (await cc(USDC, '0xa9059cbb' + A1 + pad(100000))) === null);
+check('strict: transfer with trailing bytes, or on an unknown token, needs a human', (await cc(USDC, '0xa9059cbb' + A1 + pad(100000) + 'de'.repeat(32))) !== null && (await cc(TARGET, '0xa9059cbb' + A1 + pad(100000))) !== null);
+check('strict: a revoke inside a multicall is not a plain revoke', (await cc(TARGET, '0xac9650d8' + pad('20') + pad(1) + pad('20') + pad('44') + approve(SPENDER, 0).slice(2).padEnd(192, '0'))) !== null);
+// verifier gap 2: only a genuine revoke, proven on-chain, stays automatic
+check('revoke: approve(spender, 0) on a known token passes', (await cc(USDC, approve(SPENDER, 0))) === null);
+check('revoke: approve(spender, 0) on an ERC-20 with a live allowance passes', (await cc(ERC20X, approve(SPENDER, 0))) === null);
+chainState.allowance = 0n;
+check('revoke: approve(spender, 0) on an ERC-20 with no allowance to revoke follows the strict rule', (await cc(ERC20X, approve(SPENDER, 0))) !== null);
+chainState.allowance = 5n;
+check('revoke: approve(0x0, 1) is not a revoke (strict rule)', (await cc(ERC20X, approve('0x0000000000000000000000000000000000000000', 1))) !== null && !isRevokeCall(approve('0x0000000000000000000000000000000000000000', 1)));
+check('revoke: ERC-721 approve(attacker, tokenId 0) is not a revoke (ERC-165 says ERC-721)', (await cc(NFT, approve(SPENDER, 0))) !== null);
+check('revoke: approve(x, 0) on a contract that is not clearly an ERC-20 is not a revoke', (await cc(TARGET, approve(SPENDER, 0))) !== null);
+check('revoke: without a chain reader no revoke is exempt', (await cc(ERC20X, approve(SPENDER, 0), 'base-sepolia', null)) !== null);
+check('revoke: setApprovalForAll(op, false) / revokeOperator(op) with nothing approved on-chain follow the strict rule', (await cc(NFT, '0xa22cb465' + A1 + Z)) !== null && (await cc(TARGET, '0xfad8b32a' + A1)) !== null);
+chainState.approvedForAll = true; chainState.operator = true;
+check('revoke: setApprovalForAll(op, false) / revokeOperator(op) while approved on-chain pass', (await cc(NFT, '0xa22cb465' + A1 + Z)) === null && (await cc(TARGET, '0xfad8b32a' + A1)) === null);
+check('revoke: other revoke-shaped calls on an arbitrary contract (setAuthorization false, allow false) follow the strict rule', (await cc(TARGET, '0xeecea000' + A1 + Z)) !== null && (await cc(TARGET, '0x110496e5' + A1 + Z)) !== null);
+// verifier gap 3: the router is exempt only for the route swapQuote builds
+check('router: raw calldata to the pinned KyberSwap router follows the strict rule', ((await cc(ROUTER, '0xdeadbeef', 'base')) || '').startsWith(NON_ALLOWLISTED));
+check('strict: LEEWAY_CONTRACT_ALLOWLIST chain:address applies on that chain only', (await cc(ALLOWED, '0x12345678')) === null && (await cc(ALLOWED, '0x12345678', 'base')) !== null);
 const strictTx = await attempt(executeTx(sctx, { chain: 'base-sepolia', to: TARGET, data: '0x12345678' }));
 check('strict: send_transaction of a $0 unknown call parks with the reason, even under a spend grant for that contract', strictTx.status === 'pending_approval' && strictTx.reasons.some((r) => r.startsWith(NON_ALLOWLISTED)), strictTx.status || strictTx.error);
 const strictSim = await simulateTx({ ...sctx, contractCallCheck }, { chain: 'base-sepolia', from: agent, to: TARGET, data: '0x12345678' });
 check('strict: simulate_tx with the server rule previews NEEDS_APPROVAL, not SAFE_TO_SIGN', strictSim.verdict === 'NEEDS_APPROVAL' && strictSim.policy.reasons.some((r) => r.startsWith(NON_ALLOWLISTED)), strictSim.verdict);
-const swapPrev = await simulateTx({ ...sctx, contractCallCheck }, { chain: 'base', from: agent, to: ROUTER, data: '0xe21fd0e9' + Z, preCalls: [{ to: USDC_BASE, data: approve(ROUTER, 5_000_000) }], expectedApprovals: [{ token: USDC_BASE, spender: ROUTER, max: '5000000' }] });
-check('strict: a swap through the pinned router with its exact approve is not held by the rule', !swapPrev.policy.reasons.some((r) => r.startsWith(NON_ALLOWLISTED)), swapPrev.policy.reasons.join('; '));
+const swapPrev = await simulateTx({ ...sctx, contractCallCheck }, { chain: 'base', from: agent, to: ROUTER, data: '0xe21fd0e9' + Z, swapRoute: true, preCalls: [{ to: USDC_BASE, data: approve(ROUTER, 5_000_000) }], expectedApprovals: [{ token: USDC_BASE, spender: ROUTER, max: '5000000' }] });
+check('strict: a swap route built by swapQuote (swapRoute) with its exact approve is not held by the rule', !swapPrev.policy.reasons.some((r) => r.startsWith(NON_ALLOWLISTED)), swapPrev.policy.reasons.join('; '));
+const rawRouter = await simulateTx({ ...sctx, contractCallCheck }, { chain: 'base', from: agent, to: ROUTER, data: '0xdeadbeef' });
+check('router: simulate_tx of raw calldata to the router previews NEEDS_APPROVAL', rawRouter.verdict === 'NEEDS_APPROVAL' && rawRouter.policy.reasons.some((r) => r.startsWith(NON_ALLOWLISTED)), rawRouter.verdict);
 
 // off switch and config validation run in fresh processes (the settings are read at start)
 const childCheck = (env, expr) => {
@@ -201,7 +251,7 @@ const childCheck = (env, expr) => {
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, ...env }, encoding: 'utf8' });
   try { return JSON.parse(r.stdout); } catch { return `child failed: ${r.stderr}`; }
 };
-check('strict: LEEWAY_STRICT_CONTRACT_CALLS=off restores the old behaviour', childCheck({ LEEWAY_STRICT_CONTRACT_CALLS: 'off' }, `m.contractCallCheck('base-sepolia', '${TARGET}', '0x12345678')`) === null);
+check('strict: LEEWAY_STRICT_CONTRACT_CALLS=off restores the old behaviour', childCheck({ LEEWAY_STRICT_CONTRACT_CALLS: 'off' }, `await m.contractCallCheck('base-sepolia', '${TARGET}', '0x12345678')`) === null);
 check('strict: an invalid LEEWAY_STRICT_CONTRACT_CALLS keeps it on and is a configuration error', JSON.stringify(childCheck({ LEEWAY_STRICT_CONTRACT_CALLS: 'maybe' }, `[m.strictContractCalls, c.configErrors.length]`)) === '[true,1]');
 const cli = spawnSync(process.execPath, [path.join(SRC, 'index.js'), 'grants'], { env: { ...process.env, LEEWAY_CONTRACT_ALLOWLIST: 'nochain:0x1234,0xnot' }, encoding: 'utf8', timeout: 30000 });
 check('config: an invalid LEEWAY_CONTRACT_ALLOWLIST entry refuses to start', cli.status === 1 && /LEEWAY_CONTRACT_ALLOWLIST/.test(cli.stderr) && /refusing to start/.test(cli.stderr), cli.stderr.trim().split('\n').at(-1));
