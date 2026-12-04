@@ -21,8 +21,8 @@ export function numEnv(name, def, opts) {
  * tests), so an invalid value can never turn into NaN (which passes every comparison) after start-up.
  * @returns {{value: number|null, error: string|null}}
  */
-export function readNumEnv(name, def, { min = 0, max = Number.MAX_SAFE_INTEGER, minExclusive = false, failClosed }) {
-  const raw = process.env[name];
+export function readNumEnv(name, def, { min = 0, max = Number.MAX_SAFE_INTEGER, minExclusive = false, failClosed }, source = process.env) {
+  const raw = source[name];
   if (raw == null || String(raw).trim() === '') return { value: def, error: null };
   const s = String(raw).trim();
   const n = /^[+]?(\d+(\.\d*)?|\.\d+)$/.test(s) ? Number(s) : NaN;

@@ -55,6 +55,9 @@ export const ENV_ONLY = {
   // force is the owner's call, made in the client config env, never something a writable file can point elsewhere or
   // switch off
   LEEWAY_POLICY_FILE: 'the policy file path is env-only: set it in the MCP client config env',
+  // Leeway Verified (verified.js): where issued statements are kept. A writable file pointing it at another folder could
+  // make the agent present an older (looser) statement the owner signed earlier
+  LEEWAY_VERIFIED_DIR: 'the Leeway Verified statement folder is env-only: set it in the MCP client config env',
 };
 export const KEY_GROUPS = [
   ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
