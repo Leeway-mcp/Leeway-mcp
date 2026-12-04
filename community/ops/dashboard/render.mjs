@@ -5,6 +5,11 @@ import { KINDS, STATUSES } from '../lib/db.mjs';
 import { ATTRIBUTION } from '../lib/geo.mjs';
 import { barTable, esc, fmt, lineChart, minuteBars } from './svg.mjs';
 
+/** geo.db build counts (stored as JSON text) -> "711,243 country ranges · 489,858 ASN ranges · ..." */
+const geoCounts = (raw) => {
+  try { const c = JSON.parse(raw); return [['country', 'country ranges'], ['asn', 'ASN ranges'], ['tor', 'Tor exits'], ['dcAsn', 'hosting ASNs']].filter(([k]) => Number.isFinite(c[k])).map(([k, l]) => `${fmt(c[k])} ${l}`).join(' · '); }
+  catch { return String(raw || ''); }
+};
 const iso = (t) => (t ? new Date(Number(t)).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '—');
 const NAV = [['traffic', '/ops/', 'Traffic'], ['tickets', '/ops/tickets', 'Tickets'], ['leaderboard', '/ops/leaderboard', 'Leaderboard'], ['ip', '/ops/ip', 'IP checker'], ['audit', '/ops/audit', 'Audit log']];
 const csrfField = (csrf) => `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
@@ -12,7 +17,7 @@ const geoCredit = `<p class="credit"><a href="${ATTRIBUTION.url}" rel="noopener 
 
 export function layout({ title, active = '', csrf = null, body, flash = '' }) {
   const nav = csrf ? `<nav class="nav">${NAV.map(([id, href, label]) => `<a href="${href}"${id === active ? ' aria-current="page"' : ''}>${label}</a>`).join('')}<form method="post" action="/ops/logout" class="inline">${csrfField(csrf)}<button class="btn ghost" type="submit">Log out</button></form></nav>` : '';
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><title>${esc(title)} · Leeway Ops</title><link rel="stylesheet" href="/ops/assets/ops.css"><script src="/ops/assets/ops.js" defer></script></head><body><header class="top"><div class="wrap"><a class="brand" href="/ops/">LEEWAY <span>OPS</span></a>${nav}</div></header><main class="wrap">${flash ? `<p class="flash">${esc(flash)}</p>` : ''}${body}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="same-origin"><title>${esc(title)} · Leeway Ops</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/ops/assets/ops.css"><script src="/ops/assets/ops.js" defer></script></head><body><header class="top"><div class="wrap"><a class="brand" href="/ops/">LEEWAY <span>OPS</span></a>${nav}</div></header><main class="wrap">${flash ? `<p class="flash">${esc(flash)}</p>` : ''}${body}</main></body></html>`;
 }
 
 export function loginPage({ csrf, error = '', configured = true }) {
@@ -86,7 +91,7 @@ export function ipPage({ csrf, query = '', result = null, error = '', geoMeta = 
     <section class="card"><h3>Tickets from ${esc(result.prefix)}</h3><table class="list"><tbody>${result.tickets.map((t) => `<tr><td><a href="/ops/tickets/${esc(t.id)}">${esc(t.id)}</a></td><td>${kindBadge(t.kind, t.restricted)}</td><td>${esc(t.status)}${t.spam ? ' · spam' : ''}</td><td class="muted nowrap">${iso(t.created)}</td></tr>`).join('') || '<tr><td class="muted">None.</td></tr>'}</tbody></table>
     <h3>Pageview events from ${esc(result.prefix)} <span class="muted small">(${fmt(result.eventCount)} in the last 90 days)</span></h3><table class="list"><tbody>${result.events.map((e) => `<tr><td class="muted nowrap">${iso(e.ts)}</td><td>${esc(e.path)}</td><td>${esc(e.ref || '')}</td><td>${e.bot ? `<span class="badge warn">bot: ${esc(e.bot_reason)}</span>` : ''}</td></tr>`).join('') || '<tr><td class="muted">None.</td></tr>'}</tbody></table></section></div>`;
   }
-  const status = geoAvailable ? `<p class="muted small">Database built ${esc(geoMeta.builtAt || '?')} from DB-IP ${esc(geoMeta.month || '?')} · ${esc(geoMeta.counts || '')}</p>` : '<p class="error">The offline IP database is not installed yet: run <code>node ops/scripts/refresh-geo.mjs</code> (docs/OPS.md). Until then only private ranges and prefixes are shown.</p>';
+  const status = geoAvailable ? `<p class="muted small">Database built ${esc(geoMeta.builtAt || '?')} from DB-IP ${esc(geoMeta.month || '?')} · ${esc(geoCounts(geoMeta.counts))}</p>` : '<p class="error">The offline IP database is not installed yet: run <code>node ops/scripts/refresh-geo.mjs</code> (docs/OPS.md). Until then only private ranges and prefixes are shown.</p>';
   const body = `<div class="head"><h1>IP checker</h1></div>${form}${status}${out}${geoCredit}`;
   return layout({ title: 'IP checker', active: 'ip', csrf, body });
 }

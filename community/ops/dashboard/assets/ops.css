@@ -39,7 +39,7 @@ code, pre, textarea { font-family: var(--f-mono); font-size: 12.5px; }
 .nav a { color: var(--muted); padding: 6px 10px; border-radius: var(--radius); }
 .nav a[aria-current="page"] { color: var(--text); background: var(--card-2); box-shadow: inset 0 -2px 0 var(--gold-2); }
 .nav form { margin-left: auto; }
-main { padding: 24px 16px 64px; }
+main.wrap { padding: 24px 16px 64px; } /* .wrap alone would zero the vertical padding */
 h1 { font: 600 24px var(--f-head); margin: 0; }
 h3 { font: 600 13px var(--f-head); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 12px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
@@ -76,6 +76,7 @@ td.key { max-width: 280px; overflow-wrap: anywhere; }
 td.barcell { width: 30%; min-width: 60px; }
 td.barcell svg { width: 100%; height: 8px; }
 td.excerpt { max-width: 420px; overflow-wrap: anywhere; }
+table.list td:first-child { white-space: nowrap; } /* ticket ids (T-XXXXXX) never break at the hyphen */
 .nowrap { white-space: nowrap; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
@@ -110,5 +111,11 @@ dl.meta dd { margin: 0; overflow-wrap: anywhere; }
 .chart .pt:hover .dot { opacity: 1; }
 .chart .pt:hover .bar { fill: var(--gold-1); }
 .bar.gold { fill: var(--gold-2); }
-@media (max-width: 640px) { .tile b { font-size: 22px; } td.barcell { display: none; } }
+@media (max-width: 640px) {
+  .tile b { font-size: 22px; }
+  .barcell { display: none; } /* the bar column and its empty header, so the remaining columns stay aligned */
+  .top .wrap { gap: 4px 16px; padding-top: 8px; padding-bottom: 8px; }
+  .nav { flex-basis: 100%; margin: 0 -10px; }
+  table.list { min-width: 760px; } /* wide lists scroll inside their card instead of squeezing the text column */
+}
 table + h3 { margin-top: 20px; }

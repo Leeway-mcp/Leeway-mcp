@@ -13,7 +13,7 @@ import { buildGeoDb, openGeo, parseAsnList, parseCsvLine } from '../lib/geo.mjs'
 import { dailySalt, ipKey, truncateIp, visitorId } from '../lib/ip.mjs';
 import { loadLeaderboard } from '../lib/leaderboard.mjs';
 import { githubIssueMarkdown, parseTicket, redactContacts, telegramText } from '../lib/tickets.mjs';
-import { createOps, LIMITS } from '../server.mjs';
+import { createOps, limiter, LIMITS } from '../server.mjs';
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -230,16 +230,28 @@ const ticket = (ip, body = {}, extra = {}) => req('POST', '/api/tickets', { head
   check('ticket: 5 per hour per /24, the 6th -> 429', codes.every((c) => c === 200) && sixth.status === 429 && sixth.headers['retry-after'] === '3600', `${codes} ${sixth.status}`);
   const other = await ticket('81.2.69.200');
   check('ticket: another network is not affected', other.status === 200);
-  T += 3601_000;
+  T += 1200_000;
+  const later = await ticket('203.0.113.63');
+  check('ticket: Retry-After counts down to when the oldest ticket leaves the hour (20 min later -> 2400 s)', later.status === 429 && later.headers['retry-after'] === '2400', later.headers['retry-after']);
+  T += 2401_000;
   check('ticket: limit resets after an hour', (await ticket('203.0.113.62')).status === 200);
   // global limit: 60 accepted per hour across all networks
   const before = ops.store.countTicketsSince(T - 3600_000);
   let g = null;
   for (let i = 0; i < LIMITS.ticketGlobalHour - before; i++) g = await ticket(`11.${i}.0.9`);
   const over = await ticket('11.22.33.44');
-  check('ticket: global hourly limit -> 429', g.status === 200 && over.status === 429, `${g?.status} ${over.status}`);
+  check('ticket: global hourly limit -> 429 with Retry-After', g.status === 200 && over.status === 429 && over.headers['retry-after'] === '3600', `${g?.status} ${over.status} ${over.headers['retry-after']}`);
   check('ticket: telegram token never logged', !logs.join('\n').includes('SECRET-TOKEN'));
   T += 3601_000;
+}
+
+{
+  let lt = 0; const l = limiter(2, 1000, () => lt);
+  l.hit('a'); lt = 100; l.hit('a'); lt = 200;
+  const blocked = l.hit('a'); const wait = l.retryMs('a');
+  lt = 200 + wait - 1; const stillBlocked = l.hit('a');
+  const l2 = limiter(2, 1000, () => lt); l2.hit('b'); l2.hit('b'); l2.hit('b'); const w2 = l2.retryMs('b'); lt += w2; const passes = !l2.hit('b');
+  check('limiter: retryMs is exactly when the next hit passes', blocked && wait === 900 && stillBlocked && passes && limiter(2, 1000, () => 0).retryMs('x') === 0, `${wait} ${w2}`);
 }
 
 /* ---------- dashboard auth ---------- */
@@ -261,6 +273,15 @@ let session = null; let csrf = null;
   check('login page: CSP without inline script, login CSRF cookie HttpOnly Secure SameSite=Strict', /script-src 'self'/.test(page.headers['content-security-policy']) && !/unsafe-inline/.test(page.headers['content-security-policy']) && /HttpOnly/.test(lc.raw) && /Secure/.test(lc.raw) && /SameSite=Strict/.test(lc.raw) && !/<script>/.test(page.text) && !/src="https?:/.test(page.text));
   const noCsrf = await req('POST', '/ops/login', { headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `password=${encodeURIComponent(PASSWORD)}&code=${code()}` });
   check('login: missing login-CSRF -> 403', noCsrf.status === 403 && !cookieOf(noCsrf, '__Host-leeway_ops'));
+  // A second GET while the form is open (another tab, or the browser's /favicon.ico that the edge redirects to /ops/
+  // and on to /ops/login) used to rotate the token, so the open form then failed with "The form expired".
+  const again = await req('GET', '/ops/login', { headers: { cookie: `__Host-leeway_ops_login=${lc.value}` } });
+  check('login page: a second GET keeps the pre-login token, so the open form still submits', csrfIn(page.text) === lc.value && csrfIn(again.text) === lc.value && cookieOf(again, '__Host-leeway_ops_login')?.value === lc.value);
+  const afterAgain = await req('POST', '/ops/login', { headers: { 'x-forwarded-for': '192.0.2.9', 'content-type': 'application/x-www-form-urlencoded', cookie: `__Host-leeway_ops_login=${cookieOf(again, '__Host-leeway_ops_login')?.value}` }, body: `csrf=${csrfIn(page.text)}&password=wrong-password-123&code=000000` });
+  check('login: the form opened before the second GET reaches the password check (401, not 403)', afterAgain.status === 401 && !/form expired/.test(afterAgain.text));
+  const junk = await req('GET', '/ops/login', { headers: { cookie: '__Host-leeway_ops_login=short' } });
+  check('login page: a malformed pre-login cookie is replaced by a fresh token', /^[A-Za-z0-9_-]{43}$/.test(csrfIn(junk.text) || '') && csrfIn(junk.text) !== 'short');
+  check('dashboard pages declare an empty inline favicon (no /favicon.ico request at all)', page.text.includes('<link rel="icon" href="data:,">'));
   const wrong = await login('81.2.69.2', { password: 'wrong password!!' });
   check('login: wrong password -> 401, no session', wrong.status === 401 && !cookieOf(wrong, '__Host-leeway_ops'));
   const wrongCode = await login('81.2.69.2', { totpCode: '000000' === code() ? '111111' : '000000' });
@@ -272,6 +293,9 @@ let session = null; let csrf = null;
   const home = await req('GET', '/ops/', { headers: { cookie: session } });
   csrf = csrfIn(home.text);
   check('dashboard: traffic page renders with inline SVG charts and live numbers', home.status === 200 && home.text.includes('<svg') && home.text.includes('Visitors per day') && home.text.includes('/docs.html') && home.text.includes('google.com') && home.text.includes('twitter / social / launch') && home.text.includes('IP Geolocation by DB-IP') && !/src="https?:/.test(home.text));
+  // On phones the bar column is hidden; its header cell must go with it or every column shifts one place.
+  const css = (await req('GET', '/ops/assets/ops.css', { headers: { cookie: session } })).text;
+  check('dashboard: bar column header and cells share the class the phone layout hides', (home.text.match(/<th class="barcell"><\/th>/g) || []).length >= 4 && !home.text.includes('<th></th>') && /\.barcell \{ display: none; \}/.test(css));
   const stored = ops.store.db.prepare('SELECT * FROM sessions').all();
   check('sessions: only a hash of the cookie is stored', stored.length === 1 && stored[0].id_hash !== sc.value && !JSON.stringify(stored).includes(sc.value));
   const replay = await login('81.2.69.3');
@@ -308,6 +332,14 @@ let session = null; let csrf = null;
   check('CSRF: status change without token -> 403, unchanged', noTok.status === 403 && ops.store.getTicket(id).status === 'new');
   const badOrigin = await post(`/ops/tickets/${id}/status`, { status: 'resolved', csrf }, { origin: 'https://evil.example' });
   check('CSRF: foreign Origin -> 403 even with token', badOrigin.status === 403 && ops.store.getTicket(id).status === 'new');
+  const nullOrigin = await post(`/ops/tickets/${id}/status`, { status: 'resolved', csrf }, { origin: 'null' });
+  check('CSRF: "Origin: null" (opaque or cross-site context) -> 403 even with token', nullOrigin.status === 403 && ops.store.getTicket(id).status === 'new');
+  // Browsers send "Origin: null" on a page's own form posts when its referrer policy is no-referrer, which made every
+  // dashboard mutation fail the Origin check in a real browser. The pages must use same-origin.
+  const dash = await req('GET', '/ops/tickets', { headers: { cookie: session } });
+  check('dashboard: Referrer-Policy same-origin (header and meta), so its own form posts carry a real Origin', dash.headers['referrer-policy'] === 'same-origin' && dash.text.includes('<meta name="referrer" content="same-origin">') && !dash.text.includes('content="no-referrer"'));
+  const api = await req('GET', '/api/health', { headers: { origin: SITE_ORIGIN } });
+  check('public API keeps Referrer-Policy no-referrer', api.headers['referrer-policy'] === 'no-referrer');
   const noSession = await req('POST', `/ops/tickets/${id}/status`, { headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: form({ status: 'resolved', csrf }) });
   check('auth: mutation without a session -> redirect to login, unchanged', noSession.status === 303 && ops.store.getTicket(id).status === 'new');
   const ok = await post(`/ops/tickets/${id}/status`, { status: 'resolved', csrf });

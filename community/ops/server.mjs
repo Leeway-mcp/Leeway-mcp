@@ -46,8 +46,15 @@ export function limiter(max, windowMs, now) {
       if (m.size > 50_000) for (const [k, v] of m) if (!v.length || t - v[v.length - 1] >= windowMs) m.delete(k);
       return xs.length > max;
     },
+    /** ms until hit(key) would pass again (0 if it would pass now): when enough old hits have left the window. */
+    retryMs(key) {
+      const t = now(); const xs = (m.get(key) || []).filter((x) => t - x < windowMs);
+      return xs.length < max ? 0 : xs[xs.length - max] + windowMs - t;
+    },
   };
 }
+/** Retry-After value in whole seconds, at least 1. */
+const retrySecs = (ms) => String(Math.max(1, Math.ceil(ms / 1000)));
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 function readBody(req, max) {
@@ -66,6 +73,9 @@ const parseForm = (s) => Object.fromEntries(new URLSearchParams(s));
 const DASH_HEADERS = {
   'content-security-policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'x-frame-options': 'DENY', 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow', 'cross-origin-opener-policy': 'same-origin',
+  // same-origin, not no-referrer: under no-referrer browsers send "Origin: null" on the dashboard's own form posts, and
+  // the Origin check below would refuse every mutation. Other sites still get no referrer.
+  'referrer-policy': 'same-origin',
 };
 
 /**
@@ -137,13 +147,17 @@ export function createOps(o = {}) {
     const cors = corsHeaders(origin);
     if (!allowedOrigin(origin)) return send(res, 403, { error: 'origin not allowed' }, cors);
     const ip = clientIp(req); const prefix = truncateIp(ip); const t = now();
-    if (lim.tkGlobal.hit('g') || lim.tkPrefix.hit(prefix)) return send(res, 429, { error: 'Too many requests. Please try again later.' }, { ...cors, 'retry-after': '3600' });
+    if (lim.tkGlobal.hit('g') || lim.tkPrefix.hit(prefix)) return send(res, 429, { error: 'Too many requests. Please try again later.' }, { ...cors, 'retry-after': retrySecs(Math.max(lim.tkGlobal.retryMs('g'), lim.tkPrefix.retryMs(prefix))) });
     if (!/^(application\/json|text\/plain)\b/i.test(String(req.headers['content-type'] || ''))) return send(res, 415, { error: 'send JSON' }, cors);
     const p = parseTicket(parseJson(await readBody(req, MAX_TICKET_BYTES)), t);
     if (!p.ok) return send(res, 400, { error: p.error }, cors);
     if (p.honeypot) return send(res, 200, { id: newTicketId() }, cors); // looks accepted; nothing stored, nobody notified
-    if (store.countTicketsSince(t - 3600_000, prefix) >= LIMITS.ticketPerPrefixHour) return send(res, 429, { error: 'You have sent several reports in the last hour. Please try again later.' }, { ...cors, 'retry-after': '3600' });
-    if (store.countTicketsSince(t - 3600_000) >= LIMITS.ticketGlobalHour) { log('ticket global limit reached'); return send(res, 429, { error: 'We are receiving too many reports right now. Please try again later.' }, { ...cors, 'retry-after': '600' }); }
+    // Retry-After: when the oldest ticket that keeps the count at the limit leaves the one-hour window.
+    const freeAt = (limit, pfx) => { const n = store.countTicketsSince(t - 3600_000, pfx); return n < limit ? 0 : store.nthTicketSince(t - 3600_000, n - limit, pfx) + 3600_000; };
+    const prefixFree = freeAt(LIMITS.ticketPerPrefixHour, prefix);
+    if (prefixFree) return send(res, 429, { error: 'You have sent several reports in the last hour. Please try again later.' }, { ...cors, 'retry-after': retrySecs(prefixFree - t) });
+    const globalFree = freeAt(LIMITS.ticketGlobalHour, null);
+    if (globalFree) { log('ticket global limit reached'); return send(res, 429, { error: 'We are receiving too many reports right now. Please try again later.' }, { ...cors, 'retry-after': retrySecs(globalFree - t) }); }
     let id; do id = newTicketId(); while (store.ticketExists(id));
     const ticket = { ...p.ticket, id, created: t, ip_full: ip, ip_prefix: prefix };
     store.addTicket(ticket);
@@ -170,8 +184,11 @@ export function createOps(o = {}) {
     return { s, form };
   }
 
-  function loginForm(res, { error = '', status = 200 } = {}) {
-    const c = newToken();
+  function loginForm(req, res, { error = '', status = 200 } = {}) {
+    // Keep a pre-login token the browser already holds: a second GET of this page (another tab, or the browser's
+    // /favicon.ico request that the edge redirects to /ops/ and on to here) must not invalidate a form already open.
+    const held = parseCookies(req.headers.cookie)[LOGIN_CSRF_COOKIE];
+    const c = /^[A-Za-z0-9_-]{43}$/.test(held || '') ? held : newToken();
     return html(res, status, R.loginPage({ csrf: c, error, configured: auth.configured }), { 'set-cookie': loginCsrfCookie(c) });
   }
 
@@ -184,13 +201,13 @@ export function createOps(o = {}) {
       return send(res, 200, assets[f], { ...DASH_HEADERS, 'content-type': f.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' });
     }
     if (p === '/ops/login') {
-      if (m === 'GET') return auth.sessionFrom(req.headers.cookie) ? redirect(res, '/ops/') : loginForm(res);
+      if (m === 'GET') return auth.sessionFrom(req.headers.cookie) ? redirect(res, '/ops/') : loginForm(req, res);
       if (m !== 'POST') return send(res, 405, 'Method not allowed', DASH_HEADERS);
       const form = parseForm(await readBody(req, LIMITS.formBytes));
       const cookie = parseCookies(req.headers.cookie)[LOGIN_CSRF_COOKIE];
-      if (!safeEqual(form.csrf, cookie)) { store.audit(now(), 'csrf.reject', null, 'login form', ipPrefix); return loginForm(res, { error: 'The form expired. Please try again.', status: 403 }); }
+      if (!safeEqual(form.csrf, cookie)) { store.audit(now(), 'csrf.reject', null, 'login form', ipPrefix); return loginForm(req, res, { error: 'The form expired. Please try again.', status: 403 }); }
       const r = auth.login({ password: form.password, code: form.code, ipPrefix });
-      if (!r.ok) return loginForm(res, { status: r.reason === 'throttled' ? 429 : 401, error: r.reason === 'throttled' ? 'Too many failed attempts. Try again in 15 minutes.' : r.reason === 'not-configured' ? 'Sign-in is not configured.' : 'Wrong password or code.' });
+      if (!r.ok) return loginForm(req, res, { status: r.reason === 'throttled' ? 429 : 401, error: r.reason === 'throttled' ? 'Too many failed attempts. Try again in 15 minutes.' : r.reason === 'not-configured' ? 'Sign-in is not configured.' : 'Wrong password or code.' });
       return redirect(res, '/ops/', { 'set-cookie': [sessionCookie(r.session.token, SESSION.absoluteMs / 1000), `${LOGIN_CSRF_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`] });
     }
     if (p === '/ops/logout' && m === 'POST') {

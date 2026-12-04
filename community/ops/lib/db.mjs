@@ -166,6 +166,13 @@ function createStore(db) {
   const countTicketsSince = (since, prefix = null) => Number((prefix === null
     ? q('SELECT COUNT(*) AS n FROM tickets WHERE created >= ?').get(since)
     : q('SELECT COUNT(*) AS n FROM tickets WHERE created >= ? AND ip_prefix = ?').get(since, prefix)).n);
+  /** Creation time of the (n+1)-th oldest ticket since `since` (optionally from one prefix), or null. */
+  const nthTicketSince = (since, n, prefix = null) => {
+    const r = prefix === null
+      ? q('SELECT created FROM tickets WHERE created >= ? ORDER BY created, id LIMIT 1 OFFSET ?').get(since, n)
+      : q('SELECT created FROM tickets WHERE created >= ? AND ip_prefix = ? ORDER BY created, id LIMIT 1 OFFSET ?').get(since, prefix, n);
+    return r ? Number(r.created) : null;
+  };
 
   function listTickets(f = {}) {
     const w = []; const p = {};
@@ -233,7 +240,7 @@ function createStore(db) {
   return {
     db, meta, tx, close: () => db.close(),
     addEvent, rollupFromRaw, aggregateCompletedDays, series, top, live, eventsByPrefix, eventCountByPrefix,
-    ticketExists, addTicket, countTicketsSince, listTickets, ticketCounts, getTicket, notesFor, setStatus, setSpam, setCredit, addNote, ticketsByPrefix, contributors,
+    ticketExists, addTicket, countTicketsSince, nthTicketSince, listTickets, ticketCounts, getTicket, notesFor, setStatus, setSpam, setCredit, addNote, ticketsByPrefix, contributors,
     audit, auditList, sessions, loginFail, runRetention,
   };
 }

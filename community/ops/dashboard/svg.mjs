@@ -38,5 +38,5 @@ export function barTable(rows, { title, keyLabel = 'Key', empty = 'No data yet.'
   if (!rows.length) return `<section class="card"><h3>${esc(title)}</h3><p class="muted">${esc(empty)}</p></section>`;
   const max = Math.max(1, ...rows.map((r) => r.pageviews));
   const body = rows.map((r) => `<tr><td class="key">${fmtKey(r.key)}</td><td class="barcell"><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="bar gold" x="0" y="1" width="${Math.max(1, (r.pageviews / max) * 100).toFixed(2)}" height="6" rx="2"/></svg></td><td class="num">${fmt(r.pageviews)}</td><td class="num muted">${fmt(r.visitors)}</td></tr>`).join('');
-  return `<section class="card"><h3>${esc(title)}</h3><table class="bars"><thead><tr><th>${esc(keyLabel)}</th><th></th><th class="num">Views</th><th class="num">Visitors*</th></tr></thead><tbody>${body}</tbody></table></section>`;
+  return `<section class="card"><h3>${esc(title)}</h3><table class="bars"><thead><tr><th>${esc(keyLabel)}</th><th class="barcell"></th><th class="num">Views</th><th class="num">Visitors*</th></tr></thead><tbody>${body}</tbody></table></section>`;
 }
