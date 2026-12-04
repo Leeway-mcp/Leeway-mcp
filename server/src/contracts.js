@@ -14,13 +14,19 @@
 //     pins ("base:0xabc…#0xa9059cbb,0x095ea7b3": only those methods sign without a human).
 //     A Safe or smart account is protected structurally, not by a list of dangerous methods: when the target is
 //     account-like (marked "#account" by the owner, or detected on-chain by eth_call probes: getOwners(),
-//     entryPoint(), accountId(), owner() == the agent, getThreshold(); a probe failure on a contract with code
-//     counts as account-like), only decoded execution calls (execute / executeBatch variants, Safe execTransaction,
+//     entryPoint(), accountId(), owner() == the agent, getThreshold(); "not an account" is cached only when every
+//     probe answered without a match or genuinely reverted, and any other probe error on a contract with code counts
+//     as account-like, uncached), only decoded execution calls (execute / executeBatch variants, Safe execTransaction,
 //     ERC-7579, multiSend through a pinned MultiSendCallOnly, …) whose calls to the account itself are again decoded
 //     execution calls, plus methods the owner pinned, sign without a human. Any other method on the account (a new
-//     owner, validator, module, hook, executor, guard …, known or not) needs a human (onchain.js accountWalk). Inside,
-//     any delegatecall except into a pinned Safe MultiSendCallOnly counts as an authority change, and approvals or
-//     owner / threshold / module / guard / validator events of any account in the wrapper chain count too.
+//     owner, validator, module, hook, executor, guard …, known or not) needs a human (onchain.js accountWalk); a
+//     multiSend entry with to = 0x0 is the account itself. Every call the account makes to another contract with
+//     calldata is held to this same strict rule (allowlisted within its pins and #account, a plain transfer on a
+//     known token, or a proven revoke of the account's own allowance), or a human decides. Inside, any delegatecall
+//     except into a pinned Safe MultiSendCallOnly counts as an authority change, and approvals, operator rights and
+//     owner / threshold / module / guard / validator / AllowanceModule events of any account in the wrapper chain
+//     count too. The simulation counts value that leaves any account of the chain toward the limits, the denylist
+//     and the reputation check, and a call through an account whose transfers could not be traced needs a human.
 // The pinned KyberSwap router is NOT exempt here: only the swap route execute_swap builds and re-checks itself
 // is sent to it automatically. LEEWAY_STRICT_CONTRACT_CALLS=off restores the pre-0.7.4 behaviour: unsafe.
 import { TOKENS, isRevokeCall, accountWalk, rpcFailure } from './onchain.js';
@@ -79,10 +85,14 @@ const PROBES = [
   ['owner() == the agent', '0x8da5cb5b', (h, from) => Boolean(from) && h === lc(from).replace(/^0x/, '').padStart(64, '0')],
   ['getThreshold()', '0xe75235b8', (h) => h.length === 64 && wordN(h, 0) >= 1n && wordN(h, 0) <= 256n],
 ];
+// a genuine revert: the node ran the probe and the contract reverted (JSON-RPC code 3 or a revert message). Any other
+// error (rate limit, "request beyond head block", an unknown code) says nothing about the contract.
+const genuineRevert = (e) => e?.code === 3 || /revert/i.test(String(e?.message ?? e ?? ''));
 /**
- * Whether an allowlisted target looks like a Safe or smart account, from eth_call probes (cached for a minute):
- * { why } when it does, null when it does not. Probes that fail (no answer, rate limit, unsupported) on a contract
- * with code count as account-like (fail closed, not cached); so does a missing chain reader.
+ * Whether an allowlisted target looks like a Safe or smart account, from eth_call probes: { why } when it does, null
+ * when it does not. "Not an account" is cached for a minute only when every probe answered (no match) or genuinely
+ * reverted. Any other probe error on a contract with code counts as account-like (fail closed, not cached); so does a
+ * missing chain reader. An address without code (eth_getCode answers "0x") is not an account, and is not cached.
  */
 async function detectAccount(chain, to, from, rpc) {
   if (typeof rpc !== 'function') return { why: 'no chain reader to tell whether it is a smart account (fail closed)' };
@@ -92,28 +102,55 @@ async function detectAccount(chain, to, from, rpc) {
   const ask = (method, params) => Promise.resolve().then(() => rpc(chain, method, params));
   const res = await Promise.all(PROBES.map(([, data]) => ask('eth_call', [{ to, data }, 'latest']).then((r) => ({ r: hexBody(r) }), (e) => ({ e }))));
   const i = PROBES.findIndex((p, j) => !res[j].e && p[2](res[j].r, from));
-  let v = null;
-  if (i >= 0) v = { why: `it answers ${PROBES[i][0]} like a smart account` };
-  else if (res.some((x) => x.e && rpcFailure(x.e) !== 'reverted')) {
-    const code = await ask('eth_getCode', [to, 'latest']).catch(() => null);
-    if (code !== '0x') return { why: 'the smart-account probes failed on a contract with code (fail closed)' };
+  if (i >= 0) {
+    const v = { why: `it answers ${PROBES[i][0]} like a smart account` };
+    probeCache.set(key, { at: Date.now(), v });
+    return v;
   }
-  probeCache.set(key, { at: Date.now(), v });
-  return v;
+  const odd = res.find((x) => x.e && !genuineRevert(x.e));
+  if (odd) {
+    const code = await ask('eth_getCode', [to, 'latest']).catch(() => null);
+    if (code !== '0x') return { why: `the smart-account probes failed on a contract with code (${rpcFailure(odd.e)} error; fail closed)` };
+    return null; // no code: not an account, but the probes did not all answer, so nothing is cached
+  }
+  probeCache.set(key, { at: Date.now(), v: null });
+  return null;
 }
 
 export const ACCOUNT_CALL = 'call to an allowlisted smart account';
-// an allowlisted target: method pins (only the pinned methods sign without a human), then the structural rule when
-// it is account-like (only decoded execution calls and pinned methods)
-async function allowlistedCheck(chain, t, d, entry, { from, rpc }) {
+const MAX_INNER_DEPTH = 4;
+// An allowlisted target: method pins (only the pinned methods sign without a human), then the structural rule when it
+// is account-like (only decoded execution calls and pinned methods), then the strict rule for every call the account
+// makes to another contract with calldata: that call acts with the account's assets and rights, so it is held to the
+// rule a call by the agent itself is held to (an allowlisted target within its pins and #account, a plain transfer on
+// a known token, or a proven revoke of the account's own allowance), or a human decides.
+async function allowlistedCheck(chain, t, d, entry, { from, rpc }, depth = 0) {
   const sel = d.slice(0, 10);
   const acct = entry.account ? { why: 'marked #account in LEEWAY_CONTRACT_ALLOWLIST' } : await detectAccount(chain, t, from, rpc);
   const unpinned = entry.methods && !entry.methods.has(sel) ? `method ${sel} is not one of its pinned methods (${[...entry.methods].join(', ')})` : null;
   if (unpinned && !acct) return `allowlisted contract ${t} on ${chain}: ${unpinned}, so calldata needs a human decision (add it to the pins in LEEWAY_CONTRACT_ALLOWLIST if it is safe)`;
   if (!acct) return null;
-  const problem = unpinned ?? accountWalk(t, d, { pins: entry.methods }).problem;
-  if (!problem) return null;
-  return `${ACCOUNT_CALL} (${t} on ${chain}, account-like: ${acct.why}): ${problem}. It may be a possible account or authority change (owners, validators, modules, guards), so a human decides. A method known to be safe can be pinned (${chain}:${t}#account+${sel}; pins list every method that may sign without a human, execution calls included)`;
+  const head = `${ACCOUNT_CALL} (${t} on ${chain}, account-like: ${acct.why})`;
+  const walked = unpinned ? null : accountWalk(t, d, { pins: entry.methods });
+  const problem = unpinned ?? walked.problem;
+  if (problem) return `${head}: ${problem}. It may be a possible account or authority change (owners, validators, modules, guards), so a human decides. A method known to be safe can be pinned (${chain}:${t}#account+${sel}; pins list every method that may sign without a human, execution calls included)`;
+  for (const c of walked.calls) {
+    const why = depth >= MAX_INNER_DEPTH ? 'it is nested too deep to check' : await innerCallCheck(chain, c, { from, rpc }, depth + 1);
+    if (why) return `${head}: the account calls ${c.to} (method ${c.data.slice(0, 10)}) and ${why}. A call the account makes is held to the strict contract rule like the agent's own, so a human decides; the owner can allowlist that contract, with method pins, in LEEWAY_CONTRACT_ALLOWLIST`;
+  }
+  return null;
+}
+// The strict rule for one call an allowlisted account makes (`caller`: that account; `from`: the agent, for the
+// owner() probe). Returns null when it may sign, else why not.
+async function innerCallCheck(chain, { caller, to, data }, { from, rpc }, depth) {
+  const entry = allowEntry(chain, to);
+  if (entry) {
+    const why = await allowlistedCheck(chain, to, data, entry, { from, rpc }, depth);
+    return why ? `that call needs a human (${why})` : null;
+  }
+  if (isPlainTransfer(data) && knownToken(chain, to)) return null;
+  if (await provenRevoke(chain, to, data, caller, rpc)) return null;
+  return 'that contract is not on LEEWAY_CONTRACT_ALLOWLIST (the call is not a plain transfer of a known token or a proven revoke)';
 }
 
 // Tokens whose plain transfer() is a known quantity: the curated list, verified tokenized stocks, x402 USDC.

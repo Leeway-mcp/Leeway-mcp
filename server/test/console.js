@@ -18,7 +18,7 @@ const BASE = {
   ...process.env, LEEWAY_AGENT_KEY: key, LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'),
   LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'),
   LEEWAY_EXECUTION: 'off', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '',
-  LEEWAY_HTTP_TOKEN: '', LEEWAY_ADMIN_TOKEN: '', LEEWAY_HTTP_HOST: '', LEEWAY_COUNTERPARTY_LIMITS: 'api.example.com=5,0xdead=20',
+  LEEWAY_HTTP_TOKEN: '', LEEWAY_ADMIN_TOKEN: '', LEEWAY_HTTP_HOST: '', LEEWAY_COUNTERPARTY_LIMITS: 'api.example.com=5,0x000000000000000000000000000000000000dead=20',
   LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '',
 };
 // an empty limit would read as 0, so inherited limits are removed rather than blanked
@@ -37,9 +37,9 @@ const DAY = 864e5;
 record({ valueUsd: 7.5, counterparty: 'kyberswap', memo: 'swap', now: Date.now() - 3 * DAY });
 record({ valueUsd: 2, counterparty: 'api.example.com', memo: 'x402', now: Date.now() - DAY });
 record({ valueUsd: 0.4, counterparty: 'api.example.com', memo: 'x402' });
-record({ valueUsd: 3.1, counterparty: '0xdead', memo: 'tx' });
+record({ valueUsd: 3.1, counterparty: '0x000000000000000000000000000000000000dead', memo: 'tx' });
 const pend = createApproval({ kind: 'x402', params: { u: 1 }, summary: 'Pay $12 USDC to api.example.com', valueUsd: 12, reasons: ['above per-tx'], counterparty: 'api.example.com' });
-const done = createApproval({ kind: 'tx', params: { u: 2 }, summary: 'transfer → 0xdead on base-sepolia', valueUsd: 30, reasons: ['above per-tx'], counterparty: '0xdead' });
+const done = createApproval({ kind: 'tx', params: { u: 2 }, summary: 'transfer → 0x000000000000000000000000000000000000dead on base-sepolia', valueUsd: 30, reasons: ['above per-tx'], counterparty: '0x000000000000000000000000000000000000dead' });
 decide(done.id, 'deny', 'cli');
 
 /* ---------- doctor: healthy config ---------- */
@@ -105,7 +105,7 @@ const keys = ['version', 'generated_at', 'today', 'counterparties', 'velocity', 
 check('dashboard data: 200 with every section', res.status === 200 && keys.every((k) => k in d), Object.keys(d).join(', '));
 check('dashboard data: today vs daily limit', Math.abs(d.today.spentUsd - 3.5) < 1e-9 && d.today.limitUsd === 50 && Math.abs(d.today.remainingUsd - 46.5) < 1e-9, `$${d.today.spentUsd} of $${d.today.limitUsd}`);
 const cp = Object.fromEntries(d.counterparties.map((c) => [c.counterparty, c]));
-check('dashboard data: per-counterparty spend vs budget', cp['0xdead']?.spentUsd === 3.1 && cp['0xdead'].limitUsd === 20 && cp['api.example.com']?.limitUsd === 5 && Math.abs(cp['api.example.com'].spentUsd - 0.4) < 1e-9);
+check('dashboard data: per-counterparty spend vs budget', cp['0x000000000000000000000000000000000000dead']?.spentUsd === 3.1 && cp['0x000000000000000000000000000000000000dead'].limitUsd === 20 && cp['api.example.com']?.limitUsd === 5 && Math.abs(cp['api.example.com'].spentUsd - 0.4) < 1e-9);
 check('dashboard data: velocity vs maxima', d.velocity.transactions === 2 && d.velocity.maxTransactions === 20 && d.velocity.maxMicroPayments === 10);
 check('dashboard data: 30-day history, oldest first', d.history.length === 30 && d.history.at(-1).day === d.today.day && d.history.at(-4).spentUsd === 7.5);
 check('dashboard data: ledger integrity', d.ledger.ok === true && d.ledger.entries === 4 && d.ledger.head.length === 12);

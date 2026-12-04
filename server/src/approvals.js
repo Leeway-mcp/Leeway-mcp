@@ -18,7 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { numEnv } from './config.js';
-import { markApprovalUsed, approvalUsedInLedger } from './policy.js';
+import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision } from './policy.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
@@ -139,6 +139,8 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null }
       const useBy = new Date(now + USE_MIN * 60_000).toISOString();
       const proof = proofFor(signer, decisionPayload(a.id, a.paramsHash, useBy));
       if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+      // recorded in the ledger first: a ledger later emptied while this approval can still be used reads as a rewind
+      recordApprovalDecision(a.id, a.paramsHash, now);
       Object.assign(a, { status: 'approved', useBy, ...(proof && { proof }) });
     } else a.status = 'denied';
     a.decidedBy = by;

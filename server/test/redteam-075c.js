@@ -188,7 +188,8 @@ const sctx = {
     if (method === 'eth_call') return params[0].data === '0x313ce567' ? word(6) : word(1);
     throw new Error(`unexpected ${method}`);
   },
-  getJSON: async (url) => (url.includes('coingecko.com/api/v3/simple/price') ? { ethereum: { usd: 3000 } } : url.includes('llama') ? { coins: { 'coingecko:ethereum': { price: 3000 } } } : {}),
+  // USDC is priced: since red team D a transfer out of the account counts, and unpriced outgoing value needs a human
+  getJSON: async (url) => (url.includes('coingecko.com/api/v3/simple/price') ? { ethereum: { usd: 3000 } } : url.includes('llama') ? { coins: { 'coingecko:ethereum': { price: 3000 } } } : url.includes('/token_price/') ? { [USDC]: { usd: 1 } } : {}),
   tokenSecurity: async () => null, addressSecurity: async () => ({ phishing_activities: '0' }), evaluate: P.evaluate,
 };
 const LOOSE_EVAL = (a) => ({ ...P.evaluate(a), decision: 'allow', reasons: ['within all limits'] }); // isolate the simulation's own rules

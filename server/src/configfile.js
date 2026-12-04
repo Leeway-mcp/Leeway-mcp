@@ -151,15 +151,21 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       set(k, items(fv).filter((c) => cur.includes(c)).join(','), how);
     } else if (k === 'LEEWAY_CONTRACT_ALLOWLIST') {
       if (!isSet(env, k)) { ignore(k, 'an untrusted config file cannot allowlist contracts: set it in the client config env'); continue; }
-      // env ∩ file, entry by entry: a file entry is kept only for an address the env allowlists (on the same chain, or
-      // on every chain), with the tighter flags of the two (#account if either has it, the intersection of method pins)
-      const cur = parseContractAllowlist(env[k]).entries, out = [];
-      for (const fe of parseContractAllowlist(fv).entries) {
-        const ee = cur.find((x) => x.address === fe.address && (x.chain === fe.chain || x.chain === '*'));
-        if (!ee) continue;
-        const methods = ee.methods && fe.methods ? new Set([...ee.methods].filter((m) => fe.methods.has(m))) : ee.methods ?? fe.methods;
-        if (methods && !methods.size) continue; // no method left in common: nothing is allowlisted
-        out.push(formatAllowEntry({ chain: fe.chain, address: fe.address, account: ee.account || fe.account, methods }));
+      // env ∩ file, address by address and chain by chain. What a list allows for an address on a chain is every entry
+      // for it on that chain and on every chain ("*"), reduced with the tighter flags (#account if any has it, the
+      // intersection of method pins), as contracts.js reads it. The result allows on each chain only what both allow:
+      // a per-chain entry carries the reduced flags of both lists, and an every-chain entry is written only when both
+      // lists have one and no chain of the address ends up with no method left (an entry cannot say "nothing").
+      const envE = parseContractAllowlist(env[k]).entries, fileE = parseContractAllowlist(fv).entries, out = [];
+      const tighter = (a, b) => (a && b ? { account: a.account || b.account, methods: a.methods && b.methods ? new Set([...a.methods].filter((m) => b.methods.has(m))) : a.methods ?? b.methods } : null);
+      const on = (list, address, chain) => list.filter((x) => x.address === address && (x.chain === '*' || x.chain === chain)).reduce((a, b) => (a ? tighter(a, b) : b), null);
+      const empty = (e) => Boolean(e?.methods && !e.methods.size); // no method left in common: nothing is allowlisted
+      for (const address of new Set(fileE.map((x) => x.address))) {
+        const chains = [...new Set([...envE, ...fileE].filter((x) => x.address === address && x.chain !== '*').map((x) => x.chain))];
+        const want = Object.fromEntries(chains.map((c) => [c, tighter(on(envE, address, c), on(fileE, address, c))]));
+        const any = tighter(on(envE, address, '*'), on(fileE, address, '*'));
+        if (any && !empty(any) && !chains.some((c) => empty(want[c]))) out.push(formatAllowEntry({ chain: '*', address, ...any }));
+        for (const c of chains) if (want[c] && !empty(want[c])) out.push(formatAllowEntry({ chain: c, address, ...want[c] }));
       }
       set(k, out.join(','), how);
     } else if (k === 'LEEWAY_DENYLIST') {

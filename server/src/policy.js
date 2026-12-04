@@ -140,6 +140,8 @@ function ingest(c, line) {
   if (e?.kind === 'session_started' && typeof e.session === 'string') { c.valid++; c.last = e; return; }
   // a created spend grant (see createGrant): not a spend
   if (e?.kind === 'grant_created' && typeof e.grant === 'string') { c.valid++; c.last = e; return; }
+  // an owner approval decided (see recordApprovalDecision): not a spend
+  if (e?.kind === 'approval_decided' && typeof e.approval === 'string') { c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number') return;
   c.valid++; c.last = e;
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
@@ -222,7 +224,11 @@ export function ledgerRewind() {
     const n = readSessions().length;
     if (n) return { rewound: true, detail: `sessions.json lists ${n} budget session(s), but the ledger is empty and has no head marker` };
     const t = Date.now(), live = readGrants().filter((g) => !g.revokedAt && t < Date.parse(g.expiresAt)).length;
-    return live ? { rewound: true, detail: `grants.json lists ${live} unexpired grant(s), but the ledger is empty and has no head marker` } : { rewound: false };
+    if (live) return { rewound: true, detail: `grants.json lists ${live} unexpired grant(s), but the ledger is empty and has no head marker` };
+    // every approval decision is recorded in the ledger too (approval_decided): a decided approval that can still be
+    // used, without any ledger entry, means the ledger was emptied (and with it the record that it was used)
+    const decided = readDecidedApprovals(t);
+    return decided ? { rewound: true, detail: `approvals.json lists ${decided} approved request(s) still inside their use window, but the ledger is empty and has no head marker` } : { rewound: false };
   }
   if (c.lines < m.seq) return { rewound: true, detail: `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)` };
   let e = null;
@@ -246,7 +252,7 @@ function initHeadMarker() {
     if (readMark() || fs.existsSync(headFile)) return;
     const lines = readLines();
     if (!lines.length || readSessions().length) return;
-    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created'; } catch { return true; } })) return;
+    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided'; } catch { return true; } })) return;
     withLock(() => {
       if (readMark() || fs.existsSync(headFile)) return;
       const v = verifyLedger();
@@ -272,11 +278,34 @@ export function markApprovalUsed(id, paramsHash, now = Date.now()) {
     if (!sync().lines) importLegacy();
     const v = verifyLedger();
     if (!v.ok) return `the spend ledger fails verification (${v.error}, entry ${v.firstBadSeq}): approvals are refused until the owner checks ${v.file}`;
+    // a ledger that went backwards may have lost the record that this approval was used: no approval is used meanwhile
+    const rw = ledgerRewind();
+    if (rw.rewound) return `the spend ledger went backwards (${rw.detail}): approvals are refused until the owner checks ${v.file} (restore it from a backup) and restarts the server`;
     if (sync().consumed.has(String(id))) return `approval ${id} was already used`;
     const at = new Date(now).toISOString();
     appendEntry({ at, day: dayOf(at), kind: 'approval_used', approval: String(id), paramsHash: String(paramsHash) });
     return null;
   });
+}
+/**
+ * Records that the owner approved request `id`, in the hash-chained ledger (kind approval_decided, not a spend), before
+ * the decision is stored. A ledger that has decided approvals therefore always has entries and a head marker, so
+ * emptying it and removing the marker while approvals.json still lists a usable approval counts as a rewind.
+ */
+export function recordApprovalDecision(id, paramsHash, now = Date.now()) {
+  withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(id), paramsHash: String(paramsHash) });
+  });
+}
+// approved requests in approvals.json still inside their use window (used or not): each one has an approval_decided entry
+const approvalsFile = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
+function readDecidedApprovals(t) {
+  try {
+    const d = JSON.parse(fs.readFileSync(approvalsFile, 'utf8'));
+    return (Array.isArray(d.items) ? d.items : []).filter((a) => a && a.status === 'approved' && a.decidedAt && t <= Date.parse(a.useBy ?? a.expiresAt)).length;
+  } catch { return 0; }
 }
 /** True when the ledger records approval `id` as used. */
 export const approvalUsedInLedger = (id) => readLog().consumed.has(String(id));
