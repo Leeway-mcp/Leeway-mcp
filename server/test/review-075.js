@@ -95,6 +95,16 @@ const iso = (ms) => new Date(Date.now() + ms).toISOString();
   let r = probe(H, 'status');
   check('H1: a fresh install gets a seq-0 marker and is not a rewind', r.head?.seq === 0 && r.rewind.rewound === false && !r.head.legacyGrants, JSON.stringify(r.head));
 }
+// 0.9 integration: a ledger holding only entry kinds that marker-writing versions append (agent registry, intent
+// mandates, ...) whose marker was deleted gets no fresh marker: it reads as a rewind
+for (const kind of ['agent', 'mandate']) {
+  const H = home(`era-${kind}`);
+  let r = probe(H, 'append', kind);
+  check(`H1: a ${kind} entry is appended after the first-start marker`, /^(agent_added|mandate_created)$/.test(r.append ?? '') && r.entries === 1 && r.head?.seq === 1, JSON.stringify(r));
+  fs.rmSync(path.join(H.d, 'ledger.head.json'));
+  r = probe(H, 'status');
+  check(`H1: ... with its marker deleted it is a rewind, and no marker is re-created (${kind})`, r.rewind?.rewound && r.rewind.kind === 'no-marker' && !r.headFile, JSON.stringify(r.rewind));
+}
 
 /* ---------------- M1 / M2: config file errors ---------------- */
 {

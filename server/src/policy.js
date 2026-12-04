@@ -298,7 +298,7 @@ function stateNeedingEntries(t = Date.now()) {
 }
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
-const MARKER_ERA_KINDS = /^(rewind_acknowledged|mandate_w+|agent_w+|radar_pause|policy_denied|approval_requested)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|mandate_[a-z_]+|agent_[a-z_]+|radar_pause|policy_denied|approval_requested)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
