@@ -5,3 +5,4 @@ import { configErrors } from './config.js';
 
 loaded.status = applyConfigFile(process.env);
 configErrors.push(...loaded.status.errors);
+for (const w of loaded.status.warnings) console.error(`[leeway-mcp] warning: ${w}`);

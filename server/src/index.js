@@ -26,7 +26,7 @@ import { decide, listApprovals } from './approvals.js';
 import { createGrant, revokeGrant, listGrants, policy } from './policy.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
 import { doctor, serveDashboard } from './console.js';
-import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, unlockOwnerKey, promptPassphrase } from './owner.js';
+import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, promptPassphrase } from './owner.js';
 import { configErrors } from './config.js';
 import { activeTools } from './profiles.js';
 
@@ -105,10 +105,12 @@ switch (cmd) {
         const k = await initOwnerKeyInteractive();
         console.log(`Owner key created: ${k.file}`);
         console.log(`  public key ${k.publicKey}`);
+        console.log(`  fingerprint ${ownerKeyFingerprint(k.publicKey)}`);
         console.log('From the next server start, approvals and grants count only when signed with it (CLI on a terminal) or pressed in the Telegram owner chat.');
-        console.log('Pin it in the server config so a changed key file is not trusted: LEEWAY_OWNER_PUBKEY=' + k.publicKey);
+        console.log('Pin it in the MCP client config env (not in config.env) so a changed key file is not trusted: LEEWAY_OWNER_PUBKEY=' + k.publicKey);
       } else if (argv[1] === 'show') {
-        console.log(ownerKeyConfigured() ? `owner key ${ownerPublicKeyB64()} (${process.env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY' : ownerKeyFile})` : 'no owner key: approvals from the CLI, the admin endpoint or the approvals file are not authenticated. Run `leeway-mcp owner-key init`.');
+        console.log(ownerKeyConfigured() ? `owner key ${ownerPublicKeyB64()} (${process.env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY' : ownerKeyFile})
+  fingerprint ${ownerKeyFingerprint(ownerPublicKeyB64())} (SHA-256 of the public key)` : 'no owner key: approvals from the CLI, the admin endpoint or the approvals file are not authenticated. Run `leeway-mcp owner-key init`.');
       } else throw new Error('usage: leeway-mcp owner-key init | show');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;

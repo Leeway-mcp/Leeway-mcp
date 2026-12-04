@@ -89,16 +89,19 @@ _New in the next release._ Every tool an agent can see costs context and is atta
 _New in the next release._
 
 ```bash
-npx -y leeway-mcp init     # interactive, needs a terminal
+npx -y leeway-mcp init     # interactive
 ```
 
-It asks for the profile, the network (Base Sepolia testnet by default), daily / per-tx / hard-cap limits, Telegram approvals (the bot token is read hidden and never printed back; optional test message), an owner key (runs `owner-key init` and pins the public key) and, for `full`, strict contract calls and a contract allowlist. It writes `~/.leeway-mcp/config.env` (mode 600 where supported) and prints the config for Claude Desktop, Claude Code, Cursor and VS Code, which then needs no `env` block:
+It asks for the profile, the network (Base Sepolia testnet by default), daily / per-tx / hard-cap limits, Telegram approvals (the bot token is read hidden and never printed back; optional test message), an owner key (runs `owner-key init`, or shows the SHA-256 fingerprint of the existing one to compare with `leeway-mcp owner-key show`) and, for `full`, strict contract calls and a contract allowlist. It writes `~/.leeway-mcp/config.env` atomically (mode 600 where supported) and prints the config for Claude Desktop, Claude Code, Cursor and VS Code. The owner key pin, Telegram (with a placeholder for the token, which is never written or printed) and every choice that loosens a default go into the client config's `env`, not into the file.
 
-```json
-{ "mcpServers": { "leeway": { "command": "npx", "args": ["-y", "leeway-mcp"] } } }
-```
+**The config file is untrusted: it can only tighten.** It is usually owned by the user the agent runs as, so an agent with a shell could edit it. Therefore:
+- `LEEWAY_OWNER_PUBKEY` / `LEEWAY_OWNER_KEY_FILE` in it stop the server: trust anchors live in the client config env only.
+- Related keys follow the environment as a group (profile / tool list, state paths, agent key, Telegram): if the environment sets one, the file's keys of that group are ignored.
+- Limits become min(environment or default, file); the approval requirement, strict contract calls and market-hours-only can only be turned on, execution only off; execution chains and the contract allowlist are intersected, the denylist is a union.
+- Approval channels, tokens, webhooks, the HTTP bind host, state and key paths and bundler URLs are ignored (`doctor` lists them). Only a root-owned file on Linux / macOS (server running as another user, parent directories root-owned and not group/other-writable) may widen; on Windows the file is never trusted.
+- Only `LEEWAY_*` keys. An unknown key, duplicate key, malformed line, unclosed quote, control character, file over 64 KB, symlink or (POSIX) a file or directory other users can write stops the server. `LEEWAY_CONFIG=<file>` uses another file, `LEEWAY_CONFIG=none` ignores it.
 
-The server reads that file at start; **a set environment variable always wins** (an empty one counts as unset). Only `LEEWAY_*` keys are accepted, and an unknown key, a malformed line or a file other users can write (POSIX) stops the server. `LEEWAY_CONFIG=<file>` uses another file, `LEEWAY_CONFIG=none` ignores it. Treat the file like the key files: whoever can edit it can change your limits (pin `LEEWAY_OWNER_PUBKEY` in the client config too, where it wins over the file).
+Refusing to run without a terminal keeps the wizard out of scripts and logs; it is not a security boundary (an agent with a shell can fake a terminal). The protection is where the settings land.
 
 ## Quick start (from source)
 
@@ -233,7 +236,7 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robin
 
 ```bash
 node server/src/index.js doctor
-#   ✓ config file          ~/.leeway-mcp/config.env · 9 settings applied
+#   ✓ config file          ~/.leeway-mcp/config.env · untrusted: can only tighten · 5 settings applied
 #   ✓ tool profile         readonly (LEEWAY_PROFILE) · 16 tools · read-only: no tool can sign
 #   ✓ policy limits        daily $50.00 · per-tx $25.00 · hard cap $500.00 · micro $1.00
 #   ✓ execution            base-sepolia (testnet only)

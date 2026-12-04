@@ -32,6 +32,10 @@ function loadPublic() {
 }
 let pub = loadPublic(); // pinned at start: a key created or swapped later takes effect only after a restart
 
+/** SHA-256 of the SPKI DER of a base64 public key, as colon-separated hex: compare it out of band. */
+export const ownerKeyFingerprint = (b64) => crypto.createHash('sha256').update(Buffer.from(String(b64).trim(), 'base64')).digest('hex').toUpperCase().match(/../g).join(':');
+/** Where the pinned key came from: the environment pin or the key file path. */
+export const ownerKeySource = () => (env.LEEWAY_OWNER_PUBKEY ? 'LEEWAY_OWNER_PUBKEY (environment)' : ownerKeyFile);
 /** True when decisions must be signed. */
 export const ownerKeyConfigured = () => Boolean(pub);
 /** Base64 SPKI of the pinned owner public key, or null. */

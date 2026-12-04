@@ -3,30 +3,43 @@
 // the OS supports it) and prints the MCP client config for Claude Desktop, Claude Code, Cursor and VS Code.
 //
 // The question logic (runWizard) takes injected prompt / output / IO functions so it can be tested
-// without a terminal. wizardMain() wires it to the real terminal and refuses to run without one: a
-// script or an agent's shell tool must not be able to configure the owner's wallet.
+// without a terminal. wizardMain() wires it to the real terminal and refuses to run without one. That
+// check is a usability guard, not a security boundary (an agent with a shell can allocate a pseudo
+// terminal): it keeps the wizard out of scripts and logs. What protects the owner is where settings land:
+// config.env is untrusted and can only tighten (configfile.js), so the owner key pin, approval channels and
+// anything that widens a default go into the MCP client config env, which the printed snippets carry.
 // Secrets (the Telegram bot token, the owner passphrase) are read without echo and never printed back.
 import fs from 'node:fs';
 import readline from 'node:readline';
 import { PROFILES } from './profiles.js';
 import { CHAINS, CHAIN_NAMES } from './data.js';
-import { DEFAULT_CONFIG_FILE, configFilePath, parseConfig, formatConfig, writeConfigFile } from './configfile.js';
+import { DEFAULT_CONFIG_FILE, configFilePath, parseConfig, formatConfig, writeConfigFile, splitForUntrustedFile } from './configfile.js';
+import { ownerKeyFingerprint } from './owner.js';
+import { redactUrls } from './console.js';
 
 /** Keys the wizard owns: re-running it replaces them; any other LEEWAY_* line in the file is kept. */
 export const MANAGED_KEYS = ['LEEWAY_PROFILE', 'LEEWAY_EXECUTION', 'LEEWAY_EXECUTION_CHAINS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_OWNER_PUBKEY', 'LEEWAY_STRICT_CONTRACT_CALLS', 'LEEWAY_CONTRACT_ALLOWLIST'];
 const SECRET_KEYS = ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_AGENT_KEY', 'LEEWAY_HTTP_TOKEN', 'LEEWAY_ADMIN_TOKEN', 'LEEWAY_APPROVAL_WEBHOOK_SECRET'];
+/** Written into the client snippets instead of the bot token, which the wizard never prints. */
+export const TOKEN_PLACEHOLDER = 'PASTE_YOUR_BOT_TOKEN_HERE';
+const NEVER_IN_FILE = ['LEEWAY_OWNER_PUBKEY', 'LEEWAY_OWNER_KEY_FILE', 'LEEWAY_CONFIG'];
 const TOKEN_RE = /^\d{5,}:[A-Za-z0-9_-]{20,}$/;
 const ALLOW_RE = /^(?:([a-z0-9-]+):)?(0x[0-9a-f]{40})$/;
 const MAX_TRIES = 5;
 
-/** MCP client config snippets. The settings live in the config file, so the snippets carry none. */
-export function clientSnippets({ file = DEFAULT_CONFIG_FILE } = {}) {
-  const env = file && file !== DEFAULT_CONFIG_FILE ? { LEEWAY_CONFIG: file } : undefined;
-  const server = { command: 'npx', args: ['-y', 'leeway-mcp'], ...(env && { env }) };
+/**
+ * MCP client config snippets. `env` holds what must not come from config.env (the owner key pin, approval
+ * channels, settings that widen a default); a non-default config file is passed as LEEWAY_CONFIG.
+ */
+export function clientSnippets({ file = DEFAULT_CONFIG_FILE, env: extra = {} } = {}) {
+  const env = { ...(file && file !== DEFAULT_CONFIG_FILE && { LEEWAY_CONFIG: file }), ...extra };
+  const server = { command: 'npx', args: ['-y', 'leeway-mcp'], ...(Object.keys(env).length && { env }) };
   const j = (o) => JSON.stringify(o, null, 2);
+  const sh = (v) => (/^[\w@%+=:,./-]+$/.test(v) ? v : "'" + String(v).split("'").join("'\\''") + "'");
+  const flags = Object.entries(env).map(([k, v]) => ` -e ${k}=${sh(v)}`).join('');
   return {
     'Claude Desktop': { where: 'claude_desktop_config.json (Settings → Developer → Edit Config)', text: j({ mcpServers: { leeway: server } }) },
-    'Claude Code': { where: 'terminal', text: `claude mcp add${env ? ` -e LEEWAY_CONFIG=${JSON.stringify(file)}` : ''} --transport stdio leeway -- npx -y leeway-mcp` },
+    'Claude Code': { where: 'terminal', text: `claude mcp add${flags} --transport stdio leeway -- npx -y leeway-mcp` },
     Cursor: { where: '~/.cursor/mcp.json (or .cursor/mcp.json in a project)', text: j({ mcpServers: { leeway: server } }) },
     'VS Code': { where: '.vscode/mcp.json (or MCP: Open User Configuration)', text: j({ servers: { leeway: { type: 'stdio', ...server } } }) },
   };
@@ -42,8 +55,8 @@ export function clientSnippets({ file = DEFAULT_CONFIG_FILE } = {}) {
  * @param {(file: string) => string|null} [io.readFile]                       existing file text, or null
  * @param {(file: string, text: string) => void} [io.writeFile]
  * @param {(token: string, chatId: string, text: string) => Promise<void>} [io.sendTelegram]
- * @param {{configured: () => boolean, publicKey: () => string|null, init: () => Promise<{publicKey: string, file: string}>}} [io.ownerKey]
- * @returns {Promise<{written: boolean, file: string, values?: Record<string,string>, snippets?: object}>}
+ * @param {{configured: () => boolean, publicKey: () => string|null, source?: () => string, init: () => Promise<{publicKey: string, file: string}>}} [io.ownerKey]
+ * @returns {Promise<{written: boolean, file: string, values?: Record<string,string>, clientEnv?: Record<string,string>, snippets?: object}>}
  */
 export async function runWizard(io) {
   const { ask, askSecret, file = DEFAULT_CONFIG_FILE, readFile = readIfExists, writeFile = writeConfigFile, sendTelegram = sendTelegramMessage, ownerKey } = io;
@@ -67,8 +80,9 @@ export async function runWizard(io) {
 
   const existingText = readFile(file);
   const existing = existingText ? parseConfig(existingText, file).values : {};
-  if (existing.LEEWAY_TELEGRAM_BOT_TOKEN) secrets.add(existing.LEEWAY_TELEGRAM_BOT_TOKEN);
+  for (const k of SECRET_KEYS) if (existing[k]) secrets.add(existing[k]);
   const v = {};
+  let pin = null;
 
   out('Leeway MCP setup. Press Enter to take the default in (brackets).');
   out(`Config file: ${file}`);
@@ -126,23 +140,20 @@ export async function runWizard(io) {
   // 4. Telegram approvals
   out('\n4/6 Telegram approvals: Approve / Deny buttons on your phone.');
   if (!canSpend) out('  readonly: nothing to approve, skipped. Run `leeway-mcp init` again when you enable payments.');
-  else if (await yes('Set up Telegram approvals?', Boolean(existing.LEEWAY_TELEGRAM_BOT_TOKEN))) {
-    let token = null;
-    if (existing.LEEWAY_TELEGRAM_BOT_TOKEN && await yes('Keep the bot token already in the config file?', true)) token = existing.LEEWAY_TELEGRAM_BOT_TOKEN;
-    if (!token) {
-      out('  Create a bot with @BotFather and paste its token (input is hidden).');
-      token = await retry(async () => {
-        const t = String(await askSecret('Bot token: ')).trim();
-        if (t) secrets.add(t);
-        return TOKEN_RE.test(t) ? { ok: true, value: t } : { ok: false, why: 'that does not look like a bot token (digits:letters, from @BotFather)' };
-      });
-    }
+  else if (await yes('Set up Telegram approvals?', false)) {
+    out('  Create a bot with @BotFather and paste its token (input is hidden). It is used for the test message only:');
+    out(`  it is never written to config.env or printed; the client config below gets ${TOKEN_PLACEHOLDER} for you to replace.`);
+    const token = await retry(async () => {
+      const t = String(await askSecret('Bot token: ')).trim();
+      if (t) secrets.add(t);
+      return TOKEN_RE.test(t) ? { ok: true, value: t } : { ok: false, why: 'that does not look like a bot token (digits:letters, from @BotFather)' };
+    });
     out('  Send your bot any message, then enter your chat id (e.g. from @userinfobot).');
     const chat = await retry(async () => {
       const a = String(await ask(`Chat id${existing.LEEWAY_TELEGRAM_CHAT_ID ? ` (${existing.LEEWAY_TELEGRAM_CHAT_ID})` : ''}: `, existing.LEEWAY_TELEGRAM_CHAT_ID || '')).trim() || existing.LEEWAY_TELEGRAM_CHAT_ID || '';
       return /^-?\d{1,20}$/.test(a) ? { ok: true, value: a } : { ok: false, why: 'the chat id is a number, e.g. 123456789' };
     });
-    Object.assign(v, { LEEWAY_TELEGRAM_BOT_TOKEN: token, LEEWAY_TELEGRAM_CHAT_ID: chat });
+    Object.assign(v, { LEEWAY_TELEGRAM_BOT_TOKEN: TOKEN_PLACEHOLDER, LEEWAY_TELEGRAM_CHAT_ID: chat });
     if (await yes('Send a test message now?', true)) {
       try { await sendTelegram(token, chat, 'Leeway MCP: Telegram approvals are set up. Approval requests will arrive here.'); out('  ✓ test message sent: check Telegram.'); }
       catch (e) { out(`  ✕ test message failed: ${e.message}. The settings are kept; check the chat id and that you messaged the bot.`); }
@@ -154,15 +165,19 @@ export async function runWizard(io) {
   if (!canSpend) out('  readonly: skipped.');
   else if (ownerKey?.configured()) {
     const pk = ownerKey.publicKey();
-    out(`  An owner key exists (${pk.slice(0, 16)}…).`);
-    if (await yes('Pin it in the config (LEEWAY_OWNER_PUBKEY) so a swapped key file is not trusted?', true)) v.LEEWAY_OWNER_PUBKEY = pk;
+    out(`  An owner key is configured, read from ${ownerKey.source ? ownerKey.source() : 'the owner key file'}.`);
+    out(`  Fingerprint (SHA-256 of the public key): ${ownerKeyFingerprint(pk)}`);
+    out('  Compare it with `leeway-mcp owner-key show`, run yourself in your own terminal. If it differs, the key file was replaced: do not pin it.');
+    if (await yes('Does it match? Pin it in the client config (LEEWAY_OWNER_PUBKEY)?', false)) pin = pk;
+    else out('  Not pinned. Run `leeway-mcp owner-key show` and pin the key you trust by hand.');
   } else if (ownerKey && await yes('Create an owner key now? (recommended)', true)) {
     try {
       const k = await ownerKey.init();
-      v.LEEWAY_OWNER_PUBKEY = k.publicKey;
-      out(`  ✓ owner key created: ${k.file} (pinned in the config).`);
+      pin = k.publicKey;
+      out(`  ✓ owner key created: ${k.file}`);
+      out(`  Fingerprint (SHA-256 of the public key): ${ownerKeyFingerprint(k.publicKey)}. It is pinned in the client config below.`);
     } catch (e) { out(`  ✕ owner key not created: ${e.message}. Run \`leeway-mcp owner-key init\` later.`); }
-  } else if (existing.LEEWAY_OWNER_PUBKEY) v.LEEWAY_OWNER_PUBKEY = existing.LEEWAY_OWNER_PUBKEY;
+  }
 
   // 6. strict contract calls (only send_transaction can make arbitrary calls: full profile)
   out('\n6/6 Strict contract calls: calldata to a contract you have not allowlisted always needs your approval.');
@@ -183,21 +198,30 @@ export async function runWizard(io) {
     if (allow) v.LEEWAY_CONTRACT_ALLOWLIST = allow;
   }
 
-  // write: keep unmanaged lines of an existing file, replace the managed ones
-  const merged = Object.fromEntries(Object.entries(existing).filter(([k]) => !MANAGED_KEYS.includes(k)));
-  Object.assign(merged, v);
-  writeFile(file, formatConfig(merged, ['Leeway MCP config, written by `leeway-mcp init`. Environment variables override these values.', 'Keep this file private: it can hold your Telegram bot token.']));
+  // placement: config.env is untrusted and can only tighten, so only what it applies unchanged goes there;
+  // the owner key pin, approval channels and anything that widens a default go to the client config env
+  const dropped = Object.keys(existing).filter((k) => NEVER_IN_FILE.includes(k));
+  const kept = Object.fromEntries(Object.entries(existing).filter(([k]) => !MANAGED_KEYS.includes(k) && !NEVER_IN_FILE.includes(k)));
+  const split = splitForUntrustedFile(v);
+  const fileValues = { ...kept, ...split.file };
+  const clientEnv = { ...split.env, ...(pin && { LEEWAY_OWNER_PUBKEY: pin }) };
+  writeFile(file, formatConfig(fileValues, ['Leeway MCP config, written by `leeway-mcp init`.', 'Untrusted: it can only tighten settings. Environment variables in the MCP client config override it.']));
 
   out(`\n✓ wrote ${file}${process.platform === 'win32' ? '' : ' (mode 600)'}`);
-  for (const [k, val] of Object.entries(merged)) out(`  ${k}=${SECRET_KEYS.includes(k) ? '(set, hidden)' : val}`);
-  const snippets = clientSnippets({ file });
-  out('\nAdd Leeway to your MCP client (the settings are read from the config file):');
-  for (const [client, s] of Object.entries(snippets)) out(`\n${client} · ${s.where}\n${s.text}`);
-  if (merged.LEEWAY_OWNER_PUBKEY) out(`\nStronger: also pin the owner key in the client config env (the environment beats the file): LEEWAY_OWNER_PUBKEY=${merged.LEEWAY_OWNER_PUBKEY}`);
-  out('The config file is as sensitive as the key files: whoever can edit it can change your limits. If your agent has a shell, run the server as a separate OS user.');
-  out('\nThen check everything with `npx -y leeway-mcp doctor`.');
+  for (const [k, val] of Object.entries(fileValues)) out(redactUrls(`  ${k}=${SECRET_KEYS.includes(k) ? '(set, hidden)' : val}`));
+  if (dropped.length) out(`  removed from the file (never read from it): ${dropped.join(', ')}`);
+  const snippets = clientSnippets({ file, env: clientEnv });
+  if (Object.keys(clientEnv).length) {
+    out('\nThese settings go in the MCP client config env, because config.env cannot loosen a default or set a trust anchor:');
+    for (const [k, val] of Object.entries(clientEnv)) out(redactUrls(`  ${k}=${val}`));
+    if (clientEnv.LEEWAY_TELEGRAM_BOT_TOKEN) out(`  Replace ${TOKEN_PLACEHOLDER} with the bot token you entered.`);
+  }
+  out('\nAdd Leeway to your MCP client:');
+  for (const [client, sn] of Object.entries(snippets)) out(`\n${client} · ${sn.where}\n${sn.text}`);
+  out('\nKeep the client config private (it can hold your bot token). If your agent has a shell, run the server as a separate OS user.');
+  out('Then check everything with `npx -y leeway-mcp doctor`.');
   if (canSpend) out('Create the agent wallet with `npx -y leeway-mcp init-wallet` and fund it with a small amount (testnet first).');
-  return { written: true, file, values: merged, snippets };
+  return { written: true, file, values: fileValues, clientEnv, snippets };
 }
 
 function readIfExists(file) {
@@ -222,11 +246,11 @@ export async function wizardMain({ stdin = process.stdin, stdout = process.stdou
       `Or write ${configFilePath() || DEFAULT_CONFIG_FILE} by hand (KEY=VALUE lines, LEEWAY_* only), for example:`,
       '  LEEWAY_PROFILE=readonly',
       '  LEEWAY_EXECUTION=off',
-      'and pass settings as environment variables in your MCP client config instead.',
+      'Widening settings, the owner key pin and Telegram belong in your MCP client config env: config.env can only tighten.',
     ].join('\n'));
     return 1;
   }
-  const { promptPassphrase, initOwnerKeyInteractive, ownerKeyConfigured, ownerPublicKeyB64 } = await import('./owner.js');
+  const { promptPassphrase, initOwnerKeyInteractive, ownerKeyConfigured, ownerPublicKeyB64, ownerKeySource } = await import('./owner.js');
   const ask = (q) => new Promise((resolve) => {
     const rl = readline.createInterface({ input: stdin, output: stdout, terminal: true });
     rl.question(q, (a) => { rl.close(); resolve(a); });
@@ -235,7 +259,7 @@ export async function wizardMain({ stdin = process.stdin, stdout = process.stdou
     await runWizard({
       ask, askSecret: (q) => promptPassphrase(q), out: (s) => stdout.write(`${s}\n`),
       file: configFilePath() || DEFAULT_CONFIG_FILE,
-      ownerKey: { configured: ownerKeyConfigured, publicKey: ownerPublicKeyB64, init: () => initOwnerKeyInteractive() },
+      ownerKey: { configured: ownerKeyConfigured, publicKey: ownerPublicKeyB64, source: ownerKeySource, init: () => initOwnerKeyInteractive() },
     });
     return 0;
   } catch (e) { console.error(e.message); return 1; }

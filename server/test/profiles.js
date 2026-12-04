@@ -81,13 +81,14 @@ check('doctor still runs and reports the bad profile with exit 1', r.status === 
 
 /* ---------- config file ---------- */
 console.log('— config file');
-const { applyConfigFile, parseConfig, formatConfig, writeConfigFile, configFilePath, DEFAULT_CONFIG_FILE } = await import('../src/configfile.js');
+const C = await import('../src/configfile.js');
+const { applyConfigFile, parseConfig, formatConfig, writeConfigFile, configFilePath, DEFAULT_CONFIG_FILE } = C;
 const cfg = path.join(dir, 'config.env');
 writeConfigFile(cfg, '# comment\nLEEWAY_PROFILE=readonly\nLEEWAY_DAILY_LIMIT_USD=10\nexport LEEWAY_PER_TX_LIMIT_USD="5"\nLEEWAY_ALLOWLIST=uniswap # trailing comment\n\n');
-let env = { LEEWAY_DAILY_LIMIT_USD: '99', LEEWAY_PER_TX_LIMIT_USD: '' };
+let env = { LEEWAY_DAILY_LIMIT_USD: '5', LEEWAY_PER_TX_LIMIT_USD: '' };
 let st = applyConfigFile(env, { file: cfg });
 check('the file fills unset variables', env.LEEWAY_PROFILE === 'readonly' && env.LEEWAY_ALLOWLIST === 'uniswap' && st.applied.includes('LEEWAY_PROFILE'));
-check('an environment variable overrides the file', env.LEEWAY_DAILY_LIMIT_USD === '99' && st.overridden.includes('LEEWAY_DAILY_LIMIT_USD'));
+check('a stricter environment variable wins over the file (untrusted file: min(env, file))', env.LEEWAY_DAILY_LIMIT_USD === '5' && st.overridden.includes('LEEWAY_DAILY_LIMIT_USD'));
 check('an empty environment variable counts as unset (the file applies)', env.LEEWAY_PER_TX_LIMIT_USD === '5');
 check('a missing file is not an error', (() => { const s = applyConfigFile({}, { file: path.join(dir, 'missing.env') }); return !s.exists && !s.errors.length; })());
 check('LEEWAY_CONFIG=none disables the file; default is ~/.leeway-mcp/config.env', configFilePath({ LEEWAY_CONFIG: 'none' }) === null && configFilePath({}) === DEFAULT_CONFIG_FILE && configFilePath({ LEEWAY_CONFIG: cfg }) === cfg);
@@ -97,7 +98,7 @@ env = {};
 st = applyConfigFile(env, { file: evil });
 check('a non-LEEWAY key (NODE_OPTIONS) is an error and nothing is applied', st.errors.some((e) => /NODE_OPTIONS is not allowed/.test(e)) && !('LEEWAY_PROFILE' in env) && !('NODE_OPTIONS' in env));
 check('a malformed line is an error', parseConfig('LEEWAY_PROFILE readonly').errors.length === 1);
-check('the config file cannot redirect itself (LEEWAY_CONFIG)', parseConfig('LEEWAY_CONFIG=/tmp/x').errors.length === 1);
+check('the config file cannot redirect itself (LEEWAY_CONFIG)', C.mergeConfig({}, { LEEWAY_CONFIG: '/tmp/x' }).errors.length === 1);
 const loose = path.join(dir, 'loose.env');
 fs.writeFileSync(loose, 'LEEWAY_PROFILE=full\n'); try { fs.chmodSync(loose, 0o666); } catch {}
 st = applyConfigFile({}, { file: loose, platform: 'linux' });
@@ -166,15 +167,18 @@ h = harness([
 res = await runWizard(h.io);
 const all = h.lines.join('\n');
 text = h.files[h.io.file] || '';
-check('full: profile, testnet chain, limits as entered', res.values.LEEWAY_PROFILE === 'full' && res.values.LEEWAY_EXECUTION_CHAINS === 'base-sepolia' && res.values.LEEWAY_DAILY_LIMIT_USD === '100' && res.values.LEEWAY_PER_TX_LIMIT_USD === '20' && res.values.LEEWAY_HARD_CAP_USD === '300');
+let eff = { ...res.values, ...res.clientEnv };
+check('full: profile, testnet chain, limits as entered (file + client env)', eff.LEEWAY_PROFILE === 'full' && eff.LEEWAY_EXECUTION_CHAINS === 'base-sepolia' && eff.LEEWAY_DAILY_LIMIT_USD === '100' && eff.LEEWAY_PER_TX_LIMIT_USD === '20' && eff.LEEWAY_HARD_CAP_USD === '300');
+check('a daily budget above the default goes to the client env, tighter limits to the file', res.clientEnv.LEEWAY_DAILY_LIMIT_USD === '100' && res.values.LEEWAY_PER_TX_LIMIT_USD === '20' && res.values.LEEWAY_HARD_CAP_USD === '300');
 check('invalid answers are re-asked (per-tx above daily, cap below per-tx, bad token, bad chat id, bad allowlist)', h.lines.some((l) => /must not exceed the daily budget/.test(l)) && h.lines.some((l) => /at least the per-transaction/.test(l)) && h.lines.some((l) => /does not look like a bot token/.test(l)) && h.lines.some((l) => /chat id is a number/.test(l)) && h.lines.some((l) => /invalid entry: base:0xbad/.test(l)));
 check('the bot token is read with the hidden prompt', h.secretsAsked() === 2);
 check('the test message is sent with the entered token and chat id', sent?.t === TOKEN && sent?.chat === '4242');
-check('the bot token is NEVER printed (summary, test-message error, anywhere)', !all.includes(TOKEN) && !h.asked.join('\n').includes(TOKEN) && /test message failed/.test(all) && /LEEWAY_TELEGRAM_BOT_TOKEN=\(set, hidden\)/.test(all));
-check('the token is written to the config file (mode 600), where the server reads it', text.includes(`LEEWAY_TELEGRAM_BOT_TOKEN=${TOKEN}`) && res.values.LEEWAY_TELEGRAM_CHAT_ID === '4242');
-check('owner key: the existing init flow runs and its public key is pinned', res.values.LEEWAY_OWNER_PUBKEY === 'MCowBQYDK2VwAyEAownerpubkey');
-check('strict contract calls stay on after declining to turn them off; allowlist validated', res.values.LEEWAY_STRICT_CONTRACT_CALLS === 'on' && res.values.LEEWAY_CONTRACT_ALLOWLIST === 'base:0x1111111111111111111111111111111111111111');
+check('the bot token is NEVER printed (summary, test-message error, anywhere)', !all.includes(TOKEN) && !h.asked.join('\n').includes(TOKEN) && /test message failed/.test(all) && /LEEWAY_TELEGRAM_BOT_TOKEN=PASTE_YOUR_BOT_TOKEN_HERE/.test(all));
+check('the token is never written: Telegram goes to the client env with a placeholder', !text.includes(TOKEN) && !/TELEGRAM/.test(text) && res.clientEnv.LEEWAY_TELEGRAM_BOT_TOKEN === 'PASTE_YOUR_BOT_TOKEN_HERE' && res.clientEnv.LEEWAY_TELEGRAM_CHAT_ID === '4242');
+check('owner key: the existing init flow runs and its public key is pinned in the client env, not the file', res.clientEnv.LEEWAY_OWNER_PUBKEY === 'MCowBQYDK2VwAyEAownerpubkey' && !/OWNER/.test(text));
+check('strict contract calls stay on (file); the contract allowlist (widening) goes to the client env', res.values.LEEWAY_STRICT_CONTRACT_CALLS === 'on' && res.clientEnv.LEEWAY_CONTRACT_ALLOWLIST === 'base:0x1111111111111111111111111111111111111111');
 check('every value the wizard writes is accepted by the server config', resolveTools(res.values).errors.length === 0 && !parseConfig(text).errors.length);
+{ const e2 = {}; const m2 = C.mergeConfig(e2, parseConfig(text).values); check('the file the wizard writes applies unchanged as an untrusted file (nothing ignored)', !m2.errors.length && !m2.ignored.length && Object.entries(res.values).every(([k, v2]) => e2[k] === v2)); }
 
 // c. existing file: keep it unless the owner says overwrite
 h = harness(['n']);
@@ -182,26 +186,27 @@ h.files[h.io.file] = 'LEEWAY_PROFILE=full\n';
 res = await runWizard(h.io);
 check('an existing config file is not overwritten without a yes', !res.written && h.files[h.io.file] === 'LEEWAY_PROFILE=full\n');
 
-// d. re-run over an existing file: keeps unmanaged settings and the token without showing it
-h = harness(['y', 'payments', 'testnet', '', '', '', 'y', 'y', '', 'n', 'n']);
-h.files[h.io.file] = `LEEWAY_PROFILE=payments\nLEEWAY_ALLOWLIST=uniswap\nLEEWAY_TELEGRAM_BOT_TOKEN=${TOKEN}\nLEEWAY_TELEGRAM_CHAT_ID=4242\nLEEWAY_DAILY_LIMIT_USD=40\n`;
+// d. re-run over an existing file (written by an older build with a token and a pin in it)
+h = harness(['y', 'payments', 'testnet', '', '', '', 'y', TOKEN, '', 'n', 'n']);
+h.files[h.io.file] = `LEEWAY_PROFILE=payments\nLEEWAY_ALLOWLIST=uniswap\nLEEWAY_TELEGRAM_BOT_TOKEN=${TOKEN}\nLEEWAY_TELEGRAM_CHAT_ID=4242\nLEEWAY_DAILY_LIMIT_USD=40\nLEEWAY_OWNER_PUBKEY=MCowOldPin\n`;
 res = await runWizard(h.io);
-check('re-run: unmanaged settings (LEEWAY_ALLOWLIST) are kept, existing values are the defaults', res.values.LEEWAY_ALLOWLIST === 'uniswap' && res.values.LEEWAY_DAILY_LIMIT_USD === '40' && res.values.LEEWAY_TELEGRAM_CHAT_ID === '4242');
-check('re-run: "keep the existing token" keeps it without asking or printing it', res.values.LEEWAY_TELEGRAM_BOT_TOKEN === TOKEN && h.secretsAsked() === 0 && !h.lines.join('\n').includes(TOKEN) && !h.asked.join('\n').includes(TOKEN));
-check('payments: strict-call question skipped (no tool makes arbitrary calls), no owner key when declined', !('LEEWAY_STRICT_CONTRACT_CALLS' in res.values) && !('LEEWAY_OWNER_PUBKEY' in res.values));
+text = h.files[h.io.file];
+check('re-run: unmanaged settings (LEEWAY_ALLOWLIST) are kept, existing values are the defaults', res.values.LEEWAY_ALLOWLIST === 'uniswap' && res.values.LEEWAY_DAILY_LIMIT_USD === '40' && res.clientEnv.LEEWAY_TELEGRAM_CHAT_ID === '4242');
+check('re-run: the old token and pin are removed from the file and the token is never printed', !text.includes(TOKEN) && !/OWNER_PUBKEY/.test(text) && !h.lines.join('\n').includes(TOKEN) && !h.asked.join('\n').includes(TOKEN));
+check('payments: strict-call question skipped (no tool makes arbitrary calls), no owner key when declined', !('LEEWAY_STRICT_CONTRACT_CALLS' in res.values) && !('LEEWAY_OWNER_PUBKEY' in res.clientEnv));
 
 // e. mainnet needs an explicit confirmation
 h = harness(['payments', 'mainnet', 'base,nowhere', 'base', 'n', '', '', '', 'n', 'n']);
 res = await runWizard(h.io);
-check('mainnet: unknown chains re-asked; declining the confirmation falls back to testnet', res.values.LEEWAY_EXECUTION_CHAINS === 'base-sepolia' && h.lines.some((l) => /unknown chain: nowhere/.test(l)));
+check('mainnet: unknown chains re-asked; declining the confirmation falls back to testnet', res.values.LEEWAY_EXECUTION_CHAINS === 'base-sepolia' && !res.clientEnv.LEEWAY_EXECUTION_CHAINS && h.lines.some((l) => /unknown chain: nowhere/.test(l)));
 h = harness(['full', 'mainnet', 'base', 'y', '', '', '', 'n', 'n', '', '']);
 res = await runWizard(h.io);
-check('mainnet: confirmed chains are written', res.values.LEEWAY_EXECUTION_CHAINS === 'base');
+check('mainnet: confirmed chains go to the client env (a file can only narrow the testnet default)', res.clientEnv.LEEWAY_EXECUTION_CHAINS === 'base' && !res.values.LEEWAY_EXECUTION_CHAINS && JSON.parse(res.snippets['Claude Desktop'].text).mcpServers.leeway.env.LEEWAY_EXECUTION_CHAINS === 'base');
 
 // f. owner key already configured: offer to pin it
 h = harness(['full', '', '', '', '', 'n', 'y', '', ''], { ownerKey: { configured: () => true, publicKey: () => 'MCowExistingKeyBase64xxxxxxxx', init: async () => { throw new Error('must not be called'); } } });
 res = await runWizard(h.io);
-check('an existing owner key is pinned, not recreated', res.values.LEEWAY_OWNER_PUBKEY === 'MCowExistingKeyBase64xxxxxxxx');
+check('an existing owner key is pinned (after the owner confirms the fingerprint), not recreated', res.clientEnv.LEEWAY_OWNER_PUBKEY === 'MCowExistingKeyBase64xxxxxxxx');
 
 // g. endless invalid answers: stop, write nothing
 h = harness(Array(10).fill('superuser'));

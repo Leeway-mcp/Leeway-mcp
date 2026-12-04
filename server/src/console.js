@@ -9,7 +9,7 @@ import { policy, report, verifyLedger } from './policy.js';
 import { listApprovals, approvalsFile } from './approvals.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { CHAINS, CHAIN_NAMES, rpc } from './data.js';
-import { ownerKeyConfigured, ownerKeyFile } from './owner.js';
+import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint } from './owner.js';
 import { configErrors } from './config.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
 import { loaded as configLoaded } from './configfile.js';
@@ -18,6 +18,9 @@ const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(
 const mask = (s) => (s ? `${String(s).slice(0, 4)}…` : '(unset)');
 const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
 const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`timed out after ${ms / 1000}s`)), ms).unref())]);
+
+/** Masks the userinfo and query string of every URL in `s` (API keys live there: bundler, paymaster, webhooks); `?token=<PLACEHOLDER>` stays readable. */
+export const redactUrls = (s) => String(s).replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^\s/?#@]*@)?([^\s/?#]*)([^\s?#]*)(\?[^\s#]*)?(#\S*)?/gi, (m, scheme, user, host, p, q, h) => `${scheme}${user ? '…@' : ''}${host}${p}${q ? (/^\?([\w-]+=<[A-Z_]+>&?)+$/.test(q) ? q : '?…') : ''}${h ? '#…' : ''}`);
 
 /* ---------------- doctor ---------------- */
 
@@ -40,9 +43,12 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else if (!cf.exists) ok('config file', `none at ${cf.file} · environment only (run \`leeway-mcp init\` to create one)`);
   else if (cf.errors.length) bad('config file', `${cf.file}: not applied`, cf.errors[0]);
   else {
-    const detail = `${cf.file} · ${cf.applied.length} setting${cf.applied.length === 1 ? '' : 's'} applied${cf.overridden.length ? ` · overridden by the environment: ${cf.overridden.join(', ')}` : ''}`;
-    if (process.platform !== 'win32' && cf.mode != null && cf.mode & 0o077) warn('config file', `${detail} · mode ${cf.mode.toString(8)}`, `chmod 600 ${cf.file}: it can hold your Telegram bot token`);
+    const n = cf.applied.length + cf.tightened.length;
+    const detail = `${cf.file} · ${cf.trusted ? 'trusted (root-owned)' : 'untrusted: can only tighten'} · ${n} setting${n === 1 ? '' : 's'} applied${cf.tightened.length ? ` (tightened over the environment: ${cf.tightened.join(', ')})` : ''}${cf.overridden.length ? ` · overridden by the environment: ${cf.overridden.join(', ')}` : ''}`;
+    if (process.platform !== 'win32' && cf.mode != null && cf.mode & 0o077) warn('config file', `${detail} · mode ${cf.mode.toString(8)}`, `chmod 600 ${cf.file}`);
     else ok('config file', detail);
+    if (cf.ignored.length) warn('config file keys', `ignored: ${cf.ignored.map((x) => `${x.key} (${x.why})`).join('; ')}`, 'set these in the MCP client config env (it always wins over the file)');
+    for (const w of cf.warnings) warn('config file', w, 'keep the config file inside your user profile');
   }
   const tp = env === process.env ? activeTools : resolveTools(env);
   if (tp.errors.length) bad('tool profile', tp.errors.join('; '), `use LEEWAY_PROFILE=${Object.keys(PROFILES).join('|')} or a valid LEEWAY_TOOLS list; the server refuses to start until then`);
@@ -147,7 +153,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   }
 
   // who can approve: without an owner key, anything running as this OS user can
-  if (ownerKeyConfigured()) ok('owner key', `approvals and grants must be signed (${env.LEEWAY_OWNER_PUBKEY ? 'pinned by LEEWAY_OWNER_PUBKEY' : ownerKeyFile}); the admin endpoint can only deny`);
+  if (ownerKeyConfigured() && env.LEEWAY_OWNER_PUBKEY) ok('owner key', `approvals and grants must be signed (pinned by LEEWAY_OWNER_PUBKEY · ${ownerKeyFingerprint(ownerPublicKeyB64())}); the admin endpoint can only deny`);
+  else if (ownerKeyConfigured()) warn('owner key', `on, but not pinned in the environment: trusted from ${ownerKeyFile}, which anything running as this OS user could replace (${ownerKeyFingerprint(ownerPublicKeyB64())})`, `set LEEWAY_OWNER_PUBKEY=${ownerPublicKeyB64()} in the MCP client config env`);
   else warn('owner key', 'NONE: any process running as this OS user (an agent with a shell) can approve its own requests through the CLI, the admin endpoint or approvals.json', 'run `leeway-mcp owner-key init` in a terminal, then set LEEWAY_OWNER_PUBKEY to the printed key');
   const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
     try { fs.accessSync(fs.existsSync(f) ? f : (f.replace(/[\\/][^\\/]*$/, '') || '.'), fs.constants.W_OK); return true; } catch { return false; }
@@ -168,8 +175,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else ok('owner console', `http://${open ? '127.0.0.1' : h}:${prt}/dashboard?token=<LEEWAY_ADMIN_TOKEN> · token ${mask(ownerT)}`);
 
   // print, scrubbing any secret that slipped into an error message
-  const secrets = [tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook].filter((s) => s && s.length >= 8);
-  const scrub = (s) => secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s));
+  const secrets = [tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL].filter((s) => s && s.length >= 8);
+  const scrub = (s) => redactUrls(secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s)));
   out(`Leeway doctor${version ? ` · v${version}` : ''}`);
   for (const [mark, label, detail, fix] of rows) {
     out(scrub(`  ${mark} ${label.padEnd(20)} ${detail}`));
