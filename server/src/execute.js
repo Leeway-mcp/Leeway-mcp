@@ -10,6 +10,7 @@ import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled } from './notify.js';
 import { record, reserveSpend, releaseClaim, normCounterparty } from './policy.js';
 import { CHAINS } from './data.js';
+import { contractCallCheck } from './contracts.js';
 import { randomBytes } from 'node:crypto';
 
 const lc = (s) => String(s).toLowerCase();
@@ -67,11 +68,13 @@ async function gate({ kind, params, summary, valueUsd, policy, verdict, approval
     return { ok: true, approvedBy: approvalId };
   }
   let needsHuman = policy.decision === 'needs_approval' || verdict === 'REVIEW' || verdict === 'NEEDS_APPROVAL';
-  if (!needsHuman && valueUsd > 0) {
+  if (!needsHuman) {
     // Allowed at evaluation time: re-check against the ledger plus every in-flight spend (this and other
     // processes) and reserve it, atomically, right before signing. Parallel requests that each fit the
     // remaining budget on their own cannot all pass; a covering grant's room is reserved the same way.
-    const r = reserveSpend(policy, valueUsd);
+    // A $0 action (a call that moves no priced value) is reserved and recorded too: it uses no daily budget
+    // but counts toward the hourly transaction limit, so a loop of $0 calls cannot run (or burn gas) unseen.
+    const r = reserveSpend(policy, Number(valueUsd) || 0);
     if (r.claim) return { ok: true, claim: r.claim, ...(r.grant && { grant: r.grant, approvedBy: `grant:${r.grant}` }) };
     if (r.policy.decision === 'deny') return { ok: false, out: { status: 'blocked', reason: 'policy denied', policy: r.policy } };
     policy = { ...r.policy, reasons: [...r.policy.reasons, policy.grant ? `grant ${policy.grant} no longer covers this spend` : 'other spends in flight changed the decision'] };
@@ -99,13 +102,22 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   // fail closed: a transaction that could not be simulated is never signed
   if (sim.status === 'unavailable') return { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { status: 'blocked', reason: sim.verdict, simulation: sim };
+  // strict contract calls: calldata to a contract that is not allowlisted needs a human whatever its USD value
+  // (enforced here as well, whatever the simulation context did); no spend grant covers it
+  const strict = contractCallCheck(chain, to, data);
+  let policy = sim.policy;
+  if (strict && policy.decision !== 'deny') {
+    const { grant, coveredReasons, ...rest } = policy;
+    policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== strict), strict] };
+  }
   const summary = `${sim.method} → ${to} on ${chain}` + (sim.value_out_usd ? `, sends $${sim.value_out_usd}` : '');
   // a grant from this approval would cover any call to `to`; only plain transfers name the real recipient
-  const g = await gate({ kind: 'tx', params, summary, valueUsd: sim.value_out_usd, policy: sim.policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable: params.data === '0x' });
+  const g = await gate({ kind: 'tx', params, summary, valueUsd: sim.value_out_usd, policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable: params.data === '0x' });
   if (!g.ok) return { ...g.out, simulation: sim };
   let sent;
   try { [sent] = await sendCalls(chain, [{ to, data, valueWei }]); } catch (e) { releaseClaim(g.claim); return failed(e, { approved_by: g.approvedBy ?? 'policy' }); }
-  if (sim.value_out_usd) record({ valueUsd: sim.value_out_usd, counterparty: sim.policy?.counterparty || lc(to), memo: `tx ${sent.hash || sent.user_op_hash} on ${chain}`, grant: g.grant, claim: g.claim });
+  // every executed transaction is recorded, $0 calls included (velocity), whoever approved it
+  record({ valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx ${sent.hash || sent.user_op_hash} on ${chain}`, grant: g.grant, claim: g.claim });
   return { status: 'sent', ...sent, from, account_mode: accountMode, asset_changes: sim.asset_changes, value_usd: sim.value_out_usd, approved_by: g.approvedBy ?? 'policy' };
 }
 

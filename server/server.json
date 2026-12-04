@@ -47,6 +47,20 @@
           "isSecret": false
         },
         {
+          "name": "LEEWAY_CONTRACT_ALLOWLIST",
+          "description": "Contracts the agent may call with calldata without a human decision (0x<address> or <chain>:0x<address>, comma-separated); still within every limit",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "LEEWAY_STRICT_CONTRACT_CALLS",
+          "description": "on (default): calldata to a contract not on LEEWAY_CONTRACT_ALLOWLIST needs a human decision. off restores the pre-0.7.4 behaviour (unsafe)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
           "name": "LEEWAY_EXECUTION",
           "description": "on (default) or off: off disables every signing tool (read-only)",
           "isRequired": false,

@@ -185,7 +185,8 @@ function stateAt(c, now, claims = readClaims()) {
   return {
     day, today, byCounterparty,
     spentUsd: round(today.reduce((a, e) => a + e.valueUsd, 0)),
-    lastHour: { transactions: hour.length, microPayments: hour.filter((e) => e.valueUsd <= policy.microAllowanceUsd).length },
+    // $0 entries (calls that moved no priced value) count as transactions, not as micro-payments
+    lastHour: { transactions: hour.length, microPayments: hour.filter((e) => e.valueUsd > 0 && e.valueUsd <= policy.microAllowanceUsd).length },
   };
 }
 
@@ -220,13 +221,14 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
     const micro = valueUsd <= policy.microAllowanceUsd;
     const microOk = micro && l.spentUsd + valueUsd <= policy.dailyLimitUsd;
     // velocity: a loop of small spends surfaces to a human instead of quietly draining the budget
-    if (micro && l.lastHour.microPayments >= policy.maxMicroPerHour) ask(`more than ${policy.maxMicroPerHour} micro-payments in the last hour`);
+    // $0 actions count toward the transaction limit only (they are recorded too, see execute.js gate)
+    if (micro && valueUsd > 0 && l.lastHour.microPayments >= policy.maxMicroPerHour) ask(`more than ${policy.maxMicroPerHour} micro-payments in the last hour`);
     if (l.lastHour.transactions >= policy.maxTxPerHour) ask(`more than ${policy.maxTxPerHour} transactions in the last hour`);
     const cap = who ? policy.counterpartyLimits[who] : undefined;
     const spentWho = l.byCounterparty[who] ?? 0;
     if (cap != null && spentWho + valueUsd > cap) ask(`above daily budget for ${who} ($${spentWho.toFixed(2)} of $${cap})`);
     if (microOk && decision === 'allow') {
-      reasons.push(`within micro-payment allowance ($${policy.microAllowanceUsd})`);
+      reasons.push(valueUsd === 0 ? `moves no priced value (counts toward the limit of ${policy.maxTxPerHour} transactions per hour)` : `within micro-payment allowance ($${policy.microAllowanceUsd})`);
     } else if (!microOk) {
       if (valueUsd > policy.perTxLimitUsd) ask(`above per-transaction limit of $${policy.perTxLimitUsd}`);
       if (valueUsd > remaining) ask(`above remaining daily budget ($${remaining.toFixed(2)} of $${policy.dailyLimitUsd})`);

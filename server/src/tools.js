@@ -8,10 +8,12 @@ import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { executeTx, executeSwap, payX402, quoteX402 } from './execute.js';
 import { getApproval, listApprovals } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
+import { contractCallCheck } from './contracts.js';
 import { telegramEnabled } from './telegram.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
 
-export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate };
+// contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide
+export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck };
 
 
 const ok = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
@@ -271,7 +273,7 @@ function registerExecutionTools(server) {
 
   server.registerTool('send_transaction', {
     title: 'Send a transaction (policy-gated)',
-    description: 'Sends a transaction from the agent wallet. It is simulated first and blocked if it would revert or looks malicious; then the policy engine decides. If a human must approve, this returns status "pending_approval" with an approval_id: wait for the owner, then call again with the SAME arguments plus approval_id. Only runs on chains the owner enabled (default: base-sepolia).',
+    description: 'Sends a transaction from the agent wallet. It is simulated first and blocked if it would revert or looks malicious; then the policy engine decides. Calldata to a contract the owner has not allowlisted (LEEWAY_CONTRACT_ALLOWLIST) always needs a human, whatever its USD value; plain transfers, plain ERC-20 transfers of curated tokens and revokes do not. Every sent transaction, $0 calls included, counts toward the hourly transaction limit. If a human must approve, this returns status "pending_approval" with an approval_id: wait for the owner, then call again with the SAME arguments plus approval_id. Only runs on chains the owner enabled (default: base-sepolia).',
     inputSchema: {
       chain: ExecChain,
       to: Address.describe('Recipient wallet or contract'),

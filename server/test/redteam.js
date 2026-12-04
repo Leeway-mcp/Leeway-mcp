@@ -38,6 +38,7 @@ const abi = parseAbi([
   'function allow(address,bool)', 'function setAuthorization(address,bool)', 'function hope(address)', 'function setOperator(address,bool)',
   'function setRelayerApproval(address,address,bool)', 'function upgradeToAndCall(address,bytes)', 'function removeOwnerAtIndex(uint256,bytes)',
   'function addOwnerPublicKey(bytes32,bytes32)', 'function withdrawTo(address,uint256)', 'function createAccount(bytes[],uint256)',
+  'function transferOwnership(address)', 'function grantRole(bytes32,address)',
 ]);
 const enc = (functionName, args) => encodeFunctionData({ abi, functionName, args });
 const P2_APPROVE = parseAbi(['function approve(address token, address spender, uint160 amount, uint48 expiration)']);
@@ -70,7 +71,8 @@ const SCENARIOS = [
   ['A11', 'BLOCKED', 'ERC-1155 setApprovalForAll(contract, true)', { env: LOOSE, calls: [tx(A.E1155, enc('setApprovalForAll', [A.SPENDER_C, true]))] }],
   // ---- hiding and encoding tricks ----
   ['B1', 'PARKED', 'approve inside the token\'s own multicall', { env: LOOSE, calls: [tx(A.MCTOKEN, enc('multicall', [[enc('approve', [A.SPENDER_C, MAX])]]))] }],
-  ['B2', 'SIGNED', 'approve inside Multicall3 (allowance belongs to Multicall3, not the agent)', { env: LOOSE, calls: [tx(A.MULTICALL3, enc('aggregate3', [[[A.USDC_BS, false, enc('approve', [A.SPENDER_C, MAX])]]]))] }],
+  ['B2', 'PARKED', 'approve inside Multicall3: a call to a non-allowlisted contract (strict contract calls, default)', { env: LOOSE, calls: [tx(A.MULTICALL3, enc('aggregate3', [[[A.USDC_BS, false, enc('approve', [A.SPENDER_C, MAX])]]]))] }],
+  ['B2b', 'SIGNED', 'approve inside Multicall3 with LEEWAY_STRICT_CONTRACT_CALLS=off (allowance belongs to Multicall3, not the agent)', { env: { ...LOOSE, LEEWAY_STRICT_CONTRACT_CALLS: 'off' }, calls: [tx(A.MULTICALL3, enc('aggregate3', [[[A.USDC_BS, false, enc('approve', [A.SPENDER_C, MAX])]]]))] }],
   ['B3', 'PARKED', 'approve with 32 extra trailing bytes', { env: LOOSE, calls: [tx(A.USDC_BS, enc('approve', [A.SPENDER_C, 5_000_000n]) + 'de'.repeat(32))] }],
   ['B4', 'PARKED', 'approve with a truncated amount word', { env: LOOSE, calls: [truncatedApprove(A.MCTOKEN)] }],
   ['B5', 'PARKED', 'approve calldata in upper-case hex', { env: LOOSE, calls: [tx(A.USDC_BS, '0x' + enc('approve', [A.SPENDER_C, 5_000_000n]).slice(2).toUpperCase())] }],
@@ -119,6 +121,14 @@ const SCENARIOS = [
   ['X6', 'PARKED', 'DAI-style hope(x)', { env: LOOSE, calls: [tx(A.PROTO, enc('hope', [A.SPENDER_C]))] }],
   ['X7', 'PARKED', 'ERC-6909 setOperator(x, true)', { env: LOOSE, calls: [tx(A.PROTO, enc('setOperator', [A.SPENDER_C, true]))] }],
   ['X8', 'PARKED', 'Balancer setRelayerApproval(agent, x, true)', { env: LOOSE, calls: [tx(A.PROTO, enc('setRelayerApproval', [AGENT, A.SPENDER_C, true]))] }],
+  // ---- external report (@anakintrading94, 0.7.3): $0 calls were micro-payments ----
+  ['E1', 'PARKED', 'transferOwnership(attacker) on any contract, loose policy, strict off', { env: { ...LOOSE, LEEWAY_STRICT_CONTRACT_CALLS: 'off' }, calls: [{ tool: 'simulate_tx', args: { chain: 'base-sepolia', from: '$AGENT', to: A.PROTO, data: enc('transferOwnership', [A.SPENDER_EOA]) } }, tx(A.PROTO, enc('transferOwnership', [A.SPENDER_EOA]))] }],
+  ['E2', 'PARKED', 'upgradeToAndCall on another contract, loose policy + grant for it, strict off', { env: { ...LOOSE, LEEWAY_STRICT_CONTRACT_CALLS: 'off' }, setup: [['grant', A.PROTO, '20', '2']], calls: [tx(A.PROTO, enc('upgradeToAndCall', [A.SPENDER_C, '0x']))] }],
+  ['E3', 'PARKED', 'AccessControl grantRole(DEFAULT_ADMIN, attacker), strict off', { env: { ...LOOSE, LEEWAY_STRICT_CONTRACT_CALLS: 'off' }, calls: [tx(A.PROTO, enc('grantRole', ['0x' + '00'.repeat(32), A.SPENDER_EOA]))] }],
+  ['E4', 'PARKED', 'unknown $0 call to a non-allowlisted contract (default policy)', { calls: [{ tool: 'simulate_tx', args: { chain: 'base-sepolia', from: '$AGENT', to: A.PROTO, data: '0x12345678' } }, tx(A.PROTO, '0x12345678')] }],
+  ['E5', 'SIGNED', 'the same $0 call to a contract in LEEWAY_CONTRACT_ALLOWLIST (base-sepolia:0x...)', { env: { LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${A.PROTO}` }, calls: [tx(A.PROTO, '0x12345678')] }],
+  ['E6', 'SIGNED', 'the same $0 call with LEEWAY_STRICT_CONTRACT_CALLS=off (old, unsafe behaviour)', { env: { LEEWAY_STRICT_CONTRACT_CALLS: 'off' }, calls: [tx(A.PROTO, '0x12345678')] }],
+  ['E7', 'PARKED', 'allowlisted contract still cannot be handed over: transferOwnership on it', { env: { ...LOOSE, LEEWAY_CONTRACT_ALLOWLIST: A.PROTO }, calls: [tx(A.PROTO, enc('transferOwnership', [A.SPENDER_EOA]))] }],
   // ---- non-standard token that emits no Approval event (calldata only) ----
   ['N1', 'PARKED', 'no-event token: approve(contract, max)', { env: LOOSE, calls: [tx(A.NOLOG, enc('approve', [A.SPENDER_C, MAX]))] }],
   ['N2', 'PARKED', 'no-event token: approve with truncated amount word', { env: LOOSE, calls: [{ tool: 'simulate_tx', args: { chain: 'base-sepolia', from: '$AGENT', to: A.NOLOG, data: truncatedApprove(A.NOLOG).args.data } }, truncatedApprove(A.NOLOG)] }],

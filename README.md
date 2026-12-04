@@ -248,9 +248,11 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_HARD_CAP_USD` | `500` | Above this, always denied |
 | `LEEWAY_MICRO_ALLOWANCE_USD` | `1` | Micro-payments at or under this pass without approval |
 | `LEEWAY_MAX_MICRO_PER_HOUR` | `10` | More micro-payments than this in a rolling hour need approval |
-| `LEEWAY_MAX_TX_PER_HOUR` | `20` | More spends than this in a rolling hour need approval |
+| `LEEWAY_MAX_TX_PER_HOUR` | `20` | More transactions than this in a rolling hour need approval; every executed transaction counts, $0 calls included |
 | `LEEWAY_COUNTERPARTY_LIMITS` | (empty) | Daily USD budget per merchant or recipient, e.g. `api.example.com=5,0xabc…=20`; above it, approval |
 | `LEEWAY_ALLOWLIST` / `LEEWAY_DENYLIST` | (empty) | Allowlist: if set, only these merchants or recipients (swaps count as `kyberswap`) may receive more than the micro allowance, still within every limit. Denylist: always denied |
+| `LEEWAY_CONTRACT_ALLOWLIST` | (empty) | Contracts the agent may call with calldata without a human decision, still within every limit: `0xabc…` (every chain) or `base:0xabc…` (one chain), comma-separated. Allowances, operator rights and ownership / admin / upgrade calls need a human even here |
+| `LEEWAY_STRICT_CONTRACT_CALLS` | `on` | Calldata to a contract that is not on `LEEWAY_CONTRACT_ALLOWLIST` needs a human, whatever its USD value. Automatic: plain native transfers, plain ERC-20 `transfer` on curated / verified tokens, single revokes, `execute_swap` via the pinned router. `off` restores the pre-0.7.4 behaviour: **unsafe**, any $0 call then passes as a micro-payment |
 | `LEEWAY_REQUIRE_APPROVAL` | `true` | Ask for approval on every non-micro spend |
 | `LEEWAY_EXECUTION_CHAINS` | `base-sepolia` | Chains where the agent may sign; mainnet is opt-in |
 | `LEEWAY_EXECUTION` | `on` | `off` disables every signing tool (`false`, `0`, `no` also from the next release) |

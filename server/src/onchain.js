@@ -102,7 +102,34 @@ const APPROVAL_CALLS = {
   '0x6d44a3b2': ['updateOperator(address,bool)', 2, [0], (w) => nonZero(w[1])],
   '0x9f5c462a': ['setAccountOperator(address,address,bool) · EVC', 3, [0, 1], (w) => nonZero(w[2])],
   '0xc14c11bf': ['setOperator(bytes19,address,uint256) · EVC', 3, [1], (w) => nonZero(w[2])],
+  '0x367605ca': ['setApprovalForAll(address,address,bool)', 3, [0, 1], (w) => nonZero(w[2])],
 };
+// Calls that change who controls a contract or account: ownership, admin, roles, guardians, code. On any
+// target they move $0, yet they can hand a contract (or a smart account / Safe the agent controls) to
+// someone else, or take rights away for good. Always a grant: a human decides, no micro-allowance or
+// spend grant covers them. Value: [label, static argument words].
+const AUTHORITY_CALLS = {
+  '0xf2fde38b': ['transferOwnership(address)', 1], '0x078dfbe7': ['transferOwnership(address,bool,bool)', 3],
+  '0x715018a6': ['renounceOwnership()', 0], '0x79ba5097': ['acceptOwnership()', 0],
+  '0x13af4035': ['setOwner(address)', 1], '0xa6f9dae1': ['changeOwner(address)', 1], '0xc42069ec': ['setPendingOwner(address)', 1],
+  '0x25692962': ['requestOwnershipHandover()', 0], '0xf04e283e': ['completeOwnershipHandover(address)', 1],
+  '0x8f283970': ['changeAdmin(address)', 1], '0x704b6c02': ['setAdmin(address)', 1], '0x75829def': ['transferAdmin(address)', 1],
+  '0x4dd18bf5': ['setPendingAdmin(address)', 1], '0xb71d1a0c': ['_setPendingAdmin(address)', 1], '0x0e18b681': ['acceptAdmin()', 0], '0xe9c714f2': ['_acceptAdmin()', 0],
+  '0x634e93da': ['beginDefaultAdminTransfer(address)', 1], '0xcefc1429': ['acceptDefaultAdminTransfer()', 0],
+  '0x7eff275e': ['changeProxyAdmin(address,address) · ProxyAdmin', 2], '0x99a88ec4': ['upgrade(address,address) · ProxyAdmin', 2], '0x9623609d': ['upgradeAndCall(address,address,bytes) · ProxyAdmin', 3],
+  '0x3659cfe6': ['upgradeTo(address)', 1], '0x4f1ef286': ['upgradeToAndCall(address,bytes)', 2], '0xd42afb56': ['setBeacon(address)', 1], '0x5aabcad5': ['upgradeBeaconToAndCall(address,bytes,bool)', 3],
+  '0x2f2ff15d': ['grantRole(bytes32,address) · AccessControl', 2], '0xd547741f': ['revokeRole(bytes32,address) · AccessControl', 2], '0x36568abe': ['renounceRole(bytes32,address) · AccessControl', 2],
+  '0x1c10893f': ['grantRoles(address,uint256)', 2], '0x4a4ee7b1': ['revokeRoles(address,uint256)', 2], '0x183a4f6e': ['renounceRoles(uint256)', 1],
+  '0x7a9e5e4b': ['setAuthority(address) · ds-auth', 1], '0x9c52a7f1': ['deny(address) · DAI-style ward', 1],
+  // Coinbase Smart Wallet owner management
+  '0x0f0f3f24': ['addOwnerAddress(address) · smart wallet', 1], '0x29565e3b': ['addOwnerPublicKey(bytes32,bytes32) · smart wallet', 2],
+  '0x89625b57': ['removeOwnerAtIndex(uint256,bytes) · smart wallet', 2], '0xb8197367': ['removeLastOwner(uint256,bytes) · smart wallet', 2],
+  // Safe owners, threshold, modules, guard, fallback handler
+  '0x0d582f13': ['addOwnerWithThreshold(address,uint256) · Safe', 2], '0xf8dc5dd9': ['removeOwner(address,address,uint256) · Safe', 3], '0xe318b52b': ['swapOwner(address,address,address) · Safe', 3],
+  '0x694e80c3': ['changeThreshold(uint256) · Safe', 1], '0x610b5925': ['enableModule(address) · Safe', 1], '0xe19a9dd9': ['setGuard(address) · Safe', 1], '0xf08a0323': ['setFallbackHandler(address) · Safe', 1],
+};
+// Revokes outside the table above (they never grant): ERC-777 revokeOperator, DAI-style nope, decreaseAllowance.
+const REVOKE_CALLS = { '0xfad8b32a': 1, '0xdc4d20fa': 1, '0xa457c2d7': 2 };
 // A contract's own multicall runs each inner call with the same msg.sender (delegatecall to itself), so an
 // approve inside a token's multicall is the sender's approve. Value: index of the bytes[] argument.
 // Multicall3-style aggregators (msg.sender = the aggregator) are not listed on purpose.
@@ -143,6 +170,8 @@ export function approvalCalls(data, depth = 0) {
     if (!inner) return [{ label: 'multicall(bytes[])', grant: true, malformed: depth < MAX_MULTICALL_DEPTH ? 'undecodable multicall' : 'multicall nested too deep' }];
     return inner.flatMap((c) => approvalCalls(c, depth + 1));
   }
+  const auth = AUTHORITY_CALLS[sel];
+  if (auth) return [{ label: auth[0], grant: true, authority: true, ...(a.length < auth[1] * 64 && { malformed: 'truncated arguments' }) }];
   const spec = APPROVAL_CALLS[sel];
   if (!spec) return [];
   const [label, words, addrs, grants, erc20] = spec;
@@ -157,6 +186,28 @@ export function approvalCalls(data, depth = 0) {
 export function grantsAllowance(data) {
   return approvalCalls(data).some((c) => c.grant);
 }
+/** True when this calldata changes ownership, admin rights, roles or code of its target (see AUTHORITY_CALLS). */
+export function changesAuthority(data) {
+  return approvalCalls(data).some((c) => c.authority);
+}
+/**
+ * True only for one well-formed revoke on its own: an approval-type call that grants nothing (amount 0,
+ * approved false, spender 0), revokeOperator, nope or decreaseAllowance, with exactly its static arguments
+ * and clean address words. A multicall, trailing bytes or a grant is never a revoke.
+ */
+export function isRevokeCall(data) {
+  const d = lc(data || '0x');
+  if (!/^0x([0-9a-f]{2})*$/.test(d) || d.length < 10) return false;
+  const sel = d.slice(0, 10), a = d.slice(10);
+  if (sel in REVOKE_CALLS) return a.length === REVOKE_CALLS[sel] * 64 && word(a, 0).startsWith('0'.repeat(24));
+  const spec = APPROVAL_CALLS[sel];
+  if (!spec || a.length !== spec[1] * 64) return false;
+  const [, words, addrs, grants] = spec;
+  const w = Array.from({ length: words }, (_, i) => word(a, i));
+  return addrs.every((i) => w[i].startsWith('0'.repeat(24))) && !grants(w);
+}
+/** The pinned KyberSwap router for `chain` (the only contract execute_swap calls besides the exact approve), or null. */
+export const pinnedRouter = (chain) => KYBER_ROUTER[chain] ?? null;
 
 // Operator / delegation rights announced by events (the log path; calldata is checked as well).
 const T_AUTHORIZED_OPERATOR = '0xf4caeb2d6ca8932a215a353d0703c326ec2d81fc68170f320eb2ab49e9df61f9'; // ERC-777 AuthorizedOperator(operator, holder)
@@ -522,13 +573,22 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // that cannot be decoded safely.
   const calldataGrants = [...pre, call].flatMap((x) => approvalCalls(x.data).filter((g) => g.grant).map((g) => ({ to: lc(x.to), g })))
     .filter(({ to: t, g }) => !(g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && isExpected(t, g.spender, g.amount)))
-    .filter(({ to: t }) => !approvals.some((a) => (a.token === t || a.permit2 === t) && granting(a) && !expected(a)));
+    .filter(({ to: t, g }) => g.authority || !approvals.some((a) => (a.token === t || a.permit2 === t) && granting(a) && !expected(a)));
   for (const { g } of calldataGrants) if (g.malformed) warn('medium', `${g.label}: ${g.malformed}; treated as a grant`);
+  // ownership / admin / role / upgrade calls: control of a contract or account changes hands
+  const authority = calldataGrants.filter(({ g }) => g.authority);
+  for (const { to: t, g } of authority) warn('medium', `${g.label} on ${short(t)}: changes who controls that contract or account`);
   const grantedAllowances = [
     ...approvals.filter((a) => granting(a) && !expected(a)).map((a) => ({ token: a.token, spender: a.spender, ...(a.all ? { all: true } : a.nft ? { token_id: a.nft } : a.operator ? { operator: a.operator } : { amount: a.raw.toString() }) })),
-    ...calldataGrants.map(({ to: t, g }) => ({ token: t, from_calldata: g.label, ...(g.spender && { spender: g.spender }), ...(g.malformed && { malformed: g.malformed }) })),
+    ...calldataGrants.map(({ to: t, g }) => ({ token: t, from_calldata: g.label, ...(g.authority && { authority: true }), ...(g.spender && { spender: g.spender }), ...(g.malformed && { malformed: g.malformed }) })),
   ];
   const approving = grantedAllowances.length > 0;
+  // Optional host rule (the MCP server's strict contract calls): calldata to a contract the owner has not
+  // allowlisted needs a human whatever its USD value. The exact approve a swap planned is not counted.
+  const contractReasons = typeof ctx.contractCallCheck === 'function'
+    ? [...new Set([...pre, call].filter((x) => x.data !== '0x' && !approvalCalls(x.data).some((g) => g.spender && !g.malformed && g.label.startsWith('approve(address,uint256)') && isExpected(lc(x.to), g.spender, g.amount)))
+      .map((x) => ctx.contractCallCheck(chain, x.to, x.data)).filter(Boolean))]
+    : [];
   const reputationUnavailable = rep.unavailable.length > 0;
   let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)] });
   if (unpriced && policy.decision === 'allow') {
@@ -541,7 +601,15 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   }
   if (approving && policy.decision !== 'deny') {
     const { grant, coveredReasons, ...rest } = policy;
-    policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons), 'grants a token allowance or operator right: the spender could move funds later'] };
+    const why = [
+      ...(grantedAllowances.some((x) => !x.authority) ? ['grants a token allowance or operator right: the spender could move funds later'] : []),
+      ...(authority.length ? ['changes ownership, admin rights, roles or code of a contract or account: a human must decide'] : []),
+    ];
+    policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons), ...why] };
+  }
+  if (contractReasons.length && policy.decision !== 'deny') {
+    const { grant, coveredReasons, ...rest } = policy;
+    policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => !contractReasons.includes(r)), ...contractReasons] };
   }
 
   const high = warnings.some((w) => w.severity === 'high');
