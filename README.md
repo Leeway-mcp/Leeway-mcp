@@ -34,6 +34,7 @@
 | | For | What it is |
 |---|---|---|
 | **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 26 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks and a policy-gated wallet. [`server/`](server/) |
+| **Leeway Firewall** | Any wallet or agent framework | `leeway-mcp proxy`: a local JSON-RPC proxy that runs the same policy, simulation, approvals and ledger in front of wallets Leeway does not control (viem / ethers agents, Coinbase AgentKit, a MetaMask custom network). Point the RPC URL at it. [docs/FIREWALL.md](docs/FIREWALL.md) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
 ## Why
@@ -279,6 +280,21 @@ LEEWAY_HTTP_TOKEN=<agent token> LEEWAY_ADMIN_TOKEN=<owner token> node server/src
 
 The page moves the token into the tab's `sessionStorage` and removes it from the address bar. `GET /dashboard/data` returns the same data as JSON for `Authorization: Bearer <owner token>`. Responses are `no-store` and use a strict nonce CSP. The page is fully self-contained, with no CDN, so it works offline. Without an owner token, the dashboard returns 404.
 
+## Leeway Firewall
+
+**The independent guardrail layer over any wallet.** `leeway-mcp proxy` is a local JSON-RPC proxy. Point any client's RPC URL at it: reads pass through to your node unchanged, and everything that moves value or signs gets the same gate as `send_transaction`. That means simulation, strict contract calls, limits, velocity, authority rules, reputation, owner approval and the hash-chained ledger. The proxy holds no key and never re-signs: it forwards a request unchanged or refuses it.
+
+```bash
+npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com     # listens on http://127.0.0.1:8545
+```
+
+- **Intercepted:** `eth_sendTransaction` / `eth_signTransaction` (the upstream holds the key), `eth_sendRawTransaction` (decoded with viem, sender recovered, forwarded byte for byte or refused) and `wallet_sendCalls` (EIP-5792, every call decoded). Also `eth_signTypedData_v4`: Permit and Permit2 are allowance grants that need a human, marketplace orders need a human, EIP-3009 transfers are priced spends. `personal_sign` needs a human. `eth_sign`, unknown methods, `personal_*` and development-node methods are refused.
+- **Parked requests** come back as JSON-RPC error `-32040` with `data.approval_id` and `data.reason`. After you approve (Telegram, `leeway-mcp approve <id>`), the client sends the same request again: unchanged, with the header `X-Leeway-Approval: <id>`, or with a `"leeway": {"approval_id": "<id>"}` member. A refusal is `-32041`.
+- **Binding:** `127.0.0.1` by default. A non-loopback bind is refused without a token (`LEEWAY_PROXY_TOKEN`, or per-client `LEEWAY_PROXY_CLIENT_TOKENS="trader=<token>,research=<token>"`, 16+ characters each). Browser origins are refused unless allowed. An upstream that points back at the proxy is refused. Secrets never reach the logs.
+- **Honest limits:** it protects only the traffic that goes through it. An agent that holds its own key can sign and send elsewhere, unless it is isolated (a container whose only route out is the proxy) or the key lives behind the proxy (the upstream signs).
+
+Integration snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, error codes, approval binding, settings and the full threat model: [docs/FIREWALL.md](docs/FIREWALL.md).
+
 ## Security model
 
 - **The key never reaches the model.** It lives in the server process (or `~/.leeway-mcp/agent-key.json`, mode 600). No tool returns it.
@@ -331,6 +347,9 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_EQ_PARITY_BAND_PCT` | `0.5` | Parity Guard band |
 | `LEEWAY_EQ_MAX_TRADE_USD` / `LEEWAY_EQ_MAX_POSITION_USD` / `LEEWAY_EQ_MARKET_HOURS_ONLY` | `100` / `500` / `true` | Equity guardrails |
 | `LEEWAY_EQ_FEED_MAX_AGE_S` | feed heartbeat (86400) | Robinhood Chain tokens: max Chainlink feed age; can only tighten the heartbeat |
+| `LEEWAY_PROXY_UPSTREAM` / `LEEWAY_PROXY_PORT` / `LEEWAY_PROXY_HOST` / `LEEWAY_PROXY_CHAIN` | (none) / `8545` / `127.0.0.1` / from the upstream | Leeway Firewall (`leeway-mcp proxy`): the real RPC URL (environment only), listen port, bind address (non-loopback needs a token), expected chain (`--upstream` / `--port` / `--host` / `--chain` override) |
+| `LEEWAY_PROXY_TOKEN` / `LEEWAY_PROXY_CLIENT_TOKENS` / `LEEWAY_PROXY_ALLOWED_ORIGINS` | (empty) | Firewall client tokens: shared, and per client as `name=token,…` (16+ chars each, environment only); browser origins allowed to call it |
+| `LEEWAY_PROXY_PERSONAL_SIGN` / `LEEWAY_PROXY_TYPED_DATA` | `approve` / `approve` | Firewall: `personal_sign`, and typed data it cannot decode, need a human (`approve`) or are refused (`refuse`); a config file can only move them to `refuse` |
 | `LEEWAY_HTTP_TOKEN` / `LEEWAY_ADMIN_TOKEN` / `LEEWAY_HTTP_HOST` / `PORT` | (empty) / (empty) / `127.0.0.1` / `3333` | HTTP mode: agent token (16+ chars, required), owner token for approvals and the dashboard, bind address, port (`--host` / `--port` override) |
 </details>
 

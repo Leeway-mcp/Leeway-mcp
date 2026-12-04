@@ -17,7 +17,7 @@
   ],
   "scripts": {
     "start": "node src/index.js",
-    "test": "node scripts/sync-site.mjs --check && node ../extension/scripts/sync-core.mjs --check && node ../extension/test/poison.test.mjs && node ../extension/test/coverage.test.mjs && node test/smoke.js && node test/policy.js && node test/equities.js && node test/execution.js && node test/smart.js && node test/allowances.js && node test/grants.js && node test/grant-race.js && node test/x402.js && node test/sessions.js && node test/robinhood.js && node test/robinhood-stocks.js && node test/console.js && node test/security.js && node test/owner-key.js && node test/profiles.js && node test/config-hardening.js && node test/security-074.js && node test/security-074-ext.js && node test/ux-074.js && node test/redteam.js && node test/redteam-075.js && node test/redteam-075c.js && node ../extension/test/simulation-errors.test.mjs && node test/simulation-errors.js",
+    "test": "node scripts/sync-site.mjs --check && node ../extension/scripts/sync-core.mjs --check && node ../extension/test/poison.test.mjs && node ../extension/test/coverage.test.mjs && node test/smoke.js && node test/policy.js && node test/equities.js && node test/execution.js && node test/smart.js && node test/allowances.js && node test/grants.js && node test/grant-race.js && node test/x402.js && node test/sessions.js && node test/robinhood.js && node test/robinhood-stocks.js && node test/console.js && node test/security.js && node test/owner-key.js && node test/profiles.js && node test/config-hardening.js && node test/security-074.js && node test/security-074-ext.js && node test/ux-074.js && node test/redteam.js && node test/redteam-075.js && node test/redteam-075c.js && node ../extension/test/simulation-errors.test.mjs && node test/simulation-errors.js && node test/firewall.js",
     "prepack": "node scripts/copy-changelog.mjs",
     "sync-site": "node scripts/sync-site.mjs",
     "update-psl": "node scripts/update-psl.mjs",
@@ -47,7 +47,8 @@
     "test:ux-074": "node test/ux-074.js",
     "test:redteam": "node test/redteam.js",
     "test:redteam-075": "node test/redteam-075.js",
-    "test:redteam-075c": "node test/redteam-075c.js"
+    "test:redteam-075c": "node test/redteam-075c.js",
+    "test:firewall": "node test/firewall.js"
   },
   "keywords": [
     "mcp",

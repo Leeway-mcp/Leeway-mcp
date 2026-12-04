@@ -1,0 +1,227 @@
+# Leeway Firewall
+
+**The independent guardrail layer over any wallet.** Leeway Firewall is a local JSON-RPC proxy. You point a wallet's or an agent framework's RPC URL at it, and every request that moves value or signs runs through Leeway's policy engine before it reaches the real node. viem and ethers agents, Coinbase AgentKit wallets that broadcast through an RPC URL, a MetaMask custom network and server wallets with an RPC endpoint all work the same way. None of them has to be Leeway's own wallet.
+
+```bash
+npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com
+# [leeway-firewall] listening on http://127.0.0.1:8545 · upstream https://base-sepolia-rpc.publicnode.com · chain base-sepolia (84532) · auth none (loopback only) · ...
+```
+
+Then use `http://127.0.0.1:8545` as the RPC URL. Reads go straight to the upstream. Sends and signatures get the same gate as Leeway's own `send_transaction` tool.
+
+The proxy never holds a key and never re-signs anything. It can only **forward** a request unchanged or **refuse** it.
+
+## What it does with each request
+
+| Method | What the firewall does |
+|---|---|
+| `eth_sendTransaction`, `eth_signTransaction` | For when the upstream (a node or a wallet backend) holds the key. `from` is required. The transaction is simulated, then the strict contract-call check, policy and approval run, and only then is it forwarded. `eth_signTransaction` hands back a signed transaction that can be broadcast anywhere, so it counts as a spend too. |
+| `eth_sendRawTransaction`, `eth_sendRawTransactionSync` | The signed transaction is decoded with viem and the sender is recovered from the signature. It then runs the same gate and is forwarded byte for byte, or refused. A transaction signed for another chain, one without a chain id (pre-EIP-155, replayable on any chain), a contract creation and an EIP-7702 authorization are always refused. |
+| `wallet_sendCalls` (EIP-5792) | Every call is decoded. The batch is simulated in order in one block, and every call's calldata goes through the strict contract-call check. A hidden `approve` in the middle of a batch is found like a top-level one. |
+| `eth_signTypedData_v4` (and `_v3`, `eth_signTypedData`) | The typed data is decoded. EIP-2612 and DAI `Permit` and every Permit2 type (`PermitSingle`, `PermitBatch`, `PermitTransferFrom`, witness variants) are allowance grants: they always need a human, and the spender is checked against the deny list. Seaport and other marketplace orders always need a human. An EIP-3009 `TransferWithAuthorization` of a known stablecoin is a priced spend under the normal limits. Typed data the firewall cannot decode needs a human (`LEEWAY_PROXY_TYPED_DATA=refuse` refuses it instead). A signature for another chain id always needs a human. |
+| `personal_sign` | Needs a human by default (`LEEWAY_PROXY_PERSONAL_SIGN=refuse` refuses it). A signed message can be a login, an off-chain order or a permission. |
+| `eth_sign` | Always refused. It signs a raw 32-byte hash, which can be a transaction or a permit. |
+| Reads: `eth_*` (except send and sign methods), `net_*`, `web3_*`, `debug_trace*`, `trace_*`, `txpool_*`, `ots_*`, `erigon_*`, `wallet_getCallsStatus`, `wallet_getCapabilities` | Passed through unchanged. |
+| Everything else | Refused with `-32042`. This covers `personal_*` (node-held keys), `anvil_*` / `hardhat_*` / `evm_*` (impersonation, state rewrites), `eth_sendUserOperation`, `eth_sendBundle`, private-transaction methods, `wallet_switchEthereumChain` and unknown methods. Unknown is never passed through. |
+
+The policy path is the one `send_transaction` uses (`server/src/execute.js` `guardCalls` and `gate`, `server/src/onchain.js` `simulateTx`, `server/src/contracts.js` `contractCallCheck`, `server/src/policy.js`):
+
+- **Simulation on live state** (`eth_simulateV1` with transfer tracing), through Leeway's RPC for the chain. A transaction that reverts or is `DO_NOT_SIGN` is refused. One that could not be simulated is refused too: an unchecked transaction is never forwarded.
+- **Limits:** per-transaction, daily, hard cap, per-counterparty budgets, allow and deny lists. Velocity limits apply as well: every forwarded transaction counts toward `LEEWAY_MAX_TX_PER_HOUR`, $0 calls included.
+- **Strict contract calls:** calldata to a contract that is not on `LEEWAY_CONTRACT_ALLOWLIST` needs a human.
+- **Account and authority rules:** allowances, operator rights and ownership, admin, role or upgrade changes always need a human, also inside batches and execution wrappers. Calldata to the sending account itself, and to an ERC-4337 EntryPoint when the sender has code, is refused outright.
+- **Reputation:** flagged counterparties are denied. Reputation that cannot be read means a human decides.
+- **Reservation:** an allowed request is reserved under the cross-process ledger lock right before it is forwarded, so parallel requests cannot overrun the daily limit together.
+- **The ledger:** every forwarded spend, $0 included, is recorded in the hash-chained ledger with `firewall <method> <tx hash> on <chain> from <sender> (client <name>)` as its memo.
+
+The firewall shares the policy, ledger, approvals, grants and owner key with the Leeway MCP server running as the same user. Limits are one budget for both. A spend grant the owner makes from a firewall approval in Telegram covers that counterparty for both.
+
+## Approvals
+
+When a request needs a human, the firewall parks it and answers with a JSON-RPC error. Nothing is forwarded.
+
+```json
+{
+  "jsonrpc": "2.0", "id": 7,
+  "error": {
+    "code": -32040,
+    "message": "Leeway Firewall: needs owner approval (above per-transaction limit of $5). approval_id 5AA3C09CC49497A1",
+    "data": {
+      "leeway": "needs_approval",
+      "approval_id": "5AA3C09CC49497A1",
+      "reason": "above per-transaction limit of $5",
+      "reasons": ["above per-transaction limit of $5"],
+      "expires_at": "2026-12-04T10:22:24.066Z",
+      "next": "Ask the owner to approve (...). Then send the same request again: ...",
+      "simulation": { "verdict": "NEEDS_APPROVAL", "value_out_usd": 9, "warnings": [] }
+    }
+  }
+}
+```
+
+The owner approves the way they approve any other Leeway request: Telegram, `npx leeway-mcp approve <id>` (with the owner passphrase when an owner key is configured), or the admin endpoint. The client then sends **the same request again**, in one of three ways:
+
+1. **Unchanged.** An approved, unused approval whose parameters match the request exactly is used automatically. This is the way for clients that cannot add headers, such as AgentKit.
+2. **With the header** `X-Leeway-Approval: <approval_id>`. This works for single requests, not batches.
+3. **With a member in the JSON-RPC request object:** `{"jsonrpc":"2.0","id":7,"method":"eth_sendTransaction","params":[...],"leeway":{"approval_id":"5AA3C09CC49497A1"}}`. This works in batches too. The `leeway` member is stripped before the request is forwarded.
+
+An approval covers one exact request, once, within its use window (`LEEWAY_APPROVAL_USE_MIN`):
+
+| Request | What the approval is bound to |
+|---|---|
+| `eth_sendTransaction` / `eth_signTransaction` | Chain, method, `from`, `to`, `data` and `value`. Gas, fees and nonce are left to the upstream. |
+| `eth_sendRawTransaction` | The keccak-256 of the exact signed bytes. Re-signing with new fees or a new nonce makes a different transaction that needs its own approval. Keep the signed hex and send the same bytes again (see the snippets). |
+| `wallet_sendCalls` | Chain, `from` and every call's `to`, `data` and `value`, in order. |
+| Signatures | Method, `from` and a hash of the canonical typed data (or of the message). |
+
+A deny (deny list, flagged counterparty, hard cap, allow list) holds even with an approval.
+
+### Error codes
+
+| Code | Meaning |
+|---|---|
+| `-32040` | Parked: needs owner approval. `data.approval_id`, `data.reason` |
+| `-32041` | Refused by policy or by the firewall's rules. `data.reason` |
+| `-32042` | The method is not allowed through the firewall |
+| `-32050` | The upstream did not answer, or answered without a JSON-RPC response |
+| `-32001` | Unauthorized (HTTP 401): token missing or wrong |
+| `-32602` | Invalid params for an intercepted method (for example, no `from`) |
+
+An error the upstream returns (a revert, insufficient funds, a nonce problem) is passed back unchanged. In that case the reservation is released, because nothing was sent.
+
+## Binding, tokens and browsers
+
+- **Loopback by default.** The proxy binds `127.0.0.1:8545`. Without a token, any local process can use it, which is what a local agent needs.
+- **A non-loopback bind needs a token.** `--host 0.0.0.0` (or any other non-loopback address) is refused unless `LEEWAY_PROXY_TOKEN` or `LEEWAY_PROXY_CLIENT_TOKENS` is set. Every token needs 16+ characters. A proxy token equal to `LEEWAY_ADMIN_TOKEN` or `LEEWAY_HTTP_TOKEN` is refused. The proxy has no TLS, so put a TLS reverse proxy in front of anything that leaves the machine.
+- **Per-client tokens.** `LEEWAY_PROXY_CLIENT_TOKENS="trader=<token>,research=<token>"` gives each agent its own token. The client name, never the token, appears in the log, the approval message and the ledger memo. Clients send `Authorization: Bearer <token>`, or put the token in the URL path (`http://127.0.0.1:8545/<token>`) when they only take a URL. Wrong tokens are throttled per address (20 a minute).
+- **Browsers.** Requests that carry an `Origin` header are refused unless that origin is listed in `LEEWAY_PROXY_ALLOWED_ORIGINS`. `Content-Type` must be `application/json`, so a web page cannot send a "simple" cross-site POST. On a loopback bind the `Host` header must name a loopback address, which blocks DNS rebinding. To use the proxy as a MetaMask custom network, list the extension's origin, for example `LEEWAY_PROXY_ALLOWED_ORIGINS=chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn`.
+- **No loops.** At start, an upstream that resolves to this machine on the proxy's own port is refused. Every forwarded request carries a random per-process hop marker. If the upstream sends a request back to the proxy (through another hop), the proxy refuses to start.
+- **The upstream must match.** At start the proxy asks the upstream for `eth_chainId`. The answer must match `--chain` when one is given, and must be a chain Leeway supports. Otherwise the proxy refuses to start.
+- **No secrets in logs.** The log line, `doctor` and errors show the upstream as scheme and host only, because API keys live in the path, query or userinfo. Tokens are never printed, and `doctor` masks them.
+
+## Configuration
+
+| Setting | Default | Meaning | In `config.env` (untrusted) |
+|---|---|---|---|
+| `--upstream` / `LEEWAY_PROXY_UPSTREAM` | (required) | The real RPC URL (http or https) | ignored: environment only |
+| `--port` / `LEEWAY_PROXY_PORT` | `8545` | Listen port | fills in when the environment leaves it unset |
+| `--host` / `LEEWAY_PROXY_HOST` | `127.0.0.1` | Bind address. Non-loopback needs a token | ignored: environment only |
+| `--chain` / `LEEWAY_PROXY_CHAIN` | from the upstream | Expected chain (`base`, `base-sepolia`, ...). The upstream must serve it | fills in (only adds a constraint) |
+| `LEEWAY_PROXY_TOKEN` | (empty) | Shared client token, 16+ characters | ignored: environment only |
+| `LEEWAY_PROXY_CLIENT_TOKENS` | (empty) | `name=token,name=token`: per-client tokens | ignored: environment only |
+| `LEEWAY_PROXY_ALLOWED_ORIGINS` | (empty) | Browser origins allowed to call the proxy | ignored: environment only |
+| `LEEWAY_PROXY_PERSONAL_SIGN` | `approve` | `approve` (a human decides) or `refuse` | can only move to `refuse` |
+| `LEEWAY_PROXY_TYPED_DATA` | `approve` | Typed data the firewall cannot decode: `approve` or `refuse` | can only move to `refuse` |
+
+An invalid signature mode stops the proxy and every other command, like any other invalid setting. Limits, lists, the contract allowlist, approvals, the owner key and state paths are the normal Leeway settings ([README](../README.md#security-model)).
+
+`leeway-mcp doctor` shows the proxy settings, any problem with them, and whether a proxy is running on the configured port (`GET /health`, which returns no secrets).
+
+## Integration
+
+Start the proxy, then point the client's transport at it. Use the chain the upstream serves.
+
+### viem
+
+```ts
+import { createWalletClient, http, parseEther } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { baseSepolia } from 'viem/chains';
+
+const transport = http('http://127.0.0.1:8545', {
+  // only when the proxy has tokens:
+  fetchOptions: { headers: { Authorization: `Bearer ${process.env.LEEWAY_PROXY_TOKEN}` } },
+});
+const wallet = createWalletClient({ account: privateKeyToAccount(process.env.AGENT_KEY), chain: baseSepolia, transport });
+
+// Sign once and keep the bytes: the approval of a raw transaction is bound to them.
+const request = await wallet.prepareTransactionRequest({ to: '0x1234…', value: parseEther('0.001') });
+const serializedTransaction = await wallet.signTransaction(request);
+try {
+  await wallet.sendRawTransaction({ serializedTransaction });
+} catch (e) {
+  const parked = e.walk?.((x) => x?.code === -32040);
+  if (parked) {
+    console.log('waiting for the owner:', parked.data?.approval_id, parked.data?.reason);
+    // after the owner approves: send the SAME bytes again
+    // await wallet.sendRawTransaction({ serializedTransaction });
+  } else throw e;
+}
+```
+
+When the upstream holds the key (a node with a managed account, or a wallet backend), use `account: '0x…'` (a JSON-RPC account) and `wallet.sendTransaction(...)`. The firewall then sees `eth_sendTransaction`, and a plain retry with the same `to`, `value` and `data` matches the approval.
+
+### ethers v6
+
+```js
+import { JsonRpcProvider, FetchRequest, Wallet, parseEther } from 'ethers';
+
+const req = new FetchRequest('http://127.0.0.1:8545');
+if (process.env.LEEWAY_PROXY_TOKEN) req.setHeader('Authorization', `Bearer ${process.env.LEEWAY_PROXY_TOKEN}`);
+const provider = new JsonRpcProvider(req, 84532, { staticNetwork: true });
+const wallet = new Wallet(process.env.AGENT_KEY, provider);
+
+const signed = await wallet.signTransaction(await wallet.populateTransaction({ to: '0x1234…', value: parseEther('0.001') }));
+try {
+  await provider.broadcastTransaction(signed);
+} catch (e) {
+  const err = e.error ?? e.info?.error;
+  if (err?.code === -32040) console.log('waiting for the owner:', err.data?.approval_id, err.data?.reason);
+  else throw e;
+  // after the owner approves: await provider.broadcastTransaction(signed);
+}
+```
+
+For a URL-only setup, put the token in the path: `new JsonRpcProvider('http://127.0.0.1:8545/<token>')`.
+
+### Coinbase AgentKit
+
+Give AgentKit a wallet provider that broadcasts through an RPC URL, and set that URL to the proxy.
+
+TypeScript, with the viem wallet provider:
+
+```ts
+import { AgentKit, ViemWalletProvider } from '@coinbase/agentkit';
+import { createWalletClient, http } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { baseSepolia } from 'viem/chains';
+
+const client = createWalletClient({ account: privateKeyToAccount(process.env.AGENT_KEY), chain: baseSepolia, transport: http('http://127.0.0.1:8545') });
+const agentkit = await AgentKit.from({ walletProvider: new ViemWalletProvider(client) });
+```
+
+Python, with the eth-account wallet provider (check the option names of your AgentKit version):
+
+```python
+from coinbase_agentkit import AgentKit, AgentKitConfig, EthAccountWalletProvider, EthAccountWalletProviderConfig
+from eth_account import Account
+
+provider = EthAccountWalletProvider(EthAccountWalletProviderConfig(
+    account=Account.from_key(os.environ["AGENT_KEY"]), chain_id="84532", rpc_url="http://127.0.0.1:8545"))
+agentkit = AgentKit(AgentKitConfig(wallet_provider=provider))
+```
+
+A parked action shows up as a failed tool call. Its error message carries the approval id and the reason. The agent can retry the action after the owner approves. A raw transaction approval is bound to the exact signed bytes, though, and AgentKit re-signs on a retry (new gas and fees). Approve those with a spend grant for the counterparty (Telegram "Approve + grant", or `leeway-mcp grant`), or keep amounts under your limits. Wallet providers that sign and send through a hosted API, such as CDP server wallets, do not send through your RPC URL, so the firewall does not see them.
+
+### MetaMask (custom network)
+
+Add a network with the RPC URL `http://127.0.0.1:8545` and the upstream's chain id, and list MetaMask's extension origin in `LEEWAY_PROXY_ALLOWED_ORIGINS`. MetaMask signs locally and sends `eth_sendRawTransaction`, which the firewall evaluates. A parked transaction shows in MetaMask as a failed send with the firewall's message. Signature requests (`personal_sign`, typed data) are handled inside MetaMask and never reach an RPC, so the firewall does not see them. Leeway Guard (the browser extension) covers those.
+
+## Threat model and limits
+
+**What it protects against.** Prompt injection, a confused or looping agent, a malicious dApp or plugin, and a tool that builds the wrong transaction. In each case the firewall stops a bad request **that goes through it**: an over-limit transfer, a drainer approval hidden in a batch, a Permit2 signature for an attacker, an ownership change, or a loop of small spends. The limits, approvals and ledger work the same as in Leeway's own wallet.
+
+**What it does not protect against, and how to close the gap.**
+
+1. **It only sees the traffic that goes through it.** An agent that holds its own private key can sign a transaction and send it to any other RPC, or to a public mempool, and the firewall never sees it. The firewall is a real boundary only when the agent cannot reach the network another way, or cannot sign on its own:
+   - **Isolate the agent.** Run it in a container or VM whose only network route is the proxy, for example a Docker network marked `internal` (no route out) that the agent and the proxy share, with only the proxy also attached to a network that reaches the upstream.
+   - **Keep the key behind the proxy.** The upstream holds the key (a node with a managed account, a wallet backend, a remote signer) and the agent only sends `eth_sendTransaction`. The agent never sees a key it could use elsewhere. Protect that upstream's credentials from the agent too.
+   - Without either, treat the firewall as a seatbelt against mistakes and injected instructions, not against an agent that is actively trying to get around it.
+2. **The same OS user can change it.** As with the MCP server, a process running as the same OS user as the proxy can edit the ledger and approvals, change `LEEWAY_*` settings and restart it, or approve its own requests when no owner key is set. Use an owner key, and run the proxy as a separate OS user or in its own container (threat model L2).
+3. **Simulation trusts its data sources.** The firewall simulates through Leeway's RPC for the chain, not through the upstream. It prices with DefiLlama and CoinGecko and reads reputation from GoPlus. A local fork or devnet upstream whose state differs from the real chain is simulated against the real chain (threat model L5).
+4. **Fees are not a policy value.** For raw transactions, the agent chooses the gas limit and fee caps. The firewall evaluates value moved, allowances and calls, not the fee cap. An agent that holds the key can already spend its gas balance anyway (item 1).
+5. **Signatures beyond the decoders.** Only Permit, Permit2, marketplace orders and EIP-3009 are understood. Every other typed-data signature and every `personal_sign` needs a human (or is refused), which is safe but can be noisy. `eth_sign` is always refused.
+6. **Not covered yet:** ERC-4337 user operations (`eth_sendUserOperation` is refused), contract deployments (refused), EIP-7702 authorizations (refused), and requests that never go to an RPC: hosted-API wallets, and signatures handled inside the wallet UI.
+7. **No TLS.** It is meant for loopback. Expose it only behind a TLS reverse proxy, with tokens.
+
+See also [THREAT_MODEL.md](THREAT_MODEL.md) §4.4.

@@ -15,7 +15,7 @@ import { randomBytes } from 'node:crypto';
 import { isAddress, getAddress } from 'viem';
 
 const lc = (s) => String(s).toLowerCase();
-const howToApprove = (id) => [
+export const howToApprove = (id) => [
   telegramEnabled ? 'tap Approve in the Telegram message' : null,
   webhookEnabled() ? 'use the approval notification (webhook)' : null,
   `run \`npx leeway-mcp approve ${id}\``,
@@ -56,6 +56,23 @@ export async function accountRefusal(ctx, chain, from, to, data = '0x') {
   return `refused: the call targets ${target}. Account management (owners, upgrades, re-entering the account, its gas deposit) is never signed by the agent; the owner does this directly`;
 }
 
+/**
+ * Firewall proxy (firewall.js): why a call from someone else's account `from` is refused outright, or null. The
+ * sending account itself (calldata to it is account management: owners, upgrades, EIP-7702 delegated code) and,
+ * when `from` has code (a smart account or a delegated EOA), the ERC-4337 EntryPoints holding its gas deposit.
+ * Plain value transfers to itself pass.
+ */
+export async function foreignAccountRefusal(ctx, chain, from, to, data = '0x') {
+  if (lc(data || '0x') === '0x') return null;
+  if (lc(to) === lc(from)) return 'refused: the call targets the sending account itself. Account management (owners, upgrades, delegated code, batched self-calls) does not go through the firewall; the owner does this directly';
+  if (ENTRYPOINTS.includes(lc(to))) {
+    const code = await ctx.rpc(chain, 'eth_getCode', [from, 'latest']).catch(() => null);
+    // fail closed: a sender whose code cannot be read is treated as a smart account
+    if (code !== '0x') return 'refused: the call targets the ERC-4337 EntryPoint (holds the account\'s gas deposit); the owner does this directly';
+  }
+  return null;
+}
+
 // A broadcast that threw may still have reached the network: the approval stays used, the claim is released.
 // The reason carries viem's short message and the node's details. wallet.js tags each error with `broadcast`:
 // 'not_sent' (failed while preparing or signing, or the node answered the broadcast with an error) or
@@ -82,7 +99,7 @@ const simDetails = (sim, risk) => ({
   risk: risk ?? sim?.verdict ?? null,
 });
 
-async function gate({ kind, params, summary, valueUsd, policy, verdict, approvalId, details = {}, grantable = false, sessionHost = null }) {
+export async function gate({ kind, params, summary, valueUsd, policy, verdict, approvalId, details = {}, grantable = false, sessionHost = null, next = null }) {
   // a deny (denylist, flagged counterparty, hard cap, allowlist) holds even with an owner approval
   if (policy.decision === 'deny') return { ok: false, out: { status: 'blocked', reason: 'policy denied', policy } };
   if (approvalId) {
@@ -113,7 +130,35 @@ async function gate({ kind, params, summary, valueUsd, policy, verdict, approval
   // x402 only: sessionHost lets the owner start a budget session for this merchant from the approval (Telegram)
   const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable, sessionHost: kind === 'x402' ? sessionHost : null });
   const notified = await notifyApproval({ ...a, details });
+  if (next) return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, notified_via: notified, next: next(a.id) } };
   return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, notified_via: notified, next: `Ask the owner to approve (${howToApprove(a.id)}), then call this tool again with the same arguments and approval_id: "${a.id}". Do not retry without it.${repDown ? ' The reputation service was unavailable: alternatively retry in a minute without approval_id.' : ''}` } };
+}
+
+/**
+ * The shared transaction gate: simulate on live state, strict contract calls, policy, approval or reservation.
+ * Used by send_transaction (the agent wallet signs afterwards) and by the firewall proxy (firewall.js: the request
+ * is forwarded to the upstream afterwards). `calls` run in order in one simulated block (the last one is the main
+ * call); every call's calldata goes through the strict contract-call check. Nothing here signs or sends.
+ * @returns {Promise<{ok: true, sim: object, policy: object, g: object} | {ok: false, out: object}>} `g.claim` / `g.grant`
+ *   must be settled by the caller: record() after the spend, releaseClaim() when nothing was spent
+ */
+export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, params, grantable = false, summaryOf, next }) {
+  const main = calls[calls.length - 1], pre = calls.slice(0, -1);
+  const sim = await simulateTx(ctx, { chain, from, to: main.to, data: main.data, valueWei: main.valueWei, preCalls: pre });
+  // fail closed: a transaction that could not be simulated is never signed
+  if (sim.status === 'unavailable') return { ok: false, out: { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim } };
+  if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { ok: false, out: { status: 'blocked', reason: sim.verdict, simulation: sim } };
+  // strict contract calls: calldata to a contract that is not allowlisted needs a human whatever its USD value
+  // (enforced here as well, whatever the simulation context did); no spend grant covers it
+  const stricts = [...new Set((await Promise.all(calls.map((c) => contractCallCheck(chain, c.to, c.data, { from, rpc: ctx.rpc })))).filter(Boolean))];
+  let policy = sim.policy;
+  if (stricts.length && policy.decision !== 'deny') {
+    const { grant, coveredReasons, ...rest } = policy;
+    policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => !stricts.includes(r)), ...stricts] };
+  }
+  const g = await gate({ kind, params, summary: summaryOf(sim), valueUsd: sim.value_out_usd, policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable, next });
+  if (!g.ok) return { ok: false, out: { ...g.out, simulation: sim } };
+  return { ok: true, sim, policy, g };
 }
 
 /** send_transaction: any call or transfer from the agent (EOA or smart account). */
@@ -130,22 +175,11 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   // the agent's own account and the contracts that manage it: refused, never parked (only plain value to itself passes)
   const refusal = await accountRefusal(ctx, chain, from, to, params.data);
   if (refusal) return { status: 'blocked', reason: refusal, account_mode: accountMode };
-  const sim = await simulateTx(ctx, { chain, from, to, data, valueWei });
-  // fail closed: a transaction that could not be simulated is never signed
-  if (sim.status === 'unavailable') return { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim };
-  if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { status: 'blocked', reason: sim.verdict, simulation: sim };
-  // strict contract calls: calldata to a contract that is not allowlisted needs a human whatever its USD value
-  // (enforced here as well, whatever the simulation context did); no spend grant covers it
-  const strict = await contractCallCheck(chain, to, data, { from, rpc: ctx.rpc });
-  let policy = sim.policy;
-  if (strict && policy.decision !== 'deny') {
-    const { grant, coveredReasons, ...rest } = policy;
-    policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== strict), strict] };
-  }
-  const summary = `${sim.method} → ${to} on ${chain}` + (sim.value_out_usd ? `, sends $${sim.value_out_usd}` : '');
   // a grant from this approval would cover any call to `to`; only plain transfers name the real recipient
-  const g = await gate({ kind: 'tx', params, summary, valueUsd: sim.value_out_usd, policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable: params.data === '0x' });
-  if (!g.ok) return { ...g.out, simulation: sim };
+  const r = await guardCalls(ctx, { chain, from, calls: [{ to, data, valueWei }], approvalId, kind: 'tx', params, grantable: params.data === '0x',
+    summaryOf: (sim) => `${sim.method} → ${to} on ${chain}` + (sim.value_out_usd ? `, sends $${sim.value_out_usd}` : '') });
+  if (!r.ok) return r.out;
+  const { sim, policy, g } = r;
   let sent;
   try { [sent] = await sendCalls(chain, [{ to, data, valueWei }]); } catch (e) { settleFailed(e, g, { valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx on ${chain}: broadcast outcome unknown (${broadcastReason(e)})` }); return failed(e, { approved_by: g.approvedBy ?? 'policy' }); }
   // every executed transaction is recorded, $0 calls included (velocity), whoever approved it
