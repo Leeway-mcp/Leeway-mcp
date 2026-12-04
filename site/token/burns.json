@@ -3,12 +3,12 @@
   "chainId": 4663,
   "chain": "Robinhood Chain",
   "deadAddress": "0x000000000000000000000000000000000000dEaD",
-  "headBlock": 129470275,
+  "headBlock": 129881375,
   "totalSupply": "1000000000000000000000000000",
-  "burned": "38853434606374220379690004",
-  "burnedBps": 388,
-  "count": 9,
-  "updatedAt": "2026-12-04T02:18:52.660Z",
+  "burned": "42132361401681284354959124",
+  "burnedBps": 421,
+  "count": 10,
+  "updatedAt": "2026-12-04T14:10:56.153Z",
   "burns": [
     {
       "n": 1,
@@ -80,6 +80,14 @@
       "time": "2026-12-04T01:59:45.000Z",
       "amount": "1263810019029787947750968",
       "tx": "0x90757aaa12276cb18a9fab2e2fa2df85d634f8142cc7de2f1b3107ece0b3a9c2",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 10,
+      "block": 129758348,
+      "time": "2026-12-04T10:40:19.000Z",
+      "amount": "3278926795307063975269120",
+      "tx": "0xb280d77365661f8d20de745705e265111e2b5bd42540ab8e4e222020afbd313f",
       "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
     }
   ]
