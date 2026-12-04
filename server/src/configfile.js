@@ -36,6 +36,14 @@ const FORBIDDEN = {
   LEEWAY_OWNER_PUBKEY: 'the owner key pin is a trust anchor: set it in the MCP client config env',
   LEEWAY_OWNER_KEY_FILE: 'the owner key file is a trust anchor: set it in the MCP client config env',
 };
+// Multi-agent mode (agents.js): the agent registry, its path and the stdio agent's identity come from the environment
+// only. Not even a trusted file sets them, so the file can neither add an agent nor point at another registry; it
+// can still tighten the global limits, which clamp every agent.
+export const ENV_ONLY = {
+  LEEWAY_AGENTS: 'the agent registry is env-only: a config file cannot add agents',
+  LEEWAY_AGENTS_FILE: 'the agent registry path is env-only: a config file cannot point at another registry',
+  LEEWAY_AGENT_ID: 'the stdio agent identity is env-only: a config file cannot switch agents',
+};
 export const KEY_GROUPS = [
   ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
   ['LEEWAY_OWNER_PUBKEY', 'LEEWAY_OWNER_KEY_FILE'],
@@ -124,6 +132,7 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
   for (const g of KEY_GROUPS) if (g.some((k) => isSet(env, k))) for (const k of g) if (k in values) { grouped.add(k); st.overridden.push(k); }
   for (const k of keys) {
     if (grouped.has(k)) continue;
+    if (ENV_ONLY[k]) { ignore(k, ENV_ONLY[k]); continue; }
     const fv = String(values[k]).trim();
     const how = isSet(env, k) ? 'tightened' : 'applied';
     if (trusted) { if (isSet(env, k)) st.overridden.push(k); else set(k, fv); continue; }

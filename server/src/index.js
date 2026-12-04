@@ -14,6 +14,9 @@
 //   leeway-mcp doctor                check config, RPC, approval channel and ledger (exit 1 on a problem)
 //   leeway-mcp owner-key init|show   owner approval key: approvals and grants must then be signed with it
 //   leeway-mcp init                  interactive setup wizard: writes ~/.leeway-mcp/config.env, prints client configs
+//   leeway-mcp agents add <id> [--name N] [--profile P | --tools a,b] [--daily USD] [--per-tx USD] [--hard-cap USD]
+//                    [--max-tx-per-hour N] [--max-micro-per-hour N] [--allowlist h1,h2] [--chains c1,c2]
+//   leeway-mcp agents list | rotate <id> | disable <id>     multi-agent mode (docs/MULTI_AGENT.md)
 //
 // Settings: environment variables, then ~/.leeway-mcp/config.env for anything the environment leaves unset.
 // LEEWAY_PROFILE (readonly | payments | full) or LEEWAY_TOOLS (comma list) choose the tools the agent sees.
@@ -31,6 +34,7 @@ import { doctor, serveDashboard, ownerAuthGate } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, promptPassphrase } from './owner.js';
 import { configErrors } from './config.js';
 import { activeTools } from './profiles.js';
+import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE } from './agents.js';
 
 const VERSION = '0.7.4';
 const argv = process.argv.slice(2);
@@ -61,7 +65,7 @@ switch (cmd) {
   case 'approvals': {
     const items = listApprovals();
     if (!items.length) console.log('No approval requests.');
-    for (const a of items) console.log(`${a.id}  ${a.status.padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.summary}`);
+    for (const a of items) console.log(`${a.id}  ${a.status.padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_id}] ` : ''}${a.summary}`);
     break;
   }
   case 'approve':
@@ -77,16 +81,16 @@ switch (cmd) {
   case 'grants': {
     const items = listGrants();
     if (!items.length) console.log('No spend grants.');
-    for (const g of items) console.log(`${g.id}  ${g.status.padEnd(8)} ${g.counterparty}${g.status === 'unscoped' ? ' (pre-0.7.1 swap grant: covers nothing)' : ''}  $${g.remainingUsd} of $${g.maxUsdTotal} left${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''}  expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC`);
+    for (const g of items) console.log(`${g.id}  ${g.status.padEnd(8)} ${g.agentId ? `[${g.agentId}] ` : ''}${g.counterparty}${g.status === 'unscoped' ? ' (pre-0.7.1 swap grant: covers nothing)' : ''}  $${g.remainingUsd} of $${g.maxUsdTotal} left${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''}  expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC`);
     break;
   }
   case 'grant': {
     // owner-only: the agent has no tool that creates or extends a grant
-    const [who, usd, hours] = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--per-tx');
-    if (!who || !usd || !hours) { console.error(`usage: leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>]   (counterparty: merchant host, 0x address or kyberswap:<chain>:<sellTokenAddress>; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h)`); process.exit(1); }
+    const [who, usd, hours] = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--per-tx' && all[i - 1] !== '--agent');
+    if (!who || !usd || !hours) { console.error(`usage: leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>]   (counterparty: merchant host, 0x address or kyberswap:<chain>:<sellTokenAddress>; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h)`); process.exit(1); }
     try {
-      const g = createGrant({ counterparty: who, maxUsdTotal: usd, hours, maxUsdPerTx: opt('per-tx'), createdVia: 'cli', signer: await ownerSigner() });
-      console.log(`${g.id} granted: up to $${g.maxUsdTotal} to ${g.counterparty}${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''} until ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC`);
+      const g = createGrant({ counterparty: who, maxUsdTotal: usd, hours, maxUsdPerTx: opt('per-tx'), agent: opt('agent'), createdVia: 'cli', signer: await ownerSigner() });
+      console.log(`${g.id} granted: up to $${g.maxUsdTotal} to ${g.counterparty}${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''} until ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC${g.agentId ? ` for agent ${g.agentId}` : ''}`);
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
@@ -121,7 +125,7 @@ switch (cmd) {
         const merchants = opts('merchant');
         const tplMerchants = template ? sessionTemplates().find((t) => t.name === template.toLowerCase())?.merchants.length : 0;
         if (template ? !merchants.length && !tplMerchants : !merchants.length || !opt('budget') || !opt('per-payment') || !opt('hours')) throw new Error(usage());
-        const s = createSession({ merchants: merchants.length ? merchants : undefined, budgetUsd: opt('budget'), perPaymentUsd: opt('per-payment'), hours: opt('hours'), maxPayments: opt('max-payments'), template, createdVia: 'cli', signer: await ownerSigner() });
+        const s = createSession({ merchants: merchants.length ? merchants : undefined, budgetUsd: opt('budget'), perPaymentUsd: opt('per-payment'), hours: opt('hours'), maxPayments: opt('max-payments'), template, agent: opt('agent'), createdVia: 'cli', signer: await ownerSigner() });
         console.log(`${s.id} started: x402 payments to ${s.merchants.join(', ')}, up to $${s.maxUsdTotal} in total, max $${s.maxUsdPerPayment} per payment${s.maxPayments != null ? `, at most ${s.maxPayments} payments` : ''}, until ${when(s.expiresAt)}${s.signed_via ? ` (signed: ${s.signed_via})` : ''}`);
       } else throw new Error(usage());
     } catch (e) { console.error(e.message); process.exit(1); }
@@ -148,6 +152,41 @@ switch (cmd) {
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
+  case 'agents': {
+    // owner-only: the agents have no tool that adds, rotates or disables an agent. With an owner key, add, rotate
+    // and disable sign the registry entry with it (passphrase from a terminal, like approve).
+    const sub = argv[1] || 'list';
+    const money = (v) => `$${Number(v).toFixed(2)}`;
+    const show = (a) => `${a.id.padEnd(16)} ${String(a.status).padEnd(9)} ${a.name !== a.id ? `"${a.name}" ` : ''}${a.profile} (${a.tools.length} tools)  daily ${money(a.limits.dailyLimitUsd)}  per-tx ${money(a.limits.perTxLimitUsd)}  hard cap ${money(a.limits.hardCapUsd)}  ${a.limits.maxTxPerHour} tx/h  chains ${a.chains.join(',') || 'none'}${a.limits.allowlist ? `  allowlist ${a.limits.allowlist.join(',') || '(empty)'}` : ''}`;
+    try {
+      if (sub === 'list') {
+        const src = registrySource();
+        if (!src.kind) console.log(`Multi-agent mode is off (single agent). Add one with "leeway-mcp agents add <id>", then set LEEWAY_AGENTS_FILE=${DEFAULT_AGENTS_FILE} in the server env.`);
+        for (const e of registryErrors()) console.error(`registry error: ${e}`);
+        const items = src.kind ? listAgents() : [];
+        if (src.kind && !items.length) console.log('No agents registered.');
+        for (const a of items) console.log(show(a) + (a.refusedBecause ? `  (refused: ${a.refusedBecause})` : ''));
+      } else if (sub === 'add') {
+        const id = argv[2] && !argv[2].startsWith('--') ? argv[2] : null;
+        if (!id) throw new Error('usage: leeway-mcp agents add <id> [--name "Research bot"] [--profile readonly|payments|full | --tools a,b] [--daily USD] [--per-tx USD] [--hard-cap USD] [--max-tx-per-hour N] [--max-micro-per-hour N] [--allowlist host1,host2] [--chains base-sepolia]');
+        const signer = await ownerSigner();
+        const r = addAgent(id, { name: opt('name'), profile: opt('profile'), tools: opt('tools'), daily: opt('daily'), perTx: opt('per-tx'), hardCap: opt('hard-cap'), maxTxPerHour: opt('max-tx-per-hour'), maxMicroPerHour: opt('max-micro-per-hour'), allowlist: opt('allowlist'), chains: opt('chains') }, { signer });
+        console.log(`Agent ${r.agent.id} added to ${r.file}. Its token (shown ONCE, only its SHA-256 is stored):\n\n  ${r.token}\n`);
+        console.log(`Effective settings (clamped by the global limits): ${r.agent.profile}, ${r.agent.tools.length} tools, daily ${money(r.agent.limits.dailyLimitUsd)}, per-tx ${money(r.agent.limits.perTxLimitUsd)}, hard cap ${money(r.agent.limits.hardCapUsd)}`);
+        console.log(`HTTP: the agent sends "Authorization: Bearer <token>". stdio: run the server with LEEWAY_AGENT_ID=${r.agent.id}.`);
+        if (!registrySource().kind) console.log(`Turn multi-agent mode on: set LEEWAY_AGENTS_FILE=${r.file} in the server env (env only, never config.env).`);
+      } else if (sub === 'rotate') {
+        if (!argv[2]) throw new Error('usage: leeway-mcp agents rotate <id>');
+        const r = rotateAgent(argv[2], { signer: await ownerSigner() });
+        console.log(`Agent ${r.agent.id}: new token (shown ONCE; the old one is revoked now):\n\n  ${r.token}\n`);
+      } else if (sub === 'disable') {
+        if (!argv[2]) throw new Error('usage: leeway-mcp agents disable <id>');
+        const r = disableAgent(argv[2], { signer: await ownerSigner() });
+        console.log(`Agent ${r.agent.id} disabled: its token is refused from now on (recorded in the ledger).`);
+      } else throw new Error('usage: leeway-mcp agents add <id> [options] | list | rotate <id> | disable <id>');
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
   case 'init': {
     const { wizardMain } = await import('./init.js');
     process.exitCode = await wizardMain();
@@ -155,23 +194,27 @@ switch (cmd) {
   }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | session start|list|end <id>|templates | owner-key init|show | doctor]');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates | agents add|list|rotate|disable | owner-key init|show | doctor]');
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>');
     break;
   case 'http':
     await serveHttp();
     break;
   default: {
-    const server = createServer();
+    // multi-agent mode: this stdio process is one registered agent (LEEWAY_AGENT_ID), with its own tools and limits
+    let agent;
+    try { agent = stdioAgent(); } catch (e) { console.error(`[leeway-mcp] refusing to start: ${e.message}`); process.exit(1); }
+    const server = createServer({ agent });
     await server.connect(new StdioServerTransport());
     startTelegramPolling();
-    banner('stdio');
+    banner('stdio', agent);
   }
 }
 
-function banner(mode) {
+function banner(mode, agent = null) {
   const a = loadAccount();
-  log(`v${VERSION} ready over ${mode} · wallet ${a ? a.address : 'none (read-only)'} · execution ${execution.enabled && a ? execution.chains.join(', ') : 'off'} · approvals ${telegramEnabled ? 'telegram + cli' : 'cli'}${ownerKeyConfigured() ? ' · owner key on' : ''} · tools ${activeTools.profile} (${activeTools.tools.length})`);
+  const tools = agent?.bindId ? `agent ${agent.id} · tools ${agent.profile} (${agent.tools.length})` : agentsEnabled() ? `multi-agent (${listAgents().filter((x) => x.status === 'active').length} active agents)` : `tools ${activeTools.profile} (${activeTools.tools.length})`;
+  log(`v${VERSION} ready over ${mode} · wallet ${a ? a.address : 'none (read-only)'} · execution ${execution.enabled && a ? execution.chains.join(', ') : 'off'} · approvals ${telegramEnabled ? 'telegram + cli' : 'cli'}${ownerKeyConfigured() ? ' · owner key on' : ''} · ${tools}`);
   if (!ownerKeyConfigured()) log('warning: no owner key. Any process running as this OS user (an agent with a shell, for example) can approve through the CLI, the admin endpoint or the approvals file. Run `leeway-mcp owner-key init`, and run the server as a separate OS user.');
 }
 
@@ -180,8 +223,14 @@ async function serveHttp() {
   const host = opt('host', process.env.LEEWAY_HTTP_HOST || '127.0.0.1');
   const agentToken = process.env.LEEWAY_HTTP_TOKEN;
   const adminToken = process.env.LEEWAY_ADMIN_TOKEN;
-  if (!agentToken || agentToken.length < 16) { log('refusing to start: set LEEWAY_HTTP_TOKEN (16+ chars) for agent access'); process.exit(1); }
-  if (adminToken && adminToken === agentToken) { log('refusing to start: LEEWAY_ADMIN_TOKEN must differ from LEEWAY_HTTP_TOKEN, or the agent could approve its own spends'); process.exit(1); }
+  // multi-agent mode: every request authenticates as one registered agent; the single shared token is refused, so
+  // no request can act without an identity of its own
+  const multi = agentsEnabled();
+  if (multi) {
+    if (agentToken) { log('refusing to start: multi-agent mode (LEEWAY_AGENTS / LEEWAY_AGENTS_FILE) uses one token per agent; unset LEEWAY_HTTP_TOKEN'); process.exit(1); }
+    if (adminToken && tokenIsAgentToken(adminToken)) { log('refusing to start: LEEWAY_ADMIN_TOKEN is also an agent token, so that agent could approve its own spends'); process.exit(1); }
+  } else if (!agentToken || agentToken.length < 16) { log('refusing to start: set LEEWAY_HTTP_TOKEN (16+ chars) for agent access'); process.exit(1); }
+  if (adminToken && agentToken && adminToken === agentToken) { log('refusing to start: LEEWAY_ADMIN_TOKEN must differ from LEEWAY_HTTP_TOKEN, or the agent could approve its own spends'); process.exit(1); }
   if (adminToken && adminToken.length < 16) { log('refusing to start: LEEWAY_ADMIN_TOKEN is shorter than 16 characters; use a long random token (openssl rand -hex 24) or unset it'); process.exit(1); }
 
   const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -217,10 +266,14 @@ async function serveHttp() {
       if (url.pathname === '/dashboard' || url.pathname === '/dashboard/data') return await serveDashboard(req, res, url, adminToken, VERSION);
 
       if (url.pathname === '/mcp') {
-        if (!same(bearer(req), agentToken)) return send(res, 401, { jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized' }, id: null });
+        // multi-agent mode: the bearer token decides which agent this request is (constant-time, agents.js)
+        let agent = null;
+        if (multi) { const r = authenticate(bearer(req)); if (r.ok) agent = r.agent; }
+        else if (same(bearer(req), agentToken)) agent = singleAgent();
+        if (!agent) return send(res, 401, { jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized' }, id: null });
         if (req.method !== 'POST') return send(res, 405, { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed: stateless server, use POST' }, id: null });
         const payload = await body(req);
-        const server = createServer();
+        const server = createServer({ agent });
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
         res.on('close', () => { transport.close(); server.close(); });
         await server.connect(transport);

@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, ledgerRewind, policy } from './policy.js';
+import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, agentBudget } from './policy.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { executeTx, executeSwap, payX402, quoteX402, accountRefusal } from './execute.js';
@@ -12,9 +12,22 @@ import { contractCallCheck } from './contracts.js';
 import { telegramEnabled } from './telegram.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
 import { activeTools } from './profiles.js';
+import { getAgent } from './agents.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide
 export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck };
+
+/**
+ * The execution context of one agent (agents.js): every policy evaluation is made for that agent (its own budget,
+ * velocity, allowlist, grants and sessions, plus the treasury limits), and execute.js labels its ledger entries,
+ * binds its approvals and checks its chains with ctx.agent. agent.bindId is null in single-agent mode (then the id,
+ * LEEWAY_AGENT_ID, only labels ledger entries).
+ */
+export function contextFor(agent) {
+  if (!agent) return ctx;
+  const bind = agent.bindId ?? null;
+  return { ...ctx, agent, evaluate: (args) => evaluate({ ...args, agent: bind }) };
+}
 
 
 const ok = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
@@ -28,14 +41,21 @@ const READ = { readOnlyHint: true, openWorldHint: true };
 const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether', tao: 'bittensor', fet: 'fetch-ai', render: 'render-token', near: 'near', virtual: 'virtual-protocol', avax: 'avalanche-2', pol: 'polygon-ecosystem-token', arb: 'arbitrum', op: 'optimism', link: 'chainlink', doge: 'dogecoin' };
 
 /**
- * @param {{tools?: string[]}} [opts] tool names to expose (default: the active profile, profiles.js).
- *   A tool outside the set is never registered, so the client cannot list or call it.
+ * @param {{tools?: string[], agent?: object}} [opts] tool names to expose (default: the agent's tools, else the active
+ *   profile, profiles.js). A tool outside the set is never registered, so the client cannot list or call it.
+ *   `agent` (agents.js): the agent this server answers for; every tool then works for that agent only.
  */
-export function createServer({ tools = activeTools.tools } = {}) {
+export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools } = {}) {
   const server = new McpServer({ name: 'leeway-mcp', version: '0.7.4' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
-  server.registerTool = (name, ...rest) => (visible.has(name) ? register(name, ...rest) : undefined);
+  const ctx = contextFor(agent);
+  const bind = agent?.bindId ?? null;
+  // multi-agent mode: views are scoped to this agent (its grants, sessions, approvals, spend), and every call checks
+  // that the agent is still active, so disabling it or rotating its token stops a long-lived stdio session too
+  const mine = bind ? { agent: bind } : {};
+  const alive = (cb) => (bind ? async (...args) => (getAgent(bind) ? cb(...args) : fail(`agent ${bind} is no longer active (disabled, token rotated, or the registry or ledger needs the owner's attention)`)) : cb);
+  server.registerTool = (name, config, cb) => (visible.has(name) ? register(name, config, alive(cb)) : undefined);
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
     title: 'Get token prices',
@@ -180,7 +200,7 @@ export function createServer({ tools = activeTools.tools } = {}) {
         flagged = flags.length > 0;
       } catch { reputationUnavailable = true; } // reputation service down: unknown, so a human decides
     }
-    return { ...evaluate({ valueUsd: value_usd, recipient, merchant, flagged, reputationUnavailable }), recipient_flags: flags, ...(recipient && { reputation: reputationUnavailable ? 'unavailable' : 'checked' }) };
+    return { ...ctx.evaluate({ valueUsd: value_usd, recipient, merchant, flagged, reputationUnavailable }), recipient_flags: flags, ...(recipient && { reputation: reputationUnavailable ? 'unavailable' : 'checked' }) };
   }));
 
   server.registerTool('x402_quote', {
@@ -195,14 +215,21 @@ export function createServer({ tools = activeTools.tools } = {}) {
     description: 'What the agent has spent today, the remaining budget, per-counterparty totals, transactions in the last hour, per-day totals for recent days, active spend grants, active x402 budget sessions (budget used and left, payments, expiry) and the active policy limits.',
     inputSchema: { days: z.number().int().min(1).max(30).default(1).describe('How many UTC days of per-day totals to include (today counts as 1)') },
     annotations: { readOnlyHint: true },
-  }, safe(({ days }) => report({ days })));
+  }, safe(({ days }) => report({ days, ...mine })));
+
+  server.registerTool('my_budget', {
+    title: 'My remaining budget',
+    description: 'What this agent may still spend: its own daily limit, spent today and remaining, per-transaction limit, hard cap and hourly velocity (transactions and micro-payments), plus the shared treasury (global) budget it also counts against. effectiveRemainingUsd is the smaller of the two. In multi-agent mode each agent sees only its own budget; in single-agent mode these are the global limits. Read-only.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, safe(() => agentBudget(bind)));
 
   server.registerTool('list_grants', {
     title: 'Spend grants',
     description: 'Spend grants the owner created: time-boxed pre-approvals of up to $X to one counterparty (a merchant host or 0x address), or for swaps to selling one token on one chain (counterparty kyberswap:<chain>:<sellTokenAddress>; each grant has a scope field). Lists active grants and those that expired, ran out or were revoked in the last 24 hours, with spent and remaining USD and expiry; pre-0.7.2 swap grants for plain "kyberswap" show status unscoped and cover nothing. A matching spend inside an active grant passes without a new approval; grants never override a deny and never cover tokenized-stock buys. Read-only: only the owner can create or revoke grants (Telegram or CLI).',
     inputSchema: {},
     annotations: { readOnlyHint: true },
-  }, safe(() => ({ grants: listGrants(), limits: { maxHours: policy.grantMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd) } })));
+  }, safe(() => ({ grants: listGrants(mine), limits: { maxHours: policy.grantMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd) } })));
 
   server.registerTool('list_sessions', {
     title: 'x402 budget sessions',
@@ -212,7 +239,7 @@ export function createServer({ tools = activeTools.tools } = {}) {
   }, safe(() => {
     // a ledger that went backwards (truncated or rebuilt) stops every session; say so instead of looking normal
     const rw = ledgerRewind();
-    return { sessions: listSessions(), templates: sessionTemplates(), limits: { maxHours: policy.sessionMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd), dailyCapUsd: policy.sessionDailyCapUsd }, ledger: rw.rewound ? { rewound: true, detail: rw.detail, note: 'no session covers anything until the owner checks the ledger and restarts the server' } : { rewound: false } };
+    return { sessions: listSessions(mine), templates: sessionTemplates(), limits: { maxHours: policy.sessionMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd), dailyCapUsd: policy.sessionDailyCapUsd }, ledger: rw.rewound ? { rewound: true, detail: rw.detail, note: 'no session covers anything until the owner checks the ledger and restarts the server' } : { rewound: false } };
   }));
 
   server.registerTool('verify_ledger', {
@@ -225,9 +252,15 @@ export function createServer({ tools = activeTools.tools } = {}) {
   /* ---------------- resources ---------------- */
   server.registerResource('policy', 'leeway://policy', { title: 'Active spending policy', mimeType: 'application/json' },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(policy, null, 2) }] }));
+  // the calling agent's remaining budget (the my_budget tool as a resource)
+  server.registerResource('my-budget', 'leeway://my-budget', { title: 'My remaining budget', mimeType: 'application/json' },
+    async (uri) => {
+      if (bind && !getAgent(bind)) throw new Error(`agent ${bind} is no longer active`);
+      return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(agentBudget(bind), null, 2) }] };
+    });
 
-  registerEquityTools(server);
-  registerExecutionTools(server);
+  registerEquityTools(server, ctx);
+  registerExecutionTools(server, ctx, mine);
   return server;
 }
 
@@ -240,7 +273,7 @@ const Decimal = z.string().regex(/^\d+(\.\d+)?$/, 'must be a decimal number');
 /* ---------------- Equity Rails (phase 4, read-only) ---------------- */
 const Ticker = z.string().regex(TICKER_RE, 'must be a stock ticker, e.g. "TSLA"').describe('US stock or ETF ticker, e.g. TSLA, AAPL, NVDA, SPY');
 
-function registerEquityTools(server) {
+function registerEquityTools(server, ctx) {
   server.registerTool('get_equity_quote', {
     title: 'Stock quote + tokenized versions',
     description: 'Reference exchange price for a US stock or ETF (Yahoo Finance, Nasdaq fallback) with previous close, change and market session, plus the on-chain price and premium of each verified tokenized version (xStocks, Ondo Global Markets, Robinhood Chain stock tokens) with contract addresses. Robinhood tokens are priced from their Chainlink feed read on-chain and compared after uiMultiplier (shares per token); each comes with its status (ok, PAUSED, NO_PRICE for a stale feed, UNVERIFIED) and issuer caveats. A tokenized share is not the stock: it has its own issuer rules.',
@@ -278,7 +311,7 @@ function registerEquityTools(server) {
   }, safe(async ({ ticker, value_usd, token, chain }) => equityGuard({ ticker, token, valueUsd: value_usd, chain, owner: chain && loadAccount() ? await agentAddress(chain).catch(() => null) : null, rpc: data.rpc })));
 }
 
-function registerExecutionTools(server) {
+function registerExecutionTools(server, ctx, mine = {}) {
   server.registerTool('wallet_info', {
     title: 'Agent wallet',
     description: 'The agent wallet address, where it is allowed to execute, its native balance there, and whether Telegram approvals are configured. Never returns key material.',
@@ -368,14 +401,14 @@ function registerExecutionTools(server) {
     description: 'Status of an approval request: pending, approved, denied or expired. Agents cannot approve; only the owner can (Telegram, CLI or admin endpoint).',
     inputSchema: { approval_id: z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/) },
     annotations: { readOnlyHint: true },
-  }, safe(({ approval_id }) => getApproval(approval_id) ?? { error: `no approval with id ${approval_id}` }));
+  }, safe(({ approval_id }) => getApproval(approval_id, mine) ?? { error: `no approval with id ${approval_id}` }));
 
   server.registerTool('list_approvals', {
     title: 'Recent approvals',
     description: 'The 20 most recent approval requests and their status.',
     inputSchema: {},
     annotations: { readOnlyHint: true },
-  }, safe(() => listApprovals()));
+  }, safe(() => listApprovals(mine)));
 }
 
 function round(v, d = 2) { return v == null || Number.isNaN(v) ? null : Math.round(v * 10 ** d) / 10 ** d; }

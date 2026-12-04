@@ -14,6 +14,7 @@ import { configErrors } from './config.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
 import { loaded as configLoaded } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
+import { agentsEnabled, listAgents, registryErrors, registrySource } from './agents.js';
 
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 // A token shorter than 16 characters is masked entirely: four characters of a short secret are too much of it.
@@ -99,6 +100,19 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else {
     const writes = tp.tools.filter((t) => ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance'].includes(t));
     ok('tool profile', `${tp.profile} (${tp.source}) · ${tp.tools.length} tools · ${writes.length ? `can sign: ${writes.join(', ')}` : 'read-only: no tool can sign'}`);
+  }
+  // multi-agent mode (agents.js)
+  if (env === process.env && agentsEnabled()) {
+    const src = registrySource();
+    const errs = registryErrors();
+    if (errs.length) bad('agents', `${src.kind === 'file' ? src.file : 'LEEWAY_AGENTS'}: ${errs[0]}`, 'fix the registry: no agent authenticates until then');
+    else {
+      const all = listAgents();
+      const act = all.filter((a) => a.status === 'active');
+      const off = all.filter((a) => a.status !== 'active');
+      (act.length ? ok : warn)('agents', `multi-agent · ${src.kind === 'file' ? src.file : 'inline LEEWAY_AGENTS'} · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id} (${a.profile}, $${a.limits.dailyLimitUsd}/day)`).join(', ')}` : ''}${off.length ? ` · not active: ${off.map((a) => `${a.id} (${a.status}${a.refusedBecause ? `: ${a.refusedBecause}` : ''})`).join(', ')}` : ''}`, act.length ? undefined : 'add one with `leeway-mcp agents add <id>`');
+      if (!ownerKeyConfigured()) warn('agents', 'registry entries are not signed (no owner key): any process running as this OS user can add or widen an agent', 'run `leeway-mcp owner-key init`, then re-add the agents');
+    }
   }
 
   // policy
@@ -274,8 +288,19 @@ async function dashboardData(version) {
     policy: { requireApproval: p.requireApproval, allowlist: p.allowlist.length, denylist: p.denylist.length },
     grants: typeof ledger.listGrants === 'function' ? await ledger.listGrants() : null,
     // x402 budget sessions: active ones plus those that ended, expired or ran out in the last 24 h
+    // multi-agent mode: per-agent spend today and over 7 days, and each agent's last actions
+    agents: agentsEnabled() ? agentRows() : null,
     sessions: typeof ledger.listSessions === 'function' ? ledger.listSessions().map(({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt, template, createdVia }) => ({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt: endedAt ?? null, template: template ?? null, createdVia })) : null,
   };
+}
+
+function agentRows() {
+  const act = ledger.agentActivity({ days: 7, last: 5 });
+  const empty = { todayUsd: 0, periodUsd: 0, todayTx: 0, periodTx: 0, last: [] };
+  const rows = listAgents().map((a) => ({ id: a.id, name: a.name, status: a.status, profile: a.profile, tools: a.tools.length, dailyLimitUsd: a.limits.dailyLimitUsd, perTxLimitUsd: a.limits.perTxLimitUsd, ...(act.get(a.id) ?? empty) }));
+  // spends recorded without an agent (before multi-agent mode) or by an id no longer registered
+  for (const [id, v] of act) if (!rows.some((r) => r.id === id)) rows.push({ id: id ?? '(none)', name: id == null ? 'no agent' : id, status: id == null ? 'unassigned' : 'unregistered', profile: null, tools: null, dailyLimitUsd: null, perTxLimitUsd: null, ...v });
+  return rows;
 }
 
 /** Handles GET /dashboard and GET /dashboard/data. Disabled (404) without an owner token. */
@@ -367,7 +392,12 @@ function ago(iso){var m=Math.round((Date.parse(iso)-Date.now())/60000);return m>
 function short(a){a=String(a||'');return a.length>24?a.slice(0,10)+'…'+a.slice(-6):a}
 function approvals(rows,expiry){if(!rows.length)return '<div class="empty">none</div>';
 return '<div class="tw"><table><thead><tr><th>id</th><th>status</th><th>amount</th><th>counterparty</th><th class="hide-sm">what</th><th>'+(expiry?'expires':'decided')+'</th></tr></thead><tbody>'+rows.map(function(a){
-return '<tr><td class="mono">'+esc(a.id)+'</td><td><span class="st '+esc(a.status)+'">'+esc(a.status)+'</span>'+(a.used?' <span class="muted">used</span>':'')+'</td><td class="num">'+(a.value_usd==null?'?':usd(a.value_usd))+'</td><td class="mono">'+esc(short(a.counterparty||'–'))+'</td><td class="hide-sm muted">'+esc(a.summary)+'</td><td class="num">'+esc(expiry?ago(a.expires_at):(a.decided_by||'–'))+'</td></tr>'}).join('')+'</tbody></table></div>'}
+return '<tr><td class="mono">'+esc(a.id)+'</td><td><span class="st '+esc(a.status)+'">'+esc(a.status)+'</span>'+(a.used?' <span class="muted">used</span>':'')+'</td><td class="num">'+(a.value_usd==null?'?':usd(a.value_usd))+'</td><td class="mono">'+esc(short(a.counterparty||'–'))+'</td><td class="hide-sm muted">'+(a.agent_id?'<b>'+esc(a.agent_name||a.agent_id)+'</b>: ':'')+esc(a.summary)+'</td><td class="num">'+esc(expiry?ago(a.expires_at):(a.decided_by||'–'))+'</td></tr>'}).join('')+'</tbody></table></div>'}
+function agents(rows,treasury){if(!rows.length)return '<div class="empty">no agents registered</div>';
+return '<div class="tw"><table><thead><tr><th>agent</th><th>status</th><th>today</th><th class="num">7 days</th><th class="hide-sm">last actions</th></tr></thead><tbody>'+rows.map(function(a){
+var lim=a.dailyLimitUsd!=null?a.dailyLimitUsd:treasury;
+var last=(a.last||[]).map(function(e){return '<div><span class="mono">'+esc(ago(e.at))+'</span> '+esc(usd(e.valueUsd))+' · '+esc(short(e.counterparty||'–'))+'</div>'}).join('')||'<span class="empty">none</span>';
+return '<tr><td><b>'+esc(a.name)+'</b><div class="mono dim">'+esc(a.id)+(a.profile?' · '+esc(a.profile)+' ('+esc(a.tools)+')':'')+'</div></td><td><span class="st '+(a.status==='active'?'approved':a.status==='unassigned'||a.status==='unregistered'?'pending':'denied')+'">'+esc(a.status)+'</span></td><td style="min-width:120px">'+meter(a.todayTx+' spends',num(a.todayUsd),lim,usd)+'</td><td class="num">'+esc(usd(a.periodUsd))+'<div class="dim">'+esc(a.periodTx)+' spends</div></td><td class="hide-sm muted">'+last+'</td></tr>'}).join('')+'</tbody></table></div>'}
 function hist(h,limit){var W=300,H=110,n=h.length,bw=W/n,max=Math.max(limit||0,Math.max.apply(null,h.map(function(d){return num(d.spentUsd)})))||1;
 var s='<svg class="hist" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" role="img" aria-label="Spend per day, last '+n+' days">';
 h.forEach(function(d,i){var v=num(d.spentUsd),bh=v>0?Math.max(2,v/max*(H-4)):2;s+='<rect class="hb'+(v>0?'':' zero')+'" x="'+(i*bw+bw*.15).toFixed(2)+'" y="'+(H-bh).toFixed(2)+'" width="'+(bw*.7).toFixed(2)+'" height="'+bh.toFixed(2)+'"><title>'+esc(d.day+': '+usd(v)+' · '+d.transactions+' spends')+'</title></rect>'});
@@ -382,6 +412,7 @@ out+=card('Spend · last '+d.history.length+' days',hist(d.history,T.limitUsd),'
 out+=card('Counterparties · today',d.counterparties.length?d.counterparties.map(function(c){return meter(short(c.counterparty),c.spentUsd,c.limitUsd,usd)}).join(''):'<div class="empty">no spends today, no budgets set</div>');
 if(d.grants){out+=card('Spend grants',d.grants.length?d.grants.map(function(g){var max=g.maxUsdTotal!=null?g.maxUsdTotal:(g.maxUsd!=null?g.maxUsd:g.limitUsd);var ex=g.expiresAt||g.expires_at;return meter(short(g.counterparty||g.scope||g.id),g.spentUsd!=null?g.spentUsd:(g.usedUsd||0),max,usd)+'<div class="empty">'+esc(g.id||'')+(ex?' · expires '+esc(ago(ex)):'')+'</div>'}).join(''):'<div class="empty">no active grants</div>')}
 if(d.sessions){out+=card('Budget sessions · x402',d.sessions.length?d.sessions.map(function(x){var left=x.status==='active'?(x.paymentsLeft!=null?' · '+x.paymentsLeft+' payments left':' · '+x.payments+' payments')+' · expires '+esc(ago(x.expiresAt)):' · '+esc(x.status);return meter((x.merchants||[]).join(', '),x.spentUsd,x.maxUsdTotal,usd)+'<div class="empty">'+esc(x.id)+' · max '+esc(usd(x.maxUsdPerPayment))+'/payment · '+esc(usd(x.remainingUsd))+' left'+left+'</div>'}).join(''):'<div class="empty">no budget sessions</div>')}
+if(d.agents){out+=card('Agents · today and last 7 days',agents(d.agents,T.limitUsd),'wide')}
 out+=card('Pending approvals',approvals(d.approvals.pending,true),'wide');
 out+=card('Recent approvals',approvals(d.approvals.recent,false),'wide');
 document.getElementById('app').innerHTML=out}
