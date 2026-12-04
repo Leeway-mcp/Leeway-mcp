@@ -15,7 +15,8 @@
 //   leeway-mcp session list | end <id> | templates     x402 budget sessions
 //   leeway-mcp radar [--days 7] [--json]   spend radar: analytics and anomaly alerts from the verified ledger
 //   leeway-mcp intent list | show <id> | approve <id> | deny <id> | end <id>     intent mandates (agent proposes, owner decides)
-//   leeway-mcp doctor                check config, RPC, approval channel and ledger (exit 1 on a problem)
+//   leeway-mcp doctor [--health [--probe <loopback url>]]   check config, RPC, approval channel and ledger (exit 1 on a
+//                                    problem); --health: offline checks + this server's /health (Docker HEALTHCHECK)
 //   leeway-mcp owner-key init|show   owner approval key: approvals and grants must then be signed with it
 //   leeway-mcp decision-secret init|show   secret that signs decision links (Slack, Discord, email)
 //   leeway-mcp decisions [--port 3334] [--host 127.0.0.1]   serve decision links only (/decide)
@@ -203,7 +204,7 @@ switch (cmd) {
   }
   case 'doctor': {
     // exitCode, not exit(): a hard exit while fetch sockets close can abort on Windows
-    process.exitCode = await doctor({ host: opt('host'), port: opt('port'), version: VERSION });
+    process.exitCode = await doctor({ host: opt('host'), port: opt('port'), version: VERSION, health: argv.includes('--health'), probe: opt('probe') });
     break;
   }
   case 'owner-key': {
@@ -294,7 +295,7 @@ switch (cmd) {
   }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | doctor | onchain-limits <command>]');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | doctor [--health] | onchain-limits <command>]');
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict). Approval channels (Slack, Discord, email, webhook) and decision links: environment only (docs/APPROVAL_CHANNELS.md)');
     break;
   case 'http':

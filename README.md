@@ -161,6 +161,20 @@ LEEWAY_HTTP_TOKEN=<agent token, 16+ chars> LEEWAY_ADMIN_TOKEN=<owner token> \
 ```
 </details>
 
+<details>
+<summary><b>Docker</b> · isolated from the agent (unreleased: build from this checkout)</summary>
+
+```bash
+cd deploy/docker
+cp leeway.env.example leeway.env && chmod 600 leeway.env   # tokens, limits, owner public key
+docker compose build && docker compose up -d leeway       # HTTP on 127.0.0.1:3333, read-only, non-root
+docker compose run --rm leeway init-wallet
+docker compose --profile firewall up -d firewall            # optional: Leeway Firewall on 127.0.0.1:8545
+```
+
+Node.js 24 on Alpine pinned by digest, no package manager at run time, non-root (UID 65532), read-only root filesystem, all state in the `/data` volume, no secret in the image, health checked by `leeway-mcp doctor --health`. Stdio clients can start it with `docker run -i --rm`. No image is published on GHCR yet. Setup, client config and what it does not protect against: [docs/ISOLATION.md](docs/ISOLATION.md).
+</details>
+
 On npm: `npx -y leeway-mcp` ([npmjs.com/package/leeway-mcp](https://www.npmjs.com/package/leeway-mcp)).
 
 **Let the agent spend (testnet first):**
@@ -383,6 +397,7 @@ Integration snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, error 
 - **Simulation before signature.** Unlimited approvals to wallets, `setApprovalForAll`, flagged counterparties and reverting transactions are blocked before signing. Any token allowance or NFT approval the agent would grant (ERC-20 `approve` / `increaseAllowance`, Permit2, ERC-721) needs a human whatever its size; only the exact approve step of a swap is exempt. Unpriced value fails closed to `needs_approval`.
 - **Approvals cannot be forged or replayed.** Bound to a hash of the exact parameters, single use; a request expires after 15 minutes and an approved one must be used within 15 minutes of the decision. The agent has no tool that approves. Over HTTP, the owner token must differ from the agent token.
 - **Owner key.** `leeway-mcp owner-key init` creates a passphrase-protected Ed25519 key. With it, approvals and grants count only when signed on a terminal with the passphrase or pressed in the Telegram owner chat, so an agent that can run the CLI or edit files as the same OS user cannot approve itself. It still could change the server's config: run the server as a separate OS user or in a container (see the [threat model](docs/THREAT_MODEL.md)).
+- **Isolation from the agent.** Limits hold against anything that talks to Leeway through MCP, not against a program running as the same OS user. Run the server where the agent's user cannot reach it: the Docker image (non-root, read-only root filesystem, state only in `/data`, the agent container gets only the agent token; unreleased), a dedicated user with the hardened systemd units, or another machine. Docker isolates only if the agent cannot use Docker. `doctor` reports the isolation signals it can detect. Guide: [docs/ISOLATION.md](docs/ISOLATION.md).
 - **Grants are owner-only.** Spend grants are created from Telegram (owner chat only) or the CLI, capped by `LEEWAY_GRANT_MAX_USD` and `LEEWAY_GRANT_MAX_HOURS`, and re-checked and reserved right before signing under the cross-process ledger lock, so two Leeway processes sharing a ledger cannot both spend the same room. The agent's only grant tool is read-only. Spends under a grant are recorded with the grant id in the hash-chained ledger.
 - **Allowance hygiene.** `list_allowances` shows the approvals the agent wallet already granted (GoPlus index checked against live `allowance()` reads) and flags the ones to revoke; `revoke_allowance` resets one to zero through the normal signing gate, never around it.
 - **Policy as code only restricts.** A `leeway.policy.json` (`LEEWAY_POLICY_FILE`, environment only) can park or refuse more, never allow more, whoever owns the file; a missing or invalid file stops the server. See [docs/POLICY.md](docs/POLICY.md).
@@ -449,6 +464,8 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_PROXY_TOKEN` / `LEEWAY_PROXY_CLIENT_TOKENS` / `LEEWAY_PROXY_ALLOWED_ORIGINS` | (empty) | Firewall client tokens: shared, and per client as `name=token,…` (16+ chars each, environment only); browser origins allowed to call it |
 | `LEEWAY_PROXY_PERSONAL_SIGN` / `LEEWAY_PROXY_TYPED_DATA` | `approve` / `approve` | Firewall: `personal_sign`, and typed data it cannot decode, need a human (`approve`) or are refused (`refuse`); a config file can only move them to `refuse` |
 | `LEEWAY_HTTP_TOKEN` / `LEEWAY_ADMIN_TOKEN` / `LEEWAY_HTTP_HOST` / `PORT` | (empty) / (empty) / `127.0.0.1` / `3333` | HTTP mode: agent token (16+ chars, required), owner token for approvals and the dashboard, bind address, port (`--host` / `--port` override) |
+
+In the Docker image, every state path points into the `/data` volume (`/data/agent-key.json`, `/data/approvals.json`, `/data/ledger.jsonl`, `/data/grants.json`, `/data/sessions.json`, `/data/intents.json`, `/data/decision-link.key`), `LEEWAY_OWNER_KEY_FILE` is `/run/leeway-owner/owner-key.json` (mounted only into the on-demand owner container) and `LEEWAY_HTTP_HOST` is `0.0.0.0` inside the container; the compose file publishes 3333 (and 8545 for the firewall) on `127.0.0.1` only. Put the rest in an env file with mode 600 that the agent cannot read or edit, not in the MCP client config. See [docs/ISOLATION.md](docs/ISOLATION.md).
 </details>
 
 ## Leeway Guard

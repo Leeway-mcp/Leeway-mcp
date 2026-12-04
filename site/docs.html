@@ -120,6 +120,7 @@
         <a href="#radar" class="sub">Spend radar</a>
         <a href="#guard">Leeway Guard (extension)</a>
         <a href="#security">Security model</a>
+        <a href="#isolation" class="sub">Isolation</a>
         <a href="#equities">Equity Rails (stocks)</a>
         <a href="#token">$LEEWAY token</a>
         <p class="docs-side__group">Project</p>
@@ -810,6 +811,7 @@ npx -y leeway-mcp doctor   <span class="c"># shows the config file, the active p
           <li>Approval channels, tokens, webhooks, the HTTP bind host, state and key paths and bundler URLs are ignored and listed by <code>doctor</code>. Only a root-owned file on Linux / macOS (server running as another user, parent directories root-owned and not group/other-writable) may widen; on Windows the file is never trusted.</li>
           <li>Plain <code>KEY=VALUE</code> lines, <code>LEEWAY_*</code> keys only. A duplicate key, a malformed line, an unclosed quote, a control character, a file over 64 KB, a symlink, or on Linux and macOS a file or directory other users can write stops the server. <code>LEEWAY_CONFIG=/path/to/file</code> uses another file, <code>LEEWAY_CONFIG=none</code> ignores it.</li>
         </ul>
+        <p>If your agent can edit files as your user, keep limits and tokens in an env file it cannot reach instead (mode 600, read by the Docker container or the systemd unit), see <a href="#isolation">Isolation</a>. In the Docker image every state path points into the <code>/data</code> volume.</p>
         <table class="params"><thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
           <tr><td><code>LEEWAY_DAILY_LIMIT_USD</code></td><td>50</td><td>Total the agent may spend per UTC day</td></tr>
           <tr><td><code>LEEWAY_PER_TX_LIMIT_USD</code></td><td>25</td><td>Above this, a human must approve</td></tr>
@@ -1284,6 +1286,19 @@ npx leeway-mcp http --port 3333
           <div><b>Blind signing</b><span>Every transaction is simulated before signing; reverts and drainer patterns are blocked outright.</span></div>
           <div><b>Third-party data</b><span>Data sources can be wrong or down. Leeway reports errors explicitly and the agent should treat "unknown" as risky.</span></div>
         </div>
+        <h3 id="isolation">Isolation</h3>
+        <p>Limits, approvals and the ledger hold against anything that talks to Leeway through MCP. They do not hold against a program running as the <em>same OS user</em> as the server: a coding agent with a shell could read the agent key, raise the limits in the config or rewrite the ledger. The owner key stops self-approval, not the rest. Run the server where the agent's user cannot reach it:</p>
+        <ul>
+          <li><b>Docker</b> <span class="fade">(unreleased: no image is published yet, build it from <code>server/Dockerfile</code> or <code>deploy/docker</code>)</span>: Node.js 24 on Alpine pinned by digest, no package manager at run time, non-root UID 65532, read-only root filesystem, all state in the <code>/data</code> volume, no secret in the image. The compose file in <code>deploy/docker/</code> drops all capabilities, sets <code>no-new-privileges</code>, limits memory and processes, publishes the ports on 127.0.0.1 only (3333: MCP, dashboard, <code>/decide</code>; 8545: the firewall, compose profile <code>firewall</code>), checks health with <code>leeway-mcp doctor --health</code>, and gives an agent container the agent token and nothing else. Desktop clients can start it over stdio with <code>docker run -i --rm</code>.</li>
+          <li><b>A separate OS user</b> with the hardened systemd units <code>deploy/systemd/leeway.service</code> and <code>leeway-firewall.service</code> (<code>ProtectSystem=strict</code>, <code>NoNewPrivileges</code>, state only in <code>/var/lib/leeway</code>), or a separate user with launchd on macOS.</li>
+          <li><b>Another machine</b>, with the agent connecting over HTTP.</li>
+        </ul>
+        <div class="code"><div class="code__bar"><em>terminal · deploy/docker</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code>cp leeway.env.example leeway.env &amp;&amp; chmod 600 leeway.env
+docker compose up -d leeway
+docker compose run --rm leeway init-wallet
+docker compose run --rm leeway doctor   <span class="c"># ✓ isolation  container: docker (/.dockerenv) · uid 65532 · root filesystem read-only</span></code></pre></div>
+        <p>The server needs only the owner's <em>public</em> key (<code>LEEWAY_OWNER_PUBKEY</code>); create the owner key where the agent does not run and approve from Telegram, which needs no shell on the server. Docker isolates only if the agent cannot use Docker, and <code>doctor</code> reports the signals it can detect, never a guarantee. Full guide with client config and residual risks: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ISOLATION.md">docs/ISOLATION.md</a>.</p>
         <div class="callout callout--warn"><b>Disclaimer</b> Leeway reduces risk but cannot remove it. Risk scores come from third-party heuristics. This is not financial advice; you are responsible for funds your agents control.</div>
       </section>
 

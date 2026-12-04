@@ -222,6 +222,10 @@ function confirmPage(req, res, token, record, decision, payload) {
   if (approving && teamModeRequested()) {
     canSubmit = false;
     fields = '<p><b>Team approvals are configured, so a link cannot approve</b> (it would bypass the quorum). Approve with each approver\'s key in a terminal. You can still deny with the Deny link.</p>';
+  } else if (needPass && !fs.existsSync(ownerKeyFile)) {
+    // only the public key is on this server (the recommended Docker layout): nothing here can sign an approval
+    canSubmit = false;
+    fields = `<p><b>The owner key file is not on this server</b>, so this page cannot sign an approval. Approve in Telegram or with <code>leeway-mcp approve ${esc(record.id)}</code> where your owner key is. You can still deny with the Deny link.</p>`;
   } else if (needPass) {
     if (passphraseTransportOk(req)) fields = '<label>Owner passphrase (signs this approval with your owner key)<input type="password" name="passphrase" autocomplete="current-password" required minlength="10"></label>';
     else {

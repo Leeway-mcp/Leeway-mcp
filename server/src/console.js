@@ -156,8 +156,39 @@ function channelChecks(env, { ok, warn, bad }) {
   return on;
 }
 
-/** Prints the checklist and resolves to the exit code: 0 when nothing is ✗, 1 otherwise. */
-export async function doctor({ env = process.env, out = console.log, host, port, version = '' } = {}) {
+/**
+ * What this process can tell about its own isolation. Signals only, never a guarantee: a container
+ * protects nothing if the agent can reach the Docker daemon, and doctor cannot see which user the
+ * agent runs as. Used by doctor; exported for tests.
+ */
+export function isolationSignals({ env = process.env, exists = fs.existsSync, read = (f) => fs.readFileSync(f, 'utf8'), access = fs.accessSync } = {}) {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  let container = null;
+  if (exists('/.dockerenv')) container = 'docker (/.dockerenv)';
+  else if (exists('/run/.containerenv')) container = 'podman (/run/.containerenv)';
+  else if (env.container) container = `${String(env.container).slice(0, 20)} ($container)`;
+  else {
+    try { const m = read('/proc/1/cgroup').match(/docker|kubepods|containerd|libpod|lxc/); if (m) container = `${m[0]} (/proc/1/cgroup)`; } catch { /* not Linux */ }
+  }
+  // EROFS is checked before permissions, so it proves a read-only root even for a non-root user
+  let rootFs = 'unknown';
+  if (container) {
+    try { access('/', fs.constants.W_OK); rootFs = 'writable'; } catch (e) { rootFs = e.code === 'EROFS' ? 'read-only' : e.code === 'EACCES' || e.code === 'EPERM' ? 'not writable by this user' : 'unknown'; }
+  }
+  const sudoUid = /^\d+$/.test(env.SUDO_UID ?? '') ? Number(env.SUDO_UID) : null;
+  const separateUser = uid != null && sudoUid != null && sudoUid !== uid ? { uid, user: env.USER || env.LOGNAME || null, from: sudoUid, fromUser: env.SUDO_USER || null } : null;
+  const dockerSocket = container ? ['/var/run/docker.sock', '/run/docker.sock'].find((f) => exists(f)) || null : null;
+  return { uid, container, rootFs, separateUser, dockerSocket };
+}
+
+/**
+ * Prints the checklist and resolves to the exit code: 0 when nothing is ✗, 1 otherwise.
+ * `health` (`leeway-mcp doctor --health`, the Docker HEALTHCHECK): the same checks without anything that leaves the
+ * machine (RPC, Telegram getMe, on-chain limits, smart account address), plus a probe of this server's own /health
+ * when it serves HTTP (LEEWAY_HTTP_TOKEN or an agent registry; `probe` names another loopback URL, e.g. the firewall's
+ * http://127.0.0.1:8545/health). Prints only the problems and the summary.
+ */
+export async function doctor({ env = process.env, out = console.log, host, port, version = '', health = false, probe = null } = {}) {
   const rows = [];
   const ok = (label, detail) => rows.push(['✓', label, detail]);
   const warn = (label, detail, fix) => rows.push(['!', label, detail, fix]);
@@ -257,7 +288,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   try { account = loadAccount(); } catch (e) { bad('wallet', e.message, 'fix LEEWAY_AGENT_KEY or the key file, or move the file away and run `leeway-mcp init-wallet`'); }
   if (account) {
     const from = account.keySource === 'env' ? 'LEEWAY_AGENT_KEY' : keyFile;
-    if (accountMode === 'smart') {
+    if (accountMode === 'smart' && health) ok('wallet', `smart · owner ${account.address} · key from ${from} (address not resolved: --health)`);
+    else if (accountMode === 'smart') {
       try { ok('wallet', `smart ${await within(agentAddress(execution.chains[0] || 'base-sepolia'), 8000)} · owner ${account.address} · key from ${from}`); }
       catch (e) { warn('wallet', `smart · owner ${account.address} · smart account address unresolved (${e.message})`, 'check RPC reachability for the first execution chain'); }
     } else ok('wallet', `eoa ${account.address} · key from ${from}`);
@@ -266,8 +298,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else ok('wallet', 'none: read-only mode');
   }
 
-  // RPC per enabled chain
-  if (execution.enabled) {
+  // RPC per enabled chain (not with --health: a health check never depends on a remote RPC)
+  if (execution.enabled && !health) {
     await Promise.all(execution.chains.map(async (c) => {
       const t = Date.now();
       try {
@@ -282,6 +314,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const tg = env.LEEWAY_TELEGRAM_BOT_TOKEN, chat = env.LEEWAY_TELEGRAM_CHAT_ID, hook = env.LEEWAY_APPROVAL_WEBHOOK;
   if (tg && !chat) bad('telegram', `bot token ${mask(tg)} set, chat id missing`, 'send your bot any message, then set LEEWAY_TELEGRAM_CHAT_ID to your chat id');
   else if (!tg && chat) bad('telegram', 'chat id set, bot token missing', 'set LEEWAY_TELEGRAM_BOT_TOKEN to the token from @BotFather');
+  else if (tg && health) ok('telegram', `→ chat ${chat} · token ${mask(tg)} (not probed: --health)`);
   else if (tg) {
     try {
       const r = await within(fetch(`https://api.telegram.org/bot${tg}/getMe`, { signal: AbortSignal.timeout(5000) }).then((x) => x.json()), 6000);
@@ -332,7 +365,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   }
 
   // on-chain limits (0.8): permission state, allowance left, reset, expiry and renewal, ledger vs chain
-  if (olOn(env)) {
+  if (olOn(env) && !health) {
     try {
       const s = await within(olSummary(env), 20000);
       const detail = s.lines.join(' · ');
@@ -349,10 +382,27 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else if (ownerKeyConfigured() && env.LEEWAY_OWNER_PUBKEY) ok('owner key', `approvals, grants and sessions must be signed (pinned by LEEWAY_OWNER_PUBKEY · ${ownerKeyFingerprint(ownerPublicKeyB64())}); the admin endpoint can only deny`);
   else if (ownerKeyConfigured()) warn('owner key', `on, but not pinned in the environment: trusted from ${ownerKeyFile}, which anything running as this OS user could replace (${ownerKeyFingerprint(ownerPublicKeyB64())})`, `set LEEWAY_OWNER_PUBKEY=${ownerPublicKeyB64()} in the MCP client config env`);
   else warn('owner key', 'NONE: any process running as this OS user (an agent with a shell) can approve its own requests through the CLI, the admin endpoint or approvals.json', 'run `leeway-mcp owner-key init` in a terminal, then set LEEWAY_OWNER_PUBKEY to the printed key');
+
+  // isolation: is the server separated from the agent's OS user? (docs/ISOLATION.md)
+  const iso = isolationSignals({ env });
+  const guide = 'see docs/ISOLATION.md';
+  if (iso.container) {
+    const who = iso.uid == null ? '' : ` · uid ${iso.uid}`;
+    if (iso.uid === 0) warn('isolation', `container: ${iso.container}${who} (root)`, `run as a non-root user (the official image uses 65532); ${guide}`);
+    else if (iso.rootFs === 'writable') warn('isolation', `container: ${iso.container}${who} · root filesystem writable`, `run with a read-only root filesystem (--read-only, compose read_only: true); ${guide}`);
+    else ok('isolation', `container: ${iso.container}${who} · root filesystem ${iso.rootFs} · isolated only if the agent cannot reach the Docker daemon`);
+    if (iso.dockerSocket) warn('docker socket', `${iso.dockerSocket} is present in this container`, 'do not mount the Docker socket into the Leeway container: it controls the host');
+  } else if (iso.separateUser) {
+    const s = iso.separateUser;
+    ok('isolation', `running as ${s.user ? `${s.user} (uid ${s.uid})` : `uid ${s.uid}`}, started via sudo by ${s.fromUser ? `${s.fromUser} (uid ${s.from})` : `uid ${s.from}`}: a separate OS user`);
+  } else {
+    warn('isolation', `no container or separate-user signal${iso.uid != null ? ` (uid ${iso.uid})` : ''}: doctor cannot tell whether the agent runs as this user`, `if an agent with a shell runs as this user, run the server in Docker or as its own OS user; ${guide}`);
+  }
   const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.sessionsFile, ledger.stateFiles.intentsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
     try { fs.accessSync(fs.existsSync(f) ? f : (f.replace(/[\\/][^\\/]*$/, '') || '.'), fs.constants.W_OK); return true; } catch { return false; }
   });
-  if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants, sessions, intent mandates, key or config file');
+  if (writable.length && (iso.container || iso.separateUser)) ok('state files', `writable by the server's own user${iso.uid != null ? ` (uid ${iso.uid})` : ''}: ${writable.join(', ')}`);
+  else if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants, sessions, intent mandates, key or config file');
 
   // HTTP transport and owner console
   const h = host || env.LEEWAY_HTTP_HOST || '127.0.0.1', prt = port || env.PORT || 3333;
@@ -361,7 +411,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (!agentT) ok('http transport', 'not configured (stdio only); set LEEWAY_HTTP_TOKEN to serve remote agents');
   else if (agentT.length < 16) bad('http transport', `agent token ${mask(agentT)} is shorter than 16 chars`, 'use a long random token: LEEWAY_HTTP_TOKEN=$(openssl rand -hex 24)');
   else ok('http transport', `${h}:${prt} · agent token ${mask(agentT)}`);
-  if (open && !ownerT) warn('http bind', `${h} is reachable from the network and no owner token is set`, 'bind to 127.0.0.1 (LEEWAY_HTTP_HOST) or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
+  if (open && !ownerT && iso.container) warn('http bind', `${h} inside the container (reachable wherever the port is published) and no owner token is set`, 'publish the port on 127.0.0.1 only (compose: "127.0.0.1:3333:3333") or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
+  else if (open && !ownerT) warn('http bind', `${h} is reachable from the network and no owner token is set`, 'bind to 127.0.0.1 (LEEWAY_HTTP_HOST) or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
   if (ownerT && agentT && ownerT === agentT) bad('owner token', 'LEEWAY_ADMIN_TOKEN equals LEEWAY_HTTP_TOKEN', 'use a different token, or the agent could approve its own spends');
   else if (!ownerT) warn('owner console', 'dashboard disabled: no owner token', 'set LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) and run `leeway-mcp http`');
   else if (ownerT.length < 16) bad('owner token', `LEEWAY_ADMIN_TOKEN ${mask(ownerT)} is shorter than 16 chars: \`leeway-mcp http\` refuses to start`, 'use a long random token: LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24)');
@@ -370,7 +421,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // Leeway Firewall (`leeway-mcp proxy`): settings from the environment, and whether one answers on its port
   const fw = proxySettings(env);
   const fwSet = Object.keys(env).some((k) => k.startsWith('LEEWAY_PROXY_') && String(env[k] ?? '').trim() !== '');
-  const fwLive = fw.port ? await probeProxy(fw.host, fw.port) : null;
+  const fwLive = fw.port && !health ? await probeProxy(fw.host, fw.port) : null;
   if (!fwSet && !fwLive) ok('firewall proxy', 'not configured · `leeway-mcp proxy --upstream <rpc-url>` puts this policy in front of any wallet or agent framework');
   else {
     // without LEEWAY_PROXY_UPSTREAM the proxy may still run with --upstream: only the other problems count here
@@ -384,13 +435,30 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (fwLive?.chain && CHAINS[fwLive.chain] && !CHAINS[fwLive.chain].testnet) warn('firewall proxy', `guards a MAINNET (${fwLive.chain}): real funds move through it`, 'prove your limits on a testnet first');
   }
 
+  // --health: this server answers on its own /health (HTTP mode or an explicit loopback probe URL)
+  if (health) {
+    const target = probe || (agentT || agentsEnabled() ? `http://127.0.0.1:${prt}/health` : null);
+    let u = null;
+    try { u = target ? new URL(target) : null; } catch { /* reported below */ }
+    if (target && (!u || u.protocol !== 'http:' || !LOOPBACK.includes(u.hostname.toLowerCase()))) bad('health', `probe ${String(target).slice(0, 80)} is not an http URL on this machine`, 'use --probe http://127.0.0.1:<port>/health');
+    else if (u) {
+      try {
+        const r = await within(fetch(u, { signal: AbortSignal.timeout(4000), redirect: 'manual' }), 5000);
+        const j = await r.json().catch(() => null);
+        if (r.status === 200 && j && j.ok !== false) ok('health', `${u.host}${u.pathname} · ${j.name ?? 'ok'}`);
+        else bad('health', `${u.host}${u.pathname} answered HTTP ${r.status}${j?.ok === false ? ' (not ready)' : ''}`, 'check the server log (docker logs / journalctl)');
+      } catch (e) { bad('health', `${u.host}${u.pathname} unreachable: ${e.message}`, 'the server is not answering: check the server log (docker logs / journalctl)'); }
+    } else ok('health', 'stdio or CLI process: nothing to probe');
+  }
+
   // print, scrubbing any secret that slipped into an error message
   const decisionSecret = (() => { try { return fs.readFileSync(env.LEEWAY_DECISION_SECRET_FILE || path.join(os.homedir(), '.leeway-mcp', 'decision-link.key'), 'utf8').trim(); } catch { return null; } })();
   const secrets = [...fw.tokens.map((t) => t.token), env.LEEWAY_PROXY_UPSTREAM, tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL,
     env.LEEWAY_SLACK_WEBHOOK_URL, env.LEEWAY_SLACK_BOT_TOKEN, env.LEEWAY_DISCORD_WEBHOOK_URL, env.LEEWAY_SMTP_PASS, decisionSecret].filter((s) => s && s.length >= 8);
   const scrub = (s) => redactUrls(secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s)));
-  out(`Leeway doctor${version ? ` · v${version}` : ''}`);
+  out(`Leeway doctor${health ? ' --health' : ''}${version ? ` · v${version}` : ''}`);
   for (const [mark, label, detail, fix] of rows) {
+    if (health && mark !== '✗') continue; // the health log keeps only what makes the server unhealthy
     out(scrub(`  ${mark} ${label.padEnd(20)} ${detail}`));
     if (fix) out(scrub(`      fix: ${fix}`));
   }

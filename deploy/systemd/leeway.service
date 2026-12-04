@@ -1,0 +1,86 @@
+# Leeway MCP over Streamable HTTP as its own OS user, isolated from the agent. Guide: docs/ISOLATION.md
+#
+#   sudo useradd --system --home-dir /var/lib/leeway --shell /usr/sbin/nologin leeway
+#   sudo git clone https://github.com/Leeway-mcp/Leeway-mcp.git /opt/leeway-mcp
+#   sudo sh -c 'cd /opt/leeway-mcp/server && npm ci --omit=dev'      # code owned by root, read-only to leeway
+#   sudo install -d -m 750 -o root -g leeway /etc/leeway
+#   sudo install -m 640 -o root -g leeway /opt/leeway-mcp/deploy/docker/leeway.env.example /etc/leeway/leeway.env
+#   sudoedit /etc/leeway/leeway.env                                   # tokens, LEEWAY_OWNER_PUBKEY, limits
+#   sudo cp /opt/leeway-mcp/deploy/systemd/leeway.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now leeway
+#   systemd-analyze security leeway                                   # exposure score of this unit
+#
+# The agent must run as a different user that is not in the leeway group, has no sudo and cannot
+# write /etc/leeway or /opt/leeway-mcp. It connects to http://127.0.0.1:3333/mcp with the agent token.
+# Port 3333 also serves the owner dashboard (/dashboard, owner token) and decision links (/decide).
+# Health: `leeway-owner doctor --health` (offline checks + GET /health). The firewall has its own unit:
+# deploy/systemd/leeway-firewall.service (127.0.0.1:8545).
+
+[Unit]
+Description=Leeway MCP server (policy-guarded agent wallet)
+Documentation=https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ISOLATION.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=leeway
+Group=leeway
+# owner config and secrets: root-owned, readable by the leeway group only (mode 640)
+EnvironmentFile=/etc/leeway/leeway.env
+# every state file in /var/lib/leeway (created by systemd, mode 700, owned by leeway)
+Environment=HOME=/var/lib/leeway
+Environment=LEEWAY_AGENT_KEY_FILE=/var/lib/leeway/agent-key.json
+Environment=LEEWAY_APPROVALS=/var/lib/leeway/approvals.json
+Environment=LEEWAY_LEDGER_LOG=/var/lib/leeway/ledger.jsonl
+Environment=LEEWAY_LEDGER=/var/lib/leeway/ledger.json
+Environment=LEEWAY_GRANTS=/var/lib/leeway/grants.json
+Environment=LEEWAY_SESSIONS=/var/lib/leeway/sessions.json
+Environment=LEEWAY_INTENTS=/var/lib/leeway/intents.json
+# decision links (Slack, Discord, email): the secret lives with the state, readable by leeway only;
+# /decide is served on the HTTP port (docs/APPROVAL_CHANNELS.md)
+Environment=LEEWAY_DECISION_SECRET_FILE=/var/lib/leeway/decision-link.key
+Environment=NODE_ENV=production
+StateDirectory=leeway
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/leeway
+ExecStart=/usr/bin/node /opt/leeway-mcp/server/src/index.js http --host 127.0.0.1 --port 3333
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+
+# --- hardening ---
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/leeway
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# MemoryDenyWriteExecute is deliberately NOT set: V8's JIT needs writable+executable memory.
+
+# --- resources ---
+MemoryMax=512M
+TasksMax=128
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

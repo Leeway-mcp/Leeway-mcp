@@ -374,6 +374,13 @@ const g10 = await openLink(l10.approve);
 for (let i = 0; i < 5; i++) await confirm(l10.approve, { passphrase: `guess number ${i}` }, { page: g10 });
 const lockedOut = await confirm(l10.approve, { passphrase: PASS }, { page: g10 });
 check('owner key: 5 wrong passphrases lock the link for that request', lockedOut.status === 429 && getApproval(r10.id).status === 'pending');
+// only the public key on this server (the Docker layout): the page says so and offers no passphrase field
+const keyPath = process.env.LEEWAY_OWNER_KEY_FILE;
+fs.renameSync(keyPath, `${keyPath}.away`);
+const rK = newReq(14);
+const gK = await openLink(decisions.decisionLinks(rK.id).approve);
+fs.renameSync(`${keyPath}.away`, keyPath);
+check('owner key: without the key file on the server, the page cannot approve and says where to approve', /owner key file is not on this server/.test(gK.html) && !/type="password"/.test(gK.html) && !/Confirm: approve once/.test(gK.html));
 // a request from another host over plain http: the page must not take the passphrase
 const fakeReq = (method, u, form = '', headers = {}) => { const s = new PassThrough(); Object.assign(s, { method, url: u, headers, socket: { remoteAddress: '203.0.113.7' } }); process.nextTick(() => s.end(form)); return s; };
 const fakeRes = () => { const r = { code: 0, body: '', headers: {}, writeHead(c, h = {}) { r.code = c; r.headers = h; }, end(b = '') { r.body += b; } }; return r; };
