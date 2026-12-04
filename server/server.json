@@ -1,19 +1,20 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Leeway-mcp/leeway-mcp",
-  "title": "Leeway",
+  "title": "Leeway — policy-guarded wallet for AI agents",
   "description": "Policy-guarded on-chain tools for AI agents: risk scans, guarded swaps, tx simulation, x402.",
   "websiteUrl": "https://leeway.icu/",
   "repository": {
     "url": "https://github.com/Leeway-mcp/Leeway-mcp",
-    "source": "github"
+    "source": "github",
+    "subfolder": "server"
   },
-  "version": "0.7.3",
+  "version": "0.7.4",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "leeway-mcp",
-      "version": "0.7.3",
+      "version": "0.7.4",
       "transport": {
         "type": "stdio"
       },
@@ -42,6 +43,20 @@
         {
           "name": "LEEWAY_ALLOWLIST",
           "description": "Comma-separated merchants/protocols allowed above the micro allowance",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "LEEWAY_CONTRACT_ALLOWLIST",
+          "description": "Contracts the agent may call with calldata without a human decision (0x<address> or <chain>:0x<address>, comma-separated); still within every limit",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "LEEWAY_STRICT_CONTRACT_CALLS",
+          "description": "on (default; also true/1/yes): calldata to a contract not on LEEWAY_CONTRACT_ALLOWLIST needs a human decision. off (also false/0/no) restores the pre-0.7.4 behaviour (unsafe)",
           "isRequired": false,
           "format": "string",
           "isSecret": false
@@ -116,6 +131,22 @@
           "format": "string",
           "isSecret": true
         }
+      ]
+    }
+  ],
+  "icons": [
+    {
+      "src": "https://leeway.icu/assets/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    },
+    {
+      "src": "https://raw.githubusercontent.com/Leeway-mcp/Leeway-mcp/main/server/mcpb/icon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
       ]
     }
   ]

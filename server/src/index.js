@@ -22,12 +22,19 @@ import { createGrant, revokeGrant, listGrants, policy } from './policy.js';
 import { startTelegramPolling, telegramEnabled } from './telegram.js';
 import { doctor, serveDashboard } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKey, unlockOwnerKey, promptPassphrase } from './owner.js';
+import { configErrors } from './config.js';
 
-const VERSION = '0.7.3';
+const VERSION = '0.7.4';
 const argv = process.argv.slice(2);
-const cmd = argv[0] && !argv[0].startsWith('--') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
+const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
 const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] ? argv[i + 1] : def; };
 const log = (...a) => console.error('[leeway-mcp]', ...a);
+// Fail closed on configuration: a limit, window or grant cap that is not a valid number stops every command
+// (server and CLI) instead of silently disabling the check it controls.
+if (configErrors.length && cmd !== 'doctor' && cmd !== 'help') { // doctor and help still run
+  console.error(`[leeway-mcp] refusing to start: invalid configuration\n  ${configErrors.join('\n  ')}`);
+  process.exit(1);
+}
 // With an owner key, approving and granting from the CLI needs the owner passphrase, typed in a terminal.
 const ownerSigner = async () => (ownerKeyConfigured() ? unlockOwnerKey(await promptPassphrase('Owner passphrase (signs this decision): ')) : null);
 
@@ -104,7 +111,6 @@ switch (cmd) {
     break;
   }
   case 'help':
-  case '--help':
     console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | owner-key init|show | doctor]');
     break;
   case 'http':

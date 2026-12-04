@@ -101,7 +101,7 @@ await off.client.close();
 // GoPlus live (network; may be slow or rate-limited): a public mainnet wallet with known approvals
 const live = await connect();
 const mainnet = await live.call('list_allowances', { chain: 'ethereum', owner: '0x176F3DAb24a159341c0509bB36B833E7fdd0a132' });
-const valid = (r) => ['REVOKE', 'REVIEW', 'OK'].includes(r.verdict) && r.token?.symbol && r.allowance?.human && typeof r.spender_risk?.flagged === 'boolean';
+const valid = (r) => ['REVOKE', 'REVIEW', 'OK'].includes(r.verdict) && r.token?.symbol && r.allowance?.human && (typeof r.spender_risk?.flagged === 'boolean' || (r.spender_risk?.flagged === null && r.spender_risk.reputation === 'unavailable' && r.verdict !== 'OK')); // unknown reputation is null, never OK
 if (mainnet.warning) console.log(`– list_allowances on Ethereum via GoPlus skipped (network)  · ${mainnet.sources.goplus}; handled as a warning`);
 else check('list_allowances on Ethereum via GoPlus + live reads (network)', mainnet.summary && mainnet.allowances.every(valid) && /^ok/.test(mainnet.sources.goplus), mainnet.error || `${mainnet.sources.goplus} · ${mainnet.summary.active} active: ${mainnet.summary.revoke} revoke / ${mainnet.summary.review} review / ${mainnet.summary.ok} ok`);
 await live.client.close();

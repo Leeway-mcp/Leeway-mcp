@@ -559,7 +559,7 @@ node test/execution.js</code></pre></div>
           <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead>
             <tbody><tr><td><code>ticker</code> <i>required</i></td><td>string</td><td>US stock ticker, e.g. <code>TSLA</code></td></tr>
             <tr><td><code>value_usd</code> <i>required</i></td><td>number</td><td>Size of the intended buy in USD</td></tr>
-            <tr><td><code>token</code></td><td>string</td><td>Tokenized version, e.g. <code>TSLAx</code>, <code>TSLAon</code> or <code>RHTSLA</code> (Robinhood Chain, next release). Default: the first verified one with a contract on <code>chain</code>, else the first verified one</td></tr>
+            <tr><td><code>token</code></td><td>string</td><td>Tokenized version, e.g. <code>TSLAx</code>, <code>TSLAon</code> or <code>RHTSLA</code> (Robinhood Chain, since 0.7.4). Default: the first verified one with a contract on <code>chain</code>, else the first verified one</td></tr>
             <tr><td><code>chain</code></td><td>enum</td><td>Chain to read current holdings on</td></tr></tbody></table>
           <p class="ask">Ask: <i>"Could I buy $80 of TSLA on-chain right now within my rules?"</i></p>
         </article>
@@ -710,26 +710,28 @@ node test/execution.js</code></pre></div>
           <tr><td><code>LEEWAY_BUNDLER_URL</code> / <code>LEEWAY_PAYMASTER_URL</code></td><td>Pimlico public / (empty)</td><td>Bundler and paymaster RPC for smart mode; <code>{chainId}</code> is replaced. The public bundler is rate-limited: use your own key in production</td></tr>
           <tr><td><code>LEEWAY_MICRO_ALLOWANCE_USD</code></td><td>1</td><td>Micro-payments at or below this pass automatically (within the daily limit)</td></tr>
           <tr><td><code>LEEWAY_MAX_MICRO_PER_HOUR</code></td><td>10</td><td>More micro-payments than this in a rolling 60 minutes need approval</td></tr>
-          <tr><td><code>LEEWAY_MAX_TX_PER_HOUR</code></td><td>20</td><td>More spends of any size than this in a rolling 60 minutes need approval</td></tr>
+          <tr><td><code>LEEWAY_MAX_TX_PER_HOUR</code></td><td>20</td><td>More transactions of any size than this in a rolling 60 minutes need approval; every executed transaction counts, $0 calls included (they use no daily budget)</td></tr>
           <tr><td><code>LEEWAY_COUNTERPARTY_LIMITS</code></td><td>(empty)</td><td>Daily USD budget per merchant or recipient address, e.g. <code>api.example.com=5,0xabc…=20</code>. Above it, a human must approve</td></tr>
+          <tr><td><code>LEEWAY_CONTRACT_ALLOWLIST</code></td><td>(empty)</td><td>Contracts the agent may call with calldata without a human decision, still within every limit: <code>0xabc…</code> (every chain) or <code>base:0xabc…</code> (one chain), comma-separated. Allowlisting a contract means trusting all calldata sent to it, except allowances, operator rights and authority changes (ownership, admin, roles, upgrades, owners, modules, also inside batch, Safe or <code>execute</code> wrappers), which always need a human</td></tr>
+          <tr><td><code>LEEWAY_STRICT_CONTRACT_CALLS</code></td><td>on</td><td>Calldata to a contract not on <code>LEEWAY_CONTRACT_ALLOWLIST</code> needs a human, whatever its USD value. Automatic: plain native transfers, a plain ERC-20 <code>transfer</code> on curated or verified tokens, genuine revokes proven on-chain (a live allowance or operator approval being removed), the route <code>execute_swap</code> builds (raw calldata to the router is not exempt). Also accepts <code>true</code> / <code>1</code> / <code>yes</code> and <code>false</code> / <code>0</code> / <code>no</code>. <code>off</code> restores the pre-0.7.4 behaviour and is unsafe: any $0 call then passes as a micro-payment</td></tr>
           <tr><td><code>LEEWAY_ALLOWLIST</code></td><td>(empty)</td><td>Comma-separated merchants or recipient addresses (swaps count as <code>kyberswap</code>). If set, anyone else above the micro allowance is denied; listed ones still go through every limit</td></tr>
           <tr><td><code>LEEWAY_DENYLIST</code></td><td>(empty)</td><td>Always denied</td></tr>
           <tr><td><code>LEEWAY_REQUIRE_APPROVAL</code></td><td>true</td><td>Require approval for every non-micro spend</td></tr>
           <tr><td><code>LEEWAY_LEDGER_LOG</code></td><td>~/.leeway-mcp/ledger.jsonl</td><td>Append-only, hash-chained spend ledger. If only <code>LEEWAY_LEDGER</code> is set, it defaults to the same folder</td></tr>
           <tr><td><code>LEEWAY_LEDGER</code></td><td>~/.leeway-mcp/ledger.json</td><td>Pre-0.6 daily ledger. Today's entries are imported once into an empty log; it is no longer written</td></tr>
           <tr><td><code>LEEWAY_GRANTS</code></td><td>grants.json next to the ledger log</td><td>Where <a href="#grants">spend grants</a> are stored. In-flight grant reservations live next to the ledger log (<code>ledger.claims.json</code>)</td></tr>
-          <tr><td><code>LEEWAY_GRANT_MAX_HOURS</code></td><td>24</td><td>Longest spend grant the owner can create</td></tr>
+          <tr><td><code>LEEWAY_GRANT_MAX_HOURS</code></td><td>24</td><td>Longest spend grant the owner can create (at most 720)</td></tr>
           <tr><td><code>LEEWAY_GRANT_MAX_USD</code></td><td>daily limit</td><td>Largest spend grant total (never above the hard cap)</td></tr>
         </tbody></table>
         <h3>Execution, approvals and HTTP</h3>
         <table class="params"><thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
           <tr><td><code>LEEWAY_AGENT_KEY</code></td><td>(unset)</td><td>Agent wallet private key (0x + 64 hex). Overrides the key file</td></tr>
           <tr><td><code>LEEWAY_AGENT_KEY_FILE</code></td><td>~/.leeway-mcp/agent-key.json</td><td>Key file created by <code>init-wallet</code> (mode 600)</td></tr>
-          <tr><td><code>LEEWAY_EXECUTION</code></td><td>on</td><td><code>off</code> disables every execution tool (<code>false</code>, <code>0</code>, <code>no</code> also from the next release)</td></tr>
+          <tr><td><code>LEEWAY_EXECUTION</code></td><td>on</td><td><code>off</code> disables every execution tool (<code>false</code>, <code>0</code>, <code>no</code> also, since 0.7.4)</td></tr>
           <tr><td><code>LEEWAY_EXECUTION_CHAINS</code></td><td>base-sepolia</td><td>Comma-separated chains where the agent may sign. Mainnets are opt-in</td></tr>
           <tr><td><code>LEEWAY_APPROVALS</code></td><td>~/.leeway-mcp/approvals.json</td><td>Where approval requests are stored</td></tr>
-          <tr><td><code>LEEWAY_APPROVAL_TTL_MIN</code></td><td>15</td><td>Minutes before an undecided request expires</td></tr>
-          <tr><td><code>LEEWAY_APPROVAL_USE_MIN</code></td><td>TTL</td><td>Minutes an approved request stays usable after the decision; after that it expires and a new approval is needed</td></tr>
+          <tr><td><code>LEEWAY_APPROVAL_TTL_MIN</code></td><td>15</td><td>Minutes before an undecided request expires (at most 1440)</td></tr>
+          <tr><td><code>LEEWAY_APPROVAL_USE_MIN</code></td><td>15</td><td>Minutes an approved request stays usable after the decision (at most 60); after that it expires and a new approval is needed</td></tr>
           <tr><td><code>LEEWAY_OWNER_KEY_FILE</code> · <code>LEEWAY_OWNER_PUBKEY</code></td><td>~/.leeway-mcp/owner-key.json</td><td>Owner approval key (<code>leeway-mcp owner-key init</code>). With one, approvals and grants count only when signed with the owner passphrase on a terminal or pressed in the Telegram owner chat. <code>LEEWAY_OWNER_PUBKEY</code> pins the public key</td></tr>
           <tr><td><code>LEEWAY_TELEGRAM_BOT_TOKEN</code></td><td>(unset)</td><td>Bot token from @BotFather, enables Telegram approvals (simulation summary, Approve once / Approve + 1h grant / Deny)</td></tr>
           <tr><td><code>LEEWAY_TELEGRAM_CHAT_ID</code></td><td>(unset)</td><td>The only chat whose button presses are accepted</td></tr>
@@ -796,7 +798,8 @@ node test/execution.js</code></pre></div>
         <p>The micro allowance makes small payments frictionless, so the engine also watches the rate. An agent stuck in a loop could otherwise make fifty $1 payments and drain a $50 budget without a human ever seeing one. Over a rolling 60 minutes of recorded spends:</p>
         <ul>
           <li>More than <code>LEEWAY_MAX_MICRO_PER_HOUR</code> (10) micro-payments: the next micro-payment needs approval, with the reason <code>more than 10 micro-payments in the last hour</code>.</li>
-          <li>More than <code>LEEWAY_MAX_TX_PER_HOUR</code> (20) spends of any size: the next spend needs approval, with <code>more than 20 transactions in the last hour</code>.</li>
+          <li>More than <code>LEEWAY_MAX_TX_PER_HOUR</code> (20) transactions of any size, $0 calls included: the next one needs approval, with <code>more than 20 transactions in the last hour</code>.</li>
+          <li>Calldata to a contract that is not on <code>LEEWAY_CONTRACT_ALLOWLIST</code>: needs approval, with <code>contract call to a non-allowlisted contract</code>, whatever its USD value.</li>
           <li>A spend that would take a merchant or recipient past its daily budget in <code>LEEWAY_COUNTERPARTY_LIMITS</code> needs approval, with <code>above daily budget for api.example.com ($4.00 of $5)</code>. Keys are matched case-insensitively against the <code>merchant</code> (or the recipient address when there is no merchant).</li>
         </ul>
         <p>These are soft limits: they raise the decision to <code>needs_approval</code>, never to <code>deny</code>, and they apply even to spends that would otherwise pass as micro-payments.</p>
@@ -832,7 +835,7 @@ node test/execution.js</code></pre></div>
         <p>The key is stored in <code>~/.leeway-mcp/agent-key.json</code> with file mode 600 (or passed as <code>LEEWAY_AGENT_KEY</code>). No tool returns it and it is never logged; <code>wallet_info</code> shows only the address. Treat it as a hot wallet: fund it with what you are willing to let the agent spend, not your savings. For testing, use Base Sepolia ETH and USDC from a faucet.</p>
 
         <h3>Approvals</h3>
-        <p>An approval request is bound to a SHA-256 hash of the exact action parameters (chain, recipient, value, calldata; or URL, payee, asset and amount for x402). It can be used once. A request nobody decides expires after 15 minutes (<code>LEEWAY_APPROVAL_TTL_MIN</code>); an approved one must be used within 15 minutes of the decision (<code>LEEWAY_APPROVAL_USE_MIN</code>), after that it expires. An approved $5 payment therefore cannot be swapped for a $500 one or replayed. The agent has <strong>no tool that can approve</strong>: it can only read the status.</p>
+        <p>An approval request is bound to a SHA-256 hash of the exact action parameters (chain, recipient, value, calldata; or URL, payee, asset and amount for x402). It can be used once: its use is recorded in the hash-chained ledger before anything is signed, so it cannot be used again. A request nobody decides expires after 15 minutes (<code>LEEWAY_APPROVAL_TTL_MIN</code>); an approved one must be used within 15 minutes of the decision (<code>LEEWAY_APPROVAL_USE_MIN</code>), after that it expires. An approved $5 payment therefore cannot be swapped for a $500 one or replayed. The agent has <strong>no tool that can approve</strong>: it can only read the status.</p>
         <div class="threats">
           <div><b>Telegram</b><span>Set <code>LEEWAY_TELEGRAM_BOT_TOKEN</code> and <code>LEEWAY_TELEGRAM_CHAT_ID</code>. Each request arrives as a compact message with the simulation summary (assets out and in with USD, allowances granted, risk verdict, counterparty, policy reasons) and three buttons: <b>Approve once</b> (single use, bound to the exact parameters), <b>Approve + 1h grant</b> (also creates a <a href="#grants">spend grant</a> for that counterparty) and <b>Deny</b>. Only callbacks from that chat are accepted.</span></div>
           <div><b>CLI</b><span><code>npx leeway-mcp approvals</code> lists requests; <code>npx leeway-mcp approve &lt;id&gt;</code> or <code>deny &lt;id&gt;</code> decides. <code>grant</code>, <code>grants</code> and <code>revoke-grant</code> manage spend grants. Works with no extra setup.</span></div>
@@ -916,7 +919,7 @@ npx leeway-mcp revoke-grant G7C21E0</code></pre></div>
 <pre><code>LEEWAY_HTTP_TOKEN=$(openssl rand -hex 24) \
 LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) \
 npx leeway-mcp http --port 3333
-<span class="c"># [leeway-mcp] v0.7.2 ready over http://127.0.0.1:3333/mcp · wallet 0xB6c6…445a · execution base-sepolia</span></code></pre></div>
+<span class="c"># [leeway-mcp] v0.7.4 ready over http://127.0.0.1:3333/mcp · wallet 0xB6c6…445a · execution base-sepolia</span></code></pre></div>
         <table class="params"><thead><tr><th>Endpoint</th><th>Auth</th><th>Purpose</th></tr></thead><tbody>
           <tr><td><code>POST /mcp</code></td><td>Bearer <code>LEEWAY_HTTP_TOKEN</code></td><td>MCP JSON-RPC (Streamable HTTP). Other methods return 405</td></tr>
           <tr><td><code>GET /health</code></td><td>none</td><td><code>{ "ok": true, "name": "leeway-mcp", "version": "0.7.2" }</code></td></tr>

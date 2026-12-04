@@ -24,7 +24,7 @@ Every spend is simulated, checked by a policy engine enforced in code (`allow` /
 
 Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia.
 
-Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain) and, from the next release, Robinhood Chain stock tokens (TSLA, AAPL, NVDA, MSFT, SPY). Robinhood tokens are priced from their Chainlink feed on-chain, adjusted by `uiMultiplier()`, and fail closed when paused, when the feed is older than its heartbeat or when there is no reference price. They are tokenized shares with issuer rules (pause, role-gated mint/burn, chain-level transaction screening), not the stock itself. Buying them needs `LEEWAY_EXECUTION_CHAINS=robinhood`.
+Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain) and, since 0.7.4, Robinhood Chain stock tokens (TSLA, AAPL, NVDA, MSFT, SPY). Robinhood tokens are priced from their Chainlink feed on-chain, adjusted by `uiMultiplier()`, and fail closed when paused, when the feed is older than its heartbeat or when there is no reference price. They are tokenized shares with issuer rules (pause, role-gated mint/burn, chain-level transaction screening), not the stock itself. Buying them needs `LEEWAY_EXECUTION_CHAINS=robinhood`.
 
 ```bash
 npx leeway-mcp init-wallet     # agent hot wallet

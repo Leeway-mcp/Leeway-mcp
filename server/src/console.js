@@ -10,6 +10,8 @@ import { listApprovals, approvalsFile } from './approvals.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { CHAINS, CHAIN_NAMES, rpc } from './data.js';
 import { ownerKeyConfigured, ownerKeyFile } from './owner.js';
+import { configErrors } from './config.js';
+import { strictContractCalls, contractAllowlist } from './contracts.js';
 
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 const mask = (s) => (s ? `${String(s).slice(0, 4)}…` : '(unset)');
@@ -32,8 +34,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
 
   // policy
   const limits = { LEEWAY_DAILY_LIMIT_USD: p.dailyLimitUsd, LEEWAY_PER_TX_LIMIT_USD: p.perTxLimitUsd, LEEWAY_HARD_CAP_USD: p.hardCapUsd, LEEWAY_MICRO_ALLOWANCE_USD: p.microAllowanceUsd, LEEWAY_MAX_TX_PER_HOUR: p.maxTxPerHour, LEEWAY_MAX_MICRO_PER_HOUR: p.maxMicroPerHour };
-  const broken = Object.keys(limits).filter((k) => !(limits[k] >= 0));
-  if (broken.length) bad('policy limits', `not a non-negative number: ${broken.join(', ')}`, `set ${broken[0]} to a number, or unset it for the default`);
+  // invalid numeric settings (config.js): the server refuses to start with them
+  const broken = [...new Set([...Object.keys(limits).filter((k) => !(limits[k] >= 0)), ...configErrors.map((e) => e.split('=')[0]).filter((k) => k in limits)])];
+  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
+  if (broken.length) bad('policy limits', `not a valid non-negative number: ${broken.join(', ')} (the server refuses to start)`, `set ${broken[0]} to a number, or unset it for the default`);
   else {
     ok('policy limits', `daily ${usd(p.dailyLimitUsd)} · per-tx ${usd(p.perTxLimitUsd)} · hard cap ${usd(p.hardCapUsd)} · micro ${usd(p.microAllowanceUsd)}`);
     ok('velocity limits', `${p.maxTxPerHour} spends/h · ${p.maxMicroPerHour} micro-payments/h`);
@@ -44,6 +48,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (ignored > 0) warn('counterparty budgets', `${ignored} malformed entr${ignored > 1 ? 'ies' : 'y'} ignored`, 'use name=usd pairs: LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"');
   ok('counterparty budgets', budgets.length ? budgets.map(([k, v]) => `${k} ${usd(v)}`).join(' · ') : 'none (LEEWAY_COUNTERPARTY_LIMITS)');
   ok('allow / deny lists', `${p.allowlist.length} allowed · ${p.denylist.length} denied`);
+  const contracts = [...contractAllowlist].map((e) => (e.startsWith('*:') ? e.slice(2) : e));
+  if (strictContractCalls) ok('contract calls', `strict: calldata to a contract not on the allowlist asks you first · allowlist: ${contracts.length ? contracts.join(', ') : 'empty (LEEWAY_CONTRACT_ALLOWLIST)'}`);
+  else warn('contract calls', `strict mode OFF (LEEWAY_STRICT_CONTRACT_CALLS=${env.LEEWAY_STRICT_CONTRACT_CALLS}): any $0 contract call passes as a micro-payment${contracts.length ? ` · allowlist: ${contracts.join(', ')}` : ''}`, 'unset LEEWAY_STRICT_CONTRACT_CALLS and list the contracts your agent needs in LEEWAY_CONTRACT_ALLOWLIST');
   if (p.requireApproval) ok('approval rule', 'every non-micro spend asks you first');
   else warn('approval rule', 'off: non-micro spends within limits pass without you (LEEWAY_REQUIRE_APPROVAL=false)', 'unset LEEWAY_REQUIRE_APPROVAL to approve every non-micro spend');
 
@@ -277,7 +284,7 @@ function ago(iso){var m=Math.round((Date.parse(iso)-Date.now())/60000);return m>
 function short(a){a=String(a||'');return a.length>24?a.slice(0,10)+'…'+a.slice(-6):a}
 function approvals(rows,expiry){if(!rows.length)return '<div class="empty">none</div>';
 return '<div class="tw"><table><thead><tr><th>id</th><th>status</th><th>amount</th><th>counterparty</th><th class="hide-sm">what</th><th>'+(expiry?'expires':'decided')+'</th></tr></thead><tbody>'+rows.map(function(a){
-return '<tr><td class="mono">'+esc(a.id)+'</td><td><span class="st '+esc(a.status)+'">'+esc(a.status)+'</span></td><td class="num">'+(a.value_usd==null?'?':usd(a.value_usd))+'</td><td class="mono">'+esc(short(a.counterparty||'–'))+'</td><td class="hide-sm muted">'+esc(a.summary)+'</td><td class="num">'+esc(expiry?ago(a.expires_at):(a.decided_by||'–'))+'</td></tr>'}).join('')+'</tbody></table></div>'}
+return '<tr><td class="mono">'+esc(a.id)+'</td><td><span class="st '+esc(a.status)+'">'+esc(a.status)+'</span>'+(a.used?' <span class="muted">used</span>':'')+'</td><td class="num">'+(a.value_usd==null?'?':usd(a.value_usd))+'</td><td class="mono">'+esc(short(a.counterparty||'–'))+'</td><td class="hide-sm muted">'+esc(a.summary)+'</td><td class="num">'+esc(expiry?ago(a.expires_at):(a.decided_by||'–'))+'</td></tr>'}).join('')+'</tbody></table></div>'}
 function hist(h,limit){var W=300,H=110,n=h.length,bw=W/n,max=Math.max(limit||0,Math.max.apply(null,h.map(function(d){return num(d.spentUsd)})))||1;
 var s='<svg class="hist" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" role="img" aria-label="Spend per day, last '+n+' days">';
 h.forEach(function(d,i){var v=num(d.spentUsd),bh=v>0?Math.max(2,v/max*(H-4)):2;s+='<rect class="hb'+(v>0?'':' zero')+'" x="'+(i*bw+bw*.15).toFixed(2)+'" y="'+(H-bh).toFixed(2)+'" width="'+(bw*.7).toFixed(2)+'" height="'+bh.toFixed(2)+'"><title>'+esc(d.day+': '+usd(v)+' · '+d.transactions+' spends')+'</title></rect>'});

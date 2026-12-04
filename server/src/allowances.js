@@ -55,7 +55,7 @@ export function parseGoPlusApprovals(result) {
  * Per-row verdict. REVOKE: flagged spender, unlimited approval to a wallet, or an unverified contract.
  * REVIEW: unlimited to a contract, or any approval to a wallet. OK: limited approval to a contract.
  */
-export function allowanceVerdict({ unlimited, isContract, flags = [], verified = null }) {
+export function allowanceVerdict({ unlimited, isContract, flags = [], verified = null, reputationUnavailable = false }) {
   const reasons = [];
   if (flags.length) reasons.push(`spender is flagged: ${flags.join(', ')}`);
   if (isContract === false && unlimited) reasons.push('unlimited approval to a wallet (not a contract)');
@@ -63,18 +63,24 @@ export function allowanceVerdict({ unlimited, isContract, flags = [], verified =
   if (reasons.length) return { verdict: 'REVOKE', reasons };
   if (isContract === false) return { verdict: 'REVIEW', reasons: ['approval to a wallet (not a contract): a classic drainer pattern'] };
   if (unlimited) return { verdict: 'REVIEW', reasons: ['unlimited approval to a contract'] };
+  // unknown is not clean: a spender whose reputation could not be read is never OK
+  if (reputationUnavailable) return { verdict: 'REVIEW', reasons: ['spender reputation unavailable (reputation service down or rate-limited)'] };
   return { verdict: 'OK', reasons: [isContract == null ? 'limited approval; spender type unknown' : 'limited approval to a contract'] };
 }
 
 async function reputation(ctx, addrs) {
-  const out = {};
-  await Promise.all([...new Set(addrs)].slice(0, 20).map(async (a) => {
+  const out = {}, unavailable = new Set();
+  const all = [...new Set(addrs)];
+  for (const a of all.slice(20)) unavailable.add(a);
+  await Promise.all(all.slice(0, 20).map(async (a) => {
     try {
-      const bad = Object.entries((await ctx.addressSecurity(a)) || {}).filter(([k, v]) => v === '1' && k !== 'contract_address').map(([k]) => k.replace(/_/g, ' '));
+      const r = await ctx.addressSecurity(a);
+      if (!r || typeof r !== 'object' || r.unavailable) { unavailable.add(a); return; }
+      const bad = Object.entries(r).filter(([k, v]) => v === '1' && k !== 'contract_address').map(([k]) => k.replace(/_/g, ' '));
       if (bad.length) out[a] = bad;
-    } catch { /* reputation service unavailable: GoPlus approval flags still apply */ }
+    } catch { unavailable.add(a); } // reputation unavailable: GoPlus approval flags still apply, the row is never OK
   }));
-  return out;
+  return { flagged: out, unavailable };
 }
 
 /** list_allowances: active ERC-20 approvals of `owner`, with spender risk and a verdict per row. */
@@ -116,16 +122,16 @@ export async function listAllowances(ctx, { chain, owner, pairs = [] }) {
   }));
   const active = rows.filter((r) => r.raw !== 0n && (r.raw != null || r.unlimited));
   const unreadable = rows.filter((r) => r.raw == null && !r.unlimited).map((r) => ({ token: r.token.address, spender: r.spender, error: 'allowance() call failed: not an ERC-20 token, or RPC unavailable' }));
-  const flagged = await reputation(ctx, active.map((r) => r.spender));
+  const { flagged, unavailable } = await reputation(ctx, active.map((r) => r.spender));
 
   const out = active.map((r) => {
     const flags = [...new Set([...r.flags, ...(flagged[r.spender] || [])])];
-    const v = allowanceVerdict({ unlimited: r.unlimited, isContract: r.is_contract, flags, verified: r.verified });
+    const v = allowanceVerdict({ unlimited: r.unlimited, isContract: r.is_contract, flags, verified: r.verified, reputationUnavailable: unavailable.has(r.spender) });
     return {
       verdict: v.verdict, reasons: v.reasons,
       token: r.token, spender: r.spender, ...(r.spender_name && { spender_name: r.spender_name }),
       allowance: { raw: r.raw?.toString() ?? null, human: r.unlimited ? 'unlimited' : formatUnits(r.raw, r.token.decimals, r.token.decimals) },
-      spender_risk: { is_contract: r.is_contract, verified: r.verified, flagged: flags.length > 0, flags },
+      spender_risk: { is_contract: r.is_contract, verified: r.verified, flagged: flags.length > 0 ? true : unavailable.has(r.spender) ? null : false, flags, ...(unavailable.has(r.spender) && { reputation: 'unavailable' }) },
       source: r.source || 'goplus', live_checked: Boolean(r.live), ...(r.approved_at && { approved_at: r.approved_at }),
     };
   }).sort((a, b) => RANK[a.verdict] - RANK[b.verdict]);

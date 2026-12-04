@@ -33,8 +33,12 @@ check('smart account address is deterministic (counterfactual)', w1.address === 
 check('not deployed yet: deploys with the first user operation', w1.balances?.[0]?.smart_account_deployed === false);
 
 const tx = await call('send_transaction', { chain: 'base-sepolia', to: '0x2222222222222222222222222222222222222222', value: '0' });
-const reached = /bundler rejected/i.test(tx.error || '') && /AA21|prefund|fund/i.test(tx.error || '');
-check('signed user operation reaches the bundler; rejected only for missing gas funds', reached, (tx.error || JSON.stringify(tx)).replace(/^Error: /, '').slice(0, 150));
+// since 0.7.4 a failed broadcast is a structured result ({ status: 'failed', reason }), not a thrown error
+const why = tx.status === 'failed' ? tx.reason : tx.error || '';
+const reached = /bundler rejected/i.test(why) && /AA21|prefund|fund/i.test(why);
+// live GoPlus may rate-limit (code 4029): reputation is then unavailable and the transfer is parked for the owner (fail closed)
+const repParked = tx.status === 'pending_approval' && (tx.reasons || []).some((r) => /reputation unavailable/.test(r));
+check(repParked ? 'reputation service unavailable: transfer parked for the owner instead of signed (fail closed)' : 'signed user operation reaches the bundler; rejected only for missing gas funds', reached || repParked, (why || JSON.stringify(tx)).replace(/^Error: /, '').slice(0, 150));
 
 const small = await call('equity_policy_check', { ticker: 'TSLA', value_usd: 50, chain: 'base-sepolia' });
 const names = (small.checks || []).map((c) => c.check).join(',');
