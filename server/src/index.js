@@ -153,9 +153,14 @@ switch (cmd) {
     process.exitCode = await wizardMain();
     break;
   }
+  case 'onchain-limits': {
+    // 0.8 on-chain limits, loaded only here; grants nothing (a permission needs the owner's wallet signature)
+    process.exitCode = await (await import('./onchainLimitsCli.js')).runCli(argv.slice(1));
+    break;
+  }
   case 'help':
   case '--help':
-    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | session start|list|end <id>|templates | owner-key init|show | doctor]');
+    console.log('usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] | revoke-grant <id> | session start|list|end <id>|templates | owner-key init|show | doctor | onchain-limits <command>]');
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>');
     break;
   case 'http':

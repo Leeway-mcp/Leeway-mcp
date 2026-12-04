@@ -37,6 +37,33 @@ export function sessionOffer(a) {
   return { merchant: a.session_host, budgetUsd: Number(budgetUsd.toFixed(6)), perPaymentUsd: price, hours };
 }
 
+// 0.8 on-chain limits (only with LEEWAY_ONCHAIN_LIMITS on; the module is loaded lazily): /limits in the
+// owner chat shows the on-chain allowance, and the bot reminds the owner before the permission expires
+// and when the chain and the ledger disagree.
+const OL_ON = !['', 'off', 'false', '0'].includes(String(process.env.LEEWAY_ONCHAIN_LIMITS ?? 'off').trim().toLowerCase());
+let olFunding = null;
+const olSummary = async () => (await (olFunding ??= import('./onchainFunding.js').then((m) => m.defaultFunding()))).summary();
+/** Text of the /limits reply and of reminders. */
+export function limitsText(s, title = 'on-chain limit') {
+  return [`<b>Leeway · ${esc(title)}</b>${s.state ? `  <code>${esc(s.state)}</code>` : ''}`, ...(s.lines || []).map(esc), ...(s.warnings || []).map((w) => `⚠️ ${esc(w)}`)].join('\n');
+}
+const reminded = new Map();
+/** Sends the renewal / mismatch / expired reminder at most once a day each. Returns the kinds sent. */
+export async function onchainReminder({ summary = olSummary, send = (text) => api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML' }), now = Date.now() } = {}) {
+  const s = await summary();
+  const kinds = [s.renewalDue && !s.nextSigned && 'renew', s.expired && 'expired', s.reconcile && !s.reconcile.ok && 'mismatch'].filter(Boolean);
+  const sent = [];
+  for (const k of kinds) {
+    if (now - (reminded.get(k) ?? -Infinity) < 864e5) continue;
+    reminded.set(k, now);
+    const title = k === 'renew' ? 'renew the on-chain permission' : k === 'expired' ? 'on-chain permission expired' : 'on-chain spend does not match the ledger';
+    const how = k === 'mismatch' ? 'If you did not expect this, revoke: <code>leeway-mcp onchain-limits revoke</code>' : 'Run <code>leeway-mcp onchain-limits renew</code> and sign the link in your wallet.';
+    await send(`${limitsText(s, title)}\n${how}`);
+    sent.push(k);
+  }
+  return sent;
+}
+
 /** Message text: request, value and counterparty, then the simulation summary, policy reasons and expiry. */
 export function approvalText(a) {
   const d = a.details || {};
@@ -48,6 +75,7 @@ export function approvalText(a) {
     d.out?.length ? `Out: ${assets(d.out)}` : null,
     d.in?.length ? `In: ${assets(d.in)}` : null,
     d.approvals?.length ? `Allowances: ${esc(d.approvals.join('; '))}` : null,
+    d.onchain ? `On-chain: ${esc(d.onchain)}` : null,
     d.risk ? `Risk: ${esc(d.risk)}${d.warnings?.length ? ` · ${esc(d.warnings.slice(0, 3).join('; '))}` : ''}` : null,
     a.reasons?.length ? `Why: ${esc(a.reasons.join('; '))}` : null,
     `Expires: ${a.expires_at.slice(11, 16)} UTC`,
@@ -144,9 +172,14 @@ export function startTelegramPolling() {
   let offset = 0;
   const tick = async () => {
     try {
-      const r = await api('getUpdates', { offset, timeout: 25, allowed_updates: ['callback_query'] });
+      const r = await api('getUpdates', { offset, timeout: 25, allowed_updates: OL_ON ? ['callback_query', 'message'] : ['callback_query'] });
       for (const u of r.result || []) {
         offset = u.update_id + 1;
+        if (OL_ON && u.message && String(u.message.chat?.id) === String(chatId) && /^\/limits\b/.test(u.message.text || '')) {
+          const text = await olSummary().then((s) => limitsText(s), (e) => `on-chain limit status unavailable: ${esc(e.message)}`);
+          await api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML' });
+          continue;
+        }
         const q = u.callback_query;
         if (!q) continue;
         const note = handleCallback(q);
@@ -157,4 +190,9 @@ export function startTelegramPolling() {
     } catch { setTimeout(tick, 5000); }
   };
   tick();
+  if (OL_ON) {
+    const remind = () => onchainReminder().catch(() => {});
+    setTimeout(remind, 30_000).unref?.();
+    setInterval(remind, 6 * 3600_000).unref?.();
+  }
 }

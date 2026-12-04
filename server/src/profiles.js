@@ -7,6 +7,11 @@
 //   LEEWAY_PROFILE=full       all 26 tools (the default, for compatibility)
 //   LEEWAY_TOOLS=a,b,c        an explicit list of tool names; replaces the profile
 //
+// 0.8 on-chain limits (LEEWAY_ONCHAIN_LIMITS=spend-permissions) add two tools, and only while the flag is on:
+// onchain_limits (read-only status) in every profile, revoke_onchain_permission (the agent's kill switch: it
+// signs a revokeAsSpender transaction) in payments and full, never in readonly. With the flag off they are not
+// in any profile, and naming them in LEEWAY_TOOLS is a configuration error.
+//
 // An unknown profile or tool name is a configuration error: the server refuses to start (fail closed),
 // it never falls back to exposing everything. Profiles only hide tools: the policy engine, strict
 // contract calls, owner key and velocity limits apply exactly as before to whatever stays visible.
@@ -25,13 +30,32 @@ export const EQUITY_TOOLS = ['get_equity_quote', 'parity_check', 'market_hours',
 export const EXECUTION_TOOLS = ['wallet_info', 'send_transaction', 'execute_swap', 'x402_pay', 'list_allowances', 'revoke_allowance', 'approval_status', 'list_approvals', 'list_grants'];
 /** Tools that create or end a budget session (none today: sessions are started and ended by the owner only). */
 export const SESSION_WRITE_TOOLS = [];
-export const ALL_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS];
+/** 0.8 on-chain limits, only with LEEWAY_ONCHAIN_LIMITS on: the read-only status and the agent's kill switch (signs). */
+export const ONCHAIN_LIMIT_READ_TOOLS = ['onchain_limits'];
+export const ONCHAIN_LIMIT_WRITE_TOOLS = ['revoke_onchain_permission'];
+export const ONCHAIN_LIMIT_TOOLS = [...ONCHAIN_LIMIT_READ_TOOLS, ...ONCHAIN_LIMIT_WRITE_TOOLS];
+/** Every tool name tools.js can register, whatever the flags (the catalogue the drift test compares against). */
+export const KNOWN_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...ONCHAIN_LIMIT_TOOLS];
 
-export const PROFILES = {
-  readonly: [...READ_TOOLS, ...EQUITY_TOOLS],
-  payments: [...READ_TOOLS, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS],
-  full: ALL_TOOLS,
-};
+/** True when LEEWAY_ONCHAIN_LIMITS turns the 0.8 on-chain limits on (same reading as onchainLimits.js; an unsupported value is reported there). */
+export const onchainLimitsOn = (env = process.env) => !['', 'off', 'false', '0'].includes(String(env.LEEWAY_ONCHAIN_LIMITS ?? 'off').trim().toLowerCase());
+
+/** The tool catalogue and profiles for an environment (the on-chain limit tools exist only with the flag on). */
+export function catalogue(env = process.env) {
+  const ol = onchainLimitsOn(env);
+  const all = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : [])];
+  return {
+    all,
+    profiles: {
+      readonly: [...READ_TOOLS, ...EQUITY_TOOLS, ...(ol ? ONCHAIN_LIMIT_READ_TOOLS : [])],
+      payments: [...READ_TOOLS, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : [])],
+      full: all,
+    },
+  };
+}
+const base = catalogue();
+export const ALL_TOOLS = base.all;
+export const PROFILES = base.profiles;
 export const DEFAULT_PROFILE = 'full';
 
 /**
@@ -42,19 +66,22 @@ export const DEFAULT_PROFILE = 'full';
 export function resolveTools(env = process.env) {
   const rawTools = String(env.LEEWAY_TOOLS ?? '').trim();
   const rawProfile = String(env.LEEWAY_PROFILE ?? '').trim().toLowerCase();
+  const { all: ALL, profiles: PROF } = catalogue(env);
   const errors = [];
   // own keys only: "constructor", "__proto__" or "toString" are not profiles (Object.hasOwn, not PROFILES[name])
-  if (rawProfile && !Object.hasOwn(PROFILES, rawProfile)) errors.push(`LEEWAY_PROFILE="${env.LEEWAY_PROFILE}" is invalid: expected ${Object.keys(PROFILES).join(', ')}`);
+  if (rawProfile && !Object.hasOwn(PROF, rawProfile)) errors.push(`LEEWAY_PROFILE="${env.LEEWAY_PROFILE}" is invalid: expected ${Object.keys(PROF).join(', ')}`);
   if (rawTools) {
     const names = rawTools.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
-    const unknown = names.filter((n) => !ALL_TOOLS.includes(n));
-    if (unknown.length) errors.push(`LEEWAY_TOOLS has unknown tool name${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')} (valid: ${ALL_TOOLS.join(', ')})`);
+    const off = names.filter((n) => !ALL.includes(n) && ONCHAIN_LIMIT_TOOLS.includes(n));
+    const unknown = names.filter((n) => !ALL.includes(n) && !ONCHAIN_LIMIT_TOOLS.includes(n));
+    if (off.length) errors.push(`LEEWAY_TOOLS names ${off.join(', ')}, which exist${off.length > 1 ? '' : 's'} only with LEEWAY_ONCHAIN_LIMITS=spend-permissions`);
+    if (unknown.length) errors.push(`LEEWAY_TOOLS has unknown tool name${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')} (valid: ${ALL.join(', ')})`);
     if (!names.length) errors.push('LEEWAY_TOOLS is set but lists no tool');
-    const tools = errors.length ? [] : ALL_TOOLS.filter((n) => names.includes(n));
+    const tools = errors.length ? [] : ALL.filter((n) => names.includes(n));
     return { profile: 'custom', source: 'LEEWAY_TOOLS', tools, errors };
   }
   const profile = rawProfile || DEFAULT_PROFILE;
-  return { profile, source: rawProfile ? 'LEEWAY_PROFILE' : 'default', tools: errors.length || !Object.hasOwn(PROFILES, profile) ? [] : [...PROFILES[profile]], errors };
+  return { profile, source: rawProfile ? 'LEEWAY_PROFILE' : 'default', tools: errors.length || !Object.hasOwn(PROF, profile) ? [] : [...PROF[profile]], errors };
 }
 
 /** The tool set of this process, read once at start (after the config file was applied by index.js). */

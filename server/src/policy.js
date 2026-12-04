@@ -256,8 +256,8 @@ function initHeadMarker() {
     });
   } catch { /* best effort: without a marker, sessions stay off and doctor says why */ }
 }
-function append({ at, valueUsd, counterparty, memo, grant, session }) {
-  return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }) });
+function append({ at, valueUsd, counterparty, memo, grant, session, funding }) {
+  return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }) });
 }
 
 /**
@@ -392,12 +392,13 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
  * Append a spend to the proof ledger. `counterparty` is the merchant or recipient the policy evaluated.
  * A spend under a grant passes the `claim` id claimGrant() returned: the entry is appended and the claim
  * released under the same ledger lock, so the grant's room is never counted twice or not at all.
+ * `funding` (0.8 on-chain limits only) records what was pulled under which spend permission.
  */
-export function record({ valueUsd, counterparty = '', memo, grant, session, claim, now = Date.now() }) {
+export function record({ valueUsd, counterparty = '', memo, grant, session, claim, funding, now = Date.now() }) {
   const at = new Date(now).toISOString();
   return withLock(() => {
     if (!sync().lines) importLegacy();
-    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session });
+    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, funding });
     if (claim) dropClaim((x) => x.id === claim);
     else if (grant) dropClaim((x) => x.grant === grant && x.pid === process.pid);
     else if (session) dropClaim((x) => x.session === session && x.pid === process.pid);
@@ -890,6 +891,13 @@ export function sessionEndMismatches() {
     else if (s.endedAt && !c.ended.has(s.id)) out.push({ id: s.id, problem: `sessions.json says it ended at ${s.endedAt}, but the ledger has no session_ended entry for it (the ledger was rebuilt)` });
   }
   return out;
+}
+
+/** Ledger entries of the last `days` UTC days (oldest first), for on-chain reconciliation (0.8). */
+export function ledgerEntries({ days = 2, now = Date.now() } = {}) {
+  const c = readLog();
+  const t = new Date(now).getTime();
+  return Array.from({ length: Math.max(1, days) }, (_, i) => dayOf(t - (days - 1 - i) * 24 * HOUR_MS)).flatMap((d) => c.byDay.get(d) ?? []);
 }
 
 /** Paths of the state files, for `doctor`. */

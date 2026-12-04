@@ -5,13 +5,13 @@ import * as data from './data.js';
 import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, ledgerRewind, policy } from './policy.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
-import { executeTx, executeSwap, payX402, quoteX402, accountRefusal } from './execute.js';
+import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOnchainPermission } from './execute.js';
 import { getApproval, listApprovals } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
 import { contractCallCheck } from './contracts.js';
 import { telegramEnabled } from './telegram.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
-import { activeTools } from './profiles.js';
+import { activeTools, onchainLimitsOn } from './profiles.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide
 export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck };
@@ -228,7 +228,30 @@ export function createServer({ tools = activeTools.tools } = {}) {
 
   registerEquityTools(server);
   registerExecutionTools(server);
+  if (OL_ON) registerOnchainLimitTools(server);
   return server;
+}
+
+/* ---------------- 0.8 on-chain limits: two extra tools, only with LEEWAY_ONCHAIN_LIMITS on ---------------- */
+// Registered only with the flag on, and like every tool only when the profile lists it (profiles.js ONCHAIN_LIMIT_TOOLS:
+// onchain_limits in every profile, revoke_onchain_permission only where the agent may sign: payments and full).
+const OL_ON = onchainLimitsOn(process.env);
+let olFunding = null;
+const funding = () => (olFunding ??= import('./onchainFunding.js').then((m) => m.defaultFunding()));
+function registerOnchainLimitTools(server) {
+  server.registerTool('onchain_limits', {
+    title: 'On-chain spend limit',
+    description: 'Status of the owner-signed on-chain spend permission (Coinbase SpendPermissionManager) that funds USDC spends: state, allowance per period, spent and left this period, when it resets, expiry and renewal, worst case if the agent key leaked, and whether the ledger matches the chain. USDC spends above what is left go to owner approval; the agent cannot raise the allowance. Read-only.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  }, safe(async () => (await funding()).summary()));
+
+  server.registerTool('revoke_onchain_permission', {
+    title: 'Revoke my on-chain permission',
+    description: 'Kill switch: the agent gives up its on-chain spend permission for good (SpendPermissionManager.revokeAsSpender). Moves no funds, costs gas. Use it if you believe the agent key or this machine is compromised, or when the owner asks. Only the owner can create a new permission.',
+    inputSchema: { confirm: z.literal(true).describe('Must be true') },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  }, safe(async () => revokeOnchainPermission(ctx))); // execute.js: works in any account mode, recorded in the ledger
 }
 
 /* ---------------- execution (phase 3): the only tools that can move funds ---------------- */

@@ -42,7 +42,15 @@ export const KEY_GROUPS = [
   ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG', 'LEEWAY_GRANTS', 'LEEWAY_APPROVALS', 'LEEWAY_SESSIONS'],
   ['LEEWAY_AGENT_KEY', 'LEEWAY_AGENT_KEY_FILE'],
   ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID'],
+  // 0.8 on-chain limits: whose wallet funds the agent, on which chain, through which RPC and signing page
+  ['LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_SP_ACCOUNT', 'LEEWAY_SP_CHAIN', 'LEEWAY_SP_TOKEN', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_FILE', 'LEEWAY_SP_RPC', 'LEEWAY_SP_PERMIT_URL', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_ALLOW_EOA'],
 ];
+// 0.8 on-chain limit keys an untrusted file can never set (env-only): the flag itself, the owner wallet, chain, token,
+// spender, permission file, RPC, signing page, the period (a shorter period with the same allowance pulls more per
+// day), EOA mode (not atomic) and the renewal reminder. Tighten-only: LEEWAY_SP_FALLBACK (only "block") and
+// LEEWAY_SP_DAYS (only lower: a shorter term; a stored permission that no longer matches is not used, so spends go to
+// the owner). Classified in mergeConfig below.
+export const SP_ENV_ONLY = ['LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_SP_ACCOUNT', 'LEEWAY_SP_CHAIN', 'LEEWAY_SP_TOKEN', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_FILE', 'LEEWAY_SP_RPC', 'LEEWAY_SP_PERMIT_URL', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_ALLOW_EOA', 'LEEWAY_SP_RENEW_HOURS'];
 // numeric settings where a lower value is stricter, with their defaults (null: the effective daily limit)
 const NUM = {
   LEEWAY_DAILY_LIMIT_USD: 50, LEEWAY_PER_TX_LIMIT_USD: 25, LEEWAY_HARD_CAP_USD: 500, LEEWAY_MICRO_ALLOWANCE_USD: 1,
@@ -51,6 +59,8 @@ const NUM = {
   LEEWAY_EQ_PARITY_BAND_PCT: 0.5, LEEWAY_EQ_FEED_MAX_AGE_S: Infinity,
   // budget sessions widen what passes without a prompt, so an untrusted file may only lower them
   LEEWAY_SESSION_MAX_HOURS: 24, LEEWAY_SESSION_DAILY_CAP_USD: null, LEEWAY_TELEGRAM_SESSION_USD: 2, LEEWAY_TELEGRAM_SESSION_HOURS: 4,
+  // 0.8 on-chain limits: the permission term in days (a lower value only makes a stored permission unusable)
+  LEEWAY_SP_DAYS: 7,
 };
 // LEEWAY_SESSION_HTTP_LOOPBACK (plain-http sessions) and LEEWAY_SESSION_TEMPLATES (preset budgets) only widen:
 // they fall through to "ignored" below, so only the client config env or a trusted file can set them
@@ -143,6 +153,12 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       if (OFF_WORDS.includes(word)) { ignore(k, 'an untrusted config file cannot turn this protection off'); continue; }
       // an unrecognised STRICT value is passed on, so contracts.js reports it and the server refuses to start
       set(k, k === 'LEEWAY_STRICT_CONTRACT_CALLS' && !['on', 'true', '1', 'yes'].includes(word) ? fv : ON_ONLY[k], how);
+    } else if (k === 'LEEWAY_SP_FALLBACK') {
+      // "approval" (uncovered USDC spends go to the owner) or "block" (refused): the file may only choose block
+      if (fv.toLowerCase() === 'block') set(k, 'block', how);
+      else ignore(k, 'an untrusted config file can only set LEEWAY_SP_FALLBACK=block');
+    } else if (SP_ENV_ONLY.includes(k)) {
+      ignore(k, 'on-chain limit settings (owner wallet, chain, RPC, signing page, period, EOA mode) come only from the client config env or a trusted config file');
     } else if (k === 'LEEWAY_EXECUTION') {
       if (OFF_WORDS.includes(fv.toLowerCase())) set(k, 'off', how);
       else ignore(k, 'an untrusted config file can only turn execution off');

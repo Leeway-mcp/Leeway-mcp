@@ -93,6 +93,20 @@ Reward pool, epoch length and contest parameters are owner decisions, announced 
 
 Reports about approval paths go through [SECURITY.md](../SECURITY.md), never public issues.
 
+### 0.8 · On-chain enforcement 🔨 (local integration branch `next/0.8`, unreleased)
+
+Today the server enforces its limits on itself ([threat model](THREAT_MODEL.md), limitation L1). 0.8 moves the most important limit, "at most X per period", onto the chain. Design: [design/0.8-onchain-limits.md](design/0.8-onchain-limits.md). Guide: [ONCHAIN_LIMITS.md](ONCHAIN_LIMITS.md). Integrated on top of the 0.7.5 candidate: funded spends pass the same policy gate (strict contract calls, authority checks, approvals, ledger). Waiting for the owner's Base Sepolia end-to-end run ([E2E-0.8.md](E2E-0.8.md)).
+
+| Area | What | Status |
+|---|---|---|
+| Spend permissions | The owner's funds stay in the owner's Coinbase Smart Wallet / Base Account; the agent is only the spender of a Coinbase SpendPermission: min(daily limit, hard cap) USDC per day, 7-day term, enforced on chain even if the server is compromised. Covered spends pull and pay in one atomic batch; the rest goes to owner approval | ✅ built behind `LEEWAY_ONCHAIN_LIMITS=spend-permissions`, unreleased · next: end to end with a real passkey wallet on Base Sepolia |
+| Owner signing page | Static `leeway.icu/permit.html`: shows the permission, signs it with the owner's wallet (EIP-6963 or Base Account SDK), revoke mode | ✅ built, browser-tested with a stub wallet |
+| Status and reconciliation | On-chain allowance, remaining, reset, expiry, renewal reminder and ledger match in doctor, dashboard, Telegram and an MCP tool | ✅ built |
+| Recipient on chain | Coinbase SpendRouter pins the recipient in the permission | ⏳ waits for SpendRouter to be deployed |
+| More tokens and wallets | ETH and other tokens (allowance in token units), EOA owners (one setup transaction) | planned |
+| Paymaster policy | Sponsored gas only for `spend` and allowlisted targets | planned |
+| Multi-chain execution | Mainnet chains opt-in per chain with separate limits | planned |
+
 ### Community and site 🔨
 
 | Area | What | Status |
@@ -104,17 +118,6 @@ Reports about approval paths go through [SECURITY.md](../SECURITY.md), never pub
 
 ## Next 🧭
 
-### 0.8 · On-chain enforcement 🧭
-
-Today the server enforces its limits on itself ([threat model](THREAT_MODEL.md), limitation L1). 0.8 moves the most important limit, "at most X per period", onto the chain, so it holds even if the server or the agent key is compromised. Design and spike: `docs/design/0.8-onchain-limits.md` on the `spike/onchain-limits` branch.
-
-| Area | What |
-|---|---|
-| Spend Permissions | Built on Coinbase Spend Permissions (`SpendPermissionManager`): an audited contract, verified as deployed on Base and Base Sepolia. Leeway does not write its own session-key module |
-| Owner signs once | The owner's own wallet holds the funds and signs one readable EIP-712 permission: token, `allowance`, `period`, `start`, `end`. The agent key is only the spender, never an owner of the funded wallet |
-| Enforced by the contract | The contract refuses anything above the allowance in a period, before `start`, after `end`, or after the owner revokes |
-| Amount first | The first release enforces the amount per period. Recipient pinning on chain follows once the audited SpendRouter is deployed. All off-chain policy (per-tx limit, velocity, counterparty budgets, approvals, ledger) keeps running on top |
-| Safe rollout | Ships behind a flag, off by default. With the flag on and no valid permission, spends are refused, never routed around it |
 
 ### Tokenized Robinhood stocks 🧭
 

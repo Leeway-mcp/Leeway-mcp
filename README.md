@@ -289,6 +289,7 @@ The page moves the token into the tab's `sessionStorage` and removes it from the
 - **Grants are owner-only.** Spend grants are created from Telegram (owner chat only) or the CLI, capped by `LEEWAY_GRANT_MAX_USD` and `LEEWAY_GRANT_MAX_HOURS`, and re-checked and reserved right before signing under the cross-process ledger lock, so two Leeway processes sharing a ledger cannot both spend the same room. The agent's only grant tool is read-only. Spends under a grant are recorded with the grant id in the hash-chained ledger.
 - **Allowance hygiene.** `list_allowances` shows the approvals the agent wallet already granted (GoPlus index checked against live `allowance()` reads) and flags the ones to revoke; `revoke_allowance` resets one to zero through the normal signing gate, never around it.
 - **Testnet by default.** Mainnet signing is an explicit opt-in per chain.
+- **On-chain limits (0.8, unreleased, opt-in).** With `LEEWAY_ONCHAIN_LIMITS=spend-permissions` your USDC stays in your own Coinbase Smart Wallet / Base Account, and the agent key is only the spender of a permission you sign in your wallet on the static page `leeway.icu/permit.html`: Coinbase's audited `SpendPermissionManager` caps it at min(daily limit, hard cap) per UTC day for 7 days. All checks above still run first; a covered USDC payment pulls exactly its amount and pays in one atomic batch (smart mode); anything not covered goes to your normal approval. A compromised server can still take what is left of the allowance each day until the permission ends or you revoke it. Guide: [docs/ONCHAIN_LIMITS.md](docs/ONCHAIN_LIMITS.md).
 
 Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](docs/THREAT_MODEL.md).
 
@@ -331,6 +332,10 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_EQ_PARITY_BAND_PCT` | `0.5` | Parity Guard band |
 | `LEEWAY_EQ_MAX_TRADE_USD` / `LEEWAY_EQ_MAX_POSITION_USD` / `LEEWAY_EQ_MARKET_HOURS_ONLY` | `100` / `500` / `true` | Equity guardrails |
 | `LEEWAY_EQ_FEED_MAX_AGE_S` | feed heartbeat (86400) | Robinhood Chain tokens: max Chainlink feed age; can only tighten the heartbeat |
+| `LEEWAY_ONCHAIN_LIMITS` | `off` | `spend-permissions`: on-chain limits (0.8, unreleased; adds `onchain_limits` to every profile and `revoke_onchain_permission` to `payments` / `full`); see [docs/ONCHAIN_LIMITS.md](docs/ONCHAIN_LIMITS.md). The on-chain limit settings are read from the client config env only: an untrusted config file can only set `LEEWAY_SP_FALLBACK=block` or a lower `LEEWAY_SP_DAYS` |
+| `LEEWAY_SP_ACCOUNT` / `LEEWAY_SP_CHAIN` / `LEEWAY_SP_PERIOD` / `LEEWAY_SP_DAYS` / `LEEWAY_SP_RENEW_HOURS` / `LEEWAY_SP_FALLBACK` | (empty) / `base-sepolia` / `86400` / `7` / `48` / `approval` | On-chain limits: your smart wallet, chain, period, term, renewal reminder, and what happens to spends the permission does not cover (`approval` or `block`) |
+| `LEEWAY_SP_PERMIT_URL` / `LEEWAY_SP_RPC` / `LEEWAY_SP_FILE` | `https://leeway.icu/permit.html` / public node / `~/.leeway-mcp/spend-permission.json` | Signing page, RPC for permission reads, permission store |
+| `LEEWAY_SP_ALLOW_EOA` | (empty) | On-chain limits need `LEEWAY_ACCOUNT=smart` (atomic pull + payment); `1` allows EOA mode (two transactions, not atomic) |
 | `LEEWAY_HTTP_TOKEN` / `LEEWAY_ADMIN_TOKEN` / `LEEWAY_HTTP_HOST` / `PORT` | (empty) / (empty) / `127.0.0.1` / `3333` | HTTP mode: agent token (16+ chars, required), owner token for approvals and the dashboard, bind address, port (`--host` / `--port` override) |
 </details>
 
@@ -345,7 +350,7 @@ The same simulation engine, in front of your own wallet. It intercepts `eth_send
 ## Security
 
 - **Report a vulnerability privately:** [SECURITY.md](SECURITY.md) (GitHub private vulnerability reporting or support@leeway.icu). Please do not open public issues for security problems.
-- **What Leeway protects, how, and its known limits:** [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). Today the limits are enforced by the server; on-chain enforcement with scoped session keys is planned for 0.8.
+- **What Leeway protects, how, and its known limits:** [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). By default the limits are enforced by the server; 0.8 (unreleased, opt-in) adds an on-chain daily cap through Coinbase Spend Permissions, with the residual risk described in L1.
 - **Supply chain:** actions pinned by commit SHA, Dependabot and [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/Leeway-mcp/Leeway-mcp). From the release after 0.7.0, `leeway-mcp` is published to npm from CI with [provenance](https://docs.npmjs.com/generating-provenance-statements), and each GitHub Release carries a CycloneDX SBOM.
 - The team never asks for seed phrases or private keys and never DMs first.
 
@@ -355,7 +360,7 @@ The same simulation engine, in front of your own wallet. It intercepts `eth_send
 |---|---|---|
 | 1 · Genesis | MCP server, market and wallet tools | ✅ shipped |
 | 2 · Guardrails | Policy engine, risk scanner, simulation, guarded swaps, docs and playground | ✅ shipped |
-| 3 · Wallets & Payments | Agent wallet, x402 settlement, Telegram / CLI / webhook approvals, HTTP transport, ERC-4337 smart accounts, Leeway Guard | 🟡 in progress: scoped session keys on-chain, audit #1 |
+| 3 · Wallets & Payments | Agent wallet, x402 settlement, Telegram / CLI / webhook approvals, HTTP transport, ERC-4337 smart accounts, Leeway Guard | 🟡 in progress: on-chain spend limits (0.8, built, unreleased), audit #1 |
 | 4 · Equity Rails | Tokenized stock quotes, Parity Guard, market hours, equity guardrails | 🟡 in progress: corporate actions, sector caps |
 | 5 · Token | $LEEWAY live on Pons (Robinhood Chain), Dec 2026 | ✅ live · next: audit #2 |
 | 6 · Gateway Network | Hosted MCP gateways, Solana | planned |
