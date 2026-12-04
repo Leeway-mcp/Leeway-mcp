@@ -17,7 +17,7 @@
   ],
   "scripts": {
     "start": "node src/index.js",
-    "test": "node scripts/sync-site.mjs --check && node ../extension/scripts/sync-core.mjs --check && node ../extension/test/poison.test.mjs && node ../extension/test/coverage.test.mjs && node test/smoke.js && node test/policy.js && node test/equities.js && node test/execution.js && node test/smart.js && node test/allowances.js && node test/grants.js && node test/grant-race.js && node test/x402.js && node test/robinhood.js && node test/robinhood-stocks.js && node test/console.js && node test/security.js && node test/owner-key.js && node test/security-074.js && node test/security-074-ext.js && node test/ux-074.js && node test/redteam.js && node ../extension/test/simulation-errors.test.mjs && node test/simulation-errors.js && node test/break-leeway-claims.js",
+    "test": "node scripts/sync-site.mjs --check && node ../extension/scripts/sync-core.mjs --check && node ../extension/test/poison.test.mjs && node ../extension/test/coverage.test.mjs && node test/smoke.js && node test/policy.js && node test/equities.js && node test/execution.js && node test/smart.js && node test/allowances.js && node test/grants.js && node test/grant-race.js && node test/x402.js && node test/robinhood.js && node test/robinhood-stocks.js && node test/console.js && node test/security.js && node test/owner-key.js && node test/security-074.js && node test/security-074-ext.js && node test/ux-074.js && node test/redteam.js && node ../extension/test/simulation-errors.test.mjs && node test/simulation-errors.js && node test/break-leeway-claims.js && node test/site-claims-treasury.js",
     "prepack": "node scripts/copy-changelog.mjs",
     "sync-site": "node scripts/sync-site.mjs",
     "build:mcpb": "node scripts/build-mcpb.mjs",
@@ -42,7 +42,8 @@
     "test:security-074": "node test/security-074.js",
     "test:security-074-ext": "node test/security-074-ext.js",
     "test:ux-074": "node test/ux-074.js",
-    "test:redteam": "node test/redteam.js"
+    "test:redteam": "node test/redteam.js",
+    "test:site-claims": "node test/site-claims-treasury.js"
   },
   "keywords": [
     "mcp",

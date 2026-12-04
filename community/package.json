@@ -13,7 +13,8 @@
     "test:security-bounty": "node bounties/test/security.test.mjs",
     "test:holders": "node holders/test/holders.test.mjs",
     "test:info": "node info/test/info.test.mjs",
-    "test:metrics": "node metrics/test/metrics.test.mjs"
+    "test:metrics": "node metrics/test/metrics.test.mjs",
+    "test:treasury": "node treasury/test/treasury.test.mjs"
   },
   "dependencies": {
     "viem": "2.57.17"

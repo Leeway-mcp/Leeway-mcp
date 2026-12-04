@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>$LEEWAY Token Utility: What It Does and What It Doesn't | Leeway</title>
+  <meta name="description" content="What the $LEEWAY community token is for: paying for Leeway hosted services by burning, the Break Leeway bug bounty, hosted betas and community seasons. What it is not: no revenue share, no buybacks, no yield, not needed for Leeway MCP or Guard. Plus the risks." />
+  <meta name="theme-color" content="#06060a" />
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="token.css" />
+  <link rel="canonical" href="https://leeway.icu/token.html" />
+  <meta property="og:title" content="What $LEEWAY does, and what it doesn't" />
+  <meta property="og:description" content="Uses of the Leeway community token, each marked live or coming soon. No revenue share, no buybacks, no yield. Leeway MCP and Guard never need it." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Leeway" />
+  <meta property="og:url" content="https://leeway.icu/token.html" />
+  <meta property="og:image" content="https://leeway.icu/assets/og-image.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@Leewayicu" />
+  <meta name="twitter:title" content="What $LEEWAY does, and what it doesn't" />
+  <meta name="twitter:description" content="Uses of the Leeway community token, each marked live or coming soon. No revenue share, no buybacks, no yield." />
+  <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
+</head>
+<body class="tu-body">
+  <div class="noise" aria-hidden="true"></div>
+  <a class="tu-skip" href="#main">Skip to content</a>
+
+  <!-- ============ NAV ============ -->
+  <header class="nav" id="nav">
+    <div class="container nav__inner">
+      <a href="index.html" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs>
+            <linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient>
+            <linearGradient id="lg2" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6d77a"/><stop offset="1" stop-color="#5a380b"/></linearGradient>
+          </defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <nav class="nav__links" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="index.html#protocol">Protocol</a>
+        <a href="index.html#playground">Playground</a>
+        <a href="index.html#guard">Extension</a>
+        <a href="sea.html" class="nav-sea">Sea <i class="nav-live" aria-hidden="true"></i></a>
+        <a href="token.html" aria-current="page">Token</a>
+        <a href="rewards.html">Rewards</a>
+        <a href="leaderboard.html">Leaderboard</a>
+        <a href="index.html#roadmap">Roadmap</a>
+        <a href="docs.html">Docs</a>
+      </nav>
+      <div class="nav__cta">
+        <a href="index.html#guard" class="nav__ext" aria-label="Leeway Guard browser extension, live on Chrome and Firefox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.4"/><path d="M12 8.6h8M9.1 13.7 5 6.6M14.9 13.7 11 20.9"/></svg><span>Leeway Guard</span><em>live</em></a>
+        <a href="https://github.com/Leeway-mcp/Leeway-mcp" class="nav__gh" aria-label="GitHub" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        </a>
+        <a href="index.html#install" class="btn btn--gold btn--sm">Get started</a>
+        <button class="nav__burger" id="burger" aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu"><span></span><span></span></button>
+      </div>
+    </div>
+    <div class="mobile-menu" id="mobileMenu">
+      <a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="token.html" aria-current="page">Token</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="index.html#roadmap">Roadmap</a><a href="docs.html">Docs</a>
+      <a href="index.html#install" class="btn btn--gold">Get started ✦</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ============ HERO ============ -->
+    <section class="tu-hero">
+      <div class="tu-hero__frame">
+        <div class="hero__glow" aria-hidden="true"></div>
+        <div class="hero__grid" aria-hidden="true"></div>
+        <div class="container tu-hero__inner">
+          <p class="label reveal">[ Token utility ]</p>
+          <h1 class="tu-hero__title reveal">What $LEEWAY does,<br /><span class="tu-gold">and what it doesn't.</span></h1>
+          <p class="tu-hero__lead reveal">$LEEWAY is the community token of Leeway, on Robinhood Chain. Leeway MCP and Leeway Guard are free, open source (MIT) and never need it. This page lists what the token is for, what it will never be, and the risks of holding it. Every use says whether it is live or still coming.</p>
+          <div class="tu-hero__actions reveal">
+            <a href="#does" class="btn btn--gold">What it does <i>→</i></a>
+            <a href="treasury.html" class="btn btn--ghost">Treasury <i>→</i></a>
+            <a href="index.html#burns" class="link-arrow">Burn ledger <i>→</i></a>
+          </div>
+        </div>
+        <span class="cross cross--bl" aria-hidden="true">+</span><span class="cross cross--br" aria-hidden="true">+</span>
+      </div>
+    </section>
+
+    <!-- ============ DOES / DOESN'T ============ -->
+    <section class="section tu-sec" id="does">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ Does / doesn't ]</p>
+          <h2 class="title">Uses you can check, <span class="fade">limits we keep</span></h2>
+          <p class="sec-sub">The token pays for things Leeway runs and rewards work done for Leeway. It is not a share of anything, and the developer product never depends on it.</p>
+        </header>
+
+        <div class="tu-cols reveal">
+          <div class="tu-col tu-col--does">
+            <div class="tu-col__head"><span class="tu-col__mark" aria-hidden="true">✓</span><h2>What $LEEWAY does</h2></div>
+            <ul class="tu-list">
+              <li class="tu-item">
+                <div class="tu-item__top"><b>Pays for hosted services, by burning</b><em class="st st--soon">Coming soon</em></div>
+                <p>Services that run on Leeway's own servers, starting with the Radar alerts bot, will be priced in dollars and payable in $LEEWAY at that price. Tokens paid this way go to <code>0x…dEaD</code> and are gone for good; nobody receives them.</p>
+                <p>A payment option that needs no token is planned next to it, and the open-source code stays free to run yourself.</p>
+              </li>
+              <li class="tu-item">
+                <div class="tu-item__top"><b>Radar alerts bot</b><em class="st st--soon">Coming soon</em></div>
+                <p>A hosted Telegram bot that relays your leeway-mcp alerts. Paid by burning $LEEWAY: every purchase goes to <code>0x…dEaD</code> and shows on the <a href="index.html#burns">burn ledger</a>. Prices not set yet. USDC payment planned. leeway-mcp itself stays free; you can also run the bot yourself (MIT).</p>
+                <p><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/RADAR_BOT.md" target="_blank" rel="noopener">How it works ↗</a></p>
+              </li>
+              <li class="tu-item">
+                <div class="tu-item__top"><b>Funds the Break Leeway bug bounty</b><em class="st st--soon">Coming soon</em></div>
+                <p>A public pool for researchers who get past Leeway's limits without an owner approval. It pays for found bugs, not for holding. Rules and scope: <a href="break-leeway.html">Break Leeway</a>.</p>
+              </li>
+              <li class="tu-item">
+                <div class="tu-item__top"><b>Unlocks hosted betas</b><em class="st st--soon">Coming soon</em></div>
+                <p>Early access to hosted features while they are in beta. Access only: no payout, no points that turn into money.</p>
+              </li>
+              <li class="tu-item">
+                <div class="tu-item__top"><b>Community seasons</b><em class="st st--soon">Coming soon</em></div>
+                <p>Seasons reward checkable activity (merged fixes, testing, survey answers) with $LEEWAY from the team's allocation. See the <a href="leaderboard.html">leaderboard</a> and <a href="bounties.html">bounties</a>. <a href="rewards.html">Holder rewards</a> are moving toward this activity model.</p>
+              </li>
+              <li class="tu-item">
+                <div class="tu-item__top"><b>Every burn is public</b><em class="st st--live">live</em></div>
+                <p>Each transfer to <code>0x…dEaD</code> is read from Robinhood Chain and listed with its transaction on the <a href="index.html#burns">burn ledger</a>.</p>
+              </li>
+            </ul>
+          </div>
+
+          <div class="tu-col tu-col--not">
+            <div class="tu-col__head"><span class="tu-col__mark" aria-hidden="true">✕</span><h2>What it doesn't do</h2></div>
+            <ul class="tu-list">
+              <li class="tu-item">
+                <div class="tu-item__top"><b>Not needed for Leeway MCP or Leeway Guard</b><em class="st st--done">MIT · free forever</em></div>
+                <p>The MCP server (<code>npx -y leeway-mcp</code>) and the browser extension are MIT licensed and work fully without the token. No feature of either will ever require holding, staking or paying $LEEWAY.</p>
+              </li>
+              <li class="tu-item">
+                <div class="tu-item__top"><b>No revenue share</b><em class="st">Never</em></div>
+                <p>Holders do not receive any part of what Leeway earns. Payments for hosted services are burned, not distributed.</p>
+              </li>
+              <li class="tu-item">
+                <div class="tu-item__top"><b>No buybacks from revenue</b><em class="st">Never</em></div>
+                <p>Leeway does not use revenue or fees to buy the token on the market.</p>
+              </li>
+              <li class="tu-item">
+                <div class="tu-item__top"><b>No yield, no staking rewards</b><em class="st">Never</em></div>
+                <p>There is no staking and no interest. Community distributions (rewards, seasons, giveaways) come from the team's token allocation, are discretionary and are not guaranteed.</p>
+              </li>
+              <li class="tu-item">
+                <div class="tu-item__top"><b>Not an investment</b><em class="st">Never</em></div>
+                <p>Nothing here promises a price, a listing or a return. Burns reduce supply; they do not create value by themselves. Do not buy $LEEWAY expecting a profit from the team's work.</p>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- ============ RISKS ============ -->
+        <div class="tu-risks reveal" id="risks">
+          <h2>Risks of holding $LEEWAY</h2>
+          <p>Read these before you buy. You can lose everything you put in.</p>
+          <div class="tu-risk-grid">
+            <article class="tu-risk"><h3>Volatility</h3><p>The price can fall fast and far, including to near zero. Many AI-agent tokens lost 85–97% from their peaks in 2025–2026.</p></article>
+            <article class="tu-risk"><h3>Liquidity</h3><p>Trading is thin and runs through the Pons launchpad and its pool. Large orders move the price, and at times you may not be able to sell at the price you see.</p></article>
+            <article class="tu-risk"><h3>Chain risk</h3><p>Robinhood Chain is a young Layer 2 with a single sequencer. Outages, reorganizations, bridge problems or bugs in the chain or the token contract can delay or block transfers.</p></article>
+            <article class="tu-risk"><h3>Issuer and chain screening</h3><p>Robinhood Chain screens transactions at the chain level, so a transfer can be refused whatever the token contract says. Assets on the chain can also carry issuer rules, such as the pause and role-gated mint and burn on stock tokens.</p></article>
+            <article class="tu-risk"><h3>Regulatory</h3><p>Token rules differ by country and keep changing. The token or parts of this page may become unavailable where you live, and features may have to change or stop. Taxes are your responsibility.</p></article>
+            <article class="tu-risk"><h3>Project risk</h3><p>Leeway is an early, small open-source project. Planned uses on this page can arrive late, change or never ship. Impersonators exist: the only official contract is <code>0x5be2…b986</code>, and the team never DMs first.</p></article>
+          </div>
+        </div>
+
+        <!-- ============ STATEMENT ============ -->
+        <div class="tu-state card reveal">
+          <div>
+            <p class="label">In one paragraph</p>
+            <h2>The short version</h2>
+            <blockquote>$LEEWAY is the Leeway community token. Leeway MCP and Leeway Guard are free, open source (MIT) and do not require it. The token is for rewarding work (bounties, seasons, the Break Leeway pool), paying for services we host on our own servers (each such payment is burned) and access to hosted betas; each use is marked live or coming soon above. We do not buy the token back with revenue and we do not pay holders a share of income. Burns and distributions can be checked on chain, and once the treasury is set up, everything it sends through Leeway is in a public, hash-chained ledger.</blockquote>
+          </div>
+          <dl class="tu-proof">
+            <div><dt>Contract</dt><dd><code>0x5be29ba60b02e87e50c50b7a75b28cba204ab986</code></dd></div>
+            <div><dt>Burns</dt><dd><a href="index.html#burns">Live burn ledger</a> · <a href="https://robinhoodchain.blockscout.com/address/0x000000000000000000000000000000000000dEaD" target="_blank" rel="noopener">0x…dEaD on Blockscout ↗</a></dd></div>
+            <div><dt>Treasury</dt><dd><a href="treasury.html">Operated through Leeway itself</a>, with a public hash-chained ledger</dd></div>
+            <div><dt>Code</dt><dd><a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/community" target="_blank" rel="noopener">community/ on GitHub ↗</a></dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ SMALL PRINT ============ -->
+    <section class="tu-terms-sec" id="terms">
+      <div class="container">
+        <div class="tu-terms">
+          <h2>The small print</h2>
+          <ul>
+            <li>Nothing on this page is financial, legal or tax advice, or an offer to sell anything. Items marked "coming soon" are plans, not promises, and can change.</li>
+            <li>Community distributions are discretionary payments from the team's token allocation. They are not an investment return, interest or yield.</li>
+            <li>Not available where prohibited by law. The team never DMs first and will never ask for your seed phrase, a private key or a payment. Only trust links on leeway.icu and in <a href="https://t.me/leewaymcp" target="_blank" rel="noopener">@leewaymcp</a>.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+
+  <footer class="footer">
+    <div class="footer__glow" aria-hidden="true"></div>
+    <div class="container">
+      <div class="footer__top">
+        <div class="fbox fbox--brand">
+          <a href="index.html" class="logo"><svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true"><g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg><span>LEEWAY</span></a>
+          <p>Give your agents leeway, not a private key.</p>
+          <div class="follow" aria-label="Follow the build">
+            <p class="follow__lbl">Follow the build</p>
+            <div class="follow__links">
+              <a href="https://x.com/Leewayicu" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8L17.8 3Zm-1.1 16.2h1.7L7.4 4.7H5.5l11.2 14.5Z"/></svg><span>X</span></a>
+              <a href="https://t.me/leewaymcp" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.8.8l-4.8-3.6-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2L6.4 13.2 1.7 11.7c-1-.3-1-1 .2-1.5l18.5-7.1c.9-.3 1.6.2 1.5 1.2Z"/></svg><span>Telegram</span></a>
+              <a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg><span>GitHub</span></a>
+            </div>
+          </div>
+        </div>
+        <div class="fbox"><h4>Quick links</h4><a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="index.html#tools">Tools</a><a href="index.html#token">Token</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="token.html">Token utility</a><a href="treasury.html">Treasury</a><a href="index.html#roadmap">Roadmap</a></div>
+        <div class="fbox"><h4>Developers</h4><a href="docs.html">Documentation</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a><a href="docs.html#quickstart">Quickstart</a><a href="docs.html#tools">Tool reference</a><a href="docs.html#guard">Extension docs</a><a href="index.html#terminal">Scripted demo</a></div>
+        <div class="fbox"><h4>Support</h4><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
+      </div>
+      <div class="footer__bottom">
+        <div class="fbox fbox--row"><span>Leeway ©2026. Open source, MIT. Not financial advice.</span></div>
+        <div class="fbox fbox--row socials">
+          <a href="https://x.com/Leewayicu" aria-label="X" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8L17.8 3Zm-1.1 16.2h1.7L7.4 4.7H5.5l11.2 14.5Z" fill="currentColor"/></svg></a>
+          <a href="https://github.com/Leeway-mcp/Leeway-mcp" aria-label="GitHub" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg></a>
+          <a href="https://t.me/leewaymcp" aria-label="Telegram" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.8.8l-4.8-3.6-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2l-11 6.9-4.7-1.5c-1-.3-1-1 .2-1.5L20.5 3c.9-.3 1.6.2 1.4 1.3Z"/></svg></a>
+        </div>
+      </div>
+    </div>
+    <div class="footer__word" aria-hidden="true">LEEWAY</div>
+  </footer>
+
+  <script type="module" src="js/subpage.js"></script>
+  <script type="module" src="js/cursor.js"></script>
+</body>
+</html>

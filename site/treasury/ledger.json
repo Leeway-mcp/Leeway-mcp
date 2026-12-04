@@ -1,0 +1,10 @@
+{
+  "schema": "leeway-treasury-ledger/1",
+  "source": "leeway-mcp ledger.jsonl (hash-chained proof ledger)",
+  "exportedAt": null,
+  "genesis": "0000000000000000000000000000000000000000000000000000000000000000",
+  "count": 0,
+  "head": "0000000000000000000000000000000000000000000000000000000000000000",
+  "redacted": 0,
+  "entries": []
+}
