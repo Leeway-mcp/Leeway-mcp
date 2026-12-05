@@ -1,11 +1,11 @@
-# Leeway Crew Pass (M1: crew core)
+# Leeway Crew Pass (crew core + Wallet Watch)
 
 > **Hold $LEEWAY, join the crew. The crew gets the full shield.**
 
 Crew Pass extends Leeway's protection from AI agents to the people around them. A holder links a wallet with one
 free sign-in message (no transaction, no gas); while the linked wallets together hold at least the threshold,
 measured as the **lowest combined balance over the last 72 hours**, the member is crew and gets the crew allowance of
-hosted perks, starting with Wallet Watch (M2). Nothing is locked, staked or sent anywhere, and nothing is paid out.
+hosted perks, starting with Wallet Watch ([WATCH.md](WATCH.md)). Nothing is locked, staked or sent anywhere, and nothing is paid out.
 
 - Design: [docs/design/crew-pass.md](../../docs/design/crew-pass.md). Bot identity: [docs/telegram/BOT.md](../../docs/telegram/BOT.md) (`@LeewayProBot`).
 - Pages: [leeway.icu/crew.html](https://leeway.icu/crew.html) (landing) and `leeway.icu/crew/join.html` (wallet link). API: `leeway.icu/api/crew`.
@@ -16,22 +16,25 @@ hosted perks, starting with Wallet Watch (M2). Nothing is locked, staked or sent
 ```
 community/crew/
   config.json          owner values (threshold, window, grace, tiers, bot username, exclusions)
-  server.mjs           HTTP API on 127.0.0.1 + the bot + the hourly re-check, in one process (node crew/server.mjs)
+  server.mjs           HTTP API on 127.0.0.1 + the bot + Wallet Watch + the hourly re-check, in one process (node crew/server.mjs)
   bot.mjs              @LeewayProBot commands (started by server.mjs when CREW_BOT_TOKEN is set)
   lib/config.mjs       config validation, chains, exclusions (fail closed)
   lib/link.mjs         join codes, the EIP-4361 message, nonces, EOA + ERC-1271 signature checks
   lib/holding.mjs      window minimum from $LEEWAY Transfer logs (rewards indexer cache) + balanceOf
   lib/recheck.mjs      pass states and transitions, Telegram notices, the hourly re-check
-  lib/store.mjs        SQLite (node:sqlite, secure_delete): members, wallets, codes, nonces, watches, alerts, audit
-  lib/net.mjs          IP truncation, rate limiters, trusted-proxy rule (same rules as Leeway Ops)
+  lib/store.mjs        SQLite (node:sqlite, secure_delete): members, wallets, codes, nonces, watches, alerts, Watch state, audit
+  lib/watch/           Wallet Watch: pollers, alert rules, dedup, caps, Telegram delivery (WATCH.md)
+  ../ops/lib/ip.mjs, ../ops/lib/net.mjs   IP truncation, rate limiters, trusted-proxy rule: shared with Leeway Ops
   test/                offline tests (fake Telegram, fake JSON-RPC, fixture Transfer logs) + a headless join-page test
-  data/                gitignored: crew.db and the Transfer-log cache
+  data/                gitignored: crew.db (Wallet Watch state included) and the Transfer-log cache
 site/crew.html, site/crew.css, site/crew/join.html, site/crew/join.js     the pages
 deploy/leeway-crew/                                                        compose file and env example
 server/scripts/crew-claims.mjs                                             site-claims check for the crew pages
 ```
 
-Tests: `cd community && npm ci && npm run test:crew` (offline). Browser test of the join page with a mocked
+Tests: `cd community && npm ci && npm run test:crew && npm run test:crew-watch` (offline; `test:crew-watch` runs the
+engine tests and the M3 integration test: link, watch, alert to the right chat, the free tier, a blocked bot, `/delete`).
+Browser test of the join page with a mocked
 EIP-6963 wallet: `node crew/test/join-browser.test.mjs <dir with node_modules/puppeteer-core> [chrome]` (skips when
 puppeteer-core or Chrome is missing). The site check: `node server/test/crew-claims.js` (part of `server` `npm test`).
 
@@ -158,36 +161,44 @@ The menu: `/crew` (explanation, the anti-phishing line in bold and the one-time 
 countdown, masked wallets, watch allowance), `/watch 0x… [chain]`, `/watches`, `/unwatch <id>`, `/wallets`,
 `/unlink 0x…`, `/privacy`, `/delete` (then `/delete confirm` within 5 minutes), `/help` (`/start` too). Owner:
 `/crewstats` (counts only, `CREW_OWNER_ID`). Private chats only, 8 commands a minute per user. `/watch` without a
-chain uses every launch chain for crew; free members pick their one chain. Alert delivery is M2; the bot says so.
+chain uses every launch chain for crew; free members pick their one chain. Each `/watch` reply says what Wallet Watch
+covers on that chain (on Base with the public RPC: the curated tokens and Permit2 only). Alerts come from the same
+bot; a member whose chat answers 403 (they blocked the bot) has their watches paused until they message it again.
 
 Anti-phishing, in `/crew`, `/help` and on both pages: **"Leeway never asks you to send tokens, approve tokens or sign
 a transaction to join. Only one sign-in message."**
 
-## Wallet Watch interface for M2 (`lib/store.mjs`)
+## Wallet Watch in the Crew process (`lib/store.mjs` interface)
+
+`server.mjs` starts Wallet Watch in the same process, on the same store object (`createCrewWatch()`):
 
 ```js
-import { openStore } from '../crew/lib/store.mjs';
-import { loadCrewConfig } from '../crew/lib/config.mjs';
-const store = openStore('/data/crew.db', { cfg: loadCrewConfig() }); // the same file the Crew service uses (WAL)
+const watch = createCrewWatch({ store, token: CREW_BOT_TOKEN, chains: cfg.launchChains }); // engine + Telegram notifier
+const bot = createCrewBot({ ..., watch });   // /watch replies use watch.coverage(); /delete and /unwatch call watch.forget()
+watch.start();                               // one polling loop per chain
 ```
 
 | Function | Contract |
 |---|---|
-| `listActiveWatches(chainKey)` | → `[{ watchId, memberId, chatId, address, chain, rules: { largeOutflowUsd } }]` for `'base'` or `'robinhood'` (unknown or non-launch chain → `[]`). Only watches within each member's allowance: crew (pass `active` or `grace`, threshold set) up to `crewTier.wallets` distinct wallets on every launch chain; everyone else `freeTier.wallets` wallet on `freeTier.chains` chain. The allowance is filled oldest watch first; watches beyond it (a paused pass) are left out, **not deleted**, and come back when the pass is active again. `watchId` is an integer, `memberId` an opaque string, `chatId` a number, `address` lowercase |
+| `listActiveWatches(chainKey)` | → `[{ watchId, memberId, chatId, address, chain, rules: { largeOutflowUsd } }]` for `'base'` or `'robinhood'` (unknown or non-launch chain → `[]`). Only watches within each member's allowance: crew (pass `active` or `grace`, threshold set) up to `crewTier.wallets` distinct wallets on every launch chain; everyone else `freeTier.wallets` wallet on `freeTier.chains` chain. The allowance is filled oldest watch first; watches beyond it (a paused pass) are left out, **not deleted**, and come back when the pass is active again. Members who blocked the bot (403) are left out too. `watchId` is an integer, `memberId` an opaque string, `chatId` a number, `address` lowercase |
 | `addWatch(memberId, address, chain, rules?)` | → `{ watchId, address, chain, rules }`. `rules` = `{ largeOutflowUsd }` (default from config, 1000). Throws `CrewError` with `.code`: `ADDRESS`, `CHAIN`, `DUPLICATE`, `LIMIT` (clear message naming the free and crew allowances), `RULES`, `NOT_FOUND` |
 | `removeWatch(memberId, watchId)` | → `true`; `CrewError NOT_FOUND` unless the watch belongs to the member. Its alerts go with it |
-| `recordAlert({ watchId, kind, chain, txHash, logIndex, summary })` | → `true` when stored, `false` when a duplicate (unique on watchId + txHash + logIndex + kind; `logIndex` null is stored as -1) **or the watch no longer exists**: send only on `true`. `kind`: 1-40 chars `a-z0-9_.-`. Alert text is kept at most 7 days |
+| `recordAlert({ watchId, kind, chain, txHash, logIndex, summary })` | → `true` when stored, `false` when a duplicate (unique on watchId + txHash + logIndex + kind; `logIndex` null is stored as -1) **or the watch no longer exists**: send only on `true`. `kind`: 1-40 chars `a-z0-9_.-`. `txHash` is `0x` + 64 hex, or for a native outflow (no log) `native:<chain>:<fromBlock>-<toBlock>` with `logIndex` 0. Alert text is kept at most 7 days: the hourly retention deletes anything that would pass 7 days before its next run |
 | `memberChat(memberId)` | → the Telegram chat id (number) or `null` |
+| `watchState` | `{ loadChain, saveChain, loadMemory, saveMemory }` (the `state.mjs` interface) backed by the `watch_state` table: balance snapshots and the counterparty memory live in `crew.db`, so `/delete` and its `VACUUM` cover them. `pruneWatchState()` (run by `/delete` and `removeWatch`) drops entries of addresses nobody watches |
+| `watchedAddresses()` | → `Set` of every watched address (any member, chain or state); the engine drops memory and snapshots of the rest at the end of every poll |
+| `setBotBlocked(memberId, bool)`, `setBotBlockedByChat(chatId, bool)` | Telegram answered 403: the member's watches leave `listActiveWatches` (kept, `listWatches` marks them `pausedBy: 'blocked'`) until any message to the bot clears it |
 
-Run Wallet Watch inside the Crew process and pass it the same `store` object when you can: `/delete` ends with a `VACUUM`, which another connection holding a read transaction would block (the rows are still zeroed by `secure_delete`, but stale copies could stay in page gaps until the daily `VACUUM`).
+One process, one store object: `/delete` ends with a `VACUUM`, which another connection holding a read transaction would block.
 
-Also available: `listWatches(memberId)` (each with `active`), `allowanceOf(member)`, `isCrew(member)`, `stats()`.
+Also available: `listWatches(memberId)` (each with `active` and `pausedBy`), `allowanceOf(member)`, `isCrew(member)`, `stats()`.
 Token names and symbols in alert text are attacker-controlled: escape them (`escapeHtml` in `lib/config.mjs`).
 
 ## Privacy and security
 
 - Stored: the Telegram user id (= the private chat id), linked wallets (address, kind, time), the pass status from
-  public chain data, watched wallets with their rules, alerts (7 days). Join codes as hashes and nonces, both deleted within
+  public chain data, watched wallets with their rules, alerts (7 days), Wallet Watch state (each watched wallet's
+  last ETH balance and up to 50 recent recipients for 90 days, in `crew.db`), and when Telegram reported the bot blocked. Join codes as hashes and nonces, both deleted within
   two hours (the hourly clean-up removes them an hour after they expire). Nothing else: no name, username or IP address.
 - The audit table uses a random member id only (never a Telegram id or an address; a filter strips anything that
   looks like one) and cannot be updated (trigger). Rows older than a year are deleted.
@@ -213,85 +224,31 @@ Token names and symbols in alert text are attacker-controlled: escape them (`esc
 | `CREW_TRUST_PROXY`, `CREW_PROXY_SECRET`, `CREW_TRUSTED_PROXIES` | off | trusted-proxy rule (secret at least 24 characters) |
 | `CREW_ALLOWED_ORIGINS` | `https://leeway.icu` | comma list |
 | `CREW_ALLOW_LOCALHOST` | off | tests only |
-| `CREW_OWNER_ID` | — | Telegram id allowed to `/crewstats` |
+| `CREW_OWNER_ID` | — | Telegram id allowed to `/crewstats`; also the default `CREW_OPS_CHAT_ID` |
+| `CREW_OPS_CHAT_ID` | `CREW_OWNER_ID` | Wallet Watch notices for the owner: a chain failing 15 minutes, curated-scope fallback, skipped blocks |
+| `CREW_WATCH_RPC_BASE` | `https://base-rpc.publicnode.com` | optional paid Base RPC (https) that allows topic-only `eth_getLogs`: full coverage on Base. Secret if it holds a key |
+| `CREW_WATCH_RPC_ROBINHOOD` | `https://rpc.mainnet.chain.robinhood.com` | Wallet Watch RPC for Robinhood Chain |
+| `CREW_WATCH_CHAINS` | config `launchChains` | chains Wallet Watch polls |
+| `CREW_WATCH_BLOCKLIST` | `community/crew/watch-blocklist.json` | see WATCH.md |
 
 Local run: `cd community && CREW_ALLOW_LOCALHOST=1 node crew/server.mjs` (API only), then
 `curl http://127.0.0.1:8791/api/crew/health`.
 
 ---
 
-## Deploy (shared VPS, next to Leeway Ops)
+## Deploy
 
-Same pattern and rules as `docs/OPS-DEPLOY.md` (release/wave2): never run `deploy/setup.sh` on this host, touch only
-the site file named below in `/opt/edge`, validate before every reload. Only on the owner's go, after the hands-on
-review and the red-team pass (design section 13, M3).
-
-```sh
-# 0. Read-only checks
-docker exec edge-caddy-1 caddy version                       # 2.8+ for log_skip (2.5-2.7: skip_log)
-sudo cp /opt/edge/sites/leeway.caddy /root/leeway.caddy.bak-$(date +%F)
-
-# 1. Dependencies (viem) next to the read-only code; re-run after community/package-lock.json changes
-sudo docker run --rm -v /opt/leeway/repo/community:/c -w /c node:24-alpine npm ci --omit=dev --ignore-scripts
-
-# 2. Files, secrets, data
-sudo install -d -m 755 /opt/leeway/crew
-sudo cp /opt/leeway/repo/deploy/leeway-crew/docker-compose.yml /opt/leeway/crew/
-sudo install -m 600 /opt/leeway/repo/deploy/leeway-crew/crew.env.example /opt/leeway/crew/crew.env
-openssl rand -hex 24                                          # -> CREW_PROXY_SECRET
-sudo nano /opt/leeway/crew/crew.env                           # CREW_BOT_TOKEN (rotated), CREW_BOT_USERNAME=LeewayProBot, CREW_PROXY_SECRET, CREW_OWNER_ID
-sudo install -d -o 1000 -g 1000 -m 700 /var/lib/leeway-crew
-
-# 3. Start
-cd /opt/leeway/crew && sudo docker compose up -d && sudo docker compose logs --tail=20 crew
-sudo docker exec leeway-crew wget -qO- http://127.0.0.1:8791/api/crew/health     # {"ok":true,"version":"1.0.0","open":true}
-```
-
-The log must show `bot @LeewayProBot polling` and must not say "X-Forwarded-For is believed only from 127.0.0.1".
-One process polls the bot: never run the same token on two machines.
-
-**4. Caddy: `/api/crew` on leeway.icu (same origin).** In `/opt/edge/sites/leeway.caddy`, next to the Ops `@opsapi`
-handle and before the catch-all `handle { reverse_proxy leeway-web:8080 }`:
-
-```caddy
-	# Leeway Crew Pass API (same origin as the site)
-	@crewapi path /api/crew/*
-	handle @crewapi {
-		log_skip
-		reverse_proxy leeway-crew:8791 {
-			header_up X-Forwarded-For {remote_host}
-			header_up X-Leeway-Proxy "REPLACE_WITH_CREW_PROXY_SECRET"
-		}
-	}
-```
-
-`log_skip` is required (privacy.html says Crew API requests are not written to access logs), and so is overwriting
-`X-Forwarded-For`. Then:
-
-```sh
-SECRET=$(sudo sed -n 's/^CREW_PROXY_SECRET=//p' /opt/leeway/crew/crew.env)
-sudo sed -i "s/REPLACE_WITH_CREW_PROXY_SECRET/$SECRET/" /opt/edge/sites/leeway.caddy; unset SECRET
-sudo grep -c REPLACE_WITH /opt/edge/sites/leeway.caddy        # must print 0
-docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
-curl -s https://leeway.icu/api/crew/health
-```
-
-**5. The static site's access log** must not keep join codes: apply the updated `deploy/leeway-web/Caddyfile`
-(its log filter now deletes the `c` query parameter) as described in `deploy/leeway-web/README.md`.
-
-**6. Live check:** `/crew` in the bot → open the link → connect a wallet → sign → "Wallet linked" on the page and in
-Telegram; `/status`; `/delete` then `/delete confirm`. After a later change in `community/crew/`:
-`cd /opt/leeway/crew && sudo docker compose restart crew`.
-
-**Remove:** `cd /opt/leeway/crew && sudo docker compose down`, take the `@crewapi` handle out of the site file
-(validate, reload), `sudo rm -rf /var/lib/leeway-crew /opt/leeway/crew`.
+One guide for the shared VPS: [docs/OPS-DEPLOY.md](../../docs/OPS-DEPLOY.md), section "Crew Pass (release/crew)". The
+order is **Ops first, then crew, then the site**: the crew container (`CREW_BOT_TOKEN`, `CREW_PROXY_SECRET`, optional
+`CREW_WATCH_RPC_BASE`), the community `node_modules` install, the Caddy `@crewapi` block and the static site's log
+filter all come before `main` moves. Only on the owner's go, after the hands-on review and the red-team pass.
 
 ## What the owner still provides
 
-- [ ] Rotate the `@LeewayProBot` token (docs/telegram/BOT.md) and put it in `/opt/leeway/crew/crew.env` only.
+- [ ] A fresh production token for `@LeewayProBot` (docs/telegram/BOT.md, "Token hygiene"), only in `/opt/leeway/crew/crew.env`.
 - [ ] `CREW_PROXY_SECRET` in `crew.env` and the edge site file; optionally `CREW_OWNER_ID`.
-- [ ] Go for the deploy after M3 (M1 + M2 integrated, hands-on review, red team); apply the leeway-web Caddyfile change.
+- [ ] Go for the deploy (M1 + M2 are integrated in M3; hands-on review and red team still open); the guide includes the leeway-web log filter.
+- [ ] Decide on `CREW_WATCH_RPC_BASE` (a paid Base RPC for full coverage) or keep the curated Base scope.
 - [ ] Publish the bot handle in the GitHub README and the pinned channel post (the site already shows it).
 - [ ] Confirm or extend the exclusions (`community/supply/excluded.json`, `config.json` `excludedAddresses`).
 - [ ] Later: a backup policy (and the matching privacy text), and whether to show live crew counts on the metrics page.

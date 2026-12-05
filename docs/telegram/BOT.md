@@ -55,9 +55,8 @@ To change the menu later, edit the list and run the profile script (below), or u
 ## Steps only the owner can do (BotFather)
 
 1. **Description picture:** in @BotFather send `/mybots` → @LeewayProBot → Edit Bot → Edit Description Picture, and upload `docs/telegram/bot/leeway-bot-description-640x360.png`.
-2. **Rotate the token before going live.** The current token was shared in a chat, so treat it as exposed: `/mybots` → @LeewayProBot → API Token → Revoke current token. Put the new token **only** on the server (see Deploy). The profile, photo and commands stay as they are after a revoke.
-3. **Also rotate the old posting bot** (@autoPostTG1337bot) the same way; its token was shared in a chat too.
-4. Optional: `/setjoingroups` → Disable (the bot works in private chats only), `/setprivacy` → Enable.
+2. **Token hygiene.** Generate a fresh token for production (`/mybots` → @LeewayProBot → API Token → Revoke current token) and put it **only** on the server (see Deploy). Revoke again any time a token may have been exposed. The profile, photo and commands stay as they are after a revoke.
+3. Optional: `/setjoingroups` → Disable (the bot works in private chats only), `/setprivacy` → Enable.
 
 ## Updating the profile from the command line
 

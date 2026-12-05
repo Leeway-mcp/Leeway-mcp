@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Leeway Crew Pass service: the HTTP API on 127.0.0.1 behind the edge Caddy at leeway.icu/api/crew, plus (when
-// CREW_BOT_TOKEN is set) the Telegram bot @LeewayProBot and the hourly re-check, in one process with one SQLite file.
+// CREW_BOT_TOKEN is set) the Telegram bot @LeewayProBot, Wallet Watch (alerts through the same bot) and the hourly
+// re-check, in one process with one SQLite file and one store object.
 // Node built-ins plus viem (node:sqlite needs Node >= 22.13). Design: docs/design/crew-pass.md. Runbook: README.md.
 //
 // API (contract shared with site/crew/join.js):
@@ -16,17 +17,23 @@
 // CREW_HOST (127.0.0.1), CREW_DATA_DIR (community/crew/data), CREW_CONFIG (community/crew/config.json), CREW_RPC_URL,
 // CREW_TRUST_PROXY=1 + CREW_PROXY_SECRET (header X-Leeway-Proxy) + CREW_TRUSTED_PROXIES, CREW_ALLOWED_ORIGINS
 // (default https://leeway.icu), CREW_ALLOW_LOCALHOST=1, CREW_OWNER_ID (Telegram id allowed to /crewstats).
+// Wallet Watch (lib/watch, WATCH.md): CREW_WATCH_RPC_BASE (optional paid RPC for full coverage on Base),
+// CREW_WATCH_RPC_ROBINHOOD, CREW_WATCH_CHAINS (default: config launchChains), CREW_OPS_CHAT_ID (owner chat for chain
+// failure notices; default CREW_OWNER_ID), CREW_WATCH_BLOCKLIST.
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_CONFIG, DEFAULT_DATA_DIR, isOpen, lc, loadCrewConfig, makeExclusions, maskAddr } from './lib/config.mjs';
 import { createHolding, httpRpc } from './lib/holding.mjs';
 import { LinkError, createLinker, makeSignatureVerifier } from './lib/link.mjs';
-import { limiter, makeClientIp, rateKey } from './lib/net.mjs';
+import { rateKey } from '../ops/lib/ip.mjs';
+import { limiter, makeClientIp } from '../ops/lib/net.mjs';
 import { RECHECK_EVERY_MS, evaluateMember, fmtDuration, passView, runRecheck } from './lib/recheck.mjs';
-import { openStore } from './lib/store.mjs';
+import { RETENTION_EVERY_MS, openStore } from './lib/store.mjs';
+import { createWatchEngine } from './lib/watch/engine.mjs';
+import { makeNotifier } from './lib/watch/notifier.mjs';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 export const LIMITS = Object.freeze({
   noncePerNetworkMinute: 20, nonceGlobalMinute: 600,
   linkPerNetworkMinute: 10, linkGlobalMinute: 300,
@@ -79,7 +86,7 @@ export function createCrewApi(o) {
   const send = (res, status, body, headers = {}) => { res.writeHead(status, { ...JSON_HEADERS, ...headers }); res.end(body === null ? undefined : JSON.stringify(body)); };
   /** Per network first (IPv4 /24, IPv6 /40), then global. -> null or a 429 sender */
   function limited(kind, req) {
-    const key = rateKey(ipOf.clientIp(req)); const [net, all] = lim[kind];
+    const key = rateKey(ipOf.clientIp(req)) ?? 'unknown'; const [net, all] = lim[kind];
     if (net.hit(key)) return { scope: 'network', retry: net.retryMs(key), message: 'Too many attempts from your network. Please wait a minute.' };
     if (all.hit('g')) return { scope: 'global', retry: all.retryMs('g'), message: 'The service is busy. Please try again in a minute.' };
     return null;
@@ -170,7 +177,28 @@ export function configFromEnv(env = process.env) {
     trustProxy: env.CREW_TRUST_PROXY === '1', proxySecret: env.CREW_PROXY_SECRET || '', trustedProxies: list(env.CREW_TRUSTED_PROXIES),
     allowedOrigins: list(env.CREW_ALLOWED_ORIGINS).length ? list(env.CREW_ALLOWED_ORIGINS) : ['https://leeway.icu'],
     allowLocalhost: env.CREW_ALLOW_LOCALHOST === '1',
+    watchChains: list(env.CREW_WATCH_CHAINS), opsChatId: env.CREW_OPS_CHAT_ID || env.CREW_OWNER_ID || '',
   };
+}
+
+/**
+ * Wallet Watch inside the Crew process, on the same store object: it polls store.listActiveWatches() (the allowance
+ * and paused members are the store's call), records every alert through store.recordAlert() (dedup, 7-day text),
+ * keeps its poller state in crew.db (store.watchState, so /delete's VACUUM covers it) and sends alerts through
+ * @LeewayProBot. A member whose chat answers 403 gets their watches paused (store.setBotBlocked). Not started here:
+ * call .start(). o.notifier / o.fetchImpl / anything else is passed to createWatchEngine (tests).
+ */
+export function createCrewWatch({ store, token, log = (m) => console.log(`[crew] ${m}`), notifier, telegramFetch, ...rest }) {
+  const onBlocked = (memberIds) => {
+    let n = 0;
+    for (const id of memberIds) if (store.setBotBlocked(id, true)) n++;
+    if (n) log(`Wallet Watch: ${n} member(s) blocked the bot; their watches are paused until they message it again`);
+  };
+  return createWatchEngine({
+    store, stateStore: store.watchState, onBlocked, log,
+    notifier: notifier || makeNotifier({ token, ...(telegramFetch ? { fetchImpl: telegramFetch } : {}), log: (m) => log(`[watch] ${m}`) }),
+    ...rest,
+  });
 }
 
 /** Bot tokens of the other Leeway bots: the Crew bot must be a different bot (its numeric id is the part before ':'). */
@@ -194,11 +222,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const rpcUrl = env.rpcUrl || cfg.rpc;
   const holding = createHolding({ rpc: httpRpc(rpcUrl), cfg, cacheDir: path.join(env.dataDir, 'cache'), log });
   const linker = createLinker({ store, cfg, verifier: makeSignatureVerifier({ rpcUrl }), exclusions, log });
-  let bot = null;
+  let bot = null; let watch = null;
   if (env.botToken) {
     const { createCrewBot } = await import('./bot.mjs');
-    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, log });
-  } else log('CREW_BOT_TOKEN not set: API only (no bot, no Telegram notices)');
+    const chains = env.watchChains.length ? env.watchChains : cfg.launchChains;
+    try { watch = createCrewWatch({ store, token: env.botToken, chains, opsChatId: env.opsChatId || null, log }); } catch (e) { console.error(`[crew] Wallet Watch: ${e.message}`); process.exit(1); }
+    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, log, watch });
+  } else log('CREW_BOT_TOKEN not set: API only (no bot, no Telegram notices, no Wallet Watch)');
   const notify = bot ? bot.notify : null;
   const evaluate = (memberId, reason) => evaluateMember({ store, holding, cfg, exclusions, memberId, reason, notify: reason === 'link' ? null : notify, log });
   const { allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies } = env;
@@ -210,9 +240,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const recheck = async () => { try { const r = await runRecheck({ store, holding, cfg, exclusions, notify, log }); log(`re-check ${JSON.stringify(r)}`); } catch (e) { console.error(`[crew] re-check failed: ${e.message}`); } };
   const retention = () => { try { log(`retention ${JSON.stringify(store.runRetention())}`); } catch (e) { console.error(`[crew] retention failed: ${e.message}`); } };
   setTimeout(recheck, 30_000).unref(); setInterval(recheck, RECHECK_EVERY_MS).unref();
-  retention(); setInterval(retention, 3600_000).unref();
+  retention(); setInterval(retention, RETENTION_EVERY_MS).unref();
   const ac = new AbortController();
   if (bot) bot.run({ signal: ac.signal }).catch((e) => console.error(`[crew] bot stopped: ${e.message}`));
-  const stop = () => { ac.abort(); server.close(() => { api.close(); store.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
+  if (watch) {
+    watch.start();
+    log(`Wallet Watch started: ${Object.values(watch.chains).map((c) => { const v = watch.coverage(c.key); return `${c.key} (${v.scope} scope${v.customRpc ? ', custom RPC' : ''})`; }).join(', ')}`);
+  }
+  const stop = () => { ac.abort(); watch?.stop(); server.close(() => { api.close(); store.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }

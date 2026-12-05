@@ -18,17 +18,16 @@
 // OPS_SITE_DIR (repo site/), OPS_COMMUNITY_DEMO=1, OPS_MAX_DB_MB (1024), OPS_TELEGRAM_BOT_TOKEN +
 // OPS_TELEGRAM_CHAT_ID (optional), OPS_TELEGRAM_INCLUDE_TEXT=1, OPS_TELEGRAM_INCLUDE_CONTACT=1.
 // Secrets come from the environment only and are never logged.
-import dns from 'node:dns';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAX_EVENT_BYTES, classifyBot, parseEvent } from './lib/analytics.mjs';
 import { LOGIN_CSRF_COOKIE, SESSION, createAuth, loginCsrfCookie, newToken, parseCookies, safeEqual, sessionCookie, ALERT_COOLDOWN_MS } from './lib/auth.mjs';
 import { DAY, STATUSES, openDb } from './lib/db.mjs';
 import { openGeo } from './lib/geo.mjs';
-import { dailySalt, inCidr, normalizeIp, rateKey, truncateIp, visitorId } from './lib/ip.mjs';
+import { dailySalt, normalizeIp, rateKey, truncateIp, visitorId } from './lib/ip.mjs';
+import { PROXY_SECRET_HEADER, limiter, makeClientIp } from './lib/net.mjs';
 import { loadLeaderboard } from './lib/leaderboard.mjs';
 import { ID_RE, MAX_TICKET_BYTES, SECURITY_NOTICE, escHtml, githubIssue, makeNotifier, makeTelegram, newTicketId, parseTicket } from './lib/tickets.mjs';
 import * as R from './dashboard/render.mjs';
@@ -42,27 +41,8 @@ export const LIMITS = Object.freeze({
   formBytes: 16 * 1024,
   maxDbMb: 1024, // OPS_MAX_DB_MB: above it the oldest raw events are deleted and the owner is alerted
 });
-/** Header the edge Caddy sets to OPS_PROXY_SECRET (docs/OPS-DEPLOY.md). */
-export const PROXY_SECRET_HEADER = 'x-leeway-proxy';
-
-/** Sliding-window counter, in memory (a restart resets it): hit(key) -> true when over the limit. */
-export function limiter(max, windowMs, now) {
-  const m = new Map();
-  return {
-    hit(key) {
-      const t = now(); const xs = (m.get(key) || []).filter((x) => t - x < windowMs); xs.push(t);
-      if (xs.length > max + 1) xs.splice(0, xs.length - max - 1); // a flooding key keeps only what retryMs needs
-      m.set(key, xs);
-      if (m.size > 50_000) for (const [k, v] of m) if (!v.length || t - v[v.length - 1] >= windowMs) m.delete(k);
-      return xs.length > max;
-    },
-    /** ms until hit(key) would pass again (0 if it would pass now): when enough old hits have left the window. */
-    retryMs(key) {
-      const t = now(); const xs = (m.get(key) || []).filter((x) => t - x < windowMs);
-      return xs.length < max ? 0 : xs[xs.length - max] + windowMs - t;
-    },
-  };
-}
+// The limiter, the proxy-secret header and the trusted-proxy rule are shared with the Crew Pass API (lib/net.mjs).
+export { PROXY_SECRET_HEADER, limiter };
 /** Retry-After value in whole seconds, at least 1. */
 const retrySecs = (ms) => String(Math.max(1, Math.ceil(ms / 1000)));
 const mb = (bytes) => `${bytes < 10 * 1048576 ? (bytes / 1048576).toFixed(1) : Math.round(bytes / 1048576)} MB`;
@@ -88,7 +68,6 @@ const DASH_HEADERS = {
   // the Origin check below would refuse every mutation. Other sites still get no referrer.
   'referrer-policy': 'same-origin',
 };
-const isLoopback = (ip) => ip === '::1' || /^127\./.test(ip);
 
 /**
  * @param {object} o  see the env list above; tests pass everything explicitly
@@ -131,33 +110,11 @@ export function createOps(o = {}) {
   const assets = new Map(['ops.css', 'ops.js'].map((f) => [f, fs.readFileSync(path.join(HERE, 'dashboard/assets', f))]));
   const maxDbBytes = o.maxDbBytes ?? Math.max(16, Number(o.maxDbMb) || LIMITS.maxDbMb) * 1048576; // maxDbBytes: tests only
 
-  /* ---------- who is the client: X-Forwarded-For only from a trusted proxy ---------- */
-  const proxySecret = o.proxySecret || '';
-  const trusted = (o.trustedProxies || []).map((s) => String(s).trim()).filter(Boolean);
-  const literal = trusted.filter((s) => net.isIP(s.split('/')[0]));
-  const names = trusted.filter((s) => !net.isIP(s.split('/')[0]));
-  let resolved = new Set();
-  const resolveNames = () => Promise.all(names.map((n) => dns.promises.lookup(n, { all: true }).then((xs) => xs.map((x) => normalizeIp(x.address)), () => []))).then((xs) => { resolved = new Set(xs.flat().filter(Boolean)); });
-  const resolving = names.length ? resolveNames() : Promise.resolve();
-  const resolveTimer = names.length ? setInterval(resolveNames, 60_000) : null;
-  resolveTimer?.unref?.();
-  function fromTrustedProxy(req) {
-    if (!o.trustProxy) return false;
-    if (proxySecret && !safeEqual(req.headers[PROXY_SECRET_HEADER], proxySecret)) return false;
-    if (proxySecret && !trusted.length) return true; // the secret alone identifies the edge Caddy
-    const peer = normalizeIp(req.socket.remoteAddress) || '';
-    return isLoopback(peer) || resolved.has(peer) || literal.some((c) => inCidr(peer, c));
-  }
+  /* ---------- who is the client: X-Forwarded-For only from a trusted proxy (lib/net.mjs) ---------- */
+  const proxy = makeClientIp({ trustProxy: !!o.trustProxy, proxySecret: o.proxySecret || '', trustedProxies: o.trustedProxies || [] });
+  const clientIp = proxy.clientIp;
 
   const allowedOrigin = (origin) => !!origin && (origins.has(origin) || (localhostOk && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/.test(origin)));
-  function clientIp(req) {
-    if (fromTrustedProxy(req)) {
-      const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
-      const last = normalizeIp(xff[xff.length - 1]);
-      if (last) return last;
-    }
-    return normalizeIp(req.socket.remoteAddress) || '0.0.0.0';
-  }
   const send = (res, status, body, headers = {}) => {
     const isStr = typeof body === 'string' || Buffer.isBuffer(body);
     res.writeHead(status, { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', ...(body !== null && !isStr ? { 'content-type': 'application/json; charset=utf-8' } : {}), ...headers });
@@ -411,8 +368,8 @@ export function createOps(o = {}) {
   }
 
   return {
-    handle, store, geo, auth, runJobs, checkCap, ready: resolving, alertOwner, flush: () => Promise.all([...pending]),
-    close: () => { if (resolveTimer) clearInterval(resolveTimer); store.close(); geo.close(); },
+    handle, store, geo, auth, runJobs, checkCap, ready: proxy.ready, alertOwner, flush: () => Promise.all([...pending]),
+    close: () => { proxy.close(); store.close(); geo.close(); },
   };
 }
 

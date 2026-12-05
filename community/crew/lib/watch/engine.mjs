@@ -6,13 +6,15 @@
 //   listActiveWatches(chainKey) -> [{ watchId, memberId, chatId, address, chain, rules: { largeOutflowUsd } }]
 //   recordAlert({ watchId, kind, chain, txHash, logIndex, summary }) -> false when already recorded
 //   memberChat(memberId) -> chat id (used when a watch row has no chatId)
+//   watchedAddresses() -> Set of every watched address (optional: memory of addresses nobody watches is dropped)
 // Notifier: send(chatId, html, buttons?) -> { ok, blocked? }  (notifier.mjs: Telegram, @LeewayProBot, CREW_BOT_TOKEN)
+// onBlocked(memberIds): called after a poll with the members Telegram answered 403 for (the crew core pauses them).
 import { createHash } from 'node:crypto';
 import { addressSecurity as serverAddressSecurity, getJSON as serverGetJSON } from '../../../../server/src/data.js';
 import { escapeHtml as esc } from '../../../contest/lib.mjs';
 import { recordRecipient } from '../../../../extension/lib/poison.js';
 import { createCaps } from './caps.mjs';
-import { ADDRESS_RE, chainConfig } from './chains.mjs';
+import { ADDRESS_RE, chainConfig, coverageOf } from './chains.mjs';
 import { renderAlert, renderCapSummary, summaryOf } from './format.mjs';
 import { NATIVE, makePricer, makeTokenInfo } from './meta.mjs';
 import { fileBlocklist, makeSpenderCheck } from './reputation.mjs';
@@ -47,10 +49,11 @@ export const DEFAULTS = Object.freeze({
  * @param {Function} [o.addressSecurity]   GoPlus lookup; default the MCP server's (server/src/data.js)
  * @param {Function} [o.getJSON]           HTTP JSON for prices; default the MCP server's
  * @param {Function} [o.blocklist]         () => Map(address -> {label}); default the watch-blocklist.json file
+ * @param {Function} [o.onBlocked]         (memberIds) => void: members whose chat answered 403 in a poll
  */
 export function createWatchEngine(o) {
   const {
-    store, notifier, opsChatId = process.env.CREW_OPS_CHAT_ID || null,
+    store, notifier, opsChatId = process.env.CREW_OPS_CHAT_ID || null, onBlocked = null,
     chains = (process.env.CREW_WATCH_CHAINS || 'base,robinhood').split(',').map((s) => s.trim()).filter(Boolean),
     chainOverrides = {}, stateStore = fileStateStore(), fetchImpl = globalThis.fetch, rpcFor = null,
     addressSecurity = serverAddressSecurity, getJSON = serverGetJSON, blocklist = null, caps = createCaps({ now: o.now }),
@@ -164,7 +167,9 @@ export function createWatchEngine(o) {
         ({ logs } = await read(scope));
       }
     }
-    st.scope = scope;
+    // only a real log query tells what the node allows: with nothing to watch, the scope stays unknown (coverage()
+    // then reports what is known of the RPC instead of claiming full scope that was never probed)
+    if (addresses.length) st.scope = scope;
 
     // decode; skip what an earlier poll in this process already evaluated (the rescan overlap)
     const events = [];
@@ -293,9 +298,11 @@ export function createWatchEngine(o) {
     // dedup (store), caps, lookups, delivery
     candidates.sort(byPriority);
     const out = { alerts: candidates.length, sent: 0, duplicates: 0, suppressed: 0, failed: 0, blocked: [] };
+    const blockedNow = new Set(); // members whose chat answered 403 in this poll: no further sends to them
     for (const a of candidates) {
       const fresh = await store.recordAlert({ watchId: a.watch.watchId, kind: a.kind, chain: key, txHash: a.txHash, logIndex: a.logIndex, summary: summaryOf(a, c) });
       if (!fresh) { out.duplicates++; continue; }
+      if (blockedNow.has(String(a.watch.memberId))) { out.failed++; continue; }
       const chatId = a.watch.chatId ?? (typeof store.memberChat === 'function' ? await store.memberChat(a.watch.memberId) : null);
       if (chatId === null || chatId === undefined) { out.failed++; continue; }
       if (caps.admit(a, chatId) === 'suppress') { out.suppressed++; continue; }
@@ -306,17 +313,23 @@ export function createWatchEngine(o) {
       const rendered = renderAlert(full, c);
       const res = await notifier.send(chatId, rendered.text, rendered.buttons);
       if (res?.ok) out.sent++;
-      else { out.failed++; if (res?.blocked) out.blocked.push(a.watch.memberId); }
+      else { out.failed++; if (res?.blocked) { blockedNow.add(String(a.watch.memberId)); out.blocked.push(a.watch.memberId); } }
     }
 
     // commit: processed range, evaluated log keys (pruned below the next rescan), memory
     for (const [k, b] of newKeys) r.seen.set(k, b);
     const keepFrom = to + 1 - c.rescanBlocks;
     for (const [k, b] of r.seen) if (b < keepFrom) r.seen.delete(k);
+    // an address nobody watches any more (a /delete or /unwatch while this poll ran) keeps no snapshot or memory
+    if (typeof store.watchedAddresses === 'function') {
+      const everyWatched = await store.watchedAddresses();
+      for (const a of Object.keys(nextBalances)) if (!everyWatched.has(a)) delete nextBalances[a];
+      for (const a of [...mem.keys()]) if (!everyWatched.has(a)) { mem.delete(a); memoryDirty = true; }
+    }
     st.lastProcessed = to;
     st.balances = nextBalances;
     saveMemory();
-    return { head, safe, from, to, scope, logs: logs.length, events: events.length, invalidWatches: invalid, behind: safe - to, ...out };
+    return { head, safe, from, to, scope: addresses.length ? scope : 'no watches', logs: logs.length, events: events.length, invalidWatches: invalid, behind: safe - to, ...out };
   }
 
   async function onFailure(r, e) {
@@ -363,11 +376,48 @@ export function createWatchEngine(o) {
       }
       res.requests = (r.rpc.stats?.requests ?? 0) - before;
       try { stateStore.saveChain(key, r.state); } catch (e) { r.log(`state not saved (${cleanError(e.message)})`); }
+      if (res.blocked?.length && onBlocked) {
+        try { await onBlocked([...new Set(res.blocked.map(String))]); } catch (e) { r.log(`onBlocked failed (${cleanError(e?.message)})`); }
+      }
       await flushSummaries();
       r.last = { at: now(), ...res, blocked: undefined };
       r.log(res.error ? `poll failed: ${res.error}` : res.idle || res.first ? `${res.first ? 'started' : 'idle'} at block ${res.safe}` : `blocks ${res.from}-${res.to} (${res.scope}): ${res.events} new events, ${res.alerts} alert(s): ${res.sent} sent, ${res.suppressed} capped, ${res.duplicates} duplicate, ${res.failed} failed · ${res.requests} RPC requests`);
       return res;
     } finally { r.busy = false; }
+  }
+
+  /**
+   * Drops what the engine keeps about these addresses (counterparty memory, balance snapshots) and saves at once.
+   * The crew core calls it when /delete or /unwatch leaves an address that nobody watches. -> entries removed
+   */
+  function forget(addresses) {
+    const gone = new Set([...(addresses || [])].map(lc).filter((a) => ADDRESS_RE.test(a)));
+    if (!gone.size) return 0;
+    let n = 0;
+    const mem = loadMemory();
+    for (const a of gone) if (mem.delete(a)) { n++; memoryDirty = true; }
+    try { saveMemory(); } catch (e) { log(`[watch] memory not saved (${cleanError(e?.message)})`); }
+    for (const r of Object.values(rt)) {
+      const st = r.state ?? stateStore.loadChain(r.key);
+      if (!st?.balances) continue;
+      let changed = false;
+      for (const a of gone) if (st.balances[a]) { delete st.balances[a]; changed = true; n++; }
+      if (!changed) continue;
+      r.state ??= st;
+      try { stateStore.saveChain(r.key, st); } catch (e) { r.log(`state not saved (${cleanError(e?.message)})`); }
+    }
+    return n;
+  }
+
+  /**
+   * What Watch covers on a chain, for the bot's /watch reply. scope 'full': every token and NFT approval (Permit2
+   * too), look-alike and blocklisted transfers of any token; 'curated': only the curated tokens and Permit2 (the node
+   * insists on a contract address in eth_getLogs). detected: seen on the node in this run; otherwise what is known of
+   * the default RPC (WATCH.md: the public Base RPC needs an address, measured 2026-12-04), or full for another RPC.
+   */
+  function coverage(key) {
+    const r = rt[key];
+    return r ? coverageOf(r.cfg, r.state?.scope ?? null) : null;
   }
 
   const timers = {};
@@ -376,6 +426,8 @@ export function createWatchEngine(o) {
     chains: cfgByKey,
     pollOnce,
     flushSummaries,
+    forget,
+    coverage,
     /** Starts one independent polling loop per chain. */
     start() {
       if (!stopped) return;

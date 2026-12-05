@@ -99,7 +99,7 @@ Linking a wallet to a Telegram account is sensitive: it connects an identity to 
 - **Your Telegram user id** (also the id of your private chat with the bot), to send you pass notices and alerts.
 - **The wallets you link**, when you linked them, and whether the signature came from a regular wallet or a contract wallet (ERC-1271). The sign-in message and its signature are checked and then discarded, not stored.
 - **Your pass status**, computed from public Robinhood Chain data: the state (pending, active, grace or paused), the lowest and the current combined balance of your linked wallets, and when it was last checked.
-- **The wallets you watch** with Wallet Watch, their chain and alert settings, and the alerts sent about them.
+- **The wallets you watch** with Wallet Watch, their chain and alert settings, and the alerts sent about them. To do its job, Wallet Watch also keeps each watched wallet's last ETH balance and up to 50 addresses it recently sent tokens to (for 90 days, to spot look-alike addresses), and the time Telegram reported that you blocked the bot, if it did.
 
 Nothing else: no name, no username, no phone number, no email address. The Crew API does not store IP addresses: it uses the network part of an address (for example `203.0.113.0/24`) in memory only, to limit abuse, and its requests are not written to access logs. Join links are stored only as a one-way hash, work once for 10 minutes and are deleted within two hours; sign-in requests (nonces) are deleted within two hours too. An internal audit log records events such as "wallet linked" or "pass paused" against a random internal id, never your Telegram id or a wallet address, and keeps them at most one year.
 
@@ -107,12 +107,15 @@ Nothing else: no name, no username, no phone number, no email address. The Crew 
 The member list, who holds what, and who watches which wallet. Only totals may be shown, such as the number of crew members and wallets guarded, read live from the service.
 
 ### How long, and how to delete it
-- **`/delete`** in the bot removes your member record, linked wallets, watches and their alerts, join links and the audit entries about you, immediately. The database is then rewritten, so the deleted data is not left behind in its files.
+- **`/delete`** in the bot removes your member record, linked wallets, watches with their alerts and what Wallet Watch kept about them, join links and the audit entries about you, immediately. The database is then rewritten, so the deleted data is not left behind in its files.
 - Alert texts are kept at most 7 days.
 - Your tokens and wallets are never touched: deleting your data only ends the pass.
 
 ### What the join page sends
 The join page talks only to your browser wallet and to `leeway.icu/api/crew`. It sends your join code, the wallet address, the sign-in message and its signature. The signature only proves that you control the wallet; it cannot move funds. To read balances and check contract-wallet signatures, our server queries the public Robinhood Chain RPC (`rpc.mainnet.chain.robinhood.com`) with your linked wallet addresses, as any block explorer does.
+
+### What Wallet Watch sends
+To watch a wallet, our server reads public chain data for its address: logs and balances from the Base RPC (by default the public `base-rpc.publicnode.com`; if we move to a paid RPC provider for wider coverage, that provider receives the same queries) and from the Robinhood Chain RPC (`rpc.mainnet.chain.robinhood.com`). When a new approval shows up, the spender's address goes to GoPlus Security (`api.gopluslabs.io`) for a reputation check. Token prices come from DefiLlama (`coins.llama.fi`) and CoinGecko (`api.coingecko.com`), which receive token contract addresses only. None of these requests carries your Telegram id. Alerts reach you through the Telegram Bot API, like any message from the bot. If Telegram reports that you blocked the bot, your watches pause until you message it again.
 
 ## 8. Open source
 The extension, the MCP server, the community bot, Crew Pass and this website (including the consent banner, the analytics client and the feedback form) are open source under the MIT license, so every statement on this page can be checked in the code.

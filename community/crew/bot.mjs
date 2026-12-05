@@ -4,19 +4,37 @@
 // Commands (the same list as the bot's menu):
 //   /crew                what Crew Pass is, plus a one-time join link (10 minutes, single use, this account only)
 //   /status              pass state, countdown to active, linked wallets (masked)
-//   /watch 0x… [chain]   watch a wallet (store side; alert delivery ships with Wallet Watch, M2)
+//   /watch 0x… [chain]   watch a wallet; the reply says what Wallet Watch covers on that chain
 //   /watches             watched wallets, with ids; /unwatch <id> stops one
 //   /wallets             linked wallets; /unlink 0x… removes one
 //   /privacy             what is stored and for how long
 //   /delete              delete the member, linked wallets and watches immediately (asks for confirmation)
 //   /help                how Leeway Crew works (/start shows the same)
 //   owner: /crewstats    counts only
+// Wallet Watch alerts come from the same bot (lib/watch, started by server.mjs). A member whose chat answers 403
+// (they blocked the bot) has their watches paused until they message the bot again.
 import { escapeHtml as esc, makeTelegram } from '../contest/lib.mjs';
 import { isMain } from '../rewards/lib.mjs';
 import { CHAINS, CrewError, chainKeyOf, fmtTokens, isAddr, isOpen, lc, maskAddr } from './lib/config.mjs';
 import { ANTI_PHISHING, LinkError } from './lib/link.mjs';
-import { limiter } from './lib/net.mjs';
+import { limiter } from '../ops/lib/net.mjs';
 import { eventMessage, evaluateMember, fmtDuration, passView } from './lib/recheck.mjs';
+import { RETENTION } from './lib/store.mjs';
+import { chainConfig, coverageOf } from './lib/watch/chains.mjs';
+
+const SYMBOL_LABEL = { CBBTC: 'cbBTC' };
+/**
+ * One line for a /watch reply: what Wallet Watch sees on a chain (cov from engine.coverage() or coverageOf()) and the
+ * outflow threshold. The Base fallback: on the default public RPC only the curated tokens and Permit2 are covered.
+ */
+export function coverageLine(cov, usd) {
+  if (!cov) return '';
+  const syms = cov.symbols.map((s) => SYMBOL_LABEL[s] || s);
+  const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] || '');
+  const out = Number.isFinite(usd) && usd > 0 ? `outgoing ${list([...syms, cov.nativeSymbol])} worth more than $${usd.toLocaleString('en-US')}` : 'no outflow alerts (turned off for this watch)';
+  if (cov.scope === 'full') return `${cov.name} covers: every token and NFT approval (Permit2 too), look-alike and blocklisted transfers, and ${out}.`;
+  return `${cov.name} covers: approvals, look-alike and blocklisted transfers of ${list([...syms, 'Permit2'])} only, and ${out}. Approvals of other tokens and NFTs are not seen on ${cov.name} yet: the ${cov.customRpc ? 'RPC in use' : `public ${cov.name} RPC`} answers log queries only for named contracts.`;
+}
 
 export const BOT_LIMITS = Object.freeze({ commands: { max: 8, windowMs: 60_000 }, freshStatus: { max: 1, windowMs: 5 * 60_000 }, deleteConfirmMs: 5 * 60_000 });
 export const COMMANDS = Object.freeze(['/crew', '/status', '/watch', '/watches', '/unwatch', '/wallets', '/unlink', '/privacy', '/delete', '/help']);
@@ -30,9 +48,22 @@ const STATE_LABEL = { none: 'No pass yet', pending: 'Pending', active: 'Active',
  * @param {Function} o.exclusions makeExclusions(cfg)
  * @param {Function} [o.fetchImpl] Telegram fetch (tests: fake)
  * @param {string} [o.ownerId]    Telegram id allowed to /crewstats
+ * @param {object} [o.watch]      the running Wallet Watch engine: coverage(chain) for /watch, forget(addresses) when
+ *                                /delete or /unwatch leaves an address nobody watches
  */
 export function createCrewBot(o) {
   const { store, cfg, linker, holding, exclusions } = o;
+  const watch = o.watch || null;
+  const coverage = (key) => {
+    try { return watch?.coverage?.(key) || coverageOf(chainConfig(key)); } catch { return null; }
+  };
+  /** After /delete or /unwatch: Wallet Watch drops what it keeps in memory about addresses nobody watches now. */
+  const forgetUnwatched = (addresses) => {
+    if (!watch?.forget) return;
+    const still = store.watchedAddresses();
+    const gone = [...new Set(addresses)].filter((a) => !still.has(a));
+    try { if (gone.length) watch.forget(gone); } catch (e) { log(`watch forget failed: ${String(e.message).slice(0, 120)}`); }
+  };
   const now = o.now || Date.now;
   const log = o.log || ((m) => console.log(`[crew-bot] ${m}`));
   const owner = o.ownerId ? String(o.ownerId) : '';
@@ -48,8 +79,14 @@ export function createCrewBot(o) {
   const crewLine = () => `up to ${plural(cfg.crewTier.wallets, 'wallet')} on ${chainNames()}`;
   const evaluate = (memberId, reason) => evaluateMember({ store, holding, cfg, exclusions, memberId, reason, now, log });
   const reply = (chatId, html) => api('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true });
-  /** Telegram notice (server.mjs and the re-check use it). Never throws. */
-  const notify = (chatId, html) => reply(chatId, html).catch((e) => log(`notice failed: ${String(e.message).slice(0, 120)}`));
+  /**
+   * Telegram notice (server.mjs and the re-check use it). Never throws. A 403 (the member blocked the bot) pauses
+   * their watches, as a 403 on a Wallet Watch alert does.
+   */
+  const notify = (chatId, html) => reply(chatId, html).catch((e) => {
+    log(`notice failed: ${String(e.message).slice(0, 120)}`);
+    if (/^telegram sendMessage: Forbidden\b/.test(String(e.message)) && store.setBotBlockedByChat(chatId, true)) log('watches paused: the member blocked the bot');
+  });
 
   const HELP_LIST = [
     '/crew  what Crew Pass is, and your one-time join link',
@@ -180,9 +217,12 @@ export function createCrewBot(o) {
       }
     }
     const L = [];
-    for (const w of added) L.push(`Watching <code>${esc(maskAddr(w.address))}</code> on ${esc(CHAINS[w.chain].name)} (id <b>${w.watchId}</b>). Large outgoing transfers: above $${esc(w.rules.largeOutflowUsd.toLocaleString('en-US'))}.`);
+    for (const w of added) {
+      L.push(`Watching <code>${esc(maskAddr(w.address))}</code> on ${esc(CHAINS[w.chain].name)} (id <b>${w.watchId}</b>).`);
+      L.push(esc(coverageLine(coverage(w.chain), w.rules.largeOutflowUsd)));
+    }
     L.push(...notes);
-    if (added.length) L.push('Alerts are not sent yet: delivery ships with Wallet Watch, the next milestone. Your list is saved and is watched as soon as it ships.');
+    if (added.length) L.push('Alerts arrive in this chat from @LeewayProBot, starting with the next blocks (no history). If you block the bot, your watches pause until you message it again.');
     return L.join('\n');
   }
 
@@ -194,10 +234,10 @@ export function createCrewBot(o) {
     if (!ws.length) return `No watched wallets. Send /watch 0x… [chain].\n${esc(tier)}`;
     return [
       '<b>Watched wallets</b>',
-      ...ws.map((w) => `• id <b>${w.watchId}</b> · <code>${esc(maskAddr(w.address))}</code> on ${esc(CHAINS[w.chain]?.name || w.chain)} · above $${esc(w.rules.largeOutflowUsd.toLocaleString('en-US'))}${w.active ? '' : ' · <i>paused (beyond your current tier, kept)</i>'}`),
+      ...ws.map((w) => `• id <b>${w.watchId}</b> · <code>${esc(maskAddr(w.address))}</code> on ${esc(CHAINS[w.chain]?.name || w.chain)} · above $${esc(w.rules.largeOutflowUsd.toLocaleString('en-US'))}${w.pausedBy === 'tier' ? ' · <i>paused (beyond your current tier, kept)</i>' : w.pausedBy === 'blocked' ? ' · <i>paused (the bot was blocked)</i>' : ''}`),
       '',
       esc(tier),
-      'Stop one with /unwatch &lt;id&gt;. Alert delivery ships with Wallet Watch (next milestone).',
+      'Stop one with /unwatch &lt;id&gt;. Alerts arrive in this chat.',
     ].join('\n');
   }
 
@@ -206,7 +246,9 @@ export function createCrewBot(o) {
     if (!Number.isSafeInteger(id) || id < 1) return 'Send /unwatch followed by the id from /watches.';
     const m = store.getMemberByTg(msg.from.id);
     if (!m) return 'No watch with that id. See /watches.';
+    const w = store.listWatches(m.id).find((x) => x.watchId === id);
     try { store.removeWatch(m.id, id); } catch (e) { if (e instanceof CrewError) return esc(e.message); throw e; }
+    if (w) forgetUnwatched([w.address]);
     return `Stopped watching id ${id}.`;
   }
 
@@ -214,7 +256,8 @@ export function createCrewBot(o) {
     '<b>Privacy</b>',
     'Stored: your Telegram user id, the wallets you link (and when), your pass status computed from public chain data, and the wallets you watch with their alert settings. Nothing else: no name, no username, no phone number, no IP address.',
     'Never published: the member list, who holds what, who watches which wallet.',
-    'Join links expire after 10 minutes and are deleted within two hours. Alert texts are kept at most 7 days.',
+    `Join links expire after 10 minutes and are deleted within two hours. Alert texts are kept at most ${RETENTION.alertDays} days.`,
+    'To watch a wallet, our server reads public chain data for its address (Base and Robinhood Chain RPCs), checks a new spender with GoPlus and prices tokens with DefiLlama and CoinGecko. None of them gets your Telegram id.',
     '/delete removes your member record, linked wallets and watches immediately.',
     'Full policy: https://leeway.icu/privacy.html#crew',
   ].join('\n');
@@ -225,7 +268,10 @@ export function createCrewBot(o) {
       const deadline = confirmDelete.get(key);
       confirmDelete.delete(key);
       if (!deadline || now() > deadline) return 'Send /delete first, then /delete confirm within 5 minutes.';
+      const before = store.getMemberByTg(key);
+      const addresses = before ? store.listWatches(before.id).map((w) => w.address) : [];
       const gone = store.deleteMemberByTg(key);
+      forgetUnwatched(addresses);
       return gone ? 'Deleted: your member record, linked wallets, watches, alert history and join links are gone from Leeway Crew. Send /crew any time to start again.' : 'Nothing was stored for your account.';
     }
     confirmDelete.set(key, now() + BOT_LIMITS.deleteConfirmMs);
@@ -242,7 +288,7 @@ export function createCrewBot(o) {
       '<b>Crew</b> (counts only)',
       `Members: ${s.members} · crew now: <b>${s.crew}</b> (active ${s.states.active}, grace ${s.states.grace})`,
       `Pending: ${s.states.pending} · paused: ${s.states.paused} · no pass: ${s.states.none}`,
-      `Linked wallets: ${s.linkedWallets} · watched wallets: ${s.watchedWallets}`,
+      `Linked wallets: ${s.linkedWallets} · watched wallets: ${s.watchedWallets} · watches paused (bot blocked): ${s.botBlocked}`,
       isOpen(cfg) ? `Threshold ${esc(T())} · window ${cfg.windowHours} h · grace ${cfg.graceHours} h` : 'Not open (thresholdTokens is null)',
     ].join('\n');
   }
@@ -261,6 +307,9 @@ export function createCrewBot(o) {
     }
     const m = msg.text.trim().match(/^(\/[a-z_]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i);
     const cmd = m ? m[1].toLowerCase() : null; const arg = (m?.[2] || '').trim().slice(0, 300);
+    // A message from a member whose watches were paused by a 403 means the bot is unblocked: resume them.
+    const sender = store.getMemberByTg(uid);
+    const resumed = !!sender?.botBlockedAt && store.setBotBlocked(sender.id, false);
     let out;
     try {
       if (cmd === '/crewstats') out = owner && String(msg.from.id) === owner ? cmdStats() : unknown();
@@ -270,6 +319,7 @@ export function createCrewBot(o) {
       log(`command ${cmd} failed: ${String(e.message).slice(0, 160)}`);
       out = 'Something went wrong. Please try again in a minute.';
     }
+    if (resumed && store.getMemberByTg(uid)) out = `Wallet Watch is back on: your watches were paused because Telegram reported that this chat had blocked the bot.\n\n${out}`;
     await reply(msg.chat.id, out).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
     return out;
   }

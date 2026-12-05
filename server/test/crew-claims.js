@@ -4,7 +4,7 @@
 // and "Crew Pass: Next" on the token page. Also runs the check against the real committed files.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkCrew, jsStrings, readCrewFiles } from '../scripts/crew-claims.mjs';
+import { checkCrew, jsStrings, parseAlertDays, readCrewFiles } from '../scripts/crew-claims.mjs';
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -84,6 +84,18 @@ check('unsafe-inline in the CSP: fails', has(checkCrew(files({ joinHtml: JOIN.re
 // 6. sitemap and token page
 check('sitemap without crew.html: fails', has(checkCrew(files({ sitemap: '<loc>https://leeway.icu/</loc>' })), /sitemap/));
 check('token page without "Crew Pass: Next": fails', has(checkCrew(files({ tokenHtml: '<b>Crew Pass</b><em class="st st--planned">Planned</em>' })), /token\.html marks "Crew Pass" as Next/));
+
+// 7. privacy.html#crew matches the store's alert retention and names what Wallet Watch sends
+const STORE = 'export const RETENTION = Object.freeze({ alertDays: 7, auditDays: 365, codeKeepMs: 3600_000, nonceKeepMs: 3600_000 });';
+const WW = 'Wallet Watch reads base-rpc.publicnode.com and rpc.mainnet.chain.robinhood.com, asks GoPlus, DefiLlama and CoinGecko.';
+const withPrivacy = (o) => ({ ...files(), ...o });
+const priv = (days, extra = WW) => `<main><h2 id="crew">7. Crew Pass</h2><ul><li>Alert texts are kept at most ${days} days.</li></ul><p>${extra}</p><h2>8. Open source</h2></main>`;
+check('privacy says 7 days, the store keeps 7: passes', failing(checkCrew(withPrivacy({ privacyHtml: priv(7), storeSrc: STORE }))).length === 0, failing(checkCrew(withPrivacy({ privacyHtml: priv(7), storeSrc: STORE }))).join('; '));
+check('privacy says 7 days, the store keeps 14: fails', has(checkCrew(withPrivacy({ privacyHtml: priv(7), storeSrc: STORE.replace('alertDays: 7', 'alertDays: 14') })), /Alert texts are kept at most 14 days/));
+check('privacy says 30 days, the store keeps 7: fails', has(checkCrew(withPrivacy({ privacyHtml: priv(30), storeSrc: STORE })), /Alert texts are kept at most 7 days/));
+check('the 7 days only count inside the Crew Pass section', has(checkCrew(withPrivacy({ privacyHtml: `<p>Alert texts are kept at most 7 days.</p>${priv(30)}`, storeSrc: STORE })), /Alert texts are kept at most 7 days/));
+check('privacy without what Wallet Watch sends (GoPlus, prices, RPCs): fails', has(checkCrew(withPrivacy({ privacyHtml: priv(7, 'Nothing else.'), storeSrc: STORE })), /says what Wallet Watch sends/));
+check('parseAlertDays reads the constant from the real store file', parseAlertDays(real.storeSrc) === 7);
 
 console.log(failed ? `\n${failed} site-claims crew check(s) failed` : '\nsite-claims crew: all checks passed');
 process.exit(failed ? 1 : 0);

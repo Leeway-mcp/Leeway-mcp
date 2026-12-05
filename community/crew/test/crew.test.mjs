@@ -16,7 +16,7 @@ import { HERE, loadCrewConfig, makeExclusions, normalizeCrewConfig } from '../li
 import { createHolding } from '../lib/holding.mjs';
 import { ANTI_PHISHING, LinkError, SIWE, buildMessage, codeHashOf, createLinker, makeSignatureVerifier, statementFor } from '../lib/link.mjs';
 import { evaluateMember, passView, runRecheck, transition } from '../lib/recheck.mjs';
-import { openStore } from '../lib/store.mjs';
+import { DAY, RETENTION, RETENTION_EVERY_MS, openStore } from '../lib/store.mjs';
 import { LIMITS, createCrewApi, reusedBotToken } from '../server.mjs';
 import { ZERO, makeChain, makeTelegramFake, tok } from './fixtures.mjs';
 
@@ -470,10 +470,18 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null } = {}) {
   check('recordAlert: another kind or log index is a new alert', s.recordAlert({ ...al, kind: 'large_outflow' }) === true && s.recordAlert({ ...al, logIndex: 4 }) === true);
   check('recordAlert: logIndex null is deduplicated too (stored as -1)', s.recordAlert({ ...al, logIndex: null, kind: 'native_outflow' }) === true && s.recordAlert({ ...al, logIndex: null, kind: 'native_outflow' }) === false);
   check('recordAlert: an unknown (deleted) watch returns false; malformed input throws', s.recordAlert({ ...al, watchId: 999999 }) === false && code(() => s.recordAlert({ ...al, txHash: '0x12' })) === 'INPUT' && code(() => s.recordAlert({ ...al, kind: 'Bad Kind!' })) === 'INPUT');
+  const nat = { watchId: ids[0], kind: 'native_outflow', chain: 'base', txHash: 'native:base:1000-1075', logIndex: 0, summary: 'native_outflow base' };
+  check('recordAlert: a native outflow key native:<chain>:<from>-<to> with logIndex 0 is stored, then deduplicated', s.recordAlert(nat) === true && s.recordAlert(nat) === false && s.recordAlert({ ...nat, txHash: 'native:base:1075-1150' }) === true);
+  check('recordAlert: a native key must name the same chain, have from < to and logIndex 0', code(() => s.recordAlert({ ...nat, chain: 'robinhood' })) === 'INPUT' && code(() => s.recordAlert({ ...nat, txHash: 'native:base:9-9' })) === 'INPUT' && code(() => s.recordAlert({ ...nat, logIndex: 1 })) === 'INPUT' && code(() => s.recordAlert({ ...nat, txHash: 'native:base:1-2;DROP' })) === 'INPUT');
+  check('setBotBlocked: a member who blocked the bot is left out of listActiveWatches (watches kept, marked paused)', s.setBotBlocked(crew.id, true) === true && s.setBotBlocked(crew.id, true) === false && s.listActiveWatches('base').every((x) => x.memberId !== crew.id) && s.listWatches(crew.id).length > 0 && s.listWatches(crew.id).every((x) => !x.active && (x.pausedBy === 'blocked' || x.pausedBy === 'tier')) && s.stats().botBlocked === 1);
+  check('setBotBlocked(false): back in listActiveWatches; by chat id works too', s.setBotBlocked(crew.id, false) === true && s.listActiveWatches('base').some((x) => x.memberId === crew.id) && s.setBotBlockedByChat(5002, true) === true && s.setBotBlockedByChat(5002, false) === true && s.setBotBlockedByChat(1, true) === false);
   check('memberChat: the chat id as a number; unknown member null', s.memberChat(crew.id) === 5002 && s.memberChat('nope') === null);
+  const t0 = w.now();
+  check('retention: alert text younger than 7 days minus one retention interval stays', s.runRetention(t0 + 7 * DAY - RETENTION_EVERY_MS - 1).alerts === 0 && s.db.prepare('SELECT COUNT(*) AS n FROM alerts').get().n === 6);
+  check('retention: an hourly run deletes alert text that would pass 7 days before the next run (never older than 7 days)', s.runRetention(t0 + 7 * DAY - RETENTION_EVERY_MS).alerts === 6 && RETENTION.alertDays === 7 && RETENTION_EVERY_MS === 3600_000);
   w.chain.advanceHours(24 * 8);
   const ret = s.runRetention(w.now());
-  check('retention: alert text older than 7 days is deleted', ret.alerts === 4 && s.db.prepare('SELECT COUNT(*) AS n FROM alerts').get().n === 0);
+  check('retention: alert text older than 7 days is deleted', ret.alerts === 0 && s.db.prepare('SELECT COUNT(*) AS n FROM alerts').get().n === 0);
   check('stats: counts only', s.stats().watchedWallets === 11 && s.stats().members === 2);
 }
 
@@ -506,7 +514,10 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null } = {}) {
   check('/watch without a chain on the free tier: asks to pick the chain', /free tier covers 1 chain/.test(out) && w.store.listWatches(r.memberId).length === 0);
   out = await w.say(me, `/watch ${target} base`);
   const wid = Number(/id <b>(\d+)<\/b>/.exec(out)?.[1]);
-  check('/watch 0x… base: saved with an id, honest that alert delivery ships with M2', wid > 0 && /Alerts are not sent yet/.test(out));
+  check('/watch 0x… base: saved with an id; says what Base covers (curated tokens and Permit2 on the public RPC) and where alerts arrive', wid > 0
+    && /Base covers: approvals, look-alike and blocklisted transfers of USDC, WETH, cbBTC, DAI, AERO and Permit2 only/.test(out)
+    && /Approvals of other tokens and NFTs are not seen on Base yet: the public Base RPC answers log queries only for named contracts/.test(out)
+    && out.includes('worth more than $1,000') && /Alerts arrive in this chat/.test(out) && !/not sent yet/.test(out), out);
   check('/watch: a second wallet on the free tier is refused with the limit message', /free tier covers 1 wallet on 1 chain/.test(await w.say(me, `/watch ${'0x' + '5b'.repeat(20)} base`)));
   check('/watch: unknown chain and bad address get clear answers', /Unsupported chain/.test(await w.say(me, `/watch ${target} solana`)) && /not a valid wallet address/.test(await w.say(me, '/watch 0xnope base')));
   out = await w.say(me, '/watches');
@@ -516,6 +527,7 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null } = {}) {
   check('(setup) the member is crew now', w.state(me) === 'active');
   out = await w.say(me, `/watch ${'0x' + '5c'.repeat(20)}`);
   check('/watch without a chain for crew: every launch chain', (out.match(/Watching/g) || []).length === 2 && /Base/.test(out) && /Robinhood Chain/.test(out));
+  check('/watch: Robinhood Chain covers every token and NFT approval (full scope on its own RPC)', out.includes('Robinhood Chain covers: every token and NFT approval (Permit2 too), look-alike and blocklisted transfers, and outgoing WETH and ETH worth more than $1,000.'), out);
   check('/unwatch <id>: removed; unknown id refused', /Stopped watching/.test(await w.say(me, `/unwatch ${wid}`)) && /No watch with that id/.test(await w.say(me, `/unwatch ${wid}`)));
   out = await w.say(me, '/privacy');
   check('/privacy: what is stored, never published, 7 days for alert text, /delete', /Telegram user id/.test(out) && /Never published/.test(out) && /7 days/.test(out) && /\/delete/.test(out));

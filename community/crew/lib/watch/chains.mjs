@@ -38,10 +38,12 @@ export const WATCH_CHAINS = Object.freeze({
   base: {
     ...BASE_DEFAULTS,
     key: 'base', id: 8453, name: 'Base', blockTimeMs: 200, scope: 'auto',
+    defaultRpcScope: 'curated', // base-rpc.publicnode.com refuses topic-only eth_getLogs (-32701), measured 2026-12-04
   },
   robinhood: {
     ...BASE_DEFAULTS,
     key: 'robinhood', id: 4663, name: 'Robinhood Chain', blockTimeMs: 100, scope: 'auto',
+    defaultRpcScope: 'full', // the chain's own RPC allows topic-only eth_getLogs, measured 2026-12-04
     addressesPerFilter: 900, // the node allows 1,000 selectors per query; 900 leaves room for the 5 topic0 values
     maxBlockRange: 5000,
     minRequestGapMs: 1000,
@@ -71,6 +73,7 @@ export function chainConfig(key, overrides = {}, env = process.env) {
   for (const t of c.extraTokens || []) tokens.set(lc(t.address), { symbol: t.symbol, decimals: t.decimals, address: lc(t.address), stable: !!t.stable });
   return {
     ...c,
+    defaultRpc: server.rpc,
     explorer: server.explorer,
     nativeSymbol: server.symbol,
     nativeCg: server.cg,
@@ -85,6 +88,17 @@ export function chainConfig(key, overrides = {}, env = process.env) {
     // contracts named in curated-scope log filters: the curated tokens and Permit2
     curatedContracts: [...new Set([...tokens.keys(), PERMIT2])],
   };
+}
+
+/**
+ * What Watch covers on a chain (the bot's /watch reply). scope 'full': every token and NFT approval (Permit2 too) and
+ * look-alike or blocklisted transfers of any token; 'curated': only the curated tokens and Permit2, because the node
+ * answers eth_getLogs only for named contracts. Without a detected scope: what was measured for the default RPC
+ * (defaultRpcScope), or full for another RPC (the engine falls back and tells the owner if it is not).
+ */
+export function coverageOf(c, detected = null) {
+  const expected = c.scope !== 'auto' ? c.scope : c.rpc === c.defaultRpc ? c.defaultRpcScope : 'full';
+  return { chain: c.key, name: c.name, scope: detected || expected, detected: !!detected, customRpc: c.rpc !== c.defaultRpc, symbols: [...c.tokens.values()].map((t) => t.symbol), nativeSymbol: c.nativeSymbol };
 }
 
 /* ---------- links (the only URLs an alert may carry) ---------- */

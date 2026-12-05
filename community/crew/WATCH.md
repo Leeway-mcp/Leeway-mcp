@@ -2,9 +2,9 @@
 
 Wallet Watch is the Crew Pass perk that sends a Telegram alert when something risky happens to a watched wallet
 (design: `docs/design/crew-pass.md`, section 7.1). This folder holds the engine: per-chain pollers, the alert rules,
-dedup, rate caps and Telegram delivery through the official bot, @LeewayProBot. The crew core (members, wallet
-linking, the store and the bot commands) is a separate milestone. The two are joined in M3, and nothing here is
-deployed yet.
+dedup, rate caps and Telegram delivery through the official bot, @LeewayProBot. It runs inside the Crew service
+(`server.mjs`, M3) on the crew core's store: members, wallet linking and the bot commands live there (README.md).
+Deploy: `docs/OPS-DEPLOY.md`, section "Crew Pass (release/crew)". Nothing is deployed yet.
 
 ```
 community/crew/
@@ -187,12 +187,12 @@ revoke.cash.
 | Env | Default | What |
 |---|---|---|
 | `CREW_BOT_TOKEN` | (required for delivery) | @LeewayProBot token. Read only from env, never logged. |
-| `CREW_OPS_CHAT_ID` | none (log only) | owner chat for chain-failure, scope and skipped-blocks notices |
+| `CREW_OPS_CHAT_ID` | `CREW_OWNER_ID` in the Crew service, else none (log only) | owner chat for chain-failure, scope and skipped-blocks notices |
 | `CREW_WATCH_CHAINS` | `base,robinhood` | chains to poll |
 | `CREW_WATCH_RPC_BASE` | `https://base-rpc.publicnode.com` | Base RPC (https only). Use one that allows topic-only `eth_getLogs` for full scope. |
 | `CREW_WATCH_RPC_ROBINHOOD` | `https://rpc.mainnet.chain.robinhood.com` | Robinhood Chain RPC |
 | `CREW_WATCH_BLOCKLIST` | `community/crew/watch-blocklist.json` | blocklist file, re-read when it changes |
-| `CREW_DATA_DIR` | `community/crew/data` (gitignored) | state goes to `<dir>/watch/chain-<key>.json` and `memory.json` |
+| `CREW_DATA_DIR` | `community/crew/data` (gitignored) | in the Crew service the state is in `<dir>/crew.db` (table `watch_state`); a standalone engine with the default `fileStateStore()` writes `<dir>/watch/chain-<key>.json` and `memory.json` |
 
 The default RPCs and explorers are the ones the MCP server uses (`server/src/data.js`). Any chain setting in
 `chains.mjs` can be overridden per chain with `createWatchEngine({ chainOverrides: { base: { pollMs, scope,
@@ -213,15 +213,28 @@ DefiLlama has no Robinhood Chain index, so Robinhood tokens are priced on CoinGe
 curated tokens and ETH are priced. A price is fresh for 5 minutes. When both sources fail, the last known price is
 used for up to 24 hours, and USDC, USDT and DAI fall back to $1.
 
-## Integration (M3)
+## Integration (M3, done)
+
+`server.mjs` runs the engine in the Crew process, on the same store object, through `createCrewWatch()`:
 
 ```js
 import { createWatchEngine } from './lib/watch/engine.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
-const engine = createWatchEngine({ store, notifier: makeNotifier() }); // store: community/crew/lib/store.mjs
+const engine = createWatchEngine({
+  store, notifier: makeNotifier({ token: CREW_BOT_TOKEN }), // the same @LeewayProBot token as the bot
+  stateStore: store.watchState,                              // poller state in crew.db, covered by /delete
+  onBlocked: (memberIds) => memberIds.forEach((id) => store.setBotBlocked(id, true)),
+});
 engine.start();          // one loop per chain; engine.stop() to end
 engine.status();         // per chain: lastProcessed, scope, failingSince, last poll, learned limits, RPC stats
+engine.coverage(chain);  // what the chain covers now (full or curated scope), for the bot's /watch reply
+engine.forget(addrs);    // drop memory and snapshots of addresses nobody watches (/delete, /unwatch)
 ```
+
+The integration test (`test/watch-integration.test.mjs`, in `npm run test:crew-watch`) links a wallet, adds a watch
+through the bot, and checks that a fixture approval log reaches the right chat, that a native outflow goes through
+the store, that a free member's second watch is not polled, that a 403 pauses a member and a message resumes them,
+and that `/delete` stops alerts and leaves nothing of the member in `crew.db` or its WAL.
 
 - **Store** (crew core): `listActiveWatches(chainKey)` returns `[{ watchId, memberId, chatId, address, chain,
   rules: { largeOutflowUsd } }]` for active passes only. The engine applies no tier rules: the free tier (1 wallet,
@@ -229,13 +242,15 @@ engine.status();         // per chain: lastProcessed, scope, failingSince, last 
   `false` for a duplicate of `(watchId, kind, chain, txHash, logIndex)`. Native outflow alerts use a synthetic
   `txHash` of `native:<chain>:<fromBlock>-<toBlock>` and `logIndex` 0. `memberChat(memberId)` is used only when a
   watch row has no `chatId`. The summary written before lookups holds only facts from the logs, with no Telegram
-  ids. Keep alert texts for 7 days at most (privacy section of the design).
+  ids. The store keeps alert texts for 7 days at most (`site/privacy.html#crew`; checked by `check-site-claims`).
+  `watchedAddresses()` (optional) lets the engine drop memory and snapshots of addresses nobody watches any more.
 - **Notifier**: anything with `send(chatId, html, buttons?)` that returns `{ ok, blocked? }`. `makeNotifier()` reads
   `CREW_BOT_TOKEN`, spaces messages (1.1 s per chat, 40 ms overall), retries 429 after `retry_after` and 5xx and
   network errors with backoff, and does not retry 403 (the user blocked the bot). Each `pollOnce()` result lists
-  `blocked` member ids so the core can pause their watches.
-- **State**: `fileStateStore()` writes atomic JSON files with mode 600. Pass any object with `loadChain`,
-  `saveChain`, `loadMemory` and `saveMemory` to keep it in the crew SQLite instead.
+  `blocked` member ids, the rest of that poll sends them nothing more, and `onBlocked(memberIds)` lets the core pause
+  their watches.
+- **State**: the Crew service passes `store.watchState` (the `watch_state` table in `crew.db`). The default
+  `fileStateStore()` (atomic JSON files, mode 600) is for a standalone engine; the dry run keeps state in memory.
 - **Logs** carry counts and block numbers only, never watched addresses or chat ids.
 
 ## Tests and a live dry run

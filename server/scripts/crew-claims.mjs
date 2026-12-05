@@ -9,7 +9,9 @@
 //   - no "yield", "earn…", "return(s)", APY, APR or "passive income" in the pages' text or in crew/join.js strings;
 //   - no crew chat and no polls (owner decision: both are parked);
 //   - the anti-phishing sentence on both pages; join.html loads no external script and has no inline script or handler;
-//   - the sitemap lists crew.html, and token.html marks "Crew Pass" as Next.
+//   - the sitemap lists crew.html, and token.html marks "Crew Pass" as Next;
+//   - privacy.html#crew promises the alert-text retention the store enforces (community/crew/lib/store.mjs
+//     RETENTION.alertDays, read as text), and says what Wallet Watch sends where (chain RPCs, GoPlus, prices).
 // checkCrew() returns [name, ok, extra] rows so it can be tested without touching the real files.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -61,7 +63,14 @@ export function jsStrings(src) {
   return out;
 }
 
-export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHtml }) {
+/** RETENTION = Object.freeze({ alertDays: 7, ... }) in community/crew/lib/store.mjs, parsed without importing it. */
+export function parseAlertDays(src) {
+  const block = /RETENTION\s*=\s*Object\.freeze\(\{([^}]*)\}\)/.exec(String(src || ''))?.[1];
+  const m = block && /alertDays:\s*(\d+)/.exec(block);
+  return m ? Number(m[1]) : null;
+}
+
+export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHtml, privacyHtml = null, storeSrc = null }) {
   const rows = [];
   const add = (name, ok, extra = '') => rows.push([name, Boolean(ok), extra]);
   const t = config?.thresholdTokens ?? null;
@@ -121,6 +130,13 @@ export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHt
   add('crew/join.html: a Content-Security-Policy with script-src \'self\' and no unsafe-inline', /http-equiv="Content-Security-Policy"[^>]*script-src 'self'/.test(joinHtml || '') && !/unsafe-inline|unsafe-eval/.test(joinHtml || ''));
   add('sitemap.xml lists https://leeway.icu/crew.html', (sitemap || '').includes('<loc>https://leeway.icu/crew.html</loc>'));
   add('token.html marks "Crew Pass" as Next', /Crew Pass[^<]*<\/b>\s*<em class="st st--soon">Next<\/em>/.test(tokenHtml || ''));
+  if (privacyHtml !== null && storeSrc !== null) {
+    const days = parseAlertDays(storeSrc);
+    const crewPart = textOf(/<h2 id="crew">([\s\S]*?)(?=<h2\b)/.exec(privacyHtml)?.[1] || '');
+    add('crew store: RETENTION.alertDays is readable', Number.isInteger(days) && days > 0, String(days));
+    add(`privacy.html#crew: "Alert texts are kept at most ${days} days" (store RETENTION.alertDays)`, crewPart.includes(`Alert texts are kept at most ${days} days`), crewPart ? '' : 'no <h2 id="crew"> section');
+    add('privacy.html#crew: says what Wallet Watch sends (chain RPCs, GoPlus, DefiLlama and CoinGecko)', /Wallet Watch/.test(crewPart) && /GoPlus/.test(crewPart) && /DefiLlama/.test(crewPart) && /CoinGecko/.test(crewPart) && /base-rpc\.publicnode\.com/.test(crewPart));
+  }
   return rows;
 }
 
@@ -130,5 +146,6 @@ export function readCrewFiles(root) {
     config: JSON.parse(read('community/crew/config.json')),
     crewHtml: read('site/crew.html'), joinHtml: read('site/crew/join.html'), joinJs: read('site/crew/join.js'),
     sitemap: read('site/sitemap.xml'), tokenHtml: read('site/token.html'),
+    privacyHtml: read('site/privacy.html'), storeSrc: read('community/crew/lib/store.mjs'),
   };
 }

@@ -1,5 +1,5 @@
 // Leeway Crew Pass storage: one SQLite file (node:sqlite, built into Node >= 22.13; no native addon).
-// Tables: members, wallets, codes, nonces, watches, alerts, audit, meta.
+// Tables: members, wallets, codes, nonces, watches, alerts, watch_state, audit, meta.
 //
 // Privacy by construction:
 //   - a member is known by a random opaque id (members.id). Logs and the audit table only ever use that id: never the
@@ -7,10 +7,12 @@
 //   - join codes are stored as SHA-256 hashes only;
 //   - erasure is real: PRAGMA secure_delete=ON zeroes deleted records, and deleteMember() ends with VACUUM and a
 //     wal_checkpoint(TRUNCATE), so a deleted member's Telegram id, wallets and watches are not left readable in free
-//     pages or in the -wal file (the test suite byte-scans the files to prove it, like Leeway Ops).
+//     pages or in the -wal file (the test suite byte-scans the files to prove it, like Leeway Ops);
+//   - Wallet Watch keeps its poller state (balance snapshots, counterparty memory) in this file too (watchState), so
+//     the same erasure covers it: an address nobody watches any more is pruned from it by /delete and /unwatch.
 //
-// Wallet Watch (M2) uses this module through listActiveWatches / addWatch / removeWatch / recordAlert / memberChat;
-// the contract is documented in community/crew/README.md.
+// Wallet Watch runs in the same process with this same store object (server.mjs) and uses listActiveWatches /
+// recordAlert / memberChat / watchState / watchedAddresses / setBotBlocked; the contract is in community/crew/README.md.
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +21,8 @@ import { CHAINS, CrewError, ZERO, chainKeyOf, isAddr, isOpen, lc } from './confi
 
 export const DAY = 24 * 3600_000;
 export const RETENTION = Object.freeze({ alertDays: 7, auditDays: 365, codeKeepMs: 3600_000, nonceKeepMs: 3600_000 });
+/** server.mjs runs runRetention() this often; alert text is cut early by this much so it never outlives alertDays. */
+export const RETENTION_EVERY_MS = 3600_000;
 export const PASS_STATES = Object.freeze(['none', 'pending', 'active', 'grace', 'paused']);
 /** States in which crew perks are on (grace keeps them on until it ends). */
 export const CREW_STATES = new Set(['active', 'grace']);
@@ -29,7 +33,7 @@ CREATE TABLE IF NOT EXISTS members(
   id TEXT PRIMARY KEY, tg_user_id TEXT NOT NULL UNIQUE, chat_id TEXT NOT NULL, created INTEGER NOT NULL,
   state TEXT NOT NULL DEFAULT 'none', state_since INTEGER, grace_ends INTEGER, held_since INTEGER,
   window_min TEXT, current TEXT, checked_at INTEGER, checked_block INTEGER, ever_active INTEGER NOT NULL DEFAULT 0,
-  removal_pending INTEGER NOT NULL DEFAULT 0);
+  removal_pending INTEGER NOT NULL DEFAULT 0, bot_blocked_at INTEGER);
 CREATE TABLE IF NOT EXISTS wallets(
   address TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, linked_at INTEGER NOT NULL);
@@ -52,6 +56,7 @@ CREATE TABLE IF NOT EXISTS alerts(
   kind TEXT NOT NULL, chain TEXT NOT NULL, tx_hash TEXT NOT NULL, log_index INTEGER NOT NULL, summary TEXT,
   created INTEGER NOT NULL, UNIQUE(watch_id, tx_hash, log_index, kind));
 CREATE INDEX IF NOT EXISTS alerts_created ON alerts(created);
+CREATE TABLE IF NOT EXISTS watch_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, action TEXT NOT NULL, subject TEXT, detail TEXT);
 CREATE INDEX IF NOT EXISTS audit_subject ON audit(subject);
 CREATE INDEX IF NOT EXISTS audit_at ON audit(at);
@@ -63,6 +68,8 @@ BEGIN SELECT RAISE(ABORT, 'audit rows are never changed (rows are only added, an
 const TG_ID = /^\d{1,20}$/;
 const CHAT_ID = /^-?\d{1,20}$/;
 const TX_RE = /^0x[0-9a-fA-F]{64}$/;
+/** Wallet Watch native outflows have no log: their dedup key is native:<chain>:<fromBlock>-<toBlock>, logIndex 0. */
+const NATIVE_TX_RE = /^native:([a-z0-9-]{1,32}):(\d{1,15})-(\d{1,15})$/;
 const KIND_RE = /^[a-z0-9][a-z0-9_.-]{0,39}$/;
 /** Defence in depth: the audit never keeps an address or a long number (Telegram id), whatever a caller passes. */
 const scrubDetail = (s) => (s == null ? null : String(s).replace(/0x[0-9a-fA-F]{40,}/g, '[address]').replace(/\d{6,}/g, '[number]').slice(0, 300));
@@ -81,7 +88,9 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   // secure_delete is per connection: every connection that deletes must set it.
   db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000; PRAGMA secure_delete=ON;');
   db.exec(SCHEMA);
-  if (!db.prepare("SELECT name FROM pragma_table_info('members')").all().some((r) => r.name === 'removal_pending')) db.exec('ALTER TABLE members ADD COLUMN removal_pending INTEGER NOT NULL DEFAULT 0');
+  const memberCols = new Set(db.prepare("SELECT name FROM pragma_table_info('members')").all().map((r) => r.name));
+  if (!memberCols.has('removal_pending')) db.exec('ALTER TABLE members ADD COLUMN removal_pending INTEGER NOT NULL DEFAULT 0');
+  if (!memberCols.has('bot_blocked_at')) db.exec('ALTER TABLE members ADD COLUMN bot_blocked_at INTEGER');
   if (file !== ':memory:') for (const f of [file, `${file}-wal`, `${file}-shm`]) try { fs.chmodSync(f, 0o600); } catch { /* not on this OS */ }
   const q = (sql) => db.prepare(sql);
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
@@ -99,6 +108,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     id: r.id, tgUserId: r.tg_user_id, chatId: r.chat_id, created: r.created, state: r.state, stateSince: r.state_since,
     graceEnds: r.grace_ends, heldSince: r.held_since, windowMin: r.window_min === null ? null : BigInt(r.window_min),
     current: r.current === null ? null : BigInt(r.current), checkedAt: r.checked_at, checkedBlock: r.checked_block, everActive: !!r.ever_active, removalPending: Number(r.removal_pending),
+    botBlockedAt: r.bot_blocked_at ?? null,
   } : null);
   const getMember = (id) => toMember(q('SELECT * FROM members WHERE id = ?').get(String(id)));
   const getMemberByTg = (tgUserId) => toMember(q('SELECT * FROM members WHERE tg_user_id = ?').get(String(tgUserId)));
@@ -125,6 +135,22 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   const membersForRecheck = () => q("SELECT * FROM members WHERE state <> 'none' OR id IN (SELECT member_id FROM wallets) ORDER BY created, id").all().map(toMember);
   /** Crew perks are on: Crew Pass is open (a threshold is set) and the pass is active or in grace. */
   const isCrew = (m) => !!m && isOpen(cfg) && CREW_STATES.has(m.state);
+  /**
+   * Telegram answered 403 for this member (they blocked @LeewayProBot): their watches are paused (left out of
+   * listActiveWatches, kept) until they message the bot again, which calls this with false. -> true when it changed.
+   */
+  function setBotBlocked(memberId, blocked) {
+    const n = blocked
+      ? q('UPDATE members SET bot_blocked_at = ? WHERE id = ? AND bot_blocked_at IS NULL').run(now(), String(memberId)).changes
+      : q('UPDATE members SET bot_blocked_at = NULL WHERE id = ? AND bot_blocked_at IS NOT NULL').run(String(memberId)).changes;
+    if (n) audit(blocked ? 'watch.pause_bot_blocked' : 'watch.resume_bot_unblocked', String(memberId));
+    return n > 0;
+  }
+  /** The same, by the private chat id a 403 came back for. -> true when it changed. */
+  const setBotBlockedByChat = (chatId, blocked) => {
+    const r = q('SELECT id FROM members WHERE chat_id = ?').get(String(chatId));
+    return r ? setBotBlocked(r.id, blocked) : false;
+  };
 
   /* ---------- wallets (linked by signature, back the pass) ---------- */
   const walletsOf = (memberId) => q('SELECT address, kind, linked_at FROM wallets WHERE member_id = ? ORDER BY linked_at, address').all(memberId).map((r) => ({ address: r.address, kind: r.kind, linkedAt: r.linked_at }));
@@ -208,23 +234,29 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     return out;
   }
   const memberWatches = (memberId) => q('SELECT * FROM watches WHERE member_id = ? ORDER BY created, id').all(memberId).map(toWatch);
-  /** Every watch of a member, each with active: true|false (false = beyond the current allowance, kept for later). */
+  /**
+   * Every watch of a member, each with active: true|false and pausedBy: null | 'tier' (beyond the current allowance,
+   * kept for later) | 'blocked' (Telegram said the member blocked the bot).
+   */
   function listWatches(memberId) {
     const m = getMember(memberId); if (!m) return [];
     const all = memberWatches(memberId);
     const on = new Set(selectActive(all, allowanceOf(m)).map((w) => w.watchId));
-    return all.map((w) => ({ ...w, active: on.has(w.watchId) }));
+    return all.map((w) => {
+      const pausedBy = !on.has(w.watchId) ? 'tier' : m.botBlockedAt ? 'blocked' : null;
+      return { ...w, active: pausedBy === null, pausedBy };
+    });
   }
   /**
-   * M2: the watches to poll on one chain, only within each member's allowance: crew members (active or grace) up to
-   * crewTier.wallets on every launch chain, everyone else freeTier.wallets on freeTier.chains. Watches beyond the
-   * allowance (a paused pass) are left out, not deleted.
+   * Wallet Watch: the watches to poll on one chain, only within each member's allowance: crew members (active or
+   * grace) up to crewTier.wallets on every launch chain, everyone else freeTier.wallets on freeTier.chains. Watches
+   * beyond the allowance (a paused pass) and watches of members who blocked the bot are left out, not deleted.
    * -> [{ watchId, memberId, chatId, address, chain, rules: { largeOutflowUsd } }]
    */
   function listActiveWatches(chainKey) {
     const key = chainKeyOf(chainKey);
     if (!key || !cfg.launchChains.includes(key)) return [];
-    const rows = q('SELECT w.*, m.chat_id, m.state FROM watches w JOIN members m ON m.id = w.member_id WHERE w.member_id IN (SELECT member_id FROM watches WHERE chain = ?) ORDER BY w.member_id, w.created, w.id').all(key);
+    const rows = q('SELECT w.*, m.chat_id, m.state FROM watches w JOIN members m ON m.id = w.member_id WHERE m.bot_blocked_at IS NULL AND w.member_id IN (SELECT member_id FROM watches WHERE chain = ?) ORDER BY w.member_id, w.created, w.id').all(key);
     const by = new Map();
     for (const r of rows) { if (!by.has(r.member_id)) by.set(r.member_id, { m: { state: r.state }, chatId: r.chat_id, list: [] }); by.get(r.member_id).list.push(toWatch(r)); }
     const out = [];
@@ -272,35 +304,79 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
       return { watchId: Number(info.lastInsertRowid), address: a, chain: key, rules: r };
     });
   }
-  /** M2 / bot: stop a watch. Throws CrewError NOT_FOUND unless it belongs to the member. -> true */
+  /**
+   * Bot: stop a watch. Throws CrewError NOT_FOUND unless it belongs to the member. Its alerts go with it, and so does
+   * Wallet Watch's state for the address when nobody else watches it. -> true
+   */
   function removeWatch(memberId, watchId) {
     const id = Number(watchId);
     if (!Number.isSafeInteger(id) || id < 1) throw new CrewError('NOT_FOUND', 'No watch with that id. See /watches.');
-    const n = tx(() => { q('DELETE FROM alerts WHERE watch_id IN (SELECT id FROM watches WHERE id = ? AND member_id = ?)').run(id, memberId); return q('DELETE FROM watches WHERE id = ? AND member_id = ?').run(id, memberId).changes; });
-    if (!n) throw new CrewError('NOT_FOUND', 'No watch with that id. See /watches.');
+    const gone = tx(() => {
+      const w = q('SELECT address, chain FROM watches WHERE id = ? AND member_id = ?').get(id, memberId);
+      if (!w) return null;
+      q('DELETE FROM alerts WHERE watch_id = ?').run(id);
+      q('DELETE FROM watches WHERE id = ?').run(id);
+      pruneWatchState();
+      return w;
+    });
+    if (!gone) throw new CrewError('NOT_FOUND', 'No watch with that id. See /watches.');
     audit('watch.remove', memberId);
     return true;
   }
   /**
-   * M2: remember an alert before sending it. false = duplicate (same watchId + txHash + logIndex + kind) or the watch
-   * no longer exists: do not send. logIndex null (an alert with no log, e.g. native value) is stored as -1.
-   * Alert text is kept at most 7 days (runRetention).
+   * Wallet Watch: remember an alert before sending it. false = duplicate (same watchId + txHash + logIndex + kind) or
+   * the watch no longer exists: do not send. logIndex null is stored as -1. A native outflow has no transaction hash:
+   * its key is "native:<chain>:<fromBlock>-<toBlock>" (the poll window of the balance drop) with logIndex 0.
+   * Alert text is kept at most RETENTION.alertDays days (runRetention).
    */
   function recordAlert({ watchId, kind, chain, txHash, logIndex = null, summary = '' } = {}) {
     const id = Number(watchId);
     if (!Number.isSafeInteger(id) || id < 1) throw new CrewError('INPUT', 'recordAlert: watchId must be a positive integer');
     if (!KIND_RE.test(String(kind))) throw new CrewError('INPUT', 'recordAlert: kind must be 1-40 characters a-z 0-9 _ . -');
-    if (!TX_RE.test(String(txHash))) throw new CrewError('INPUT', 'recordAlert: txHash must be 0x + 64 hex');
-    const li = logIndex === null || logIndex === undefined ? -1 : Number(logIndex);
-    if (!Number.isSafeInteger(li) || li < -1) throw new CrewError('INPUT', 'recordAlert: logIndex must be an integer >= 0 (or null)');
     const key = chainKeyOf(chain);
     if (!key) throw new CrewError('CHAIN', 'recordAlert: unknown chain');
+    const li = logIndex === null || logIndex === undefined ? -1 : Number(logIndex);
+    if (!Number.isSafeInteger(li) || li < -1) throw new CrewError('INPUT', 'recordAlert: logIndex must be an integer >= 0 (or null)');
+    const native = NATIVE_TX_RE.exec(String(txHash));
+    if (native) {
+      if (native[1] !== key) throw new CrewError('INPUT', 'recordAlert: a native outflow key must name the same chain');
+      if (!(Number(native[2]) < Number(native[3]))) throw new CrewError('INPUT', 'recordAlert: a native outflow key needs fromBlock < toBlock');
+      if (li !== 0) throw new CrewError('INPUT', 'recordAlert: a native outflow uses logIndex 0');
+    } else if (!TX_RE.test(String(txHash))) throw new CrewError('INPUT', 'recordAlert: txHash must be 0x + 64 hex, or native:<chain>:<fromBlock>-<toBlock>');
     const text = String(summary ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, 2000);
     if (!q('SELECT 1 FROM watches WHERE id = ?').get(id)) return false;
     return q('INSERT OR IGNORE INTO alerts(watch_id, kind, chain, tx_hash, log_index, summary, created) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, String(kind), key, lc(txHash), li, text, now()).changes === 1;
   }
-  /** M2: the Telegram chat to send a member's alerts to (number), or null. */
+  /** Wallet Watch: the Telegram chat to send a member's alerts to (number), or null. */
   const memberChat = (memberId) => { const r = q('SELECT chat_id FROM members WHERE id = ?').get(String(memberId)); return r ? Number(r.chat_id) : null; };
+
+  /* ---------- Wallet Watch poller state, in this same file ---------- */
+  /** Every address someone watches (any member, any chain, active or not), lowercase. */
+  const watchedAddresses = () => new Set(q('SELECT DISTINCT address FROM watches').all().map((r) => r.address));
+  const readState = (k) => { const r = q('SELECT v FROM watch_state WHERE k = ?').get(k); if (!r) return null; try { return JSON.parse(r.v); } catch { return null; } };
+  const writeState = (k, v) => q('INSERT INTO watch_state(k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(k, JSON.stringify(v));
+  const STATE_KEY = /^[a-z0-9-]{1,32}$/;
+  /** The state.mjs interface (loadChain, saveChain, loadMemory, saveMemory), for createWatchEngine({ stateStore }). */
+  const watchState = {
+    loadChain: (key) => { if (!STATE_KEY.test(key)) throw new Error('bad chain key'); return readState(`chain:${key}`); },
+    saveChain: (key, s) => { if (!STATE_KEY.test(key)) throw new Error('bad chain key'); writeState(`chain:${key}`, s); },
+    loadMemory: () => readState('memory'),
+    saveMemory: (m) => writeState('memory', m),
+  };
+  /** Drops balance snapshots and counterparty memory of addresses nobody watches any more. -> entries removed */
+  function pruneWatchState() {
+    const keep = watchedAddresses();
+    let removed = 0;
+    for (const { k } of q('SELECT k FROM watch_state').all()) {
+      const v = readState(k);
+      const map = k === 'memory' ? v?.byAddress : v?.balances;
+      if (!map || typeof map !== 'object') continue;
+      const before = Object.keys(map).length;
+      for (const a of Object.keys(map)) if (!keep.has(a)) delete map[a];
+      if (Object.keys(map).length !== before) { removed += before - Object.keys(map).length; writeState(k, v); }
+    }
+    return removed;
+  }
 
   /* ---------- erasure and retention ---------- */
   /** VACUUM rewrites the file without free pages; the checkpoint then moves everything out of the -wal file. */
@@ -309,8 +385,9 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     return checkpoint();
   }
   /**
-   * /delete: the member, linked wallets, watches, alerts, join codes, nonces and the member's audit rows, at once.
-   * Leaves one audit row "member.delete" with no subject. -> true when anything was stored for this Telegram user.
+   * /delete: the member, linked wallets, watches, alerts, join codes, nonces, the member's audit rows and Wallet Watch
+   * state for addresses nobody else watches, at once. Leaves one audit row "member.delete" with no subject.
+   * -> true when anything was stored for this Telegram user.
    */
   function deleteMemberByTg(tgUserId) {
     const tg = String(tgUserId);
@@ -326,18 +403,23 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
         q('DELETE FROM wallets WHERE member_id = ?').run(m.id);
         q('DELETE FROM audit WHERE subject = ?').run(m.id);
         q('DELETE FROM members WHERE id = ?').run(m.id);
+        pruneWatchState();
       }
       q('INSERT INTO audit(at, action, subject, detail) VALUES (?, ?, NULL, NULL)').run(now(), 'member.delete');
     });
     scrub();
     return true;
   }
-  /** Hourly: expired codes and nonces, alert text older than 7 days, audit rows older than a year. Daily VACUUM. */
+  /**
+   * Every RETENTION_EVERY_MS (hourly): expired codes and nonces, audit rows older than a year, and alert text that
+   * would pass RETENTION.alertDays (7 days) before the next run, so no alert text is ever older than 7 days.
+   * Daily VACUUM.
+   */
   function runRetention(t = now()) {
     const r = {
       codes: q('DELETE FROM codes WHERE expires_at < ? AND (used_at IS NULL OR used_at < ?)').run(t - RETENTION.codeKeepMs, t - RETENTION.codeKeepMs).changes,
       nonces: q('DELETE FROM nonces WHERE expires_at < ?').run(t - RETENTION.nonceKeepMs).changes,
-      alerts: q('DELETE FROM alerts WHERE created < ?').run(t - RETENTION.alertDays * DAY).changes,
+      alerts: q('DELETE FROM alerts WHERE created <= ?').run(t - RETENTION.alertDays * DAY + RETENTION_EVERY_MS).changes,
       audit: q('DELETE FROM audit WHERE at < ?').run(t - RETENTION.auditDays * DAY).changes,
     };
     const today = new Date(t).toISOString().slice(0, 10);
@@ -353,16 +435,18 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
       members: Object.values(by).reduce((a, b) => a + b, 0), states: by, crew: by.active + by.grace,
       linkedWallets: Number(q('SELECT COUNT(*) AS n FROM wallets').get().n),
       watchedWallets: Number(q('SELECT COUNT(DISTINCT address) AS n FROM watches').get().n),
+      botBlocked: Number(q('SELECT COUNT(*) AS n FROM members WHERE bot_blocked_at IS NOT NULL').get().n),
     };
   }
 
   return {
     db, file, meta, tx, checkpoint, scrub, close: () => db.close(),
     audit, auditList,
-    getMember, getMemberByTg, ensureMember, setPass, membersForRecheck, isCrew,
+    getMember, getMemberByTg, ensureMember, setPass, membersForRecheck, isCrew, setBotBlocked, setBotBlockedByChat,
     walletsOf, walletOwner, linkWallet, unlinkWallet,
     createCode, getCode, addNonce, getNonce, consumeNonce,
     allowanceOf, listWatches, listActiveWatches, addWatch, removeWatch, recordAlert, memberChat,
+    watchState, watchedAddresses, pruneWatchState,
     deleteMemberByTg, runRetention, stats,
   };
 }
