@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="docs.css" />
   <meta property="og:title" content="Leeway Docs" />
-  <meta property="og:description" content="How Leeway works: quick start, 26 MCP tools, policy engine, execution and approvals, x402, Leeway Guard and security model." />
+  <meta property="og:description" content="How Leeway works: quick start, 34 MCP tools, policy engine, execution and approvals, x402, Leeway Guard and security model." />
   <meta property="og:type" content="website" />
   <link rel="canonical" href="https://leeway.icu/docs.html" />
   <meta property="og:site_name" content="Leeway" />
@@ -24,7 +24,7 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:site" content="@Leewayicu" />
   <meta name="twitter:title" content="Leeway Docs" />
-  <meta name="twitter:description" content="How Leeway works: quick start, 26 MCP tools, policy engine, execution and approvals, x402, Leeway Guard and security model." />
+  <meta name="twitter:description" content="How Leeway works: quick start, 34 MCP tools, policy engine, execution and approvals, x402, Leeway Guard and security model." />
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
 </head>
 <body class="docs-body">
@@ -84,6 +84,13 @@
         <a href="#t-x402_quote" class="sub">x402_quote</a>
         <a href="#t-spending_report" class="sub">spending_report</a>
         <a href="#t-verify_ledger" class="sub">verify_ledger</a>
+        <a href="#t-policy_explain" class="sub">policy_explain</a>
+        <a href="#t-my_budget" class="sub">my_budget</a>
+        <a href="#t-list_intents" class="sub">list_intents</a>
+        <a href="#t-intent_status" class="sub">intent_status</a>
+        <a href="#t-spend_report" class="sub">spend_report</a>
+        <a href="#t-radar_alerts" class="sub">radar_alerts</a>
+        <a href="#t-verified_statement" class="sub">verified_statement</a>
         <a href="#t-get_equity_quote" class="sub">get_equity_quote</a>
         <a href="#t-parity_check" class="sub">parity_check</a>
         <a href="#t-market_hours" class="sub">market_hours</a>
@@ -98,6 +105,7 @@
         <a href="#t-list_approvals" class="sub">list_approvals</a>
         <a href="#t-list_grants" class="sub">list_grants</a>
         <a href="#t-list_sessions" class="sub">list_sessions</a>
+        <a href="#t-propose_intent" class="sub">propose_intent</a>
         <a href="#resources">Resources</a>
         <a href="#config">Configuration</a>
         <a href="#profiles" class="sub">Profiles</a>
@@ -107,6 +115,16 @@
         <a href="#execution">Execution &amp; approvals</a>
         <a href="#x402">x402 payments</a>
         <a href="#sessions">Budget sessions (x402)</a>
+        <a href="#firewall">Leeway Firewall</a>
+        <a href="#intents">Intent mandates</a>
+        <a href="#policy-file">Policy as code</a>
+        <a href="#multi-agent">Multi-agent budgets</a>
+        <a href="#radar">Spend radar</a>
+        <a href="#previews">Previews</a>
+        <a href="#signers" class="sub">Pluggable signers</a>
+        <a href="#team-approvals" class="sub">Team approvals</a>
+        <a href="#verified" class="sub">Leeway Verified</a>
+        <a href="#onchain-limits">On-chain limits (opt-in)</a>
         <a href="#http">Remote agents (HTTP)</a>
         <a href="#console" class="sub">Owner console</a>
         <a href="#guard">Leeway Guard (extension)</a>
@@ -125,12 +143,12 @@
     <main class="docs-main" id="docsMain">
 
       <section id="overview" class="doc-sec">
-        <p class="label">[ Documentation · v0.7 ]</p>
+        <p class="label">[ Documentation · v0.9 ]</p>
         <h1 class="docs-h1">Leeway <span class="fade">MCP</span></h1>
         <p class="lead">Leeway is an open-source <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">Model Context Protocol</a> server that gives AI agents safe, policy-guarded access to on-chain value. Plug it into Claude, Cursor or any MCP client, and your agent can read markets, check wallets, scan tokens for scams and price x402 payments. Every spend goes through a policy engine that you configure, and nothing the agent says can change it.</p>
         <div class="doc-cards">
           <a href="#quickstart" class="doc-card"><b>Quick start →</b><span>Install and connect your agent in under a minute.</span></a>
-          <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 26 tools: 17 read-only (4 for stocks, 1 for sessions), 9 for execution and approvals.</span></a>
+          <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 34 tools: 24 read-only (4 for stocks), 10 for execution, approvals and intent requests.</span></a>
           <a href="#guard" class="doc-card"><b>Leeway Guard →</b><span>The browser extension: see what you sign before your wallet does.</span></a>
         </div>
         <figure class="shot">
@@ -141,7 +159,7 @@
         <div class="kv">
           <div><em>What</em><span>MCP server (Node.js, ESM, zero build step)</span></div>
           <div><em>For</em><span>AI agents that need market data, wallet reads, risk checks and spend control</span></div>
-          <div><em>Tools</em><span>26: 17 read-only (incl. 4 Equity Rails), 9 for execution and approvals</span></div>
+          <div><em>Tools</em><span>34: 24 read-only (incl. 4 Equity Rails), 10 for execution, approvals and intent requests</span></div>
           <div><em>Extension</em><span>Leeway Guard: the same checks in your browser, before every signature</span></div>
           <div><em>Chains</em><span>Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia</span></div>
           <div><em>Data</em><span>PublicNode RPC · GoPlus Security · DefiLlama · CoinGecko · KyberSwap · Yahoo / Nasdaq (equities). Free, no API keys</span></div>
@@ -229,7 +247,7 @@
 
       <section id="quickstart" class="doc-sec">
         <h2>Quick start</h2>
-        <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 17 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
+        <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 24 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
         <h3>Option A · one click <span class="fade">(recommended)</span></h3>
         <p>Pick your client. Every option runs <a href="https://www.npmjs.com/package/leeway-mcp" target="_blank" rel="noopener">the npm package</a> (<code>npx -y leeway-mcp</code>) and starts read-only; see <a href="#config">Configuration</a> to turn signing on.</p>
         <div class="ib" data-install>
@@ -241,7 +259,7 @@
           </div>
           <div class="ib__panel is-on" id="qs-p-cursor" role="tabpanel" aria-labelledby="qs-t-cursor" data-ib-panel="cursor">
             <a class="ib__badge" data-install-link="cursor" href="cursor://anysphere.cursor-deeplink/mcp/install?name=leeway&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9QUk9GSUxFIjoicmVhZG9ubHkiLCJMRUVXQVlfRVhFQ1VUSU9OIjoib2ZmIiwiTEVFV0FZX0RBSUxZX0xJTUlUX1VTRCI6IjUwIiwiTEVFV0FZX1BFUl9UWF9MSU1JVF9VU0QiOiIyNSJ9fQ=="><img src="assets/badges/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" width="126" height="28" /></a>
-            <p class="ib__note">Opens Cursor with Leeway filled in: <code>npx -y leeway-mcp</code>, read-only (<code>LEEWAY_PROFILE=readonly</code>: only the 17 read-only tools are listed; <code>LEEWAY_EXECUTION=off</code>: nothing can sign), $50/day and $25/tx limits ready for when you turn signing on.</p>
+            <p class="ib__note">Opens Cursor with Leeway filled in: <code>npx -y leeway-mcp</code>, read-only (<code>LEEWAY_PROFILE=readonly</code>: only the 24 read-only tools are listed; <code>LEEWAY_EXECUTION=off</code>: nothing can sign), $50/day and $25/tx limits ready for when you turn signing on.</p>
           </div>
           <div class="ib__panel" id="qs-p-vscode" role="tabpanel" aria-labelledby="qs-t-vscode" data-ib-panel="vscode" hidden>
             <div class="ib__row">
@@ -252,7 +270,7 @@
           </div>
           <div class="ib__panel" id="qs-p-code" role="tabpanel" aria-labelledby="qs-t-code" data-ib-panel="code" hidden>
             <div class="ib__cmd"><code>claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp</code><button type="button" class="ib__copy" data-ib-copy="claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp" aria-label="Copy Claude Code command">Copy</button></div>
-            <p class="ib__note">Read-only: the <code>readonly</code> profile lists 17 tools and nothing can sign. Widen it later with <code>LEEWAY_PROFILE=payments</code> or <code>full</code>, or with the <code>leeway-mcp init</code> setup wizard. Check with <code>claude mcp list</code> or <code>/mcp</code>.</p>
+            <p class="ib__note">Read-only: the <code>readonly</code> profile lists 24 tools and nothing can sign. Widen it later with <code>LEEWAY_PROFILE=payments</code> or <code>full</code>, or with the <code>leeway-mcp init</code> setup wizard. Check with <code>claude mcp list</code> or <code>/mcp</code>.</p>
           </div>
           <div class="ib__panel" id="qs-p-desktop" role="tabpanel" aria-labelledby="qs-t-desktop" data-ib-panel="desktop" hidden>
             <div class="ib__row">
@@ -347,7 +365,7 @@ node test/execution.js</code></pre></div>
         <p>Every tool returns JSON as text content. Errors come back with <code>isError: true</code> and a readable message, so the agent can recover. Tools marked <span class="pill pill--ro">read-only</span> never move funds; tools marked <span class="pill pill--gold">write · policy-gated</span> can, only through the <a href="#execution">execution gate</a>.</p>
         <figure class="shot shot--tight">
           <img src="docs/img/landing-tools.jpg" alt="Tool catalog on the landing page showing live and upcoming tools" loading="lazy" width="1212" height="387" />
-          <figcaption>The tool catalog on the landing page (an older screenshot). Today the catalog lists exactly the 26 tools documented below.</figcaption>
+          <figcaption>The tool catalog on the landing page (an older screenshot). Today the catalog lists exactly the 34 tools documented below.</figcaption>
         </figure>
 
         <article class="tool-doc" id="t-get_price">
@@ -509,6 +527,59 @@ node test/execution.js</code></pre></div>
           <div class="code"><div class="code__bar"><em>response · entry 3 was edited</em></div><pre><code>{ <span class="k">"ok"</span>: false, <span class="k">"entries"</span>: 7, <span class="k">"firstBadSeq"</span>: 3, <span class="k">"error"</span>: <span class="s">"hash does not match the entry"</span>, <span class="k">"head"</span>: <span class="s">"41d0…"</span>, <span class="k">"file"</span>: <span class="s">"~/.leeway-mcp/ledger.jsonl"</span> }</code></pre></div>
         </article>
 
+        <article class="tool-doc" id="t-policy_explain">
+          <header><h3><code>policy_explain</code></h3><span class="pill pill--ro">read-only</span><span class="pill">policy</span><span class="pill pill--gold">new in 0.9</span></header>
+          <p>Dry-runs a proposed action through the whole policy: the environment limits (daily, per-transaction, hard cap, lists, budgets, velocity, grants, sessions) and then the owner's <a href="#policy-file">policy file</a>, which can only add restrictions. Returns the decision with reasons, the decision without the policy file, and the rule trace: every rule, whether it matched, which condition did not, and per-rule budgets used today. A rule condition on a field you leave out matches, so give as much as you know. Nothing is simulated, signed or recorded.</p>
+          <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead><tbody>
+            <tr><td><code>action</code></td><td>enum, <i>required</i></td><td><code>transfer</code>, <code>contract_call</code>, <code>revoke</code>, <code>swap</code>, <code>x402</code>, <code>permit</code> or <code>signature</code></td></tr>
+            <tr><td><code>value_usd</code></td><td>number ≥ 0, <i>required</i></td><td>USD value of the action</td></tr>
+            <tr><td><code>chain</code></td><td>chain name</td><td>e.g. <code>base</code></td></tr>
+            <tr><td><code>counterparty</code></td><td>string</td><td>Merchant host or recipient address (<code>kyberswap</code> for swaps by default)</td></tr>
+            <tr><td><code>url</code></td><td>URL</td><td>x402 only: the paid URL</td></tr>
+            <tr><td><code>asset</code></td><td>string or string[]</td><td>Symbols, <code>native</code> or token addresses</td></tr>
+            <tr><td><code>contract · method</code></td><td>0x… · string</td><td>Contract called and its 4-byte selector or signature</td></tr>
+            <tr><td><code>slippage_bps</code></td><td>integer</td><td>Swap slippage in basis points</td></tr>
+            <tr><td><code>parties</code></td><td>0x…[]</td><td>Other addresses that receive value</td></tr></tbody></table>
+          <p class="ask">Ask: <i>"Would a $40 swap on Base pass the policy file? Show me the rule trace."</i></p>
+        </article>
+
+        <article class="tool-doc" id="t-my_budget">
+          <header><h3><code>my_budget</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">policy</span><span class="pill pill--gold">new in 0.9</span></header>
+          <p>What the calling agent may still spend: its own daily limit, spent today and remaining, per-transaction limit, hard cap and hourly velocity, plus the shared treasury budget it also counts against; <code>effectiveRemainingUsd</code> is the smaller of the two. In <a href="#multi-agent">multi-agent mode</a> each agent sees only its own budget; otherwise these are the global limits. Also available as the <code>leeway://my-budget</code> resource. No parameters.</p>
+        </article>
+
+        <article class="tool-doc" id="t-list_intents">
+          <header><h3><code>list_intents</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">approvals</span><span class="pill pill--gold">new in 0.9</span></header>
+          <p><a href="#intents">Intent mandates</a>: active ones first, then pending, denied, expired, used-up and ended, with the exact scope, spent and remaining USD (from the ledger) and transactions left. Read-only: only the owner approves or ends a mandate. No parameters.</p>
+        </article>
+
+        <article class="tool-doc" id="t-intent_status">
+          <header><h3><code>intent_status</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">approvals</span><span class="pill pill--gold">new in 0.9</span></header>
+          <p>Status of one intent request or mandate: <code>pending</code>, active, <code>denied</code>, <code>expired</code>, <code>used_up</code>, <code>ended</code>, <code>unsigned</code> or <code>unrecorded</code>, with its exact scope, scope hash, validity window, spent and remaining USD and transactions left.</p>
+          <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead><tbody>
+            <tr><td><code>intent_id</code></td><td>string, <i>required</i></td><td><code>M</code> followed by 16 hex characters</td></tr></tbody></table>
+        </article>
+
+        <article class="tool-doc" id="t-spend_report">
+          <header><h3><code>spend_report</code></h3><span class="pill pill--ro">read-only</span><span class="pill">radar</span><span class="pill pill--gold">new in 0.9</span></header>
+          <p><a href="#radar">Spend radar</a> analytics computed from the verified ledger: spend for a period grouped by day, counterparty, chain, tool (tx, swap, x402), asset or UTC hour, plus totals, top merchants, approvals requested, approved, denied, used and expired unused, policy denials, grant and session use. If the ledger fails verification it returns <code>ok: false</code> and computes nothing.</p>
+          <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead><tbody>
+            <tr><td><code>period</code></td><td><code>1d</code> · <code>7d</code> · <code>30d</code> · <code>90d</code></td><td>UTC days up to now (default <code>7d</code>)</td></tr>
+            <tr><td><code>group_by</code></td><td>enum</td><td><code>day</code> (default), <code>counterparty</code>, <code>chain</code>, <code>tool</code>, <code>asset</code> or <code>hour</code></td></tr></tbody></table>
+        </article>
+
+        <article class="tool-doc" id="t-radar_alerts">
+          <header><h3><code>radar_alerts</code></h3><span class="pill pill--ro">read-only</span><span class="pill">radar</span><span class="pill pill--gold">new in 0.9</span></header>
+          <p>Spend radar alerts recomputed from the verified ledger with deterministic rules. Each alert names its rule, threshold and evidence (ledger seq numbers), and whether it was delivered to the owner. Also returns a radar pause in force. Nothing here changes a limit.</p>
+          <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead><tbody>
+            <tr><td><code>window_hours</code></td><td>integer 1–672</td><td>Look-back window (default <code>LEEWAY_RADAR_LOOKBACK_HOURS</code>, 24)</td></tr></tbody></table>
+        </article>
+
+        <article class="tool-doc" id="t-verified_statement">
+          <header><h3><code>verified_statement</code></h3><span class="pill pill--ro">read-only</span><span class="pill">proof</span><span class="pill pill--gold">preview</span></header>
+          <p>Returns the current <a href="#verified">Leeway Verified</a> statement for this agent: a JSON document the owner signed with the owner key, stating the spending policy and the ledger head at issue time, with its expiry, plus a local check and how far the ledger moved since. The agent hands the statement to a merchant, partner or auditor as is; only the owner can issue one. No parameters.</p>
+        </article>
+
         <h3 id="t-equities">Equity tools <span class="fade">(new in 0.4)</span></h3>
         <p>Read-only tools for tokenized stocks: the real exchange price, each verified tokenized version, the Parity Guard verdict and the US market calendar. See <a href="#equities">Equity Rails</a>.</p>
 
@@ -572,7 +643,7 @@ node test/execution.js</code></pre></div>
         </article>
 
         <h3 id="t-execution">Execution tools <span class="fade">(new in 0.3)</span></h3>
-        <p>These nine tools are the only ones that can move funds or touch approvals. Every action goes through the same gate: simulation on live state, the policy engine, a human approval when the policy asks for one, then signing. They run only on chains the owner enabled (default <code>base-sepolia</code>). See <a href="#execution">Execution &amp; approvals</a>.</p>
+        <p>These nine tools are the only ones that can move funds or touch approvals; the tenth, <a href="#t-propose_intent"><code>propose_intent</code></a>, only asks the owner for an intent mandate and signs nothing. Every action goes through the same gate: simulation on live state, the policy engine, a human approval when the policy asks for one, then signing. They run only on chains the owner enabled (default <code>base-sepolia</code>). See <a href="#execution">Execution &amp; approvals</a>.</p>
 
         <article class="tool-doc" id="t-wallet_info">
           <header><h3><code>wallet_info</code></h3><span class="pill pill--ro">read-only</span><span class="pill pill--gold">execution</span></header>
@@ -706,28 +777,44 @@ node test/execution.js</code></pre></div>
   <span class="k">"templates"</span>: [{ <span class="k">"name"</span>: <span class="s">"data-apis"</span>, <span class="k">"budgetUsd"</span>: 1, <span class="k">"perPaymentUsd"</span>: 0.05, <span class="k">"hours"</span>: 24, … }, …],
   <span class="k">"limits"</span>: { <span class="k">"maxHours"</span>: 24, <span class="k">"maxUsd"</span>: 50 } }</code></pre></div>
         </article>
+
+        <article class="tool-doc" id="t-propose_intent">
+          <header><h3><code>propose_intent</code></h3><span class="pill pill--gold">request · the owner approves</span><span class="pill">approvals</span><span class="pill pill--gold">new in 0.9</span></header>
+          <p>Asks the owner to approve ONE intent in advance, as a scoped <a href="#intents">mandate</a>, instead of approving every payment. It only creates a pending request: the owner sees the whole scope in Telegram or the CLI and approves or denies it. In the <code>payments</code> and <code>full</code> profiles only.</p>
+          <table class="params"><thead><tr><th>Param</th><th>Type</th><th>Description</th></tr></thead><tbody>
+            <tr><td><code>action</code></td><td>enum, <i>required</i></td><td><code>swap</code>, <code>transfer</code>, <code>x402</code> or <code>contract-call</code></td></tr>
+            <tr><td><code>chain</code></td><td>chain name, <i>required</i></td><td>Where the transactions run (x402: the settlement network)</td></tr>
+            <tr><td><code>assets · buy_assets</code></td><td>string[]</td><td>Tokens that may leave the wallet; for swaps, tokens that may be bought</td></tr>
+            <tr><td><code>counterparties</code></td><td>string[]</td><td>transfer: recipient addresses; x402: exact merchant hosts</td></tr>
+            <tr><td><code>contract · methods · allowances</code></td><td>0x… · selectors · pins</td><td>contract-call only; an allowance is covered only when pinned exactly</td></tr>
+            <tr><td><code>max_slippage_bps · schemes</code></td><td>integer · enum[]</td><td>Swaps: highest slippage; x402: <code>exact</code> and / or <code>upto</code></td></tr>
+            <tr><td><code>max_total_usd · max_per_tx_usd</code></td><td>number, <i>required</i></td><td>Budget for the whole mandate and for any one transaction</td></tr>
+            <tr><td><code>valid_hours · max_transactions</code></td><td>number, <i>required</i></td><td>Validity after approval, and most transactions covered</td></tr>
+            <tr><td><code>purpose</code></td><td>string, <i>required</i></td><td>One sentence for the owner</td></tr></tbody></table>
+          <p class="ask">Ask: <i>"Propose a mandate to pay api.example.com up to $3 in x402 today, at most 5 cents per call."</i></p>
+        </article>
       </section>
 
       <section id="resources" class="doc-sec">
         <h2>Resources</h2>
         <p>Besides tools, Leeway exposes MCP <em>resources</em>: read-only documents a client can attach to the context.</p>
-        <table class="params"><thead><tr><th>URI</th><th>Type</th><th>Content</th></tr></thead><tbody><tr><td><code>leeway://policy</code></td><td>application/json</td><td>The active spending policy (limits, allow/deny lists)</td></tr></tbody></table>
+        <table class="params"><thead><tr><th>URI</th><th>Type</th><th>Content</th></tr></thead><tbody><tr><td><code>leeway://policy</code></td><td>application/json</td><td>The active spending policy (limits, allow/deny lists)</td></tr><tr><td><code>leeway://my-budget</code></td><td>application/json</td><td>The calling agent's remaining budget, like <a href="#t-my_budget"><code>my_budget</code></a> (0.9)</td></tr></tbody></table>
       </section>
 
       <section id="config" class="doc-sec">
         <h2>Configuration</h2>
         <p>All configuration lives in environment variables, set in your MCP client config, or in <code>~/.leeway-mcp/config.env</code> (written by the <a href="#setup-wizard">setup wizard</a>), which can only tighten them. Defaults are deliberately conservative.</p>
 
-        <h3 id="profiles">Profiles <span class="fade">(unreleased)</span></h3>
+        <h3 id="profiles">Profiles <span class="fade">(0.7.5)</span></h3>
         <p>Every tool an agent can see costs context and is attack surface (OWASP MCP Top 10: excessive tool exposure). A profile limits the tools the server lists at all: a hidden tool cannot be listed or called. Profiles only hide tools; the policy engine, strict contract calls, the owner key and velocity limits apply exactly as before to the ones that stay visible.</p>
         <table class="params"><thead><tr><th><code>LEEWAY_PROFILE</code></th><th>Tools</th><th>What the agent can do</th></tr></thead><tbody>
-          <tr><td><code>readonly</code></td><td>17</td><td>The 13 read-only tools plus the 4 equity tools: prices, risk scans, simulation, policy checks, budget sessions, stocks. <strong>Nothing can sign. Recommended for a first install</strong>, and what the one-click install buttons use</td></tr>
-          <tr><td><code>payments</code></td><td>22</td><td><code>readonly</code> plus <code>x402_pay</code>, <code>wallet_info</code>, <code>approval_status</code>, <code>list_approvals</code> and <code>list_grants</code>. Pays x402 merchants within policy; cannot send transactions, swap or revoke</td></tr>
-          <tr><td><code>full</code> (default)</td><td>26</td><td>Every tool, as before profiles existed</td></tr>
+          <tr><td><code>readonly</code></td><td>24</td><td>The 20 read-only tools plus the 4 equity tools: prices, risk scans, simulation, policy checks and explanations, budget, sessions, intent mandates, spend radar, the Leeway Verified statement, stocks. <strong>Nothing can sign. Recommended for a first install</strong>, and what the one-click install buttons use</td></tr>
+          <tr><td><code>payments</code></td><td>30</td><td><code>readonly</code> plus <code>x402_pay</code>, <code>wallet_info</code>, <code>approval_status</code>, <code>list_approvals</code>, <code>list_grants</code> and <code>propose_intent</code>. Pays x402 merchants within policy; cannot send transactions, swap or revoke</td></tr>
+          <tr><td><code>full</code> (default)</td><td>34</td><td>Every tool, as before profiles existed. With <a href="#onchain-limits">on-chain limits</a> on: 36 (<code>payments</code> 32, <code>readonly</code> 25)</td></tr>
         </tbody></table>
         <p><code>LEEWAY_TOOLS</code> takes an explicit comma-separated list of tool names instead, for example <code>LEEWAY_TOOLS=get_price,scan_token,simulate_tx</code>; it replaces the profile. An unknown profile or tool name fails closed: the server refuses to start and names the bad value, it never falls back to all tools. <code>leeway-mcp doctor</code> prints the active profile, its tool count and whether any visible tool can sign.</p>
 
-        <h3 id="setup-wizard">Setup wizard <span class="fade">(unreleased)</span></h3>
+        <h3 id="setup-wizard">Setup wizard <span class="fade">(0.7.5)</span></h3>
         <p><code>leeway-mcp init</code> asks, in a terminal, for the profile, the network (Base Sepolia testnet by default; a mainnet needs an explicit yes), the daily, per-transaction and hard-cap limits, Telegram approvals (bot token read hidden and never printed back, with an optional test message), an owner key (runs the <code>owner-key init</code> flow, or shows the SHA-256 fingerprint of the existing key to compare with <code>leeway-mcp owner-key show</code>) and, for the <code>full</code> profile, strict contract calls and the contract allowlist. It writes <code>~/.leeway-mcp/config.env</code> atomically (mode 600 where the OS supports it) and prints the client config for Claude Desktop, Claude Code, Cursor and VS Code. The owner key pin, Telegram (a placeholder for the token, which is never written or printed) and every choice that loosens a default go into the client config <code>env</code>, not the file. Refusing to run without a terminal keeps the wizard out of scripts and logs; it is not a security boundary.</p>
         <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code>npx -y leeway-mcp init     <span class="c"># interactive</span>
@@ -784,11 +871,11 @@ npx -y leeway-mcp doctor   <span class="c"># shows the config file, the active p
           <tr><td><code>LEEWAY_TELEGRAM_CHAT_ID</code></td><td>(unset)</td><td>The only chat whose button presses are accepted</td></tr>
           <tr><td><code>LEEWAY_APPROVAL_WEBHOOK</code></td><td>(unset)</td><td>URL that receives every approval request as JSON (email, Slack, anything via Zapier / Make / n8n)</td></tr>
           <tr><td><code>LEEWAY_APPROVAL_WEBHOOK_SECRET</code></td><td>(unset)</td><td>Signs the webhook body: <code>X-Leeway-Signature: sha256=&lt;HMAC-SHA256 hex&gt;</code></td></tr>
-          <tr><td><code>LEEWAY_SLACK_WEBHOOK_URL</code> · <code>LEEWAY_SLACK_BOT_TOKEN</code> + <code>LEEWAY_SLACK_CHANNEL</code></td><td>(unset)</td><td>Slack approvals (incoming webhook or bot), decided with decision links. Environment only (unreleased)</td></tr>
-          <tr><td><code>LEEWAY_DISCORD_WEBHOOK_URL</code></td><td>(unset)</td><td>Discord approvals (channel webhook, mentions and embeds off), decided with decision links. Environment only (unreleased)</td></tr>
-          <tr><td><code>LEEWAY_SMTP_HOST</code> · <code>_PORT</code> · <code>_SECURITY</code> · <code>_USER</code> · <code>_PASS</code>, <code>LEEWAY_EMAIL_FROM</code> · <code>LEEWAY_EMAIL_TO</code></td><td>(unset) · 587 · starttls</td><td>Email approvals over SMTP (built in). STARTTLS enforced when chosen; a login is never sent without TLS to a remote host. Environment only (unreleased)</td></tr>
-          <tr><td><code>LEEWAY_DECISION_BASE_URL</code> · <code>LEEWAY_DECISION_SECRET_FILE</code></td><td>(unset) · ~/.leeway-mcp/decision-link.key</td><td>Where decision links point, and the secret that signs them (<code>leeway-mcp decision-secret init</code>). Environment only (unreleased)</td></tr>
-          <tr><td><code>LEEWAY_DECISION_PORT</code> · <code>LEEWAY_DECISION_HOST</code> · <code>LEEWAY_DECISION_LINK_TTL_MIN</code></td><td>(unset) · 127.0.0.1 · 15</td><td>Serve <code>/decide</code> from the stdio server (or run <code>leeway-mcp decisions</code>); link lifetime, at most 60, a config file can only lower it (unreleased)</td></tr>
+          <tr><td><code>LEEWAY_SLACK_WEBHOOK_URL</code> · <code>LEEWAY_SLACK_BOT_TOKEN</code> + <code>LEEWAY_SLACK_CHANNEL</code></td><td>(unset)</td><td>Slack approvals (incoming webhook or bot), decided with decision links. Environment only (0.9)</td></tr>
+          <tr><td><code>LEEWAY_DISCORD_WEBHOOK_URL</code></td><td>(unset)</td><td>Discord approvals (channel webhook, mentions and embeds off), decided with decision links. Environment only (0.9)</td></tr>
+          <tr><td><code>LEEWAY_SMTP_HOST</code> · <code>_PORT</code> · <code>_SECURITY</code> · <code>_USER</code> · <code>_PASS</code>, <code>LEEWAY_EMAIL_FROM</code> · <code>LEEWAY_EMAIL_TO</code></td><td>(unset) · 587 · starttls</td><td>Email approvals over SMTP (built in). STARTTLS enforced when chosen; a login is never sent without TLS to a remote host. Environment only (0.9)</td></tr>
+          <tr><td><code>LEEWAY_DECISION_BASE_URL</code> · <code>LEEWAY_DECISION_SECRET_FILE</code></td><td>(unset) · ~/.leeway-mcp/decision-link.key</td><td>Where decision links point, and the secret that signs them (<code>leeway-mcp decision-secret init</code>). Environment only (0.9)</td></tr>
+          <tr><td><code>LEEWAY_DECISION_PORT</code> · <code>LEEWAY_DECISION_HOST</code> · <code>LEEWAY_DECISION_LINK_TTL_MIN</code></td><td>(unset) · 127.0.0.1 · 15</td><td>Serve <code>/decide</code> from the stdio server (or run <code>leeway-mcp decisions</code>); link lifetime, at most 60, a config file can only lower it (0.9)</td></tr>
           <tr><td><code>LEEWAY_HTTP_TOKEN</code></td><td>(unset)</td><td>Bearer token for <code>POST /mcp</code> in HTTP mode (16+ chars, required)</td></tr>
           <tr><td><code>LEEWAY_ADMIN_TOKEN</code></td><td>(unset)</td><td>Bearer token for the approval endpoints and the owner dashboard. Must differ from the agent token</td></tr>
           <tr><td><code>LEEWAY_HTTP_HOST</code></td><td>127.0.0.1</td><td>Bind address in HTTP mode (also <code>--host</code>; port via <code>--port</code> or <code>PORT</code>, default 3333)</td></tr>
@@ -892,9 +979,9 @@ npx -y leeway-mcp doctor   <span class="c"># shows the config file, the active p
           <div><b>Telegram</b><span>Set <code>LEEWAY_TELEGRAM_BOT_TOKEN</code> and <code>LEEWAY_TELEGRAM_CHAT_ID</code>. Each request arrives as a compact message with the simulation summary (assets out and in with USD, allowances granted, risk verdict, counterparty, policy reasons) and three buttons: <b>Approve once</b> (single use, bound to the exact parameters), <b>Approve + $X grant</b> for plain transfers and swaps (also creates a <a href="#grants">spend grant</a> of the amount shown for that counterparty), for x402 payments <b>Approve + start a $X session</b> (also starts a <a href="#sessions">budget session</a> for that merchant) and <b>Deny</b>. Only callbacks from that chat are accepted.</span></div>
           <div><b>CLI</b><span><code>npx leeway-mcp approvals</code> lists requests; <code>npx leeway-mcp approve &lt;id&gt;</code> or <code>deny &lt;id&gt;</code> decides. <code>grant</code>, <code>grants</code> and <code>revoke-grant</code> manage spend grants. Works with no extra setup.</span></div>
           <div><b>Admin HTTP</b><span><code>POST /approvals/&lt;id&gt;/approve</code> (or <code>/deny</code>) with <code>Authorization: Bearer $LEEWAY_ADMIN_TOKEN</code>. The admin token must differ from the agent token; the server refuses to start otherwise. With an owner key configured this endpoint can only deny.</span></div>
-          <div><b>Slack · Discord · email</b> <span class="fade">(unreleased)</span><span>Set <code>LEEWAY_SLACK_WEBHOOK_URL</code> (or a bot token and channel), <code>LEEWAY_DISCORD_WEBHOOK_URL</code>, or SMTP settings, in the environment only. Each request arrives with the same content as the Telegram message, plus two <b>decision links</b> (Approve once, Deny) when <code>LEEWAY_DECISION_BASE_URL</code> and the decision-link secret are set; otherwise the message tells you to use the CLI. All off by default. Setup and the Slack app steps: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/APPROVAL_CHANNELS.md">docs/APPROVAL_CHANNELS.md</a>.</span></div>
-          <div><b>Decision links</b> <span class="fade">(unreleased)</span><span>Short-lived URLs (15 minutes at most) to your own Leeway decision endpoint, HMAC-bound to the request, its exact parameters, the agent that asked and the text you see, keyed by a secret file the agent cannot read. Opening a link only shows the request; its confirmation form decides, with a CSRF cookie, a same-origin check and a code you type from the page, so link previews and mail scanners cannot approve. With an owner key the page asks for the owner passphrase instead and signs the approval with the owner key (over https or from this machine only). A link works once, also after the approvals file is rolled back; denying needs no code or passphrase. With team approvals (<code>LEEWAY_APPROVERS</code> or <code>LEEWAY_QUORUM</code> set) a link can only deny: approvers approve with their own key (<code>approve &lt;id&gt; --as &lt;approver&gt;</code>) or their own Telegram button, and every message names the agent and shows the quorum.</span></div>
-          <div><b>Webhook</b><span>Set <code>LEEWAY_APPROVAL_WEBHOOK</code> and every request is POSTed as JSON within 5 s (a slow or broken endpoint never blocks the tool), for Zapier, Make, n8n or your own code. It only notifies. With <code>LEEWAY_APPROVAL_WEBHOOK_SECRET</code> the body is signed with HMAC-SHA256 in <code>X-Leeway-Signature</code>; unreleased: also <code>X-Leeway-Signature-256</code> over timestamp and body with an <code>event_id</code> against replays, and the URL must be https on a public host (SSRF guard).</span></div>
+          <div><b>Slack · Discord · email</b> <span class="fade">(0.9)</span><span>Set <code>LEEWAY_SLACK_WEBHOOK_URL</code> (or a bot token and channel), <code>LEEWAY_DISCORD_WEBHOOK_URL</code>, or SMTP settings, in the environment only. Each request arrives with the same content as the Telegram message, plus two <b>decision links</b> (Approve once, Deny) when <code>LEEWAY_DECISION_BASE_URL</code> and the decision-link secret are set; otherwise the message tells you to use the CLI. All off by default. Setup and the Slack app steps: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/APPROVAL_CHANNELS.md">docs/APPROVAL_CHANNELS.md</a>.</span></div>
+          <div><b>Decision links</b> <span class="fade">(0.9)</span><span>Short-lived URLs (15 minutes at most) to your own Leeway decision endpoint, HMAC-bound to the request, its exact parameters, the agent that asked and the text you see, keyed by a secret file the agent cannot read. Opening a link only shows the request; its confirmation form decides, with a CSRF cookie, a same-origin check and a code you type from the page, so link previews and mail scanners cannot approve. With an owner key the page asks for the owner passphrase instead and signs the approval with the owner key (over https or from this machine only). A link works once, also after the approvals file is rolled back; denying needs no code or passphrase. With team approvals (<code>LEEWAY_APPROVERS</code> or <code>LEEWAY_QUORUM</code> set) a link can only deny: approvers approve with their own key (<code>approve &lt;id&gt; --as &lt;approver&gt;</code>) or their own Telegram button, and every message names the agent and shows the quorum.</span></div>
+          <div><b>Webhook</b><span>Set <code>LEEWAY_APPROVAL_WEBHOOK</code> and every request is POSTed as JSON within 5 s (a slow or broken endpoint never blocks the tool), for Zapier, Make, n8n or your own code. It only notifies. With <code>LEEWAY_APPROVAL_WEBHOOK_SECRET</code> the body is signed with HMAC-SHA256 in <code>X-Leeway-Signature</code>; since 0.9 also <code>X-Leeway-Signature-256</code> over timestamp and body with an <code>event_id</code> against replays, and the URL must be https on a public host (SSRF guard). Since 0.9.1 a plain-http or private-address URL is reported at start (<code>warning: approval channel refused</code>) and is not listed as a channel; <code>LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on</code> allows a receiver on this machine.</span></div>
           <div><b>Expiry</b><span>Undecided requests expire. A pending, denied, expired or already-used approval makes the tool return <code>blocked</code> with the reason.</span></div>
         </div>
 
@@ -927,7 +1014,7 @@ npx leeway-mcp grants
 npx leeway-mcp grant kyberswap:base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913 30 2   <span class="c"># swaps selling USDC on Base</span>
 npx leeway-mcp revoke-grant G7C21E0</code></pre></div>
 
-        <h3 id="sessions">Budget sessions (x402) <span class="fade">(unreleased)</span></h3>
+        <h3 id="sessions">Budget sessions (x402) <span class="fade">(0.7.5)</span></h3>
         <p>Most x402 payments are cents. Approving each one by hand costs the owner more than the payment is worth, so agents either stall or get a blanket allowance: the <em>approval gap</em>. A budget session closes it without widening anything else. The owner approves a budget once, <em>up to $B in total, at most $P per payment, to these merchant hosts, for N hours (and at most K payments)</em>, and the agent's <code>x402_pay</code> calls to those merchants pass inside it without a prompt, with <code>approved_by: "session:S4B21C9E07A13F26D"</code>. Everything else still asks.</p>
         <ul>
           <li><b>x402 only:</b> a session is a spend grant scoped to x402 payments. It never covers <code>send_transaction</code>, swaps, token allowances, operator rights or contract calls: only the x402 code path hands the policy the merchant host a session can match.</li>
@@ -984,6 +1071,98 @@ npx leeway-mcp session end S4B21C9E07A13F26D</code></pre></div>
           </svg>
           <figcaption>All five steps run in <code>x402_pay</code>: the price is checked against the policy, the agent wallet signs an EIP-3009 authorization, and the merchant settles it on-chain. <code>x402_quote</code> stops after step 3.</figcaption>
         </figure>
+        <h3 id="x402-upto">x402 v2: <code>upto</code> and more networks <span class="fade">(0.9)</span></h3>
+        <p>Leeway reads x402 v1 (JSON body) and v2 (<code>PAYMENT-REQUIRED</code> header) and pays only Circle's native USDC at an address pinned per chain: Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets. Signing on a chain still needs it in <code>LEEWAY_EXECUTION_CHAINS</code>.</p>
+        <ul>
+          <li><b><code>exact</code></b>: an EIP-3009 <code>transferWithAuthorization</code> for the exact price, valid for at most 300 seconds.</li>
+          <li><b><code>upto</code></b>: the merchant names a maximum and settles what the request used. Leeway signs a Permit2 witness transfer for at most that maximum, only to <code>payTo</code>, through the pinned x402 upto proxy, single use, for at most 300 seconds, and never sends a standing approval. <strong>Policy, limits, sessions, grants and the ledger are always charged the maximum.</strong> An <code>upto</code> with no maximum, a zero maximum or a maximum above the hard cap is refused.</li>
+          <li><b><code>batch-settlement</code></b> is refused (an escrow sized by the merchant cannot be bounded per payment); redirects are never followed.</li>
+        </ul>
+      </section>
+
+      <section id="firewall" class="doc-sec">
+        <h2>Leeway Firewall <span class="fade">(0.9)</span></h2>
+        <p>Guard the wallet you already have. <code>leeway-mcp proxy</code> is a local JSON-RPC proxy: point any client's RPC URL at it. Reads pass through to your node unchanged; everything that moves value or signs gets the same gate as <a href="#t-send_transaction"><code>send_transaction</code></a>: simulation, strict contract calls, limits, velocity, authority rules, reputation, owner approval and the hash-chained ledger. The proxy holds no key and never re-signs: it forwards a request unchanged or refuses it.</p>
+        <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code>npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com   <span class="c"># listens on http://127.0.0.1:8545</span></code></pre></div>
+        <ul>
+          <li><b>Intercepted:</b> <code>eth_sendTransaction</code> and <code>eth_signTransaction</code> (the upstream holds the key), <code>eth_sendRawTransaction</code> (decoded, sender recovered, forwarded byte for byte or refused) and <code>wallet_sendCalls</code> (EIP-5792, every call decoded). <code>eth_signTypedData_v4</code>: Permit and Permit2 are allowance grants that need a human, EIP-3009 transfers are priced spends. <code>personal_sign</code> needs a human; <code>eth_sign</code> and unknown methods are refused.</li>
+          <li><b>Fees count:</b> the fee fields a client sets on <code>eth_sendTransaction</code> or <code>eth_signTransaction</code> count at their maximum (gas limit × fee cap) against every limit (0.9.1).</li>
+          <li><b>Parked requests</b> come back as JSON-RPC error <code>-32040</code> with <code>data.approval_id</code> and <code>data.reason</code>. After you approve (Telegram, <code>leeway-mcp approve &lt;id&gt;</code>), the client sends the same request again. A refusal is <code>-32041</code> (for a policy deny: <code>DO_NOT_SIGN: policy denied: &lt;reasons&gt;</code>) and is recorded in the ledger, so the <a href="#radar">spend radar</a> sees it.</li>
+          <li><b>Binding:</b> <code>127.0.0.1</code> by default. A non-loopback bind is refused without a token (<code>LEEWAY_PROXY_TOKEN</code>, or per client <code>LEEWAY_PROXY_CLIENT_TOKENS</code>). In <a href="#multi-agent">multi-agent mode</a> each client authenticates with its own agent token and counts against that agent's limits.</li>
+          <li><b>Honest limit:</b> it protects only the traffic that goes through it. An agent that holds its own key can sign and send elsewhere, unless it is isolated (a container whose only route out is the proxy, see <a href="#isolation">Isolation</a>) or the key lives behind the proxy.</li>
+        </ul>
+        <p>Snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, every error code, the settings and the threat model: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/FIREWALL.md" target="_blank" rel="noopener">docs/FIREWALL.md</a>.</p>
+      </section>
+
+      <section id="intents" class="doc-sec">
+        <h2>Intent mandates <span class="fade">(0.9)</span></h2>
+        <p>Budget sessions cover x402; an intent mandate closes the approval gap for any action, as precisely as the agent can describe it. The agent proposes one intent with <a href="#t-propose_intent"><code>propose_intent</code></a>: the action (<code>swap</code>, <code>transfer</code>, <code>x402</code> or <code>contract-call</code>), chain, assets, recipients or merchant hosts or a contract with method pins, exact allowance pins, max slippage, a total and a per-transaction USD budget, a validity window, a maximum number of transactions and a purpose. The owner approves it once, in Telegram (the button is bound to the hash of the scope) or with the CLI:</p>
+        <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code>npx leeway-mcp intent list
+npx leeway-mcp intent show M3F2A9C41D07B6E58      <span class="c"># the exact scope</span>
+npx leeway-mcp intent approve M3F2A9C41D07B6E58   <span class="c"># owner passphrase with an owner key</span>
+npx leeway-mcp intent end M3F2A9C41D07B6E58</code></pre></div>
+        <p>From then on, a transaction that would need approval passes without one only if it matches the active mandate <strong>exactly</strong>: chain, asset, recipient or merchant, contract and method, allowance, slippage, per-transaction cap, remaining budget, transactions left and validity (<code>approved_by: "mandate:&lt;id&gt;"</code>). Anything outside it takes the normal approval flow. A mandate never overrides a deny, the hard cap, velocity limits, counterparty budgets or unknown reputation, never covers authority changes, simulation warnings or tokenized-stock buys, and is charged only when no grant or session covers the spend. Approvals, uses and ends are hash-chained ledger entries. Caps: <code>LEEWAY_INTENT_MAX_USD</code> (default: the daily limit) and <code>LEEWAY_INTENT_MAX_HOURS</code> (24). Details and a comparison with AP2, ERC-7715 and Coinbase Spend Permissions: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/INTENTS.md" target="_blank" rel="noopener">docs/INTENTS.md</a>.</p>
+      </section>
+
+      <section id="policy-file" class="doc-sec">
+        <h2>Policy as code <span class="fade">(0.9)</span></h2>
+        <p>Guardrails a team can review like code. <code>LEEWAY_POLICY_FILE</code> (environment only) points at a <code>leeway.policy.json</code> of named rules, matched on chain, action type (<code>transfer</code>, <code>contract_call</code>, <code>revoke</code>, <code>swap</code>, <code>x402</code>), asset, counterparty or host pattern, contract and method, USD range, UTC hours and weekdays, and swap slippage. Each rule's effect is <code>allow</code>, <code>needs_approval</code> or <code>deny</code>, with an optional per-transaction and daily budget.</p>
+        <div class="code"><div class="code__bar"><em>leeway.policy.json</em></div>
+<pre><code>{ <span class="k">"version"</span>: 1, <span class="k">"description"</span>: <span class="s">"trading agent"</span>,
+  <span class="k">"rules"</span>: [
+    { <span class="k">"name"</span>: <span class="s">"max-slippage"</span>, <span class="k">"when"</span>: { <span class="k">"action"</span>: <span class="s">"swap"</span>, <span class="k">"slippage_bps"</span>: { <span class="k">"min"</span>: 101 } }, <span class="k">"effect"</span>: <span class="s">"deny"</span> },
+    { <span class="k">"name"</span>: <span class="s">"trade-size"</span>, <span class="k">"when"</span>: { <span class="k">"action"</span>: <span class="s">"swap"</span> }, <span class="k">"effect"</span>: <span class="s">"allow"</span>, <span class="k">"budget"</span>: { <span class="k">"per_tx_usd"</span>: 50, <span class="k">"daily_usd"</span>: 200 } } ] }</code></pre></div>
+        <ul>
+          <li><b>It can only restrict.</b> The file runs after the environment limits, grants and sessions, and the stricter decision wins: a rule can park or refuse more, or lower a budget, never loosen anything. A grant or session never covers what a rule parks, and an owner approval never overrides a rule's deny.</li>
+          <li><b>Fail-closed.</b> JSON only, duplicate and unknown keys refused; a missing or invalid file stops the server.</li>
+          <li><b>Traceable.</b> Every decision names the rules that matched, in the approval request and in the ledger, with the file's hash. <a href="#t-policy_explain"><code>policy_explain</code></a> returns the rule trace for a proposed action.</li>
+          <li><b>Reviewable.</b> <code>leeway-mcp policy check</code> prints the rules in canonical form with a sha256; <code>policy test &lt;dir&gt;</code> runs fixture cases (exit 1 on a mismatch, for CI); <code>policy replay --since 30d --policy candidate.json</code> re-evaluates your real ledger under a candidate and says how many spends it would have parked or refused, by rule, without touching any state.</li>
+        </ul>
+        <p>Four starting points with fixture cases ship in the npm package under <code>examples/policies</code>: conservative, x402 API agent, trading agent, team treasury. Full format: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md" target="_blank" rel="noopener">docs/POLICY.md</a>.</p>
+      </section>
+
+      <section id="multi-agent" class="doc-sec">
+        <h2>Multi-agent budgets <span class="fade">(0.9)</span></h2>
+        <p>One Leeway server can guard a team of agents. Each agent gets its own identity (a token of which only the SHA-256 is stored), its own tool profile and its own budget (daily, per-transaction, hard cap, velocity, allowlist, chains), under the shared treasury limits. Every per-agent value is clamped by the global one, so an agent can never exceed a global setting.</p>
+        <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code>npx leeway-mcp agents add buyer --name "API buyer" --profile payments --daily 5 --per-tx 0.5   <span class="c"># prints the token once</span>
+export LEEWAY_AGENTS_FILE=~/.leeway-mcp/agents.json      <span class="c"># environment only, never config.env</span>
+npx leeway-mcp http                                       <span class="c"># each agent: Authorization: Bearer &lt;its token&gt;</span>
+LEEWAY_AGENT_ID=buyer npx leeway-mcp                      <span class="c"># or stdio, as one agent</span></code></pre></div>
+        <p>A spend counts against the agent's own budget and the treasury's. Approvals, grants, budget sessions and intent mandates are bound to the agent that asked, every ledger entry carries the agent id, Telegram approvals name the agent, and <a href="#t-my_budget"><code>my_budget</code></a> shows an agent what it has left. <code>agents list | rotate &lt;id&gt; | disable &lt;id&gt;</code> are owner-only; with an owner key they need the passphrase in a terminal and sign the registry. All agents of a server sign through its one signer. Details: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/MULTI_AGENT.md" target="_blank" rel="noopener">docs/MULTI_AGENT.md</a>.</p>
+      </section>
+
+      <section id="radar" class="doc-sec">
+        <h2>Spend radar <span class="fade">(0.9)</span></h2>
+        <p>Limits stop overspending; the radar tells you when the agent does something it never did before while staying inside every limit. It reads only a ledger whose hash chain verifies, and its rules are deterministic: a first-ever counterparty, a spend spike against the trailing 7-day median, a burst of denials (possible prompt injection), repeated near-limit amounts, a new contract method, activity at unusual hours, an x402 price change for the same URL, approvals expiring unused, and repeated wrong codes on decision links (<code>link_guessing</code>, 0.9.1). Each alert names its threshold and the ledger entries behind it.</p>
+        <p>Alerts go to every owner channel you configured (Telegram, Slack, Discord, email and the approval webhook), deduplicated and rate-limited; <code>LEEWAY_RADAR_DIGEST_UTC_HOUR</code> adds a daily summary. Alerts never block anything by default; rules listed in <code>LEEWAY_RADAR_PAUSE_ON</code> switch every action to <code>needs_approval</code> for <code>LEEWAY_RADAR_PAUSE_MIN</code> minutes (tighten-only). Computed locally: the server sends no telemetry.</p>
+        <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code>npx leeway-mcp radar --days 7   <span class="c"># spend by day, merchant, chain, tool, asset; approvals; alerts</span>
+<span class="c"># owner dashboard: http://127.0.0.1:3333/dashboard/radar (behind the owner token)</span></code></pre></div>
+        <p>Agents read the same data with <a href="#t-spend_report"><code>spend_report</code></a> and <a href="#t-radar_alerts"><code>radar_alerts</code></a>. Thresholds, delivery and the pause: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/RADAR.md" target="_blank" rel="noopener">docs/RADAR.md</a>.</p>
+      </section>
+
+      <section id="previews" class="doc-sec">
+        <h2>Previews <span class="fade">(0.9, off by default)</span></h2>
+        <p>Three features ship as previews: they are in the package, off until you configure them, and may change before 1.0. 0.9.1 fixed every known issue listed for them in 0.9.0.</p>
+        <h3 id="signers">Pluggable signers</h3>
+        <p><code>LEEWAY_SIGNER</code> chooses what signs after Leeway's checks: the local key (<code>local</code>, the default), a smart account (<code>smart</code>), a <b>Privy</b> server wallet (<code>privy</code>), a <b>Turnkey</b> wallet (<code>turnkey</code>), a <b>Safe</b> spending through its AllowanceModule within the allowance its owners set (<code>safe-allowance</code>), or a Safe whose owners sign every transaction in their Safe app (<code>safe-propose</code>). The signer is the last step: simulation, strict contract calls, the policy, approval and the reservation run first, and a denied or parked request never reaches it. With Privy and Turnkey, Leeway checks the signed transaction against the request before it broadcasts it; with <code>safe-propose</code> nothing is executed until the Safe owners sign. <strong>Honest limits:</strong> if the agent can read the provider credentials, it can call the provider without Leeway, so isolate Leeway or mirror the limits in the provider's policies; one signer per server; not yet live-tested against the providers. Setup and security model: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SIGNERS.md" target="_blank" rel="noopener">docs/SIGNERS.md</a>.</p>
+        <h3 id="team-approvals">Team approvals</h3>
+        <p>Several approvers instead of one owner: a request that needs a human becomes usable only when <b>M of N</b> approvers have approved it, and every decision is signed by the approver who made it. Rules such as <code>LEEWAY_QUORUM="default=1;over:500=2;authority=2"</code> combine with AND, one deny from any approver denies by default, and every vote, the quorum a request needs and the final decision are hash-chained ledger entries. The first piece of the 1.0 team version, self-hosted first. Details: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/TEAM_APPROVALS.md" target="_blank" rel="noopener">docs/TEAM_APPROVALS.md</a>.</p>
+        <h3 id="verified">Leeway Verified</h3>
+        <p>A statement of your agent's spending policy, signed with your owner key, that the agent can show a merchant, a partner or an auditor, and that anyone can check offline with an open verifier: <i>"guarded: $50/day, per-tx $25, human approval above $1, refused above $500, ledger #41 e3afc8…"</i>. It proves what you configured and signed and the ledger head at that moment; it does not prove that the agent has no other wallet, or how it behaves later. Private by default, short-lived (7 days by default, at most 90). A draft format, not a certification.</p>
+        <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
+<pre><code>npx leeway-mcp verified issue --expires 7d     <span class="c"># owner only: owner key, passphrase from a terminal</span>
+npx leeway-mcp verified verify statement.json --key &lt;owner fingerprint&gt;</code></pre></div>
+        <p>Spec and guide: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/spec/leeway-verified-v0.md" target="_blank" rel="noopener">docs/spec/leeway-verified-v0.md</a> · <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/VERIFIED.md" target="_blank" rel="noopener">docs/VERIFIED.md</a>.</p>
+      </section>
+
+      <section id="onchain-limits" class="doc-sec">
+        <h2>On-chain limits <span class="fade">(0.8, opt-in)</span></h2>
+        <div class="callout"><b>Status</b> In the package since 0.9.0, off by default (<code>LEEWAY_ONCHAIN_LIMITS</code> unset or <code>off</code> means the same tools and behaviour as without it). The full end-to-end run on a test network, from the owner's signature to a refused over-limit spend, is still pending.</div>
+        <p>By default Leeway enforces its limits on itself, so a compromised machine or agent key can sign around them (threat model L1). With <code>LEEWAY_ONCHAIN_LIMITS=spend-permissions</code> your USDC stays in your own Coinbase Smart Wallet / Base Account, and the agent key is only the spender of a permission you sign once: Coinbase's audited <code>SpendPermissionManager</code> caps it at min(daily limit, hard cap) per UTC day for 7 days, on Base and Base Sepolia. Every off-chain check still runs first. A compromised server can still take what is left of the allowance each day until the permission ends or you revoke it. With the flag on the server has 36 tools (<code>onchain_limits</code> and <code>revoke_onchain_permission</code>). Guide: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ONCHAIN_LIMITS.md" target="_blank" rel="noopener">docs/ONCHAIN_LIMITS.md</a>; the end-to-end script: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/E2E-0.8.md" target="_blank" rel="noopener">docs/E2E-0.8.md</a>.</p>
       </section>
 
       <section id="http" class="doc-sec">
@@ -1126,7 +1305,7 @@ npx leeway-mcp http --port 3333
         <h3 id="isolation">Isolation</h3>
         <p>Limits, approvals and the ledger hold against anything that talks to Leeway through MCP. They do not hold against a program running as the <em>same OS user</em> as the server: a coding agent with a shell could read the agent key, raise the limits in the config or rewrite the ledger. The owner key stops self-approval, not the rest. Run the server where the agent's user cannot reach it:</p>
         <ul>
-          <li><b>Docker</b> <span class="fade">(unreleased: no image is published yet, build it from <code>server/Dockerfile</code> or <code>deploy/docker</code>)</span>: Node.js 24 on Alpine pinned by digest, no package manager at run time, non-root UID 65532, read-only root filesystem, all state in the <code>/data</code> volume, no secret in the image. The compose file in <code>deploy/docker/</code> drops all capabilities, sets <code>no-new-privileges</code>, limits memory and processes, publishes the ports on 127.0.0.1 only (3333: MCP, dashboard, <code>/decide</code>; 8545: the firewall, compose profile <code>firewall</code>), checks health with <code>leeway-mcp doctor --health</code>, and gives an agent container the agent token and nothing else. Desktop clients can start it over stdio with <code>docker run -i --rm</code>.</li>
+          <li><b>Docker</b> <span class="fade">(no image is published yet: build it from <code>server/Dockerfile</code> or <code>deploy/docker</code>)</span>: Node.js 24 on Alpine pinned by digest, no package manager at run time, non-root UID 65532, read-only root filesystem, all state in the <code>/data</code> volume, no secret in the image. The compose file in <code>deploy/docker/</code> drops all capabilities, sets <code>no-new-privileges</code>, limits memory and processes, publishes the ports on 127.0.0.1 only (3333: MCP, dashboard, <code>/decide</code>; 8545: the firewall, compose profile <code>firewall</code>), checks health with <code>leeway-mcp doctor --health</code>, and gives an agent container the agent token and nothing else. Desktop clients can start it over stdio with <code>docker run -i --rm</code>.</li>
           <li><b>A separate OS user</b> with the hardened systemd units <code>deploy/systemd/leeway.service</code> and <code>leeway-firewall.service</code> (<code>ProtectSystem=strict</code>, <code>NoNewPrivileges</code>, state only in <code>/var/lib/leeway</code>), or a separate user with launchd on macOS.</li>
           <li><b>Another machine</b>, with the agent connecting over HTTP.</li>
         </ul>
@@ -1212,17 +1391,17 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
         <ul class="road">
           <li class="done"><em>Phase 1 · Q3 2026</em><b>Genesis</b>Market and wallet tools on 7 EVM chains, stdio transport, MIT license.</li>
           <li class="done"><em>Phase 2 · Q4 2026</em><b>Guardrails</b>Policy engine + ledger ✓, risk scanner ✓, x402 quotes ✓, docs &amp; live playground ✓, guarded swap quotes ✓, pre-sign transaction simulation ✓, npm package (<code>npx -y leeway-mcp</code>) ✓. Still to do: official MCP Registry and Smithery listings.</li>
-          <li class="now"><em>Phase 3 · now</em><b>Wallets &amp; payments</b>Agent wallet ✓, policy-gated execution ✓, x402 settlement in USDC ✓, Telegram / CLI / HTTP approvals ✓, HTTP transport ✓, <a href="#guard">Leeway Guard</a> browser extension, live on the Chrome Web Store and Firefox Add-ons ✓ (store version 0.1.3; 0.3.2 rolling out to the stores). Velocity limits, per-counterparty budgets, hash-chained ledger and allowance hygiene (0.6) ✓. Spend grants, Telegram one-tap grants, <code>doctor</code> and owner dashboard (0.7) ✓. ERC-20 sells with exact allowances ✓, email approvals via signed webhook ✓. ERC-4337 smart accounts ✓ (<code>LEEWAY_ACCOUNT=smart</code>: Coinbase Smart Wallet, atomic batches, optional paymaster). Budget sessions for x402, tool profiles and the <code>leeway-mcp init</code> wizard (0.7.5) ✓. Next: 0.8 (on-chain limits via Coinbase Spend Permissions), then security audit #1.</li>
+          <li class="now"><em>Phase 3 · now</em><b>Wallets &amp; payments</b>Agent wallet ✓, policy-gated execution ✓, x402 settlement in USDC ✓, Telegram / CLI / HTTP approvals ✓, HTTP transport ✓, <a href="#guard">Leeway Guard</a> browser extension, live on the Chrome Web Store and Firefox Add-ons ✓ (store version 0.1.3; 0.3.2 rolling out to the stores). Velocity limits, per-counterparty budgets, hash-chained ledger and allowance hygiene (0.6) ✓. Spend grants, Telegram one-tap grants, <code>doctor</code> and owner dashboard (0.7) ✓. ERC-20 sells with exact allowances ✓, email approvals via signed webhook ✓. ERC-4337 smart accounts ✓ (<code>LEEWAY_ACCOUNT=smart</code>: Coinbase Smart Wallet, atomic batches, optional paymaster). Budget sessions for x402, tool profiles and the <code>leeway-mcp init</code> wizard (0.7.5) ✓. Slack, Discord and email approvals with decision links (0.9) ✓. On-chain limits via Coinbase Spend Permissions (0.8): in the package since 0.9.0, opt-in and off by default; the end-to-end run on a test network is still pending. Next: security audit #1.</li>
           <li class="now"><em>Phase 4 · now</em><b>Equity Rails</b>Tokenized stock quotes &amp; Parity Guard ✓, market hours ✓, equity guardrails ✓ (<code>equity_policy_check</code>, enforced in <code>execute_swap</code>). Robinhood stock tokens on Robinhood Chain under Parity Guard (0.7.3, on npm in 0.7.4) ✓. Next: a reproducible Parity Guard demo. See <a href="#equities">Equity Rails</a>.</li>
           <li class="done"><em>Phase 5 · Dec 2026</em><b>Token</b>$LEEWAY live on Pons (Robinhood Chain) ✓, live burn ledger ✓, "What $LEEWAY does and doesn't" page ✓. Next: Break Leeway (a bug bounty paid in $LEEWAY; amounts announced at launch), a treasury run through Leeway with a public ledger, a Radar alerts bot priced in $LEEWAY (prices not set yet). Planned: hosted betas for holders, holder rewards moving toward activity-based seasons, CoinGecko / CoinMarketCap applications. Goal: a first Break Leeway payout and a public treasury ledger. The first external security audit comes after 0.8 (none done yet).</li>
-          <li><em>Phase 6 · later</em><b>Guard any wallet</b>0.9, Leeway Firewall: a proxy in front of any wallet, intent mandates, policy as code with replay, multi-agent budgets, Spend radar alerts, x402 v2 (<code>upto</code>, more networks). 1.0: adapters for Vercel AI SDK, OpenAI Agents SDK, LangChain and Coinbase AgentKit, Leeway Verified attestations (open spec), a team version (self-hosted first).</li>
-          <li><em>Phase 7 · no date</em><b>Any signer, any channel</b>Planned: pluggable signers (Safe, Privy, Turnkey), approval cards inside Claude or ChatGPT (MCP Apps), ledger export (CSV / PDF), recipient screening as a policy rule.</li>
+          <li class="now"><em>Phase 6 · now</em><b>Guard any wallet</b>0.9 ✓: <a href="#firewall">Leeway Firewall</a> in front of any wallet, intent mandates, policy as code with replay, multi-agent budgets, Spend radar alerts, x402 v2 (<code>upto</code>, more networks); previews of team approvals and Leeway Verified (open spec, draft). Next, 1.0: adapters for Vercel AI SDK, OpenAI Agents SDK, LangChain and Coinbase AgentKit, and Leeway Verified and the team version (self-hosted first) out of preview.</li>
+          <li><em>Phase 7 · no date</em><b>Any signer, any channel</b>Preview in 0.9, off by default: <a href="#signers">pluggable signers</a> (Privy, Turnkey, Safe). Planned: approval cards inside Claude or ChatGPT (MCP Apps), ledger export (CSV / PDF), recipient screening as a policy rule.</li>
         </ul>
       </section>
 
       <section id="faq" class="doc-sec">
         <h2>FAQ</h2>
-        <details><summary>Do I need an API key or wallet?</summary><p>No API keys: everything runs on free public endpoints. The 17 read-only tools need no wallet. To let the agent act, the owner creates a small agent wallet with <code>npx leeway-mcp init-wallet</code> (from source: <code>node src/index.js init-wallet</code>).</p></details>
+        <details><summary>Do I need an API key or wallet?</summary><p>No API keys: everything runs on free public endpoints. The 24 read-only tools need no wallet. To let the agent act, the owner creates a small agent wallet with <code>npx leeway-mcp init-wallet</code> (from source: <code>node src/index.js init-wallet</code>).</p></details>
         <details><summary>Can my agent actually move money today?</summary><p>Yes, from v0.3, within limits. It can send transactions, swap (native coin or ERC-20, with an exact allowance) and pay x402 merchants from its own wallet, and only after simulation, the policy engine and, when the policy asks, your approval. By default it can do this only on the Base Sepolia testnet; mainnets are opt-in through <code>LEEWAY_EXECUTION_CHAINS</code>.</p></details>
         <details><summary>Does Leeway Guard replace my wallet?</summary><p>No. It sits in front of your wallet: it reads the signature request, shows what it would do, and then passes the original request to MetaMask, Rabby or any other wallet if you continue. Your wallet still holds your keys and does the signing.</p></details>
         <details><summary>Does Leeway Guard see my keys?</summary><p>No. It never touches keys, seed phrases or passwords. It only reads the request a website sends to the wallet, before the wallet receives it. See the <a href="privacy.html">privacy policy</a>.</p></details>
