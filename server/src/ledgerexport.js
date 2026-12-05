@@ -1,15 +1,22 @@
 // Ledger export for accounting and audit: CSV, JSON or PDF from the hash-chained spend ledger (policy.js), from a
-// VERIFIED ledger only. The whole file is read once and its chain checked (ledgerSnapshot); a ledger that fails
-// verification is refused, never exported in part.
+// VERIFIED ledger only. The file is read once and its chain checked (ledgerSnapshot); the parsed snapshot is kept while
+// the file's size, mtime and incremental head (policy.js ledgerChainState) are unchanged, so repeated calls do not read
+// and hash the whole file again. A ledger that fails verification is refused, never exported in part; a ledger that
+// went backwards (ledger.head.json names an entry it no longer has, policy.js ledgerRewind) is refused too unless the
+// caller passes allowRewound (`--allow-rewound`): a truncated ledger exported with a warning reads like a complete one.
 //
-//   leeway-mcp ledger export --format csv|json|pdf [--since 7d|YYYY-MM-DD|ISO] [--until …] [--agent <id>] [--spends] [--out file]
-//   MCP tool ledger_export (read-only, CSV or JSON, size-capped, paged with from_seq)
+//   leeway-mcp ledger export --format csv|json|pdf [--since 7d|YYYY-MM-DD|ISO] [--until …] [--agent <id>] [--spends] [--out file [--force]] [--allow-rewound]
+//   MCP tool ledger_export (read-only, CSV or JSON, size-capped, paged with from_seq, at most RATE.max calls a minute per agent)
 //
 // Columns: time (UTC), seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by
 // (policy, grant, session, mandate, owner approval id, team votes), policy rules matched, entry hash. Every export carries
 // a header (format, ledger head entry and hash, range, filter) and a footer saying how to re-verify it. The export holds
 // counterparties and amounts: share it like a bank statement (docs/LEDGER_EXPORT.md).
-import { ledgerSnapshot } from './policy.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ledgerSnapshot, ledgerChainState, ledgerRewind, stateFiles, normCounterparty } from './policy.js';
+import { approvalsFile } from './approvals.js';
 import { CHAINS } from './data.js';
 import { createPdf, textWidth } from './pdf.js';
 
@@ -18,11 +25,14 @@ export const COLUMNS = ['time_utc', 'seq', 'kind', 'agent', 'chain', 'action', '
 const LABELS = { time_utc: 'time (UTC)', seq: 'seq', kind: 'kind', agent: 'agent', chain: 'chain', action: 'action', counterparty: 'counterparty', asset: 'asset', amount: 'amount', usd_value: 'USD value', tx_hash: 'tx hash', approved_by: 'approved by', policy_rules: 'policy rules matched', entry_hash: 'entry hash' };
 const DAY = 24 * 60 * 60 * 1000;
 const INFER_MS = 15 * 60 * 1000;
+/** The MCP tool's rate limit: at most `max` calls per `windowMs` per agent (the export re-reads nothing, but it renders). */
+export const RATE = { max: 6, windowMs: 60_000 };
 const round2 = (n) => Math.round(n * 100) / 100;
 
 /**
  * A range bound: "7d" / "24h" (before `now`), "YYYY-MM-DD" (the start of that UTC day, or its end for `end`), or an ISO
- * timestamp with a time. Empty: null (open). Throws on anything else.
+ * timestamp with a time. A timestamp without an offset is UTC (a `Z` is appended), never local time. Empty: null
+ * (open). Throws on anything else.
  */
 export function parseWhen(v, { end = false, now = Date.now() } = {}) {
   const s = String(v ?? '').trim();
@@ -35,10 +45,10 @@ export function parseWhen(v, { end = false, now = Date.now() } = {}) {
     return end ? t + DAY - 1 : t;
   }
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) {
-    const t = Date.parse(s);
+    const t = Date.parse(/(Z|[+-]\d{2}:?\d{2})$/i.test(s) ? s : `${s}Z`);
     if (Number.isFinite(t)) return t;
   }
-  throw new Error(`"${s}" is not a range bound: use 7d, 24h, YYYY-MM-DD or an ISO timestamp (UTC)`);
+  throw new Error(`"${s}" is not a range bound: use 7d, 24h, YYYY-MM-DD or an ISO timestamp (UTC; a timestamp without an offset is read as UTC)`);
 }
 
 const isSpend = (e) => typeof e.valueUsd === 'number' && (!e.kind || e.kind === 'mandate_used');
@@ -62,16 +72,21 @@ const txHashOf = (e) => {
   return m ? m[0].toLowerCase() : '';
 };
 const clean = (s, max = 200) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, max);
+const sameParty = (a, b) => { const x = normCounterparty(String(a ?? '')), y = normCounterparty(String(b ?? '')); return Boolean(x) && x === y; };
+const sameAmount = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= Math.max(0.01, Math.abs(b) * 0.01);
 
 /**
- * Rows for every ledger entry, in ledger order, with "approved by" derived from the whole ledger (an entry written
- * before approvedBy was recorded gets the owner approval its agent used just before it, marked "(inferred)").
+ * Rows for the ledger entries `pick` selects (default: all), in ledger order, with "approved by" derived from the
+ * whole ledger. An entry written before approvedBy was recorded gets the owner approval its agent used just before
+ * it, marked "(inferred)", only when that approval's request (approval_requested) names the same counterparty and
+ * amount, and no denial or other failure of that agent came in between; otherwise "policy (inferred)".
  */
-export function exportRows(entries) {
-  const votes = new Map(), decided = new Map(), pendingUse = new Map();
+export function exportRows(entries, pick = () => true) {
+  const votes = new Map(), decided = new Map(), requested = new Map(), pendingUse = new Map();
   for (const e of entries) {
     if (e.kind === 'approval_vote' && e.decision === 'approve') { const k = `${e.subject}:${e.target}`; if (!votes.has(k)) votes.set(k, []); votes.get(k).push(String(e.approver)); }
     if (e.kind === 'approval_decided' && !decided.has(String(e.approval))) decided.set(String(e.approval), e);
+    if (e.kind === 'approval_requested' && typeof e.approval === 'string' && !requested.has(e.approval)) requested.set(e.approval, { counterparty: e.counterparty ?? '', usd: typeof e.usd === 'number' ? e.usd : NaN });
   }
   const team = (subject, id) => { const v = votes.get(`${subject}:${id}`); return v?.length ? ` (team: ${[...new Set(v)].join(', ')})` : ''; };
   const owner = (id) => { const d = decided.get(String(id)); return d && d.decision === 'approve' && !votes.get(`approval:${id}`)?.length ? ` (approved by ${clean(d.by || 'owner', 40)})` : ''; };
@@ -84,8 +99,10 @@ export function exportRows(entries) {
     else if (e.mandate) base = `mandate:${e.mandate}`;
     else if (e.safeTx?.hash) return `safe owners (proposal ${String(e.safeTx.hash).slice(0, 12)}...)`;
     else {
-      const p = pendingUse.get(agent);
-      if (p && Date.parse(e.at) - Date.parse(p.at) <= INFER_MS) { base = `approval:${p.approval}`; pendingUse.delete(agent); }
+      // inferred: the approval this agent used within 15 minutes before, when its request names this counterparty and
+      // amount (an approval_used without a matching request, or one used for something else, is not credited)
+      const p = pendingUse.get(agent), r = p ? requested.get(p.approval) : null;
+      if (p && r && Date.parse(e.at) - Date.parse(p.at) <= INFER_MS && sameParty(r.counterparty, e.counterparty) && sameAmount(e.valueUsd, r.usd)) { base = `approval:${p.approval}`; pendingUse.delete(agent); }
       else base = 'policy';
       inferred = true;
     }
@@ -109,13 +126,18 @@ export function exportRows(entries) {
   };
   const rows = [];
   for (const e of entries) {
-    if (e.kind === 'approval_used' && typeof e.approval === 'string') pendingUse.set(e.agentId ?? '', { approval: e.approval, at: e.at });
+    const agent = e.agentId ?? '';
+    if (e.kind === 'approval_used' && typeof e.approval === 'string') pendingUse.set(agent, { approval: e.approval, at: e.at });
+    // a denial or a failed attempt by the same agent after the approval was used: the use is spent, not credited later
+    else if ((e.kind === 'policy_denied' || (typeof e.valueUsd === 'number' && /broadcast outcome unknown|failed/.test(String(e.memo ?? '')))) && pendingUse.has(agent)) pendingUse.delete(agent);
     const spend = isSpend(e);
+    const ab = spend ? approvedBy(e) : ''; // runs for every spend, picked or not: the pending use is consumed in order
+    if (!pick(e)) continue;
     const row = {
       time_utc: typeof e.at === 'string' ? new Date(Date.parse(e.at)).toISOString() : '',
       seq: e.seq,
       kind: kindOf(e),
-      agent: clean(e.agentId ?? '', 32),
+      agent: clean(agent, 32),
       chain: chainOf(e),
       action: actionOf(e),
       counterparty: clean(e.counterparty ?? '', 120),
@@ -123,7 +145,7 @@ export function exportRows(entries) {
       amount: typeof e.amount === 'string' ? e.amount : '',
       usd_value: spend ? e.valueUsd : typeof e.usd === 'number' ? e.usd : '',
       tx_hash: spend ? txHashOf(e) : '',
-      approved_by: spend ? approvedBy(e) : '',
+      approved_by: ab,
       policy_rules: Array.isArray(e.rules?.matched) ? e.rules.matched.map((r) => clean(r, 64)).join(' ') : '',
       entry_hash: String(e.hash ?? ''),
       ...(spend ? {} : describe(e)),
@@ -149,25 +171,51 @@ function totals(rows) {
   return { spends: rows.length, usd: round2(rows.reduce((a, r) => a + (Number(r.usd_value) || 0), 0)), by_day: byDay, by_counterparty: sorted(by((r) => r.counterparty)), by_agent: sorted(by((r) => r.agent)) };
 }
 
+/* ---------------- the verified snapshot, cached ---------------- */
+// The parsed, verified ledger is kept while the file is unchanged: same size, same mtime and the same head as the
+// incremental chain state (policy.js sync: only the bytes appended since its last read are ingested, so this check costs
+// a stat and the new lines, not the file). Any difference re-reads and re-verifies everything. The rewind check
+// (ledgerRewind: the head marker) runs on every call, cached or not.
+let cached = null;
+/** The verified snapshot (ledgerSnapshot), from the cache when the ledger is unchanged. Tests: `_resetExportCache`. */
+export function verifiedSnapshot() {
+  const st = ledgerChainState();
+  if (cached && st.chainOk && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.head === st.head && cached.lines === st.lines) {
+    let rewind = { rewound: false };
+    try { rewind = ledgerRewind(); } catch { /* best effort */ }
+    return { ...cached.snapshot, rewind };
+  }
+  const snapshot = ledgerSnapshot();
+  const after = ledgerChainState();
+  cached = snapshot.ok && after.size === st.size && after.mtimeMs === st.mtimeMs && after.head === snapshot.head && after.lines === snapshot.count ? { size: after.size, mtimeMs: after.mtimeMs, head: after.head, lines: after.lines, snapshot } : null;
+  return snapshot;
+}
+export const _resetExportCache = () => { cached = null; rateState.clear(); };
+
 /**
  * The export as data: header, rows (filtered), totals of the spends among them, footer. Refuses (throws) when the ledger
- * fails verification. `agent`: only that agent's entries; `spendsOnly`: spends only; `fromSeq`: entries from that seq on.
+ * fails verification (code LEDGER_UNVERIFIED) or went backwards (code LEDGER_REWOUND, unless `allowRewound`: then the
+ * header carries a warning). `agent`: only that agent's entries; `spendsOnly`: spends only; `fromSeq`: entries from
+ * that seq on. Rows are built for the requested range only.
  */
-export function buildExport({ since = null, until = null, agent = null, spendsOnly = false, fromSeq = null, now = Date.now(), snapshot = ledgerSnapshot() } = {}) {
+export function buildExport({ since = null, until = null, agent = null, spendsOnly = false, fromSeq = null, allowRewound = false, now = Date.now(), snapshot = verifiedSnapshot() } = {}) {
   if (!snapshot.ok) {
     throw Object.assign(new Error(`LEDGER FAILS VERIFICATION at entry ${snapshot.firstBadSeq} (${snapshot.error}): refusing to export. Every export comes from a verified hash chain only. Restore the ledger from a backup (never edit it by hand), then run \`leeway-mcp ledger verify\``), { code: 'LEDGER_UNVERIFIED', firstBadSeq: snapshot.firstBadSeq });
+  }
+  if (snapshot.rewind?.rewound && !allowRewound) {
+    throw Object.assign(new Error(`LEDGER WENT BACKWARDS (${snapshot.rewind.detail}): refusing to export. The chain verifies, but the ledger is shorter than, or different from, what ledger.head.json recorded, so an export would read like a complete ledger while entries are missing. Restore the newest ledger.jsonl and ledger.head.json from a backup and run \`leeway-mcp ledger verify\`; to export the ledger as it is now, marked with a warning, add --allow-rewound`), { code: 'LEDGER_REWOUND', rewind: snapshot.rewind });
   }
   const t = new Date(now).getTime();
   const from = parseWhen(since, { now: t }), to = parseWhen(until, { end: true, now: t }) ?? t;
   if (from != null && from > to) throw new Error('the range is empty: --since is after --until');
-  const all = exportRows(snapshot.entries);
   const ag = agent == null || agent === '' ? null : String(agent);
-  const picked = all.filter(({ row, spend, at }) => (from == null || at >= from) && at <= to && (ag == null || row.agent === ag) && (!spendsOnly || spend) && (fromSeq == null || row.seq >= fromSeq));
+  const inRange = (e) => { const at = Date.parse(e.at); return (from == null || at >= from) && at <= to && (ag == null || clean(e.agentId ?? '', 32) === ag) && (!spendsOnly || isSpend(e)) && (fromSeq == null || e.seq >= fromSeq); };
+  const picked = exportRows(snapshot.entries, inRange);
   const head = snapshot.count ? { seq: snapshot.count, hash: snapshot.head } : { seq: 0, hash: snapshot.head };
   const header = {
     format: EXPORT_FORMAT,
     generated_at: new Date(t).toISOString(),
-    ledger: { verified: true, entries: snapshot.count, head_seq: head.seq, head_hash: head.hash, ...(snapshot.rewind?.rewound && { warning: `the ledger went backwards: ${snapshot.rewind.detail}` }) },
+    ledger: { verified: true, entries: snapshot.count, head_seq: head.seq, head_hash: head.hash, ...(snapshot.rewind?.rewound && { warning: `the ledger went backwards (exported with --allow-rewound): ${snapshot.rewind.detail}. Entries are missing from this ledger; this export is NOT complete` }) },
     range: { since: from == null ? null : new Date(from).toISOString(), until: new Date(to).toISOString(), timezone: 'UTC' },
     filter: { agent: ag, spends_only: Boolean(spendsOnly), ...(fromSeq != null && { from_seq: fromSeq }) },
     rows: picked.length,
@@ -229,7 +277,7 @@ export function toPdf(x, { now = Date.now() } = {}) {
   write(`Generated ${h.generated_at} (UTC) | format ${h.format}`, { gray: 0.35 });
   write(`Ledger: hash chain verified | ${h.ledger.entries} entries | head entry ${h.ledger.head_seq}`, {});
   write(`Head hash: ${h.ledger.head_hash}`, { font: 'mono', size: 8 });
-  if (h.ledger.warning) write(`Warning: ${h.ledger.warning}`, { font: 'bold' });
+  if (h.ledger.warning) for (const part of wrap(`Warning: ${h.ledger.warning}`, W - 2 * M, 9)) write(part, { font: 'bold' });
   write(`Range (UTC): ${h.range.since ?? 'start of the ledger'} to ${h.range.until}`);
   write(`Filter: agent ${h.filter.agent ?? 'all'} | ${h.filter.spends_only ? 'spends only' : 'every entry kind'} | ${h.rows} rows`);
   write(`Spends: ${x.totals.spends} | total ${money(x.totals.usd)}`, { font: 'bold', size: 11, gap: 6 });
@@ -296,15 +344,75 @@ export function exportLedger({ format = 'csv', ...opts } = {}) {
   throw new Error(`unknown format "${format}": expected csv, json or pdf`);
 }
 
+/* ---------------- --out: where an export may be written ---------------- */
+// Every known state file and the directories that hold them (the ledger, its head marker, grants, sessions, intents,
+// approvals, the radar state, ~/.leeway-mcp): an export is never written there, whatever the name.
+const stateDirs = () => {
+  const files = [...Object.values(stateFiles), approvalsFile].filter((f) => typeof f === 'string' && f);
+  const dirs = new Set(files.map((f) => path.resolve(path.dirname(f))));
+  dirs.add(path.resolve(os.homedir(), '.leeway-mcp'));
+  return { files: new Set(files.map((f) => path.resolve(f))), dirs };
+};
+const realOrSelf = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+const inside = (p, dir) => { const rel = path.relative(dir, p); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
+/**
+ * Writes an export to `out`: refuses a path that resolves into a state directory or onto a state file (symlinks
+ * resolved), refuses to replace an existing file unless `force`, never follows a symlink at the target, and writes a
+ * temporary file next to the target (opened exclusively) then renames it into place, so a reader never sees a partial
+ * file and a crash leaves the old one. Returns the path written.
+ */
+export function writeExportFile(out, data, { force = false } = {}) {
+  if (typeof out !== 'string' || !out.trim()) throw new Error('--out needs a file path');
+  const target = path.resolve(out);
+  const dir = path.dirname(target);
+  const { files, dirs } = stateDirs();
+  const realDir = realOrSelf(dir), realTarget = path.join(realDir, path.basename(target));
+  for (const d of dirs) if (inside(realDir, d) || inside(dir, d)) throw new Error(`refusing to write the export into Leeway's state directory (${d}): choose a file outside it`);
+  for (const f of files) if (realTarget === f || target === f || realOrSelf(target) === f) throw new Error(`refusing to overwrite a Leeway state file (${f})`);
+  let st = null;
+  try { st = fs.lstatSync(target); } catch { /* new file */ }
+  if (st?.isSymbolicLink()) throw new Error(`refusing to write through a symbolic link (${target})`);
+  if (st && !st.isFile()) throw new Error(`${target} exists and is not a regular file`);
+  if (st && !force) throw new Error(`${target} already exists: choose another name, or add --force to replace it`);
+  const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${Date.now().toString(36)}.tmp`);
+  const fd = fs.openSync(tmp, 'wx', 0o600);
+  try { fs.writeSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  try {
+    if (!force) {
+      // exclusive create of the target, then the rename replaces the (empty) file we just created: no window for a
+      // symlink or another file to appear under the name
+      fs.closeSync(fs.openSync(target, 'wx'));
+    } else if (fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`refusing to write through a symbolic link (${target})`);
+    fs.renameSync(tmp, target);
+  } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ } throw e; }
+  return target;
+}
+
+/* ---------------- the MCP tool ---------------- */
+const rateState = new Map(); // agent -> call times (ms)
 /**
  * The MCP tool: CSV or JSON for a range, at most `maxBytes` (and maxRows) of rows. When rows are left out, `truncated`
  * is true and `next_from_seq` is the seq to pass as from_seq for the next page; the header and totals then describe the
- * rows returned.
+ * rows returned. At most RATE.max calls per RATE.windowMs per agent (`rateLimit: false` in tests). A ledger that fails
+ * verification or went backwards answers ok: false with the reason and no rows.
  */
-export function ledgerExportTool({ format = 'csv', since, until, fromSeq, agent = null, spendsOnly = false, maxBytes = 200_000, maxRows = 500, now = Date.now(), snapshot } = {}) {
+export function ledgerExportTool({ format = 'csv', since, until, fromSeq, agent = null, spendsOnly = false, maxBytes = 200_000, maxRows = 500, now = Date.now(), snapshot, rateLimit = true } = {}) {
+  const t = new Date(now).getTime();
+  if (rateLimit) {
+    const key = agent == null ? '' : String(agent);
+    const times = (rateState.get(key) ?? []).filter((x) => t - x < RATE.windowMs);
+    if (times.length >= RATE.max) {
+      const retry = Math.ceil((RATE.windowMs - (t - times[0])) / 1000);
+      rateState.set(key, times);
+      return { ok: false, error: `rate limited: at most ${RATE.max} ledger_export calls per minute${key ? ' per agent' : ''}; try again in ${retry} s (use from_seq and a range to page instead of repeating full exports)`, retry_after_s: retry };
+    }
+    times.push(t);
+    rateState.set(key, times);
+  }
   let x;
-  try { x = buildExport({ since, until, agent, spendsOnly, fromSeq, now, ...(snapshot && { snapshot }) }); } catch (e) {
+  try { x = buildExport({ since, until, agent, spendsOnly, fromSeq, now: t, ...(snapshot && { snapshot }) }); } catch (e) {
     if (e.code === 'LEDGER_UNVERIFIED') return { ok: false, error: e.message, firstBadSeq: e.firstBadSeq };
+    if (e.code === 'LEDGER_REWOUND') return { ok: false, error: e.message.replace(/; to export the ledger as it is now.*$/, ' (the owner can export it as it is now with `leeway-mcp ledger export --allow-rewound`)'), rewind: e.rewind };
     throw e;
   }
   const total = x.rows.length;

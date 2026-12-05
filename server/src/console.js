@@ -265,14 +265,15 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (ignored > 0) warn('counterparty budgets', `${ignored} malformed entr${ignored > 1 ? 'ies' : 'y'} ignored`, 'use name=usd pairs: LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"');
   ok('counterparty budgets', budgets.length ? budgets.map(([k, v]) => `${k} ${usd(v)}`).join(' · ') : 'none (LEEWAY_COUNTERPARTY_LIMITS)');
   ok('allow / deny lists', `${p.allowlist.length} allowed · ${p.denylist.length} denied`);
-  // recipient screening (sanctions.js): the list date, and a warning once the newest list is older than 30 days
+  // recipient screening (sanctions.js): each list's date, and a warning once ANY list is older than 30 days (a fresh
+  // custom list never hides a stale OFAC list)
   const sx = sanctionsStatus();
   if (!sx.enabled) warn('recipient screening', `off (${sx.why})`, 'unset LEEWAY_SANCTIONS to screen recipients against the bundled OFAC SDN list (docs/SCREENING.md)');
   else if (sx.broken) bad('recipient screening', `on, but the list cannot be used: ${sx.errors[0]} (every spend is refused and the server refuses to start)`, 'reinstall or update leeway-mcp, fix LEEWAY_SANCTIONS_FILE, or refresh it with `leeway-mcp sanctions update --out <file>`; LEEWAY_SANCTIONS=off turns screening off');
   else {
-    const lists = sx.lists.map((l) => `${l.list} list dated ${l.list_date} (${l.count} addresses)`).join(' + ');
-    if (sx.stale) warn('recipient screening', `on · ${lists} · the newest list is ${sx.ageDays} days old`, `older than ${sx.staleDays} days: lists change, so update leeway-mcp, or run \`leeway-mcp sanctions update --out <file>\` and set LEEWAY_SANCTIONS_FILE (screening is a convenience, not legal compliance advice)`);
-    else ok('recipient screening', `on · ${lists} · ${sx.ageDays} day${sx.ageDays === 1 ? '' : 's'} old · a listed counterparty or recipient is a hard deny`);
+    const lists = sx.lists.map((l) => `${l.list} list dated ${l.list_date} (${l.count} addresses, ${l.ageDays} day${l.ageDays === 1 ? '' : 's'} old)`).join(' + ');
+    if (sx.stale) warn('recipient screening', `on · ${lists} · stale: ${sx.staleLists.join(', ')}`, `a list older than ${sx.staleDays} days: lists change, so update leeway-mcp (the bundled OFAC SDN list), or run \`leeway-mcp sanctions update --out <file>\` and set LEEWAY_SANCTIONS_FILE (screening is a convenience, not legal compliance advice)`);
+    else ok('recipient screening', `on · ${lists} · a listed counterparty or recipient is a hard deny`);
   }
   const contracts = contractAllowlistText();
   if (strictContractCalls) ok('contract calls', `strict: calldata to a contract not on the allowlist asks you first · allowlist: ${contracts.length ? contracts.join(', ') : 'empty (LEEWAY_CONTRACT_ALLOWLIST)'}`);

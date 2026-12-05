@@ -319,7 +319,7 @@ From then on, a transaction that would need approval passes without one only if 
 | `list_sessions` | x402 budget sessions the owner started: merchants, budget used and left, per-payment cap, payments, expiry, plus the templates. Read-only: the agent cannot start, extend or end a session |
 | `list_intents` | Intent mandates: pending, active and recent, with the exact scope, spent and remaining USD and transactions left. Read-only |
 | `intent_status` | One intent request or mandate and its status (pending, active, used_up, expired, ended, unsigned, unrecorded). Read-only |
-| `verify_ledger` | Recomputes the ledger's hash chain; reports the first edited, removed or inserted entry |
+| `verify_ledger` | Recomputes the ledger's hash chain and checks it against the head marker; reports the first edited, removed or inserted entry, or a ledger that went backwards (truncated or replaced) |
 | `ledger_export` | The verified ledger as CSV or JSON rows for a range (time, seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by, rules matched, entry hash), with the ledger head, totals and how to re-verify. Size-capped and paged; refuses a ledger that fails verification. See [docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md) |
 | `spend_report` | Spend radar analytics from the verified ledger: a period grouped by day, counterparty, chain, tool, asset or hour, plus top merchants, approvals requested / approved / denied / expired, denials, grant and session use. Computes nothing from a ledger that fails verification |
 | `radar_alerts` | Spend radar anomaly alerts with their evidence (ledger seq numbers) and any radar pause in force. See [docs/RADAR.md](docs/RADAR.md) |
@@ -435,12 +435,13 @@ npx leeway-mcp verified verify statement.json --key <owner fingerprint> [--ledge
 ```bash
 leeway-mcp ledger export --format pdf --since 2026-11-01 --until 2026-11-30 --out november.pdf
 leeway-mcp ledger export --format csv --since 7d --agent trader --spends > week.csv
-leeway-mcp ledger verify                      # the head the export names, or a later one
+leeway-mcp ledger verify                      # the head the export names, or a later one; fails on a truncated ledger (head marker)
 ```
 
 - **Columns:** time (UTC), seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by (policy, grant, session, mandate, the owner approval id, team votes), policy rules matched, entry hash.
 - **PDF:** a cover with the totals per day, per counterparty and per agent, then the entry table. Written by a small built-in writer: no dependency, nothing fetched.
-- **For the agent:** the read-only tool `ledger_export` returns CSV or JSON for a range, capped at 500 rows per call and paged with `from_seq`.
+- **For the agent:** the read-only tool `ledger_export` returns CSV or JSON for a range, capped at 500 rows per call, paged with `from_seq`, at most 6 calls a minute per agent.
+- **A truncated ledger is refused** (the head marker `ledger.head.json` shows it) unless `--allow-rewound`, which marks the export; keep the head line of each export off the machine, since a marker rewritten with the ledger cannot show the cut ([docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md)).
 - **Privacy:** an export contains counterparties and amounts. Share it like a bank statement.
 
 Details and the re-verification steps: [docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md).

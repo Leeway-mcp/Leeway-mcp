@@ -42,7 +42,7 @@ const LIST_DATE = dateAgo(3);
 // the list's own digest (sanctions.js addressesDigest), computed here so that no module is loaded before the env is set
 const { createHash: hashFn } = await import('node:crypto');
 const addressesDigest = (xs) => hashFn('sha256').update([...new Set(xs.map(lc))].sort().join('\n')).digest('hex');
-const listDoc = (addresses, o = {}) => ({ format: 'leeway-sanctions/v1', list: 'OFAC SDN', list_date: LIST_DATE, url: 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML', count: addresses.length, addresses_sha256: addressesDigest(addresses), addresses, ...o });
+const listDoc = (addresses, o = {}) => ({ format: 'leeway-sanctions/v1', list: 'OFAC SDN', list_date: LIST_DATE, url: 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML', sha256: 'ab'.repeat(32), count: addresses.length, addresses_sha256: addressesDigest(addresses), addresses, ...o });
 const write = (name, doc) => { const f = path.join(dir, name); fs.writeFileSync(f, typeof doc === 'string' ? doc : JSON.stringify(doc)); return f; };
 const CUSTOM = write('custom.json', listDoc([LISTED_A, LISTED_B]));
 const STALE = write('stale.json', listDoc([LISTED_A], { list_date: dateAgo(45) }));
@@ -82,11 +82,31 @@ const bundledDoc = JSON.parse(fs.readFileSync(S.BUNDLED_FILE, 'utf8'));
 check('bundled list: OFAC SDN, the official SDN.XML URL, its SHA-256 and publish date, at least 50 0x addresses', bundled && bundled.list === 'OFAC SDN' && bundled.url === U.OFAC_SDN_URL && /^[0-9a-f]{64}$/.test(bundled.sha256) && /^\d{4}-\d{2}-\d{2}$/.test(bundled.list_date) && bundled.count >= 50, JSON.stringify(bundled));
 check('bundled list: count and addresses_sha256 match its addresses (pinned, not hand-edited)', bundledDoc.count === bundledDoc.addresses.length && bundledDoc.addresses_sha256 === S.addressesDigest(bundledDoc.addresses.map((a) => a.address)) && bundledDoc.record_count > 0);
 check('screening is on by default with the bundled list, and LEEWAY_SANCTIONS_FILE adds its addresses', st.enabled && !st.broken && st.lists.length === 2 && S.sanctionedEntry(LISTED_A)?.list_date === LIST_DATE && S.sanctionedEntry(bundledDoc.addresses[0].address)?.list === 'OFAC SDN', JSON.stringify(st.lists.map((l) => l.label)));
-check('loadSanctions: no data file and no setting: off; LEEWAY_SANCTIONS=off: off', !S.loadSanctions({}, { bundledFile: path.join(dir, 'none.json') }).enabled && !S.loadSanctions({ LEEWAY_SANCTIONS: 'off' }).enabled);
+const gone = S.loadSanctions({}, { bundledFile: path.join(dir, 'none.json') });
+check('loadSanctions: a missing bundled list is a configuration error (fail closed), never a silent off; LEEWAY_SANCTIONS=off in the env turns it off', gone.enabled && gone.broken && /bundled sanctions list .* is missing/.test(gone.errors[0]) && !S.loadSanctions({ LEEWAY_SANCTIONS: 'off' }, { bundledFile: path.join(dir, 'none.json') }).enabled, gone.errors[0]);
+check('the bundled list matches BUNDLED_PIN (date, count, SDN.XML sha256, addresses_sha256)', bundledDoc.list_date === S.BUNDLED_PIN.list_date && bundledDoc.count === S.BUNDLED_PIN.count && bundledDoc.sha256 === S.BUNDLED_PIN.sha256 && bundledDoc.addresses_sha256 === S.BUNDLED_PIN.addresses_sha256, JSON.stringify(S.BUNDLED_PIN));
+const edited1 = { ...bundledDoc, addresses: bundledDoc.addresses.slice(1) }; delete edited1.count; delete edited1.addresses_sha256;
+const e1 = S.loadSanctions({}, { bundledFile: write('edited1.json', edited1), pin: S.BUNDLED_PIN });
+check('an edited bundled list (an address removed, count and addresses_sha256 deleted) is broken: the fields are required', e1.broken && e1.errors.some((x) => /"count" is missing/.test(x)) && e1.errors.some((x) => /"addresses_sha256" is missing/.test(x)), e1.errors.join(' | '));
+const edited2 = { ...bundledDoc, addresses: bundledDoc.addresses.slice(1), count: bundledDoc.count - 1, addresses_sha256: S.addressesDigest(bundledDoc.addresses.slice(1).map((a) => a.address)) };
+const e2 = S.loadSanctions({}, { bundledFile: write('edited2.json', edited2), pin: S.BUNDLED_PIN });
+check('an edited bundled list whose fields were recomputed consistently is still broken: it does not match the pin', e2.broken && e2.errors.some((x) => /pinned bundled list/.test(x)), e2.errors.join(' | '));
 const firstBundled = bundledDoc.addresses[0].address;
 const eb = P.evaluate({ valueUsd: 5, recipient: firstBundled });
 check('an address from the bundled OFAC list is denied, and the reason names the list and its date', eb.decision === 'deny' && eb.reasons.some((r) => r.startsWith(`sanctioned address (OFAC SDN, list dated ${bundledDoc.list_date}): ${firstBundled}`)), eb.reasons.join('; '));
-check('isRevoke: approve(x, 0) and setApprovalForAll(x, false) only', S.isRevoke(approveData(LISTED_A, 0n)) && !S.isRevoke(approveData(LISTED_A, 1n)) && S.isRevoke('0xa22cb465' + pad(LISTED_A).slice(2) + '0'.repeat(64)) && !S.isRevoke(approveData(LISTED_A, 0n) + '00'));
+check('evaluate: a deny carries the structured sanctioned hits (address, list, list date)', eb.sanctioned?.length === 1 && eb.sanctioned[0].address === firstBundled && eb.sanctioned[0].list === 'OFAC SDN' && eb.sanctioned[0].list_date === bundledDoc.list_date, JSON.stringify(eb.sanctioned));
+const NFT = '0x4444444444444444444444444444444444444444';
+check('isRevoke: setApprovalForAll(x, false) always; approve(x, 0) only on a known ERC-20 (USDC), not on an unknown contract (an ERC-721 approve(x, 0) grants token id 0)', S.isRevoke(approveData(LISTED_A, 0n), { to: USDC }) && !S.isRevoke(approveData(LISTED_A, 0n), { to: NFT }) && !S.isRevoke(approveData(LISTED_A, 0n)) && !S.isRevoke(approveData(LISTED_A, 1n), { to: USDC }) && S.isRevoke('0xa22cb465' + pad(LISTED_A).slice(2) + '0'.repeat(64), { to: NFT }) && !S.isRevoke(approveData(LISTED_A, 0n) + '00', { to: USDC }));
+check('screenCalls: approve(listed, 0) on USDC passes; on an unknown contract it is a hit the simulation may still clear (deferrable)', S.screenCalls([{ to: USDC, data: approveData(LISTED_A, 0n) }]) === null && S.screenCallsDetail([{ to: NFT, data: approveData(LISTED_A, 0n) }])?.deferrable === true && S.screenCallsDetail([{ to: NFT, data: approveData(LISTED_A, 1n) }])?.deferrable === false && S.screenCallsDetail([{ to: NFT, data: approveData(LISTED_A, 0n) }, { to: LISTED_B, data: '0x' }])?.deferrable === false);
+const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+const permit2Revoke = '0x87517c45' + pad(USDC).slice(2) + pad(LISTED_B).slice(2) + '0'.repeat(128);
+const lockdown = '0xcc53287f' + word(0x20).slice(2) + word(1).slice(2) + pad(USDC).slice(2) + pad(LISTED_B).slice(2);
+const decrease = '0xa457c2d7' + pad(LISTED_B).slice(2) + word(5).slice(2);
+const inner = approveData(LISTED_B, 0n).slice(2);
+const executeWrap = '0xb61d27f6' + pad(USDC).slice(2) + word(0).slice(2) + word(0x60).slice(2) + word(inner.length / 2).slice(2) + inner.padEnd(Math.ceil(inner.length / 64) * 64, '0');
+check('revokeShape: Permit2 approve(token, x, 0, 0), lockdown, decreaseAllowance and a revoke inside execute() are revoke-shaped; a Permit2 approve with an amount is not', S.revokeShape(PERMIT2, permit2Revoke)?.kind === 'permit2' && S.revokeShape(PERMIT2, lockdown)?.kind === 'lockdown' && S.revokeShape(USDC, decrease)?.kind === 'decrease' && S.revokeShape('0x' + '77'.repeat(20), executeWrap)?.kind === 'approve0' && S.revokeShape('0x' + '77'.repeat(20), executeWrap)?.token === USDC && S.revokeShape(PERMIT2, '0x87517c45' + pad(USDC).slice(2) + pad(LISTED_B).slice(2) + word(5).slice(2) + word(0).slice(2)) === null);
+check('screenCalls: those revokes to a listed spender are hits that only the simulation can clear (deferrable), never let through on calldata alone', [permit2Revoke, lockdown].every((d) => S.screenCallsDetail([{ to: PERMIT2, data: d }])?.deferrable === true) && S.screenCallsDetail([{ to: USDC, data: decrease }])?.deferrable === true && S.screenCallsDetail([{ to: '0x' + '77'.repeat(20), data: executeWrap }])?.deferrable === true);
+check('screenPayload: an address as a decimal uint, without 0x in a string, or 0x-prefixed is found; a clean payload is not', /sanctioned address/.test(S.screenPayload({ message: { to: BigInt(LISTED_A).toString() } }) ?? '') && /sanctioned address/.test(S.screenPayload({ message: { memo: `pay ${LISTED_A.slice(2)} now` } }) ?? '') && /sanctioned address/.test(S.screenPayload({ message: { to: LISTED_A, value: 1n } }) ?? '') && S.screenPayload({ message: { to: VENDOR, value: BigInt(VENDOR).toString() } }) === null);
 
 /* ================= policy: a direct transfer ================= */
 const chain = chainMock({ usdc: USDC });
@@ -105,8 +125,31 @@ const c1 = await X.executeTx(ctx, { chain: 'base-sepolia', to: VENDOR, valueWei:
 check('control: a $0.30 micro-payment to a clean address is sent', c1.status === 'sent' && sent.length === 1, reasonsOf(c1));
 const deniedEntries = P.ledgerSnapshot().entries.filter((e) => e.kind === 'policy_denied' && (e.reasons || []).some((r) => r.includes('sanctioned address')));
 check('every refusal is a policy_denied ledger entry naming the list', deniedEntries.length >= 3 && deniedEntries.every((e) => e.counterparty === LISTED_A || e.counterparty === lc(LISTED_A)), String(deniedEntries.length));
+check('every refusal carries the structured sanctioned hits', deniedEntries.every((e) => Array.isArray(e.sanctioned) && e.sanctioned[0].address === LISTED_A && e.sanctioned[0].list === 'OFAC SDN' && e.sanctioned[0].list_date === LIST_DATE), JSON.stringify(deniedEntries[0]?.sanctioned));
 const alerts = R.detect({ hours: 1 }).filter((a) => a.rule === 'sanctioned_address');
-check('spend radar: rule sanctioned_address raises a high alert per refusal, naming the address and the list date', alerts.length >= 3 && alerts.every((a) => a.severity === 'high' && a.subject === LISTED_A && a.detail.includes(`list dated ${LIST_DATE}`)), alerts[0]?.detail);
+check('spend radar: rule sanctioned_address raises one high alert per agent and address, folding the repeats into a count, naming the address and the list date', alerts.length === 1 && alerts[0].severity === 'high' && alerts[0].subject === LISTED_A && alerts[0].count >= 3 && alerts[0].evidenceCount >= 3 && alerts[0].detail.includes(`list dated ${LIST_DATE}`) && /3 actions were refused/.test(alerts[0].detail), alerts[0]?.detail);
+// the rule reads the structured field, not the reason text: an odd list name, a ")" in it or a truncated reason cannot hide a hit
+const radarSnap = (es) => ({ ok: true, count: es.length, head: 'h', entries: es.map((e, i) => ({ seq: i + 1, at: new Date(Date.now() - (es.length - i) * 1000).toISOString(), ...e })) });
+const oddList = 'ACME (internal) blocklist';
+const rs = radarSnap([
+  { kind: 'policy_denied', usd: 1, counterparty: LISTED_A, reasons: ['firewall eth_sendTransaction: x'.padEnd(160, 'y')], sanctioned: [{ address: LISTED_A, list: oddList, list_date: LIST_DATE }], agentId: 'a1' },
+  { kind: 'policy_denied', usd: 1, counterparty: LISTED_A, reasons: ['sanctioned address (ACME (internal) blocklist, list dated x): ' + LISTED_A], sanctioned: [{ address: LISTED_A, list: oddList, list_date: LIST_DATE }], agentId: 'a1' },
+  { kind: 'policy_denied', usd: 1, counterparty: LISTED_B, reasons: [`sanctioned address (OFAC SDN, list dated ${LIST_DATE}): ${LISTED_B} is on the list`] }, // reason text only: not a hit (an older entry, or a forged reason)
+  { kind: 'policy_denied', usd: 1, counterparty: LISTED_A, reasons: ['x'], sanctioned: [{ address: LISTED_A, list: oddList, list_date: LIST_DATE }], agentId: 'a2' },
+]);
+const ra = R.detect({ hours: 1, snapshot: rs }).filter((a) => a.rule === 'sanctioned_address');
+check('spend radar: alerts come from the structured sanctioned field (list names with ")" or a truncated reason included), keyed per agent and address; reason text alone is not a hit', ra.length === 2 && ra.find((a) => a.key === `sanctioned_address:a1:${LISTED_A}`)?.count === 2 && ra.find((a) => a.key === `sanctioned_address:a2:${LISTED_A}`)?.count === 1 && ra.every((a) => a.detail.includes(oddList)) && !ra.some((a) => a.subject === LISTED_B), JSON.stringify(ra.map((a) => [a.key, a.count])));
+R.resetState();
+const first = ra[0];
+check('spend radar: the first refusal per agent and address is a new alert; once sent, repeats are never re-alerted (they are a count in the digest)', R.isNewAlert(first, Date.now()) && (R.radarState().sent[first.key] = { at: Date.now() - 86_400_000, maxSeq: 1 }, !R.isNewAlert({ ...first, maxSeq: 999 }, Date.now())));
+R.resetState();
+const dg = R.digestMessage({ snapshot: rs });
+check('spend radar digest: counts the sanctioned refusals of the day per agent and address', /Sanctioned addresses refused: 3 action\(s\) · 2 agent\/address pair\(s\)/.test(dg.text) && dg.webhook.sanctioned_refusals?.actions === 3, dg.text.split('\n').find((l) => /Sanctioned/.test(l)));
+// L7: alert() with more evidence than Math.max(...spread) can take no longer throws
+const many = radarSnap(Array.from({ length: 150_000 }, () => ({ kind: 'policy_denied', usd: 1, counterparty: LISTED_A, reasons: ['x'], sanctioned: [{ address: LISTED_A, list: 'OFAC SDN', list_date: LIST_DATE }] })));
+let manyOk = false, manyCount = 0;
+try { const a = R.detect({ hours: 48, snapshot: many }).filter((x) => x.rule === 'sanctioned_address'); manyOk = a.length === 1 && a[0].at != null; manyCount = a[0]?.count; } catch (e) { manyOk = e.message; }
+check('spend radar: 150k refusals of one address are one alert (no RangeError from Math.max(...times))', manyOk === true && manyCount === 150_000, String(manyOk));
 
 /* ================= policy: a recipient only the simulation sees, inside a batch ================= */
 const xfer = (token, from, to, v) => ({ address: token, topics: [T_TRANSFER, pad(from), pad(to)], data: word(v) });
@@ -127,6 +170,47 @@ const rv = await X.guardCalls(batchCtx, { chain: 'base-sepolia', from: FROM, cal
 check('a plain revoke of a listed spender\'s allowance is not refused by screening (it takes rights away)', !isSanctionDeny(rv.ok ? { reasons: rv.policy?.reasons } : rv.out, LISTED_B) && (rv.ok || rv.out.status !== 'blocked'), rv.ok ? 'ok' : reasonsOf(rv.out));
 const gr = await X.guardCalls(batchCtx, { chain: 'base-sepolia', from: FROM, calls: [{ to: USDC, data: approveData(LISTED_B, u6(5)), valueWei: 0n }], kind: 'proxy_tx', params: { kind: 'proxy_tx', grant: true }, next: () => '', summaryOf: () => 'screening test' });
 check('an allowance granted to a listed spender is refused', !gr.ok && gr.out.status === 'blocked' && isSanctionDeny(gr.out, LISTED_B), gr.ok ? 'ok' : reasonsOf(gr.out));
+
+/* ================= every party of every traced transfer, revoke shapes the simulation confirms, screening before the gate ================= */
+const ROUTER2 = '0x7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b', TOKEN2 = '0x3333333333333333333333333333333333333333', WALLET2 = '0x5555555555555555555555555555555555555555';
+const T_P2_APPROVAL = '0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b', T_P2_LOCKDOWN = '0x89b1add15eff56b3dfe299ad94e01f2b52fbcb80ae1a3baea6ae8c04cb2b98a4';
+const logsFor2 = (x) => {
+  const to = lc(x.to), d = lc(x.data || x.input || '0x');
+  // two hops in one transaction: the agent pays ROUTER2, ROUTER2 forwards to the listed address (named in no calldata)
+  if (to === ROUTER2) return [xfer(USDC, x.from, ROUTER2, u6(0.5)), xfer(USDC, ROUTER2, LISTED_B, u6(0.5))];
+  // ERC-721 approve(spender, tokenId 0): Approval with the token id as the fourth topic
+  if (to === NFT && d.startsWith('0x095ea7b3')) return [{ address: NFT, topics: [T_APPROVAL, pad(x.from), '0x' + d.slice(10, 74), word(0)], data: '0x' }];
+  if (to === PERMIT2 && d.startsWith('0x87517c45')) return [{ address: PERMIT2, topics: [T_P2_APPROVAL, pad(x.from), '0x' + d.slice(10, 74), '0x' + d.slice(74, 138)], data: word(0) + word(0).slice(2) }];
+  if (to === PERMIT2 && d.startsWith('0xcc53287f')) return [{ address: PERMIT2, topics: [T_P2_LOCKDOWN, pad(x.from)], data: '0x' + d.slice(138, 266) }];
+  if (to === TOKEN2 && d.startsWith('0xa457c2d7')) return [{ address: TOKEN2, topics: [T_APPROVAL, pad(x.from), '0x' + d.slice(10, 74)], data: word(0) }];
+  if (to === WALLET2 && d.startsWith('0xb61d27f6')) return [{ address: USDC, topics: [T_APPROVAL, pad(WALLET2), pad(LISTED_B)], data: word(0) }];
+  return logsFor(x);
+};
+const ctx2 = { ...ctx, rpc: async (c, m, p) => (m === 'eth_simulateV1' ? simulateV1Answer(p, logsFor2) : m === 'eth_getCode' && [ROUTER, ROUTER2, NFT, PERMIT2, TOKEN2, WALLET2].includes(lc(p[0])) ? '0x6080' : chain.rpc(c, m, p)) };
+const sentBefore = sent.length;
+const hop = await X.executeTx(ctx2, { chain: 'base-sepolia', to: ROUTER2, data: '0xd0e30db0' });
+check('M2: value an intermediary forwards to a listed address in the same transaction (agent -> router -> listed) is denied: every from/to of every traced transfer is screened', hop.status === 'blocked' && sent.length === sentBefore && isSanctionDeny(hop, LISTED_B), reasonsOf(hop));
+const nft0 = await X.executeTx(ctx2, { chain: 'base-sepolia', to: NFT, data: approveData(LISTED_A, 0n) });
+check('L1: ERC-721 approve(listed, tokenId 0) is a grant, not a revoke: denied', nft0.status === 'blocked' && sent.length === sentBefore && isSanctionDeny(nft0, LISTED_A), reasonsOf(nft0));
+const confirmed = async (to, data, what) => {
+  const r = await X.executeTx(ctx2, { chain: 'base-sepolia', to, data });
+  check(`I2: ${what} to a listed spender proceeds once the simulation shows the allowance at zero`, r.status !== 'blocked' && !isSanctionDeny(r, LISTED_B), reasonsOf(r) + ' ' + r.status);
+};
+await confirmed(PERMIT2, permit2Revoke, 'Permit2 approve(token, listed, 0, 0)');
+await confirmed(PERMIT2, lockdown, 'Permit2 lockdown([(token, listed)])');
+await confirmed(TOKEN2, decrease, 'decreaseAllowance(listed, n) on an unknown token');
+const wrapped2 = await X.guardCalls(ctx2, { chain: 'base-sepolia', from: FROM, calls: [{ to: WALLET2, data: executeWrap, valueWei: 0n }], kind: 'proxy_tx', params: { kind: 'proxy_tx', wrap: true }, next: () => '', summaryOf: () => 'screening test' });
+check('I2: approve(listed, 0) wrapped in a smart wallet execute() proceeds once the simulation shows the wallet\'s allowance at zero', (wrapped2.ok || wrapped2.out.status !== 'blocked') && !isSanctionDeny(wrapped2.ok ? {} : wrapped2.out, LISTED_B), wrapped2.ok ? 'ok' : reasonsOf(wrapped2.out));
+const sgs = SG.screened(stub), refusedSanctioned = (p) => p.then(() => false, (e) => e.broadcast === 'not_sent' && e.kind === 'sanctioned');
+check('I2: the signer then signs exactly that confirmed call, and still refuses the same shape it has not seen confirmed', await sgs.sendTransaction('base-sepolia', { to: PERMIT2, data: permit2Revoke }).then(() => true, () => false) && await refusedSanctioned(sgs.sendTransaction('base-sepolia', { to: PERMIT2, data: '0x87517c45' + pad(TOKEN2).slice(2) + pad(LISTED_B).slice(2) + '0'.repeat(128) })));
+const noLog = await X.executeTx({ ...ctx2, rpc: async (c, m, p) => (m === 'eth_simulateV1' ? simulateV1Answer(p, () => []) : ctx2.rpc(c, m, p)) }, { chain: 'base-sepolia', to: PERMIT2, data: '0x87517c45' + pad(TOKEN2).slice(2) + pad(LISTED_B).slice(2) + '0'.repeat(128) });
+check('I2: the same revoke shape with no zero-allowance event in the simulation stays refused (fail closed)', noLog.status === 'blocked' && isSanctionDeny(noLog, LISTED_B), reasonsOf(noLog));
+// L2: a listed address only in the calldata (it receives nothing in the simulation): denied before the owner is asked
+const ledgerBefore = P.ledgerSnapshot().entries.length, approvalsBefore = A.listApprovals().length, sentBefore2 = sent.length;
+const cd = await X.executeTx(ctx2, { chain: 'base-sepolia', to: '0x' + '66'.repeat(20), data: '0x12345678' + pad(LISTED_A).slice(2) });
+const cdEntries = P.ledgerSnapshot().entries.slice(ledgerBefore);
+check('L2: a calldata-only hit is a policy deny before the approval gate: blocked, DO_NOT_SIGN reason, no approval requested', cd.status === 'blocked' && /^DO_NOT_SIGN: policy denied: sanctioned address \(OFAC SDN/.test(cd.reason) && !cd.approval_id && A.listApprovals().length === approvalsBefore && sent.length === sentBefore2, reasonsOf(cd));
+check('L2: the refusal is a policy_denied ledger entry with the structured sanctioned hits, and no approval_requested', cdEntries.length === 1 && cdEntries[0].kind === 'policy_denied' && cdEntries[0].sanctioned?.[0]?.address === LISTED_A && cdEntries[0].sanctioned[0].list === 'OFAC SDN' && cdEntries[0].sanctioned[0].list_date === LIST_DATE, JSON.stringify(cdEntries.map((e) => [e.kind, e.sanctioned])));
 
 /* ================= no override: owner approval, grant, session, intent mandate ================= */
 const off = () => S._reloadSanctions({ ...BASE_ENV, LEEWAY_SANCTIONS: 'off' });
@@ -249,15 +333,20 @@ check('`leeway-mcp sanctions check <address>`: listed exits 3, clean exits 0', c
 
 /* ================= stale list: doctor warns ================= */
 const ss = S.sanctionsStatus(Date.now(), S.loadSanctions({}, { bundledFile: STALE }));
-check('a list dated 45 days ago is stale (more than 30 days)', ss.stale && ss.ageDays >= 45 && ss.staleDays === 30, JSON.stringify(ss));
+check('a list dated 45 days ago is stale (more than 30 days)', ss.stale && ss.ageDays >= 45 && ss.staleDays === 30 && ss.lists[0].stale && ss.lists[0].ageDays >= 45, JSON.stringify(ss));
 check('a list dated 3 days ago is not stale', !S.sanctionsStatus().stale && S.sanctionsStatus().newest === [bundledDoc.list_date, LIST_DATE].sort().at(-1));
+const masked = S.sanctionsStatus(Date.now(), S.loadSanctions({ LEEWAY_SANCTIONS_FILE: CUSTOM }, { bundledFile: STALE }));
+check('L4: staleness is per list: a fresh custom list does not hide a stale OFAC list', masked.stale && masked.staleLists.join() === 'OFAC SDN' && masked.lists.find((l) => l.label === 'LEEWAY_SANCTIONS_FILE')?.stale === false, JSON.stringify(masked.lists.map((l) => [l.label, l.stale])));
 const { doctor } = await import('../src/console.js');
 const realFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error('offline test'); };
 const doctorOut = async () => { const lines = []; await doctor({ out: (s) => lines.push(String(s)) }); return lines.join('\n'); };
 S._reloadSanctions({ ...BASE_ENV, LEEWAY_SANCTIONS_FILE: '' }, { bundledFile: STALE });
 const dStale = await doctorOut();
-check('doctor: a stale list is a warning with the list date and how to refresh', /! recipient screening +on · OFAC SDN list dated \d{4}-\d{2}-\d{2} \(1 addresses\) · the newest list is \d+ days old/.test(dStale) && /older than 30 days/.test(dStale) && /sanctions update/.test(dStale), dStale.split('\n').filter((l) => /screening|older than/.test(l)).join(' | '));
+check('doctor: a stale list is a warning with the list date and how to refresh', /! recipient screening +on · OFAC SDN list dated \d{4}-\d{2}-\d{2} \(1 addresses, \d+ days old\) · stale: OFAC SDN/.test(dStale) && /older than 30 days/.test(dStale) && /sanctions update/.test(dStale), dStale.split('\n').filter((l) => /screening|older than/.test(l)).join(' | '));
+S._reloadSanctions({ ...BASE_ENV, LEEWAY_SANCTIONS_FILE: CUSTOM }, { bundledFile: STALE });
+const dMasked = await doctorOut();
+check('doctor: a stale OFAC list is still a warning when a fresh custom list is loaded too', /! recipient screening +on · .*stale: OFAC SDN/.test(dMasked) && /older than 30 days/.test(dMasked), dMasked.split('\n').filter((l) => /screening/.test(l)).join(' | '));
 on();
 const dFresh = await doctorOut();
 check('doctor: a fresh list shows its date and the hard-deny rule', new RegExp(`✓ recipient screening +on · OFAC SDN list dated ${bundledDoc.list_date}`).test(dFresh) && /hard deny/.test(dFresh), dFresh.split('\n').filter((l) => /screening/.test(l)).join(' | '));
@@ -323,10 +412,18 @@ n = seen.length;
 const f4 = await rpcCall('personal_sign', [`pay ${LISTED_A} now`, SENDER]);
 check('firewall: personal_sign naming a listed address is refused, not forwarded', listedMsg(f4, LISTED_A) && !forwarded('personal_sign', n), JSON.stringify(f4.error ?? f4.result));
 n = seen.length;
+const f4b = await rpcCall('personal_sign', ['0x095ea7b3' + pad(LISTED_A).slice(2) + 'ff'.repeat(32), SENDER]);
+check('firewall: a binary personal_sign message (ABI bytes, not UTF-8 text) naming a listed address is refused: the raw hex is screened too', listedMsg(f4b, LISTED_A) && !forwarded('personal_sign', n), JSON.stringify(f4b.error ?? f4b.result));
+n = seen.length;
+const typedDec = { ...typed, types: { ...typed.types, Order: [{ name: 'to', type: 'uint256' }, { name: 'amount', type: 'uint256' }] }, primaryType: 'Order', message: { to: BigInt(LISTED_A).toString(), amount: '1' } };
+const f4c = await rpcCall('eth_signTypedData_v4', [SENDER, JSON.stringify(typedDec)]);
+check('firewall: typed data carrying a listed address as a decimal uint256 is refused (the low 160 bits are screened)', listedMsg(f4c, LISTED_A) && !forwarded('eth_signTypedData_v4', n), JSON.stringify(f4c.error ?? f4c.result));
+n = seen.length;
 const f5 = await rpcCall('eth_sendTransaction', [{ from: SENDER, to: VENDOR, value: wei(0.5) }]);
 check('firewall: control: a $0.50 transfer to a clean address is forwarded', f5.result === '0x' + 'aa'.repeat(32) && forwarded('eth_sendTransaction', n), JSON.stringify(f5.error ?? ''));
 const flog = fs.readFileSync(path.join(fdir, 'ledger.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-check('firewall: each refusal is a policy_denied ledger entry with the reason', flog.filter((e) => e.kind === 'policy_denied' && (e.reasons || []).some((r) => /sanctioned address \(OFAC SDN/.test(r))).length === 4, String(flog.length));
+const fDenied = flog.filter((e) => e.kind === 'policy_denied' && (e.reasons || []).some((r) => /sanctioned address \(OFAC SDN/.test(r)));
+check('firewall: each refusal is a policy_denied ledger entry with the reason and the structured sanctioned hits', fDenied.length === 6 && fDenied.every((e) => e.sanctioned?.[0]?.list === 'OFAC SDN' && /^0x5aac/.test(e.sanctioned[0].address)), `${fDenied.length} ${JSON.stringify(fDenied[0]?.sanctioned)}`);
 proxy.kill(); up.close();
 
 /* ================= the SDN.XML extractor and the download guard ================= */
@@ -334,17 +431,26 @@ const entry = (uid, name, ids) => `  <sdnEntry>\n    <uid>${uid}</uid>\n    <las
 const addr = (i) => '0x' + (0xabc000 + i).toString(16).padStart(40, '0');
 const entriesXml = [entry(1, 'ACME &amp; SONS', [['Digital Currency Address - ETH', addr(1).toUpperCase().replace('0X', '0x')], ['Digital Currency Address - USDT', addr(1)], ['Digital Currency Address - TRX', 'TXyz1234567890abcdefghijklmnopqrstu']]),
   ...Array.from({ length: 11 }, (_, i) => entry(i + 2, `ENTITY ${i + 2}`, [['Digital Currency Address - ETH', addr(i + 2)]])), entry(99, 'NO CRYPTO', [['Passport', 'X123']])];
-const sdnXml = (count, body = entriesXml) => `<?xml version="1.0" standalone="yes"?>\n<sdnList xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="${U.OFAC_NAMESPACE}">\n  <publshInformation>\n    <Publish_Date>11/20/2026</Publish_Date>\n    <Record_Count>${count}</Record_Count>\n  </publshInformation>\n${body.join('\n')}\n</sdnList>\n`;
+const sdnXml = (count, body = entriesXml, date = '11/20/2026') => `<?xml version="1.0" standalone="yes"?>\n<sdnList xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="${U.OFAC_NAMESPACE}">\n  <publshInformation>\n    <Publish_Date>${date}</Publish_Date>\n    <Record_Count>${count}</Record_Count>\n  </publshInformation>\n${body.join('\n')}\n</sdnList>\n`;
 const xo = U.extractOfac(sdnXml(13));
 check('extractor: 0x addresses from every "Digital Currency Address - *" id (ETH, USDT …), TRX skipped, entities decoded', xo.addresses.length === 12 && xo.publishDate === '2026-11-20' && xo.addresses.find((a) => a.address === addr(1))?.types.join() === 'ETH,USDT' && xo.addresses.find((a) => a.address === addr(1))?.name === 'ACME & SONS' && xo.idTypes.TRX === 1 && xo.namespace === U.OFAC_NAMESPACE, JSON.stringify(xo.addresses[0]));
 check('extractor: a Record_Count that does not match the entries (truncated download) is refused', /Record_Count says 14/.test(thrown(() => U.extractOfac(sdnXml(14)))));
 check('extractor: no publish information is refused', /publshInformation/.test(thrown(() => U.extractOfac('<sdnList></sdnList>'))));
-check('extractor: fewer than 10 addresses is refused (format change), nothing written', /only 1 0x addresses/.test(thrown(() => U.extractOfac(sdnXml(1, [entriesXml[0]])))));
+check('extractor: a file with no 0x address at all is refused (format change); one address is a valid extraction', /no 0x digital currency addresses/.test(thrown(() => U.extractOfac(sdnXml(1, [entriesXml.at(-1)])))) && U.extractOfac(sdnXml(1, [entriesXml[0]])).addresses.length === 1);
+check('extractor: an unclosed <sdnEntry> or <id> ends the scan instead of a quadratic regex (linear indexOf)', (() => { const t0 = Date.now(); const r = U.extractOfac(sdnXml(13, [...entriesXml, '<sdnEntry><id>'.repeat(20000)])); return Date.now() - t0 < 2000 && r.entriesSeen === 13 && r.addresses.length === 12; })());
 const xmlFile = write('SDN.XML', sdnXml(13));
 const outFile = path.join(dir, 'refreshed.json');
 const ur = await U.updateSanctions({ out: outFile, from: xmlFile });
 const refreshed = S.parseList(fs.readFileSync(outFile, 'utf8'), 'refreshed');
-check('updateSanctions --from: writes a pinned list (source URL, list date, SHA-256 of SDN.XML) that parses back', ur.count === 12 && ur.list_date === '2026-11-20' && refreshed.errors.length === 0 && refreshed.list.sha256 === ur.sha256 && refreshed.list.url === U.OFAC_SDN_URL, JSON.stringify(ur));
+check('updateSanctions --from: writes a pinned list (source URL, list date, SHA-256 of SDN.XML) that parses back', ur.count === 12 && ur.list_date === '2026-11-20' && refreshed.errors.length === 0 && refreshed.list.sha256 === ur.sha256 && refreshed.list.url === U.OFAC_SDN_URL && ur.previous === null, JSON.stringify(ur));
+const olderXml = write('SDN-older.XML', sdnXml(13, entriesXml, '11/19/2026'));
+const dg1 = await U.updateSanctions({ out: outFile, from: olderXml }).then(() => '', (e) => e.message);
+check('I3: a list dated before the one being replaced is refused (downgrade) unless --allow-older', /older than the list .* refusing the downgrade/.test(dg1) && S.parseList(fs.readFileSync(outFile, 'utf8'), 'x').list.list_date === '2026-11-20' && (await U.updateSanctions({ out: outFile, from: olderXml, allowOlder: true })).list_date === '2026-11-19', dg1);
+const fewXml = write('SDN-few.XML', sdnXml(2, [entriesXml[0], entriesXml.at(-1)], '11/21/2026'));
+const dg2 = await U.updateSanctions({ out: outFile, from: fewXml }).then(() => '', (e) => e.message);
+check('I3: a refreshed list that keeps fewer than 60% of the previous addresses is refused (format change), nothing written', /fewer than 60% kept/.test(dg2) && S.parseList(fs.readFileSync(outFile, 'utf8'), 'x').list.count === 12, dg2);
+const nineXml = write('SDN-nine.XML', sdnXml(9, entriesXml.slice(0, 9), '11/21/2026'));
+check('I3: a refreshed list that keeps 75% of the addresses is accepted (the old absolute minimum of 10 is gone)', (await U.updateSanctions({ out: outFile, from: nineXml })).count === 9);
 const sdnBuf = Buffer.from(sdnXml(13));
 const fake = (routes) => async (url, opts = {}) => { const r = routes(String(url), opts); return new Response(r.body ?? null, { status: r.status ?? 200, headers: r.headers ?? {} }); };
 const S3 = 'https://wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com/Published/x/SDN.XML?sig=1';
@@ -354,6 +460,10 @@ const okDl = await U.downloadSdn({ fetchImpl: fake((u, o) => (o.method === 'HEAD
 check('download: follows the redirect to the GovCloud bucket and checks the Digest header', okDl.sha256 === sha && okDl.digest === sha && okDl.finalHost.endsWith('.s3.us-gov-west-1.amazonaws.com'));
 const evil = await U.downloadSdn({ fetchImpl: fake((u) => (u.startsWith(U.OFAC_SDN_URL) ? { status: 302, headers: { location: 'https://evil.example/SDN.XML' } } : { body: sdnBuf })) }).then(() => '', (e) => e.message);
 check('download: a redirect to any other host is refused', /refusing to download from https:\/\/evil\.example/.test(evil), evil);
+const otherBucket = await U.downloadSdn({ fetchImpl: fake((u) => (u.startsWith(U.OFAC_SDN_URL) ? { status: 302, headers: { location: 'https://other-bucket.s3.us-gov-west-1.amazonaws.com/SDN.XML' } } : { body: sdnBuf })) }).then(() => '', (e) => e.message);
+check('download: a redirect to another GovCloud bucket is refused (only the observed bucket host is followed)', /refusing to download from https:\/\/other-bucket/.test(otherBucket) && U.OFAC_BUCKET_HOST === 'wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com', otherBucket);
+const streamed = await U.downloadSdn({ fetchImpl: fake((u, o) => (o.method === 'HEAD' ? {} : { body: new ReadableStream({ start(c) { c.enqueue(sdnBuf.subarray(0, 100)); c.enqueue(sdnBuf.subarray(100)); c.close(); } }) })) });
+check('download: the body is read as a stream (chunks concatenated, hashed whole)', streamed.sha256 === sha && streamed.buf.length === sdnBuf.length);
 const mismatch = await U.downloadSdn({ fetchImpl: fake((u, o) => (o.method === 'HEAD' ? { headers: { digest: `sha-256${'0'.repeat(64)}` } } : { body: sdnBuf })) }).then(() => '', (e) => e.message);
 check('download: a body that does not hash to the Digest header is refused', /Digest header says/.test(mismatch), mismatch);
 const plainHttp = await U.downloadSdn({ url: 'http://sanctionslistservice.ofac.treas.gov/x', fetchImpl: fake(() => ({ body: sdnBuf })) }).then(() => '', (e) => e.message);

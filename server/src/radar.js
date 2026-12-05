@@ -207,7 +207,7 @@ export function analyze({ days = 7, now = Date.now(), snapshot = ledgerSnapshot(
     ok: true,
     period: { days: n, from: new Date(from + 1).toISOString(), to: new Date(t).toISOString() },
     ledger: ledgerInfo(snapshot),
-    totals: { spentUsd: total, spends: spends.length, zeroValue: spends.filter((e) => e.valueUsd === 0).length, avgUsd: spends.length ? round2(total / spends.length) : 0, maxUsd: round2(Math.max(0, ...spends.map((e) => e.valueUsd))) },
+    totals: { spentUsd: total, spends: spends.length, zeroValue: spends.filter((e) => e.valueUsd === 0).length, avgUsd: spends.length ? round2(total / spends.length) : 0, maxUsd: round2(maxOf(spends.map((e) => e.valueUsd), 0)) },
     byDay,
     byCounterparty: groupBy(spends, (e) => e.counterparty),
     byChain: groupBy(spends, chainOf),
@@ -239,10 +239,12 @@ export function spendReport({ period = '7d', groupBy: by = 'day', now = Date.now
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
 const SEV = { first_counterparty: 'info', spend_spike: 'warn', denial_burst: 'high', limit_probing: 'warn', new_contract_method: 'warn', unusual_hours: 'info', x402_price_change: 'warn', approvals_expired: 'info', ledger_unverified: 'high', link_guessing: 'high', sanctioned_address: 'high' };
 const TITLE = { first_counterparty: 'first-ever counterparty', spend_spike: 'spend spike', denial_burst: 'burst of denials', limit_probing: 'repeated near-limit amounts', new_contract_method: 'new contract method', unusual_hours: 'activity at an unusual hour', x402_price_change: 'x402 price change', approvals_expired: 'approvals expiring unused', ledger_unverified: 'ledger fails verification', link_guessing: 'wrong passphrases or codes on decision links', sanctioned_address: 'action to a sanctioned address refused' };
+// the largest of a list, by a loop: Math.max(...xs) throws RangeError past ~100k arguments (a ledger of that many entries)
+const maxOf = (xs, floor = -Infinity) => { let m = floor; for (const x of xs) if (x > m) m = x; return m; };
 function alert(rule, key, detail, evidence, extra = {}) {
   const seqs = [...new Set(evidence.map((e) => (typeof e === 'number' ? e : e.seq)))].sort((a, b) => a - b);
   const times = evidence.filter((e) => typeof e === 'object').map(timeOf).filter(Number.isFinite);
-  return { rule, key, severity: SEV[rule], title: TITLE[rule], detail, seqs: seqs.slice(-30), evidenceCount: seqs.length, maxSeq: seqs.at(-1) ?? 0, at: times.length ? new Date(Math.max(...times)).toISOString() : null, ...extra };
+  return { rule, key, severity: SEV[rule], title: TITLE[rule], detail, seqs: seqs.slice(-30), evidenceCount: seqs.length, maxSeq: seqs.at(-1) ?? 0, at: times.length ? new Date(maxOf(times)).toISOString() : null, ...extra };
 }
 
 /** The alert for a ledger that fails verification (no other rule runs on it). */
@@ -315,12 +317,23 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
     out.push(alert('denial_burst', 'denial_burst', `${burst.n} actions denied within ${cfg.denialWindowMin} min (threshold ${cfg.denialBurst}): possible prompt injection. ${who}.`, ev));
   }
 
-  // 3c. sanctioned address (sanctions.js): every refused action that named a listed address, one alert per entry (the
-  // deny already holds; the owner hears that the agent tried)
+  // 3c. sanctioned address (sanctions.js): every refused action that named a listed address, read from the entry's
+  // structured `sanctioned` hits (never from the reason text), one alert per agent and address: the first refusal is
+  // sent at once, repeats fold into its evidence count and the daily digest (the deny already holds; the owner hears
+  // that the agent tried)
+  const byTarget = new Map();
   for (const e of all) {
-    if (e.kind !== 'policy_denied' || !recent(e)) continue;
-    const m = (Array.isArray(e.reasons) ? e.reasons : []).map((x) => /sanctioned address \(([^)]{1,80})\): (0x[0-9a-f]{40})/.exec(String(x))).find(Boolean);
-    if (m) out.push(alert('sanctioned_address', `sanctioned_address:${e.seq}`, `sanctioned address (${m[1]}): ${m[2]} is on the list. The action was refused as a hard deny (${e.tool ?? 'action'}${e.chain ? ` on ${e.chain}` : ''}${e.agentId ? `, agent ${e.agentId}` : ''}${e.by ? `, ${e.by}` : ''}); find out why the agent tried.`, [e], { subject: m[2] }));
+    if (e.kind !== 'policy_denied' || !recent(e) || !Array.isArray(e.sanctioned)) continue;
+    for (const h of e.sanctioned) {
+      if (!h || !/^0x[0-9a-f]{40}$/.test(String(h.address))) continue;
+      const k = `${e.agentId ?? '-'}:${h.address}`;
+      if (!byTarget.has(k)) byTarget.set(k, { hit: h, agent: e.agentId ?? null, entries: [] });
+      byTarget.get(k).entries.push(e);
+    }
+  }
+  for (const [k, { hit, agent, entries }] of byTarget) {
+    const e = entries[0], n = entries.reduce((s, x) => s + eventCount(x), 0);
+    out.push(alert('sanctioned_address', `sanctioned_address:${k}`, `sanctioned address (${String(hit.list).slice(0, 64)}, list dated ${hit.list_date}): ${hit.address} is on the list. ${n > 1 ? `${n} actions were` : 'The action was'} refused as a hard deny (${e.tool ?? 'action'}${e.chain ? ` on ${e.chain}` : ''}${agent ? `, agent ${agent}` : ''}${e.by ? `, ${e.by}` : ''}); find out why the agent tried.`, entries, { subject: hit.address, count: n }));
   }
 
   // 4. limit probing: amounts just under a limit (per-tx, micro-allowance, hard cap), LEEWAY_RADAR_NEAR_LIMIT_COUNT times
@@ -414,6 +427,8 @@ function saveState() {
  */
 export function isNewAlert(a, now = Date.now(), cfg = radarConfig) {
   const s = state.sent[a.key];
+  // a sanctioned address is announced once per agent and address; repeats are a count in the daily digest
+  if (s && a.rule === 'sanctioned_address') return false;
   return !s || (a.maxSeq > s.maxSeq && now - s.at >= cfg.dedupMin * 60_000);
 }
 
@@ -448,17 +463,23 @@ export function digestMessage({ now = Date.now(), cfg = radarConfig, snapshot = 
   const grantsUsed = new Set(spends.filter((e) => e.grant).map((e) => e.grant)).size, sessionsUsed = new Set(spends.filter((e) => e.session).map((e) => e.session)).size;
   const alerts = detect({ now: t, hours: 24, cfg, snapshot });
   const byRule = Object.entries(alerts.reduce((m, a) => ({ ...m, [a.rule]: (m[a.rule] ?? 0) + 1 }), {}));
+  // sanctioned addresses refused in the 24 hours: every repeat is counted here (only the first per agent and address
+  // was an alert of its own), per agent and address
+  const sanctioned = new Map();
+  for (const e of denied) for (const h of Array.isArray(e.sanctioned) ? e.sanctioned : []) { const k = `${e.agentId ?? '-'}:${h.address}`; sanctioned.set(k, (sanctioned.get(k) ?? 0) + eventCount(e)); }
+  const sanctionedTotal = [...sanctioned.values()].reduce((a, b) => a + b, 0);
   const lines = [
     `<b>Leeway radar · daily digest · ${day}</b>`,
     `Spent ${usd(total)} in ${spends.length} action(s) · 7-day median ${usd(median(daily))}`,
     top.length ? `Top: ${top.map((g) => `${esc(short(g.key))} ${usd(g.spentUsd)}`).join(' · ')}` : 'Top: none',
     `Approvals: ${ap.requested} requested · ${ap.approved} approved · ${ap.denied} denied · ${ap.expiredUnused} expired unused`,
     `Denied by policy: ${denied.length} · grants used: ${grantsUsed} · sessions used: ${sessionsUsed}`,
+    ...(sanctionedTotal ? [`Sanctioned addresses refused: ${sanctionedTotal} action(s) · ${sanctioned.size} agent/address pair(s): ${[...sanctioned].slice(0, 5).map(([k, n]) => `${esc(k.replace(/^-:/, ''))} x${n}`).join(', ')}${sanctioned.size > 5 ? ', …' : ''}`] : []),
     `Alerts (24h): ${alerts.length}${byRule.length ? ` · ${byRule.map(([r, n]) => `${r} x${n}`).join(', ')}` : ''}`,
     `Ledger: intact · ${snapshot.count} entries${snapshot.rewind?.rewound ? ' · WENT BACKWARDS (run leeway-mcp doctor)' : ''}`,
   ];
   const html = lines.join('\n');
-  return { html, text: plain(html), webhook: { type: 'radar_digest', day, spent_usd: total, actions: spends.length, top: top.map((g) => ({ counterparty: g.key, spent_usd: g.spentUsd })), approvals: { requested: ap.requested, approved: ap.approved, denied: ap.denied, expired_unused: ap.expiredUnused }, denied_by_policy: denied.length, alerts: Object.fromEntries(byRule), ledger: { ok: true, entries: snapshot.count } } };
+  return { html, text: plain(html), webhook: { type: 'radar_digest', day, spent_usd: total, actions: spends.length, top: top.map((g) => ({ counterparty: g.key, spent_usd: g.spentUsd })), approvals: { requested: ap.requested, approved: ap.approved, denied: ap.denied, expired_unused: ap.expiredUnused }, denied_by_policy: denied.length, ...(sanctionedTotal && { sanctioned_refusals: { actions: sanctionedTotal, by_agent_address: Object.fromEntries(sanctioned) } }), alerts: Object.fromEntries(byRule), ledger: { ok: true, entries: snapshot.count } } };
 }
 
 let running = null, again = false;
@@ -608,7 +629,7 @@ export function formatRadar({ days = 7, now = Date.now(), cfg = radarConfig } = 
   L.push(`Leeway radar · last ${a.period.days} day(s) · ledger intact (${a.ledger.entries} entries, head ${a.ledger.head}…)`);
   if (a.ledger.warning) L.push(`  ! ${a.ledger.warning}`);
   L.push('', `  spent ${usd(a.totals.spentUsd)} in ${a.totals.spends} spend(s) · avg ${usd(a.totals.avgUsd)} · max ${usd(a.totals.maxUsd)} · ${a.totals.zeroValue} at $0`);
-  const maxDay = Math.max(0, ...a.byDay.map((d) => d.spentUsd));
+  const maxDay = maxOf(a.byDay.map((d) => d.spentUsd), 0);
   L.push('', '  by day');
   for (const d of a.byDay) L.push(`    ${d.day}  ${usd(d.spentUsd).padStart(10)}  ${String(d.count).padStart(4)}  ${bar(d.spentUsd, maxDay)}`);
   const table = (title, rows) => { if (!rows.length) return; L.push('', `  ${title}`); for (const g of rows.slice(0, 8)) L.push(`    ${short(g.key ?? g.counterparty).padEnd(26)} ${usd(g.spentUsd).padStart(10)}  ${String(g.count).padStart(4)}`); };
@@ -616,7 +637,7 @@ export function formatRadar({ days = 7, now = Date.now(), cfg = radarConfig } = 
   table('by chain', a.byChain);
   table('by tool', a.byTool);
   table('by asset', a.byAsset);
-  const maxH = Math.max(0, ...a.hours.map((h) => h.actions));
+  const maxH = maxOf(a.hours.map((h) => h.actions), 0);
   L.push('', `  time of day (UTC, actions)  ${a.hours.map((h) => ' ▁▂▃▄▅▆▇█'[maxH ? Math.round((h.actions / maxH) * 8) : 0]).join('')}  00→23`);
   const ap = a.approvals;
   L.push('', `  approvals  ${ap.requested} requested · ${ap.approved} approved · ${ap.denied} denied · ${ap.used} used · ${ap.expiredUnused} expired unused · ${ap.pending} pending`);

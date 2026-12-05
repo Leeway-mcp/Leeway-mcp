@@ -10,7 +10,7 @@ import { numEnv, configErrors, normCounterparty, counterpartyEntryError } from '
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
 import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank } from './policyfile.js';
-import { screenReasons } from './sanctions.js';
+import { screenReasons, screenReasonsDetail } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, sigHash, progressText, SUBJECTS } from './team.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
@@ -138,6 +138,16 @@ const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`
   : JSON.stringify(v));
 const hashOf = ({ hash, ...rest }) => createHash('sha256').update(canonical(rest)).digest('hex');
+// A ledger line must be exactly what JSON.stringify wrote (the entry's own key order, no whitespace): a line with
+// duplicate keys, or reformatted, is not the entry that was hashed, whatever a lenient parser makes of it. A trailing
+// CR (a file converted to CRLF) and blank lines are tolerated: readLines drops blank lines, and the CR is trimmed here.
+const canonicalLine = (e, line) => JSON.stringify(e) === line.trim();
+const lineProblem = (e, line, seq, prev) => (!e || typeof e !== 'object' ? 'line is not valid JSON'
+  : e.seq !== seq ? `expected seq ${seq}, found ${e.seq}`
+  : e.prev !== prev ? 'prev does not match the hash of the previous entry'
+  : e.hash !== hashOf(e) ? 'hash does not match the entry'
+  : !canonicalLine(e, line) ? 'line is not the canonical JSON of the entry (duplicate keys or reformatted)'
+  : null);
 
 function readLines() {
   try { return fs.readFileSync(logFile, 'utf8').split('\n').filter((s) => s.trim()); } catch { return []; }
@@ -182,7 +192,7 @@ function ingest(c, line) {
   let e = null;
   try { e = JSON.parse(line); } catch { c.chainOk = false; return; }
   if (c.chainOk) {
-    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e)) c.chainOk = false;
+    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e) || !canonicalLine(e, line)) c.chainOk = false;
     else c.prevHash = e.hash;
   }
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
@@ -547,6 +557,9 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     if (body.by) e.by = String(body.by).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64);
     for (const k of ['expiresAt', 'useBy']) if (body[k] && Number.isFinite(Date.parse(body[k]))) e[k] = new Date(Date.parse(body[k])).toISOString();
     if (Array.isArray(body.reasons)) e.reasons = body.reasons.slice(0, 3).map((r) => String(r).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160));
+    // recipient screening hits, structured (sanctions.js): the radar reads these, never the reason text
+    const listed = Array.isArray(body.sanctioned) ? body.sanctioned.filter((h) => h && /^0x[0-9a-f]{40}$/.test(String(h.address)) && typeof h.list === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(String(h.list_date))).slice(0, 10) : [];
+    if (listed.length) e.sanctioned = listed.map((h) => ({ address: String(h.address), list: String(h.list).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64), list_date: String(h.list_date) }));
     Object.assign(e, cleanMeta(body));
     if (typeof body.agentId === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(body.agentId)) e.agentId = body.agentId;
     return appendEvent(e, st);
@@ -566,11 +579,7 @@ export function ledgerSnapshot() {
   for (let i = 0; i < lines.length; i++) {
     let e = null;
     try { e = JSON.parse(lines[i]); } catch { /* reported below */ }
-    const why = !e || typeof e !== 'object' ? 'line is not valid JSON'
-      : e.seq !== i + 1 ? `expected seq ${i + 1}, found ${e.seq}`
-      : e.prev !== prev ? 'prev does not match the hash of the previous entry'
-      : e.hash !== hashOf(e) ? 'hash does not match the entry'
-      : null;
+    const why = lineProblem(e, lines[i], i + 1, prev);
     if (why) return { ok: false, entries: [], count: lines.length, firstBadSeq: i + 1, error: why, head: prev, file: logFile, rewind: { rewound: false } };
     prev = e.hash;
     out.push(e);
@@ -905,8 +914,10 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   for (const p of new Set(parties.map(normCounterparty))) if (p && p !== who && policy.denylist.includes(p)) deny(`${p} is on the denylist`);
   // recipient screening (sanctions.js, LEEWAY_SANCTIONS): a listed counterparty or recipient is a hard deny, like the
   // denylist; deny is sticky, so no owner approval, grant, session or mandate covers it. `screen` (the simulation) lists the
-  // parties that receive value or rights (a plain revoke's spender is left out); other callers screen every party
-  for (const r of screenReasons([who, ...(Array.isArray(screen) ? screen : parties)])) deny(r);
+  // every from and to of every traced transfer and the spenders that receive rights (a plain revoke's spender is left
+  // out); other callers screen every party. The hits are returned as `sanctioned` (ledger policy_denied, radar)
+  const screened = screenReasonsDetail([who, ...(Array.isArray(screen) ? screen : parties)]);
+  for (const r of screened.reasons) deny(r);
   if (valueUsd > policy.hardCapUsd) deny(`exceeds hard cap of $${policy.hardCapUsd}`);
   else if (A && valueUsd > A.hardCapUsd) deny(`exceeds the hard cap of agent ${agentId} ($${A.hardCapUsd})`);
   if (policy.allowlist.length && who && !policy.allowlist.includes(who) && valueUsd > policy.microAllowanceUsd) {
@@ -951,7 +962,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // or unknown reputation, and must name this exact host (or a wildcard suffix of it).
   const host = typeof x402Host === 'string' ? x402Host : '';
   const isX402 = x402 === true || Boolean(host);
-  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
+  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(screened.sanctioned.length && { sanctioned: screened.sanctioned }), ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
   // to a session. A ledger that fails its chain or went backwards stops every session. A session covers only the
   // agent it was started for (agentId), never another one.
@@ -1045,15 +1056,36 @@ export function verifyLedger() {
   for (let i = 0; i < lines.length; i++) {
     let e = null;
     try { e = JSON.parse(lines[i]); } catch { /* reported below */ }
-    const why = !e || typeof e !== 'object' ? 'line is not valid JSON'
-      : e.seq !== i + 1 ? `expected seq ${i + 1}, found ${e.seq}`
-      : e.prev !== prev ? 'prev does not match the hash of the previous entry'
-      : e.hash !== hashOf(e) ? 'hash does not match the entry'
-      : null;
+    const why = lineProblem(e, lines[i], i + 1, prev);
     if (why) return { ok: false, entries: lines.length, firstBadSeq: i + 1, error: why, head: prev, file: logFile };
     prev = e.hash;
   }
   return { ok: true, entries: lines.length, head: prev, file: logFile };
+}
+
+/**
+ * `leeway-mcp ledger verify` and the MCP tool verify_ledger: the hash chain (verifyLedger) AND the head marker
+ * (ledgerRewind). A chain that verifies but is shorter than, or different at, the entry ledger.head.json recorded is a
+ * truncated or replaced ledger: ok is false, `rewind` says what was seen. A truncated tail whose marker was rewritten
+ * too is only detectable against a copy of the head kept elsewhere (docs/LEDGER_EXPORT.md).
+ * @returns {{ok: boolean, chain_ok: boolean, entries: number, head: string, file: string, firstBadSeq?: number, error?: string, rewind: {rewound: boolean, kind?: string, detail?: string, fix?: string}}}
+ */
+export function verifyLedgerFull() {
+  const v = verifyLedger();
+  let rewind = { rewound: false };
+  if (v.ok) { try { rewind = ledgerRewind(); } catch (e) { rewind = { rewound: true, kind: 'error', detail: `the head marker could not be checked (${e.message})` }; } }
+  const ok = v.ok && !rewind.rewound;
+  return { ...v, ok, chain_ok: v.ok, ...(v.ok && rewind.rewound && { error: `the ledger went backwards: ${rewind.detail}` }), rewind, head_marker: v.ok ? ledgerHead() : null };
+}
+
+/**
+ * The incremental chain state (the cache evaluate() keeps: parsed once, only appended bytes read since), for callers
+ * that cache a parsed snapshot: when size, mtime and head are unchanged the file was not rewritten.
+ * @returns {{size: number, mtimeMs: number, lines: number, head: string, chainOk: boolean}}
+ */
+export function ledgerChainState() {
+  const c = readLog();
+  return { size: c.size, mtimeMs: c.mtimeMs, lines: c.lines, head: c.prevHash, chainOk: c.chainOk };
 }
 
 /** Spend today (UTC day), per-day totals for the last `days` days (max 30), current hour counts and the active policy. */

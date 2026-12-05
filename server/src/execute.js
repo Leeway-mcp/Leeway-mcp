@@ -17,6 +17,7 @@ import { linkCanApprove } from './team.js';
 import { record, recordEvent, reserveSpend, releaseClaim, normCounterparty, sessionHostOf, urlKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, knownToken } from './contracts.js';
+import { screenCallsDetail, revokesConfirmed, confirmRevoke } from './sanctions.js';
 import { coverByMandate, txFact } from './intents.js';
 import { randomBytes } from 'node:crypto';
 import { isAddress, getAddress } from 'viem';
@@ -190,7 +191,24 @@ const simDetails = (sim, risk) => ({
 
 // Spend radar (radar.js): a refused action and a parked one are recorded in the ledger (no value, never counted
 // against a limit), with the same metadata as the spend would carry. Best effort: recording never changes a decision.
-const denied = (policy, meta, usd) => recordEvent('policy_denied', { ...meta, usd: Number(usd) || 0, counterparty: policy?.counterparty || '', reasons: policy?.reasons || [] });
+const denied = (policy, meta, usd) => recordEvent('policy_denied', { ...meta, usd: Number(usd) || 0, counterparty: policy?.counterparty || '', reasons: policy?.reasons || [], ...(Array.isArray(policy?.sanctioned) && policy.sanctioned.length && { sanctioned: policy.sanctioned }) });
+/**
+ * Recipient screening of the calls themselves (sanctions.js), after the simulation and before the owner is asked: a
+ * listed target or a listed address in any calldata can never be signed (every signer refuses it), so the owner is
+ * never asked to approve it; it is a policy deny, recorded as policy_denied with the structured `sanctioned` hits.
+ * The one exception is a revoke-shaped call to a listed spender (approve(x, 0) on an unknown contract, Permit2
+ * approve(…, 0, 0) or lockdown, decreaseAllowance, a revoke inside a smart wallet's execute()) whose allowance the
+ * simulated logs take to zero: that call is confirmed for the signer and proceeds (I2 in the red team report).
+ * @returns {object|null} the blocked result, or null when the calls may proceed
+ */
+function screenBeforeGate(calls, sim, meta, { erc20 = null, extra = [] } = {}) {
+  const det = screenCallsDetail(calls, { erc20, extra });
+  if (!det) return null;
+  if (revokesConfirmed(det, sim)) { for (const d of det.deferred) confirmRevoke({ to: d.to, data: d.data }); return null; }
+  const policy = { decision: 'deny', reasons: [det.reason], counterparty: lc(calls.at(-1)?.to ?? ''), sanctioned: det.sanctioned };
+  denied(policy, meta, sim?.value_out_usd ?? 0);
+  return { status: 'blocked', reason: `DO_NOT_SIGN: policy denied: ${det.reason}`, policy, ...(sim && { simulation: sim }) };
+}
 /**
  * A simulation verdict that stops the action (WILL_REVERT, DO_NOT_SIGN) as the reason the agent reads. DO_NOT_SIGN is followed
  * by why (the policy's deny reasons, else the high-severity warnings); WILL_REVERT stays as it is (the simulation carries
@@ -290,6 +308,9 @@ export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, pa
   // fail closed: a transaction that could not be simulated is never signed
   if (sim.status === 'unavailable') return { ok: false, out: { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim } };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { ok: false, out: { status: 'blocked', reason: verdictReason(sim, denyMeta, sim.value_out_usd), simulation: sim } };
+  // recipient screening of the calls (target, calldata) before the owner is asked: refused here, never parked
+  const listed = screenBeforeGate(calls, sim, denyMeta, { erc20: (a) => knownToken(chain, a) });
+  if (listed) return { ok: false, out: listed };
   // strict contract calls: calldata to a contract that is not allowlisted needs a human whatever its USD value
   // (enforced here as well, whatever the simulation context did); no spend grant covers it
   const stricts = [...new Set((await Promise.all(calls.map((c) => contractCallCheck(chain, c.to, c.data, { from, rpc: ctx.rpc })))).filter(Boolean))];
@@ -344,6 +365,9 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const askAnyway = f?.route === 'approval' && sim.verdict === 'WILL_REVERT' && !approvalId;
   const denyMeta = { tool: 'tx', chain, ...(params.data.length >= 10 && { method: params.data.slice(0, 10), to: params.to }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict) && !askAnyway) return { status: 'blocked', reason: verdictReason(sim, denyMeta, sim.value_out_usd), simulation: sim, ...view };
+  // recipient screening of the call itself (target, calldata) before the owner is asked: refused here, never parked
+  const listed = screenBeforeGate([{ to, data: params.data }], sim, denyMeta, { erc20: (a) => knownToken(chain, a) });
+  if (listed) return { ...listed, ...view };
   // strict contract calls: calldata to a contract that is not allowlisted needs a human whatever its USD value
   // (enforced here as well, whatever the simulation context did); no spend grant covers it
   const strict = plan ? await contractCallCheck(chain, plan.inner.to, plan.inner.data, { from: plan.safe, rpc: ctx.rpc }) : await contractCallCheck(chain, to, data, { from, rpc: ctx.rpc });
@@ -771,6 +795,10 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402: true, x402Host: x402Host || '', action: x402Action(option) });
   const x402Meta = { tool: 'x402', chain, asset: 'USDC', urlKey: urlKeyOf(url), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }) }; }
+  // recipient screening of everything the authorization will name (pay-to, asset, the upto facilitator) before the
+  // owner is asked: the payer refuses a listed address anyway, so the owner is never asked to approve it
+  const listed = screenBeforeGate([], null, x402Meta, { extra: [option.payTo, option.asset, option.extra?.facilitatorAddress].filter(Boolean) });
+  if (listed) return { ...listed, ...(flags.length && { pay_to_flags: flags }) };
   // an approval is bound to the scheme (and, for upto, the facilitator the witness names) as well as the amount
   const params = { kind: 'x402', url, payTo: lc(option.payTo), asset: lc(option.asset), amount: atomic.toString(), network: chain, ...(upto && { scheme: 'upto', facilitator: lc(option.extra.facilitatorAddress) }) };
   // on-chain limits ("exact" only): the merchant settles an EIP-3009 authorization signed by the agent EOA, so the pull
