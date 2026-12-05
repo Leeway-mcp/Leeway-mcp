@@ -482,6 +482,11 @@ function cleanMeta(m) {
   // MPP (tool mpp): the payment method (usdc, evm) and the challenge id, bounded; the merchant's realm never reaches here
   if (out.tool === 'mpp' && typeof m.method === 'string' && /^[a-z]{1,16}$/.test(m.method)) out.method = m.method;
   if (out.tool === 'mpp' && typeof m.challengeId === 'string' && /^[A-Za-z0-9._~+/=:-]{1,128}$/.test(m.challengeId)) out.challengeId = m.challengeId;
+  // the challenge-bound EIP-3009 nonce, how long its authorization lives and whether the chain showed it settled: the
+  // re-signing guard (execute.js payMPP) and the radar rule re_signed_nonce read them
+  if (out.tool === 'mpp' && typeof m.nonce === 'string' && /^0x[0-9a-f]{64}$/.test(m.nonce)) out.nonce = m.nonce;
+  if (out.tool === 'mpp' && Number.isSafeInteger(m.validUntil) && m.validUntil > 0) out.validUntil = m.validUntil;
+  if (out.tool === 'mpp' && ['confirmed_onchain', 'unconfirmed', 'unknown'].includes(m.settlement)) out.settlement = m.settlement;
   if (typeof m.to === 'string' && /^0x[0-9a-f]{40}$/.test(m.to)) out.to = m.to;
   if (typeof m.urlKey === 'string' && /^[0-9a-f]{16}$/.test(m.urlKey)) out.urlKey = m.urlKey;
   return out;

@@ -16,7 +16,7 @@ import { createGrant, createSession, normSessionMerchant, policy } from './polic
 import { numEnv } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 import { teamEnabled, approverByTelegram } from './team.js';
-import { agentLine, quorumLine, formats } from './content.js';
+import { agentLine, quorumLine, formats, defang } from './content.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -75,9 +75,14 @@ export async function onchainReminder({ summary = olSummary, send = (text) => ap
 /** Message text: request, the agent that asked (multi-agent mode), value and counterparty, then the simulation summary, policy reasons and expiry. */
 // Telegram refuses messages above 4096 characters: every part that can carry text from a request (summaries name
 // typed-data types and app names, reasons, allowances, token symbols) is cut to a bounded length before it is escaped
-const cut = (v, n) => { const t = String(v ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+// Request text is also defanged as Slack, Discord and email already do (content.js): bidi, zero-width and soft-hyphen
+// characters removed, URLs broken with a zero-width space so Telegram does not auto-link merchant or agent text
+// (an MPP realm, a URL query the agent wrote) and the only links in a card are the ones the server adds
+const UNSAFE_CHARS = /[\p{Cf}\p{Zl}\p{Zp}]|[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu; // format (bidi, zero-width, soft hyphen, BOM), line separators, controls except tab and newline
+const sanitize = (v) => defang(String(v ?? '').replace(UNSAFE_CHARS, ''));
+const cut = (v, n) => { const t = sanitize(v); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 // escaped text of at most n characters (an entity is never split)
-const ecut = (v, n) => { const e = esc(v); if (e.length <= n) return e; return e.slice(0, n - 1).replace(/&[a-z#0-9]*$/i, '') + '…'; };
+const ecut = (v, n) => { const e = esc(sanitize(v)); if (e.length <= n) return e; return e.slice(0, n - 1).replace(/&[a-z#0-9]*$/i, '') + '…'; };
 const cutList = (xs, each, k = 10) => (xs ?? []).slice(0, k).map((x) => cut(x, each)).join('; ') + ((xs?.length ?? 0) > k ? `; +${xs.length - k} more` : '');
 export function approvalText(a) {
   const d = a.details || {};

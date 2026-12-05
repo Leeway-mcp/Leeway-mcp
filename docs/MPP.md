@@ -1,6 +1,7 @@
 # MPP (Machine Payments Protocol) · preview
 
-Status: **preview, off by default, unreleased.** `x402_quote` and `x402_pay` can read an MPP challenge
+Status: **preview, off by default, unreleased, pending a live run** (no payment to a live `mppx` merchant has been made yet;
+[E2E-MPP.md](E2E-MPP.md) is the recipe, and the record of that run is the bar before the preview is announced). `x402_quote` and `x402_pay` can read an MPP challenge
 (`WWW-Authenticate: Payment`, the Stripe / Tempo protocol) and, with `LEEWAY_MPP=preview`, pay an MPP `charge` in Circle USDC
 through the same gate every x402 payment runs through. Design and sources: [design/mpp.md](design/mpp.md); the vocabulary map
 of sessions and mandates across protocols: [design/payment-protocols-side-by-side.md](design/payment-protocols-side-by-side.md).
@@ -13,7 +14,14 @@ Spec versions this preview was written against (read 2026-12-05):
 | Core draft | `specs/core/draft-httpauth-payment-01.md` (Datatracker `draft-ryan-httpauth-payment-01`, individual, expired) |
 | usdc method | `specs/methods/usdc/draft-usdc-charge-00.md` |
 | evm method | `specs/methods/evm/draft-evm-charge-00.md` |
-| Reference SDK | `mppx@0.22.7` (2026-12-03) |
+| Reference SDK | `mppx@0.22.7` (2026-12-03); `src/evm/Types.ts` `challengeHash` as of commit `b224b234eb` (2026-10-02, "fix(evm): frame nonce hash inputs"), re-read 2026-12-05 |
+
+**Where the draft and the reference implementation disagree (evm nonce).** The `evm` draft says the EIP-3009 nonce is
+`keccak256(abi.encodePacked(challenge.id, challenge.realm))`. `mppx`, which every live merchant runs, computes
+`keccak256(UTF-8 of JSON.stringify([challenge.id, challenge.realm]))` and its server rejects a credential whose nonce differs.
+Leeway follows `mppx` (checked in the source on 2026-12-05; the framed JSON preimage also removes the id/realm boundary ambiguity
+of the concatenation). Vector: id `abc`, realm `api.example.com` → `0x5fc7620ab10ee4cbef955fe0902682f5688d24749a3a0322452c6728cd3d1425`
+(`test/mpp.js`). If `mppx` changes this again, the test vector fails first.
 
 The IANA registries the core draft asks for are empty and the drafts keep changing (the `usdc` draft's `methodDetails` shape is not the
 one the design document assumed a day earlier). Field names may move again before this leaves preview.
@@ -37,11 +45,13 @@ LEEWAY_MPP=preview        # in the MCP client config env only
 | Piece | Behaviour |
 |---|---|
 | Challenge | Every `WWW-Authenticate: Payment` line of a 402 is parsed (RFC 9110 auth-params, quoted-string escapes, several header lines; `Bearer` and other schemes ignored; at most 8 challenges). `request` and `opaque` are read as base64url without padding of JCS (RFC 8785) JSON; the wire values are kept and echoed byte for byte |
-| Methods | `usdc` (the `evm` profile: `methodDetails: { type: "evm", evm: { chainId, decimals: 6, credentialTypes?: ["authorization"] } }`) and `evm` (flat `methodDetails: { chainId, credentialTypes?, decimals?, permit2Address? }` when `authorization` is accepted) |
+| Methods | `usdc` (the `evm` profile: `methodDetails: { type: "evm", evm: { chainId, decimals: 6, credentialTypes?: ["authorization"] } }`) and `evm` (flat `methodDetails: { chainId, credentialTypes, decimals?, permit2Address? }`; `credentialTypes` must be present and list `authorization`, because `mppx` treats an absent list as Permit2 only) |
+| Merchant URL | https only (plain http on localhost / 127.0.0.0/8 for local development), no credentials in the URL, a host name (no IP literal); the recipient may not be the zero address, the USDC contract or the agent wallet |
 | Intent | `charge` only |
 | Asset and networks | Circle's native USDC at its pinned address (`X402_USDC`) on the chain `methodDetails` names; signing needs the chain in `LEEWAY_EXECUTION_CHAINS`, mainnets never by default |
 | Credential | `Authorization: Payment <base64url JSON>` (or `Payment-Authorization` when the challenge selects it): `{ challenge, source: did:pkh:eip155:<chainId>:<payer>, payload: { type: "authorization", from, to, value, validAfter, validBefore, nonce, signature } }`, one EIP-3009 `TransferWithAuthorization` signed against the pinned USDC domain (checked against the contract first), `validAfter = now − 30`, `validBefore = min(expires, now + 300)` |
-| Nonce | `usdc`: `keccak256(JCS({ id, method: "usdc", realm, intent, requestHash }))` with `requestHash = keccak256(JCS(request))`; `evm`: `keccak256(id ‖ realm)`. The draft's A.1 example nonce (`0x03e1d1aa…d2c2`) is reproduced by `test/mpp.js` |
+| Nonce | `usdc`: `keccak256(JCS({ id, method: "usdc", realm, intent, requestHash }))` with `requestHash = keccak256(JCS(request))` (the draft's A.1 example nonce `0x03e1d1aa…d2c2` is reproduced); `evm`: `mppx`'s `challengeHash`, `keccak256(JSON.stringify([id, realm]))` (vector above); an `evm` id or realm containing `"` or `{` is refused as defence in depth. The same challenge is never signed twice while an earlier, unsettled authorization for it is still valid (ledger check; radar rule `re_signed_nonce` names any double signing) |
+| Merchant text | Description (≤ 200), realm (≤ 100) and problem types are cut and stripped of control, bidi and zero-width characters and labelled merchant-supplied; a challenge id is shown as itself only when short and plain, else as `sha256:<16 hex>`; `expires` is normalised; refusal reasons quote merchant values as `merchant-supplied "…"`, printable ASCII, ≤ 40 characters. Approval cards carry none of it (method, chain, recipient, challenge reference), and Telegram cards defang URLs and strip bidi / zero-width characters in every request-carried line, as Slack, Discord and email already did (agent-chosen URL text included). `\uXXXX` escapes inside quoted-strings are decoded for display |
 | Before signing | Pinned domain read from the chain; `balanceOf(payer) ≥ amount`; `authorizationState(payer, nonce)` must be unused (a challenge already settled is refused: nothing signed); pay-to reputation; the policy (limits, counterparty budgets, budget sessions, spend grants, intent mandates, the policy file, the radar pause); owner approval when the policy asks |
 | After signing, before sending | A static `eth_call` of `transferWithAuthorization` as the merchant will submit it: a revert releases the reservation and nothing is sent |
 | Approval card | "MPP charge: pay $X USDC to <merchant> for <url>", with the method, challenge id and realm in the warnings; the Telegram "Approve + start a $X session" button applies as for x402 |
@@ -89,12 +99,22 @@ Every row ends in `blocked` with a reason, nothing signed; `x402_quote` shows th
   (threat model L5 extension).
 - The `realm` is merchant-chosen text: it is not a policy key (budget sessions, grants, mandates and the policy file match the URL host),
   and it reaches the ledger only sanitised, in the memo.
+- **`mppx` merchants set no `expires` by default** (the SDK's `charge()` takes an optional one). Leeway requires `expires` and refuses
+  such challenges in the preview, with a reason that says so; a merchant must set an expiry (at most a few minutes) to be paid by Leeway.
+  This is the first live incompatibility to expect, and it is deliberate until the owner decides otherwise.
 - No Tempo-native method, no `permit2` / `transaction` / `hash` credential, no Stripe card rail, no sessions, no `digest` for request
   bodies (x402_pay sends GET).
+- A merchant that withholds settlement keeps the first authorization until it expires (≤ 300 s); Leeway charges that one signing and
+  refuses to sign the same challenge again while it is valid. Budget consumed by such a merchant is bounded by one charge per challenge
+  per 300 s, not by the number of retries.
 - `x402_quote` prices an MPP challenge whose chain is pinned but not in `LEEWAY_EXECUTION_CHAINS` (as it does for x402); `x402_pay` then
   refuses to sign on that chain.
 
 ## What the drafts leave unspecified or inconsistent (as read on 2026-12-05)
+
+- The `evm` draft's nonce text (`abi.encodePacked(id, realm)`) and the `mppx` reference implementation (`JSON.stringify([id, realm])`,
+  commit `b224b234eb`) disagree; a client following the draft text is rejected by every `mppx` merchant. Leeway follows `mppx` (above).
+  The `evm` draft also leaves `credentialTypes` optional while `mppx` reads an absent list as "Permit2 only"; Leeway requires it.
 
 - The `usdc` draft has no nonce test vectors. Its A.1 example nonce is reproduced from the example's **JSON** request; the example's
   base64url **wire** request decodes to a recipient one hex character short of the JSON (`…e4634496Fe…` vs `…e46364496Fe…`), so the
