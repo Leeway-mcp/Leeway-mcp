@@ -87,7 +87,7 @@ _Since 0.7.5._ Every tool an agent can see costs context and is attack surface (
 
 ## Multi-agent mode
 
-_New in the next release._ One Leeway server can guard a **team** of agents. Each agent gets its own identity (a token of which only the SHA-256 is stored), its own tool profile and its own budget (daily, per-tx, hard cap, velocity, allowlist, chains), under the shared treasury limits. Every per-agent value is clamped by the global one, so an agent can never exceed a global setting.
+_Since 0.9._ One Leeway server can guard a **team** of agents. Each agent gets its own identity (a token of which only the SHA-256 is stored), its own tool profile and its own budget (daily, per-tx, hard cap, velocity, allowlist, chains), under the shared treasury limits. Every per-agent value is clamped by the global one, so an agent can never exceed a global setting.
 
 ```bash
 npx leeway-mcp agents add buyer --name "API buyer" --profile payments --daily 5 --per-tx 0.5   # prints the token once
@@ -100,7 +100,7 @@ A spend counts against the agent's own budget and the treasury's. Approvals, gra
 
 ## Team approvals (preview)
 
-_Preview, unreleased: the first piece of the 1.0 team version, self-hosted first._ Several approvers instead of one owner: a request that needs a human becomes usable only when **M of N** approvers have approved it, and every decision is signed by the approver who made it.
+_Preview since 0.9: the first piece of the 1.0 team version, self-hosted first._ Several approvers instead of one owner: a request that needs a human becomes usable only when **M of N** approvers have approved it, and every decision is signed by the approver who made it.
 
 ```bash
 npx leeway-mcp approver-key init alice                                   # each approver: their own Ed25519 key and passphrase
@@ -180,7 +180,7 @@ LEEWAY_HTTP_TOKEN=<agent token, 16+ chars> LEEWAY_ADMIN_TOKEN=<owner token> \
 </details>
 
 <details>
-<summary><b>Docker</b> · isolated from the agent (unreleased: build from this checkout)</summary>
+<summary><b>Docker</b> · isolated from the agent (image not published yet: build from this checkout)</summary>
 
 ```bash
 cd deploy/docker
@@ -216,7 +216,7 @@ node server/src/index.js revoke-grant G3F9A1C
 
 Grants only lift approval prompts (per-tx limit, daily budget, owner approval, counterparty budget). They never override a deny (hard cap, denylist, flagged counterparty, allowlist miss), never waive a velocity limit and never cover tokenized-stock buys. x402 approvals offer a budget session instead of a grant (below); a grant for a host covers an x402 payment only over https, on the default port, without credentials in the URL. Swap grants made before 0.7.1 (plain `kyberswap`, every swap) no longer cover anything: they show as `unscoped` until they expire.
 
-**Approve from Slack, Discord or email** (unreleased). Besides Telegram, approval requests can go to Slack, Discord and email (all off until configured, same content as the Telegram message). Leeway usually runs on your own machine, so those channels decide through **decision links**: short-lived URLs to your Leeway decision endpoint, HMAC-bound to that request, its exact parameters and the agent that asked. Opening a link only shows the request; the confirmation page's form decides (CSRF-checked, same origin), with a code you type from the page or, with an owner key, your owner passphrase, so link previews and mail scanners cannot approve. A link works once and expires after 15 minutes at most. With team approvals a link can only deny: approvers approve with their own key (`approve <id> --as <approver>`) or their own Telegram button. Webhook URLs are SSRF-guarded (https, public hosts only). Setup, the Slack app steps and the security model: [docs/APPROVAL_CHANNELS.md](docs/APPROVAL_CHANNELS.md).
+**Approve from Slack, Discord or email** (since 0.9). Besides Telegram, approval requests can go to Slack, Discord and email (all off until configured, same content as the Telegram message). Leeway usually runs on your own machine, so those channels decide through **decision links**: short-lived URLs to your Leeway decision endpoint, HMAC-bound to that request, its exact parameters and the agent that asked. Opening a link only shows the request; the confirmation page's form decides (CSRF-checked, same origin), with a code you type from the page or, with an owner key, your owner passphrase, so link previews and mail scanners cannot approve. A link works once and expires after 15 minutes at most. With team approvals a link can only deny: approvers approve with their own key (`approve <id> --as <approver>`) or their own Telegram button. Webhook URLs are SSRF-guarded (https, public hosts only). Setup, the Slack app steps and the security model: [docs/APPROVAL_CHANNELS.md](docs/APPROVAL_CHANNELS.md).
 
 ```bash
 leeway-mcp decision-secret init                        # as the user that runs the server
@@ -259,7 +259,7 @@ node server/src/index.js session templates                                      
 
 ### Policy as code
 
-_New in the next release._ Guardrails a team can review like code: `LEEWAY_POLICY_FILE` points at a `leeway.policy.json` of named rules, matched on chain, action type (`transfer`, `contract_call`, `revoke`, `swap`, `x402`), asset, counterparty or host pattern (`*.example.com`, canonicalised like the allowlist, wildcards over public suffixes refused), contract and method, USD range, UTC hours and weekdays, and swap slippage. Each rule's effect is `allow`, `needs_approval` or `deny`, with an optional per-transaction and daily budget.
+_Since 0.9._ Guardrails a team can review like code: `LEEWAY_POLICY_FILE` points at a `leeway.policy.json` of named rules, matched on chain, action type (`transfer`, `contract_call`, `revoke`, `swap`, `x402`), asset, counterparty or host pattern (`*.example.com`, canonicalised like the allowlist, wildcards over public suffixes refused), contract and method, USD range, UTC hours and weekdays, and swap slippage. Each rule's effect is `allow`, `needs_approval` or `deny`, with an optional per-transaction and daily budget.
 
 ```json
 { "version": 1, "description": "trading agent",
@@ -277,7 +277,7 @@ Four starting points with fixture cases live in [`examples/policies/`](examples/
 
 ### Intent mandates
 
-_New in the next release._ Budget sessions cover x402; an **intent mandate** closes the approval gap for any action, as precisely as the agent can describe it. The agent proposes one intent with `propose_intent`: the action (`swap`, `transfer`, `x402` or `contract-call`), chain, assets, recipients or merchant hosts or a contract with method pins, exact allowance pins, max slippage for swaps, a total and a per-transaction USD budget, a validity window, a maximum number of transactions and a purpose. The owner approves it once, in Telegram (the message shows the whole scope and the button is bound to its hash) or with the CLI:
+_Since 0.9._ Budget sessions cover x402; an **intent mandate** closes the approval gap for any action, as precisely as the agent can describe it. The agent proposes one intent with `propose_intent`: the action (`swap`, `transfer`, `x402` or `contract-call`), chain, assets, recipients or merchant hosts or a contract with method pins, exact allowance pins, max slippage for swaps, a total and a per-transaction USD budget, a validity window, a maximum number of transactions and a purpose. The owner approves it once, in Telegram (the message shows the whole scope and the button is bound to its hash) or with the CLI:
 
 ```bash
 node server/src/index.js intent list
@@ -384,7 +384,7 @@ LEEWAY_HTTP_TOKEN=<agent token> LEEWAY_ADMIN_TOKEN=<owner token> node server/src
 
 The page moves the token into the tab's `sessionStorage` and removes it from the address bar. `GET /dashboard/data` returns the same data as JSON for `Authorization: Bearer <owner token>`. Responses are `no-store` and use a strict nonce CSP. The page is fully self-contained, with no CDN, so it works offline. Without an owner token, the dashboard returns 404.
 
-**Spend radar.** _New in the next release._ Limits stop overspending; radar tells you when the agent does something it never did before while staying inside every limit. It reads only a ledger whose hash chain verifies and pings you on Telegram (and the approval webhook) for eight deterministic rules: first-ever counterparty, a spend spike against the trailing 7-day median, a burst of denials (possible prompt injection), repeated near-limit amounts, a new contract method, activity at unusual hours, an x402 price change for the same URL, and approvals expiring unused. Each alert names its threshold and the ledger entries behind it; alerts are deduplicated and rate-limited, and `LEEWAY_RADAR_DIGEST_UTC_HOUR` adds a daily summary. Alerts never block anything by default; rules listed in `LEEWAY_RADAR_PAUSE_ON` switch every action to `needs_approval` for `LEEWAY_RADAR_PAUSE_MIN` minutes (tighten-only).
+**Spend radar.** _Since 0.9._ Limits stop overspending; radar tells you when the agent does something it never did before while staying inside every limit. It reads only a ledger whose hash chain verifies and pings you on Telegram (and the approval webhook) for eight deterministic rules: first-ever counterparty, a spend spike against the trailing 7-day median, a burst of denials (possible prompt injection), repeated near-limit amounts, a new contract method, activity at unusual hours, an x402 price change for the same URL, and approvals expiring unused. Each alert names its threshold and the ledger entries behind it; alerts are deduplicated and rate-limited, and `LEEWAY_RADAR_DIGEST_UTC_HOUR` adds a daily summary. Alerts never block anything by default; rules listed in `LEEWAY_RADAR_PAUSE_ON` switch every action to `needs_approval` for `LEEWAY_RADAR_PAUSE_MIN` minutes (tighten-only).
 
 ```bash
 node server/src/index.js radar --days 7      # spend by day, merchant, chain, tool, asset; approvals; alerts
@@ -411,7 +411,7 @@ Integration snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, error 
 
 ## Leeway Verified (preview)
 
-> **Preview, unreleased.** Draft format, may change before 1.0. Not a certification. Spec: [docs/spec/leeway-verified-v0.md](docs/spec/leeway-verified-v0.md) · guide: [docs/VERIFIED.md](docs/VERIFIED.md)
+> **Preview (since 0.9).** Draft format, may change before 1.0. Not a certification. Spec: [docs/spec/leeway-verified-v0.md](docs/spec/leeway-verified-v0.md) · guide: [docs/VERIFIED.md](docs/VERIFIED.md)
 
 A statement of your agent's spending policy, signed with your owner key, that the agent can show a merchant, a partner or an auditor: *"guarded: $50/day, per-tx $25, human approval above $1, refused above $500, ledger #41 e3afc8…, on-chain limit 50 USDC/day via Coinbase Spend Permissions"*. Anyone can check it, offline, with an open verifier.
 
@@ -427,7 +427,7 @@ npx leeway-mcp verified verify statement.json --key <owner fingerprint> [--ledge
 - **The agent cannot forge or widen it:** `verified_statement` (read-only MCP tool, every profile) only returns it; issuing needs the owner key; only environment limits are attested (an untrusted `config.env` is left out, a trusted one that sets an attested limit blocks issuing); `LEEWAY_VERIFIED_DIR` is environment only; every statement is recorded in the ledger (`verified_issued`) before it is stored, so a rewound ledger is caught.
 - **In the browser:** `site/verify.html` verifies a pasted statement client-side (WebCrypto Ed25519, the same code as the CLI). Not linked from the site navigation yet.
 
-## Pluggable signers (preview, unreleased)
+## Pluggable signers (preview, since 0.9)
 
 **Keep your wallet, put Leeway in front of it.** `LEEWAY_SIGNER` chooses what signs after Leeway's checks: the local key (`local`, the default), a smart account (`smart`), a **Privy** server wallet (`privy`), a **Turnkey** wallet (`turnkey`), a **Safe** spending through its AllowanceModule within the allowance its owners set (`safe-allowance`), or a Safe whose owners sign every transaction in their Safe app (`safe-propose`).
 
@@ -447,14 +447,14 @@ One signer per server: in multi-agent mode every agent signs through it, under i
 - **Simulation before signature.** Unlimited approvals to wallets, `setApprovalForAll`, flagged counterparties and reverting transactions are blocked before signing. Any token allowance or NFT approval the agent would grant (ERC-20 `approve` / `increaseAllowance`, Permit2, ERC-721) needs a human whatever its size; only the exact approve step of a swap is exempt. Unpriced value fails closed to `needs_approval`.
 - **Approvals cannot be forged or replayed.** Bound to a hash of the exact parameters, single use; a request expires after 15 minutes and an approved one must be used within 15 minutes of the decision. The agent has no tool that approves. Over HTTP, the owner token must differ from the agent token.
 - **Owner key.** `leeway-mcp owner-key init` creates a passphrase-protected Ed25519 key. With it, approvals and grants count only when signed on a terminal with the passphrase or pressed in the Telegram owner chat, so an agent that can run the CLI or edit files as the same OS user cannot approve itself. It still could change the server's config: run the server as a separate OS user or in a container (see the [threat model](docs/THREAT_MODEL.md)).
-- **Isolation from the agent.** Limits hold against anything that talks to Leeway through MCP, not against a program running as the same OS user. Run the server where the agent's user cannot reach it: the Docker image (non-root, read-only root filesystem, state only in `/data`, the agent container gets only the agent token; unreleased), a dedicated user with the hardened systemd units, or another machine. Docker isolates only if the agent cannot use Docker. `doctor` reports the isolation signals it can detect. Guide: [docs/ISOLATION.md](docs/ISOLATION.md).
+- **Isolation from the agent.** Limits hold against anything that talks to Leeway through MCP, not against a program running as the same OS user. Run the server where the agent's user cannot reach it: the Docker image (non-root, read-only root filesystem, state only in `/data`, the agent container gets only the agent token; image not published yet), a dedicated user with the hardened systemd units, or another machine. Docker isolates only if the agent cannot use Docker. `doctor` reports the isolation signals it can detect. Guide: [docs/ISOLATION.md](docs/ISOLATION.md).
 - **Grants are owner-only.** Spend grants are created from Telegram (owner chat only) or the CLI, capped by `LEEWAY_GRANT_MAX_USD` and `LEEWAY_GRANT_MAX_HOURS`, and re-checked and reserved right before signing under the cross-process ledger lock, so two Leeway processes sharing a ledger cannot both spend the same room. The agent's only grant tool is read-only. Spends under a grant are recorded with the grant id in the hash-chained ledger.
 - **A ledger that goes backwards stops automatic spending.** Every ledger append moves a head marker (`ledger.head.json`) forward. When the ledger is shorter than the marker, differs at it, or is empty while grants, sessions, approvals or intent mandates that Leeway records in it (since 0.7.5) still exist, `doctor` shows ✗ ledger head with the case, no approval is used and no grant, session or intent mandate covers anything. Restore `ledger.jsonl` and `ledger.head.json` from a backup, or, if the change was yours, run `leeway-mcp ledger acknowledge-rewind` yourself in a terminal (with the owner passphrase when an owner key is set): it records a `rewind_acknowledged` entry and resets the marker. Restart the server afterwards. Upgrading from 0.7.4 does not trigger it: grants and approvals made by 0.7.4 carry no ledger entry and are not counted.
 - **Failed x402 payments still count.** Once the signed payment authorization has left the server, the merchant can settle it until it expires, whatever it answers. So an `x402_pay` that ends in `payment_failed` (an error status, a redirect, no answer) is recorded in the ledger as `unconfirmed` and counts against the daily limit, budgets and sessions like a payment that went through.
 - **Allowance hygiene.** `list_allowances` shows the approvals the agent wallet already granted (GoPlus index checked against live `allowance()` reads) and flags the ones to revoke; `revoke_allowance` resets one to zero through the normal signing gate, never around it.
 - **Policy as code only restricts.** A `leeway.policy.json` (`LEEWAY_POLICY_FILE`, environment only) can park or refuse more, never allow more, whoever owns the file; a missing or invalid file stops the server. See [docs/POLICY.md](docs/POLICY.md).
 - **Testnet by default.** Mainnet signing is an explicit opt-in per chain.
-- **On-chain limits (0.8, unreleased, opt-in).** With `LEEWAY_ONCHAIN_LIMITS=spend-permissions` your USDC stays in your own Coinbase Smart Wallet / Base Account, and the agent key is only the spender of a permission you sign in your wallet on the static page `leeway.icu/permit.html`: Coinbase's audited `SpendPermissionManager` caps it at min(daily limit, hard cap) per UTC day for 7 days. All checks above still run first; a covered USDC payment pulls exactly its amount and pays in one atomic batch (smart mode); anything not covered goes to your normal approval. A compromised server can still take what is left of the allowance each day until the permission ends or you revoke it. Guide: [docs/ONCHAIN_LIMITS.md](docs/ONCHAIN_LIMITS.md).
+- **On-chain limits (0.8, opt-in, end-to-end test pending).** With `LEEWAY_ONCHAIN_LIMITS=spend-permissions` your USDC stays in your own Coinbase Smart Wallet / Base Account, and the agent key is only the spender of a permission you sign in your wallet on the static page `leeway.icu/permit.html`: Coinbase's audited `SpendPermissionManager` caps it at min(daily limit, hard cap) per UTC day for 7 days. All checks above still run first; a covered USDC payment pulls exactly its amount and pays in one atomic batch (smart mode); anything not covered goes to your normal approval. A compromised server can still take what is left of the allowance each day until the permission ends or you revoke it. Guide: [docs/ONCHAIN_LIMITS.md](docs/ONCHAIN_LIMITS.md).
 
 Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](docs/THREAT_MODEL.md).
 
@@ -482,9 +482,9 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_BUNDLER_URL` / `LEEWAY_PAYMASTER_URL` | Pimlico public / (empty) | Bundler and paymaster for smart mode (`{chainId}` placeholder) |
 | `LEEWAY_TELEGRAM_BOT_TOKEN` / `LEEWAY_TELEGRAM_CHAT_ID` | (empty) | Telegram approvals with the simulation summary and Approve once / Approve + $X grant / Deny (x402: Approve + start a $X session instead of the grant); only that chat is accepted, and approve buttons are bound to the request they were sent for |
 | `LEEWAY_APPROVAL_WEBHOOK` / `LEEWAY_APPROVAL_WEBHOOK_SECRET` | (empty) | POST every approval request (and radar alerts) as JSON to your own integration; it only notifies (no links, no secrets). With a secret: `X-Leeway-Signature` (body HMAC, as before) plus `X-Leeway-Timestamp`, `X-Leeway-Event-Id` and `X-Leeway-Signature-256: t=<ts>,v1=<HMAC(ts.body)>`. https and a public host only (SSRF guard). Env only |
-| `LEEWAY_SLACK_WEBHOOK_URL`, or `LEEWAY_SLACK_BOT_TOKEN` + `LEEWAY_SLACK_CHANNEL` | (empty) | Slack approvals (incoming webhook or `chat.postMessage`), decided with decision links (unreleased). Env only |
-| `LEEWAY_DISCORD_WEBHOOK_URL` | (empty) | Discord approvals (channel webhook, mentions and embeds off), decided with decision links (unreleased). Env only |
-| `LEEWAY_SMTP_HOST` / `_PORT` / `_SECURITY` / `_USER` / `_PASS`, `LEEWAY_EMAIL_FROM` / `LEEWAY_EMAIL_TO` | (empty) / `587` / `starttls` | Email approvals over SMTP (built in) with decision links (unreleased). `starttls` is enforced when chosen; a login is never sent without TLS to a remote host. Env only |
+| `LEEWAY_SLACK_WEBHOOK_URL`, or `LEEWAY_SLACK_BOT_TOKEN` + `LEEWAY_SLACK_CHANNEL` | (empty) | Slack approvals (incoming webhook or `chat.postMessage`), decided with decision links (since 0.9). Env only |
+| `LEEWAY_DISCORD_WEBHOOK_URL` | (empty) | Discord approvals (channel webhook, mentions and embeds off), decided with decision links (since 0.9). Env only |
+| `LEEWAY_SMTP_HOST` / `_PORT` / `_SECURITY` / `_USER` / `_PASS`, `LEEWAY_EMAIL_FROM` / `LEEWAY_EMAIL_TO` | (empty) / `587` / `starttls` | Email approvals over SMTP (built in) with decision links (since 0.9). `starttls` is enforced when chosen; a login is never sent without TLS to a remote host. Env only |
 | `LEEWAY_DECISION_BASE_URL` / `LEEWAY_DECISION_SECRET_FILE` | (empty) / `~/.leeway-mcp/decision-link.key` | Where decision links point, and the secret that signs them (`leeway-mcp decision-secret init`, keep it out of the agent's reach). Env only |
 | `LEEWAY_DECISION_PORT` / `LEEWAY_DECISION_HOST` / `LEEWAY_DECISION_LINK_TTL_MIN` | (empty) / `127.0.0.1` / `15` | Serve `/decide` from the stdio server (or run `leeway-mcp decisions`); link lifetime, at most 60, a config file can only lower it |
 | `LEEWAY_WEBHOOK_ALLOW_LOOPBACK` | off | Allow webhook URLs on this machine (and plain http to them): tests and local relays only. Env only |
@@ -508,7 +508,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_EQ_PARITY_BAND_PCT` | `0.5` | Parity Guard band |
 | `LEEWAY_EQ_MAX_TRADE_USD` / `LEEWAY_EQ_MAX_POSITION_USD` / `LEEWAY_EQ_MARKET_HOURS_ONLY` | `100` / `500` / `true` | Equity guardrails |
 | `LEEWAY_EQ_FEED_MAX_AGE_S` | feed heartbeat (86400) | Robinhood Chain tokens: max Chainlink feed age; can only tighten the heartbeat |
-| `LEEWAY_ONCHAIN_LIMITS` | `off` | `spend-permissions`: on-chain limits (0.8, unreleased; adds `onchain_limits` to every profile and `revoke_onchain_permission` to `payments` / `full`); see [docs/ONCHAIN_LIMITS.md](docs/ONCHAIN_LIMITS.md). The on-chain limit settings are read from the client config env only: an untrusted config file can only set `LEEWAY_SP_FALLBACK=block` or a lower `LEEWAY_SP_DAYS` |
+| `LEEWAY_ONCHAIN_LIMITS` | `off` | `spend-permissions`: on-chain limits (0.8, opt-in, end-to-end test pending; adds `onchain_limits` to every profile and `revoke_onchain_permission` to `payments` / `full`); see [docs/ONCHAIN_LIMITS.md](docs/ONCHAIN_LIMITS.md). The on-chain limit settings are read from the client config env only: an untrusted config file can only set `LEEWAY_SP_FALLBACK=block` or a lower `LEEWAY_SP_DAYS` |
 | `LEEWAY_SP_ACCOUNT` / `LEEWAY_SP_CHAIN` / `LEEWAY_SP_PERIOD` / `LEEWAY_SP_DAYS` / `LEEWAY_SP_RENEW_HOURS` / `LEEWAY_SP_FALLBACK` | (empty) / `base-sepolia` / `86400` / `7` / `48` / `approval` | On-chain limits: your smart wallet, chain, period, term, renewal reminder, and what happens to spends the permission does not cover (`approval` or `block`) |
 | `LEEWAY_SP_PERMIT_URL` / `LEEWAY_SP_RPC` / `LEEWAY_SP_FILE` | `https://leeway.icu/permit.html` / public node / `~/.leeway-mcp/spend-permission.json` | Signing page, RPC for permission reads, permission store |
 | `LEEWAY_SP_ALLOW_EOA` | (empty) | On-chain limits need `LEEWAY_ACCOUNT=smart` (atomic pull + payment); `1` allows EOA mode (two transactions, not atomic) |
@@ -532,7 +532,7 @@ The same simulation engine, in front of your own wallet. It intercepts `eth_send
 ## Security
 
 - **Report a vulnerability privately:** [SECURITY.md](SECURITY.md) (GitHub private vulnerability reporting or security@leeway.icu). Please do not open public issues for security problems. Valid reports are eligible for [Break Leeway](https://leeway.icu/break-leeway.html), our bug bounty.
-- **What Leeway protects, how, and its known limits:** [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). By default the limits are enforced by the server; 0.8 (unreleased, opt-in) adds an on-chain daily cap through Coinbase Spend Permissions, with the residual risk described in L1.
+- **What Leeway protects, how, and its known limits:** [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). By default the limits are enforced by the server; 0.8 (opt-in, end-to-end test pending) adds an on-chain daily cap through Coinbase Spend Permissions, with the residual risk described in L1.
 - **Supply chain:** actions pinned by commit SHA, Dependabot and [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/Leeway-mcp/Leeway-mcp). From the release after 0.7.0, `leeway-mcp` is published to npm from CI with [provenance](https://docs.npmjs.com/generating-provenance-statements), and each GitHub Release carries a CycloneDX SBOM.
 - The team never asks for seed phrases or private keys and never DMs first.
 
