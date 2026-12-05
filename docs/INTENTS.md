@@ -30,6 +30,7 @@ Three tools. `propose_intent` is in the `payments` and `full` profiles. `list_in
 | `max_slippage_bps` | swap | highest slippage allowed (required, 1 to 300) |
 | `counterparties` | transfer, x402 | `transfer`: recipient addresses; `x402`: exact merchant hosts (`api.example.com`, `api.example.com:8443`), never wildcards |
 | `schemes` | x402 | the x402 schemes covered: `exact` (default) and/or `upto`. An `upto` payment is charged its authorised maximum against the mandate |
+| `protocols` | x402 | MPP preview ([MPP.md](MPP.md), argument shown only with `LEEWAY_MPP=preview`): the wire protocols covered, `x402` and/or `mpp`. Without it a mandate covers both: an MPP `charge` to one of its merchants is an EIP-3009 authorization for the exact price, bounded like an x402 `exact` payment |
 | `contract`, `methods` | contract-call | the contract and the 4-byte selectors that may be called (required) |
 | `allowances` | contract-call | exact allowance pins `{token, spender, amount_atomic}`. Without a pin, no allowance is covered. Unlimited amounts are refused |
 | `max_total_usd` | all | budget for the whole mandate. At most `LEEWAY_INTENT_MAX_USD` (default: the daily limit) and never above the hard cap |

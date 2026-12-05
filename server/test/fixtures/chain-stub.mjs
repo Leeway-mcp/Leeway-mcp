@@ -183,6 +183,10 @@ function ethCall(c) {
   if (sel === '0x54fd4d50') return viem.encodeAbiParameters([{ type: 'string' }], [TOKEN_VERSION()]);
   if (sel === '0xdd62ed3e') return word(ALLOWANCE());
   if (sel === '0x7ecebe00') return word(7); // EIP-2612 nonces(owner)
+  // EIP-3009 (MPP): authorizationState(authorizer, nonce) is "used" for the nonces listed in STUB_AUTH_USED (comma separated,
+  // or "all"); a static transferWithAuthorization(v,r,s) reverts with STUB_AUTH_REVERT=1 (nothing can settle, nothing is sent)
+  if (sel === '0xe94a0102') { const used = (process.env.STUB_AUTH_USED || '').toLowerCase(); return word(used === 'all' || used.split(',').includes('0x' + d.slice(74, 138)) ? 1 : 0); }
+  if (sel === '0xe3ee160e') { if (process.env.STUB_AUTH_REVERT === '1') throw { code: 3, message: 'execution reverted: FiatTokenV2: authorization is used or canceled' }; return '0x'; }
   if (sel === '0x18160ddd') return word(10n ** 24n);
   if (sel === '0x70a08231') return word(10n ** 24n);
   // operator state (isApprovedForAll, isOperatorFor): set only with STUB_OPERATOR=1; ERC-165: only the NFT is an ERC-721

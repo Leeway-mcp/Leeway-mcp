@@ -95,6 +95,7 @@ string is a one-entry list. Empty lists are refused (they would never match).
 | `method` | The 4-byte selector called, given as a selector or a function signature (stored as the selector) | `["0xa9059cbb", "approve(address,uint256)"]` |
 | `usd` | USD value, `min` and / or `max`, both inclusive | `{ "min": 100.01 }` |
 | `slippage_bps` | Swap slippage in basis points, `min` and / or `max` | `{ "min": 101 }` |
+| `protocol` | The wire protocol of an `x402` payment: `x402` (the x402 header or body) or `mpp` (an MPP `WWW-Authenticate: Payment` challenge, preview, see [MPP.md](MPP.md)). Applies to `action: x402` only; an x402-type action that does not state it fails closed against a `deny` or `needs_approval` rule | `["mpp"]` |
 | `utc_hours` | UTC hour of the action, `from` (inclusive, 0-23) to `to` (exclusive, 1-24); wraps past midnight | `{ "from": 22, "to": 7 }` |
 | `days` | UTC weekday | `["sat", "sun"]` |
 

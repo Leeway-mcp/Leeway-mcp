@@ -2,6 +2,10 @@
 
 ## Server
 
+### Unreleased
+- **MPP (Machine Payments Protocol) preview, off by default.** `LEEWAY_MPP=preview` lets `x402_quote` and `x402_pay` read `WWW-Authenticate: Payment` challenges and pay an MPP `charge` (methods `usdc` and `evm`, EIP-3009 authorization on the pinned Circle USDC networks, nonce derived from the challenge as the drafts specify) through the same gate as x402: limits, budget sessions, spend grants, intent mandates, the policy file, approvals ("MPP charge" cards), the ledger (`tool: mpp`), spend radar. A 402 offering x402 and MPP is paid over x402 first and never twice; `x402_pay` gains `protocol: auto | x402 | mpp` and `propose_intent` a `protocols` field (both only with the flag on; `tools/list` is byte-identical with it off). Refused: `session` and `subscription` intents, Tempo and Stripe methods, every unknown field, challenges without `expires`, non-canonical requests. Settlement is proven by Leeway's own chain read; receipts are information. Policy files gain a `protocol` condition on `action: x402` rules. The flag is env-only; `config.env` can only turn it off. Threat model rows S28 to S34; docs/MPP.md; `test/mpp.js` in `npm test`. Design: docs/design/mpp.md, docs/design/payment-protocols-side-by-side.md
+- x402 quote rows, `settles` and `x402_pay` results carry `protocol: "x402"`; ledger actions of x402 payments carry `protocol: "x402"` (policy-file rules on `protocol` never fail closed on them)
+
 ### 0.9.1
 Fixes for every known issue listed in 0.9.0, plus hardening from further red-team and hands-on review rounds; upgrade recommended for everyone on 0.9.0, especially if you use the Safe signers, the Firewall or Leeway Verified.
 

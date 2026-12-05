@@ -53,6 +53,8 @@ const X402_USDC = Object.fromEntries(Object.entries(X402_PINS).map(([c, p]) => [
 // x402 schemes a mandate may name: exact (one EIP-3009 authorization for the price) and upto (Permit2, charged at the
 // maximum). A mandate covers only the schemes it names; without any, exact only.
 export const X402_SCHEMES = ['exact', 'upto'];
+// wire protocols an x402 mandate may name (MPP preview, docs/MPP.md): without any, it covers both
+export const X402_PROTOCOLS = ['x402', 'mpp'];
 const MAX_PENDING = 10, MAX_LIST = 20, MAX_TX = 1000, MAX_UNLIMITED = 2n ** 255n;
 // a pending request expires like an approval request (LEEWAY_APPROVAL_TTL_MIN, validated in approvals.js)
 const ttlMin = () => readNumEnv('LEEWAY_APPROVAL_TTL_MIN', 15, { min: 0, max: 1440, minExclusive: true, failClosed: 0 }).value;
@@ -139,7 +141,7 @@ export function canonScope(input = {}) {
   const must = (cond, msg) => { if (!cond) throw new Error(msg); };
   const forbid = (names) => { for (const n of names) must(none(input[n]), `${n} does not apply to ${action} mandates`); };
   const list = (v, name, max) => { must(Array.isArray(v) && v.length >= 1 && v.length <= max, `${name} must list 1 to ${max} entries`); return v; };
-  if (action !== 'x402') forbid(['schemes']);
+  if (action !== 'x402') forbid(['schemes', 'protocols']);
   if (action === 'swap') {
     forbid(['counterparties', 'contract', 'methods', 'allowances']);
     scope.assets = set(list(input.assets, 'assets (the tokens that may be sold)', 10).map((a) => asset(chain, a)));
@@ -158,6 +160,13 @@ export function canonScope(input = {}) {
     const schemes = none(input.schemes) ? ['exact'] : list(input.schemes, 'schemes', 2).map((x) => String(x).trim().toLowerCase());
     for (const x of schemes) must(X402_SCHEMES.includes(x), `x402 schemes must be exact or upto ("${x}")`);
     scope.schemes = set(schemes);
+    // protocols (MPP preview): the wire protocols the mandate covers. Absent: both (an x402 mandate for a host covers an MPP
+    // charge to the same host, bounded identically); named: only those. Not stored when absent, so older mandates keep their hash
+    if (!none(input.protocols)) {
+      const protocols = list(input.protocols, 'protocols', 2).map((x) => String(x).trim().toLowerCase());
+      for (const x of protocols) must(X402_PROTOCOLS.includes(x), `x402 protocols must be x402 or mpp ("${x}")`);
+      scope.protocols = set(protocols);
+    }
     scope.counterparties = set(list(input.counterparties, 'counterparties (merchant hosts)', 20).map((x) => {
       must(!String(x).trim().startsWith('*'), `x402 mandates name exact merchant hosts, not wildcards ("${x}")`);
       const h = normSessionMerchant(x);
@@ -225,6 +234,7 @@ const pubScope = (s) => ({
   ...(s.allowances && { allowances: s.allowances.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })) }),
   ...(s.maxSlippageBps != null && { max_slippage_bps: s.maxSlippageBps }),
   ...(s.schemes && { schemes: s.schemes }),
+  ...(s.protocols && { protocols: s.protocols }),
   max_total_usd: s.maxTotalUsd, max_per_tx_usd: s.maxPerTxUsd, hours: s.hours, max_transactions: s.maxTx, purpose: s.purpose,
   ...(s.agent && { agent: s.agent }),
 });
@@ -319,7 +329,7 @@ export function decideIntent(id, decision, by = 'owner', { signer = null, tag = 
     }
     if (decision === 'approve') {
       // the scope must still pass today's rules (limits may have been tightened since the proposal)
-      const again = canonScope({ action: i.scope.action, chain: i.scope.chain, assets: i.scope.assets, buy_assets: i.scope.buyAssets, counterparties: i.scope.counterparties, contract: i.scope.contract, methods: i.scope.methods, allowances: i.scope.allowances?.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })), max_slippage_bps: i.scope.maxSlippageBps, max_total_usd: i.scope.maxTotalUsd, max_per_tx_usd: i.scope.maxPerTxUsd, hours: i.scope.hours, max_transactions: i.scope.maxTx, purpose: i.scope.purpose, agent: i.scope.agent ?? null, ...(i.scope.schemes && { schemes: i.scope.schemes }) });
+      const again = canonScope({ action: i.scope.action, chain: i.scope.chain, assets: i.scope.assets, buy_assets: i.scope.buyAssets, counterparties: i.scope.counterparties, contract: i.scope.contract, methods: i.scope.methods, allowances: i.scope.allowances?.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })), max_slippage_bps: i.scope.maxSlippageBps, max_total_usd: i.scope.maxTotalUsd, max_per_tx_usd: i.scope.maxPerTxUsd, hours: i.scope.hours, max_transactions: i.scope.maxTx, purpose: i.scope.purpose, agent: i.scope.agent ?? null, ...(i.scope.schemes && { schemes: i.scope.schemes }), ...(i.scope.protocols && { protocols: i.scope.protocols }) });
       if (scopeHashOf(again) !== hash) throw new Error(`intent ${i.id} is not in canonical form: nothing was decided`);
       if (!mandateLedgerOk()) throw new Error('the ledger fails verification or went backwards: no mandate can be approved until the owner checks it');
       const validFrom = new Date(now).toISOString(), validUntil = new Date(now + i.scope.hours * HOUR_MS).toISOString();
@@ -381,6 +391,9 @@ export function scopeMismatch(s, fact) {
     if (lc(fact.asset) !== s.assets[0]) return 'the payment asset is not USDC';
     const schemes = s.schemes ?? ['exact'];
     if (!schemes.includes(String(fact.scheme ?? 'exact'))) return `scheme ${fact.scheme} is not one the mandate names (${schemes.join(', ')})`;
+    // an MPP charge is an EIP-3009 authorization for the exact price (the shape of x402 exact); covered unless the mandate names protocols
+    const protocol = String(fact.protocol ?? 'x402');
+    if (s.protocols && !s.protocols.includes(protocol)) return `protocol ${protocol} is not one the mandate names (${s.protocols.join(', ')})`;
     return null;
   }
   if (fact.action !== 'tx') return `this is not a transaction (${fact.action})`;

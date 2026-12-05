@@ -19,7 +19,8 @@ import { CHAINS, X402_USDC } from './data.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, knownToken } from './contracts.js';
 import { coverByMandate, txFact } from './intents.js';
 import { randomBytes } from 'node:crypto';
-import { isAddress, getAddress } from 'viem';
+import { isAddress, getAddress, parseSignature, encodeFunctionData } from 'viem';
+import { mppOn, MPP_DISABLED, MAX_CHALLENGES, readPaymentChallenges, checkChallenge, nonceFor, credentialFor, credentialHeader, readReceipt, problemTypeOf } from './mpp.js';
 
 const lc = (s) => String(s).toLowerCase();
 
@@ -673,7 +674,39 @@ function noOptionReason(req, version) {
 
 // What the policy file matches on for an x402 payment: type, chain (CAIP-2 or legacy name) and the asset (symbol and
 // pinned address), on every network x402_pay settles on
-const x402Action = (o) => ({ type: 'x402', chain: x402Chain(o.network), assets: ['usdc', lc(o.asset)] });
+// `protocol` names the wire protocol that carried the challenge (x402 | mpp), so a rule can say "no MPP yet"
+const x402Action = (o) => ({ type: 'x402', chain: x402Chain(o.network), assets: ['usdc', lc(o.asset)], protocol: 'x402' });
+
+/* ---------------- MPP challenges (docs/design/mpp.md) ---------------- */
+// The MPP challenges of a 402 (WWW-Authenticate: Payment lines), each checked (mpp.js checkChallenge). More than
+// MAX_CHALLENGES: every one refused (a merchant cannot make the client pick among hundreds). `mppProblem` is the reason
+// a checked challenge still cannot be paid now: the flag, else its own problem. Only a payable challenge is priced.
+const NO_MPP_HEADER = 'MPP is supported for method "usdc" or "evm" (EIP-3009 authorization), intent "charge", Circle USDC at its pinned address, with expires';
+function mppOptions(res, now = Date.now()) {
+  const cs = readPaymentChallenges(res);
+  if (!cs.length) return [];
+  const tooMany = cs.length > MAX_CHALLENGES ? `the 402 carries ${cs.length} Payment challenges (at most ${MAX_CHALLENGES} are read): every one is refused` : null;
+  return cs.map((c) => { const f = checkChallenge(c, { now }); return { c, f: tooMany ? { ok: false, problem: tooMany, priceable: f.ok || f.priceable } : f }; });
+}
+const mppProblem = (o) => (!o.f.ok ? o.f.problem : mppOn() ? null : MPP_DISABLED);
+const mppPayable = (o) => o.f.ok && mppOn();
+const mppAction = (f) => ({ type: 'x402', chain: f.chain, assets: ['usdc', lc(f.currency)], protocol: 'mpp' });
+// what the quote shows for an MPP challenge; `description` is display only and never trusted for anything else
+function mppRow(o) {
+  const { c, f } = o;
+  const p = c.params;
+  const problem = mppProblem(o);
+  const req = f.ok ? f.request : (() => { try { return JSON.parse(Buffer.from(p.request ?? '', 'base64url').toString('utf8')); } catch { return null; } })();
+  const amount = typeof req?.amount === 'string' && /^[1-9]\d*$/.test(req.amount) ? req.amount : null;
+  const chainId = f.ok ? f.chainId : (req?.methodDetails?.evm?.chainId ?? req?.methodDetails?.chainId ?? null);
+  return {
+    protocol: 'mpp', method: p.method ?? null, intent: p.intent ?? null, realm: typeof p.realm === 'string' ? p.realm.slice(0, 200) : null, challenge_id: typeof p.id === 'string' ? p.id.slice(0, 512) : null,
+    network: Number.isInteger(chainId) ? `eip155:${chainId}` : null, chain: f.ok ? f.chain : null, asset: typeof req?.currency === 'string' ? req.currency : null, pay_to: typeof req?.recipient === 'string' ? req.recipient : null,
+    amount_atomic: amount, amount_usd: f.ok && !problem ? f.usd : null, expires: p.expires ?? null, payable: !problem, ...(problem && { problem }),
+    description: typeof p.description === 'string' ? p.description.slice(0, 500) : typeof req?.description === 'string' ? req.description.slice(0, 500) : undefined,
+  };
+}
+const NO_REQUIREMENTS = 'the 402 response carried no readable payment requirements (neither a PAYMENT-REQUIRED header, a JSON body with accepts, nor a WWW-Authenticate: Payment challenge)';
 /** x402_quote: request a URL and, if it answers 402, list its payment options and the policy decision. Never pays. */
 export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
   const res = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(12000) });
@@ -681,46 +714,65 @@ export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
   if (moved) return { url, status: 'blocked', http_status: res.status, paywalled: false, reason: moved, error: moved };
   if (res.status !== 402) return { url, status: res.status, paywalled: false };
   const req = await readPaymentRequired(res);
-  if (!req) return { url, status: 402, paywalled: true, x402_version: null, options: [], policy: null, error: 'the 402 response carried no readable payment requirements (neither a PAYMENT-REQUIRED header nor a JSON body with accepts)' };
-  const version = req.x402Version === 2 ? 2 : 1;
-  const options = req.accepts.filter((a) => a && typeof a === 'object').map((a) => {
+  const mpp = mppOptions(res);
+  if (!req && !mpp.length) return { url, status: 402, paywalled: true, x402_version: null, options: [], policy: null, error: NO_REQUIREMENTS };
+  const version = req?.x402Version === 2 ? 2 : 1;
+  const accepts = req?.accepts?.filter((a) => a && typeof a === 'object') ?? [];
+  const options = accepts.map((a) => {
     const raw = atomicAmount(a);
     const atomic = /^\d+$/.test(String(raw ?? '')) ? String(raw) : null;
     // only an option x402_pay can settle (pinned USDC on a supported network, no problem) is priced; others are listed unpriced
     const problem = settleable(a) ? optionProblem(a, version) : a.scheme === 'batch-settlement' ? BATCH_REFUSAL : null;
     const priced = settleable(a) && !problem;
     return {
-      scheme: a.scheme, network: a.network, chain: x402Chain(a.network), asset: a.asset, pay_to: a.payTo, amount_atomic: atomic, amount_usd: priced ? usdOf(a) : null,
+      protocol: 'x402', scheme: a.scheme, network: a.network, chain: x402Chain(a.network), asset: a.asset, pay_to: a.payTo, amount_atomic: atomic, amount_usd: priced ? usdOf(a) : null,
       ...(a.scheme === 'upto' && { amount_is: 'maximum', charged_usd: priced ? usdOf(a) : null }),
       payable: priced, ...(problem && { problem }), description: a.description ?? req.resource?.description,
     };
   });
+  for (const o of mpp) options.push(mppRow(o));
   // the option x402_pay would settle (the first supported one, not the cheapest), with its pay-to as a party, so
   // the verdict matches what pay decides (denylist included), except for the pay-to's reputation, which only pay
-  // reads. upto: decided and charged at the maximum, exactly like pay.
-  const settle = req.accepts.find(supportedOption(version));
+  // reads. upto: decided and charged at the maximum, exactly like pay. Protocol order: x402 first, then MPP (Q2).
+  const settle = accepts.find(supportedOption(version));
+  const settleMpp = settle ? null : mpp.find(mppPayable)?.f ?? null;
   const merchant = normCounterparty(new URL(url).host);
-  const decision = settle ? ctx.evaluate({ valueUsd: usdOf(settle), merchant, parties: [settle.payTo], x402: true, x402Host: sessionHostOf(url) || '', action: x402Action(settle) }) : null;
+  const decision = settle ? ctx.evaluate({ valueUsd: usdOf(settle), merchant, parties: [settle.payTo], x402: true, x402Host: sessionHostOf(url) || '', action: x402Action(settle) })
+    : settleMpp ? ctx.evaluate({ valueUsd: settleMpp.usd, merchant, parties: [settleMpp.recipient], x402: true, x402Host: sessionHostOf(url) || '', action: mppAction(settleMpp) }) : null;
+  const reasons = [...new Set([...(req && !settle && accepts.length ? [noOptionReason(req, version)] : []), ...(!settle && !settleMpp ? mpp.map((o) => `mpp ${o.c.params.method ?? '?'}/${o.c.params.intent ?? '?'}: ${mppProblem(o)}`) : [])])];
   return {
-    url, status: 402, paywalled: true, x402_version: req.x402Version, options,
-    ...(settle && { settles: { scheme: settle.scheme, network: settle.network, chain: x402Chain(settle.network), pay_to: settle.payTo, amount_usd: usdOf(settle), charged_usd: usdOf(settle), ...(settle.scheme === 'upto' && { note: 'upto: the merchant may settle less, but limits, sessions, grants and the ledger are charged the full maximum' }) } }),
-    ...(!settle && options.length && { reason: noOptionReason(req, version) }),
+    url, status: 402, paywalled: true, x402_version: req?.x402Version ?? null, options,
+    ...(settle && { settles: { protocol: 'x402', scheme: settle.scheme, network: settle.network, chain: x402Chain(settle.network), pay_to: settle.payTo, amount_usd: usdOf(settle), charged_usd: usdOf(settle), ...(settle.scheme === 'upto' && { note: 'upto: the merchant may settle less, but limits, sessions, grants and the ledger are charged the full maximum' }) } }),
+    ...(settleMpp && { settles: { protocol: 'mpp', method: settleMpp.method, intent: 'charge', challenge_id: settleMpp.id, network: `eip155:${settleMpp.chainId}`, chain: settleMpp.chain, pay_to: settleMpp.recipient, amount_usd: settleMpp.usd, charged_usd: settleMpp.usd, note: 'MPP preview (LEEWAY_MPP=preview): paid with an EIP-3009 authorization bound to this challenge, like x402 exact' } }),
+    ...(!settle && !settleMpp && options.length && { reason: reasons.join('; ') }),
     policy: decision,
     ...(decision && { policy_note: 'decided for the option x402_pay settles, without the pay-to reputation check that x402_pay runs before paying' }),
   };
 }
 
-/** x402_pay: fetch a paywalled URL, pay it in USDC if policy allows, return the content. */
-export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch }) {
+/**
+ * x402_pay: fetch a paywalled URL, pay it in USDC if policy allows, return the content. `protocol` (auto | x402 | mpp):
+ * which challenge of a dual-protocol 402 to pay; auto takes x402 first, then MPP, and never retries with the other
+ * protocol in the same call (THREAT_MODEL S29).
+ */
+export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto', fetchImpl = fetch }) {
+  if (!['auto', 'x402', 'mpp'].includes(protocol)) return { status: 'blocked', reason: `protocol must be auto, x402 or mpp (got "${protocol}")` };
   const first = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
   const moved = redirectProblem(url, first);
   if (moved) return { status: 'blocked', reason: moved };
   if (first.status !== 402) return { status: 'free', http_status: first.status, body: (await first.text()).slice(0, 4000) };
   const req = await readPaymentRequired(first);
-  if (!req?.accepts?.length) return { status: 'blocked', reason: '402 response had no payment requirements' };
-  const version = req.x402Version === 2 ? 2 : 1;
-  const option = req.accepts.find(supportedOption(version));
-  if (!option) return { status: 'blocked', reason: noOptionReason(req, version) };
+  const mpp = protocol === 'x402' ? [] : mppOptions(first);
+  if (!req?.accepts?.length && !mpp.length) return { status: 'blocked', reason: protocol === 'x402' && readPaymentChallenges(first).length ? 'the 402 offers MPP challenges only and protocol "x402" was asked' : '402 response had no payment requirements' };
+  const version = req?.x402Version === 2 ? 2 : 1;
+  const option = protocol === 'mpp' ? null : req?.accepts?.find(supportedOption(version)) ?? null;
+  if (!option) {
+    // no payable x402 option: the first payable MPP challenge, else every reason (one protocol per call, x402 first)
+    const m = mpp.find(mppPayable);
+    if (m) return payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challenge: m.c, f: m.f });
+    const reasons = [...new Set([...(req?.accepts?.length && protocol !== 'mpp' ? [noOptionReason(req, version)] : []), ...mpp.map((o) => `mpp ${o.c.params.method ?? '?'}/${o.c.params.intent ?? '?'}: ${mppProblem(o)}`)])];
+    return { status: 'blocked', reason: reasons.join('; ') || (protocol === 'mpp' ? `the 402 offers no MPP challenge (${NO_MPP_HEADER})` : '402 response had no payment requirements') };
+  }
   const upto = option.scheme === 'upto';
   const chain = x402Chain(option.network);
   const pin = X402_USDC[chain];
@@ -869,7 +921,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   // answers. So the spend is recorded whether or not the response looks paid: a merchant that answers "failed" and
   // settles anyway cannot make payments invisible to the limits. upto: always recorded at the authorised maximum.
   const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : ''}${merchant} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, ...funding, policy: pol, meta: x402Meta });
-  const common = { scheme: option.scheme, amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...view, ...(pull && { pull }) };
+  const common = { protocol: 'x402', scheme: option.scheme, amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...view, ...(pull && { pull }) };
   let paid;
   // the paid request never follows a redirect: the signed authorization goes to the evaluated host only
   const redirectedPaid = (why) => {
@@ -898,6 +950,139 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
     status: ok ? 'paid' : 'payment_failed', http_status: paid.status, ...common, ...(reported ?? {}),
     receipt, content_type: paid.headers.get('content-type'), body: (await paid.text()).slice(0, 4000),
   };
+}
+// EIP-3009 reads for the MPP pre-check and the settlement proof: authorizationState(authorizer, nonce) is true once the
+// authorization was executed (or cancelled), transferWithAuthorization(v, r, s) is what the merchant will submit
+const EIP3009_ABI = [
+  { type: 'function', name: 'authorizationState', stateMutability: 'view', inputs: [{ type: 'address' }, { type: 'bytes32' }], outputs: [{ type: 'bool' }] },
+  { type: 'function', name: 'balanceOf', stateMutability: 'view', inputs: [{ type: 'address' }], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'transferWithAuthorization', stateMutability: 'nonpayable', inputs: [{ type: 'address' }, { type: 'address' }, { type: 'uint256' }, { type: 'uint256' }, { type: 'uint256' }, { type: 'bytes32' }, { type: 'uint8' }, { type: 'bytes32' }, { type: 'bytes32' }], outputs: [] },
+];
+const TRANSFER_AUTH_TYPES = { TransferWithAuthorization: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' }] };
+const safeText = (s, n) => String(s ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, n);
+/**
+ * MPP `charge` (methods usdc / evm, EIP-3009 authorization on the pinned Circle USDC), preview behind LEEWAY_MPP.
+ * The same gate as payX402 exact: signer capability, pinned domain read from the chain, what leaves the wallet (the
+ * exact amount; balance and the challenge-bound nonce read before anything is signed: an already settled challenge is
+ * refused), pay-to reputation, policy with budget sessions, grants and mandates (an x402 mandate covers an MPP charge
+ * to the same host unless it names protocols), the policy file (`protocol: mpp`), approval bound to the challenge, one
+ * signature with the challenge-derived nonce, a static call of the authorization before it leaves the process, the
+ * ledger entry tagged `tool: mpp`. The receipt is information; settlement is read from the chain (authorizationState).
+ */
+export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl = fetch, challenge, f }) {
+  if (!mppOn()) return { status: 'blocked', reason: MPP_DISABLED };
+  const { chain, pin, atomic, usd, recipient, method } = f;
+  const signer = signerFor(ctx);
+  if (signer.capabilities.proposes || signer.capabilities.transfersOnly) return { status: 'blocked', reason: `MPP charges are not available with LEEWAY_SIGNER=${signer.name}: a Safe cannot sign the payment authorization (EIP-3009) without its owners. Nothing was signed`, signer: signer.name };
+  assertSignerReady(signer, chain);
+  if (!signer.capabilities.mpp) return { status: 'blocked', reason: `the ${signer.name} signer cannot sign MPP charges (capability mpp)`, signer: signer.name };
+  assertAgentChain(ctx, chain);
+  const account = await payerFor(signer, chain);
+  const client = publicClient(chain);
+  const asset = getAddress(pin.address);
+  const [name, ver, decimals] = await Promise.all(ERC20_META.map((x) => client.readContract({ address: asset, abi: ERC20_META, functionName: x.name })));
+  if (name !== pin.name || String(ver) !== pin.version || Number(decimals) !== pin.decimals) return { status: 'blocked', reason: `USDC on ${chain} reports domain "${name}" version "${ver}" with ${decimals} decimals, not the pinned "${pin.name}" version "${pin.version}" with ${pin.decimals}: refused, nothing signed` };
+  const merchant = normCounterparty(new URL(url).host);
+  if (/^0x[0-9a-f]{40}$/.test(merchant)) return { status: 'blocked', reason: 'merchant host looks like an address: MPP merchants are identified by their domain' };
+  if (maxUsd != null && usd > maxUsd) return { status: 'blocked', reason: `price $${usd} is above max_usd $${maxUsd}` };
+  // what will leave the wallet: exactly `atomic` of the pinned USDC, once. The nonce is derived from the challenge, so a
+  // challenge the token already consumed cannot be paid again (replay refused before the policy, nothing signed), and a
+  // balance below the price would revert on settlement (the merchant would keep an authorization it cannot use).
+  const nonce = nonceFor(f);
+  const [used, balance] = await Promise.all([
+    client.readContract({ address: asset, abi: EIP3009_ABI, functionName: 'authorizationState', args: [account.address, nonce] }),
+    client.readContract({ address: asset, abi: EIP3009_ABI, functionName: 'balanceOf', args: [account.address] }),
+  ]);
+  if (used) return { status: 'blocked', reason: `challenge ${safeText(f.id, 64)} was already settled on ${chain} (its EIP-3009 nonce is used): a second payment of the same challenge is impossible; call x402_quote again for a fresh challenge. Nothing was signed`, protocol: 'mpp' };
+  if (balance < atomic) return { status: 'blocked', reason: `the payer ${account.address} holds ${Number(balance) / 10 ** pin.decimals} USDC on ${chain}, less than the $${usd} charge: the authorization would revert, nothing signed`, protocol: 'mpp' };
+  let flags = [], reputationUnavailable = false;
+  try {
+    const r = await ctx.addressSecurity(recipient);
+    if (!r || typeof r !== 'object' || r.unavailable) reputationUnavailable = true;
+    else flags = Object.entries(r).filter(([k, v]) => v === '1' && k !== 'contract_address').map(([k]) => k.replace(/_/g, ' '));
+  } catch { reputationUnavailable = true; }
+  const x402Host = sessionHostOf(url);
+  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [recipient], x402: true, x402Host: x402Host || '', action: mppAction(f) });
+  const meta = { tool: 'mpp', chain, asset: 'USDC', urlKey: urlKeyOf(url), method, challengeId: f.id, ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  if (policy.decision === 'deny') { denied(policy, meta, usd); return { status: 'blocked', reason: 'policy denied', policy, protocol: 'mpp', ...(flags.length && { pay_to_flags: flags }) }; }
+  // the approval is bound to the protocol, method and intent as well as the URL, recipient, asset, amount and network: an
+  // approval for an x402 option never pays an MPP challenge and the reverse. Not to the challenge id: a merchant issues a
+  // fresh challenge (new id, new expires) for the retry that carries the approval, and what the owner approved is the
+  // economic content, which the fresh challenge must repeat exactly
+  const params = { kind: 'x402', url, payTo: lc(recipient), asset: lc(f.currency), amount: atomic.toString(), network: chain, protocol: 'mpp', method, intent: 'charge' };
+  // on-chain limits (0.8): an MPP charge is not funded by the on-chain permission in the preview; with the flag on it
+  // goes to the owner like any spend the permission does not cover
+  const ol = await onchain(ctx);
+  let pol = policy;
+  if (ol && pol.decision !== 'deny') {
+    const { grant, session, coveredReasons, ...rest } = pol;
+    pol = { ...rest, decision: 'needs_approval', reasons: [...(pol.decision === 'allow' ? coveredReasons ?? [] : pol.reasons), 'on-chain limits: an MPP charge is not funded by the on-chain permission (preview); if you approve, the agent pays from its own wallet'] };
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const expiresSec = Math.floor(f.expiresMs / 1000);
+  const validUntil = String(Math.min(now + 300, expiresSec));
+  const capped = expiresSec > now + 300;
+  const g = await gate({
+    kind: 'x402', params, summary: `MPP charge: pay $${usd} USDC to ${merchant} for ${url}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
+    details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: [], warnings: [`MPP preview: ${method} charge, challenge ${safeText(f.id, 40)}, realm ${safeText(f.realm, 60)}`], risk: `MPP ${method} charge on ${chain}, recipient ${recipient} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}` },
+    grantable: false, sessionHost: x402Host, meta, agent: ctx.agent,
+    intent: ol ? null : { action: 'x402', chain, host: x402Host, asset: lc(f.currency), protocol: 'mpp', valueUsd: usd, reputationUnavailable },
+  });
+  if (!g.ok) return { ...g.out, protocol: 'mpp' };
+  let headers, cred;
+  try {
+    const authorization = { from: account.address, to: recipient, value: atomic.toString(), validAfter: String(now - 30), validBefore: validUntil, nonce };
+    const signature = await account.signTypedData({
+      domain: { name: pin.name, version: pin.version, chainId: CHAINS[chain].id, verifyingContract: asset }, types: TRANSFER_AUTH_TYPES, primaryType: 'TransferWithAuthorization',
+      message: { ...authorization, value: atomic, validAfter: BigInt(authorization.validAfter), validBefore: BigInt(authorization.validBefore) },
+    });
+    // the authorization as the merchant will submit it, run as a static call before it leaves this process: a revert
+    // (nonce consumed meanwhile, balance moved, domain mismatch) means nothing can settle, so nothing is sent
+    const { v, r, s } = parseSignature(signature);
+    try {
+      await client.call({ account: account.address, to: asset, data: encodeFunctionData({ abi: EIP3009_ABI, functionName: 'transferWithAuthorization', args: [account.address, recipient, atomic, BigInt(authorization.validAfter), BigInt(validUntil), nonce, Number(v ?? 27n), r, s] }) });
+    } catch (e) {
+      releaseClaim(g.claim);
+      return { status: 'blocked', reason: `the signed authorization would revert on ${chain} (${broadcastReason(e).slice(0, 200)}): nothing was sent to the merchant and the reservation was released`, protocol: 'mpp', ...(approvalId && { approval_used: true }) };
+    }
+    cred = credentialFor(challenge, f, { ...authorization, signature });
+    headers = { [f.headerName]: credentialHeader(cred) };
+  } catch (e) {
+    if (e?.broadcast === 'maybe') {
+      record({ valueUsd: usd, counterparty: merchant, memo: `mpp ${method} ${merchant} signing outcome unknown (${broadcastReason(e).slice(0, 120)}); an authorization may exist in the signer until ${validUntil}`, grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, policy: pol, meta });
+      return { status: 'failed', reason: broadcastReason(e), broadcast: 'unknown', protocol: 'mpp', note: `the signer did not return the payment authorization, but it may exist in the signer. Nothing was sent to the merchant; the payment is recorded against the limits until it would have expired`, ...(approvalId && { approval_used: true }) };
+    }
+    releaseClaim(g.claim);
+    return { status: 'failed', reason: broadcastReason(e), protocol: 'mpp', note: `the payment could not be signed; nothing was sent and the reservation was released${approvalId ? `. Approval ${approvalId} was used by this attempt: call again without approval_id to request a new approval` : ''}`, ...(approvalId && { approval_used: true }) };
+  }
+  // the signed authorization leaves this process now: whatever the merchant answers, it can settle it until validUntil
+  const realm = /^[A-Za-z0-9.:_-]{1,64}$/.test(f.realm) ? ` realm ${f.realm}` : '';
+  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `mpp ${method} ${merchant}${realm} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, policy: pol, meta });
+  const common = { protocol: 'mpp', method, intent: 'charge', challenge_id: f.id, amount_usd: usd, charged_usd: usd, network: chain, pay_to: recipient, valid_until: validUntil, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...(capped && { note: `the challenge expires at ${new Date(f.expiresMs).toISOString()}; the authorization was signed for 300 s only (validBefore ${validUntil}), Leeway never widens its window` }) };
+  const redirectedPaid = (why) => {
+    spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`);
+    return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, ...common };
+  };
+  let paid;
+  try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
+    if (/redirect/i.test(`${e?.message} ${e?.cause?.message ?? ''}`)) return redirectedPaid('merchant redirected the paid request; redirects are not followed');
+    spent(`authorization sent, no response (valid until ${validUntil})`); throw e;
+  }
+  const movedPaid = redirectProblem(url, paid);
+  if (movedPaid) return redirectedPaid(movedPaid);
+  const receipt = paid.ok ? readReceipt(paid) : null;
+  const body = (await paid.text()).slice(0, 4000);
+  // settlement is proven by Leeway's own chain read, never by the receipt (unsigned, optional, no amount in the core)
+  let settlement = 'unknown';
+  try { settlement = (await client.readContract({ address: asset, abi: EIP3009_ABI, functionName: 'authorizationState', args: [account.address, nonce] })) ? 'confirmed_onchain' : 'unconfirmed'; } catch { settlement = 'unknown'; }
+  if (paid.ok) {
+    spent(`${receipt?.reference ? `ref ${safeText(receipt.reference, 80)}` : 'no receipt'} settlement ${settlement}`);
+    return { status: 'paid', http_status: paid.status, ...common, settlement, ...(settlement !== 'confirmed_onchain' && { settlement_note: 'the merchant delivered the content; the authorization was not yet seen as executed on chain (the merchant submits it; it may land later). The spend is recorded either way' }), receipt, content_type: paid.headers.get('content-type'), body };
+  }
+  // a new 402 (fresh challenge, RFC 9457 problem) or any other error after payment: recorded, never retried here
+  const problem = problemTypeOf(body);
+  spent(`unconfirmed: HTTP ${paid.status}${problem ? ` ${safeText(problem, 80)}` : ''}, authorization valid until ${validUntil}`);
+  return { status: 'payment_failed', http_status: paid.status, reason: paid.status === 402 ? `the merchant answered 402 again after the payment${problem ? ` (${problem})` : ''}: the authorization is recorded against the limits and is not retried with another protocol or challenge in this call` : `HTTP ${paid.status} after the payment: recorded as an unconfirmed spend`, ...common, settlement, ...(problem && { problem }), content_type: paid.headers.get('content-type'), body };
 }
 /**
  * revoke_onchain_permission: the agent's kill switch, SpendPermissionManager.revokeAsSpender on the stored

@@ -31,7 +31,7 @@ export function safeAllowanceSigner(cfg, key, d) {
 
   const s = {
     name: 'safe-allowance',
-    capabilities: { sendTransaction: true, signTransaction: false, signTypedData: false, batch: 'sequential', swaps: false, x402: false, transfersOnly: true, proposes: false },
+    capabilities: { sendTransaction: true, signTransaction: false, signTypedData: false, batch: 'sequential', swaps: false, x402: false, mpp: false, transfersOnly: true, proposes: false },
     chains: [cfg.chain],
     describe: () => ({ signer: 'safe-allowance', safe, chain: cfg.chain, allowance_module: resolved.get(cfg.chain) ?? cfg.modules, delegate_key: key.name }),
     getAddress: async () => safe,

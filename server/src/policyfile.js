@@ -45,6 +45,7 @@ const APPLIES = {
   contract: ['contract_call', 'revoke'],
   method: ['contract_call', 'revoke'],
   slippage_bps: ['swap'],
+  protocol: ['x402'],
 };
 export const EFFECTS = ['allow', 'needs_approval', 'deny'];
 export const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -142,7 +143,9 @@ const ADDR_RE = /^0x[0-9a-f]{40}$/;
 const SYMBOL_RE = /^[a-z0-9][a-z0-9.$_-]{0,23}$/;
 const TOP_KEYS = ['version', 'description', 'rules'];
 const RULE_KEYS = ['name', 'description', 'when', 'effect', 'budget'];
-const WHEN_KEYS = ['chain', 'action', 'asset', 'counterparty', 'contract', 'method', 'usd', 'utc_hours', 'days', 'slippage_bps'];
+const WHEN_KEYS = ['chain', 'action', 'asset', 'counterparty', 'contract', 'method', 'usd', 'utc_hours', 'days', 'slippage_bps', 'protocol'];
+// the wire protocol of an x402-type payment: x402, or mpp (MPP preview, LEEWAY_MPP). A rule can say "no MPP yet"
+export const PROTOCOLS = ['x402', 'mpp'];
 const BUDGET_KEYS = ['per_tx_usd', 'daily_usd', 'over'];
 const MAX_LIST = 100;
 
@@ -233,6 +236,7 @@ export function validatePolicy(raw) {
     if (w.method != null) when.method = listOf(w.method, `${W}.method`, errors, normMethod);
     if (w.usd != null) when.usd = rangeOf(w.usd, `${W}.usd`, errors);
     if (w.slippage_bps != null) when.slippage_bps = rangeOf(w.slippage_bps, `${W}.slippage_bps`, errors, { int: true, max: 10000 });
+    if (w.protocol != null) when.protocol = listOf(w.protocol, `${W}.protocol`, errors, (x, bad) => (PROTOCOLS.includes(x.toLowerCase()) ? x.toLowerCase() : bad(`unknown protocol (known: ${PROTOCOLS.join(', ')})`)));
     if (w.days != null) when.days = listOf(w.days, `${W}.days`, errors, (x, bad) => (DAYS.includes(x.toLowerCase().slice(0, 3)) && /^(sun|mon|tue|wed|thu|fri|sat)[a-z]*$/.test(x.toLowerCase()) ? x.toLowerCase().slice(0, 3) : bad(`expected a day name (${DAYS.join(', ')})`)));
     if (when.days) when.days.sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
     if (w.utc_hours != null) {
@@ -326,6 +330,7 @@ export function normAction(a = {}) {
   if (typeof a.contract === 'string' && ADDR_RE.test(lc(a.contract))) out.contract = lc(a.contract);
   if (typeof a.method === 'string' && /^0x[0-9a-f]{8}$/.test(lc(a.method))) out.method = lc(a.method);
   if (typeof a.slippageBps === 'number' && Number.isFinite(a.slippageBps)) out.slippageBps = a.slippageBps;
+  if (PROTOCOLS.includes(lc(a.protocol ?? ''))) out.protocol = lc(a.protocol);
   return out;
 }
 
@@ -367,6 +372,7 @@ export function matchRule(rule, input, { unknownMatches = false, failClosed = fa
     ['method', () => cond('method', input.method, (v) => w.method.includes(v))],
     ['usd', () => cond('usd', input.valueUsd, (v) => inRange(w.usd, v))],
     ['slippage_bps', () => cond('slippage_bps', input.slippageBps, (v) => inRange(w.slippage_bps, v))],
+    ['protocol', () => cond('protocol', input.protocol, (v) => w.protocol.includes(v))],
     ['utc_hours', () => cond('utc_hours', input.at, (t) => { const h = hourOf(t), { from, to } = w.utc_hours; return from < to ? h >= from && h < to : h >= from || h < to; })],
     ['days', () => cond('days', input.at, (t) => w.days.includes(dayName(t)))],
   ];
