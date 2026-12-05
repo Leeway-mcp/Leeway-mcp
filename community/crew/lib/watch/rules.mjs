@@ -84,18 +84,23 @@ export function isHuge(amount, { totalSupply = null, usd = null } = {}) {
 
 /**
  * New approvals granted by watched addresses. Revokes (amount 0, operator removed, NFT approval cleared) are not
- * alerts. A bounded ERC-20 Approval immediately followed (next log) by a Transfer of the same token from the owner is
- * the allowance being spent (OpenZeppelin 4.x transferFrom re-emits Approval with the remainder), not a new grant.
+ * alerts. A bounded, not huge ERC-20 Approval immediately followed (next log) by a Transfer of the same token from the
+ * owner MAY be the allowance being spent (OpenZeppelin 4.x transferFrom re-emits Approval with the remainder): it is
+ * returned with spendOf = the transfer's value, and the engine skips it only when allowance(owner, spender) one block
+ * earlier was at least approval + transfer (one eth_call, only in this case). A permit() followed by a 1-wei
+ * transferFrom (USDC never re-emits Approval) fails that check and is alerted. Unlimited and huge approvals are never
+ * skipped.
  */
 export function findApprovals(events, watched) {
-  const transfers = new Set(events.filter((e) => e.type === 'erc20_transfer').map((e) => `${e.txHash}:${e.logIndex}:${e.contract}:${e.from}`));
+  const transfers = new Map(events.filter((e) => e.type === 'erc20_transfer').map((e) => [`${e.txHash}:${e.logIndex}:${e.contract}:${e.from}`, e]));
   const out = [];
   for (const e of events) {
     if (!watched.has(e.owner)) continue;
     if (e.type === 'erc20_approval') {
       if (e.value === 0n || e.spender === ZERO) continue;
-      if (!isUnlimited(e.value) && transfers.has(`${e.txHash}:${e.logIndex + 1}:${e.contract}:${e.owner}`)) continue;
-      out.push({ ...e, approvalType: 'erc20', token: e.contract, amount: e.value });
+      const next = transfers.get(`${e.txHash}:${e.logIndex + 1}:${e.contract}:${e.owner}`);
+      const spendOf = next && !isUnlimited(e.value) && !isHuge(e.value) ? next.value : null;
+      out.push({ ...e, approvalType: 'erc20', token: e.contract, amount: e.value, spendOf });
     } else if (e.type === 'nft_approval') {
       if (e.spender === ZERO) continue;
       out.push({ ...e, approvalType: 'nft', token: e.contract, amount: null });
@@ -176,5 +181,5 @@ export function blocklistCheck(e, address, blocklist) {
 }
 
 /* ---------- priorities (high first, money first) ---------- */
-const KIND_ORDER = { large_outflow: 0, native_outflow: 1, approval: 2, blocklist: 3, poisoning: 4 };
+const KIND_ORDER = { large_outflow: 0, native_outflow: 1, approval: 2, blocklist: 3, flagged_counterparty: 3, poisoning: 4 };
 export const byPriority = (a, b) => (a.severity === b.severity ? 0 : a.severity === 'high' ? -1 : 1) || (KIND_ORDER[a.kind] - KIND_ORDER[b.kind]) || (b.curated ? 1 : 0) - (a.curated ? 1 : 0);

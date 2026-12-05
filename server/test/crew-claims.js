@@ -4,7 +4,7 @@
 // and "Crew Pass: Next" on the token page. Also runs the check against the real committed files.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkCrew, jsStrings, parseAlertDays, readCrewFiles } from '../scripts/crew-claims.mjs';
+import { LAUNCH_SLOTS, TOKEN_ADDRESS, applyLaunch, checkCrew, jsStrings, parseAlertDays, readCrewFiles } from '../scripts/crew-claims.mjs';
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -18,14 +18,16 @@ check('committed crew files pass the claims check', failing(checkCrew(real)).len
 
 // 2. a minimal page, in its "not open yet" form and its open form
 const ANTI = 'Leeway never asks you to send tokens, approve tokens or sign a transaction to join. Only one sign-in message.';
-const page = ({ threshold = '<b data-crew="threshold">announced at launch</b>', bot = '<a data-crew="bot">announced at launch</a>', extra = '' } = {}) => `<html><body><nav><a href="rewards.html">Rewards</a></nav><main>
+// every crew page carries the launch slots, the GoPlus wording and the full contract address (red team J, hands-on P2/P3)
+const MUST = `<p>${LAUNCH_SLOTS['launch-hero'][0]} ${LAUNCH_SLOTS['launch-watch'][0]} ${LAUNCH_SLOTS['launch-terms'][0]}.</p><p>Alerts for spenders flagged by GoPlus or on the Leeway blocklist.</p><p>Contract <a href="https://robinhoodchain.blockscout.com/token/${TOKEN_ADDRESS}"><code>${TOKEN_ADDRESS}</code></a>.</p>`;
+const page = ({ threshold = '<b data-crew="threshold">announced at launch</b>', bot = '<a data-crew="bot">announced at launch</a>', extra = '' } = {}) => `<html><body><nav><a href="rewards.html">Rewards</a></nav><main>${MUST}
 <h1>Hold $LEEWAY, join the crew.</h1><p><b>${ANTI}</b></p><p>Hold at least ${threshold} over <span data-crew="window">72 hours</span>, grace <span data-crew="grace">48 hours</span>.</p>
 <table><tr><td data-crew="free-tier">1 wallet on 1 chain</td><td><span data-crew="crew-tier">up to 10 wallets</span></td></tr></table><p>Bot: ${bot}</p>${extra}</main></body></html>`;
 const JOIN = `<html><head><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'" /></head><body><main><p><b>${ANTI}</b></p></main><script type="module" src="join.js"></script></body></html>`;
 const files = (over = {}) => ({
   config: { thresholdTokens: null, windowHours: 72, graceHours: 48, freeTier: { wallets: 1, chains: 1 }, crewTier: { wallets: 10 }, botUsername: null, ...over.config },
   crewHtml: over.crewHtml ?? page(), joinHtml: over.joinHtml ?? JOIN, joinJs: over.joinJs ?? "const t = 'Wallet linked.';",
-  sitemap: over.sitemap ?? '<loc>https://leeway.icu/crew.html</loc>', tokenHtml: over.tokenHtml ?? '<b>Crew Pass: hold to unlock protection perks</b><em class="st st--soon">Next</em>',
+  sitemap: over.sitemap ?? '<loc>https://leeway.icu/crew.html</loc>', tokenHtml: over.tokenHtml ?? `<b>Crew Pass: hold to unlock protection perks</b>${LAUNCH_SLOTS['launch-token'][0]}`,
 });
 check('threshold null + placeholders only: passes', failing(checkCrew(files())).length === 0, failing(checkCrew(files())).join('; '));
 let r = checkCrew(files({ crewHtml: page({ threshold: '<b data-crew="threshold">500,000 $LEEWAY</b>' }) }));
@@ -83,11 +85,11 @@ check('unsafe-inline in the CSP: fails', has(checkCrew(files({ joinHtml: JOIN.re
 
 // 6. sitemap and token page
 check('sitemap without crew.html: fails', has(checkCrew(files({ sitemap: '<loc>https://leeway.icu/</loc>' })), /sitemap/));
-check('token page without "Crew Pass: Next": fails', has(checkCrew(files({ tokenHtml: '<b>Crew Pass</b><em class="st st--planned">Planned</em>' })), /token\.html marks "Crew Pass" as Next/));
+check('token page without the Crew Pass launch slot: fails', has(checkCrew(files({ tokenHtml: '<b>Crew Pass</b><em class="st st--planned">Planned</em>' })), /token\.html: the Crew Pass line carries the launch slot/));
 
 // 7. privacy.html#crew matches the store's alert retention and names what Wallet Watch sends
-const STORE = 'export const RETENTION = Object.freeze({ alertDays: 7, auditDays: 365, codeKeepMs: 3600_000, nonceKeepMs: 3600_000 });';
-const WW = 'Wallet Watch reads base-rpc.publicnode.com and rpc.mainnet.chain.robinhood.com, asks GoPlus, DefiLlama and CoinGecko.';
+const STORE = 'export const RETENTION = Object.freeze({ alertDays: 7, auditDays: 365, codeKeepMs: 45 * 60_000, nonceKeepMs: 45 * 60_000 });\nexport const RETENTION_EVERY_MS = 3600_000;';
+const WW = 'Wallet Watch reads base-rpc.publicnode.com and rpc.mainnet.chain.robinhood.com, asks GoPlus, DefiLlama and CoinGecko. Join links are deleted within two hours.';
 const withPrivacy = (o) => ({ ...files(), ...o });
 const priv = (days, extra = WW) => `<main><h2 id="crew">7. Crew Pass</h2><ul><li>Alert texts are kept at most ${days} days.</li></ul><p>${extra}</p><h2>8. Open source</h2></main>`;
 check('privacy says 7 days, the store keeps 7: passes', failing(checkCrew(withPrivacy({ privacyHtml: priv(7), storeSrc: STORE }))).length === 0, failing(checkCrew(withPrivacy({ privacyHtml: priv(7), storeSrc: STORE }))).join('; '));
@@ -96,6 +98,25 @@ check('privacy says 30 days, the store keeps 7: fails', has(checkCrew(withPrivac
 check('the 7 days only count inside the Crew Pass section', has(checkCrew(withPrivacy({ privacyHtml: `<p>Alert texts are kept at most 7 days.</p>${priv(30)}`, storeSrc: STORE })), /Alert texts are kept at most 7 days/));
 check('privacy without what Wallet Watch sends (GoPlus, prices, RPCs): fails', has(checkCrew(withPrivacy({ privacyHtml: priv(7, 'Nothing else.'), storeSrc: STORE })), /says what Wallet Watch sends/));
 check('parseAlertDays reads the constant from the real store file', parseAlertDays(real.storeSrc) === 7);
+
+// 4. one launch switch: config.launched decides the labels; applyLaunch() rewrites them
+{
+  const LIVE = { config: { launched: true } };
+  check('launched true but the pages still say "launching soon" / "Next": fails', has(checkCrew(files(LIVE)), /launch-hero" shows the live label/) && has(checkCrew(files(LIVE)), /launch-token" shows the live label/));
+  const f = files(LIVE);
+  check('applyLaunch(): rewrites every launch slot, then the live form passes', failing(checkCrew({ ...f, crewHtml: applyLaunch(f.crewHtml, true), tokenHtml: applyLaunch(f.tokenHtml, true) })).length === 0, failing(checkCrew({ ...f, crewHtml: applyLaunch(f.crewHtml, true), tokenHtml: applyLaunch(f.tokenHtml, true) })).join('; '));
+  check('applyLaunch() back to false restores the "launching soon" labels exactly', applyLaunch(applyLaunch(f.crewHtml, true), false) === f.crewHtml);
+}
+// 5. wording rules from red team J
+check('"known drainers" on crew.html: fails (it must name GoPlus and the Leeway blocklist)', has(checkCrew(files({ crewHtml: page({ extra: '<p>Alerts for known drainers.</p>' }) })), /known drainers/));
+check('the contract address shortened (0x5be2…b986) without the full address: fails', has(checkCrew(files({ crewHtml: page().replace(MUST, MUST.replace(/<a href=[^>]+><code>[^<]+<\/code><\/a>/, '<code>0x5be2…b986</code>')) })), /full \$LEEWAY contract address/));
+{
+  const empty = { addresses: [] };
+  const withClaim = files({ crewHtml: page({ extra: '<p>Not eligible: burn, pool, team and treasury addresses.</p>' }) });
+  check('exclusions list empty and the page claims team/treasury wallets are excluded: fails', has(checkCrew({ ...withClaim, excludedJson: empty }), /excluded\.json is empty/));
+  const honest = files({ crewHtml: page({ extra: '<p>The owner publishes excluded addresses in community/supply/excluded.json.</p>' }) });
+  check('exclusions list empty and the page says the owner publishes excluded addresses there: passes', !has(checkCrew({ ...honest, excludedJson: empty }), /excluded\.json is empty/));
+}
 
 console.log(failed ? `\n${failed} site-claims crew check(s) failed` : '\nsite-claims crew: all checks passed');
 process.exit(failed ? 1 : 0);

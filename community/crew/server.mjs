@@ -7,7 +7,8 @@
 // API (contract shared with site/crew/join.js):
 //   POST /api/crew/nonce   {code, address?}                       -> SIWE parameters (+ message when address given)
 //   POST /api/crew/link    {code, address, message, signature}    -> {ok, wallet, kind, pass}
-//   GET  /api/crew/status?code=                                   -> {linked, wallets (masked), pass}
+//   GET  /api/crew/status?code=                                   -> {linked, wallets (masked), pass, account, code}
+//        (no balances: whoever holds a forwarded link sees no amounts)
 //   GET  /api/crew/health                                         -> {ok, version, open}
 //   Errors: {error: <machine code>, message: <for people>}; 429 adds {scope: "network"|"global"} and Retry-After.
 // CORS: only https://leeway.icu (plus http://localhost / 127.0.0.1 with CREW_ALLOW_LOCALHOST=1, tests only). POSTs
@@ -19,7 +20,8 @@
 // (default https://leeway.icu), CREW_ALLOW_LOCALHOST=1, CREW_OWNER_ID (Telegram id allowed to /crewstats).
 // Wallet Watch (lib/watch, WATCH.md): CREW_WATCH_RPC_BASE (optional paid RPC for full coverage on Base),
 // CREW_WATCH_RPC_ROBINHOOD, CREW_WATCH_CHAINS (default: config launchChains), CREW_OPS_CHAT_ID (owner chat for chain
-// failure notices; default CREW_OWNER_ID), CREW_WATCH_BLOCKLIST.
+// failure notices; default CREW_OWNER_ID), CREW_WATCH_BLOCKLIST. CREW_MEM_ALARM_MB (owner alarm above this resident
+// memory, default 400 with the compose limit of 512 MB).
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +30,7 @@ import { createHolding, httpRpc } from './lib/holding.mjs';
 import { LinkError, createLinker, makeSignatureVerifier } from './lib/link.mjs';
 import { rateKey } from '../ops/lib/ip.mjs';
 import { limiter, makeClientIp } from '../ops/lib/net.mjs';
-import { RECHECK_EVERY_MS, evaluateMember, fmtDuration, passView, runRecheck } from './lib/recheck.mjs';
+import { DUE_SWEEP_MS, RECHECK_EVERY_MS, RECHECK_RETRY_MS, createRecheckMonitor, evaluateMember, fmtDuration, moveMessage, passView, runDue, runRecheck } from './lib/recheck.mjs';
 import { RETENTION_EVERY_MS, openStore } from './lib/store.mjs';
 import { createWatchEngine } from './lib/watch/engine.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
@@ -54,10 +56,13 @@ function readBody(req, max) {
   });
 }
 
-/** API answer for a member: masked wallets and the pass view. Never the Telegram id, never full addresses. */
+/**
+ * API answer for a member: masked wallets and the pass view without balances (the bot's /status has those). Never the
+ * Telegram id, never full addresses, never an amount: a join link can be forwarded.
+ */
 export function memberView(store, cfg, member, now) {
   const wallets = member ? store.walletsOf(member.id).map((w) => ({ wallet: maskAddr(w.address), kind: w.kind })) : [];
-  const pass = passView(member, cfg, now);
+  const pass = { ...passView(member, cfg, now), current: null, windowMin: null };
   return { linked: wallets.length > 0, wallets, pass };
 }
 
@@ -103,26 +108,29 @@ export function createCrewApi(o) {
 
   async function onLinked(r) {
     const ev = await Promise.race([o.evaluate(r.memberId, 'link'), new Promise((ok) => setTimeout(() => ok({ ok: false, error: 'timeout' }), 8000).unref?.())]);
-    if (r.movedFrom) {
-      const other = store.getMember(r.movedFrom);
-      if (other) {
-        const e2 = o.evaluate(r.movedFrom, 'moved');
-        if (o.notify) track(Promise.resolve(e2).then(() => o.notify(other.chatId, `A wallet you linked (<code>${maskAddr(r.address)}</code>) was linked to another Telegram account with a fresh signature, so it no longer backs your Crew Pass. If that was not you, the wallet's keys may be compromised: move your funds to a safe wallet. /status shows your pass.`)));
-        else track(e2);
-      }
+    if (r.pendingMove && !r.already && o.notify) {
+      // the member who holds the wallet is told at once and can keep it during the notice period (/keep)
+      const holder = store.getMember(r.pendingMove.from);
+      if (holder) track(o.notify(holder.chatId, moveMessage('notice', { address: r.address, effectiveAt: r.pendingMove.effectiveAt, label: r.label })));
     }
+    if (r.keptFrom && o.notify) { const other = store.getMember(r.keptFrom); if (other) track(o.notify(other.chatId, moveMessage('cancelled', { address: r.address }))); }
     const member = store.getMember(r.memberId);
     const view = memberView(store, cfg, member, now());
+    const chainUnavailable = ev?.ok === false;
     if (o.notify) {
       const p = view.pass;
-      const st = p.state === 'active' ? "<b>You're crew.</b> Crew perks are on: /watch to add wallets."
-        : p.state === 'grace' ? 'Your pass is in its grace period: /status for details.'
-          : p.countdownMs !== null ? `Your pass becomes active in about <b>${fmtDuration(p.countdownMs)}</b> if your linked wallets keep holding at least ${p.threshold} $LEEWAY.`
-            : ev?.ok === false ? 'Your pass status will update within the hour.'
-              : `To become crew, your linked wallets need at least ${p.threshold} $LEEWAY together for ${p.windowHours} hours in a row. /status shows where you are.`;
+      const st = r.pendingMove ? moveMessage('incoming', { address: r.address, effectiveAt: r.pendingMove.effectiveAt })
+        : p.state === 'active' ? "<b>You're crew.</b> Crew perks are on: /watch to add wallets."
+          : p.state === 'grace' ? 'Your pass is in its grace period: /status for details.'
+            : chainUnavailable ? 'Robinhood Chain could not be read just now, so your holding is not checked yet. It is checked again within the hour, and /status shows it.'
+              : p.countdownMs !== null ? `Your pass becomes active in about <b>${fmtDuration(p.countdownMs)}</b> if your linked wallets keep holding at least ${p.threshold} $LEEWAY.`
+                : `To become crew, your linked wallets need at least ${p.threshold} $LEEWAY together for ${p.windowHours} hours in a row. /status shows where you are.`;
       track(o.notify(member.chatId, `${r.already ? 'Wallet already linked' : 'Wallet linked'}: <code>${maskAddr(r.address)}</code> (${r.kind === 'erc1271' ? 'contract wallet' : 'wallet'}).\n${st}`));
     }
-    return { ok: true, wallet: maskAddr(r.address), kind: r.kind, already: r.already, pass: view.pass, wallets: view.wallets };
+    return {
+      ok: true, wallet: maskAddr(r.address), kind: r.kind, already: r.already, pass: view.pass, wallets: view.wallets,
+      chain: chainUnavailable ? 'unavailable' : 'ok', ...(r.pendingMove && { pendingMove: { effectiveAt: r.pendingMove.effectiveAt } }),
+    };
   }
 
   async function handle(req, res) {
@@ -155,8 +163,8 @@ export function createCrewApi(o) {
       }
       if (p === '/api/crew/status' && req.method === 'GET') {
         const l = limited('status', req); if (l) return tooMany(l);
-        const { member } = linker.memberForCode(url.searchParams.get('code') || '');
-        return send(res, 200, { ok: true, ...memberView(store, cfg, member, now()) }, cors);
+        const { code, member } = linker.memberForCode(url.searchParams.get('code') || '');
+        return send(res, 200, { ok: true, ...memberView(store, cfg, member, now()), account: { label: code.label ?? null }, code: { used: !!code.usedAt, expiresAt: code.expiresAt } }, cors);
       }
       if (['/api/crew/nonce', '/api/crew/link', '/api/crew/status', '/api/crew/health'].includes(p)) return send(res, 405, { error: 'method', message: 'Method not allowed.' }, cors);
       return send(res, 404, { error: 'not_found', message: 'Not found.' }, cors);
@@ -194,8 +202,10 @@ export function createCrewWatch({ store, token, log = (m) => console.log(`[crew]
     for (const id of memberIds) if (store.setBotBlocked(id, true)) n++;
     if (n) log(`Wallet Watch: ${n} member(s) blocked the bot; their watches are paused until they message it again`);
   };
+  // a watch with far too many events (an exchange or router address): paused in crew.db, the member is told by the engine
+  const onBusy = (watchId) => store.pauseBusyWatch(watchId);
   return createWatchEngine({
-    store, stateStore: store.watchState, onBlocked, log,
+    store, stateStore: store.watchState, onBlocked, onBusy, log,
     notifier: notifier || makeNotifier({ token, ...(telegramFetch ? { fetchImpl: telegramFetch } : {}), log: (m) => log(`[watch] ${m}`) }),
     ...rest,
   });
@@ -220,14 +230,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const exclusions = makeExclusions(cfg);
   try { exclusions(); } catch (e) { console.warn(`[crew] ${e.message}`); }
   const rpcUrl = env.rpcUrl || cfg.rpc;
-  const holding = createHolding({ rpc: httpRpc(rpcUrl), cfg, cacheDir: path.join(env.dataDir, 'cache'), log });
+  // owner alarms (holding cache, memory, re-checks, VACUUM): the owner's Telegram chat once the bot runs, the log always
+  let ownerAlert = (text) => log(`alarm: ${text}`);
+  const alarm = (text) => ownerAlert(text);
+  // The holding cache lives in crew.db (per-wallet Transfer logs of linked wallets only), so /delete and VACUUM cover it.
+  // The old full-history cache (data/cache/<chain>-<token>/logs.json, before this version) is no longer read.
+  const holding = createHolding({ rpc: httpRpc(rpcUrl), cfg, db: store.db, log, alarm });
   const linker = createLinker({ store, cfg, verifier: makeSignatureVerifier({ rpcUrl }), exclusions, log });
   let bot = null; let watch = null;
   if (env.botToken) {
     const { createCrewBot } = await import('./bot.mjs');
     const chains = env.watchChains.length ? env.watchChains : cfg.launchChains;
     try { watch = createCrewWatch({ store, token: env.botToken, chains, opsChatId: env.opsChatId || null, log }); } catch (e) { console.error(`[crew] Wallet Watch: ${e.message}`); process.exit(1); }
-    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, log, watch });
+    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch });
+    if (env.ownerId || env.opsChatId) ownerAlert = (text) => { log(`alarm: ${text}`); bot.notifyOwner(text); };
   } else log('CREW_BOT_TOKEN not set: API only (no bot, no Telegram notices, no Wallet Watch)');
   const notify = bot ? bot.notify : null;
   const evaluate = (memberId, reason) => evaluateMember({ store, holding, cfg, exclusions, memberId, reason, notify: reason === 'link' ? null : notify, log });
@@ -237,9 +253,41 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const server = http.createServer((req, res) => { api.handle(req, res); });
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000;
   server.listen(env.port, env.host, () => log(`Leeway Crew ${VERSION} on http://${env.host}:${env.port} · ${isOpen(cfg) ? `threshold ${cfg.thresholdTokens} $LEEWAY, window ${cfg.windowHours} h, grace ${cfg.graceHours} h` : 'not open yet (thresholdTokens is null)'}`));
-  const recheck = async () => { try { const r = await runRecheck({ store, holding, cfg, exclusions, notify, log }); log(`re-check ${JSON.stringify(r)}`); } catch (e) { console.error(`[crew] re-check failed: ${e.message}`); } };
-  const retention = () => { try { log(`retention ${JSON.stringify(store.runRetention())}`); } catch (e) { console.error(`[crew] retention failed: ${e.message}`); } };
-  setTimeout(recheck, 30_000).unref(); setInterval(recheck, RECHECK_EVERY_MS).unref();
+  // hourly re-check; after a failure the next try comes in 10 minutes, and the owner hears about failures over an hour
+  const monitor = createRecheckMonitor({ notifyOwner: alarm, log });
+  let recheckTimer = null;
+  const recheck = async () => {
+    clearTimeout(recheckTimer);
+    let r = null;
+    try { r = await runRecheck({ store, holding, cfg, exclusions, notify, log }); log(`re-check ${JSON.stringify(r)}`); } catch (e) { console.error(`[crew] re-check failed: ${e.message}`); }
+    const { failingSince } = monitor.record(r);
+    recheckTimer = setTimeout(recheck, failingSince !== null ? RECHECK_RETRY_MS : RECHECK_EVERY_MS);
+    recheckTimer.unref();
+  };
+  // the due sweep: countdowns that ran out, grace that ended and wallet moves whose notice is over, within a minute
+  let sweeping = false;
+  const sweep = async () => {
+    if (sweeping || monitor.failing()) return;
+    sweeping = true;
+    try { const r = await runDue({ store, holding, cfg, exclusions, notify, log }); if (r.moved || r.evaluated) log(`due ${JSON.stringify(r)}`); } catch (e) { console.error(`[crew] due sweep failed: ${e.message}`); } finally { sweeping = false; }
+  };
+  const retention = () => {
+    try {
+      const r = store.runRetention();
+      log(`retention ${JSON.stringify(r)}`);
+      if (typeof r.vacuum === 'string') alarm(`Leeway Crew: the daily VACUUM of crew.db failed (${r.vacuum}). Deleted rows are zeroed (secure_delete), but free pages stay until a VACUUM works: docs/OPS-DEPLOY.md, "Crew alarms".`);
+    } catch (e) { console.error(`[crew] retention failed: ${e.message}`); }
+  };
+  // memory alarm: the compose limit is 512 MB; tell the owner well before the container is killed
+  const memLimitMb = Number(process.env.CREW_MEM_ALARM_MB || 400);
+  let memAlarmAt = -Infinity;
+  const memCheck = () => {
+    const rss = Math.round(process.memoryUsage().rss / 1048576);
+    if (rss > memLimitMb && Date.now() - memAlarmAt > 6 * 3600_000) { memAlarmAt = Date.now(); const c = holding.cacheStats(); alarm(`Leeway Crew: memory ${rss} MB (alarm above ${memLimitMb} MB, container limit 512 MB). Holding cache: ${c.rows} Transfer logs for ${c.wallets} wallets. docs/OPS-DEPLOY.md, "Crew alarms".`); }
+  };
+  setTimeout(recheck, 30_000).unref();
+  setInterval(sweep, DUE_SWEEP_MS).unref();
+  setInterval(memCheck, 5 * 60_000).unref();
   retention(); setInterval(retention, RETENTION_EVERY_MS).unref();
   const ac = new AbortController();
   if (bot) bot.run({ signal: ac.signal }).catch((e) => console.error(`[crew] bot stopped: ${e.message}`));
@@ -247,6 +295,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     watch.start();
     log(`Wallet Watch started: ${Object.values(watch.chains).map((c) => { const v = watch.coverage(c.key); return `${c.key} (${v.scope} scope${v.customRpc ? ', custom RPC' : ''})`; }).join(', ')}`);
   }
-  const stop = () => { ac.abort(); watch?.stop(); server.close(() => { api.close(); store.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
+  const stop = () => { ac.abort(); watch?.stop(); clearTimeout(recheckTimer); server.close(() => { api.close(); store.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }

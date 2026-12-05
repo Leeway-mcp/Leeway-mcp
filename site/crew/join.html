@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'" />
   <meta name="referrer" content="no-referrer" />
   <meta name="robots" content="noindex, nofollow" />
   <title>Link your wallet: Leeway Crew Pass | Leeway</title>
   <meta name="description" content="Link a wallet to your Leeway Crew Pass with one free sign-in message. No transaction, no gas." />
   <meta name="theme-color" content="#06060a" />
   <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml" />
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <!-- no web fonts on the join page: nothing is loaded from another site while a join code is in the page -->
   <link rel="stylesheet" href="../styles.css" />
   <link rel="stylesheet" href="../crew.css" />
 </head>
@@ -44,15 +44,25 @@
       </div>
     </div>
 
+    <div id="account" class="cw-account" hidden>
+      <p class="cw-account__lead">This links a wallet to the Telegram account <b id="accountLabel"></b>.</p>
+      <p>If that is not your account, close this page and do not sign: someone forwarded you their join link. <span id="timeLeft"></span></p>
+    </div>
+
     <section id="stepWallet">
       <h2>1. Choose your wallet</h2>
       <p id="walletHint">Looking for wallets in this browser…</p>
       <div id="walletList" class="cw-wallets"></div>
+      <div id="phone" class="cw-phone">
+        <p>On a phone, open this page inside your wallet app's browser (MetaMask, Coinbase Wallet, Rabby…): copy the link, open the wallet app, and paste it into its browser.</p>
+        <button class="btn btn--ghost btn--sm" id="copyBtn" type="button">Copy join link</button>
+        <input id="copyField" class="cw-copy" type="text" readonly aria-label="Your join link" hidden />
+      </div>
     </section>
 
     <section id="stepSign" hidden>
       <h2>2. Sign the sign-in message</h2>
-      <p>Connected: <span id="addr" class="cw-addr"></span>. Your wallet will show exactly this message. It names leeway.icu and your Telegram account, and says it cannot move funds.</p>
+      <p>Connected: <span id="addr" class="cw-addr"></span>. Your wallet will show exactly this message. It names leeway.icu and the Telegram account above, and says it cannot move funds.</p>
       <pre id="msg" class="cw-msg"></pre>
       <button class="btn btn--gold" id="signBtn" type="button">Sign in with this wallet</button>
     </section>

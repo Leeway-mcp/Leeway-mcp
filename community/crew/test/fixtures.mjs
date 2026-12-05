@@ -35,7 +35,9 @@ export function makeChain({ deployBlock = 100, head = 40_000, t0 = Math.floor(Da
     if (method === 'eth_getBlockByNumber') { const n = Number(BigInt(params[0])); return n <= c.head ? { number: params[0], timestamp: hex(c.timeOf(n)) } : null; }
     if (method === 'eth_getLogs') {
       const f = params[0]; const from = Number(BigInt(f.fromBlock)); const to = Number(BigInt(f.toBlock));
-      return c.logs.filter((l) => { const b = Number(l.blockNumber); return b >= from && b <= to && l.address === f.address.toLowerCase() && (!f.topics?.[0] || l.topics[0] === f.topics[0]); });
+      // topics as a node reads them: null = any, a value = equal, a list = any of them
+      const match = (want, have) => want === null || want === undefined || (Array.isArray(want) ? want.map((x) => x.toLowerCase()).includes(have) : want.toLowerCase() === have);
+      return c.logs.filter((l) => { const b = Number(l.blockNumber); return b >= from && b <= to && l.address === f.address.toLowerCase() && (f.topics || []).every((t, i) => match(t, l.topics[i])); });
     }
     if (method === 'eth_getCode') return c.code.get(params[0].toLowerCase()) || '0x';
     if (method === 'eth_call') {

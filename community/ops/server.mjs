@@ -37,6 +37,10 @@ export const VERSION = '1.0.0';
 export const LIMITS = Object.freeze({
   eventPerPrefixMinute: 120, eventGlobalMinute: 6000, // per IPv4 /24 or IPv6 /40 (rateKey), in memory
   ticketPerPrefixHour: 5, ticketGlobalHour: 60, // accepted tickets, counted in the database by stored prefix (survives restarts)
+  // Coarser IPv6 networks (in memory): one subscriber or cloud tenant often holds many /48s. Over these, and over the
+  // global cap, a ticket is still accepted but HELD for review (stored, no Telegram notice, marked in the inbox), so a
+  // burst from many networks cannot close the form for everyone; ticketHeldGlobalHour held tickets an hour at most.
+  ticketPerNet40Hour: 10, ticketPerNet32Hour: 20, ticketHeldGlobalHour: 300,
   ticketAttemptsPerPrefixHour: 30, ticketAttemptsGlobalHour: 600, // any POST, in memory (garbage, honeypot hits)
   formBytes: 16 * 1024,
   maxDbMb: 1024, // OPS_MAX_DB_MB: above it the oldest raw events are deleted and the owner is alerted
@@ -105,7 +109,9 @@ export function createOps(o = {}) {
   const lim = {
     evPrefix: limiter(LIMITS.eventPerPrefixMinute, 60_000, now), evGlobal: limiter(LIMITS.eventGlobalMinute, 60_000, now),
     tkPrefix: limiter(LIMITS.ticketAttemptsPerPrefixHour, 3600_000, now), tkGlobal: limiter(LIMITS.ticketAttemptsGlobalHour, 3600_000, now),
+    tk40: limiter(LIMITS.ticketPerNet40Hour, 3600_000, now), tk32: limiter(LIMITS.ticketPerNet32Hour, 3600_000, now),
   };
+  let heldAlertAt = -Infinity;
   // A Map, not an object: "/ops/assets/constructor" must not find Object.prototype.constructor.
   const assets = new Map(['ops.css', 'ops.js'].map((f) => [f, fs.readFileSync(path.join(HERE, 'dashboard/assets', f))]));
   const maxDbBytes = o.maxDbBytes ?? Math.max(16, Number(o.maxDbMb) || LIMITS.maxDbMb) * 1048576; // maxDbBytes: tests only
@@ -186,12 +192,22 @@ export function createOps(o = {}) {
     const freeAt = (limit, pfx) => { const n = store.countTicketsSince(t - 3600_000, pfx); return n < limit ? 0 : store.nthTicketSince(t - 3600_000, n - limit, pfx) + 3600_000; };
     const prefixFree = freeAt(LIMITS.ticketPerPrefixHour, prefix);
     if (prefixFree) return tooMany('network', 'You have sent several reports in the last hour. Please try again later.', prefixFree - t);
-    const globalFree = freeAt(LIMITS.ticketGlobalHour, null);
-    if (globalFree) { log('ticket global limit reached'); return tooMany('global', 'We are receiving too many reports right now. Please try again later.', globalFree - t); }
+    // coarser networks (IPv6 /40 and /32) and the global cap: over them the ticket is held for review, not refused
+    const v6 = String(prefix || '').includes(':');
+    const over40 = lim.tk40.hit(rateKey(ip) ?? 'unknown');
+    const over32 = v6 ? lim.tk32.hit(truncateIp(ip, 32) ?? 'unknown') : false;
+    const globalOver = store.countTicketsSince(t - 3600_000, null, 0) >= LIMITS.ticketGlobalHour;
+    const hold = over32 ? 'IPv6 /32' : over40 ? (v6 ? 'IPv6 /40' : 'network') : globalOver ? 'all networks' : null;
+    if (hold) {
+      const heldFree = (() => { const n = store.countTicketsSince(t - 3600_000, null, 1); return n < LIMITS.ticketHeldGlobalHour ? 0 : store.nthTicketSince(t - 3600_000, n - LIMITS.ticketHeldGlobalHour, null, 1) + 3600_000; })();
+      if (heldFree) { log('ticket held limit reached'); return tooMany('global', 'We are receiving too many reports right now. Please try again later.', heldFree - t); }
+    }
     let id; do id = newTicketId(); while (store.ticketExists(id));
-    const ticket = { ...p.ticket, id, created: t, ip_full: ip, ip_prefix: prefix };
+    const ticket = { ...p.ticket, id, created: t, ip_full: ip, ip_prefix: prefix, ...(hold && { held: true, suspect: `held for review: over the hourly cap (${hold})` }) };
     store.addTicket(ticket);
-    if (notify) track(notify(ticket));
+    if (hold) {
+      if (t - heldAlertAt > 3600_000) { heldAlertAt = t; alertOwner('tickets-held', `Leeway Ops: tickets are arriving over the hourly caps (${hold}). They are stored and held for review without a notice each: see Tickets, "held for review".`); }
+    } else if (notify) track(notify(ticket));
     return send(res, 200, ticket.restricted ? { id, notice: SECURITY_NOTICE } : { id }, cors);
   }
 

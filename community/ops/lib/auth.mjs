@@ -112,7 +112,8 @@ export function createAuth({ store, adminHash, totpSecret, now, alert = () => {}
   /**
    * -> { ok, session?, reason, retryMs? }; reason:
    *   locked          this network has THROTTLE.perPrefix failures in the window (retryMs: until the lock lifts)
-   *   guarded         sign-in is guarded (many failures from many networks) and the code was not valid
+   *   guarded         sign-in is guarded (many failures from many networks) and the sign-in failed: the same answer
+   *                   whether the code or the password was wrong, so a guessed code is not confirmed (red team J L7)
    *   bad             wrong password or code
    *   not-configured
    */
@@ -144,9 +145,11 @@ export function createAuth({ store, adminHash, totpSecret, now, alert = () => {}
       // are refused without running scrypt (no CPU cost, one uniform answer); the owner, who has the code, gets in.
       step = verifyTotp(totpKey, cleanCode, t, lastStep);
       if (step === null) return fail('guarded: bad or reused code', 'guarded');
+      // the code verified: it is spent now, whatever the password, so one guessed code buys one password guess only
+      store.meta.set('totp_last_step', step);
       if (!verifyPassword(String(password ?? ''), adminHash)) {
         alert('code-ok-password-bad', `Leeway Ops: a valid authenticator code was entered with a wrong dashboard password (network ${ipPrefix || 'unknown'}, ${when(t)}). If that was not you, your authenticator secret may be exposed: rotate OPS_TOTP_SECRET (docs/OPS-DEPLOY.md).`);
-        return fail('guarded: valid code, bad password', 'bad');
+        return fail('guarded: valid code, bad password', 'guarded');
       }
     } else {
       const passOk = verifyPassword(String(password ?? ''), adminHash); // always run scrypt: no timing hint for a bad code

@@ -20,7 +20,7 @@ community/crew/
   bot.mjs              @LeewayProBot commands (started by server.mjs when CREW_BOT_TOKEN is set)
   lib/config.mjs       config validation, chains, exclusions (fail closed)
   lib/link.mjs         join codes, the EIP-4361 message, nonces, EOA + ERC-1271 signature checks
-  lib/holding.mjs      window minimum from $LEEWAY Transfer logs (rewards indexer cache) + balanceOf
+  lib/holding.mjs      window minimum from the $LEEWAY Transfer logs of linked wallets (per-wallet SQLite cache) + balanceOf
   lib/recheck.mjs      pass states and transitions, Telegram notices, the hourly re-check
   lib/store.mjs        SQLite (node:sqlite, secure_delete): members, wallets, codes, nonces, watches, alerts, Watch state, audit
   lib/watch/           Wallet Watch: pollers, alert rules, dedup, caps, Telegram delivery (WATCH.md)
@@ -93,16 +93,32 @@ same commit: `server/scripts/check-site-claims.mjs` (CI) fails otherwise. The si
    exclusions; then the nonce is spent and the signature checked: EOA by local recovery (`recoverMessageAddress`), a
    contract wallet by a read-only `isValidSignature(hashMessage(message), signature)` `eth_call` on Robinhood Chain
    that must return `0x1626ba7e` (ERC-1271). Pools and exchanges cannot sign, so they cannot be linked.
-5. One wallet backs one member. Linking a wallet that backs another member (with a fresh signature) moves it; the
-   other member is told and loses it at once.
+5. One wallet backs one member. Linking a wallet that backs another member (with a fresh signature) does not move it
+   at once: a move is recorded with a notice period as long as the holding window (72 h). The member who holds it is
+   told at once (with the @username of the account that asked) and can keep it with `/keep` (or by signing for it
+   again); the new member does not count the wallet until the move happens. When the notice is over (the hourly
+   re-check or the one-minute due sweep), the wallet moves and the member it left pauses at once, without grace.
+   Unlinking the wallet, or `/delete` by its holder, lets a pending move happen at once.
+6. The join page shows, before any wallet request, the Telegram account the wallet goes to: the @username (or first
+   name) kept with the join code only, and named in the signed statement when it is URI-safe ("Telegram account 123
+   (@alice)"). A forwarded link is therefore visible as someone else's. `link()` checks the code's 10 minutes as
+   well as the nonce's, a nonce never outlives its code, and a refused attempt leaves no wallet address in the nonce
+   row. Signatures: EOA recovery for 65-byte signatures; ERC-1271 only with a signature of at least 65 bytes; an
+   EIP-7702 account (code `0xef0100…`) by EOA recovery only, never through its delegate.
 
 ### Holding: the window minimum
 
-`lib/holding.mjs` reads public chain data only. The rewards indexer (`community/rewards/indexer.mjs`) keeps every
-$LEEWAY Transfer up to `head - confirmations` in `data/cache/` (a restart fetches only new blocks); the last
-unconfirmed blocks are fetched live and never cached. For a member's wallets: the combined `balanceOf` at the head
-block, then the window's transfers walked backwards give every combined balance in the window; the lowest is the
-window minimum. Transfers are netted per transaction (a router taking and giving back tokens in one transaction is
+`lib/holding.mjs` reads public chain data only, and only for linked wallets (red team J H1: anyone can make the token
+emit zero-value Transfer spam, so the service never keeps the token's full history). `eth_getLogs` asks for the
+Transfer topic with topic1 or topic2 set to a batch of linked wallets (within the RPC's topic limits; ranges and
+batches are halved when the node refuses), over the window start minus one hour to the head. Logs are cached per wallet
+in `crew.db` (`holding_logs`, `holding_ranges`) up to `head - confirmations`; zero-value and `from == to` logs are
+dropped at ingest; rows older than the window plus the margin are pruned, and wallets nobody links any more are dropped
+(at unlink, move and `/delete`). An empty fetch writes nothing; the last unconfirmed blocks are read live and never
+cached. Nothing is held in memory beyond one RPC page: the walk streams rows from SQLite. A wallet with more than 20,000
+logs in the window, or a cache over 500,000 logs, raises an owner alarm (counts only). For a member's wallets: the
+combined `balanceOf` at the head block, then the window's transfers walked backwards give every combined balance in the
+window; the lowest is the window minimum, and the first moment it was below the threshold (`dipAt`) anchors grace. Transfers are netted per transaction (a router taking and giving back tokens in one transaction is
 not a dip), and moves between the member's own wallets change nothing. A chain head older than 10 minutes fails the
 read. Excluded wallets count as zero.
 
@@ -113,11 +129,14 @@ read. Excluded wallets count as zero.
 | `none` | no linked wallet |
 | `pending` | linked, but the wallets have not held the threshold for the whole window; `/status` and the join page show the countdown to active |
 | `active` | window minimum ≥ threshold: crew perks on |
-| `grace` | an hourly re-check found the window minimum below the threshold: perks stay on until the grace ends |
+| `grace` | the window minimum fell below the threshold: perks stay on until graceEnds = the moment the balance first fell below it + 48 h (anchored to the chain, not to the re-check, and enforced whenever perks are read, so it ends on time even while re-checks fail) |
 | `paused` | grace ran out, or a wallet the pass needed was removed: perks off, watches beyond the free tier paused (not deleted). Resumes by itself when the window minimum is back at the threshold |
 
 The only way into `active`, from any state, is window minimum ≥ threshold. The re-check runs hourly in the service
-(and on `/status` when the last check is older than 10 minutes, at most every 5 minutes per user). Telegram notices
+(every 10 minutes while it fails; the owner is alerted after an hour of failures), a due sweep every minute evaluates
+members whose countdown ran out or whose grace ended (so activation is not up to an hour late), and `/status`
+re-checks when the last check is older than 10 minutes (at most every 5 minutes per user). One member's failure never
+stops the others, and a member deleted during their evaluation is left alone. Telegram notices
 on activated, grace, paused, resumed and ended; each change is in the audit table. A failed chain read or a
 malformed exclusions file changes nothing (fail closed).
 
@@ -126,8 +145,9 @@ malformed exclusions file changes nothing (fail closed).
 - Moving the **tokens** to another member's wallet: that member needs the full 72 hours with them; the member they
   left goes to grace (48 h) and pauses before that. A dip stays in the window for the whole window and grace is
   shorter, so a pass that dipped always pauses: grace cannot be cleared early by topping up.
-- Moving the **wallet** (fresh signature) or `/unlink`: the account it leaves loses it at once, with no grace;
-  otherwise one wallet moved back and forth would keep two accounts in grace for ever.
+- Moving the **wallet** (fresh signature, after the notice period) or `/unlink`: the account it leaves loses it at
+  once, with no grace; otherwise one wallet moved back and forth would keep two accounts in grace for ever. During the
+  notice period only the holder counts the wallet.
   The removal is recorded on that member in the same transaction as the move, so a restart before the next
   evaluation cannot turn it into a grace period. Evaluations of one member never overlap (the hourly job, `/status`
   and the API are serialized per member), so a change is applied and announced once.
@@ -157,11 +177,16 @@ with `CREW_TRUST_PROXY=1` and the `X-Leeway-Proxy` header carrying `CREW_PROXY_S
 
 ## Bot (`@LeewayProBot`)
 
-The menu: `/crew` (explanation, the anti-phishing line in bold and the one-time join link), `/status` (state,
-countdown, masked wallets, watch allowance), `/watch 0x… [chain]`, `/watches`, `/unwatch <id>`, `/wallets`,
-`/unlink 0x…`, `/privacy`, `/delete` (then `/delete confirm` within 5 minutes), `/help` (`/start` too). Owner:
-`/crewstats` (counts only, `CREW_OWNER_ID`). Private chats only, 8 commands a minute per user. `/watch` without a
-chain uses every launch chain for crew; free members pick their one chain. Each `/watch` reply says what Wallet Watch
+The menu: `/crew` (explanation, the anti-phishing line in bold and the one-time join link in `<code>` with "Open the
+join page" and "Copy join link" buttons and a hint for phones), `/status` (state, countdown, masked wallets, wallet
+moves, watch allowance), `/watch 0x… [chain]`, `/watches`, `/unwatch <id>`, `/threshold [id] <usd>`, `/wallets` (full
+addresses), `/unlink 0x…` (full or short form), `/keep 0x…`, `/privacy` (the same facts as privacy.html#crew, checked
+by crew-claims), `/delete` (then `/delete confirm` within 5 minutes), `/help` (`/start` too). Anyone: `/myid` (the
+numeric id, for `CREW_OWNER_ID`). Owner: `/crewstats` (counts only, `CREW_OWNER_ID`). Private chats only; per user and
+minute 8 commands, plus 20 `/watch` / `/unwatch` / `/threshold` for setting up several wallets, never more than 30;
+over a limit one notice says how long to wait. Watch ids are random 6-digit numbers. Wallet Watch on the free tier
+needs one linked wallet (owner decision); `/watch` without a chain uses every launch chain for crew; free members pick
+their one chain. Each `/watch` reply says what Wallet Watch
 covers on that chain (on Base with the public RPC: the curated tokens and Permit2 only). Alerts come from the same
 bot; a member whose chat answers 403 (they blocked the bot) has their watches paused until they message it again.
 

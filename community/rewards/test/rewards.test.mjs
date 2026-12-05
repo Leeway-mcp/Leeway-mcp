@@ -134,6 +134,38 @@ check('config.treasury is a required key (TODO placeholder until the owner sets 
   check('indexer: block-at-time binary search finds the first block at or after a timestamp', await ix.blockAtOrAfter(GENESIS_TIME + 11000, 1, 25000) === 11000);
 }
 
+/* ---------- indexer: transfer spam (zero value, to oneself) is dropped, the cache is not rewritten for nothing ---------- */
+{
+  const S = '0x' + '5a'.repeat(20);
+  const spam = Array.from({ length: 300 }, (_, i) => ({ block: 20_000 + i, logIndex: 0, from: S, to: i % 2 ? S : '0x' + (i + 1).toString(16).padStart(40, '0'), value: i % 2 ? '7' : '0' }));
+  const fxS = { ...fixture, logs: [...fixture.logs, ...spam] };
+  const ixS = createIndexer({ rpc: fixtureRpc(fxS, { token: TOKEN }), config: baseConfig, cacheDir: null });
+  const got = await ixS.syncLogs();
+  check('indexer: zero-value and from == to transfers are dropped at ingest (balances unchanged)', got.length === logs.length && got.every((l) => l.value !== 0n && l.from !== l.to), `${got.length}/${logs.length}`);
+  // a cache written by an older version (format 1) with spam in it is pruned on load
+  const cacheS = path.join(tmp, 'cache-spam');
+  const dirS = path.join(cacheS, `${baseConfig.chainId}-${TOKEN}`);
+  fs.mkdirSync(dirS, { recursive: true });
+  const old = { token: TOKEN, chainId: baseConfig.chainId, deployBlock: baseConfig.deployBlock, toBlock: fxS.head, logs: [...fixture.logs, ...spam].map((l) => ({ ...l, tx: '0x' + String(l.block).padStart(64, '0'), from: l.from.toLowerCase(), to: l.to.toLowerCase(), value: String(l.value) })) };
+  fs.writeFileSync(path.join(dirS, 'logs.json'), JSON.stringify(old));
+  const rpcS = fixtureRpc(fxS, { token: TOKEN });
+  const pruned = await createIndexer({ rpc: rpcS, config: baseConfig, cacheDir: cacheS }).syncLogs();
+  const onDisk = JSON.parse(fs.readFileSync(path.join(dirS, 'logs.json'), 'utf8'));
+  check('indexer: an old cache with spam is pruned once and rewritten as format 2', pruned.length === logs.length && onDisk.format === 2 && onDisk.logs.length === logs.length && !rpcS.calls.byMethod.eth_getLogs);
+  // nothing new: logs.json is not rewritten; the cursor alone moves, and a restart starts after it
+  const mtime = fs.statSync(path.join(dirS, 'logs.json')).mtimeMs;
+  await new Promise((r) => setTimeout(r, 30));
+  const fxS2 = { ...fxS, head: fxS.head + 500 };
+  const ix2 = createIndexer({ rpc: fixtureRpc(fxS2, { token: TOKEN }), config: baseConfig, cacheDir: cacheS });
+  await ix2.syncLogs();
+  const cursor = JSON.parse(fs.readFileSync(path.join(dirS, 'cursor.json'), 'utf8'));
+  check('indexer: a sync that fetched nothing new does not rewrite logs.json (only the cursor moves)', fs.statSync(path.join(dirS, 'logs.json')).mtimeMs === mtime && cursor.toBlock === fxS2.head && cursor.logsToBlock === fxS.head);
+  const rpc3 = fixtureRpc(fxS2, { token: TOKEN });
+  const ix3 = createIndexer({ rpc: rpc3, config: baseConfig, cacheDir: cacheS });
+  await ix3.syncLogs();
+  check('indexer: a restart resumes after the cursor (no re-fetch of blocks without transfers)', ix3.indexedTo() === fxS2.head && !rpc3.calls.byMethod.eth_getLogs, JSON.stringify(rpc3.calls.byMethod));
+}
+
 /* ---------- compute: epoch 1 ---------- */
 const out = path.join(tmp, 'out');
 const r1 = await runCompute({ epoch: '1', 'offline-fixture': fxFile, out }, () => {});

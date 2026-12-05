@@ -2,6 +2,8 @@
 // Talks only to the browser wallet (EIP-6963 discovery, window.ethereum as a fallback) and to /api/crew on this site.
 // The only wallet requests are eth_requestAccounts and personal_sign of the sign-in message: never a transaction,
 // never an approval. No external scripts; every text from the server or a wallet is set with textContent.
+// Before any wallet is touched, the page checks the join code (GET /api/crew/status) and shows the Telegram account the
+// wallet would be linked to, so a forwarded link is visible as someone else's.
 const $ = (id) => document.getElementById(id);
 const root = $('main');
 const API = (root?.dataset.api || '/api/crew').replace(/\/+$/, '');
@@ -13,7 +15,8 @@ const BOT = (document.querySelector('[data-crew="bot"]')?.textContent || '@Leewa
 const NEW_LINK = new Set(['bad_code', 'code_unknown', 'code_used', 'code_expired', 'code_replaced', 'too_many_nonces', 'closed']);
 const AGAIN = new Set(['nonce_expired', 'nonce_used', 'nonce_unknown', 'message_mismatch', 'bad_signature', 'chain_unavailable']);
 
-const state = { code: null, wallet: null, address: null, message: null, busy: false };
+const state = { code: null, wallet: null, address: null, message: null, busy: false, expiresAt: null };
+const JOIN_URL = 'https://leeway.icu/crew/join.html';
 
 /** The code from ?c= (then removed from the address bar and kept for this tab only), or from this tab's storage. */
 function readCode() {
@@ -47,7 +50,9 @@ class ApiError extends Error { constructor(status, code, message) { super(messag
 async function api(path, body) {
   let r;
   try {
-    r = await fetch(`${API}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
+    r = body === undefined
+      ? await fetch(`${API}${path}`, { method: 'GET', credentials: 'omit', cache: 'no-store' })
+      : await fetch(`${API}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
   } catch { throw new ApiError(0, 'network', 'Could not reach leeway.icu. Check your connection and try again.'); }
   let j = null;
   try { j = await r.json(); } catch { /* not JSON */ }
@@ -127,20 +132,56 @@ async function sign() {
     $('stepSign').hidden = true; $('stepWallet').hidden = true;
     const p = r.pass || {};
     const title = r.already ? 'Wallet already linked.' : 'Wallet linked.';
-    if (p.state === 'active') show('ok', "You're crew.", `${r.wallet} is linked and your pass is active: crew perks are on. ${BOT} confirmed it in Telegram too.`, 'In the bot: /watch 0x… adds wallets to Wallet Watch, /status shows your pass.');
+    stopTimer();
+    if (r.pendingMove) show('wait', 'Wallet linked, waiting for its notice period.', `${r.wallet} already backs another member's Crew Pass. It moves to your account on ${utc(r.pendingMove.effectiveAt)} unless that member keeps it, and it does not count for your pass until then.`, `${BOT} tells you when it moves. You can close this page.`);
+    else if (p.state === 'active') show('ok', "You're crew.", `${r.wallet} is linked and your pass is active: crew perks are on. ${BOT} confirmed it in Telegram too.`, 'In the bot: /watch 0x… adds wallets to Wallet Watch, /status shows your pass.');
     else if (p.state === 'grace') show('wait', title, `${r.wallet} is linked. Your pass is in its grace period until ${utc(p.graceEnds)}.`, `/status in ${BOT} has the details.`);
+    else if (r.chain === 'unavailable') show('wait', title, `${r.wallet} is linked. Robinhood Chain could not be read just now, so your holding is not checked yet.`, `${BOT} checks it again within the hour and tells you; /status in ${BOT} shows it too.`);
     else if (p.countdownMs !== null && p.countdownMs !== undefined) show('wait', title, `${r.wallet} is linked. Your pass becomes active in about ${duration(p.countdownMs)} if your linked wallets keep holding at least ${p.threshold} $LEEWAY together.`, `Nothing else to do: you can close this page. ${BOT} tells you when you are crew.`);
     else show('wait', title, `${r.wallet} is linked. To become crew, your linked wallets need at least ${p.threshold} $LEEWAY together for ${p.windowHours} hours in a row.`, `Link more wallets with /crew in ${BOT}; their balances add up.`);
   } catch (e) { return fail(e); }
   state.busy = false; setBusy(false);
 }
 
-function start() {
+/* ---------- the join code: checked first, shown with its account, copyable, with the time left ---------- */
+let timer = null;
+const stopTimer = () => { if (timer) clearInterval(timer); timer = null; $('timeLeft').textContent = ''; };
+function tick() {
+  if (!state.expiresAt) return;
+  const left = state.expiresAt - Date.now();
+  if (left <= 0) { stopTimer(); $('stepWallet').hidden = true; $('stepSign').hidden = true; return show('err', 'This join link expired.', 'Links work for 10 minutes.', `Send /crew to ${BOT} for a new link.`); }
+  $('timeLeft').textContent = `This link works for about ${duration(left)} more.`;
+}
+async function checkCode() {
+  let st;
+  try { st = await api(`/status?code=${encodeURIComponent(state.code)}`); } catch (e) {
+    if (e instanceof ApiError && e.status === 404) { $('stepWallet').hidden = true; show('err', 'Not linked.', 'This join link is not valid any more (used, replaced by a newer one, or expired).', `Send /crew to ${BOT} for a new link.`); return false; }
+    return true; // the check is a convenience: if it cannot run, the sign-in itself still checks everything
+  }
+  if (st.code?.used) { $('stepWallet').hidden = true; show('err', 'Not linked.', 'This join link was already used.', `Send /crew to ${BOT} for a new link, or /status to see your pass.`); return false; }
+  const label = st.account?.label;
+  $('accountLabel').textContent = label || 'that asked the bot for this link (it has no @username)';
+  $('account').hidden = false;
+  if (Number.isFinite(st.code?.expiresAt)) { state.expiresAt = st.code.expiresAt; tick(); timer = setInterval(tick, 15000); }
+  return true;
+}
+async function copyLink() {
+  const link = `${JOIN_URL}?c=${state.code}`;
+  const field = $('copyField');
+  try { await navigator.clipboard.writeText(link); $('copyBtn').textContent = 'Copied. Paste it into your wallet app\'s browser.'; } catch {
+    field.hidden = false; field.value = link; field.focus(); field.select();
+    $('copyBtn').textContent = 'Copy the link below';
+  }
+}
+
+async function start() {
   state.code = readCode();
   if (!state.code) {
     $('stepWallet').hidden = true;
     return show('err', 'This page needs your join link.', `Open it from the one-time link ${BOT} sends you after /crew. Links work once, for 10 minutes.`);
   }
+  $('copyBtn').addEventListener('click', copyLink);
+  if (!(await checkCode())) return;
   $('signBtn').addEventListener('click', sign);
   window.addEventListener('eip6963:announceProvider', (e) => addWallet(e.detail));
   window.dispatchEvent(new Event('eip6963:requestProvider'));
@@ -149,7 +190,7 @@ function start() {
     if (window.ethereum && typeof window.ethereum.request === 'function') addWallet({ info: { name: 'Browser wallet', uuid: 'injected' }, provider: window.ethereum });
     else {
       $('walletHint').textContent = '';
-      show('err', 'No browser wallet found.', 'Install a wallet extension (for example MetaMask, Rabby or Coinbase Wallet), or open your join link in your wallet app\'s built-in browser.');
+      show('err', 'No browser wallet found.', 'Install a wallet extension (for example MetaMask, Rabby or Coinbase Wallet), or open your join link in your wallet app\'s built-in browser: tap "Copy join link" above and paste it there.');
     }
   }, 700);
 }

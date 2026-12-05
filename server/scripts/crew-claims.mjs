@@ -9,9 +9,19 @@
 //   - no "yield", "earn…", "return(s)", APY, APR or "passive income" in the pages' text or in crew/join.js strings;
 //   - no crew chat and no polls (owner decision: both are parked);
 //   - the anti-phishing sentence on both pages; join.html loads no external script and has no inline script or handler;
-//   - the sitemap lists crew.html, and token.html marks "Crew Pass" as Next;
+//   - the sitemap lists crew.html;
+//   - launch labels follow config.launched (one switch): every data-crew="launch-*" slot on crew.html and token.html
+//     shows the "soon" text while it is false and the "live" text once it is true (applyLaunch() rewrites them:
+//     node server/scripts/crew-claims.mjs --apply-launch);
 //   - privacy.html#crew promises the alert-text retention the store enforces (community/crew/lib/store.mjs
-//     RETENTION.alertDays, read as text), and says what Wallet Watch sends where (chain RPCs, GoPlus, prices).
+//     RETENTION.alertDays, read as text), says what Wallet Watch sends where (chain RPCs, GoPlus, prices), and the
+//     join-link retention ("deleted within two hours") holds for the store's numbers (10 min + codeKeepMs + the hourly
+//     job < 2 h);
+//   - the bot's /privacy (community/crew/bot.mjs PRIVACY_LINES, read as text) states the same facts as privacy.html#crew;
+//   - exclusions: while community/supply/excluded.json is empty, the crew page does not claim team or treasury
+//     wallets are excluded; it says the owner publishes excluded addresses in that file (red team J L9);
+//   - Wallet Watch never promises "known drainers": it says "spenders flagged by GoPlus or on the Leeway blocklist";
+//   - the anti-phishing box shows the full $LEEWAY contract address with an explorer link.
 // checkCrew() returns [name, ok, extra] rows so it can be tested without touching the real files.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,7 +80,31 @@ export function parseAlertDays(src) {
   return m ? Number(m[1]) : null;
 }
 
-export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHtml, privacyHtml = null, storeSrc = null }) {
+/** The two texts of each launch slot: [while launched is false, once it is true]. */
+export const LAUNCH_SLOTS = Object.freeze({
+  'launch-hero': ['<em class="st st--soon cw-hero-st" data-crew="launch-hero">Beta · launching soon</em>', '<em class="st st--live cw-hero-st" data-crew="launch-hero">Beta · live</em>'],
+  'launch-watch': ['<em class="st st--soon" data-crew="launch-watch">Next</em>', '<em class="st st--live" data-crew="launch-watch">Live</em>'],
+  'launch-terms': ['<span data-crew="launch-terms">Crew Pass is in beta and launching soon</span>', '<span data-crew="launch-terms">Crew Pass is live, in beta</span>'],
+  'launch-token': ['<em class="st st--soon" data-crew="launch-token">Next</em>', '<em class="st st--live" data-crew="launch-token">Live</em>'],
+});
+/** Rewrites every launch slot of a page for config.launched. */
+export function applyLaunch(html, launched) {
+  let out = String(html);
+  for (const [name, pair] of Object.entries(LAUNCH_SLOTS)) out = out.replace(new RegExp(`<(em|span)\\b[^>]*data-crew="${name}"[^>]*>[^<]*</\\1>`, 'g'), pair[launched ? 1 : 0]);
+  return out;
+}
+export const TOKEN_ADDRESS = '0x5Be29Ba60B02e87E50c50b7A75b28Cba204AB986';
+/** Key facts both privacy texts must state (bot /privacy and privacy.html#crew), as patterns over plain text. */
+export const PRIVACY_FACTS = Object.freeze([
+  ['Telegram user id', /Telegram user id/i], ['the wallets you link', /wallets you link/i], ['Watch memory: up to 50 addresses', /up to 50 addresses/i],
+  ['90 days', /90 days/i], ['the last ETH balance', /last ETH balance/i], ['the time Telegram reported a block', /blocked the bot/i],
+  ['the @username or first name with the join link', /@?username or first name/i], ['join links deleted within two hours', /deleted within two hours/i],
+  ['the nonce names the wallet', /names the wallet you connected/i], ['the holding cache of Transfer logs', /Transfer logs of your linked wallets/i],
+  ['the audit log, one year', /audit log[^.]*one year/i], ['never published', /never published/i], ['no IP address stored', /IP address/i],
+  ['GoPlus for spenders and counterparties', /GoPlus[\s\S]{0,200}(counterpart|recipient)/i], ['/delete', /\/delete/],
+]);
+
+export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHtml, privacyHtml = null, storeSrc = null, botSrc = null, excludedJson = null }) {
   const rows = [];
   const add = (name, ok, extra = '') => rows.push([name, Boolean(ok), extra]);
   const t = config?.thresholdTokens ?? null;
@@ -129,16 +163,44 @@ export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHt
   add('crew/join.html: no inline event handlers', !/<[^>]+\son[a-z]+\s*=/i.test(joinHtml || ''));
   add('crew/join.html: a Content-Security-Policy with script-src \'self\' and no unsafe-inline', /http-equiv="Content-Security-Policy"[^>]*script-src 'self'/.test(joinHtml || '') && !/unsafe-inline|unsafe-eval/.test(joinHtml || ''));
   add('sitemap.xml lists https://leeway.icu/crew.html', (sitemap || '').includes('<loc>https://leeway.icu/crew.html</loc>'));
-  add('token.html marks "Crew Pass" as Next', /Crew Pass[^<]*<\/b>\s*<em class="st st--soon">Next<\/em>/.test(tokenHtml || ''));
+  const launched = config?.launched === true;
+  add('crew config: launched is true or false (the one launch switch)', config?.launched === undefined || typeof config.launched === 'boolean', String(config?.launched));
+  for (const [file, html, names] of [['crew.html', crewHtml || '', ['launch-hero', 'launch-watch', 'launch-terms']], ['token.html', tokenHtml || '', ['launch-token']]]) {
+    for (const name of names) {
+      const found = slots(html, name);
+      const want = LAUNCH_SLOTS[name][launched ? 1 : 0];
+      add(`${file}: data-crew="${name}" shows the ${launched ? 'live' : 'launching soon'} label (config.launched = ${launched})`, found.length > 0 && found.every((x) => html.slice(x.start, x.end) === want), found.map((x) => html.slice(x.start, x.end)).join(' | ') || 'no slot');
+    }
+  }
+  add('token.html: the Crew Pass line carries the launch slot', /Crew Pass[^<]*<\/b>\s*<em [^>]*data-crew="launch-token"/.test(tokenHtml || ''));
+  const crewText = textOf(mainOf(crewHtml || ''));
+  add('crew.html: no "known drainers" promise; says "spenders flagged by GoPlus or on the Leeway blocklist"', !/known drainers/i.test(crewText) && /spenders flagged by GoPlus or on the Leeway blocklist/.test(crewText));
+  add(`crew.html: the anti-phishing box shows the full $LEEWAY contract address (${TOKEN_ADDRESS}) with an explorer link`, (crewHtml || '').includes(`>${TOKEN_ADDRESS}<`) && new RegExp(`href="https://[^"]+/(?:address|token)/${TOKEN_ADDRESS}"`, 'i').test(crewHtml || ''));
+  if (excludedJson !== null) {
+    const empty = !Array.isArray(excludedJson?.addresses) || excludedJson.addresses.length === 0;
+    if (empty) add('crew.html: while community/supply/excluded.json is empty, no claim that team or treasury wallets are excluded; it says the owner publishes excluded addresses there', !/(team|treasury)[^.]*(addresses|wallets)?[^.]*(are|is) (never|not) eligible|Not eligible[^.]*\b(team|treasury)\b/i.test(crewText) && /owner publishes excluded addresses in community\/supply\/excluded\.json/.test(crewText));
+  }
   if (privacyHtml !== null && storeSrc !== null) {
     const days = parseAlertDays(storeSrc);
     const crewPart = textOf(/<h2 id="crew">([\s\S]*?)(?=<h2\b)/.exec(privacyHtml)?.[1] || '');
     add('crew store: RETENTION.alertDays is readable', Number.isInteger(days) && days > 0, String(days));
     add(`privacy.html#crew: "Alert texts are kept at most ${days} days" (store RETENTION.alertDays)`, crewPart.includes(`Alert texts are kept at most ${days} days`), crewPart ? '' : 'no <h2 id="crew"> section');
     add('privacy.html#crew: says what Wallet Watch sends (chain RPCs, GoPlus, DefiLlama and CoinGecko)', /Wallet Watch/.test(crewPart) && /GoPlus/.test(crewPart) && /DefiLlama/.test(crewPart) && /CoinGecko/.test(crewPart) && /base-rpc\.publicnode\.com/.test(crewPart));
+    // join links: valid codeTtlMinutes, deleted by the hourly job codeKeepMs after expiry: worst case under two hours
+    const keep = /codeKeepMs:\s*(\d+)\s*\*\s*60_000/.exec(String(storeSrc))?.[1]; const every = /RETENTION_EVERY_MS\s*=\s*3600_000/.test(String(storeSrc)) ? 60 : null;
+    const ttl = Number(config?.codeTtlMinutes ?? 10);
+    add('privacy.html#crew: "deleted within two hours" holds for join links and nonces (code TTL + codeKeepMs + the hourly job < 120 min)', keep !== undefined && every !== null && ttl + Number(keep) + every < 120 && /deleted within two hours/.test(crewPart), `${ttl} + ${keep} + ${every}`);
+    if (botSrc !== null) {
+      const bot = (/PRIVACY_LINES\s*=\s*Object\.freeze\(\[([\s\S]*?)\]\)/.exec(botSrc)?.[1] || '').replace(/\$\{RETENTION\.alertDays\}/g, String(days));
+      const botText = jsStrings(bot).join(' ').replace(/<[^>]+>/g, ' ');
+      const missing = PRIVACY_FACTS.filter(([, re]) => !re.test(botText) || !re.test(crewPart)).map(([n]) => `${n}${re2(botText, crewPart, n)}`);
+      add('bot /privacy and privacy.html#crew state the same facts (Watch memory, last ETH balance, blocked time, username with the join link, nonce wallet, holding cache, audit log, GoPlus, /delete)', missing.length === 0 && !/Nothing else/.test(botText), missing.join('; '));
+    }
   }
   return rows;
 }
+
+const re2 = (bot, page, name) => { const f = PRIVACY_FACTS.find(([n]) => n === name)[1]; return ` (bot ${f.test(bot) ? 'ok' : 'missing'}, page ${f.test(page) ? 'ok' : 'missing'})`; };
 
 export function readCrewFiles(root) {
   const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -146,6 +208,15 @@ export function readCrewFiles(root) {
     config: JSON.parse(read('community/crew/config.json')),
     crewHtml: read('site/crew.html'), joinHtml: read('site/crew/join.html'), joinJs: read('site/crew/join.js'),
     sitemap: read('site/sitemap.xml'), tokenHtml: read('site/token.html'),
-    privacyHtml: read('site/privacy.html'), storeSrc: read('community/crew/lib/store.mjs'),
+    privacyHtml: read('site/privacy.html'), storeSrc: read('community/crew/lib/store.mjs'), botSrc: read('community/crew/bot.mjs'),
+    excludedJson: JSON.parse(read('community/supply/excluded.json')),
   };
+}
+
+// node server/scripts/crew-claims.mjs --apply-launch : rewrite the launch labels on crew.html and token.html from
+// community/crew/config.json "launched" (the one switch), then run check-site-claims.
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')) && process.argv.includes('--apply-launch')) {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..');
+  const launched = JSON.parse(fs.readFileSync(path.join(root, 'community/crew/config.json'), 'utf8')).launched === true;
+  for (const f of ['site/crew.html', 'site/token.html']) { const p = path.join(root, f); fs.writeFileSync(p, applyLaunch(fs.readFileSync(p, 'utf8'), launched)); console.log(`${f}: launch labels set for launched = ${launched}`); }
 }

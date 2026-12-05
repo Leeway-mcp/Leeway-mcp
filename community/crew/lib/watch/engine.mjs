@@ -9,15 +9,25 @@
 //   watchedAddresses() -> Set of every watched address (optional: memory of addresses nobody watches is dropped)
 // Notifier: send(chatId, html, buttons?) -> { ok, blocked? }  (notifier.mjs: Telegram, @LeewayProBot, CREW_BOT_TOKEN)
 // onBlocked(memberIds): called after a poll with the members Telegram answered 403 for (the crew core pauses them).
+// onBusy(watchId): a watch with far too many alertable events in an hour; the crew core pauses it and returns
+// { chatId, address, chain } so the member is told once.
+//
+// Load limits (red team J): one global enrichment budget per poll (lookups cost requests, and Robinhood Chain allows
+// about one a second), a smaller one for approvals of unverified tokens, caps per transaction and per token across
+// members (caps.mjs), and sends to different chats in parallel (notifier.mjs). Approvals of curated tokens and Permit2
+// are never held back by a cap (a one-line form instead), and look-alike spam collapses to one alert per transaction.
+// Outages: blocks skipped after a long outage are kept as a gap, the members are told, and the gap is read later,
+// chunk by chunk, with its alerts marked late. Every processed range is read once more lateRescanMs later, so a
+// load-balanced RPC whose log node lags behind its head cannot make Watch miss events for good.
 import { createHash } from 'node:crypto';
 import { addressSecurity as serverAddressSecurity, getJSON as serverGetJSON } from '../../../../server/src/data.js';
 import { escapeHtml as esc } from '../../../contest/lib.mjs';
 import { recordRecipient } from '../../../../extension/lib/poison.js';
 import { createCaps } from './caps.mjs';
 import { ADDRESS_RE, chainConfig, coverageOf } from './chains.mjs';
-import { renderAlert, renderCapSummary, summaryOf } from './format.mjs';
+import { cs, renderAlert, renderBrief, renderCapSummary, summaryOf } from './format.mjs';
 import { NATIVE, makePricer, makeTokenInfo } from './meta.mjs';
-import { fileBlocklist, makeSpenderCheck } from './reputation.mjs';
+import { fileBlocklist, goplusFlags, makeSpenderCheck } from './reputation.mjs';
 import { RpcError, cleanError, makeRpc } from './rpc.mjs';
 import {
   blocklistCheck, byPriority, decodeLog, findApprovals, groupOutflows, isHuge, isUnlimited, poisoningCheck, rememberable, usdOf,
@@ -35,6 +45,11 @@ export const DEFAULTS = Object.freeze({
   memoryTtlMs: 90 * 24 * 3600_000,
   failureAlertMs: 15 * 60_000, // a chain failing this long is reported to the owner once (CREW_OPS_CHAT_ID)
   catchUpDelayMs: 2000, // next poll delay while catching up
+  enrichPerPoll: 40, // lookups (token metadata, GoPlus, spender code, outflow sender) per poll and chain, all alerts together
+  unverifiedEnrichPerPoll: 5, // of those, for approvals of tokens that are not curated (anyone can deploy those)
+  counterpartyLookupsPerPoll: 10, // GoPlus checks of new recipients of outgoing curated-token transfers
+  lateRescanMs: 120_000, // every processed range is read again this much later (lagging log nodes)
+  maxGapAgeMs: 7 * 24 * 3600_000, // gaps older than this are dropped (the members were told when it happened)
 });
 
 /**
@@ -53,7 +68,7 @@ export const DEFAULTS = Object.freeze({
  */
 export function createWatchEngine(o) {
   const {
-    store, notifier, opsChatId = process.env.CREW_OPS_CHAT_ID || null, onBlocked = null,
+    store, notifier, opsChatId = process.env.CREW_OPS_CHAT_ID || null, onBlocked = null, onBusy = null,
     chains = (process.env.CREW_WATCH_CHAINS || 'base,robinhood').split(',').map((s) => s.trim()).filter(Boolean),
     chainOverrides = {}, stateStore = fileStateStore(), fetchImpl = globalThis.fetch, rpcFor = null,
     addressSecurity = serverAddressSecurity, getJSON = serverGetJSON, blocklist = null, caps = createCaps({ now: o.now }),
@@ -66,6 +81,8 @@ export function createWatchEngine(o) {
   const pricer = makePricer({ getJSON, now, log: (m) => log(`[watch] ${m}`) });
   const tokenInfo = makeTokenInfo();
   const spenders = makeSpenderCheck({ addressSecurity, now });
+  const counterpartyCache = new Map(); // `${chain}:${address}` -> { at, flags }
+  const hex = (n) => '0x' + Math.max(0, n).toString(16);
 
   const rt = {};
   for (const key of chains) {
@@ -145,7 +162,13 @@ export function createWatchEngine(o) {
 
     if (safe - st.lastProcessed > c.maxLagBlocks) {
       const resume = safe - c.maxBlocksPerPoll;
-      await ops(`Leeway Watch: ${c.name} was ${safe - st.lastProcessed} blocks behind. Blocks ${st.lastProcessed + 1}-${resume} were skipped without alerts; watching resumes from block ${resume + 1}.`);
+      const gap = { from: st.lastProcessed + 1, to: resume, at: now() };
+      st.gaps = [...(st.gaps || []), gap].slice(-20);
+      const hours = Math.max(1, Math.round(((resume - gap.from + 1) * c.blockTimeMs) / 3600_000));
+      await ops(`Leeway Watch: ${c.name} was ${safe - st.lastProcessed} blocks behind. Watching resumes from block ${resume + 1}; blocks ${gap.from}-${resume} are read again in the background, and their alerts are marked late. Members were told.`);
+      // the members are told too, once per chat: an approval made in the gap is not alerted on time
+      const chats = new Set((rows || []).map((w) => w.chatId).filter((x) => x !== null && x !== undefined));
+      await Promise.all([...chats].map((chat) => notifier.send(chat, `<b>Leeway Watch · ${esc(c.name)}</b>: the chain could not be read for about ${hours} h (blocks ${gap.from}-${resume}). Live alerts are back now. Those blocks are being checked in the background; anything found arrives marked as a late alert. If you approved or sent something in that time, check it on the explorer.`).catch(() => null)));
       st.lastProcessed = resume;
       st.balances = {};
     }
@@ -171,14 +194,40 @@ export function createWatchEngine(o) {
     // then reports what is known of the RPC instead of claiming full scope that was never probed)
     if (addresses.length) st.scope = scope;
 
+    // read again: ranges processed lateRescanMs ago (a lagging log node), and one chunk of an outage gap (marked late)
+    if (addresses.length) {
+      const extra = [];
+      const t = now();
+      st.late = (st.late || []).filter((x) => x.to >= to - c.maxLagBlocks);
+      for (const x of st.late.filter((y) => y.due <= t)) extra.push({ from: x.from, to: x.to, late: null });
+      st.late = st.late.filter((y) => y.due > t);
+      st.gaps = (st.gaps || []).filter((g) => t - g.at < settings.maxGapAgeMs && g.from <= g.to);
+      if (st.gaps.length && safe - to <= 0) {
+        const g = st.gaps[0];
+        const end = Math.min(g.to, g.from + c.maxBlocksPerPoll - 1);
+        extra.push({ from: g.from, to: end, late: `${g.from}-${g.to}` });
+        g.from = end + 1;
+        if (g.from > g.to) st.gaps.shift();
+      }
+      for (const x of extra) {
+        const got = await fetchLogs(rpc, { addresses, fromBlock: x.from, toBlock: x.to, scope, contracts: c.curatedContracts, tuning: r.tuning, log: r.log });
+        for (const l of got.logs) logs.push(x.late ? { ...l, __late: x.late } : l);
+      }
+      st.late.push({ from, to, due: t + settings.lateRescanMs });
+      if (st.late.length > 64) st.late.splice(0, st.late.length - 64);
+    }
+
     // decode; skip what an earlier poll in this process already evaluated (the rescan overlap)
     const events = [];
     const newKeys = [];
+    const pollKeys = new Set();
     for (const l of logs) {
       const e = decodeLog(l);
       if (!e) continue;
+      if (l.__late) e.late = l.__late;
       const k = `${e.txHash}:${e.logIndex}`;
-      if (r.seen.has(k)) continue;
+      if (r.seen.has(k) || pollKeys.has(k)) continue;
+      pollKeys.add(k);
       newKeys.push([k, e.block]);
       events.push(e);
     }
@@ -215,7 +264,8 @@ export function createWatchEngine(o) {
       const usd = fungible && !unlimited && curated ? usdOf(ap.amount, c.tokens.get(ap.token).decimals, px.get(ap.token)) : null;
       const big = (unlimited || ap.approvalType === 'all' || (fungible && isHuge(ap.amount, { usd }))) && ap.spender !== PERMIT2;
       fanout(ap.owner, {
-        kind: 'approval', severity: big || blocklistNow.has(ap.spender) ? 'high' : 'medium', curated, txHash: ap.txHash, logIndex: ap.logIndex,
+        kind: 'approval', severity: big || blocklistNow.has(ap.spender) ? 'high' : 'medium', curated, txHash: ap.txHash, logIndex: ap.logIndex, block: ap.block, late: ap.late ?? null,
+        token: ap.token, spendOf: ap.spendOf ?? null, permit2Spender: ap.spender === PERMIT2, unverified: !curated && !permit2,
         approvalType: ap.approvalType, spender: ap.spender, amount: ap.amount ?? null, unlimited, huge: false, usd, tokenId: ap.tokenId ?? null, expiration: ap.expiration ?? null,
         enrich: () => once(`a:${ap.txHash}:${ap.logIndex}`, async () => {
           const info = await tokenInfo(c, rpc, ap.token, { withSupply: fungible && !unlimited && !curated });
@@ -246,34 +296,63 @@ export function createWatchEngine(o) {
       });
       for (const w of byAddr.get(g.address) || []) {
         const t = threshold(w);
-        if (t !== null && totalUsd >= t) candidates.push({ kind: 'large_outflow', severity: 'medium', curated: true, txHash: g.txHash, logIndex: g.logIndex, transfers: priced, totalUsd, threshold: t, sender: null, watch: w, address: g.address, enrich });
+        if (t !== null && totalUsd >= t) candidates.push({ kind: 'large_outflow', severity: 'medium', curated: true, txHash: g.txHash, logIndex: g.logIndex, transfers: priced, totalUsd, threshold: t, sender: null, watch: w, address: g.address, enrich, late: g.transfers[0]?.late ?? null });
       }
     }
 
     // (c) poisoning and (d) blocklist, in block order so a counterparty paid earlier in the window already counts
     const mem = loadMemory();
+    const poisonByTx = new Map(); // `${watchId}:${txHash}` -> the one poisoning alert of that transaction
+    const recipients = []; // new recipients of outgoing curated transfers, for the GoPlus check below
     for (const e of events) {
       if (e.type !== 'erc20_transfer' && e.type !== 'nft_transfer') continue;
       for (const addr of new Set([e.from, e.to])) {
         if (!watched.has(addr)) continue;
         const bl = blocklistCheck(e, addr, blocklistNow);
         let flagged = false;
+        if (!bl && e.type === 'erc20_transfer' && e.from === addr && e.value > 0n && e.to !== addr && c.tokens.has(e.contract) && !(mem.get(addr) || []).some((x) => x.address === e.to)) recipients.push({ e, addr });
         for (const w of byAddr.get(addr)) {
-          const base = { txHash: e.txHash, logIndex: e.logIndex, curated: c.tokens.has(e.contract), watch: w, address: addr };
+          const base = { txHash: e.txHash, logIndex: e.logIndex, curated: c.tokens.has(e.contract), watch: w, address: addr, contract: e.contract, late: e.late ?? null };
           if (bl) candidates.push({ ...base, kind: 'blocklist', severity: 'high', ...bl });
           const p = poisoningCheck(e, addr, mem.get(addr), [...(own.get(String(w.memberId)) || [])]);
           if (p) {
             flagged = true;
-            candidates.push({
-              ...base, kind: 'poisoning', severity: 'high', ...p, value: e.type === 'erc20_transfer' ? e.value : null, nft: e.type === 'nft_transfer',
+            const key = `${w.watchId}:${e.txHash}`;
+            const prev = poisonByTx.get(key);
+            if (prev) { prev.count++; continue; } // look-alike spam: one alert per transaction
+            const alert = {
+              ...base, kind: 'poisoning', severity: 'high', ...p, count: 1, value: e.type === 'erc20_transfer' ? e.value : null, nft: e.type === 'nft_transfer',
               enrich: () => once(`t:${e.contract}`, async () => ({ tokenInfo: await tokenInfo(c, rpc, e.contract) })),
-            });
+            };
+            poisonByTx.set(key, alert);
+            candidates.push(alert);
           }
         }
         if (!flagged && !bl && rememberable(e, addr, c.tokens)) {
           mem.set(addr, recordRecipient(mem.get(addr) || [], e.to, now(), settings.memoryPerAddress));
           memoryDirty = true;
         }
+      }
+    }
+
+    // new recipients of outgoing curated-token transfers: GoPlus is asked about them (budget per poll, cached), and a
+    // flagged one is an alert ("spenders flagged by GoPlus or on the Leeway blocklist" covers recipients too)
+    let lookups = settings.counterpartyLookupsPerPoll;
+    for (const { e, addr } of recipients) {
+      const ck = `${key}:${e.to}`;
+      let hit = counterpartyCache.get(ck);
+      if (!hit || now() - hit.at > 10 * 60_000) {
+        if (lookups <= 0) continue;
+        lookups--;
+        try { hit = { at: now(), flags: goplusFlags(await addressSecurity(e.to)) }; } catch { hit = null; }
+        if (!hit) continue;
+        counterpartyCache.set(ck, hit);
+        if (counterpartyCache.size > 5000) counterpartyCache.delete(counterpartyCache.keys().next().value);
+      }
+      if (!hit.flags.length) continue;
+      const cur = c.tokens.get(e.contract);
+      for (const w of byAddr.get(addr) || []) {
+        candidates.push({ kind: 'flagged_counterparty', severity: 'high', curated: true, txHash: e.txHash, logIndex: e.logIndex, watch: w, address: addr, contract: e.contract, counterparty: e.to, flags: hit.flags, value: e.value, tokenInfo: { address: e.contract, symbol: cur.symbol, decimals: cur.decimals, curated: true }, late: e.late ?? null });
       }
     }
 
@@ -295,30 +374,73 @@ export function createWatchEngine(o) {
       }
     }
 
-    // dedup (store), caps, lookups, delivery
+    // spend check (M1), caps across members and per member, dedup (store), lookups within budget, delivery in parallel
     candidates.sort(byPriority);
-    const out = { alerts: candidates.length, sent: 0, duplicates: 0, suppressed: 0, failed: 0, blocked: [] };
-    const blockedNow = new Set(); // members whose chat answered 403 in this poll: no further sends to them
+    caps.newPoll?.();
+    const out = { alerts: candidates.length, sent: 0, brief: 0, duplicates: 0, suppressed: 0, unstored: 0, spends: 0, unenriched: 0, busy: 0, failed: 0, blocked: [] };
+    let enrichLeft = settings.enrichPerPoll; let unverifiedLeft = settings.unverifiedEnrichPerPoll;
+    const busyNow = new Set();
+    const sends = [];
+    // an Approval right before a Transfer from the owner is only an allowance being spent when the allowance one block
+    // earlier covered both; anything else (a permit() and a 1-wei pull) is a new grant
+    const isSpend = (a) => once(`s:${a.txHash}:${a.logIndex}`, async () => {
+      try {
+        const data = '0xdd62ed3e' + a.address.slice(2).padStart(64, '0') + a.spender.slice(2).padStart(64, '0');
+        const res = await rpc.call('eth_call', [{ to: a.token, data }, hex(a.block - 1)]);
+        return typeof res === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(res) && BigInt(res) >= a.amount + a.spendOf;
+      } catch { return false; }
+    });
+    const cheapInfo = (t) => { const cur = c.tokens.get(t); return cur ? { address: t, symbol: cur.symbol, decimals: cur.decimals, curated: true } : { address: t, symbol: '?', decimals: null, curated: false }; };
     for (const a of candidates) {
-      const fresh = await store.recordAlert({ watchId: a.watch.watchId, kind: a.kind, chain: key, txHash: a.txHash, logIndex: a.logIndex, summary: summaryOf(a, c) });
-      if (!fresh) { out.duplicates++; continue; }
-      if (blockedNow.has(String(a.watch.memberId))) { out.failed++; continue; }
+      if (busyNow.has(a.watch.watchId)) { out.busy++; continue; }
       const chatId = a.watch.chatId ?? (typeof store.memberChat === 'function' ? await store.memberChat(a.watch.memberId) : null);
       if (chatId === null || chatId === undefined) { out.failed++; continue; }
-      if (caps.admit(a, chatId) === 'suppress') { out.suppressed++; continue; }
-      let full = a;
-      if (a.enrich) {
-        try { full = { ...a, ...(await a.enrich()) }; } catch (e) { r.log(`lookup failed, alert sent with what is known (${cleanError(e?.message)})`); }
+      if (caps.busy?.(a, chatId) && onBusy) {
+        busyNow.add(a.watch.watchId);
+        let info = null;
+        try { info = await onBusy(a.watch.watchId); } catch (e) { r.log(`onBusy failed (${cleanError(e?.message)})`); }
+        if (info) sends.push(notifier.send(chatId, `<b>Leeway Watch</b>: watch id <b>${esc(a.watch.watchId)}</b> (<code>${esc(`${cs(a.address).slice(0, 6)}…${cs(a.address).slice(-4)}`)}</code> on ${esc(c.name)}) is paused: the address had far too many events in an hour (an exchange or router address?). Wallet Watch cannot follow addresses that busy. To try again: /unwatch ${esc(a.watch.watchId)}, then /watch it again.`).catch(() => null));
+        out.busy++;
+        continue;
       }
-      const rendered = renderAlert(full, c);
-      const res = await notifier.send(chatId, rendered.text, rendered.buttons);
-      if (res?.ok) out.sent++;
-      else { out.failed++; if (res?.blocked) { blockedNow.add(String(a.watch.memberId)); out.blocked.push(a.watch.memberId); } }
+      if (a.kind === 'approval' && a.spendOf !== null && a.spendOf !== undefined && await isSpend(a)) { out.spends++; continue; }
+      const decision = caps.crossCapped?.(a) ? 'suppress' : (caps.peek ? caps.peek(a, chatId) : null);
+      if (decision === 'suppress' && caps.mayStoreSuppressed && !caps.mayStoreSuppressed(a, chatId)) { caps.suppress(a, chatId); out.suppressed++; out.unstored++; continue; }
+      const fresh = await store.recordAlert({ watchId: a.watch.watchId, kind: a.kind, chain: key, txHash: a.txHash, logIndex: a.logIndex, summary: summaryOf(a, c) });
+      if (!fresh) { out.duplicates++; continue; }
+      let d = decision;
+      if (d === null) d = caps.admit(a, chatId); // a caps object without peek/take (older interface)
+      else if (d === 'suppress') caps.suppress(a, chatId);
+      else caps.take(a, chatId);
+      if (d === 'suppress') { out.suppressed++; continue; }
+      let rendered;
+      if (d === 'brief') { rendered = renderBrief(a, c); out.brief++; } else {
+        let full = a;
+        if (a.enrich) {
+          const unverified = a.kind === 'approval' && a.unverified;
+          if (enrichLeft > 0 && (!unverified || unverifiedLeft > 0)) {
+            enrichLeft--; if (unverified) unverifiedLeft--;
+            try { full = { ...a, ...(await a.enrich()) }; } catch (e) { r.log(`lookup failed, alert sent with what is known (${cleanError(e?.message)})`); }
+          } else {
+            out.unenriched++;
+            const tok = a.token || a.contract;
+            full = { ...a, ...(tok && { tokenInfo: cheapInfo(tok) }), ...(a.kind === 'approval' && { spenderCheck: { blocklisted: blocklistNow.get(a.spender)?.label ?? null, goplus: { status: 'unavailable', flags: [], reason: 'not checked' }, kind: 'unknown', young: null } }) };
+          }
+        }
+        rendered = renderAlert(full, c);
+      }
+      const memberId = String(a.watch.memberId);
+      sends.push(notifier.send(chatId, rendered.text, rendered.buttons).then((res) => {
+        if (res?.ok) out.sent++;
+        else { out.failed++; if (res?.blocked) out.blocked.push(memberId); }
+      }, () => { out.failed++; }));
     }
+    await Promise.all(sends);
+    out.blocked = [...new Set(out.blocked)];
 
     // commit: processed range, evaluated log keys (pruned below the next rescan), memory
     for (const [k, b] of newKeys) r.seen.set(k, b);
-    const keepFrom = to + 1 - c.rescanBlocks;
+    const keepFrom = Math.min(to + 1 - c.rescanBlocks, ...(st.late || []).map((x) => x.from));
     for (const [k, b] of r.seen) if (b < keepFrom) r.seen.delete(k);
     // an address nobody watches any more (a /delete or /unwatch while this poll ran) keeps no snapshot or memory
     if (typeof store.watchedAddresses === 'function') {
@@ -329,7 +451,7 @@ export function createWatchEngine(o) {
     st.lastProcessed = to;
     st.balances = nextBalances;
     saveMemory();
-    return { head, safe, from, to, scope: addresses.length ? scope : 'no watches', logs: logs.length, events: events.length, invalidWatches: invalid, behind: safe - to, ...out };
+    return { head, safe, from, to, scope: addresses.length ? scope : 'no watches', logs: logs.length, events: events.length, invalidWatches: invalid, behind: safe - to, gaps: (st.gaps || []).length, ...out };
   }
 
   async function onFailure(r, e) {
@@ -422,11 +544,15 @@ export function createWatchEngine(o) {
 
   const timers = {};
   let stopped = true;
+  /** /delete: the member's cap window goes too, so no summary is sent to that chat afterwards. */
+  function forgetMember(memberId) { caps.forgetMember?.(memberId); }
+
   return {
     chains: cfgByKey,
     pollOnce,
     flushSummaries,
     forget,
+    forgetMember,
     coverage,
     /** Starts one independent polling loop per chain. */
     start() {

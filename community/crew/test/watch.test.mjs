@@ -7,7 +7,7 @@ import { keccak256, toBytes } from 'viem';
 import { createWatchEngine } from '../lib/watch/engine.mjs';
 import { createCaps } from '../lib/watch/caps.mjs';
 import { chainConfig, LINK_HOSTS } from '../lib/watch/chains.mjs';
-import { assertSafeLinks, renderAlert, untrusted } from '../lib/watch/format.mjs';
+import { assertSafeLinks, cs, renderAlert, untrusted } from '../lib/watch/format.mjs';
 import { makeNotifier } from '../lib/watch/notifier.mjs';
 import { parseBlocklist } from '../lib/watch/reputation.mjs';
 import { RpcError, classify, makeRpc } from '../lib/watch/rpc.mjs';
@@ -151,8 +151,13 @@ const texts = (tg, chat = 101) => tg.to(chat).map((m) => m.text);
 }
 {
   const env = setup({ blocklist: parseBlocklist({ version: 1, addresses: [{ address: S_BL, label: 'Inferno-style drainer', source: 'https://example.invalid/report' }] }) });
-  const tx1 = txHash(), tx2 = txHash();
+  const tx1 = txHash(), tx2 = txHash(), tx3 = txHash();
+  // the allowance before the spend-down: 50 = the remaining 40 + the 10 just spent (a genuine OZ 4.x transferFrom)
+  env.ch.allowances.set(`${USDC.toLowerCase()}:${W1.toLowerCase()}:${S_GOOD.toLowerCase()}`, 50n * E6);
   await run(env, [
+    // permit() for a bounded but large amount, then a 1-wei transferFrom by the spender (M1): no allowance before, a grant
+    (b) => approvalLog({ token: USDC, owner: W1, spender: S_EOA, value: 2n ** 100n, block: b + 6, tx: tx3, logIndex: 1 }),
+    (b) => transferLog({ token: USDC, from: W1, to: S_EOA, value: 1n, block: b + 6, tx: tx3, logIndex: 2 }),
     (b) => approvalLog({ token: USDC, owner: W1, spender: S_BL, value: 1n * E6, block: b, logIndex: 1 }),
     (b) => approvalForAllLog({ token: NFT, owner: W1, operator: S_GOOD, approved: true, block: b + 1, logIndex: 1 }),
     (b) => approvalForAllLog({ token: NFT, owner: W1, operator: S_GOOD, approved: false, block: b + 1, logIndex: 2 }),
@@ -170,9 +175,10 @@ const texts = (tg, chat = 101) => tg.to(chat).map((m) => m.text);
   const all = t.filter((x) => x.includes('approval for ALL items'));
   check('ApprovalForAll(true): one HIGH alert; ApprovalForAll(false) and approve(0) send nothing', all.length === 1 && all[0].includes('HIGH'));
   check('allowance spend-down (OZ 4.x transferFrom) is not a new approval', !t.some((x) => x.includes('Amount: 40 USDC')));
+  check('M1: an Approval + Transfer pair is skipped only when the allowance one block earlier covered both (one eth_call); a permit() + 1-wei pull is alerted', t.some((x) => x.includes(cs(S_EOA)) && /New (huge )?approval/.test(x)) && env.ch.counts.eth_call >= 1);
   check('unlimited permit followed by transferFrom is still reported', t.some((x) => x.includes('unlimited approval of USDC')));
   check('bounded approval >= total supply of an unknown token: "huge", HIGH', t.some((x) => x.includes('New huge approval') && x.includes('HIGH') && x.includes('not verified')));
-  check('approval texts so far: 4', t.length === 4, String(t.length));
+  check('approval texts so far: 5 (with the M1 permit)', t.length === 5, String(t.length));
 }
 {
   const env = setup();
@@ -210,7 +216,7 @@ const texts = (tg, chat = 101) => tg.to(chat).map((m) => m.text);
   const mine = t.find((x) => x.includes('Large outgoing transfer') && x.includes('$600'));
   check('large outflow: USDC + WETH in one tx summed ($600 >= $500), MEDIUM when the wallet sent it', !!mine && mine.includes('MEDIUM') && mine.includes('300 USDC') && mine.includes('0.1 WETH') && !mine.includes('Sent by'));
   const pulled = t.find((x) => x.includes('$900'));
-  check('large outflow sent by another address from a plain wallet: HIGH, "someone used an allowance"', !!pulled && pulled.includes('HIGH') && pulled.includes(`Sent by <code>${DRAINER}</code>`) && pulled.includes('someone used an allowance'));
+  check('large outflow sent by another address from a plain wallet: HIGH, "someone used an allowance"', !!pulled && pulled.includes('HIGH') && pulled.includes(`Sent by <code>${cs(DRAINER)}</code>`) && pulled.includes('someone used an allowance'));
   check('large outflow below the default $1,000 threshold of another watch: no alert', texts(env.tg, 202).length === 0);
   check('an unknown token never counts toward a large outflow', !t.some((x) => x.includes('SCAM')));
   const nat = t.find((x) => x.includes('ETH outflow'));
@@ -242,7 +248,7 @@ const texts = (tg, chat = 101) => tg.to(chat).map((m) => m.text);
   ]);
   const t = texts(env.tg).filter((x) => x.includes('Address poisoning'));
   const inc = t.find((x) => x.includes('received a zero-value transfer'));
-  check('poisoning: incoming zero-value transfer from a look-alike of a recent counterparty: HIGH, both addresses in full', !!inc && inc.includes(`Look-alike: <code>${LOOKALIKE}</code>`) && inc.includes(`Genuine: <code>${GENUINE}</code>`) && inc.includes('differ in the middle'));
+  check('poisoning: incoming zero-value transfer from a look-alike of a recent counterparty: HIGH, both addresses in full', !!inc && inc.includes(`Look-alike: <code>${cs(LOOKALIKE)}</code>`) && inc.includes(`Genuine: <code>${cs(GENUINE)}</code>`) && inc.includes('differ in the middle'));
   check('poisoning: a genuinely different address (other prefix) is not flagged', !t.some((x) => x.includes(DIFFERENT)));
   check('poisoning: zero-value spoof "from" the wallet to a look-alike is flagged as written by someone else', t.some((x) => x.includes('to a look-alike address is now in its history') && x.includes('written by someone else')));
   check('poisoning: a fake-token "payment" never becomes a trusted counterparty', !t.some((x) => x.includes('0x9999' + '7'.repeat(32) + '1234')));
@@ -374,7 +380,7 @@ const texts = (tg, chat = 101) => tg.to(chat).map((m) => m.text);
   env.ch.counts = {};
   const res = await run(env, spenders.map((s, i) => (b) => approvalLog({ token: FAKE, owner: W1, spender: s, value: BigInt(i + 1), block: b, logIndex: i })));
   goplus.counter = counted;
-  check('lookups bounded by the caps: 25 approvals, 10 sent, 10 GoPlus lookups, no spender reads for the 15 held back', res.sent === 10 && res.suppressed === 15 && lookups === 10 && env.ch.counts.eth_getCode <= 10, JSON.stringify({ res, lookups, code: env.ch.counts.eth_getCode }));
+  check('lookups bounded by the caps and by the unverified-token budget: 25 fake-token approvals, 10 sent, only 5 looked up (GoPlus, spender code)', res.sent === 10 && res.suppressed === 15 && lookups === 5 && res.unenriched === 5 && env.ch.counts.eth_getCode <= 10, JSON.stringify({ res, lookups, code: env.ch.counts.eth_getCode }));
 }
 
 /* ---------- 429 backoff, failures, recovery ---------- */
@@ -463,6 +469,94 @@ const texts = (tg, chat = 101) => tg.to(chat).map((m) => m.text);
   const b2 = await readBalances(rpc, addrs, 99, { perCall: 500, perBatch: 4 });
   check('balance reader: a node that refuses it falls back to JSON-RPC batches of eth_getBalance', b2.get(addrs[5]) === 5n * E18 && ch.counts.eth_getBalance === 7 && ch.http === 3);
 }
+
+/* ---------- red team J: M2 caps never hide curated approvals, M4 load limits, L4-L6, L11, INFO 5 ---------- */
+{
+  // M2: ten zero-value USDC transferFrom(victim, look-alike, 0) in ONE transaction: one poisoning alert, not ten
+  const V = '0x1a2b' + '00'.repeat(16) + '9c8d';
+  const env = setup({ watches: [watchRow('w1', 'm1', 101, V)], caps: createCaps({ perWatchHour: 3, now }) });
+  const spam = txHash();
+  const r1 = await run(env, Array.from({ length: 10 }, (_, i) => (b) => transferLog({ token: USDC, from: V, to: '0x1a2b' + (i + 1).toString(16).padStart(32, 'e') + '9c8d', value: 0n, block: b, tx: spam, logIndex: i })));
+  const pois = texts(env.tg).filter((x) => /Address poisoning/.test(x));
+  check('M2: look-alike spam in one transaction collapses to one alert (with the count)', pois.length === 1 && /10 look-alike transfers in this one transaction/.test(pois[0]) && r1.sent === 1, JSON.stringify(r1));
+  // more spam over the cap, then a real curated approval: it still goes out (one-line form), never suppressed
+  for (let k = 0; k < 4; k++) await run(env, [(b) => transferLog({ token: USDC, from: V, to: '0x1a2b' + (k + 20).toString(16).padStart(32, 'd') + '9c8d', value: 0n, block: b, logIndex: 0 })]);
+  const r2 = await run(env, [(b) => approvalLog({ token: USDC, owner: V, spender: S_GOOD, value: MAX_UINT256, block: b, logIndex: 0 }), (b) => approvalLog({ token: FAKE, owner: V, spender: S_BAD, value: MAX_UINT256, block: b, logIndex: 1 })]);
+  const brief = texts(env.tg).find((x) => /over the hourly cap, short form/.test(x));
+  check('M2: over the cap, a curated-token approval is sent in a one-line form with the spender in full; a fake-token one is held back', r2.brief === 1 && !!brief && brief.includes(cs(S_GOOD)) && /USDC/.test(brief) && r2.suppressed >= 1, JSON.stringify(r2));
+  clock += 3601_000; await env.engine.flushSummaries();
+  const sum = texts(env.tg).find((x) => /more alert/.test(x));
+  check('M2: the hourly summary names the suppressed approvals and their spenders', !!sum && /Approvals among them/.test(sum) && sum.includes(cs(S_BAD)), sum);
+}
+{
+  // M4: one spam transaction aimed at many watches: capped per transaction across members, lookups within budget,
+  // and chats served in parallel
+  const N = 40;
+  const ws = Array.from({ length: N }, (_, i) => watchRow(`s${i}`, `m${i}`, 1000 + i, '0x5b' + i.toString(16).padStart(38, '0'), { largeOutflowUsd: null }));
+  const env = setup({ watches: ws });
+  let lookups = 0; const counted = goplus.counter; goplus.counter = () => { lookups++; };
+  const spamTx = txHash();
+  const t0 = clock;
+  const r = await run(env, ws.flatMap((w, i) => [0, 1, 2].map((k) => (b) => approvalLog({ token: FAKE, owner: w.address, spender: '0xe0a' + (i * 3 + k).toString(16).padStart(37, '0'), value: MAX_UINT256, block: b, tx: spamTx, logIndex: i * 3 + k }))));
+  goplus.counter = counted;
+  check('M4: 120 alerts from one spam transaction: at most 25 go out (per-transaction cap across members), the rest are held', r.sent <= 25 && r.suppressed >= 95, JSON.stringify(r));
+  check('M4: lookups stay within the unverified-token budget (5 GoPlus checks, not one per alert)', lookups <= 5, String(lookups));
+  check('M4: messages to different chats go out in parallel (the poll is not 25 x 1.1 s long)', clock - t0 < 25 * 1100, String(clock - t0));
+}
+{
+  // L4: /delete -> forgetMember: no summary goes to that chat afterwards
+  const env = setup({ caps: createCaps({ perWatchHour: 1, now }) });
+  await run(env, [0, 1, 2].map((i) => (b) => approvalLog({ token: FAKE, owner: W1, spender: '0x6' + (i + 1).toString(16).padStart(39, '0'), value: BigInt(i + 1), block: b, logIndex: i })));
+  env.engine.forgetMember('m1');
+  const before = env.tg.sent.length; clock += 3601_000; await env.engine.flushSummaries();
+  check('L4: after forgetMember (/delete) no "+N more alerts" summary is sent', env.tg.sent.length === before);
+}
+{
+  // L5: a busy address: stored suppressed rows are capped, the watch is paused once (onBusy) and the member told
+  const busy = [];
+  const st = createMemoryStore({ watches: [watchRow('w1', 'm1', 101, W1, { largeOutflowUsd: 1 })], chats: { m1: 101 } });
+  const ch = fakeChain({ head: 1000 }); const tg = fakeTelegram();
+  const engine = createWatchEngine({ store: st, notifier: makeNotifier({ token: TG_TOKEN, fetchImpl: tg.fetch, sleep, now, log }), opsChatId: null, chains: ['base'], onBusy: (id) => { busy.push(id); return { chatId: 101 }; },
+    chainOverrides: { base: { rpc: 'https://rpc.invalid', scope: 'full', minRequestGapMs: 0, confirmations: 3, rescanBlocks: 6 } }, stateStore: memoryStateStore(), fetchImpl: ch.fetch, addressSecurity: goplus, getJSON, blocklist: () => new Map(),
+    caps: createCaps({ now, busyPerWatchHour: 200, storeSuppressedPerWatchHour: 20 }), now, sleep, log, env: {} });
+  await engine.pollOnce('base');
+  const start = ch.head - 2;
+  for (let i = 0; i < 600; i++) ch.logs.push(transferLog({ token: USDC, from: W1, to: '0xc' + (i + 1).toString(16).padStart(39, '0'), value: 5n * E6, block: start, tx: txHash(), logIndex: i }));
+  ch.head += 10;
+  const r = await engine.pollOnce('base');
+  check('L5: a busy address: at most a few dozen alert rows stored (not one per event), the watch is paused once and the member told', st.alerts.size <= 60 && busy.length === 1 && tg.to(101).some((m) => /far too many events/.test(m.text)), JSON.stringify({ rows: st.alerts.size, busy, r: { sent: r.sent, sup: r.suppressed, unstored: r.unstored } }));
+}
+{
+  // L6: a long outage: the gap is kept, the member is told, and its blocks are read later with late alerts
+  const env = setup({ overrides: { maxLagBlocks: 100, maxBlocksPerPoll: 50 } });
+  await env.engine.pollOnce('base');
+  const b0 = env.ch.head - 2;
+  env.ch.logs.push(approvalLog({ token: USDC, owner: W1, spender: S_GOOD, value: MAX_UINT256, block: b0 + 1, logIndex: 0 }));
+  env.ch.head += 400;
+  await env.engine.pollOnce('base');
+  const told = texts(env.tg).some((x) => /could not be read for about/.test(x));
+  for (let i = 0; i < 12; i++) { env.ch.head += 1; await env.engine.pollOnce('base'); }
+  const late = texts(env.tg).find((x) => /Late alert/.test(x) && /New unlimited approval/.test(x));
+  check('L6: after a long outage the member is told, and the approval inside the gap is alerted later, marked late', told && !!late, texts(env.tg).map((x) => x.slice(0, 60)).join(' | '));
+}
+{
+  // L6: a log node that lags behind its head answers [] for new blocks: the range is read again a little later
+  const env = setup();
+  await env.engine.pollOnce('base');
+  const b = env.ch.head - 2;
+  const pending = approvalLog({ token: USDC, owner: W1, spender: S_GOOD, value: MAX_UINT256, block: b, logIndex: 0 });
+  env.ch.head += 10; await env.engine.pollOnce('base'); // the log node does not have block b yet
+  env.ch.logs.push(pending); // now it has
+  for (let i = 0; i < 12; i++) { clock += 15_000; env.ch.head += 5; await env.engine.pollOnce('base'); }
+  check('L6: an event the log node returned late is still alerted (each range is read again later)', texts(env.tg).some((x) => /New unlimited approval/.test(x)));
+}
+{
+  // L11: a transfer of a curated token to a GoPlus-flagged address is an alert (GoPlus asked within a budget)
+  const env = setup({ watches: [watchRow('w1', 'm1', 101, W1, { largeOutflowUsd: 1_000_000 })] });
+  await run(env, [(b) => transferLog({ token: USDC, from: W1, to: S_BAD, value: 900n * E6, block: b, logIndex: 0 })]);
+  check('L11: a $900 USDC transfer to a GoPlus-flagged address raises "Sent to a flagged address"', texts(env.tg).some((x) => /Sent to a flagged address/.test(x) && x.includes(cs(S_BAD))));
+}
+check('INFO 5: untrusted() drops Unicode tag characters and braille blanks', untrusted('US\u{E0044}DC\u2800\u2800') === 'USDC');
 
 /* ---------- notifier ---------- */
 {

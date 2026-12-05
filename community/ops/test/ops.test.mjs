@@ -264,7 +264,13 @@ const ticket = (ip, body = {}, extra = {}) => req('POST', '/api/tickets', { head
   let g = null;
   for (let i = 0; i < LIMITS.ticketGlobalHour - before; i++) g = await ticket(`11.${i}.0.9`);
   const over = await ticket('11.22.33.44');
-  check('ticket: global hourly limit -> 429 with Retry-After and scope "global" (its own message)', g.status === 200 && over.status === 429 && over.headers['retry-after'] === '3600' && over.json?.scope === 'global' && over.json.error !== sixth.json.error, `${g?.status} ${over.status} ${over.headers['retry-after']} ${over.text}`);
+  const heldRow = over.json?.id ? ops.store.getTicket(over.json.id) : null;
+  check('ticket: over the global hourly cap a ticket is still accepted but HELD for review (stored, marked, no notice): the form never closes for everyone', g.status === 200 && over.status === 200 && heldRow?.held === 1 && /held for review/.test(heldRow.suspect || ''), `${g?.status} ${over.status} ${JSON.stringify(heldRow)}`);
+  // red team J L8: IPv6 networks are capped per /40 and /32 as well; over those, tickets are held, not refused
+  const v6 = [];
+  for (let n = 0; n < 12; n++) v6.push((await ticket(`2001:db8:${(n * 0x100).toString(16)}::1`)).json?.id);
+  const heldV6 = v6.filter(Boolean).map((id) => ops.store.getTicket(id)).filter((t) => t?.held === 1);
+  check('ticket L8: 12 /40s inside one IPv6 /32: accepted, but past the per-/32 cap they are held for review', v6.every(Boolean) && heldV6.length >= 1 && heldV6.every((t) => /IPv6 \/32|all networks/.test(t.suspect)), JSON.stringify(heldV6.map((t) => t.suspect)));
   check('ticket: telegram token never logged', !logs.join('\n').includes('SECRET-TOKEN'));
   T += 3601_000;
 }
@@ -546,6 +552,16 @@ const otherCode = () => (code() === '000000' ? '111111' : '000000');
   T += 30_000;
   const pwOnly = await g.signIn('81.2.69.51', { totpCode: otherCode() });
   check('guard: the right password with a wrong code -> 429 with the distinct "guarded" message', pwOnly.status === 429 && /guarded/.test(pwOnly.text) && !/from your network/.test(pwOnly.text));
+  { // red team J L7: one uniform answer while guarded, and a code that verified is spent even with a wrong password
+    T += 60_000;
+    const codeNow = code();
+    const wrongPw = await g.signIn('81.2.69.52', { password: 'not-the-password-1', totpCode: codeNow });
+    const wrongCode = await g.signIn('81.2.69.53', { password: 'not-the-password-2', totpCode: otherCode() });
+    const msg = (r) => (/role="alert">([^<]+)/.exec(r.text) || [])[1];
+    check('guard L7: a valid code with a wrong password gets the same answer as a wrong code (status and text)', wrongPw.status === wrongCode.status && msg(wrongPw) === msg(wrongCode) && wrongPw.status === 429, `${wrongPw.status} ${msg(wrongPw)} | ${wrongCode.status} ${msg(wrongCode)}`);
+    const reuse = await g.signIn('81.2.69.54', { totpCode: codeNow });
+    check('guard L7: the code that verified is spent: even the right password with it is refused', reuse.status === 429);
+  }
   const t0 = process.hrtime.bigint();
   for (let i = 0; i < 3; i++) await g.signIn(`100.64.${i}.1`, { password: 'another-guess-9876', totpCode: '654321' });
   const perTry = Number(process.hrtime.bigint() - t0) / 3e6;
@@ -553,7 +569,7 @@ const otherCode = () => (code() === '000000' ? '111111' : '000000');
   check('guard: attempts without a valid code are refused before scrypt runs (cheap)', perTry < scryptMs * 0.6, `per try ${perTry.toFixed(1)} ms, one scrypt ~${scryptMs.toFixed(1)} ms`);
   // per-network lock is kept, with a countdown
   const locked = await g.signIn('203.0.113.99');
-  check('guard: the per-network lock stays (5 failures from that /24 -> 429 "from your network", Retry-After)', locked.status === 429 && /from your network/.test(locked.text) && /Try again in 1[45] minutes/.test(locked.text) && Number(locked.headers['retry-after']) > 800, `${locked.status} ${(/role="alert">([^<]+)/.exec(locked.text) || [])[1]} ${locked.headers['retry-after']}`);
+  check('guard: the per-network lock stays (5 failures from that /24 -> 429 "from your network", Retry-After)', locked.status === 429 && /from your network/.test(locked.text) && /Try again in 1[345] minutes/.test(locked.text) && Number(locked.headers['retry-after']) > 700, `${locked.status} ${(/role="alert">([^<]+)/.exec(locked.text) || [])[1]} ${locked.headers['retry-after']}`);
   // unlock script: clears the counters (here: one network), audited
   const un = spawnSync(process.execPath, [path.join(HERE, '../scripts/unlock.mjs'), '--network', '203.0.113.0/24'], { env: { ...process.env, OPS_DATA_DIR: g.dir }, encoding: 'utf8' });
   check('unlock.mjs --network: clears that network and logs it in the audit', un.status === 0 && /Cleared 5 failed/.test(un.stdout) && g.inst.store.loginFail.count(0, '203.0.113.0/24') === 0 && g.inst.store.auditList().some((a) => a.action === 'login.unlock' && a.target === '203.0.113.0/24'), un.stdout + un.stderr);

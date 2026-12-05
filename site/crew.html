@@ -82,7 +82,7 @@
         <div class="hero__glow" aria-hidden="true"></div>
         <div class="hero__grid" aria-hidden="true"></div>
         <div class="container tu-hero__inner">
-          <p class="label reveal">[ Crew Pass ] <em class="st st--soon cw-hero-st">Beta · launching soon</em></p>
+          <p class="label reveal">[ Crew Pass ] <em class="st st--soon cw-hero-st" data-crew="launch-hero">Beta · launching soon</em></p>
           <h1 class="tu-hero__title reveal">Hold $LEEWAY, join the crew.<br /><span class="tu-gold">The crew gets the full shield.</span></h1>
           <p class="tu-hero__lead reveal">Leeway keeps the money of AI agents safe: limits in code, not in the prompt. Crew Pass extends that protection to the people around them. Hold $LEEWAY in your own wallet, prove it is yours with one free sign-in message, and get stronger protection for your wallets and agents. Nothing is locked, staked or sent anywhere.</p>
           <div class="tu-hero__actions reveal">
@@ -102,7 +102,7 @@
           <span class="cw-anti__mark" aria-hidden="true">!</span>
           <div>
             <p class="cw-anti__lead"><b>Leeway never asks you to send tokens, approve tokens or sign a transaction to join. Only one sign-in message.</b></p>
-            <p>The only official bot is <a data-crew="bot" href="https://t.me/LeewayProBot" target="_blank" rel="noopener">@LeewayProBot</a> (the handle is also in the GitHub README). The join page is only ever on <code>leeway.icu/crew/join.html</code>, reached from a one-time link the bot sends you. The team never DMs first and never asks for a seed phrase or a private key. The only official $LEEWAY contract is <code>0x5be2…b986</code>.</p>
+            <p>The only official bot is <a data-crew="bot" href="https://t.me/LeewayProBot" target="_blank" rel="noopener">@LeewayProBot</a> (the handle is also in the GitHub README). The join page is only ever on <code>leeway.icu/crew/join.html</code>, reached from a one-time link the bot sends you. The team never DMs first and never asks for a seed phrase or a private key. The only official $LEEWAY contract is <a class="cw-addr-link" href="https://robinhoodchain.blockscout.com/token/0x5Be29Ba60B02e87E50c50b7A75b28Cba204AB986" target="_blank" rel="noopener"><code class="cw-addr-full">0x5Be29Ba60B02e87E50c50b7A75b28Cba204AB986</code></a> on Robinhood Chain (check it on the explorer).</p>
           </div>
         </div>
 
@@ -116,11 +116,11 @@
           <table>
             <thead><tr><th scope="col">Perk</th><th scope="col">Free, for everyone</th><th scope="col">Crew Pass</th></tr></thead>
             <tbody>
-              <tr><td><b>Leeway MCP server, Leeway Guard, Firewall</b> and all open-source code</td><td>Yes, forever</td><td>Yes</td></tr>
-              <tr><td><b>Wallet Watch</b>: Telegram alerts for risky activity on your wallets (new and unlimited approvals, large outgoing transfers, address poisoning, known drainers). On Base, the public RPC limits it to USDC, WETH, cbBTC, DAI, AERO and Permit2 for now; <code>/watch</code> tells you what each chain covers. <em class="st st--soon">Next</em></td><td data-crew="free-tier">1 wallet on 1 chain</td><td><span data-crew="crew-tier">up to 10 wallets</span> on Base and Robinhood Chain</td></tr>
-              <tr><td><b>Agent alerts</b>: Spend radar alerts and the daily digest of your own Leeway, relayed to Telegram <em class="st st--planned">Planned</em></td><td>run your own relay (MIT)</td><td>hosted relay included</td></tr>
-              <tr><td><b>"Guarded by Leeway" agent profile</b> at <code>leeway.icu/agent/&lt;name&gt;</code>, verified in the visitor's browser <em class="st st--planned">Planned</em></td><td>—</td><td>publish up to 3 profiles</td></tr>
-              <tr><td><b>Early access</b> to hosted previews and new Watch chains (the code itself is open to everyone, always) <em class="st st--planned">Planned</em></td><td>—</td><td>Yes</td></tr>
+              <tr><td><b>Leeway MCP server, Leeway Guard, Firewall</b> and all open-source code</td><td data-label="Free">Yes, forever</td><td data-label="Crew Pass">Yes</td></tr>
+              <tr><td><b>Wallet Watch</b>: Telegram alerts for risky activity on your wallets (new and unlimited approvals, large outgoing transfers, address poisoning, and transfers to or approvals of spenders flagged by GoPlus or on the Leeway blocklist). On Base, the public RPC limits it to USDC, WETH, cbBTC, DAI, AERO and Permit2 for now; <code>/watch</code> tells you what each chain covers. <em class="st st--soon" data-crew="launch-watch">Next</em></td><td data-label="Free"><span data-crew="free-tier">1 wallet on 1 chain</span>, with one linked wallet</td><td data-label="Crew Pass"><span data-crew="crew-tier">up to 10 wallets</span> on Base and Robinhood Chain</td></tr>
+              <tr><td><b>Agent alerts</b>: Spend radar alerts and the daily digest of your own Leeway, relayed to Telegram <em class="st st--planned">Planned</em></td><td data-label="Free">run your own relay (MIT)</td><td data-label="Crew Pass">hosted relay included</td></tr>
+              <tr><td><b>"Guarded by Leeway" agent profile</b> at <code>leeway.icu/agent/&lt;name&gt;</code>, verified in the visitor's browser <em class="st st--planned">Planned</em></td><td data-label="Free">—</td><td data-label="Crew Pass">publish up to 3 profiles</td></tr>
+              <tr><td><b>Early access</b> to hosted previews and new Watch chains (the code itself is open to everyone, always) <em class="st st--planned">Planned</em></td><td data-label="Free">—</td><td data-label="Crew Pass">Yes</td></tr>
             </tbody>
           </table>
         </div>
@@ -137,9 +137,9 @@
         </header>
         <ol class="tu-steps cw-steps reveal">
           <li class="tu-step"><span class="tu-step__n">01</span><h3>Ask the bot</h3><p>Send <code>/crew</code> to <a data-crew="bot" href="https://t.me/LeewayProBot" target="_blank" rel="noopener">@LeewayProBot</a>. It answers with a one-time link to <code>leeway.icu/crew/join.html</code>: it works once, for 10 minutes, and only for your Telegram account.</p></li>
-          <li class="tu-step"><span class="tu-step__n">02</span><h3>Sign in with your wallet</h3><p>Connect a browser wallet on the join page and sign one plain-text sign-in message. It names leeway.icu and your Telegram account, and says it cannot move funds. No transaction, no gas.</p></li>
+          <li class="tu-step"><span class="tu-step__n">02</span><h3>Sign in with your wallet</h3><p>Connect a browser wallet on the join page and sign one plain-text sign-in message. The page and the message name leeway.icu and your Telegram account (your @username when you have one), and say it cannot move funds. No transaction, no gas. On a phone, open the link in your wallet app's browser.</p></li>
           <li class="tu-step"><span class="tu-step__n">03</span><h3>Hold</h3><p>The pass is active while your linked wallets together hold at least <b data-crew="threshold">500,000 $LEEWAY</b>, measured as the <b>lowest combined balance over the last <span data-crew="window">72 hours</span></b>. If you bought recently, the bot and the page show a countdown.</p></li>
-          <li class="tu-step"><span class="tu-step__n">04</span><h3>Stay crew</h3><p>Balances are re-checked every hour. If the lowest balance drops below the threshold, the bot warns you and perks stay on for a <span data-crew="grace">48 hours</span> grace period; then the pass pauses (watched wallets beyond the free tier are paused, not deleted). It resumes by itself once your wallets hold the threshold for the full window again.</p></li>
+          <li class="tu-step"><span class="tu-step__n">04</span><h3>Stay crew</h3><p>Balances are re-checked every hour. If the lowest balance drops below the threshold, the bot warns you and perks stay on for a <span data-crew="grace">48 hours</span> grace period, counted from the moment the balance fell; then the pass pauses (watched wallets beyond the free tier are paused, not deleted). It comes back by itself once your wallets hold the threshold for the full window again.</p></li>
         </ol>
       </div>
     </section>
@@ -152,8 +152,8 @@
             <div class="tu-col__head"><span class="tu-col__mark" aria-hidden="true">✓</span><h2>The rules</h2></div>
             <ul class="tu-list">
               <li class="tu-item"><div class="tu-item__top"><b>Why the lowest balance over a window</b></div><p>If only the balance at the moment of linking counted, one bag of tokens could be passed from wallet to wallet to open many passes. Measuring the minimum over a trailing window from public Transfer logs makes that useless: tokens must actually stay put. The grace period is shorter than the window, so one bag can never keep two passes on.</p></li>
-              <li class="tu-item"><div class="tu-item__top"><b>One wallet backs one member</b></div><p>A member can link several wallets; their balances add up. Linking a wallet to another Telegram account needs a fresh signature, and the account it leaves loses that wallet at once, without a grace period.</p></li>
-              <li class="tu-item"><div class="tu-item__top"><b>Not eligible</b></div><p>Burn, pool, team and treasury addresses and every address on the published exclusions list (the same list the supply endpoint uses). Contract wallets are supported if they implement ERC-1271 on Robinhood Chain; pools and exchanges cannot sign, so they cannot be linked.</p></li>
+              <li class="tu-item"><div class="tu-item__top"><b>One wallet backs one member</b></div><p>A member can link several wallets; their balances add up. Linking a wallet that already backs another member needs a fresh signature and a notice period as long as the holding window: that member is told at once and can keep the wallet with <code>/keep</code>. When the notice is over, the wallet moves and the pass it left loses it at once, without a grace period.</p></li>
+              <li class="tu-item"><div class="tu-item__top"><b>Not eligible</b></div><p>The burn addresses, the token contract, the launch pool, and every excluded address: the owner publishes excluded addresses in community/supply/excluded.json (the same list the supply endpoint uses). That list is still empty; the owner adds entries only with a public source. Contract wallets are supported if they implement ERC-1271 on Robinhood Chain; pools and exchanges cannot sign, so they cannot be linked.</p></li>
               <li class="tu-item"><div class="tu-item__top"><b>Open source</b></div><p>The service, the checks and these rules are in <a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/community" target="_blank" rel="noopener">community/ on GitHub</a>, MIT licensed.</p></li>
             </ul>
           </div>
@@ -176,7 +176,7 @@
         <div class="tu-terms">
           <h2>The small print</h2>
           <ul>
-            <li>Crew Pass is in beta and launching soon: perks marked "next" or "planned" are plans, not promises, and can change.</li>
+            <li><span data-crew="launch-terms">Crew Pass is in beta and launching soon</span>: perks marked "next" or "planned" are plans, not promises, and can change.</li>
             <li>Nothing on this page is financial, legal or tax advice, or an offer to sell anything. Holding $LEEWAY gives access to hosted services; it is not an investment. Read the <a href="token.html#risks">risks of holding $LEEWAY</a>.</li>
             <li>Not available where prohibited by law. Only trust links on leeway.icu, <a data-crew="bot" href="https://t.me/LeewayProBot" target="_blank" rel="noopener">@LeewayProBot</a> and <a href="https://t.me/leewaymcp" target="_blank" rel="noopener">@leewaymcp</a>.</li>
           </ul>

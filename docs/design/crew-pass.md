@@ -124,7 +124,7 @@ One small service, `community/crew/`, built like the Ops and Radar services alre
 community/crew/
   server.mjs        HTTP API behind the edge Caddy (crew.leeway.icu or leeway.icu/api/crew)
   lib/link.mjs      join codes, SIWE message, nonce store, signature checks (EOA + ERC-1271)
-  lib/holding.mjs   72-hour minimum balance from Transfer logs (reuses rewards indexer)
+  lib/holding.mjs   72-hour minimum balance from the Transfer logs of linked wallets (per-wallet SQLite cache)
   lib/watch.mjs     per-chain log pollers, alert rules, dedup
   lib/profiles.mjs  Verified statement intake, moderation queue, static page output
   bot.mjs           Telegram commands: /crew /status /watch /unwatch /alerts /profile /privacy /delete

@@ -35,6 +35,12 @@ Publish the handle in three places so clones are easy to spot: the site footer a
 >
 > leeway.icu/crew
 
+**Owner to do when M4/M5 ship (not before):** the live description above names "Agent alerts" and "Guarded by Leeway"
+profiles, which are planned and not shipped. When they ship, update the description and the short description with
+`setMyDescription` / `setMyShortDescription` (the profile script below) so they list only what is live; until then
+change nothing on Telegram for this (docs/OPS-DEPLOY.md, C10). The "drainers" line means spenders flagged by GoPlus or
+on the Leeway blocklist; say it that way if the text is edited.
+
 ## Commands
 
 | Command | What it does |
@@ -44,11 +50,14 @@ Publish the handle in three places so clones are easy to spot: the site footer a
 | `/watch 0x… [chain]` | start watching a wallet |
 | `/watches` | list watched wallets |
 | `/unwatch <id>` | stop watching |
-| `/wallets` | list linked wallets |
-| `/unlink 0x…` | unlink a wallet |
+| `/threshold [id] <usd>` | the large-outflow alert level of one watch, or of all of them |
+| `/wallets` | list linked wallets (full addresses) and wallet moves waiting for their notice period |
+| `/unlink 0x…` | unlink a wallet (the full address, or the short form `0x1234…abcd`) |
+| `/keep 0x…` | keep a wallet another Telegram account asked to move to itself (during the notice period) |
 | `/privacy` | what is stored and for how long |
 | `/delete` | delete all your data, immediately |
 | `/help` | how Leeway Crew works |
+| `/myid` | your numeric Telegram id (not in the menu; for `CREW_OWNER_ID`) |
 
 To change the menu later, edit the list and run the profile script (below), or use BotFather `/setcommands`.
 

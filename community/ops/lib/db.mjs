@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS tickets(
   id TEXT PRIMARY KEY, created INTEGER NOT NULL, updated INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new',
   message TEXT NOT NULL, page TEXT, rating INTEGER, contact TEXT, client_ts INTEGER, restricted INTEGER NOT NULL DEFAULT 0,
   spam INTEGER NOT NULL DEFAULT 0, suspect TEXT, ip_full TEXT, ip_full_expires INTEGER, ip_prefix TEXT,
-  credit_optin INTEGER NOT NULL DEFAULT 0, credit_name TEXT, closed_at INTEGER);
+  credit_optin INTEGER NOT NULL DEFAULT 0, credit_name TEXT, closed_at INTEGER, held INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS tickets_created ON tickets(created);
 CREATE INDEX IF NOT EXISTS tickets_prefix ON tickets(ip_prefix, created);
 CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, ticket_id TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL);
@@ -75,6 +75,8 @@ export function openDb(file) {
   const cols = new Set(db.prepare("SELECT name FROM pragma_table_info('audit')").all().map((r) => r.name));
   if (!cols.has('count')) db.exec('ALTER TABLE audit ADD COLUMN count INTEGER NOT NULL DEFAULT 1');
   if (!cols.has('last_at')) db.exec('ALTER TABLE audit ADD COLUMN last_at INTEGER');
+  // held: a ticket accepted over an hourly cap, kept for the owner to review (no Telegram notice)
+  if (!new Set(db.prepare("SELECT name FROM pragma_table_info('tickets')").all().map((r) => r.name)).has('held')) db.exec('ALTER TABLE tickets ADD COLUMN held INTEGER NOT NULL DEFAULT 0');
   db.exec(MIGRATE);
   if (file !== ':memory:') for (const f of [file, `${file}-wal`, `${file}-shm`]) try { fs.chmodSync(f, 0o600); } catch {}
   const store = createStore(db, file);
@@ -219,20 +221,23 @@ function createStore(db, file = ':memory:') {
   /* ---------- tickets ---------- */
   const ticketExists = (id) => !!q('SELECT 1 AS x FROM tickets WHERE id = ?').get(id);
   function addTicket(t) {
-    q(`INSERT INTO tickets(id, created, updated, kind, status, message, page, rating, contact, client_ts, restricted, suspect, ip_full, ip_full_expires, ip_prefix)
-       VALUES (:id, :created, :created, :kind, 'new', :message, :page, :rating, :contact, :client_ts, :restricted, :suspect, :ip_full, :ip_full_expires, :ip_prefix)`).run({
+    q(`INSERT INTO tickets(id, created, updated, kind, status, message, page, rating, contact, client_ts, restricted, suspect, ip_full, ip_full_expires, ip_prefix, held)
+       VALUES (:id, :created, :created, :kind, 'new', :message, :page, :rating, :contact, :client_ts, :restricted, :suspect, :ip_full, :ip_full_expires, :ip_prefix, :held)`).run({
+      held: t.held ? 1 : 0,
       id: t.id, created: t.created, kind: t.kind, message: t.message, page: t.page ?? null, rating: t.rating ?? null, contact: t.contact ?? null,
       client_ts: t.client_ts ?? null, restricted: t.restricted ? 1 : 0, suspect: t.suspect ?? null, ip_full: t.ip_full ?? null, ip_full_expires: t.ip_full ? t.created + RETENTION.ticketFullIpDays * DAY : null, ip_prefix: t.ip_prefix ?? null,
     });
   }
-  const countTicketsSince = (since, prefix = null) => Number((prefix === null
-    ? q('SELECT COUNT(*) AS n FROM tickets WHERE created >= ?').get(since)
-    : q('SELECT COUNT(*) AS n FROM tickets WHERE created >= ? AND ip_prefix = ?').get(since, prefix)).n);
+  /** held: null = all tickets, 0 = only normally accepted ones, 1 = only held ones. */
+  const heldSql = (held) => (held === null || held === undefined ? '' : ` AND held = ${held ? 1 : 0}`);
+  const countTicketsSince = (since, prefix = null, held = null) => Number((prefix === null
+    ? q(`SELECT COUNT(*) AS n FROM tickets WHERE created >= ?${heldSql(held)}`).get(since)
+    : q(`SELECT COUNT(*) AS n FROM tickets WHERE created >= ? AND ip_prefix = ?${heldSql(held)}`).get(since, prefix)).n);
   /** Creation time of the (n+1)-th oldest ticket since `since` (optionally from one prefix), or null. */
-  const nthTicketSince = (since, n, prefix = null) => {
+  const nthTicketSince = (since, n, prefix = null, held = null) => {
     const r = prefix === null
-      ? q('SELECT created FROM tickets WHERE created >= ? ORDER BY created, id LIMIT 1 OFFSET ?').get(since, n)
-      : q('SELECT created FROM tickets WHERE created >= ? AND ip_prefix = ? ORDER BY created, id LIMIT 1 OFFSET ?').get(since, prefix, n);
+      ? q(`SELECT created FROM tickets WHERE created >= ?${heldSql(held)} ORDER BY created, id LIMIT 1 OFFSET ?`).get(since, n)
+      : q(`SELECT created FROM tickets WHERE created >= ? AND ip_prefix = ?${heldSql(held)} ORDER BY created, id LIMIT 1 OFFSET ?`).get(since, prefix, n);
     return r ? Number(r.created) : null;
   };
 

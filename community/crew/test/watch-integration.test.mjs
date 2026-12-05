@@ -17,6 +17,7 @@ import { createHolding } from '../lib/holding.mjs';
 import { createLinker, makeSignatureVerifier } from '../lib/link.mjs';
 import { evaluateMember, runRecheck } from '../lib/recheck.mjs';
 import { openStore } from '../lib/store.mjs';
+import { cs } from '../lib/watch/format.mjs';
 import { makeNotifier } from '../lib/watch/notifier.mjs';
 import { memoryStateStore } from '../lib/watch/state.mjs';
 import { createCrewWatch } from '../server.mjs';
@@ -162,9 +163,9 @@ const X1 = '0x' + '3c'.repeat(20); const X2 = '0x' + '4d'.repeat(20);
   const r = await poll();
   const cAlerts = alertsTo(C_TG);
   check('the poll\'s log filters name X1 and never X2', base.getLogsFilters.length > 0 && base.getLogsFilters.some((f) => filterHas(f, X1)) && !base.getLogsFilters.some((f) => filterHas(f, X2)));
-  check('only the first watch alerts; the second wallet\'s approval is not seen', r.sent === 1 && cAlerts.length === 1 && cAlerts[0].text.includes(X1.slice(0, 6)) && !store.db.prepare('SELECT 1 FROM alerts a JOIN watches w ON w.id = a.watch_id WHERE w.address = ?').get(X2));
+  check('only the first watch alerts; the second wallet\'s approval is not seen', r.sent === 1 && cAlerts.length === 1 && cAlerts[0].text.includes(cs(X1).slice(0, 6)) && !store.db.prepare('SELECT 1 FROM alerts a JOIN watches w ON w.id = a.watch_id WHERE w.address = ?').get(X2));
   const free2 = await say(B_TG, `/watch ${'0x' + '5e'.repeat(20)} base`);
-  check('a free member cannot add a second watch at all (limit message)', /free tier covers 1 wallet on 1 chain/.test(free2) && store.listWatches(store.getMemberByTg(B_TG).id).length === 1);
+  check('a free member cannot add a second watch at all (limit message)', /Not added\. Free tier: 1 wallet on 1 chain/.test(free2) && store.listWatches(store.getMemberByTg(B_TG).id).length === 1);
 }
 
 /* ================= 4. blocked the bot (403) -> watches paused, a message resumes them ================= */

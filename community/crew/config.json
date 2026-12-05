@@ -18,6 +18,8 @@
   "launchChains": ["base", "robinhood"],
   "_botUsername": "OWNER (CREW_BOT_USERNAME): username of the official Leeway bot, without the @ (docs/telegram/BOT.md). null = the site says 'announced at launch'. Env CREW_BOT_USERNAME sets it for the running service and must match this value.",
   "botUsername": "LeewayProBot",
+  "_launched": "OWNER: the one launch switch. false = the site says 'Beta · launching soon' and Wallet Watch 'Next'; true = 'Beta · live' and 'Live'. After changing it run: node server/scripts/crew-claims.mjs --apply-launch (check-site-claims fails until the labels match).",
+  "launched": false,
   "linkedWalletsMax": 10,
   "codeTtlMinutes": 10,
   "nonceTtlMinutes": 10,

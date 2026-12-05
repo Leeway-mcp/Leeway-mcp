@@ -162,14 +162,36 @@ On top of the poll:
 - **Dedup**: every alert goes through `store.recordAlert({ watchId, kind, chain, txHash, logIndex, summary })`
   before anything else and is dropped when the store says it is a duplicate. Within a process, logs already
   evaluated in the rescan overlap are skipped before the rules run.
-- **Caps** (per member, fixed one-hour windows): 10 alerts per wallet and 30 per member for approvals, poisoning
-  and blocklist. Money leaving (large and native outflows) has its own budget of 10 per member, so spam can never
-  use it up. Alerts are sorted high first and money first. What goes over a cap is still recorded, and at the end of
-  the window the member gets one message: *"+N more alerts ... (7 approval, 5 poisoning)"* with explorer links to
-  the busiest wallets.
+- **Caps** (per member, fixed one-hour windows): 10 alerts per wallet and 30 per member for approvals, poisoning,
+  blocklist and flagged counterparties. Money leaving (large and native outflows) has its own budget of 10 per member,
+  so spam can never use it up. **Approvals of curated tokens and Permit2 are never held back**: over a cap they go out
+  in a one-line form (spender in full, revoke button), because only the owner can create them. Look-alike spam
+  collapses to one alert per transaction (with the count). Alerts are sorted high first and money first. At most 50
+  held-back alerts per watch and hour are recorded (the rest are counted), and at the end of the window the member
+  gets one message: *"+N more alerts ... (7 approval, 5 poisoning)"* that names the held-back approvals with their
+  spenders, with explorer links to the busiest wallets. `/delete` drops the member's window (no summary afterwards).
+- **Load limits across members** (red team J M4): per poll, at most 25 alerts from one transaction and 50 from one
+  token contract (curated approvals and money leaving exempt); one budget of 40 lookups (token metadata, GoPlus,
+  spender code, outflow sender) per poll and chain, of which 5 for approvals of tokens that are not curated (the rest
+  go out without lookups and say "not checked"); messages to different chats are sent in parallel, one chat at a time
+  in order. A watch with more than 500 candidate alerts in an hour (an exchange or router address) is paused and its
+  member told; `/unwatch` and `/watch` again to retry.
+- **Approval spend-down** (M1): an Approval right before a Transfer from the owner is skipped as an allowance being
+  spent only when `allowance(owner, spender)` one block earlier was at least approval + transfer (one `eth_call`, only
+  in that case); unlimited and huge approvals are never skipped. A `permit()` followed by a 1-wei `transferFrom` is
+  alerted.
+- **Counterparties**: a new recipient of an outgoing curated-token transfer is checked with GoPlus (10 per poll,
+  cached 10 minutes); a flagged one raises "Sent to a flagged address". The site says "spenders flagged by GoPlus or on
+  the Leeway blocklist", never "known drainers".
 - **Chain failures**: a chain whose polls keep failing (RPC down, rate-limited beyond the retries, store errors) is
   reported once to the owner chat (`CREW_OPS_CHAT_ID`) after 15 minutes. Recovery is reported once too, and the
   missed blocks are read on recovery. Failure notices never include the RPC URL, because a custom one may hold a key.
+- **Long outages** (more than `maxLagSec`, 6 h): watching resumes at the head, the skipped blocks are kept as a gap,
+  every member watching on that chain is told once, and the gap is read again in the background one chunk per poll
+  (gaps older than 7 days are dropped); alerts from it are marked "Late alert".
+- **Lagging log nodes**: `eth_getLogs` goes out in a JSON-RPC batch with `eth_blockNumber`, and an answer from a node
+  whose head is behind the range is not trusted (the poll is retried). Every processed range is also read once more
+  about two minutes later, so an event a load-balanced RPC returned late is still alerted.
 
 ## Message format
 

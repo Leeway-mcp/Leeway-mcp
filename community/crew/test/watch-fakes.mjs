@@ -57,7 +57,7 @@ const response = (status, body, headers = {}) => ({ status, ok: status >= 200 &&
 
 export function fakeChain({ head = 1000 } = {}) {
   const c = {
-    head, logs: [], balances: new Map(), codes: new Map(), tokens: new Map(), txFrom: new Map(),
+    head, logs: [], balances: new Map(), codes: new Map(), tokens: new Map(), txFrom: new Map(), allowances: new Map(), // `${token}:${owner}:${spender}` -> bigint
     counts: {}, http: 0, getLogsFilters: [],
     requireAddress: false, maxTopics: Infinity, maxRange: Infinity, refuseBalanceReader: false, down: false,
     rateLimit: null, // { method, times, retryAfter }
@@ -96,9 +96,13 @@ export function fakeChain({ head = 1000 } = {}) {
           const words = data.slice(BALANCE_READER_PREFIX.length).match(/.{64}/g) || [];
           return ok('0x' + words.map((w) => word(c.balances.get('0x' + w.slice(24)) ?? 0n).slice(2)).join(''));
         }
+        const sel = lc(call.data).slice(0, 10);
+        if (sel === '0xdd62ed3e') { // allowance(owner, spender)
+          const d = lc(call.data); const owner = '0x' + d.slice(34, 74); const spender = '0x' + d.slice(98, 138);
+          return ok(word(c.allowances.get(`${lc(call.to)}:${owner}:${spender}`) ?? 0n));
+        }
         const t = c.tokens.get(lc(call.to));
         if (!t) return err(3, 'execution reverted');
-        const sel = lc(call.data).slice(0, 10);
         if (sel === '0x95d89b41') return ok(abiString(t.symbol));
         if (sel === '0x313ce567') return t.decimals === undefined ? err(3, 'execution reverted') : ok(word(t.decimals));
         if (sel === '0x18160ddd') return ok(word(t.totalSupply ?? 0n));

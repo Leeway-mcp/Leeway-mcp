@@ -6,7 +6,7 @@
 # "Crew Pass (release/crew)" (Ops first, then crew, then the site).
 #
 #   live copy: /opt/leeway/crew/docker-compose.yml   secrets: /opt/leeway/crew/crew.env (chmod 600, never in git)
-#   data:      /var/lib/leeway-crew (crew.db incl. Wallet Watch state, the Transfer-log cache)
+#   data:      /var/lib/leeway-crew (crew.db incl. Wallet Watch state and the per-wallet Transfer-log cache)
 #   code:      /opt/leeway/repo (read-only, auto-pulled from main; community/node_modules installed once, see README)
 name: leeway-crew
 
@@ -18,7 +18,7 @@ services:
     user: "1000:1000"
     working_dir: /repo/community
     command: ["node", "crew/server.mjs"]
-    env_file: ./crew.env # CREW_BOT_TOKEN, CREW_PROXY_SECRET, optional CREW_OWNER_ID, CREW_WATCH_RPC_BASE
+    env_file: ./crew.env # CREW_BOT_TOKEN, CREW_PROXY_SECRET, CREW_OWNER_ID, optional CREW_WATCH_RPC_BASE, CREW_MEM_ALARM_MB
     environment:
       CREW_HOST: 0.0.0.0 # inside the container only; the port is not published on the host
       CREW_PORT: "8791"
@@ -35,8 +35,10 @@ services:
     tmpfs: [/tmp:size=16m]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    mem_limit: 256m
-    memswap_limit: 256m
+    # 512 MB: the holding check keeps only members' wallets (red team J H1), but leaves room for RPC pages, VACUUM and
+    # bursts; the owner is alarmed above CREW_MEM_ALARM_MB (default 400) well before the limit
+    mem_limit: 512m
+    memswap_limit: 512m
     cpus: 0.25
     pids_limit: 64
     networks: [edge]

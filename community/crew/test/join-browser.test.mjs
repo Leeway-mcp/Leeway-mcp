@@ -123,12 +123,14 @@ try {
   // 3. happy path: holder for 80 hours -> "You're crew."
   let usedCode;
   {
-    const { code } = linker.issueCode(9102, 9102); usedCode = code;
+    const { code } = linker.issueCode(9102, 9102, '@join_tester'); usedCode = code;
     const { page, errors, close } = await open(holder);
     await page.goto(`${BASE}/crew/join.html?c=${code}`, { waitUntil: 'load' });
     await page.waitForSelector('.cw-wallet', { timeout: 5000 });
     check('EIP-6963: the announced wallet is listed with its name and icon', await page.$eval('.cw-wallet', (b) => b.textContent.includes('Test Wallet') && !!b.querySelector('img[src^="data:image/svg+xml"]')));
     check('the join code is removed from the address bar', !page.url().includes(code));
+    check('before any wallet request the page shows the Telegram account the wallet goes to (@username) and the time left', await page.$eval('#account', (e) => !e.hidden) && (await page.$eval('#accountLabel', (e) => e.textContent)) === '@join_tester' && /works for about .+ more/.test(await page.$eval('#timeLeft', (e) => e.textContent)));
+    check('a "Copy join link" button and the phone hint are on the page', await page.$eval('#copyBtn', (b) => /Copy join link/.test(b.textContent)) && /wallet app's browser/.test(await page.$eval('#phone', (e) => e.textContent)));
     await page.click('.cw-wallet');
     await page.waitForFunction(() => !document.getElementById('stepSign').hidden, { timeout: 10000 });
     const msg = await page.$eval('#msg', (e) => e.textContent);
@@ -171,10 +173,10 @@ try {
   {
     const { page, close } = await open(holder);
     await page.goto(`${BASE}/crew/join.html?c=${usedCode}`, { waitUntil: 'load' });
-    await page.waitForSelector('.cw-wallet'); await page.click('.cw-wallet');
     const ok = await waitResult(page, /Not linked/);
     const r = await result(page);
-    check('a used join link: "Not linked." with the server\'s reason and "Send /crew to @LeewayProBot"', ok && /already used/.test(r.text) && /Send \/crew to @LeewayProBot/.test(r.next), JSON.stringify(r));
+    const asked = await page.evaluate(() => window.__calls || []);
+    check('a used join link is caught before any wallet is connected: "Not linked.", "already used", "Send /crew to @LeewayProBot"', ok && /already used/.test(r.text) && /Send \/crew to @LeewayProBot/.test(r.next) && await page.$eval('#stepWallet', (e) => e.hidden) && !asked.length, JSON.stringify(r));
     await close();
   }
   // 7. phone width: no horizontal scroll on crew.html and join.html

@@ -3,21 +3,28 @@
 //     deployed it, so they are also stripped of control, bidi and zero-width characters, cut short, defused (dots
 //     and colons swapped for look-alike punctuation so nothing reads as a link) and shown inside <code>, where
 //     Telegram never creates links, mentions or commands;
-//   - links only go to the chain's explorer and revoke.cash (LINK_HOSTS), and are built from validated hex only.
+//   - links only go to the chain's explorer and revoke.cash (LINK_HOSTS), and are built from validated hex only;
+//   - addresses are shown checksummed (EIP-55), the same way the bot shows them.
+import { getAddress } from 'viem';
 import { escapeHtml as esc } from '../../../contest/lib.mjs';
 import { formatUnits } from '../../../../server/src/onchain.js';
 import { showDiff } from '../../../../extension/lib/poison.js';
 import { LINK_HOSTS, addressLink, revokeLink, txLink } from './chains.mjs';
 import { PERMIT2 } from './topics.mjs';
 
-const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+/** EIP-55 checksum for display; anything that is not an address is shown as it is. */
+export const cs = (a) => { try { return getAddress(String(a).toLowerCase()); } catch { return String(a); } };
+const short = (a) => { const c = cs(a); return `${c.slice(0, 6)}…${c.slice(-4)}`; };
 const code = (s) => `<code>${esc(s)}</code>`;
+const full = (a) => code(cs(a));
 const usd = (v) => (v >= 1000 ? `$${Math.round(v).toLocaleString('en-US')}` : Number.isInteger(v) ? `$${v}` : `$${v.toFixed(2)}`);
 const KNOWN_SPENDERS = new Map([[PERMIT2, 'Permit2 (Uniswap\'s approval contract)']]);
 
-// C0/C1 controls, bidi overrides and isolates, zero-width characters, line/paragraph separators, BOM
-const UNSAFE_RANGES = [[0x00, 0x1f], [0x7f, 0x9f], [0xad, 0xad], [0x34f, 0x34f], [0x61c, 0x61c], [0x115f, 0x1160], [0x17b4, 0x17b5], [0x180e, 0x180e],
-  [0x200b, 0x200f], [0x2028, 0x202e], [0x2060, 0x206f], [0x3164, 0x3164], [0xfe00, 0xfe0f], [0xfeff, 0xfeff], [0xffa0, 0xffa0], [0xfff9, 0xfffb]];
+// C0/C1 controls, bidi overrides and isolates, zero-width characters, line/paragraph separators, BOM, and blank-looking
+// characters (braille blank, Hangul fillers, musical invisible formatting, Unicode tag characters)
+const UNSAFE_RANGES = [[0x00, 0x1f], [0x7f, 0x9f], [0xad, 0xad], [0x34f, 0x34f], [0x61c, 0x61c], [0x115f, 0x1160], [0x17b4, 0x17b5], [0x180b, 0x180f],
+  [0x200b, 0x200f], [0x2028, 0x202e], [0x205f, 0x206f], [0x2800, 0x2800], [0x3164, 0x3164], [0xfe00, 0xfe0f], [0xfeff, 0xfeff], [0xffa0, 0xffa0], [0xfff9, 0xfffb],
+  [0x1d173, 0x1d17a], [0xe0000, 0xe007f], [0xe0100, 0xe01ef]];
 const unsafe = (ch) => { const cp = ch.codePointAt(0); return UNSAFE_RANGES.some(([a, b]) => cp >= a && cp <= b); };
 // look-alike punctuation, so a symbol like "claim-airdrop.com" can never read as a link: . : @ /
 const DEFUSE = new Map([['.', 0x2024], [':', 0x02d0], ['@', 0xff20], ['/', 0x2215]].map(([k, cp]) => [k, String.fromCodePoint(cp)]));
@@ -58,10 +65,11 @@ function spenderLines(a) {
   const s = a.spenderCheck || {};
   const out = [];
   const known = KNOWN_SPENDERS.get(a.spender);
-  out.push(`Spender: ${code(a.spender)}${known ? ` · ${esc(known)}` : ''}`);
+  out.push(`Spender: ${full(a.spender)}${known ? ` · ${esc(known)}` : ''}`);
   if (s.blocklisted) out.push(`• Spender is on the Leeway blocklist: ${esc(untrusted(s.blocklisted, 60))}`);
   if (s.goplus?.status === 'flagged') out.push(`• Spender is flagged by GoPlus: ${esc(s.goplus.flags.slice(0, 4).map((f) => String(f).slice(0, 40)).join(', '))}`);
   else if (s.goplus?.status === 'clean') out.push('• GoPlus has no flags for the spender (not a guarantee)');
+  else if (s.goplus?.reason === 'not checked') out.push('• Spender reputation: not checked (many alerts at once). Treat the spender as unknown.');
   else out.push('• Spender reputation: could not check (GoPlus did not answer). Treat the spender as unknown.');
   if (s.kind === 'wallet') out.push('• Spender is a plain wallet, not a contract: a classic drainer pattern');
   else if (s.kind === 'delegated') out.push('• Spender is a wallet with delegated code (EIP-7702), not an app contract');
@@ -94,10 +102,10 @@ function renderApproval(a, c) {
 function renderLargeOutflow(a, c) {
   const L = [`<b>Leeway Watch · ${sevLabel(a.severity)} · Large outgoing transfer</b>`];
   L.push(`Wallet ${code(short(a.address))} on ${esc(c.name)} sent about ${esc(usd(a.totalUsd))} in one transaction (your alert threshold: ${esc(usd(a.threshold))}).`);
-  for (const x of a.transfers.slice(0, 4)) L.push(`• ${esc(amountText(x.value, x.tokenInfo))} ${tokenLabel(x.tokenInfo)} to ${code(x.to)}`);
+  for (const x of a.transfers.slice(0, 4)) L.push(`• ${esc(amountText(x.value, x.tokenInfo))} ${tokenLabel(x.tokenInfo)} to ${full(x.to)}`);
   if (a.transfers.length > 4) L.push(`• and ${a.transfers.length - 4} more transfer(s)`);
   if (a.sender && a.sender !== a.address) {
-    L.push(`Sent by ${code(a.sender)}, not by this wallet: someone used an allowance${a.senderNote ? `, or ${esc(String(a.senderNote).slice(0, 80))}` : ''}.`);
+    L.push(`Sent by ${full(a.sender)}, not by this wallet: someone used an allowance${a.senderNote ? `, or ${esc(String(a.senderNote).slice(0, 80))}` : ''}.`);
   }
   L.push('If this was not you: revoke approvals on revoke.cash and move what is left to a new wallet.');
   return L;
@@ -119,8 +127,9 @@ function renderPoisoning(a, c) {
   } else {
     L.push(`A transfer from wallet ${code(short(a.address))} on ${esc(c.name)} to a look-alike address is now in its history${a.value === 0n ? ' (zero value: written by someone else, not by you)' : ''}:`);
   }
-  L.push(`Look-alike: ${code(a.lookalike)}`);
-  L.push(`Genuine: ${code(a.genuine)}`);
+  if (a.count > 1) L.push(`(${a.count} look-alike transfers in this one transaction: one alert for all of them.)`);
+  L.push(`Look-alike: ${full(a.lookalike)}`);
+  L.push(`Genuine: ${full(a.genuine)}`);
   L.push(`They differ in the middle: ${code(fake)} vs ${code(real)}.`);
   L.push(a.direction === 'outgoing' && a.value !== 0n
     ? 'If you meant to pay the genuine address, this went to the wrong one. Never copy addresses from your transaction history.'
@@ -132,18 +141,28 @@ function renderBlocklist(a, c) {
   const L = [`<b>Leeway Watch · HIGH · Blocklisted address</b>`];
   const what = a.via === 'token' ? `a token whose contract is on the Leeway blocklist (${esc(untrusted(a.label, 60))})` : `an address on the Leeway blocklist (${esc(untrusted(a.label, 60))})`;
   L.push(`Wallet ${code(short(a.address))} on ${esc(c.name)} ${a.direction === 'incoming' ? 'received a transfer involving' : 'sent a transfer involving'} ${what}:`);
-  L.push(`${code(a.counterparty)}`);
+  L.push(`${full(a.counterparty)}`);
   L.push(a.via === 'token' ? 'Do not interact with this token or any site it points to.' : 'Do not send anything to it or approve it. If you did not expect this, revoke your approvals.');
   return L;
 }
 
-const RENDER = { approval: renderApproval, large_outflow: renderLargeOutflow, native_outflow: renderNativeOutflow, poisoning: renderPoisoning, blocklist: renderBlocklist };
+function renderFlagged(a, c) {
+  return [
+    '<b>Leeway Watch · HIGH · Sent to a flagged address</b>',
+    `Wallet ${code(short(a.address))} on ${esc(c.name)} sent ${a.value !== undefined && a.tokenInfo ? `${esc(amountText(a.value, a.tokenInfo))} ` : ''}${tokenLabel(a.tokenInfo)} to an address GoPlus flags: ${esc((a.flags || []).slice(0, 4).map((f) => String(f).slice(0, 40)).join(', '))}.`,
+    `Recipient: ${full(a.counterparty)}`,
+    'If you did not mean to pay this address, revoke your approvals on revoke.cash and move what is left to a new wallet.',
+  ];
+}
+
+const RENDER = { approval: renderApproval, large_outflow: renderLargeOutflow, native_outflow: renderNativeOutflow, poisoning: renderPoisoning, blocklist: renderBlocklist, flagged_counterparty: renderFlagged };
 
 /**
  * @returns {{text:string, buttons:Array<Array<{text,url}>>, summary:string}}  summary: plain text for the alert record.
  */
 export function renderAlert(alert, c) {
   const L = RENDER[alert.kind](alert, c);
+  if (alert.late) L.splice(1, 0, `<i>Late alert: from blocks ${esc(alert.late)} that could not be read during an outage.</i>`);
   const buttons = [];
   if (alert.txHash && /^0x[0-9a-f]{64}$/.test(alert.txHash)) {
     L.push(`<a href="${txLink(c, alert.txHash)}">View the transaction on the explorer</a>`);
@@ -152,12 +171,26 @@ export function renderAlert(alert, c) {
     L.push(`<a href="${addressLink(c, alert.address)}">View the wallet on the explorer</a>`);
     buttons.push([{ text: 'Wallet on explorer', url: addressLink(c, alert.address) }]);
   }
-  if (alert.kind === 'approval' || alert.kind === 'large_outflow' || alert.kind === 'blocklist') buttons.unshift([{ text: 'Revoke on revoke.cash', url: revokeLink(c, alert.address) }]);
+  if (alert.kind === 'approval' || alert.kind === 'large_outflow' || alert.kind === 'blocklist' || alert.kind === 'flagged_counterparty') buttons.unshift([{ text: 'Revoke on revoke.cash', url: revokeLink(c, alert.address) }]);
   // every part is bounded (labels 24 chars, 4 transfer lines, 4 flags), so the text stays far below Telegram's 4,096;
   // it is never cut, because a cut could split an HTML tag and Telegram would refuse the message
   const text = L.join('\n');
   assertSafeLinks(text, buttons);
   return { text, buttons, summary: summaryOf(alert, c) };
+}
+
+/**
+ * The one-line form of an approval over the hourly cap (curated tokens and Permit2 are never held back): no lookups,
+ * the spender in full, a revoke button.
+ */
+export function renderBrief(a, c) {
+  const what = a.unlimited ? 'unlimited approval' : 'approval';
+  const tok = a.curated && c.tokens.get(a.token) ? esc(c.tokens.get(a.token).symbol) : a.approvalType === 'permit2' || a.approvalType === 'permit2_permit' ? `Permit2 ${code(short(a.token))}` : code(short(a.token));
+  const text = `<b>Leeway Watch · ${sevLabel(a.severity)} · New ${what}</b> (over the hourly cap, short form): wallet ${code(short(a.address))} on ${esc(c.name)} approved ${tok} to spender ${full(a.spender)}.${a.late ? ' <i>Late: from an outage.</i>' : ''}`;
+  const buttons = [[{ text: 'Revoke on revoke.cash', url: revokeLink(c, a.address) }]];
+  if (a.txHash && /^0x[0-9a-f]{64}$/.test(a.txHash)) buttons.push([{ text: 'Transaction', url: txLink(c, a.txHash) }]);
+  assertSafeLinks(text, buttons);
+  return { text, buttons, summary: summaryOf(a, c) };
 }
 
 /** Short plain-text record of an alert (stored by the alert log; no Telegram ids, no names). */
@@ -167,12 +200,13 @@ export function summaryOf(a, c) {
   if (a.kind === 'approval') return `${head} ${a.approvalType} ${a.unlimited ? 'unlimited' : a.amount !== null && a.amount !== undefined ? `amount ${a.amount}` : ''} spender ${a.spender}`.replace(/\s+/g, ' ');
   if (a.kind === 'large_outflow') return `${head} ~$${Math.round(a.totalUsd)}`;
   if (a.kind === 'native_outflow') return `${head} ~$${Math.round(a.usd)} blocks ${a.fromBlock}-${a.toBlock}`;
-  if (a.kind === 'poisoning') return `${head} ${a.direction} lookalike ${a.lookalike} of ${a.genuine}`;
+  if (a.kind === 'poisoning') return `${head} ${a.direction} lookalike ${a.lookalike} of ${a.genuine}${a.count > 1 ? ` (${a.count} in this tx)` : ''}`;
+  if (a.kind === 'flagged_counterparty') return `${head} outgoing to flagged ${a.counterparty}`;
   return `${head} ${a.direction} ${a.counterparty}`;
 }
 
 /** The "+N more alerts" message after an hourly cap. */
-export function renderCapSummary({ total, byKind, wallets }, chainsByKey) {
+export function renderCapSummary({ total, byKind, wallets, approvals = [] }, chainsByKey) {
   const kinds = Object.entries(byKind).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${n} ${k.replace('_', ' ')}`).join(', ');
   const L = [`<b>Leeway Watch · +${total} more alert${total === 1 ? '' : 's'}</b>`,
     `In the last hour your wallets triggered ${total} more alert${total === 1 ? '' : 's'} than the hourly cap sends one by one (${esc(kinds)}).`];
@@ -184,6 +218,15 @@ export function renderCapSummary({ total, byKind, wallets }, chainsByKey) {
     buttons.push([{ text: `${short(w.address)} on explorer`, url: addressLink(c, w.address) }]);
   }
   if (wallets.length > 3) L.push(`• and ${wallets.length - 3} more wallet(s)`);
+  if (approvals.length) {
+    L.push('Approvals among them (check each spender):');
+    for (const ap of approvals) {
+      const c = chainsByKey[ap.chain];
+      if (!c) continue;
+      const tok = ap.curated && c.tokens?.get?.(ap.token) ? esc(c.tokens.get(ap.token).symbol) : ap.token ? code(short(ap.token)) : 'a token';
+      L.push(`• ${code(short(ap.address))} on ${esc(c.name)}: ${ap.unlimited ? 'unlimited ' : ''}${tok} to spender ${full(ap.spender)}`);
+    }
+  }
   L.push('Check these wallets on the explorer. A burst like this is often spam (fake tokens, dust), but look for anything you did not do.');
   const text = L.join('\n');
   assertSafeLinks(text, buttons);

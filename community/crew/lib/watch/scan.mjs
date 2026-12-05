@@ -51,7 +51,23 @@ export async function fetchLogs(rpc, { addresses, fromBlock, toBlock, scope = 'f
     const params = { ...(f.address && { address: f.address }), topics: f.topics, fromBlock: hex(from), toBlock: hex(to) };
     try {
       requests++;
-      const logs = await rpc.call('eth_getLogs', [params]);
+      let logs;
+      if (tuning.headCheck !== false && typeof rpc.batch === 'function') {
+        // eth_getLogs and eth_blockNumber in one batch reach the same node: a node whose head is behind toBlock (a
+        // lagging log node behind a load balancer) would answer [] for blocks it does not have, so its answer is not
+        // trusted and the poll is retried (L6). A node without batches falls back to plain calls.
+        let pair = null;
+        try { pair = await rpc.batch([{ method: 'eth_getLogs', params: [params] }, { method: 'eth_blockNumber', params: [] }]); } catch (e) {
+          if (!(e instanceof RpcError) || e.kind !== 'malformed') throw e;
+          tuning.headCheck = false;
+          log('getLogs: the node refuses JSON-RPC batches, so the head check is off');
+        }
+        if (pair) {
+          const nodeHead = Number(BigInt(pair[1]));
+          if (Number.isFinite(nodeHead) && nodeHead < to) throw new RpcError('lagging', `the node answering eth_getLogs is at block ${nodeHead}, behind ${to}`);
+          logs = pair[0];
+        } else logs = await rpc.call('eth_getLogs', [params]);
+      } else logs = await rpc.call('eth_getLogs', [params]);
       if (!Array.isArray(logs)) throw new RpcError('malformed', 'eth_getLogs answer is not a list');
       for (const l of logs) {
         if (!l || l.removed) continue;

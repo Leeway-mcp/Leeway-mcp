@@ -25,9 +25,25 @@
 .cw-steps code { font-family: var(--f-mono); font-size: 12px; color: var(--gold-1); }
 @media (max-width: 1100px) { .cw-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .cw-steps { grid-template-columns: 1fr; } .cw-anti { grid-template-columns: 1fr; padding: 20px 18px; } }
+.cw-addr-full { overflow-wrap: anywhere; word-break: break-all; }
+/* Free vs Crew on a phone: each perk becomes a card, its two columns stacked with their labels */
+@media (max-width: 640px) {
+  .cw-table table { min-width: 0; width: 100%; }
+  .cw-table thead { display: none; }
+  .cw-table tr, .cw-table td { display: block; width: auto !important; }
+  .cw-table tr { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .cw-table td { padding: 4px 0; border: 0; }
+  .cw-table td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: 0.9em; }
+}
 
 /* ---------- join page ---------- */
 .cw-join h2 { margin-top: 40px; }
+.cw-account { margin: 18px 0 0; padding: 16px 18px; border: 1px solid var(--line-2); background: rgba(10, 10, 16, 0.6); }
+.cw-account p { margin: 0; } .cw-account p + p { margin-top: 6px; color: var(--muted); font-size: 14px; }
+.cw-account b { color: var(--gold-1); overflow-wrap: anywhere; }
+.cw-phone { margin: 16px 0 0; color: var(--muted); font-size: 14px; }
+.cw-phone p { margin: 0 0 8px; }
+.cw-copy { display: block; width: 100%; margin-top: 8px; padding: 8px 10px; background: #07070c; color: var(--text); border: 1px solid var(--line-2); font: 12px/1.5 var(--f-mono); }
 .cw-join .cw-anti { margin: 0 0 8px; }
 .cw-wallets { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 0; }
 .cw-wallet { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px 16px; border: 1px solid var(--line-2); border-radius: 2px; background: rgba(255, 255, 255, 0.03); color: var(--text); font: 500 14px/1 var(--f-body, inherit); cursor: pointer; transition: border-color 0.2s, background 0.2s; }
