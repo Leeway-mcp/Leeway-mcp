@@ -19,6 +19,7 @@ import { activeTools, onchainLimitsOn } from './profiles.js';
 import { spendReport, radarAlerts, snapshotFor } from './radar.js';
 import { getAgent } from './agents.js';
 import { currentStatement } from './verified.js';
+import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, registerCardResource } from './card.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -62,7 +63,13 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   // that the agent is still active, so disabling it or rotating its token stops a long-lived stdio session too
   const mine = bind ? { agent: bind } : {};
   const alive = (cb) => (bind ? async (...args) => (getAgent(bind) ? cb(...args) : fail(`agent ${bind} is no longer active (disabled, token rotated, or the registry or ledger needs the owner's attention)`)) : cb);
-  server.registerTool = (name, config, cb) => (visible.has(name) ? register(name, config, alive(cb)) : undefined);
+  // MCP Apps approval card (preview, card.js): only with LEEWAY_MCP_APPS=on. Card tools link ui://leeway/approval-card
+  // and add the card data to their result `_meta` (the `content` text is unchanged); every tool that is not read-only
+  // is model-only (`_meta.ui.visibility` ["model"]), so no app view can call it. No tool is added.
+  const apps = mcpAppsSetting().on;
+  const card = (name, cb) => (apps && CARD_TOOLS.includes(name) ? async (...args) => withCard(name, await cb(...args), { mine, visible }) : cb);
+  server.registerTool = (name, config, cb) => (visible.has(name) ? register(name, apps ? { ...config, _meta: uiToolMeta(name, config) } : config, alive(card(name, cb))) : undefined);
+  if (apps) registerCardResource(server);
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
     title: 'Get token prices',

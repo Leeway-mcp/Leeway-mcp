@@ -3,7 +3,19 @@
 ## Server
 
 ### Unreleased
-Fixes on top of 0.9.0 (red team I and the hands-on review of the 0.9 candidate); the version is bumped at release.
+Fixes on top of 0.9.0 (red team I and the hands-on review of the 0.9 candidate) and one preview feature (approval cards in MCP Apps hosts); the version is bumped at release.
+
+#### Added (preview)
+- **Approval cards in MCP Apps hosts.** With `LEEWAY_MCP_APPS=on` (environment only, off by default), Claude, ChatGPT, VS Code and other hosts that support MCP Apps render `ui://leeway/approval-card` next to a parked request:
+  - The card shows the action, amount, assets, counterparty, risk, reasons, agent, expiry and quorum, and refreshes the status with `approval_status` or `intent_status`.
+  - It is linked from `send_transaction`, `execute_swap`, `x402_pay`, `revoke_allowance`, `propose_intent`, `approval_status` and `intent_status`, so firewall requests show up through `approval_status`.
+  - It cannot approve: no tool decides, the card exposes no app tools, and it carries no decision link or token.
+  - It sends the owner to the Telegram owner chat (an **Open Telegram** button to the bot, private chat only), the links already in Slack, Discord or email, or `leeway-mcp approve <id>`.
+  - Every tool that is not read-only gets `_meta.ui.visibility: ["model"]`.
+  - The page is static HTML with a hash-pinned CSP (no network, frames, forms or external scripts), and every field is rendered as text.
+  - Result text is unchanged for hosts without MCP Apps; the card data rides in result `_meta["icu.leeway/approval-card"]`.
+  - Design, spec findings and threat model: `docs/design/mcp-apps-approval-cards.md` (threat model S28).
+- Tests: `test/mcp-apps.js`, 102 checks, in `npm test`.
 
 #### Fixes
 - **Safe AllowanceModule (`safe-allowance`).** The policy file, the reservation, the ledger and replay see the transfer the agent asked for (action `transfer`, the token contract and transfer method or a native transfer, and its recipient), not the AllowanceModule call that carries it
