@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Leeway-mcp/leeway-mcp",
-  "title": "Leeway — policy-guarded wallet for AI agents",
+  "title": "Leeway: spending guardrails for AI agents",
   "description": "Policy-guarded on-chain tools for AI agents: risk scans, guarded swaps, tx simulation, x402.",
   "websiteUrl": "https://leeway.icu/",
   "repository": {
@@ -21,7 +21,7 @@
       "environmentVariables": [
         {
           "name": "LEEWAY_PROFILE",
-          "description": "Tools the agent sees: readonly (17, nothing can sign; start here), payments (22: adds x402_pay and approval status) or full (26, the default)",
+          "description": "Tools the agent sees: readonly (24 tools, nothing can sign; start here), payments (30: adds x402_pay, wallet and approval status, grants and propose_intent) or full (34, the default)",
           "isRequired": false,
           "format": "string",
           "isSecret": false

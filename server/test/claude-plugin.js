@@ -1,0 +1,152 @@
+// Claude Code plugin (claude-plugin/ and .claude-plugin/marketplace.json at the repo root). Offline: reads files only,
+// never starts the server, never touches HOME. Checks that the manifests parse and follow the documented schema
+// (https://code.claude.com/docs/en/plugins-reference, docs/design/claude-plugin.md), that the bundled MCP server is
+// `npx -y leeway-mcp@latest` and read-only by default, exactly like the one-click installs in the README, that the
+// plugin has no hooks and pre-approves no tool, and that every tool name the skills mention exists in src/tools.js.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const plug = path.join(root, 'claude-plugin');
+let failed = 0, passed = 0;
+const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (cond) passed++; else failed++; };
+const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
+const parseJson = (label, ...p) => { try { const v = JSON.parse(read(...p)); check(`${label} parses as JSON`, true); return v; } catch (e) { check(`${label} parses as JSON`, false, e.message); return {}; } };
+
+/* ---------------- marketplace.json (repo root) ---------------- */
+const market = parseJson('.claude-plugin/marketplace.json', root, '.claude-plugin', 'marketplace.json');
+const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+check('marketplace name is a valid plugin-id part', ID.test(market.name ?? '') && !market.name.includes('..'), market.name);
+const RESERVED = ['claude-code-marketplace', 'claude-code-plugins', 'claude-plugins-official', 'anthropic-marketplace', 'anthropic-plugins', 'agent-skills', 'anthropic-agent-skills', 'claude-community', 'claude-plugins-community', 'anthropic-plugin-directory', 'claude-plugin-directory', 'inline', 'builtin', 'skills-dir', 'synced'];
+check('marketplace name is not reserved and does not imitate an official one', !RESERVED.includes(market.name) && !/claude|anthropic/i.test(market.name ?? '') && !market.name?.startsWith('claudeai-'));
+check('marketplace has an owner name and a description', typeof market.owner?.name === 'string' && market.owner.name.length > 0 && typeof market.description === 'string');
+check('marketplace lists exactly one plugin', Array.isArray(market.plugins) && market.plugins.length === 1);
+const entry = market.plugins?.[0] ?? {};
+check('entry source is ./claude-plugin (relative, no "..")', entry.source === './claude-plugin');
+const DIRECTORY_ONLY = ['icon', 'documentationUrl', 'supportUrl', 'privacyPolicyUrl', 'termsOfServiceUrl'];
+check('entry sets no directory-listing field (plugin.json only) and no component field', ![...DIRECTORY_ONLY, 'hooks', 'mcpServers', 'commands', 'skills', 'agents'].some((k) => k in entry));
+
+/* ---------------- plugin.json ---------------- */
+const manifest = parseJson('claude-plugin/.claude-plugin/plugin.json', plug, '.claude-plugin', 'plugin.json');
+const pkg = JSON.parse(read(root, 'server', 'package.json'));
+check('plugin name is kebab-case and matches the marketplace entry', /^[a-z0-9]+(-[a-z0-9]+)*$/.test(manifest.name ?? '') && manifest.name === entry.name, `${manifest.name} / ${entry.name}`);
+check('plugin name avoids Anthropic-reserved words', !/claude|anthropic|official/i.test(manifest.name ?? ''));
+check(`plugin version equals the server version (${pkg.version})`, manifest.version === pkg.version, manifest.version);
+check('plugin has description, author.name and license MIT', typeof manifest.description === 'string' && manifest.description.length > 20 && typeof manifest.author?.name === 'string' && manifest.license === 'MIT');
+check('homepage and directory URLs are https', ['homepage', 'documentationUrl', 'supportUrl', 'privacyPolicyUrl'].every((k) => typeof manifest[k] === 'string' && new URL(manifest[k]).protocol === 'https:'));
+check('icon is a ./ path to a PNG inside the plugin', /^\.\/[\w./-]+\.png$/.test(manifest.icon ?? '') && fs.existsSync(path.join(plug, manifest.icon)) && read(plug, manifest.icon).slice(1, 4) === 'PNG');
+const KNOWN = ['$schema', 'name', 'displayName', 'version', 'description', 'author', 'homepage', 'repository', 'license', 'keywords', 'metadata', 'icon', 'documentationUrl', 'supportUrl', 'privacyPolicyUrl', 'termsOfServiceUrl', 'defaultEnabled', 'engines', 'dependencies', 'network', 'userConfig', 'channels', 'skills', 'commands', 'agents', 'hooks', 'mcpServers', 'lspServers', 'outputStyles', 'workflows', 'experimental', 'types'];
+check('plugin.json uses only documented top-level fields', Object.keys(manifest).every((k) => KNOWN.includes(k)), Object.keys(manifest).filter((k) => !KNOWN.includes(k)).join(', '));
+check('network.hosts lists the npm registry and the public data sources', Array.isArray(manifest.network?.hosts) && ['registry.npmjs.org', 'api.gopluslabs.io', '*.publicnode.com'].every((h) => manifest.network.hosts.includes(h)));
+
+/* ---------------- never weaken Leeway: no hooks, no executables, no tool pre-approval ---------------- */
+check('no hooks: no "hooks" key and no hooks/ directory', !('hooks' in manifest) && !fs.existsSync(path.join(plug, 'hooks')));
+check('no bin/, monitors/, agents/ or commands/ directory, no CLAUDE.md', ['bin', 'monitors', 'agents', 'commands', 'CLAUDE.md'].every((f) => !fs.existsSync(path.join(plug, f))));
+check('no package.json, lockfile or .npmrc in the plugin (nothing installs at plugin install time)', ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', '.npmrc'].every((f) => !fs.existsSync(path.join(plug, f))));
+const files = [];
+const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
+walk(plug);
+check('every non-image file is under 256 KiB and no file is a symlink', files.every((f) => /\.png$/.test(f) || fs.statSync(f).size < 256 * 1024) && files.every((f) => !fs.lstatSync(f).isSymbolicLink()));
+
+/* ---------------- .mcp.json: npx -y leeway-mcp@latest, read-only by default ---------------- */
+const mcp = parseJson('claude-plugin/.mcp.json', plug, '.mcp.json');
+const servers = mcp.mcpServers ?? {};
+check('.mcp.json declares exactly one server, "leeway"', Object.keys(servers).length === 1 && 'leeway' in servers);
+const srv = servers.leeway ?? {};
+check('server command is `npx -y leeway-mcp@latest`', srv.command === 'npx' && JSON.stringify(srv.args) === JSON.stringify(['-y', 'leeway-mcp@latest']), `${srv.command} ${JSON.stringify(srv.args)}`);
+check('server is stdio (no url, no type)', !('url' in srv) && !('type' in srv));
+const env = srv.env ?? {};
+check('LEEWAY_EXECUTION=off (read-only)', env.LEEWAY_EXECUTION === 'off');
+check('LEEWAY_PROFILE=readonly (no signing tool is listed)', env.LEEWAY_PROFILE === 'readonly');
+check('limits $50/day and $25/tx', env.LEEWAY_DAILY_LIMIT_USD === '50' && env.LEEWAY_PER_TX_LIMIT_USD === '25');
+const LOOSENING = ['LEEWAY_AGENT_KEY', 'LEEWAY_AGENT_KEY_FILE', 'LEEWAY_EXECUTION_CHAINS', 'LEEWAY_TOOLS', 'LEEWAY_CONTRACT_ALLOWLIST', 'LEEWAY_STRICT_CONTRACT_CALLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_CONFIG', 'LEEWAY_SIGNER'];
+check('env sets no key, token, secret, allowlist or other loosening setting', Object.keys(env).every((k) => !LOOSENING.includes(k) && !/KEY|TOKEN|SECRET|PASSWORD/.test(k)), Object.keys(env).join(', '));
+const readme = read(root, 'README.md');
+const cursor = readme.match(/cursor\.com\/install-mcp\?name=leeway&config=([A-Za-z0-9+/=]+)/)?.[1];
+const oneClick = cursor ? JSON.parse(Buffer.from(cursor, 'base64').toString('utf8')) : null;
+check('plugin env equals the README one-click install env', oneClick && JSON.stringify(Object.entries(oneClick.env).sort()) === JSON.stringify(Object.entries(env).sort()), JSON.stringify(oneClick?.env));
+
+/* ---------------- skills: real tool names, the safety rules, no pre-approval ---------------- */
+const toolsSrc = read(root, 'server', 'src', 'tools.js');
+const TOOLS = new Set([...toolsSrc.matchAll(/registerTool\('([a-z0-9_]+)'/g)].map((m) => m[1]));
+check('tools.js registers tools (parsed)', TOOLS.size >= 30, String(TOOLS.size));
+const profilesSrc = read(root, 'server', 'src', 'profiles.js');
+const list = (name) => JSON.parse((profilesSrc.match(new RegExp(`export const ${name} = (\\[[^\\]]*\\])`))?.[1] ?? '[]').replace(/'/g, '"'));
+const READONLY = new Set([...list('READ_TOOLS'), ...list('EQUITY_TOOLS')]);
+check('readonly profile parsed from profiles.js', READONLY.size >= 20, String(READONLY.size));
+
+const frontmatter = (text) => {
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
+  if (!m) return null;
+  const out = {};
+  const lines = m[1].split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const kv = lines[i].match(/^([A-Za-z_-]+):\s*(.*)$/);
+    if (!kv) continue;
+    let v = kv[2];
+    if (/^[>|]-?$/.test(v)) { const block = []; while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) block.push(lines[++i].trim()); v = block.join(' '); }
+    else v = v.replace(/^"(.*)"$/, '$1');
+    out[kv[1]] = v === 'true' ? true : v === 'false' ? false : v;
+  }
+  return out;
+};
+// snake_case words in backticks that are not tool names: decision values and argument names the skills quote
+const NOT_TOOLS = new Set(['needs_approval', 'pending_approval', 'value_usd', 'policy_file']);
+const skillsDir = path.join(plug, 'skills');
+const skills = fs.readdirSync(skillsDir).filter((d) => fs.existsSync(path.join(skillsDir, d, 'SKILL.md')));
+check('skills: check-before-you-pay, leeway-status, leeway-policy', ['check-before-you-pay', 'leeway-policy', 'leeway-status'].every((s) => skills.includes(s)), skills.join(', '));
+const mentioned = new Map();
+for (const s of skills) {
+  const text = read(skillsDir, s, 'SKILL.md');
+  const fm = frontmatter(text);
+  check(`${s}: front matter parses, name matches the folder, description is text`, fm && fm.name === s && typeof fm.description === 'string' && fm.description.length > 20);
+  check(`${s}: pre-approves no tool (no allowed-tools) and adds no hooks`, fm && !('allowed-tools' in fm) && !('hooks' in fm));
+  for (const m of text.matchAll(/`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g)) { if (!mentioned.has(m[1])) mentioned.set(m[1], new Set()); mentioned.get(m[1]).add(s); }
+}
+const unknown = [...mentioned.keys()].filter((w) => !TOOLS.has(w) && !NOT_TOOLS.has(w));
+check('every snake_case name the skills quote is a tool in tools.js (or a known decision/argument word)', unknown.length === 0, unknown.join(', '));
+for (const w of NOT_TOOLS) check(`"${w}" is not a tool name (allowlist stays honest)`, !TOOLS.has(w));
+
+const pay = read(skillsDir, 'check-before-you-pay', 'SKILL.md');
+const CORE = ['check_address', 'scan_token', 'swap_quote', 'simulate_tx', 'policy_check', 'policy_explain', 'x402_quote'];
+check('check-before-you-pay calls the simulation, risk and policy tools', CORE.every((t) => pay.includes(`\`${t}\``)));
+check('those tools are in the readonly profile the plugin starts with', CORE.every((t) => READONLY.has(t)), CORE.filter((t) => !READONLY.has(t)).join(', '));
+const SIGNING = ['send_transaction', 'execute_swap', 'x402_pay'];
+check('the skill says the signing tools are not available read-only, and they really are not in readonly', SIGNING.every((t) => pay.includes(`\`${t}\``) && !READONLY.has(t)) && /not available/.test(pay));
+check('rule: never ask for or handle private keys', /Never ask for, accept or handle a private key/.test(pay));
+check('rule: needs_approval is final until the owner decides', /`needs_approval` is final until the owner decides/.test(pay) && /Never approve on the owner's behalf/.test(pay));
+check('rule: deny is never rounded up and limits are never loosened', /Never round them up/.test(pay) && /Never suggest raising limits/.test(pay));
+check('rule: explain refusals plainly', /Explain refusals plainly/.test(pay));
+const status = frontmatter(read(skillsDir, 'leeway-status', 'SKILL.md'));
+const pol = frontmatter(read(skillsDir, 'leeway-policy', 'SKILL.md'));
+check('/leeway-status and /leeway-policy run only when the user types them', status?.['disable-model-invocation'] === true && pol?.['disable-model-invocation'] === true);
+for (const [s, tools] of [['leeway-status', ['my_budget', 'spending_report', 'verify_ledger', 'radar_alerts', 'list_sessions']], ['leeway-policy', ['spending_report', 'my_budget', 'policy_explain', 'list_sessions', 'list_intents']]]) {
+  check(`${s} uses only readonly tools for its main steps`, tools.every((t) => read(skillsDir, s, 'SKILL.md').includes(`\`${t}\``) && READONLY.has(t)));
+}
+check('leeway-status marks wallet_info as outside the readonly profile', /Only if the tool is available/.test(read(skillsDir, 'leeway-status', 'SKILL.md')) && !READONLY.has('wallet_info'));
+
+/* ---------------- plugin README ---------------- */
+const preadme = read(plug, 'README.md');
+const words = preadme.replace(/```[\s\S]*?```/g, ' ').split(/\s+/).filter(Boolean).length;
+check('plugin README has at least 40 words outside code blocks (directory rule)', words >= 40, String(words));
+check(`plugin README states the readonly tool count (${READONLY.size})`, preadme.includes(`${READONLY.size} read-only tools`));
+check('plugin README install commands match the marketplace and plugin names', preadme.includes(`/plugin install ${manifest.name}@${market.name}`) && preadme.includes('/plugin marketplace add Leeway-mcp/Leeway-mcp'));
+const rUnknown = [...preadme.matchAll(/`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g)].map((m) => m[1]).filter((w) => !TOOLS.has(w) && !NOT_TOOLS.has(w));
+check('every tool name in the plugin README exists in tools.js', rUnknown.length === 0, rUnknown.join(', '));
+check('main README documents the plugin install', readme.includes('/plugin install leeway@leeway-mcp'));
+
+/* ---------------- server.json for the official MCP Registry (docs/distribution/README.md) ---------------- */
+const sj = parseJson('server/server.json', root, 'server', 'server.json');
+check('server.json uses the 2025-12-11 registry schema', sj.$schema === 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json');
+check('server.json name equals package.json mcpName (registry ownership check)', sj.name === pkg.mcpName && /^io\.github\.Leeway-mcp\//.test(sj.name));
+check(`server.json version and npm package version equal package.json (${pkg.version})`, sj.version === pkg.version && sj.packages?.[0]?.version === pkg.version && sj.packages[0].identifier === pkg.name && sj.packages[0].registryType === 'npm');
+check('server.json description is at most 100 characters', typeof sj.description === 'string' && sj.description.length <= 100, String(sj.description?.length));
+const FULL = [...list('READ_TOOLS'), ...list('EQUITY_TOOLS'), ...list('EXECUTION_TOOLS'), ...list('SESSION_WRITE_TOOLS'), ...list('INTENT_WRITE_TOOLS')];
+const PAYMENTS = READONLY.size + ['x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants'].length + list('SESSION_WRITE_TOOLS').length + list('INTENT_WRITE_TOOLS').length;
+const profDesc = sj.packages?.[0]?.environmentVariables?.find((v) => v.name === 'LEEWAY_PROFILE')?.description ?? '';
+check(`server.json LEEWAY_PROFILE counts match profiles.js (readonly ${READONLY.size}, payments ${PAYMENTS}, full ${FULL.length})`, profDesc.includes(`readonly (${READONLY.size} `) && profDesc.includes(`payments (${PAYMENTS}:`) && profDesc.includes(`full (${FULL.length},`), profDesc);
+check('every tool in tools.js is in the full profile', [...TOOLS].every((t) => FULL.includes(t) || ['onchain_limits', 'revoke_onchain_permission'].includes(t)));
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

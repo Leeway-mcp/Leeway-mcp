@@ -174,8 +174,8 @@ Most people find MCP servers through a registry, a directory or a one-click butt
 |---|---|---|
 | npm release | 0.9.1 is on npm (needed before any registry listing: the registry checks the npm package) | ✅ |
 | Official MCP Registry | Publish `server/server.json` under a clear title, so Leeway is not confused with unrelated servers that use the same word. Other directories and clients read from this registry. Owner steps: [docs/REGISTRY.md](REGISTRY.md) | 🔨 manifest ready |
-| Directories | Glama, PulseMCP, mcp.so, Smithery (now a directory only), and a pull request to awesome-mcp-servers | 🧭 |
-| Claude plugin | A Claude Code plugin that installs the MCP server together with a short "check before you pay" skill, since the Claude directory takes local servers through plugins | 🧭 |
+| Directories | Glama, PulseMCP (paused, reads the registry), mcp.so, Smithery (curated directory only, no submissions), and a pull request to awesome-mcp-servers. Paste-ready entries and owner steps: [docs/distribution/](distribution/README.md) | 🔨 entries ready |
+| Claude plugin | A Claude Code plugin ([`claude-plugin/`](../claude-plugin/README.md)) that runs the MCP server read-only with a short "check before you pay" skill, plus `/leeway-status` and `/leeway-policy`, installed from our own GitHub marketplace. Anthropic's directory does not generally accept crypto software, so it is not submitted there ([design notes](design/claude-plugin.md)) | 🔨 built |
 | Guard in stores | Ship Guard 0.3.2 to the Chrome and Firefox stores | 🔨 rolling out |
 
 ### Approval cards where users already are 🔨

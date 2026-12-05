@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Claude Code plugin and directory kit
+- **Claude Code plugin** (`claude-plugin/`, with the marketplace at `.claude-plugin/marketplace.json`). Install with `/plugin marketplace add Leeway-mcp/Leeway-mcp`, then `/plugin install leeway@leeway-mcp`. It runs `npx -y leeway-mcp@latest` with `LEEWAY_PROFILE=readonly` and `LEEWAY_EXECUTION=off`, the same settings as the one-click installs, so no tool can sign. It adds a `check-before-you-pay` skill: before paying, swapping, approving or sending, Claude runs `check_address`, `scan_token`, `swap_quote` or `simulate_tx`, `policy_check` and `x402_quote`, never asks for a private key, treats "needs approval" as final until the owner decides, and explains refusals. It also adds `/leeway-status` and `/leeway-policy`. The plugin has no hooks and pre-approves no tools. Design and sources: `docs/design/claude-plugin.md`
+- **Directory kit for 0.9.1** (`docs/distribution/`): paste-ready entries for Glama, PulseMCP, mcp.so, Smithery and awesome-mcp-servers, and the owner steps for the official MCP Registry. `docs/REGISTRY.md` no longer lists the Smithery CLI steps, which stopped working on 2026-10-31
+- `server/server.json`: the title is "Leeway: spending guardrails for AI agents", and the `LEEWAY_PROFILE` description gives the real tool counts (24 / 30 / 34)
+- Tests: `test/claude-plugin.js` (offline, in `npm test`) checks the plugin and marketplace manifests, the read-only MCP command, that the plugin's env matches the README one-click env, that every tool name the skills mention exists in `src/tools.js`, and that `server.json` stays in sync with the package and profiles
+
 ## Server
 
 ### 0.9.1

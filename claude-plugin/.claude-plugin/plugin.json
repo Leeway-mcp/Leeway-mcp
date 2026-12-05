@@ -1,0 +1,41 @@
+{
+  "name": "leeway",
+  "displayName": "Leeway: spending guardrails for AI agents",
+  "version": "0.9.1",
+  "description": "Spending guardrails for AI agents (npm: leeway-mcp). Adds the Leeway MCP server read-only (no tool can sign) and a check-before-you-pay skill that runs Leeway's risk, simulation and policy tools before Claude pays, swaps, approves or sends anything. Plus /leeway-status and /leeway-policy.",
+  "author": {
+    "name": "Leeway",
+    "email": "support@leeway.icu",
+    "url": "https://leeway.icu/"
+  },
+  "homepage": "https://leeway.icu/",
+  "repository": "https://github.com/Leeway-mcp/Leeway-mcp",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "ai-agents",
+    "wallet",
+    "spend-limits",
+    "transaction-simulation",
+    "x402",
+    "human-in-the-loop",
+    "security"
+  ],
+  "icon": "./icon.png",
+  "documentationUrl": "https://leeway.icu/docs.html",
+  "supportUrl": "https://github.com/Leeway-mcp/Leeway-mcp/issues",
+  "privacyPolicyUrl": "https://leeway.icu/privacy.html",
+  "network": {
+    "hosts": [
+      "registry.npmjs.org",
+      "*.publicnode.com",
+      "rpc.mainnet.chain.robinhood.com",
+      "api.gopluslabs.io",
+      "coins.llama.fi",
+      "api.coingecko.com",
+      "aggregator-api.kyberswap.com",
+      "query1.finance.yahoo.com",
+      "api.nasdaq.com"
+    ]
+  }
+}
