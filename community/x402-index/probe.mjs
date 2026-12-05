@@ -5,7 +5,8 @@
 // no payment header, redirects not followed, body read up to 64 KB, 10 s deadline. Records whether it answered at all,
 // the HTTP status, whether it was 402 with readable x402 requirements, the advertised scheme / network / asset / amount
 // / payTo, the time to the response headers, and prompt-injection-like text in the listing's and the 402's
-// description fields (lib.mjs HEURISTICS: flags, never verdicts).
+// description fields of the 402 the endpoint itself served (lib.mjs HEURISTICS: flags, never verdicts; listing text is
+// never read).
 //
 // Politeness: one request at a time, at least 0.5 s between requests and 2 s between two requests to the same host,
 // at most 5 endpoints per host per run, robots.txt honoured per host (RFC 9309: 4xx = allowed, 5xx = skip the host),
@@ -15,13 +16,15 @@
 // Usage: node community/x402-index/probe.mjs [--max 50] [--max-per-host 5] [--crawl work/crawl.json]
 //                                           [--index site/x402-index/index.json] [--out work/probe.json]
 import path from 'node:path';
-import { isExcluded, loadExclude, args, guardedGet, pacer, robotsAllows, paymentRequired, normOptions, requirementTexts, injectionFlags, endpointKey, urlProblem, readJson, writeJson, isMain, WORK_DIR, SITE_DIR, METHOD_VERSION, UA } from './lib.mjs';
+import { isExcluded, loadExclude, args, guardedGet, pacer, robotsAllows, paymentRequired, normOptions, requirementTexts, patternFlags, endpointKey, urlProblem, readJson, writeJson, isMain, WORK_DIR, SITE_DIR, METHOD_VERSION, UA } from './lib.mjs';
 
-export const DEFAULTS = { max: 50, maxPerHost: 5, newShare: 0.2, timeoutMs: 10_000, maxBytes: 65_536, intervalMs: 500, perHostMs: 2000 };
+// hostBudgetMs: wall-clock time one host may take in a run (robots.txt and its probes); past it, its other endpoints wait
+export const DEFAULTS = { max: 50, maxPerHost: 5, newShare: 0.2, timeoutMs: 10_000, maxBytes: 65_536, intervalMs: 500, perHostMs: 2000, hostBudgetMs: 60_000 };
 
 /**
  * Endpoints to probe this run, at most `max` and at most `maxPerHost` per host. Endpoints already in the index come
- * first, least recently probed first, so the followed sample keeps a continuous history; a share of the slots
+ * first (those whose last probe returned readable x402 requirements before the others, then least recently probed
+ * first), so the followed sample keeps a continuous history; a share of the slots
  * (`newShare`, 20%) is kept for endpoints the index has not seen, so the sample also takes in new listings. Slots
  * one group does not use go to the other.
  */
@@ -35,10 +38,10 @@ export function selectTargets(crawlDoc, prevIndex, { max = DEFAULTS.max, maxPerH
     seen.add(key);
     perHost.set(host, (perHost.get(host) ?? 0) + 1);
     const c = crawled.get(key);
-    out.push({ key, url: c?.url ?? url, texts: c?.texts ?? {}, listed: Boolean(c) });
+    out.push({ key, url: key, listed: Boolean(c) });
   };
   const prev = (prevIndex?.endpoints ?? []).filter((e) => typeof e?.key === 'string' && typeof e?.url === 'string' && endpointKey(e.url) === e.key)
-    .sort((a, b) => String(a.last_probe?.at ?? '').localeCompare(String(b.last_probe?.at ?? '')) || a.key.localeCompare(b.key));
+    .sort((a, b) => Number(Boolean(b.last_probe?.readable_402)) - Number(Boolean(a.last_probe?.readable_402)) || String(a.last_probe?.at ?? '').localeCompare(String(b.last_probe?.at ?? '')) || a.key.localeCompare(b.key));
   const prevKeys = new Set(prev.map((e) => e.key));
   const fresh = (crawlDoc?.endpoints ?? []).filter((e) => !prevKeys.has(e.key));
   const prevSlots = fresh.length ? max - Math.ceil(max * newShare) : max;
@@ -78,7 +81,7 @@ export function robotsChecker({ fetchImpl = guardedGet, pace, timeoutMs = 5000 }
     const r = await cache.get(u.host);
     if (r.down) return { allowed: false, hostDown: r.down };
     if (r.serverError) return { allowed: false, why: `robots.txt answered HTTP ${r.serverError} (RFC 9309: treated as disallow)` };
-    return robotsAllows(r.text, u.pathname + u.search) ? { allowed: true } : { allowed: false, why: 'disallowed by robots.txt' };
+    return robotsAllows(r.text, u.pathname + u.search) ? { allowed: true } : { allowed: false, disallowed: true, why: 'disallowed by robots.txt' };
   };
 }
 
@@ -87,16 +90,15 @@ export async function probeOne(t, { fetchImpl = guardedGet, robots, pace, timeou
   const at = now().toISOString();
   const base = { key: t.key, url: t.url, at, listed: t.listed };
   const u = new URL(t.url);
-  const listingFlags = () => injectionFlags(t.texts ?? {});
   if (robots) {
     const rb = await robots(u);
-    if (rb.hostDown) return { ...base, reachable: false, up: false, http_status: null, returned_402: false, ms: null, error: rb.hostDown, flags: listingFlags() };
-    if (!rb.allowed) return { ...base, skipped: rb.why, flags: listingFlags() };
+    if (rb.hostDown) return { ...base, reachable: false, up: false, http_status: null, returned_402: false, ms: null, error: rb.hostDown, flags: [] };
+    if (!rb.allowed) return { ...base, skipped: rb.why, ...(rb.disallowed && { robots_disallowed: true }) };
   }
   await pace?.(u.host);
   let r;
   try { r = await fetchImpl(t.url, { timeoutMs, maxBytes, headers: { accept: 'application/json' } }); } catch (e) {
-    return { ...base, reachable: false, up: false, http_status: null, returned_402: false, ms: null, error: errCode(e), flags: listingFlags() };
+    return { ...base, reachable: false, up: false, http_status: null, returned_402: false, ms: null, error: errCode(e), flags: [] };
   }
   const status = Number(r.status);
   const req = status === 402 ? paymentRequired(r.headers ?? {}, r.truncated ? '' : r.body) : null;
@@ -105,22 +107,29 @@ export async function probeOne(t, { fetchImpl = guardedGet, robots, pace, timeou
     ...(r.headers?.location && status >= 300 && status < 400 && { redirect: 'not followed' }),
     ...(req && { x402_version: req.x402Version === 2 ? 2 : req.x402Version === 1 ? 1 : null, accepts: normOptions(req.accepts) }),
     error: null,
-    flags: injectionFlags({ ...(t.texts ?? {}), ...requirementTexts(req) }),
+    // only what the endpoint itself served: never a listing's words about it
+    flags: patternFlags(requirementTexts(req)),
   };
 }
 
-export async function probe({ crawlDoc, prevIndex = null, exclude = loadExclude(), fetchImpl = guardedGet, max = DEFAULTS.max, maxPerHost = DEFAULTS.maxPerHost, intervalMs = DEFAULTS.intervalMs, perHostMs = DEFAULTS.perHostMs, timeoutMs = DEFAULTS.timeoutMs, wait, clock, now = () => new Date(), log = () => {} } = {}) {
+export async function probe({ crawlDoc, prevIndex = null, exclude = loadExclude(), fetchImpl = guardedGet, max = DEFAULTS.max, maxPerHost = DEFAULTS.maxPerHost, intervalMs = DEFAULTS.intervalMs, perHostMs = DEFAULTS.perHostMs, timeoutMs = DEFAULTS.timeoutMs, hostBudgetMs = DEFAULTS.hostBudgetMs, wait, clock, now = () => new Date(), log = () => {} } = {}) {
   const targets = selectTargets(crawlDoc, prevIndex, { max, maxPerHost, exclude });
   const pace = pacer({ intervalMs, perHostMs, ...(wait && { wait }), ...(clock && { now: clock }) });
   const robots = robotsChecker({ fetchImpl, pace });
   const started = now().toISOString();
   const results = [];
+  const spent = new Map(); // wall-clock ms per host this run
+  const tick = clock ?? (() => Date.now());
   for (const t of targets) {
+    const host = new URL(t.url).host;
+    if ((spent.get(host) ?? 0) >= hostBudgetMs) { results.push({ key: t.key, url: t.url, at: now().toISOString(), listed: t.listed, skipped: 'host time budget used up this run' }); continue; }
+    const t0 = tick();
     const r = await probeOne(t, { fetchImpl, robots, pace, timeoutMs, now });
+    spent.set(host, (spent.get(host) ?? 0) + Math.max(0, tick() - t0));
     results.push(r);
     log(`${r.skipped ? 'skip' : r.reachable ? String(r.http_status) : 'down'} ${r.ms != null ? `${r.ms}ms` : ''} ${t.url}${r.error ? ` (${r.error})` : ''}${r.skipped ? ` (${r.skipped})` : ''}${r.flags?.length ? ` flags: ${r.flags.map((f) => f.id).join(',')}` : ''}`);
   }
-  return { method_version: METHOD_VERSION, user_agent: UA, started_at: started, finished_at: now().toISOString(), params: { max, max_per_host: maxPerHost, interval_ms: intervalMs, per_host_ms: perHostMs, timeout_ms: timeoutMs, max_body_bytes: DEFAULTS.maxBytes }, results };
+  return { method_version: METHOD_VERSION, user_agent: UA, started_at: started, finished_at: now().toISOString(), params: { max, max_per_host: maxPerHost, interval_ms: intervalMs, per_host_ms: perHostMs, timeout_ms: timeoutMs, max_body_bytes: DEFAULTS.maxBytes, host_budget_ms: hostBudgetMs }, results };
 }
 
 /** Counts for a probe run (the live-trial summary). */

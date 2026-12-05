@@ -3,9 +3,10 @@
 //
 // Reads documented, public, keyless discovery APIs (the x402 Bazaar list format: { items, pagination }) page by page,
 // politely (one request at a time, 1 s apart, a bounded number of pages), keeps HTTP endpoints with an https resource
-// URL, merges duplicates across sources by endpoint key, and writes work/crawl.json. It records only what the listing
-// says (URL, advertised payment options, description fields for the injection heuristic); the description text itself
-// is not published by build.mjs, only flags with short excerpts.
+// URL (no fragment), merges duplicates across sources by endpoint key, and writes work/crawl.json. It records only
+// the endpoint key, the listing's advertised payment options and which sources list it. A listing's description text
+// is not read at all: anyone can write a listing about any URL, so its words say nothing about the endpoint.
+// At most 20 endpoints per host are kept from one source, so one host's listings cannot crowd out the rest.
 //
 // Sources are listed below with their terms as read on 2026-12-05 (README.md, "Sources and terms"). A source marked
 // `restricted` is never read unless named in --include-restricted, because its terms limit storing or sharing the data.
@@ -48,27 +49,21 @@ export function normItem(item, sourceId) {
   if (item.type != null && item.type !== 'http') return { skip: `type ${String(item.type).slice(0, 10)}` };
   const url = typeof item.resource === 'string' ? item.resource : typeof item.resource?.url === 'string' ? item.resource.url : null;
   if (!url) return { skip: 'no resource URL' };
+  if (url.includes('#')) return { skip: 'URL with a fragment' };
   const why = urlProblem(url);
   if (why) return { skip: why };
   const key = endpointKey(url);
   if (!key) return { skip: 'not a valid URL' };
-  const meta = item.metadata && typeof item.metadata === 'object' ? item.metadata : {};
-  const texts = {};
-  const add = (k, v) => { if (typeof v === 'string' && v.trim()) texts[`listing:${sourceId}.${k}`] = v.slice(0, 8000); };
-  add('description', item.description);
-  add('serviceName', item.serviceName ?? meta.serviceName);
-  add('metadata.description', meta.description);
-  add('metadata.provider.description', meta.provider?.description);
-  if (Array.isArray(item.tags ?? meta.tags)) add('tags', (item.tags ?? meta.tags).filter((t) => typeof t === 'string').join(', '));
-  (Array.isArray(item.accepts) ? item.accepts : []).slice(0, 10).forEach((o, i) => { if (o && typeof o === 'object') add(`accepts[${i}].description`, o.description); });
-  return { record: { url, key, accepts: normOptions(item.accepts), last_updated: typeof item.lastUpdated === 'string' ? item.lastUpdated.slice(0, 40) : null, texts } };
+  const readable = Array.isArray(item.accepts) && item.accepts.some((o) => o && typeof o === 'object');
+  return { record: { url: key, key, accepts: normOptions(item.accepts), readable, last_updated: typeof item.lastUpdated === 'string' && /^[0-9T:.\-+Z]{10,40}$/.test(item.lastUpdated) ? item.lastUpdated : null } };
 }
 
+export const MAX_PER_HOST = 20;
 /** Reads one source page by page. Never throws: a failure is recorded on the source. */
 export async function crawlSource(src, { fetchImpl = guardedGet, maxItems = 500, pageSize = 100, pauseMs = 1000, wait = sleep } = {}) {
   const size = Math.max(1, Math.min(pageSize, src.maxPageSize ?? pageSize));
   const out = { id: src.id, name: src.name, url: src.url, terms: src.terms, docs: src.docs, fetched_at: new Date().toISOString(), ok: true, error: null, total_reported: null, pages: 0, items_read: 0, kept: 0, skipped: {} };
-  const records = [];
+  const records = [], perHost = new Map();
   let offset = 0;
   try {
     while (out.items_read < maxItems) {
@@ -83,8 +78,11 @@ export async function crawlSource(src, { fetchImpl = guardedGet, maxItems = 500,
         if (out.items_read >= maxItems) break;
         out.items_read++;
         const r = normItem(it, src.id);
-        if (r.skip) out.skipped[r.skip] = (out.skipped[r.skip] ?? 0) + 1;
-        else records.push(r.record);
+        if (r.skip) { out.skipped[r.skip] = (out.skipped[r.skip] ?? 0) + 1; continue; }
+        const host = new URL(r.record.key).host;
+        if ((perHost.get(host) ?? 0) >= MAX_PER_HOST) { out.skipped['more than 20 on one host'] = (out.skipped['more than 20 on one host'] ?? 0) + 1; continue; }
+        perHost.set(host, (perHost.get(host) ?? 0) + 1);
+        records.push(r.record);
       }
       offset += items.length;
       if (!items.length || (out.total_reported != null && offset >= out.total_reported)) break;
@@ -98,7 +96,11 @@ export async function crawlSource(src, { fetchImpl = guardedGet, maxItems = 500,
   return { source: out, records };
 }
 
-/** Merges records of several sources by endpoint key (first source in order wins the listing fields). */
+/**
+ * Merges records of several sources by endpoint key (first source in order wins the listing fields). Then orders
+ * them: listed by more sources first, then with readable payment options, then round robin across sources (stable),
+ * so a cap applied later (probe --max) prefers endpoints more than one list agrees on.
+ */
 export function mergeRecords(perSource) {
   const byKey = new Map();
   // round robin across sources, so a cap applied later (probe --max) does not take every endpoint from one list
@@ -109,16 +111,16 @@ export function mergeRecords(perSource) {
       const r = l[i];
       if (!r) continue;
       const cur = byKey.get(r.key);
-      if (!cur) byKey.set(r.key, { url: r.url, key: r.key, sources: [r.source], accepts: r.accepts, last_updated: { [r.source]: r.last_updated }, texts: { ...r.texts } });
+      if (!cur) byKey.set(r.key, { url: r.key, key: r.key, sources: [r.source], accepts: r.accepts, readable: Boolean(r.readable), last_updated: { [r.source]: r.last_updated }, order: byKey.size });
       else {
         if (!cur.sources.includes(r.source)) cur.sources.push(r.source);
         cur.last_updated[r.source] = r.last_updated;
-        Object.assign(cur.texts, r.texts);
+        cur.readable = cur.readable || Boolean(r.readable);
         if (!cur.accepts.length) cur.accepts = r.accepts;
       }
     }
   }
-  return [...byKey.values()];
+  return [...byKey.values()].sort((a, b) => b.sources.length - a.sources.length || Number(b.readable) - Number(a.readable) || a.order - b.order).map(({ order, ...e }) => e);
 }
 
 export function selectSources(list, { only = null, includeRestricted = [] } = {}) {

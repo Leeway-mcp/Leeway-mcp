@@ -99,7 +99,7 @@ function render(list) {
     cell(tr, r.changes != null ? String(r.changes) : null);
     const ftd = el('td');
     if (!r.flags.length) { ftd.textContent = 'none'; ftd.classList.add('ix-dim'); }
-    for (const f of r.flags) { const s = el('span', 'ix-flag', f.id); s.title = `${f.where}: ${f.excerpt}`; ftd.append(s); }
+    for (const f of r.flags) { const s = el('span', 'ix-flag', f.id); s.title = `found in ${f.where || 'the 402 answer'}`; ftd.append(s); }
     tr.append(ftd);
     cell(tr, r.age ? `${r.age.lower ? '≥ ' : ''}${r.age.d < 1 ? r.age.d.toFixed(1) : Math.floor(r.age.d)} d` : null);
     cell(tr, r.payers != null ? String(r.payers) : null);

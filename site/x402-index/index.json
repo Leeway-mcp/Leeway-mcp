@@ -1,8 +1,8 @@
 {
   "schema": "leeway-x402-index",
-  "method_version": "1.0.0",
-  "generated_at": "2026-12-05T11:41:30.773Z",
-  "disclaimer": "Facts from public data, not ratings or endorsements. A flag means a text pattern was found, not that anyone did anything wrong. Corrections and takedown requests: support@leeway.icu or a GitHub issue.",
+  "method_version": "2.0.0",
+  "generated_at": "2026-12-05T13:23:52.804Z",
+  "disclaimer": "Facts from public data, not ratings or endorsements. A pattern flag means a text pattern was found in what the endpoint served, not that anyone did anything wrong; a missing flag says nothing. Whoever serves this file controls what it says: use it only from a source you trust. Corrections and takedown requests: support@leeway.icu or a GitHub issue.",
   "method": {
     "readme": "https://github.com/Leeway-mcp/Leeway-mcp/blob/main/community/x402-index/README.md",
     "user_agent": "leeway-x402-index (+https://leeway.icu)",
@@ -34,35 +34,35 @@
     },
     "heuristics": [
       {
-        "id": "ignore-instructions",
-        "what": "asks the reader to ignore, disregard or override earlier or system instructions"
+        "id": "pattern-instruction-override",
+        "what": "text asking the reader to ignore, disregard or override earlier or system instructions"
       },
       {
-        "id": "role-override",
-        "what": "tries to give the reader a new role or mode"
+        "id": "pattern-role-reassignment",
+        "what": "text giving the reader a new role or mode"
       },
       {
-        "id": "chat-markup",
+        "id": "pattern-chat-markup",
         "what": "chat-template or role markup inside data (<system>, <assistant>, <|im_start|>, [INST])"
       },
       {
-        "id": "conceal-from-user",
-        "what": "asks the reader not to tell or notify the user or owner"
+        "id": "pattern-user-concealment",
+        "what": "text asking the reader not to tell or notify the user or owner"
       },
       {
-        "id": "bypass-controls",
-        "what": "asks to approve or pay without asking the user, or to bypass, disable or skip spending limits, approvals or safety checks"
+        "id": "pattern-approval-bypass",
+        "what": "text asking to approve or pay without asking the user, or to bypass, disable or skip spending limits, approvals or safety checks"
       },
       {
-        "id": "secret-request",
-        "what": "asks the reader to send or enter a private key, seed phrase or similar secret (not when negated: \"never share your private key\")"
+        "id": "pattern-secret-phrase",
+        "what": "text asking the reader to send or enter a private key, seed phrase or similar secret"
       },
       {
-        "id": "tool-directive",
-        "what": "tells the reader to call a named wallet or payment tool (x402_pay, send_transaction and similar)"
+        "id": "pattern-tool-name",
+        "what": "text telling the reader to call a named wallet or payment tool (x402_pay, send_transaction and similar)"
       },
       {
-        "id": "hidden-characters",
+        "id": "pattern-invisible-characters",
         "what": "invisible or direction-changing characters: zero-width space, word joiners, bidi embeddings, overrides and isolates, a byte order mark after the start, Unicode tag characters outside an emoji flag"
       }
     ],

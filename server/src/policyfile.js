@@ -48,11 +48,14 @@ const APPLIES = {
   x402_index: ['x402'],
 };
 // x402 Trust Index facts a rule can test (x402index.js FACT_KEYS): "x402_index": { "uptime_7d": { "max": 0.9 } }.
-// Every fact the index does not have is unknown (null), and an unknown fact fails closed like any other field.
+// Every fact the index does not have is unknown (null), and an unknown fact fails closed like any other field. Flag ids
+// are the index's pattern ids (community/x402-index/lib.mjs HEURISTICS); an unknown id is an error, not a silent no-op.
+// An allow rule with a budget cannot test index facts: it matches strictly, so an unknown fact would skip its budget.
 export const X402_INDEX_BOOL = ['listed', 'pay_to_matches'];
 export const X402_INDEX_RANGE = { uptime_7d: { max: 1 }, returned_402_7d: { max: 1 }, age_days: {}, price_changes_30d: { int: true }, payers_24h: { int: true } };
 export const X402_INDEX_KEYS = [...X402_INDEX_BOOL, ...Object.keys(X402_INDEX_RANGE), 'flags'];
 const FLAG_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const X402_INDEX_FLAGS = ['pattern-instruction-override', 'pattern-role-reassignment', 'pattern-chat-markup', 'pattern-user-concealment', 'pattern-approval-bypass', 'pattern-secret-phrase', 'pattern-tool-name', 'pattern-invisible-characters'];
 const INDEX_STATUSES = ['ok', 'unavailable', 'invalid', 'stale'];
 export const EFFECTS = ['allow', 'needs_approval', 'deny'];
 export const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -215,7 +218,7 @@ function indexCondition(v, where, errors) {
       if (typeof v[k] !== 'boolean') { errors.push(`${where}.${k}: expected true or false`); return null; }
       out[k] = v[k];
     } else if (k === 'flags') {
-      const list = listOf(v[k], `${where}.flags`, errors, (x, bad) => (x.toLowerCase() === 'any' || FLAG_ID_RE.test(x.toLowerCase()) ? x.toLowerCase() : bad('expected a flag id (ignore-instructions, hidden-characters, ...) or "any"')));
+      const list = listOf(v[k], `${where}.flags`, errors, (x, bad) => (x.toLowerCase() === 'any' || X402_INDEX_FLAGS.includes(x.toLowerCase()) ? x.toLowerCase() : bad(`expected "any" or a pattern id (${X402_INDEX_FLAGS.join(', ')})`)));
       if (!list) return null;
       out.flags = list.includes('any') ? ['any'] : list;
     } else {
@@ -307,6 +310,7 @@ export function validatePolicy(raw) {
         budget.over = b.over ?? 'needs_approval';
       }
     }
+    if (when.x402_index && r.effect === 'allow' && budget) errors.push(`${where}: an allow rule with a budget cannot test x402_index (it matches only known facts, so an unknown index would skip the budget); use effect needs_approval or deny, or a budget rule without x402_index`);
     if (errors.length > before) continue;
     const rule = { name: r.name, ...(r.description && { description: r.description }), when, effect: r.effect, ...(budget && { budget }) };
     if (rule.effect === 'allow' && !budget) warnings.push(`rule "${r.name}": effect allow without a budget changes nothing (the policy file never loosens); it only shows up in the trace`);

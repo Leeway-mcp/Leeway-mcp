@@ -20,7 +20,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { isExcluded, loadExclude, args, readJson, writeJson, isMain, lc, isAddress, isBaseNetwork, WORK_DIR, SITE_DIR, SCHEMA, METHOD_VERSION, DISCLAIMER, HEURISTICS, DAY_MS, UA } from './lib.mjs';
+import { isExcluded, loadExclude, args, readJson, writeJson, isMain, lc, isAddress, isBaseNetwork, WORK_DIR, SITE_DIR, SCHEMA, METHOD_VERSION, DISCLAIMER, HEURISTICS, FLAG_IDS, DAY_MS, UA, endpointKey, normOptions } from './lib.mjs';
+import { signFile } from './sign.mjs';
 
 export const DEFAULTS = { maxEndpoints: 500, historyDays: 60, historyMax: 90, delistDays: 14 };
 const h10 = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 10);
@@ -76,7 +77,9 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
   let endpoints = [];
   for (const key of keys) {
     const p = prev.get(key), r = probes.get(key), c = crawled.get(key);
-    if (isExcluded(c?.url ?? r?.url ?? p?.url ?? key, exclude)) continue; // removed on request (exclude.json)
+    if (endpointKey(key) !== key) continue; // only canonical keys are published (no fragment, no secret-looking parameter)
+    if (isExcluded(key, exclude)) continue; // removed on request (exclude.json)
+    if (r?.robots_disallowed) continue; // robots.txt now disallows it: unpublished, history included
     const listedNow = Boolean(c);
     const lastListed = listedNow ? listedAt : p?.last_listed_at ?? null;
     if (!r && (!lastListed || Date.parse(lastListed) < t - DEFAULTS.delistDays * DAY_MS)) continue; // delisted for 14 days
@@ -87,20 +90,20 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
       const sig = r.readable_402 ? signatures(r.accepts) : { p: null, t: null };
       if (!history.some((e) => e.at === r.at)) history.push({ at: r.at, up: r.up ? 1 : 0, s: r.http_status ?? null, ms: r.ms ?? null, p: sig.p, t: sig.t }); // a re-run of the same probe file adds nothing
       lastProbe = { at: r.at, reachable: r.reachable, http_status: r.http_status ?? null, returned_402: Boolean(r.returned_402), readable_402: Boolean(r.readable_402), ms: r.ms ?? null, x402_version: r.x402_version ?? null, error: r.error ?? null };
-      if (r.readable_402) { accepts = r.accepts ?? []; acceptsAt = r.at; }
+      if (r.readable_402) { accepts = normOptions(r.accepts); acceptsAt = r.at; }
       flags = r.flags ?? [];
     } else if (r?.skipped) {
-      lastProbe = { ...(lastProbe ?? {}), skipped_at: r.at, skipped: r.skipped };
-      if (r.flags) flags = r.flags;
+      lastProbe = { ...(lastProbe ?? {}), skipped_at: r.at, skipped: String(r.skipped).slice(0, 120) };
     }
     history = history.filter((e) => Date.parse(e.at) > t - DEFAULTS.historyDays * DAY_MS).slice(-DEFAULTS.historyMax);
     if (!history.length) continue; // never probed (robots.txt, or history older than 60 days): no facts to publish
     const sources = listedNow ? [...c.sources].sort() : [];
     endpoints.push({
-      url: c?.url ?? r?.url ?? p.url, key,
+      url: key, key,
       sources, listed_now: listedNow, first_listed_at: p?.first_listed_at ?? (listedNow ? listedAt : null), last_listed_at: lastListed,
       last_probe: lastProbe, accepts, accepts_at: acceptsAt,
-      flags: flags.slice(0, 20).map((f) => ({ id: String(f.id), where: String(f.where).slice(0, 80), excerpt: String(f.excerpt ?? '').slice(0, 90) })),
+      // pattern flags: known ids only, the field they were found in, no text
+      flags: flags.filter((f) => FLAG_IDS.includes(f?.id) && /^402\.[A-Za-z0-9_.[\]]{1,60}$/.test(String(f.where))).slice(0, 20).map((f) => ({ id: f.id, where: f.where })),
       ...historyFacts(history, t),
       history,
     });
@@ -181,7 +184,9 @@ const strip = (d) => JSON.stringify({ ...d, generated_at: null });
 export const sameContent = (a, b) => strip(a) === strip(b);
 
 const CSV_COLS = ['url', 'sources', 'listed_now', 'last_probe_at', 'reachable', 'http_status', 'returned_402', 'ms', 'x402_version', 'scheme', 'network', 'asset', 'amount', 'pay_to', 'uptime_7d', 'returned_402_7d', 'probes_7d', 'price_changes_30d', 'pay_to_changes_30d', 'flags', 'pay_to_age_days', 'pay_to_age_is_lower_bound', 'pay_to_payers_24h', 'pay_to_transfers_24h'];
-const cell = (v) => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) || /^[=+\-@\t]/.test(s) ? `"${(/^[=+\-@\t]/.test(s) ? "'" : '') + s.replace(/"/g, '""')}"` : s; };
+// quoted when it holds a separator of any locale (comma or semicolon), a quote or a line break; a cell that could start
+// a spreadsheet formula is also prefixed with an apostrophe
+const cell = (v) => { const s = v == null ? '' : String(v); const formula = /^[=+\-@\t\r]/.test(s); return /[",;\n\r]/.test(s) || formula ? `"${(formula ? "'" : '') + s.replace(/"/g, '""')}"` : s; };
 /** One CSV row per endpoint (the first advertised option; cells that could start a spreadsheet formula are quoted). */
 export function toCsv(doc) {
   const rows = [CSV_COLS.join(',')];
@@ -226,6 +231,9 @@ if (isMain(import.meta.url)) {
   if (prevIndex && !(probeDoc?.results ?? []).some((x) => !x.skipped)) { console.log('no endpoint was probed in this run: the index is left unchanged'); process.exit(0); }
   const doc = build({ crawlDoc: r('crawl', 'crawl.json'), probeDoc, chainDoc: r('chain', 'chain.json'), prevIndex, maxEndpoints: Number(a['max-endpoints'] ?? DEFAULTS.maxEndpoints) });
   writeIndex(doc, outDir);
+  // optional: --sign-key <Ed25519 PEM> writes index.json.sig (the key stays on the owner's machine, never in CI)
+  if (a['sign-key']) { signFile(path.join(outDir, 'index.json'), path.resolve(a['sign-key'])); console.log('signed: index.json.sig'); }
+  else if (fs.existsSync(path.join(outDir, 'index.json.sig'))) { fs.rmSync(path.join(outDir, 'index.json.sig')); console.log('index.json changed and is not signed: the old index.json.sig was removed (sign with sign.mjs --key)'); }
   const s = doc.summary;
   console.log(`${s.endpoints} endpoint(s) in the index (${s.listed_now} listed now), ${s.probed_this_run} probed this run: ${s.reachable_this_run} answered, ${s.returned_402_this_run} returned 402; ${s.flagged_endpoints} flagged ${JSON.stringify(s.flags)}; ${s.pay_to_addresses} Base pay-to address(es), ${s.pay_to_with_age} with an age → ${path.relative(process.cwd(), outDir)}/index.json, index.csv`);
 }

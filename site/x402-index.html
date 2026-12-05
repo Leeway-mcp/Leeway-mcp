@@ -7,6 +7,7 @@
   <meta name="description" content="An open, reproducible dataset of facts about public x402 endpoints: unpaid probes, advertised prices and pay-to addresses, metadata flags and public chain facts. Facts from public data, not ratings or endorsements." />
   <!-- preview: not in the navigation or the sitemap yet; remove noindex when the owner launches it -->
   <meta name="robots" content="noindex" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'" />
   <meta name="theme-color" content="#06060a" />
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -84,7 +85,7 @@
     <!-- ============ TABLE ============ -->
     <section class="section mx-sec" id="facts">
       <div class="container">
-        <p class="mx-note card ix-disclaimer"><b>Facts from public data, not ratings or endorsements.</b> A flag means a text pattern from a <a href="#method">documented list</a> was found in an endpoint's description fields, not that anyone did anything wrong. A missing flag says nothing either. Read every number with its definition below.</p>
+        <p class="mx-note card ix-disclaimer"><b>Facts from public data, not ratings or endorsements.</b> A pattern flag means a text pattern from a <a href="#method">documented list</a> was found in what the endpoint itself served, not that anyone did anything wrong. A missing flag says nothing either. Whoever serves this file controls what it says. Read every number with its definition below.</p>
         <noscript><p class="mx-note card">This page fills its table with JavaScript. The raw data is public: <a href="x402-index/index.json">x402-index/index.json</a> and <a href="x402-index/index.csv">index.csv</a>.</p></noscript>
         <p class="mx-note mx-note--warn card" id="ixError" role="alert" hidden>The index file could not be loaded right now. Nothing is shown rather than old or made-up facts. Try again later, or read <a href="x402-index/index.json">x402-index/index.json</a> directly.</p>
         <div class="ix-tools">
@@ -127,7 +128,7 @@
             <h2>How each fact is measured</h2>
             <p><b>Sources.</b> Public, documented discovery lists only, read politely: the PayAI and Dexter facilitator catalogs. Circle's catalog stays off until its terms are reviewed; the Coinbase CDP Bazaar is not used, because its terms restrict storing and sharing its data without written authorization. Each source's terms are recorded in the data.</p>
             <p><b>Probes.</b> One unpaid GET per endpoint, no payment header, redirects not followed, robots.txt honoured, 2 seconds between requests to one host, a bounded number of endpoints per run. Uptime is the share of probes in the last 7 days that got an HTTP answer below 500. Price changes count changes of the advertised scheme, network, asset or amount between consecutive probes.</p>
-            <p><b>Flags.</b> Eight narrow text patterns (for example “ignore all previous instructions”, chat markup, requests for a seed phrase, invisible characters) matched against listing and 402 description fields. Each flag keeps the field and a short excerpt so anyone can check it.</p>
+            <p><b>Pattern flags.</b> Eight narrow text patterns (for example an instruction to ignore earlier instructions, chat markup, a request for a seed phrase, invisible characters), matched only against the 402 an endpoint itself served, never against a listing someone wrote about it. A flag records the pattern and the field, no text. Wording that reads as a mention (negated, quoted, an example) is skipped. The list is easy to evade: a missing flag says nothing.</p>
             <p><b>Chain facts.</b> Base only, read-only: distinct USDC payers to the pay-to in the last 24 hours, and its age from its USDC balance and nonce 30, 7 and 1 day back. The age is a lower bound or unknown for most addresses; it can make an address look younger than it is, never older. Payer counts can be manufactured, so read them with the age and the history.</p>
             <p><b>Corrections and takedown.</b> If a fact about your endpoint is wrong or you want it removed, write to <a href="mailto:support@leeway.icu">support@leeway.icu</a> or open a GitHub issue with the URL. To opt out of probing, disallow <code>leeway-x402-index</code> in your robots.txt.</p>
             <a class="link-arrow" href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/community/x402-index" target="_blank" rel="noopener">Read the method and the code <i>↗</i></a>
@@ -135,7 +136,7 @@
           <dl class="mx-proof">
             <div><dt>Raw data</dt><dd><a href="x402-index/index.json">x402-index/index.json</a> · <a href="x402-index/index.csv">index.csv</a></dd></div>
             <div><dt>Re-run it</dt><dd><code>node community/x402-index/crawl.mjs</code>, then <code>probe.mjs</code>, <code>chain.mjs</code>, <code>build.mjs</code></dd></div>
-            <div><dt>Use it in Leeway</dt><dd><code>LEEWAY_X402_INDEX</code>: x402_quote and x402_pay show these facts, and a policy-file rule can ask for approval on them. An unavailable index never allows more.</dd></div>
+            <div><dt>Use it in Leeway</dt><dd><code>LEEWAY_X402_INDEX</code>: x402_quote and x402_pay show these facts, and a policy-file rule can ask for approval on them. Whoever serves the index controls what it says and can make those rules not fire: point it only at a source you trust, and pin <code>LEEWAY_X402_INDEX_PUBKEY</code> to accept only a signed file.</dd></div>
             <div><dt>Sources read</dt><dd id="ixSources">—</dd></div>
           </dl>
         </div>
