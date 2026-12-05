@@ -466,7 +466,7 @@ const toolResult = (result) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool
   const { tools } = await client.listTools();
   const res = await client.listResources();
   const doc = await client.readResource({ uri: CARD_URI });
-  check('stdio boot (LEEWAY_MCP_APPS=on): 34 tools, the card resource listed and readable', tools.length === 34 && res.resources.some((r) => r.uri === CARD_URI) && doc.contents[0].text === HTML, String(tools.length));
+  check('stdio boot (LEEWAY_MCP_APPS=on): 35 tools, the card resource listed and readable', tools.length === 35 && res.resources.some((r) => r.uri === CARD_URI) && doc.contents[0].text === HTML, String(tools.length));
   check('stdio boot: send_transaction links the card and is model-only', same(tools.find((t) => t.name === 'send_transaction')._meta, { ui: { resourceUri: CARD_URI, visibility: ['model'] }, 'ui/resourceUri': CARD_URI }));
   await client.close();
 }

@@ -57,7 +57,7 @@ AI agents are turning into economic actors. They buy data, call paid APIs and so
 
 ## Install
 
-One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts with the **`readonly` profile** (`LEEWAY_PROFILE=readonly`: the 24 read-only tools, none can sign; `LEEWAY_EXECUTION=off`; $50/day and $25/tx limits ready for when you turn signing on). Widen it later with a [profile](#tool-profiles) or the [setup wizard](#setup-wizard).
+One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts with the **`readonly` profile** (`LEEWAY_PROFILE=readonly`: the 25 read-only tools, none can sign; `LEEWAY_EXECUTION=off`; $50/day and $25/tx limits ready for when you turn signing on). Widen it later with a [profile](#tool-profiles) or the [setup wizard](#setup-wizard).
 
 <p>
   <a href="https://cursor.com/install-mcp?name=leeway&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9QUk9GSUxFIjoicmVhZG9ubHkiLCJMRUVXQVlfRVhFQ1VUSU9OIjoib2ZmIiwiTEVFV0FZX0RBSUxZX0xJTUlUX1VTRCI6IjUwIiwiTEVFV0FZX1BFUl9UWF9MSU1JVF9VU0QiOiIyNSJ9fQ=="><img src=".github/assets/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" height="32" /></a>
@@ -381,7 +381,7 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robin
 ```bash
 node server/src/index.js doctor
 #   ✓ config file          ~/.leeway-mcp/config.env · untrusted: can only tighten · 5 settings applied
-#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 24 tools · read-only: no tool can sign
+#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 25 tools · read-only: no tool can sign
 #   ✓ policy limits        daily $50.00 · per-tx $25.00 · hard cap $500.00 · micro $1.00
 #   ✓ execution            base-sepolia (testnet only)
 #   ✓ rpc base-sepolia     chainId 84532 · 210 ms

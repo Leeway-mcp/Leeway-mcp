@@ -46,7 +46,7 @@ The marketplace name `leeway-mcp` avoids the reserved names [2]. The plugin name
   "env": { "LEEWAY_PROFILE": "readonly", "LEEWAY_EXECUTION": "off", "LEEWAY_DAILY_LIMIT_USD": "50", "LEEWAY_PER_TX_LIMIT_USD": "25" } }
 ```
 
-This is the env of the README's one-click installs, and `test/claude-plugin.js` compares the two. With `LEEWAY_PROFILE=readonly`, the server lists 24 tools and no signing tool. With `LEEWAY_EXECUTION=off`, every signing path is off as well. The plugin sets both in the server's environment, which `~/.leeway-mcp/config.env` cannot override (`src/configfile.js`: env always wins, and an untrusted file can only tighten).
+This is the env of the README's one-click installs, and `test/claude-plugin.js` compares the two. With `LEEWAY_PROFILE=readonly`, the server lists 25 tools and no signing tool. With `LEEWAY_EXECUTION=off`, every signing path is off as well. The plugin sets both in the server's environment, which `~/.leeway-mcp/config.env` cannot override (`src/configfile.js`: env always wins, and an untrusted file can only tighten).
 
 **Skills, not commands** [3][4]. The docs call `commands/` the older format and say new work should use skills. A plugin skill runs as `/<plugin>:<name>`, and the bare `/<name>` also works when no other command has that name. So the skill folders are named `leeway-status` and `leeway-policy`: users type `/leeway-status` or `/leeway:leeway-status`. A folder named `status` would collide with the built-in `/status`. Both of them set `disable-model-invocation: true`, so only the user starts them. `check-before-you-pay` stays model-invocable, which is the point of it: Claude loads it when a request matches its description.
 
