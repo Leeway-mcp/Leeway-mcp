@@ -2,8 +2,8 @@
 
 ## Server
 
-### Unreleased
-Fixes on top of 0.9.0 (red team I and the hands-on review of the 0.9 candidate); the version is bumped at release.
+### 0.9.1
+Fixes for every known issue listed in 0.9.0, plus hardening from further red-team and hands-on review rounds; upgrade recommended for everyone on 0.9.0, especially if you use the Safe signers, the Firewall or Leeway Verified.
 
 #### Fixes
 - **Safe AllowanceModule (`safe-allowance`).** The policy file, the reservation, the ledger and replay see the transfer the agent asked for (action `transfer`, the token contract and transfer method or a native transfer, and its recipient), not the AllowanceModule call that carries it
@@ -33,8 +33,14 @@ Fixes on top of 0.9.0 (red team I and the hands-on review of the 0.9 candidate);
 - Docker with the firewall profile: create `deploy/docker/firewall.env` from `firewall.env.example` (keep its limits equal to `leeway.env`) before `docker compose --profile firewall up`
 - A denied `send_transaction` now answers `reason: "DO_NOT_SIGN: policy denied: <reasons>"` instead of `"DO_NOT_SIGN"` alone; a client matching the exact string should match the prefix
 
-### Unreleased
-Everything below is unreleased and integrated on the local branch `next/0.9` (on top of the 0.7.5 release). Grouped by feature.
+### 0.9.0 · Leeway Firewall
+Leeway in front of the wallet you already have: the Firewall proxy, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack, Discord and email approvals, x402 v2 `upto`, and previews of pluggable signers, team approvals and Leeway Verified. Grouped by feature below.
+
+**Known issues in 0.9.0 (fixed in 0.9.1):**
+- Pluggable signers are a preview and off by default. With `LEEWAY_SIGNER=safe-allowance`, policy-file rules scoped to `transfer` do not yet apply to Safe transfers; with `LEEWAY_SIGNER=safe-propose`, an executed proposal can be missed if the Safe Transaction Service lags behind the chain. Do not use the two Safe signer modes in production until 0.9.1.
+- Spend radar: transactions refused by the policy are not yet recorded as `policy_denied`, so the `denial_burst` alert does not fire for them (x402 and signature denials are recorded).
+- Leeway Firewall: fee caps sent with `eth_sendTransaction` are forwarded without being counted toward limits. Keep the agent's wallet balance low or use the local signer until 0.9.1.
+- Leeway Verified (preview): in team mode a statement does not yet describe the approval quorum.
 
 Tools: 34 (`readonly` 24, `payments` 30, `full` 34); with `LEEWAY_ONCHAIN_LIMITS` on, 36 (`readonly` 25, `payments` 32). Policy order: (1) environment limits, budget sessions, spend grants and intent mandates, each spend charged to exactly one permission; (2) the policy file, tighten only (a tightened decision loses grant, session or mandate coverage); (3) the spend radar pause, tighten only.
 
