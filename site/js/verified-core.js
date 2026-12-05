@@ -35,6 +35,8 @@ export function signingContext(type, version) {
 export const SIGNING_CONTEXT = signingContext(STATEMENT_TYPE, STATEMENT_VERSION);
 export const MAX_VALIDITY_SECONDS = 90 * 86400;
 export const CLOCK_SKEW_SECONDS = 300;
+/** How long after a rotation a rotated-out key's signatures (dated inside its window) are still accepted as valid. */
+export const ROTATION_GRACE_SECONDS = 7 * 86400;
 export const DISCLOSE_OPTIONS = ['onchain', 'policy', 'lists', 'wallet'];
 /** Attestation disclosure: by default an attestation names no counterparty. */
 export const ATTEST_DISCLOSE_OPTIONS = ['counterparty'];
@@ -112,6 +114,9 @@ const isAddr = (s) => isHex(s, 40);
 const isDec = (s) => typeof s === 'string' && /^(0|[1-9]\d{0,77})$/.test(s);
 const isHex64 = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
 const isShort = (s, n = 64) => typeof s === 'string' && s.length > 0 && s.length <= n && !/[\u0000-\u001f]/.test(s);
+// Bounds on untrusted strings and lists (spec section 7): nothing a document carries can make a report or a page large.
+export const MAX_AGENT_ID = 32, MAX_PUBLIC_KEY_B64 = 60, MAX_FINGERPRINT = 95, MAX_SIGNATURE_B64 = 88, MAX_LIST = 256, MAX_LIST_ITEM = 200, MAX_SUMMARY_LINES = 1024;
+const isAgentId = (s) => typeof s === 'string' && /^[a-z0-9][a-z0-9_.-]{0,31}$/i.test(s);
 const isHttps = (s) => typeof s === 'string' && s.length <= 300 && /^https:\/\/[^\s"'<>]+$/.test(s);
 
 /** The envelope and signature block every document shares. Returns problems, or null when the payload is missing. */
@@ -125,13 +130,17 @@ function envelopeErrors(env, what) {
   if (!isObj(s)) e.push('signature is missing');
   else {
     if (s.alg !== 'Ed25519') e.push('signature.alg must be "Ed25519"');
-    if (typeof s.value !== 'string') e.push('signature.value must be base64');
-    if (typeof s.public_key !== 'string') e.push('signature.public_key must be base64 SPKI');
+    if (typeof s.value !== 'string' || s.value.length > MAX_SIGNATURE_B64) e.push(`signature.value must be base64 (at most ${MAX_SIGNATURE_B64} characters)`);
+    if (typeof s.public_key !== 'string' || s.public_key.length > MAX_PUBLIC_KEY_B64) e.push(`signature.public_key must be base64 SPKI (at most ${MAX_PUBLIC_KEY_B64} characters)`);
   }
   return { e, stop: false };
 }
+/** Every key block ({alg, public_key, fingerprint}) is bounded: an Ed25519 SPKI DER is 44 bytes = 60 base64 characters, a fingerprint 95. */
+const keyBlockErrors = (k, what) => (!isObj(k) || k.alg !== 'Ed25519' || typeof k.public_key !== 'string' || k.public_key.length > MAX_PUBLIC_KEY_B64 || typeof k.fingerprint !== 'string' || k.fingerprint.length > MAX_FINGERPRINT ? [`${what} must be {alg: "Ed25519", public_key (at most ${MAX_PUBLIC_KEY_B64} characters), fingerprint (at most ${MAX_FINGERPRINT})}`] : []);
+const isShortList = (xs, n = MAX_LIST, len = MAX_LIST_ITEM) => Array.isArray(xs) && xs.length <= n && xs.every((x) => typeof x === 'string' && x.length <= len);
 const issuerErrors = (iss, roles = null) => {
-  if (!isObj(iss) || iss.alg !== 'Ed25519' || typeof iss.public_key !== 'string' || typeof iss.fingerprint !== 'string') return ['issuer must be {alg: "Ed25519", public_key, fingerprint}'];
+  const bad = keyBlockErrors(iss, 'issuer');
+  if (bad.length) return bad;
   const e = [];
   if (iss.role != null && !KEY_ROLES.includes(iss.role)) e.push(`issuer.role must be one of ${KEY_ROLES.join(', ')}`);
   if (roles && !roles.includes(iss.role)) e.push(`issuer.role must be ${roles.join(' or ')}`);
@@ -158,10 +167,10 @@ export function shapeErrors(env) {
   if (!isIso(p.issued_at)) e.push('issued_at must be an ISO 8601 UTC time');
   if (!isIso(p.expires_at)) e.push('expires_at must be an ISO 8601 UTC time');
   e.push(...issuerErrors(p.issuer, p.version >= 1 ? ['owner'] : null));
-  if (!isObj(p.subject) || typeof p.subject.agent_id !== 'string' || !['single-agent', 'multi-agent'].includes(p.subject.mode)) e.push('subject must have agent_id and mode (single-agent | multi-agent)');
+  if (!isObj(p.subject) || !isAgentId(p.subject.agent_id) || !['single-agent', 'multi-agent'].includes(p.subject.mode)) e.push(`subject must have agent_id (at most ${MAX_AGENT_ID} characters: letters, digits, _ . -) and mode (single-agent | multi-agent)`);
   else {
-    if (p.subject.wallet_commitments != null && (!Array.isArray(p.subject.wallet_commitments) || p.subject.wallet_commitments.some((c) => !/^sha256:[0-9a-f]{64}$/.test(String(c))))) e.push('subject.wallet_commitments must be sha256:<hex> strings');
-    if (p.subject.wallets != null && (!Array.isArray(p.subject.wallets) || p.subject.wallets.some((w) => !isAddr(w)))) e.push('subject.wallets must be 0x addresses');
+    if (p.subject.wallet_commitments != null && (!Array.isArray(p.subject.wallet_commitments) || p.subject.wallet_commitments.length > MAX_LIST || p.subject.wallet_commitments.some((c) => !/^sha256:[0-9a-f]{64}$/.test(String(c))))) e.push(`subject.wallet_commitments must be at most ${MAX_LIST} sha256:<hex> strings`);
+    if (p.subject.wallets != null && (!Array.isArray(p.subject.wallets) || p.subject.wallets.length > MAX_LIST || p.subject.wallets.some((w) => !isAddr(w)))) e.push(`subject.wallets must be at most ${MAX_LIST} 0x addresses`);
     if (p.subject.shared_wallet != null && typeof p.subject.shared_wallet !== 'boolean') e.push('subject.shared_wallet must be true or false');
   }
   const L = p.limits;
@@ -175,7 +184,13 @@ export function shapeErrors(env) {
     if (!isObj(T) || !strs(T.quorum) || !T.quorum.length || !isInt(T.approvers_active) || typeof T.deny_veto !== 'boolean' || typeof T.telegram_votes !== 'boolean' || !strs(T.via_key_rules) || (T.decision_links != null && T.decision_links !== 'deny-only')) e.push('approval.team must be {quorum, approvers_active, deny_veto, telegram_votes, via_key_rules, decision_links?}');
   }
   if (p.lists != null && !isObj(p.lists)) e.push('lists must be an object');
+  else if (p.lists != null) {
+    for (const k of ['allowlist', 'denylist']) if (p.lists[k] != null && !isShortList(p.lists[k])) e.push(`lists.${k} must be at most ${MAX_LIST} strings of at most ${MAX_LIST_ITEM} characters`);
+    const b = p.lists.counterparty_budgets_usd;
+    if (b != null && (!isObj(b) || Object.keys(b).length > MAX_LIST || Object.entries(b).some(([k, v]) => k.length > MAX_LIST_ITEM || !isUsd(v)))) e.push(`lists.counterparty_budgets_usd must map at most ${MAX_LIST} short names to USD amounts`);
+  }
   if (p.policy_file != null && (!isObj(p.policy_file) || !/^[0-9a-f]{64}$/.test(String(p.policy_file.sha256)) || !isInt(p.policy_file.rules))) e.push('policy_file must be null or {sha256, rules, ...}');
+  else if (p.policy_file?.summary != null && !isShortList(p.policy_file.summary, MAX_SUMMARY_LINES)) e.push(`policy_file.summary must be at most ${MAX_SUMMARY_LINES} lines of at most ${MAX_LIST_ITEM} characters`);
   if (!isObj(p.ledger) || !isInt(p.ledger.seq) || !/^[0-9a-f]{64}$/.test(String(p.ledger.head))) e.push('ledger must be {seq, head}');
   if (p.onchain != null) e.push(...onchainShapeErrors(p.onchain));
   if (!Array.isArray(p.disclosed) || p.disclosed.some((d) => !DISCLOSE_OPTIONS.includes(d))) e.push(`disclosed must list only ${DISCLOSE_OPTIONS.join(', ')}`);
@@ -308,16 +323,16 @@ export function keysShapeErrors(env) {
   if (p.version !== KEYS_VERSION) e.push(`version must be ${KEYS_VERSION}`);
   if (p.id != null && !/^lk_[0-9a-f]{16}$/.test(String(p.id))) e.push('id must be lk_ followed by 16 hex characters');
   if (!isIso(p.issued_at)) e.push('issued_at must be an ISO 8601 UTC time');
-  if (!isObj(p.owner) || p.owner.alg !== 'Ed25519' || typeof p.owner.public_key !== 'string' || typeof p.owner.fingerprint !== 'string') e.push('owner must be {alg: "Ed25519", public_key, fingerprint}');
+  e.push(...keyBlockErrors(p.owner, 'owner'));
   if (!Array.isArray(p.keys) || !p.keys.length || p.keys.length > 32) e.push('keys must list 1 to 32 keys');
   else {
     for (const [i, k] of p.keys.entries()) {
-      if (!isObj(k) || k.alg !== 'Ed25519' || typeof k.public_key !== 'string' || typeof k.fingerprint !== 'string' || !KEY_ROLES.includes(k.role) || !isIso(k.valid_from) || (k.valid_until != null && !isIso(k.valid_until)) || (k.label != null && !isShort(k.label, 64))) e.push(`keys[${i}] must be {alg: "Ed25519", public_key, fingerprint, role: owner | issuer, valid_from, valid_until: time | null, label?}`);
+      if (keyBlockErrors(k, 'key').length || !KEY_ROLES.includes(k.role) || !isIso(k.valid_from) || (k.valid_until != null && !isIso(k.valid_until)) || (k.label != null && !isShort(k.label, 64))) e.push(`keys[${i}] must be {alg: "Ed25519", public_key, fingerprint, role: owner | issuer, valid_from, valid_until: time | null, label?}`);
     }
     const seen = new Set();
     for (const k of p.keys) { if (isObj(k) && typeof k.public_key === 'string') { if (seen.has(k.public_key)) e.push('keys lists one public key twice'); seen.add(k.public_key); } }
   }
-  if (!Array.isArray(p.revoked) || p.revoked.length > 64 || p.revoked.some((r) => !isObj(r) || typeof r.fingerprint !== 'string' || !isIso(r.revoked_at) || (r.reason != null && !isShort(r.reason, 160)))) e.push('revoked must be a list (at most 64) of {fingerprint, revoked_at, reason?}');
+  if (!Array.isArray(p.revoked) || p.revoked.length > 64 || p.revoked.some((r) => !isObj(r) || typeof r.fingerprint !== 'string' || normFingerprint(r.fingerprint).length !== 64 || !isIso(r.revoked_at) || (r.reason != null && !isShort(r.reason, 160)))) e.push('revoked must be a list (at most 64) of {fingerprint (a SHA-256 fingerprint, 64 hex), revoked_at, reason?}');
   if (p.publish != null && !isHttps(p.publish)) e.push('publish must be the https URL the document is published at');
   if (env.disclosures != null) e.push('a key document has no disclosures');
   return e;
@@ -366,6 +381,7 @@ export async function verifyKeyDocument(env, o = {}) {
   for (const k of p.keys) {
     const vf = Date.parse(k.valid_from), vu = k.valid_until == null ? null : Date.parse(k.valid_until);
     if (vu != null && vu < vf) notes.push(`${k.fingerprint.slice(0, 23)}… ends before it starts`);
+    if (vf > iss + CLOCK_SKEW_SECONDS * 1000) notes.push(`${k.fingerprint.slice(0, 23)}… becomes valid after the document was issued`);
     if (normFingerprint(k.fingerprint) !== normFingerprint(fingerprintFromHex(await o.sha256Hex(b64decodeSafe(k.public_key))).replace(/:/g, ''))) notes.push(`${k.fingerprint.slice(0, 23)}…: fingerprint does not match its public key`);
   }
   const current = p.keys.filter((k) => k.role === 'owner' && k.valid_until == null && !isRevoked(p, k.fingerprint));
@@ -431,9 +447,23 @@ async function issuerCheck(add, p, o, { keyBytes, sigOk, keys, roles, what }) {
     const st = keyStatus(keys.payload, p.issuer.public_key, { at: Date.parse(p.issued_at), roles });
     const k = st.key;
     const window = k ? `valid from ${k.valid_from}${k.valid_until ? ` to ${k.valid_until}` : ''}` : '';
-    if (st.status === 'valid') return add('issuer', 'pass', `signed by ${k.role} key ${fp}${k.label ? ` (${k.label})` : ''}, listed in the owner's key document (${window}${k.valid_until ? `; this ${what} was signed before the rotation, so it verifies until it expires` : ''})`);
+    // an unpinned key document is anyone's: the wording never calls it the owner's
+    const listed = `${k?.role ?? role} key ${fp}${k?.label ? ` (${k.label})` : ''}, listed in ${o.pinnedKey ? "the owner's" : 'an unpinned'} key document (${window})`;
+    if (st.status === 'valid') {
+      // a key document cannot prove when a document was really signed: a rotated-out key's signatures are accepted on
+      // their own date only for a short grace period after the rotation; a key that may have leaked must be revoked
+      if (k.valid_until) {
+        const now = o.now ?? Date.now();
+        const grace = Date.parse(k.valid_until) + ROTATION_GRACE_SECONDS * 1000;
+        if (now > grace) return add('issuer', 'warn', `signed by ${listed}, dated before the rotation; more than ${ROTATION_GRACE_SECONDS / 86400} days have passed since, and a key document cannot prove when it was really signed (a rotated-out key that leaked could still date a ${what} inside its window). Treat this as unverified unless the owner re-issues it with the current key`);
+        if (!o.pinnedKey) return add('issuer', 'warn', `signed by ${listed}, dated before the rotation: pass --key with the owner fingerprint the owner published`);
+        return add('issuer', 'pass', `signed by ${listed}, dated before the rotation (a key document cannot prove when it was really signed; accepted for ${ROTATION_GRACE_SECONDS / 86400} days after the rotation, then only re-issued with the current key)`);
+      }
+      if (!o.pinnedKey) return add('issuer', 'warn', `signed by ${listed}: anyone can publish a key document, so pass --key with the owner fingerprint the owner published`);
+      return add('issuer', 'pass', `signed by ${listed}`);
+    }
     if (st.status === 'revoked') return add('issuer', 'fail', `signed by ${fp}, which the owner REVOKED at ${st.revoked.revoked_at}${st.revoked.reason ? ` (${st.revoked.reason})` : ''}: nothing signed by it counts, whenever it was signed`);
-    if (st.status === 'rotated-out') return add('issuer', 'fail', `signed by ${fp} at ${p.issued_at}, after the owner rotated it out (${window}): a rotated-out key signs nothing new`);
+    if (st.status === 'rotated-out') return add('issuer', 'fail', `signed by ${fp} and dated ${p.issued_at}, after the owner rotated it out (${window}): a rotated-out key signs nothing it dates after the rotation`);
     if (st.status === 'not-yet-valid') return add('issuer', 'fail', `signed by ${fp} at ${p.issued_at}, before the key was valid (${window})`);
     if (st.status === 'wrong-role') return add('issuer', 'fail', `signed by ${fp}, a ${k.role} key: a ${what} must be signed by ${roles.join(' or ')} key`);
     return add('issuer', 'fail', `signed by ${fp}, which the owner's key document does not list`);
@@ -486,7 +516,7 @@ export function attestationShapeErrors(env) {
   if (!isIso(p.issued_at)) e.push('issued_at must be an ISO 8601 UTC time');
   if (!isIso(p.expires_at)) e.push('expires_at must be an ISO 8601 UTC time');
   e.push(...issuerErrors(p.issuer, KEY_ROLES));
-  if (!isObj(p.subject) || typeof p.subject.agent_id !== 'string' || !['single-agent', 'multi-agent'].includes(p.subject.mode)) e.push('subject must have agent_id and mode (single-agent | multi-agent)');
+  if (!isObj(p.subject) || !isAgentId(p.subject.agent_id) || !['single-agent', 'multi-agent'].includes(p.subject.mode)) e.push(`subject must have agent_id (at most ${MAX_AGENT_ID} characters) and mode (single-agent | multi-agent)`);
   const E = p.entry;
   if (!isObj(E) || !isInt(E.seq) || E.seq < 1 || !isHex64(E.hash) || !isIso(E.at) || !['spend', 'mandate_used'].includes(E.kind) || !isUsd(E.value_usd) || ![0, 1].includes(E.format)) e.push('entry must be {seq >= 1, hash (sha256 hex), at, kind: spend | mandate_used, value_usd, format: 0 | 1, ...}');
   else {
@@ -524,12 +554,60 @@ export function attestationShapeErrors(env) {
   return e;
 }
 
+/** The decision channel category, from the ledger's `by` of an approval_decided entry (never a username or chat id). */
+export function channelOf(by) {
+  const s = String(by ?? '');
+  if (!s) return 'unrecorded';
+  if (s === 'cli') return 'owner-cli';
+  if (s.startsWith('cli:')) return 'approver-key-cli';
+  if (s.startsWith('telegram')) return 'telegram';
+  if (s === 'decision-link') return 'decision-link';
+  if (s === 'admin-http') return 'admin-http';
+  return 'other';
+}
+/** A quorum rule as the ledger's approval_quorum.need records it, in the text form statements and attestations use. */
+export const formatNeed = (r) => `${r.key}=${r.n}${r.role ? `@${r.role}` : ''}${r.via === 'key' ? ' via:key' : ''}`;
+/**
+ * Step 6 of the attestation check: the approval evidence the attestation states must be exactly what the export holds
+ * before the entry: the last approval_decided for that approval (channel category, time) and, in team mode, the
+ * approval_quorum record (rules, N) and the approval_vote entries one to one (approver, via, decision). An attestation
+ * that states team evidence for an approval the export shows no votes for, or hides votes the export holds, fails.
+ */
+export function approvalEvidenceDiffs(before, approvalId, A) {
+  const d = [];
+  const decided = before.filter((x) => x.kind === 'approval_decided' && x.approval === approvalId).at(-1) ?? null;
+  if (!decided) { if (A.channel !== 'unrecorded' || A.decided_at != null) d.push(`the export holds no approval_decided record for ${approvalId}, the attestation names channel ${A.channel}`); }
+  else {
+    if (channelOf(decided.by) !== A.channel) d.push(`the approval was decided via ${channelOf(decided.by)}, the attestation says ${A.channel}`);
+    if ((decided.at ?? null) !== (A.decided_at ?? null)) d.push('decision.approval.decided_at differs from the approval_decided record');
+  }
+  const quorum = before.find((x) => x.kind === 'approval_quorum' && x.approval === approvalId) ?? null;
+  const votes = before.filter((x) => x.kind === 'approval_vote' && x.subject === 'approval' && x.target === approvalId);
+  const T = A.team ?? null;
+  if (!T) { if (quorum || votes.length) d.push(`the export holds a team quorum or votes for ${approvalId}, the attestation shows none`); return d; }
+  if (!quorum) d.push(`the attestation states a team quorum, the export holds no approval_quorum record for ${approvalId}`);
+  else {
+    const need = Array.isArray(quorum.need) ? quorum.need : [];
+    if (JSON.stringify(need.map(formatNeed)) !== JSON.stringify(T.quorum)) d.push('team.quorum differs from the approval_quorum record');
+    if (need.reduce((a, r) => Math.max(a, Number(r.n) || 0), 0) !== T.required) d.push('team.required differs from the approval_quorum record');
+  }
+  if (votes.length !== T.votes.length) d.push(`the export holds ${votes.length} vote(s) for ${approvalId}, the attestation lists ${T.votes.length}`);
+  else for (const [i, v] of votes.entries()) {
+    const w = T.votes[i];
+    if (String(v.approver) !== w.approver || (v.via === 'telegram' ? 'telegram' : 'key') !== w.via || (v.decision === 'approve' ? 'approve' : 'deny') !== w.decision) d.push(`vote ${i + 1} differs from the approval_vote record (${v.approver} ${v.decision} via ${v.via})`);
+  }
+  if (!d.length && votes.filter((v) => v.decision === 'approve').length !== T.approved) d.push('team.approved differs from the approving votes in the export');
+  return d;
+}
+
 /** The one-line claim of an attestation (computed only once the signature verifies). */
 export function summarizeAttestation(p) {
   const D = p.decision, E = p.entry;
   const how = D.path === 'approval' ? (D.approval.team ? `approved by team quorum (${D.approval.team.approved} of ${D.approval.team.required} required: ${D.approval.team.votes.filter((v) => v.decision === 'approve').map((v) => v.approver).join(', ')})` : `approved by the owner via ${D.approval.channel}`)
     : D.path === 'grant' ? `covered by owner grant ${D.grant}` : D.path === 'session' ? `covered by budget session ${D.session}` : D.path === 'mandate' ? `covered by intent mandate ${D.mandate}`
-    : D.path === 'policy' ? `allowed by the policy${p.policy.file?.matched?.length ? ` (rules ${p.policy.file.matched.join(', ')})` : ' within every limit'}` : 'recorded before 1.0: the decision path was not written to the ledger';
+    // a 1.0 entry the policy let through without a human; one without a simulation record is a $0 revoke or housekeeping entry
+    : D.path === 'policy' ? (p.simulation ? `allowed by the policy${p.policy.file?.matched?.length ? ` (rules ${p.policy.file.matched.join(', ')})` : ' within every limit'}` : `recorded by the policy without a simulation (${E.value_usd === 0 ? 'a $0 revoke or housekeeping entry' : 'no simulation recorded'}; no human decision was involved)`)
+    : 'recorded before 1.0: the decision path was not written to the ledger';
   const pol = p.policy.file ? `policy file ${p.policy.file.sha256.slice(0, 12)}…` : 'no policy file';
   const st = p.policy.statement ? `statement ${p.policy.statement.id} in force` : 'no statement in force';
   return `Ledger entry #${E.seq} of agent ${p.subject.agent_id} (${usd(E.value_usd)}${E.counterparty ? ` to ${E.counterparty}` : ''}, ${E.at}) was ${how}; ${pol}, ${st}${p.simulation ? `, simulation ${p.simulation.verdict}` : ''}; ledger head #${p.ledger.seq} at issue.`;
@@ -599,12 +677,22 @@ export async function verifyAttestation(env, o = {}) {
         else {
           if (Math.abs(le.valueUsd - E.value_usd) > 1e-9) diffs.push('value_usd differs from the entry');
           if (le.at !== E.at) diffs.push('entry.at differs from the entry');
+          if ((le.kind ?? 'spend') !== E.kind) diffs.push('entry.kind differs from the entry');
+          if ((typeof le.envDigest === 'string') !== (E.format === 1)) diffs.push(`entry.format ${E.format} does not match the entry (${typeof le.envDigest === 'string' ? 'it carries 1.0 evidence' : 'it was written before 1.0 and carries none'})`);
+          for (const k of ['tool', 'chain']) if ((le[k] ?? null) !== (E[k] ?? null)) diffs.push(`entry.${k} differs from the entry`);
           for (const k of ['grant', 'session', 'mandate', 'approval']) if ((le[k] ?? null) !== ((k === 'approval' ? D.approval?.id : D[k]) ?? null)) diffs.push(`decision.${k} differs from the entry`);
           if ((le.sim?.sha256 ?? null) !== (p.simulation?.sha256 ?? null)) diffs.push('simulation.sha256 differs from the entry');
+          if ((le.sim?.verdict ?? null) !== (p.simulation?.verdict ?? null)) diffs.push('simulation.verdict differs from the entry');
           if ((le.rules?.sha256 ?? null) !== (p.policy.file?.sha256 ?? null)) diffs.push('policy.file.sha256 differs from the entry');
+          if (JSON.stringify(le.rules?.matched ?? null) !== JSON.stringify(p.policy.file?.matched ?? null)) diffs.push('policy.file.matched differs from the entry');
           if ((le.envDigest ?? null) !== (p.policy.env_digest ?? null)) diffs.push('policy.env_digest differs from the entry');
           if (p.subject.mode === 'multi-agent' && le.agentId !== p.subject.agent_id) diffs.push(`the entry belongs to agent ${le.agentId ?? '(none)'}, not ${p.subject.agent_id}`);
           if (E.counterparty != null && le.counterparty !== E.counterparty) diffs.push('counterparty differs from the entry');
+          // the approval evidence: the decision record (channel, time) and, in team mode, the quorum and every vote, one to one
+          if (le.approval && D.approval) diffs.push(...approvalEvidenceDiffs(entries.slice(0, E.seq - 1), le.approval, D.approval));
+          // the statement named as in force must be the last unexpired verified_issued record before the entry
+          const inForce = entries.slice(0, E.seq - 1).filter((x) => x.kind === 'verified_issued' && (x.agentId ?? null) === (le.agentId ?? null) && Date.parse(x.expiresAt) > Date.parse(le.at)).at(-1) ?? null;
+          if ((inForce?.statement ?? null) !== (p.policy.statement?.id ?? null) || (inForce?.statementHash ?? null) !== (p.policy.statement?.hash ?? null) || (inForce?.seq ?? null) !== (p.policy.statement?.seq ?? null)) diffs.push(inForce ? `the statement in force at the entry was ${inForce.statement} (entry #${inForce.seq}), not what the attestation names` : 'the attestation names a statement in force, but the export records none for this entry');
         }
       }
       add('ledger', diffs.length ? 'fail' : 'pass', diffs.length ? diffs.join('; ') : `hash chain intact; entry #${E.seq} is in the export with this hash and the same decision evidence; head #${p.ledger.seq} matches`);
@@ -619,19 +707,27 @@ export async function verifyAttestation(env, o = {}) {
     const sp = s?.payload;
     if (!isObj(sp) || sp.type !== STATEMENT_TYPE) add('statement', 'fail', 'the statement given is not a Leeway Verified statement');
     else {
-      const sr = await verifyStatement(s, { now: Date.parse(p.issued_at), pinnedKey: o.pinnedKey, keys: o.keys, verifyEd25519: o.verifyEd25519, sha256Hex: o.sha256Hex });
-      const notes2 = [];
-      if (!sr.signed) notes2.push('the statement\'s signature does not verify');
-      const hash = await o.sha256Hex(signingBytes(sp));
+      // the statement is verified as of the entry's time (it had to be in force then), against the same pin; its issuer key
+      // is checked against the key document (role owner) at the statement's own date. Any failing step fails this one.
+      const entryAt = Date.parse(E.at);
+      const sr = await verifyStatement(s, { now: entryAt, pinnedKey: o.pinnedKey, verifyEd25519: o.verifyEd25519, sha256Hex: o.sha256Hex });
+      const ran = sr.checks.filter((c) => c.status !== 'skip').map((c) => `${c.id}:${c.status}`);
+      const notes2 = sr.checks.filter((c) => c.status === 'fail').map((c) => `statement ${c.id}: ${c.detail}`);
+      if (sr.signed && isObj(sp.issuer) && keys?.ok) {
+        const ks = keyStatus(keys.payload, sp.issuer.public_key, { at: Date.parse(sp.issued_at), roles: ['owner'] });
+        if (ks.status !== 'valid') notes2.push(`statement issuer: the key document lists its signing key as ${ks.status}`);
+      }
+      const hash = sr.signed ? await o.sha256Hex(signingBytes(sp)) : null;
       if (!p.policy.statement) notes2.push('the attestation names no statement in force');
-      else if (p.policy.statement.id !== sp.id || p.policy.statement.hash !== hash) notes2.push(`the attestation names statement ${p.policy.statement.id} (${p.policy.statement.hash.slice(0, 12)}…), this is ${sp.id} (${hash.slice(0, 12)}…)`);
-      if (sp.subject.agent_id !== p.subject.agent_id) notes2.push('the statement is about another agent');
-      if (notes2.length) add('statement', 'fail', notes2.join('; '));
+      else if (sr.signed && (p.policy.statement.id !== sp.id || p.policy.statement.hash !== hash)) notes2.push(`the attestation names statement ${p.policy.statement.id} (${p.policy.statement.hash.slice(0, 12)}…), this is ${sp.id} (${hash.slice(0, 12)}…)`);
+      if (isObj(sp.subject) && (sp.subject.agent_id !== p.subject.agent_id || sp.subject.mode !== p.subject.mode)) notes2.push('the statement is about another agent (or another mode)');
+      if (notes2.length) add('statement', 'fail', `${notes2.join('; ')} [statement checks at ${E.at}: ${ran.join(' ')}]`);
       else {
         const digest = await policyDigest(policyDigestInputFromStatement(sp), o.sha256Hex);
-        if (!p.policy.env_digest) add('statement', 'warn', `statement ${sp.id} is the one named; the entry carries no policy digest to compare its limits with`);
-        else if (digest === p.policy.env_digest) add('statement', 'pass', `statement ${sp.id} is the one named, and the limits it states are the ones that guarded this entry (policy digest ${digest.slice(0, 12)}…)`);
-        else add('statement', 'warn', `statement ${sp.id} is the one named, but the limits that guarded this entry differ from the ones it states (a config file tightened them, or the agent's own limits apply): digests ${p.policy.env_digest.slice(0, 12)}… vs ${digest.slice(0, 12)}…`);
+        const how = `verified as of ${E.at} (${ran.join(' ')})${keys?.ok ? ', signing key listed as owner in the key document' : ''}`;
+        if (!p.policy.env_digest) add('statement', 'warn', `statement ${sp.id} is the one named, ${how}; the entry carries no policy digest to compare its limits with`);
+        else if (digest === p.policy.env_digest) add('statement', sr.verdict === 'valid' ? 'pass' : 'warn', `statement ${sp.id} is the one named, ${how}, and the limits it states are the ones that guarded this entry (policy digest ${digest.slice(0, 12)}…)${sr.verdict === 'valid' ? '' : `; statement warnings: ${sr.checks.filter((c) => c.status === 'warn').map((c) => c.detail).join('; ')}`}`);
+        else add('statement', 'warn', `statement ${sp.id} is the one named, ${how}, but the limits that guarded this entry differ from the ones it states (a config file tightened them, or the agent's own limits apply): digests ${p.policy.env_digest.slice(0, 12)}… vs ${digest.slice(0, 12)}…`);
       }
     }
   }

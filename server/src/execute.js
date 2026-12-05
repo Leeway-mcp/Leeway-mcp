@@ -225,7 +225,7 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   const label = agent?.id ?? null;
   if (label) meta = { ...meta, agentId: label };
   if (intent) intent = { ...intent, agent: bindId };
-  // Leeway Verified attestations read the decision evidence from the ledger: the simulation summary the owner saw
+  // Leeway Verified attestations read the decision evidence from the ledger: the execution-time simulation summary (what an approval message shows)
   // (hashed) and, below, the approval used; record() writes them with the spend
   const sim = { sha256: simulationDigest(details, verdict), verdict: String(verdict ?? 'OK') };
   // a deny (denylist, flagged counterparty, hard cap, allowlist) holds even with an owner approval

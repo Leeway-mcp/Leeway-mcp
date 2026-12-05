@@ -1052,7 +1052,7 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, mand
   const tags = { ...(Object.keys(act).length && { action: act }), ...(pf && { rules: { sha256: String(pf.sha256), matched: [...(pf.matched ?? [])].map(String) } }) };
   // Leeway Verified attestations (verified.js) are built from the ledger alone, so the decision evidence is written
   // here: the owner approval the spend used (`approval`; a grant, session or mandate is its own field), the SHA-256 of
-  // the simulation summary the owner saw and its verdict (`sim`), and the digest of the limits that guarded the spend
+  // the execution-time simulation summary (what an approval message shows) and its verdict (`sim`), and the digest of the limits that guarded the spend
   // (`envDigest`: verified-core.js policyDigestInput over the live policy for this agent).
   const approvalId = typeof approval === 'string' && /^[0-9A-F]{6,16}$/i.test(approval) ? approval.toUpperCase() : null;
   const simTag = sim && typeof sim === 'object' && /^[0-9a-f]{64}$/.test(String(sim.sha256)) ? { sha256: String(sim.sha256), verdict: String(sim.verdict ?? 'unknown').replace(CTRL_RE, ' ').slice(0, 32) } : null;

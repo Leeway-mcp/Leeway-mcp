@@ -92,7 +92,7 @@ const attestation = (id, entry, decision, { issuedAt = T - HOUR, ttl = 30 * DAY,
   type: C.ATTESTATION_TYPE, version: C.ATTESTATION_VERSION, id, issued_at: iso(issuedAt), expires_at: iso(issuedAt + ttl),
   issuer: issuerBlock(key, 'issuer', KEYS_URL), subject: { agent_id: 'research', mode: 'single-agent' },
   entry: { seq: entry.seq, hash: entry.hash, at: entry.at, kind: 'spend', value_usd: entry.valueUsd, format: 1, ...(entry.tool && { tool: entry.tool }), ...(entry.chain && { chain: entry.chain }) },
-  policy: { file: { sha256: entry.rules.sha256, matched: entry.rules.matched }, env_digest: entry.envDigest, statement: { id: stmtPayload.id, hash: STATEMENT_HASH, seq: 2 } },
+  policy: { file: entry.rules ? { sha256: entry.rules.sha256, matched: entry.rules.matched } : null, env_digest: entry.envDigest ?? null, statement: { id: stmtPayload.id, hash: STATEMENT_HASH, seq: 2 } },
   decision, simulation: entry.sim, ledger: HEAD, disclosed: [], ...extra,
 });
 const TEAM_DECISION = { path: 'approval', approval: { id: APPROVAL, channel: 'telegram', decided_at: iso(T - DAY + 120e3), team: { quorum: ['default=2'], required: 2, approved: 2, votes: [{ approver: 'alice', fingerprint: K.stranger.fp, via: 'key', decision: 'approve' }, { approver: 'bob', fingerprint: null, via: 'telegram', decision: 'approve' }] } } };
@@ -109,6 +109,24 @@ const A_WRONG_ENTRY = sign(attestation('la_0000000000000009', { ...SPEND_POLICY,
 const A_DISCLOSED = sign(attestation('la_000000000000000a', SPEND_POLICY, { path: 'policy' }, { extra: { disclosed: ['counterparty'] } }), K.issuer);
 A_DISCLOSED.payload.entry.counterparty = 'api.example.com'; // signed below again
 const A_DISCLOSED_SIGNED = sign(A_DISCLOSED.payload, K.issuer);
+// forgeries by a real issuer key (what a compromised host, or a leaked key, could sign): every one must fail
+// a pre-1.0 entry (no evidence in the ledger) re-attested as format 1 / path policy
+const SPEND_LEGACY = ledger[0];
+const A_LEGACY_UPGRADED = sign({ ...attestation('la_000000000000000b', { ...SPEND_LEGACY, rules: null, sim: null, envDigest: null }, { path: 'policy' }), policy: { file: null, env_digest: ENV_DIGEST, statement: null } }, K.issuer);
+A_LEGACY_UPGRADED.payload.entry.format = 1; // (the field is signed below again)
+const A_LEGACY_UPGRADED_SIGNED = sign(A_LEGACY_UPGRADED.payload, K.issuer);
+const A_LEGACY_HONEST = sign({ ...attestation('la_000000000000000c', { ...SPEND_LEGACY, rules: null, sim: null, envDigest: null }, { path: 'unrecorded' }), policy: { file: null, env_digest: null, statement: null } }, K.issuer);
+A_LEGACY_HONEST.payload.entry.format = 0; A_LEGACY_HONEST.payload.simulation = null;
+const A_LEGACY_HONEST_SIGNED = sign(A_LEGACY_HONEST.payload, K.issuer);
+// the team approval presented with another channel, and with a quorum of three invented voters
+const A_CHANNEL = sign(attestation('la_000000000000000d', SPEND_TEAM, { path: 'approval', approval: { ...TEAM_DECISION.approval, channel: 'owner-cli' } }), K.issuer);
+const A_VOTERS = sign(attestation('la_000000000000000e', SPEND_TEAM, { path: 'approval', approval: { ...TEAM_DECISION.approval, team: { quorum: ['default=3 via:key'], required: 3, approved: 3, votes: ['ceo', 'cfo', 'auditor'].map((a) => ({ approver: a, fingerprint: K.stranger.fp, via: 'key', decision: 'approve' })) } } }), K.issuer);
+// the team approval presented as a plain owner approval (the votes hidden), and the tool / kind changed
+const A_NO_TEAM = sign(attestation('la_000000000000000f', { ...SPEND_TEAM, tool: 'x402', chain: 'ethereum' }, { path: 'approval', approval: { id: APPROVAL, channel: 'telegram', decided_at: TEAM_DECISION.approval.decided_at } }), K.issuer);
+// an oversized agent id
+const A_HUGE = sign({ ...attestation('la_0000000000000010', SPEND_POLICY, { path: 'policy' }), subject: { agent_id: 'x'.repeat(3000), mode: 'single-agent' } }, K.issuer);
+// a statement signed by a stranger, expired at the entry's time, named as the statement in force
+const S_STRANGER_SHORT = sign({ ...statementPayload('lv_0000000000000bad', T - 3 * DAY), expires_at: iso(T - 2 * DAY), issuer: issuerBlock(K.stranger, 'owner'), ledger: { seq: 1, head: ledger[0].hash } }, K.stranger);
 const S_TAMPERED = JSON.parse(JSON.stringify(STATEMENT)); S_TAMPERED.payload.limits.daily_usd = 10000;
 const S_STRANGER = sign({ ...statementPayload('lv_fedcba9876543210', T - DAY), issuer: issuerBlock(K.stranger, 'owner'), ledger: { seq: 1, head: ledger[0].hash } }, K.stranger);
 const S_V0 = sign({ ...statementPayload('lv_00000000000000v0'.replace('v0', '00'), T - DAY, 0), ledger: { seq: 1, head: ledger[0].hash } }, K.owner);
@@ -130,8 +148,17 @@ const vectors = [
   { name: 'attestation: without a key document, the issuer key itself must be pinned', document: A_POLICY, options: { key: K.issuer.fp }, expect: { verdict: 'valid', checks: { keys: 'skip', issuer: 'pass' } } },
   { name: 'attestation: without a key document and the owner key pinned, the issuer key does not match', document: A_POLICY, options: { key: K.owner.fp }, expect: { verdict: 'invalid', checks: { issuer: 'fail' } } },
   { name: 'attestation: no pin and no key document is never a clean pass', document: A_POLICY, options: {}, expect: { verdict: 'valid-with-warnings', checks: { issuer: 'warn' } } },
-  { name: 'rotation: signed by the rotated-out key inside its window verifies until it expires', document: A_OLD_OK, options: { key: K.owner.fp, keys: 'KEYS' }, expect: { verdict: 'valid', checks: { issuer: 'pass', time: 'pass' } } },
-  { name: 'rotation: signed by the rotated-out key after the rotation is refused', document: A_OLD_LATE, options: { key: K.owner.fp, keys: 'KEYS' }, expect: { verdict: 'invalid', checks: { signature: 'pass', issuer: 'fail' } } },
+  { name: 'rotation: dated inside the rotated-out key\'s window, checked within 7 days of the rotation: valid (a key document cannot prove when it was really signed)', document: A_OLD_OK, options: { key: K.owner.fp, keys: 'KEYS' }, expect: { verdict: 'valid', checks: { issuer: 'pass', time: 'pass' } } },
+  { name: 'rotation: the same document checked more than 7 days after the rotation is only a warning (a leaked key could have backdated it)', document: A_OLD_OK, options: { key: K.owner.fp, keys: 'KEYS', now: iso(T + 8 * DAY) }, expect: { verdict: 'valid-with-warnings', checks: { issuer: 'warn', time: 'pass' } } },
+  { name: 'rotation: dated after the rotation is refused', document: A_OLD_LATE, options: { key: K.owner.fp, keys: 'KEYS' }, expect: { verdict: 'invalid', checks: { signature: 'pass', issuer: 'fail' } } },
+  { name: 'keys without a pin: the issuer is listed but the document is unpinned, so the issuer step warns', document: A_POLICY, options: { keys: 'KEYS' }, expect: { verdict: 'valid-with-warnings', checks: { keys: 'warn', issuer: 'warn' } } },
+  { name: 'forgery: a pre-1.0 entry re-attested as format 1 / path policy fails the export check (the entry carries no evidence)', document: A_LEGACY_UPGRADED_SIGNED, options: { key: K.owner.fp, keys: 'KEYS', ledger: 'LEDGER' }, expect: { verdict: 'invalid', checks: { signature: 'pass', ledger: 'fail' } } },
+  { name: 'the honest attestation of that pre-1.0 entry (format 0, unrecorded) passes the export check', document: A_LEGACY_HONEST_SIGNED, options: { key: K.owner.fp, keys: 'KEYS', ledger: 'LEDGER' }, expect: { verdict: 'valid', checks: { ledger: 'pass' } } },
+  { name: 'forgery: the approval channel changed fails against the approval_decided record', document: A_CHANNEL, options: { key: K.owner.fp, keys: 'KEYS', ledger: 'LEDGER' }, expect: { verdict: 'invalid', checks: { ledger: 'fail' } } },
+  { name: 'forgery: invented voters and quorum fail against the approval_quorum and approval_vote records', document: A_VOTERS, options: { key: K.owner.fp, keys: 'KEYS', ledger: 'LEDGER' }, expect: { verdict: 'invalid', checks: { consistency: 'pass', ledger: 'fail' } } },
+  { name: 'forgery: team votes hidden and tool / chain changed fail against the export', document: A_NO_TEAM, options: { key: K.owner.fp, keys: 'KEYS', ledger: 'LEDGER' }, expect: { verdict: 'invalid', checks: { ledger: 'fail' } } },
+  { name: 'bounds: a 3000-character agent id is malformed', document: A_HUGE, options: { key: K.owner.fp, keys: 'KEYS' }, expect: { verdict: 'invalid', checks: { format: 'fail' } } },
+  { name: 'statement check: a stranger-signed statement that had expired at the entry fails, whatever the attestation names', document: sign({ ...A_POLICY.payload, id: 'la_0000000000000011', policy: { ...A_POLICY.payload.policy, statement: { id: S_STRANGER_SHORT.payload.id, hash: sha(Buffer.from(C.signingBytes(S_STRANGER_SHORT.payload))), seq: 2 } } }, K.issuer), options: { key: K.owner.fp, keys: 'KEYS', statement: 'S_STRANGER_SHORT' }, expect: { verdict: 'invalid', checks: { statement: 'fail' } } },
   { name: 'revocation: a revoked key\'s attestation is refused even if signed while the key was valid', document: A_REVOKED, options: { key: K.owner.fp, keys: 'KEYS' }, expect: { verdict: 'invalid', checks: { signature: 'pass', issuer: 'fail' } } },
   { name: 'attestation: a key the key document does not list', document: A_STRANGER, options: { key: K.owner.fp, keys: 'KEYS' }, expect: { verdict: 'invalid', checks: { issuer: 'fail' } } },
   { name: 'attestation: expired', document: A_EXPIRED, options: { key: K.owner.fp, keys: 'KEYS' }, expect: { verdict: 'invalid', checks: { time: 'fail' } } },
@@ -143,9 +170,9 @@ const vectors = [
 
 const file = {
   spec: 'docs/specs/leeway-verified-v1.md', generated_by: 'server/scripts/verified-vectors.mjs', now: NOW,
-  note: 'Throwaway keys from fixed seeds (PKCS#8 = 302e020100300506032b657004220420 + seed). Verify every vector with options at `now`; `keys`, `ledger` and `statement` options name a fixture below. signing_bytes_sha256 is SHA-256 over the exact bytes signed (context line + canonical JSON of the payload). Nothing here is certified by anyone.',
+  note: 'Throwaway keys from fixed seeds (PKCS#8 = 302e020100300506032b657004220420 + seed). Verify every vector with its options at the file\'s `now` (or the vector\'s own options.now); `keys`, `ledger` and `statement` options name a fixture below. signing_bytes_sha256 is SHA-256 over the exact bytes signed (context line + canonical JSON of the payload). Nothing here is certified by anyone.',
   keys: Object.fromEntries(Object.entries(K).map(([n, k]) => [n, { seed: k.seed, public_key: k.pub, fingerprint: k.fp }])),
-  fixtures: { KEYS, STATEMENT, LEDGER: LEDGER_EXPORT, policy_digest_input: envInput, policy_digest: ENV_DIGEST },
+  fixtures: { KEYS, STATEMENT, S_STRANGER_SHORT, LEDGER: LEDGER_EXPORT, policy_digest_input: envInput, policy_digest: ENV_DIGEST },
   vectors: vectors.map((v) => ({ ...v, signing_bytes_sha256: sha(Buffer.from(C.signingBytes(v.document.payload))) })),
 };
 const text = JSON.stringify(file, null, 2) + '\n';
@@ -154,7 +181,7 @@ const text = JSON.stringify(file, null, 2) + '\n';
 let bad = 0;
 const fixture = (ref) => (ref ? file.fixtures[ref] : undefined);
 for (const v of file.vectors) {
-  const r = await C.verifyDocument(v.document, { now: T, pinnedKey: v.options.key, keys: fixture(v.options.keys), ledger: fixture(v.options.ledger), statement: fixture(v.options.statement), verifyEd25519: nodeVerifyEd25519, sha256Hex: nodeSha256Hex });
+  const r = await C.verifyDocument(v.document, { now: v.options.now ? Date.parse(v.options.now) : T, pinnedKey: v.options.key, keys: fixture(v.options.keys), ledger: fixture(v.options.ledger), statement: fixture(v.options.statement), verifyEd25519: nodeVerifyEd25519, sha256Hex: nodeSha256Hex });
   const wrong = [];
   if (r.verdict !== v.expect.verdict) wrong.push(`verdict ${r.verdict} (expected ${v.expect.verdict})`);
   for (const [id, st] of Object.entries(v.expect.checks)) { const c = r.checks.find((x) => x.id === id); if (c?.status !== st) wrong.push(`${id}: ${c?.status ?? 'missing'} (expected ${st})${c ? `: ${c.detail}` : ''}`); }
@@ -163,7 +190,8 @@ for (const v of file.vectors) {
 }
 if (bad) { console.error(`${bad} vector(s) do not verify as expected`); process.exit(1); }
 if (process.argv.includes('--check')) {
-  const have = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8') : '';
+  // CRLF from an autocrlf checkout is not a difference (the .gitattributes rule keeps the file LF; this keeps the check honest either way)
+  const have = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n') : '';
   if (have !== text) { console.error(`${path.relative(root, OUT)} is out of date: run node server/scripts/verified-vectors.mjs`); process.exit(1); }
   console.log(`${path.relative(root, OUT)} is up to date (${file.vectors.length} vectors)`);
 } else {

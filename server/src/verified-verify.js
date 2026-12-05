@@ -148,7 +148,10 @@ export async function verifyMain(args, { out = process.stdout, err = process.std
     if (opt('statement')) stmt = await readSource(opt('statement'));
     if (opt('keys')) keys = await readSource(opt('keys'));
     else if (args.includes('--fetch-keys')) {
-      // the only network the verifier opens on its own: the key document at the https URL the document names, no redirects
+      // the only network the verifier opens on its own: the key document at the https URL the document names, no redirects.
+      // Only with the owner fingerprint pinned: the URL comes from the document itself, so an attacker's document points
+      // at an attacker's key document, which lists the attacker's keys
+      if (!opt('key')) { err.write('--fetch-keys needs --key <owner fingerprint>: the document names its own key document URL, and that document is only worth the key the owner published\n'); return 2; }
       let url = null;
       try { url = JSON.parse(text)?.payload?.issuer?.keys ?? null; } catch { /* reported by the verifier */ }
       if (!url) { err.write('--fetch-keys: the document names no issuer.keys URL\n'); return 2; }

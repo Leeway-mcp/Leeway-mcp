@@ -156,6 +156,30 @@ const lr = await verify(liedSigned, { key: OWNER_FP, keys: keysText, ledger: led
 check('an attestation that says more than the ledger entry holds fails the ledger check, even with a valid issuer signature', lr.verdict === 'invalid' && status(lr, 'signature') === 'pass' && status(lr, 'ledger') === 'fail' && /decision\.approval differs/.test(detail(lr, 'ledger')), detail(lr, 'ledger'));
 const otherStmt = await verify(aTeam.envelope, { key: OWNER_FP, keys: keysText, statement: JSON.stringify(keys1.envelope), offline: true });
 check('a wrong document as the statement fails the statement check', status(otherStmt, 'statement') === 'fail');
+// the named statement is checked as of the entry's time, with the pin: a stranger-signed, expired, inconsistent statement fails even when the attestation names its hash
+{
+  const stranger = crypto.generateKeyPairSync('ed25519');
+  const sp = clone(stmt.envelope.payload);
+  const spub = stranger.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  sp.issuer = { alg: 'Ed25519', public_key: spub, fingerprint: owner.ownerKeyFingerprint(spub), role: 'owner' };
+  sp.issued_at = new Date(Date.parse(aTeam.envelope.payload.entry.at) - 7200e3).toISOString();
+  sp.expires_at = new Date(Date.parse(sp.issued_at) + 3600e3).toISOString(); // expired an hour before the entry
+  sp.limits.daily_usd = 1e9; sp.approval.denied_above_usd = 7;
+  const strangerStmt = { payload: sp, signature: { alg: 'Ed25519', public_key: spub, value: crypto.sign(null, Buffer.from(core.signingBytes(sp)), stranger.privateKey).toString('base64') } };
+  const forged = clone(aTeam.envelope.payload); forged.id = 'la_00000000000000a5';
+  forged.policy.statement = { id: sp.id, hash: crypto.createHash('sha256').update(Buffer.from(core.signingBytes(sp))).digest('hex'), seq: stmt.ledgerEntry };
+  const env = { payload: forged, signature: { alg: 'Ed25519', public_key: issuer1.publicKey, value: crypto.sign(null, Buffer.from(core.signingBytes(forged)), issuer1.privateKey).toString('base64') } };
+  const r = await verify(env, { key: OWNER_FP, keys: keysText, statement: JSON.stringify(strangerStmt), offline: true });
+  check('--statement: a stranger-signed, expired, inconsistent statement fails the statement check and the report names the failing statement checks', status(r, 'statement') === 'fail' && /statement issuer/.test(detail(r, 'statement')) && /statement time/.test(detail(r, 'statement')) && /statement checks at/.test(detail(r, 'statement')), detail(r, 'statement'));
+  const ok = await verify(aTeam.envelope, { key: OWNER_FP, keys: keysText, statement: JSON.stringify(stmt.envelope), offline: true, now: Date.parse(stmt.envelope.payload.expires_at) + 864e5 });
+  check('--statement: the real statement passes even after it expired, because it is checked as of the entry\'s time', status(ok, 'statement') === 'pass' && /verified as of/.test(detail(ok, 'statement')), detail(ok, 'statement'));
+}
+// the $0 revoke path (execute.js revokeAsSpender records no simulation): never "allowed within every limit"
+{
+  const e0 = policy.record({ valueUsd: 0, counterparty: '0xf85210b21cc50302f477ba56686d2019dc9b67ad', memo: 'revokeAsSpender 0x.. on base' });
+  const a0 = await V.attestEntry({ seq: e0.seq });
+  check('a $0 entry recorded without a simulation is summarised as a revoke / housekeeping entry, never as "allowed within every limit"', a0.envelope.payload.simulation === null && /without a simulation/.test(a0.summary) && /\$0 revoke/.test(a0.summary) && !/within every limit/.test(a0.summary), a0.summary);
+}
 check('verifyDocument dispatches on type; an unknown document is invalid', (await core.verifyDocument({ payload: { type: 'x' }, signature: {} }, {})).verdict === 'invalid' && (await verify('{"nope": 1}', {})).verdict === 'invalid');
 
 /* ---------------- rotation ---------------- */
@@ -166,7 +190,9 @@ const keys2 = V.loadKeyDocument().envelope;
 check('rotate: a new issuer key; the old one stays listed with valid_until = now; the document is re-signed by the owner', issuer2.fingerprint !== oldIssuer.fingerprint && rot.rotatedOut === oldIssuer.fingerprint && keys2.payload.keys.find((k) => k.fingerprint === oldIssuer.fingerprint).valid_until != null && keys2.payload.keys.find((k) => k.fingerprint === issuer2.fingerprint).valid_until === null && (await verify(keys2, { key: OWNER_FP, offline: true })).verdict === 'valid');
 const keys2Text = JSON.stringify(keys2);
 const before = await verify(aTeam.envelope, { key: OWNER_FP, keys: keys2Text, offline: true, now: Date.now() + 1000 });
-check('an attestation signed by the rotated-out key before the rotation still verifies (until it expires)', before.verdict === 'valid' && /signed before the rotation/.test(detail(before, 'issuer')), detail(before, 'issuer'));
+check('an attestation dated before the rotation still verifies within 7 days of the rotation, with the caveat that a key document cannot prove when it was really signed', before.verdict === 'valid' && /dated before the rotation/.test(detail(before, 'issuer')) && /cannot prove when it was really signed/.test(detail(before, 'issuer')), detail(before, 'issuer'));
+const aged = await verify(aTeam.envelope, { key: OWNER_FP, keys: keys2Text, offline: true, now: Date.now() + 8 * 864e5 });
+check('...more than 7 days after the rotation it is only a warning (a leaked key could have backdated it)', aged.verdict === 'valid-with-warnings' && status(aged, 'issuer') === 'warn' && /re-issues it with the current key/.test(detail(aged, 'issuer')), detail(aged, 'issuer'));
 const expired = await verify(aTeam.envelope, { key: OWNER_FP, keys: keys2Text, offline: true, now: Date.parse(aTeam.envelope.payload.expires_at) + 1000 });
 check('...and not after its own expiry', expired.verdict === 'invalid' && status(expired, 'time') === 'fail');
 const late = clone(aTeam.envelope.payload); late.id = 'la_00000000000000ff'; late.issued_at = new Date(Date.now() + 60_000).toISOString(); late.expires_at = new Date(Date.now() + 30 * 864e5).toISOString();
@@ -175,6 +201,8 @@ const lateR = await verify(lateEnv, { key: OWNER_FP, keys: keys2Text, offline: t
 check('a leaked old key signing AFTER the rotation is refused (rotated-out)', lateR.verdict === 'invalid' && /rotated it out/.test(detail(lateR, 'issuer')), detail(lateR, 'issuer'));
 const fresh2 = await V.attestEntry({ seq: ePolicy.seq });
 check('new attestations are signed by the new issuer key and verify', fresh2.envelope.payload.issuer.fingerprint === issuer2.fingerprint && (await verify(fresh2.envelope, { key: OWNER_FP, keys: keys2Text, offline: true })).verdict === 'valid');
+const unpinned = await verify(fresh2.envelope, { keys: keys2Text, offline: true });
+check('a key document without a pinned owner key leaves the issuer step a warning ("pass --key")', unpinned.verdict === 'valid-with-warnings' && status(unpinned, 'issuer') === 'warn' && /pass --key/.test(detail(unpinned, 'issuer')), detail(unpinned, 'issuer'));
 
 /* ---------------- revocation ---------------- */
 check('revoking the owner key itself is refused; an unknown fingerprint is refused', await rejects(() => V.issuerRevoke({ signer: ownerKey, fingerprint: OWNER_FP }), /cannot revoke itself/) && await rejects(() => V.issuerRevoke({ signer: ownerKey, fingerprint: 'AB'.repeat(32) }), /no key with fingerprint/));
@@ -227,9 +255,14 @@ check('multi-agent: the agent\'s own entry carries its clamped limits digest (da
 const own = await callTool('verified_attest', { seq: eR.seq }, { agent: getAgent('research') });
 check('multi-agent: an agent attests its own entry (subject = research, multi-agent)', own.json?.present === true && own.json.attestation.payload.subject.agent_id === 'research' && own.json.attestation.payload.subject.mode === 'multi-agent');
 const theirs = await callTool('verified_attest', { seq: eO.seq }, { agent: getAgent('research') });
-check('multi-agent: another agent\'s entry is refused, without naming that agent', theirs.json?.present === false && /not one of agent research's entries/.test(theirs.json.error) && !/other/.test(theirs.json.error.replace(/another/g, '')), theirs.json?.error);
+const nowhere = await callTool('verified_attest', { seq: 99999 }, { agent: getAgent('research') });
+const nonSpend = await callTool('verified_attest', { seq: stmt.ledgerEntry }, { agent: getAgent('research') });
+const sameText = (s) => String(s ?? '').replace(/#\d+/, '#N');
+check('multi-agent: another agent\'s entry is refused with the SAME text as a nonexistent or non-spend entry (no agent learns about another\'s spends), never naming that agent', theirs.json?.present === false && sameText(theirs.json.error) === sameText(nowhere.json.error) && sameText(theirs.json.error) === sameText(nonSpend.json.error) && !/\bother\b/.test(theirs.json.error) && /not a spend entry this agent can attest/.test(theirs.json.error), theirs.json?.error);
 check('multi-agent: a single-agent (untagged) entry is not the agent\'s either', (await callTool('verified_attest', { seq: ePolicy.seq }, { agent: getAgent('research') })).json?.present === false);
-check('CLI --agent filters the same way; an unknown agent is refused', await rejects(V.attestEntry({ seq: eO.seq, agent: 'research' }), /not one of agent/) && await rejects(V.attestEntry({ seq: eO.seq, agent: 'ghost' }), /not an active registered agent/) && (await V.attestEntry({ seq: eO.seq, agent: 'other' })).envelope.payload.subject.agent_id === 'other');
+check('CLI --agent filters the same way; an unknown agent is refused', await rejects(V.attestEntry({ seq: eO.seq, agent: 'research' }), /not a spend entry this agent can attest/) && await rejects(V.attestEntry({ seq: eO.seq, agent: 'ghost' }), /not an active registered agent/) && (await V.attestEntry({ seq: eO.seq, agent: 'other' })).envelope.payload.subject.agent_id === 'other');
+const untagged = await V.attestEntry({ seq: ePolicy.seq });
+check('multi-agent CLI: an entry from before the registry (no agent id) is attested as a single-agent entry with a note, and verifies against the export', untagged.envelope.payload.subject.mode === 'single-agent' && untagged.notes.some((n) => /no agent id/.test(n)) && (await verify(untagged.envelope, { key: OWNER_FP, keys: JSON.stringify(V.loadKeyDocument().envelope), ledger: ledgerText(), offline: true })).verdict === 'valid');
 const ownR = await verify(own.json.attestation, { key: OWNER_FP, keys: JSON.stringify(V.loadKeyDocument().envelope), ledger: ledgerText(), offline: true });
 check('multi-agent: the ledger export check includes the agent id', ownR.verdict === 'valid' && status(ownR, 'ledger') === 'pass');
 delete process.env.LEEWAY_AGENTS_FILE;
@@ -254,17 +287,28 @@ const c3 = cli(okFile, '--fetch-keys', '--offline');
 check('CLI: --offline refuses --fetch-keys (and any URL) before touching the network, exit 2', c3.status === 2 && /--offline: nothing is read from the network/.test(c3.stderr) && cli('https://owner.example/a.json', '--offline').status === 2, `${c3.status} ${c3.stderr.slice(0, 120)}`);
 const httpDoc = clone(fresh3.envelope); httpDoc.payload.issuer.keys = 'http://owner.example/keys.json';
 fs.writeFileSync(path.join(dir, 'http.json'), JSON.stringify(httpDoc));
-const c4 = cli(path.join(dir, 'http.json'), '--fetch-keys');
+const c4 = cli(path.join(dir, 'http.json'), '--fetch-keys', '--key', OWNER_FP);
 check('CLI: an http key document URL is refused (exit 2), and the format check would refuse it anyway', c4.status === 2 && /https/.test(c4.stderr) && core.attestationShapeErrors(httpDoc).some((e) => /https URL/.test(e)));
 const c5 = cli(keysFile, '--key', OWNER_FP, '--offline');
 check('CLI: a key document verifies on its own ("Leeway Verified key document: VALID")', c5.status === 0 && /key document: VALID/.test(c5.stdout));
+const c6 = cli(okFile, '--fetch-keys');
+check('CLI: --fetch-keys without --key is refused (exit 2): the document names its own key document URL', c6.status === 2 && /--fetch-keys needs --key/.test(c6.stderr), c6.stderr.slice(0, 160));
+// a corrupt issuer key file: the owner's CLI names the path, the agent's tool never does
+{
+  const saved = fs.readFileSync(V.issuerKeyFile());
+  fs.writeFileSync(V.issuerKeyFile(), 'not json');
+  const t = await V.attestForTool({ seq: eApproved.seq });
+  const cliErr = await rejects(V.attestEntry({ seq: eApproved.seq }), /issuer key file .*issuer-key\.json/);
+  check('a corrupt issuer key file: the tool error is path-free, the CLI error names the file', t.present === false && !/[\\/]/.test(t.error) && /verified issuer show/.test(t.error) && cliErr, t.error);
+  fs.writeFileSync(V.issuerKeyFile(), saved);
+}
 
 /* ---------------- the test vectors, through the CLI verifier module ---------------- */
 const vec = JSON.parse(fs.readFileSync(path.join(root, '..', 'docs', 'specs', 'vectors', 'verified-v1.json'), 'utf8'));
 let vbad = 0;
 for (const v of vec.vectors) {
   const fx = (ref) => (ref ? vec.fixtures[ref] : undefined);
-  const r = await verify(v.document, { now: Date.parse(vec.now), key: v.options.key, keys: fx(v.options.keys), ledger: fx(v.options.ledger), statement: fx(v.options.statement), offline: true, fetchImpl: noNet });
+  const r = await verify(v.document, { now: Date.parse(v.options.now ?? vec.now), key: v.options.key, keys: fx(v.options.keys), ledger: fx(v.options.ledger), statement: fx(v.options.statement), offline: true, fetchImpl: noNet });
   const ok = r.verdict === v.expect.verdict && Object.entries(v.expect.checks).every(([id, st]) => status(r, id) === st) && !('summary' in v.expect && v.expect.summary === null && r.summary !== null);
   if (!ok) { vbad++; console.log(`    vector failed: ${v.name}: ${r.verdict} ${JSON.stringify(r.checks.map((c) => `${c.id}:${c.status}`))}`); }
   const hashOk = crypto.createHash('sha256').update(Buffer.from(core.signingBytes(v.document.payload))).digest('hex') === v.signing_bytes_sha256;

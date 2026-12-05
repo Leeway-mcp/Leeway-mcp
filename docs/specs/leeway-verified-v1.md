@@ -146,7 +146,7 @@ Since 1.0 every spend entry of the hash-chained ledger carries, under the chain 
 | `approval` | The id of the owner or team approval the spend used (absent for a spend no human approved) |
 | `grant`, `session`, `mandate` | The owner pre-approval that covered it (as before 1.0) |
 | `rules` | `{sha256, matched}`: the full SHA-256 of the policy file in force and the rules that matched (before 1.0: the first 16 hex of the hash) |
-| `sim` | `{sha256, verdict}`: SHA-256 of the canonical JSON of `{details, verdict}`, where `details` is the simulation summary the owner saw (assets out and in, allowances granted, warnings, risk) and `verdict` the simulation verdict |
+| `sim` | `{sha256, verdict}`: SHA-256 of the canonical JSON of `{details, verdict}`, where `details` is the summary of the simulation run at execution time (assets out and in, allowances granted, warnings, risk: what an approval message shows) and `verdict` its verdict. An entry recorded without a simulation (a $0 revoke, housekeeping) has none |
 | `envDigest` | The policy digest (section 4.3) of the limits that guarded the spend: the live policy of the server, for the agent's own limits in multi-agent mode |
 
 An entry without `envDigest` was written before 1.0 and is attested as `entry.format: 0`.
@@ -177,7 +177,7 @@ All times ISO 8601 UTC. A verifier MUST reject unknown top-level members.
 | `decision.path` | yes | `policy` (allowed within every limit, no human), `grant`, `session`, `mandate` (covered by that owner pre-approval), `approval` (a human or a team approved this exact action), or `unrecorded` (format-0 entry without a pre-approval: the ledger does not say) |
 | `decision.grant` / `session` / `mandate` | with that path | The pre-approval's id |
 | `decision.approval` | with path `approval` | `{id, channel, decided_at?, team?}`. `channel` names how the decision reached the server, from the ledger's `approval_decided.by`: `owner-cli`, `approver-key-cli`, `telegram`, `decision-link`, `admin-http`, `other`, or `unrecorded` when the ledger holds no decision record. Never a username or chat id |
-| `decision.approval.team` | team mode | `{quorum, required, approved, votes}`: the quorum rules recorded for the request (`default=2`, `over:100=3 via:key`, ...), the largest N required, the approving votes counted, and one `{approver, fingerprint, via, decision}` per vote (`fingerprint`: the SHA-256 fingerprint of the approver's registered Ed25519 key, `null` when the approver is no longer in the registry; `via`: `key` or `telegram`) |
+| `decision.approval.team` | team mode | `{quorum, required, approved, votes}`: the quorum rules recorded for the request (`default=2`, `over:100=3 via:key`, ...), the largest N required, the approving votes counted, and one `{approver, fingerprint, via, decision}` per vote (`fingerprint`: the SHA-256 fingerprint of the approver's Ed25519 key as the registry holds it when the attestation is issued, which after an approver key rotation is not the key that signed the vote; `null` when the approver is no longer in the registry; `via`: `key` or `telegram`) |
 | `simulation` | yes (may be `null`) | `{sha256, verdict}` from the entry |
 | `ledger` | yes | `{seq, head}`: the ledger head when the attestation was issued |
 | `disclosed` | yes | A subset of `counterparty` |
@@ -205,20 +205,36 @@ after the signature verifies; the values of an attestation whose signature does 
    format-0 entry carries no approval link, simulation hash or digest, and a format-1 entry is never `unrecorded`;
    `entry.counterparty` is present exactly when `counterparty` is disclosed.
 6. **Ledger export** (`ledger`): recompute the chain (as v0 step 7), check that entry `ledger.seq` has hash
-   `ledger.head`, that entry `entry.seq` has hash `entry.hash`, is a spend, and carries the same `at`, `valueUsd`,
-   `grant`/`session`/`mandate`/`approval`, `sim.sha256`, `rules.sha256`, `envDigest`, `agentId` (multi-agent mode) and
-   counterparty (when disclosed) as the attestation states. Any difference is a **fail**: an attestation can describe
-   only what the ledger holds.
-7. **Statement** (`statement`): given the statement the attestation names, verify it (at the attestation's `issued_at`),
-   check `policy.statement.id` and `hash` against it and that it is about the same agent (**fail** otherwise), then
-   compare the policy digest of its limits (section 4.3) with `policy.env_digest`: equal is a **pass**; different is a
-   **warn** (a config file tightened the live limits, or the agent's own limits applied), never a pass.
+   `ledger.head`, and that entry `entry.seq` has hash `entry.hash`, is a spend, and carries exactly what the
+   attestation states: `at`, `valueUsd`, `kind` (`spend` when the entry has none), `tool` and `chain` (absent on both
+   sides or equal), `format` (`1` if and only if the entry has `envDigest`), `grant`/`session`/`mandate`/`approval`,
+   `sim.sha256` and `sim.verdict`, `rules.sha256` and `rules.matched`, `envDigest`, `agentId` (multi-agent mode) and
+   the counterparty (when disclosed). Then the evidence behind the decision, from the entries **before** `entry.seq`:
+   - `policy.statement` MUST be the last `verified_issued` record for this agent whose `expiresAt` is after
+     `entry.at` (`id`, `statementHash`, `seq`), or `null` when there is none;
+   - with `decision.approval`: the last `approval_decided` for that approval id MUST exist, and its `by` MUST map to
+     `channel` (section 5.2) and its `at` to `decided_at` (a missing record is allowed only for channel `unrecorded`
+     without `decided_at`); with `team`, the `approval_quorum` record MUST exist and its `need` MUST give `quorum` and
+     `required`, and the `approval_vote` entries (subject `approval`, that target) MUST match `votes` one to one, in
+     ledger order, on approver, `via` and `decision`, with `approved` the number of approving votes; without `team`,
+     the export MUST hold no quorum record and no votes for that approval.
+
+   Any difference is a **fail**: an attestation can describe only what the ledger holds. Approver fingerprints are not
+   in the ledger and are not checked here (section 5.2).
+7. **Statement** (`statement`): given the statement the attestation names, verify it **as of `entry.at`** (it had to be
+   in force then) with the same pinned key: every statement step that fails (format, signature, issuer, time at
+   `entry.at`, consistency) fails this step, and the report lists the statement checks that ran. With a key document,
+   the statement's signing key MUST have status `valid` with role `owner` at the statement's `issued_at`. Then
+   `policy.statement.id` and `hash` MUST match it and it MUST be about the same `agent_id` and `mode` (**fail**
+   otherwise). Finally compare the policy digest of its limits (section 4.3) with `policy.env_digest`: equal is a
+   **pass** (a **warn** when the statement itself verified with warnings); different is a **warn** (a config file
+   tightened the live limits, or the agent's own limits applied), never a pass.
 
 ### 5.4 Disclosure and privacy
 
 By default an attestation names no counterparty: the entry number, hash, time and value, the policy hashes, the
-decision path and, in team mode, the approver ids and key fingerprints. The owner (CLI) or the agent (tool) MAY add
-`counterparty` with `--disclose counterparty`. The entry number reveals the agent's activity level; the ledger export
+decision path and, in team mode, the approver ids and key fingerprints. Only the owner (CLI) MAY add `counterparty`
+with `--disclose counterparty`; the MCP tool takes no disclosure option. The entry number reveals the agent's activity level; the ledger export
 that a verifier may ask for reveals everything (counterparties and amounts): give it to an auditor, never publish it.
 
 ## 6. Key document and key hygiene
@@ -240,11 +256,15 @@ statements and attestations MAY name it in `issuer.keys`). It is signed with the
 **Key status** for a document signed at time `t` by key `k`: `unknown` if `k` is not listed; `revoked` if its
 fingerprint is in `revoked` (whatever `t`); `wrong-role` if the role does not fit the document (a statement needs
 `owner`, an attestation `issuer` or `owner`, a key document `owner`); `not-yet-valid` if `t < valid_from`;
-`rotated-out` if `valid_until` is set and `t > valid_until`; else `valid`. Only `valid` passes.
+`rotated-out` if `valid_until` is set and `t > valid_until`; else `valid`. Only `valid` passes, and for a key with a
+`valid_until` only while the verifier's clock is at most **7 days** past `valid_until`; after that a document dated
+inside the window is a **warn** ("dated before the rotation; a key document cannot prove when it was really signed"),
+never a pass, until the owner re-issues it with a current key.
 
-So: **rotation** ends a key's window without disowning what it signed: a statement or attestation signed inside the
-window still verifies until its own `expires_at`, and nothing signed after the rotation does. **Revocation** disowns
-everything the key ever signed, because the signing times of a leaked key cannot be trusted.
+So: **rotation** retires a key only for documents it dates after the rotation: `t` is the date the signer wrote, and a
+verifier cannot know when a document was really signed. A key that may have **leaked must be revoked**: revocation
+disowns everything the key ever signed, whatever date it carries. After a host rebuild, rotate and then revoke the old
+key.
 
 ### 6.1 Verifying a key document
 
@@ -272,12 +292,19 @@ also means publishing the new fingerprint the same way.
 The issuer key is held by the server process without a passphrase, so it can sign on request: it proves "this server's
 ledger holds this entry and this evidence", the same trust level as the ledger. A compromised host can write a false
 ledger and sign false attestations about it; the owner key, which never signs unattended, cannot be used for that.
-Rotate the issuer key when the host is rebuilt; revoke it when the host may have been compromised.
+After a host rebuild, rotate the issuer key and then revoke the old one (the old file may have been copied); revoke it
+at once when the host may have been compromised.
 
 ## 7. What a verifier MUST check, and MUST NOT say
 
-- MUST treat every document as untrusted input: bounded integers, short strings, the summary only after the signature
-  verifies, a URL read over https only, without redirects, at most 4 MB.
+- MUST treat every document as untrusted input: integers at most 2^53 - 1 (`decimals` at most 36); `agent_id` at most
+  32 characters (`[a-z0-9][a-z0-9_.-]*`, case-insensitive); `public_key` at most 60 characters (an Ed25519 SPKI DER,
+  44 bytes, in base64), `fingerprint` at most 95, `signature.value` at most 88; `channels` at most 16 × 64; `quorum`, `via_key_rules` and `matched` at most 32 ×
+  120; `allowlist`, `denylist`, `counterparty_budgets_usd`, `wallets` and `wallet_commitments` at most 256 entries of at
+  most 200 characters; `policy_file.summary` at most 1024 lines of at most 200 characters; `votes` at most 32; every
+  other string at most 200 characters and free of control characters. A document outside these bounds is malformed.
+  The summary is computed only after the signature verifies; a URL is read over https only, without redirects, at
+  most 4 MB, cut before the body is decoded.
 - MUST report every check with its status, and a verdict of valid, valid with warnings or invalid.
 - MUST NOT turn a warning into a pass: without a pinned key or key document the issuer step is a warning.
 - MUST NOT fetch anything the user did not ask for. The reference CLI opens no network without `--keys <url>`,
@@ -313,9 +340,9 @@ ledger had this head; with `onchain` disclosed and checked, the SpendPermissionM
 |---|---|---|
 | V15 | The agent **describes a payment itself** and asks for an attestation of its story | Attestations are built from the ledger by entry number; the request carries nothing else |
 | V16 | One agent attests **another agent's entry** | The tool refuses an entry whose `agentId` is not the calling agent's (multi-agent mode); `subject.agent_id` is signed and checked against the export |
-| V17 | An attestation **hides that no human approved**: path `policy` for a spend that needed one | Since 1.0 the ledger records the approval used, the simulation hash and the policy digest under the chain hash; step 6 compares the attestation with the entry field by field. Entries from before 1.0 are attested as format 0 with path `unrecorded`, never `policy` |
-| V18 | A **stolen issuer key** signs attestations | The key document: rotation ends its window, revocation disowns everything it signed. Verifiers fetch the document over https without redirects and pin the owner fingerprint |
-| V19 | An **old issuer key** is used after rotation | Status `rotated-out`: issued after `valid_until` fails; issued inside the window verifies until the attestation's own expiry |
+| V17 | An attestation **hides that no human approved**, or **invents one**: path `policy` for a spend that needed a human, a pre-1.0 entry re-attested as format 1, an owner approval dressed up as a team quorum, a changed channel | Since 1.0 the ledger records the approval used, the simulation hash and the policy digest under the chain hash; step 6 compares the attestation with the entry field by field, `format` against the presence of `envDigest`, and the approval evidence against the `approval_decided`, `approval_quorum` and `approval_vote` records. Entries from before 1.0 are attested as format 0 with path `unrecorded`, never `policy` |
+| V18 | A **stolen issuer key** signs attestations | Revocation disowns everything it signed, whatever date it carries. Rotation alone does not retire a leaked key (V19). Verifiers fetch the key document over https without redirects and pin the owner fingerprint |
+| V19 | An **old issuer key** is used after rotation, dating the document inside its window | A verifier cannot know when a document was really signed: a document dated inside the window passes only within 7 days of the rotation and is a warning afterwards; one dated after the rotation fails. A key that may have leaked must be revoked |
 | V20 | A **forged key document** lists the attacker's keys | It is signed by another owner key: a pinned verifier refuses it; an unpinned one warns and never passes cleanly |
 | V21 | The **owner key signs unattended** | It never does: statements and the key document need the passphrase in a terminal; attestations use the issuer key |
 | V22 | A false ledger on a **compromised host** | Out of scope for the format: attestations say what that server's ledger says. The owner revokes the issuer key; on-chain limits (statement) keep holding |

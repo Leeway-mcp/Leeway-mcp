@@ -35,7 +35,7 @@ import { loadAccount, accountMode, agentAddress, execution } from './wallet.js';
 import { activeSigner, signerProblem } from './signers/index.js';
 import { teamEnabled, quorumRules, formatRule, denyVeto, listApprovers, getApprover } from './team.js';
 import { onchainLimitsOn } from './profiles.js';
-import { STATEMENT_TYPE, STATEMENT_VERSION, SIGNING_CONTEXT, DISCLOSE_OPTIONS, ATTEST_DISCLOSE_OPTIONS, MAX_VALIDITY_SECONDS, ATTESTATION_TYPE, ATTESTATION_VERSION, KEYS_TYPE, KEYS_VERSION, KEYS_WELL_KNOWN_PATH, canonicalize, signingBytes, walletCommitment, verifyStatement, verifyAttestation, verifyKeyDocument, summarize, summarizeAttestation } from './verified-core.js';
+import { STATEMENT_TYPE, STATEMENT_VERSION, SIGNING_CONTEXT, DISCLOSE_OPTIONS, ATTEST_DISCLOSE_OPTIONS, MAX_VALIDITY_SECONDS, ATTESTATION_TYPE, ATTESTATION_VERSION, KEYS_TYPE, KEYS_VERSION, KEYS_WELL_KNOWN_PATH, canonicalize, signingBytes, walletCommitment, verifyStatement, verifyAttestation, verifyKeyDocument, summarize, summarizeAttestation, channelOf, formatNeed } from './verified-core.js';
 import { nodeVerifyEd25519, nodeSha256Hex } from './verified-verify.js';
 
 const env = process.env;
@@ -352,14 +352,16 @@ const spkiB64 = (key) => crypto.createPublicKey(key).export({ format: 'der', typ
 /** The issuer key: {publicKey (base64 SPKI), fingerprint, privateKey (KeyObject), createdAt, file}, or null when none. Throws on a corrupt file. */
 export function loadIssuerKey() {
   const file = issuerKeyFile();
+  // errors name the path for the owner (CLI); the MCP tool shows only publicMessage (verified_attest never reveals paths)
+  const broken = (why) => Object.assign(new Error(`the issuer key file ${file} ${why}`), { publicMessage: 'the issuer key cannot be read: the owner checks it with `leeway-mcp verified issuer show` (the server log has the detail)' });
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw new Error(`cannot read the issuer key ${file}: ${e.code || e.message}`); }
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw broken(`cannot be read (${e.code || e.message})`); }
   let d;
-  try { d = JSON.parse(text); } catch { throw new Error(`the issuer key file ${file} is not JSON: restore it from a backup or run \`leeway-mcp verified issuer init\` again`); }
-  if (d?.v !== 1 || d.alg !== 'ed25519' || typeof d.privateKey !== 'string' || typeof d.publicKey !== 'string') throw new Error(`the issuer key file ${file} is corrupt`);
+  try { d = JSON.parse(text); } catch { throw broken('is not JSON: restore it from a backup or run `leeway-mcp verified issuer init` again'); }
+  if (d?.v !== 1 || d.alg !== 'ed25519' || typeof d.privateKey !== 'string' || typeof d.publicKey !== 'string') throw broken('is corrupt');
   let privateKey;
-  try { privateKey = crypto.createPrivateKey({ key: Buffer.from(d.privateKey, 'base64'), format: 'der', type: 'pkcs8' }); } catch { throw new Error(`the issuer key file ${file} holds no usable Ed25519 key`); }
-  if (privateKey.asymmetricKeyType !== 'ed25519' || spkiB64(privateKey) !== d.publicKey) throw new Error(`the issuer key file ${file} is inconsistent (public key does not match the private key)`);
+  try { privateKey = crypto.createPrivateKey({ key: Buffer.from(d.privateKey, 'base64'), format: 'der', type: 'pkcs8' }); } catch { throw broken('holds no usable Ed25519 key'); }
+  if (privateKey.asymmetricKeyType !== 'ed25519' || spkiB64(privateKey) !== d.publicKey) throw broken('is inconsistent (public key does not match the private key)');
   return { publicKey: d.publicKey, fingerprint: ownerKeyFingerprint(d.publicKey), privateKey, createdAt: d.createdAt, file };
 }
 function generateIssuerKey(now = Date.now()) {
@@ -396,7 +398,8 @@ function nextKeyDocument({ now = Date.now(), change = (p) => p, publish } = {}) 
   const revoked = prev ? prev.revoked.map((r) => ({ ...r })) : [];
   // the owner key that signs: listed as the current owner key; an earlier owner key (owner key rotation) ends now
   for (const k of keys) if (k.role === 'owner' && k.public_key !== pub && k.valid_until == null) k.valid_until = at;
-  if (!keys.some((k) => k.public_key === pub)) keys.push(keyEntry(pub, 'owner', prev ? at : ownerKeyCreatedAt() ?? at, 'owner key'));
+  // the owner key is valid from its creation (never after the document that lists it)
+  if (!keys.some((k) => k.public_key === pub)) keys.push(keyEntry(pub, 'owner', prev ? at : new Date(Math.min(Date.parse(ownerKeyCreatedAt() ?? at), now)).toISOString(), 'owner key'));
   const payload = change({ type: KEYS_TYPE, version: KEYS_VERSION, id: `lk_${crypto.randomBytes(8).toString('hex')}`, issued_at: at, owner: { alg: 'Ed25519', public_key: pub, fingerprint: ownerKeyFingerprint(pub) }, keys, revoked, ...((publish ?? prev?.publish) && { publish: publish ?? prev.publish }) }, at);
   if (payload.keys.length > 32) throw new Error('the key document lists 32 keys already: revoke or drop old ones first');
   return payload;
@@ -414,7 +417,11 @@ export function issuerInit({ signer, now = Date.now(), publish } = {}) {
   writeJson(keysFile(), envelope);
   return { issuer: { publicKey: k.publicKey, fingerprint: k.fingerprint, file: issuerKeyFile() }, keys: { file: keysFile(), envelope } };
 }
-/** Owner only: a new issuer key; the old one is rotated out at `now` (what it signed before still verifies until it expires). */
+/**
+ * Owner only: a new issuer key; the old one is rotated out at `now`. Rotation retires a key only for documents it dates
+ * after the rotation (a verifier cannot know when a document was really signed); a key that may have leaked must be
+ * revoked (issuerRevoke). After a host rebuild: rotate, then revoke the old key.
+ */
 export function issuerRotate({ signer, now = Date.now() } = {}) {
   needSigner(signer, 'rotating the issuer key');
   const old = loadIssuerKey();
@@ -477,18 +484,9 @@ export function parseAttestDisclose(v) {
   if (bad.length) throw new Error(`--disclose: unknown ${bad.join(', ')} (attestations can disclose: ${ATTEST_DISCLOSE_OPTIONS.join(', ')})`);
   return ATTEST_DISCLOSE_OPTIONS.filter((x) => items.includes(x));
 }
-// The decision channel, from the ledger's `by` of the approval_decided entry (never a username or chat id).
-function channelOf(by) {
-  const s = String(by ?? '');
-  if (!s) return 'unrecorded';
-  if (s === 'cli') return 'owner-cli';
-  if (s.startsWith('cli:')) return 'approver-key-cli';
-  if (s.startsWith('telegram')) return 'telegram';
-  if (s === 'decision-link') return 'decision-link';
-  if (s === 'admin-http') return 'admin-http';
-  return 'other';
-}
-const formatNeed = (r) => `${r.key}=${r.n}${r.role ? `@${r.role}` : ''}${r.via === 'key' ? ' via:key' : ''}`;
+// What the tool tells an agent about an entry it cannot attest: one text for "does not exist", "not a spend" and
+// "another agent's", so the error never tells one agent whether another agent spent at a given entry number.
+const NOT_ATTESTABLE = (n) => `ledger entry #${n} is not a spend entry this agent can attest (it does not exist, is not a spend, or is not one of this agent's entries)`;
 
 /**
  * Builds and signs an attestation for spend entry `seq`, from the ledger alone (policy.js attestationContext): nothing
@@ -506,15 +504,18 @@ export async function attestEntry({ seq, agent = null, expires = '30d', disclose
   const rw = ledgerRewind();
   if (rw.rewound) throw new Error(`the ledger went backwards (${rw.detail}): no attestation is issued until the owner checks it`);
   const ctx = attestationContext(n); // throws on a broken chain
-  if (!ctx) throw new Error(`ledger entry #${n} is not a spend (or does not exist): attestations are issued for spend entries only`);
-  const e = ctx.entry;
+  const scoped = agent != null && String(agent) !== '';
+  const mine = scoped ? String(agent).trim().toLowerCase() : null;
   const multi = agentsEnabled();
-  if (agent != null && String(agent) !== '') {
-    const mine = String(agent).trim().toLowerCase();
-    if (multi && !getAgent(mine)) throw new Error(`agent ${mine} is not an active registered agent`);
-    if ((e.agentId ?? null) !== mine) throw new Error(`ledger entry #${n} is not one of agent ${mine}'s entries`);
-  }
+  if (scoped && multi && !getAgent(mine)) throw new Error(`agent ${mine} is not an active registered agent`);
+  if (!ctx) throw new Error(scoped ? NOT_ATTESTABLE(n) : `ledger entry #${n} is not a spend (or does not exist): attestations are issued for spend entries only`);
+  const e = ctx.entry;
+  if (scoped && (e.agentId ?? null) !== mine) throw new Error(NOT_ATTESTABLE(n));
   const notes = [];
+  // an entry recorded before the agent registry existed (no agentId) is attested as a single-agent entry: the registry
+  // did not scope it, and a verifier compares the agent id only in multi-agent mode
+  const mode = multi && e.agentId != null ? 'multi-agent' : 'single-agent';
+  if (multi && e.agentId == null) notes.push('this entry carries no agent id (recorded before multi-agent mode): attested as a single-agent entry of this server');
   const format = typeof e.envDigest === 'string' ? 1 : 0;
   if (format === 0) notes.push('this entry was recorded before 1.0: the ledger holds no approval link, simulation hash or policy digest for it, so the decision path is reported as unrecorded unless a grant, session or mandate covered it');
   const path_ = e.grant ? 'grant' : e.session ? 'session' : e.mandate ? 'mandate' : e.approval ? 'approval' : format === 1 ? 'policy' : 'unrecorded';
@@ -523,8 +524,11 @@ export async function attestEntry({ seq, agent = null, expires = '30d', disclose
     const A = ctx.approval;
     const team = (A.quorum || A.votes.length) ? (() => {
       const need = Array.isArray(A.quorum?.need) ? A.quorum.need : [];
+      // the fingerprint is the approver's key as the registry holds it NOW (the ledger records a signature hash, not the key):
+      // after an approver key rotation it names the current key, not necessarily the one that signed the vote
       const votes = A.votes.map((v) => { const ap = getApprover(v.approver); return { approver: String(v.approver), fingerprint: ap?.publicKey ? ownerKeyFingerprint(ap.publicKey) : null, via: v.via === 'telegram' ? 'telegram' : 'key', decision: v.decision === 'approve' ? 'approve' : 'deny' }; });
       if (votes.some((v) => !v.fingerprint)) notes.push('an approver who voted is no longer in the registry: their key fingerprint is not known');
+      else notes.push('approver fingerprints are the keys registered now; a vote signed before an approver rotated their key names the current key');
       return { quorum: need.map(formatNeed), required: need.reduce((a, r) => Math.max(a, Number(r.n) || 0), 0), approved: votes.filter((v) => v.decision === 'approve').length, votes };
     })() : null;
     approval = { id: String(e.approval), channel: channelOf(A.decided?.by), ...(A.decided?.at && { decided_at: A.decided.at }), ...(team && { team }) };
@@ -535,7 +539,7 @@ export async function attestEntry({ seq, agent = null, expires = '30d', disclose
     type: ATTESTATION_TYPE, version: ATTESTATION_VERSION, id: `la_${crypto.randomBytes(8).toString('hex')}`,
     issued_at: new Date(now).toISOString(), expires_at: new Date(now + ttl * 1000).toISOString(),
     issuer: { alg: 'Ed25519', public_key: issuer.publicKey, fingerprint: issuer.fingerprint, role: 'issuer', ...(loadKeyDocument()?.envelope?.payload?.publish && { keys: loadKeyDocument().envelope.payload.publish }) },
-    subject: { agent_id: e.agentId ?? (String(env.LEEWAY_AGENT_ID ?? '').trim().toLowerCase() || DEFAULT_AGENT), mode: multi ? 'multi-agent' : 'single-agent' },
+    subject: { agent_id: e.agentId ?? (String(env.LEEWAY_AGENT_ID ?? '').trim().toLowerCase() || DEFAULT_AGENT), mode },
     entry: { seq: e.seq, hash: e.hash, at: e.at, kind: e.kind === 'mandate_used' ? 'mandate_used' : 'spend', value_usd: e.valueUsd, format, ...(e.tool && { tool: e.tool }), ...(e.chain && { chain: e.chain }), ...(show.has('counterparty') && { counterparty: String(e.counterparty ?? '') }) },
     policy: { file: e.rules ? { sha256: String(e.rules.sha256), matched: [...(e.rules.matched ?? [])].map(String).slice(0, 32) } : null, env_digest: format ? e.envDigest : null, statement },
     decision: { path: path_, ...(e.grant && { grant: String(e.grant) }), ...(e.session && { session: String(e.session) }), ...(e.mandate && { mandate: String(e.mandate) }), ...(approval && { approval }) },
@@ -556,7 +560,11 @@ export async function attestEntry({ seq, agent = null, expires = '30d', disclose
  */
 export async function attestForTool({ seq, agent = null, expires, disclose, now = Date.now() } = {}) {
   let r;
-  try { r = await attestEntry({ seq, agent, expires, disclose, now }); } catch (e) { return { present: false, error: e.message }; }
+  try { r = await attestEntry({ seq, agent, expires, disclose, now }); } catch (e) {
+    // a file-system problem is logged server-side with its path; the agent gets a path-free message
+    if (e.publicMessage) { console.error(`[leeway-mcp] verified_attest: ${e.message}`); return { present: false, error: e.publicMessage }; }
+    return { present: false, error: e.message };
+  }
   // the local check pins what a verifier would: the owner key when a key document exists (it governs the issuer key), else the issuer key itself
   const doc = loadKeyDocument()?.envelope;
   const check = await verifyAttestation(r.envelope, { now, pinnedKey: doc ? ownerPublicKeyB64() ?? undefined : r.envelope.payload.issuer.public_key, keys: doc, verifyEd25519: nodeVerifyEd25519, sha256Hex: nodeSha256Hex });

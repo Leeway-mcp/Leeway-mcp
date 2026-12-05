@@ -101,8 +101,8 @@ convention verifiers know). Statements and attestations name that URL in `issuer
 
 | When | Run | Effect on what was signed before |
 |---|---|---|
-| Routine, or the host was rebuilt | `leeway-mcp verified issuer rotate` | The old issuer key's window ends now. Attestations it signed inside the window verify until they expire; anything dated after the rotation fails |
-| The host may have been compromised, the key leaked | `leeway-mcp verified issuer revoke <fingerprint> --reason "…"` | Nothing that key ever signed counts any more, whenever it was signed (a leaked key's timestamps cannot be trusted). Revoking the current issuer key removes its file; run `issuer init` for a new one |
+| Routine | `leeway-mcp verified issuer rotate` | The old issuer key's window ends now. Rotation retires a key only for documents it dates after the rotation: a document dated inside the window still verifies for 7 days after the rotation and is a warning afterwards (a key document cannot prove when it was really signed), so re-issue what still matters with the new key |
+| The host was rebuilt, may have been compromised, the key may have leaked | `leeway-mcp verified issuer rotate`, then `leeway-mcp verified issuer revoke <old fingerprint> --reason "…"` | Nothing the old key ever signed counts any more, whatever date it carries. A key that may have leaked must be revoked, not only rotated. Revoking the current issuer key removes its file; run `issuer init` for a new one |
 | You installed a new owner key | `leeway-mcp verified keys sign` | The document is re-signed by the new owner key; the previous owner key is listed as rotated out. Publish the new owner fingerprint the same way you published the old one: verifiers pin it |
 
 Publish the new `keys.json` after every change (`leeway-mcp verified keys --json`). The owner key cannot revoke itself.
@@ -126,7 +126,7 @@ is written, and the same entry can be attested again any time (default validity 
 mode an agent can attest only its own entries; the owner's CLI can attest any entry (`--agent` filters).
 
 Since 1.0 every spend entry records, under the ledger's hash chain, what an attestation needs: the approval it used
-(`approval`), the SHA-256 of the simulation summary the owner saw and its verdict (`sim`), the digest of the limits
+(`approval`), the SHA-256 of the execution-time simulation summary (what an approval message shows) and its verdict (`sim`), the digest of the limits
 that guarded it (`envDigest`) and the full policy-file hash (`rules.sha256`). An entry written by 0.9 has none of
 these and is attested as `format: 0` with the decision path `unrecorded` (unless a grant, session or mandate covered it):
 an attestation never claims more than the ledger holds.

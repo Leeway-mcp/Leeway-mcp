@@ -42,9 +42,23 @@ export async function fetchKeys(url, fetchImpl = fetch) {
   if (!/^https:\/\//i.test(url)) throw new Error('the key document URL must be https');
   const res = await fetchImpl(url, { redirect: 'error', referrerPolicy: 'no-referrer', credentials: 'omit', signal: AbortSignal.timeout(15000) }).catch((e) => { throw new Error(`could not fetch the key document (${e.message}); redirects are not followed`); });
   if (res.redirected || !res.ok) throw new Error(`key document: HTTP ${res.status}${res.redirected ? ' (redirected; redirects are not followed)' : ''}`);
-  const t = await res.text();
-  if (t.length > MAX_BYTES) throw new Error('the key document is larger than 4 MB');
-  return t;
+  // the body is read in chunks and cut at 4 MB before anything is decoded (a declared length above the cap is refused first)
+  if (Number(res.headers.get('content-length')) > MAX_BYTES) throw new Error('the key document is larger than 4 MB');
+  const reader = res.body?.getReader?.();
+  if (!reader) { const t = await res.text(); if (t.length > MAX_BYTES) throw new Error('the key document is larger than 4 MB'); return t; }
+  const chunks = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > MAX_BYTES) { reader.cancel().catch(() => {}); throw new Error('the key document is larger than 4 MB'); }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(n);
+  let off = 0;
+  for (const c of chunks) { all.set(c, off); off += c.byteLength; }
+  return new TextDecoder().decode(all);
 }
 
 $('stmtFile').addEventListener('change', async () => {
