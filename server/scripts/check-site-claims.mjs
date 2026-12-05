@@ -8,6 +8,9 @@
 //      community/bounties/program.json and CHANGELOG.md; placeholders carry no numbers (offline, break-leeway-claims.mjs).
 //   6. treasury: site/treasury/ledger.json verifies, and no treasury number is shown until
 //      site/treasury/config.json has an address (offline check, see site-claims-treasury.mjs).
+//   7. Crew Pass: site/crew.html shows the threshold, window, grace, tiers and bot handle exactly as
+//      community/crew/config.json says (no threshold number while it is null), and the crew pages carry no
+//      yield/earn/returns wording, no chat or polls, and the anti-phishing line (offline, crew-claims.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -15,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
+import { checkCrew, readCrewFiles } from './crew-claims.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const allowOffline = process.argv.includes('--allow-offline');
@@ -43,6 +47,9 @@ for (const c of checkBreakLeewayFiles(root)) check(c.name, c.ok, c.ok ? '' : c.e
 
 // Treasury: numbers only once the public config has an address, and the published ledger must verify.
 for (const [name, ok, extra] of checkTreasury(readTreasuryFiles(root))) check(name, ok, extra);
+
+// Crew Pass: the page shows only what community/crew/config.json says.
+for (const [name, ok, extra] of checkCrew(readCrewFiles(root))) check(name, ok, ok ? '' : extra);
 
 let registry;
 try {

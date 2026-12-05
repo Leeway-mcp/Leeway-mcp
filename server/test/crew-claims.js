@@ -1,0 +1,89 @@
+// Site claims, Crew Pass part (offline): site/crew.html shows only what community/crew/config.json says (no threshold
+// number while it is null, the exact threshold once set, window, grace, tiers, bot handle), no yield/earn/returns
+// wording and no chat or polls on the crew pages, the anti-phishing line, a CSP-friendly join page, the sitemap entry
+// and "Crew Pass: Next" on the token page. Also runs the check against the real committed files.
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkCrew, jsStrings, readCrewFiles } from '../scripts/crew-claims.mjs';
+
+let failed = 0;
+const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (!cond) failed++; };
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const failing = (rows) => rows.filter(([, ok]) => !ok).map(([n, , x]) => `${n}${x ? ` (${x})` : ''}`);
+const has = (rows, re) => failing(rows).some((n) => re.test(n));
+
+// 1. the committed files pass
+const real = readCrewFiles(root);
+check('committed crew files pass the claims check', failing(checkCrew(real)).length === 0, failing(checkCrew(real)).join('; '));
+
+// 2. a minimal page, in its "not open yet" form and its open form
+const ANTI = 'Leeway never asks you to send tokens, approve tokens or sign a transaction to join. Only one sign-in message.';
+const page = ({ threshold = '<b data-crew="threshold">announced at launch</b>', bot = '<a data-crew="bot">announced at launch</a>', extra = '' } = {}) => `<html><body><nav><a href="rewards.html">Rewards</a></nav><main>
+<h1>Hold $LEEWAY, join the crew.</h1><p><b>${ANTI}</b></p><p>Hold at least ${threshold} over <span data-crew="window">72 hours</span>, grace <span data-crew="grace">48 hours</span>.</p>
+<table><tr><td data-crew="free-tier">1 wallet on 1 chain</td><td><span data-crew="crew-tier">up to 10 wallets</span></td></tr></table><p>Bot: ${bot}</p>${extra}</main></body></html>`;
+const JOIN = `<html><head><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'" /></head><body><main><p><b>${ANTI}</b></p></main><script type="module" src="join.js"></script></body></html>`;
+const files = (over = {}) => ({
+  config: { thresholdTokens: null, windowHours: 72, graceHours: 48, freeTier: { wallets: 1, chains: 1 }, crewTier: { wallets: 10 }, botUsername: null, ...over.config },
+  crewHtml: over.crewHtml ?? page(), joinHtml: over.joinHtml ?? JOIN, joinJs: over.joinJs ?? "const t = 'Wallet linked.';",
+  sitemap: over.sitemap ?? '<loc>https://leeway.icu/crew.html</loc>', tokenHtml: over.tokenHtml ?? '<b>Crew Pass: hold to unlock protection perks</b><em class="st st--soon">Next</em>',
+});
+check('threshold null + placeholders only: passes', failing(checkCrew(files())).length === 0, failing(checkCrew(files())).join('; '));
+let r = checkCrew(files({ crewHtml: page({ threshold: '<b data-crew="threshold">500,000 $LEEWAY</b>' }) }));
+check('threshold null but the page shows a threshold number: fails', has(r, /no threshold number while config.thresholdTokens is null/));
+r = checkCrew(files({ crewHtml: page({ threshold: '<b data-crew="threshold">about 500k</b>' }) }));
+check('threshold null and a shorthand number in the slot: fails', has(r, /no threshold number/));
+const OPEN = { config: { thresholdTokens: '500000' } };
+check('threshold 500000 + "500,000 $LEEWAY" in the slot: passes', failing(checkCrew(files({ ...OPEN, crewHtml: page({ threshold: '<b data-crew="threshold">500,000 $LEEWAY</b>' }) }))).length === 0);
+r = checkCrew(files({ ...OPEN, crewHtml: page({ threshold: '<b data-crew="threshold">400,000 $LEEWAY</b>' }) }));
+check('threshold 500000 but the page shows 400,000: fails', has(r, /threshold" shows exactly "500,000 \$LEEWAY"/));
+r = checkCrew(files({ ...OPEN, crewHtml: page({ threshold: '<b data-crew="threshold">500,000 $LEEWAY</b>', extra: '<p>Whales hold 2,000,000 $LEEWAY.</p>' }) }));
+check('an amount of $LEEWAY outside the threshold slot: fails', has(r, /no \$LEEWAY amount outside/));
+r = checkCrew(files({ crewHtml: page({ extra: '<p>No slot here: hold 1M tokens.</p>' }) }));
+check('an amount in "tokens" outside the slot: fails', has(r, /no \$LEEWAY amount outside/));
+check('a page without any threshold slot: fails', has(checkCrew(files({ crewHtml: page().replace(/<b data-crew="threshold">[^<]*<\/b>/, 'the threshold') })), /has a data-crew="threshold" slot/));
+r = checkCrew(files({ config: { windowHours: 96 } }));
+check('window in config 96 hours but the page says 72: fails', has(r, /window" shows exactly "96 hours"/));
+r = checkCrew(files({ config: { graceHours: 72 } }));
+check('grace not shorter than the window in config: fails', has(r, /grace is shorter than the holding window/));
+r = checkCrew(files({ config: { crewTier: { wallets: 5 } } }));
+check('crew tier 5 in config but the page says 10: fails', has(r, /crew-tier/));
+
+// 3. wording
+for (const w of ['earn', 'Earn more', 'yield', 'returns', 'APY', 'passive income']) {
+  r = checkCrew(files({ crewHtml: page({ extra: `<p>Hold and ${w} with the crew.</p>` }) }));
+  check(`"${w}" on crew.html: fails`, has(r, /crew\.html: no "yield", "earn", "returns"/));
+}
+check('the nav outside <main> may still link to Rewards; "learn" is not "earn"', failing(checkCrew(files({ crewHtml: page({ extra: '<p>Learn more.</p>' }) }))).length === 0);
+r = checkCrew(files({ joinJs: "show('Linked. Expect returns soon.');" }));
+check('"returns" in a crew/join.js string: fails', has(r, /join\.js: no "yield"/));
+check('the JavaScript keyword and comments are not user text', failing(checkCrew(files({ joinJs: "// returns the code\nfunction f() { return 'Wallet linked.'; }" }))).length === 0);
+check('jsStrings: skips comments, keeps URLs inside strings', JSON.stringify(jsStrings("// a 'x'\nconst u = 'https://leeway.icu'; /* 'y' */ const v = \"it's\";")) === JSON.stringify(['https://leeway.icu', "it's"]));
+for (const w of ['crew chat', 'holders chat', 'polls', 'vote']) {
+  r = checkCrew(files({ crewHtml: page({ extra: `<p>Join the ${w}.</p>` }) }));
+  check(`"${w}" on crew.html: fails (owner decision: no chat, no polls)`, has(r, /no crew chat and no polls/));
+}
+check('a crew page without the anti-phishing sentence: fails', has(checkCrew(files({ crewHtml: page().replace(ANTI, 'Be careful.') })), /crew\.html: shows the anti-phishing sentence/));
+check('a join page without the anti-phishing sentence: fails', has(checkCrew(files({ joinHtml: JOIN.replace(ANTI, '') })), /crew\/join\.html: shows the anti-phishing sentence/));
+
+// 4. the bot handle
+r = checkCrew(files({ crewHtml: page({ bot: '<a data-crew="bot" href="https://t.me/LeewayProBot">@LeewayProBot</a>' }) }));
+check('bot handle shown while config.botUsername is null: fails', has(r, /no bot handle while config.botUsername is null/));
+const BOT = { config: { botUsername: 'LeewayProBot' } };
+check('botUsername LeewayProBot + @LeewayProBot linking to t.me/LeewayProBot: passes', failing(checkCrew(files({ ...BOT, crewHtml: page({ bot: '<a data-crew="bot" href="https://t.me/LeewayProBot">@LeewayProBot</a>' }) }))).length === 0);
+r = checkCrew(files({ ...BOT, crewHtml: page({ bot: '<a data-crew="bot" href="https://t.me/LeewayCrewBot">@LeewayCrewBot</a>' }) }));
+check('a different handle than the config: fails', has(r, /shows @LeewayProBot/));
+r = checkCrew(files({ ...BOT, crewHtml: page({ bot: '<a data-crew="bot" href="https://t.me/LeewayProBot">@LeewayProBot</a>', extra: '<a href="https://t.me/LeewayAirdropBot">claim</a>' }) }));
+check('a link to another bot on a crew page: fails', has(r, /links no other bot/));
+
+// 5. the join page stays CSP-friendly
+check('an external script on join.html: fails', has(checkCrew(files({ joinHtml: JOIN.replace('src="join.js"', 'src="https://cdn.example/wallet.js"') })), /no external scripts/));
+check('an inline script on join.html: fails', has(checkCrew(files({ joinHtml: JOIN.replace('</body>', '<script>alert(1)</script></body>') })), /no inline scripts/));
+check('an inline event handler on join.html: fails', has(checkCrew(files({ joinHtml: JOIN.replace('<main>', '<main onclick="x()">') })), /no inline event handlers/));
+check('unsafe-inline in the CSP: fails', has(checkCrew(files({ joinHtml: JOIN.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'") })), /Content-Security-Policy/));
+
+// 6. sitemap and token page
+check('sitemap without crew.html: fails', has(checkCrew(files({ sitemap: '<loc>https://leeway.icu/</loc>' })), /sitemap/));
+check('token page without "Crew Pass: Next": fails', has(checkCrew(files({ tokenHtml: '<b>Crew Pass</b><em class="st st--planned">Planned</em>' })), /token\.html marks "Crew Pass" as Next/));
+
+console.log(failed ? `\n${failed} site-claims crew check(s) failed` : '\nsite-claims crew: all checks passed');
+process.exit(failed ? 1 : 0);

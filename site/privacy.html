@@ -51,7 +51,7 @@
   <main class="legal container">
     <p class="label">[ Privacy ]</p>
     <h1>Privacy</h1>
-    <p class="legal-meta">Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot · Last updated 3 December 2026</p>
+    <p class="legal-meta">Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website, the Leeway community bot and Leeway Crew Pass · Last updated 5 December 2026</p>
 
     <div class="legal-sum corners">
       <b>In short</b>
@@ -146,14 +146,35 @@
     </ul>
     <p>This data is used only to run contests and seasons: checking eligibility, counting points and sending rewards. Only wallet addresses and points are published (for example on the <a href="rewards.html">rewards page</a>), never your Telegram or GitHub identity. To have your data deleted, write to <a href="mailto:support@leeway.icu">support@leeway.icu</a> with your Telegram username; published on-chain transactions cannot be removed.</p>
 
-    <h2>5. Open source</h2>
-    <p>The extension, the MCP server, the community bot and this website are open source under the MIT license, so every statement on this page can be checked in the code.</p>
+    <h2 id="crew">5. Crew Pass (@LeewayProBot and leeway.icu/crew)</h2>
+    <p>Linking a wallet to a Telegram account is sensitive: it connects an identity to a balance. Crew Pass keeps this to the minimum, runs on our own server and says so plainly here.</p>
+    <h3>What is stored</h3>
+    <ul class="legal-list">
+      <li><b>Your Telegram user id</b> (also the id of your private chat with the bot), to send you pass notices and alerts.</li>
+      <li><b>The wallets you link</b>, when you linked them, and whether the signature came from a regular wallet or a contract wallet (ERC-1271). The sign-in message and its signature are checked and then discarded, not stored.</li>
+      <li><b>Your pass status</b>, computed from public Robinhood Chain data: the state (pending, active, grace or paused), the lowest and the current combined balance of your linked wallets, and when it was last checked.</li>
+      <li><b>The wallets you watch</b> with Wallet Watch, their chain and alert settings, and the alerts sent about them.</li>
+    </ul>
+    <p>Nothing else: no name, no username, no phone number, no email address. The Crew API does not store IP addresses: it uses the network part of an address (for example <code>203.0.113.0/24</code>) in memory only, to limit abuse, and its requests are not written to access logs. Join links are stored only as a one-way hash, work once for 10 minutes and are deleted within two hours; sign-in requests (nonces) are deleted within two hours too. An internal audit log records events such as "wallet linked" or "pass paused" against a random internal id, never your Telegram id or a wallet address, and keeps them at most one year.</p>
+    <h3>What is never published</h3>
+    <p>The member list, who holds what, and who watches which wallet. Only totals may be shown, such as the number of crew members and wallets guarded, read live from the service.</p>
+    <h3>How long, and how to delete it</h3>
+    <ul class="legal-list">
+      <li><b><code>/delete</code></b> in the bot removes your member record, linked wallets, watches and their alerts, join links and the audit entries about you, immediately. The database is then rewritten, so the deleted data is not left behind in its files.</li>
+      <li>Alert texts are kept at most 7 days.</li>
+      <li>Your tokens and wallets are never touched: deleting your data only ends the pass.</li>
+    </ul>
+    <h3>What the join page sends</h3>
+    <p>The join page talks only to your browser wallet and to <code>leeway.icu/api/crew</code>. It sends your join code, the wallet address, the sign-in message and its signature. The signature only proves that you control the wallet; it cannot move funds. To read balances and check contract-wallet signatures, our server queries the public Robinhood Chain RPC (<code>rpc.mainnet.chain.robinhood.com</code>) with your linked wallet addresses, as any block explorer does.</p>
 
-    <h2>6. Changes and contact</h2>
+    <h2>6. Open source</h2>
+    <p>The extension, the MCP server, the community bot, Crew Pass and this website are open source under the MIT license, so every statement on this page can be checked in the code.</p>
+
+    <h2>7. Changes and contact</h2>
     <p>If this policy changes, we will update this page and the date above. Questions: <a href="mailto:support@leeway.icu">support@leeway.icu</a>, <a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a>, <a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X</a> or an <a href="https://github.com/Leeway-mcp/Leeway-mcp/issues" target="_blank" rel="noopener">issue on GitHub</a>.</p>
   </main>
 
-  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice.</span><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="docs.html#guard">Leeway Guard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="token.html">Token utility</a><a href="index.html#burns">Burns</a><a href="treasury.html">Treasury</a></footer>
+  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice.</span><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="docs.html#guard">Leeway Guard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="token.html">Token utility</a><a href="crew.html">Crew Pass</a><a href="index.html#burns">Burns</a><a href="treasury.html">Treasury</a></footer>
   <script type="module" src="js/cursor.js"></script>
 </body>
 </html>

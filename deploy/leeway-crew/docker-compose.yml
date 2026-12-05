@@ -1,0 +1,53 @@
+# Leeway Crew Pass on the shared VPS: one small Node container on the existing `edge` docker network, next to Leeway
+# Ops, so the shared edge Caddy can reach it as leeway-crew:8791 for leeway.icu/api/crew. No host port is published.
+# Every container on the shared `edge` network can still reach leeway-crew:8791, which is why X-Forwarded-For is
+# believed only when the request carries CREW_PROXY_SECRET in X-Leeway-Proxy (only the edge Caddy sets it).
+# Runbook: community/crew/README.md ("Deploy").
+#
+#   live copy: /opt/leeway/crew/docker-compose.yml   secrets: /opt/leeway/crew/crew.env (chmod 600, never in git)
+#   data:      /var/lib/leeway-crew (crew.db, the Transfer-log cache)
+#   code:      /opt/leeway/repo (read-only, auto-pulled from main; community/node_modules installed once, see README)
+name: leeway-crew
+
+services:
+  crew:
+    image: node:24-alpine # pin a digest when deploying (docker pull node:24-alpine && docker images --digests)
+    container_name: leeway-crew
+    restart: unless-stopped
+    user: "1000:1000"
+    working_dir: /repo/community
+    command: ["node", "crew/server.mjs"]
+    env_file: ./crew.env # CREW_BOT_TOKEN, CREW_PROXY_SECRET, optional CREW_OWNER_ID
+    environment:
+      CREW_HOST: 0.0.0.0 # inside the container only; the port is not published on the host
+      CREW_PORT: "8791"
+      CREW_DATA_DIR: /data
+      CREW_TRUST_PROXY: "1" # with CREW_PROXY_SECRET (crew.env): X-Forwarded-For only from the edge Caddy
+      CREW_ALLOWED_ORIGINS: https://leeway.icu
+      CREW_BOT_USERNAME: LeewayProBot
+      SQLITE_TMPDIR: /data # VACUUM needs temp space the size of crew.db; /tmp below is only 16 MB
+      TZ: UTC
+    volumes:
+      - /opt/leeway/repo:/repo:ro
+      - /var/lib/leeway-crew:/data
+    read_only: true
+    tmpfs: [/tmp:size=16m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.25
+    pids_limit: 64
+    networks: [edge]
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "3" }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8791/api/crew/health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+
+networks:
+  edge:
+    external: true
