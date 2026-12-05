@@ -1,0 +1,15 @@
+{
+  "_comment": "KyberSwap aggregator route on Robinhood Chain (GET https://aggregator-api.kyberswap.com/robinhood/api/v1/routes, the same endpoint swap_quote / execute_swap use), recorded read-only: 0.01 WETH -> RHAAPL. The guard only needs the USD value of the sell side (amountInUsd, what execute_swap passes as value_in_usd); the rest is kept so the quote can be re-read in context. No transaction was built from it.",
+  "recorded_at": "2026-12-05T16:44:00Z",
+  "aggregator": "KyberSwap",
+  "chain": "robinhood",
+  "router": "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5",
+  "token_in": { "symbol": "WETH", "address": "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73", "decimals": 18 },
+  "token_out": { "symbol": "RHAAPL", "address": "0xaF3D76f1834A1d425780943C99Ea8A608f8a93f9", "decimals": 18 },
+  "amount_in": "10000000000000000",
+  "amount_in_usd": "12.949479676044426",
+  "amount_out": "37333018514518944",
+  "amount_out_usd": "12.476900410703688",
+  "gas_usd": "0.016887954910793423",
+  "pools": ["kipseli-prop", "ramses-v3"]
+}

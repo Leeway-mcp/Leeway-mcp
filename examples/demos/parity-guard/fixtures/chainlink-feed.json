@@ -1,0 +1,14 @@
+{
+  "_comment": "Recorded read-only from Robinhood Chain mainnet (chain id 4663 / 0x1237) with the public RPC https://rpc.mainnet.chain.robinhood.com: the EIP-1967 beacon slot and uiMultiplier() / paused() / oraclePaused() of each stock token, plus decimals() and latestRoundData() of its Chainlink feed (Robinhood <T> / USD, 8 decimals, 24 h heartbeat). Nothing is invented here; the demo replays this state at fixed clocks. Refresh with `node demo.mjs --live` (prints live values, does not write).",
+  "recorded_at": "2026-12-05T16:41:48Z",
+  "block": 130864989,
+  "chain_id": 4663,
+  "rpc": "https://rpc.mainnet.chain.robinhood.com",
+  "tokens": {
+    "TSLA": { "address": "0x322F0929c4625eD5bAd873c95208D54E1c003b2d", "feed": "0x4A1166a659A55625345e9515b32adECea5547C38", "beacon": "0xe10b6f6b275de231345c20d14ab812db62151b00", "ui_multiplier": "1000000000000000000", "paused": false, "oracle_paused": false, "feed_decimals": 8, "answer": "40604999999", "updated_at": "2026-12-04T23:13:13Z" },
+    "AAPL": { "address": "0xaF3D76f1834A1d425780943C99Ea8A608f8a93f9", "feed": "0x6B22A786bAa607d76728168703a39Ea9C99f2cD0", "beacon": "0xe10b6f6b275de231345c20d14ab812db62151b00", "ui_multiplier": "1001090616965388660", "paused": false, "oracle_paused": false, "feed_decimals": 8, "answer": "34544233483", "updated_at": "2026-12-04T20:03:36Z" },
+    "NVDA": { "address": "0xd0601CE157Db5bdC3162BbaC2a2C8aF5320D9EEC", "feed": "0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15", "beacon": "0xe10b6f6b275de231345c20d14ab812db62151b00", "ui_multiplier": "1001881931119260730", "paused": false, "oracle_paused": false, "feed_decimals": 8, "answer": "13436238578", "updated_at": "2026-12-04T23:17:31Z" },
+    "MSFT": { "address": "0xe93237C50D904957Cf27E7B1133b510C669c2e74", "feed": "0x45C3C877C15E6BA2EBB19eA114Ea508d14C1Af2E", "beacon": "0xe10b6f6b275de231345c20d14ab812db62151b00", "ui_multiplier": "1001737154378546732", "paused": false, "oracle_paused": false, "feed_decimals": 8, "answer": "44892950747", "updated_at": "2026-12-04T23:13:21Z" },
+    "SPY": { "address": "0x117cc2133c37B721F49dE2A7a74833232B3B4C0C", "feed": "0x319724394D3A0e3669269846abE664Cd621f9f6A", "beacon": "0xe10b6f6b275de231345c20d14ab812db62151b00", "ui_multiplier": "1001717991187472003", "paused": false, "oracle_paused": false, "feed_decimals": 8, "answer": "72778313064", "updated_at": "2026-12-04T20:23:33Z" }
+  }
+}
