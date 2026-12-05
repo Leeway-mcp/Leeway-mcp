@@ -2,9 +2,9 @@
 // spends and attack surface it carries (OWASP MCP Top 10: excessive tool exposure), so a first install
 // should start with `readonly`.
 //
-//   LEEWAY_PROFILE=readonly   the 25 read-only tools: market, risk, simulation, policy, sessions, budget, ledger export, spend radar, intents, Leeway Verified, equity reads
+//   LEEWAY_PROFILE=readonly   the 26 read-only tools: market, risk, simulation, policy, sessions, budget, ledger export, spend radar, intents, Leeway Verified, equity reads
 //   LEEWAY_PROFILE=payments   readonly + x402_pay, wallet_info, approval / grant status and propose_intent
-//   LEEWAY_PROFILE=full       all 35 tools (the default, for compatibility)
+//   LEEWAY_PROFILE=full       all 36 tools (the default, for compatibility)
 //   LEEWAY_TOOLS=a,b,c        an explicit list of tool names; replaces the profile
 //
 // 0.8 on-chain limits (LEEWAY_ONCHAIN_LIMITS=spend-permissions) add two tools, and only while the flag is on:
@@ -18,7 +18,7 @@
 import { configErrors } from './config.js';
 
 /**
- * Read-only market, risk, simulation, policy, budget, ledger, spend radar and intent tools (README "Read-only (21)"). `my_budget`
+ * Read-only market, risk, simulation, policy, budget, ledger, spend radar and intent tools (README "Read-only (22)"). `my_budget`
  * reads the calling agent's own remaining budget (multi-agent mode, agents.js; the global one otherwise), so every profile
  * has it. `list_intents` and `intent_status` only read intent mandates (the owner approves and ends them). `list_sessions` only reads
  * budget sessions: no tool can create, extend or end one (that takes the owner, through the CLI or

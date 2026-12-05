@@ -33,7 +33,7 @@
 
 | | For | What it is |
 |---|---|---|
-| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 35 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks, spend analytics, ledger export and a policy-gated wallet. [`server/`](server/) |
+| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 36 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks, spend analytics, ledger export and a policy-gated wallet. [`server/`](server/) |
 | **Leeway Firewall** | Any wallet or agent framework | `leeway-mcp proxy`: a local JSON-RPC proxy that runs the same policy, simulation, approvals and ledger in front of wallets Leeway does not control (viem / ethers agents, Coinbase AgentKit, a MetaMask custom network). Point the RPC URL at it. [docs/FIREWALL.md](docs/FIREWALL.md) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
@@ -57,7 +57,7 @@ AI agents are turning into economic actors. They buy data, call paid APIs and so
 
 ## Install
 
-One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts with the **`readonly` profile** (`LEEWAY_PROFILE=readonly`: the 25 read-only tools, none can sign; `LEEWAY_EXECUTION=off`; $50/day and $25/tx limits ready for when you turn signing on). Widen it later with a [profile](#tool-profiles) or the [setup wizard](#setup-wizard).
+One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts with the **`readonly` profile** (`LEEWAY_PROFILE=readonly`: the 26 read-only tools, none can sign; `LEEWAY_EXECUTION=off`; $50/day and $25/tx limits ready for when you turn signing on). Widen it later with a [profile](#tool-profiles) or the [setup wizard](#setup-wizard).
 
 <p>
   <a href="https://cursor.com/install-mcp?name=leeway&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9QUk9GSUxFIjoicmVhZG9ubHkiLCJMRUVXQVlfRVhFQ1VUSU9OIjoib2ZmIiwiTEVFV0FZX0RBSUxZX0xJTUlUX1VTRCI6IjUwIiwiTEVFV0FZX1BFUl9UWF9MSU1JVF9VU0QiOiIyNSJ9fQ=="><img src=".github/assets/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" height="32" /></a>
@@ -95,9 +95,9 @@ _Since 0.7.5._ Every tool an agent can see costs context and is attack surface (
 
 | `LEEWAY_PROFILE` | Tools | What the agent can do |
 |---|---|---|
-| `readonly` | 25 | The 25 read-only tools (the 4 equity tools, `verified_statement`, `verified_attest` and `ledger_export` included). Nothing can sign. Used by the one-click installs |
-| `payments` | 31 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`, `propose_intent`. Pays x402 merchants within policy; cannot send, swap or revoke |
-| `full` (default) | 35 | Everything, as before profiles existed |
+| `readonly` | 26 | The 26 read-only tools (the 4 equity tools, `verified_statement`, `verified_attest` and `ledger_export` included). Nothing can sign. Used by the one-click installs |
+| `payments` | 32 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`, `propose_intent`. Pays x402 merchants within policy; cannot send, swap or revoke |
+| `full` (default) | 36 | Everything, as before profiles existed |
 
 `LEEWAY_TOOLS=get_price,scan_token,simulate_tx` exposes an explicit list instead (it replaces the profile). An unknown profile or tool name stops the server with a message naming it: it never falls back to all tools. Profiles only hide tools; limits, strict contract calls, the owner key and velocity limits apply as before. `doctor` shows the active profile.
 
@@ -335,7 +335,7 @@ From then on, a transaction that would need approval passes without one only if 
 ## Tools
 
 <details>
-<summary><b>Read-only (21)</b>: market, risk, simulation, policy, budget, sessions, ledger export, spend radar, intents, Leeway Verified</summary>
+<summary><b>Read-only (22)</b>: market, risk, simulation, policy, budget, sessions, ledger export, spend radar, intents, Leeway Verified</summary>
 
 | Tool | What it does |
 |---|---|
@@ -402,7 +402,7 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robin
 ```bash
 node server/src/index.js doctor
 #   ✓ config file          ~/.leeway-mcp/config.env · untrusted: can only tighten · 5 settings applied
-#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 25 tools · read-only: no tool can sign
+#   ✓ tool profile         readonly (LEEWAY_PROFILE) · 26 tools · read-only: no tool can sign
 #   ✓ policy limits        daily $50.00 · per-tx $25.00 · hard cap $500.00 · micro $1.00
 #   ✓ execution            base-sepolia (testnet only)
 #   ✓ rpc base-sepolia     chainId 84532 · 210 ms

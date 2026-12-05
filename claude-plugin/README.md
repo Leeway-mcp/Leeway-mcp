@@ -18,7 +18,7 @@ Then run `/mcp` and look for `plugin:leeway:leeway`.
 ## What it contains
 
 - **MCP server `leeway`.** Starts `npx -y leeway-mcp@latest` over stdio with:
-  - `LEEWAY_PROFILE=readonly`: only the 25 read-only tools are listed, so none can sign
+  - `LEEWAY_PROFILE=readonly`: only the 26 read-only tools are listed, so none can sign
   - `LEEWAY_EXECUTION=off`: every signing path is off as well
   - `LEEWAY_DAILY_LIMIT_USD=50` and `LEEWAY_PER_TX_LIMIT_USD=25`: limits ready for when you turn signing on
 

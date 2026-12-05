@@ -210,7 +210,7 @@ const client = new Client({ name: 'leeway-export-test', version: '0.0.1' });
 await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env: { ...process.env, LEEWAY_PROFILE: 'readonly' } }));
 const { tools } = await client.listTools();
 const tool = tools.find((t) => t.name === 'ledger_export');
-check('MCP: ledger_export is listed under the readonly profile with readOnlyHint', tool?.annotations?.readOnlyHint === true && tools.length === 25, String(tools.length));
+check('MCP: ledger_export is listed under the readonly profile with readOnlyHint', tool?.annotations?.readOnlyHint === true && tools.length === 26, String(tools.length));
 const callTool = async (args) => JSON.parse((await client.callTool({ name: 'ledger_export', arguments: args })).content[0].text);
 const m1 = await callTool({ format: 'json', max_rows: 3, since: '2026-11-01' });
 check('MCP: ledger_export pages (max_rows 3) and returns the head', m1.ok && m1.rows === 3 && m1.truncated && m1.next_from_seq === 4 && m1.head.hash === HEAD && m1.json.rows.length === 3, JSON.stringify(m1).slice(0, 300));

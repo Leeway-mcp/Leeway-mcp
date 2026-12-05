@@ -21,7 +21,7 @@
       "environmentVariables": [
         {
           "name": "LEEWAY_PROFILE",
-          "description": "Tools the agent sees: readonly (25 tools, nothing can sign; start here), payments (31: adds x402_pay, wallet and approval status, grants and propose_intent) or full (35, the default)",
+          "description": "Tools the agent sees: readonly (26 tools, nothing can sign; start here), payments (32: adds x402_pay, wallet and approval status, grants and propose_intent) or full (36, the default)",
           "isRequired": false,
           "format": "string",
           "isSecret": false

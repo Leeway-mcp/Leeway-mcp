@@ -1,6 +1,6 @@
 // On-chain limits (0.8): SpendPermission struct / EIP-712 / period math / call data / policy mapping,
 // configuration checks, owner signature verification, the permission store, reconciliation, flag-off
-// guarantees (25 tools, same outputs), and live read-only checks against Coinbase's SpendPermissionManager
+// guarantees (26 tools, same outputs), and live read-only checks against Coinbase's SpendPermissionManager
 // on Base Sepolia and Base (eth_call / eth_simulateV1 with state overrides: nothing is ever sent).
 // Offline by default (part of `npm test`). Run: node test/onchainLimits.js [--live]   (or LEEWAY_SP_LIVE=1)
 //
@@ -223,7 +223,7 @@ async function serverView(extra) {
   } finally { await c.close(); }
 }
 // tools registered with the flag off (the two on-chain limit tools come on top with the flag on)
-const BASE_TOOLS = 35;
+const BASE_TOOLS = 36;
 try {
   const unset = await serverView({ LEEWAY_ONCHAIN_LIMITS: undefined });
   const off = await serverView({ LEEWAY_ONCHAIN_LIMITS: 'off' });

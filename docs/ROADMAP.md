@@ -14,7 +14,7 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 
 | Area | State |
 |---|---|
-| Leeway MCP | 0.9.1 live on npm (`npx -y leeway-mcp`): Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`, 34 tools; previews of pluggable signers, team approvals and Leeway Verified; 0.8 on-chain limits as an opt-in, end-to-end run pending. The next release is being integrated on `next/1.0`: approval cards in MCP Apps hosts, the x402 Trust Index, ledger export, recipient screening, the Parity Guard demo, the Docker image workflow and a Claude Code plugin |
+| Leeway MCP | 0.9.1 live on npm (`npx -y leeway-mcp`): Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`, 34 tools; previews of pluggable signers, team approvals and Leeway Verified; 0.8 on-chain limits as an opt-in, end-to-end run pending. The next release is being integrated on `next/1.0`: approval cards in MCP Apps hosts, the x402 Trust Index, ledger export, recipient screening, the Parity Guard demo, the Docker image workflow, a Claude Code plugin, framework adapters, the team version and Leeway Verified out of preview, and an MPP preview |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
 | Leeway Guard | 0.3.2 in the code, rolling out to the Chrome and Firefox stores; the stores serve older versions until the update is approved |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot. No external audit yet |
@@ -167,6 +167,10 @@ Integrated and reviewed on the branch `next/1.0`; ships with the next npm releas
 | Parity Guard demo | `examples/demos/parity-guard/`: offline on recorded fixtures, run by `npm test` ([demos/PARITY_GUARD.md](demos/PARITY_GUARD.md)) | 🔨 in next release |
 | Docker image | `.github/workflows/docker-image.yml` publishes `ghcr.io/leeway-mcp/leeway-mcp` from the first `v*` tag | 🔨 in next release |
 | Claude Code plugin | [`claude-plugin/`](../claude-plugin/README.md): the MCP server read-only plus the "check before you pay", `/leeway-status` and `/leeway-policy` skills, from our own marketplace | 🔨 in next release |
+| Framework adapters | `leeway-mcp/adapters`: Vercel AI SDK, OpenAI Agents SDK, LangChain.js and Coinbase AgentKit run every spend through Leeway, a parked spend becomes the framework's own approval flow, and the Firewall answers carry `x-leeway-firewall` ([ADAPTERS.md](ADAPTERS.md)) | 🔨 in next release |
+| Team version | Out of preview: the roster anchored in the ledger and changed only by the team's quorum, votes signed on each approver's machine through the `/team` API, `team log verify` offline ([TEAM.md](TEAM.md)) | 🔨 in next release |
+| Leeway Verified 1.0 | Out of preview: per-payment attestations (`verified_attest`), issuer keys with rotation and revocation, the v1 spec with test vectors and the free verifier ([VERIFIED.md](VERIFIED.md)) | 🔨 in next release |
+| MPP preview | `LEEWAY_MPP=preview` (off by default): MPP `charge` challenges paid through the same gate as x402; pending a live run ([MPP.md](MPP.md), [E2E-MPP.md](E2E-MPP.md)) | 🔨 in next release (preview) |
 
 ### 0.8 · On-chain limits via Coinbase Spend Permissions: opt-in, end-to-end run pending 🔨
 
@@ -226,7 +230,7 @@ Token work (burns, Break Leeway, the treasury) has its own section: [$LEEWAY tok
 
 | Area | What | Status |
 |---|---|---|
-| Adapters | Leeway's checks inside the frameworks agents are built with: Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit | 🔨 in development |
+| Adapters | Leeway's checks inside the frameworks agents are built with: Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit (`leeway-mcp/adapters`, [ADAPTERS.md](ADAPTERS.md)) | 🔨 in next release |
 | Leeway Verified | Out of preview in 1.0: per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run. Not a certification | 🔨 in next release |
 | Team version | Out of preview: one policy for several agents and several owners, self-hosted first (multi-agent budgets shipped in 0.9; team approvals are a preview in 0.9). On main: the roster anchored in the ledger and changed only by the team's quorum, votes signed on each owner's machine, `team log` with offline signature checks, [TEAM.md](TEAM.md). Still a preview: grants and sessions for a distributed team | 🔨 in next release |
 | Pluggable signers | Out of preview once tested live against Privy, Turnkey and Safe | 🧭 preview in 0.9, live tests pending |
@@ -238,7 +242,7 @@ Budget sessions shipped for x402 in 0.7.5. Next on the payments side:
 | Area | What | Status |
 |---|---|---|
 | Docs in market language | A side-by-side of how budget sessions relate to sessions and mandates in other payment protocols | 🧭 |
-| More protocols | Stripe / Tempo MPP payments under the same policy as x402 | 🔨 in development |
+| More protocols | MPP (Machine Payments Protocol) `charge` payments under the same policy as x402, as a preview behind `LEEWAY_MPP=preview` ([MPP.md](MPP.md)); Tempo and Stripe methods stay refused until reviewed | 🔨 in next release (preview) |
 
 ### Robinhood stocks as a niche demo 🧭
 

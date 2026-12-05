@@ -37,7 +37,7 @@ const SIGNERS = ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowan
 /* ---------- profile filtering ---------- */
 console.log('— profiles');
 const full = await listed();
-check('default (no LEEWAY_PROFILE) is full: all 35 tools, unchanged for existing installs', full.length === 35 && same(full, ALL_TOOLS), `${full.length} tools`);
+check('default (no LEEWAY_PROFILE) is full: all 36 tools, unchanged for existing installs', full.length === 36 && same(full, ALL_TOOLS), `${full.length} tools`);
 check('the profile catalogue names every registered tool exactly once (no drift)', new Set(ALL_TOOLS).size === ALL_TOOLS.length && same(ALL_TOOLS, full));
 // every tool tools.js registers must be in the catalogue: a tool missing from ALL_TOOLS is silently hidden in
 // every profile (B-L7: list_sessions was registered but never visible)
@@ -55,12 +55,12 @@ const olOff = resolveTools({ LEEWAY_TOOLS: 'get_price,onchain_limits' });
 check('flag off: LEEWAY_TOOLS naming an on-chain limit tool fails closed, naming the flag', olOff.tools.length === 0 && /only with LEEWAY_ONCHAIN_LIMITS/.test(olOff.errors.join()), olOff.errors.join(' | '));
 check('flag on: LEEWAY_TOOLS accepts the on-chain limit tools', same(resolveTools({ ...OLENV, LEEWAY_TOOLS: 'onchain_limits,revoke_onchain_permission' }).tools, ONCHAIN_LIMIT_TOOLS));
 const ro = resolveTools({ LEEWAY_PROFILE: 'readonly' });
-check('readonly = the 21 read-only + 4 equity tools', ro.tools.length === 25 && same(ro.tools, [...READ_TOOLS, ...EQUITY_TOOLS]) && !ro.errors.length, `${ro.tools.length}`);
+check('readonly = the 22 read-only + 4 equity tools', ro.tools.length === 26 && same(ro.tools, [...READ_TOOLS, ...EQUITY_TOOLS]) && !ro.errors.length, `${ro.tools.length}`);
 check('readonly exposes no tool that can sign', !ro.tools.some((t) => SIGNERS.includes(t)));
 const pay = resolveTools({ LEEWAY_PROFILE: 'payments' });
 check('payments = readonly + x402_pay + wallet_info + approval / grant status + propose_intent', same(pay.tools, [...ro.tools, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', 'propose_intent']), `${pay.tools.length} tools`);
 check('payments can pay x402 but cannot send, swap or revoke', pay.tools.includes('x402_pay') && !['send_transaction', 'execute_swap', 'revoke_allowance'].some((t) => pay.tools.includes(t)));
-check('full = 35 tools', resolveTools({ LEEWAY_PROFILE: 'full' }).tools.length === 35);
+check('full = 36 tools', resolveTools({ LEEWAY_PROFILE: 'full' }).tools.length === 36);
 check('propose_intent only where payments are allowed; list_intents and intent_status read-only everywhere', !ro.tools.includes('propose_intent') && pay.tools.includes('propose_intent') && ['readonly', 'payments', 'full'].every((p) => PROFILES[p].includes('list_intents') && PROFILES[p].includes('intent_status')));
 // budget sessions: list_sessions is read-only and visible everywhere; a tool that could create or end a session
 // may only appear where payments are allowed
@@ -87,7 +87,7 @@ check('a tool outside the profile cannot be called (send_transaction under reado
 await c.close(); await roServer.close();
 const custom = resolveTools({ LEEWAY_TOOLS: 'get_price, scan_token simulate_tx', LEEWAY_PROFILE: 'full' });
 check('LEEWAY_TOOLS is an explicit list and replaces the profile', custom.profile === 'custom' && same(custom.tools, ['get_price', 'scan_token', 'simulate_tx']) && !custom.errors.length);
-check('an empty LEEWAY_TOOLS (MCP Bundle form) counts as unset', resolveTools({ LEEWAY_TOOLS: '  ', LEEWAY_PROFILE: 'readonly' }).tools.length === 25);
+check('an empty LEEWAY_TOOLS (MCP Bundle form) counts as unset', resolveTools({ LEEWAY_TOOLS: '  ', LEEWAY_PROFILE: 'readonly' }).tools.length === 26);
 
 /* ---------- fail closed ---------- */
 console.log('— invalid profiles and tool lists fail closed');
@@ -140,12 +140,12 @@ const e2e = async (env2) => {
   await cl.close();
   return n;
 };
-check('the server loads LEEWAY_PROFILE from the config file (25 tools)', await e2e({}) === 25);
-check('LEEWAY_PROFILE in the environment overrides the file (35 tools)', await e2e({ LEEWAY_PROFILE: 'full' }) === 35);
+check('the server loads LEEWAY_PROFILE from the config file (26 tools)', await e2e({}) === 26);
+check('LEEWAY_PROFILE in the environment overrides the file (36 tools)', await e2e({ LEEWAY_PROFILE: 'full' }) === 36);
 r = node([], { LEEWAY_CONFIG: evil });
 check('the server refuses to start with a bad config file', r.status === 1 && /NODE_OPTIONS is not allowed/.test(r.stderr));
 r = node(['doctor'], { LEEWAY_CONFIG: cfg, LEEWAY_PROFILE: 'payments' });
-check('doctor reports the active profile and the config file with overrides', /✓ tool profile\s+payments \(LEEWAY_PROFILE\) · 31 tools · can sign: x402_pay/.test(r.stdout) && r.stdout.includes(cfg) && /overridden by the environment: LEEWAY_PROFILE/.test(r.stdout), r.stdout.split('\n').filter((l) => /config file|tool profile/.test(l)).join(' | ').trim());
+check('doctor reports the active profile and the config file with overrides', /✓ tool profile\s+payments \(LEEWAY_PROFILE\) · 32 tools · can sign: x402_pay/.test(r.stdout) && r.stdout.includes(cfg) && /overridden by the environment: LEEWAY_PROFILE/.test(r.stdout), r.stdout.split('\n').filter((l) => /config file|tool profile/.test(l)).join(' | ').trim());
 
 /* ---------- wizard ---------- */
 console.log('— init wizard');
