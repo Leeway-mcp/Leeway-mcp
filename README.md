@@ -73,6 +73,22 @@ claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport st
 
 **Claude Desktop**: a one-click `leeway.mcpb` bundle (double-click to install, limits and Telegram in a settings form) is planned; no release has one attached yet. Use the `claude_desktop_config.json` block below with `"command": "npx", "args": ["-y", "leeway-mcp"]`.
 
+## Install as a Claude Code plugin
+
+_Unreleased (not tied to an npm release: the plugin starts the server from npm)._ It bundles the server with the same read-only settings as the one-click installs, plus a **check-before-you-pay** skill. In Claude Code:
+
+```
+/plugin marketplace add Leeway-mcp/Leeway-mcp
+/plugin install leeway@leeway-mcp
+```
+
+From a shell: `claude plugin marketplace add Leeway-mcp/Leeway-mcp`, then `claude plugin install leeway@leeway-mcp`. Add `--sparse .claude-plugin claude-plugin` to the first command to skip the rest of the repository.
+
+- **MCP server:** `npx -y leeway-mcp@latest` with `LEEWAY_PROFILE=readonly` and `LEEWAY_EXECUTION=off`, so no tool can sign
+- **Skill `check-before-you-pay`:** before Claude pays, swaps, approves or sends, it runs `check_address`, `scan_token`, `swap_quote` or `simulate_tx`, `policy_check` and `x402_quote`. It never asks for a private key, treats "needs approval" as final until you decide, and explains refusals
+- **`/leeway-status`** (budget, spending, ledger, radar alerts) and **`/leeway-policy [action]`** (the limits in force, plus an optional dry run)
+- No hooks and no pre-approved tools. Details: [`claude-plugin/README.md`](claude-plugin/README.md)
+
 ## Tool profiles
 
 _Since 0.7.5._ Every tool an agent can see costs context and is attack surface ([OWASP MCP Top 10](https://owasp.org/www-project-mcp-top-10/): excessive tool exposure). `LEEWAY_PROFILE` limits what the server lists; a hidden tool cannot be listed or called. **Start with `readonly`.**

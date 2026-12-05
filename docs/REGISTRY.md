@@ -1,23 +1,20 @@
 # Registry and one-click install: owner steps
 
-Everything below is prepared in the repo; nothing has been submitted. These are the steps only the owner can run.
+Everything below is prepared in the repo; nothing has been submitted. These are the steps only the owner can run. The 0.9.1 directory kit (Glama, PulseMCP, mcp.so, Smithery, awesome-mcp-servers, the Claude Code plugin) and the registry checklist are in [docs/distribution/README.md](distribution/README.md), with paste-ready texts in [docs/distribution/LISTINGS.md](distribution/LISTINGS.md).
 
 | Channel | What is ready | Owner action |
 |---|---|---|
 | Cursor | Deeplink button on the site, `https://cursor.com/install-mcp` link in the README | none |
 | VS Code / Insiders | `vscode:` / `vscode-insiders:` links on the site, `vscode.dev/redirect` links in the README | none |
-| Claude Code | `claude mcp add leeway -- npx -y leeway-mcp` | none |
-| Claude Desktop | `server/mcpb/manifest.json`, `server/scripts/build-mcpb.mjs`, `mcpb` job in `.github/workflows/npm-publish.yml` | cut the next server release, then switch the site button on (section 3) |
-| Official MCP Registry | `server/server.json` (validated against the `2025-12-11` schema) | section 1 |
-| Smithery | the `.mcpb` from the release | section 2 |
+| Claude Code (MCP) | `claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp` | none |
+| Claude Code (plugin) | `claude-plugin/` and the repo-root `.claude-plugin/marketplace.json` ([design notes](design/claude-plugin.md)) | merge to `main`; nothing to submit |
+| Claude Desktop | `server/mcpb/manifest.json`, `server/scripts/build-mcpb.mjs`, `mcpb` job in `.github/workflows/npm-publish.yml` | attach the bundle to a server release, then switch the site button on (section 3) |
+| Official MCP Registry | `server/server.json` (validated against the `2025-12-11` schema); npm 0.9.1 carries the matching `mcpName` | section 1 |
+| Smithery | nothing: no submission path since 2026-10-31 | section 2 |
 
 ## 0. Release first
 
-The MCP Registry checks that the npm package it points at exists and carries the same `mcpName`. `server/server.json` says `0.7.1`, but npm's latest is `0.7.0`, so the registry would reject a publish today.
-
-1. Publish a GitHub Release with tag `v0.7.1` (not a `guard-v*` tag).
-2. `npm-publish.yml` tests, publishes `leeway-mcp@0.7.1` to npm with provenance, attaches the SBOM, and then the new `mcpb` job attaches `leeway-0.7.1.mcpb` and `leeway.mcpb` to the same release.
-3. Check: `npm view leeway-mcp@0.7.1 mcpName` prints `io.github.Leeway-mcp/leeway-mcp`.
+The MCP Registry checks that the npm package it points at exists and carries the same `mcpName`. Done for 0.9.1: `npm view leeway-mcp@0.9.1 mcpName` prints `io.github.Leeway-mcp/leeway-mcp` (checked 2026-12-05), and `server/server.json` says `0.9.1`.
 
 ## 1. Official MCP Registry (`registry.modelcontextprotocol.io`)
 
@@ -59,24 +56,16 @@ If issue #1468 is fixed by the time you run this, `mcp-publisher login github` (
 **Verify:**
 
 ```bash
-curl "https://registry.modelcontextprotocol.io/v0/servers?search=io.github.Leeway-mcp/leeway-mcp"
+curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Leeway-mcp/leeway-mcp"
 ```
 
-**Every later release:** bump `version` and `packages[0].version` in `server/server.json` together with `server/package.json` (the publish workflow already refuses a tag that does not match all three), release, then `mcp-publisher publish` again.
+**Every later release:** bump `version` and `packages[0].version` in `server/server.json` together with `server/package.json` (the publish workflow already refuses a tag that does not match all three) and `claude-plugin/.claude-plugin/plugin.json` (`test/claude-plugin.js` refuses a mismatch). Release, then run `mcp-publisher publish` again.
 
-What changed in `server.json` for this: added `title` ("Leeway"), `websiteUrl` and the `LEEWAY_EXECUTION` variable. It validates against `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json` (the current released schema); the description is 92 characters, under the 100-character limit.
+`server.json` validates against `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`, still the schema the registry quickstart uses on 2026-12-05. Its description is 92 characters (limit 100), and its title is now "Leeway: spending guardrails for AI agents". The full 0.9.1 checklist is in [docs/distribution/README.md § 1](distribution/README.md#1-official-mcp-registry).
 
 ## 2. Smithery
 
-Smithery (now part of Arcade) lists local stdio servers as MCP Bundles. **No `smithery.yaml` is needed**, so none was added. The `smithery mcp publish <bundle.mcpb>` command comes from the `@smithery/cli` README (4.11.1).
-
-```bash
-npx -y @smithery/cli@4.11.1 auth login
-npx -y @smithery/cli@4.11.1 namespace list          # pick or create your namespace
-npx -y @smithery/cli@4.11.1 mcp publish ./leeway-0.7.1.mcpb -n <namespace>/leeway
-```
-
-Use the `.mcpb` attached to the `v0.7.1` release, or build it locally with `node server/scripts/build-mcpb.mjs` (writes `server/dist/leeway-0.7.1.mcpb`).
+Smithery is part of Arcade.dev. Its accounts, API, CLI and SDKs shut down on 2026-10-31, so the `smithery mcp publish` steps that were here no longer work. smithery.ai stays online as a curated public directory (https://smithery.ai/future). For an optional email, see [docs/distribution/LISTINGS.md § 5](distribution/LISTINGS.md#5-smithery-smitheryai).
 
 ## 3. Claude Desktop button on the site
 

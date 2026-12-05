@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "leeway": {
+      "command": "npx",
+      "args": ["-y", "leeway-mcp@latest"],
+      "env": {
+        "LEEWAY_PROFILE": "readonly",
+        "LEEWAY_EXECUTION": "off",
+        "LEEWAY_DAILY_LIMIT_USD": "50",
+        "LEEWAY_PER_TX_LIMIT_USD": "25"
+      }
+    }
+  }
+}
