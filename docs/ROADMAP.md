@@ -148,7 +148,7 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | Spend radar | Deterministic alerts when spending looks unusual, a daily digest, an optional tighten-only pause. Computed locally, no telemetry ([RADAR.md](RADAR.md)) | ✅ |
 | Slack, Discord, email | Approval requests with the same content as the Telegram card and single-use decision links; with an owner key, approving still needs the owner's passphrase ([APPROVAL_CHANNELS.md](APPROVAL_CHANNELS.md)) | ✅ |
 | x402 v2 | The `upto` scheme, always charged at its maximum, and Circle USDC on more networks | ✅ |
-| Process isolation | Docker and systemd setups that run the server as a separate user (threat model L2). The Docker image is not published yet: build it from the repository ([ISOLATION.md](ISOLATION.md)) | ✅ setups · 🔨 image |
+| Process isolation | Docker and systemd setups that run the server as a separate user (threat model L2). The image publishes to GHCR from the first `v*` tag (`.github/workflows/docker-image.yml`); until then build it from the repository ([ISOLATION.md](ISOLATION.md)) | ✅ setups · 🔨 image: workflow ready, first tag pending |
 | Pluggable signers | Privy, Turnkey, Safe AllowanceModule and Safe proposals behind Leeway's gate. Off by default, not yet live-tested against the providers ([SIGNERS.md](SIGNERS.md)) | 🔨 preview |
 | Team approvals | M of N approvers with signed votes, recorded in the ledger: the first piece of the 1.0 team version ([TEAM_APPROVALS.md](TEAM_APPROVALS.md)) | 🔨 preview |
 | Leeway Verified | An owner-signed statement of the agent's spending policy, with an open spec and verifier; a draft format, not a certification ([VERIFIED.md](VERIFIED.md)) | 🔨 preview |
@@ -186,7 +186,7 @@ The owner should approve from the app they already have open, with the same simu
 |---|---|---|
 | Telegram | Approval card with simulation summary and buttons | ✅ |
 | Slack, Discord, email | Same content as the Telegram card, plus one-time signed decision links; with an owner key, approving still needs the owner's passphrase | ✅ (0.9) |
-| Process isolation | Docker and systemd setups that run the server as a separate user, so a coding agent with a shell cannot touch its files (threat model L2) | ✅ setups (0.9) · 🔨 image not published |
+| Process isolation | Docker and systemd setups that run the server as a separate user, so a coding agent with a shell cannot touch its files (threat model L2) | ✅ setups (0.9) · 🔨 image: workflow ready, first tag pending |
 
 ### Measurement 🔨
 
@@ -230,10 +230,10 @@ Budget sessions shipped for x402 in 0.7.5. Next on the payments side:
 
 The stock-token support was built in 0.7.3 and is on npm since 0.7.4. We present it as protection against overpaying (Parity Guard), not as "an agent that trades stocks": stock tokens are not available to US residents, and their legal status varies by country.
 
-| Area | What |
-|---|---|
-| Demo | A short, reproducible demo of Parity Guard refusing a tokenized-stock buy above the band and failing closed on a stale feed |
-| Registry upkeep | `npm run robinhood-stocks` keeps the token list checked against the issuer's on-chain factory |
+| Area | What | Status |
+|---|---|---|
+| Demo | A short, reproducible demo of Parity Guard refusing a tokenized-stock buy above the band and failing closed on a stale feed: [demos/PARITY_GUARD.md](demos/PARITY_GUARD.md), offline on recorded fixtures, run by `npm test` | ✅ |
+| Registry upkeep | `npm run robinhood-stocks` keeps the token list checked against the issuer's on-chain factory. Last run 2026-12-05: the five registry entries verify; 27 more eligible tokens were proposed and await a human review before any is added | ✅ |
 
 ## After 🧭
 

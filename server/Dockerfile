@@ -33,7 +33,7 @@ RUN mkdir -p /out/data && chmod 0700 /out/data
 
 # ---- runtime ----
 FROM node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
-ARG VERSION=0.7.5
+ARG VERSION=0.9.1
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="leeway-mcp" \
       org.opencontainers.image.description="Policy-guarded wallet MCP server for AI agents: risk scans, guarded swaps, pre-sign simulation, x402 payments and human approvals." \

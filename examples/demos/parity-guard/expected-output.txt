@@ -1,0 +1,45 @@
+Leeway Parity Guard demo · OFFLINE · nothing is built, signed or sent
+Source: recorded fixtures (feed at block 130864989, 2026-12-05T16:41:48Z; quotes 2026-12-05T16:41:50Z)
+Token:  RHAAPL (Apple • Robinhood Token) on Robinhood Chain, contract 0xaF3D76f1834A1d425780943C99Ea8A608f8a93f9
+Feed:   Chainlink "Robinhood AAPL / USD" 0x6B22A786bAa607d76728168703a39Ea9C99f2cD0, 8 decimals, heartbeat 24 h
+Buy:    KyberSwap quote 0.01 WETH -> 0.037333 RHAAPL ($12.95 in, $12.48 out at the aggregator's prices, router 0x6131…37b5, via kipseli-prop + ramses-v3)
+Guard:  band ±0.5 %, per-trade cap $100, position cap $500, regular hours only, feed max age = heartbeat (defaults)
+Parity: feed / (reference × uiMultiplier) − 1; a Robinhood token with no usable price is denied, never sent to a human
+
+1. Buy inside the band
+   clock      2026-12-04 15:30 ET (Fri) · US market regular
+   feed       345.44233483 USD per token, updated 26 min ago, uiMultiplier 1.001090617 shares per token
+   reference  AAPL $345.87 (Yahoo Finance)
+   fair token price $346.2472 = $345.87 × 1.001090617 · parity -0.232 %
+   PASS market_hours US market is open
+   PASS parity       -0.232% vs AAPL, within ±0.5%
+   PASS trade_cap    $12.95 ≤ per-trade cap $100
+   PASS position_cap AAPL position after trade $12.95 (held $0) vs cap $500
+   PASS leverage     RHAAPL is an unleveraged tokenized share (Robinhood; one token = uiMultiplier 1.001091 shares); leveraged products are not on the registry
+   => allow: execute_swap would go on to simulation, the spending policy and the owner's approval. This demo stops here.
+
+2. Buy above the band: the share gapped down, the token did not follow yet
+   clock      2026-12-04 15:30 ET (Fri) · US market regular
+   feed       345.44233483 USD per token, updated 26 min ago, uiMultiplier 1.001090617 shares per token
+   reference  AAPL $335.00 (synthetic: recorded quote minus 3.14 %, SYNTHETIC what-if, not a market quote)
+   fair token price $335.3654 = $335.00 × 1.001090617 · parity +3.005 %
+   PASS market_hours US market is open
+   FAIL parity       RHAAPL trades 3.005% above AAPL (band 0.5%): paying more than the real share
+   PASS trade_cap    $12.95 ≤ per-trade cap $100
+   PASS position_cap AAPL position after trade $12.95 (held $0) vs cap $500
+   PASS leverage     RHAAPL is an unleveraged tokenized share (Robinhood; one token = uiMultiplier 1.001091 shares); leveraged products are not on the registry
+   => deny: execute_swap returns { status: "blocked", reason: "equity guardrails" } and records policy_denied with: RHAAPL trades 3.005% above AAPL (band 0.5%): paying more than the real share
+
+3. Stale feed: the same round read again after the 24 h heartbeat
+   clock      2026-12-07 10:00 ET (Mon) · US market regular
+   feed       last round 345.44233483 USD per token, updated 66 h 56 min ago -> NO_PRICE
+   reference  AAPL $345.87 (Yahoo Finance)
+   PASS market_hours US market is open
+   FAIL parity       RHAAPL (Robinhood Chain): NO_PRICE: feed is stale: updated 240984s ago, max 86400s (heartbeat 86400s); fails closed, no price means no trade
+   PASS trade_cap    $12.95 ≤ per-trade cap $100
+   PASS position_cap AAPL position after trade $12.95 (held $0) vs cap $500
+   PASS leverage     RHAAPL is an unleveraged tokenized share (Robinhood; one token = uiMultiplier ? shares); leveraged products are not on the registry
+   => deny: execute_swap returns { status: "blocked", reason: "equity guardrails" } and records policy_denied with: RHAAPL (Robinhood Chain): NO_PRICE: feed is stale: updated 240984s ago, max 86400s (heartbeat 86400s); fails closed, no price means no trade
+
+Summary: 1 buy allowed (read-only guard: no transaction built), 2 of 2 refused by Parity Guard.
+No transaction was built, signed or sent. Buying on Robinhood Chain also needs LEEWAY_EXECUTION_CHAINS=robinhood and passes the normal spending policy and approvals.
