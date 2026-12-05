@@ -26,7 +26,7 @@ Fixes on top of 0.9.0 (red team I and the hands-on review of the 0.9 candidate);
 - Dashboard: an intent mandates card; the radar card says "radar off" or "no channel" when that is the case
 - The npm package ships `examples/policies` (copied at pack time)
 - Docker: the firewall container reads its own minimal `firewall.env` (`firewall.env.example`), not `leeway.env`
-- Tests: `test/redteam-09i.js`, 93 checks in 19 sections, in `npm test`
+- Tests: `test/redteam-09i.js`, 94 checks in 19 sections, in `npm test`
 
 #### Upgrade notes
 - A webhook, Slack or Discord URL on plain http or a private address was never delivered to. It is now reported at start (`warning: approval channel refused`) and no longer listed as a channel: use an https URL on a public host, or set `LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on` for a receiver on this machine

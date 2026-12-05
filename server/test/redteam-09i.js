@@ -290,6 +290,11 @@ const SECTIONS = {
       check('eth_signTransaction with gas 3,000,000 at 1000 gwei (3 ETH of fee) is refused too, nothing forwarded', !g.result && g.error && !seen.some((x) => x.method === 'eth_signTransaction'), JSON.stringify(g).slice(0, 160));
       const d = await post({ jsonrpc: '2.0', id: 4, method: 'eth_sendTransaction', params: [{ from: SENDER, to: BAD, value: '0x1' }] });
       check('P2-1: a denied transaction answers with the policy reason (denylist) in the JSON-RPC error', d.error && /denylist/.test(d.error.message), d.error?.message);
+      const deadline = Math.floor(Date.UTC(2026, 11, 31, 12) / 1000);
+      const permit = { types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], Permit: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, primaryType: 'Permit', domain: { name: 'USDC', version: '2', chainId: 84532, verifyingContract: USDC }, message: { owner: SENDER, spender: PAYEE, value: (2n ** 256n - 1n).toString(), nonce: '0', deadline: String(deadline) } };
+      const pr = await post({ jsonrpc: '2.0', id: 6, method: 'eth_signTypedData_v4', params: [SENDER, permit] });
+      const stored = (() => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'approvals.json'), 'utf8')).items; } catch { return []; } })().find((x) => x.id === pr.error?.data?.approval_id);
+      check('P2-2: a parked permit keeps its detail lines: "unlimited" and the signature deadline', pr.error?.code === -32040 && (stored?.details?.approvals ?? []).some((x) => /^unlimited /.test(x) && /signature valid until 2026-12-31 12:00 UTC/.test(x)), JSON.stringify(stored?.details ?? pr).slice(0, 200));
       const s = await post({ jsonrpc: '2.0', id: 5, method: 'eth_sign', params: [SENDER, '0x' + '11'.repeat(32)] });
       await new Promise((ok) => setTimeout(ok, 200));
       const denials = linesOf(dir).filter((e) => e.kind === 'policy_denied');

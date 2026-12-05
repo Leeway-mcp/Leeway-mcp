@@ -171,10 +171,11 @@ export function classifyTypedData(typed, chainId) {
   if (Array.isArray(typed)) return { ...out, primaryType: 'legacy eth_signTypedData (v1)' };
   if (vc === PERMIT2 || domain.name === 'Permit2') {
     out.kind = 'permit2';
+    // until: the allowance's own expiry (Permit2 details.expiration), else the signature deadline (sigDeadline / deadline)
     const g = (d, extra = {}) => out.grants.push({ standard: `Permit2 ${pt}`, token: addrOf(d?.token), spender: addrOf(m.spender), amount: big(d?.amount), ...extra });
-    if (pt === 'PermitSingle') g(m.details);
-    else if (pt === 'PermitBatch' && Array.isArray(m.details)) m.details.forEach((d) => g(d));
-    else if (/^Permit(Batch)?(Witness)?TransferFrom$/.test(pt)) (Array.isArray(m.permitted) ? m.permitted : [m.permitted]).forEach((d) => g(d, { transfer: true }));
+    if (pt === 'PermitSingle') g(m.details, { until: big(m.details?.expiration), sigDeadline: big(m.sigDeadline) });
+    else if (pt === 'PermitBatch' && Array.isArray(m.details)) m.details.forEach((d) => g(d, { until: big(d?.expiration), sigDeadline: big(m.sigDeadline) }));
+    else if (/^Permit(Batch)?(Witness)?TransferFrom$/.test(pt)) (Array.isArray(m.permitted) ? m.permitted : [m.permitted]).forEach((d) => g(d, { transfer: true, sigDeadline: big(m.deadline) }));
     if (!out.grants.length) out.grants.push({ standard: `Permit2 ${pt || '(no primaryType)'}`, token: null, spender: addrOf(m.spender), amount: null, malformed: true });
     return out;
   }
@@ -184,7 +185,8 @@ export function classifyTypedData(typed, chainId) {
     // is read differently by different signers ("false" is truthy to some), so it is refused (`invalid`)
     if ('allowed' in m && typeof m.allowed !== 'boolean') out.invalid = 'DAI-style permit: "allowed" must be a JSON boolean (true or false)';
     const amount = 'value' in m ? big(m.value) : 'allowed' in m ? (m.allowed === true ? 2n ** 256n - 1n : m.allowed === false ? 0n : null) : null;
-    out.grants.push({ standard: 'value' in m ? 'EIP-2612 Permit' : 'DAI Permit', token: vc, spender: addrOf(m.spender), amount });
+    // DAI: expiry 0 never expires; EIP-2612: the signature deadline
+    out.grants.push({ standard: 'value' in m ? 'EIP-2612 Permit' : 'DAI Permit', token: vc, spender: addrOf(m.spender), amount, ...('value' in m ? { sigDeadline: big(m.deadline) } : { until: big(m.expiry) }) });
     return out;
   }
   if ((ORDER_APPS.test(String(domain.name ?? '')) || SEAPORT.has(vc)) && /order/i.test(pt)) {
@@ -420,7 +422,10 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         counterparty = c.grants.find((g) => g.spender)?.spender ?? '';
         // every permit needs a human, whatever its amount (0 too: what a signed permit is later used for is not judged here)
         forced.push(`signature grants a token allowance (${[...new Set(c.grants.map((g) => g.standard))].join(', ')}): the spender could move funds later; a human decides`);
-        details = { approvals: c.grants.map((g) => `${g.amount == null ? 'unknown amount of' : g.amount >= 2n ** 159n ? 'unlimited' : g.amount.toString()} ${g.token ?? '?'} → ${g.spender ?? '?'}${g.transfer ? ' (one transfer)' : ''}`) };
+        // the approval message shows the amount ("unlimited" for a maximal one) and how long the right or the signature lasts
+        const when = (t) => (t == null ? null : t === 0n ? 'no expiry' : t < 10n ** 11n ? new Date(Number(t) * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : null);
+        const lasts = (g) => { const u = when(g.until), d = when(g.sigDeadline); return u ? ` (allowance until ${u})` : d ? ` (signature valid until ${d})` : ''; };
+        details = { approvals: c.grants.map((g) => `${g.amount == null ? 'unknown amount of' : g.amount >= 2n ** 159n ? 'unlimited' : g.amount.toString()} ${g.token ?? '?'} → ${g.spender ?? '?'}${g.transfer ? ' (one transfer)' : ''}${lasts(g)}`) };
         summary = `sign ${label}: allowance to ${counterparty ? short(counterparty) : 'an unknown spender'}`;
         const tokens = c.grants.map((g) => g.token).filter(Boolean);
         action = { type: 'permit', chain: actChain, assets: [...tokens, ...tokens.map((t) => SYMBOLS.get(`${actChain}:${t}`)).filter(Boolean)], ...(c.verifyingContract && { contract: c.verifyingContract }) };
