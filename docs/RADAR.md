@@ -7,7 +7,7 @@ hash-chained ledger for that and pings you.
 
 - **Analytics**: what the agent did, by day, counterparty, chain, tool, asset and hour.
 - **Anomaly alerts**: eight deterministic rules, each with a threshold you can set and the ledger entries that triggered it.
-- **Delivery**: your Telegram chat and the approval webhook, deduplicated and rate-limited, plus an optional daily digest.
+- **Delivery**: every owner channel that is configured: Telegram, Slack, Discord, email and the approval webhook, deduplicated and rate-limited, plus an optional daily digest.
 - **Never blocks by default.** Only rules you list in `LEEWAY_RADAR_PAUSE_ON` change anything, and only towards asking you.
 
 Radar runs inside the server process (`leeway-mcp` over stdio, or `leeway-mcp http`). It is on by default
@@ -21,7 +21,7 @@ first bad entry, `leeway-mcp radar` prints `LEDGER FAILS VERIFICATION` and exits
 instead of charts, and the owner gets one high-severity `ledger_unverified` alert. A ledger that went backwards
 (truncated or rebuilt, see the head marker in `doctor`) still verifies; radar computes its numbers and shows a warning.
 
-### What the ledger records for radar (0.7.5)
+### What the ledger records for radar (0.9)
 
 Spends carry optional metadata, each field checked against a strict shape when written (anything else is dropped or
 becomes `other`):
@@ -47,7 +47,7 @@ Three new entry kinds carry no `valueUsd` (their amount is `usd`), so they never
 per kind per minute is written, carrying `dropped` (the events of that kind not written since the last one), and a
 count left over is flushed a minute later as an entry with `aggregate: true`. Radar counts an entry as 1 + `dropped`
 (an aggregate as `dropped` alone), so `denial_burst` still sees every denial, and the ledger grows by a bounded amount.
-Entries written before 0.7.5 have no metadata: radar derives the tool and chain from their memo where it can, and shows
+Entries written before 0.9 have no metadata: radar derives the tool and chain from their memo where it can, and shows
 `unknown` otherwise.
 
 ## Analytics
@@ -85,6 +85,7 @@ severity, the threshold it crossed and the ledger seq numbers of its evidence. B
 | `x402_price_change` | the same paid URL (same `urlKey`) at a price that differs from the last one by pct% or more | `LEEWAY_RADAR_PRICE_CHANGE_PCT` (10) | warn |
 | `approvals_expired` | N approval requests in the window ran out without being used (never decided, or approved and not used by its use-by time) | `LEEWAY_RADAR_EXPIRED_APPROVALS` (3) | info |
 | `ledger_unverified` | the ledger fails verification (no other rule runs) | none | high |
+| `link_guessing` | 5 wrong passphrases or codes on decision links within an hour (ledger `link_auth_failed`): someone who can open the links is guessing. After 10 in an hour, link approvals lock for 15 minutes | none | high |
 
 "Actions" are spends, parked requests and policy denials: what the agent started, not owner decisions.
 
@@ -93,8 +94,9 @@ each, whether it was delivered, plus the thresholds in force and any pause. It c
 
 ## Delivery
 
-Alerts go to the owner's Telegram chat (`LEEWAY_TELEGRAM_BOT_TOKEN` + `LEEWAY_TELEGRAM_CHAT_ID`, a message without
-buttons) and to the approval webhook (`LEEWAY_APPROVAL_WEBHOOK`, body `{"type": "radar_alert", "alert": {...}}`, signed
+Alerts go to every owner channel that is configured: the owner's Telegram chat (`LEEWAY_TELEGRAM_BOT_TOKEN` +
+`LEEWAY_TELEGRAM_CHAT_ID`, a message without buttons), Slack, Discord and email (the same escaped text as approval
+messages, see [APPROVAL_CHANNELS.md](APPROVAL_CHANNELS.md)), and the approval webhook (`LEEWAY_APPROVAL_WEBHOOK`, body `{"type": "radar_alert", "alert": {...}}`, signed
 with `X-Leeway-Signature` like approval requests when `LEEWAY_APPROVAL_WEBHOOK_SECRET` is set). Receivers should switch
 on `type`. Example:
 
@@ -109,7 +111,7 @@ Nothing was blocked: radar only reports.
   for a day) is sent again only with newer evidence and after `LEEWAY_RADAR_DEDUP_MIN` (60).
 - **Order.** Alerts go out highest severity first (`high`, then `warn`, then `info`).
 - **Rate limit.** At most `LEEWAY_RADAR_MAX_ALERTS_PER_HOUR` (10, up to 120) per hour. `ledger_unverified`,
-  `denial_burst` and `spend_spike` are never held back. Any other alert above the limit is queued (not marked as sent)
+  `denial_burst`, `spend_spike` and `link_guessing` are never held back. Any other alert above the limit is queued (not marked as sent)
   and delivered on a later pass, in the same order, as the limit allows; each message says how many are still queued.
   The queue is kept in `radar.json`. Queued alerts are visible in `radar_alerts`, the CLI and the dashboard meanwhile.
 - **When it runs.** After every ledger entry the server writes (coalesced) and every minute.
@@ -165,8 +167,9 @@ In an untrusted `~/.leeway-mcp/config.env` (see the README) radar settings only 
 - `LEEWAY_RADAR` can only be turned on; `LEEWAY_RADAR_DIGEST_UTC_HOUR` is used when the environment leaves it unset.
 
 An invalid radar setting (a number out of range, an unknown rule name, a malformed hour) stops the server with a message
-naming it, like every other setting. `doctor` reports whether radar is on, where alerts go, the pause rules and any
-pause in force.
+naming it, like every other setting. `doctor` reports whether radar is on, the channels alerts really go to (a
+webhook, Slack or Discord URL the sender refuses, such as plain http or a private address, is listed as refused, not as
+a channel), the pause rules and any pause in force.
 
 ## Limits of the radar
 

@@ -75,6 +75,7 @@ Use [`deploy/docker/docker-compose.yml`](../deploy/docker/docker-compose.yml) (D
 cd deploy/docker
 cp leeway.env.example leeway.env && chmod 600 leeway.env   # owner config: tokens, limits, owner public key, channels
 cp agent.env.example agent.env && chmod 600 agent.env      # the agent's token, nothing else
+cp firewall.env.example firewall.env && chmod 600 firewall.env   # only with the firewall profile: its limits, upstream, client tokens
 openssl rand -hex 24                                       # paste as LEEWAY_HTTP_TOKEN (both files)
 openssl rand -hex 24                                       # paste as LEEWAY_ADMIN_TOKEN (leeway.env only)
 docker compose build
@@ -93,6 +94,7 @@ What the compose file does:
 | named volume `leeway-data:/data` | The only persistent state, shared by the server, the firewall and the owner CLI |
 | `ports: 127.0.0.1:3333:3333` (and `127.0.0.1:8545:8545` for the firewall) | MCP, the dashboard, the admin endpoint, `/decide` and the firewall are reachable from this host only. Put a TLS proxy in front before exposing anything |
 | `env_file: leeway.env` (mode 600) | Limits, owner token, channel credentials and owner public key, outside the image and outside the agent |
+| `env_file: firewall.env` (mode 600, firewall profile) | The firewall container reads only its own minimal file: limits (keep them equal to `leeway.env`), the upstream, client tokens and the approval channel. No admin, agent or signer secret reaches it |
 | network `agent-net` (`internal: true`) | An agent container on this network reaches `http://leeway:3333/mcp` (and `http://firewall:8545`) and nothing else |
 | network `egress` | Leeway's own outbound access: RPCs, price and risk APIs, Telegram, Slack, Discord, SMTP |
 

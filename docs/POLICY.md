@@ -107,7 +107,7 @@ that type has but that is missing (assets of a transfer, revoke, swap, x402 paym
 anything but a `signature`; the contract and method of a contract call or revoke; the slippage of a swap). So a
 restricting rule never stops applying because the caller knew less. An `allow` rule (with or without a budget) still
 matches only on known fields. `policy test` cases follow the same rule, so give `chain` and `at` in fixtures that
-should not hit chain or time rules; `policy replay` keeps matching ledger entries written before 0.7.5 (no action
+should not hit chain or time rules; `policy replay` keeps matching ledger entries written before 0.9 (no action
 context) strictly. Execution always fills in everything it knows: `send_transaction` and `revoke_allowance` from the simulation,
 swaps from the quote (type, chain, both tokens, slippage, router), x402 payments from the payment option (chain,
 USDC).
@@ -128,8 +128,12 @@ action to today's (UTC) spends that match the same rule, read from the hash-chai
 Above either, the rule's effect becomes the stricter of its `effect` and `over`. A rule without conditions and with a
 budget lowers the overall budget.
 
-When ledger history lacks a field a rule tests (entries written before 0.7.5 carry no action context), the entry is
+When ledger history lacks a field a rule tests (entries written before 0.9 carry no action context), the entry is
 counted towards the rule's daily budget anyway: unknown history counts more, never less.
+
+With `LEEWAY_SIGNER=safe-allowance` the rules see the transfer the agent asked for (action `transfer`, the token contract
+and the transfer method, or a native transfer, and its recipient), not the AllowanceModule call that carries it. For a
+plain ERC-20 `transfer` / `transferFrom` of a curated or known token, the counterparty is the recipient.
 
 ## What a decision shows
 
@@ -137,7 +141,8 @@ Every policy decision (`policy_check`, `simulate_tx`, `swap_quote`, `x402_quote`
 tools) carries:
 
 - `action`: the context the rules saw (`type`, `chain`, `assets`, `contract`, `method`, `slippageBps`);
-- `policy_file`: the file's `sha256` and the rules that `matched`;
+- `policy_file`: the file's `sha256` and the rules that `matched` (with `trace: true`, a rule that matched only because
+  the action did not state a field it tests says so: `matched: <field> unknown (fail closed)`);
 - one reason per rule that parked or refused the action, which becomes the reason in the approval request (Telegram,
   CLI, webhook) the owner sees.
 
@@ -147,7 +152,7 @@ hex characters of the file's sha256), inside the entry's hash. `spending_report`
 ### `policy_explain` (MCP, read-only)
 
 Give it a proposed action (`action`, `value_usd`, and whatever else you know: `chain`, `counterparty` or `url`,
-`asset`, `contract`, `method`, `slippage_bps`, `parties`) and it returns the decision, the decision the environment
+`asset` (one string or a list), `contract`, `method`, `slippage_bps`, `parties`) and it returns the decision, the decision the environment
 alone would reach, and `rule_trace`: every rule, whether it matched, the first condition that did not, and per-rule
 budget use today. It does not check reputation, simulate, sign or record anything, and does not consider budget
 sessions (`x402_quote` does). It is in every profile, `readonly` included.
@@ -197,13 +202,15 @@ many spends the file would have allowed, parked and refused, the USD involved, a
 changed entries. When `--policy` names a different file than the one in force, it also says how many decisions would
 be stricter or looser than under the current file. It reports whether the ledger's hash chain verifies.
 
-Replay only reads the ledger file: no lock, no cache, no import, no write. Entries written before 0.7.5 have no
+Replay only reads the ledger file: no lock, no cache, no import, no write. Entries written before 0.9 have no
 action context: their type and chain are read from the memo where it says (`swap … on base`, `x402 …`), and a
 condition on asset, contract, method or slippage does not match them; the summary counts them.
 
 ## Examples
 
-[`examples/policies/`](../examples/policies/) has four files, each with fixture cases in `examples/policies/tests/`:
+[`examples/policies/`](../examples/policies/) has four files, each with fixture cases in `examples/policies/tests/`. The
+npm package ships them too (`node_modules/leeway-mcp/examples/policies/`, or run the commands below from a clone of the
+repository):
 
 | File | For |
 |---|---|

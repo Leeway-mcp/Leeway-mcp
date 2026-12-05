@@ -67,6 +67,7 @@ field it cannot explain); unknown members inside sections are allowed.
 | `subject.mode` | yes | `single-agent` or `multi-agent` |
 | `subject.wallet_commitments` | no | Salted SHA-256 commitments to the agent's paying addresses (section 5.2) |
 | `subject.wallets` | no | The addresses themselves, only when the owner disclosed `wallet` |
+| `subject.shared_wallet` | no | `true` in multi-agent mode: every agent of the server pays through its one signer, so the wallet commitments of every agent's statement open with the same addresses. A wallet binding (step 8) then shows the payment came from this server, not from this agent (section 9, V4) |
 | `limits.currency` | yes | `"USD"` |
 | `limits.per_tx_usd` | yes | Above this, a single spend needs a human |
 | `limits.daily_usd` | yes | Total per UTC day; beyond the remaining budget a spend needs a human |
@@ -77,8 +78,9 @@ field it cannot explain); unknown members inside sections are allowed.
 | `approval.mode` | yes | `above-micro-allowance` (every spend above the micro-allowance needs the owner: `LEEWAY_REQUIRE_APPROVAL`, the default) or `above-per-tx-limit` |
 | `approval.required_above_usd` | yes | The threshold the mode implies |
 | `approval.denied_above_usd` | yes | Equal to the hard cap |
-| `approval.owner_signature_required` | yes | Approvals, grants, sessions and mandates must carry the owner's signature (always `true` here: issuing needs the owner key) |
-| `approval.channels` | yes | `owner-key-cli`, and `telegram` when an owner chat is configured |
+| `approval.owner_signature_required` | yes | `true`: approvals, grants, sessions and mandates must carry the owner's signature. `false` in team mode, where approvals are approver votes up to a quorum (`approval.team`) and the owner key signs the approver registry, not decisions |
+| `approval.channels` | yes | Single owner: `owner-key-cli`, and `telegram` when an owner chat is configured. Team mode: `approver-key-cli`, `telegram` when Telegram presses of registered approvers count, and `decision-links-deny-only` |
+| `approval.team` | no | Team mode only: `{ quorum, approvers_active, deny_veto, telegram_votes, via_key_rules, decision_links }`: the quorum rules (`default=2`, `over:100=3 via:key`, ...), the number of active approvers, whether one approver's deny denies the request, whether Telegram presses count as votes, the rules that count only key-signed votes, and `"deny-only"` (a decision link never approves) |
 | `approval.velocity_exceeded` | no | `"needs-approval"` |
 | `approval.pre_approvals` | no | Owner pre-approvals active at issue: `grants`, `sessions`, `mandates`, each `{ active, remaining_usd }`. These can cover spends that would otherwise need a human (a grant may exceed the daily limit, never the hard cap) |
 | `approval.caps` | no | The largest pre-approval the owner can create: `grant_max_usd`, `grant_max_hours`, `session_daily_cap_usd`, `intent_daily_cap_usd` |
@@ -159,6 +161,12 @@ the ledger, counterparties and amounts included: share it with an auditor, never
 A verifier MUST run steps 1 to 5 and MAY run 6 to 8. Each step yields `pass`, `fail`, `warn` or `skip`. The verdict
 is **invalid** if any step fails, **valid with warnings** if any warns, else **valid**.
 
+A verifier MUST treat a statement as untrusted input: every integer is a JSON number up to 2^53 - 1, `onchain.decimals`
+is at most 36, and the human summary is computed only after the signature verifies. The values of a statement whose
+signature does not verify MAY be shown, labelled as claimed and not verified; the issuer check then never reports a
+match. A statement or ledger export read from a URL is read over https only, without following redirects, and at most
+4 MB.
+
 1. **Format.** The envelope and payload have the shape of sections 2 and 3.
 2. **Signature.** `signature.public_key` equals `payload.issuer.public_key`, and the Ed25519 signature verifies over
    the bytes of section 4.
@@ -179,7 +187,9 @@ is **invalid** if any step fails, **valid with warnings** if any warns, else **v
    An unreachable RPC is a **warning**, never a pass.
 7. **Ledger export** (when the owner hands one over). Recompute the hash chain of the export (`hash = SHA-256 of the
    entry without hash, keys sorted`; `prev` = the previous hash, 64 zeros first) and check that entry `seq` has hash
-   `head`. Later entries are allowed and checked too.
+   `head`. Later entries are allowed and checked too; when there are any, entry `seq + 1` MUST be this statement's
+   `verified_issued` record (`statement` = `id`, `statementHash` = SHA-256 of the bytes of section 4), else **fail**: the
+   export continues another history after the attested head.
 8. **Wallet** (when the verifier knows the paying address). The address is in `subject.wallets`, or opens one of the
    `wallet_commitments` with the disclosed salt. Otherwise **fail**: the statement may belong to another agent.
 
@@ -234,7 +244,7 @@ into, an AP2 *open* mandate, not to compete with it.
 | V1 | The agent (or anyone) **edits a statement** to look stricter or looser | The payload is signed; any change fails step 2 |
 | V2 | Someone **signs a statement with their own key** and passes it off as the owner's | Step 3 fails against a pinned key; without a pin the verdict is never better than "valid with warnings" and names the key |
 | V3 | An **old statement is replayed** after the owner loosened the policy | Short validity (default 7 days, at most 90); the ledger head and, if disclosed, the live on-chain check show staleness. v0 has no revocation list (open question) |
-| V4 | One agent **presents another agent's statement** | Wallet commitments (step 8); `agent_id` is signed |
+| V4 | One agent **presents another agent's statement** | Wallet commitments (step 8); `agent_id` is signed. **Limit:** in multi-agent mode every agent pays from the server's one signer, so another agent's statement opens the same commitments; the statement says `subject.shared_wallet: true` and the verifier shows it. The binding then proves the server, not the agent |
 | V5 | The agent **tightens its config file** so the owner signs stricter limits than the ones that hold once the file is gone | The reference issuer attests environment limits only: it ignores an untrusted `config.env` (the agent can only make the live policy stricter than the statement, never looser) and refuses to issue while a root-owned trusted config file sets an attested setting (its values would hold without being attested) |
 | V6 | The agent **points the statement folder elsewhere** to serve a different (older) signed statement | `LEEWAY_VERIFIED_DIR` is environment-only; the config file cannot set it |
 | V7 | The agent **issues a statement itself** | Issuing needs the owner key, unlocked with a passphrase read from a terminal (never stdin, arguments or the environment); the MCP tool only reads |
