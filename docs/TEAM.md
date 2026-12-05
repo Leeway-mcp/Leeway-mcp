@@ -53,7 +53,8 @@ research --profile readonly`, and so on), each with its own token and budget.
 
 **TLS.** Approvers vote over the `/team` routes of the HTTP server. Put a TLS reverse proxy (Caddy, nginx) in front of
 `127.0.0.1:3333` and give the approvers its `https://` address. The CLI refuses to vote over plain http except to a
-loopback address. The routes carry no bearer token: each request is authenticated by the approver's own signature, so
+loopback address literal (`http://127.0.0.1:3333` or `http://[::1]:3333`, never a name such as `localhost`, which goes
+through the resolver). The routes carry no bearer token: each request is authenticated by the approver's own signature, so
 exposing them adds no shared secret; still, expose `/team` and `/decide` only, keep `/mcp` on the agents' network and
 `/dashboard` and `/approvals` (admin token) on the host.
 
@@ -139,7 +140,14 @@ roster entries carry the approvers' public keys. So anyone with a copy of `ledge
 and without any Leeway configuration: the hash chain, that every key vote verifies against the roster in force when it
 was cast, that every roster change was approved by the roster before it (with the number of votes it needed), and the
 owner signature on the first roster (`--owner-key <public key>`). Telegram votes are the server's attestations (keyed by
-the bot token) and are listed as such; they cannot be checked offline. Exit code 1 when anything fails.
+the bot token) and are listed as such; they cannot be checked offline.
+
+**Pin the owner key.** A self-consistent ledger can be fabricated with any keys: its own roster, its own votes, all
+verifying against each other. The only thing that binds a ledger to *your* team is the owner signature on the first
+roster. So `team log verify` without `--owner-key` proves internal consistency only, says so (`UNVERIFIED GENESIS`) and
+exits 2; with the wrong key it fails (exit 1); with your owner's public key (`leeway-mcp owner-key show`, compared out of
+band) it reports OK (exit 0). `team log` on the server always checks against the server's own owner key. A roster started
+without an owner key has no such anchor, and the log says so.
 
 ## What this does not cover
 

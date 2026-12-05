@@ -63,7 +63,7 @@ import { linkCanApprove } from './team.js';
 import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster } from './team.js';
 import { recordApproverEvent, ledgerSnapshot } from './policy.js';
 import { handleTeamHttp, proposeRoster, defaultTeamServer, saveTeamServer, remotePending, remoteVote, remoteRoster, remotePropose } from './teamhttp.js';
-import { readTeamLog, formatTeamLog, parseLedger } from './teamlog.js';
+import { readTeamLog, formatTeamLog, parseLedger, exitCodeOf } from './teamlog.js';
 import { configErrors } from './config.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
@@ -550,7 +550,7 @@ switch (cmd) {
           if (!argv[3]) throw new Error('usage: leeway-mcp team log verify <ledger.jsonl> [--owner-key <base64 SPKI>] [--json]');
           const log = readTeamLog(parseLedger(fs.readFileSync(argv[3], 'utf8')), { ownerKey: opt('owner-key') || null });
           console.log(argv.includes('--json') ? JSON.stringify(log, null, 2) : formatTeamLog(log, { limit: Number(opt('limit', 200)) || 200 }).join('\n'));
-          process.exitCode = log.ok ? 0 : 1;
+          process.exitCode = exitCodeOf(log); // 2: consistent but the genesis owner signature was not checked (no --owner-key)
           break;
         }
         const snap = ledgerSnapshot();
@@ -558,7 +558,8 @@ switch (cmd) {
         const log = readTeamLog(snap.entries, { ownerKey: opt('owner-key') || ownerPublicKeyB64() });
         console.log(argv.includes('--json') ? JSON.stringify(log, null, 2) : formatTeamLog(log, { limit: Number(opt('limit', 200)) || 200 }).join('\n'));
         if (snap.rewind?.rewound) console.error(`warning: the ledger went backwards (${snap.rewind.detail})`);
-        process.exitCode = log.ok ? 0 : 1;
+        // the server pins its own owner key; without one, an owner-signed genesis stays unverified (exit 2)
+        process.exitCode = exitCodeOf(log);
       } else throw new Error('usage: leeway-mcp team show | init [--quorum <rules>] [--approver <id>=<key>]... | join <id> [--server <url>] | add <id> --public-key <key> [options] | remove <id> | quorum <rules> | log [--json] | log verify <ledger.jsonl>');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;

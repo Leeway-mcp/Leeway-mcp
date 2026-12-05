@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { getApprover, signVote, listApprovers, rosterState, proposeRosterChange, teamEnabled, teamClientFile, APPROVER_ID_RE } from './team.js';
 import { canonical } from './teamlog.js';
-import { listApprovals, getApproval, voteRef, decide, createApproval, APPROVAL_ID_RE } from './approvals.js';
+import { listApprovals, getApproval, voteRef, decide, createApproval, pendingRosterChanges, APPROVAL_ID_RE } from './approvals.js';
 import { listIntents, getIntent, intentVoteRef, decideIntent } from './intents.js';
 import { notifyApproval } from './notify.js';
 
@@ -112,8 +112,16 @@ const publicRoster = () => { const r = rosterState(); return { anchored: r.ancho
  * Proposes a roster change: a request of kind `roster` the approvers vote on (CLI `team add | remove | quorum`, and
  * POST /team/roster). Notifies every channel like any approval request. Returns the public request.
  */
-export async function proposeRoster(change, { by = 'cli', ttlMin = null } = {}) {
+const PROPOSALS_PER_HOUR = 5, MAX_PENDING_ROSTER = 10;
+const proposalTimes = new Map(); // by (approver / channel) -> times of their proposals in this process
+export async function proposeRoster(change, { by = 'cli', ttlMin = null, now = Date.now() } = {}) {
+  // a flood of roster requests (each a ledger entry and a pending item) is refused: per proposer and in total
+  const times = (proposalTimes.get(by) ?? []).filter((t) => now - t < 3600_000);
+  if (times.length >= PROPOSALS_PER_HOUR) throw new Error(`${by} proposed ${PROPOSALS_PER_HOUR} roster changes in the last hour: wait before proposing another`);
+  const open = pendingRosterChanges();
+  if (open >= MAX_PENDING_ROSTER) throw new Error(`${open} roster changes are already pending: decide or let them expire before proposing another`);
   const { params, summary } = proposeRosterChange(change ?? {});
+  proposalTimes.set(by, [...times, now]);
   const a = createApproval({ kind: 'roster', params, summary, valueUsd: null, reasons: [`roster change proposed by ${by}`], authority: true, ttlMin, counterparty: null });
   let notified = ['none'];
   try { notified = await notifyApproval(a); } catch { /* the request stands; approvers can still vote from the CLI */ }
@@ -127,9 +135,10 @@ export function serverUrlError(u) {
   try { x = new URL(String(u)); } catch { return `not a URL: ${u}`; }
   if (x.username || x.password) return 'the server URL must not carry credentials';
   if (x.protocol === 'https:') return null;
+  // plain http only to a loopback LITERAL (127.x.x.x or [::1]): a name such as localhost goes through the resolver
   const h = x.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (x.protocol === 'http:' && (h === 'localhost' || h === '::1' || /^127(\.\d{1,3}){3}$/.test(h))) return null;
-  return `the team server must be https (or http on this machine): ${u}`;
+  if (x.protocol === 'http:' && (h === '::1' || /^127(\.\d{1,3}){3}$/.test(h))) return null;
+  return `the team server must be https (or http on a loopback address literal, 127.0.0.1 or [::1], not a name): ${u}`;
 }
 /** The default team server saved by `leeway-mcp team join --server`, or LEEWAY_TEAM_SERVER, or null. */
 export function defaultTeamServer(e = process.env) {

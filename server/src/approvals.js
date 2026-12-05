@@ -174,6 +174,8 @@ export function getApprovalRecord(id) {
   return a ? { ...refresh(a) } : null;
 }
 
+/** Pending roster changes (team.js), over the whole store: the cap on proposals (teamhttp.js). */
+export const pendingRosterChanges = () => read().items.filter((a) => a?.kind === 'roster' && refresh(a).status === 'pending').length;
 /** The 20 most recent approval requests (`agent`: only that agent's). */
 export function listApprovals({ agent } = {}) {
   return read().items.filter((a) => mineOnly(a, agent)).map(refresh).slice(-20).reverse().map((a) => pub(a, approvalUsedInLedger(a.id)));

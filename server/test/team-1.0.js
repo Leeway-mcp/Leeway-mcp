@@ -136,7 +136,7 @@ try {
   fs.writeFileSync(approversFile, JSON.stringify(forged, null, 2), { mode: 0o600 });
   check('an approver added to the file by hand: the roster hash fails, no vote counts (fail closed)', T.teamErrors().some((e) => /hash does not match|not the roster the ledger records/.test(e)) && T.getApprover('alice') === null && T.getApprover('mallory') === null, T.teamErrors()[0]);
   forged.hash = T.rosterHash({ version: forged.version, quorum: forged.quorum, approvers: forged.approvers });
-  fs.writeFileSync(approversFile, JSON.stringify(forged, null, 2), { mode: 0o600 });
+  fs.writeFileSync(approversFile, JSON.stringify(forged, null, 4), { mode: 0o600 }); // another size: the file cache keys on size and mtime
   check('… also with a recomputed hash: it is not the roster the ledger records', T.teamErrors().some((e) => /not the roster the ledger records/.test(e)) && T.getApprover('mallory') === null);
   check('a vote while the roster is broken is refused', throws(() => A.decide(ask(10).a.id, 'approve', 'cli:alice', as('alice')), /not an active registered approver/));
   const v1file = { version: 1, quorum: 'default=2;over:100=2@treasurer', approvers: JSON.parse(good).approvers.filter((a) => a.id !== 'dave').map((a) => ({ ...a, disabled: undefined })) };
@@ -222,7 +222,7 @@ try {
   check('team log: every key vote verifies against the roster in force when it was cast, none invalid', tl.summary.verified > 10 && tl.summary.invalid === 0 && tl.votes.filter((v) => v.via === 'key').every((v) => v.signature === 'verified'), JSON.stringify(tl.summary));
   check('team log: carol\'s votes before her removal verify against roster v1-v3, and the refused votes are listed', tl.votes.some((v) => v.approver === 'carol' && v.signature === 'verified' && v.roster <= 3) && tl.refused.some((r) => r.reason === 'replayed vote') && tl.refused.some((r) => r.reason === 'not a registered approver'));
   const text = TL.formatTeamLog(tl).join('\n');
-  check('team log text names requests, voters, decisions and rosters', /roster v1 .*genesis/.test(text) && /roster v2 .*add approver dave/.test(text) && /approve by alice via key  verified/.test(text) && /OK: every key-signed vote verifies/.test(text));
+  check('team log text names requests, voters, decisions and rosters', /roster v1 .*genesis/.test(text) && /roster v2 .*add approver dave/.test(text) && /approve by alice via key  verified/.test(text) && /^OK: the first roster is signed by your owner key/m.test(text));
   // a tampered export: one vote's signature swapped for another valid one, chain re-linked
   const bad = snap.entries.map((e) => ({ ...e }));
   const vi = bad.findIndex((e) => e.kind === 'approval_vote' && e.via === 'key' && e.approver === 'alice');
@@ -241,7 +241,7 @@ try {
   // the CLI: `team log` and `team log verify <export>` run offline
   const run = (args, env = process.env) => new Promise((resolve) => { const c = spawn(process.execPath, ['src/index.js', ...args], { env }); let o = ''; c.stdout.on('data', (d) => { o += d; }); c.stderr.on('data', (d) => { o += d; }); c.on('close', (code) => resolve({ code, o })); });
   const cli1 = await run(['team', 'log', '--limit', '20']);
-  check('`leeway-mcp team log` exits 0 and prints the summary', cli1.code === 0 && /OK: every key-signed vote verifies/.test(cli1.o) && /rosters 5/.test(cli1.o), cli1.o.split('\n').slice(-3).join(' | '));
+  check('`leeway-mcp team log` exits 0 and prints the summary', cli1.code === 0 && /^OK: the first roster is signed by your owner key/m.test(cli1.o) && /rosters 5/.test(cli1.o), cli1.o.split('\n').slice(-3).join(' | '));
   const exportFile = path.join(dir, 'export.jsonl');
   fs.copyFileSync(log, exportFile);
   const cli2 = await run(['team', 'log', 'verify', exportFile, '--owner-key', O.ownerPublicKeyB64()], { ...process.env, LEEWAY_APPROVERS_FILE: '', LEEWAY_LEDGER_LOG: path.join(dir, 'none.jsonl'), LEEWAY_OWNER_KEY_FILE: path.join(dir, 'no-owner.json') });
@@ -249,10 +249,64 @@ try {
   fs.writeFileSync(exportFile, bad.map((e) => JSON.stringify(e)).join('\n') + '\n');
   const cli3 = await run(['team', 'log', 'verify', exportFile], { ...process.env, LEEWAY_APPROVERS_FILE: '', LEEWAY_LEDGER_LOG: path.join(dir, 'none.jsonl'), LEEWAY_OWNER_KEY_FILE: path.join(dir, 'no-owner.json') });
   check('`team log verify` on the tampered export exits 1', cli3.code === 1 && /invalid/.test(cli3.o));
+  // Q-1: a fabricated, self-consistent ledger (an attacker's owner key, roster and votes) must never read as OK unpinned
+  const fab = (() => {
+    const ownerX = keypair(), ax = keypair(), bx = keypair();
+    const approvers = [{ id: 'alice', name: 'alice', publicKey: spki(ax), telegram: null, roles: ['treasurer'], disabled: false }, { id: 'bob', name: 'bob', publicKey: spki(bx), telegram: null, roles: [], disabled: false }];
+    const quorum = 'default=1';
+    const sign = (k, p) => crypto.sign(null, Buffer.from(TL.canonical(p)), k.privateKey).toString('base64');
+    const rh = TL.rosterHash({ version: 1, quorum, approvers });
+    const e1 = { seq: 1, at: '2026-01-01T00:00:00Z', kind: 'roster_changed', version: 1, rosterHash: rh, prevRoster: null, quorum, approvers, change: { op: 'init' }, proof: { via: 'owner', sig: sign(ownerX, TL.rosterPayload({ version: 1, hash: rh, prevRoster: null, quorum, approvers })) }, by: 'cli' };
+    const ph = sha('x');
+    const e2 = { seq: 2, at: '2026-01-01T00:01:00Z', kind: 'approval_quorum', approval: 'AAAAAAAAAAAAAAAA', paramsHash: ph, need: [{ key: 'default', n: 1, role: null }], useBy: '2026-01-02T00:00:00Z' };
+    const vs = sign(ax, TL.votePayload({ subject: 'approval', id: 'AAAAAAAAAAAAAAAA', hash: ph, useBy: '2026-01-02T00:00:00Z', decision: 'approve', approver: 'alice', via: 'key' }));
+    const e3 = { seq: 3, at: '2026-01-01T00:02:00Z', kind: 'approval_vote', subject: 'approval', target: 'AAAAAAAAAAAAAAAA', hash: ph, bound: ph, useBy: '2026-01-02T00:00:00Z', approver: 'alice', decision: 'approve', via: 'key', sigHash: TL.sigHash(vs), sig: vs };
+    // Q-2: a roster change "approved" by two voters where the recorded need wants two TREASURERS (only alice is one)
+    const approvers2 = [...approvers, { id: 'carol', name: 'carol', publicKey: spki(keypair()), telegram: null, roles: [], disabled: false }];
+    const rh2 = TL.rosterHash({ version: 2, quorum, approvers: approvers2 });
+    const ph2 = sha('roster-change');
+    const e4 = { seq: 4, at: '2026-01-01T00:03:00Z', kind: 'approval_quorum', approval: 'BBBBBBBBBBBBBBBB', paramsHash: ph2, need: [{ key: 'default', n: 2, role: null, via: 'key' }, { key: 'over:100', n: 2, role: 'treasurer', via: 'key' }], useBy: '2026-01-02T00:00:00Z' };
+    const vote = (k, id) => { const s = sign(k, TL.votePayload({ subject: 'approval', id: 'BBBBBBBBBBBBBBBB', hash: ph2, useBy: '2026-01-02T00:00:00Z', decision: 'approve', approver: id, via: 'key' })); return { kind: 'approval_vote', subject: 'approval', target: 'BBBBBBBBBBBBBBBB', hash: ph2, bound: ph2, useBy: '2026-01-02T00:00:00Z', approver: id, decision: 'approve', via: 'key', sigHash: TL.sigHash(s), sig: s }; };
+    const e5 = { seq: 5, at: '2026-01-01T00:04:00Z', ...vote(ax, 'alice') }, e6 = { seq: 6, at: '2026-01-01T00:05:00Z', ...vote(bx, 'bob') };
+    const e7 = { seq: 7, at: '2026-01-01T00:06:00Z', kind: 'roster_changed', version: 2, rosterHash: rh2, prevRoster: rh, quorum, approvers: approvers2, change: { op: 'add', id: 'carol' }, approval: 'BBBBBBBBBBBBBBBB', by: 'quorum:alice,bob' };
+    const all = [e1, e2, e3, e4, e5, e6, e7];
+    let pv = TL.GENESIS;
+    for (const e of all) { e.prev = pv; e.hash = TL.entryHash(e); pv = e.hash; }
+    return { entries: all, owner: spki(ownerX), three: [e1, e2, e3].map((e) => ({ ...e })) };
+  })();
+  let pv = TL.GENESIS;
+  for (const e of fab.three) { e.prev = pv; e.hash = TL.entryHash(e); pv = e.hash; }
+  const unpinned = TL.readTeamLog(fab.three);
+  check('Q-1: a fabricated self-consistent ledger without --owner-key is reported UNVERIFIED (anchor unverified, exit 2), never OK', unpinned.chain.ok && unpinned.summary.invalid === 0 && unpinned.anchor === 'unverified' && TL.exitCodeOf(unpinned) === 2 && /UNVERIFIED GENESIS/.test(TL.formatTeamLog(unpinned).join('\n')) && !/^OK/m.test(TL.formatTeamLog(unpinned).join('\n')));
+  const wrongKey = TL.readTeamLog(fab.three, { ownerKey: O.ownerPublicKeyB64() });
+  check('Q-1: pinned to the real owner key, the fabricated ledger fails (owner signature does not verify, exit 1)', !wrongKey.ok && wrongKey.anchor === 'wrong-key' && TL.exitCodeOf(wrongKey) === 1 && /PROBLEMS FOUND/.test(TL.formatTeamLog(wrongKey).join('\n')));
+  const rightKey = TL.readTeamLog(fab.three, { ownerKey: fab.owner });
+  check('Q-1: pinned to the key that signed it, it verifies (exit 0)', rightKey.ok && rightKey.anchor === 'verified' && TL.exitCodeOf(rightKey) === 0);
+  check('Q-1: the real ledger pinned to the real owner key: anchor verified, exit 0; unpinned: exit 2', tl.anchor === 'verified' && TL.exitCodeOf(tl) === 0 && noOwner.anchor === 'unverified' && TL.exitCodeOf(noOwner) === 2);
+  const fabFile = path.join(dir, 'fab.jsonl');
+  fs.writeFileSync(fabFile, fab.three.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  const noCfg = { ...process.env, LEEWAY_APPROVERS_FILE: '', LEEWAY_LEDGER_LOG: path.join(dir, 'none.jsonl'), LEEWAY_OWNER_KEY_FILE: path.join(dir, 'no-owner.json') };
+  const q1a = await run(['team', 'log', 'verify', fabFile], noCfg);
+  const q1b = await run(['team', 'log', 'verify', fabFile, '--owner-key', O.ownerPublicKeyB64()], noCfg);
+  const q1c = await run(['team', 'log', 'verify', fabFile, '--owner-key', fab.owner], noCfg);
+  check('Q-1 CLI: unpinned exit 2 with UNVERIFIED GENESIS, wrong key exit 1, right key exit 0', q1a.code === 2 && /UNVERIFIED GENESIS/.test(q1a.o) && q1b.code === 1 && /does not verify against the given owner key/.test(q1b.o) && q1c.code === 0 && /^OK: the first roster is signed/m.test(q1c.o), `${q1a.code} ${q1b.code} ${q1c.code}`);
+  const q2 = TL.readTeamLog(fab.entries, { ownerKey: fab.owner });
+  check('Q-2: offline roster-approval check counts per rule with roles: two voters, one treasurer, over:100=2@treasurer fails', !q2.ok && q2.rosters[1].checks.some((c) => c.name === 'approved by the previous roster' && c.ok === false && /short: over:100@treasurer/.test(c.detail)), JSON.stringify(q2.rosters[1].checks));
+  check('Q-3: plain http is accepted for loopback literals only, never for the name localhost', H.serverUrlError('http://localhost:3333') !== null && H.serverUrlError('http://[::1]:3333') === null && H.serverUrlError('http://127.0.0.1:3333') === null && H.serverUrlError('http://0.0.0.0:3333') !== null);
   const cli4 = await run(['team', 'show']);
   check('`leeway-mcp team show` prints the anchored roster', cli4.code === 0 && /roster v5/.test(cli4.o) && /anchored in the ledger/.test(cli4.o) && /erin/.test(cli4.o), cli4.o.split('\n')[0]);
   const cli5 = await run(['approvers', 'add', 'zed', '--public-key', spki(K.mallory)]);
   check('`leeway-mcp approvers add` refuses once the roster is anchored', cli5.code === 1 && /needs the team's quorum/.test(cli5.o));
+
+  /* ---------- Q-4: roster proposals are rate-limited per proposer and capped in total ---------- */
+  const tKey = () => spki(keypair());
+  const base = A.pendingRosterChanges();
+  for (let i = 0; i < 5; i++) await H.proposeRoster({ op: 'add', id: `x${i}`, publicKey: tKey() }, { by: 'cli:erin' });
+  check('Q-4: the sixth roster proposal by one approver within an hour is refused', await rejects(() => H.proposeRoster({ op: 'add', id: 'x5', publicKey: tKey() }, { by: 'cli:erin' }), /5 roster changes in the last hour/) && A.pendingRosterChanges() === base + 5);
+  check('Q-4: an hour later the same approver may propose again', (await H.proposeRoster({ op: 'add', id: 'x5', publicKey: tKey() }, { by: 'cli:erin', now: Date.now() + 3600_001 })).kind === 'roster');
+  for (let i = 0; A.pendingRosterChanges() < 10; i++) await H.proposeRoster({ op: 'add', id: `y${i}`, publicKey: tKey() }, { by: `cli:fill${i}` });
+  check('Q-4: with 10 roster changes pending, another proposal (by anyone) is refused until they are decided or expire', A.pendingRosterChanges() === 10 && await rejects(() => H.proposeRoster({ op: 'add', id: 'z', publicKey: tKey() }, { by: 'cli:dave' }), /10 roster changes are already pending/));
+  check('Q-4: the HTTP route reports the refusal as 409', (await raw('POST', '/team/roster', { Authorization: H.signAuth(signed('dave'), 'POST', '/team/roster') }, { change: { op: 'add', id: 'z', publicKey: tKey() } })).status === 409);
 
   /* ---------- 9. rewind: a roster file next to an empty ledger ---------- */
   const child = `const P = await import(process.argv[1]); console.log(JSON.stringify(P.ledgerRewind()));`;

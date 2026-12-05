@@ -17,6 +17,9 @@
 //   vote_refused     {approval | target, approver?, reason, by}                a vote that was refused and why
 import crypto from 'node:crypto';
 
+/** The exit code `team log` returns: 0 verified, 1 a check failed, 2 consistent but the genesis owner signature was not checked. */
+export const exitCodeOf = (log) => (!log.ok ? 1 : log.anchor === 'unverified' ? 2 : 0);
+
 /** Canonical JSON (sorted keys, no whitespace): what is signed and hashed. */
 export const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`
@@ -91,6 +94,7 @@ export function readTeamLog(entries, { ownerKey = null, now = Date.now() } = {})
 
   // rosters in order; the roster in force at a seq is the latest roster_changed before it
   const rosters = [];
+  let anchor = 'none'; // verified | wrong-key | unverified | none: the genesis owner signature
   const rosterAt = (seq) => { let r = null; for (const x of rosters) { if (x.seq < seq) r = x; else break; } return r; };
   const requests = new Map(), votes = [], refused = [], disabled = [];
   const needOf = (id) => requests.get(id);
@@ -101,13 +105,23 @@ export function readTeamLog(entries, { ownerKey = null, now = Date.now() } = {})
       r.checks.push({ name: 'roster hash', ok: want === r.hash, detail: want === r.hash ? r.hash.slice(0, 16) : `recorded ${String(r.hash).slice(0, 16)}, computed ${want.slice(0, 16)}` });
       const before = rosters.at(-1);
       r.checks.push({ name: 'chained to the previous roster', ok: (before?.hash ?? null) === r.prevRoster && (before ? before.version + 1 === r.version : r.version === 1), detail: before ? `v${before.version} -> v${r.version}` : 'genesis' });
-      if (e.proof?.via === 'owner') r.checks.push({ name: 'owner signature', ok: ownerPub ? verifyEd25519(rosterPayload({ ...r, hash: r.hash }), ownerPub, e.proof.sig) : null, detail: ownerPub ? '' : 'not checked (give --owner-key)' });
+      // the genesis owner signature is the only thing that binds a ledger to a team: a self-consistent ledger can be
+      // fabricated with any keys. Without a pinned owner key it is reported as unverified (never as checked)
+      if (!before) {
+        if (e.proof?.via === 'owner') { const good = ownerPub ? verifyEd25519(rosterPayload({ ...r, hash: r.hash }), ownerPub, e.proof.sig) : null; anchor = good === null ? 'unverified' : good ? 'verified' : 'wrong-key'; r.checks.push({ name: 'owner signature', ok: good, detail: good === null ? 'NOT CHECKED: pass --owner-key <public key> to check this ledger belongs to your team' : good ? 'verified against the given owner key' : 'does not verify against the given owner key: this ledger was not started by your owner' }); }
+        else { anchor = 'none'; r.checks.push({ name: 'owner signature', ok: null, detail: 'the first roster is not owner-signed (no owner key at team init): nothing binds this ledger to a team beyond its contents' }); }
+      }
       if (r.approval) {
-        // the votes that carried this change: key-signed, by approvers of the roster before it
+        // the votes that carried this change: key-signed, by active approvers of the roster before it, counted per rule
+        // of the recorded requirement (N distinct voters holding the role), as the live tally does
         const vs = votes.filter((v) => v.subject === 'approval' && v.target === r.approval && v.decision === 'approve' && v.signature === 'verified');
+        const voters = [...new Set(vs.map((v) => v.approver))].filter((id) => before?.approvers.some((a) => a.id === id && !a.disabled));
         const req = needOf(r.approval);
-        const need = req ? Math.max(1, ...req.need.map((x) => Number(x.n) || 0)) : null;
-        r.checks.push({ name: 'approved by the previous roster', ok: before ? vs.length > 0 && vs.every((v) => before.approvers.some((a) => a.id === v.approver && !a.disabled)) && (need == null || new Set(vs.map((v) => v.approver)).size >= need) : false, detail: `${new Set(vs.map((v) => v.approver)).size} verified key vote(s)${need != null ? ` of ${need} needed` : ''}: ${[...new Set(vs.map((v) => v.approver))].join(', ') || 'none'}` });
+        const roleOf = (id) => before?.approvers.find((a) => a.id === id)?.roles ?? [];
+        const need = req?.need?.length ? req.need : null;
+        const short = (need ?? []).filter((n) => voters.filter((id) => !n.role || roleOf(id).includes(String(n.role))).length < (Number(n.n) || 1));
+        const ok = Boolean(before) && voters.length > 0 && voters.length === new Set(vs.map((v) => v.approver)).size && need != null && short.length === 0;
+        r.checks.push({ name: 'approved by the previous roster', ok, detail: `${voters.length} verified key vote(s): ${voters.join(', ') || 'none'}${need ? ` · needs ${need.map((n) => `${n.key}=${n.n}${n.role ? `@${n.role}` : ''}`).join(';')}` : ' · no recorded requirement'}${short.length ? ` · short: ${short.map((n) => `${n.key}${n.role ? `@${n.role}` : ''}`).join(', ')}` : ''}` });
       } else if (before) r.checks.push({ name: 'approved by the previous roster', ok: false, detail: 'no request recorded for this change' });
       rosters.push(r);
       continue;
@@ -149,7 +163,8 @@ export function readTeamLog(entries, { ownerKey = null, now = Date.now() } = {})
     votes: votes.length, verified: votes.filter((v) => v.signature === 'verified').length, attested: votes.filter((v) => v.signature === 'attested').length, invalid: votes.filter((v) => v.signature === 'invalid').length, unverifiable: votes.filter((v) => v.signature === 'unverifiable').length,
     refused: refused.length, disabled: disabled.length,
   };
-  return { chain, rosters, requests: reqs, votes, refused, disabled, summary, ok: chain.ok && summary.invalid === 0 && summary.rosterChecksFailed === 0, now };
+  // `ok` is internal consistency; `anchor` says whether the ledger is bound to your owner (verified only with --owner-key)
+  return { chain, rosters, requests: reqs, votes, refused, disabled, summary, anchor, ok: chain.ok && summary.invalid === 0 && summary.rosterChecksFailed === 0, now };
 }
 
 const t = (iso) => String(iso ?? '').replace('T', ' ').slice(0, 19);
@@ -176,7 +191,10 @@ export function formatTeamLog(log, { limit = 200 } = {}) {
   for (const r of rows.slice(-limit)) out.push(r.line);
   const s = log.summary;
   out.push(`votes: ${s.votes} (${s.verified} verified by key, ${s.attested} Telegram attestations, ${s.invalid} invalid, ${s.unverifiable} unverifiable) · requests ${s.requests} (${s.decided} decided) · rosters ${s.rosters}${s.rosterChecksFailed ? ` (${s.rosterChecksFailed} check(s) failed)` : ''} · refused votes ${s.refused}`);
-  out.push(log.ok ? 'OK: every key-signed vote verifies against the roster in force when it was cast' : 'PROBLEMS FOUND: see the lines marked invalid or ✕');
+  if (!log.ok) out.push('PROBLEMS FOUND: see the lines marked invalid or ✕');
+  else if (log.anchor === 'unverified') out.push('UNVERIFIED GENESIS: the ledger is internally consistent, but its first roster carries an owner signature that was NOT checked. Pass --owner-key <public key> to check this ledger belongs to your team (a self-consistent ledger can be fabricated with any keys)');
+  else if (log.anchor === 'none') out.push('OK (internal consistency only): every key-signed vote verifies against the roster in force when it was cast; the first roster is not owner-signed, so nothing binds this ledger to a team');
+  else out.push('OK: the first roster is signed by your owner key and every key-signed vote verifies against the roster in force when it was cast');
   return out;
 }
 export function describeChange(c) {
