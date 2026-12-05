@@ -1,6 +1,6 @@
 # Leeway Telegram bot: @LeewayProBot
 
-The official Leeway bot. It runs Leeway Crew Pass (wallet linking, pass status, Wallet Watch alerts) and, later, the hosted agent alerts relay. One branded bot for everything users touch, so it is easy to recognise and hard to impersonate.
+The official Leeway bot. It runs Leeway Crew Pass: wallet linking, pass status, Wallet Watch alerts, the hosted agent alerts relay (`/alerts`, which replaces the separate Radar bot for hosted use) and "Guarded by Leeway" agent profiles (`/profile`). One branded bot for everything users touch, so it is easy to recognise and hard to impersonate.
 
 ## Identity
 
@@ -51,6 +51,8 @@ on the Leeway blocklist; say it that way if the text is edited.
 | `/watches` | list watched wallets |
 | `/unwatch <id>` | stop watching |
 | `/threshold [id] <usd>` | the large-outflow alert level of one watch, or of all of them |
+| `/alerts` | agent alerts: connect your leeway-mcp server (two env lines, the secret shown once); `/alerts new` replaces the feed, `/alerts revoke` deletes it; without Crew Pass: `/alerts plans`, `/alerts pay`, `/alerts verify <tx>` |
+| `/profile` | "Guarded by Leeway" agent profiles: `/profile new <name> <Display Name>` with a Leeway Verified statement (pasted or a .json file), `/profile update <name>`, `/profile delete <name>` |
 | `/wallets` | list linked wallets (full addresses) and wallet moves waiting for their notice period |
 | `/unlink 0x…` | unlink a wallet (the full address, or the short form `0x1234…abcd`) |
 | `/keep 0x…` | keep a wallet another Telegram account asked to move to itself (during the notice period) |
@@ -58,6 +60,27 @@ on the Leeway blocklist; say it that way if the text is edited.
 | `/delete` | delete all your data, immediately |
 | `/help` | how Leeway Crew works |
 | `/myid` | your numeric Telegram id (not in the menu; for `CREW_OWNER_ID`) |
+
+The same list, in this order, is `COMMANDS` in `community/crew/bot.mjs` (a test keeps them equal). For BotFather `/setcommands`:
+
+```
+crew - Crew Pass and your one-time join link
+status - your pass, countdown, linked wallets
+watch - watch a wallet: /watch 0x… [chain]
+watches - your watched wallets
+unwatch - stop watching: /unwatch <id>
+threshold - outflow alert level: /threshold [id] <usd>
+alerts - agent alerts from your leeway-mcp server
+profile - Guarded by Leeway agent profiles
+wallets - your linked wallets
+unlink - unlink a wallet: /unlink 0x…
+keep - keep a wallet another account asked to move: /keep 0x…
+privacy - what is stored and for how long
+delete - delete all your data now
+help - how Leeway Crew works
+```
+
+Owner-only (not in the menu, answered only for `CREW_OWNER_ID`): `/crewstats` (counts only), `/queue`, `/approve <name> <statement id>`, `/reject <name> [reason]`, `/takedown <name> [reason]` (agent profile moderation) and `/alerts grant <telegram id> <days>`.
 
 To change the menu later, edit the list and run the profile script (below), or use BotFather `/setcommands`.
 
@@ -85,7 +108,9 @@ Never commit the token, never put it in a file in the repository, never paste it
 
 ## Security rules for the bot
 
-- It never asks users for a seed phrase, a private key, a token transfer, a token approval or a transaction signature. The only signature it ever requests is the Crew Pass sign-in message on `leeway.icu/crew/join.html`.
+- It never asks users for a seed phrase, a private key, a token transfer, a token approval or a transaction signature. The only signature it ever requests is the Crew Pass sign-in message on `leeway.icu/crew/join.html`. (The agent alerts burn-to-pay path for non-members shows a burn amount and the burn address only after the user asks with `/alerts pay`; it never asks for anything to be sent anywhere else.)
+- It only relays agent alerts: it cannot approve or deny anything on a member's server, and it never stores the webhook secret.
+- Agent profiles are published only from a statement whose signature verifies, after the owner approves the names (`/approve`).
 - It never DMs first. Users start the conversation.
 - Links it sends point only to `leeway.icu`, the chain explorers and well-known revoke tools.
 - Token names and symbols in alerts are escaped (they are attacker-controlled).

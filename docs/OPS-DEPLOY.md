@@ -466,7 +466,7 @@ this token (another container, an old test run, a laptop): find it and stop it b
 
 ```sh
 cd /opt/leeway/crew && sudo docker compose up -d && sudo docker compose logs --tail=30 crew
-sudo docker exec leeway-crew wget -qO- http://127.0.0.1:8791/api/crew/health     # {"ok":true,"version":"1.1.0","open":true}
+sudo docker exec leeway-crew wget -qO- http://127.0.0.1:8791/api/crew/health     # {"ok":true,"version":"1.2.0","open":true,"alerts":true}
 ```
 
 The log must show `bot @LeewayProBot polling` and `Wallet Watch started: base (curated scope), robinhood (full
@@ -487,14 +487,24 @@ catch-all `handle { reverse_proxy leeway-web:8080 }`:
 	@crewapi path /api/crew/*
 	handle @crewapi {
 		log_skip
+		request_body {
+			max_size 32KB
+		}
 		reverse_proxy leeway-crew:8791 {
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Leeway-Proxy "REPLACE_WITH_CREW_PROXY_SECRET"
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 20s
+			}
 		}
 	}
 ```
 
-`log_skip` is required (privacy.html says Crew API requests are not written to access logs), and so is overwriting
+`request_body max_size` caps every crew request (the API takes at most 16 KB, the agent alerts webhook too) before it
+reaches the service, and the transport timeouts bound a slow upstream; the service itself checks the webhook's
+network limits and feed on the headers before it reads a body, and caps its connections. `log_skip` is required
+(privacy.html says Crew API requests are not written to access logs), and so is overwriting
 `X-Forwarded-For`. The two matchers do not overlap (`@opsapi` is `/api/t/event /api/tickets /api/health`). Then:
 
 ```sh
@@ -526,6 +536,45 @@ sudo docker compose up -d --force-recreate web                 # log settings ar
 curl -sI 'https://leeway.icu/?c=test-code' | head -1           # 200
 sudo docker compose exec web tail -n 1 /var/log/caddy/access.log   # the uri has no c=
 ```
+
+### C6b. Agent profiles: serve the published files
+
+The crew container writes approved profiles to `/var/lib/leeway-crew-public/agent/` (`<name>.json` and
+`badge/<name>.svg`; the compose file mounts it as `/public` and sets `CREW_PROFILES_DIR=/public/agent`). They are
+served under `leeway.icu/agent/`, next to the page in git (`site/agent/index.html`), by a **separate minimal
+container** (`agent-files`) that mounts only that directory, read-only, as an unprivileged user. The static site
+container never mounts it: a link planted in the directory could only reach the tiny container's own image, never the
+site, its access logs or the stats report. The crew service also refuses to keep links there (the hourly refresh
+removes any it finds). In `/opt/leeway/docker-compose.yml` (the versioned copy is
+`deploy/leeway-web/docker-compose.yml`) add the `agent-files` service from the versioned copy, and in
+`/opt/leeway/Caddyfile`, before the final `handle { file_server }`, the two blocks from `deploy/leeway-web/Caddyfile`
+(keep the live file's stats password hash):
+
+```caddy
+	@agentdata path_regexp agentdata ^/agent/(badge/)?[a-z0-9][a-z0-9-]{1,30}[a-z0-9]\.(json|svg)$
+	handle @agentdata {
+		uri strip_prefix /agent
+		reverse_proxy leeway-agent-files:8080 {
+			header_down Cache-Control "public, max-age=300"
+			header_down Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+			header_down X-Content-Type-Options nosniff
+			header_down -Server
+		}
+	}
+	@agentpage path_regexp agentpage ^/agent/[a-z0-9][a-z0-9-]{1,30}[a-z0-9]/?$
+	rewrite @agentpage /agent/index.html
+```
+
+```sh
+sudo install -d -o 1000 -g 1000 -m 755 /var/lib/leeway-crew-public/agent
+cd /opt/leeway
+docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose up -d agent-files && docker compose up -d --force-recreate web
+curl -sI https://leeway.icu/agent/badge/none-yet.svg | head -1   # 404 (nothing published yet), not the site's 200 page
+```
+
+The badge answer must carry `Cache-Control: public, max-age=300` (not the 30 days of other SVGs), so a README badge
+turns "expired" within minutes of the hourly refresh.
 
 ### C7. Check before the site goes live
 

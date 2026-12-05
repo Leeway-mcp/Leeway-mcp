@@ -87,16 +87,22 @@ check('unsafe-inline in the CSP: fails', has(checkCrew(files({ joinHtml: JOIN.re
 check('sitemap without crew.html: fails', has(checkCrew(files({ sitemap: '<loc>https://leeway.icu/</loc>' })), /sitemap/));
 check('token page without the Crew Pass launch slot: fails', has(checkCrew(files({ tokenHtml: '<b>Crew Pass</b><em class="st st--planned">Planned</em>' })), /token\.html: the Crew Pass line carries the launch slot/));
 
-// 7. privacy.html#crew matches the store's alert retention and names what Wallet Watch sends
+// 7. privacy.html#crew matches the store's alert retention, names what Wallet Watch sends, and describes agent alerts
+//    (M4) and agent profiles (M5) as the code handles them
 const STORE = 'export const RETENTION = Object.freeze({ alertDays: 7, auditDays: 365, codeKeepMs: 45 * 60_000, nonceKeepMs: 45 * 60_000 });\nexport const RETENTION_EVERY_MS = 3600_000;';
 const WW = 'Wallet Watch reads base-rpc.publicnode.com and rpc.mainnet.chain.robinhood.com, asks GoPlus, DefiLlama and CoinGecko. Join links are deleted within two hours.';
 const withPrivacy = (o) => ({ ...files(), ...o });
-const priv = (days, extra = WW) => `<main><h2 id="crew">7. Crew Pass</h2><ul><li>Alert texts are kept at most ${days} days.</li></ul><p>${extra}</p><h2>8. Open source</h2></main>`;
+const AA = (d) => `<h3>Agent alerts</h3><p>Your webhook secret is computed from them: the secret is never stored. The text is deleted as soon as Telegram accepts it and kept at most ${d} days if it cannot be delivered. To refuse replays, SHA-256 hashes of received bodies (not the text) are kept for ${d} days. The payment record is kept, and /delete does not remove it.</p>`;
+const AP = '<h3>Agent profiles (public by design)</h3><p>The owner key fingerprint and the statement, only the fields you chose to disclose. Your Telegram id is never on the page. /delete removes it.</p>';
+const priv = (days, extra = WW, agent = AA(days) + AP) => `<main><h2 id="crew">7. Crew Pass</h2><ul><li>Alert texts are kept at most ${days} days.</li></ul><p>${extra}</p>${agent}<h2>8. Open source</h2></main>`;
 check('privacy says 7 days, the store keeps 7: passes', failing(checkCrew(withPrivacy({ privacyHtml: priv(7), storeSrc: STORE }))).length === 0, failing(checkCrew(withPrivacy({ privacyHtml: priv(7), storeSrc: STORE }))).join('; '));
 check('privacy says 7 days, the store keeps 14: fails', has(checkCrew(withPrivacy({ privacyHtml: priv(7), storeSrc: STORE.replace('alertDays: 7', 'alertDays: 14') })), /Alert texts are kept at most 14 days/));
 check('privacy says 30 days, the store keeps 7: fails', has(checkCrew(withPrivacy({ privacyHtml: priv(30), storeSrc: STORE })), /Alert texts are kept at most 7 days/));
 check('the 7 days only count inside the Crew Pass section', has(checkCrew(withPrivacy({ privacyHtml: `<p>Alert texts are kept at most 7 days.</p>${priv(30)}`, storeSrc: STORE })), /Alert texts are kept at most 7 days/));
 check('privacy without what Wallet Watch sends (GoPlus, prices, RPCs): fails', has(checkCrew(withPrivacy({ privacyHtml: priv(7, 'Nothing else.'), storeSrc: STORE })), /says what Wallet Watch sends/));
+check('agent alerts part promising 30 days while the store keeps 7: fails', has(checkCrew(withPrivacy({ privacyHtml: priv(7, WW, AA(30) + AP), storeSrc: STORE })), /"Agent alerts" part that matches the relay/));
+check('agent alerts part that does not say the burn payment record is kept: fails', has(checkCrew(withPrivacy({ privacyHtml: priv(7, WW, AA(7).replace('/delete does not remove it', 'everything goes') + AP), storeSrc: STORE })), /"Agent alerts" part/));
+check('no "Agent profiles (public by design)" part: fails', has(checkCrew(withPrivacy({ privacyHtml: priv(7, WW, AA(7)), storeSrc: STORE })), /Agent profiles \(public by design\)/));
 check('parseAlertDays reads the constant from the real store file', parseAlertDays(real.storeSrc) === 7);
 
 // 4. one launch switch: config.launched decides the labels; applyLaunch() rewrites them

@@ -1,6 +1,6 @@
 // Leeway Crew Pass storage: one SQLite file (node:sqlite, built into Node >= 22.13; no native addon).
 // Tables: members, wallets, wallet_moves, codes, nonces, watches, alerts, watch_state, holding_logs, holding_ranges,
-// audit, meta.
+// audit, meta; agent alerts (M4): alert_feeds, alert_outbox, alert_seen, alert_pay_codes; agent profiles (M5): profiles.
 //
 // Privacy by construction:
 //   - a member is known by a random opaque id (members.id). Logs and the audit table only ever use that id: never the
@@ -76,6 +76,27 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, ac
 CREATE INDEX IF NOT EXISTS audit_subject ON audit(subject);
 CREATE INDEX IF NOT EXISTS audit_at ON audit(at);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS alert_feeds(
+  id TEXT PRIMARY KEY, member_id TEXT NOT NULL UNIQUE REFERENCES members(id) ON DELETE CASCADE,
+  salt TEXT NOT NULL, created INTEGER NOT NULL, notice_at INTEGER);
+CREATE TABLE IF NOT EXISTS alert_outbox(
+  id INTEGER PRIMARY KEY, feed_id TEXT NOT NULL REFERENCES alert_feeds(id) ON DELETE CASCADE,
+  html TEXT NOT NULL, received_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS alert_outbox_feed ON alert_outbox(feed_id);
+CREATE TABLE IF NOT EXISTS alert_seen(h TEXT PRIMARY KEY, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS alert_seen_at ON alert_seen(at);
+CREATE TABLE IF NOT EXISTS alert_pay_codes(
+  id INTEGER PRIMARY KEY, code INTEGER NOT NULL, tg_user_id TEXT NOT NULL, chat_id TEXT NOT NULL, plan TEXT NOT NULL,
+  issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, claim_until INTEGER NOT NULL, used_tx TEXT);
+CREATE INDEX IF NOT EXISTS alert_pay_codes_user ON alert_pay_codes(tg_user_id);
+CREATE TABLE IF NOT EXISTS profiles(
+  slug TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, name TEXT NOT NULL,
+  fingerprint TEXT NOT NULL, statement TEXT NOT NULL, expires_at INTEGER NOT NULL, status TEXT NOT NULL,
+  submitted_at INTEGER NOT NULL, published_at INTEGER, updated_at INTEGER,
+  pending_statement TEXT, pending_expires_at INTEGER, pending_at INTEGER, reviewed_at INTEGER);
+CREATE INDEX IF NOT EXISTS profiles_member ON profiles(member_id);
+CREATE TABLE IF NOT EXISTS profile_submits(h TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS profile_submits_h ON profile_submits(h, at);
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
 BEGIN SELECT RAISE(ABORT, 'audit rows are never changed (rows are only added, and deleted by retention or /delete)'); END;
 ${HOLDING_SCHEMA}`;
@@ -111,6 +132,8 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   if (!colsOf('watches').has('paused')) db.exec('ALTER TABLE watches ADD COLUMN paused TEXT');
   // watch ids are random now: "oldest first" follows seq (older rows, with sequential ids, keep their order)
   if (!colsOf('watches').has('seq')) db.exec('ALTER TABLE watches ADD COLUMN seq INTEGER; UPDATE watches SET seq = id;');
+  const profileCols = new Set(db.prepare("SELECT name FROM pragma_table_info('profiles')").all().map((r) => r.name));
+  if (!profileCols.has('reviewed_at')) db.exec('ALTER TABLE profiles ADD COLUMN reviewed_at INTEGER');
   if (file !== ':memory:') for (const f of [file, `${file}-wal`, `${file}-shm`]) try { fs.chmodSync(f, 0o600); } catch { /* not on this OS */ }
   const q = (sql) => db.prepare(sql);
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
@@ -512,6 +535,130 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     return removed;
   }
 
+  /* ---------- agent alerts (M4): feeds, outbox, replay hashes, burn payment codes (lib/alerts.mjs) ---------- */
+  // A feed is a random id plus a random salt; its webhook secret is derived from the service's master key and never
+  // stored. The outbox holds alert text until Telegram accepts it (then it is deleted), never longer than alertDays.
+  // alert_seen keeps SHA-256 hashes of accepted bodies (feed id + body: no text) to refuse replays.
+  const toFeed = (r) => (r ? { id: r.id, memberId: r.member_id, salt: r.salt, created: r.created, noticeAt: r.notice_at ?? null } : null);
+  const getFeed = (id) => toFeed(q('SELECT * FROM alert_feeds WHERE id = ?').get(String(id)));
+  const feedOfMember = (memberId) => toFeed(q('SELECT * FROM alert_feeds WHERE member_id = ?').get(String(memberId)));
+  /** One feed per member: a new one replaces (revokes) the old one and drops its queued text. -> { replaced } */
+  function setFeed(memberId, id, salt) {
+    return tx(() => {
+      const old = feedOfMember(memberId);
+      if (old) { q('DELETE FROM alert_outbox WHERE feed_id = ?').run(old.id); q('DELETE FROM alert_feeds WHERE id = ?').run(old.id); }
+      q('INSERT INTO alert_feeds(id, member_id, salt, created) VALUES (?, ?, ?, ?)').run(String(id), String(memberId), String(salt), now());
+      audit(old ? 'alerts.feed_replaced' : 'alerts.feed_created', String(memberId));
+      return { replaced: !!old };
+    });
+  }
+  /** Deletes the member's feed and any alert text still queued for it. -> true when there was one */
+  function deleteFeed(memberId) {
+    const f = feedOfMember(memberId); if (!f) return false;
+    tx(() => { q('DELETE FROM alert_outbox WHERE feed_id = ?').run(f.id); q('DELETE FROM alert_feeds WHERE id = ?').run(f.id); });
+    audit('alerts.feed_revoked', String(memberId));
+    return true;
+  }
+  const setFeedNotice = (id, t) => q('UPDATE alert_feeds SET notice_at = ? WHERE id = ?').run(t, String(id)).changes > 0;
+  /**
+   * Accepts one checked alert, atomically: 'duplicate' when the hash was seen (replay), 'full' when the feed already
+   * has `cap` undelivered messages, otherwise 'queued' (hash remembered, text queued).
+   */
+  function queueAlert({ feedId, html, h, cap }) {
+    return tx(() => {
+      if (q('SELECT 1 FROM alert_seen WHERE h = ?').get(h)) return 'duplicate';
+      if (Number(q('SELECT COUNT(*) AS n FROM alert_outbox WHERE feed_id = ?').get(String(feedId)).n) >= cap) return 'full';
+      q('INSERT INTO alert_seen(h, at) VALUES (?, ?)').run(h, now());
+      q('INSERT INTO alert_outbox(feed_id, html, received_at) VALUES (?, ?, ?)').run(String(feedId), String(html), now());
+      return 'queued';
+    });
+  }
+  const outboxItems = () => q('SELECT o.id, o.feed_id, o.html, o.received_at, o.attempts, f.member_id FROM alert_outbox o JOIN alert_feeds f ON f.id = o.feed_id ORDER BY o.id').all()
+    .map((r) => ({ id: Number(r.id), feedId: r.feed_id, memberId: r.member_id, html: r.html, receivedAt: r.received_at, attempts: Number(r.attempts) }));
+  const dropOutbox = (id) => q('DELETE FROM alert_outbox WHERE id = ?').run(Number(id)).changes > 0;
+  const dropOutboxOfFeed = (feedId) => q('DELETE FROM alert_outbox WHERE feed_id = ?').run(String(feedId)).changes;
+  const bumpOutbox = (id) => q('UPDATE alert_outbox SET attempts = attempts + 1 WHERE id = ?').run(Number(id));
+  const queuedFor = (memberId) => Number(q('SELECT COUNT(*) AS n FROM alert_outbox WHERE feed_id IN (SELECT id FROM alert_feeds WHERE member_id = ?)').get(String(memberId)).n);
+  /** Alert text older than textMs and replay hashes older than seenMs. -> { text, seen } */
+  const pruneAlerts = (t, { textMs = RETENTION.alertDays * DAY, seenMs = RETENTION.alertDays * DAY } = {}) => ({
+    text: q('DELETE FROM alert_outbox WHERE received_at <= ?').run(t - textMs).changes,
+    seen: q('DELETE FROM alert_seen WHERE at <= ?').run(t - seenMs).changes,
+  });
+  const toPayCode = (r) => ({ id: Number(r.id), code: Number(r.code), tgUserId: r.tg_user_id, chatId: r.chat_id, plan: r.plan, issuedAt: r.issued_at, expiresAt: r.expires_at, claimUntil: r.claim_until, usedTx: r.used_tx ?? null });
+  const payCodesOf = (tgUserId) => q('SELECT * FROM alert_pay_codes WHERE tg_user_id = ? ORDER BY id').all(String(tgUserId)).map(toPayCode);
+  /** Codes that can still be claimed (unused, claim window open): no two of them may carry the same digits. */
+  const claimablePayCodes = (t = now()) => q('SELECT * FROM alert_pay_codes WHERE used_tx IS NULL AND claim_until >= ?').all(t).map(toPayCode);
+  function addPayCode(c) {
+    const info = q('INSERT INTO alert_pay_codes(code, tg_user_id, chat_id, plan, issued_at, expires_at, claim_until) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(Number(c.code), String(c.tgUserId), String(c.chatId), String(c.plan), c.issuedAt, c.expiresAt, c.claimUntil);
+    return { ...c, id: Number(info.lastInsertRowid), usedTx: null };
+  }
+  const usePayCode = (id, txHash) => q('UPDATE alert_pay_codes SET used_tx = ? WHERE id = ? AND used_tx IS NULL').run(lc(txHash), Number(id)).changes === 1;
+
+  /* ---------- agent profiles (M5): Leeway Verified statements, moderation, published pages (lib/profiles.mjs) ---------- */
+  // status 'pending' = waiting for the owner's first approval (nothing published); 'published' = live at
+  // leeway.icu/agent/<slug>. A published profile can carry a pending_statement: an update waiting for the owner.
+  const toProfile = (r) => (r ? {
+    slug: r.slug, memberId: r.member_id, name: r.name, fingerprint: r.fingerprint, statement: r.statement, expiresAt: r.expires_at,
+    status: r.status, submittedAt: r.submitted_at, publishedAt: r.published_at ?? null, updatedAt: r.updated_at ?? null,
+    pendingStatement: r.pending_statement ?? null, pendingExpiresAt: r.pending_expires_at ?? null, pendingAt: r.pending_at ?? null,
+    reviewedAt: r.reviewed_at ?? null,
+  } : null);
+  const getProfile = (slug) => toProfile(q('SELECT * FROM profiles WHERE slug = ?').get(String(slug)));
+  const profilesOf = (memberId) => q('SELECT * FROM profiles WHERE member_id = ? ORDER BY submitted_at, slug').all(String(memberId)).map(toProfile);
+  const allProfiles = () => q('SELECT * FROM profiles ORDER BY submitted_at, slug').all().map(toProfile);
+  /** New profile, waiting for moderation. Enforces the per-member maximum and a free slug, in one transaction. */
+  function insertProfile({ slug, memberId, name, fingerprint, statement, expiresAt, max }) {
+    return tx(() => {
+      if (q('SELECT 1 FROM profiles WHERE slug = ?').get(String(slug))) throw new CrewError('DUPLICATE', 'That name is taken. Pick another one.');
+      if (Number(q('SELECT COUNT(*) AS n FROM profiles WHERE member_id = ?').get(String(memberId)).n) >= max) throw new CrewError('LIMIT', `A member can have at most ${max} agent profiles (pending ones count). Delete one first: /profile delete <name>.`);
+      q("INSERT INTO profiles(slug, member_id, name, fingerprint, statement, expires_at, status, submitted_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)").run(String(slug), String(memberId), String(name), String(fingerprint), String(statement), expiresAt, now());
+      audit('profile.submit', String(memberId));
+      return getProfile(slug);
+    });
+  }
+  /** Owner approval of a new profile (status -> published) or of a pending update (pending_statement -> statement). */
+  function approveProfile(slug) {
+    return tx(() => {
+      const p = getProfile(slug); if (!p) return null;
+      const t = now();
+      if (p.status === 'pending') q("UPDATE profiles SET status = 'published', published_at = ?, updated_at = ?, reviewed_at = ? WHERE slug = ?").run(t, t, t, p.slug);
+      else if (p.pendingStatement) q('UPDATE profiles SET statement = pending_statement, expires_at = pending_expires_at, pending_statement = NULL, pending_expires_at = NULL, pending_at = NULL, updated_at = ?, reviewed_at = ? WHERE slug = ?').run(t, t, p.slug);
+      else return null;
+      audit('profile.approve', p.memberId);
+      return getProfile(slug);
+    });
+  }
+  /** A renewed statement: goes live at once (auto) or waits for the owner (pending update). */
+  function updateProfileStatement(slug, { statement, expiresAt, pending }) {
+    const t = now();
+    const n = pending
+      ? q('UPDATE profiles SET pending_statement = ?, pending_expires_at = ?, pending_at = ? WHERE slug = ?').run(String(statement), expiresAt, t, String(slug)).changes
+      : q("UPDATE profiles SET statement = ?, expires_at = ?, updated_at = ?, pending_statement = NULL, pending_expires_at = NULL, pending_at = NULL, submitted_at = CASE WHEN status = 'pending' THEN ? ELSE submitted_at END WHERE slug = ?").run(String(statement), expiresAt, t, t, String(slug)).changes;
+    if (n) audit(pending ? 'profile.update_pending' : 'profile.update', getProfile(slug)?.memberId ?? null);
+    return n > 0;
+  }
+  const dropPendingUpdate = (slug) => q('UPDATE profiles SET pending_statement = NULL, pending_expires_at = NULL, pending_at = NULL WHERE slug = ?').run(String(slug)).changes > 0;
+  /**
+   * Daily limit on profile submissions, kept here so a restart does not reset it. h is a one-way hash of the Telegram
+   * id (never the id itself); rows go after windowMs. -> true when a slot was taken, false when the limit is reached
+   */
+  function takeSubmitSlot(h, max, windowMs) {
+    return tx(() => {
+      const t = now();
+      q('DELETE FROM profile_submits WHERE at <= ?').run(t - windowMs);
+      if (Number(q('SELECT COUNT(*) AS n FROM profile_submits WHERE h = ?').get(String(h)).n) >= max) return false;
+      q('INSERT INTO profile_submits(h, at) VALUES (?, ?)').run(String(h), t);
+      return true;
+    });
+  }
+  function deleteProfile(slug, action = 'profile.delete') {
+    const p = getProfile(slug); if (!p) return false;
+    q('DELETE FROM profiles WHERE slug = ?').run(p.slug);
+    audit(action, p.memberId);
+    return true;
+  }
+
   /* ---------- erasure and retention ---------- */
   /**
    * VACUUM rewrites the file without free pages; the checkpoint then moves everything out of the -wal file.
@@ -523,23 +670,29 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     return { vacuum, ...checkpoint() };
   }
   /**
-   * /delete: the member, linked wallets, watches, alerts, join codes, nonces, the member's audit rows and Wallet Watch
-   * state for addresses nobody else watches, at once. Leaves one audit row "member.delete" with no subject. A wallet
+   * /delete: the member, linked wallets, watches, alerts, join codes, nonces, the agent alert feed with its queued
+   * text, open burn payment codes, agent profiles (the caller removes their published files first), the member's audit
+   * rows and Wallet Watch state for addresses nobody else watches, at once. Leaves one audit row "member.delete" with
+   * no subject. Not touched: the burn payment record (lib/alerts-billing.mjs), kept as the record of a payment. A wallet
    * another account asked to move in goes to that account now (the member it would leave is gone); moves into this
    * member are dropped. -> false when nothing was stored for this Telegram user, else { moved: [{address, to}], scrub }.
    */
   function deleteMemberByTg(tgUserId) {
     const tg = String(tgUserId);
     const m = getMemberByTg(tg);
-    const hadCodes = q('SELECT COUNT(*) AS n FROM codes WHERE tg_user_id = ?').get(tg).n > 0;
+    const hadCodes = q('SELECT COUNT(*) AS n FROM codes WHERE tg_user_id = ?').get(tg).n > 0 || q('SELECT COUNT(*) AS n FROM alert_pay_codes WHERE tg_user_id = ?').get(tg).n > 0;
     if (!m && !hadCodes) return false;
     const moved = [];
     tx(() => {
       q('DELETE FROM nonces WHERE code_hash IN (SELECT code_hash FROM codes WHERE tg_user_id = ?)').run(tg);
       q('DELETE FROM codes WHERE tg_user_id = ?').run(tg);
+      q('DELETE FROM alert_pay_codes WHERE tg_user_id = ?').run(tg);
       if (m) {
         for (const mv of movesFrom(m.id)) { const r = applyMove(mv); if (r) moved.push({ address: r.address, to: r.to }); }
         q('DELETE FROM wallet_moves WHERE from_member = ? OR to_member = ?').run(m.id, m.id);
+        q('DELETE FROM alert_outbox WHERE feed_id IN (SELECT id FROM alert_feeds WHERE member_id = ?)').run(m.id);
+        q('DELETE FROM alert_feeds WHERE member_id = ?').run(m.id);
+        q('DELETE FROM profiles WHERE member_id = ?').run(m.id);
         q('DELETE FROM alerts WHERE watch_id IN (SELECT id FROM watches WHERE member_id = ?)').run(m.id);
         q('DELETE FROM watches WHERE member_id = ?').run(m.id);
         q('DELETE FROM wallets WHERE member_id = ?').run(m.id);
@@ -563,7 +716,13 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
       nonces: q('DELETE FROM nonces WHERE expires_at < ? OR code_hash NOT IN (SELECT code_hash FROM codes)').run(t - RETENTION.nonceKeepMs).changes,
       alerts: q('DELETE FROM alerts WHERE created <= ?').run(t - RETENTION.alertDays * DAY + RETENTION_EVERY_MS).changes,
       audit: q('DELETE FROM audit WHERE at < ?').run(t - RETENTION.auditDays * DAY).changes,
+      payCodes: q('DELETE FROM alert_pay_codes WHERE claim_until < ?').run(t).changes,
+      profileSubmits: q('DELETE FROM profile_submits WHERE at <= ?').run(t - DAY).changes,
     };
+    // agent alert text: cut early like Wallet Watch alerts, so it never passes alertDays; replay hashes (no text) are
+    // kept the full alertDays, the longest freshness window a body can have (lib/alerts.mjs)
+    const a = pruneAlerts(t, { textMs: RETENTION.alertDays * DAY - RETENTION_EVERY_MS, seenMs: RETENTION.alertDays * DAY });
+    r.agentAlertText = a.text; r.agentAlertHashes = a.seen;
     const today = new Date(t).toISOString().slice(0, 10);
     if (file !== ':memory:' && meta.get('vacuum_day') !== today) { try { db.exec('VACUUM'); meta.set('vacuum_day', today); r.vacuum = true; } catch (e) { r.vacuum = `failed: ${e.message}`; } }
     r.walCheckpoint = checkpoint();
@@ -581,6 +740,10 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
       pendingMoves: Number(q('SELECT COUNT(*) AS n FROM wallet_moves').get().n),
       busyWatches: Number(q('SELECT COUNT(*) AS n FROM watches WHERE paused IS NOT NULL').get().n),
       holdingLogs: Number(q('SELECT COUNT(*) AS n FROM holding_logs').get().n),
+      alertFeeds: Number(q('SELECT COUNT(*) AS n FROM alert_feeds').get().n),
+      alertsQueued: Number(q('SELECT COUNT(*) AS n FROM alert_outbox').get().n),
+      profilesPublished: Number(q("SELECT COUNT(*) AS n FROM profiles WHERE status = 'published'").get().n),
+      profilesPending: Number(q("SELECT COUNT(*) AS n FROM profiles WHERE status = 'pending' OR pending_statement IS NOT NULL").get().n),
     };
   }
 
@@ -593,6 +756,9 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     createCode, getCode, addNonce, getNonce, consumeNonce, forgetNonceAddress,
     allowanceOf, listWatches, listActiveWatches, addWatch, removeWatch, setOutflowThreshold, pauseBusyWatch, recordAlert, memberChat,
     watchState, watchedAddresses, pruneWatchState,
+    getFeed, feedOfMember, setFeed, deleteFeed, setFeedNotice, queueAlert, outboxItems, dropOutbox, dropOutboxOfFeed, bumpOutbox, queuedFor, pruneAlerts,
+    payCodesOf, claimablePayCodes, addPayCode, usePayCode,
+    getProfile, profilesOf, allProfiles, insertProfile, approveProfile, updateProfileStatement, dropPendingUpdate, deleteProfile, takeSubmitSlot,
     deleteMemberByTg, runRetention, stats,
   };
 }

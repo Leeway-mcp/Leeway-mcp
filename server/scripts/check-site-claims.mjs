@@ -13,6 +13,8 @@
 //   8. Crew Pass: site/crew.html shows the threshold, window, grace, tiers and bot handle exactly as
 //      community/crew/config.json says (no threshold number while it is null), and the crew pages carry no
 //      yield/earn/returns wording, no chat or polls, and the anti-phishing line (offline, crew-claims.mjs).
+//   9. Agent profiles: site/agent/ is CSP-strict, verifies statements in the browser with verified-core, has no
+//      yield words, and any committed profile file is built from a verified statement (offline, agent-claims.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -22,6 +24,7 @@ import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
 import { checkSiteOps, readSiteOpsFiles } from './site-claims-ops.mjs';
 import { checkCrew, readCrewFiles } from './crew-claims.mjs';
+import { checkAgentPages, readAgentFiles } from './agent-claims.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const allowOffline = process.argv.includes('--allow-offline');
@@ -56,6 +59,9 @@ for (const [name, ok, extra] of checkSiteOps(readSiteOpsFiles(root))) check(name
 
 // Crew Pass: the page shows only what community/crew/config.json says.
 for (const [name, ok, extra] of checkCrew(readCrewFiles(root))) check(name, ok, ok ? '' : extra);
+
+// Agent profiles (Crew Pass M5): strict page, verified in the browser, no yield words, profiles only from verified statements.
+for (const [name, ok, extra] of await checkAgentPages(readAgentFiles(root))) check(name, ok, ok ? '' : extra);
 
 let registry;
 try {

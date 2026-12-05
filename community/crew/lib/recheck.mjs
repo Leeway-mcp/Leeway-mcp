@@ -102,7 +102,7 @@ export function eventMessage(event, member, cfg, { reason = 'recheck', now = Dat
   const chains = cfg.launchChains.map((k) => CHAINS[k].name).join(' and ');
   const low = member.windowMin == null ? '' : ` (lowest ${esc(fmtTokens(member.windowMin))}, now ${esc(fmtTokens(member.current ?? 0n))})`;
   switch (event) {
-    case 'activated': return `<b>You're crew.</b> Your linked wallets held at least <b>${esc(T)}</b> together for the last ${esc(W)}. Crew perks are on: Wallet Watch for up to ${esc(cfg.crewTier.wallets)} wallets on ${esc(chains)} (/watch). Your tokens stay in your wallet; nothing is locked.`;
+    case 'activated': return `<b>You're crew.</b> Your linked wallets held at least <b>${esc(T)}</b> together for the last ${esc(W)}. Crew perks are on: Wallet Watch for up to ${esc(cfg.crewTier.wallets)} wallets on ${esc(chains)} (/watch), agent alerts (/alerts) and agent profiles (/profile). Your tokens stay in your wallet; nothing is locked.`;
     case 'grace': return [
       '<b>Crew Pass: grace period.</b>',
       `At some point in the last ${esc(W)} your linked wallets held less than ${esc(T)} together${low}.`,
@@ -113,10 +113,10 @@ export function eventMessage(event, member, cfg, { reason = 'recheck', now = Dat
       REMOVAL_REASONS.has(reason)
         ? 'A wallet the pass needed was unlinked or moved to another Telegram account, so the pass paused at once (the grace period is only for balance changes).'
         : `Your linked wallets did not hold at least ${esc(T)} together for the whole last ${esc(W)}${low}.`,
-      `Crew perks are off. Watched wallets beyond the free tier are paused, not deleted. The pass comes back by itself about ${esc(cfg.windowHours)} h after your linked wallets hold at least ${esc(T)} again (/status shows the countdown).`,
+      `Crew perks are off. Watched wallets beyond the free tier are paused, not deleted. Hosted agent alerts stop (unless a burn-paid period runs: /alerts); published agent profiles stay up but cannot be updated, so they show as expired when their statement runs out. The pass comes back by itself about ${esc(cfg.windowHours)} h after your linked wallets hold at least ${esc(T)} again (/status shows the countdown).`,
     ].join('\n');
     case 'resumed':
-    case 'recovered': return `<b>Crew Pass active again.</b> Your linked wallets held at least ${esc(T)} together for the last ${esc(W)}. Crew perks are back on, including every watched wallet up to ${esc(cfg.crewTier.wallets)}.`;
+    case 'recovered': return `<b>Crew Pass active again.</b> Your linked wallets held at least ${esc(T)} together for the last ${esc(W)}. Crew perks are back on, including every watched wallet up to ${esc(cfg.crewTier.wallets)} and hosted agent alerts.`;
     case 'ended': return 'Your Crew Pass ended: no linked wallet backs it any more. Send /crew to link one.';
     default: return null;
   }

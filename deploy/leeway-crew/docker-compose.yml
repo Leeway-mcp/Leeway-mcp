@@ -6,7 +6,8 @@
 # "Crew Pass (release/crew)" (Ops first, then crew, then the site).
 #
 #   live copy: /opt/leeway/crew/docker-compose.yml   secrets: /opt/leeway/crew/crew.env (chmod 600, never in git)
-#   data:      /var/lib/leeway-crew (crew.db incl. Wallet Watch state and the per-wallet Transfer-log cache)
+#   data:      /var/lib/leeway-crew (crew.db incl. Wallet Watch state, the per-wallet Transfer-log cache, the agent alerts payment record)
+#   public:    /var/lib/leeway-crew-public/agent (approved agent profiles, served as leeway.icu/agent/)
 #   code:      /opt/leeway/repo (read-only, auto-pulled from main; community/node_modules installed once, see README)
 name: leeway-crew
 
@@ -18,7 +19,7 @@ services:
     user: "1000:1000"
     working_dir: /repo/community
     command: ["node", "crew/server.mjs"]
-    env_file: ./crew.env # CREW_BOT_TOKEN, CREW_PROXY_SECRET, CREW_OWNER_ID, optional CREW_WATCH_RPC_BASE, CREW_MEM_ALARM_MB
+    env_file: ./crew.env # CREW_BOT_TOKEN, CREW_PROXY_SECRET, CREW_OWNER_ID, CREW_ALERTS_FEED_KEY, CREW_LEDGER_KEY, optional CREW_WATCH_RPC_BASE, CREW_MEM_ALARM_MB
     environment:
       CREW_HOST: 0.0.0.0 # inside the container only; the port is not published on the host
       CREW_PORT: "8791"
@@ -26,11 +27,14 @@ services:
       CREW_TRUST_PROXY: "1" # with CREW_PROXY_SECRET (crew.env): X-Forwarded-For only from the edge Caddy
       CREW_ALLOWED_ORIGINS: https://leeway.icu
       CREW_BOT_USERNAME: LeewayProBot
+      CREW_PUBLIC_URL: https://leeway.icu # webhook URL shown by /alerts, profile links
+      CREW_PROFILES_DIR: /public/agent # approved agent profiles; leeway-web serves it as leeway.icu/agent/ (OPS-DEPLOY C6b)
       SQLITE_TMPDIR: /data # VACUUM needs temp space the size of crew.db; /tmp below is only 16 MB
       TZ: UTC
     volumes:
       - /opt/leeway/repo:/repo:ro
       - /var/lib/leeway-crew:/data
+      - /var/lib/leeway-crew-public:/public # public by design: published agent profiles and badges only
     read_only: true
     tmpfs: [/tmp:size=16m]
     cap_drop: [ALL]

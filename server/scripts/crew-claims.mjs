@@ -27,9 +27,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const ANTI_PHISHING = 'Leeway never asks you to send tokens, approve tokens or sign a transaction to join. Only one sign-in message.';
-const BANNED = /\b(yield\w*|earn(?:s|ed|ing|ings)?|returns?|APY|APR|passive income)\b/i;
+export const BANNED = /\b(yield\w*|earn(?:s|ed|ing|ings)?|returns?|APY|APR|passive income)\b/i;
 const NO_CHAT_POLLS = /\b(chat|chats|polls?|vot(?:e|es|ing))\b/i;
-const AMOUNT = /(?<![\w.,])(\d[\d,]*(?:\.\d+)?)\s*(k|m|b|thousand|million|billion)?\s*(\$?LEEWAY|tokens?)\b/gi;
+export const AMOUNT = /(?<![\w.,])(\d[\d,]*(?:\.\d+)?)\s*(k|m|b|thousand|million|billion)?\s*(\$?LEEWAY|tokens?)\b/gi;
 const BOT_RE = /^[A-Za-z][A-Za-z0-9_]{3,30}bot$/i;
 
 const decode = (s) => s.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
@@ -196,6 +196,14 @@ export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHt
       const missing = PRIVACY_FACTS.filter(([, re]) => !re.test(botText) || !re.test(crewPart)).map(([n]) => `${n}${re2(botText, crewPart, n)}`);
       add('bot /privacy and privacy.html#crew state the same facts (Watch memory, last ETH balance, blocked time, username with the join link, nonce wallet, holding cache, audit log, GoPlus, /delete)', missing.length === 0 && !/Nothing else/.test(botText), missing.join('; '));
     }
+    // agent alerts (M4): the relay keeps text at most RETENTION.alertDays and replay hashes as long (lib/alerts.mjs)
+    const alertsPart = textOf(/<h3>Agent alerts<\/h3>([\s\S]*?)(?=<h[23]\b)/.exec(privacyHtml)?.[1] || '');
+    add(`privacy.html#crew: an "Agent alerts" part that matches the relay (secret never stored, text deleted on delivery, at most ${days} days, body hashes ${days} days, the burn payment record kept)`,
+      /secret is never stored/.test(alertsPart) && /deleted as soon as Telegram accepts it/.test(alertsPart) && alertsPart.includes(`kept at most ${days} days`) && alertsPart.includes(`hashes of received bodies (not the text) are kept for ${days} days`) && /payment record/.test(alertsPart) && /does not remove it/.test(alertsPart), alertsPart ? '' : 'no <h3>Agent alerts</h3>');
+    // agent profiles (M5): public by design, and the privacy text says exactly what is published
+    const profilesPart = textOf(/<h3>Agent profiles \(public by design\)<\/h3>([\s\S]*?)(?=<h[23]\b)/.exec(privacyHtml)?.[1] || '');
+    add('privacy.html#crew: "Agent profiles (public by design)" says what is published (names, key fingerprint, the statement as signed, only disclosed fields, never the Telegram id) and that /delete removes it',
+      /only the fields you chose to disclose/.test(profilesPart) && /fingerprint/.test(profilesPart) && /Telegram id/.test(profilesPart) && /\/delete/.test(profilesPart), profilesPart ? '' : 'no <h3>Agent profiles (public by design)</h3>');
   }
   return rows;
 }

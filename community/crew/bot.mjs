@@ -9,16 +9,22 @@
 //   /threshold [id] usd  the large-outflow alert threshold of one watch, or of all of them
 //   /wallets             linked wallets (full addresses); /unlink 0x… removes one; /keep 0x… keeps one another
 //                        account asked to move to itself
+//   /alerts              agent alerts (M4, lib/alerts.mjs): a signed webhook feed for the member's leeway-mcp server
+//                        (/alerts new replaces it, /alerts revoke deletes it); without Crew Pass: /alerts plans, pay, verify
+//   /profile             "Guarded by Leeway" agent profiles (M5, lib/profiles.mjs): /profile new <slug> <name> with a
+//                        Leeway Verified statement (pasted or a .json document), /profile update <slug>, /profile delete <slug>
 //   /privacy             what is stored and for how long (the same facts as site/privacy.html#crew)
-//   /delete              delete the member, linked wallets and watches immediately (asks for confirmation)
+//   /delete              delete the member, linked wallets, watches, the alert feed and profiles immediately (asks first)
 //   /help                how Leeway Crew works (/start shows the same)
-//   /myid                your numeric Telegram id (the owner puts theirs in CREW_OWNER_ID); owner: /crewstats
+//   /myid                your numeric Telegram id (the owner puts theirs in CREW_OWNER_ID); owner: /crewstats (counts only); /queue, /approve <slug> <statement id>, /reject <slug> [reason],
+//                        /takedown <slug> [reason] (profile moderation); /alerts grant <telegram id> <days>
 // Wallet Watch alerts come from the same bot (lib/watch, started by server.mjs). A member whose chat answers 403
 // (they blocked the bot) has their watches paused until they message the bot again.
 import { escapeHtml as esc, makeTelegram } from '../contest/lib.mjs';
 import { isMain } from '../rewards/lib.mjs';
 import { CHAINS, CrewError, chainKeyOf, checksum, fmtTokens, isAddr, isOpen, lc, maskAddr } from './lib/config.mjs';
 import { ANTI_PHISHING, LinkError, accountLabel } from './lib/link.mjs';
+import { PROFILE_LIMITS, ProfileError, freeTextOf } from './lib/profiles.mjs';
 import { limiter } from '../ops/lib/net.mjs';
 import { eventMessage, evaluateMember, fmtDuration, graceLine, moveMessage, passView, utc } from './lib/recheck.mjs';
 import { RETENTION } from './lib/store.mjs';
@@ -44,7 +50,8 @@ export function coverageLine(cov, usd) {
  */
 export const BOT_LIMITS = Object.freeze({ commands: { max: 8, windowMs: 60_000 }, watchEdits: { max: 20, windowMs: 60_000 }, all: { max: 30, windowMs: 60_000 }, freshStatus: { max: 1, windowMs: 5 * 60_000 }, deleteConfirmMs: 5 * 60_000 });
 const WATCH_EDITS = new Set(['/watch', '/unwatch', '/threshold']);
-export const COMMANDS = Object.freeze(['/crew', '/status', '/watch', '/watches', '/unwatch', '/threshold', '/wallets', '/unlink', '/keep', '/privacy', '/delete', '/help']);
+export const COMMANDS = Object.freeze(['/crew', '/status', '/watch', '/watches', '/unwatch', '/threshold', '/alerts', '/profile', '/wallets', '/unlink', '/keep', '/privacy', '/delete', '/help']);
+export const OWNER_COMMANDS = Object.freeze(['/crewstats', '/queue', '/approve', '/reject', '/takedown']);
 const STATE_LABEL = { none: 'No pass yet', pending: 'Pending', active: 'Active', grace: 'Grace period', paused: 'Paused' };
 
 /**
@@ -60,7 +67,9 @@ export const PRIVACY_LINES = Object.freeze([
   'Not stored: your phone number, email address or IP address (the API uses the network part in memory only, to limit abuse).',
   'Never published: the member list, who holds what, who watches which wallet.',
   'To read balances and watch wallets, our server queries the Robinhood Chain and Base RPCs with the wallet addresses, asks GoPlus about new approval spenders and transfer counterparties, and prices tokens with DefiLlama and CoinGecko. None of them gets your Telegram id.',
-  '/delete removes your member record, linked wallets, watches with their alerts, what Wallet Watch kept about them, your join links and the audit entries about you, immediately.',
+  `Agent alerts: a random feed id and salt (the webhook secret is never stored), and the alert text your own server sends, deleted as soon as it reaches you and kept at most ${RETENTION.alertDays} days; hashes of received bodies (no text) for ${RETENTION.alertDays} days, to refuse replays. Never your server address, keys or ledger. Without Crew Pass, a burn payment record (transaction, amount, payer address, your Telegram id, period) is kept as the record of the payment.`,
+  'Agent profiles are public by design: the name, the display name and the statement you submit (only the fields you chose to disclose when you issued it). Your Telegram id is never on the page. Submission times are kept 24 hours against a one-way hash of your Telegram id, to limit spam. Deleted profiles go offline within minutes.',
+  '/delete removes your member record, linked wallets, watches with their alerts, what Wallet Watch kept about them, your alert feed with any queued alert text, your agent profiles, your join links and the audit entries about you, immediately. The burn payment record, if any, stays as the record of the payment.',
 ]);
 
 /**
@@ -73,10 +82,17 @@ export const PRIVACY_LINES = Object.freeze([
  * @param {string} [o.alertChatId] chat for maintenance alarms (default ownerId)
  * @param {object} [o.watch]      the running Wallet Watch engine: coverage(chain) for /watch, forget(addresses) when
  *                                /delete or /unwatch leaves an address nobody watches, forgetMember(memberId)
+ * @param {object} [o.alerts]     agent alerts (lib/alerts.mjs); null = /alerts says it is not switched on
+ * @param {object} [o.billing]    burn-to-pay for non-members (lib/alerts-billing.mjs)
+ * @param {object} [o.profiles]   agent profiles (lib/profiles.mjs); null = /profile says it is not switched on
  */
 export function createCrewBot(o) {
   const { store, cfg, linker, holding, exclusions } = o;
   const watch = o.watch || null;
+  const alerts = o.alerts || null;
+  const billing = o.billing || null;
+  const profiles = o.profiles || null;
+  const fetchImpl = o.fetchImpl || globalThis.fetch;
   const coverage = (key) => {
     try { return watch?.coverage?.(key) || coverageOf(chainConfig(key)); } catch { return null; }
   };
@@ -89,13 +105,14 @@ export function createCrewBot(o) {
     const gone = [...new Set(addresses)].filter((a) => !still.has(a));
     try { if (gone.length) watch.forget(gone); } catch (e) { log(`watch forget failed: ${String(e.message).slice(0, 120)}`); }
   };
-  const owner = o.ownerId ? String(o.ownerId) : '';
-  const api = makeTelegram(o.token, o.fetchImpl || globalThis.fetch);
+  const owner = /^\d{1,15}$/.test(String(o.ownerId ?? '').trim()) ? String(o.ownerId).trim() : ''; // never a partial match
+  const api = makeTelegram(o.token, fetchImpl);
   const cmdLimit = limiter(BOT_LIMITS.commands.max, BOT_LIMITS.commands.windowMs, now);
   const watchLimit = limiter(BOT_LIMITS.watchEdits.max, BOT_LIMITS.watchEdits.windowMs, now);
   const allLimit = limiter(BOT_LIMITS.all.max, BOT_LIMITS.all.windowMs, now);
   const freshLimit = limiter(BOT_LIMITS.freshStatus.max, BOT_LIMITS.freshStatus.windowMs, now);
   const confirmDelete = new Map(); // tg id -> deadline (ms)
+  const drafts = new Map(); // tg id -> { kind: 'new'|'update', slug, name, until }: /profile waiting for its statement
   const warned = new Map(); // tg id -> when "too many messages" was last sent
   const T = () => `${fmtTokens(cfg.thresholdWei)} $LEEWAY`;
   const chainNames = (keys = cfg.launchChains) => keys.map((k) => CHAINS[k].name).join(' and ');
@@ -134,6 +151,8 @@ export function createCrewBot(o) {
     '/wallets  linked wallets · /unlink 0x… removes one',
     '/watch 0x… [chain]  watch a wallet · /threshold [id] usd  outflow alert level',
     '/watches  watched wallets · /unwatch &lt;id&gt; stops one',
+    '/alerts  agent alerts: your leeway-mcp server\'s approval requests and Spend radar alerts in this chat',
+    '/profile  a public "Guarded by Leeway" page for your agent, from a Leeway Verified statement',
     '/privacy  what is stored · /delete  delete everything now',
   ].join('\n');
 
@@ -145,6 +164,7 @@ export function createCrewBot(o) {
       HELP_LIST,
       '',
       `Wallet Watch: free for everyone with a linked wallet on ${esc(freeLine())}; crew members get ${esc(crewLine())}.`,
+      `Crew members also get agent alerts (/alerts) and up to ${PROFILE_LIMITS.perMember} agent profiles (/profile).`,
       '',
       `<b>${esc(ANTI_PHISHING)}</b> The team never DMs first and never asks for a seed phrase or private key.`,
     ].join('\n');
@@ -170,7 +190,7 @@ export function createCrewBot(o) {
       ...intro,
       '• Link a wallet with one free sign-in message: no transaction, no gas.',
       `• While your linked wallets together hold at least <b>${esc(T())}</b>, measured as the lowest combined balance over the last ${esc(cfg.windowHours)} hours, you are crew. New holders see a countdown.`,
-      `• Crew: Wallet Watch for ${esc(crewLine())}. Free with any linked wallet: ${esc(freeLine())}.`,
+      `• Crew: Wallet Watch for ${esc(crewLine())}, agent alerts (/alerts) and up to ${PROFILE_LIMITS.perMember} agent profiles (/profile). Free with any linked wallet: Wallet Watch for ${esc(freeLine())}.`,
       '• Nothing is locked, staked or sent anywhere: your tokens stay in your wallet. Perks may change during the beta.',
       '',
       `<b>${esc(ANTI_PHISHING)}</b>`,
@@ -222,6 +242,11 @@ export function createCrewBot(o) {
     L.push(...moveLines(m));
     const tier = al.tier === 'crew' ? `crew tier, ${esc(crewLine())}` : al.needsWallet ? 'free tier, needs a linked wallet (/crew)' : `free tier, ${esc(freeLine())}`;
     L.push(`Wallet Watch: ${tier} · ${watched.length} watched${watched.some((w) => !w.active) ? `, ${watched.filter((w) => !w.active).length} paused` : ''} (/watches)`);
+    if (alerts) {
+      const cov = alerts.coverage(m); const feed = alerts.feedOf(m);
+      L.push(`Agent alerts: ${cov.via === 'crew' ? 'included with your pass' : cov.via === 'burn' ? `burn-paid until ${esc(utc(cov.until))}` : 'off'} · ${feed ? 'feed connected' : 'no feed'} (/alerts)`);
+    }
+    if (profiles) L.push(`Agent profiles: ${store.profilesOf(m.id).length} of ${PROFILE_LIMITS.perMember} (/profile)`);
     return (extra ? `${extra}\n\n` : '') + L.join('\n');
   }
 
@@ -352,6 +377,8 @@ export function createCrewBot(o) {
       if (!deadline || now() > deadline) return 'Send /delete first, then /delete confirm within 5 minutes.';
       const before = store.getMemberByTg(key);
       const addresses = before ? store.listWatches(before.id).map((w) => w.address) : [];
+      if (before && profiles) profiles.removeAllOf(before.id); // published files first, then the records
+      drafts.delete(key);
       if (before) try { watch?.forgetMember?.(before.id); } catch (e) { log(`watch forgetMember failed: ${String(e.message).slice(0, 120)}`); }
       const gone = store.deleteMemberByTg(key);
       forgetUnwatched(addresses);
@@ -359,12 +386,12 @@ export function createCrewBot(o) {
         for (const d of gone.moved || []) { await notifyMember(d.to, moveMessage('done-to', { address: d.address })); evaluateMember({ store, holding, cfg, exclusions, memberId: d.to, reason: 'link', now, log }).catch(() => {}); }
         if (gone.scrub && gone.scrub.vacuum !== true) { log(`delete: database rewrite ${gone.scrub.vacuum}`); notifyOwner(`Leeway Crew: after a /delete the database could not be rewritten (VACUUM ${gone.scrub.vacuum}). Deleted rows are zeroed (secure_delete), but run the VACUUM by hand: docs/OPS-DEPLOY.md, "Crew alarms".`); }
       }
-      return gone ? 'Deleted: your member record, linked wallets, watches, alert history and join links are gone from Leeway Crew. Send /crew any time to start again.' : 'Nothing was stored for your account.';
+      return gone ? 'Deleted: your member record, linked wallets, watches, alert history, agent alert feed, agent profiles and join links are gone from Leeway Crew. Send /crew any time to start again.' : 'Nothing was stored for your account.';
     }
     confirmDelete.set(key, now() + BOT_LIMITS.deleteConfirmMs);
     return [
       '<b>Delete all your Crew data?</b>',
-      'This removes, immediately and for good: your member record, every linked wallet, every watched wallet and its alert history, and your join links. Your pass ends. Your tokens and wallets are not touched.',
+      'This removes, immediately and for good: your member record, every linked wallet, every watched wallet and its alert history, your agent alert feed with any queued alert text, your agent profiles (their pages and badges go offline within minutes), and your join links. Your pass ends. Your tokens and wallets are not touched.',
       'To go ahead, send <code>/delete confirm</code> within 5 minutes.',
     ].join('\n');
   }
@@ -377,12 +404,265 @@ export function createCrewBot(o) {
       `Pending: ${s.states.pending} · paused: ${s.states.paused} · no pass: ${s.states.none}`,
       `Linked wallets: ${s.linkedWallets} · wallet moves waiting: ${s.pendingMoves} · watched wallets: ${s.watchedWallets} · watches paused (bot blocked): ${s.botBlocked}, (too busy): ${s.busyWatches}`,
       `Holding cache: ${s.holdingLogs} Transfer logs · memory ${Math.round(process.memoryUsage().rss / 1048576)} MB`,
+      `Agent alert feeds: ${s.alertFeeds} · alerts queued: ${s.alertsQueued} · agent profiles: ${s.profilesPublished} published, ${s.profilesPending} waiting for review (/queue)`,
       isOpen(cfg) ? `Threshold ${esc(T())} · window ${cfg.windowHours} h · grace ${cfg.graceHours} h` : 'Not open (thresholdTokens is null)',
     ].join('\n');
   }
   const cmdMyId = (msg) => `Your numeric Telegram id: <code>${esc(String(msg.from.id))}</code>. The bot's owner puts theirs in CREW_OWNER_ID (docs/OPS-DEPLOY.md).`;
 
-  const commands = { '/crew': cmdCrew, '/status': cmdStatus, '/watch': cmdWatch, '/watches': cmdWatches, '/unwatch': cmdUnwatch, '/threshold': cmdThreshold, '/wallets': cmdWallets, '/unlink': cmdUnlink, '/keep': cmdKeep, '/privacy': cmdPrivacy, '/delete': cmdDelete, '/help': cmdHelp, '/start': cmdHelp, '/myid': cmdMyId };
+  /* ---------- agent alerts (M4) ---------- */
+
+  const ALERTS_USAGE = '/alerts shows your feed (or connects one) · /alerts new replaces it · /alerts revoke deletes it · without Crew Pass: /alerts plans, /alerts pay, /alerts verify &lt;tx&gt;';
+  function envLines(c) {
+    return [
+      `<b>Your agent alert feed</b>${c.replaced ? ' (the previous one is revoked)' : ''}`,
+      c.via === 'crew' ? 'Included with your Crew Pass.' : 'Burn-paid: delivery runs while your paid period lasts.',
+      'Put these two lines in the environment of your leeway-mcp server (or ~/.leeway-mcp/config.env) and restart it:',
+      `<pre>LEEWAY_APPROVAL_WEBHOOK=${esc(c.url)}\nLEEWAY_APPROVAL_WEBHOOK_SECRET=${esc(c.secret)}</pre>`,
+      'The secret is shown <b>once</b>: this bot does not store it. Copy it, then delete this message. Lost it? /alerts new (the old feed stops working).',
+      'Your server then sends its approval requests here (and Spend radar alerts and the daily digest where it has them). The bot relays only bodies signed with this secret. It holds no keys and never stores your server address or ledger; approve or deny on your own server.',
+      `Alert text is deleted as soon as it reaches you and kept at most ${RETENTION.alertDays} days. /alerts revoke deletes the feed.`,
+    ].join('\n');
+  }
+  async function cmdAlerts(msg, arg) {
+    if (!alerts) return 'Agent alerts are not switched on in this service yet.';
+    const uid = String(msg.from.id); const chat = { tgUserId: uid, chatId: String(msg.chat.id) };
+    const [sub = '', ...rest] = arg.split(/\s+/).filter(Boolean);
+    const s = sub.toLowerCase();
+    if (s === 'plans') return billing ? billing.plansText() : 'Agent alerts are included with Crew Pass (/crew). There is no paid plan on this service.';
+    if (s === 'pay') return billing ? billing.pay(chat, rest[0]) : 'There is no paid plan on this service: agent alerts come with Crew Pass (/crew).';
+    if (s === 'verify') return billing ? billing.verify(chat, rest[0] || '') : 'There is no paid plan on this service.';
+    if (s === 'grant') return owner && uid === owner && billing ? billing.grant(rest.join(' ')) : unknown();
+    let member = store.getMemberByTg(uid);
+    if (s === 'revoke') return alerts.revoke(member) ? 'Agent alert feed deleted, with any alert text still queued for it. Your server\'s webhook is now refused (remove the two lines from its environment).' : 'No agent alert feed is connected.';
+    if (s && s !== 'new') return ALERTS_USAGE;
+    if (!member && billing?.activeUntil(uid)) member = store.ensureMember(uid, msg.chat.id);
+    const cov = alerts.coverage(member);
+    const feed = alerts.feedOf(member);
+    if (!cov.ok) {
+      const state = member && isOpen(cfg) ? passView(member, cfg, now()).state : 'none';
+      return [
+        '<b>Agent alerts</b>: your leeway-mcp server\'s approval requests and Spend radar alerts, relayed to this chat.',
+        `Included with Crew Pass (/crew). Your pass: ${esc(STATE_LABEL[state] || state)}${state === 'paused' ? ': hosted delivery is paused until the pass is active again' : ''}.`,
+        ...(feed ? ['Your feed is kept, but nothing is delivered while agent alerts are off. /alerts revoke deletes it.'] : []),
+        ...(billing ? billing.statusLines(uid) : []),
+        billing ? 'Without Crew Pass: pay by burning $LEEWAY (/alerts plans), or run your own relay for free (community/radar-bot, MIT).' : 'Or run your own relay for free (community/radar-bot, MIT).',
+      ].join('\n');
+    }
+    if (feed && s !== 'new') {
+      const q = alerts.queued(member);
+      return [
+        '<b>Your agent alert feed</b>',
+        `Connected (id <code>${esc(feed.id.slice(0, 8))}…</code>, since ${esc(utc(feed.created))}). ${cov.via === 'crew' ? 'Included with your Crew Pass.' : `Burn-paid until ${esc(utc(cov.until))}.`}`,
+        ...(q ? [`${esc(q)} alert(s) waiting to be delivered.`] : []),
+        ...(billing ? billing.statusLines(uid).filter((l) => !l.startsWith('Burn-paid')) : []),
+        'The secret was shown once when the feed was made. /alerts new makes a new feed (the old one stops working) · /alerts revoke deletes it.',
+      ].join('\n');
+    }
+    return envLines(alerts.connect(member));
+  }
+
+  /* ---------- agent profiles (M5) ---------- */
+
+  const PROFILE_USAGE = [
+    'Publish: <code>/profile new &lt;name&gt; &lt;Display Name&gt;</code>, then your Leeway Verified statement on the next lines of the same message, or as a .json file (send it with that caption, or right after the command).',
+    'Issue the statement on your own machine: <code>npx leeway-mcp verified issue</code>, then <code>npx leeway-mcp verified show --json</code>.',
+    'Renew: <code>/profile update &lt;name&gt;</code> with a newer statement from the same owner key. Delete: <code>/profile delete &lt;name&gt;</code>.',
+  ].join('\n');
+  function profileLine(p) {
+    const u = profiles.urls(p.slug);
+    if (p.status === 'pending') return `• <b>${esc(p.slug)}</b> "${esc(p.name)}": waiting for review`;
+    const exp = p.expiresAt <= now() ? `<b>expired</b> ${esc(utc(p.expiresAt))}` : `statement valid until ${esc(utc(p.expiresAt))}`;
+    return `• <b>${esc(p.slug)}</b> "${esc(p.name)}": published · ${exp}${p.pendingStatement ? ' · an update waits for review' : ''}\n  ${esc(u.page)}`;
+  }
+  /** Reads a statement sent as a Telegram document (at most 64 KB). The download URL holds the token: never logged. */
+  async function readDocument(doc) {
+    const max = PROFILE_LIMITS.statementMaxBytes;
+    if (!doc?.file_id || typeof doc.file_id !== 'string') throw new ProfileError('STATEMENT', 'I could not read that file.');
+    if (Number(doc.file_size) > max) throw new ProfileError('STATEMENT', 'The statement file is larger than 64 KB.');
+    let text;
+    try {
+      const f = await api('getFile', { file_id: doc.file_id });
+      if (!f?.file_path || !/^[A-Za-z0-9_\-./]{1,200}$/.test(f.file_path) || f.file_path.includes('..')) throw new Error('bad file path');
+      if (Number(f.file_size) > max) throw new ProfileError('STATEMENT', 'The statement file is larger than 64 KB.');
+      const r = await fetchImpl(`https://api.telegram.org/file/bot${o.token}/${f.file_path}`, { signal: AbortSignal.timeout(20_000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length > max) throw new ProfileError('STATEMENT', 'The statement file is larger than 64 KB.');
+      text = buf.toString('utf8');
+    } catch (e) {
+      if (e instanceof ProfileError) throw e;
+      log(`profile document download failed: ${String(e.message).replace(/bot\d+:[\w-]+/g, 'bot<token>').slice(0, 120)}`);
+      throw new ProfileError('STATEMENT', 'I could not download that file from Telegram. Please try again, or paste the statement as text.');
+    }
+    return text;
+  }
+  const crewOnly = (member) => (store.isCrew(member) ? null : `Agent profiles are a Crew Pass perk: ${isOpen(cfg) ? 'your pass needs to be active (/status, /crew).' : 'Crew Pass is not open yet (/crew).'}`);
+  function checkedLines(check) {
+    const p = check.payload;
+    return [
+      `Statement checked: signature ✓, not expired ✓ (valid until ${esc(utc(check.expiresAt))}).`,
+      `Agent <code>${esc(String(p.subject.agent_id).slice(0, 80))}</code> · owner key <code>${esc(check.fingerprint)}</code>`,
+      'The profile shows this key. Compare it with the fingerprint you published (leeway-mcp owner-key show), so visitors can check it is yours.',
+      check.summary ? `<i>${esc(check.summary.slice(0, PROFILE_LIMITS.summaryChars))}</i>` : '',
+    ].filter(Boolean);
+  }
+  /**
+   * The owner's review: the names, the key, the statement id the approval must name, and every free-text value the
+   * page will show (the owner's own words), in as many messages as it takes. Sent again whenever the statement waiting
+   * for review changes, so an approval always refers to text the owner has seen.
+   */
+  async function ownerReview(profile, check, kind) {
+    if (!owner) return;
+    const id = check.payload.id;
+    await notify(owner, [
+      `<b>Agent profile for review</b> (${kind === 'new' ? 'new' : kind === 'replaced' ? 'new, statement replaced: review it again' : 'update with changed text'})`,
+      `Name: <b>${esc(profile.slug)}</b> · display name "${esc(profile.name)}"`,
+      `Agent <code>${esc(check.payload.subject.agent_id)}</code> · owner key <code>${esc(check.fingerprint)}</code> · valid until ${esc(utc(check.expiresAt))}`,
+      `Statement <code>${esc(id)}</code>`,
+      check.summary ? esc(check.summary.slice(0, PROFILE_LIMITS.summaryChars)) : '',
+      'Check the names for impersonation (brands, projects, people) and every text below for anything misleading: the page shows all of it.',
+      `/approve ${esc(profile.slug)} ${esc(id)} · /reject ${esc(profile.slug)} &lt;reason&gt;`,
+    ].filter(Boolean).join('\n'));
+    const lines = freeTextOf(check.payload).map((x) => { const i = x.indexOf('='); return `• ${esc(x.slice(0, i) || 'text')}: <code>${esc(x.slice(i + 1))}</code>`; });
+    let chunk = [`<b>Text the page of ${esc(profile.slug)} shows</b> (statement <code>${esc(id)}</code>, the owner's own words):`];
+    for (const l of lines) {
+      if (chunk.join('\n').length + l.length > 3800) { await notify(owner, chunk.join('\n')); chunk = ['(continued)']; }
+      chunk.push(l);
+    }
+    await notify(owner, chunk.join('\n'));
+  }
+  async function runProfile(msg, { kind, slug, name, raw }) {
+    const member = store.getMemberByTg(msg.from.id);
+    const why = crewOnly(member);
+    if (why) return why;
+    try {
+      if (kind === 'new') {
+        const { profile, check } = await profiles.submit({ member, slug, name, raw });
+        await ownerReview(profile, check, 'new');
+        return [`<b>Submitted for review:</b> ${esc(profile.slug)} "${esc(profile.name)}"`, ...checkedLines(check), 'The owner reviews every new name to keep out impersonation. You get a message here when the page is live (or why not).'].join('\n');
+      }
+      const { profile, check, mode } = await profiles.update({ member, slug, raw });
+      if (mode === 'pending') await ownerReview(profile, check, 'update');
+      if (mode === 'replaced-pending') await ownerReview(profile, check, 'replaced');
+      const u = profiles.urls(profile.slug);
+      return [
+        mode === 'live' ? `<b>Profile updated:</b> ${esc(u.page)}` : mode === 'pending' ? `<b>Update waiting for review</b> (the statement's text changed). The page keeps showing the previous statement until then.` : `<b>Statement replaced</b> in your submission ${esc(profile.slug)}, still waiting for review.`,
+        ...checkedLines(check),
+      ].join('\n');
+    } catch (e) {
+      if (e instanceof ProfileError) return esc(e.message);
+      throw e;
+    }
+  }
+  async function cmdProfile(msg, _arg, { full = '', doc = null } = {}) {
+    if (!profiles) return 'Agent profiles are not switched on in this service yet.';
+    const uid = String(msg.from.id);
+    const nl = full.indexOf('\n');
+    const head = (nl < 0 ? full : full.slice(0, nl)).trim(); const body = nl < 0 ? '' : full.slice(nl + 1).trim();
+    const [sub = '', slugArg = '', ...nameParts] = head.split(/\s+/).filter(Boolean);
+    const s = sub.toLowerCase(); const slug = slugArg.toLowerCase(); const name = nameParts.join(' ');
+    const member = store.getMemberByTg(uid);
+    if (!s) {
+      const list = member ? store.profilesOf(member.id) : [];
+      return [
+        '<b>"Guarded by Leeway" agent profiles</b>',
+        `A public page at leeway.icu/agent/&lt;name&gt; that shows your agent's limits and who approves its spends, verified in the visitor's browser from your signed Leeway Verified statement. Crew members can publish up to ${PROFILE_LIMITS.perMember}.`,
+        ...(list.length ? ['', ...list.map(profileLine)] : []),
+        '',
+        PROFILE_USAGE,
+      ].join('\n');
+    }
+    if (s === 'delete') {
+      if (!slug) return 'Send /profile delete &lt;name&gt;.';
+      try { const p = profiles.remove(member || { id: '' }, slug); drafts.delete(uid); return `Deleted: ${esc(p.slug)}. Its page and badge go offline within minutes (cached copies expire).`; } catch (e) { if (e instanceof ProfileError) return esc(e.message); throw e; }
+    }
+    if (s !== 'new' && s !== 'update') return PROFILE_USAGE;
+    if (!slug || (s === 'new' && !name)) return PROFILE_USAGE;
+    const why = crewOnly(member);
+    if (why) return why;
+    if (s === 'new') { const nameWhy = profiles.nameProblem(slug, name); if (nameWhy) return esc(nameWhy); }
+    let raw = body || null;
+    if (!raw && doc) raw = await readDocument(doc).catch((e) => { if (e instanceof ProfileError) return e; throw e; });
+    if (raw instanceof ProfileError) return esc(raw.message);
+    if (!raw) {
+      drafts.set(uid, { kind: s, slug, name, until: now() + 15 * 60_000 });
+      return `Now send the statement for <b>${esc(slug)}</b>: paste the JSON, or send the .json file (within 15 minutes).`;
+    }
+    drafts.delete(uid);
+    return runProfile(msg, { kind: s, slug, name, raw });
+  }
+  /** A message that is not a command: the statement a /profile new|update is waiting for. */
+  async function completeDraft(msg, text, doc) {
+    const uid = String(msg.from.id); const d = drafts.get(uid);
+    drafts.delete(uid);
+    if (!d || now() > d.until) return 'That draft expired. Send /profile new &lt;name&gt; &lt;Display Name&gt; again.';
+    let raw;
+    try { raw = doc ? await readDocument(doc) : text; } catch (e) { if (e instanceof ProfileError) return esc(e.message); throw e; }
+    return runProfile(msg, { kind: d.kind, slug: d.slug, name: d.name, raw });
+  }
+
+  /* ---------- owner: profile moderation ---------- */
+
+  function cmdQueue() {
+    if (!profiles) return 'Agent profiles are not switched on.';
+    const q = profiles.queue();
+    if (!q.length) return 'No agent profile waits for review.';
+    return [`<b>Waiting for review</b> (${q.length})`, ...q.slice(0, 5).map((p) => {
+      const pl = p.candidate.payload;
+      return [
+        `• <b>${esc(p.slug)}</b> "${esc(p.name)}" · ${p.kind}${p.kind === 'update' ? ' (text changed)' : ''} · agent <code>${esc(String(pl.subject.agent_id).slice(0, 60))}</code>`,
+        `  key <code>${esc(p.fingerprint)}</code> · valid until ${esc(utc(Date.parse(pl.expires_at)))} · statement <code>${esc(pl.id)}</code>`,
+        `  /approve ${esc(p.slug)} ${esc(pl.id)} · /reject ${esc(p.slug)} &lt;reason&gt;`,
+      ].join('\n');
+    }), ...(q.length > 5 ? [`… and ${q.length - 5} more.`] : [])].join('\n');
+  }
+  async function cmdApprove(_msg, arg) {
+    if (!profiles) return 'Agent profiles are not switched on.';
+    const [slug = '', statementId = ''] = arg.split(/\s+/);
+    if (!slug) return 'Usage: /approve &lt;name&gt; &lt;statement id&gt; (both are in the review notice and /queue)';
+    try {
+      const { profile, status, kind } = await profiles.approve(slug, statementId);
+      const u = profiles.urls(profile.slug);
+      const m = store.getMember(profile.memberId);
+      if (m) {
+        notify(m.chatId, [
+          kind === 'new' ? `<b>Your agent profile is live:</b> ${esc(u.page)}` : `<b>Your profile update is live:</b> ${esc(u.page)}`,
+          'Badge for your README (Markdown):',
+          `<pre>${esc(u.snippet)}</pre>`,
+          'The page and the badge show "expired" once the statement expires: renew it with /profile update before that.',
+        ].join('\n'));
+      }
+      return `Published ${esc(profile.slug)} (${kind}, badge: ${esc(status)}): ${esc(u.page)}`;
+    } catch (e) { if (e instanceof ProfileError) return esc(e.message); throw e; }
+  }
+  function cmdReject(_msg, arg) {
+    if (!profiles) return 'Agent profiles are not switched on.';
+    const [slug = '', ...why] = arg.split(/\s+/);
+    if (!slug) return 'Usage: /reject &lt;name&gt; [reason]';
+    const reason = why.join(' ').slice(0, 300);
+    try {
+      const { profile, kind } = profiles.reject(slug);
+      const m = store.getMember(profile.memberId);
+      if (m) notify(m.chatId, `${kind === 'new' ? `Your agent profile <b>${esc(profile.slug)}</b> was not published.` : `The update of your agent profile <b>${esc(profile.slug)}</b> was not published; the page keeps the previous statement.`}${reason ? ` Reason: ${esc(reason)}` : ''}\nNames that could pass for a brand, a project or a person are refused. /profile shows how to submit again.`);
+      return `Rejected ${esc(profile.slug)} (${kind}).`;
+    } catch (e) { if (e instanceof ProfileError) return esc(e.message); throw e; }
+  }
+  function cmdTakedown(_msg, arg) {
+    if (!profiles) return 'Agent profiles are not switched on.';
+    const [slug = '', ...why] = arg.split(/\s+/);
+    if (!slug) return 'Usage: /takedown &lt;name&gt; [reason]';
+    const reason = why.join(' ').slice(0, 300);
+    try {
+      const p = profiles.takedown(slug);
+      const m = store.getMember(p.memberId);
+      if (m) notify(m.chatId, `Your agent profile <b>${esc(p.slug)}</b> was taken down by the Leeway team.${reason ? ` Reason: ${esc(reason)}` : ''}`);
+      return `Taken down: ${esc(p.slug)} (record and files deleted; the page and badge go offline within minutes).`;
+    } catch (e) { if (e instanceof ProfileError) return esc(e.message); throw e; }
+  }
+
+  const commands = { '/crew': cmdCrew, '/status': cmdStatus, '/watch': cmdWatch, '/watches': cmdWatches, '/unwatch': cmdUnwatch, '/threshold': cmdThreshold, '/alerts': cmdAlerts, '/wallets': cmdWallets, '/unlink': cmdUnlink, '/keep': cmdKeep, '/privacy': cmdPrivacy, '/delete': cmdDelete, '/help': cmdHelp, '/start': cmdHelp, '/myid': cmdMyId };
+  const ownerCommands = { '/crewstats': cmdStats, '/queue': cmdQueue, '/approve': cmdApprove, '/reject': cmdReject, '/takedown': cmdTakedown };
   const unknown = () => `I understand ${COMMANDS.join(' ')}.`;
 
   /** Over a limit: one clear warning per minute, nothing processed. -> true when the message is refused. */
@@ -399,31 +679,39 @@ export function createCrewBot(o) {
     return true;
   }
 
-  /** One Telegram update. Returns the reply HTML (null when ignored). Private chats only. */
+  /**
+   * One Telegram update. Returns the reply HTML (null when ignored). Private chats only. Text messages, plus .json
+   * documents for /profile (the caption is the command, or the document follows /profile new|update).
+   */
   async function handleUpdate(update) {
     const msg = update?.message;
-    if (!msg || msg.chat?.type !== 'private' || !msg.from || msg.from.is_bot || typeof msg.text !== 'string') return null;
+    if (!msg || msg.chat?.type !== 'private' || !msg.from || msg.from.is_bot) return null;
+    const doc = msg.document && typeof msg.document === 'object' ? msg.document : null;
+    const text = typeof msg.text === 'string' ? msg.text : typeof msg.caption === 'string' ? msg.caption : doc ? '' : null;
+    if (text === null) return null;
     const uid = String(msg.from.id);
-    const m = msg.text.trim().match(/^(\/[a-z_]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i);
-    const cmd = m ? m[1].toLowerCase() : null; const arg = (m?.[2] || '').trim().slice(0, 300);
+    const m = text.trim().match(/^(\/[a-z_]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i);
+    const cmd = m ? m[1].toLowerCase() : null; const full = m?.[2] || ''; const arg = full.trim().slice(0, 300);
     if (await limited(uid, msg.chat.id, cmd)) return null;
     // A message from a member whose watches were paused by a 403 means the bot is unblocked: resume them.
     const sender = store.getMemberByTg(uid);
     const resumed = !!sender?.botBlockedAt && store.setBotBlocked(sender.id, false);
     let out;
     try {
-      if (cmd === '/crewstats') out = owner && String(msg.from.id) === owner ? cmdStats() : unknown();
+      if (cmd && ownerCommands[cmd]) out = owner && uid === owner ? await ownerCommands[cmd](msg, arg) : unknown();
+      else if (cmd === '/profile') out = await cmdProfile(msg, arg, { full, doc });
       else if (cmd && commands[cmd]) out = await commands[cmd](msg, arg);
+      else if (!cmd && drafts.has(uid) && (doc || text.trim().startsWith('{'))) out = await completeDraft(msg, text, doc);
       else out = unknown();
     } catch (e) {
       log(`command ${cmd} failed: ${String(e.message).slice(0, 160)}`);
       out = 'Something went wrong. Please try again in a minute.';
     }
-    let text = typeof out === 'string' ? out : out.text;
+    let answer = typeof out === 'string' ? out : out.text;
     const buttons = typeof out === 'string' ? null : out.buttons;
-    if (resumed && store.getMemberByTg(uid)) text = `Wallet Watch is back on: your watches were paused because Telegram reported that this chat had blocked the bot.\n\n${text}`;
-    await reply(msg.chat.id, text, buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
-    return text;
+    if (resumed && store.getMemberByTg(uid)) answer = `Wallet Watch is back on: your watches were paused because Telegram reported that this chat had blocked the bot.\n\n${answer}`;
+    await reply(msg.chat.id, answer, buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
+    return answer;
   }
 
   async function pollOnce({ timeout = 30 } = {}) {
@@ -449,7 +737,7 @@ export function createCrewBot(o) {
     }
   }
 
-  return { handleUpdate, pollOnce, run, notify, notifyOwner };
+  return { handleUpdate, pollOnce, run, notify, notifyOwner, send: reply };
 }
 
 if (isMain(import.meta.url)) {
