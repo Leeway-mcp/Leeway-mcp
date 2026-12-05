@@ -134,7 +134,7 @@ function onchainShapeErrors(o) {
   if (!isInt(o.chain_id)) e.push('onchain.chain_id must be an integer');
   if (!isAddr(o.manager)) e.push('onchain.manager must be an address');
   if (typeof o.token !== 'string' || !isAddr(o.token_address)) e.push('onchain.token and token_address are required');
-  if (!isDec(o.allowance_units) || !isInt(o.decimals) || !isInt(o.period_seconds) || o.period_seconds === 0 || !isInt(o.start) || !isInt(o.end)) e.push('onchain needs allowance_units (decimal string), decimals, period_seconds, start and end');
+  if (!isDec(o.allowance_units) || !isInt(o.decimals) || o.decimals > 36 || !isInt(o.period_seconds) || o.period_seconds === 0 || !isInt(o.start) || !isInt(o.end)) e.push('onchain needs allowance_units (decimal string), decimals, period_seconds, start and end');
   if (!isHex(o.permission_hash, 64)) e.push('onchain.permission_hash must be a 32-byte hex hash');
   if (typeof o.disclosed !== 'boolean') e.push('onchain.disclosed must be true or false');
   if (o.disclosed) {
