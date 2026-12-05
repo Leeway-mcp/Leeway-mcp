@@ -35,11 +35,11 @@ Publish the handle in three places so clones are easy to spot: the site footer a
 >
 > leeway.icu/crew
 
-**Owner to do when M4/M5 ship (not before):** the live description above names "Agent alerts" and "Guarded by Leeway"
-profiles, which are planned and not shipped. When they ship, update the description and the short description with
-`setMyDescription` / `setMyShortDescription` (the profile script below) so they list only what is live; until then
-change nothing on Telegram for this (docs/OPS-DEPLOY.md, C10). The "drainers" line means spenders flagged by GoPlus or
-on the Leeway blocklist; say it that way if the text is edited.
+**Owner to do right after the Crew Pass deploy (docs/OPS-DEPLOY.md, C11):** M4 (agent alerts) and M5 ("Guarded by
+Leeway" profiles) ship in the same deploy, so the description above is true from then on. Re-apply the menu
+(`setMyCommands`, the list below) and the description and short description (`setMyDescription` /
+`setMyShortDescription`). The "drainers" line means spenders flagged by GoPlus or on the Leeway blocklist; say it that
+way if the text is edited.
 
 ## Commands
 
