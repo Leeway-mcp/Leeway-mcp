@@ -1,6 +1,6 @@
 # Privacy
 
-Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot. Last updated 4 December 2026.
+Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website, the Leeway community bot and Leeway Crew Pass. Last updated 5 December 2026.
 Web version: https://leeway.icu/privacy.html
 
 ## In short
@@ -10,6 +10,7 @@ Web version: https://leeway.icu/privacy.html
 - The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. One first-party cookie remembers your cookie choice; page-view analytics run on our own server and only with your consent, pseudonymous: no cookies, no identifiers stored in your browser, only a shortened IP kept. No third-party trackers.
 - If you send a ticket through the feedback form, we keep what you typed (contact details only if you give them), and your full IP address for at most 14 days to prevent abuse. IP lookups run offline. Deleted data is overwritten, and backups never contain full IP addresses.
 - The Telegram community bot stores only what it needs to run contests and seasons. Only wallets and points are published.
+- Crew Pass (@LeewayProBot) stores your Telegram id, the wallets you link and watch, and your pass status, on our own server. Who holds or watches what is never published, and `/delete` erases it at once.
 
 ## 1. Leeway Guard (browser extension)
 
@@ -91,8 +92,30 @@ If you use the Leeway community bot on Telegram for contests or seasons, it stor
 
 This data is used only to run contests and seasons: checking eligibility, counting points and sending rewards. Only wallet addresses and points are published (for example on the rewards page), never your Telegram or GitHub identity. To have your data deleted, write to support@leeway.icu with your Telegram username; published on-chain transactions cannot be removed.
 
-## 7. Open source
-The extension, the MCP server, the community bot and this website are open source under the MIT license, so every statement on this page can be checked in the code.
+## 7. Crew Pass (@LeewayProBot and leeway.icu/crew)
+Linking a wallet to a Telegram account is sensitive: it connects an identity to a balance. Crew Pass keeps this to the minimum, runs on our own server and says so plainly here.
 
-## 8. Changes and contact
-If this policy changes, we will update this page and the date above. Questions: support@leeway.icu, [Telegram](https://t.me/leewaymcp), [X](https://x.com/Leewayicu) or an [issue on GitHub](https://github.com/Leeway-mcp/Leeway-mcp/issues).
+### What is stored
+- **Your Telegram user id** (also the id of your private chat with the bot), to send you pass notices and alerts.
+- **The wallets you link**, when you linked them, and whether the signature came from a regular wallet or a contract wallet (ERC-1271). The sign-in message and its signature are checked and then discarded, not stored.
+- **Your pass status**, computed from public Robinhood Chain data: the state (pending, active, grace or paused), the lowest and the current combined balance of your linked wallets, and when it was last checked.
+- **The wallets you watch** with Wallet Watch, their chain and alert settings, and the alerts sent about them.
+
+Nothing else: no name, no username, no phone number, no email address. The Crew API does not store IP addresses: it uses the network part of an address (for example `203.0.113.0/24`) in memory only, to limit abuse, and its requests are not written to access logs. Join links are stored only as a one-way hash, work once for 10 minutes and are deleted within two hours; sign-in requests (nonces) are deleted within two hours too. An internal audit log records events such as "wallet linked" or "pass paused" against a random internal id, never your Telegram id or a wallet address, and keeps them at most one year.
+
+### What is never published
+The member list, who holds what, and who watches which wallet. Only totals may be shown, such as the number of crew members and wallets guarded, read live from the service.
+
+### How long, and how to delete it
+- **`/delete`** in the bot removes your member record, linked wallets, watches and their alerts, join links and the audit entries about you, immediately. The database is then rewritten, so the deleted data is not left behind in its files.
+- Alert texts are kept at most 7 days.
+- Your tokens and wallets are never touched: deleting your data only ends the pass.
+
+### What the join page sends
+The join page talks only to your browser wallet and to `leeway.icu/api/crew`. It sends your join code, the wallet address, the sign-in message and its signature. The signature only proves that you control the wallet; it cannot move funds. To read balances and check contract-wallet signatures, our server queries the public Robinhood Chain RPC (`rpc.mainnet.chain.robinhood.com`) with your linked wallet addresses, as any block explorer does.
+
+## 8. Open source
+The extension, the MCP server, the community bot, Crew Pass and this website (including the consent banner, the analytics client and the feedback form) are open source under the MIT license, so every statement on this page can be checked in the code.
+
+## 9. Changes and contact
+If this policy changes, we will update this page and the date above. Questions about this policy, analytics, tickets or Crew Pass: support@leeway.icu, [Telegram](https://t.me/leewaymcp), [X](https://x.com/Leewayicu) or an [issue on GitHub](https://github.com/Leeway-mcp/Leeway-mcp/issues).

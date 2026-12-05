@@ -60,6 +60,10 @@
 				request>headers>Authorization delete
 				request>headers>Accept-Language delete
 				resp_headers>Set-Cookie delete
+				# Crew Pass: the one-time join code (/crew/join.html?c=...) never reaches the log
+				request>uri query {
+					delete c
+				}
 			}
 			wrap json
 		}

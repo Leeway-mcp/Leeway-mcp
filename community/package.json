@@ -21,7 +21,10 @@
     "test:supply": "node supply/test/supply.test.mjs",
     "test:ops": "node ops/test/ops.test.mjs && node ops/test/site-contract.test.mjs",
     "test:site-browser": "node ops/test/site-browser.test.mjs",
-    "ops": "node ops/server.mjs"
+    "ops": "node ops/server.mjs",
+    "test:crew": "node crew/test/crew.test.mjs",
+    "test:crew-browser": "node crew/test/join-browser.test.mjs",
+    "crew": "node crew/server.mjs"
   },
   "dependencies": {
     "viem": "2.57.17"

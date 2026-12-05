@@ -10,6 +10,9 @@
 //      site/treasury/config.json has an address (offline check, see site-claims-treasury.mjs).
 //   7. site ops: every page loads consent.js before analytics.js, offers Cookie settings and Feedback,
 //      and no third-party analytics domain appears anywhere under site/ (offline, site-claims-ops.mjs).
+//   8. Crew Pass: site/crew.html shows the threshold, window, grace, tiers and bot handle exactly as
+//      community/crew/config.json says (no threshold number while it is null), and the crew pages carry no
+//      yield/earn/returns wording, no chat or polls, and the anti-phishing line (offline, crew-claims.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -18,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
 import { checkSiteOps, readSiteOpsFiles } from './site-claims-ops.mjs';
+import { checkCrew, readCrewFiles } from './crew-claims.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const allowOffline = process.argv.includes('--allow-offline');
@@ -49,6 +53,9 @@ for (const [name, ok, extra] of checkTreasury(readTreasuryFiles(root))) check(na
 
 // Consent and analytics: first-party, opt-in, consent.js always before analytics.js, no third-party trackers.
 for (const [name, ok, extra] of checkSiteOps(readSiteOpsFiles(root))) check(name, ok, extra);
+
+// Crew Pass: the page shows only what community/crew/config.json says.
+for (const [name, ok, extra] of checkCrew(readCrewFiles(root))) check(name, ok, ok ? '' : extra);
 
 let registry;
 try {
