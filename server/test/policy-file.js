@@ -469,7 +469,7 @@ const cli = (args, env = {}) => spawnSync(process.execPath, ['src/index.js', 'po
   await client.connect(new StdioClientTransport({ command: process.execPath, args: ['src/index.js'], cwd: root, env: senv, stderr: 'ignore' }));
   const { tools } = await client.listTools();
   const t = tools.find((x) => x.name === 'policy_explain');
-  check('policy_explain is listed under the readonly profile, read-only', t?.annotations?.readOnlyHint === true && tools.length === 24, String(tools.length));
+  check('policy_explain is listed under the readonly profile, read-only', t?.annotations?.readOnlyHint === true && tools.length === 25, String(tools.length));
   const call = async (args) => { const r = await client.callTool({ name: 'policy_explain', arguments: args }); return r.isError ? { error: r.content[0].text } : JSON.parse(r.content[0].text); };
   const tr = await call({ action: 'transfer', value_usd: 5, chain: 'base', counterparty: PAY_TO });
   check('policy_explain: a transfer → deny by x402-only; before the file it needed approval', tr.decision === 'deny' && tr.environment_decision.decision === 'needs_approval' && tr.policy_file.matched.includes('x402-only') && tr.policy_file.tightened === true, JSON.stringify({ d: tr.decision, e: tr.environment_decision, m: tr.policy_file?.matched }));

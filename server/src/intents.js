@@ -40,6 +40,7 @@ import { readNumEnv } from './config.js';
 import { CHAINS, X402_USDC as X402_PINS } from './data.js';
 import { TOKENS } from './onchain.js';
 import { ACCOUNT_CALL } from './contracts.js';
+import { screenPayload } from './sanctions.js';
 
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 const HOUR_MS = 3600_000;
@@ -251,6 +252,9 @@ function view(i, now = Date.now(), u = null) {
 /** propose_intent: stores a pending request for the owner. Never approves anything. */
 export function proposeIntent(input, now = Date.now()) {
   const scope = canonScope(input);
+  // recipient screening: a mandate naming a listed address could never cover a spend to it (the policy denies it)
+  const listed = screenPayload(scope);
+  if (listed) throw new Error(`no intent: ${listed}`);
   const scopeHash = scopeHashOf(scope);
   return locked(() => {
     const all = read();

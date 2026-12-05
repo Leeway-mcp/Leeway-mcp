@@ -2,9 +2,9 @@
 // spends and attack surface it carries (OWASP MCP Top 10: excessive tool exposure), so a first install
 // should start with `readonly`.
 //
-//   LEEWAY_PROFILE=readonly   the 24 read-only tools: market, risk, simulation, policy, sessions, budget, spend radar, intents, equity reads
+//   LEEWAY_PROFILE=readonly   the 25 read-only tools: market, risk, simulation, policy, sessions, budget, ledger export, spend radar, intents, equity reads
 //   LEEWAY_PROFILE=payments   readonly + x402_pay, wallet_info, approval / grant status and propose_intent
-//   LEEWAY_PROFILE=full       all 34 tools (the default, for compatibility)
+//   LEEWAY_PROFILE=full       all 35 tools (the default, for compatibility)
 //   LEEWAY_TOOLS=a,b,c        an explicit list of tool names; replaces the profile
 //
 // 0.8 on-chain limits (LEEWAY_ONCHAIN_LIMITS=spend-permissions) add two tools, and only while the flag is on:
@@ -18,7 +18,7 @@
 import { configErrors } from './config.js';
 
 /**
- * Read-only market, risk, simulation, policy, budget, spend radar and intent tools (README "Read-only (20)"). `my_budget`
+ * Read-only market, risk, simulation, policy, budget, ledger, spend radar and intent tools (README "Read-only (21)"). `my_budget`
  * reads the calling agent's own remaining budget (multi-agent mode, agents.js; the global one otherwise), so every profile
  * has it. `list_intents` and `intent_status` only read intent mandates (the owner approves and ends them). `list_sessions` only reads
  * budget sessions: no tool can create, extend or end one (that takes the owner, through the CLI or
@@ -27,7 +27,7 @@ import { configErrors } from './config.js';
  * `verified_statement` (Leeway Verified, preview) returns the owner-signed policy statement so the agent can present it;
  * it signs nothing and only the owner can issue a statement.
  */
-export const READ_TOOLS = ['get_price', 'trending_tokens', 'get_gas', 'get_balance', 'scan_token', 'swap_quote', 'simulate_tx', 'check_address', 'policy_check', 'policy_explain', 'x402_quote', 'spending_report', 'my_budget', 'list_sessions', 'list_intents', 'intent_status', 'verify_ledger', 'spend_report', 'radar_alerts', 'verified_statement'];
+export const READ_TOOLS = ['get_price', 'trending_tokens', 'get_gas', 'get_balance', 'scan_token', 'swap_quote', 'simulate_tx', 'check_address', 'policy_check', 'policy_explain', 'x402_quote', 'spending_report', 'my_budget', 'list_sessions', 'list_intents', 'intent_status', 'verify_ledger', 'ledger_export', 'spend_report', 'radar_alerts', 'verified_statement'];
 /** Equity Rails, all read-only. */
 export const EQUITY_TOOLS = ['get_equity_quote', 'parity_check', 'market_hours', 'equity_policy_check'];
 /** Execution and approvals: the only tools that can sign, plus approval / grant / wallet status. */

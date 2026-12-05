@@ -1285,7 +1285,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // else, for a plain ERC-20 transfer / transferFrom of a curated or host-known token, the decoded recipient (tokenPayee),
   // else the called address
   const payee = !merchant && !pre.length && (curatedToken(chain, to) || hostTokens.some((t) => lc(t) === to)) ? tokenPayee(data) : null;
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], action: txAction({ action, chain, to, data, changes, symbol: c.symbol }) });
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender)], action: txAction({ action, chain, to, data, changes, symbol: c.symbol }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {

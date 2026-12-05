@@ -3,7 +3,27 @@
 ## Server
 
 ### Unreleased
-Fixes on top of 0.9.0 (red team I and the hands-on review of the 0.9 candidate); the version is bumped at release.
+Fixes on top of 0.9.0 (red team I and the hands-on review of the 0.9 candidate), and two roadmap items: ledger export and recipient screening; the version is bumped at release.
+
+Tools: 35 (`readonly` 25, `payments` 31, `full` 35); with `LEEWAY_ONCHAIN_LIMITS` on, 37 (`readonly` 26, `payments` 33).
+
+#### Ledger export (accounting and audit)
+- **`leeway-mcp ledger export --format csv|json|pdf [--since 7d|YYYY-MM-DD|ISO] [--until …] [--agent <id>] [--spends] [--out <file>]`.** Exports from a verified ledger only: the hash chain is recomputed first and a ledger that fails is refused, never exported in part. Columns: time (UTC), seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by (policy, grant, session, mandate, owner approval id, team votes), policy rules matched, entry hash. A header names the verified ledger head (entry and hash), the range and the filter; a footer says how to re-verify (`leeway-mcp ledger verify` or `verify_ledger`, the head hash). CSV cells that could run as a spreadsheet formula are defused
+- **PDF** from a small built-in writer (PDF 1.4, standard fonts, no dependency): a cover with the totals per day, per counterparty and per agent, then the entry table, the ledger head on every page
+- **`leeway-mcp ledger verify [--json]`**: the hash chain from the CLI (exit 1 when it fails)
+- **New read-only MCP tool `ledger_export`** (every profile): CSV or JSON for a range, at most 500 rows and about 200 KB per call, paged with `from_seq`; an agent sees only its own entries in multi-agent mode; `ok: false` for a ledger that fails verification
+- Spend entries now record `approvedBy` (`policy`, `approval:<id>`, `grant:<id>`, `session:<id>`, `mandate:<id>`) and, when known, the token `amount`; for older entries the export derives "approved by" and marks it `(inferred)`
+- Privacy: an export contains counterparties and amounts. Guide: [docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md). Threat model S29, L23
+- Tests: `test/ledger-export.js` (54 checks: each format from a fixture ledger, a tampered ledger refused by the CLI, the library and the MCP tool, ranges, agent and spend filters, paging, approved-by inference, CSV injection, PDF header, objects, stream lengths, xref offsets and trailer), in `npm test`
+
+#### Recipient screening (OFAC SDN)
+- **A sanctioned counterparty or recipient is a hard deny.** The package ships the U.S. Treasury OFAC SDN list's digital currency addresses in 0x form (`server/src/sanctions-ofac-sdn.json`, from SDN.XML at `https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML`, pinned with the list's publish date, the SHA-256 of the SDN.XML and of the address list). The policy denies any spend whose counterparty, or any recipient or allowance spender the simulation traces, or the x402 pay-to, is on it: `sanctioned address (OFAC SDN, list dated …)`. No owner approval, grant, budget session, intent mandate or micro-allowance covers it; grants and intents naming a listed address are refused at creation. A plain revoke (`approve(x, 0)`) is not screened
+- **The Leeway Firewall** refuses calls, batches (any call), raw transactions, typed data and `personal_sign` naming a listed address before simulating them (`-32041`). **Every signer** (local, smart, Privy, Turnkey, Safe AllowanceModule, Safe proposals, x402 payers, the on-chain limits sender) refuses a listed target or calldata before signing (`not_sent`)
+- Settings: `LEEWAY_SANCTIONS=on|off` (default on while the list file is present; a config file, trusted or not, can only turn it on), `LEEWAY_SANCTIONS_FILE` (an extra list of your own, environment only; it adds addresses, never removes one). A missing or malformed list (bad JSON, date, address, count or digest) is a configuration error and denies every spend: screening fails closed
+- CLI: `leeway-mcp sanctions status | check <address> | update --out <file> [--from <SDN.XML>]`; maintainers refresh the bundled list with `npm run update-sanctions` (downloads SDN.XML following https redirects to the service's GovCloud bucket only, checks the server's Digest header, Record_Count and the format, extracts the 0x addresses). `doctor` shows the list date and warns when it is older than 30 days
+- Spend radar: new rule `sanctioned_address` (high, never rate-limited), one alert per refusal
+- Screening is a convenience, not legal compliance advice; lists change, refresh regularly. Guide: [docs/SCREENING.md](docs/SCREENING.md). Threat model S28, F8, P8, L22
+- Tests: `test/screening.js` (90 checks: a denied direct transfer, a recipient only the simulation sees inside a batch, a revoke left alone, no override by an owner approval, grant, session or mandate, every signer and `wallet.js`, the firewall, the radar alert, config-file rules, doctor's stale-list warning, malformed lists failing closed, the SDN.XML extractor and download guard), in `npm test`
 
 #### Fixes
 - **Safe AllowanceModule (`safe-allowance`).** The policy file, the reservation, the ledger and replay see the transfer the agent asked for (action `transfer`, the token contract and transfer method or a native transfer, and its recipient), not the AllowanceModule call that carries it
@@ -29,6 +49,8 @@ Fixes on top of 0.9.0 (red team I and the hands-on review of the 0.9 candidate);
 - Tests: `test/redteam-09i.js`, 94 checks in 19 sections, in `npm test`
 
 #### Upgrade notes
+- Recipient screening is on by default: a spend to an address on the OFAC SDN list is refused whatever approves it. Set `LEEWAY_SANCTIONS=off` in the MCP client config env to turn it off (a config file cannot). A setup that lists `LEEWAY_SANCTIONS_FILE` must point it at a valid list, or nothing starts
+- `ledger_export` is a new read-only tool in every profile (35 tools in `full`): a client that pins the tool list, or an agent that should not read its history, can leave it out with `LEEWAY_TOOLS`
 - A webhook, Slack or Discord URL on plain http or a private address was never delivered to. It is now reported at start (`warning: approval channel refused`) and no longer listed as a channel: use an https URL on a public host, or set `LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on` for a receiver on this machine
 - Docker with the firewall profile: create `deploy/docker/firewall.env` from `firewall.env.example` (keep its limits equal to `leeway.env`) before `docker compose --profile firewall up`
 - A denied `send_transaction` now answers `reason: "DO_NOT_SIGN: policy denied: <reasons>"` instead of `"DO_NOT_SIGN"` alone; a client matching the exact string should match the prefix

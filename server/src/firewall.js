@@ -32,6 +32,7 @@ import { parseTransaction, recoverTransactionAddress, keccak256, isAddress, getA
 import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
 import { configErrors } from './config.js';
+import { screenCalls, screenPayload } from './sanctions.js';
 import { CanonError, parseRpcJson, isPlainObject, strictAddress, txObject, quantity, canonicalTypedData, canonicalTypedDataV1 } from './canonical.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -282,7 +283,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   };
   // after a forward: record what may have been spent, give back the reservation of what was not
   const settle = (f, g, entry, { sends }) => {
-    if (f.ok || (!f.answered && sends)) P.record({ ...entry, ...(!f.ok && { memo: `${entry.memo}: upstream did not answer, outcome unknown` }), grant: g.grant, claim: g.claim, agent: g.agent ?? null });
+    if (f.ok || (!f.answered && sends)) P.record({ ...entry, ...(!f.ok && { memo: `${entry.memo}: upstream did not answer, outcome unknown` }), grant: g.grant, claim: g.claim, agent: g.agent ?? null, approvedBy: g.approvedBy ?? null });
     else P.releaseClaim(g.claim);
   };
   const tag = (f) => (typeof f.resp?.result === 'string' ? f.resp.result.slice(0, 66) : typeof f.resp?.result?.id === 'string' ? f.resp.result.id.slice(0, 80) : '');
@@ -293,6 +294,10 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   // approval is only matched or usable for the client that asked.
   async function guardTx({ req, fwd, method, from, calls, params, approvalId, client, agent = null, fee = null }) {
     const cx = ctxFor(agent);
+    // recipient screening (sanctions.js) before anything else: a listed target, or a listed address anywhere in the
+    // calldata of any call (a plain revoke excepted), is refused outright (-32041); the simulation screens recipients too
+    const listed = screenCalls(calls);
+    if (listed) throw refuse(listed);
     if (client) params = { ...params, client };
     for (const c of calls) { const why = await X.foreignAccountRefusal(cx, chain, from, c.to, c.data); if (why) throw refuse(why.replace(/^refused: /, '')); }
     const main = calls[calls.length - 1];
@@ -412,6 +417,9 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         c = classifyTypedData(canonTyped, chainId);
       } catch (e) { throw asRefusal(e); }
       if (c.invalid) throw bad(c.invalid);
+      // recipient screening: a typed-data signature that names a listed address anywhere is refused outright
+      const listed = screenPayload(canonTyped);
+      if (listed) throw refuse(listed);
       const forced = [], parties = [];
       let valueUsd = 0, counterparty = '', details = {}, summary, action;
       const label = `${c.primaryType ?? 'typed data'}${c.app ? ` · ${c.app}` : ''}`;
@@ -462,6 +470,8 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       if (!from || typeof msg !== 'string') throw bad('params must be [message, address]');
       if (s.personalSign === 'refuse') throw refuse('personal_sign is refused by this proxy (LEEWAY_PROXY_PERSONAL_SIGN=refuse)');
       const text = HEX.test(msg) ? Buffer.from(msg.slice(2), 'hex').toString('utf8') : msg;
+      const listed = screenPayload(text);
+      if (listed) throw refuse(listed);
       const shown = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 160);
       const siwe = /wants you to sign in with your Ethereum account/.test(text);
       return guardSignature({ req, fwd: req.build(isAddr(b) ? [msg, from] : [from, msg]), method: req.method, from: getAddress(from), payload: sha(lc(from) + '\n' + msg), decoded: siwe ? 'sign-in' : 'message', forced: [`personal_sign${siwe ? ' (Sign-In with Ethereum)' : ''}: a signed message can be a login, an off-chain order or a permission; a human decides`], action: { type: 'signature', chain }, summary: `personal_sign "${shown}${text.length > 160 ? '…' : ''}"`, ...x });

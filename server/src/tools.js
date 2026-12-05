@@ -19,6 +19,7 @@ import { activeTools, onchainLimitsOn } from './profiles.js';
 import { spendReport, radarAlerts, snapshotFor } from './radar.js';
 import { getAgent } from './agents.js';
 import { currentStatement } from './verified.js';
+import { ledgerExportTool } from './ledgerexport.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -311,6 +312,22 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     inputSchema: {},
     annotations: { readOnlyHint: true },
   }, safe(() => verifyLedger()));
+
+  // ledger export (ledgerexport.js): the verified ledger as CSV or JSON rows for accounting and audit, size-capped and
+  // paged. Read-only. In multi-agent mode an agent exports only its own entries.
+  server.registerTool('ledger_export', {
+    title: 'Export the spend ledger (CSV or JSON)',
+    description: 'Exports ledger entries for a time range as CSV or JSON, for accounting and audit, from a VERIFIED hash chain only (a ledger that fails verification is refused with ok: false). Columns: time (UTC), seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by (policy, grant, session, mandate, owner approval id, team votes), policy rules matched, entry hash. The export carries a header (ledger head entry and hash, range, filter), per-day / counterparty / agent totals of the spends, and a footer saying how to re-verify. At most max_rows rows and about 200 KB: when truncated, call again with from_seq = next_from_seq. Contains counterparties and amounts. Read-only; the owner exports PDF with the CLI (leeway-mcp ledger export --format pdf).',
+    inputSchema: {
+      format: z.enum(['csv', 'json']).default('csv'),
+      since: z.string().max(40).optional().describe('Start of the range: 7d, 24h, YYYY-MM-DD (UTC day start) or an ISO timestamp. Default: the start of the ledger'),
+      until: z.string().max(40).optional().describe('End of the range: YYYY-MM-DD (inclusive, UTC) or an ISO timestamp. Default: now'),
+      spends_only: z.boolean().default(false).describe('Only spend entries (no approvals, denials or bookkeeping entries)'),
+      from_seq: z.number().int().min(1).optional().describe('Continue a truncated export: the next_from_seq of the previous call'),
+      max_rows: z.number().int().min(1).max(500).default(500),
+    },
+    annotations: { readOnlyHint: true },
+  }, safe(({ format, since, until, spends_only, from_seq, max_rows }) => ledgerExportTool({ format, since, until, spendsOnly: spends_only, fromSeq: from_seq, maxRows: max_rows, agent: bind ?? null })));
 
   // Leeway Verified (preview, verified.js): the owner-signed policy statement this agent can show a merchant, partner
   // or auditor. Read-only and offline: only the owner issues a statement (CLI, owner key, terminal).

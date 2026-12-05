@@ -31,7 +31,7 @@ const short = (a) => { a = String(a || ''); return a.length > 24 ? `${a.slice(0,
 /* ---------------- configuration ---------------- */
 
 /** Rule names, as used in LEEWAY_RADAR_PAUSE_ON, alerts and docs/RADAR.md. */
-export const RULES = ['first_counterparty', 'spend_spike', 'denial_burst', 'limit_probing', 'new_contract_method', 'unusual_hours', 'x402_price_change', 'approvals_expired', 'ledger_unverified', 'link_guessing'];
+export const RULES = ['first_counterparty', 'spend_spike', 'denial_burst', 'limit_probing', 'new_contract_method', 'unusual_hours', 'x402_price_change', 'approvals_expired', 'ledger_unverified', 'link_guessing', 'sanctioned_address'];
 // link_guessing: wrong passphrases or codes on decision links (ledger link_auth_failed), LINK_GUESS_COUNT within an hour
 const LINK_GUESS_COUNT = 5, LINK_GUESS_WINDOW_MS = 60 * 60_000;
 // [env name, default, min, max, minExclusive]. Direction of "stricter" is in configfile.js (RADAR_LOWER / RADAR_HIGHER).
@@ -237,8 +237,8 @@ export function spendReport({ period = '7d', groupBy: by = 'day', now = Date.now
 /* ---------------- anomaly rules ---------------- */
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
-const SEV = { first_counterparty: 'info', spend_spike: 'warn', denial_burst: 'high', limit_probing: 'warn', new_contract_method: 'warn', unusual_hours: 'info', x402_price_change: 'warn', approvals_expired: 'info', ledger_unverified: 'high', link_guessing: 'high' };
-const TITLE = { first_counterparty: 'first-ever counterparty', spend_spike: 'spend spike', denial_burst: 'burst of denials', limit_probing: 'repeated near-limit amounts', new_contract_method: 'new contract method', unusual_hours: 'activity at an unusual hour', x402_price_change: 'x402 price change', approvals_expired: 'approvals expiring unused', ledger_unverified: 'ledger fails verification', link_guessing: 'wrong passphrases or codes on decision links' };
+const SEV = { first_counterparty: 'info', spend_spike: 'warn', denial_burst: 'high', limit_probing: 'warn', new_contract_method: 'warn', unusual_hours: 'info', x402_price_change: 'warn', approvals_expired: 'info', ledger_unverified: 'high', link_guessing: 'high', sanctioned_address: 'high' };
+const TITLE = { first_counterparty: 'first-ever counterparty', spend_spike: 'spend spike', denial_burst: 'burst of denials', limit_probing: 'repeated near-limit amounts', new_contract_method: 'new contract method', unusual_hours: 'activity at an unusual hour', x402_price_change: 'x402 price change', approvals_expired: 'approvals expiring unused', ledger_unverified: 'ledger fails verification', link_guessing: 'wrong passphrases or codes on decision links', sanctioned_address: 'action to a sanctioned address refused' };
 function alert(rule, key, detail, evidence, extra = {}) {
   const seqs = [...new Set(evidence.map((e) => (typeof e === 'number' ? e : e.seq)))].sort((a, b) => a - b);
   const times = evidence.filter((e) => typeof e === 'object').map(timeOf).filter(Number.isFinite);
@@ -313,6 +313,14 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
     const ev = denials.slice(burst.start, burst.end + 1);
     const who = groupBy(ev.map((e) => ({ ...e, valueUsd: 0 })), (e) => e.counterparty || (e.kind === 'approval_decided' ? 'owner denied' : 'unknown')).map((g) => `${short(g.key)} x${g.count}`).join(', ');
     out.push(alert('denial_burst', 'denial_burst', `${burst.n} actions denied within ${cfg.denialWindowMin} min (threshold ${cfg.denialBurst}): possible prompt injection. ${who}.`, ev));
+  }
+
+  // 3c. sanctioned address (sanctions.js): every refused action that named a listed address, one alert per entry (the
+  // deny already holds; the owner hears that the agent tried)
+  for (const e of all) {
+    if (e.kind !== 'policy_denied' || !recent(e)) continue;
+    const m = (Array.isArray(e.reasons) ? e.reasons : []).map((x) => /sanctioned address \(([^)]{1,80})\): (0x[0-9a-f]{40})/.exec(String(x))).find(Boolean);
+    if (m) out.push(alert('sanctioned_address', `sanctioned_address:${e.seq}`, `sanctioned address (${m[1]}): ${m[2]} is on the list. The action was refused as a hard deny (${e.tool ?? 'action'}${e.chain ? ` on ${e.chain}` : ''}${e.agentId ? `, agent ${e.agentId}` : ''}${e.by ? `, ${e.by}` : ''}); find out why the agent tried.`, [e], { subject: m[2] }));
   }
 
   // 4. limit probing: amounts just under a limit (per-tx, micro-allowance, hard cap), LEEWAY_RADAR_NEAR_LIMIT_COUNT times
@@ -456,7 +464,7 @@ export function digestMessage({ now = Date.now(), cfg = radarConfig, snapshot = 
 let running = null, again = false;
 const SEV_RANK = { high: 0, warn: 1, info: 2 };
 // never held back by LEEWAY_RADAR_MAX_ALERTS_PER_HOUR: a tampered ledger, a burst of denials, a spend spike
-const NEVER_LIMITED = new Set(['ledger_unverified', 'denial_burst', 'spend_spike', 'link_guessing']);
+const NEVER_LIMITED = new Set(['ledger_unverified', 'denial_burst', 'spend_spike', 'link_guessing', 'sanctioned_address']);
 const unlimited = (a) => a.severity === 'high' || NEVER_LIMITED.has(a.rule);
 const bySeverity = (a, b) => (SEV_RANK[a.severity] ?? 3) - (SEV_RANK[b.severity] ?? 3) || a.maxSeq - b.maxSeq || a.rule.localeCompare(b.rule);
 const queueEntry = ({ rule, key, severity, title, detail, seqs, evidenceCount, maxSeq, at, subject, pausedUntil }) => ({ rule, key, severity, title, detail, seqs, evidenceCount, maxSeq, at, ...(subject && { subject }), ...(pausedUntil && { pausedUntil }) });

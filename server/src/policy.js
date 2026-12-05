@@ -10,6 +10,7 @@ import { numEnv, configErrors, normCounterparty, counterpartyEntryError } from '
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
 import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank } from './policyfile.js';
+import { screenReasons } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, sigHash, progressText, SUBJECTS } from './team.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
@@ -443,8 +444,8 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
 }
 // `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
 // chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
-function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...cleanMeta(meta), ...agentTag(agentId) });
+function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...cleanMeta(meta), ...agentTag(agentId) });
 }
 /** `{ agentId }` for a known agent id, else nothing (single-agent entries stay as they were). */
 export const agentTag = (id) => (id != null && id !== '' ? { agentId: String(id) } : {});
@@ -481,6 +482,8 @@ function cleanMeta(m) {
   if (typeof m.method === 'string' && /^0x[0-9a-f]{8}$/.test(m.method)) out.method = m.method;
   if (typeof m.to === 'string' && /^0x[0-9a-f]{40}$/.test(m.to)) out.to = m.to;
   if (typeof m.urlKey === 'string' && /^[0-9a-f]{16}$/.test(m.urlKey)) out.urlKey = m.urlKey;
+  // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export
+  if (typeof m.amount === 'string' && /^\d{1,40}(\.\d{1,36})?$/.test(m.amount)) out.amount = m.amount;
   return out;
 }
 /** Ledger key of a paid URL: the first 16 hex of SHA-256 over the URL without its fragment. Never the URL itself. */
@@ -871,7 +874,7 @@ function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = fal
   return { ...rest, decision, reasons: [...kept, ...res.reasons], policy_file: info };
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateAt(c, now, claims);
@@ -900,6 +903,10 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   if (who && policy.denylist.includes(who)) deny(`${who} is on the denylist`);
   // whoever really receives the value (x402 pay-to, token transfer recipients, allowance spenders)
   for (const p of new Set(parties.map(normCounterparty))) if (p && p !== who && policy.denylist.includes(p)) deny(`${p} is on the denylist`);
+  // recipient screening (sanctions.js, LEEWAY_SANCTIONS): a listed counterparty or recipient is a hard deny, like the
+  // denylist; deny is sticky, so no owner approval, grant, session or mandate covers it. `screen` (the simulation) lists the
+  // parties that receive value or rights (a plain revoke's spender is left out); other callers screen every party
+  for (const r of screenReasons([who, ...(Array.isArray(screen) ? screen : parties)])) deny(r);
   if (valueUsd > policy.hardCapUsd) deny(`exceeds hard cap of $${policy.hardCapUsd}`);
   else if (A && valueUsd > A.hardCapUsd) deny(`exceeds the hard cap of agent ${agentId} ($${A.hardCapUsd})`);
   if (policy.allowlist.length && who && !policy.allowlist.includes(who) && valueUsd > policy.microAllowanceUsd) {
@@ -997,8 +1004,16 @@ function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, repu
  * A spend under a grant passes the `claim` id claimGrant() returned: the entry is appended and the claim
  * released under the same ledger lock, so the grant's room is never counted twice or not at all.
  * `funding` (0.8 on-chain limits only) records what was pulled under which spend permission.
+ * `approvedBy` (the executor's approved_by: an owner approval id, or grant:/session:/mandate:<id>) is written as the
+ * entry's `approvedBy`: "approval:<id>", "grant:<id>", "session:<id>", "mandate:<id>" or "policy" (ledger export).
  */
-export function record({ valueUsd, counterparty = '', memo, grant, session, mandate, claim, funding, policy: decision, meta, agent = null, now = Date.now() }) {
+const APPROVED_BY_RE = /^(?:(grant|session|mandate|approval):)?([A-Za-z0-9_-]{1,40})$/;
+export function approvedByTag({ approvedBy, grant, session, mandate }) {
+  const m = APPROVED_BY_RE.exec(String(approvedBy ?? ''));
+  if (m && approvedBy !== 'policy') return m[1] ? `${m[1]}:${m[2]}` : `approval:${m[2]}`;
+  return grant ? `grant:${grant}` : session ? `session:${session}` : mandate ? `mandate:${mandate}` : 'policy';
+}
+export function record({ valueUsd, counterparty = '', memo, grant, session, mandate, claim, funding, policy: decision, meta, agent = null, approvedBy = null, now = Date.now() }) {
   // the action context and, with a policy file, the rules that matched (and the file's hash): replay and per-rule
   // daily budgets read them back
   const act = normAction(decision?.action);
@@ -1011,7 +1026,7 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, mand
     if (!sync().lines) importLegacy();
     // the agent that spent: given by the executor, or the one its reservation (claim) was made for
     const agentId = agent ?? (claim ? readClaims().find((x) => x.id === claim)?.agent : null) ?? null;
-    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId });
+    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }) });
     if (claim) dropClaim((x) => x.id === claim);
     else if (grant) dropClaim((x) => x.grant === grant && x.pid === process.pid);
     else if (session) dropClaim((x) => x.session === session && x.pid === process.pid);
@@ -1268,6 +1283,9 @@ export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, age
   if (swap && !CHAINS[swap[1]]) throw new Error(`unknown chain "${swap[1]}" in swap grant scope`);
   if (!swap && !COUNTERPARTY_RE.test(who)) throw new Error(`counterparty must be a merchant host, a 0x address or kyberswap:<chain>:<sellTokenAddress>, got "${counterparty}"`);
   if (policy.denylist.includes(who) || (swap && policy.denylist.includes('kyberswap'))) throw new Error(`${swap ? 'kyberswap' : who} is on the denylist`);
+  // recipient screening: a grant for a listed address could never cover anything (the policy denies it): refused here
+  const listed = screenReasons([who]);
+  if (listed.length) throw new Error(`no grant: ${listed[0]}`);
   if (!(total > 0)) throw new Error('grant amount must be a positive USD value');
   if (total > maxUsd) throw new Error(`grant amount $${total} is above LEEWAY_GRANT_MAX_USD ($${maxUsd})`);
   if (perTx != null && !(perTx > 0 && perTx <= total)) throw new Error('per-transaction cap must be positive and at most the grant amount');
