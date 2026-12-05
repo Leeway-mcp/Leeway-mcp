@@ -170,7 +170,7 @@ export const SAFE_TX_TYPES = { SafeTx: [{ name: 'to', type: 'address' }, { name:
  * marks them executed. GET pending (executed=false, nonce__gte) and GET one transaction.
  */
 export async function safeServiceMock({ apiKey = 'safe-api-key-0123456789abcdef', chainId = 84532, proposers = [] } = {}) {
-  const st = { requests: [], problems: [], txs: new Map(), proposers: new Set(proposers.map(lc)), mode: 'ok' };
+  const st = { requests: [], problems: [], txs: new Map(), proposers: new Set(proposers.map(lc)), mode: 'ok', lagPending: false };
   const m = await serve(async (req, raw) => {
     const rec = { method: req.method, path: req.url, body: raw ? JSON.parse(raw) : null };
     st.requests.push(rec);
@@ -179,7 +179,12 @@ export async function safeServiceMock({ apiKey = 'safe-api-key-0123456789abcdef'
     let mm = /^\/api\/v2\/safes\/(0x[0-9a-fA-F]{40})\/multisig-transactions\/$/.exec(u.pathname);
     if (mm && req.method === 'GET') {
       const from = BigInt(u.searchParams.get('nonce__gte') ?? 0);
-      const results = [...st.txs.values()].filter((t) => lc(t.safe) === lc(mm[1]) && !t.isExecuted && BigInt(t.nonce) >= from && u.searchParams.get('executed') === 'false');
+      const exact = u.searchParams.get('nonce');
+      const executed = u.searchParams.get('executed');
+      // lagPending: the service has not indexed pending proposals yet (lists none)
+      const results = executed === 'true'
+        ? [...st.txs.values()].filter((t) => lc(t.safe) === lc(mm[1]) && t.isExecuted && (exact == null || BigInt(t.nonce) === BigInt(exact)))
+        : st.lagPending ? [] : [...st.txs.values()].filter((t) => lc(t.safe) === lc(mm[1]) && !t.isExecuted && BigInt(t.nonce) >= from && executed === 'false');
       return { body: { count: results.length, results } };
     }
     if (mm && req.method === 'POST') {
@@ -206,6 +211,7 @@ export async function safeServiceMock({ apiKey = 'safe-api-key-0123456789abcdef'
   return Object.assign(m, { st, apiKey, proposals: () => [...st.txs.values()], posts: () => st.requests.filter((r) => r.method === 'POST').length });
 }
 
+const GUARD_SLOT = '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8'; // keccak256("guard_manager.guard.address")
 const ALLOWANCE_ABI = parseAbi(['function executeAllowanceTransfer(address safe, address token, address to, uint96 amount, address paymentToken, uint96 payment, address delegate, bytes signature)']);
 /**
  * An in-process chain for base-sepolia: eth_simulateV1 (balances modelled by sim-v1.mjs), the reads the simulation and
@@ -218,6 +224,10 @@ export function chainMock({ usdc, safe = null, module = null }) {
     extraDrain: null, // [token, to, amount]: a module that moves more out of the Safe than asked (logged)
     hiddenDrain: null, // [token, to, amount]: a balance move without any event
     raw: [], receipts: new Map(), blocks: new Map(), simFails: false, calls: [], // blocks: number (hex) -> block with a timestamp
+    // eth_getLogs answers from `logs` ({ address, topics, data, blockNumber, transactionHash }); logsFail: the node refuses it.
+    // getModulesPaginated lists the module (when enabled) and extraModules; modulesFail: that read reverts. guard: the
+    // Safe's guard storage slot. blockNumber: eth_blockNumber.
+    logs: [], logsFail: false, blockNumber: 0x40n, extraModules: [], guard: null, modulesFail: false,
   };
   const T = T_TRANSFER;
   const xfer = (token, from, to, v) => ({ address: token, topics: [T, pad(from), pad(to)], data: word(v) });
@@ -256,7 +266,15 @@ export function chainMock({ usdc, safe = null, module = null }) {
       case 'eth_getBlockByNumber': return state.blocks.get(String(params[0])) ?? { number: '0x10', baseFeePerGas: '0x3b9aca00' };
       case 'eth_maxPriorityFeePerGas': return '0x5f5e100';
       case 'eth_getBalance': return '0xde0b6b3a7640000';
-      case 'eth_getStorageAt': return '0x' + '0'.repeat(64);
+      case 'eth_getStorageAt': return lc(params[0]) === state.safe && lc(params[1]) === GUARD_SLOT && state.guard ? pad(state.guard) : '0x' + '0'.repeat(64);
+      case 'eth_blockNumber': return '0x' + state.blockNumber.toString(16);
+      case 'eth_getLogs': {
+        if (state.logsFail) throw Object.assign(new Error('query returned more than 10000 results'), { code: -32005 });
+        const q = params[0] ?? {};
+        const from = q.fromBlock && q.fromBlock !== 'earliest' ? BigInt(q.fromBlock) : 0n;
+        const t0 = q.topics?.[0];
+        return state.logs.filter((l) => (!q.address || lc(l.address) === lc(q.address)) && BigInt(l.blockNumber ?? 0) >= from && (t0 == null || (Array.isArray(t0) ? t0.map(lc).includes(lc(l.topics[0])) : lc(t0) === lc(l.topics[0]))));
+      }
       case 'eth_sendRawTransaction': {
         state.raw.push(params[0]);
         // a mined module transfer uses the delegate's allowance, as the AllowanceModule does
@@ -276,6 +294,11 @@ export function chainMock({ usdc, safe = null, module = null }) {
         if (sel === '0x95d89b41') return encodeAbiParameters([{ type: 'string' }], ['USDC']);
         if (lc(to) === state.safe && sel === '0x2d9ad53d') return word(state.moduleEnabled && lc('0x' + data.slice(34, 74)) === state.module ? 1 : 0);
         if (lc(to) === state.safe && sel === '0xaffed0e0') return word(state.safeNonce);
+        if (lc(to) === state.safe && sel === '0xcc2f8452') {
+          if (state.modulesFail) throw Object.assign(new Error('execution reverted'), { code: 3 });
+          const mods = [...(state.module && state.moduleEnabled ? [state.module] : []), ...state.extraModules.map(lc)];
+          return encodeAbiParameters([{ type: 'address[]' }, { type: 'address' }], [mods, '0x0000000000000000000000000000000000000001']);
+        }
         if (lc(to) === state.safe && sel === '0xffa1ad74') return encodeAbiParameters([{ type: 'string' }], [state.version]);
         if (lc(to) === state.module && sel === '0x94b31fbd') {
           const delegate = '0x' + lc(data).slice(98, 138), token = '0x' + lc(data).slice(162, 202);

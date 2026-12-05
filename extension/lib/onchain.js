@@ -155,6 +155,21 @@ const AUTHORITY_CALLS = {
   '0xe20056e6': ['replaceOwner(address,address) · MultiSigWallet', 2], '0xba51a6df': ['changeRequirement(uint256) · MultiSigWallet', 1],
   // Safe AllowanceModule ("spending limits"): a delegate with an allowance pulls tokens from the Safe later (0.7.5; keccak-256)
   '0xe71bdf41': ['addDelegate(address) · Safe AllowanceModule', 1], '0xbeaeb388': ['setAllowance(address,address,uint96,uint16,uint32) · Safe AllowanceModule', 5],
+  // Zodiac modules a Safe enables (0.9): Roles v1 / v2 (roles, targets, scopes, allowances), Delay (cooldown, expiry, queue
+  // nonce), Scope Guard (allowed targets and functions) and the module / modifier base (avatar, target, initializer). Each
+  // changes what someone else may do with the Safe (keccak-256 selectors, checked in test/redteam-09i.js)
+  '0xa6edf38f': ['assignRoles(address,uint16[],bool[]) · Zodiac Roles v1', 3], '0x102b7fe6': ['setDefaultRole(address,uint16) · Zodiac Roles v1', 2], '0x8b95eccd': ['setMultisend(address) · Zodiac Roles v1', 1],
+  '0x0de729c7': ['allowTarget(uint16,address,uint8) · Zodiac Roles v1', 3], '0x51fa1d73': ['revokeTarget(uint16,address) · Zodiac Roles v1', 2], '0x5e826695': ['scopeTarget(uint16,address) · Zodiac Roles v1', 2],
+  '0x2fcf52d1': ['scopeAllowFunction(uint16,address,bytes4,uint8) · Zodiac Roles v1', 4], '0x2933ef1c': ['scopeRevokeFunction(uint16,address,bytes4) · Zodiac Roles v1', 3], '0x33a0480c': ['scopeFunction(uint16,address,bytes4,bool[],uint8[],uint8[],bytes[],uint8) · Zodiac Roles v1', 8],
+  '0x15b77d3f': ['scopeFunctionExecutionOptions(uint16,address,bytes4,uint8) · Zodiac Roles v1', 4], '0x3c1952b8': ['scopeParameter(uint16,address,bytes4,uint256,uint8,uint8,bytes) · Zodiac Roles v1', 7], '0x93933772': ['scopeParameterAsOneOf(uint16,address,bytes4,uint256,uint8,bytes[]) · Zodiac Roles v1', 6],
+  '0x2e506a48': ['unscopeParameter(uint16,address,bytes4,uint8) · Zodiac Roles v1', 4], '0x957ed2b3': ['assignRoles(address,bytes32[],bool[]) · Zodiac Roles v2', 3], '0x946d364e': ['setDefaultRole(address,bytes32) · Zodiac Roles v2', 2],
+  '0x7b0da5b2': ['allowTarget(bytes32,address,uint8) · Zodiac Roles v2', 3], '0x0172a43a': ['revokeTarget(bytes32,address) · Zodiac Roles v2', 2], '0x0c6c76b8': ['scopeTarget(bytes32,address) · Zodiac Roles v2', 2],
+  '0xb3dd25c7': ['allowFunction(bytes32,address,bytes4,uint8) · Zodiac Roles v2', 4], '0x66523f7d': ['revokeFunction(bytes32,address,bytes4) · Zodiac Roles v2', 3], '0x7508dd98': ['scopeFunction(bytes32,address,bytes4,(uint8,uint8,uint8,bytes)[],uint8) · Zodiac Roles v2', 5],
+  '0xa8ec43ee': ['setAllowance(bytes32,uint128,uint128,uint128,uint64,uint64) · Zodiac Roles v2', 6], '0x2916a9af': ['setTransactionUnwrapper(address,bytes4,address) · Zodiac Roles v2', 3], '0xebb2b4a2': ['setTxCooldown(uint256) · Zodiac Delay', 1],
+  '0x9b56d5be': ['setTxExpiration(uint256) · Zodiac Delay', 1], '0x46ba2307': ['setTxNonce(uint256) · Zodiac Delay', 1], '0x3a3d56fa': ['setTargetAllowed(address,bool) · Zodiac Scope Guard', 2],
+  '0x0e55e58c': ['setScoped(address,bool) · Zodiac Scope Guard', 2], '0x343f1612': ['setFallbackAllowedOnTarget(address,bool) · Zodiac Scope Guard', 2], '0xb832aec5': ['setValueAllowedOnTarget(address,bool) · Zodiac Scope Guard', 2],
+  '0x58f1e7bb': ['setDelegateCallAllowedOnTarget(address,bool) · Zodiac Scope Guard', 2], '0x4a4c70fd': ['setAllowedFunction(address,bytes4,bool) · Zodiac Scope Guard', 3], '0x086cfca8': ['setAvatar(address) · Zodiac module', 1],
+  '0x776d1a01': ['setTarget(address) · Zodiac module', 1], '0xa4f9edbf': ['setUp(bytes) · Zodiac module initializer', 1],
 };
 // Revokes outside the table above (they never grant): ERC-777 revokeOperator, DAI-style nope, decreaseAllowance.
 const REVOKE_CALLS = { '0xfad8b32a': 1, '0xdc4d20fa': 1, '0xa457c2d7': 2 };
@@ -613,7 +628,40 @@ const T_AUTHORITY_EVENTS = {
   '0x49caa04c5e1e168069c09df7f88c07ca87be980b0bf4570ab77fe9aae3ca7eba': 'SetAllowance(address,address,address,uint96,uint16) · Safe AllowanceModule',
   // a spend permission approved by any account the transaction touches (0.8; see spendPermissionPull for the one exemption)
   [T_SP_APPROVED]: 'SpendPermissionApproved(bytes32,SpendPermission) · SpendPermissionManager',
+  // Zodiac Roles v1 / v2, Delay, Scope Guard and module admin events (0.9; keccak-256 topics, checked in test/redteam-09i.js)
+  '0x4dcd99505817a4d3e4d3f751a4a49739ec38cb0f83319ff1224a3b289597e86c': 'AssignRoles(address,uint16[],bool[]) · Zodiac Roles v1',
+  '0x9f8368fa4ddcbd561efd7ad2a2174235bf5b840a73fb18f20db9705c11462498': 'AssignRoles(address,bytes32[],bool[]) · Zodiac Roles v2',
+  '0x197e61bb67ba4b0f657afcb5d2dbed385d50b697c51090f466cdbcc4c30a21ce': 'SetDefaultRole(address,uint16) · Zodiac Roles v1',
+  '0x60c85b61661a191efceebca036d48b290e04a1f08dd96472b920adbdd50c64e8': 'SetDefaultRole(address,bytes32) · Zodiac Roles v2',
+  '0x5fe6aabf4e790843df43ae0e22b58620066fb389295bedc06a92df6c3b28777d': 'SetMultisendAddress(address) · Zodiac Roles v1',
+  '0x34d3b96a088381c6843a1f9d94d251afa88f83cc7a0d17fc23a7057506a3fc6d': 'RolesModSetup(address,address,address,address) · Zodiac Roles',
+  '0x05e4ec9b54e94ad676ef61d57214f6d57d752ed2022dea5e5f956d5df7ccb250': 'AllowTarget(bytes32,address,uint8) · Zodiac Roles v2',
+  '0x3ccf62aacc3286173cedf5c20ec550071636a2faf0a3b28d93841736a43f822b': 'RevokeTarget(bytes32,address) · Zodiac Roles v2',
+  '0x277465b84f512b759d745fab70327b693ee21ce592fca91a3f491739a25fa76a': 'ScopeTarget(bytes32,address) · Zodiac Roles v2',
+  '0x9603b65b11492fec54ccc3d9feb93536f804d82e12228187ff730a253fc283ee': 'AllowFunction(bytes32,address,bytes4,uint8) · Zodiac Roles v2',
+  '0x32a3a599b308fc900a0e6513db2ad40bf0c94367da90048a4b308d8c6b2dd6ea': 'RevokeFunction(bytes32,address,bytes4) · Zodiac Roles v2',
+  '0x4f6c340456f64db31a3d003c1224ba1de058557b1cdf71f21ae48ce4a4f64f52': 'ScopeFunction(bytes32,address,bytes4,(uint8,uint8,uint8,bytes)[],uint8) · Zodiac Roles v2',
+  '0x63d7ec44a20b176da1d60d75259d264ee67b3d8213706afa71a28f69ed8ebece': 'SetAllowance(bytes32,uint128,uint128,uint128,uint64,uint64) · Zodiac Roles v2',
+  '0x1330d96b64c7e86736f77e027ca34223dd3d1d08049281281c9d597d8098ed59': 'SetUnwrapAdapter(address,bytes4,address) · Zodiac Roles v2',
+  '0x7ed5b9f493c808f9ee08015fa5f4ca1cee5d98b1948477c9a18322283bb9037e': 'AllowTarget(uint16,address,uint8) · Zodiac Roles v1',
+  '0xa2d99ec680ea38c710727c0f6ed5a206ab27a6048956778ae57475eb92beb03b': 'RevokeTarget(uint16,address) · Zodiac Roles v1',
+  '0xa5e220ab0d586d67c880832a01db13d174dd947f9e075f57c6b29682ecaa23ed': 'ScopeTarget(uint16,address) · Zodiac Roles v1',
+  '0xfd805e12a6d02f83d7029c03fdfcf3f226ebcd409af51b3095237015eae50300': 'DelaySetup(address,address,address,address) · Zodiac Delay',
+  '0x3239d60f6914d8c19e95a27197b95d16742b9dc4470c79a1001412607f1ea4ae': 'TxCooldownSet(uint256) · Zodiac Delay',
+  '0x3dc4b742ac9e7885cc04b3b050add4727dd89dec6825e39fb55265a5a3be39f6': 'TxExpirationSet(uint256) · Zodiac Delay',
+  '0xb80aa44b2e3f25cf4fbdf2a6c561d9a3d961528ccfc2097da3741fdf941d6d13': 'TxNonceSet(uint256) · Zodiac Delay',
+  '0x96ef193c48bfbd147dff52696b513ef3228ec95ac1a80e923151beff8b74f4ae': 'SetTargetAllowed(address,bool) · Zodiac Scope Guard',
+  '0x521944f404cacdb4baedc40a2c8245aba6556163c454ce8ccdaa0ca92e740f0b': 'SetTargetScoped(address,bool) · Zodiac Scope Guard',
+  '0x57958405dfb218dcea435b51315c6d934e507fb448eddd732b0d0e569f96226b': 'SetFallbackAllowedOnTarget(address,bool) · Zodiac Scope Guard',
+  '0xab3efb6b6d607acb2cf5bc75baf40200eec83e18533076b2578046d851377fc0': 'SetValueAllowedOnTarget(address,bool) · Zodiac Scope Guard',
+  '0xcfba48f3f00894386e3cd37de3d70b1766e7f0337c30a4a27a6a6a6e07405f52': 'SetDelegateCallAllowedOnTarget(address,bool) · Zodiac Scope Guard',
+  '0x4ec957ba780cb2eec7b84b67e0382c66c0f53596dbf3c765810ccf575cf2590b': 'SetFunctionAllowedOnTarget(address,bytes4,bool) · Zodiac Scope Guard',
+  '0xb7d049327659ac88e5dc97d11f318e5ed039ff505825266ba4e7dc685cecfe63': 'ScopeGuardSetup(address,address) · Zodiac Scope Guard',
+  '0x52ae88b092de36f87fb43fe794eb1381023b9c1bce563a871154022c63dce342': 'AvatarSet(address,address) · Zodiac module',
+  '0x90cc2f570a6eb594b1580ea3e41247d2d73a55281889e86bd4ec2fc29c7e62d6': 'TargetSet(address,address) · Zodiac module',
 };
+/** The label of an authority event topic (T_AUTHORITY_EVENTS), or null. */
+export const authorityEventLabel = (topic) => T_AUTHORITY_EVENTS[lc(topic)] ?? null;
 
 /* ---------------- units ---------------- */
 export function parseUnits(amount, decimals) {
@@ -865,7 +913,7 @@ export function normalizeNativeLogs(result) {
  * sender to pay with; that inflow is funding, not income, so it does not offset the outgoing value, and
  * `token` is valued at `usd` when no price source has it (USDC on testnets).
  */
-export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [], swapRoute = false, funding = null, action = null }) {
+export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [], swapRoute = false, funding = null, action = null, fee = null }) {
   const c = ctx.CHAINS[chain];
   if (!c) throw new Error(`unsupported chain "${chain}"`);
   from = lc(from); to = lc(to);
@@ -1134,7 +1182,21 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     return { direction, symbol: m.symbol, token: t === NATIVE ? 'native' : t, amount, value_usd: usd, ...(o !== from && { account: o }) };
   };
   const changes = [...outs.map((x) => change(x, 'out')), ...ins.map((x) => change(x, 'in'))];
-  const outUsd = changes.filter((x) => x.direction === 'out').reduce((a, x) => a + (x.value_usd ?? 0), 0);
+  // `fee`: network fee fields the client set (the firewall's eth_sendTransaction / eth_signTransaction, where the upstream
+  // signs whatever fee it is given). Their maximum, gas limit x fee cap, is native that leaves the sender: valued and
+  // counted like any outflow. A field the client left out is the node's: twice the simulated gas (at least 21000) and
+  // twice the current gas price (plus the client's tip when it set only that). An unpriced fee is unpriced value.
+  let maxFee = null;
+  if (fee && typeof fee === 'object') {
+    const big = (v) => { try { return v == null ? null : BigInt(v); } catch { return null; } };
+    const gasLimit = big(fee.gas) ?? (gasUsed * 2n > 21000n ? gasUsed * 2n : 21000n);
+    const perGas = big(fee.maxFeePerGas) ?? big(fee.gasPrice) ?? (BigInt(gasPriceHex || 0) * 2n + (big(fee.maxPriorityFeePerGas) ?? 0n));
+    const wei = gasLimit * perGas;
+    const amount = formatUnits(wei, 18);
+    maxFee = { wei: wei.toString(), amount, symbol: c.symbol, gas: gasLimit.toString(), per_gas_wei: perGas.toString(), value_usd: px[NATIVE] != null ? round(Number(amount) * px[NATIVE]) : null, note: 'the most the network fee the client set can cost: valued as an outflow of the sender' };
+    if (maxFee.value_usd == null) warn('medium', `could not price the network fee the client set (${amount} ${c.symbol}); policy value may be understated`);
+  }
+  const outUsd = changes.filter((x) => x.direction === 'out').reduce((a, x) => a + (x.value_usd ?? 0), 0) + (maxFee?.value_usd ?? 0);
   const inUsd = changes.filter((x) => x.direction === 'in').reduce((a, x) => a + (x.value_usd ?? 0), 0);
 
   const approvalsOut = approvals.map((a, i) => {
@@ -1170,7 +1232,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const gasUsd = round(Number(gasUsed * BigInt(gasPriceHex || 0)) / 1e18 * (px[NATIVE] ?? 0), 4);
   // fail closed: value that cannot be priced is never waved through as a micro-payment, nor by a spend grant (an NFT,
   // ERC-1155 or ERC-6909 position leaving the wallet or an account of the chain has no price here)
-  const unpriced = changes.some((x) => x.direction === 'out' && x.value_usd == null) || nfts.length > 0;
+  const unpriced = changes.some((x) => x.direction === 'out' && x.value_usd == null) || nfts.length > 0 || (maxFee != null && maxFee.value_usd == null);
   // a call through an account (execute, batch, Safe transaction, module call) moves the account's own funds: without
   // its logs (no eth_simulateV1, or no logs for that call) the recipients are unknown
   const untracedAccount = viaAccount.some(Boolean) && (method !== 'eth_simulateV1' || all.some((x, i) => viaAccount[i] && !Array.isArray(sim.all?.[i]?.logs)));
@@ -1265,7 +1327,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     verdict, status, ...(revert && { revert_reason: revert }),
     chain, block, from, to, method: data === '0x' ? 'native transfer' : SELECTORS[selector] ?? `unknown (${selector})`,
     ...(steps && { steps }),
-    asset_changes: changes, approvals: approvalsOut, ...(approving && { granted_allowances: grantedAllowances }), ...(nfts.length && { nfts_out: nfts }),
+    asset_changes: changes, approvals: approvalsOut, ...(approving && { granted_allowances: grantedAllowances }), ...(nfts.length && { nfts_out: nfts }), ...(maxFee && { max_fee: maxFee }),
     value_out_usd: round(outUsd), value_in_usd: round(inUsd),
     gas: { used: Number(gasUsed), cost_usd: gasUsd },
     warnings, policy, reputation: reputationUnavailable ? 'unavailable' : 'checked', traced: method === 'eth_simulateV1' && !untracedValue && !unmeasuredBlocks,

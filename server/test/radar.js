@@ -80,7 +80,7 @@ const run = (list, over = {}, now = NOW) => detect({ now, cfg: { ...CFG, ...over
 const of = (alerts, rule) => alerts.filter((a) => a.rule === rule);
 const seqsOf = (s, pred) => s.entries.filter(pred).map((e) => e.seq);
 
-check('defaults: every rule documented, thresholds as in docs/RADAR.md', RULES.length === 9 && CFG.enabled && CFG.spikeFactor === 3 && CFG.denialBurst === 5 && CFG.denialWindowMin === 10 && CFG.nearLimitPct === 90 && CFG.pauseOn.length === 0 && CFG.digestHour === null);
+check('defaults: every rule documented, thresholds as in docs/RADAR.md', RULES.length === 10 && CFG.enabled && CFG.spikeFactor === 3 && CFG.denialBurst === 5 && CFG.denialWindowMin === 10 && CFG.nearLimitPct === 90 && CFG.pauseOn.length === 0 && CFG.digestHour === null);
 
 /* 1. first-ever counterparty */
 {

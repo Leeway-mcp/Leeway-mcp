@@ -31,7 +31,9 @@ const short = (a) => { a = String(a || ''); return a.length > 24 ? `${a.slice(0,
 /* ---------------- configuration ---------------- */
 
 /** Rule names, as used in LEEWAY_RADAR_PAUSE_ON, alerts and docs/RADAR.md. */
-export const RULES = ['first_counterparty', 'spend_spike', 'denial_burst', 'limit_probing', 'new_contract_method', 'unusual_hours', 'x402_price_change', 'approvals_expired', 'ledger_unverified'];
+export const RULES = ['first_counterparty', 'spend_spike', 'denial_burst', 'limit_probing', 'new_contract_method', 'unusual_hours', 'x402_price_change', 'approvals_expired', 'ledger_unverified', 'link_guessing'];
+// link_guessing: wrong passphrases or codes on decision links (ledger link_auth_failed), LINK_GUESS_COUNT within an hour
+const LINK_GUESS_COUNT = 5, LINK_GUESS_WINDOW_MS = 60 * 60_000;
 // [env name, default, min, max, minExclusive]. Direction of "stricter" is in configfile.js (RADAR_LOWER / RADAR_HIGHER).
 const NUMS = {
   newCounterpartyMinUsd: ['LEEWAY_RADAR_NEW_COUNTERPARTY_MIN_USD', 0, 0, 1e9],
@@ -235,8 +237,8 @@ export function spendReport({ period = '7d', groupBy: by = 'day', now = Date.now
 /* ---------------- anomaly rules ---------------- */
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
-const SEV = { first_counterparty: 'info', spend_spike: 'warn', denial_burst: 'high', limit_probing: 'warn', new_contract_method: 'warn', unusual_hours: 'info', x402_price_change: 'warn', approvals_expired: 'info', ledger_unverified: 'high' };
-const TITLE = { first_counterparty: 'first-ever counterparty', spend_spike: 'spend spike', denial_burst: 'burst of denials', limit_probing: 'repeated near-limit amounts', new_contract_method: 'new contract method', unusual_hours: 'activity at an unusual hour', x402_price_change: 'x402 price change', approvals_expired: 'approvals expiring unused', ledger_unverified: 'ledger fails verification' };
+const SEV = { first_counterparty: 'info', spend_spike: 'warn', denial_burst: 'high', limit_probing: 'warn', new_contract_method: 'warn', unusual_hours: 'info', x402_price_change: 'warn', approvals_expired: 'info', ledger_unverified: 'high', link_guessing: 'high' };
+const TITLE = { first_counterparty: 'first-ever counterparty', spend_spike: 'spend spike', denial_burst: 'burst of denials', limit_probing: 'repeated near-limit amounts', new_contract_method: 'new contract method', unusual_hours: 'activity at an unusual hour', x402_price_change: 'x402 price change', approvals_expired: 'approvals expiring unused', ledger_unverified: 'ledger fails verification', link_guessing: 'wrong passphrases or codes on decision links' };
 function alert(rule, key, detail, evidence, extra = {}) {
   const seqs = [...new Set(evidence.map((e) => (typeof e === 'number' ? e : e.seq)))].sort((a, b) => a - b);
   const times = evidence.filter((e) => typeof e === 'object').map(timeOf).filter(Number.isFinite);
@@ -280,6 +282,19 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
     const med = median(prev);
     if (total >= cfg.spikeMinUsd && total > cfg.spikeFactor * med) {
       out.push(alert('spend_spike', `spend_spike:${d}`, `${d}: ${usd(total)} spent, ${med > 0 ? `${round2(total / med)}x` : 'above'} the trailing 7-day median of ${usd(med)} (threshold ${cfg.spikeFactor}x, at least ${usd(cfg.spikeMinUsd)}).`, spends.filter((e) => e.day === d), { subject: d }));
+    }
+  }
+
+  // 3b. guessing on decision links: LINK_GUESS_COUNT wrong passphrases or codes (link_auth_failed) within an hour
+  const guesses = all.filter((e) => e.kind === 'link_auth_failed');
+  for (let i = guesses.length - 1; i >= 0; i--) {
+    if (!recent(guesses[i])) continue;
+    let k = i, n = 0;
+    while (k >= 0 && timeOf(guesses[i]) - timeOf(guesses[k]) <= LINK_GUESS_WINDOW_MS) { n += eventCount(guesses[k]); k--; }
+    if (n >= LINK_GUESS_COUNT) {
+      const ev = guesses.slice(k + 1, i + 1);
+      out.push(alert('link_guessing', 'link_guessing', `${n} wrong passphrases or codes on decision links within an hour (threshold ${LINK_GUESS_COUNT}): someone who can open the links is guessing. After 10 in an hour, link approvals lock for 15 minutes. Requests: ${[...new Set(ev.map((e) => e.approval).filter(Boolean))].slice(0, 5).join(', ') || 'unknown'}.`, ev));
+      break;
     }
   }
 
@@ -441,7 +456,7 @@ export function digestMessage({ now = Date.now(), cfg = radarConfig, snapshot = 
 let running = null, again = false;
 const SEV_RANK = { high: 0, warn: 1, info: 2 };
 // never held back by LEEWAY_RADAR_MAX_ALERTS_PER_HOUR: a tampered ledger, a burst of denials, a spend spike
-const NEVER_LIMITED = new Set(['ledger_unverified', 'denial_burst', 'spend_spike']);
+const NEVER_LIMITED = new Set(['ledger_unverified', 'denial_burst', 'spend_spike', 'link_guessing']);
 const unlimited = (a) => a.severity === 'high' || NEVER_LIMITED.has(a.rule);
 const bySeverity = (a, b) => (SEV_RANK[a.severity] ?? 3) - (SEV_RANK[b.severity] ?? 3) || a.maxSeq - b.maxSeq || a.rule.localeCompare(b.rule);
 const queueEntry = ({ rule, key, severity, title, detail, seqs, evidenceCount, maxSeq, at, subject, pausedUntil }) => ({ rule, key, severity, title, detail, seqs, evidenceCount, maxSeq, at, ...(subject && { subject }), ...(pausedUntil && { pausedUntil }) });
@@ -538,6 +553,7 @@ const thresholds = (cfg) => ({
   unusual_hours: cfg.quietHours.size ? { quietHoursUtc: [...cfg.quietHours].sort((a, b) => a - b) } : { learned: true, minHistory: cfg.unusualHourMinHistory },
   x402_price_change: { pct: cfg.priceChangePct },
   approvals_expired: { count: cfg.expiredApprovals },
+  link_guessing: { count: LINK_GUESS_COUNT, windowMin: LINK_GUESS_WINDOW_MS / 60_000 },
 });
 
 /** radar_alerts: the alerts of the last `hours` (recomputed from the verified ledger), the pause and delivery status. */

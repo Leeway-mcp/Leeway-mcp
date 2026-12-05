@@ -14,9 +14,9 @@ import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
-import { record, recordEvent, reserveSpend, releaseClaim, normCounterparty, sessionHostOf, urlKeyOf, policy as limits, recordSafeProposal, recentSafeProposals } from './policy.js';
+import { record, recordEvent, reserveSpend, releaseClaim, normCounterparty, sessionHostOf, urlKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
-import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList } from './contracts.js';
+import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, knownToken } from './contracts.js';
 import { coverByMandate, txFact } from './intents.js';
 import { randomBytes } from 'node:crypto';
 import { isAddress, getAddress } from 'viem';
@@ -68,6 +68,16 @@ const plannedCtx = (ctx, plan) => ({
   ...(typeof ctx.contractCallCheck === 'function' && { contractCallCheck: (c, t, d, o) => (lc(t) === lc(plan.to) && lc(d) === lc(plan.data) ? ctx.contractCallCheck(c, plan.inner.to, plan.inner.data, { ...o, from: plan.safe }) : ctx.contractCallCheck(c, t, d, o)) }),
   accountTargets: async (c, steps, o) => new Set([...(await ctx.accountTargets(c, steps, o)), lc(plan.safe)]),
 });
+// safe-allowance: the policy file, reserveSpend, the ledger and replay see the transfer the agent asked for (the token
+// contract and transfer method, or a native transfer), never the AllowanceModule call that carries it. The counterparty is
+// the recipient for a native transfer or a curated / known token (as simulateTx does for a direct transfer), else the token.
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+const plannedAction = (chain, plan) => (lc(plan.token) === ZERO_ADDRESS
+  ? { type: 'transfer', chain, contract: null, method: null, assets: ['native', CHAINS[chain]?.symbol].filter(Boolean) }
+  : { type: 'transfer', chain, contract: lc(plan.token), method: '0xa9059cbb', assets: [lc(plan.token)] });
+const plannedPayee = (chain, plan) => (lc(plan.token) === ZERO_ADDRESS || knownToken(chain, plan.token) ? lc(plan.recipient) : lc(plan.token));
+/** Who approves: the owner, or in team mode the approvers (their quorum). */
+export const approverWord = () => (linkCanApprove() ? 'the owner' : 'the approvers');
 export const howToApprove = (id) => (!linkCanApprove() ? [
   // team mode: one signed vote per approver until the quorum is met; a decision link (Slack, Discord, email) can only deny
   `each approver runs \`npx leeway-mcp approve ${id} --as <approver>\` (their own key)`,
@@ -103,7 +113,13 @@ async function accountTargets(ctx, chain, from, signer = null) {
     if (w && /^0x[0-9a-fA-F]{64}$/.test(w) && BigInt(w) !== 0n) t.set('0x' + w.slice(-40).toLowerCase(), ['the smart account implementation', false]);
   }
   // a Safe signer: the Safe, its AllowanceModule and the delegate / proposer key (signers/safe-*.js accountTargets)
-  for (const [a, what, valueOk] of (signer?.accountTargets ? await signer.accountTargets(chain).catch(() => []) : [])) if (!t.has(lc(a))) t.set(lc(a), [what, valueOk]);
+  // (safe-propose adds the Safe's enabled modules and guards, read from the chain: when they cannot be read, calldata is
+  // refused, see accountRefusal)
+  let listed = [];
+  if (signer?.accountTargets) {
+    try { listed = await signer.accountTargets(chain, { rpc: ctx?.rpc }); } catch (e) { t.problem = String(e?.message ?? e).split('\n')[0].slice(0, 200); }
+  }
+  for (const [a, what, valueOk] of listed) if (!t.has(lc(a))) t.set(lc(a), [what, valueOk]);
   return t;
 }
 
@@ -112,7 +128,9 @@ async function accountTargets(ctx, chain, from, signer = null) {
  * it), or null. Shared with simulate_tx so its preview matches what execution enforces.
  */
 export async function accountRefusal(ctx, chain, from, to, data = '0x', signer = signerFor(ctx)) {
-  const [target, valueOk] = (await accountTargets(ctx, chain, from, signer)).get(lc(to)) ?? [];
+  const targets = await accountTargets(ctx, chain, from, signer);
+  const [target, valueOk] = targets.get(lc(to)) ?? [];
+  if (targets.problem && lc(data || '0x') !== '0x') return `refused: the accounts that manage ${from} (modules, guards) could not be read (${targets.problem}), so a call with calldata cannot be checked against them. Nothing was signed or proposed; retry later`;
   if (!target || (valueOk && lc(data || '0x') === '0x')) return null;
   return `refused: the call targets ${target}. Account management (owners, upgrades, re-entering the account, its gas deposit) is never signed by the agent; the owner does this directly`;
 }
@@ -173,6 +191,18 @@ const simDetails = (sim, risk) => ({
 // Spend radar (radar.js): a refused action and a parked one are recorded in the ledger (no value, never counted
 // against a limit), with the same metadata as the spend would carry. Best effort: recording never changes a decision.
 const denied = (policy, meta, usd) => recordEvent('policy_denied', { ...meta, usd: Number(usd) || 0, counterparty: policy?.counterparty || '', reasons: policy?.reasons || [] });
+/**
+ * A simulation verdict that stops the action (WILL_REVERT, DO_NOT_SIGN) as the reason the agent reads. DO_NOT_SIGN is followed
+ * by why (the policy's deny reasons, else the high-severity warnings); WILL_REVERT stays as it is (the simulation carries
+ * revert_reason). A policy deny is recorded for spend radar here too, so every deny path reaches it (denial_burst).
+ */
+export function verdictReason(sim, meta, usd) {
+  const p = sim?.policy;
+  if (sim?.verdict === 'DO_NOT_SIGN' && p?.decision === 'deny') { denied(p, meta, usd); return `DO_NOT_SIGN: policy denied: ${(p.reasons || []).join('; ')}`; }
+  const high = (sim?.warnings || []).filter((w) => w.severity === 'high').map((w) => w.message);
+  if (sim?.verdict === 'DO_NOT_SIGN' && high.length) return `DO_NOT_SIGN: ${high.join('; ')}`;
+  return String(sim?.verdict ?? 'blocked');
+}
 
 /**
  * The calling agent's chains (multi-agent mode): an agent may sign only on its own chains, a subset of
@@ -231,13 +261,13 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   const repDown = reasons.some((r) => /reputation unavailable/.test(r));
   // swaps carry a grant scope (kyberswap:<chain>:<sellToken>): a grant made from this approval covers only that
   // x402 only: sessionHost lets the owner start a budget session for this merchant from the approval (Telegram)
-  const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable, sessionHost: kind === 'x402' ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
+  const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable, sessionHost: kind === 'x402' ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, agentLabel: bindId == null && label ? String(label) : null, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
   recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, counterparty: policy.counterparty || '', expiresAt: a.expires_at });
   // every channel names the agent that asked: the bound agent (multi-agent mode, agent_id), or the LEEWAY_AGENT_ID label
   // of a single-agent server (agent_label: shown only, it binds nothing and no button or offer is computed from it)
   const notified = await notifyApproval({ ...a, details, ...(a.agent_id == null && label && { agent_label: String(label) }) });
   if (next) return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, ...(mandateRefused.length && { mandate_refused: mandateRefused }), notified_via: notified, next: next(a.id) } };
-  return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, ...(mandateRefused.length && { mandate_refused: mandateRefused }), notified_via: notified, next: `Ask the owner to approve (${howToApprove(a.id)}), then call this tool again with the same arguments and approval_id: "${a.id}". Do not retry without it.${repDown ? ' The reputation service was unavailable: alternatively retry in a minute without approval_id.' : ''}` } };
+  return { ok: false, out: { status: 'pending_approval', approval_id: a.id, expires_at: a.expires_at, reasons, ...(mandateRefused.length && { mandate_refused: mandateRefused }), notified_via: notified, next: `Ask ${approverWord()} to approve (${howToApprove(a.id)}), then call this tool again with the same arguments and approval_id: "${a.id}". Do not retry without it.${repDown ? ' The reputation service was unavailable: alternatively retry in a minute without approval_id.' : ''}` } };
 }
 
 /**
@@ -251,13 +281,15 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
  * @returns {Promise<{ok: true, sim: object, policy: object, g: object} | {ok: false, out: object}>} `g.claim` / `g.grant`
  *   must be settled by the caller: record() after the spend, releaseClaim() when nothing was spent
  */
-export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, params, grantable = false, summaryOf, next, agent = ctx?.agent ?? null }) {
+export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, params, grantable = false, summaryOf, next, agent = ctx?.agent ?? null, fee = null, client = null }) {
   const main = calls[calls.length - 1], pre = calls.slice(0, -1);
-  // balance-diff measurement of every account-like address and known token, as for send_transaction
-  const sim = await simulateTx(measuring(ctx), { chain, from, to: main.to, data: main.data, valueWei: main.valueWei, preCalls: pre });
+  // balance-diff measurement of every account-like address and known token, as for send_transaction; `fee`: the network
+  // fee fields the client set (firewall eth_sendTransaction / eth_signTransaction), valued as native outflow
+  const sim = await simulateTx(measuring(ctx), { chain, from, to: main.to, data: main.data, valueWei: main.valueWei, preCalls: pre, ...(fee && { fee }) });
+  const denyMeta = { tool: 'tx', chain, ...(lc(main.data || '0x').length >= 10 && { method: lc(main.data).slice(0, 10), to: lc(main.to) }), ...(agent?.id && { agentId: agent.id }), ...(client && { by: `firewall client ${client}` }) };
   // fail closed: a transaction that could not be simulated is never signed
   if (sim.status === 'unavailable') return { ok: false, out: { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim } };
-  if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { ok: false, out: { status: 'blocked', reason: sim.verdict, simulation: sim } };
+  if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { ok: false, out: { status: 'blocked', reason: verdictReason(sim, denyMeta, sim.value_out_usd), simulation: sim } };
   // strict contract calls: calldata to a contract that is not allowlisted needs a human whatever its USD value
   // (enforced here as well, whatever the simulation context did); no spend grant covers it
   const stricts = [...new Set((await Promise.all(calls.map((c) => contractCallCheck(chain, c.to, c.data, { from, rpc: ctx.rpc })))).filter(Boolean))];
@@ -266,7 +298,7 @@ export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, pa
     const { grant, coveredReasons, ...rest } = policy;
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => !stricts.includes(r)), ...stricts] };
   }
-  const meta = { tool: 'tx', chain, ...(lc(main.data || '0x').length >= 10 && { method: lc(main.data).slice(0, 10), to: lc(main.to) }) };
+  const meta = { tool: 'tx', chain, ...(lc(main.data || '0x').length >= 10 && { method: lc(main.data).slice(0, 10), to: lc(main.to) }), ...(client && { by: `firewall client ${client}` }) };
   const g = await gate({ kind, params, summary: summaryOf(sim), valueUsd: sim.value_out_usd, policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable, next, meta, agent });
   if (!g.ok) return { ok: false, out: { ...g.out, simulation: sim } };
   return { ok: true, sim, policy, g };
@@ -303,14 +335,15 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const funded = f?.route === 'permission';
   const view = f ? { onchain: ol.view(f) } : {};
   const sim = plan
-    ? await simulateTx(plannedCtx(measuring(ctx), plan), { chain, from: plan.from, to: plan.to, data: plan.data, valueWei: 0n, merchant: lc(to) })
+    ? await simulateTx(plannedCtx(measuring(ctx), plan), { chain, from: plan.from, to: plan.to, data: plan.data, valueWei: 0n, merchant: plannedPayee(chain, plan), action: plannedAction(chain, plan) })
     : await simulateTx(measuring(ctx), { chain, from, to, data, valueWei, ...(funded && { preCalls: f.calls, funding: ol.simFunding(f) }) });
   // fail closed: a transaction that could not be simulated is never signed
   if (sim.status === 'unavailable') return { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim, ...view };
   // not covered on chain and the agent wallet cannot pay it yet: still ask the owner (approving never signs a call
   // that reverts: the approved retry is simulated again and blocked if it would still revert)
   const askAnyway = f?.route === 'approval' && sim.verdict === 'WILL_REVERT' && !approvalId;
-  if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict) && !askAnyway) return { status: 'blocked', reason: sim.verdict, simulation: sim, ...view };
+  const denyMeta = { tool: 'tx', chain, ...(params.data.length >= 10 && { method: params.data.slice(0, 10), to: params.to }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict) && !askAnyway) return { status: 'blocked', reason: verdictReason(sim, denyMeta, sim.value_out_usd), simulation: sim, ...view };
   // strict contract calls: calldata to a contract that is not allowlisted needs a human whatever its USD value
   // (enforced here as well, whatever the simulation context did); no spend grant covers it
   const strict = plan ? await contractCallCheck(chain, plan.inner.to, plan.inner.data, { from: plan.safe, rpc: ctx.rpc }) : await contractCallCheck(chain, to, data, { from, rpc: ctx.rpc });
@@ -389,7 +422,7 @@ async function proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId })
   if (refusal) return { status: 'blocked', reason: refusal, signer: signer.name, note: 'nothing was proposed' };
   const sim = await simulateTx(measuring(ctx), { chain, from: safe, to, data: d, valueWei });
   if (sim.status === 'unavailable') return { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was proposed.', simulation: sim, signer: signer.name };
-  if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { status: 'blocked', reason: sim.verdict, simulation: sim, signer: signer.name, note: 'nothing was proposed' };
+  if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { status: 'blocked', reason: verdictReason(sim, { tool: 'tx', chain, ...(d.length >= 10 && { method: d.slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) }, sim.value_out_usd), simulation: sim, signer: signer.name, note: 'nothing was proposed' };
   // account management is never proposed by the agent: the owners change owners, modules, guards and allowances directly
   if ((sim.granted_allowances || []).some((x) => x.authority)) return { status: 'blocked', reason: 'refused: the call changes ownership, modules, guards, roles or code of a contract or account. The agent never proposes account management; the Safe owners do this directly', simulation: sim, signer: signer.name };
   const strict = await contractCallCheck(chain, to, d, { from: safe, rpc: ctx.rpc });
@@ -401,15 +434,28 @@ async function proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId })
   const outAsset = (sim.asset_changes || []).find((x) => x.direction === 'out')?.symbol;
   const meta = { tool: 'tx', chain, asset: outAsset || (valueWei > 0n ? CHAINS[chain]?.symbol : undefined), ...(d.length >= 10 && { method: d.slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   if (policy.decision === 'deny') { denied(policy, meta, sim.value_out_usd); return { status: 'blocked', reason: 'policy denied', policy, simulation: sim, signer: signer.name, note: 'nothing was proposed' }; }
-  // a loop of proposals would flood the owners' queue: the hourly transaction limit counts proposals too
-  if (recentSafeProposals() >= limits.maxTxPerHour) return { status: 'blocked', reason: `more than ${limits.maxTxPerHour} Safe proposals in the last hour (LEEWAY_MAX_TX_PER_HOUR): nothing was proposed`, signer: signer.name };
+  // a loop of proposals would flood the owners' queue: the hourly transaction limit counts proposals too. Checked here
+  // (cheap), then again when the slot is reserved under the ledger lock, together with the nonce (reserveSafeProposal):
+  // parallel calls cannot all pass the count, nor take the same nonce
+  const capRefusal = `more than ${limits.maxTxPerHour} Safe proposals in the last hour (LEEWAY_MAX_TX_PER_HOUR): nothing was proposed`;
+  if (recentSafeProposals() >= limits.maxTxPerHour) return { status: 'blocked', reason: capRefusal, signer: signer.name };
   const reasons = policy.decision === 'allow' ? ['within the agent limits (the Safe owners still sign)'] : policy.reasons;
-  let p;
-  try { p = await signer.propose(ctx, chain, { to, data: d, valueWei, origin: proposalOrigin(policy) }); }
-  catch (e) { return { status: 'failed', reason: broadcastReason(e), note: 'nothing was proposed: the Safe owners see nothing new. Fix the cause, then retry', signer: signer.name }; }
+  let p, slot = null;
+  const reserve = ({ onchainNonce, pendingNonces }) => {
+    const r = reserveSafeProposal({ safe, chain, onchainNonce, pendingNonces, maxPerHour: limits.maxTxPerHour });
+    if (r.refused) throw Object.assign(new Error(r.refused), { slotRefused: true, broadcast: 'not_sent' });
+    slot = r.slot;
+    return r.nonce;
+  };
+  try { p = await signer.propose(ctx, chain, { to, data: d, valueWei, origin: proposalOrigin(policy), reserve }); }
+  catch (e) {
+    releaseSafeSlot(slot);
+    if (e?.slotRefused) return { status: 'blocked', reason: e.message, signer: signer.name };
+    return { status: 'failed', reason: broadcastReason(e), note: 'nothing was proposed: the Safe owners see nothing new. Fix the cause, then retry', signer: signer.name };
+  }
   let ledgerWarning = null;
-  try { recordSafeProposal({ safeTxHash: p.safeTxHash, safe, chain, nonce: p.nonce, usd: sim.value_out_usd ?? 0, counterparty: policy.counterparty || lc(to), decision: policy.decision, reasons, action: policy.action, meta, agent: ctx.agent?.id ?? null }); }
-  catch (e) { ledgerWarning = `the proposal was made but could not be recorded in the ledger (${e?.message ?? e}); its spend will not be counted when it executes`; }
+  try { recordSafeProposal({ safeTxHash: p.safeTxHash, safe, chain, nonce: p.nonce, block: p.block, slot, usd: sim.value_out_usd ?? 0, counterparty: policy.counterparty || lc(to), decision: policy.decision, reasons, action: policy.action, meta, agent: ctx.agent?.id ?? null }); }
+  catch (e) { releaseSafeSlot(slot); ledgerWarning = `the proposal was made but could not be recorded in the ledger (${e?.message ?? e}); its spend will not be counted when it executes`; }
   return {
     status: 'proposed', safe, chain, safe_tx_hash: p.safeTxHash, nonce: p.nonce, proposer: p.sender, signer: signer.name,
     value_usd: sim.value_out_usd, asset_changes: sim.asset_changes, policy: { decision: policy.decision, reasons, counterparty: policy.counterparty },
@@ -451,6 +497,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   const askAnyway = f?.route === 'approval' && !approvalId && q.simulation?.status === 'reverted' && q.checks.filter((c) => c.status === 'fail').every((c) => c.check === 'simulation');
   if ((q.verdict === 'DO_NOT_SWAP' || q.simulation?.status !== 'success') && !askAnyway) {
     const sim = q.simulation;
+    if (q.policy?.decision === 'deny') denied(q.policy, { tool: 'swap', chain, asset: q.sell?.symbol, ...(ctx.agent?.id && { agentId: ctx.agent.id }) }, q.value_in_usd);
     const reason = sim?.status === 'reverted' ? `simulation reverts: ${sim.revert_reason}${sim.hint ? ` (${sim.hint})` : ''}` : sim?.note || q.verdict;
     return { status: 'blocked', reason, plan: q.plan, quote: q, ...view };
   }
@@ -809,6 +856,12 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
       ? { 'PAYMENT-SIGNATURE': b64({ x402Version: 2, resource: req.resource, accepted: option, payload, ...(extensions && { extensions }) }) }
       : { 'X-PAYMENT': b64({ x402Version: 1, scheme: 'exact', network: option.network, payload }) };
   } catch (e) {
+    if (e?.broadcast === 'maybe') {
+      // the signer may hold a signature it did not return (a Turnkey activity waiting for consensus, a submit without an
+      // answer): it could be read from the provider and settled until it expires, so the payment counts against the limits
+      record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : ''}${merchant} signing outcome unknown (${broadcastReason(e).slice(0, 120)}); an authorization may exist in the signer until ${validUntil}`, grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, ...funding, policy: pol, meta: x402Meta });
+      return { status: 'failed', reason: broadcastReason(e), broadcast: 'unknown', note: `the signer did not return the payment authorization, but it may exist in the signer (for example a Turnkey activity waiting for approval). Nothing was sent to the merchant; the payment is recorded against the limits until it would have expired (${validUntil ? new Date(Number(validUntil) * 1000).toISOString().slice(11, 16) + ' UTC' : 'its expiry'})${approvalId ? `. Approval ${approvalId} was used by this attempt` : ''}`, ...(approvalId && { approval_used: true }), ...(pull && { pulled_unspent: true, pull }), ...view };
+    }
     releaseClaim(g.claim);
     return { status: 'failed', reason: broadcastReason(e), note: `the payment could not be signed; nothing was sent and the reservation was released${pull ? ' (the pulled USDC stays in the agent wallet; reconciliation shows it)' : ''}${approvalId ? `. Approval ${approvalId} was used by this attempt: call again without approval_id to request a new approval` : ''}`, ...(approvalId && { approval_used: true }), ...(pull && { pulled_unspent: true, pull }), ...view };
   }

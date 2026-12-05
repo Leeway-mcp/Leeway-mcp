@@ -76,7 +76,7 @@ const quorumOf = (a) => {
   const t = teamTally(a);
   return { required: needCount(t.need), rules: t.need, approved_by: t.approvers, denied_by: t.denials, met: t.met, progress: progressText(t) };
 };
-const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
+const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
 // what the owner signs when approving: this request, these exact parameters, until this time
 const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1, id, paramsHash, decision: 'approve', useBy });
 
@@ -96,11 +96,22 @@ export const LEGACY_ID = /^[0-9A-F]{6}$/i;
 // `agentId` (multi-agent mode): the agent that asked. Only that agent can use the approval (consume), and a grant
 // or session the owner makes from it (Telegram) is bound to that agent too. The executor also puts the agent into
 // the hashed parameters, so the owner's signature covers it.
-export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false }) {
+// What the owner is shown besides the summary (assets out / in, allowances, warnings, risk, on-chain funding), kept with the
+// request so the CLI and the decision page show the notifications' lines; bounded like the messages (content.js).
+const cutText = (v, n) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n);
+function boundedDetails(d) {
+  if (!d || typeof d !== 'object') return null;
+  const assets = (xs) => (Array.isArray(xs) ? xs.slice(0, 8).map((x) => ({ amount: cutText(x?.amount, 40), symbol: cutText(x?.symbol, 48), value_usd: Number.isFinite(Number(x?.value_usd)) && x?.value_usd != null ? Number(x.value_usd) : null })) : []);
+  const texts = (xs, k, n) => (Array.isArray(xs) ? xs.slice(0, k).map((x) => cutText(x, n)) : []);
+  const out = { out: assets(d.out), in: assets(d.in), approvals: texts(d.approvals, 10, 160), warnings: texts(d.warnings, 3, 160), ...(d.risk != null && { risk: cutText(d.risk, 250) }), ...(d.onchain != null && { onchain: cutText(d.onchain, 300) }) };
+  return out.out.length || out.in.length || out.approvals.length || out.warnings.length || out.risk || out.onchain ? out : null;
+}
+
+export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false, details = null, agentLabel = null }) {
   const now = Date.now();
   // team mode: the quorum this request needs, from its kind, value, agent and whether it changes authority
   const team = teamEnabled() ? { team: true, need: requirementFor({ kind, valueUsd, agentId: agentId || null, authority }), authority: Boolean(authority), votes: [], useBy: new Date(now + (TTL_MIN + USE_MIN) * 60_000).toISOString() } : null;
-  const a = { ...team, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
+  const a = { ...team, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }) };
   locked(() => {
     const db = read();
     const taken = new Set(db.items.map((x) => String(x?.id).toUpperCase()));

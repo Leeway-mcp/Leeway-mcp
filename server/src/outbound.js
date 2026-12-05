@@ -13,7 +13,8 @@
 //     that resolves differently a moment later (DNS rebinding) cannot redirect the request. TLS still verifies the
 //     certificate for the host name.
 //   - Redirects are never followed (fetch would follow them, to any address), the response body is capped at 64 KB and
-//     every request times out after 5 s.
+//     every request has a total deadline of 5 s (connection, request and the whole response: a server that sends a byte
+//     now and then cannot hold it open).
 // Errors name the host at most, never the path or query of the URL (Slack and Discord put their secret there).
 import http from 'node:http';
 import https from 'node:https';
@@ -31,7 +32,7 @@ for (const [a, p] of [
   ['224.0.0.0', 4], ['240.0.0.0', 4],
 ]) blocked.addSubnet(a, p, 'ipv4');
 for (const [a, p] of [
-  ['::', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 23], ['2001:db8::', 32], ['2002::', 16],
+  ['::', 96], ['::ffff:0:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 23], ['2001:db8::', 32], ['2002::', 16],
   ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
 ]) blocked.addSubnet(a, p, 'ipv6');
 const loopback = new net.BlockList();
@@ -59,7 +60,7 @@ export function addressError(ip, { allowLoopback = loopbackAllowed() } = {}) {
   return null;
 }
 
-const isLoopbackName = (h) => h === 'localhost' || h.endsWith('.localhost');
+const isLoopbackName = (h) => { const x = String(h).replace(/\.$/, ''); return x === 'localhost' || x.endsWith('.localhost'); };
 const isLoopbackIp = (ip) => { const a = unmap(String(ip).replace(/^\[|\]$/g, '')); return net.isIP(a) ? loopback.check(a, net.isIPv4(a) ? 'ipv4' : 'ipv6') : false; };
 
 /**
@@ -112,6 +113,10 @@ export function postJson(raw, body, { headers = {}, timeout = 5000, allowLoopbac
     const u = new URL(String(raw));
     const data = Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
     const mod = u.protocol === 'https:' ? https : http;
+    // one total deadline for the whole exchange; the settle-once guard makes a late 'close' unable to resolve after it
+    let settled = false, res0 = null;
+    const settle = (fn, v) => { if (settled) return; settled = true; clearTimeout(deadline); fn(v); };
+    const deadline = setTimeout(() => { const e = Object.assign(new Error(`webhook ${u.hostname} timed out`), { code: 'ETIMEDOUT' }); settle(reject, e); res0?.destroy(); req.destroy(e); }, timeout);
     const req = mod.request(u, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': 'leeway-mcp', ...headers, 'Content-Length': data.length },
@@ -119,14 +124,16 @@ export function postJson(raw, body, { headers = {}, timeout = 5000, allowLoopbac
       timeout,
       agent: false, // a fresh connection: never a pooled socket opened to an address checked under other rules
     }, (res) => {
+      res0 = res;
       const chunks = []; let n = 0;
+      const done = () => settle(resolve, { ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') });
       res.on('data', (c) => { n += c.length; if (n <= maxBytes) chunks.push(c); else res.destroy(); });
-      res.on('end', () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
-      res.on('error', reject);
-      res.on('close', () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
+      res.on('end', done);
+      res.on('error', (e) => settle(reject, e));
+      res.on('close', done);
     });
     req.on('timeout', () => req.destroy(Object.assign(new Error(`webhook ${u.hostname} timed out`), { code: 'ETIMEDOUT' })));
-    req.on('error', (e) => reject(e?.code === 'ELEEWAYSSRF' ? e : Object.assign(new Error(`webhook ${u.hostname}: ${e?.code || 'request failed'}`), { code: e?.code })));
+    req.on('error', (e) => settle(reject, e?.code === 'ELEEWAYSSRF' || e?.code === 'ETIMEDOUT' ? e : Object.assign(new Error(`webhook ${u.hostname}: ${e?.code || 'request failed'}`), { code: e?.code })));
     req.end(data);
   });
 }

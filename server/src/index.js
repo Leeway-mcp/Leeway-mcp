@@ -50,6 +50,7 @@ import { createGrant, revokeGrant, listGrants, createSession, endSession, listSe
 import { startTelegramPolling } from './telegram.js';
 import { doctor, serveDashboard, ownerAuthGate } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase } from './owner.js';
+import { linkCanApprove } from './team.js';
 import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE } from './team.js';
 import { recordApproverEvent } from './policy.js';
 import { configErrors } from './config.js';
@@ -58,12 +59,18 @@ import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE } from './agents.js';
 import { handleDecision, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl } from './decisions.js';
-import { enabledChannels } from './notify.js';
+import { enabledChannels, refusedChannels } from './notify.js';
+import { approvalLines, formats } from './content.js';
 
 const VERSION = '0.7.5';
 const argv = process.argv.slice(2);
+// `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
+const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
 const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | verified issue|show|verify (preview) | ledger acknowledge-rewind | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | --version]';
+// USAGE as one alternative per line, and the lines of one command
+const USAGE_LINES = USAGE.replace(/^usage: leeway-mcp \[/, '').replace(/\]$/, '').split(' | ');
+const usageFor = (c) => { const m = USAGE_LINES.filter((a) => a.split(/[ |]/)[0] === (c === 'firewall' ? 'proxy' : c === 'sessions' ? 'session' : c === 'intents' ? 'intent' : c)); return m.length ? m.map((a) => `usage: leeway-mcp ${a}`).join('\n') : null; };
 const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'decision-secret', 'decisions', 'policy', 'verified', 'ledger', 'doctor', 'onchain-limits', 'safe-proposals', 'help', 'version'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
@@ -83,11 +90,14 @@ if (configErrors.length && !verifyOnly && !['doctor', 'init', 'help', 'version',
   console.error(`[leeway-mcp] refusing to start: invalid configuration\n  ${configErrors.join('\n  ')}`);
   process.exit(1);
 }
+// The lines every channel shows for a request (content.js approvalLines: agent, value, Out / In, allowances, risk, why),
+// for the CLI: the same facts as the notifications and the decision page.
+const requestLines = (a) => approvalLines(a, formats.plain).slice(1).filter((l) => l !== '');
 // Before a passphrase is typed (owner or approver), the request being signed is shown; only a pending one can be decided.
 const showRequest = (id) => {
   const a = getApproval(id);
   if (!a) throw new Error(`no approval with id ${id}`);
-  console.error(`${a.id}  ${a.status}  ${a.summary}${a.value_usd != null ? `  (${a.value_usd})` : ''}${a.reasons?.length ? `\n  why it asks you: ${a.reasons.join('; ')}` : ''}${a.quorum ? `\n  quorum: ${a.quorum.progress}` : ''}`);
+  console.error(`${a.id}  ${a.status}\n  ${requestLines(a).join('\n  ')}${a.quorum ? `\n  quorum: ${a.quorum.progress}` : ''}`);
   if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
 };
 // With an owner key, approving and granting from the CLI needs the owner passphrase, typed in a terminal.
@@ -119,7 +129,11 @@ switch (cmd) {
   case 'approvals': {
     const items = listApprovals();
     if (!items.length) console.log('No approval requests.');
-    for (const a of items) console.log(`${a.id}  ${a.status.padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_id}] ` : ''}${a.summary}`);
+    for (const a of items) {
+      console.log(`${a.id}  ${a.status.padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : a.agent_label ? `[${a.agent_label}] ` : ''}${a.summary}`);
+      // pending requests: the same detail lines as the notifications (Out / In, allowances, risk, why)
+      if (a.status === 'pending') for (const l of requestLines(a).slice(a.agent_id || a.agent_label ? 2 : 1)) console.log(`    ${l}`);
+    }
     break;
   }
   case 'approve':
@@ -131,6 +145,9 @@ switch (cmd) {
         // approving needs --as, and the owner key signs nothing here
         if (cmd === 'approve' && !opts('as').length) needAs('approving');
         if (cmd === 'approve') showRequest(argv[1]);
+        // an approver who already voted on this request is told so before typing a passphrase
+        const q = getApproval(argv[1])?.quorum;
+        for (const id of new Set(opts('as'))) if (q && [...(q.approved_by ?? []), ...(q.denied_by ?? [])].includes(id)) throw new Error(`approver ${id} already voted on ${argv[1]} (${q.progress})`);
         const signers = await approverSigners();
         let a = null;
         if (!signers.length) a = decide(argv[1], cmd, 'cli', {});
@@ -463,7 +480,8 @@ switch (cmd) {
     if (!decisionSecretLoaded()) { log(`refusing to start: no decision-link secret at ${decisionSecretFile} (run \`leeway-mcp decision-secret init\`)`); process.exit(1); }
     await startDecisionServer({ port: opt('port', process.env.LEEWAY_DECISION_PORT || 3334), host: opt('host', process.env.LEEWAY_DECISION_HOST || '127.0.0.1'), log });
     if (!decisionBaseUrl()) log('warning: LEEWAY_DECISION_BASE_URL is not set, so approval messages carry no links');
-    if (ownerKeyConfigured()) log('owner key on: approving from a link needs the owner passphrase on the confirmation page');
+    if (!linkCanApprove()) log('team approvals are on: decision links can only deny. Approvers approve with `leeway-mcp approve <id> --as <approver>` (their own key) or their own Telegram button');
+    else if (ownerKeyConfigured()) log('owner key on: approving from a link needs the owner passphrase on the confirmation page (https, or a loopback address on this machine)');
     break;
   }
   case 'safe-proposals': {
@@ -481,7 +499,8 @@ switch (cmd) {
     break;
   }
   case 'help':
-    console.log(USAGE);
+    if (helpFor && usageFor(helpFor)) { console.log(usageFor(helpFor)); console.log('docs: https://github.com/Leeway-mcp/Leeway-mcp/tree/main/docs'); break; }
+    console.log(['usage: leeway-mcp [command] [options]', '  leeway-mcp                 (no command: the MCP server over stdio)', ...USAGE_LINES.map((a) => `  leeway-mcp ${a}`), 'leeway-mcp <command> --help shows the usage of one command.'].join('\n'));
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict). Approval channels (Slack, Discord, email, webhook) and decision links: environment only (docs/APPROVAL_CHANNELS.md)');
     break;
   case 'http':
@@ -546,6 +565,8 @@ function banner(mode, agent = null) {
   const a = loadAccount();
   const remote = !['local', 'smart'].includes(signerSettings.name) ? ` · signer ${signerSettings.name}` : '';
   const tools = agent?.bindId ? `agent ${agent.id} · tools ${agent.profile} (${agent.tools.length})` : agentsEnabled() ? `multi-agent (${listAgents().filter((x) => x.status === 'active').length} active agents)` : `tools ${activeTools.profile} (${activeTools.tools.length})`;
+  // a URL channel the sender refuses is not listed (enabledChannels), and the owner is told why at start-up
+  for (const r of refusedChannels()) log(`warning: approval channel refused, nothing is sent to it: ${r} (use an https URL on a public host; LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on allows this machine)`);
   log(`v${VERSION} ready over ${mode}${remote} · wallet ${remote ? 'remote (wallet_info shows it)' : a ? a.address : 'none (read-only)'} · execution ${!execution.enabled || !execution.chains.length ? 'off' : a || remote ? execution.chains.join(', ') : `${execution.chains.join(', ')} (no wallet yet: nothing can sign)`} · approvals ${[...enabledChannels(), 'cli'].join(' + ')}${decisionLinksEnabled() ? ' · decision links on' : ''}${ownerKeyConfigured() ? ' · owner key on' : ''} · ${tools}`);
   if (!ownerKeyConfigured()) log('warning: no owner key. Any process running as this OS user (an agent with a shell, for example) can approve through the CLI, the admin endpoint or the approvals file. Run `leeway-mcp owner-key init`, and run the server as a separate OS user.');
 }

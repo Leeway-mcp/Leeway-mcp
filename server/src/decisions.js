@@ -23,8 +23,11 @@
 //     button still does not approve); with an owner key: the owner passphrase.
 // With an owner key (owner.js), the server signs the decision with the owner key after the passphrase unlocks it,
 // exactly like `leeway-mcp approve <id>` in a terminal: a leaked link, or a leaked link secret, can deny, never approve.
-// The passphrase is only accepted over https or from a loopback address (a local browser, or a TLS reverse proxy on
-// the same host); five wrong passphrases lock the link for that request. Denying never needs the passphrase or code.
+// The passphrase is only accepted when the base URL is https, or when the base URL's host is a loopback address and the
+// request comes from loopback (a local browser). Five wrong passphrases or codes lock the link for that request; ten
+// wrong ones in an hour, across all requests, lock link approvals for 15 minutes (this process). Every wrong one is
+// written to the ledger (link_auth_failed), and spend radar alerts on them (link_guessing). Denying never needs the
+// passphrase or code.
 //
 // Team approvals (team.js). In team mode, that is with any of LEEWAY_APPROVERS, LEEWAY_APPROVERS_FILE or LEEWAY_QUORUM
 // set, a decision link can only DENY, never approve: a link carries no approver identity and no approver signature, so it
@@ -46,7 +49,7 @@ import crypto from 'node:crypto';
 import { getApprovalRecord, decide, APPROVAL_ID_RE, LEGACY_ID, LINK_TEAM_REFUSAL } from './approvals.js';
 import { teamRequested, linkCanApprove, LINK_DECIDER } from './team.js';
 import { ownerKeyConfigured, ownerKeyFile, unlockOwnerKey } from './owner.js';
-import { approvalDecidedInLedger } from './policy.js';
+import { approvalDecidedInLedger, recordEvent } from './policy.js';
 import { approvalLines, formats } from './content.js';
 import { numEnv } from './config.js';
 
@@ -56,7 +59,8 @@ export const decisionSecretFile = env.LEEWAY_DECISION_SECRET_FILE || path.join(o
 const LINK_TTL_MIN = numEnv('LEEWAY_DECISION_LINK_TTL_MIN', 15, { min: 0, max: 60, minExclusive: true, failClosed: 0 });
 const MAX_TTL_MS = 60 * 60_000;
 const SKEW_MS = 2 * 60_000;
-const MAX_PASS_TRIES = 5;
+const MAX_PASS_TRIES = 5; // wrong passphrases or codes per request
+const GLOBAL_FAILS = 10, GLOBAL_WINDOW_MS = 60 * 60_000, LOCK_MS = 15 * 60_000; // across requests, per process
 
 function loadSecret(file = decisionSecretFile) {
   try {
@@ -91,7 +95,7 @@ const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
   : JSON.stringify(v ?? null));
 // binds the link to what the owner was shown: editing the stored summary, value, reasons, counterparty, agent or expiry voids it
-const contentDigest = (r) => crypto.createHash('sha256').update(stable({ id: r.id, kind: r.kind ?? null, summary: r.summary ?? null, valueUsd: r.valueUsd ?? null, reasons: r.reasons ?? [], counterparty: r.counterparty ?? null, agentId: r.agentId ?? null, agentName: r.agentName ?? null, expiresAt: r.expiresAt ?? null })).digest('base64url').slice(0, 22);
+const contentDigest = (r) => crypto.createHash('sha256').update(stable({ id: r.id, kind: r.kind ?? null, summary: r.summary ?? null, valueUsd: r.valueUsd ?? null, reasons: r.reasons ?? [], counterparty: r.counterparty ?? null, agentId: r.agentId ?? null, agentName: r.agentName ?? null, expiresAt: r.expiresAt ?? null, ...(r.details != null && { details: r.details }), ...(r.agentLabel != null && { agentLabel: r.agentLabel }) })).digest('base64url').slice(0, 22);
 
 /** Mints the token for one decision on one stored approval record. */
 export function mintToken(record, decision, now = Date.now()) {
@@ -169,9 +173,33 @@ const reply = (res, code, title, inner, extra = {}) => { res.writeHead(code, { .
 const nothing = (res, code, msg, extra = '') => reply(res, code, 'Leeway decision', `<h1>Nothing decided</h1><p>${esc(msg)}</p>${extra}`);
 
 const loopback = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket?.remoteAddress || '');
-// the passphrase travels in the POST body: only over TLS, or from this machine (local browser or a local TLS proxy)
-const passphraseTransportOk = (req) => (decisionBaseUrl().startsWith('https://') ? true : loopback(req));
-const triesUsed = new Map(); // approval id -> failed passphrase attempts in this process
+const loopbackHost = (h) => { const x = String(h).toLowerCase().replace(/^\[|\]$/g, ''); return x === 'localhost' || x === '::1' || /^127(\.\d{1,3}){3}$/.test(x); };
+// The passphrase travels in the POST body: only when the base URL is https (TLS up to the owner's address), or when the
+// base URL itself is a loopback address and the request comes from loopback (a browser on this machine). A plain-http
+// base URL on any other host is refused even when the request arrives from 127.0.0.1: a reverse proxy on this host may
+// have received it in the clear.
+export function passphraseTransportOk(req, base = decisionBaseUrl()) {
+  if (String(base).startsWith('https://')) return true;
+  let host = '';
+  try { host = new URL(base).hostname; } catch { return false; }
+  return String(base).startsWith('http://') && loopbackHost(host) && loopback(req);
+}
+const triesUsed = new Map(); // approval id -> wrong passphrases or codes for it in this process
+const failTimes = []; // times of every wrong passphrase or code in this process (the global budget)
+let lockedUntil = 0;
+/** Why link approvals are locked right now, or null. */
+function linkLock(now = Date.now()) {
+  while (failTimes.length && now - failTimes[0] > GLOBAL_WINDOW_MS) failTimes.shift();
+  return now < lockedUntil ? `Link approvals are locked until ${new Date(lockedUntil).toISOString().slice(11, 16)} UTC after ${GLOBAL_FAILS} wrong passphrases or codes in an hour. Approve in a terminal or in Telegram; denying still works.` : null;
+}
+/** One wrong passphrase or code: counted for the request and globally, written to the ledger for spend radar. */
+function failedAttempt(id, by, now = Date.now()) {
+  triesUsed.set(id, (triesUsed.get(id) || 0) + 1);
+  failTimes.push(now);
+  linkLock(now);
+  if (failTimes.length >= GLOBAL_FAILS) lockedUntil = now + LOCK_MS;
+  recordEvent('link_auth_failed', { approval: id, by }, now);
+}
 
 // CSRF: a per-page nonce in an HttpOnly SameSite=Strict cookie (one cookie per link, so two open requests do not
 // clash) and HMAC(secret, token, nonce) in the form. The approve code is derived the same way.
@@ -210,7 +238,8 @@ function readForm(req, limit = 8192) {
   });
 }
 
-const publicView = (r) => ({ id: r.id, agent_id: r.agentId ?? null, agent_name: r.agentName ?? null, summary: r.summary, value_usd: r.valueUsd, reasons: r.reasons, counterparty: r.counterparty, expires_at: r.expiresAt });
+// what the page shows: the same lines as the notifications (content.js), details included
+const publicView = (r) => ({ id: r.id, agent_id: r.agentId ?? null, agent_name: r.agentName ?? null, ...(r.agentLabel != null && { agent_label: r.agentLabel }), summary: r.summary, value_usd: r.valueUsd, reasons: r.reasons, counterparty: r.counterparty, expires_at: r.expiresAt, ...(r.details && { details: r.details }) });
 
 function confirmPage(req, res, token, record, decision, payload) {
   const facts = approvalLines(publicView(record), formats.plain).join('\n');
@@ -227,11 +256,14 @@ function confirmPage(req, res, token, record, decision, payload) {
     // only the public key is on this server (the recommended Docker layout): nothing here can sign an approval
     canSubmit = false;
     fields = `<p><b>The owner key file is not on this server</b>, so this page cannot sign an approval. Approve in Telegram or with <code>leeway-mcp approve ${esc(record.id)}</code> where your owner key is. You can still deny with the Deny link.</p>`;
+  } else if (approving && linkLock()) {
+    canSubmit = false;
+    fields = `<p><b>${esc(linkLock())}</b></p>`;
   } else if (needPass) {
     if (passphraseTransportOk(req)) fields = '<label>Owner passphrase (signs this approval with your owner key)<input type="password" name="passphrase" autocomplete="current-password" required minlength="10"></label>';
     else {
       canSubmit = false;
-      fields = `<p><b>An owner key is configured, and this page was not opened over https or from this machine, so it will not accept your passphrase.</b> Approve with <code>leeway-mcp approve ${esc(record.id)}</code> in a terminal or in Telegram, or put Leeway behind TLS. You can still deny with the Deny link.</p>`;
+      fields = `<p><b>An owner key is configured, and this page is not served over https (or from a loopback address opened on this machine), so it will not accept your passphrase.</b> Approve with <code>leeway-mcp approve ${esc(record.id)}</code> in a terminal or in Telegram, or put Leeway behind TLS. You can still deny with the Deny link.</p>`;
     }
   } else if (approving) {
     fields = `<p>Type this code to confirm: <span class="code">${esc(codeOf(token, nonce))}</span></p><label>Code<input name="code" autocomplete="off" required minlength="4" maxlength="8" autocapitalize="characters"></label>`;
@@ -267,17 +299,21 @@ export async function handleDecision(req, res, url) {
     let signer = null;
     if (decision === 'approve') {
       if (!linkCanApprove()) return nothing(res, 403, LINK_TEAM_REFUSAL.replace('<id>', record.id));
+      const lock = linkLock();
+      if (lock) return nothing(res, 429, lock);
+      const used = triesUsed.get(record.id) || 0;
+      if (used >= MAX_PASS_TRIES) return nothing(res, 429, `Too many wrong ${ownerKeyConfigured() ? 'passphrases' : 'codes'} for ${record.id}: this link is locked. Approve in a terminal or in Telegram.`);
       if (ownerKeyConfigured()) {
-        if (!passphraseTransportOk(req)) return nothing(res, 403, 'The owner passphrase is only accepted over https or from this machine.');
-        const used = triesUsed.get(record.id) || 0;
-        if (used >= MAX_PASS_TRIES) return nothing(res, 429, `Too many wrong passphrases for ${record.id}. Approve in a terminal or in Telegram.`);
+        if (!passphraseTransportOk(req)) return nothing(res, 403, 'The owner passphrase is only accepted over https (an https LEEWAY_DECISION_BASE_URL), or on a loopback base URL opened on this machine.');
         try { signer = unlockOwnerKey(String(form.get('passphrase') || ''), ownerKeyFile); } catch (e) {
-          triesUsed.set(record.id, used + 1);
-          const msg = /does not match/.test(e.message) ? e.message : e.code === 'ENOENT' ? `the owner key file is not on this server (${ownerKeyFile}): approve in a terminal or in Telegram` : 'Wrong passphrase.';
-          return nothing(res, 403, msg, `<p class="muted">${MAX_PASS_TRIES - used - 1} attempts left. Go back to try again.</p>`);
+          if (e.code === 'ENOENT') return nothing(res, 403, `the owner key file is not on this server (${ownerKeyFile}): approve in a terminal or in Telegram`);
+          failedAttempt(record.id, 'passphrase');
+          const msg = /does not match/.test(e.message) ? e.message : 'Wrong passphrase.';
+          return nothing(res, 403, msg, `<p class="muted">${Math.max(0, MAX_PASS_TRIES - used - 1)} attempts left. Go back to try again.</p>`);
         }
       } else if (!same(String(form.get('code') || '').trim().toUpperCase(), codeOf(token, nonce))) {
-        return nothing(res, 403, 'The confirmation code does not match. Go back and type the code shown on the page.');
+        failedAttempt(record.id, 'code');
+        return nothing(res, 403, 'The confirmation code does not match. Go back and type the code shown on the page.', `<p class="muted">${Math.max(0, MAX_PASS_TRIES - used - 1)} attempts left.</p>`);
       }
     }
     // checked again under the approvals lock: the request is still the one this link was issued for, never decided before

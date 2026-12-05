@@ -123,7 +123,7 @@ async function runTests({ dir, file, env, out, err }) {
       else {
         failed++;
         out(`✕ ${label}  · expected ${c.expect.decision}${wantRules ? ` (${wantRules.join(', ') || 'no rule'})` : ''}, got ${res.decision} (${got.join(', ') || 'no rule'})`);
-        for (const t of res.trace) out(`    ${t.matched ? 'matched' : 'skipped'} ${t.rule}${t.matched ? ` → ${t.effect}` : `: ${t.failed} did not match`}`);
+        for (const t of res.trace) out(`    ${t.matched ? 'matched' : 'skipped'} ${t.rule}${t.matched ? ` → ${t.effect}${t.fail_closed ? ` (matched: ${t.fail_closed.join(', ')} unknown, fail closed)` : ''}` : `: ${t.failed} did not match`}`);
         for (const r of res.reasons) out(`    ${r}`);
       }
     } catch (e) { broken++; out(`✕ ${e.message}`); }
@@ -155,7 +155,7 @@ export function replayEntries(doc, entries, { since = null } = {}) {
     const day = new Date(ctx.at).toISOString().slice(0, 10);
     const history = byDay.get(day) ?? [];
     if (since == null || ctx.at >= since) {
-      const r = applyRules(doc, ctx, { base: 'allow', history, failClosed: Boolean(e.action) }); // entries before 0.7.5 carry no context: matched strictly (see the note below)
+      const r = applyRules(doc, ctx, { base: 'allow', history, failClosed: Boolean(e.action) }); // entries before 0.9 carry no context: matched strictly (see the note below)
       rows.push({ seq: e.seq, at: e.at, valueUsd: ctx.valueUsd, counterparty: ctx.counterparty, memo: e.memo, type: ctx.type ?? null, chain: ctx.chain ?? null, decision: r.decision, rules: r.matched.filter((m) => m.effect !== 'allow').map((m) => m.rule), effects: Object.fromEntries(r.matched.filter((m) => m.effect !== 'allow').map((m) => [m.rule, m.effect])), reasons: r.reasons, context: Boolean(e.action) });
     }
     history.push(ctx);
@@ -222,7 +222,7 @@ async function replay({ file, since, limit, json, env, out, err }) {
     out('by rule (an entry can match several):');
     for (const [name, b] of rules) out(`  ${name.padEnd(28)} ${b.deny ? `deny ${b.deny}` : ''}${b.deny && b.needs_approval ? ' · ' : ''}${b.needs_approval ? `park ${b.needs_approval}` : ''}  · $${b.usd.toFixed(2)}`);
   }
-  if (sum.without_context) out(`note: ${sum.without_context} entr${sum.without_context === 1 ? 'y was' : 'ies were'} recorded before 0.7.5 without an action context: type and chain are read from the memo where it says, and a condition on asset, contract, method or slippage does not match them`);
+  if (sum.without_context) out(`note: ${sum.without_context} entr${sum.without_context === 1 ? 'y was' : 'ies were'} recorded before 0.9 without an action context: type and chain are read from the memo where it says, and a condition on asset, contract, method or slippage does not match them`);
   if (vs) out(`versus the policy in force (${vs.file}, ${vs.sha256.slice(0, 16)}…): ${vs.stricter} stricter, ${vs.looser} looser, ${vs.same} unchanged`);
   if (changed.length && n) {
     out(`\nfirst ${Math.min(n, changed.length)} of ${changed.length} changed:`);

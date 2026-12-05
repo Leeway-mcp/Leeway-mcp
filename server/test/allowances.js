@@ -74,7 +74,8 @@ if (pend.approval_id) {
 }
 const denying = { ...granted, evaluate: () => ({ decision: 'deny', reasons: ['token is on the denylist'], remainingTodayUsd: 0 }) };
 const den = await attempt(revokeAllowance(denying, { chain: 'base-sepolia', token: USDC_SEPOLIA, spender: SPENDER }));
-check('policy deny blocks the revoke before signing', den.status === 'blocked' && den.reason === 'DO_NOT_SIGN' && !den.hash, den.error || den.reason);
+// the reason names the verdict and the policy reason (the deny is also recorded for spend radar)
+check('policy deny blocks the revoke before signing', den.status === 'blocked' && /^DO_NOT_SIGN: policy denied: token is on the denylist/.test(den.reason) && !den.hash, den.error || den.reason);
 
 /* ---------- MCP surface ---------- */
 const connect = async (extra = {}) => {

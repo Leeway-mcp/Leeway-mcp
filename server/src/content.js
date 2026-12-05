@@ -13,8 +13,10 @@
 import { formatRule } from './team.js';
 
 const htmlEsc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-// a zero-width space after the scheme stops Slack, Discord and mail clients from linking it
-export const defang = (s) => String(s).replace(/([a-z][a-z0-9+.-]*):\/\//gi, '$1:​//');
+// A zero-width space after a scheme ("https:​//") and before every dot that starts a label ("www​.host​.example/path",
+// "host​.io/x") stops Slack, Discord and mail clients from linking a URL, with or without a scheme, that an attacker put
+// in a summary, a token symbol or a host. Digits after a dot ("1.50") are left alone; the text reads the same.
+export const defang = (s) => String(s).replace(/([a-z][a-z0-9+.-]*):\/\//gi, '$1:\u200b//').replace(/([a-z0-9-])\.(?=[a-z])/gi, '$1\u200b.');
 const discordEsc = (s) => defang(s).replace(/[\\*_~`|>[\]()#@<:-]/g, '\\$&');
 
 export const formats = {

@@ -13,7 +13,8 @@
     "README.md",
     "server.json",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "examples"
   ],
   "scripts": {
     "start": "node src/index.js",

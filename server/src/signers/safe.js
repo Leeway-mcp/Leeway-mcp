@@ -10,6 +10,7 @@ const lc = (s) => String(s ?? '').toLowerCase();
 export const ZERO = '0x0000000000000000000000000000000000000000';
 export const SAFE_ABI = parseAbi([
   'function isModuleEnabled(address module) view returns (bool)',
+  'function getModulesPaginated(address start, uint256 pageSize) view returns (address[] array, address next)',
   'function nonce() view returns (uint256)',
   'function VERSION() view returns (string)',
 ]);
@@ -37,6 +38,36 @@ async function read(rpc, chain, to, functionName, args = [], abi = SAFE_ABI) {
 export const isModuleEnabled = (rpc, chain, safe, module) => read(rpc, chain, safe, 'isModuleEnabled', [module]);
 export const safeNonce = async (rpc, chain, safe) => BigInt(await read(rpc, chain, safe, 'nonce'));
 export const safeVersion = (rpc, chain, safe) => read(rpc, chain, safe, 'VERSION');
+
+// Storage slots of the Safe contracts (keccak-256 of the names in safe-smart-account GuardManager, ModuleManager 1.5 and
+// FallbackManager)
+export const GUARD_SLOT = '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8'; // "guard_manager.guard.address"
+export const MODULE_GUARD_SLOT = '0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947'; // "module_manager.module_guard.address"
+export const FALLBACK_HANDLER_SLOT = '0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5'; // "fallback_manager.handler.address"
+const SENTINEL = '0x0000000000000000000000000000000000000001';
+/**
+ * The contracts that manage a Safe, read from the chain: every enabled module (getModulesPaginated, all pages), the
+ * transaction guard, the module guard (Safe 1.5) and the fallback handler. Returns [[address, what]]. Throws when they
+ * cannot be read completely (the caller fails closed).
+ */
+export async function safeControllers(rpc, chain, safe) {
+  const out = [];
+  let start = SENTINEL;
+  for (let page = 0; ; page++) {
+    if (page >= 20) throw new Error('more than 1000 modules: the list was not read to the end');
+    const [mods, next] = await read(rpc, chain, safe, 'getModulesPaginated', [start, 50n]);
+    for (const m of mods) out.push([lc(m), 'a module enabled on the Safe (it can move the Safe\'s funds or change its configuration)']);
+    if (!next || lc(next) === SENTINEL || lc(next) === ZERO || !mods.length) break;
+    start = next;
+  }
+  for (const [slot, what] of [[GUARD_SLOT, 'the guard of the Safe'], [MODULE_GUARD_SLOT, 'the module guard of the Safe'], [FALLBACK_HANDLER_SLOT, 'the fallback handler of the Safe']]) {
+    const w = await rpc(chain, 'eth_getStorageAt', [safe, slot, 'latest']);
+    if (!/^0x[0-9a-fA-F]{1,64}$/.test(String(w))) throw new Error('a Safe storage slot could not be read');
+    const a = '0x' + String(w).slice(2).padStart(64, '0').slice(24).toLowerCase();
+    if (BigInt(a) !== 0n) out.push([a, what]);
+  }
+  return out;
+}
 /** [amount, spent, resetTimeMin, lastResetMin, nonce] (the module applies a due reset before answering). */
 export async function tokenAllowance(rpc, chain, module, safe, delegate, token) {
   const [amount, spent, resetTimeMin, lastResetMin, nonce] = await read(rpc, chain, module, 'getTokenAllowance', [safe, delegate, token], ALLOWANCE_ABI);
@@ -101,6 +132,11 @@ export function txService({ txServiceUrl, apiKey }, d) {
   return {
     async propose(safe, body) { return (await req(`/v2/safes/${getAddress(safe)}/multisig-transactions/`, { method: 'POST', body: JSON.stringify(body) })).json; },
     async transaction(hash) { return (await req(`/v2/multisig-transactions/${hash}/`)).json; },
+    /** Executed transactions of the Safe at one nonce (the Safe executes exactly one per nonce). */
+    async executedAt(safe, nonce) {
+      const r = (await req(`/v2/safes/${getAddress(safe)}/multisig-transactions/?executed=true&nonce=${BigInt(nonce)}`)).json;
+      return Array.isArray(r?.results) ? r.results : [];
+    },
     async pendingNonces(safe, from) {
       const r = (await req(`/v2/safes/${getAddress(safe)}/multisig-transactions/?executed=false&nonce__gte=${from}`)).json;
       return (Array.isArray(r?.results) ? r.results : []).map((t) => { try { return BigInt(t.nonce); } catch { return null; } }).filter((n) => n != null);

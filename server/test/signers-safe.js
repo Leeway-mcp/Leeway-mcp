@@ -82,7 +82,8 @@ const r1 = await executeTx(ctxFor(sa), { chain: 'base-sepolia', to: USDC, data: 
 const raw1 = chain.state.raw.at(-1);
 const tx1 = raw1 ? parseTransaction(raw1) : null;
 check('safe-allowance: $5 within the allowance is sent as the module call, signed by the delegate', r1.status === 'sent' && r1.signer === 'safe-allowance' && lc(r1.safe) === SAFE && tx1 && lc(tx1.to) === MODULE && tx1.data === plan.data && lc(await recoverTransactionAddress({ serializedTransaction: raw1 })) === lc(delegate), `${r1.status} ${r1.reason ?? ''}`);
-check('safe-allowance: recorded as a $5 spend to the token (same counterparty as a direct transfer), no claim left', spent() === 5 && entries().at(-1)?.counterparty === lc(USDC) && openClaims() === 0, `$${spent()} · ${entries().at(-1)?.counterparty}`);
+// the counterparty is the recipient of the USDC transfer, as for a direct transfer of a known token
+check('safe-allowance: recorded as a $5 spend to the recipient (same counterparty as a direct transfer), no claim left', spent() === 5 && entries().at(-1)?.counterparty === lc(MERCHANT) && openClaims() === 0, `$${spent()} · ${entries().at(-1)?.counterparty}`);
 
 // native coin through the module (token 0x0)
 const rn = await executeTx(ctxFor(sa), { chain: 'base-sepolia', to: MERCHANT, valueWei: 10n ** 15n });
@@ -175,8 +176,10 @@ const again = await sp.reconcile(ctxFor(sp));
 check('reconcile again: nothing new (each proposal settles once)', again.length === 0 && spent() === spentBefore + 3);
 check('spending_report shows the Safe transaction on the spend', policyMod.report({}).entries.some((e) => e.safe_tx === p1.safe_tx_hash));
 
-// proposal 2 is replaced: another Safe transaction used nonce 8 -> settled, never spent
+// proposal 2 is replaced: another Safe transaction used nonce 8 (the service lists it as executed) -> settled, never spent
 chain.state.safeNonce = 9n;
+const otherAt8 = '0x' + 'a8'.repeat(32);
+svc.st.txs.set(otherAt8, { safe: SAFE, to: MERCHANT, value: '0', data: '0x', operation: 0, nonce: '8', safeTxHash: otherAt8, isExecuted: true, isSuccessful: true, transactionHash: '0x' + 'b8'.repeat(32) });
 const settled2 = await sp.reconcile(ctxFor(sp));
 check('reconcile: a proposal whose nonce was used by another transaction is settled as replaced, not spent', settled2.length === 1 && settled2[0].kind === 'safe_settled' && settled2[0].outcome === 'replaced' && spent() === spentBefore + 3, JSON.stringify(settled2.map((e) => e.outcome)));
 

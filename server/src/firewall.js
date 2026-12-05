@@ -265,7 +265,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   };
   const forward = (obj) => upstream(obj).catch((e) => ({ answered: false, ok: false, resp: rpcErr(obj.id, PROXY_CODES.UPSTREAM, `Leeway Firewall: the upstream did not answer (${String(e?.message ?? e).split('\n')[0]})`) }));
 
-  const next = (id) => `Ask the owner to approve (${X.howToApprove(id)}). Then send the same request again: unchanged (an approved request is matched on its exact parameters), with the HTTP header "X-Leeway-Approval: ${id}", or with "leeway": {"approval_id": "${id}"} in the JSON-RPC request object. Nothing was forwarded.`;
+  const next = (id) => `Ask ${X.approverWord()} to approve (${X.howToApprove(id)}). Then send the same request again: unchanged (an approved request is matched on its exact parameters), with the HTTP header "X-Leeway-Approval: ${id}", or with "leeway": {"approval_id": "${id}"} in the JSON-RPC request object. Nothing was forwarded.`;
   // a gate outcome that is not "go" as a JSON-RPC error
   const toError = (id, out) => {
     const simInfo = out.simulation ? { simulation: { verdict: out.simulation.verdict, value_out_usd: out.simulation.value_out_usd, warnings: (out.simulation.warnings || []).map((w) => w.message) } } : {};
@@ -273,7 +273,9 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       const reason = out.reasons.join('; ');
       return rpcErr(id, PROXY_CODES.NEEDS_APPROVAL, `Leeway Firewall: needs owner approval (${reason}). approval_id ${out.approval_id}`, { leeway: 'needs_approval', approval_id: out.approval_id, reason, reasons: out.reasons, expires_at: out.expires_at, notified_via: out.notified_via, next: out.next, ...simInfo });
     }
-    const reason = [out.reason, ...(out.policy?.reasons ?? [])].filter(Boolean).join(': ');
+    // the reason as the gate gave it (send_transaction's reason names the verdict and why), plus any policy reason it lacks
+    const extra = (out.policy?.reasons ?? out.simulation?.policy?.reasons ?? []).filter((r) => !String(out.reason ?? '').includes(r));
+    const reason = [out.reason, ...extra].filter(Boolean).join(': ');
     return rpcErr(id, PROXY_CODES.BLOCKED, `Leeway Firewall: refused (${reason})`, { leeway: 'blocked', reason, ...(out.next && { next: out.next }), ...simInfo });
   };
   // after a forward: record what may have been spent, give back the reservation of what was not
@@ -287,13 +289,13 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   // transactions and batches: guardCalls (simulate, strict contract calls, policy, approval), then forward `fwd` (the
   // rebuilt request, never the client's). In token mode the client's name is part of the approved parameters, so an
   // approval is only matched or usable for the client that asked.
-  async function guardTx({ req, fwd, method, from, calls, params, approvalId, client, agent = null }) {
+  async function guardTx({ req, fwd, method, from, calls, params, approvalId, client, agent = null, fee = null }) {
     const cx = ctxFor(agent);
     if (client) params = { ...params, client };
     for (const c of calls) { const why = await X.foreignAccountRefusal(cx, chain, from, c.to, c.data); if (why) throw refuse(why.replace(/^refused: /, '')); }
     const main = calls[calls.length - 1];
     const r = await X.guardCalls(cx, {
-      chain, from, calls, approvalId: approvalId ?? A.approvedFor(bound(params, agent)), kind: 'proxy_tx', params, next, agent,
+      chain, from, calls, approvalId: approvalId ?? A.approvedFor(bound(params, agent)), kind: 'proxy_tx', params, next, agent, fee, client,
       grantable: calls.length === 1 && main.data === '0x', // only a plain transfer names the real recipient
       summaryOf: (sim) => `Firewall${who(client)}: ${calls.length > 1 ? `batch of ${calls.length} calls (last: ${sim.method} → ${main.to})` : `${sim.method} → ${main.to}`} from ${from} on ${chain}${sim.value_out_usd ? `, sends $${sim.value_out_usd}` : ''}`,
     });
@@ -341,7 +343,10 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       if (!Array.isArray(req.params) || req.params.length !== 1) throw bad('params must be [transaction]');
       const tx = readTx(req.params[0], chainId);
       const params = { kind: 'proxy_tx', chain, method: req.method, from: lc(tx.from), to: lc(tx.to), data: tx.data, value: tx.valueWei.toString(), tx: tx.tx };
-      return guardTx({ req, fwd: req.build([tx.tx]), method: req.method, from: tx.from, calls: [tx], params, ...x });
+      // the upstream signs whatever fee fields it is given: the ones the client set are valued as native outflow
+      // (gas limit x fee cap), so a fee cannot move more than the limits allow (docs/FIREWALL.md, threat model L18)
+      const fee = ['gas', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'].some((k) => tx.tx[k] != null) ? { gas: tx.tx.gas ?? null, gasPrice: tx.tx.gasPrice ?? null, maxFeePerGas: tx.tx.maxFeePerGas ?? null, maxPriorityFeePerGas: tx.tx.maxPriorityFeePerGas ?? null } : null;
+      return guardTx({ req, fwd: req.build([tx.tx]), method: req.method, from: tx.from, calls: [tx], params, fee, ...x });
     },
     async eth_sendRawTransaction(req, x) {
       const raw = Array.isArray(req.params) && req.params.length === 1 ? req.params[0] : null;
@@ -496,7 +501,12 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       }
     } catch (e0) {
       const e = asRefusal(e0);
-      if (e instanceof Refusal) { log(`${rq.client ?? 'local'} ${method}: ${e.message}`); r = rpcErr(rid, e.code, e.message, e.data); }
+      if (e instanceof Refusal) {
+        log(`${rq.client ?? 'local'} ${method}: ${e.message}`);
+        r = rpcErr(rid, e.code, e.message, e.data);
+        // a refusal is a denial spend radar sees (denial_burst), with the client and agent that sent it
+        if (e.code === PROXY_CODES.BLOCKED) P.recordEvent('policy_denied', { chain, reasons: [`firewall ${method}: ${e.data?.reason ?? e.message}`], ...(rq.client && { by: `firewall client ${rq.client}` }), ...(rq.agent?.id && { agentId: rq.agent.id }) });
+      }
       else { log(`${rq.client ?? 'local'} ${method}: error ${String(e?.message ?? e).split('\n')[0]}`); r = rpcErr(rid, -32603, `Leeway Firewall: internal error, nothing was forwarded (${String(e?.message ?? e).split('\n')[0]})`); }
     }
     return notification ? null : r;
@@ -598,7 +608,9 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   if (!named) { await close(); throw new Error(`the upstream serves chain id ${id}, which Leeway does not support (it cannot simulate or price it): ${Object.keys(CHAINS).join(', ')}`); }
   chain = s.chain || named; chainId = id;
   ready = true;
-  log(`listening on http://${s.host.includes(':') ? `[${s.host}]` : s.host}:${port} · upstream ${showUrl(s.upstream)} · chain ${chain} (${chainId}) · auth ${s.tokens.length ? `${s.tokens.length} token(s): ${s.tokens.map((t) => t.name).join(', ')}` : 'none (loopback only)'} · personal_sign ${s.personalSign} · typed data ${s.typedData} · approvals ${telegramEnabled ? 'telegram + cli' : 'cli'}`);
+  // the channels parked requests really go to (notify.js), and how clients authenticate (multi-agent mode: agent tokens)
+  const channels = await import('./notify.js').then((m) => m.enabledChannels(), () => (telegramEnabled ? ['telegram'] : []));
+  log(`listening on http://${s.host.includes(':') ? `[${s.host}]` : s.host}:${port} · upstream ${showUrl(s.upstream)} · chain ${chain} (${chainId}) · auth ${s.multiAgent ? 'agent tokens required (multi-agent mode: each client sends its own agent token)' : s.tokens.length ? `${s.tokens.length} token(s): ${s.tokens.map((t) => t.name).join(', ')}` : 'none (loopback only)'} · personal_sign ${s.personalSign} · typed data ${s.typedData} · approvals ${[...channels, 'cli'].join(' + ')}`);
   for (const w of s.warnings) log(`warning: ${w}`);
   if (!CHAINS[chain].testnet) log(`warning: ${chain} is a mainnet: real funds move through this proxy`);
   return { server, port, chain, chainId, close };

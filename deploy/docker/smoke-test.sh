@@ -72,7 +72,7 @@ for _ in $(seq 1 45); do health="$(docker inspect -f '{{.State.Health.Status}}' 
 # 6. compose file parses (with the example env files when no real ones exist; removed afterwards)
 if docker compose version >/dev/null 2>&1; then
   made=()
-  for f in leeway agent; do [ -e "$HERE/$f.env" ] || { cp "$HERE/$f.env.example" "$HERE/$f.env"; made+=("$HERE/$f.env"); }; done
+  for f in leeway agent firewall; do [ -e "$HERE/$f.env" ] || { cp "$HERE/$f.env.example" "$HERE/$f.env"; made+=("$HERE/$f.env"); }; done
   docker compose -f "$HERE/docker-compose.yml" --profile owner --profile agent-example --profile firewall config -q && ok "docker compose config" || bad "docker compose config"
   [ "${#made[@]}" -eq 0 ] || rm -f "${made[@]}"
 fi

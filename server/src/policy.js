@@ -206,7 +206,8 @@ function ingest(c, line) {
   if (e?.kind === 'approval_quorum' && typeof e.approval === 'string') { if (!c.quorumNeed.has(e.approval)) c.quorumNeed.set(e.approval, { paramsHash: String(e.paramsHash), useBy: e.useBy == null ? null : String(e.useBy), need: Array.isArray(e.need) ? e.need : [] }); c.valid++; c.last = e; return; }
   if (e?.kind === 'approver_disabled' && typeof e.approver === 'string') { c.approversDisabled.add(e.approver); approversDisabledSeen.add(e.approver); c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
-  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested') { c.valid++; c.last = e; return; }
+  // a wrong passphrase or code on a decision link (decisions.js): not a spend; spend radar reads it (link_guessing)
+  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'link_auth_failed') { c.valid++; c.last = e; return; }
   // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
   // ledger.pause.json does not lift it
   if (e?.kind === 'radar_pause' && Number.isFinite(Date.parse(e.until))) { if (!c.pause || Date.parse(e.until) > Date.parse(c.pause.until)) c.pause = { until: new Date(Date.parse(e.until)).toISOString(), rules: Array.isArray(e.rules) ? e.rules.map(String).slice(0, 20) : [], seqs: Array.isArray(e.seqs) ? e.seqs.filter(Number.isInteger).slice(0, 50) : [], seq: e.seq }; c.valid++; c.last = e; return; }
@@ -330,7 +331,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|radar_pause|policy_denied|approval_requested|safe_proposed|safe_settled)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|radar_pause|policy_denied|approval_requested|link_auth_failed|safe_proposed|safe_settled)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -469,7 +470,7 @@ export function agentRevocations() {
 // Spend radar (radar.js) metadata on ledger entries: what kind of action, where, which asset, which contract method,
 // which paid URL (as a 16-hex key: a URL can carry an API key, so the ledger never stores it). Every field is
 // optional, checked against a strict shape and dropped otherwise, so nothing free-form reaches the ledger or the
-// owner's alert messages. Entries written before 0.7.5 have none of them (radar derives tool and chain from the memo).
+// owner's alert messages. Entries written before 0.9 have none of them (radar derives tool and chain from the memo).
 const META_TOOLS = new Set(['tx', 'swap', 'x402']);
 function cleanMeta(m) {
   if (!m || typeof m !== 'object') return {};
@@ -503,7 +504,7 @@ export function urlKeyOf(url) {
  * 1 + dropped (an aggregate as dropped alone), so denial_burst sees every denial. At most cap + 60 + 60 entries per
  * kind per hour reach the file.
  */
-const EVENT_KINDS = new Set(['policy_denied', 'approval_requested']);
+const EVENT_KINDS = new Set(['policy_denied', 'approval_requested', 'link_auth_failed']);
 const EVENT_MAX_PER_HOUR = 600, EVENT_AGG_MS = 60_000;
 const eventState = new Map(); // kind -> { times, dropped, lastAgg, timer }
 const evState = (kind) => { if (!eventState.has(kind)) eventState.set(kind, { times: [], dropped: 0, lastAgg: -Infinity, timer: null }); return eventState.get(kind); };
@@ -1623,15 +1624,64 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
 // reconciling at the same time cannot record it twice.
 const SAFE_TX_RE = /^0x[0-9a-f]{64}$/;
 const cleanText = (r) => String(r).replace(CTRL_RE, ' ').slice(0, 160);
-/** Records a Safe transaction proposed to the Safe Transaction Service (not a spend). */
-export function recordSafeProposal({ safeTxHash, safe, chain, nonce, usd, counterparty = '', decision, reasons = [], action = null, meta, agent = null, now = Date.now() }) {
+// Provisional slots: a proposal being made (signed and posted) holds its nonce and a place under the hourly cap, in a file
+// next to the ledger, written under the ledger lock. Dropped when the proposal is recorded or fails; a slot of a crashed
+// process lapses after SLOT_MS.
+const slotsFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.safe-slots.json');
+const SLOT_MS = 5 * 60_000;
+function readSlots(live = Date.now()) {
+  try { const d = JSON.parse(fs.readFileSync(slotsFile, 'utf8')); return Array.isArray(d.slots) ? d.slots.filter((x) => x && x.until > live && typeof x.id === 'string') : []; } catch { return []; }
+}
+const writeSlots = (slots) => fs.writeFileSync(slotsFile, JSON.stringify({ slots }));
+/**
+ * Reserves the next Safe proposal under the ledger lock (LEEWAY_SIGNER=safe-propose). The hourly cap counts recorded
+ * proposals and the slots in flight; the nonce is above the Safe's on-chain nonce, every pending nonce the Transaction
+ * Service listed, every open recorded proposal of this Safe and every slot in flight for it. Parallel calls, in this or
+ * another process, therefore never pass the cap together nor take the same nonce.
+ * @returns {{slot: string, nonce: number} | {refused: string}}
+ */
+export function reserveSafeProposal({ safe, chain, onchainNonce, pendingNonces = [], maxPerHour, now = Date.now() }) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const t = new Date(now).getTime();
+    const slots = readSlots();
+    if (recentSafeProposals(HOUR_MS, t) + slots.length >= maxPerHour) return { refused: `more than ${maxPerHour} Safe proposals in the last hour (LEEWAY_MAX_TX_PER_HOUR): nothing was proposed` };
+    const sf = String(safe).toLowerCase(), base = BigInt(onchainNonce);
+    let nonce = base;
+    const above = (n) => { try { const b = BigInt(n); if (b >= base && b + 1n > nonce) nonce = b + 1n; } catch { /* not a nonce */ } };
+    for (const n of pendingNonces) above(n);
+    for (const p of openSafeProposals({ safe: sf, chain })) above(p.nonce);
+    for (const x of slots) if (x.safe === sf && x.chain === chain) above(x.nonce);
+    const slot = { id: 'S' + randomBytes(6).toString('hex'), safe: sf, chain, nonce: Number(nonce), at: t, pid: process.pid, until: Date.now() + SLOT_MS };
+    writeSlots([...slots, slot]);
+    return { slot: slot.id, nonce: slot.nonce };
+  });
+}
+/** Drops a provisional slot (the proposal failed). True if it was still held. */
+export function releaseSafeSlot(id) {
+  if (!id) return false;
+  return withLock(() => {
+    const all = readSlots();
+    const kept = all.filter((x) => x.id !== id);
+    if (kept.length !== all.length || fs.existsSync(slotsFile)) writeSlots(kept);
+    return kept.length !== all.length;
+  });
+}
+/**
+ * Records a Safe transaction proposed to the Safe Transaction Service (not a spend), and drops its provisional slot in the
+ * same lock. `block`: the chain's block number read before the proposal was made (reconcile searches the Safe's
+ * execution events from there).
+ */
+export function recordSafeProposal({ safeTxHash, safe, chain, nonce, block = null, slot = null, usd, counterparty = '', decision, reasons = [], action = null, meta, agent = null, now = Date.now() }) {
   const h = String(safeTxHash).toLowerCase();
   if (!SAFE_TX_RE.test(h)) throw new Error('safeTxHash must be 0x followed by 64 hex characters');
   const act = normAction(action);
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
-    return appendEntry({ at, day: dayOf(at), kind: 'safe_proposed', safeTxHash: h, safe: String(safe).toLowerCase(), chain: /^[a-z0-9-]{1,32}$/.test(String(chain)) ? String(chain) : '', nonce: Number(nonce), usd: round(Number(usd) || 0), counterparty: normCounterparty(counterparty) || '', decision: ['allow', 'needs_approval'].includes(decision) ? decision : 'needs_approval', reasons: reasons.slice(0, 3).map(cleanText), ...(Object.keys(act).length && { action: act }), ...cleanMeta(meta), ...agentTag(agent) });
+    const e = appendEntry({ at, day: dayOf(at), kind: 'safe_proposed', safeTxHash: h, safe: String(safe).toLowerCase(), chain: /^[a-z0-9-]{1,32}$/.test(String(chain)) ? String(chain) : '', nonce: Number(nonce), ...(Number.isSafeInteger(block) && block >= 0 && { block }), usd: round(Number(usd) || 0), counterparty: normCounterparty(counterparty) || '', decision: ['allow', 'needs_approval'].includes(decision) ? decision : 'needs_approval', reasons: reasons.slice(0, 3).map(cleanText), ...(Object.keys(act).length && { action: act }), ...cleanMeta(meta), ...agentTag(agent) });
+    if (slot) { const all = readSlots(); const kept = all.filter((x) => x.id !== slot); if (kept.length !== all.length) writeSlots(kept); }
+    return e;
   });
 }
 /** Proposals not settled yet (optionally for one Safe and chain), oldest first. */
