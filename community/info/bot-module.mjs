@@ -146,7 +146,7 @@ export function createInfoModule(ctx = {}) {
       `• Token page (holders, transfers, contract): ${esc(LINKS.token)}`,
       `• Burn address <code>0x…dEaD</code> (no one has its key): ${esc(LINKS.dead)}`,
       '• A burn is a Transfer event of the token to 0x…dEaD. Re-read every one with <code>node community/burns/snapshot.mjs</code> from the open-source repo, or with eth_getLogs on the public RPC.',
-      `• Rewards, contest draws and season results come with SHA-256 manifests you can recompute: ${esc(LINKS.code)}`,
+      `• Contest draws, season results and bounty payouts come with SHA-256 manifests you can recompute: ${esc(LINKS.code)}`,
       '',
       'Only trust this address, links on leeway.icu and @leewaymcp. The team never DMs first and never asks for a seed phrase, a key or a payment. Nothing here is a promise of returns or of any token price.',
     ].join('\n');

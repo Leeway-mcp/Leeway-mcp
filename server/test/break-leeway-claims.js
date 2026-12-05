@@ -63,6 +63,9 @@ check('a payout wallet shown that differs from program.json fails', fails(checkB
 check('the payout wallet shown equal to program.json passes', allOk(checkBreakLeeway(html.replace(/(data-payout-wallet>)[^<]*/, `$1<code>${WALLET}</code>`), launched(), changelog)));
 check('pledges shown as live without a mechanism fail', fails(checkBreakLeeway(html.replace('Coming at launch</span>\n', 'Live now</span>\n').replace(/Coming at launch<\/span>\r?\n/, 'Live now</span>\n'), program, changelog), /pledges/));
 check('a red-team count that differs from the CHANGELOG fails', fails(checkBreakLeeway(html.replace(/(data-redteam-count>)\d+/, '$199'), program, changelog), /red-team/));
+check('the x402 redirect fix is credited to a separate internal review, as in the CHANGELOG', html.includes('Found by a separate internal review: x402 no longer follows redirects.') && changelog.includes('Found by a separate internal review:')
+  && !/independent review|external review/i.test(html.slice(html.indexOf('bl-hof'))));
+check('a Hall of Fame "Found by" credit missing from the CHANGELOG fails', fails(checkBreakLeeway(html.replace('Found by a separate internal review:', 'Found by an independent review:'), program, changelog), /Hall of Fame/));
 check('redTeamCount counts only bullets under the red-team heading', redTeamCount('x\nFound by an internal red-team review:\n- a\n- b\n\n- c\nFound by an internal red-team review:\n- d\n') === 3);
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall break-leeway claim checks passed');

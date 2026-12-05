@@ -43,7 +43,7 @@ Leeway Guard runs the same simulation core (`server/src/onchain.js`, copied to `
 | **Agent HTTP token** | `LEEWAY_HTTP_TOKEN` | Lets a remote agent call tools. Must never reach owner endpoints. |
 | **Agent registry and agent tokens** (multi-agent mode) | `LEEWAY_AGENTS` (inline) or the file named by `LEEWAY_AGENTS_FILE`, env-only (`server/src/agents.js`); only the SHA-256 of each 32-byte token is stored | Decides which agent a request is, its tools and its budget. A forged or widened entry would give an agent more than the owner meant (still within the global limits). |
 | **Guard user data** | `storage.local` in the browser: settings, last 5 checks, counterparties you used (`extension/background.js`) | Privacy of the user's browsing and wallet activity. |
-| **Treasury key** (community) | Owner's machine only: `--key-file`, hidden prompt `--key-prompt`, or `LEEWAY_TREASURY_KEY` (`community/rewards/pay.mjs` `loadKey`) | Pays $LEEWAY holder rewards and contest prizes. Never used by the MCP server. |
+| **Treasury key** (community) | Owner's machine only: `--key-file`, hidden prompt `--key-prompt`, or `LEEWAY_TREASURY_KEY` (`community/rewards/pay.mjs` `loadKey`) | Pays $LEEWAY contest and bug-hunt prizes (giveaways, season prizes, bounties). There are no holder rewards. Never used by the MCP server. |
 | **Reward and contest integrity** | `community/rewards/out/*`, `community/contest` data, published manifests | Holders must be able to check they were paid what the published rules say. |
 
 ## 3. Actors and trust boundaries
@@ -218,7 +218,7 @@ With `LEEWAY_ONCHAIN_LIMITS=spend-permissions` (S15) the owner's funds move to t
 
 **L21. A remote signer is guarded only if the agent cannot reach the provider (pluggable signers, preview).** With `LEEWAY_SIGNER=privy`, `turnkey`, `safe-allowance` or `safe-propose`, the provider credentials (Privy app secret and authorization key, Turnkey API key, the local delegate or proposer key) sit in Leeway's environment. An agent that can read them (L2: same OS user, same container) can sign through the provider directly, and Leeway never sees it. What still holds then is only what the provider or the chain enforces: a Privy policy or a key quorum, Turnkey policies and consensus, the AllowanceModule allowance (an on-chain cap per token and reset period), or the Safe owners' signatures for proposals. An agent with the proposer key can also propose directly with any `origin`, so a "Leeway" origin proves nothing to the owners. With `LEEWAY_PRIVY_BROADCAST=privy`, Privy builds and broadcasts the transaction, so Leeway cannot compare the signed bytes before they go out. The executed status of a proposal comes from the Safe Transaction Service; it is confirmed against the receipt's `ExecutionSuccess` event when the chain can be read, and counted when it cannot. Not yet tested against the live Privy, Turnkey and Safe services. Details: [SIGNERS.md](SIGNERS.md).
 
-**L13. No external audit yet.** The policy engine, execution gate and Guard have been reviewed internally and by independent agents, not by an external auditor. An external audit is on the roadmap (0.9).
+**L13. No external audit yet.** The policy engine, execution gate and Guard have been reviewed internally (red-team rounds and hands-on reviews), not by an external auditor; no external audit yet. An external audit is on the roadmap (0.9).
 
 ## 6. Supply chain
 

@@ -8,6 +8,8 @@
 //      community/bounties/program.json and CHANGELOG.md; placeholders carry no numbers (offline, break-leeway-claims.mjs).
 //   6. treasury: site/treasury/ledger.json verifies, and no treasury number is shown until
 //      site/treasury/config.json has an address (offline check, see site-claims-treasury.mjs).
+//   7. no holder rewards: the site never says "holder rewards" or "rewards epoch", no page or the sitemap links the
+//      old rewards page, and rewards.html is a short noindex notice (offline check, see site-claims-rewards.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -15,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
+import { checkNoHolderRewards, readNoHolderRewardsFiles } from './site-claims-rewards.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const allowOffline = process.argv.includes('--allow-offline');
@@ -43,6 +46,9 @@ for (const c of checkBreakLeewayFiles(root)) check(c.name, c.ok, c.ok ? '' : c.e
 
 // Treasury: numbers only once the public config has an address, and the published ledger must verify.
 for (const [name, ok, extra] of checkTreasury(readTreasuryFiles(root))) check(name, ok, extra);
+
+// No holder rewards (owner decision, 2026-12-05): no page promises or links them; the old URL is a noindex notice.
+for (const [name, ok, extra] of checkNoHolderRewards(readNoHolderRewardsFiles(root))) check(name, ok, extra);
 
 let registry;
 try {

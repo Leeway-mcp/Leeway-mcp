@@ -18,7 +18,7 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
 | Leeway Guard | 0.3.2 in the code, rolling out to the Chrome and Firefox stores; the stores serve older versions until the update is approved |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot. No external audit yet |
-| $LEEWAY community tools | Live burn ledger, holder rewards engine and page, hardened payout runner, provably fair contest draw. Kept separate from the developer product: MCP and Guard never require the token |
+| $LEEWAY community tools | Live burn ledger, hardened payout runner for contest and bug-hunt prizes, provably fair contest draw. No holder rewards: holding $LEEWAY pays nothing out. Leeway Crew Pass (access for holders, no staking, no lockups) is coming soon. Kept separate from the developer product: MCP and Guard never require the token |
 
 ## Shipped ✅
 
@@ -123,15 +123,14 @@ Look-alike check on Permit / Permit2 spenders and typed-data recipients; EIP-579
 
 ### Community · $LEEWAY ✅
 
-$LEEWAY is live on Pons (Robinhood Chain, chain ID 4663, contract `0x5be29ba60b02e87e50c50b7a75b28cba204ab986`). It is a community token, separate from the developer product: Leeway MCP and Guard do not need it. Every distribution is computed from public chain data by open-source code, so anyone can re-run it and get the same numbers.
+$LEEWAY is live on Pons (Robinhood Chain, chain ID 4663, contract `0x5be29ba60b02e87e50c50b7a75b28cba204ab986`). It is a community token, separate from the developer product: Leeway MCP and Guard do not need it. There are no holder rewards, no staking and nothing "hold-to-earn": holding pays nothing out. The only thing holding will do is unlock [Leeway Crew Pass](#leeway-token-track) (coming soon). Every prize payout is computed from public data by open-source code, so anyone can re-run it and get the same numbers.
 
 | Area | What | Status |
 |---|---|---|
-| Holder rewards engine | `community/rewards`: time-weighted average balance per epoch from public `Transfer` logs, published exclusions, per-wallet cap, hash-chained epoch manifests; independently re-implemented with zero differences | ✅ |
-| Rewards page | `leeway.icu/rewards.html`: how rewards work, eligibility checker, past epochs with manifest hashes | ✅ |
-| Payout runner | Owner-run, dry run by default, manifest and treasury checks, resume journal so a crash never pays anyone twice | ✅ |
+| Payout runner | `community/rewards/pay.mjs`, the tool that pays contest and bug-hunt prizes (giveaway winners, season prizes, bounties, Break Leeway). Owner-run, dry run by default, manifest and treasury checks, resume journal so a crash never pays anyone twice. Not used for holder rewards | ✅ |
 | Provably fair contest | Entry list committed before the draw, winners derived from a future block hash, reproducible with one command | ✅ code |
 | Live burn ledger | Every $LEEWAY transfer to `0x…dEaD`, read from the chain, with the total and a link to each transaction at [leeway.icu/#burns](https://leeway.icu/#burns) | ✅ live |
+| Leeway Crew Pass | Hold $LEEWAY to unlock Wallet Watch, agent alerts and "Guarded by Leeway" agent profiles, through @LeewayProBot. No staking, no lockups. Details in the [token track](#leeway-token-track) | 🔜 coming soon |
 
 ## Now 🔨
 
@@ -204,7 +203,18 @@ The server itself sends no telemetry, and that stays the default. Any opt-in usa
 | Activity seasons | Seasons with a public leaderboard. Points come only from things anyone can verify. Dates, point values and prizes are announced before a season opens | 🔨 |
 | Community survey | A short survey that feeds what we build next | 🔨 |
 
-Token work (burns, Break Leeway, the treasury) has its own section: [$LEEWAY token track](#leeway-token-track).
+Token work (burns, Break Leeway, the treasury, Crew Pass) has its own section: [$LEEWAY token track](#leeway-token-track).
+
+### In development 🔨
+
+Being built on their own branches. Not shipped and not on npm; each one ships only after tests, a hands-on review and, where it touches money, a red-team pass.
+
+| Area | What | Status |
+|---|---|---|
+| Ledger export | Export of the proof ledger for audit and accounting | 🔨 in development |
+| Recipient screening | Sanctions screening of recipients as a policy rule | 🔨 in development |
+| Approval cards in Claude and ChatGPT | An approval card inside Claude or ChatGPT through MCP Apps, as a preview. The button must never be something the model can call, and approving stays bound to the owner key | 🔨 in development |
+| x402 Trust Index | Open facts about x402 endpoints, usable as an optional input to the policy | 🔨 in development |
 
 ## Next 🧭
 
@@ -241,7 +251,7 @@ The stock-token support was built in 0.7.3 and is on npm since 0.7.4. We present
 
 | Area | What |
 |---|---|
-| Scope | The policy engine, the execution gate, the approval paths (all channels and the owner key) and the 0.8 on-chain integration. So far reviewed internally and by independent agents (threat model L13) |
+| Scope | The policy engine, the execution gate, the approval paths (all channels and the owner key) and the 0.8 on-chain integration. So far reviewed internally (red-team rounds and hands-on reviews); no external audit yet (threat model L13) |
 | Output | The report published in the repository; findings and fixes listed in the changelog |
 | Bug bounty | Break Leeway, paid in $LEEWAY, is next on the [token track](#leeway-token-track); rules and scope are on [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html), amounts are announced at launch. Until then, rewards stay discretionary as described in [SECURITY.md](../SECURITY.md) |
 
@@ -260,17 +270,14 @@ Leeway decides and records; the wallet you already trust signs. Policy, simulati
 
 | Area | What |
 |---|---|
-| Approval cards in MCP Apps | An approval card inside Claude or ChatGPT (MCP Apps). The button must never be something the model can call, and approving stays bound to the owner key |
 | Try in 60 seconds | A remote testnet-only sandbox (tool profiles and the `init` wizard shipped in 0.7.5). Real money stays local-first |
-| Ledger export | CSV / PDF export of the ledger for accounting and audit |
-| Recipient screening | Sanctions screening of recipients as a policy rule |
 | Recipient pinning on chain | On-chain recipient limits once an audited router is deployed |
 
 ## $LEEWAY token track
 
 $LEEWAY is the community token of Leeway (Robinhood Chain, chain ID 4663, contract `0x5be29ba60b02e87e50c50b7a75b28cba204ab986`). Leeway MCP and Leeway Guard stay free, open source (MIT) and never require it. The token is used where anyone can check it on chain: paying for work, and paying for hosted services by burning it. Anything we sell for $LEEWAY is burned: sent to `0x…dEaD` and shown on the burn ledger. Nothing is sold for it yet; the first planned case is the Radar alerts bot below.
 
-Status keys for this section: ✅ live · ⏭ next (being prepared, opens first) · 🧭 planned
+Status keys for this section: ✅ live · ⏭ next (being prepared, opens first) · 🔜 coming soon (no date) · 🧭 planned
 
 | Item | What | Status |
 |---|---|---|
@@ -280,8 +287,7 @@ Status keys for this section: ✅ live · ⏭ next (being prepared, opens first)
 | Break Leeway | A bug bounty paid in $LEEWAY for proven ways around Leeway's limits and approvals. The page with rules and scope is up at [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html) and private reporting through [SECURITY.md](../SECURITY.md) is open; reward amounts are announced at launch | ⏭ next |
 | Treasury run through Leeway | The community treasury spends through Leeway itself: limits in code, human approvals, and a public ledger anyone can verify. [leeway.icu/treasury.html](https://leeway.icu/treasury.html) shows "setup in progress" until the treasury address is published ([docs/TREASURY.md](TREASURY.md)) | ⏭ next |
 | Radar alerts bot | A hosted bot that sends Spend radar alerts, priced in $LEEWAY; prices not set yet. Every payment is burned. The code stays MIT, so anyone can run their own. Code and tests are in `community/radar-bot` ([docs/RADAR_BOT.md](RADAR_BOT.md)); prices are not set, so it takes no payment yet, and USDC payment is planned | ⏭ next |
-| Hosted betas for holders | Early access to hosted betas (not to code: the code is open to everyone) | 🧭 planned |
-| Holder rewards | Rewards move toward activity-based seasons (bounties, testing, Break Leeway finds) rather than balance alone | 🧭 planned |
+| Leeway Crew Pass | Hold $LEEWAY to unlock Wallet Watch (Telegram alerts for risky activity on your wallets), agent alerts and "Guarded by Leeway" agent profiles, through @LeewayProBot. No staking, no lockups: tokens stay in the holder's wallet and one free message signature proves it is theirs. Access only, nothing is paid out. Leeway MCP and Guard stay free for everyone. No dates yet | 🔜 coming soon |
 | Tracker listings | CoinGecko and CoinMarketCap listing applications | 🧭 planned |
 | Deeper liquidity | More DEX pools and aggregators | 🧭 planned |
 | First Break Leeway payout, public treasury ledger | The goal for this phase: a first bounty paid from the Break Leeway pool, and the treasury ledger published and verifiable on [leeway.icu/treasury.html](https://leeway.icu/treasury.html) | ⏭ next |
@@ -290,8 +296,9 @@ Nothing in this section is a promise of returns or of a price. Not financial adv
 
 ## Not doing
 
+- Holder rewards: no payouts for holding, no epochs, nothing "hold-to-earn".
 - Revenue share, or buybacks of the token from revenue.
-- Staking yield.
+- Staking or staking yield.
 - Requiring the token for Leeway MCP or Leeway Guard.
 - A launchpad.
 

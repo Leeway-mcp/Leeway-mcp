@@ -4,7 +4,8 @@
 //   - any amount shown requires program.json to have a valid payoutWallet; a wallet shown must equal it;
 //   - no "<number> $LEEWAY / USDC" anywhere else on the page (no invented numbers outside the reward slots);
 //   - pledges read "coming at launch" while program.json has no pledge mechanism;
-//   - the internal red-team count equals the bullets under "Found by an internal red-team review:" in CHANGELOG.md.
+//   - the internal red-team count equals the bullets under "Found by an internal red-team review:" in CHANGELOG.md;
+//   - every Hall of Fame credit quoted as "Found by …:" is a heading in CHANGELOG.md (credits use the changelog wording).
 // Pure functions, no network. Returns [{ name, ok, extra }].
 import fs from 'node:fs';
 import path from 'node:path';
@@ -89,6 +90,12 @@ export function checkBreakLeeway(html, program, changelog = null) {
     const want = redTeamCount(changelog);
     const got = text(rt.inner);
     check('break-leeway: internal red-team count matches CHANGELOG.md', want > 0 && got === String(want), `page ${got} · changelog ${want}`);
+  }
+  if (changelog !== null) {
+    // Credits on the page quote the changelog: a "Found by …:" quote must be one of its headings, word for word.
+    const heads = new Set(changelog.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^Found by [^:]+:$/.test(l)));
+    const missing = [...html.matchAll(/<q>\s*(Found by [^:<]+:)/gi)].map((m) => m[1]).filter((q) => !heads.has(q));
+    check('break-leeway: Hall of Fame "Found by …" credits match a CHANGELOG.md heading', missing.length === 0, missing.join('; '));
   }
   return out;
 }
