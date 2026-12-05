@@ -80,9 +80,11 @@ export async function onchainReminder({ summary = olSummary, send = (text) => ap
 // (an MPP realm, a URL query the agent wrote) and the only links in a card are the ones the server adds
 const UNSAFE_CHARS = /[\p{Cf}\p{Zl}\p{Zp}]|[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu; // format (bidi, zero-width, soft hyphen, BOM), line separators, controls except tab and newline
 const sanitize = (v) => defang(String(v ?? '').replace(UNSAFE_CHARS, ''));
+// (ids, the canonical counterparty host and values are server-made: cut and escaped only)
 const cut = (v, n) => { const t = sanitize(v); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-// escaped text of at most n characters (an entity is never split)
-const ecut = (v, n) => { const e = esc(sanitize(v)); if (e.length <= n) return e; return e.slice(0, n - 1).replace(/&[a-z#0-9]*$/i, '') + '…'; };
+// escaped text of at most n characters (an entity is never split); rcut: the same for request-carried text, sanitised first
+const ecut = (v, n) => { const e = esc(v); if (e.length <= n) return e; return e.slice(0, n - 1).replace(/&[a-z#0-9]*$/i, '') + '…'; };
+const rcut = (v, n) => ecut(sanitize(v), n);
 const cutList = (xs, each, k = 10) => (xs ?? []).slice(0, k).map((x) => cut(x, each)).join('; ') + ((xs?.length ?? 0) > k ? `; +${xs.length - k} more` : '');
 export function approvalText(a) {
   const d = a.details || {};
@@ -91,14 +93,14 @@ export function approvalText(a) {
     `<b>Leeway · approval needed</b>  <code>${ecut(a.id, 32)}</code>`,
     // the agent that asked (multi-agent mode, or the single-agent LEEWAY_AGENT_ID label): the line every channel shows
     agentLine(a, formats.telegram),
-    ecut(a.summary, 400),
+    rcut(a.summary, 400),
     '',
     `Value: <b>$${ecut(a.value_usd ?? '?', 24)}</b>${a.counterparty ? `  ·  to <code>${ecut(a.counterparty, 100)}</code>` : ''}`,
     d.out?.length ? `Out: ${asset(d.out, 300)}` : null,
     d.in?.length ? `In: ${asset(d.in, 300)}` : null,
     d.approvals?.length ? `Allowances: ${ecut(cutList(d.approvals, 160), 500)}` : null,
-    d.onchain ? `On-chain: ${ecut(d.onchain, 300)}` : null,
-    d.risk ? `Risk: ${ecut(d.risk, 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings, 160, 3), 250)}` : ''}` : null,
+    d.onchain ? `On-chain: ${rcut(d.onchain, 300)}` : null,
+    d.risk ? `Risk: ${rcut(d.risk, 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings, 160, 3), 250)}` : ''}` : null,
     a.reasons?.length ? `Why: ${ecut(cutList(a.reasons, 300), 800)}` : null,
     // team mode: the same quorum line as Slack, Discord, email and the webhook (content.js)
     quorumLine(a, formats.telegram),
