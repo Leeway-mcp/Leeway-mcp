@@ -20,6 +20,7 @@ import { turnkeySigner } from './turnkey.js';
 import { safeAllowanceSigner } from './safe-allowance.js';
 import { safeProposeSigner } from './safe-propose.js';
 import { signerError } from './common.js';
+import { screenCalls, screenPayload } from '../sanctions.js';
 
 export { signerConfig } from './config.js';
 
@@ -48,7 +49,46 @@ export function createSigner(cfg = signerConfig(process.env), deps = {}) {
     case 'safe-propose': s = safeProposeSigner(cfg.safe, keySigner(cfg.safe.keySigner), d); break;
     default: s = refusing(cfg);
   }
-  return Object.assign(s, { cfg });
+  return screened(Object.assign(s, { cfg }));
+}
+
+/**
+ * Recipient screening at the last step (sanctions.js): every transaction, batch, proposal, module plan and typed-data
+ * signature a signer is asked for is screened first, whatever path reached it, and refused ('not_sent', nothing signed)
+ * when it targets or names a listed address (a plain revoke excepted). The executors screened it already through the
+ * policy (simulated recipients); this layer holds even for a path that skipped that. One wrapper (a Proxy: every other
+ * property is the signer's own, read live) per signer object.
+ */
+const wrapped = new WeakMap();
+const refuseListed = (why) => { throw signerError(`refused before signing: ${why}`, 'not_sent', { kind: 'sanctioned' }); };
+const checkCalls = (xs) => { const why = screenCalls(xs); if (why) refuseListed(why); };
+const checkTyped = (t) => { const why = screenPayload(t); if (why) refuseListed(why); };
+const GUARDS = {
+  sendTransaction: (chain, call) => checkCalls([call]),
+  signTransaction: (chain, call) => checkCalls([call]),
+  sendCalls: (chain, xs) => checkCalls(xs),
+  signTypedData: (chain, t) => checkTyped(t),
+  plan: (ctx, chain, call) => checkCalls([call]),
+  propose: (ctx, chain, call) => checkCalls([call]),
+};
+/** An account-like payer ({address, signTypedData}) whose typed-data signatures are screened first. */
+const screenedPayer = (p) => (p && typeof p.signTypedData === 'function' ? new Proxy(p, { get: (t, k, r) => (k === 'signTypedData' ? async (typed, ...rest) => { checkTyped(typed); return t.signTypedData(typed, ...rest); } : Reflect.get(t, k, r)) }) : p);
+export function screened(s) {
+  if (!s || typeof s !== 'object') return s;
+  if (wrapped.has(s)) return wrapped.get(s);
+  const w = new Proxy(s, {
+    get(t, k, r) {
+      const v = Reflect.get(t, k, r);
+      if (typeof v !== 'function') return v;
+      // `unscreened`: the signer's own method, for identity checks (execute.js: is wallet.js sendCalls the sender?)
+      if (Object.hasOwn(GUARDS, k)) return Object.assign(async (...a) => { GUARDS[k](...a); return v.apply(t, a); }, { unscreened: v });
+      if (k === 'payer') return async (...a) => screenedPayer(await v.apply(t, a));
+      return v;
+    },
+  });
+  wrapped.set(s, w);
+  wrapped.set(w, w);
+  return w;
 }
 
 let active = null;
@@ -57,7 +97,7 @@ export const activeSigner = () => (active ??= createSigner(signerConfig(process.
 /** The signer for one execution context: ctx.signer (tests, hosts) or the configured one. */
 export const signerFor = (ctx) => {
   const s = ctx?.signer;
-  return s && typeof s === 'object' && typeof s.sendTransaction === 'function' && s.capabilities ? s : activeSigner();
+  return s && typeof s === 'object' && typeof s.sendTransaction === 'function' && s.capabilities ? screened(s) : activeSigner();
 };
 
 /** Whether this signer can be used at all: its configuration is complete and, when it needs one, the local key exists. */
@@ -85,6 +125,7 @@ export function assertSignerReady(signer, chain) {
 
 /** What signs x402 authorizations: { address, signTypedData(typed) }. The local and smart signers use the local key. */
 export async function payerFor(signer, chain) {
+  signer = screened(signer);
   if (signer.payer) return signer.payer(chain);
   return { address: await signer.getAddress(chain), signTypedData: (typed) => signer.signTypedData(chain, typed) };
 }

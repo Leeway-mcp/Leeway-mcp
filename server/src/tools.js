@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget } from './policy.js';
+import { evaluate, report, verifyLedger, verifyLedgerFull, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget } from './policy.js';
 import { ACTIONS, methodSelector } from './policyfile.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
@@ -21,6 +21,7 @@ import { getAgent } from './agents.js';
 import { currentStatement } from './verified.js';
 import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, registerCardResource } from './card.js';
 import { x402IndexFacts } from './x402index.js';
+import { ledgerExportTool } from './ledgerexport.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -318,10 +319,26 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
 
   server.registerTool('verify_ledger', {
     title: 'Verify the spend ledger',
-    description: 'Recomputes the hash chain of the append-only spend ledger. ok is false if any entry was edited, removed, reordered or inserted, with firstBadSeq pointing at the first broken entry. head is the hash of the last valid entry.',
+    description: 'Recomputes the hash chain of the append-only spend ledger and checks it against the head marker (ledger.head.json). ok is false if any entry was edited, removed, reordered or inserted (firstBadSeq points at the first broken entry), or if the ledger went backwards: it is shorter than, or different at, the entry the head marker recorded (rewind says what was seen). head is the hash of the last valid entry.',
     inputSchema: {},
     annotations: { readOnlyHint: true },
-  }, safe(() => verifyLedger()));
+  }, safe(() => verifyLedgerFull()));
+
+  // ledger export (ledgerexport.js): the verified ledger as CSV or JSON rows for accounting and audit, size-capped and
+  // paged. Read-only. In multi-agent mode an agent exports only its own entries.
+  server.registerTool('ledger_export', {
+    title: 'Export the spend ledger (CSV or JSON)',
+    description: 'Exports ledger entries for a time range as CSV or JSON, for accounting and audit, from a VERIFIED hash chain only (a ledger that fails verification, or that went backwards against its head marker, is refused with ok: false). At most 6 calls per minute per agent. Columns: time (UTC), seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by (policy, grant, session, mandate, owner approval id, team votes), policy rules matched, entry hash. The export carries a header (ledger head entry and hash, range, filter), per-day / counterparty / agent totals of the spends, and a footer saying how to re-verify. At most max_rows rows and about 200 KB: when truncated, call again with from_seq = next_from_seq. Contains counterparties and amounts. Read-only; the owner exports PDF with the CLI (leeway-mcp ledger export --format pdf).',
+    inputSchema: {
+      format: z.enum(['csv', 'json']).default('csv'),
+      since: z.string().max(40).optional().describe('Start of the range: 7d, 24h, YYYY-MM-DD (UTC day start) or an ISO timestamp (UTC when it has no offset). Default: the start of the ledger'),
+      until: z.string().max(40).optional().describe('End of the range: YYYY-MM-DD (inclusive, UTC) or an ISO timestamp (UTC when it has no offset). Default: now'),
+      spends_only: z.boolean().default(false).describe('Only spend entries (no approvals, denials or bookkeeping entries)'),
+      from_seq: z.number().int().min(1).optional().describe('Continue a truncated export: the next_from_seq of the previous call'),
+      max_rows: z.number().int().min(1).max(500).default(500),
+    },
+    annotations: { readOnlyHint: true },
+  }, safe(({ format, since, until, spends_only, from_seq, max_rows }) => ledgerExportTool({ format, since, until, spendsOnly: spends_only, fromSeq: from_seq, maxRows: max_rows, agent: bind ?? null })));
 
   // Leeway Verified (preview, verified.js): the owner-signed policy statement this agent can show a merchant, partner
   // or auditor. Read-only and offline: only the owner issues a statement (CLI, owner key, terminal).

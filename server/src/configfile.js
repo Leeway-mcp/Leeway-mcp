@@ -27,6 +27,8 @@
 //   - pluggable signers (signers/config.js): LEEWAY_SIGNER, the Privy / Turnkey wallet and credentials, the Safe, its
 //     module and Transaction Service and the Safe API key are env-only (even in a trusted file). The one move a file may
 //     make is LEEWAY_SIGNER safe-allowance -> safe-propose (same Safe, the owners then sign every spend): it only tightens
+//   - recipient screening (sanctions.js): LEEWAY_SANCTIONS can only be turned on by any config file (trusted or not);
+//     LEEWAY_SANCTIONS_FILE (a custom list) is env-only
 //   - everything else (Telegram, tokens, bind host, state and key paths, bundler URLs, unknown keys) is ignored and
 //     reported by `doctor`
 // A TRUSTED file may also widen and set those keys (env still wins). Trusted means, on POSIX only: owned
@@ -97,6 +99,8 @@ export const ENV_ONLY = {
   LEEWAY_APPROVERS_FILE: 'the approver registry path is env-only: a config file cannot point at another registry',
   // MCP Apps approval card (card.js, preview): what the chat host renders next to a parked request is the owner's call
   LEEWAY_MCP_APPS: 'the MCP Apps approval card is turned on or off in the MCP client config env',
+  // recipient screening (sanctions.js): which extra list is screened against is the owner's call
+  LEEWAY_SANCTIONS_FILE: 'the custom sanctions list path is env-only: set it in the MCP client config env',
   ...Object.fromEntries(SIGNER_ENV_KEYS.filter((k) => k !== 'LEEWAY_SIGNER').map((k) => [k, SIGNER_ENV_ONLY])),
 };
 export const KEY_GROUPS = [
@@ -221,6 +225,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_PRIVY_BROADCAST', 'LEEWAY_TURNKEY_ORGANIZATION_ID', 'LEEWAY_TURNKEY_API_PUBLIC_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_TURNKEY_SIGN_WITH',
   'LEEWAY_TURNKEY_API_URL', 'LEEWAY_SAFE_ADDRESS', 'LEEWAY_SAFE_CHAIN', 'LEEWAY_SAFE_ALLOWANCE_MODULE', 'LEEWAY_SAFE_TX_SERVICE_URL', 'LEEWAY_SAFE_API_KEY',
   'LEEWAY_SAFE_KEY_SIGNER',
+  // recipient screening (sanctions.js): on-only in a config file; the custom list path is env-only
+  'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE',
 ]);
 // Levenshtein distance, for "did you mean" on an unknown key
 function distance(a, b) {
@@ -315,6 +321,12 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
     if (ENV_ONLY[k]) { ignore(k, ENV_ONLY[k]); continue; }
     const fv = String(values[k]).trim();
     const how = isSet(env, k) ? 'tightened' : 'applied';
+    // recipient screening: any config file, trusted or not, can only turn it on (an unknown word turns it on too)
+    if (k === 'LEEWAY_SANCTIONS') {
+      if (OFF_WORDS.includes(fv.toLowerCase())) ignore(k, 'a config file can only turn recipient screening on (LEEWAY_SANCTIONS=off belongs in the MCP client config env)');
+      else set(k, 'on', how);
+      continue;
+    }
     if (trusted) { if (isSet(env, k)) st.overridden.push(k); else set(k, fv); continue; }
     if (k in NUM) {
       if (!NUM_RE.test(fv)) { st.errors.push(`${k}="${values[k]}" in the config file is not a valid number`); continue; }

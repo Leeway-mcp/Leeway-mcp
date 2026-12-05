@@ -26,6 +26,7 @@ import { proxySettings, probeProxy, showUrl } from './firewall.js';
 import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
 import { listIntents } from './intents.js';
+import { sanctionsStatus, sanctionsConfigErrors } from './sanctions.js';
 
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]', '::1'];
 
@@ -253,7 +254,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const limits = { LEEWAY_DAILY_LIMIT_USD: p.dailyLimitUsd, LEEWAY_PER_TX_LIMIT_USD: p.perTxLimitUsd, LEEWAY_HARD_CAP_USD: p.hardCapUsd, LEEWAY_MICRO_ALLOWANCE_USD: p.microAllowanceUsd, LEEWAY_MAX_TX_PER_HOUR: p.maxTxPerHour, LEEWAY_MAX_MICRO_PER_HOUR: p.maxMicroPerHour };
   // invalid numeric settings (config.js): the server refuses to start with them
   const broken = [...new Set([...Object.keys(limits).filter((k) => !(limits[k] >= 0)), ...configErrors.map((e) => e.split('=')[0]).filter((k) => k in limits)])];
-  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits) && !tp.errors.includes(x) && !(cf?.errors || []).includes(x) && !activePolicyFile().errors.includes(x) && !ownerKeyError(x))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
+  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits) && !tp.errors.includes(x) && !(cf?.errors || []).includes(x) && !activePolicyFile().errors.includes(x) && !sanctionsConfigErrors.includes(x) && !ownerKeyError(x))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
   if (broken.length) bad('policy limits', `not a valid non-negative number: ${broken.join(', ')} (the server refuses to start)`, `set ${broken[0]} to a number, or unset it for the default`);
   else {
     ok('policy limits', `daily ${usd(p.dailyLimitUsd)} · per-tx ${usd(p.perTxLimitUsd)} · hard cap ${usd(p.hardCapUsd)} · micro ${usd(p.microAllowanceUsd)}`);
@@ -265,6 +266,16 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (ignored > 0) warn('counterparty budgets', `${ignored} malformed entr${ignored > 1 ? 'ies' : 'y'} ignored`, 'use name=usd pairs: LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"');
   ok('counterparty budgets', budgets.length ? budgets.map(([k, v]) => `${k} ${usd(v)}`).join(' · ') : 'none (LEEWAY_COUNTERPARTY_LIMITS)');
   ok('allow / deny lists', `${p.allowlist.length} allowed · ${p.denylist.length} denied`);
+  // recipient screening (sanctions.js): each list's date, and a warning once ANY list is older than 30 days (a fresh
+  // custom list never hides a stale OFAC list)
+  const sx = sanctionsStatus();
+  if (!sx.enabled) warn('recipient screening', `off (${sx.why})`, 'unset LEEWAY_SANCTIONS to screen recipients against the bundled OFAC SDN list (docs/SCREENING.md)');
+  else if (sx.broken) bad('recipient screening', `on, but the list cannot be used: ${sx.errors[0]} (every spend is refused and the server refuses to start)`, 'reinstall or update leeway-mcp, fix LEEWAY_SANCTIONS_FILE, or refresh it with `leeway-mcp sanctions update --out <file>`; LEEWAY_SANCTIONS=off turns screening off');
+  else {
+    const lists = sx.lists.map((l) => `${l.list} list dated ${l.list_date} (${l.count} addresses, ${l.ageDays} day${l.ageDays === 1 ? '' : 's'} old)`).join(' + ');
+    if (sx.stale) warn('recipient screening', `on · ${lists} · stale: ${sx.staleLists.join(', ')}`, `a list older than ${sx.staleDays} days: lists change, so update leeway-mcp (the bundled OFAC SDN list), or run \`leeway-mcp sanctions update --out <file>\` and set LEEWAY_SANCTIONS_FILE (screening is a convenience, not legal compliance advice)`);
+    else ok('recipient screening', `on · ${lists} · a listed counterparty or recipient is a hard deny`);
+  }
   const contracts = contractAllowlistText();
   if (strictContractCalls) ok('contract calls', `strict: calldata to a contract not on the allowlist asks you first · allowlist: ${contracts.length ? contracts.join(', ') : 'empty (LEEWAY_CONTRACT_ALLOWLIST)'}`);
   else warn('contract calls', `strict mode OFF (LEEWAY_STRICT_CONTRACT_CALLS=${env.LEEWAY_STRICT_CONTRACT_CALLS}): any $0 contract call passes as a micro-payment${contracts.length ? ` · allowlist: ${contracts.join(', ')}` : ''}`, 'unset LEEWAY_STRICT_CONTRACT_CALLS and list the contracts your agent needs in LEEWAY_CONTRACT_ALLOWLIST');

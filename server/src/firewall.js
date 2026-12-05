@@ -32,6 +32,7 @@ import { parseTransaction, recoverTransactionAddress, keccak256, isAddress, getA
 import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
 import { configErrors } from './config.js';
+import { screenCallsDetail, screenPayloadDetail } from './sanctions.js';
 import { CanonError, parseRpcJson, isPlainObject, strictAddress, txObject, quantity, canonicalTypedData, canonicalTypedDataV1 } from './canonical.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -220,6 +221,8 @@ const rpcErr = (id, code, message, data) => ({ jsonrpc: '2.0', id: id ?? null, e
 class Refusal extends Error { constructor(code, message, data) { super(message); this.code = code; this.data = data; } }
 const bad = (msg) => new Refusal(-32602, `Leeway Firewall: invalid params: ${msg}`);
 const refuse = (msg) => new Refusal(PROXY_CODES.BLOCKED, `Leeway Firewall: refused: ${msg}`, { leeway: 'blocked', reason: msg });
+// a recipient-screening refusal (sanctions.js): the structured hits ride on the error for the ledger entry, not the client
+const refuseListed = (det) => Object.assign(refuse(det.reason), { sanctioned: det.sanctioned });
 const isAddr = strictAddress;
 // a CanonError from canonical.js as the firewall's JSON-RPC error: malformed (-32602) or refused (-32041)
 const asRefusal = (e) => (e instanceof CanonError ? (e.kind === 'refused' ? refuse(e.message) : bad(e.message)) : e);
@@ -282,7 +285,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   };
   // after a forward: record what may have been spent, give back the reservation of what was not
   const settle = (f, g, entry, { sends }) => {
-    if (f.ok || (!f.answered && sends)) P.record({ ...entry, ...(!f.ok && { memo: `${entry.memo}: upstream did not answer, outcome unknown` }), grant: g.grant, claim: g.claim, agent: g.agent ?? null });
+    if (f.ok || (!f.answered && sends)) P.record({ ...entry, ...(!f.ok && { memo: `${entry.memo}: upstream did not answer, outcome unknown` }), grant: g.grant, claim: g.claim, agent: g.agent ?? null, approvedBy: g.approvedBy ?? null });
     else P.releaseClaim(g.claim);
   };
   const tag = (f) => (typeof f.resp?.result === 'string' ? f.resp.result.slice(0, 66) : typeof f.resp?.result?.id === 'string' ? f.resp.result.id.slice(0, 80) : '');
@@ -293,6 +296,11 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   // approval is only matched or usable for the client that asked.
   async function guardTx({ req, fwd, method, from, calls, params, approvalId, client, agent = null, fee = null }) {
     const cx = ctxFor(agent);
+    // recipient screening (sanctions.js) before anything else: a listed target, or a listed address anywhere in the
+    // calldata of any call (a plain revoke excepted), is refused outright (-32041); the simulation screens recipients too.
+    // A revoke-shaped call to a listed spender on an unknown contract is left to guardCalls: the simulated logs decide
+    const listed = screenCallsDetail(calls);
+    if (listed && !listed.deferrable) throw refuseListed(listed);
     if (client) params = { ...params, client };
     for (const c of calls) { const why = await X.foreignAccountRefusal(cx, chain, from, c.to, c.data); if (why) throw refuse(why.replace(/^refused: /, '')); }
     const main = calls[calls.length - 1];
@@ -412,6 +420,10 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         c = classifyTypedData(canonTyped, chainId);
       } catch (e) { throw asRefusal(e); }
       if (c.invalid) throw bad(c.invalid);
+      // recipient screening: a typed-data signature that names a listed address anywhere (an address field, a string,
+      // the low 160 bits of a uint) is refused outright
+      const listed = screenPayloadDetail(canonTyped);
+      if (listed) throw refuseListed(listed);
       const forced = [], parties = [];
       let valueUsd = 0, counterparty = '', details = {}, summary, action;
       const label = `${c.primaryType ?? 'typed data'}${c.app ? ` · ${c.app}` : ''}`;
@@ -462,6 +474,9 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       if (!from || typeof msg !== 'string') throw bad('params must be [message, address]');
       if (s.personalSign === 'refuse') throw refuse('personal_sign is refused by this proxy (LEEWAY_PROXY_PERSONAL_SIGN=refuse)');
       const text = HEX.test(msg) ? Buffer.from(msg.slice(2), 'hex').toString('utf8') : msg;
+      // recipient screening: the message as text and, for a hex message, its raw bytes (a binary or ABI-encoded message)
+      const listed = screenPayloadDetail(text) ?? (HEX.test(msg) ? screenPayloadDetail(msg) : null);
+      if (listed) throw refuseListed(listed);
       const shown = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 160);
       const siwe = /wants you to sign in with your Ethereum account/.test(text);
       return guardSignature({ req, fwd: req.build(isAddr(b) ? [msg, from] : [from, msg]), method: req.method, from: getAddress(from), payload: sha(lc(from) + '\n' + msg), decoded: siwe ? 'sign-in' : 'message', forced: [`personal_sign${siwe ? ' (Sign-In with Ethereum)' : ''}: a signed message can be a login, an off-chain order or a permission; a human decides`], action: { type: 'signature', chain }, summary: `personal_sign "${shown}${text.length > 160 ? '…' : ''}"`, ...x });
@@ -510,7 +525,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         log(`${rq.client ?? 'local'} ${method}: ${e.message}`);
         r = rpcErr(rid, e.code, e.message, e.data);
         // a refusal is a denial spend radar sees (denial_burst), with the client and agent that sent it
-        if (e.code === PROXY_CODES.BLOCKED) P.recordEvent('policy_denied', { chain, reasons: [`firewall ${method}: ${e.data?.reason ?? e.message}`], ...(rq.client && { by: `firewall client ${rq.client}` }), ...(rq.agent?.id && { agentId: rq.agent.id }) });
+        if (e.code === PROXY_CODES.BLOCKED) P.recordEvent('policy_denied', { chain, reasons: [`firewall ${method}: ${e.data?.reason ?? e.message}`], ...(Array.isArray(e.sanctioned) && { sanctioned: e.sanctioned }), ...(rq.client && { by: `firewall client ${rq.client}` }), ...(rq.agent?.id && { agentId: rq.agent.id }) });
       }
       else { log(`${rq.client ?? 'local'} ${method}: error ${String(e?.message ?? e).split('\n')[0]}`); r = rpcErr(rid, -32603, `Leeway Firewall: internal error, nothing was forwarded (${String(e?.message ?? e).split('\n')[0]})`); }
     }

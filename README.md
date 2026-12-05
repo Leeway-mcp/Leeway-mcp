@@ -33,7 +33,7 @@
 
 | | For | What it is |
 |---|---|---|
-| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 34 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks, spend analytics and a policy-gated wallet. [`server/`](server/) |
+| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 35 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks, spend analytics, ledger export and a policy-gated wallet. [`server/`](server/) |
 | **Leeway Firewall** | Any wallet or agent framework | `leeway-mcp proxy`: a local JSON-RPC proxy that runs the same policy, simulation, approvals and ledger in front of wallets Leeway does not control (viem / ethers agents, Coinbase AgentKit, a MetaMask custom network). Point the RPC URL at it. [docs/FIREWALL.md](docs/FIREWALL.md) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
@@ -79,9 +79,9 @@ _Since 0.7.5._ Every tool an agent can see costs context and is attack surface (
 
 | `LEEWAY_PROFILE` | Tools | What the agent can do |
 |---|---|---|
-| `readonly` | 24 | The 24 read-only tools (the 4 equity tools and `verified_statement` included). Nothing can sign. Used by the one-click installs |
-| `payments` | 30 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`, `propose_intent`. Pays x402 merchants within policy; cannot send, swap or revoke |
-| `full` (default) | 34 | Everything, as before profiles existed |
+| `readonly` | 25 | The 25 read-only tools (the 4 equity tools, `verified_statement` and `ledger_export` included). Nothing can sign. Used by the one-click installs |
+| `payments` | 31 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`, `propose_intent`. Pays x402 merchants within policy; cannot send, swap or revoke |
+| `full` (default) | 35 | Everything, as before profiles existed |
 
 `LEEWAY_TOOLS=get_price,scan_token,simulate_tx` exposes an explicit list instead (it replaces the profile). An unknown profile or tool name stops the server with a message naming it: it never falls back to all tools. Profiles only hide tools; limits, strict contract calls, the owner key and velocity limits apply as before. `doctor` shows the active profile.
 
@@ -299,7 +299,7 @@ From then on, a transaction that would need approval passes without one only if 
 ## Tools
 
 <details>
-<summary><b>Read-only (20)</b>: market, risk, simulation, policy, budget, sessions, spend radar, intents, Leeway Verified</summary>
+<summary><b>Read-only (21)</b>: market, risk, simulation, policy, budget, sessions, ledger export, spend radar, intents, Leeway Verified</summary>
 
 | Tool | What it does |
 |---|---|
@@ -319,7 +319,8 @@ From then on, a transaction that would need approval passes without one only if 
 | `list_sessions` | x402 budget sessions the owner started: merchants, budget used and left, per-payment cap, payments, expiry, plus the templates. Read-only: the agent cannot start, extend or end a session |
 | `list_intents` | Intent mandates: pending, active and recent, with the exact scope, spent and remaining USD and transactions left. Read-only |
 | `intent_status` | One intent request or mandate and its status (pending, active, used_up, expired, ended, unsigned, unrecorded). Read-only |
-| `verify_ledger` | Recomputes the ledger's hash chain; reports the first edited, removed or inserted entry |
+| `verify_ledger` | Recomputes the ledger's hash chain and checks it against the head marker; reports the first edited, removed or inserted entry, or a ledger that went backwards (truncated or replaced) |
+| `ledger_export` | The verified ledger as CSV or JSON rows for a range (time, seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by, rules matched, entry hash), with the ledger head, totals and how to re-verify. Size-capped and paged; refuses a ledger that fails verification. See [docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md) |
 | `spend_report` | Spend radar analytics from the verified ledger: a period grouped by day, counterparty, chain, tool, asset or hour, plus top merchants, approvals requested / approved / denied / expired, denials, grant and session use. Computes nothing from a ledger that fails verification |
 | `radar_alerts` | Spend radar anomaly alerts with their evidence (ledger seq numbers) and any radar pause in force. See [docs/RADAR.md](docs/RADAR.md) |
 | `verified_statement` | **Preview.** The owner-signed Leeway Verified statement of this agent's spending policy, with a local check and how to verify it, for the agent to show a merchant or auditor. Read-only: only the owner issues one. See [docs/VERIFIED.md](docs/VERIFIED.md) |
@@ -426,6 +427,36 @@ npx leeway-mcp verified verify statement.json --key <owner fingerprint> [--ledge
 - **Private by default:** no address or counterparty unless you add `--disclose onchain,policy,lists,wallet`. The agent is bound to its wallets through salted commitments it opens only for a counterparty it pays.
 - **The agent cannot forge or widen it:** `verified_statement` (read-only MCP tool, every profile) only returns it; issuing needs the owner key; only environment limits are attested (an untrusted `config.env` is left out, a trusted one that sets an attested limit blocks issuing); `LEEWAY_VERIFIED_DIR` is environment only; every statement is recorded in the ledger (`verified_issued`) before it is stored, so a rewound ledger is caught.
 - **In the browser:** `site/verify.html` verifies a pasted statement client-side (WebCrypto Ed25519, the same code as the CLI). Not linked from the site navigation yet.
+
+## Ledger export (unreleased)
+
+**A statement your accountant or auditor can read, from a ledger that verifies.** `leeway-mcp ledger export` writes the hash-chained ledger as CSV, JSON or a PDF report, for a range and optionally one agent. It refuses a ledger whose hash chain fails, and every export names the ledger head (entry and hash) and says how to re-verify it.
+
+```bash
+leeway-mcp ledger export --format pdf --since 2026-11-01 --until 2026-11-30 --out november.pdf
+leeway-mcp ledger export --format csv --since 7d --agent trader --spends > week.csv
+leeway-mcp ledger verify                      # the head the export names, or a later one; fails on a truncated ledger (head marker)
+```
+
+- **Columns:** time (UTC), seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by (policy, grant, session, mandate, the owner approval id, team votes), policy rules matched, entry hash.
+- **PDF:** a cover with the totals per day, per counterparty and per agent, then the entry table. Written by a small built-in writer: no dependency, nothing fetched.
+- **For the agent:** the read-only tool `ledger_export` returns CSV or JSON for a range, capped at 500 rows per call, paged with `from_seq`, at most 6 calls a minute per agent.
+- **A truncated ledger is refused** (the head marker `ledger.head.json` shows it) unless `--allow-rewound`, which marks the export; keep the head line of each export off the machine, since a marker rewritten with the ledger cannot show the cut ([docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md)).
+- **Privacy:** an export contains counterparties and amounts. Share it like a bank statement.
+
+Details and the re-verification steps: [docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md).
+
+## Recipient screening (unreleased)
+
+**A sanctioned address is a hard deny.** Leeway ships the U.S. Treasury OFAC SDN list's digital currency addresses in 0x form, pinned with its source URL, publish date and SHA-256, and refuses any spend whose counterparty or any simulated recipient is on it: `sanctioned address (OFAC SDN, list dated …)`. No owner approval, grant, budget session or intent mandate can cover it. The firewall refuses such calls, batches and signatures before simulating them, and every signer refuses them before signing. A plain revoke of a listed spender's allowance is still allowed.
+
+```bash
+leeway-mcp sanctions status            # the list in use and its date (doctor warns after 30 days)
+leeway-mcp sanctions check 0x…         # is this address listed?
+leeway-mcp sanctions update --out ~/.leeway-mcp/ofac-sdn.json   # refresh between releases, then LEEWAY_SANCTIONS_FILE=<that file>
+```
+
+`LEEWAY_SANCTIONS=on|off` (default on while the list file is present; a config file can only turn it on). `LEEWAY_SANCTIONS_FILE` adds your own list (environment only). A missing or malformed list stops the server: screening fails closed. **Honest limits:** this is a convenience, not legal compliance advice. It checks one list as of its date, only 0x addresses, only what the simulation and calldata show. Lists change, so refresh regularly. [docs/SCREENING.md](docs/SCREENING.md).
 
 ## Pluggable signers (preview, since 0.9)
 

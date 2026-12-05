@@ -32,6 +32,11 @@
 //   leeway-mcp verified show [--agent <id>] [--json] | verify <file|url> [--key K] [--ledger F] [--wallet 0x..] [--offline]
 //                                    Leeway Verified (preview): signed policy statement (docs/VERIFIED.md)
 //   leeway-mcp ledger acknowledge-rewind   owner, on a terminal: accept a ledger that went backwards (README)
+//   leeway-mcp ledger verify [--json]      recompute the hash chain and check the head marker (same as the MCP tool verify_ledger)
+//   leeway-mcp ledger export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound]
+//                                    ledger export for accounting and audit, from a verified ledger only (docs/LEDGER_EXPORT.md)
+//   leeway-mcp sanctions status | check <address> | update --out <file> [--from <SDN.XML>] [--allow-older]
+//                                    recipient screening (OFAC SDN digital currency addresses, docs/SCREENING.md)
 //   leeway-mcp safe-proposals [--json]   LEEWAY_SIGNER=safe-propose: settle executed proposals, list the open ones
 //   leeway-mcp --version
 //
@@ -46,7 +51,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile, signerSettings } from './wallet.js';
 import { decide, listApprovals, getApproval } from './approvals.js';
-import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind } from './policy.js';
+import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull } from './policy.js';
 import { startTelegramPolling } from './telegram.js';
 import { doctor, serveDashboard, ownerAuthGate } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase } from './owner.js';
@@ -67,11 +72,11 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | verified issue|show|verify (preview) | ledger acknowledge-rewind | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | --version]';
+const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | verified issue|show|verify (preview) | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | --version]';
 // USAGE as one alternative per line, and the lines of one command
 const USAGE_LINES = USAGE.replace(/^usage: leeway-mcp \[/, '').replace(/\]$/, '').split(' | ');
 const usageFor = (c) => { const m = USAGE_LINES.filter((a) => a.split(/[ |]/)[0] === (c === 'firewall' ? 'proxy' : c === 'sessions' ? 'session' : c === 'intents' ? 'intent' : c)); return m.length ? m.map((a) => `usage: leeway-mcp ${a}`).join('\n') : null; };
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'decision-secret', 'decisions', 'policy', 'verified', 'ledger', 'doctor', 'onchain-limits', 'safe-proposals', 'help', 'version'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'decision-secret', 'decisions', 'policy', 'verified', 'ledger', 'sanctions', 'doctor', 'onchain-limits', 'safe-proposals', 'help', 'version'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(1);
@@ -86,7 +91,7 @@ const log = (...a) => console.error('[leeway-mcp]', ...a);
 // `verified verify` checks someone else's statement and needs no local configuration at all
 const verifyOnly = cmd === 'verified' && argv[1] === 'verify';
 // `approvers` and `approver-key` manage the team registry itself: they run while it is missing or cannot meet the quorum yet
-if (configErrors.length && !verifyOnly && !['doctor', 'init', 'help', 'version', 'policy', 'approvers', 'approver-key'].includes(cmd)) { // doctor, help and version still run (doctor lists them); init can rewrite the file
+if (configErrors.length && !verifyOnly && !['doctor', 'init', 'help', 'version', 'policy', 'approvers', 'approver-key', 'sanctions'].includes(cmd)) { // doctor, help and version still run (doctor lists them); init can rewrite the file; `sanctions` shows and refreshes a broken list
   console.error(`[leeway-mcp] refusing to start: invalid configuration\n  ${configErrors.join('\n  ')}`);
   process.exit(1);
 }
@@ -343,9 +348,41 @@ switch (cmd) {
     break;
   }
   case 'ledger': {
+    if (argv[1] === 'verify') {
+      // the hash chain, recomputed, and the head marker (the MCP tool verify_ledger); exit 1 when either fails: a chain
+      // that verifies but is shorter than ledger.head.json recorded is a truncated ledger, not an OK one
+      const v = verifyLedgerFull();
+      if (argv.includes('--json')) console.log(JSON.stringify(v, null, 2));
+      else if (v.ok) console.log(`ledger OK: ${v.entries} entries, hash chain intact, head ${v.head} (entry ${v.entries}), head marker matches\n  ${v.file}`);
+      else if (!v.chain_ok) console.error(`LEDGER FAILS VERIFICATION at entry ${v.firstBadSeq}: ${v.error}\n  ${v.file}\n  restore it from a backup; never edit it by hand`);
+      else console.error(`LEDGER WENT BACKWARDS: ${v.rewind.detail}\n  ${v.file}\n  the chain of the ${v.entries} entries present verifies (head ${v.head}), but entries are missing or replaced.\n  ${v.rewind.fix ?? 'Restore the newest ledger.jsonl and ledger.head.json from a backup, or run `leeway-mcp ledger acknowledge-rewind` in a terminal'}\n  A truncated tail whose head marker was rewritten too is only detectable against a copy of the head kept elsewhere: compare with the head line you exported (docs/LEDGER_EXPORT.md)`);
+      if (!v.ok) process.exitCode = 1;
+      break;
+    }
+    if (argv[1] === 'export') {
+      // ledger export (ledgerexport.js): CSV / JSON to stdout or --out, PDF to --out (or a pipe); verified ledger only, and a
+      // ledger that went backwards only with --allow-rewound. --out never lands in the state directory, never replaces a
+      // file without --force, never follows a symlink, and is written as a temporary file renamed into place
+      try {
+        const format = String(opt('format', 'csv')).toLowerCase();
+        if (!['csv', 'json', 'pdf'].includes(format)) throw new Error('usage: leeway-mcp ledger export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound]');
+        const out = opt('out');
+        if (format === 'pdf' && !out && process.stdout.isTTY) throw new Error('a PDF is binary: add --out <file.pdf> (or pipe the output to a file)');
+        const { exportLedger, writeExportFile } = await import('./ledgerexport.js');
+        const r = exportLedger({ format, since: opt('since'), until: opt('until'), agent: opt('agent') ?? null, spendsOnly: argv.includes('--spends'), allowRewound: argv.includes('--allow-rewound') });
+        const h = r.export.header;
+        if (h.ledger.warning) console.error(`WARNING: ${h.ledger.warning}`);
+        if (out) {
+          const written = writeExportFile(out, r.data, { force: argv.includes('--force') });
+          console.error(`wrote ${written}: ${h.rows} rows (${r.export.totals.spends} spends, total USD ${r.export.totals.usd.toFixed(2)}), ledger head entry ${h.ledger.head_seq} ${h.ledger.head_hash}`);
+          console.error('the export contains counterparties and amounts: share it like a bank statement');
+        } else process.stdout.write(r.data);
+      } catch (e) { console.error(e.message); process.exit(1); }
+      break;
+    }
     // owner-only recovery after the ledger went backwards: needs a terminal, and the owner passphrase when an owner key is set
     try {
-      if (argv[1] !== 'acknowledge-rewind') throw new Error('usage: leeway-mcp ledger acknowledge-rewind');
+      if (argv[1] !== 'acknowledge-rewind') throw new Error('usage: leeway-mcp ledger acknowledge-rewind | verify [--json] | export --format csv|json|pdf [--since] [--until] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound]');
       if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('acknowledge-rewind is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
       const rw = ledgerRewind();
       if (!rw.rewound) { console.log('The ledger has not gone backwards: nothing to acknowledge.'); break; }
@@ -357,6 +394,39 @@ switch (cmd) {
       const r = acknowledgeRewind({ by: 'cli', signer: await ownerSigner() });
       console.log(`Acknowledged: ledger entry ${r.seq} (rewind_acknowledged${r.signed_via ? `, signed: ${r.signed_via}` : ''}) records it, and the head marker now names it.`);
       console.log('Restart the server: a running server keeps refusing approvals until it restarts.');
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
+  case 'sanctions': {
+    // recipient screening (sanctions.js): what is loaded, whether an address is listed, and the refresh
+    const S = await import('./sanctions.js');
+    const sub = argv[1] || 'status';
+    try {
+      if (sub === 'status') {
+        const st = S.sanctionsStatus();
+        if (argv.includes('--json')) { console.log(JSON.stringify(st, null, 2)); break; }
+        console.log(`recipient screening: ${st.enabled ? (st.broken ? 'ON, FAILING CLOSED (every spend is refused)' : 'on') : 'off'} (${st.why})`);
+        for (const l of st.lists) console.log(`  ${l.list}, list dated ${l.list_date}: ${l.count} addresses · ${l.label} ${l.file}${l.sha256 ? ` · source sha256 ${l.sha256.slice(0, 16)}...` : ''}`);
+        for (const e of st.errors) console.log(`  error: ${e}`);
+        if (st.stale) console.log(`  warning: the newest list is ${st.ageDays} days old (more than ${st.staleDays}): refresh it (docs/SCREENING.md)`);
+        console.log('Screening is a convenience, not legal compliance advice. Lists change: refresh regularly.');
+        if (st.broken) process.exitCode = 1;
+      } else if (sub === 'check') {
+        const a = String(argv[2] ?? '').trim();
+        if (!/^0x[0-9a-fA-F]{40}$/.test(a)) throw new Error('usage: leeway-mcp sanctions check <0x address>');
+        if (!S.screeningOn()) { console.log('recipient screening is off (LEEWAY_SANCTIONS=off or no list): nothing checked'); break; }
+        if (S.sanctions.broken) throw new Error(S.brokenReason());
+        const h = S.sanctionedEntry(a);
+        if (h) { console.log(`LISTED: ${h.address} · ${h.list}, list dated ${h.list_date}${h.types?.length ? ` · ${h.types.join(', ')}` : ''}${h.name ? ` · ${h.name}` : ''}${h.sdn_uid ? ` · SDN entry ${h.sdn_uid}` : ''}`); process.exitCode = 3; }
+        else console.log(`not listed: ${a.toLowerCase()} (${S.sanctions.map.size} addresses checked)`);
+      } else if (sub === 'update') {
+        const out = opt('out');
+        if (!out) throw new Error('usage: leeway-mcp sanctions update --out <file> [--from <SDN.XML>] [--allow-older]  (then set LEEWAY_SANCTIONS_FILE=<file> in the MCP client config env; maintainers refresh the bundled list with npm run update-sanctions)');
+        const { updateSanctions } = await import('./sanctions-update.js');
+        const r = await updateSanctions({ out, from: opt('from'), allowOlder: argv.includes('--allow-older') });
+        console.log(`wrote ${r.out}: ${r.count} addresses, OFAC SDN list dated ${r.list_date} (SDN.XML sha256 ${r.sha256}${r.digest_checked ? ', matches the server Digest header' : ''})${r.previous ? ` · replaced the list dated ${r.previous.list_date} (${r.previous.count} addresses)` : ''}`);
+        console.log('Point LEEWAY_SANCTIONS_FILE at it in the MCP client config env and restart: its addresses are added to the bundled list.');
+      } else throw new Error('usage: leeway-mcp sanctions status [--json] | check <address> | update --out <file> [--from <SDN.XML>] [--allow-older]');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
