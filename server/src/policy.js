@@ -534,7 +534,7 @@ export function agentRevocations() {
 // which paid URL (as a 16-hex key: a URL can carry an API key, so the ledger never stores it). Every field is
 // optional, checked against a strict shape and dropped otherwise, so nothing free-form reaches the ledger or the
 // owner's alert messages. Entries written before 0.9 have none of them (radar derives tool and chain from the memo).
-const META_TOOLS = new Set(['tx', 'swap', 'x402']);
+const META_TOOLS = new Set(['tx', 'swap', 'x402', 'mpp']);
 function cleanMeta(m) {
   if (!m || typeof m !== 'object') return {};
   const out = {};
@@ -542,6 +542,14 @@ function cleanMeta(m) {
   if (typeof m.chain === 'string' && /^[a-z0-9-]{1,32}$/.test(m.chain)) out.chain = m.chain;
   if (typeof m.asset === 'string' && m.asset) out.asset = /^[A-Za-z0-9._-]{1,16}$/.test(m.asset) ? m.asset : 'other';
   if (typeof m.method === 'string' && /^0x[0-9a-f]{8}$/.test(m.method)) out.method = m.method;
+  // MPP (tool mpp): the payment method (usdc, evm) and the challenge id, bounded; the merchant's realm never reaches here
+  if (out.tool === 'mpp' && typeof m.method === 'string' && /^[a-z]{1,16}$/.test(m.method)) out.method = m.method;
+  if (out.tool === 'mpp' && typeof m.challengeId === 'string' && /^[A-Za-z0-9._~+/=:-]{1,128}$/.test(m.challengeId)) out.challengeId = m.challengeId;
+  // the challenge-bound EIP-3009 nonce, how long its authorization lives and whether the chain showed it settled: the
+  // re-signing guard (execute.js payMPP) and the radar rule re_signed_nonce read them
+  if (out.tool === 'mpp' && typeof m.nonce === 'string' && /^0x[0-9a-f]{64}$/.test(m.nonce)) out.nonce = m.nonce;
+  if (out.tool === 'mpp' && Number.isSafeInteger(m.validUntil) && m.validUntil > 0) out.validUntil = m.validUntil;
+  if (out.tool === 'mpp' && ['confirmed_onchain', 'unconfirmed', 'unknown'].includes(m.settlement)) out.settlement = m.settlement;
   if (typeof m.to === 'string' && /^0x[0-9a-f]{40}$/.test(m.to)) out.to = m.to;
   if (typeof m.urlKey === 'string' && /^[0-9a-f]{16}$/.test(m.urlKey)) out.urlKey = m.urlKey;
   // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export

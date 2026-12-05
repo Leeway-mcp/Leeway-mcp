@@ -31,7 +31,7 @@ const short = (a) => { a = String(a || ''); return a.length > 24 ? `${a.slice(0,
 /* ---------------- configuration ---------------- */
 
 /** Rule names, as used in LEEWAY_RADAR_PAUSE_ON, alerts and docs/RADAR.md. */
-export const RULES = ['first_counterparty', 'spend_spike', 'denial_burst', 'limit_probing', 'new_contract_method', 'unusual_hours', 'x402_price_change', 'approvals_expired', 'ledger_unverified', 'link_guessing', 'sanctioned_address'];
+export const RULES = ['first_counterparty', 'spend_spike', 'denial_burst', 'limit_probing', 'new_contract_method', 'unusual_hours', 'x402_price_change', 'approvals_expired', 'ledger_unverified', 'link_guessing', 'sanctioned_address', 're_signed_nonce'];
 // link_guessing: wrong passphrases or codes on decision links (ledger link_auth_failed), LINK_GUESS_COUNT within an hour
 const LINK_GUESS_COUNT = 5, LINK_GUESS_WINDOW_MS = 60 * 60_000;
 // [env name, default, min, max, minExclusive]. Direction of "stricter" is in configfile.js (RADAR_LOWER / RADAR_HIGHER).
@@ -237,8 +237,8 @@ export function spendReport({ period = '7d', groupBy: by = 'day', now = Date.now
 /* ---------------- anomaly rules ---------------- */
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
-const SEV = { first_counterparty: 'info', spend_spike: 'warn', denial_burst: 'high', limit_probing: 'warn', new_contract_method: 'warn', unusual_hours: 'info', x402_price_change: 'warn', approvals_expired: 'info', ledger_unverified: 'high', link_guessing: 'high', sanctioned_address: 'high' };
-const TITLE = { first_counterparty: 'first-ever counterparty', spend_spike: 'spend spike', denial_burst: 'burst of denials', limit_probing: 'repeated near-limit amounts', new_contract_method: 'new contract method', unusual_hours: 'activity at an unusual hour', x402_price_change: 'x402 price change', approvals_expired: 'approvals expiring unused', ledger_unverified: 'ledger fails verification', link_guessing: 'wrong passphrases or codes on decision links', sanctioned_address: 'action to a sanctioned address refused' };
+const SEV = { first_counterparty: 'info', spend_spike: 'warn', denial_burst: 'high', limit_probing: 'warn', new_contract_method: 'warn', unusual_hours: 'info', x402_price_change: 'warn', approvals_expired: 'info', ledger_unverified: 'high', link_guessing: 'high', sanctioned_address: 'high', re_signed_nonce: 'warn' };
+const TITLE = { first_counterparty: 'first-ever counterparty', spend_spike: 'spend spike', denial_burst: 'burst of denials', limit_probing: 'repeated near-limit amounts', new_contract_method: 'new contract method', unusual_hours: 'activity at an unusual hour', x402_price_change: 'x402 price change', approvals_expired: 'approvals expiring unused', ledger_unverified: 'ledger fails verification', link_guessing: 'wrong passphrases or codes on decision links', sanctioned_address: 'action to a sanctioned address refused', re_signed_nonce: 'warn' };
 // the largest of a list, by a loop: Math.max(...xs) throws RangeError past ~100k arguments (a ledger of that many entries)
 const maxOf = (xs, floor = -Infinity) => { let m = floor; for (const x of xs) if (x > m) m = x; return m; };
 function alert(rule, key, detail, evidence, extra = {}) {
@@ -371,6 +371,18 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
     }
   }
   for (const [k, es] of odd) out.push(alert('unusual_hours', `unusual_hours:${k}`, `${es.length} action(s) at ${k.slice(11)}:00 UTC on ${k.slice(0, 10)}, ${cfg.quietHours.size ? 'inside the quiet hours (LEEWAY_RADAR_QUIET_HOURS_UTC)' : `an hour with no activity in the previous 30 days (${cfg.unusualHourMinHistory}+ actions of history)`}.`, es, { subject: k }));
+
+  // 6b. re-signed MPP nonce: the same challenge (chain, EIP-3009 nonce) signed again. payMPP refuses it while the earlier
+  // authorization can still be settled; a second signing after that means a merchant that withholds settlement, or an
+  // older server: each signing was charged in full for one settleable amount
+  const byNonce = new Map();
+  for (const e of spends) {
+    if (e.tool !== 'mpp' || !e.nonce) continue;
+    const k = `${chainOf(e)}:${e.nonce}`;
+    const prev = byNonce.get(k);
+    byNonce.set(k, e);
+    if (prev && recent(e)) out.push(alert('re_signed_nonce', `re_signed_nonce:${e.seq}`, `${e.counterparty || 'merchant'}: the same MPP challenge (nonce ${e.nonce.slice(0, 10)}…) was signed again (${usd(e.valueUsd)}, first at entry ${prev.seq}); only one of these authorizations can settle, but each one was charged.`, [prev, e], { subject: k }));
+  }
 
   // 7. x402 price change: the same paid URL (by its key) at a price LEEWAY_RADAR_PRICE_CHANGE_PCT away from the last one
   const lastPrice = new Map();

@@ -52,7 +52,7 @@ export function turnkeySigner(cfg, d) {
 
   const signer = {
     name: 'turnkey',
-    capabilities: { sendTransaction: true, signTransaction: true, signTypedData: true, batch: 'sequential', swaps: true, x402: true, transfersOnly: false, proposes: false },
+    capabilities: { sendTransaction: true, signTransaction: true, signTypedData: true, batch: 'sequential', swaps: true, x402: true, mpp: true, transfersOnly: false, proposes: false },
     describe: () => ({ signer: 'turnkey', organization_id: cfg.organizationId, sign_with: cfg.signWith, api_public_key: `${cfg.apiPublicKey.slice(0, 10)}…`, api: new URL(cfg.apiUrl).host }),
     getAddress: async () => cfg.signWith,
     async signTransaction(chain, call) {

@@ -22,6 +22,7 @@ import { currentStatement, attestForTool } from './verified.js';
 import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, registerCardResource } from './card.js';
 import { x402IndexFacts } from './x402index.js';
 import { ledgerExportTool } from './ledgerexport.js';
+import { mppOn } from './mpp.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -243,7 +244,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     const addr = /^0x[0-9a-fA-F]{40}$/.test(String(who));
     // x402 Trust Index (LEEWAY_X402_INDEX): the facts for this URL (and the first party as the pay-to, on chain base)
     const ix = action === 'x402' && url ? await x402IndexFacts({ url, payTo: parties[0] ?? null, network: chain === 'base' ? 'base' : chain ?? null }) : null;
-    const act = { type: action, chain, assets: typeof asset === 'string' ? [asset] : asset, contract, method: sel, slippageBps: slippage_bps, ...(ix && { x402Index: ix.policy }) };
+    const act = { type: action, chain, assets: typeof asset === 'string' ? [asset] : asset, contract, method: sel, slippageBps: slippage_bps, ...(ix && { x402Index: ix.policy }), ...(action === 'x402' && { protocol: 'x402' }) };
     const args = { valueUsd: value_usd, ...(addr ? { recipient: who } : { merchant: who }), parties, action: act, ...(action === 'x402' && { x402: true }), trace: true };
     const full = ctx.evaluate(args);
     const env = ctx.evaluate({ ...args, policyDoc: null });
@@ -261,9 +262,14 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     };
   }));
 
+  // LEEWAY_MPP=preview: the same two tools also read MPP challenges (WWW-Authenticate: Payment) and x402_pay takes a
+  // `protocol` argument. With the flag off (the default) the tool list is byte-identical to 0.9.1: no MPP word, no argument.
+  const mpp = mppOn();
   server.registerTool('x402_quote', {
     title: 'Quote an x402 paywalled resource',
-    description: 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Trust Index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.',
+    description: mpp
+      ? 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header, or MPP WWW-Authenticate: Payment challenges), returns each payment option with its protocol (x402: scheme, price, asset, network, pay-to; mpp: method, intent, challenge id, price, asset, network, recipient), whether x402_pay can settle it and why not, plus the policy decision for the option x402_pay would settle (x402 first, then MPP). With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Trust Index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.'
+      : 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Trust Index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.',
     inputSchema: { url: z.string().url() },
     annotations: READ,
   }, safe(({ url }) => quoteX402(ctx, { url })));
@@ -487,6 +493,7 @@ async function remoteWalletInfo(signer) {
 }
 
 function registerExecutionTools(server, ctx, mine = {}) {
+  const mpp = mppOn(); // LEEWAY_MPP=preview: x402_pay takes `protocol`, propose_intent takes `protocols`; off: byte-identical to 0.9.1
   server.registerTool('wallet_info', {
     title: 'Agent wallet',
     description: 'The agent wallet address, where it is allowed to execute, its native balance there, and whether Telegram approvals are configured. Never returns key material.',
@@ -538,14 +545,17 @@ function registerExecutionTools(server, ctx, mine = {}) {
 
   server.registerTool('x402_pay', {
     title: 'Pay for an x402 resource',
-    description: 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS) with scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).',
+    description: mpp
+      ? 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2, or an MPP challenge: WWW-Authenticate: Payment, preview), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS) with x402 scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), or an MPP "charge" (methods usdc and evm, EIP-3009 authorization bound to the challenge; session and subscription intents are refused), within policy, and returns the paid content and settlement receipt with the protocol used. A 402 offering both protocols is paid over x402 first, never twice. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).'
+      : 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS) with scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).',
     inputSchema: {
       url: z.string().url(),
       max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price (for upto: the maximum) is above this'),
       approval_id: ApprovalId,
+      ...(mpp && { protocol: z.enum(['auto', 'x402', 'mpp']).optional().describe('Which protocol to pay when the 402 offers several: auto (default) pays x402 first, then MPP; x402 or mpp pays that protocol only. Never both in one call') }),
     },
     annotations: WRITE,
-  }, safe(({ url, max_usd, approval_id }) => payX402(ctx, { url, maxUsd: max_usd, approvalId: approval_id })));
+  }, safe(({ url, max_usd, approval_id, protocol }) => payX402(ctx, { url, maxUsd: max_usd, approvalId: approval_id, ...(mpp && protocol && { protocol }) })));
 
   server.registerTool('list_allowances', {
     title: 'List token allowances',
@@ -581,6 +591,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
       action: z.enum(INTENT_ACTIONS).describe('swap, transfer, x402 or contract-call'),
       chain: z.enum(data.CHAIN_NAMES).describe('Chain the transactions run on (x402: a network x402_pay settles on, e.g. base, base-sepolia, polygon, polygon-amoy)'),
       schemes: z.array(z.enum(['exact', 'upto'])).min(1).max(2).optional().describe('x402 only: the payment schemes covered (default exact; upto is charged at its maximum)'),
+      ...(mpp && { protocols: z.array(z.enum(['x402', 'mpp'])).min(1).max(2).optional().describe('x402 only: the payment protocols covered (default both: an x402 mandate for a host also covers MPP charges to that host, bounded identically)') }),
       assets: z.array(z.string().min(1)).max(10).optional().describe('Tokens that may leave the wallet: native, a curated symbol (USDC) or a 0x address'),
       buy_assets: z.array(z.string().min(1)).max(10).optional().describe('Swaps only: tokens that may be bought'),
       max_slippage_bps: z.number().int().min(1).max(300).optional().describe('Swaps only: highest slippage allowed, in basis points'),

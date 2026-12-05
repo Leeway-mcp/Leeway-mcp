@@ -46,6 +46,7 @@ const APPLIES = {
   method: ['contract_call', 'revoke'],
   slippage_bps: ['swap'],
   x402_index: ['x402'],
+  protocol: ['x402'],
 };
 // x402 Trust Index facts a rule can test (x402index.js FACT_KEYS): "x402_index": { "uptime_7d": { "max": 0.9 } }.
 // Every fact the index does not have is unknown (null), and an unknown fact fails closed like any other field. Flag ids
@@ -153,7 +154,9 @@ const ADDR_RE = /^0x[0-9a-f]{40}$/;
 const SYMBOL_RE = /^[a-z0-9][a-z0-9.$_-]{0,23}$/;
 const TOP_KEYS = ['version', 'description', 'rules'];
 const RULE_KEYS = ['name', 'description', 'when', 'effect', 'budget'];
-const WHEN_KEYS = ['chain', 'action', 'asset', 'counterparty', 'contract', 'method', 'usd', 'utc_hours', 'days', 'slippage_bps', 'x402_index'];
+const WHEN_KEYS = ['chain', 'action', 'asset', 'counterparty', 'contract', 'method', 'usd', 'utc_hours', 'days', 'slippage_bps', 'x402_index', 'protocol'];
+// the wire protocol of an x402-type payment: x402, or mpp (MPP preview, LEEWAY_MPP). A rule can say "no MPP yet"
+export const PROTOCOLS = ['x402', 'mpp'];
 const BUDGET_KEYS = ['per_tx_usd', 'daily_usd', 'over'];
 const MAX_LIST = 100;
 
@@ -284,6 +287,7 @@ export function validatePolicy(raw) {
     if (w.method != null) when.method = listOf(w.method, `${W}.method`, errors, normMethod);
     if (w.usd != null) when.usd = rangeOf(w.usd, `${W}.usd`, errors);
     if (w.slippage_bps != null) when.slippage_bps = rangeOf(w.slippage_bps, `${W}.slippage_bps`, errors, { int: true, max: 10000 });
+    if (w.protocol != null) when.protocol = listOf(w.protocol, `${W}.protocol`, errors, (x, bad) => (PROTOCOLS.includes(x.toLowerCase()) ? x.toLowerCase() : bad(`unknown protocol (known: ${PROTOCOLS.join(', ')})`)));
     if (w.days != null) when.days = listOf(w.days, `${W}.days`, errors, (x, bad) => (DAYS.includes(x.toLowerCase().slice(0, 3)) && /^(sun|mon|tue|wed|thu|fri|sat)[a-z]*$/.test(x.toLowerCase()) ? x.toLowerCase().slice(0, 3) : bad(`expected a day name (${DAYS.join(', ')})`)));
     if (when.days) when.days.sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
     if (w.x402_index != null) when.x402_index = indexCondition(w.x402_index, `${W}.x402_index`, errors);
@@ -390,6 +394,7 @@ export function normAction(a = {}) {
   if (typeof a.slippageBps === 'number' && Number.isFinite(a.slippageBps)) out.slippageBps = a.slippageBps;
   const ix = normIndexFacts(a.x402Index);
   if (ix) out.x402Index = ix;
+  if (PROTOCOLS.includes(lc(a.protocol ?? ''))) out.protocol = lc(a.protocol);
   return out;
 }
 
@@ -431,6 +436,7 @@ export function matchRule(rule, input, { unknownMatches = false, failClosed = fa
     ['method', () => cond('method', input.method, (v) => w.method.includes(v))],
     ['usd', () => cond('usd', input.valueUsd, (v) => inRange(w.usd, v))],
     ['slippage_bps', () => cond('slippage_bps', input.slippageBps, (v) => inRange(w.slippage_bps, v))],
+    ['protocol', () => cond('protocol', input.protocol, (v) => w.protocol.includes(v))],
     ['utc_hours', () => cond('utc_hours', input.at, (t) => { const h = hourOf(t), { from, to } = w.utc_hours; return from < to ? h >= from && h < to : h >= from || h < to; })],
     ['days', () => cond('days', input.at, (t) => w.days.includes(dayName(t)))],
     // x402 index facts, each its own field: an unknown fact (null) fails closed for a restricting rule

@@ -16,7 +16,7 @@ const keyInfo = () => { const a = loadAccount(); return a ? { address: a.address
 export function localSigner(d) {
   const s = {
     name: 'local',
-    capabilities: { sendTransaction: true, signTransaction: true, signTypedData: true, batch: 'sequential', swaps: true, x402: true, transfersOnly: false, proposes: false },
+    capabilities: { sendTransaction: true, signTransaction: true, signTypedData: true, batch: 'sequential', swaps: true, x402: true, mpp: true, transfersOnly: false, proposes: false },
     describe: () => ({ signer: 'local', ...keyInfo() }),
     configured: () => Boolean(loadAccount()),
     getAddress: async () => key().address,
@@ -33,7 +33,7 @@ export function localSigner(d) {
 export function smartSigner() {
   return {
     name: 'smart',
-    capabilities: { sendTransaction: true, signTransaction: false, signTypedData: true, batch: 'atomic', swaps: true, x402: true, transfersOnly: false, proposes: false },
+    capabilities: { sendTransaction: true, signTransaction: false, signTypedData: true, batch: 'atomic', swaps: true, x402: true, mpp: true, transfersOnly: false, proposes: false },
     describe: () => ({ signer: 'smart', owner: keyInfo().address, key_source: keyInfo().key_source, smart_account: 'Coinbase Smart Wallet (ERC-4337)' }),
     configured: () => Boolean(loadAccount()),
     getAddress: async (chain) => (await smartAccount(chain)).address,
