@@ -135,6 +135,24 @@ Refusing to run without a terminal keeps the wizard out of scripts and logs; it 
 
 Runnable examples for the **Vercel AI SDK**, **OpenAI Agents SDK** (JS and Python), **LangChain** (JS and Python) and **Coinbase AgentKit** are in [`integrations/`](integrations/). Each starts `npx -y leeway-mcp@0.7.5` read-only, lists the tools, and runs an agent that calls `policy_check`, `simulate_tx` and `x402_quote` before it acts. The agent cannot approve its own spends: the owner approves in Telegram.
 
+**Adapters (unreleased).** `leeway-mcp/adapters/*` puts Leeway inside the framework itself, as subpath exports of this package (no framework becomes a dependency):
+
+- a spend Leeway parks for the owner becomes the framework's own approval flow: an AI SDK tool approval request, an Agents SDK interruption, a LangChain human-in-the-loop interrupt. Approving in the app never approves the spend: the adapter retries it only after the owner approved it in Leeway;
+- a wallet the agent already has (a viem account, Coinbase AgentKit's `ViemWalletProvider`) sends through the [Leeway Firewall](docs/FIREWALL.md);
+- fail closed: no Leeway, no spend.
+
+```js
+import * as ai from 'ai';
+import { connectLeeway, createLeewayGuard } from 'leeway-mcp/adapters';
+import { leewayAiTools } from 'leeway-mcp/adapters/vercel-ai';
+
+const guard = createLeewayGuard({ client: await connectLeeway() });
+const { tools, toolApproval } = await leewayAiTools(guard, { ai });
+await ai.generateText({ model, tools, toolApproval, prompt });
+```
+
+Guide and known limits: [docs/ADAPTERS.md](docs/ADAPTERS.md). Examples that run with no keys (a refused over-limit spend and a parked approval on Base Sepolia): [`examples/adapters/`](examples/adapters/).
+
 ## Quick start (from source)
 
 ```bash

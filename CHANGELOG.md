@@ -2,6 +2,14 @@
 
 ## Server
 
+### Unreleased
+
+#### Added
+- **Framework adapters** (`leeway-mcp/adapters`, docs/ADAPTERS.md, design notes in docs/design/adapters.md): subpath exports for the Vercel AI SDK (`leeway-mcp/adapters/vercel-ai`), the OpenAI Agents SDK for JS (`/openai-agents`), LangChain.js (`/langchain`) and Coinbase AgentKit (`/agentkit`), plus a core guard (`leeway-mcp/adapters`) and Leeway Firewall helpers (`/firewall`). A spend Leeway parks becomes the framework's own approval flow (AI SDK `toolApproval` request, Agents SDK interruption, LangChain human-in-the-loop interrupt); approving in the app never approves the spend: the adapter retries the same call with its approval id only after `approval_status` says the owner approved it. Wallets an agent already has send through the firewall (`firewallSend`, `firewallTransport`, which keeps parked signed bytes for the approved retry); `guardWalletProvider` refuses AgentKit signatures that never reach an RPC. Fail closed: Leeway unreachable or an unreadable answer means refused. No framework library is a dependency: pass your framework's module in
+- `examples/adapters/` (Vercel AI SDK, OpenAI Agents SDK, LangChain, AgentKit): run with no keys and `LEEWAY_EXECUTION=off` against Base Sepolia, showing a refused over-limit spend and a parked approval (`--wait` to approve it as the owner)
+- `package.json` `exports`: `.` (unchanged entry), `./adapters/*`, `./src/*` (deep imports keep working), `./package.json`
+- Tests: `test/adapters.js` (102 checks, offline, in `npm test`); `test/adapters-frameworks.js` runs the adapters inside the real frameworks with scripted models (optional install, `npm run test:adapters-frameworks`)
+
 ### 0.9.1
 Fixes for every known issue listed in 0.9.0, plus hardening from further red-team and hands-on review rounds; upgrade recommended for everyone on 0.9.0, especially if you use the Safe signers, the Firewall or Leeway Verified.
 

@@ -30,3 +30,5 @@ OPENAI_API_KEY=sk-... npm run agent -- "Can I pay $5 to api.example.com?"
 - **No real keys or funds.** Signing is Base Sepolia only until the owner opts a mainnet in; the AgentKit example uses a throwaway in-memory key.
 
 Each README covers install, environment, approvals and safety notes for that framework.
+
+To show a parked spend in the framework's own approval flow (AI SDK tool approvals, Agents SDK interruptions, LangChain interrupts) or to send from a wallet the agent already has through the Leeway Firewall, use the adapters (unreleased): [docs/ADAPTERS.md](../docs/ADAPTERS.md), examples in [`examples/adapters/`](../examples/adapters/).

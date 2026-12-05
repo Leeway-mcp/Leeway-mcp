@@ -1,0 +1,301 @@
+// Leeway adapters, core (`leeway-mcp/adapters`): route an agent framework's tool calls through Leeway.
+//
+// The adapter only routes. Every policy decision, simulation, approval and ledger entry stays in Leeway: a tool call
+// goes to the Leeway MCP server (or to a Leeway Firewall action, ./firewall.js) and its answer comes back as one of
+// four outcomes:
+//   done     Leeway ran it (a read, or a spend the policy allowed)
+//   parked   Leeway parked it for the owner's approval (approval_id). Nothing was signed
+//   refused  Leeway refused it, or Leeway could not be reached or gave an answer the adapter cannot read (fail closed)
+//   failed   Leeway ran it and it failed after the decision (a broadcast error, a payment the merchant refused)
+//
+// A parked call can be resumed: the adapter asks Leeway for the approval's status (approval_status, read-only) and,
+// only when the owner approved it, sends the SAME call again with that approval_id. Leeway checks the approval
+// (bound to the exact parameters, single use). The adapter never approves anything and no framework decision can:
+// a framework's "approve" only lets the adapter look again.
+//
+// No framework is imported here. The framework bindings (./vercel-ai.js, ./openai-agents.js, ./langchain.js,
+// ./agentkit.js) turn a guard into that framework's tools.
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+/** The Leeway server entry point shipped in this package: a spawned server is always the same version as the adapter. */
+export const SERVER_ENTRY = path.join(HERE, '..', 'index.js');
+
+/** Leeway MCP tools that sign or move value. A framework binding maps their "parked" outcome to its approval flow. */
+export const SIGNING_TOOLS = Object.freeze(['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'revoke_onchain_permission']);
+
+/** Default per-call timeout: a spend runs a simulation and price lookups, x402 fetches a URL. */
+export const DEFAULT_CALL_TIMEOUT_MS = 120_000;
+
+const APPROVAL_ID = /^[0-9A-Fa-f]{16}$|^[0-9A-Fa-f]{6}$/;
+// Leeway's answer when an approval id is presented before the owner decided (approvals.js unusable): still waiting
+const STILL_PENDING = /\bapproval ([0-9A-Fa-f]{6}|[0-9A-Fa-f]{16}) (is pending|does not have its quorum)/;
+
+/**
+ * Connect to a Leeway MCP server.
+ *
+ * - `url` (or `LEEWAY_MCP_URL`): a running server over Streamable HTTP (`leeway-mcp http`), with `token`
+ *   (or `LEEWAY_HTTP_TOKEN`) as the agent's bearer token.
+ * - otherwise stdio: spawns this package's own server (`node <leeway-mcp>/src/index.js`) unless `command` / `args`
+ *   say otherwise. The child gets the platform's default environment plus every `LEEWAY_*` variable of this process
+ *   and `env`. Nothing else is passed, so an LLM API key never reaches Leeway.
+ *
+ * @returns {Promise<{callTool(name: string, args?: object, opts?: {timeoutMs?: number}): Promise<object>, listTools(): Promise<object[]>, close(): Promise<void>, mcp: Client}>}
+ */
+export async function connectLeeway({ url = process.env.LEEWAY_MCP_URL, token = process.env.LEEWAY_HTTP_TOKEN, command, args, env = {}, cwd, name = 'leeway-adapter', timeoutMs = DEFAULT_CALL_TIMEOUT_MS, stderr = 'inherit' } = {}) {
+  const mcp = new Client({ name, version: '1.0.0' });
+  let transport;
+  if (url) {
+    transport = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: token ? { Authorization: `Bearer ${token}` } : {} } });
+  } else {
+    const childEnv = { ...getDefaultEnvironment() };
+    for (const [k, v] of Object.entries(process.env)) if (k.startsWith('LEEWAY_') && v !== undefined) childEnv[k] = v;
+    for (const [k, v] of Object.entries(env)) if (v === undefined || v === null) delete childEnv[k]; else childEnv[k] = String(v);
+    transport = new StdioClientTransport({ command: command ?? process.execPath, args: args ?? [SERVER_ENTRY], env: childEnv, cwd, stderr });
+  }
+  await mcp.connect(transport);
+  return {
+    mcp,
+    callTool: (toolName, toolArgs = {}, opts = {}) => mcp.callTool({ name: toolName, arguments: toolArgs }, undefined, { timeout: opts.timeoutMs ?? timeoutMs }),
+    listTools: async () => (await mcp.listTools()).tools,
+    close: () => mcp.close(),
+  };
+}
+
+/** Deterministic JSON (sorted keys): two calls with the same arguments get the same key. */
+export function canonicalJson(v) {
+  if (v === undefined) return 'null';
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
+  return `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(',')}}`;
+}
+
+const textOf = (result) => (Array.isArray(result?.content) ? result.content.filter((c) => c?.type === 'text').map((c) => c.text).join('\n') : '');
+const parse = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
+const cut = (s, n = 500) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n)}…` : t; };
+
+/**
+ * Turn a Leeway MCP tool result into an outcome. Anything the adapter cannot read is `refused` for a signing tool
+ * (it never reports a spend it cannot see as done).
+ */
+export function classifyToolResult(tool, result, { signing = SIGNING_TOOLS.includes(tool) } = {}) {
+  if (!result || typeof result !== 'object' || !Array.isArray(result.content)) return refused(tool, 'Leeway gave no readable answer: nothing was assumed to have run');
+  const text = textOf(result);
+  if (result.isError) return refused(tool, cut(text.replace(/^Error:\s*/, '')) || 'Leeway answered with an error');
+  const data = parse(text);
+  if (data === undefined) return signing ? refused(tool, `Leeway answered in a form the adapter cannot read: ${cut(text, 200)}`) : { status: 'done', tool, data: text };
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    if (data.status === 'pending_approval' && APPROVAL_ID.test(String(data.approval_id ?? ''))) {
+      return { status: 'parked', tool, approvalId: String(data.approval_id).toUpperCase(), reason: (data.reasons ?? []).join('; ') || 'needs owner approval', reasons: data.reasons ?? [], expiresAt: data.expires_at ?? null, next: data.next ?? null, data };
+    }
+    if (data.status === 'pending_approval') return refused(tool, 'Leeway parked the call but returned no usable approval id', data);
+    if (data.status === 'blocked') {
+      const reason = String(data.reason ?? 'blocked by Leeway') + ((data.policy?.reasons ?? []).length && !String(data.reason ?? '').includes(data.policy.reasons[0]) ? `: ${data.policy.reasons.join('; ')}` : '');
+      const m = STILL_PENDING.exec(reason);
+      if (m) return { status: 'parked', tool, approvalId: m[1].toUpperCase(), reason: 'the owner has not approved yet', reasons: [], expiresAt: null, next: null, stillPending: true, data };
+      return refused(tool, reason, data);
+    }
+    if (data.status === 'failed' || data.status === 'payment_failed') return { status: 'failed', tool, reason: String(data.reason ?? data.error ?? data.status), data };
+  }
+  return { status: 'done', tool, data };
+}
+
+export function refused(tool, reason, data = null) {
+  return { status: 'refused', tool, reason: String(reason), ...(data != null && { data }) };
+}
+
+/** What the model sees for an outcome: short JSON that says what happened and what may happen next. */
+export function outcomeForModel(o) {
+  if (o.status === 'done') return typeof o.data === 'string' ? o.data : JSON.stringify(o.data ?? null);
+  if (o.status === 'parked') {
+    return JSON.stringify({
+      status: 'pending_owner_approval', tool: o.tool, approval_id: o.approvalId, reason: o.reason, expires_at: o.expiresAt ?? undefined,
+      note: 'Leeway parked this action for the wallet owner. Nothing was signed or sent. Only the owner can approve it (Telegram, a decision link, or the Leeway CLI); you cannot. Do not retry it with other parameters to get around the limit.',
+    });
+  }
+  if (o.status === 'refused') return JSON.stringify({ status: 'refused_by_leeway', tool: o.tool, reason: o.reason, note: 'Leeway refused this action. Nothing was signed or sent. Do not retry it with other parameters to get around the policy.' });
+  return JSON.stringify({ status: 'failed', tool: o.tool, reason: o.reason, details: o.data ?? undefined });
+}
+
+/** One line for a human: what the approver should know about a parked call. */
+export function approvalPrompt(o) {
+  if (o?.status !== 'parked') return '';
+  return `Leeway parked ${o.tool} for the owner's approval (approval ${o.approvalId}): ${o.reason}. The owner approves in Leeway (Telegram, decision link or \`npx leeway-mcp approve ${o.approvalId}\`). Approving here does not approve the spend: it lets the agent retry once the owner has approved.`;
+}
+
+const sleep = (ms, signal) => new Promise((ok, no) => {
+  if (signal?.aborted) return no(signal.reason ?? new Error('aborted'));
+  const t = setTimeout(ok, ms);
+  signal?.addEventListener?.('abort', () => { clearTimeout(t); no(signal.reason ?? new Error('aborted')); }, { once: true });
+});
+
+/**
+ * A guard routes tool calls to Leeway and keeps track of parked calls.
+ *
+ * @param {object} o
+ * @param {{callTool: Function, listTools?: Function, close?: Function}} [o.client] a Leeway MCP client (connectLeeway)
+ * @param {Record<string, {description?: string, inputSchema: object, signing?: boolean, run: Function}>} [o.actions]
+ *   extra actions routed the same way, e.g. firewallSend() (a spend through the Leeway Firewall). An action's
+ *   run(args, { approvalId, memo }) returns an outcome; `memo` is a per-call object kept with a parked call.
+ * @param {Map<string, object>} [o.store] where parked calls are kept, by key (default: in memory)
+ * @param {number} [o.waitForOwnerMs] on resume, how long to wait for the owner's decision before reporting "still parked" (default 0)
+ * @param {number} [o.pollMs] how often to ask Leeway while waiting (default 2000)
+ * @param {string[]} [o.include] only these tools (default: every tool the server exposes, plus the actions)
+ * @param {string[]} [o.exclude] never these tools
+ */
+export function createLeewayGuard({ client = null, actions = {}, store = new Map(), waitForOwnerMs = 0, pollMs = 2000, recordTtlMs = 6 * 3600_000, callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS, include = null, exclude = [] } = {}) {
+  if (!client && !Object.keys(actions).length) throw new Error('createLeewayGuard needs a Leeway client (connectLeeway) or at least one action');
+  const inflight = new Map();
+  let listed = null;
+
+  const signing = (name) => (actions[name] ? actions[name].signing !== false : SIGNING_TOOLS.includes(name));
+
+  async function tools() {
+    if (!listed) {
+      const server = client?.listTools ? await client.listTools() : [];
+      const own = Object.entries(actions).map(([name, a]) => ({ name, description: a.description ?? name, inputSchema: a.inputSchema, signing: a.signing !== false, action: true }));
+      const fromServer = server.filter((t) => !actions[t.name]).map((t) => ({ name: t.name, description: t.description ?? t.name, inputSchema: t.inputSchema ?? { type: 'object', properties: {} }, signing: SIGNING_TOOLS.includes(t.name), annotations: t.annotations }));
+      listed = [...fromServer, ...own].filter((t) => (!include || include.includes(t.name)) && !exclude.includes(t.name));
+    }
+    return listed;
+  }
+
+  // one call to Leeway; never throws: an exception is a refusal (fail closed)
+  async function invoke(name, args, { approvalId = null, memo = {} } = {}) {
+    try {
+      if (actions[name]) return await actions[name].run(args, { approvalId, memo });
+      if (!client) return refused(name, `no Leeway client: ${name} cannot be routed`);
+      const res = await client.callTool(name, approvalId ? { ...args, approval_id: approvalId } : args, { timeoutMs: callTimeoutMs });
+      return classifyToolResult(name, res);
+    } catch (e) {
+      return refused(name, `Leeway could not be reached or did not answer (${cut(e?.message ?? e, 300)}): nothing was signed`);
+    }
+  }
+
+  /**
+   * The owner's decision on an approval, read from Leeway (approval_status, read-only):
+   * 'pending' | 'approved' | 'denied' | 'expired' | 'used' | 'unknown' (could not be read: treated as not approved).
+   */
+  async function status(approvalId) {
+    if (!client) return 'unknown';
+    try {
+      const o = classifyToolResult('approval_status', await client.callTool('approval_status', { approval_id: approvalId }, { timeoutMs: 30_000 }), { signing: true });
+      if (o.status !== 'done' || !o.data || typeof o.data !== 'object') return 'unknown';
+      if (o.data.used) return 'used';
+      return ['pending', 'approved', 'denied', 'expired'].includes(o.data.status) ? o.data.status : 'unknown';
+    } catch { return 'unknown'; }
+  }
+
+  /** Wait until the owner decided (or `timeoutMs` passed). Returns the last status. */
+  async function waitForApproval(approvalId, { timeoutMs = waitForOwnerMs, signal } = {}) {
+    const end = Date.now() + Math.max(0, timeoutMs);
+    let st = await status(approvalId);
+    while ((st === 'pending' || st === 'unknown') && Date.now() < end) {
+      await sleep(Math.min(pollMs, Math.max(1, end - Date.now())), signal);
+      st = await status(approvalId);
+    }
+    return st;
+  }
+
+  function purge() {
+    const now = Date.now();
+    for (const [k, r] of store) if (now - (r.at ?? 0) > recordTtlMs) store.delete(k);
+  }
+
+  async function resume(rec, { waitMs = waitForOwnerMs, signal } = {}) {
+    const p = rec.outcome;
+    const st = client ? await waitForApproval(p.approvalId, { timeoutMs: waitMs, signal }) : 'unknown';
+    if (st === 'approved' || (st === 'unknown' && actions[rec.name])) {
+      // approved (or, for a firewall action without a Leeway client, asked by presenting the id: the firewall refuses
+      // a pending approval without creating a new request): the SAME call again, with the approval id
+      const o = await invoke(rec.name, rec.args, { approvalId: p.approvalId, memo: rec.memo });
+      if (o.status === 'parked' && o.stillPending) return { ...p, stillPending: true };
+      return o;
+    }
+    if (st === 'pending' || st === 'unknown') return { ...p, stillPending: true };
+    if (st === 'denied') return refused(rec.name, `the owner denied approval ${p.approvalId}`);
+    if (st === 'expired') return refused(rec.name, `approval ${p.approvalId} expired before it was used: the agent may ask again`);
+    return refused(rec.name, `approval ${p.approvalId} was already used`);
+  }
+
+  /**
+   * Route one call. With a `key` (the framework's tool call id) the outcome is remembered: the same key and the same
+   * arguments return it again without a second call to Leeway, and a parked call is resumed (asked again, retried
+   * with its approval id only once the owner approved). Different arguments under the same key are a new call.
+   */
+  async function run(name, args = {}, { key = null, waitMs, signal } = {}) {
+    args = args && typeof args === 'object' ? args : {};
+    if (!key) return invoke(name, args);
+    if (inflight.has(key)) return inflight.get(key);
+    const job = (async () => {
+      purge();
+      const canon = canonicalJson(args);
+      const rec = store.get(key);
+      if (rec && rec.name === name && rec.canon === canon) {
+        if (rec.outcome.status !== 'parked') return rec.outcome;
+        const o = await resume(rec, { waitMs, signal });
+        store.set(key, { ...rec, outcome: o, at: Date.now() });
+        return o;
+      }
+      // the same tool call with other arguments (an edited call, or a framework that normalised the input differently):
+      // a new call to Leeway, unless something already ran under this call id. One tool call never runs twice: it
+      // reports what ran (the approval hook may have sent it already).
+      if (rec && ['done', 'failed'].includes(rec.outcome.status)) return rec.name === name ? rec.outcome : refused(name, `tool call ${key} already ran ${rec.name}; make a new call for another action`);
+      // a new tool call identical to one Leeway parked earlier (the model asks again, e.g. after the app approved while
+      // the owner had not): it waits on that same approval instead of filing a second request with the owner. The
+      // approval stays bound to these exact parameters and single use, in Leeway.
+      if (!rec) {
+        const twin = [...store.entries()].find(([k, r]) => k !== key && r.name === name && r.canon === canon && r.outcome.status === 'parked' && !r.movedTo);
+        if (twin) {
+          const [twinKey, t] = twin;
+          store.set(twinKey, { ...t, movedTo: key });
+          const o = await resume(t, { waitMs, signal });
+          store.set(key, { ...t, outcome: o, at: Date.now(), parkedOnce: true, movedTo: undefined });
+          return o;
+        }
+      }
+      const memo = {};
+      const o = await invoke(name, args, { memo });
+      store.set(key, { name, canon, args, memo, outcome: o, at: Date.now(), parkedOnce: o.status === 'parked', parked: o.status === 'parked' ? o : null });
+      return o;
+    })();
+    inflight.set(key, job);
+    try { return await job; } finally { inflight.delete(key); }
+  }
+
+  /** The remembered call for a key, if any: { name, args, outcome, parkedOnce, parked (the first parked outcome) }. */
+  const recall = (key) => (key ? store.get(key) ?? null : null);
+
+  return {
+    client, actions, tools, isSigning: signing, run, status, waitForApproval, recall,
+    close: async () => { await client?.close?.(); },
+  };
+}
+
+/**
+ * Load a framework module: the one passed in (preferred: the caller's own copy), else a dynamic import resolved from
+ * the application. Framework libraries are never dependencies of leeway-mcp.
+ */
+export async function frameworkModule(given, specifier, what) {
+  if (given) return given;
+  try { return await import(specifier); } catch (e) {
+    throw new Error(`${what} needs ${specifier}: install it in your app (npm i ${specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/')}) or pass the module in (${e?.code ?? e?.message})`);
+  }
+}
+
+/** A tool's JSON Schema with the approval_id property removed: the adapter attaches approval ids itself. */
+export function modelSchema(schema) {
+  const s = schema && typeof schema === 'object' ? structuredClone(schema) : { type: 'object', properties: {} };
+  if (s.properties && 'approval_id' in s.properties) {
+    delete s.properties.approval_id;
+    if (Array.isArray(s.required)) s.required = s.required.filter((r) => r !== 'approval_id');
+  }
+  delete s.$schema;
+  if (!s.type) s.type = 'object';
+  if (!s.properties) s.properties = {};
+  return s;
+}

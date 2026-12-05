@@ -1,0 +1,430 @@
+// Framework adapters (leeway-mcp/adapters/*): the guard, the outcomes, the framework bindings and the Firewall
+// helpers. Offline: the framework libraries are replaced by small fakes of the interfaces the adapters use (the real
+// libraries are tested by test/adapters-frameworks.js, which needs an optional install), and the Leeway processes run
+// with test/fixtures/chain-stub.mjs (simulation, prices, reputation local) against a fake upstream node in this process.
+// Every Leeway process gets its own HOME and state paths under the temp directory.
+import fs from 'node:fs';
+import os from 'node:os';
+import net from 'node:net';
+import http from 'node:http';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { createWalletClient, keccak256, parseTransaction } from 'viem';
+import { baseSepolia } from 'viem/chains';
+// through the package's own exports map (self-reference), as an app would import them
+import { connectLeeway, createLeewayGuard, classifyToolResult, outcomeForModel, canonicalJson, modelSchema, approvalPrompt, frameworkModule, SIGNING_TOOLS } from 'leeway-mcp/adapters';
+import { firewallSend, firewallTransport, firewallOutcome, firewallHealth, rpcErrorOutcome, startFirewall } from 'leeway-mcp/adapters/firewall';
+import { leewayAiTools, leewayToolApproval } from 'leeway-mcp/adapters/vercel-ai';
+import { leewayAgentTools, leewayInterruption } from 'leeway-mcp/adapters/openai-agents';
+import { leewayLangChainTools, leewayInterruptOn } from 'leeway-mcp/adapters/langchain';
+import { guardWalletProvider, leewayAgentKitActions } from 'leeway-mcp/adapters/agentkit';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SERVER = path.join(HERE, '..', 'src', 'index.js');
+const PRELOAD = pathToFileURL(path.join(HERE, 'fixtures', 'chain-stub.mjs')).href;
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-adapters-'));
+
+let failed = 0;
+const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
+const text = (obj) => ({ content: [{ type: 'text', text: typeof obj === 'string' ? obj : JSON.stringify(obj) }] });
+const ID = 'ABCDEF0123456789';
+
+/* ---------------- 1. outcomes ---------------- */
+check('a pending_approval result is parked with its approval id and reasons',
+  ((o) => o.status === 'parked' && o.approvalId === ID && o.reason === 'above per-transaction limit of $5')(classifyToolResult('send_transaction', text({ status: 'pending_approval', approval_id: ID.toLowerCase(), reasons: ['above per-transaction limit of $5'], expires_at: 'x' }))));
+check('a blocked result is refused with the policy reasons', ((o) => o.status === 'refused' && /policy denied: above hard cap/.test(o.reason))(classifyToolResult('send_transaction', text({ status: 'blocked', reason: 'policy denied', policy: { reasons: ['above hard cap $50'] } }))));
+check('"approval X is pending" (an id presented too early) stays parked, never refused or done', ((o) => o.status === 'parked' && o.stillPending && o.approvalId === ID)(classifyToolResult('x402_pay', text({ status: 'blocked', reason: `approval ${ID} is pending` }))));
+check('an MCP error result is refused', classifyToolResult('send_transaction', { isError: true, content: [{ type: 'text', text: 'Error: execution is turned off (LEEWAY_EXECUTION=off)' }] }).status === 'refused');
+check('a signing tool answer that is not JSON is refused (never assumed done)', classifyToolResult('send_transaction', text('ok, sent!')).status === 'refused');
+check('no content at all is refused', classifyToolResult('send_transaction', null).status === 'refused' && classifyToolResult('policy_check', {}).status === 'refused');
+check('pending_approval without a usable approval id is refused', classifyToolResult('send_transaction', text({ status: 'pending_approval', approval_id: 'nope' })).status === 'refused');
+check('a failed broadcast is "failed"', classifyToolResult('send_transaction', text({ status: 'failed', reason: 'nonce too low', broadcast: 'not_sent' })).status === 'failed');
+check('a sent transaction is done', ((o) => o.status === 'done' && o.data.tx_hash === '0x1')(classifyToolResult('send_transaction', text({ status: 'sent', tx_hash: '0x1' }))));
+const parkedText = JSON.parse(outcomeForModel({ status: 'parked', tool: 'x402_pay', approvalId: ID, reason: 'r', expiresAt: 't' }));
+check('the model sees a parked call as pending_owner_approval, told it cannot approve', parkedText.status === 'pending_owner_approval' && parkedText.approval_id === ID && /you cannot/.test(parkedText.note));
+check('the model sees a refusal as refused_by_leeway', JSON.parse(outcomeForModel({ status: 'refused', tool: 't', reason: 'r' })).status === 'refused_by_leeway');
+check('the approver prompt says approving in the framework does not approve the spend', /does not approve the spend/.test(approvalPrompt({ status: 'parked', tool: 'x', approvalId: ID, reason: 'r' })) && approvalPrompt({ status: 'done' }) === '');
+check('canonical JSON ignores key order', canonicalJson({ b: 1, a: { d: [1, { y: 2, x: 1 }], c: null } }) === canonicalJson({ a: { c: null, d: [1, { x: 1, y: 2 }] }, b: 1 }));
+const ms = modelSchema({ $schema: 'x', type: 'object', properties: { to: { type: 'string' }, approval_id: { type: 'string' } }, required: ['to', 'approval_id'] });
+check('model schemas drop approval_id (the adapter attaches approval ids itself)', !('approval_id' in ms.properties) && ms.required.join() === 'to' && !ms.$schema);
+check('SIGNING_TOOLS lists Leeway\'s signing tools', ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance'].every((t) => SIGNING_TOOLS.includes(t)));
+let fwErr = null;
+try { await frameworkModule(null, 'leeway-no-such-framework-xyz', 'test'); } catch (e) { fwErr = e; }
+check('a missing framework library is a clear error, never a silent fallback', /needs leeway-no-such-framework-xyz/.test(fwErr?.message));
+
+/* ---------------- 2. the guard (fake Leeway client) ---------------- */
+function fakeLeeway() {
+  const calls = [];
+  const approvals = new Map();
+  let nextPark = true;
+  const client = {
+    calls, approvals,
+    parkNext: (v) => { nextPark = v; },
+    listTools: async () => [
+      { name: 'policy_check', description: 'policy', inputSchema: { type: 'object', properties: { value_usd: { type: 'number' } } } },
+      { name: 'send_transaction', description: 'send', inputSchema: { type: 'object', properties: { to: { type: 'string' }, value: { type: 'string' }, approval_id: { type: 'string' } }, required: ['to'] } },
+    ],
+    callTool: async (name, args) => {
+      calls.push({ name, args });
+      if (name === 'approval_status') { const a = approvals.get(args.approval_id); return a ? text({ id: args.approval_id, status: a.status, used: a.used }) : { isError: true, content: [{ type: 'text', text: 'Error: no approval' }] }; }
+      if (name === 'policy_check') return text({ decision: 'allow', reasons: [] });
+      if (name === 'send_transaction') {
+        if (args.approval_id) {
+          const a = approvals.get(args.approval_id);
+          if (!a || a.status !== 'approved') return text({ status: 'blocked', reason: `approval ${args.approval_id} is ${a?.status ?? 'unknown'}` });
+          if (a.used) return text({ status: 'blocked', reason: `approval ${args.approval_id} was already used` });
+          a.used = true;
+          return text({ status: 'sent', tx_hash: '0xabc', approved_by: args.approval_id });
+        }
+        if (nextPark) { const id = (ID.slice(0, 12) + String(1000 + approvals.size)).toUpperCase(); approvals.set(id, { status: 'pending', used: false }); return text({ status: 'pending_approval', approval_id: id, reasons: ['above per-transaction limit of $5'], expires_at: '2099-01-01T00:00:00Z' }); }
+        return text({ status: 'sent', tx_hash: '0xdef' });
+      }
+      return { isError: true, content: [{ type: 'text', text: `Error: unknown tool ${name}` }] };
+    },
+  };
+  return client;
+}
+const sends = (c) => c.calls.filter((x) => x.name === 'send_transaction');
+
+{
+  const L = fakeLeeway();
+  const g = createLeewayGuard({ client: L });
+  const args = { to: '0x1111111111111111111111111111111111111111', value: '0.01' };
+  const o1 = await g.run('send_transaction', args, { key: 'call-1' });
+  check('guard: an over-limit spend comes back parked', o1.status === 'parked' && /^[0-9A-F]{16}$/.test(o1.approvalId));
+  const o2 = await g.run('send_transaction', { value: '0.01', to: args.to }, { key: 'call-1' });
+  check('guard: the same call again while the owner has not decided stays parked, with no new spend request', o2.status === 'parked' && o2.stillPending && sends(L).length === 1);
+  check('guard: approval status was read from Leeway (approval_status), not assumed', L.calls.some((x) => x.name === 'approval_status' && x.args.approval_id === o1.approvalId));
+  L.approvals.get(o1.approvalId).status = 'approved';
+  const o3 = await g.run('send_transaction', args, { key: 'call-1' });
+  const retry = sends(L).at(-1);
+  check('guard: once the owner approved, the SAME call is sent again with that approval id, once', o3.status === 'done' && retry.args.approval_id === o1.approvalId && retry.args.to === args.to && retry.args.value === args.value && sends(L).length === 2);
+  const o4 = await g.run('send_transaction', args, { key: 'call-1' });
+  check('guard: a finished call is not sent again under the same key', o4.status === 'done' && sends(L).length === 2);
+  const o5 = await g.run('send_transaction', { ...args, value: '5' }, { key: 'call-1' });
+  check('guard: other arguments under a key that already ran report what ran, never a second spend', o5.status === 'done' && sends(L).length === 2);
+  const o6 = await g.run('policy_check', { value_usd: 1 }, { key: 'call-1' });
+  check('guard: another tool under a key that already ran is refused', o6.status === 'refused');
+  check('guard: recall() keeps the first parked outcome', g.recall('call-1')?.parked?.approvalId === o1.approvalId && g.recall('call-1').parkedOnce);
+
+  const p = await g.run('send_transaction', args, { key: 'call-2' });
+  L.approvals.get(p.approvalId).status = 'denied';
+  const d = await g.run('send_transaction', args, { key: 'call-2' });
+  check('guard: an approval the owner denied is a refusal, and nothing is retried', d.status === 'refused' && /denied/.test(d.reason) && !sends(L).some((x) => x.args.approval_id === p.approvalId));
+  const q = await g.run('send_transaction', args, { key: 'call-3' });
+  L.approvals.get(q.approvalId).status = 'expired';
+  check('guard: an expired approval is a refusal', (await g.run('send_transaction', args, { key: 'call-3' })).status === 'refused');
+
+  const before = sends(L).length;
+  const [r1, r2] = await Promise.all([g.run('send_transaction', args, { key: 'call-4' }), g.run('send_transaction', args, { key: 'call-4' })]);
+  check('guard: two concurrent runs of one call reach Leeway once', r1 === r2 && sends(L).length === before + 1);
+  const nokey = await g.run('send_transaction', args);
+  check('guard: without a key every run is a new call to Leeway', nokey.status === 'parked' && sends(L).length === before + 2);
+
+  const twArgs = { to: args.to, value: '7' };
+  const tw1 = await g.run('send_transaction', twArgs, { key: 'tw-1' });
+  const cnt = sends(L).length;
+  const tw2 = await g.run('send_transaction', { value: '7', to: args.to }, { key: 'tw-2' });
+  check('guard: a new call identical to a parked one waits on the same approval (no second request to the owner)', tw2.status === 'parked' && tw2.approvalId === tw1.approvalId && sends(L).length === cnt);
+  L.approvals.get(tw1.approvalId).status = 'approved';
+  const tw3 = await g.run('send_transaction', twArgs, { key: 'tw-3' });
+  check('guard: once approved, the repeated call is sent once with that approval id', tw3.status === 'done' && tw3.data.approved_by === tw1.approvalId && sends(L).filter((x) => x.args.approval_id === tw1.approvalId).length === 1);
+  const tw4 = await g.run('send_transaction', twArgs, { key: 'tw-4' });
+  check('guard: after it ran, an identical call is a new spend request (not a replay)', tw4.status === 'parked' && tw4.approvalId !== tw1.approvalId);
+
+  // the owner approves while the guard waits
+  const w = createLeewayGuard({ client: L, waitForOwnerMs: 2000, pollMs: 50 });
+  const pw = await w.run('send_transaction', args, { key: 'wait-1' });
+  setTimeout(() => { L.approvals.get(pw.approvalId).status = 'approved'; }, 150);
+  const dw = await w.run('send_transaction', args, { key: 'wait-1' });
+  check('guard: waitForOwnerMs waits for the owner, then retries once with the approval id', dw.status === 'done' && dw.data.approved_by === pw.approvalId);
+
+  const tools = await g.tools();
+  check('guard: tools() lists the server\'s tools and marks the signing ones', tools.find((t) => t.name === 'send_transaction')?.signing === true && tools.find((t) => t.name === 'policy_check')?.signing === false);
+}
+
+{
+  // fail closed
+  const down = createLeewayGuard({ client: { callTool: async () => { throw new Error('connect ECONNREFUSED'); }, listTools: async () => [] } });
+  const o = await down.run('send_transaction', { to: '0x1' }, { key: 'k' });
+  check('fail closed: Leeway unreachable is a refusal (nothing assumed sent)', o.status === 'refused' && /could not be reached/.test(o.reason));
+  check('fail closed: an unreadable approval status is not an approval', (await down.status(ID)) === 'unknown');
+  const weird = createLeewayGuard({ client: { callTool: async () => ({ content: [{ type: 'text', text: '{"status":"pending_approval"}' }] }), listTools: async () => [] } });
+  check('fail closed: a parked answer without an approval id is a refusal', (await weird.run('x402_pay', { url: 'https://a.example' })).status === 'refused');
+  let threw = null;
+  try { createLeewayGuard({}); } catch (e) { threw = e; }
+  check('a guard needs a client or an action', /needs a Leeway client/.test(threw?.message));
+}
+
+/* ---------------- 3. framework bindings (fake framework modules) ---------------- */
+{
+  // Vercel AI SDK: tool() and jsonSchema() are the interface the adapter uses
+  const L = fakeLeeway();
+  const g = createLeewayGuard({ client: L });
+  const ai = { tool: (t) => ({ ...t, kind: 'ai-tool' }), jsonSchema: (s) => ({ jsonSchema: s }) };
+  const { tools, toolApproval } = await leewayAiTools(g, { ai });
+  check('vercel-ai: every Leeway tool becomes an AI SDK tool with a JSON schema (no approval_id)', tools.send_transaction?.kind === 'ai-tool' && tools.policy_check && !('approval_id' in tools.send_transaction.inputSchema.jsonSchema.properties));
+  check('vercel-ai: read-only tools need no approval', (await toolApproval({ toolCall: { toolName: 'policy_check', toolCallId: 'c0', input: {} } })) === undefined);
+  const call = { toolName: 'send_transaction', toolCallId: 'v1', input: { to: '0x1111111111111111111111111111111111111111', value: '1' } };
+  const a1 = await toolApproval({ toolCall: call });
+  check('vercel-ai: a spend Leeway parks becomes an AI SDK user-approval request naming the approval id', a1?.type === 'user-approval' && a1.reason.includes(g.recall('v1').parked.approvalId));
+  const a2 = await toolApproval({ toolCall: call });
+  check('vercel-ai: the same call asks again the same way (stable answer), without a new spend request', a2?.type === 'user-approval' && sends(L).length === 1);
+  // the app clicks approve (or an automatic "approved" status): the AI SDK runs execute; the owner has not approved
+  const e1 = JSON.parse(await tools.send_transaction.execute(call.input, { toolCallId: 'v1' }));
+  check('vercel-ai: approving in the app does not approve the spend: still pending_owner_approval, nothing sent', e1.status === 'pending_owner_approval' && !sends(L).some((x) => x.args.approval_id));
+  L.approvals.get(g.recall('v1').parked.approvalId).status = 'approved';
+  const e2 = JSON.parse(await tools.send_transaction.execute(call.input, { toolCallId: 'v1' }));
+  check('vercel-ai: after the owner approved in Leeway, execute sends it with the approval id', e2.status === 'sent' && e2.approved_by === g.recall('v1').parked.approvalId);
+  L.parkNext(false);
+  const call2 = { toolName: 'send_transaction', toolCallId: 'v2', input: { to: '0x1111111111111111111111111111111111111111', value: '0.001' } };
+  check('vercel-ai: a spend Leeway allows needs no approval request', (await toolApproval({ toolCall: call2 })) === undefined);
+  const n = sends(L).length;
+  const e3 = JSON.parse(await tools.send_transaction.execute(call2.input, { toolCallId: 'v2' }));
+  check('vercel-ai: execute returns the outcome the approval hook already got, without sending twice', e3.status === 'sent' && sends(L).length === n);
+  check('vercel-ai: leewayToolApproval ignores tools that are not Leeway signing tools', (await leewayToolApproval(g)({ toolCall: { toolName: 'my_tool', toolCallId: 'z', input: {} } })) === undefined);
+}
+{
+  // OpenAI Agents SDK: tool({ name, parameters, strict: false, needsApproval, execute })
+  const L = fakeLeeway();
+  const g = createLeewayGuard({ client: L });
+  const agents = { tool: (o) => ({ ...o, type: 'function' }) };
+  const tools = await leewayAgentTools(g, { agents });
+  const send = tools.find((t) => t.name === 'send_transaction');
+  const pc = tools.find((t) => t.name === 'policy_check');
+  check('openai-agents: function tools, non-strict JSON schema, approval only on signing tools', send?.strict === false && send.parameters.type === 'object' && pc.needsApproval === false && typeof send.needsApproval === 'function');
+  const input = { to: '0x1111111111111111111111111111111111111111', value: '1' };
+  check('openai-agents: needsApproval is true when Leeway parks the call', (await send.needsApproval({}, input, 'o1')) === true);
+  check('openai-agents: and stays true for that call (after state restoration too)', (await send.needsApproval({}, input, 'o1')) === true && sends(L).length === 1);
+  const info = leewayInterruption(g, { rawItem: { callId: 'o1' } });
+  check('openai-agents: leewayInterruption() gives the app the approval id and reason', info?.approvalId === g.recall('o1').parked.approvalId && /per-transaction/.test(info.reason));
+  const x1 = JSON.parse(await send.execute(input, {}, { toolCall: { callId: 'o1' } }));
+  check('openai-agents: state.approve() / alwaysApprove does not approve the spend: still pending', x1.status === 'pending_owner_approval' && !sends(L).some((x) => x.args.approval_id));
+  L.approvals.get(info.approvalId).status = 'approved';
+  const x2 = JSON.parse(await send.execute(input, {}, { toolCall: { callId: 'o1' } }));
+  check('openai-agents: after the owner approved, execute sends it with the approval id', x2.status === 'sent' && x2.approved_by === info.approvalId);
+  check('openai-agents: without a call id there is no interruption and nothing is cached', (await send.needsApproval({}, input, undefined)) === false);
+  check('openai-agents: no interruption info for calls Leeway did not park', leewayInterruption(g, { rawItem: { callId: 'nope' } }) === null);
+}
+{
+  // LangChain: tool(fn, { name, description, schema }) and the HITL middleware's interruptOn
+  const L = fakeLeeway();
+  const g = createLeewayGuard({ client: L });
+  const lc = { tool: (fn, o) => ({ ...o, invoke: fn }) };
+  const tools = await leewayLangChainTools(g, { tools: lc });
+  const send = tools.find((t) => t.name === 'send_transaction');
+  check('langchain: structured tools with JSON schemas', send && send.schema.type === 'object' && !('approval_id' in send.schema.properties));
+  const io = leewayInterruptOn(g);
+  check('langchain: interruptOn covers the signing tools, approve or reject only', io.send_transaction && io.x402_pay && !io.policy_check && io.send_transaction.allowedDecisions.join() === 'approve,reject');
+  const tc = { id: 'l1', name: 'send_transaction', args: { to: '0x1111111111111111111111111111111111111111', value: '1' } };
+  check('langchain: when() interrupts when Leeway parks the call', (await io.send_transaction.when({ toolCall: tc })) === true);
+  check('langchain: when() gives the same answer when the run resumes', (await io.send_transaction.when({ toolCall: tc })) === true && sends(L).length === 1);
+  check('langchain: the interrupt description carries Leeway\'s approval id', io.send_transaction.description(tc).includes(g.recall('l1').parked.approvalId));
+  const r1 = JSON.parse(await send.invoke(tc.args, { toolCall: tc }));
+  check('langchain: resuming with approve does not approve the spend: still pending', r1.status === 'pending_owner_approval');
+  L.approvals.get(g.recall('l1').parked.approvalId).status = 'approved';
+  const r2 = JSON.parse(await send.invoke(tc.args, { toolCall: tc }));
+  check('langchain: after the owner approved, the tool sends it with the approval id', r2.status === 'sent');
+}
+{
+  // AgentKit: the wallet provider wrapper and the action wrapper
+  const provider = { sendTransaction: async () => '0xhash', signMessage: async () => '0xsig', signTypedData: async () => '0xsig', sign: async () => '0xsig', getAddress() { return '0xabc'; } };
+  const gp = guardWalletProvider(provider);
+  let e1 = null; try { await gp.signTypedData({}); } catch (e) { e1 = e; }
+  let e2 = null; try { await gp.signMessage('hi'); } catch (e) { e2 = e; }
+  check('agentkit: signatures made without an RPC call are refused (the firewall would never see them)', /refused/.test(e1?.message) && /refused/.test(e2?.message));
+  check('agentkit: transactions and reads pass through to the real provider', (await gp.sendTransaction({})) === '0xhash' && gp.getAddress() === '0xabc');
+  check('agentkit: a reviewed signature method can be allowed explicitly', (await guardWalletProvider(provider, { allow: ['signMessage'] }).signMessage('x')) === '0xsig');
+  const acts = leewayAgentKitActions([
+    { name: 'WalletActionProvider_native_transfer', invoke: async () => `Error during transaction: Leeway Firewall: needs owner approval (above per-transaction limit of $5). approval_id ${ID}` },
+    { name: 'X_refused', invoke: async () => { throw Object.assign(new Error('RPC Request failed.'), { cause: { code: -32041, message: 'Leeway Firewall: refused (DO_NOT_SIGN: policy denied: above hard cap $50)', data: { leeway: 'blocked', reason: 'DO_NOT_SIGN: policy denied: above hard cap $50' } } }); } },
+    { name: 'Y_plain', invoke: async () => 'Balance: 1 ETH' },
+  ]);
+  const park = JSON.parse(await acts[0].invoke({}));
+  check('agentkit: a parked transfer reaches the model as pending_owner_approval with the approval id', park.status === 'pending_owner_approval' && park.approval_id === ID);
+  const ref = JSON.parse(await acts[1].invoke({}));
+  check('agentkit: a refused action reaches the model as refused_by_leeway with the reason', ref.status === 'refused_by_leeway' && /above hard cap/.test(ref.reason));
+  check('agentkit: other results are unchanged', (await acts[2].invoke({})) === 'Balance: 1 ETH');
+}
+
+/* ---------------- 4. firewall error reading ---------------- */
+{
+  const viemLike = Object.assign(new Error('An unknown RPC error occurred.'), { name: 'UnknownRpcError', code: -1, cause: Object.assign(new Error('Leeway Firewall: needs owner approval (x). approval_id ' + ID), { code: -32040, data: { leeway: 'needs_approval', approval_id: ID, reason: 'above per-transaction limit of $5', expires_at: 't' } }) });
+  const o = firewallOutcome(viemLike);
+  check('firewallOutcome reads a parked answer out of a viem error chain', o?.status === 'parked' && o.approvalId === ID && /per-transaction/.test(o.reason));
+  const ethersLike = { code: 'UNKNOWN_ERROR', info: { error: { code: -32041, message: 'Leeway Firewall: refused (WILL_REVERT)', data: { leeway: 'blocked', reason: 'WILL_REVERT' } } } };
+  check('firewallOutcome reads a refusal out of an ethers error', firewallOutcome(ethersLike)?.status === 'refused' && firewallOutcome(ethersLike).reason === 'WILL_REVERT');
+  check('firewallOutcome ignores errors that are not the firewall\'s', firewallOutcome(new Error('insufficient funds for gas')) === null && firewallOutcome({ code: -32000, message: 'nonce too low' }) === null);
+  check('a -32050 (upstream did not answer) is "failed", never done', rpcErrorOutcome('w', { code: -32050, message: 'Leeway Firewall: the upstream did not answer' }).status === 'failed');
+  check('an error the upstream returned after Leeway let it through is "failed", not a Leeway refusal', ((x) => x.status === 'failed' && /upstream node refused/.test(x.reason))(rpcErrorOutcome('w', { code: -32602, message: 'unknown account' })));
+  check('the firewall own -32600 / -32001 answers are refusals', rpcErrorOutcome('w', { code: -32600, message: 'Leeway Firewall: request body above 1 MB' }).status === 'refused' && rpcErrorOutcome('w', { code: -32001, message: 'Leeway Firewall: unauthorized' }).status === 'refused');
+  check('an approval presented before the owner decided reads as still parked', ((x) => x.status === 'parked' && x.stillPending)(rpcErrorOutcome('w', { code: -32041, message: `Leeway Firewall: refused (approval ${ID} is pending)`, data: { leeway: 'blocked', reason: `approval ${ID} is pending` } })));
+}
+
+/* ---------------- 5. offline integration: real Firewall + real MCP server, one state dir ---------------- */
+const SIGNER = privateKeyToAccount(generatePrivateKey());
+const UPSTREAM_KEY_ACCOUNT = '0x' + '5'.repeat(40); // an address the fake upstream "holds the key" for
+const RECIP = '0x1234567890123456789012345678901234567890';
+const wei = (usd) => BigInt(Math.round(usd * 1e6)) * 10n ** 12n / 3000n; // ETH at $3000 in the chain stub
+const eth = (usd) => { const w = wei(usd); const s = (w / 10n ** 18n).toString() + '.' + (w % 10n ** 18n).toString().padStart(18, '0'); return s.replace(/\.?0+$/, ''); };
+
+const seen = [];
+const up = http.createServer((req, res) => {
+  let b = '';
+  req.on('data', (c) => { b += c; });
+  req.on('end', () => {
+    const j = JSON.parse(b);
+    seen.push(j);
+    const r = (() => {
+      switch (j.method) {
+        case 'eth_chainId': return { result: '0x14a34' };
+        case 'eth_getTransactionCount': return { result: '0x7' };
+        case 'eth_getBlockByNumber': return { result: { number: '0x10', baseFeePerGas: '0x3b9aca00', timestamp: '0x1' } };
+        case 'eth_maxPriorityFeePerGas': return { result: '0x3b9aca00' };
+        case 'eth_estimateGas': return { result: '0x5208' };
+        case 'eth_gasPrice': return { result: '0x77359400' };
+        case 'eth_getBalance': return { result: '0xde0b6b3a7640000' };
+        case 'eth_call': return { result: '0x' };
+        case 'eth_sendTransaction': return { result: '0x' + 'aa'.repeat(32) };
+        case 'eth_sendRawTransaction': return { result: keccak256(j.params[0]) };
+        default: return { error: { code: -32601, message: `upstream: ${j.method} not found` } };
+      }
+    })();
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, ...r }));
+  });
+});
+await new Promise((ok) => up.listen(0, '127.0.0.1', ok));
+const UP = `http://127.0.0.1:${up.address().port}`;
+const sentUp = (m, from = 0) => seen.slice(from).filter((x) => x.method === m);
+
+const STATE = path.join(ROOT, 'state');
+fs.mkdirSync(STATE, { recursive: true });
+const ENV = {
+  HOME: ROOT, USERPROFILE: ROOT, LEEWAY_CONFIG: 'none',
+  LEEWAY_LEDGER: path.join(STATE, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(STATE, 'ledger.jsonl'), LEEWAY_APPROVALS: path.join(STATE, 'approvals.json'),
+  LEEWAY_GRANTS: path.join(STATE, 'grants.json'), LEEWAY_SESSIONS: path.join(STATE, 'sessions.json'), LEEWAY_INTENTS: path.join(STATE, 'intents.json'),
+  LEEWAY_OWNER_KEY_FILE: path.join(STATE, 'owner-key.json'), LEEWAY_AGENT_KEY_FILE: path.join(STATE, 'no-agent-key.json'), LEEWAY_DECISION_SECRET_FILE: path.join(STATE, 'decision.key'),
+  LEEWAY_VERIFIED_DIR: path.join(STATE, 'verified'), LEEWAY_SP_FILE: path.join(STATE, 'sp.json'),
+  LEEWAY_EXECUTION: 'off', LEEWAY_DAILY_LIMIT_USD: '100', LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_HARD_CAP_USD: '50', LEEWAY_MICRO_ALLOWANCE_USD: '1',
+  LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_REQUIRE_APPROVAL: 'false',
+  LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '', LEEWAY_SLACK_WEBHOOK_URL: '', LEEWAY_DISCORD_WEBHOOK_URL: '', LEEWAY_SMTP_HOST: '',
+  LEEWAY_PROXY_TOKEN: '', LEEWAY_PROXY_CLIENT_TOKENS: '', LEEWAY_AGENTS: '', LEEWAY_AGENTS_FILE: '', LEEWAY_APPROVERS: '', LEEWAY_APPROVERS_FILE: '', LEEWAY_QUORUM: '', LEEWAY_POLICY_FILE: '', LEEWAY_SIGNER: '',
+};
+// the CLI approve, as the owner would run it (no owner key in this test: the CLI is the owner channel)
+const cliEnv = () => { const e = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))); return { ...e, ...ENV }; };
+const approve = (id) => spawnSync(process.execPath, [SERVER, 'approve', id], { env: cliEnv(), encoding: 'utf8', timeout: 30000 });
+
+let fw = null, client = null;
+try {
+  fw = await startFirewall({ upstream: UP, env: ENV, nodeArgs: ['--import', PRELOAD] });
+  check('startFirewall runs this package\'s proxy and waits until it listens', /^http:\/\/127\.0\.0\.1:\d+$/.test(fw.url));
+  const health = await firewallHealth(fw.url);
+  check('firewallHealth confirms a Leeway Firewall (chain from the upstream)', health.name === 'leeway-firewall' && health.chain === 'base-sepolia');
+  client = await connectLeeway({ env: { ...ENV }, stderr: 'ignore' });
+  check('connectLeeway spawns this package\'s own MCP server (stdio)', (await client.listTools()).some((t) => t.name === 'approval_status'));
+
+  const send = firewallSend({ url: fw.url, from: UPSTREAM_KEY_ACCOUNT });
+  const raw = firewallSend({ url: fw.url, account: SIGNER, name: 'wallet_send_raw' });
+  const g = createLeewayGuard({ client, actions: { wallet_send: send, wallet_send_raw: raw } });
+  const tools = await g.tools();
+  check('the guard routes Leeway\'s MCP tools and the firewall actions together', tools.some((t) => t.name === 'wallet_send' && t.signing) && tools.some((t) => t.name === 'policy_check'));
+
+  const pc = await g.run('policy_check', { value_usd: 3 });
+  check('read-only MCP tool through the guard: done', pc.status === 'done' && pc.data.decision === 'allow');
+  const st = await g.run('send_transaction', { chain: 'base-sepolia', to: RECIP, value: '0.001' }, { key: 'mcp-1' });
+  check('a signing MCP tool with LEEWAY_EXECUTION=off and no wallet is refused by Leeway, and the guard says so', st.status === 'refused' && /execution is turned off|no agent wallet/.test(st.reason), st.reason);
+
+  let n = seen.length;
+  const small = await g.run('wallet_send', { to: RECIP, value: eth(3) }, { key: 'f-1' });
+  check('firewall action: a spend within the limits is forwarded (done, tx hash)', small.status === 'done' && /^0xa{64}$/.test(small.data.tx_hash) && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(small));
+
+  n = seen.length;
+  const over = await g.run('wallet_send', { to: RECIP, value: eth(80) }, { key: 'f-2' });
+  check('firewall action: a spend above the hard cap is refused, nothing forwarded', over.status === 'refused' && /hard cap/.test(over.reason) && sentUp('eth_sendTransaction', n).length === 0, over.reason);
+
+  n = seen.length;
+  const big = await g.run('wallet_send', { to: RECIP, value: eth(9) }, { key: 'f-3' });
+  check('firewall action: a spend above the per-tx limit is parked (approval id), nothing forwarded', big.status === 'parked' && /^[0-9A-F]{16}$/.test(big.approvalId) && /per-transaction limit/.test(big.reason) && sentUp('eth_sendTransaction', n).length === 0, JSON.stringify(big));
+  check('the MCP server sees the firewall\'s parked approval (approval_status: pending)', (await g.status(big.approvalId)) === 'pending');
+  const still = await g.run('wallet_send', { to: RECIP, value: eth(9) }, { key: 'f-3' });
+  check('resuming before the owner decided: still parked, nothing forwarded', still.status === 'parked' && still.stillPending && sentUp('eth_sendTransaction', n).length === 0);
+  const approvalsBefore = JSON.parse(fs.readFileSync(ENV.LEEWAY_APPROVALS, 'utf8')).items.length;
+  const ap = approve(big.approvalId);
+  check('the owner approves from the CLI', ap.status === 0 && /approved/.test(ap.stdout), ap.stderr);
+  const done = await g.run('wallet_send', { to: RECIP, value: eth(9) }, { key: 'f-3' });
+  check('resuming after the owner approved: forwarded once, with that approval', done.status === 'done' && done.data.approved_by === big.approvalId && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(done));
+  check('resuming created no new approval request', JSON.parse(fs.readFileSync(ENV.LEEWAY_APPROVALS, 'utf8')).items.length === approvalsBefore);
+  const again = await g.run('wallet_send', { to: RECIP, value: eth(9) }, { key: 'f-3' });
+  check('the same call is not forwarded twice', again.status === 'done' && sentUp('eth_sendTransaction', n).length === 1);
+  const ledger = fs.readFileSync(ENV.LEEWAY_LEDGER_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  check('the approved spend is in Leeway\'s hash-chained ledger', ledger.some((e) => e.valueUsd === 9 && /firewall eth_sendTransaction/.test(e.memo ?? '')));
+
+  // a local key: the parked signed bytes are what the approved retry sends
+  n = seen.length;
+  const rp = await g.run('wallet_send_raw', { to: RECIP, value: eth(9) }, { key: 'r-1' });
+  check('firewall action (local key): parked, nothing forwarded', rp.status === 'parked' && sentUp('eth_sendRawTransaction', n).length === 0, JSON.stringify(rp));
+  approve(rp.approvalId);
+  const rd = await g.run('wallet_send_raw', { to: RECIP, value: eth(9) }, { key: 'r-1' });
+  const fwdRaw = sentUp('eth_sendRawTransaction', n);
+  check('firewall action (local key): the approved retry sends exactly the bytes the owner approved', rd.status === 'done' && fwdRaw.length === 1 && fwdRaw[0].params[0] === g.recall('r-1').memo.raw, JSON.stringify(rd));
+
+  // a framework flow end to end (fake AI SDK interface, real Leeway)
+  const ai = { tool: (t) => t, jsonSchema: (s) => ({ jsonSchema: s }) };
+  const { tools: aiTools, toolApproval } = await leewayAiTools(g, { ai });
+  const call = { toolName: 'wallet_send', toolCallId: 'ai-1', input: { to: RECIP, value: eth(9) } };
+  n = seen.length;
+  const req = await toolApproval({ toolCall: call });
+  check('end to end: a parked firewall spend becomes the framework\'s approval request', req?.type === 'user-approval' && req.reason.includes(g.recall('ai-1').parked.approvalId));
+  const pend = JSON.parse(await aiTools.wallet_send.execute(call.input, { toolCallId: 'ai-1' }));
+  check('end to end: the app approving does not forward it while the owner has not approved', pend.status === 'pending_owner_approval' && sentUp('eth_sendTransaction', n).length === 0);
+  approve(g.recall('ai-1').parked.approvalId);
+  const fin = JSON.parse(await aiTools.wallet_send.execute(call.input, { toolCallId: 'ai-1' }));
+  check('end to end: after the owner approved in Leeway it is forwarded once', fin.status === 'sent' && sentUp('eth_sendTransaction', n).length === 1);
+
+  // an existing viem wallet through firewallTransport: the re-signed retry is swapped for the parked bytes
+  const wallet = createWalletClient({ account: SIGNER, chain: baseSepolia, transport: firewallTransport({ url: fw.url }) });
+  const signTx = (gas) => SIGNER.signTransaction({ type: 'eip1559', chainId: 84532, nonce: 7, gas, maxFeePerGas: 3n * 10n ** 9n, maxPriorityFeePerGas: 10n ** 9n, to: RECIP, value: wei(9) });
+  const first = await signTx(21000n), second = await signTx(25000n);
+  n = seen.length;
+  let pe = null;
+  try { await wallet.sendRawTransaction({ serializedTransaction: first }); } catch (e) { pe = e; }
+  const po = firewallOutcome(pe);
+  check('firewallTransport: a parked raw transaction surfaces as a viem error firewallOutcome reads as parked', po?.status === 'parked' && /^[0-9A-F]{16}$/.test(po.approvalId), String(pe?.message).slice(0, 200));
+  let pe2 = null;
+  try { await wallet.sendRawTransaction({ serializedTransaction: second }); } catch (e) { pe2 = e; }
+  check('firewallTransport: a re-signed retry before approval is still parked, and creates no new request', firewallOutcome(pe2)?.status === 'parked' && firewallOutcome(pe2).approvalId === po.approvalId && sentUp('eth_sendRawTransaction', n).length === 0);
+  approve(po.approvalId);
+  const h = await wallet.sendRawTransaction({ serializedTransaction: second });
+  const fwd = sentUp('eth_sendRawTransaction', n);
+  check('firewallTransport: after approval the re-signed retry sends the approved bytes instead', fwd.length === 1 && fwd[0].params[0] === first && h === keccak256(first) && parseTransaction(first).gas === 21000n);
+  const rc = await wallet.request({ method: 'eth_chainId' });
+  check('firewallTransport: reads pass through', rc === '0x14a34');
+
+  // fail closed when the firewall is gone
+  const fwUrl = fw.url;
+  await fw.close();
+  fw = null;
+  const gone = await g.run('wallet_send', { to: RECIP, value: eth(0.5) }, { key: 'f-gone' });
+  check('fail closed: firewall down means refused, nothing sent', gone.status === 'refused' && /could not be reached/.test(gone.reason));
+  let he = null;
+  try { await firewallHealth(fwUrl, { timeoutMs: 1000 }); } catch (e) { he = e; }
+  check('fail closed: firewallHealth throws when no firewall answers', /no Leeway Firewall/.test(he?.message), he?.message);
+  await client.close();
+  client = null;
+  const lost = await g.run('policy_check', { value_usd: 1 });
+  check('fail closed: a closed Leeway connection means refused', lost.status === 'refused');
+} catch (e) {
+  check(`integration run threw: ${e?.stack ?? e}`, false);
+} finally {
+  await fw?.close?.().catch(() => {});
+  await client?.close?.().catch(() => {});
+  up.closeAllConnections?.();
+  up.close();
+}
+
+try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch { /* Windows: a child may still hold a file for a moment */ }
+console.log(failed ? `\n${failed} adapter check(s) FAILED` : '\nall adapter checks passed');
+process.exit(failed ? 1 : 0);
