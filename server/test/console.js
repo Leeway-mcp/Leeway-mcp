@@ -74,6 +74,30 @@ check('doctor: webhook path and query hidden, plain http warned', /http:\/\/hook
 check('doctor: every problem has a fix line', badRun.out.split('\n').every((l, i, a) => !/^\s+[✗!] /.test(l) || /^\s+fix: /.test(a[i + 1] || '')));
 check('the doctor run left the ledger valid', verifyLedger().ok);
 
+/* ---------- doctor: isolation signals (docs/ISOLATION.md) ---------- */
+const { isolationSignals } = await import('../src/console.js');
+const erofs = () => { const e = new Error('read-only'); e.code = 'EROFS'; throw e; };
+const none = () => false, noCgroup = () => { throw new Error('ENOENT'); };
+const dock = isolationSignals({ env: {}, exists: (f) => f === '/.dockerenv', read: noCgroup, access: erofs });
+check('isolation: /.dockerenv is a container, EROFS means a read-only root', dock.container === 'docker (/.dockerenv)' && dock.rootFs === 'read-only' && dock.dockerSocket === null);
+const sock = isolationSignals({ env: {}, exists: (f) => f === '/.dockerenv' || f === '/var/run/docker.sock', read: noCgroup, access: () => {} });
+check('isolation: writable root and a mounted Docker socket are reported', sock.rootFs === 'writable' && sock.dockerSocket === '/var/run/docker.sock');
+const cg = isolationSignals({ env: {}, exists: none, read: () => '0::/system.slice/docker-abc.scope\n', access: erofs });
+check('isolation: cgroup and podman markers count, a plain host does not', cg.container === 'docker (/proc/1/cgroup)'
+  && isolationSignals({ env: {}, exists: (f) => f === '/run/.containerenv', read: noCgroup, access: erofs }).container?.startsWith('podman')
+  && isolationSignals({ env: {}, exists: none, read: () => '0::/user.slice/session-2.scope\n', access: () => {} }).container === null);
+if (typeof process.getuid === 'function') {
+  const me = process.getuid();
+  check('isolation: started via sudo by another uid is a separate user, by the same uid is not',
+    isolationSignals({ env: { SUDO_UID: String(me + 1), SUDO_USER: 'owner', USER: 'leeway' }, exists: none, read: noCgroup }).separateUser?.from === me + 1
+    && isolationSignals({ env: { SUDO_UID: String(me) }, exists: none, read: noCgroup }).separateUser === null);
+}
+const ctr = doctor({ container: 'podman', LEEWAY_HTTP_TOKEN: agentToken, LEEWAY_ADMIN_TOKEN: ownerToken });
+const ctrLine = line(ctr.out, '✓', 'isolation') || line(ctr.out, '!', 'isolation') || '';
+check('doctor: a container signal is reported, never as a guarantee', /container: podman \(\$container\)/.test(ctrLine) && /Docker daemon|read-only root|non-root/.test(ctr.out), ctrLine.trim());
+const host = isolationSignals();
+if (!host.container && !host.separateUser) check('doctor: no signal is a warning that points to the isolation guide', /no container or separate-user signal/.test(line(good.out, '!', 'isolation') || '') && /ISOLATION\.md/.test(good.out));
+
 /* ---------- dashboard over HTTP ---------- */
 const startHttp = async (env) => {
   const port = 39500 + Math.floor(Math.random() * 400);
@@ -85,6 +109,20 @@ const startHttp = async (env) => {
 const off = await startHttp({});
 const r404 = await fetch(`${off.url}/dashboard`), d404 = await fetch(`${off.url}/dashboard/data`, { headers: { Authorization: `Bearer ${agentToken}` } });
 check('dashboard: 404 when no owner token is configured', r404.status === 404 && d404.status === 404);
+
+/* ---------- doctor --health (the Docker HEALTHCHECK) ---------- */
+const health = (env, extra = []) => { const r = spawnSync(process.execPath, ['src/index.js', 'doctor', '--health', ...extra], { env: { ...BASE, ...env }, encoding: 'utf8', timeout: 60000 }); return { code: r.status, out: r.stdout + r.stderr }; };
+const offPort = new URL(off.url).port;
+const hOk = health({ LEEWAY_HTTP_TOKEN: agentToken, PORT: offPort, LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_TELEGRAM_BOT_TOKEN: tg, LEEWAY_TELEGRAM_CHAT_ID: '1' });
+check('doctor --health: healthy against the running HTTP server, offline (no RPC, no Telegram), prints only problems', hOk.code === 0 && /doctor --health/.test(hOk.out) && !/rpc base-sepolia|telegram|✓|^\s+! /m.test(hOk.out) && !hOk.out.includes(tg), hOk.out.trim().split('\n').at(-1));
+const hDown = health({ LEEWAY_HTTP_TOKEN: agentToken, PORT: '1' });
+check('doctor --health: nothing answering on the HTTP port is unhealthy (exit 1)', hDown.code === 1 && /✗ health .*unreachable/.test(hDown.out));
+const hProbe = health({}, ['--probe', `${off.url}/health`]);
+const hBadProbe = health({}, ['--probe', 'http://example.com/health']);
+check('doctor --health --probe: a loopback URL is probed, any other is refused', hProbe.code === 0 && hBadProbe.code === 1 && /not an http URL on this machine/.test(hBadProbe.out));
+check('doctor --health in stdio mode: offline checks only, healthy', health({}).code === 0);
+const hBadCfg = health({ LEEWAY_DAILY_LIMIT_USD: 'lots' });
+check('doctor --health: an invalid setting is unhealthy and named', hBadCfg.code === 1 && /LEEWAY_DAILY_LIMIT_USD/.test(hBadCfg.out));
 off.srv.kill();
 
 const on = await startHttp({ LEEWAY_ADMIN_TOKEN: ownerToken });
@@ -108,7 +146,7 @@ const cp = Object.fromEntries(d.counterparties.map((c) => [c.counterparty, c]));
 check('dashboard data: per-counterparty spend vs budget', cp['0x000000000000000000000000000000000000dead']?.spentUsd === 3.1 && cp['0x000000000000000000000000000000000000dead'].limitUsd === 20 && cp['api.example.com']?.limitUsd === 5 && Math.abs(cp['api.example.com'].spentUsd - 0.4) < 1e-9);
 check('dashboard data: velocity vs maxima', d.velocity.transactions === 2 && d.velocity.maxTransactions === 20 && d.velocity.maxMicroPayments === 10);
 check('dashboard data: 30-day history, oldest first', d.history.length === 30 && d.history.at(-1).day === d.today.day && d.history.at(-4).spentUsd === 7.5);
-check('dashboard data: ledger integrity', d.ledger.ok === true && d.ledger.entries === 4 && d.ledger.head.length === 12);
+check('dashboard data: ledger integrity', d.ledger.ok === true && d.ledger.entries === 5 && /* 4 spends + the owner's denial (approval_decided, 0.7.5) */ d.ledger.head.length === 12);
 check('dashboard data: pending and recent approvals with counterparty', d.approvals.pending[0]?.id === pend.id && d.approvals.pending[0].counterparty === 'api.example.com' && d.approvals.recent[0]?.status === 'denied');
 check('dashboard data: wallet address and chains, no key', d.wallet.address === agent && Array.isArray(d.wallet.chains) && !JSON.stringify(d).includes(key.slice(2, 30)));
 check('dashboard data: grants hidden until policy.js exports listGrants', d.grants === null || Array.isArray(d.grants));

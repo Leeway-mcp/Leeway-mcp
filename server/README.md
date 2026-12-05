@@ -18,25 +18,35 @@ MCP server that gives Claude, Cursor and any AI agent safe, policy-guarded acces
 }
 ```
 
-**26 tools.** Read-only: `get_price`, `trending_tokens`, `get_gas`, `get_balance`, `scan_token`, `check_address`, `swap_quote`, `simulate_tx`, `policy_check`, `x402_quote`, `spending_report`, `list_sessions`, `verify_ledger`. Equity Rails: `get_equity_quote`, `parity_check`, `market_hours`, `equity_policy_check`. Execution: `wallet_info`, `send_transaction`, `execute_swap`, `x402_pay`, `list_allowances`, `revoke_allowance`, `approval_status`, `list_approvals`, `list_grants`.
+**34 tools.** Read-only: `get_price`, `trending_tokens`, `get_gas`, `get_balance`, `scan_token`, `check_address`, `swap_quote`, `simulate_tx`, `policy_check`, `policy_explain`, `x402_quote`, `spending_report`, `my_budget`, `list_sessions`, `list_intents`, `intent_status`, `verify_ledger`, `spend_report`, `radar_alerts`, `verified_statement` (preview: the owner-signed [Leeway Verified](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/VERIFIED.md) statement). Equity Rails: `get_equity_quote`, `parity_check`, `market_hours`, `equity_policy_check`. Execution: `wallet_info`, `send_transaction`, `execute_swap`, `x402_pay`, `list_allowances`, `revoke_allowance`, `approval_status`, `list_approvals`, `list_grants`. Intent mandates: `propose_intent` (the owner approves the scope once; see [docs/INTENTS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/INTENTS.md)).
 
 Every spend is simulated, checked by a policy engine enforced in code (`allow` / `needs_approval` / `deny`), and parked for your approval in Telegram when needed. The agent signs only on chains you enable (default: Base Sepolia testnet).
 
-Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia. On Avalanche no public RPC supports `eth_simulateV1`, so if you enable it in `LEEWAY_EXECUTION_CHAINS`, contract calls (token transfers and swaps included) will always need a human; `doctor` warns about it.
+Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia, Sepolia and Polygon Amoy. On Avalanche no public RPC supports `eth_simulateV1`, so if you enable it in `LEEWAY_EXECUTION_CHAINS`, contract calls (token transfers and swaps included) will always need a human; `doctor` warns about it.
+
+x402: `exact` and `upto` (x402 v2) in Circle USDC at pinned addresses on Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; CAIP-2 network ids (`eip155:137`) or legacy names. An `upto` payment is always charged its authorised maximum (limits, sessions, grants, ledger). `batch-settlement` is refused (escrow deposits cannot be bounded per payment).
 
 Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain) and, since 0.7.4, Robinhood Chain stock tokens (TSLA, AAPL, NVDA, MSFT, SPY). Robinhood tokens are priced from their Chainlink feed on-chain, adjusted by `uiMultiplier()`, and fail closed when paused, when the feed is older than its heartbeat or when there is no reference price. They are tokenized shares with issuer rules (pause, role-gated mint/burn, chain-level transaction screening), not the stock itself. Buying them needs `LEEWAY_EXECUTION_CHAINS=robinhood`.
 
-**Profiles.** `LEEWAY_PROFILE=readonly` (17 read-only tools, nothing can sign: start here), `payments` (22: adds `x402_pay` and approval / grant status) or `full` (all 26, the default); `LEEWAY_TOOLS=a,b,c` for an explicit list. An unknown name stops the server.
+**Policy as code.** `LEEWAY_POLICY_FILE=leeway.policy.json` adds named rules (chain, action, asset, counterparty, contract and method, USD range, UTC hours and days, slippage; effect allow / needs_approval / deny, optional budgets) as a last layer that can only restrict. `leeway-mcp policy check`, `policy test <dir>`, `policy replay --since 30d`; MCP tool `policy_explain`. See docs/POLICY.md in the repository.
+
+**Spend radar.** Analytics and anomaly alerts over the verified ledger (first-ever counterparty, spend spikes, denial bursts, limit probing, new contract methods, unusual hours, x402 price changes, approvals expiring unused), sent to your Telegram chat and webhook. Alerts never block unless you list a rule in `LEEWAY_RADAR_PAUSE_ON`. See [docs/RADAR.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/RADAR.md).
+
+**Pluggable signers (preview).** `LEEWAY_SIGNER=privy|turnkey|safe-allowance|safe-propose` keeps your wallet and puts Leeway in front of it: a Privy or Turnkey wallet signs after Leeway's checks (the signed transaction is checked field by field before broadcast), a Safe spends through its AllowanceModule within the owners' allowance, or Leeway proposes Safe transactions the owners sign. Credentials are environment only. If the agent can read them it can bypass Leeway, so isolate it or mirror the limits in the provider's policies. See [docs/SIGNERS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SIGNERS.md).
+
+**Profiles.** `LEEWAY_PROFILE=readonly` (24 read-only tools, nothing can sign: start here), `payments` (30: adds `x402_pay`, approval / grant status and `propose_intent`) or `full` (all 34, the default); `LEEWAY_TOOLS=a,b,c` for an explicit list. An unknown name stops the server.
 
 ```bash
 npx leeway-mcp init            # setup wizard: tighten-only ~/.leeway-mcp/config.env + client config snippets
 npx leeway-mcp init-wallet     # agent hot wallet
 npx leeway-mcp approve <id>    # approve a parked spend
+npx leeway-mcp radar --days 7  # spend radar: analytics and anomaly alerts from the verified ledger
 npx leeway-mcp grant api.example.com 20 4   # owner pre-approves up to $20 to one merchant for 4h
 npx leeway-mcp session start --budget 2 --per-payment 0.05 --merchant api.example.com --hours 4   # x402 budget session
 npx leeway-mcp doctor         # check the setup, one fix per problem
 npx leeway-mcp ledger acknowledge-rewind   # owner, in a terminal: accept a ledger that went backwards (see the main README)
 npx leeway-mcp http            # remote agents over Streamable HTTP
+npx leeway-mcp proxy --upstream <rpc-url>   # Leeway Firewall: the same policy in front of any wallet (JSON-RPC proxy on 127.0.0.1:8545)
 ```
 
 Full docs, configuration and roadmap: [github.com/Leeway-mcp/Leeway-mcp](https://github.com/Leeway-mcp/Leeway-mcp) · [Website](https://leeway.icu/) · [X](https://x.com/Leewayicu) · [Telegram](https://t.me/leewaymcp)

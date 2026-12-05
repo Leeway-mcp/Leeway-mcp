@@ -1,0 +1,31 @@
+# Build context is server/. Only package.json, package-lock.json, src/, README.md and server.json are
+# copied; everything else stays out so no local state, key or env file can end up in an image layer.
+node_modules
+test
+scripts
+mcpb
+Dockerfile
+.dockerignore
+.env
+.env.*
+*.env
+config.env
+*.log
+*.lock
+*.json.lock
+*.jsonl
+*.key
+*.pem
+.leeway-mcp
+agent-key.json
+owner-key.json
+approvals.json
+grants.json
+sessions.json
+intents.json
+agents.json
+radar.json
+ledger*.json
+*.pause.json
+decision-link.key
+.git

@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "description": "Team treasury: the agent pays known vendors in stablecoins; everything else, and anything large, waits for a human. Review changes to this file like code (put leeway.policy.json under CODEOWNERS).",
+  "rules": [
+    {
+      "name": "stablecoins-only",
+      "description": "Treasury payments move USDC or USDT; native coins and volatile tokens are refused",
+      "when": { "action": "transfer", "asset": ["native", "eth", "weth", "wbtc", "cbbtc"] },
+      "effect": "deny"
+    },
+    {
+      "name": "no-trading",
+      "description": "The treasury agent does not trade or pay paywalls",
+      "when": { "action": ["swap", "x402"] },
+      "effect": "deny"
+    },
+    {
+      "name": "vendors",
+      "description": "Known vendor addresses: up to $2,000 a payment and $5,000 a day before a second look",
+      "when": { "action": "transfer", "counterparty": ["0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222"] },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 2000, "daily_usd": 5000, "over": "needs_approval" }
+    },
+    {
+      "name": "contract-calls",
+      "description": "The treasury does not call contracts (revoking an allowance is still possible)",
+      "when": { "action": "contract_call" },
+      "effect": "deny"
+    },
+    {
+      "name": "off-hours",
+      "description": "Payments outside 08:00-18:00 UTC wait for a human",
+      "when": { "utc_hours": { "from": 18, "to": 8 }, "usd": { "min": 0.01 } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "weekend",
+      "when": { "days": ["sat", "sun"], "usd": { "min": 0.01 } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "treasury-ceiling",
+      "description": "Nothing above $10,000 in one payment, whoever approves",
+      "when": { "usd": { "min": 10000.01 } },
+      "effect": "deny"
+    }
+  ]
+}

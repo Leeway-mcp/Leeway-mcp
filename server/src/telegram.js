@@ -5,10 +5,18 @@
 // its message was built from. x402 approvals never offer a spend grant: the session button is the narrow version.
 // Setup: create a bot with @BotFather, send it any message, then set
 //   LEEWAY_TELEGRAM_BOT_TOKEN=<token>  LEEWAY_TELEGRAM_CHAT_ID=<your chat id>
+// Team approvals (team.js): LEEWAY_TELEGRAM_CHAT_ID is the team's group chat. Each approver presses their own button: a
+// press counts only when the Telegram user who pressed it is a registered approver (their user id in the registry), and
+// it is one signed vote for that approver. Anyone else in the group is refused. The request is approved when its quorum
+// is met; the buttons stay until then. Grant and session buttons are not offered in team mode (create those from the
+// CLI with --as for each approver).
 import { decide, getApproval, setMeta, callbackTag, LEGACY_ID } from './approvals.js';
 import { createHash } from 'node:crypto';
 import { createGrant, createSession, normSessionMerchant, policy } from './policy.js';
 import { numEnv } from './config.js';
+import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
+import { teamEnabled, approverByTelegram } from './team.js';
+import { agentLine, quorumLine, formats } from './content.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -18,7 +26,6 @@ const api = (method, body) => fetch(`https://api.telegram.org/bot${token}/${meth
 }).then((r) => r.json());
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
-const assets = (xs) => xs.map((x) => `${esc(x.amount)} ${esc(x.symbol)} (${usd(x.value_usd)})`).join(', ');
 export const GRANT_HOURS = 1;
 // "Approve + start a $X session" on an x402 approval: budget $X (at least the request's price), per-payment cap =
 // this request's price, for SESSION_HOURS (both capped by the grant limits). An invalid value offers no session.
@@ -34,30 +41,70 @@ export function sessionOffer(a) {
   const budgetUsd = Math.min(Math.max(SESSION_USD, price), policy.grantMaxUsd, policy.hardCapUsd);
   const hours = Math.min(SESSION_HOURS, policy.sessionMaxHours);
   if (!(budgetUsd >= price) || !(hours > 0)) return null;
-  return { merchant: a.session_host, budgetUsd: Number(budgetUsd.toFixed(6)), perPaymentUsd: price, hours };
+  // multi-agent mode: the session is for the agent that asked, never for every agent
+  return { merchant: a.session_host, budgetUsd: Number(budgetUsd.toFixed(6)), perPaymentUsd: price, hours, ...(a.agent_id && { agent: a.agent_id }) };
 }
 
-/** Message text: request, value and counterparty, then the simulation summary, policy reasons and expiry. */
+// 0.8 on-chain limits (only with LEEWAY_ONCHAIN_LIMITS on; the module is loaded lazily): /limits in the
+// owner chat shows the on-chain allowance, and the bot reminds the owner before the permission expires
+// and when the chain and the ledger disagree.
+const OL_ON = !['', 'off', 'false', '0'].includes(String(process.env.LEEWAY_ONCHAIN_LIMITS ?? 'off').trim().toLowerCase());
+let olFunding = null;
+const olSummary = async () => (await (olFunding ??= import('./onchainFunding.js').then((m) => m.defaultFunding()))).summary();
+/** Text of the /limits reply and of reminders. */
+export function limitsText(s, title = 'on-chain limit') {
+  return [`<b>Leeway · ${esc(title)}</b>${s.state ? `  <code>${esc(s.state)}</code>` : ''}`, ...(s.lines || []).map(esc), ...(s.warnings || []).map((w) => `⚠️ ${esc(w)}`)].join('\n');
+}
+const reminded = new Map();
+/** Sends the renewal / mismatch / expired reminder at most once a day each. Returns the kinds sent. */
+export async function onchainReminder({ summary = olSummary, send = (text) => api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML' }), now = Date.now() } = {}) {
+  const s = await summary();
+  const kinds = [s.renewalDue && !s.nextSigned && 'renew', s.expired && 'expired', s.reconcile && !s.reconcile.ok && 'mismatch'].filter(Boolean);
+  const sent = [];
+  for (const k of kinds) {
+    if (now - (reminded.get(k) ?? -Infinity) < 864e5) continue;
+    reminded.set(k, now);
+    const title = k === 'renew' ? 'renew the on-chain permission' : k === 'expired' ? 'on-chain permission expired' : 'on-chain spend does not match the ledger';
+    const how = k === 'mismatch' ? 'If you did not expect this, revoke: <code>leeway-mcp onchain-limits revoke</code>' : 'Run <code>leeway-mcp onchain-limits renew</code> and sign the link in your wallet.';
+    await send(`${limitsText(s, title)}\n${how}`);
+    sent.push(k);
+  }
+  return sent;
+}
+
+/** Message text: request, the agent that asked (multi-agent mode), value and counterparty, then the simulation summary, policy reasons and expiry. */
+// Telegram refuses messages above 4096 characters: every part that can carry text from a request (summaries name
+// typed-data types and app names, reasons, allowances, token symbols) is cut to a bounded length before it is escaped
+const cut = (v, n) => { const t = String(v ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+// escaped text of at most n characters (an entity is never split)
+const ecut = (v, n) => { const e = esc(v); if (e.length <= n) return e; return e.slice(0, n - 1).replace(/&[a-z#0-9]*$/i, '') + '…'; };
+const cutList = (xs, each, k = 10) => (xs ?? []).slice(0, k).map((x) => cut(x, each)).join('; ') + ((xs?.length ?? 0) > k ? `; +${xs.length - k} more` : '');
 export function approvalText(a) {
   const d = a.details || {};
+  const asset = (xs, n) => ecut(xs.slice(0, 8).map((x) => `${cut(x.amount, 40)} ${cut(x.symbol, 48)} (${usd(x.value_usd)})`).join(', ') + (xs.length > 8 ? `, +${xs.length - 8} more` : ''), n);
   return [
-    `<b>Leeway · approval needed</b>  <code>${a.id}</code>`,
-    esc(a.summary),
+    `<b>Leeway · approval needed</b>  <code>${ecut(a.id, 32)}</code>`,
+    // the agent that asked (multi-agent mode, or the single-agent LEEWAY_AGENT_ID label): the line every channel shows
+    agentLine(a, formats.telegram),
+    ecut(a.summary, 400),
     '',
-    `Value: <b>$${a.value_usd ?? '?'}</b>${a.counterparty ? `  ·  to <code>${esc(a.counterparty)}</code>` : ''}`,
-    d.out?.length ? `Out: ${assets(d.out)}` : null,
-    d.in?.length ? `In: ${assets(d.in)}` : null,
-    d.approvals?.length ? `Allowances: ${esc(d.approvals.join('; '))}` : null,
-    d.risk ? `Risk: ${esc(d.risk)}${d.warnings?.length ? ` · ${esc(d.warnings.slice(0, 3).join('; '))}` : ''}` : null,
-    a.reasons?.length ? `Why: ${esc(a.reasons.join('; '))}` : null,
-    `Expires: ${a.expires_at.slice(11, 16)} UTC`,
+    `Value: <b>$${ecut(a.value_usd ?? '?', 24)}</b>${a.counterparty ? `  ·  to <code>${ecut(a.counterparty, 100)}</code>` : ''}`,
+    d.out?.length ? `Out: ${asset(d.out, 300)}` : null,
+    d.in?.length ? `In: ${asset(d.in, 300)}` : null,
+    d.approvals?.length ? `Allowances: ${ecut(cutList(d.approvals, 160), 500)}` : null,
+    d.onchain ? `On-chain: ${ecut(d.onchain, 300)}` : null,
+    d.risk ? `Risk: ${ecut(d.risk, 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings, 160, 3), 250)}` : ''}` : null,
+    a.reasons?.length ? `Why: ${ecut(cutList(a.reasons, 300), 800)}` : null,
+    // team mode: the same quorum line as Slack, Discord, email and the webhook (content.js)
+    quorumLine(a, formats.telegram),
+    `Expires: ${String(a.expires_at).slice(11, 16)} UTC`,
   ].filter((l) => l != null).join('\n');
 }
 
 // Binds the session button to the offer the owner saw: callback_data carries a hash of (approval, merchant,
 // budget, cap, hours). The press is refused unless the offer recomputed from the stored approval hashes the same,
 // so editing approvals.json after the message (another host, a higher price) starts no session.
-const offerTag = (id, o) => createHash('sha256').update(JSON.stringify(['leeway-session-offer', String(id), o.merchant, o.budgetUsd, o.perPaymentUsd, o.hours])).digest('hex').slice(0, 16);
+const offerTag = (id, o) => createHash('sha256').update(JSON.stringify(['leeway-session-offer', String(id), o.merchant, o.budgetUsd, o.perPaymentUsd, o.hours, ...(o.agent ? [o.agent] : [])])).digest('hex').slice(0, 16);
 
 /**
  * The grant the "Approve + grant" button would create for approval `a`, or null: transfers and swaps that name
@@ -67,18 +114,25 @@ const offerTag = (id, o) => createHash('sha256').update(JSON.stringify(['leeway-
 export function grantOffer(a) {
   if (!a?.grantable || a.kind === 'x402' || !(a.grant_scope || a.counterparty)) return null;
   const amountUsd = Number(Math.min(Math.max(Number(a.value_usd) || 0, policy.perTxLimitUsd), policy.grantMaxUsd, policy.hardCapUsd).toFixed(6));
-  return amountUsd > 0 ? { counterparty: a.grant_scope || a.counterparty, amountUsd, hours: GRANT_HOURS } : null;
+  return amountUsd > 0 ? { counterparty: a.grant_scope || a.counterparty, amountUsd, hours: GRANT_HOURS, ...(a.agent_id && { agent: a.agent_id }) } : null;
 }
 
 /** Approve once (bound to the exact parameters, single use), Approve + $X grant (only when the request allows one), Approve + start a $X session (x402 only), Deny. */
 export function approvalButtons(a) {
-  const offer = sessionOffer(a);
-  const grant = grantOffer(a);
+  // team mode: Approve and Deny only (one vote per approver); grants and sessions need their own quorum (CLI)
+  const offer = teamEnabled() ? null : sessionOffer(a);
+  const grant = teamEnabled() ? null : grantOffer(a);
   return [
     [{ text: '✅ Approve once', callback_data: `ap:${a.id}:${callbackTag(a.id, 'ap')}` }, ...(grant ? [{ text: `✅ Approve + $${grant.amountUsd} grant (${grant.hours}h)`, callback_data: `gr:${a.id}:${callbackTag(a.id, 'gr', grant.amountUsd)}` }] : [])],
     ...(offer ? [[{ text: `✅ Approve + start a $${offer.budgetUsd} session (${offer.hours}h, ≤$${offer.perPaymentUsd}/call)`, callback_data: `ss:${a.id}:${offerTag(a.id, offer)}` }]] : []),
     [{ text: '✕ Deny', callback_data: `dn:${a.id}` }],
   ];
+}
+
+/** A plain message to the owner chat (spend radar alerts and digests): no buttons, HTML-escaped by the caller. */
+export async function sendOwnerMessage(html) {
+  if (!telegramEnabled) return false;
+  try { const r = await api('sendMessage', { chat_id: chatId, text: String(html).slice(0, 4000), parse_mode: 'HTML', disable_web_page_preview: true }); return Boolean(r?.ok); } catch { return false; }
 }
 
 export async function notifyApproval(a) {
@@ -102,8 +156,10 @@ const NO_TAG = 'This button carries no request tag: use the buttons of the lates
 export function handleCallback(q) {
   if (String(q.message?.chat?.id) !== String(chatId)) return 'Not authorised';
   const [op, id, tag, ...rest] = String(q.data).split(':');
-  if (!['ap', 'gr', 'ss', 'dn'].includes(op) || !id || rest.length) return 'Nothing to do';
+  if (!['ap', 'gr', 'ss', 'dn', 'ia', 'id'].includes(op) || !id || rest.length) return 'Nothing to do';
+  if (teamEnabled()) return handleTeamCallback(q, op, id, tag);
   const by = `telegram:${q.from?.username || q.from?.id}`;
+  if (op === 'ia' || op === 'id') { try { return handleIntentCallback(op, id, tag, by); } catch (e) { return e.message; } }
   const legacy = LEGACY_ID.test(id);
   try {
     if (op === 'ss') {
@@ -114,8 +170,8 @@ export function handleCallback(q) {
       if (!offer || !tag || tag !== offerTag(req.id, offer)) return 'No session is offered for this request: use Approve once';
       decide(id, 'approve', by, { signer: 'telegram' });
       try {
-        const s = createSession({ merchants: [offer.merchant], budgetUsd: offer.budgetUsd, perPaymentUsd: offer.perPaymentUsd, hours: offer.hours, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
-        return `✅ Approved + session ${s.id}: $${s.maxUsdTotal} for ${s.merchants.join(', ')}, ≤$${s.maxUsdPerPayment}/call, ${offer.hours}h`;
+        const s = createSession({ merchants: [offer.merchant], budgetUsd: offer.budgetUsd, perPaymentUsd: offer.perPaymentUsd, hours: offer.hours, agent: offer.agent ?? null, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
+        return `✅ Approved + session ${s.id}: $${s.maxUsdTotal} for ${s.merchants.join(', ')}, ≤$${s.maxUsdPerPayment}/call, ${offer.hours}h${s.agentId ? ` (agent ${s.agentId})` : ''}`;
       } catch (e) { return `✅ Approved once (no session: ${e.message})`; }
     }
     if (op === 'gr') {
@@ -127,8 +183,8 @@ export function handleCallback(q) {
       decide(id, 'approve', by, { signer: 'telegram', tag: tag ? { op: 'gr', value: tag, extra: offer.amountUsd } : null });
       try {
         // swaps: the grant covers only selling the same token on the same chain (req.grant_scope)
-        const g = createGrant({ counterparty: offer.counterparty, maxUsdTotal: offer.amountUsd, hours: offer.hours, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
-        return `✅ Approved + grant ${g.id}: $${g.maxUsdTotal} to ${g.counterparty} for ${offer.hours}h`;
+        const g = createGrant({ counterparty: offer.counterparty, maxUsdTotal: offer.amountUsd, hours: offer.hours, agent: offer.agent ?? null, createdVia: `${by} (approval ${req.id})`, signer: 'telegram' });
+        return `✅ Approved + grant ${g.id}: $${g.maxUsdTotal} to ${g.counterparty} for ${offer.hours}h${g.agentId ? ` (agent ${g.agentId})` : ''}`;
       } catch (e) { return `✅ Approved once (no grant: ${e.message})`; }
     }
     if (op === 'ap' && !tag && !legacy) return NO_TAG;
@@ -138,6 +194,83 @@ export function handleCallback(q) {
   } catch (e) { return e.message; }
 }
 
+/**
+ * Team mode: the press is one vote of the approver whose Telegram user id pressed it (never of the chat). A user id that
+ * is not in the approver registry is refused. A partial vote leaves the buttons in place for the other approvers.
+ */
+function handleTeamCallback(q, op, id, tag) {
+  const ap = approverByTelegram(q.from?.id);
+  if (!ap) return 'Not authorised: you are not a registered approver';
+  const by = `telegram:${ap.id}`;
+  const signer = { telegram: String(q.from.id) };
+  try {
+    if (op === 'gr' || op === 'ss') return 'Team approvals: grants and sessions are created from the CLI with their quorum (--as for each approver). Use Approve or Deny here';
+    if (op === 'ia' || op === 'id') {
+      if (op === 'ia' && !tag) return 'This button carries no scope tag: use the latest intent message';
+      if (!getIntent(id)) return `no intent with id ${id}`;
+      const i = decideIntent(id, op === 'ia' ? 'approve' : 'deny', by, { signer, approver: ap.id, tag: op === 'ia' ? tag : null });
+      if (i.status === 'pending') return `Vote recorded for ${ap.id}: ${i.quorum?.progress ?? ''}`;
+      return i.status === 'denied' ? `✕ Denied intent ${i.id}` : `✅ Approved mandate ${i.id} (${i.quorum?.progress ?? 'quorum met'})`;
+    }
+    if (op === 'ap' && !tag) return NO_TAG;
+    const a = decide(id, op === 'ap' ? 'approve' : 'deny', by, { signer, approver: ap.id, tag: tag && op === 'ap' ? { op: 'ap', value: tag } : null });
+    if (a.status === 'pending') return `Vote recorded for ${ap.id}: ${a.quorum?.progress ?? ''}${a.quorum?.rules?.some((r) => r.via === 'key') ? '. Rules marked via:key count only key-signed votes: approve from the CLI with --as' : ''}`;
+    return a.status === 'approved' ? `✅ Approved (${a.quorum?.progress ?? 'quorum met'})` : '✕ Denied';
+  } catch (e) { return e.message; }
+}
+
+/* ---------------- intent mandates ---------------- */
+const short = (a) => esc(a);
+const assetLine = (xs) => xs.map((x) => `${x.symbol ? `${esc(x.symbol)} ` : ''}<code>${esc(x.asset)}</code>`).join(', ');
+/**
+ * The owner's view of a proposed intent mandate: every field of the scope, in full (addresses are never shortened),
+ * what is never waived, and the scope hash the button is bound to. The purpose was written by the agent.
+ */
+export function intentText(i) {
+  const s = i.scope || {};
+  return [
+    `<b>Leeway · intent mandate</b>  <code>${esc(i.id)}</code>`,
+    `Purpose (written by the agent): <i>${esc(s.purpose ?? '')}</i>`,
+    '',
+    s.agent ? `Agent: <code>${esc(s.agent)}</code> (the mandate covers this agent only)` : null,
+    `Action: <b>${esc(s.action)}</b> on <b>${esc(s.chain)}</b>`,
+    s.action === 'swap' ? `Sell: ${assetLine(s.assets || [])}` : s.assets?.length ? `Assets that may leave the wallet: ${assetLine(s.assets)}` : 'Assets that may leave the wallet: none',
+    s.buy_assets ? `Buy: ${assetLine(s.buy_assets)}` : null,
+    s.max_slippage_bps != null ? `Max slippage: ${s.max_slippage_bps} bps` : null,
+    s.schemes ? `x402 schemes: ${s.schemes.map((x) => `<code>${esc(x)}</code>`).join(', ')}${s.schemes.includes('upto') ? ' (upto is charged at its maximum)' : ''}` : null,
+    s.counterparties ? `${s.action === 'x402' ? 'Merchants' : 'Recipients'}: ${s.counterparties.map((c) => `<code>${short(c)}</code>`).join(', ')}` : null,
+    s.contract ? `Contract: <code>${esc(s.contract)}</code> · methods ${s.methods.map((m) => `<code>${esc(m)}</code>`).join(', ')}` : null,
+    s.allowances ? `Allowances it may grant (exact): ${s.allowances.map((x) => `<code>${esc(x.amount_atomic)}</code> of <code>${esc(x.token)}</code> to <code>${esc(x.spender)}</code>`).join('; ')}` : (s.action === 'contract-call' ? 'Allowances it may grant: none' : null),
+    `Budget: <b>${usd(s.max_total_usd)}</b> in total · at most ${usd(s.max_per_tx_usd)} per transaction · at most ${esc(s.max_transactions)} transactions`,
+    `Valid: ${esc(s.hours)}h from approval`,
+    `Never waived: deny lists, hard cap ${usd(policy.hardCapUsd)}, velocity limits, counterparty budgets, unknown reputation, simulation warnings, authority changes`,
+    `Scope hash: <code>${esc(String(i.scope_hash).slice(0, 16))}</code> · request expires ${esc(String(i.expires_at ?? '').slice(11, 16))} UTC`,
+  ].filter((l) => l != null).join('\n');
+}
+/** Approve (bound to the hash of the scope shown) and Deny. */
+export function intentButtons(i) {
+  return [
+    [{ text: `✅ Approve mandate (${usd(i.scope?.max_total_usd)}, ${i.scope?.hours}h)`, callback_data: `ia:${i.id}:${intentCallbackTag(i.id)}` }],
+    [{ text: '✕ Deny', callback_data: `id:${i.id}` }],
+  ];
+}
+export async function notifyIntent(i) {
+  if (!telegramEnabled) return false;
+  try {
+    const r = await api('sendMessage', { chat_id: chatId, text: intentText(i), parse_mode: 'HTML', reply_markup: { inline_keyboard: intentButtons(i) } });
+    return Boolean(r.ok);
+  } catch { return false; }
+}
+// "ia" approves an intent mandate: the tag in the callback must match the hash of the stored scope (decideIntent
+// checks it under the store lock), so a press only approves the scope its message showed. "id" denies.
+function handleIntentCallback(op, id, tag, by) {
+  if (op === 'id') { const i = decideIntent(id, 'deny', by); return `✕ Denied intent ${i.id}`; }
+  if (!tag) return 'This button carries no scope tag: use the latest intent message, or `leeway-mcp intent approve <id>`';
+  if (!getIntent(id)) return `no intent with id ${id}`;
+  const i = decideIntent(id, 'approve', by, { signer: 'telegram', tag });
+  return `✅ Approved mandate ${i.id}: ${usd(i.scope.max_total_usd)} for ${i.scope.action} on ${i.scope.chain} until ${String(i.valid_until).slice(0, 16).replace('T', ' ')} UTC`;
+}
+
 let polling = false;
 export function startTelegramPolling() {
   if (!telegramEnabled || polling) return;
@@ -145,17 +278,27 @@ export function startTelegramPolling() {
   let offset = 0;
   const tick = async () => {
     try {
-      const r = await api('getUpdates', { offset, timeout: 25, allowed_updates: ['callback_query'] });
+      const r = await api('getUpdates', { offset, timeout: 25, allowed_updates: OL_ON ? ['callback_query', 'message'] : ['callback_query'] });
       for (const u of r.result || []) {
         offset = u.update_id + 1;
+        if (OL_ON && u.message && String(u.message.chat?.id) === String(chatId) && /^\/limits\b/.test(u.message.text || '')) {
+          const text = await olSummary().then((s) => limitsText(s), (e) => `on-chain limit status unavailable: ${esc(e.message)}`);
+          await api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML' });
+          continue;
+        }
         const q = u.callback_query;
         if (!q) continue;
         const note = handleCallback(q);
         await api('answerCallbackQuery', { callback_query_id: q.id, text: note.slice(0, 200) });
-        if (/^[✅✕]|is already|^no approval/.test(note))await api('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: note.slice(0, 64), callback_data: 'noop' }]] } });
+        if (/^[✅✕]|is already|^no approval|^no intent/.test(note))await api('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: note.slice(0, 64), callback_data: 'noop' }]] } });
       }
       setTimeout(tick, 200);
     } catch { setTimeout(tick, 5000); }
   };
   tick();
+  if (OL_ON) {
+    const remind = () => onchainReminder().catch(() => {});
+    setTimeout(remind, 30_000).unref?.();
+    setInterval(remind, 6 * 3600_000).unref?.();
+  }
 }

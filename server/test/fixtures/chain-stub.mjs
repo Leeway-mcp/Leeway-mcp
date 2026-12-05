@@ -25,7 +25,9 @@ const pad = (h) => lc(String(h)).replace(/^0x/, '').padStart(64, '0');
 const word = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
 const SMART = '0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a';
 const NO_SIMV1 = process.env.STUB_NO_SIMV1 === '1';
-const ALLOWANCE = BigInt(process.env.STUB_ALLOWANCE || '0');
+// read per call, so an in-process test can change them between payments
+const ALLOWANCE = () => BigInt(process.env.STUB_ALLOWANCE || '0');
+const TOKEN_VERSION = () => process.env.STUB_TOKEN_VERSION || '2';
 const KMODE = process.env.STUB_KYBER_MODE || 'normal';
 const GOPLUS = process.env.STUB_GOPLUS || 'ok';
 
@@ -37,11 +39,15 @@ export const A = {
   PROTO: '0xabababababababababababababababababababab', // a lending / vault protocol without events in the stub (calldata path only)
   PERMIT2: '0x000000000022d473030f116ddee9f6b43ac78ba3', MULTICALL3: '0xca11bde05977b3631167028862be2a173976ca11', KROUTER: '0x6131b5fae19ea4f9d964eac0408e4408b66337b5',
   ENTRYPOINT06: '0x5ff137d4b0fdcd49dca30c7cf57e578a026d2789',
+  // x402 v2: Circle USDC on Polygon PoS and Amoy, and the x402 upto Permit2 proxy
+  USDC_POLYGON: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', USDC_AMOY: '0x41e94eb019c0762f9bfcf9fb1e58725bfb0e7582', UPTO_PROXY: '0x4020a4f3b7b90cca423b9fabcc0ce57c6c240002',
 };
-const ERC20S = new Set([A.USDC_BS, A.USDC_BASE, A.WETH_BASE, A.UNKNOWN, A.MCTOKEN, A.NOLOG, A.E777, A.AAVE_DEBT]);
-const DEC = { [A.USDC_BS]: 6, [A.USDC_BASE]: 6 };
-const SYM = { [A.USDC_BS]: 'USDC', [A.USDC_BASE]: 'USDC', [A.WETH_BASE]: 'WETH', [A.UNKNOWN]: 'UNK', [A.MCTOKEN]: 'MCT', [A.NOLOG]: 'NOLOG', [A.E777]: 'E777', [A.AAVE_DEBT]: 'variableDebtUSDC' };
-const CONTRACTS = new Set([...ERC20S, A.NFT, A.E1155, A.SPENDER_C, A.PERMIT2, A.MULTICALL3, A.KROUTER, A.PROTO, A.ENTRYPOINT06, ...(process.env.LEEWAY_ACCOUNT === 'smart' ? [SMART] : []),
+const ERC20S = new Set([A.USDC_BS, A.USDC_BASE, A.USDC_POLYGON, A.USDC_AMOY, A.WETH_BASE, A.UNKNOWN, A.MCTOKEN, A.NOLOG, A.E777, A.AAVE_DEBT]);
+const DEC = { [A.USDC_BS]: 6, [A.USDC_BASE]: 6, [A.USDC_POLYGON]: 6, [A.USDC_AMOY]: 6 };
+// name() where it differs from the symbol: Circle USDC's EIP-712 domain name on mainnets
+const NAME = { [A.USDC_BASE]: 'USD Coin', [A.USDC_POLYGON]: 'USD Coin' };
+const SYM = { [A.USDC_BS]: 'USDC', [A.USDC_BASE]: 'USDC', [A.USDC_POLYGON]: 'USDC', [A.USDC_AMOY]: 'USDC', [A.WETH_BASE]: 'WETH', [A.UNKNOWN]: 'UNK', [A.MCTOKEN]: 'MCT', [A.NOLOG]: 'NOLOG', [A.E777]: 'E777', [A.AAVE_DEBT]: 'variableDebtUSDC' };
+const CONTRACTS = new Set([...ERC20S, A.NFT, A.E1155, A.SPENDER_C, A.PERMIT2, A.MULTICALL3, A.KROUTER, A.PROTO, A.ENTRYPOINT06, A.UPTO_PROXY, ...(process.env.LEEWAY_ACCOUNT === 'smart' ? [SMART] : []),
   ...[process.env.STUB_ROLES, process.env.STUB_ROLES_AVATAR, process.env.STUB_ALLOWANCE_MODULE].filter(Boolean).map(lc)]);
 
 const T = {
@@ -172,9 +178,11 @@ function ethCall(c) {
   if (sel === '0x250b1b41') return word(BigInt(SMART)); // Coinbase factory getAddress -> fixed smart account
   if (sel === '0x35567e1a') return word(0); // EntryPoint getNonce
   if (sel === '0x313ce567') return ERC20S.has(to) ? word(DEC[to] ?? 18) : '0x';
-  if (sel === '0x95d89b41' || sel === '0x06fdde03') return viem.encodeAbiParameters([{ type: 'string' }], [SYM[to] ?? 'TKN']);
-  if (sel === '0x54fd4d50') return viem.encodeAbiParameters([{ type: 'string' }], ['2']);
-  if (sel === '0xdd62ed3e') return word(ALLOWANCE);
+  if (sel === '0x95d89b41') return viem.encodeAbiParameters([{ type: 'string' }], [SYM[to] ?? 'TKN']);
+  if (sel === '0x06fdde03') return viem.encodeAbiParameters([{ type: 'string' }], [NAME[to] ?? SYM[to] ?? 'TKN']);
+  if (sel === '0x54fd4d50') return viem.encodeAbiParameters([{ type: 'string' }], [TOKEN_VERSION()]);
+  if (sel === '0xdd62ed3e') return word(ALLOWANCE());
+  if (sel === '0x7ecebe00') return word(7); // EIP-2612 nonces(owner)
   if (sel === '0x18160ddd') return word(10n ** 24n);
   if (sel === '0x70a08231') return word(10n ** 24n);
   // operator state (isApprovedForAll, isOperatorFor): set only with STUB_OPERATOR=1; ERC-165: only the NFT is an ERC-721
@@ -183,7 +191,7 @@ function ethCall(c) {
   return word(1);
 }
 
-const CHAIN_IDS = { 'base-sepolia-rpc.publicnode.com': 84532, 'base-rpc.publicnode.com': 8453 };
+const CHAIN_IDS = { 'base-sepolia-rpc.publicnode.com': 84532, 'base-rpc.publicnode.com': 8453, 'polygon-bor-rpc.publicnode.com': 137, 'polygon-amoy-bor-rpc.publicnode.com': 80002 };
 function rpc(host, { method, params = [] }) {
   switch (method) {
     case 'eth_chainId': return '0x' + (CHAIN_IDS[host] ?? 1).toString(16);

@@ -6,12 +6,29 @@
 //   - related keys follow the environment as a group: if the environment sets any key of a group
 //     (profile / tool list, ledger and state paths, agent key, Telegram), the file's keys of that group
 //     are ignored, so the file cannot add LEEWAY_TOOLS next to an env LEEWAY_PROFILE, for example
-//   - numeric limits (session duration and daily session cap included) become min(environment or default, file); REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
+//   - numeric limits (session duration, daily session cap and intent mandate caps included) become min(environment or default, file); spend
+//     radar thresholds tighten the same way (lower fires sooner; window, pause, alert rate and look-back only go up, and
+//     LEEWAY_RADAR_PAUSE_ON / LEEWAY_RADAR_QUIET_HOURS_UTC are a union), LEEWAY_RADAR can only be turned on; REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
 //     EQ_MARKET_HOURS_ONLY can only be turned on, EXECUTION only off; execution chains and the contract
 //     allowlist are intersected with the environment (or default), the denylist is a union, counterparty
 //     budgets take the lower value per name; a profile or merchant allowlist (narrowing by nature) fills in
-//   - everything else (approval channels, tokens, bind host, webhooks, state and key paths, bundler
-//     URLs, unknown keys) is ignored and reported by `doctor`
+//   - LEEWAY_POLICY_FILE is environment-only (ignored here, trusted file or not): see ENV_ONLY
+//   - team approvals (team.js): the approver registry (LEEWAY_APPROVERS, LEEWAY_APPROVERS_FILE) is env-only;
+//     LEEWAY_QUORUM is tighten-only (the file's rules are added, the higher N wins per rule, so it can only raise what
+//     a request needs; a "via:key" rule is a rule of its own) and LEEWAY_QUORUM_DENY_VETO can only be turned on
+//   - Leeway Firewall (`leeway-mcp proxy`): LEEWAY_PROXY_PERSONAL_SIGN and LEEWAY_PROXY_TYPED_DATA can only move
+//     from approve to refuse; LEEWAY_PROXY_PORT and LEEWAY_PROXY_CHAIN fill in (a chain only adds a constraint: the
+//     upstream must serve it); the upstream URL, tokens, bind host and allowed browser origins are env-only (even in a
+//     trusted file, like the agent registry and the policy file path)
+//   - approval channels beyond Telegram (Slack, Discord, email, the approval webhook) and decision links: every URL,
+//     token, password, address, secret file, bind host and port is env-only (CHANNEL_ENV_ONLY, even in a trusted
+//     file: where approval requests and their links go, and who can mint a link, is the owner's call); the decision
+//     link lifetime (LEEWAY_DECISION_LINK_TTL_MIN) can only be lowered
+//   - pluggable signers (signers/config.js): LEEWAY_SIGNER, the Privy / Turnkey wallet and credentials, the Safe, its
+//     module and Transaction Service and the Safe API key are env-only (even in a trusted file). The one move a file may
+//     make is LEEWAY_SIGNER safe-allowance -> safe-propose (same Safe, the owners then sign every spend): it only tightens
+//   - everything else (Telegram, tokens, bind host, state and key paths, bundler URLs, unknown keys) is ignored and
+//     reported by `doctor`
 // A TRUSTED file may also widen and set those keys (env still wins). Trusted means, on POSIX only: owned
 // by root while the server runs as another user, not group/other-writable, every parent directory owned by
 // root and not group/other-writable. On Windows the file is never trusted.
@@ -27,6 +44,21 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { normCounterparty, counterpartyEntryError, parseContractAllowlist, formatAllowEntry } from './config.js';
+import { SIGNER_ENV_KEYS } from './signers/config.js';
+// LEEWAY_QUORUM rule syntax, defined here because this module merges the config file before any other module reads the
+// environment; team.js parses the rules with the same expression: key=N[@role][ via:key]
+export const QUORUM_RULE_RE = /^(default|authority|over:(\d+(?:\.\d+)?)|agent:([a-z0-9][a-z0-9_-]{0,31})|kind:([a-z0-9_-]{1,32}))\s*=\s*(\d{1,2})(?:@([a-z0-9][a-z0-9_-]{0,31}))?(?:\s+via:(key))?$/;
+// rules by name (the rule text with %N% for its count: key, role and the via:key flag), the higher N per name
+function quorumRules(v) {
+  const out = new Map(), bad = [];
+  for (const part of String(v ?? '').split(/[;\n]/).map((x) => x.trim()).filter(Boolean)) {
+    const m = QUORUM_RULE_RE.exec(part.toLowerCase());
+    if (!m || !(Number(m[5]) >= 1 && Number(m[5]) <= 20)) { bad.push(part); continue; }
+    const name = `${m[1].startsWith('over:') ? `over:${Number(m[2])}` : m[1]}=%N%${m[6] ? `@${m[6]}` : ''}${m[7] ? ' via:key' : ''}`;
+    out.set(name, Math.max(Number(m[5]), out.get(name) ?? 0));
+  }
+  return { out, bad };
+}
 
 export const DEFAULT_CONFIG_FILE = path.join(os.homedir(), '.leeway-mcp', 'config.env');
 export const MAX_CONFIG_BYTES = 64 * 1024;
@@ -37,13 +69,44 @@ const FORBIDDEN = {
   LEEWAY_OWNER_PUBKEY: 'the owner key pin is a trust anchor: set it in the MCP client config env',
   LEEWAY_OWNER_KEY_FILE: 'the owner key file is a trust anchor: set it in the MCP client config env',
 };
+// Pluggable signers: which signer, which wallet / Safe / service, and every credential. A config file pointing the signer
+// at another wallet, Safe or service, or holding a provider secret, is ignored (and reported by doctor).
+const SIGNER_ENV_ONLY = 'signer settings and credentials are env-only: set them in the MCP client config env (never in config.env)';
+// Environment only, even in a trusted file: ignored (and reported by doctor). Multi-agent mode (agents.js): the agent
+// registry, its path and the stdio agent's identity come from the environment
+// only. Not even a trusted file sets them, so the file can neither add an agent nor point at another registry; it
+// can still tighten the global limits, which clamp every agent.
+export const ENV_ONLY = {
+  LEEWAY_AGENTS: 'the agent registry is env-only: a config file cannot add agents',
+  LEEWAY_AGENTS_FILE: 'the agent registry path is env-only: a config file cannot point at another registry',
+  LEEWAY_AGENT_ID: 'the stdio agent identity is env-only: a config file cannot switch agents',
+  // LEEWAY_POLICY_FILE names the policy file (policyfile.js); it can only tighten anyway, but which reviewed file is in
+  // force is the owner's call, made in the client config env, never something a writable file can point elsewhere or
+  // switch off
+  LEEWAY_POLICY_FILE: 'the policy file path is env-only: set it in the MCP client config env',
+  // Leeway Verified (verified.js): where issued statements are kept. A writable file pointing it at another folder could
+  // make the agent present an older (looser) statement the owner signed earlier
+  LEEWAY_VERIFIED_DIR: 'the Leeway Verified statement folder is env-only: set it in the MCP client config env',
+  // team approvals (team.js): who may approve is a trust anchor, like the agent registry
+  LEEWAY_APPROVERS: 'the approver registry is env-only: a config file cannot add approvers',
+  LEEWAY_APPROVERS_FILE: 'the approver registry path is env-only: a config file cannot point at another registry',
+  ...Object.fromEntries(SIGNER_ENV_KEYS.filter((k) => k !== 'LEEWAY_SIGNER').map((k) => [k, SIGNER_ENV_ONLY])),
+};
 export const KEY_GROUPS = [
   ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'],
   ['LEEWAY_OWNER_PUBKEY', 'LEEWAY_OWNER_KEY_FILE'],
-  ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG', 'LEEWAY_GRANTS', 'LEEWAY_APPROVALS', 'LEEWAY_SESSIONS'],
+  ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG', 'LEEWAY_GRANTS', 'LEEWAY_APPROVALS', 'LEEWAY_SESSIONS', 'LEEWAY_INTENTS'],
   ['LEEWAY_AGENT_KEY', 'LEEWAY_AGENT_KEY_FILE'],
   ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID'],
+  // 0.8 on-chain limits: whose wallet funds the agent, on which chain, through which RPC and signing page
+  ['LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_SP_ACCOUNT', 'LEEWAY_SP_CHAIN', 'LEEWAY_SP_TOKEN', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_FILE', 'LEEWAY_SP_RPC', 'LEEWAY_SP_PERMIT_URL', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_ALLOW_EOA'],
 ];
+// 0.8 on-chain limit keys an untrusted file can never set (env-only): the flag itself, the owner wallet, chain, token,
+// spender, permission file, RPC, signing page, the period (a shorter period with the same allowance pulls more per
+// day), EOA mode (not atomic) and the renewal reminder. Tighten-only: LEEWAY_SP_FALLBACK (only "block") and
+// LEEWAY_SP_DAYS (only lower: a shorter term; a stored permission that no longer matches is not used, so spends go to
+// the owner). Classified in mergeConfig below.
+export const SP_ENV_ONLY = ['LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_SP_ACCOUNT', 'LEEWAY_SP_CHAIN', 'LEEWAY_SP_TOKEN', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_FILE', 'LEEWAY_SP_RPC', 'LEEWAY_SP_PERMIT_URL', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_ALLOW_EOA', 'LEEWAY_SP_RENEW_HOURS'];
 // numeric settings where a lower value is stricter, with their defaults (null: the effective daily limit)
 const NUM = {
   LEEWAY_DAILY_LIMIT_USD: 50, LEEWAY_PER_TX_LIMIT_USD: 25, LEEWAY_HARD_CAP_USD: 500, LEEWAY_MICRO_ALLOWANCE_USD: 1,
@@ -52,26 +115,105 @@ const NUM = {
   LEEWAY_EQ_PARITY_BAND_PCT: 0.5, LEEWAY_EQ_FEED_MAX_AGE_S: Infinity,
   // budget sessions widen what passes without a prompt, so an untrusted file may only lower them
   LEEWAY_SESSION_MAX_HOURS: 24, LEEWAY_SESSION_DAILY_CAP_USD: null, LEEWAY_TELEGRAM_SESSION_USD: 2, LEEWAY_TELEGRAM_SESSION_HOURS: 4,
+  // 0.8 on-chain limits: the permission term in days (a lower value only makes a stored permission unusable)
+  LEEWAY_SP_DAYS: 7,
+  // spend radar thresholds (radar.js): a lower value fires sooner, so an untrusted file may only lower them
+  LEEWAY_RADAR_NEW_COUNTERPARTY_MIN_USD: 0, LEEWAY_RADAR_SPIKE_FACTOR: 3, LEEWAY_RADAR_SPIKE_MIN_USD: 5, LEEWAY_RADAR_DENIAL_BURST: 5,
+  LEEWAY_RADAR_NEAR_LIMIT_PCT: 90, LEEWAY_RADAR_NEAR_LIMIT_COUNT: 3, LEEWAY_RADAR_NEW_METHOD_MIN_USD: 0, LEEWAY_RADAR_UNUSUAL_HOUR_MIN_HISTORY: 20,
+  LEEWAY_RADAR_PRICE_CHANGE_PCT: 10, LEEWAY_RADAR_EXPIRED_APPROVALS: 3, LEEWAY_RADAR_DEDUP_MIN: 60,
+  // intent mandates widen what passes without a prompt too: an untrusted file may only shorten or shrink them (the daily
+  // cap for everything mandates cover follows the effective daily limit, like the session cap)
+  LEEWAY_INTENT_MAX_HOURS: 24, LEEWAY_INTENT_MAX_USD: null, LEEWAY_INTENT_DAILY_CAP_USD: null,
+  // decision links (decisions.js): a shorter lifetime only makes a link expire sooner
+  LEEWAY_DECISION_LINK_TTL_MIN: 15,
 };
+// spend radar settings where a HIGHER value is stricter (a longer denial window, a longer pause, more alerts per hour,
+// a longer look-back): an untrusted file may only raise them
+const NUM_HIGHER = { LEEWAY_RADAR_DENIAL_WINDOW_MIN: 10, LEEWAY_RADAR_PAUSE_MIN: 60, LEEWAY_RADAR_MAX_ALERTS_PER_HOUR: 10, LEEWAY_RADAR_LOOKBACK_HOURS: 24 };
+// lists where more entries are stricter: the file's entries are added to the environment's (more rules that pause, more quiet hours)
+const UNION = ['LEEWAY_RADAR_PAUSE_ON', 'LEEWAY_RADAR_QUIET_HOURS_UTC'];
 // LEEWAY_SESSION_HTTP_LOOPBACK (plain-http sessions) and LEEWAY_SESSION_TEMPLATES (preset budgets) only widen:
 // they fall through to "ignored" below, so only the client config env or a trusted file can set them
 const OFF_WORDS = ['off', 'false', '0', 'no'];
-const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true' };
-const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST']; // unset = widest, so any value narrows
+const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on' };
+const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_CHAIN']; // unset = widest (or neutral), so any value narrows (the radar digest only adds a message)
+// Firewall signature modes, strictest first: an untrusted file may only move toward the front
+const TIGHT_ENUM = { LEEWAY_PROXY_PERSONAL_SIGN: ['refuse', 'approve'], LEEWAY_PROXY_TYPED_DATA: ['refuse', 'approve'] };
+// Firewall keys that point the proxy somewhere, open it up or authenticate clients: environment only, like the
+// agent registry and the policy file path (one table, ENV_ONLY above)
+Object.assign(ENV_ONLY, {
+  LEEWAY_PROXY_UPSTREAM: 'the firewall upstream decides where requests go (and may carry an API key): set it in the environment',
+  LEEWAY_PROXY_TOKEN: 'firewall tokens authenticate clients: set them in the environment',
+  LEEWAY_PROXY_CLIENT_TOKENS: 'firewall tokens authenticate clients: set them in the environment',
+  LEEWAY_PROXY_HOST: 'the firewall bind address decides who can reach it: set it in the environment',
+  LEEWAY_PROXY_ALLOWED_ORIGINS: 'allowed browser origins open the firewall to web pages: set them in the environment',
+});
+// Approval channels beyond Telegram and decision links (notify.js, decisions.js, outbound.js): environment only, even
+// in a trusted file. Each one either says where approval requests and their decision links are delivered (a changed
+// Slack / Discord / webhook URL, Slack channel or API URL, mail server or recipient would hand the links, or the bot
+// token and SMTP login, to someone else), holds a secret, decides where links point (a phishing page could collect the
+// owner passphrase) or who can mint them (the secret file), opens a listener, or widens the SSRF guard.
+export const CHANNEL_ENV_ONLY = {
+  LEEWAY_SLACK_WEBHOOK_URL: 'a Slack webhook URL is a secret and decides where approval links go',
+  LEEWAY_SLACK_BOT_TOKEN: 'the Slack bot token is a secret',
+  LEEWAY_SLACK_CHANNEL: 'the Slack channel decides who receives approval links',
+  LEEWAY_SLACK_API_URL: 'the Slack API URL receives the bot token',
+  LEEWAY_DISCORD_WEBHOOK_URL: 'a Discord webhook URL is a secret and decides where approval links go',
+  LEEWAY_SMTP_HOST: 'the mail server receives the SMTP login and the approval links',
+  LEEWAY_SMTP_PORT: 'mail settings come from the environment as a group',
+  LEEWAY_SMTP_SECURITY: 'TLS for approval emails is set in the environment (a file could turn it off)',
+  LEEWAY_SMTP_USER: 'the SMTP login is a secret',
+  LEEWAY_SMTP_PASS: 'the SMTP password is a secret',
+  LEEWAY_EMAIL_FROM: 'mail settings come from the environment as a group',
+  LEEWAY_EMAIL_TO: 'the recipients receive the approval links',
+  LEEWAY_APPROVAL_WEBHOOK: 'the approval webhook URL decides where approval requests go',
+  LEEWAY_APPROVAL_WEBHOOK_SECRET: 'the webhook signing secret is a secret',
+  LEEWAY_DECISION_BASE_URL: 'decision links point there: a changed base URL could send the owner (and the passphrase) to another page',
+  LEEWAY_DECISION_SECRET_FILE: 'the decision-link secret mints links: a file the agent can read would let it mint one',
+  LEEWAY_DECISION_PORT: 'the decision endpoint listener is set in the environment',
+  LEEWAY_DECISION_HOST: 'the decision endpoint bind address decides who can reach it',
+  LEEWAY_WEBHOOK_ALLOW_LOOPBACK: 'allowing loopback webhook hosts widens the SSRF guard',
+  LEEWAY_AGENT_UID: 'the agent OS user id tells doctor whom the decision-link secret must be hidden from (a file could silence that warning)',
+};
+Object.assign(ENV_ONLY, Object.fromEntries(Object.entries(CHANNEL_ENV_ONLY).map(([k, why]) => [k, `${why}: set it in the environment (approval channels are env-only)`])));
 const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
 
-/** Every setting Leeway reads. A LEEWAY_* key in the config file that is not one of these is an error. */
+/**
+ * Every setting Leeway reads. A LEEWAY_* key in the config file that is not one of these is an error. test/config-hardening.js
+ * checks that every LEEWAY_* name in src/ is listed here, so a new setting cannot be forgotten.
+ */
 export const KNOWN_KEYS = new Set([
-  'LEEWAY_ACCOUNT', 'LEEWAY_ADMIN_TOKEN', 'LEEWAY_AGENT_KEY', 'LEEWAY_AGENT_KEY_FILE', 'LEEWAY_ALLOWLIST', 'LEEWAY_APPROVAL_TTL_MIN',
-  'LEEWAY_APPROVAL_USE_MIN', 'LEEWAY_APPROVAL_WEBHOOK', 'LEEWAY_APPROVAL_WEBHOOK_SECRET', 'LEEWAY_APPROVALS', 'LEEWAY_BUNDLER_URL', 'LEEWAY_CONFIG',
-  'LEEWAY_CONTRACT_ALLOWLIST', 'LEEWAY_COUNTERPARTY_LIMITS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_DENYLIST', 'LEEWAY_EQ_FEED_MAX_AGE_S',
-  'LEEWAY_EQ_MARKET_HOURS_ONLY', 'LEEWAY_EQ_MAX_POSITION_USD', 'LEEWAY_EQ_MAX_TRADE_USD', 'LEEWAY_EQ_PARITY_BAND_PCT', 'LEEWAY_EXECUTION',
-  'LEEWAY_EXECUTION_CHAINS', 'LEEWAY_GRANT_MAX_HOURS', 'LEEWAY_GRANT_MAX_USD', 'LEEWAY_GRANTS', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_HTTP_HOST',
-  'LEEWAY_HTTP_TOKEN', 'LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG', 'LEEWAY_MAX_MICRO_PER_HOUR', 'LEEWAY_MAX_TX_PER_HOUR', 'LEEWAY_MICRO_ALLOWANCE_USD',
-  'LEEWAY_OWNER_KEY_FILE', 'LEEWAY_OWNER_PUBKEY', 'LEEWAY_PAYMASTER_URL', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_PROFILE', 'LEEWAY_REQUIRE_APPROVAL',
-  'LEEWAY_SESSION_DAILY_CAP_USD', 'LEEWAY_SESSION_HTTP_LOOPBACK', 'LEEWAY_SESSION_MAX_HOURS', 'LEEWAY_SESSION_TEMPLATES', 'LEEWAY_SESSIONS',
-  'LEEWAY_STRICT_CONTRACT_CALLS', 'LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_TELEGRAM_SESSION_HOURS', 'LEEWAY_TELEGRAM_SESSION_USD',
-  'LEEWAY_TOOLS',
+  'LEEWAY_ACCOUNT', 'LEEWAY_ADMIN_TOKEN', 'LEEWAY_AGENTS', 'LEEWAY_AGENTS_FILE', 'LEEWAY_AGENT_ID', 'LEEWAY_AGENT_KEY',
+  'LEEWAY_AGENT_KEY_FILE', 'LEEWAY_ALLOWLIST', 'LEEWAY_APPROVALS', 'LEEWAY_APPROVAL_TTL_MIN', 'LEEWAY_APPROVAL_USE_MIN',
+  'LEEWAY_APPROVAL_WEBHOOK', 'LEEWAY_APPROVAL_WEBHOOK_SECRET', 'LEEWAY_BUNDLER_URL', 'LEEWAY_CONFIG', 'LEEWAY_CONTRACT_ALLOWLIST',
+  'LEEWAY_COUNTERPARTY_LIMITS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_DENYLIST', 'LEEWAY_EQ_FEED_MAX_AGE_S', 'LEEWAY_EQ_MARKET_HOURS_ONLY',
+  'LEEWAY_EQ_MAX_POSITION_USD', 'LEEWAY_EQ_MAX_TRADE_USD', 'LEEWAY_EQ_PARITY_BAND_PCT', 'LEEWAY_EXECUTION', 'LEEWAY_EXECUTION_CHAINS',
+  'LEEWAY_GRANTS', 'LEEWAY_GRANT_MAX_HOURS', 'LEEWAY_GRANT_MAX_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_HTTP_HOST', 'LEEWAY_HTTP_TOKEN',
+  'LEEWAY_INTENTS', 'LEEWAY_INTENT_DAILY_CAP_USD', 'LEEWAY_INTENT_MAX_HOURS', 'LEEWAY_INTENT_MAX_USD', 'LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG',
+  'LEEWAY_MAX_MICRO_PER_HOUR', 'LEEWAY_MAX_TX_PER_HOUR', 'LEEWAY_MICRO_ALLOWANCE_USD', 'LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_OWNER_KEY_FILE',
+  'LEEWAY_OWNER_PUBKEY', 'LEEWAY_PAYMASTER_URL', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_POLICY_FILE', 'LEEWAY_PROFILE',
+  'LEEWAY_PROXY_ALLOWED_ORIGINS', 'LEEWAY_PROXY_CHAIN', 'LEEWAY_PROXY_CLIENT_TOKENS', 'LEEWAY_PROXY_HOST', 'LEEWAY_PROXY_PERSONAL_SIGN',
+  'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_TOKEN', 'LEEWAY_PROXY_TYPED_DATA', 'LEEWAY_PROXY_UPSTREAM', 'LEEWAY_RADAR', 'LEEWAY_RADAR_DEDUP_MIN',
+  'LEEWAY_RADAR_DENIAL_BURST', 'LEEWAY_RADAR_DENIAL_WINDOW_MIN', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_RADAR_EXPIRED_APPROVALS',
+  'LEEWAY_RADAR_LOOKBACK_HOURS', 'LEEWAY_RADAR_MAX_ALERTS_PER_HOUR', 'LEEWAY_RADAR_NEAR_LIMIT_COUNT', 'LEEWAY_RADAR_NEAR_LIMIT_PCT',
+  'LEEWAY_RADAR_NEW_COUNTERPARTY_MIN_USD', 'LEEWAY_RADAR_NEW_METHOD_MIN_USD', 'LEEWAY_RADAR_PAUSE_MIN', 'LEEWAY_RADAR_PAUSE_ON',
+  'LEEWAY_RADAR_PRICE_CHANGE_PCT', 'LEEWAY_RADAR_QUIET_HOURS_UTC', 'LEEWAY_RADAR_SPIKE_FACTOR', 'LEEWAY_RADAR_SPIKE_MIN_USD',
+  'LEEWAY_RADAR_UNUSUAL_HOUR_MIN_HISTORY', 'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_SESSIONS', 'LEEWAY_SESSION_DAILY_CAP_USD',
+  'LEEWAY_SESSION_HTTP_LOOPBACK', 'LEEWAY_SESSION_MAX_HOURS', 'LEEWAY_SESSION_TEMPLATES', 'LEEWAY_SP_ACCOUNT', 'LEEWAY_SP_ALLOW_EOA',
+  'LEEWAY_SP_CHAIN', 'LEEWAY_SP_DAYS', 'LEEWAY_SP_FALLBACK', 'LEEWAY_SP_FILE', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_PERMIT_URL',
+  'LEEWAY_SP_RENEW_HOURS', 'LEEWAY_SP_RPC', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_TOKEN', 'LEEWAY_STRICT_CONTRACT_CALLS',
+  'LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_TELEGRAM_SESSION_HOURS', 'LEEWAY_TELEGRAM_SESSION_USD', 'LEEWAY_TOOLS',
+  'LEEWAY_VERIFIED_DIR', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_QUORUM_DENY_VETO',
+  // approval channels and decision links (notify.js, decisions.js, outbound.js): env-only (CHANNEL_ENV_ONLY), the link lifetime only lowers
+  'LEEWAY_SLACK_WEBHOOK_URL', 'LEEWAY_SLACK_BOT_TOKEN', 'LEEWAY_SLACK_CHANNEL', 'LEEWAY_SLACK_API_URL', 'LEEWAY_DISCORD_WEBHOOK_URL',
+  'LEEWAY_SMTP_HOST', 'LEEWAY_SMTP_PORT', 'LEEWAY_SMTP_SECURITY', 'LEEWAY_SMTP_USER', 'LEEWAY_SMTP_PASS', 'LEEWAY_EMAIL_FROM', 'LEEWAY_EMAIL_TO',
+  'LEEWAY_DECISION_BASE_URL', 'LEEWAY_DECISION_SECRET_FILE', 'LEEWAY_DECISION_PORT', 'LEEWAY_DECISION_HOST', 'LEEWAY_DECISION_LINK_TTL_MIN',
+  'LEEWAY_WEBHOOK_ALLOW_LOOPBACK', 'LEEWAY_AGENT_UID',
+  // pluggable signers (signers/config.js SIGNER_ENV_KEYS): env-only, except LEEWAY_SIGNER safe-allowance -> safe-propose
+  'LEEWAY_SIGNER', 'LEEWAY_PRIVY_APP_ID', 'LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_WALLET_ID', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_PRIVY_API_URL',
+  'LEEWAY_PRIVY_BROADCAST', 'LEEWAY_TURNKEY_ORGANIZATION_ID', 'LEEWAY_TURNKEY_API_PUBLIC_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_TURNKEY_SIGN_WITH',
+  'LEEWAY_TURNKEY_API_URL', 'LEEWAY_SAFE_ADDRESS', 'LEEWAY_SAFE_CHAIN', 'LEEWAY_SAFE_ALLOWANCE_MODULE', 'LEEWAY_SAFE_TX_SERVICE_URL', 'LEEWAY_SAFE_API_KEY',
+  'LEEWAY_SAFE_KEY_SIGNER',
 ]);
 // Levenshtein distance, for "did you mean" on an unknown key
 function distance(a, b) {
@@ -154,6 +296,16 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
   for (const g of KEY_GROUPS) if (g.some((k) => isSet(env, k))) for (const k of g) if (k in values) { grouped.add(k); st.overridden.push(k); }
   for (const k of keys) {
     if (grouped.has(k)) continue;
+    if (k === 'LEEWAY_SIGNER') {
+      // env-only, trusted file or not, except one tightening move: a Safe spending through its AllowanceModule becomes a
+      // Safe whose owners sign every spend (proposals). Anything else would change whose key or wallet signs.
+      const fv = String(values[k]).trim().toLowerCase(), ev = String(env[k] ?? '').trim().toLowerCase();
+      if (fv === 'safe-propose' && ev === 'safe-allowance') set(k, 'safe-propose', 'tightened');
+      else if (fv === ev) st.overridden.push(k);
+      else ignore(k, 'the signer is env-only: a config file can only move LEEWAY_SIGNER from safe-allowance to safe-propose (the Safe owners then sign every spend)');
+      continue;
+    }
+    if (ENV_ONLY[k]) { ignore(k, ENV_ONLY[k]); continue; }
     const fv = String(values[k]).trim();
     const how = isSet(env, k) ? 'tightened' : 'applied';
     if (trusted) { if (isSet(env, k)) st.overridden.push(k); else set(k, fv); continue; }
@@ -170,11 +322,27 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       // a value above the default pins the default (so values derived from it stay put) and is not counted as applied
       else if (n > cur) { env[k] = String(cur); ignore(k, `above the default ${cur}: an untrusted config file cannot raise a limit`); }
       else set(k, String(cur));
+    } else if (k in NUM_HIGHER) {
+      if (!NUM_RE.test(fv)) { st.errors.push(`${k}="${values[k]}" in the config file is not a valid number`); continue; }
+      const envV = isSet(env, k) ? String(env[k]).trim() : null;
+      if (envV != null && !NUM_RE.test(envV)) { st.overridden.push(k); continue; } // an invalid env value stops the server anyway
+      const cur = envV != null ? Number(envV) : NUM_HIGHER[k];
+      const n = Number(fv);
+      if (n > cur) set(k, fv, how);
+      else { if (envV != null) st.overridden.push(k); if (n < cur) ignore(k, `below ${cur}: an untrusted config file cannot loosen a radar setting`); }
+    } else if (UNION.includes(k)) {
+      set(k, [...new Set([...items(env[k]), ...items(fv)])].join(','), how);
     } else if (k in ON_ONLY) {
       const word = fv.toLowerCase();
       if (OFF_WORDS.includes(word)) { ignore(k, 'an untrusted config file cannot turn this protection off'); continue; }
       // an unrecognised STRICT value is passed on, so contracts.js reports it and the server refuses to start
       set(k, k === 'LEEWAY_STRICT_CONTRACT_CALLS' && !['on', 'true', '1', 'yes'].includes(word) ? fv : ON_ONLY[k], how);
+    } else if (k === 'LEEWAY_SP_FALLBACK') {
+      // "approval" (uncovered USDC spends go to the owner) or "block" (refused): the file may only choose block
+      if (fv.toLowerCase() === 'block') set(k, 'block', how);
+      else ignore(k, 'an untrusted config file can only set LEEWAY_SP_FALLBACK=block');
+    } else if (SP_ENV_ONLY.includes(k)) {
+      ignore(k, 'on-chain limit settings (owner wallet, chain, RPC, signing page, period, EOA mode) come only from the client config env or a trusted config file');
     } else if (k === 'LEEWAY_EXECUTION') {
       if (OFF_WORDS.includes(fv.toLowerCase())) set(k, 'off', how);
       else ignore(k, 'an untrusted config file can only turn execution off');
@@ -200,6 +368,13 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
         for (const c of chains) if (want[c] && !empty(want[c])) out.push(formatAllowEntry({ chain: c, address, ...want[c] }));
       }
       set(k, out.join(','), how);
+    } else if (k === 'LEEWAY_QUORUM') {
+      // tighten-only: the file's rules are added to the environment's, and the higher N wins for the same rule (rules
+      // are combined with AND, so an added rule can only raise what a request needs)
+      const f = quorumRules(fv), e = quorumRules(env[k]);
+      if (f.bad.length) { st.errors.push(`LEEWAY_QUORUM rule "${f.bad[0]}" in the config file is invalid`); continue; }
+      for (const [r, n] of f.out) e.out.set(r, Math.max(n, e.out.get(r) ?? 0));
+      set(k, [...[...e.out].map(([r, n]) => r.replace('%N%', String(n))), ...e.bad].join(';'), how);
     } else if (k === 'LEEWAY_DENYLIST') {
       set(k, [...new Set([...items(env[k]), ...items(fv)])].join(','), how);
     } else if (k === 'LEEWAY_COUNTERPARTY_LIMITS') {
@@ -216,6 +391,14 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       };
       add(env[k], false); add(fv, true);
       set(k, [...[...budgets].map(([a, b]) => `${a}=${b}`), ...bad].join(','), how);
+    } else if (k in TIGHT_ENUM) {
+      const order = TIGHT_ENUM[k], word = fv.toLowerCase();
+      if (!order.includes(word)) { st.errors.push(`${k}="${values[k]}" in the config file is invalid: expected ${order.join(' or ')}`); continue; }
+      const envW = isSet(env, k) ? String(env[k]).trim().toLowerCase() : null;
+      const cur = envW != null && order.includes(envW) ? envW : envW != null ? order[0] : order[order.length - 1];
+      if (order.indexOf(word) < order.indexOf(cur)) set(k, word, how);
+      else if (envW != null) { st.overridden.push(k); if (word !== cur) ignore(k, 'an untrusted config file cannot loosen this'); }
+      else if (word !== cur) ignore(k, 'an untrusted config file cannot loosen this');
     } else if (FILL.includes(k)) {
       if (isSet(env, k)) st.overridden.push(k); else set(k, fv);
     } else ignore(k, 'only the client config env or a trusted (root-owned, POSIX) config file can set this');
@@ -224,7 +407,7 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
 }
 
 /** Reads the config file with the checks above. @returns {{exists, text, trusted, mode, errors, warnings}} */
-export function readConfigFile(file, { platform = process.platform, home = os.homedir() } = {}) {
+export function readConfigFile(file, { platform = process.platform, home = os.homedir(), what = 'config file' } = {}) {
   const r = { exists: false, text: null, trusted: false, mode: null, errors: [], warnings: [] };
   if (platform === 'win32') {
     let lst;
@@ -260,7 +443,7 @@ export function readConfigFile(file, { platform = process.platform, home = os.ho
     else if (st.size > MAX_CONFIG_BYTES) r.errors.push(`${file} is larger than 64 KB`);
     if (r.errors.length) return r;
     const dir = path.dirname(path.resolve(file));
-    if (fs.statSync(dir).mode & 0o022) { r.errors.push(`${dir}: the directory holding the config file is writable by other users: run chmod 700 on it`); return r; }
+    if (fs.statSync(dir).mode & 0o022) { r.errors.push(`${dir}: the directory holding the ${what} is writable by other users: run chmod 700 on it`); return r; }
     r.trusted = st.uid === 0 && me !== 0 && parentsTrusted(dir);
     const buf = Buffer.alloc(Math.min(st.size, MAX_CONFIG_BYTES) + 1);
     const n = fs.readSync(fd, buf, 0, buf.length, 0);

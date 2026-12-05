@@ -4,10 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { domainToASCII } from 'node:url';
 import { CHAINS } from './data.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { numEnv, configErrors, normCounterparty, counterpartyEntryError } from './config.js';
+import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
+export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
+import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank } from './policyfile.js';
+import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, sigHash, progressText, SUBJECTS } from './team.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
@@ -51,6 +54,39 @@ function onOff(name) {
   configErrors.push(`${name}="${env[name]}" is invalid: expected on or off`);
   return false;
 }
+// Multi-agent mode (agents.js): each agent has its own limits, clamped by the global ones below. agents.js registers
+// a resolver here (policy.js does not import it: agents.js reads the ledger through this module). The resolver
+// maps an agent id to { id, name, limits } or null for an id that is not an active registered agent. Without a
+// resolver (single-agent mode), an agent id matches nothing: callers pass agent null there.
+let agentResolver = null, agentRegistryOn = () => false;
+/** Called by agents.js once at load. `enabled()` says whether a registry is configured (multi-agent mode). */
+export function setAgentResolver(fn, { enabled } = {}) {
+  agentResolver = typeof fn === 'function' ? fn : null;
+  agentRegistryOn = typeof enabled === 'function' ? enabled : () => false;
+}
+const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+// The agent a grant or session is bound to. Multi-agent mode: required, and must be an active registered agent
+// (a grant for "any agent" would let one agent use what the owner meant for another). Single-agent mode: none.
+/** The agent a grant, session or intent mandate is bound to (see above); throws when the binding is not allowed. */
+export function checkGrantAgent(agent) {
+  const id = agent == null || String(agent).trim() === '' ? null : String(agent).trim().toLowerCase();
+  if (id && !AGENT_ID_RE.test(id)) throw new Error(`invalid agent id "${agent}"`);
+  if (!agentRegistryOn()) {
+    if (id) throw new Error(`no agent registry is configured (LEEWAY_AGENTS / LEEWAY_AGENTS_FILE): a grant or session cannot name agent ${id}`);
+    return null;
+  }
+  if (!id) throw new Error('multi-agent mode: a grant or session is bound to one agent: pass --agent <id>');
+  if (!resolveAgent(id)) throw new Error(`agent ${id} is not an active registered agent`);
+  return id;
+}
+/** The resolved agent for `id` (see setAgentResolver), or null. */
+export function resolveAgent(id) {
+  if (id == null || id === '') return null;
+  try { return agentResolver ? agentResolver(String(id)) ?? null : null; } catch { return null; }
+}
+const agentOf = (x) => (x?.agentId == null ? null : String(x.agentId));
+const sameAgent = (x, id) => agentOf(x) === (id == null || id === '' ? null : String(id));
+
 const dailyLimitUsd = usd('LEEWAY_DAILY_LIMIT_USD', 50);
 export const policy = {
   dailyLimitUsd,
@@ -71,7 +107,20 @@ export const policy = {
   sessionDailyCapUsd: usd('LEEWAY_SESSION_DAILY_CAP_USD', dailyLimitUsd),
   // plain-http sessions on loopback (local development only); off by default
   sessionHttpLoopback: onOff('LEEWAY_SESSION_HTTP_LOOPBACK'),
+  // intent mandates (intents.js): longest validity window and the largest total one mandate may cover
+  intentMaxHours: numEnv('LEEWAY_INTENT_MAX_HOURS', 24, { min: 0, max: 720, minExclusive: true, failClosed: 0 }),
+  intentMaxUsd: usd('LEEWAY_INTENT_MAX_USD', dailyLimitUsd),
+  // everything intent mandates cover in one UTC day, all mandates together (spent and in flight); default the daily
+  // limit. Tighten-only in the config file, like LEEWAY_SESSION_DAILY_CAP_USD.
+  intentDailyCapUsd: usd('LEEWAY_INTENT_DAILY_CAP_USD', dailyLimitUsd),
 };
+
+// Policy as code (policyfile.js): LEEWAY_POLICY_FILE, read once at start. An invalid or missing file is a
+// configuration error (the server refuses to start). It runs last in evaluate() and can only restrict.
+const policyFile = policyFileFromEnv(env);
+configErrors.push(...policyFile.errors);
+/** The policy file in force: {file, doc, errors, warnings, mode} (file null when LEEWAY_POLICY_FILE is unset). */
+export const activePolicyFile = () => policyFile;
 
 // Proof ledger: an append-only JSONL file, one spend per line, each line hash-chained to the one
 // before it, so history survives day changes and any edit is caught by verifyLedger().
@@ -115,7 +164,9 @@ function withLock(fn, lock = logFile + '.lock') {
 // write seen is that recent ("unsettled"), the bytes already ingested are compared with their running digest.
 const SETTLE_MS = 2000;
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), ended: new Set(), consumed: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+// agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
+const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
 // verifyLedger() per payment. `mark` is the highest entry this process has seen; when the file is rewritten,
 // the re-read must still contain that entry with the same hash, or the ledger went backwards (truncated or
@@ -123,6 +174,8 @@ const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: create
 let mark = null, rewoundHere = null;
 // session ids this process has seen ended: a running server never revives one, whatever the files say later
 const endedSeen = new Set();
+// intent mandate ids this process has seen ended (mandate_ended in the ledger): never active again in this process
+const mandateEndedSeen = new Set();
 function ingest(c, line) {
   c.lines++; c.lastLine = line;
   let e = null;
@@ -140,16 +193,49 @@ function ingest(c, line) {
   if (e?.kind === 'session_started' && typeof e.session === 'string') { c.valid++; c.last = e; return; }
   // a created spend grant (see createGrant): not a spend
   if (e?.kind === 'grant_created' && typeof e.grant === 'string') { c.valid++; c.last = e; return; }
-  // an owner approval decided (see recordApprovalDecision): not a spend
-  if (e?.kind === 'approval_decided' && typeof e.approval === 'string') { c.valid++; c.last = e; return; }
+  // an owner approval decided (see recordApprovalDecision): not a spend; spend radar reads its decision too
+  if (e?.kind === 'approval_decided' && typeof e.approval === 'string') { c.decided.add(e.approval); c.valid++; c.last = e; return; }
+  // team approvals (team.js): one approver's signed vote (on an approval, a grant, a session or a mandate), the quorum a
+  // request needs (written when it is created) and a disabled approver; not spends
+  if (e?.kind === 'approval_vote' && typeof e.target === 'string' && typeof e.subject === 'string') {
+    const k = `${e.subject}:${e.target}`;
+    if (!c.votes.has(k)) c.votes.set(k, []);
+    c.votes.get(k).push({ approver: String(e.approver), decision: e.decision === 'approve' ? 'approve' : 'deny', via: e.via === 'telegram' ? 'telegram' : 'key', sigHash: String(e.sigHash), hash: String(e.hash ?? '') });
+    c.valid++; c.last = e; return;
+  }
+  if (e?.kind === 'approval_quorum' && typeof e.approval === 'string') { if (!c.quorumNeed.has(e.approval)) c.quorumNeed.set(e.approval, { paramsHash: String(e.paramsHash), useBy: e.useBy == null ? null : String(e.useBy), need: Array.isArray(e.need) ? e.need : [] }); c.valid++; c.last = e; return; }
+  if (e?.kind === 'approver_disabled' && typeof e.approver === 'string') { c.approversDisabled.add(e.approver); approversDisabledSeen.add(e.approver); c.valid++; c.last = e; return; }
+  // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
+  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested') { c.valid++; c.last = e; return; }
+  // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
+  // ledger.pause.json does not lift it
+  if (e?.kind === 'radar_pause' && Number.isFinite(Date.parse(e.until))) { if (!c.pause || Date.parse(e.until) > Date.parse(c.pause.until)) c.pause = { until: new Date(Date.parse(e.until)).toISOString(), rules: Array.isArray(e.rules) ? e.rules.map(String).slice(0, 20) : [], seqs: Array.isArray(e.seqs) ? e.seqs.filter(Number.isInteger).slice(0, 50) : [], seq: e.seq }; c.valid++; c.last = e; return; }
+  // intent mandates (intents.js): approved (scope hash and validity bound here) and ended; not spends. A spend under a
+  // mandate is a normal spend entry of kind mandate_used carrying the mandate id (counted below)
+  if (e?.kind === 'mandate_created' && typeof e.mandate === 'string') { if (!c.mandateCreated.has(e.mandate)) c.mandateCreated.set(e.mandate, { scopeHash: String(e.scopeHash), validUntil: String(e.validUntil), seq: e.seq }); c.valid++; c.last = e; return; }
+  if (e?.kind === 'mandate_ended' && typeof e.mandate === 'string') { c.mandateEnded.add(e.mandate); mandateEndedSeen.add(e.mandate); c.valid++; c.last = e; return; }
+  // agent registry events (agents.js, owner CLI): not spends. A disabled agent or a revoked token stays refused
+  // whatever the registry file says later (restoring an older signed copy of it does not revive either)
+  if (e?.kind === 'agent_added' && typeof e.agentId === 'string') { c.agentsAdded++; c.valid++; c.last = e; return; }
+  if (e?.kind === 'agent_disabled' && typeof e.agentId === 'string') { c.agentsDisabled.add(e.agentId); agentsDisabledSeen.add(e.agentId); c.valid++; c.last = e; return; }
+  if (e?.kind === 'agent_token_revoked' && typeof e.tokenHash === 'string') { c.tokensRevoked.add(e.tokenHash); tokensRevokedSeen.add(e.tokenHash); c.valid++; c.last = e; return; }
   // the owner accepted a ledger that went backwards (see acknowledgeRewind): not a spend
   if (e?.kind === 'rewind_acknowledged') { c.valid++; c.last = e; return; }
+  // a Leeway Verified statement issued (see recordVerifiedIssued): not a spend; the first record of an id stands
+  if (e?.kind === 'verified_issued' && typeof e.statement === 'string') { if (!c.verifiedIssued.has(e.statement)) c.verifiedIssued.set(e.statement, { statementHash: String(e.statementHash ?? ''), seq: e.seq, expiresAt: String(e.expiresAt ?? ''), agentId: e.agentId ?? null }); c.valid++; c.last = e; return; }
+  // Safe proposals (signers/safe-propose.js, LEEWAY_SIGNER=safe-propose): proposed is not spent. A proposal is settled
+  // once, by the spend entry that carries its safeTx (the owners executed it) or by safe_settled (it failed, or another
+  // Safe transaction used its nonce)
+  if (e?.kind === 'safe_proposed' && typeof e.safeTxHash === 'string') { c.safeProposed.set(e.safeTxHash, e); c.valid++; c.last = e; return; }
+  if (e?.kind === 'safe_settled' && typeof e.safeTxHash === 'string') { c.safeSettled.add(e.safeTxHash); c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number') return;
   c.valid++; c.last = e;
+  if (typeof e.safeTx?.hash === 'string') c.safeSettled.add(e.safeTx.hash);
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
   c.byDay.get(e.day).push(e);
   if (e.grant) c.byGrant.set(e.grant, round((c.byGrant.get(e.grant) ?? 0) + e.valueUsd));
   if (e.session) { const u = c.bySession.get(e.session) ?? { usd: 0, n: 0 }; c.bySession.set(e.session, { usd: round(u.usd + e.valueUsd), n: u.n + 1 }); }
+  if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0 }; c.byMandate.set(e.mandate, { usd: round(u.usd + e.valueUsd), n: u.n + 1 }); }
 }
 function readAt(fd, pos, len) { const b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, pos); return b; }
 function sync() {
@@ -200,6 +286,7 @@ function appendEntry(body) {
   try { m = JSON.parse(fs.readFileSync(headFile, 'utf8')); } catch { /* none yet */ }
   if (!(m?.seq >= entry.seq)) { try { fs.writeFileSync(headFile, JSON.stringify({ seq: entry.seq, hash: entry.hash, at: entry.at })); } catch { /* best effort */ } }
   sync();
+  for (const fn of appendListeners) { try { fn(entry); } catch { /* a listener never breaks a write */ } }
   return entry;
 }
 const headFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.head.json');
@@ -213,19 +300,37 @@ const REWIND_FIX = {
   shorter: `the ledger was truncated or restored from an older copy after ledger.head.json recorded a later entry. Restore the newest copy of the ledger from a backup, ${REWIND_RECOVERY}`,
   different: `the ledger was rebuilt or replaced after ledger.head.json recorded its head. Restore the matching ledger from a backup, ${REWIND_RECOVERY}`,
   'no-marker': `ledger.head.json was deleted (or the ledger comes from another setup). Restore ledger.head.json together with the ledger from a backup, ${REWIND_RECOVERY}`,
-  emptied: `the ledger was emptied or deleted (and ledger.head.json with it) while state that 0.7.5 records in the ledger still exists. Restore ledger.jsonl and ledger.head.json from a backup, ${REWIND_RECOVERY}`,
+  emptied: `the ledger was emptied or deleted (and ledger.head.json with it) while state that Leeway (0.7.5 and later) records in the ledger still exists. Restore ledger.jsonl and ledger.head.json from a backup, ${REWIND_RECOVERY}`,
 };
 const rewound = (kind, detail) => ({ rewound: true, kind, detail, fix: REWIND_FIX[kind] });
 // Upgrade from 0.7.4: grants created before 0.7.5 have 3-byte ids (G + 6 hex) and no grant_created ledger entry. 0.7.5
 // creates 8-byte ids (G + 16 hex) and records every one in the ledger first. The id is part of what the owner signs.
 const LEGACY_GRANT_ID = /^G[0-9A-F]{6}$/i;
-// State that every 0.7.5 write records in the ledger first (session_started, grant_created, approval_decided): any of it
-// alongside an empty ledger means the ledger was emptied. State from before 0.7.5 (legacy ids) is counted apart.
+// Leeway Verified statements stored in the statement folder (verified.js; LEEWAY_VERIFIED_DIR is environment-only) that
+// have not expired. Each one was recorded in the ledger (verified_issued) before it was stored.
+export const statementDirOf = (e = env) => e.LEEWAY_VERIFIED_DIR || path.join(os.homedir(), '.leeway-mcp', 'verified');
+function liveStatements(t = Date.now()) {
+  let names = [];
+  try { names = fs.readdirSync(statementDirOf()).filter((n) => n.endsWith('.json') && !n.endsWith('.wallet-proof.json')); } catch { return 0; }
+  let n = 0;
+  for (const name of names) {
+    try { const s = JSON.parse(fs.readFileSync(path.join(statementDirOf(), name), 'utf8')); if (typeof s?.payload?.id === 'string' && t < Date.parse(s.payload.expires_at)) n++; } catch { /* not a statement */ }
+  }
+  return n;
+}
+// State that every write since 0.7.5 records in the ledger first (session_started, grant_created, approval_decided,
+// mandate_created, verified_issued): any of it alongside an empty ledger means the ledger was emptied. State from before
+// 0.7.5 (legacy ids) is counted apart.
 function stateNeedingEntries(t = Date.now()) {
   const live = readGrants().filter((g) => g && typeof g === 'object' && !g.revokedAt && t < Date.parse(g.expiresAt));
   const legacyGrants = live.filter((g) => LEGACY_GRANT_ID.test(String(g.id ?? ''))).length;
-  return { sessions: readSessions().length, grants: live.length - legacyGrants, legacyGrants, approvals: readDecidedApprovals(t), legacyApprovals: readDecidedApprovals(t, true) };
+  const mandates = readIntentsRaw().filter((i) => i?.status === 'approved' && !i.endedAt && t < Date.parse(i.validUntil)).length;
+  return { sessions: readSessions().length, grants: live.length - legacyGrants, legacyGrants, approvals: readDecidedApprovals(t), legacyApprovals: readDecidedApprovals(t, true), mandates, statements: liveStatements(t) };
 }
+// Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
+// no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
+// (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|radar_pause|policy_denied|approval_requested|safe_proposed|safe_settled)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -251,7 +356,11 @@ export function ledgerRewind() {
     if (s.grants) return rewound('emptied', `grants.json lists ${s.grants} unexpired grant(s) created by 0.7.5, but the ledger is empty and ${none}`);
     // every 0.7.5 approval decision is recorded in the ledger too (approval_decided): a decided approval that can still
     // be used, without any ledger entry, means the ledger was emptied (and with it the record that it was used)
-    if (s.approvals) return rewound('emptied', `approvals.json lists ${s.approvals} approved request(s) still inside their use window, but the ledger is empty and ${none}`);
+    if (s.approvals) return rewound('emptied', `approvals.json lists ${s.approvals} approved (or team-voted) request(s) still inside their use window, but the ledger is empty and ${none}`);
+    // every approved intent mandate is recorded in the ledger (mandate_created) before it can cover anything
+    if (s.mandates) return rewound('emptied', `intents.json lists ${s.mandates} approved intent mandate(s), but the ledger is empty and ${none}`);
+    // every Leeway Verified statement is recorded in the ledger (verified_issued) before it is stored
+    if (s.statements) return rewound('emptied', `the statement folder holds ${s.statements} unexpired Leeway Verified statement(s), but the ledger is empty and ${none}`);
     return { rewound: false };
   }
   if (c.lines < m.seq) return rewound('shorter', `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)`);
@@ -286,15 +395,15 @@ function initHeadMarker() {
       // nothing is created for an install that has no state directory yet (`--version`, `doctor` on a new machine)
       if (!fs.existsSync(path.dirname(headFile))) return;
       const s = stateNeedingEntries();
-      if (s.sessions || s.grants || s.approvals) return;
+      if (s.sessions || s.grants || s.approvals || s.mandates || s.statements) return;
       withLock(() => {
         if (readMark() || fs.existsSync(headFile) || readLines().length) return;
         fs.writeFileSync(headFile, JSON.stringify({ seq: 0, hash: GENESIS, at: new Date().toISOString(), init: 'first start of 0.7.5 on an empty ledger', ...(s.legacyGrants && { legacyGrants: s.legacyGrants }), ...(s.legacyApprovals && { legacyApprovals: s.legacyApprovals }) }));
       });
       return;
     }
-    if (readSessions().length) return;
-    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided' || e?.kind === 'rewind_acknowledged'; } catch { return true; } })) return;
+    if (readSessions().length || readIntentsRaw().some((i) => i?.status === 'approved')) return;
+    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided' || MARKER_ERA_KINDS.test(String(e?.kind)); } catch { return true; } })) return;
     withLock(() => {
       if (readMark() || fs.existsSync(headFile)) return;
       const v = verifyLedger();
@@ -331,9 +440,192 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
     return { seq: entry.seq, detail: rw.detail, kind: rw.kind, previous: prev, signed_via: proof?.via ?? null, file: v.file };
   });
 }
-function append({ at, valueUsd, counterparty, memo, grant, session }) {
-  return appendEntry({ at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }) });
+// `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
+// chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
+function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...cleanMeta(meta), ...agentTag(agentId) });
 }
+/** `{ agentId }` for a known agent id, else nothing (single-agent entries stay as they were). */
+export const agentTag = (id) => (id != null && id !== '' ? { agentId: String(id) } : {});
+
+/**
+ * Owner-only (agents.js CLI): records an agent registry event in the hash-chained ledger, not a spend.
+ * kind: agent_added | agent_disabled | agent_token_revoked.
+ */
+export function recordAgentEvent(kind, { agentId, tokenHash, by = 'cli', now = Date.now() } = {}) {
+  if (!['agent_added', 'agent_disabled', 'agent_token_revoked'].includes(kind)) throw new Error(`unknown agent event ${kind}`);
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind, agentId: String(agentId), ...(tokenHash && { tokenHash: String(tokenHash) }), by: String(by) });
+  });
+}
+/** Agent ids disabled and token hashes revoked, from the ledger and this process's memory; `entries` = ledger lines. */
+export function agentRevocations() {
+  const c = readLog();
+  return { disabled: new Set([...c.agentsDisabled, ...agentsDisabledSeen]), revoked: new Set([...c.tokensRevoked, ...tokensRevokedSeen]), entries: c.lines, added: c.agentsAdded, chainOk: c.chainOk };
+}
+
+// Spend radar (radar.js) metadata on ledger entries: what kind of action, where, which asset, which contract method,
+// which paid URL (as a 16-hex key: a URL can carry an API key, so the ledger never stores it). Every field is
+// optional, checked against a strict shape and dropped otherwise, so nothing free-form reaches the ledger or the
+// owner's alert messages. Entries written before 0.7.5 have none of them (radar derives tool and chain from the memo).
+const META_TOOLS = new Set(['tx', 'swap', 'x402']);
+function cleanMeta(m) {
+  if (!m || typeof m !== 'object') return {};
+  const out = {};
+  if (META_TOOLS.has(m.tool)) out.tool = m.tool;
+  if (typeof m.chain === 'string' && /^[a-z0-9-]{1,32}$/.test(m.chain)) out.chain = m.chain;
+  if (typeof m.asset === 'string' && m.asset) out.asset = /^[A-Za-z0-9._-]{1,16}$/.test(m.asset) ? m.asset : 'other';
+  if (typeof m.method === 'string' && /^0x[0-9a-f]{8}$/.test(m.method)) out.method = m.method;
+  if (typeof m.to === 'string' && /^0x[0-9a-f]{40}$/.test(m.to)) out.to = m.to;
+  if (typeof m.urlKey === 'string' && /^[0-9a-f]{16}$/.test(m.urlKey)) out.urlKey = m.urlKey;
+  return out;
+}
+/** Ledger key of a paid URL: the first 16 hex of SHA-256 over the URL without its fragment. Never the URL itself. */
+export function urlKeyOf(url) {
+  try { const u = new URL(String(url)); u.hash = ''; return createHash('sha256').update(u.href).digest('hex').slice(0, 16); } catch { return null; }
+}
+
+/**
+ * Records a decision that is not a spend: `policy_denied` (an action the policy refused at execution),
+ * or `approval_requested` (an action parked for the owner); the owner's approve / deny is `approval_decided`, written once
+ * per decision by recordApprovalDecision (never through here, so it is never rate-limited or dropped). These
+ * entries carry no valueUsd (the amount is `usd`), so they never count against a limit; they exist so that spend
+ * radar can compute approvals and denials from the verified ledger. Best effort: a failure to record never changes
+ * the decision.
+ *
+ * Bounded growth without blinding the radar: each kind has its own cap of EVENT_MAX_PER_HOUR entries per process per
+ * hour (so a flood of parked requests can never use up the room denials need, and the other way round). Above the
+ * cap, events are counted, not written: at most one entry per kind per minute is still written and carries `dropped`,
+ * the number of events of that kind not written since the last one, and a counter left over is flushed a minute later
+ * as an entry with `aggregate: true` (it stands only for the dropped events). Radar counts every entry as
+ * 1 + dropped (an aggregate as dropped alone), so denial_burst sees every denial. At most cap + 60 + 60 entries per
+ * kind per hour reach the file.
+ */
+const EVENT_KINDS = new Set(['policy_denied', 'approval_requested']);
+const EVENT_MAX_PER_HOUR = 600, EVENT_AGG_MS = 60_000;
+const eventState = new Map(); // kind -> { times, dropped, lastAgg, timer }
+const evState = (kind) => { if (!eventState.has(kind)) eventState.set(kind, { times: [], dropped: 0, lastAgg: -Infinity, timer: null }); return eventState.get(kind); };
+function appendEvent(e, st) {
+  const dropped = st.dropped;
+  if (dropped) e.dropped = dropped;
+  return withLock(() => { if (!sync().lines) importLegacy(); const entry = appendEntry(e); st.dropped -= dropped; return entry; });
+}
+/** Writes the dropped-event counters as aggregate entries (also called by a timer a minute after events were dropped). */
+export function flushDroppedEvents(now = Date.now()) {
+  const t = new Date(now).getTime();
+  for (const [kind, st] of eventState) {
+    if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+    if (!st.dropped) continue;
+    try { const at = new Date(t).toISOString(); appendEvent({ at, day: dayOf(at), kind, aggregate: true }, st); st.lastAgg = t; } catch { /* best effort */ }
+  }
+}
+export function recordEvent(kind, body = {}, now = Date.now()) {
+  if (!EVENT_KINDS.has(kind)) return null;
+  try {
+    const t = new Date(now).getTime();
+    const st = evState(kind);
+    while (st.times.length && t - st.times[0] > HOUR_MS) st.times.shift();
+    const over = st.times.length >= EVENT_MAX_PER_HOUR;
+    if (over && t - st.lastAgg < EVENT_AGG_MS) {
+      st.dropped++;
+      if (!st.timer) { st.timer = setTimeout(() => { st.timer = null; flushDroppedEvents(); }, EVENT_AGG_MS); st.timer.unref?.(); }
+      return null;
+    }
+    if (over) st.lastAgg = t; else st.times.push(t);
+    const at = new Date(t).toISOString();
+    const e = { at, day: dayOf(at), kind };
+    if (body.usd != null && Number.isFinite(Number(body.usd))) e.usd = round(Number(body.usd));
+    if (body.counterparty) e.counterparty = normCounterparty(body.counterparty) || '';
+    if (typeof body.approval === 'string' && /^[0-9A-F]{6,16}$/i.test(body.approval)) e.approval = body.approval.toUpperCase();
+    if (body.decision === 'approve' || body.decision === 'deny') e.decision = body.decision;
+    if (body.by) e.by = String(body.by).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64);
+    for (const k of ['expiresAt', 'useBy']) if (body[k] && Number.isFinite(Date.parse(body[k]))) e[k] = new Date(Date.parse(body[k])).toISOString();
+    if (Array.isArray(body.reasons)) e.reasons = body.reasons.slice(0, 3).map((r) => String(r).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160));
+    Object.assign(e, cleanMeta(body));
+    if (typeof body.agentId === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(body.agentId)) e.agentId = body.agentId;
+    return appendEvent(e, st);
+  } catch { return null; }
+}
+
+/**
+ * The ledger as one verified snapshot: the file is read once, its chain checked, and the parsed entries returned
+ * only when every line verifies (radar computes nothing from a ledger that does not). `rewind` reports a ledger that
+ * went backwards (see ledgerRewind): the chain itself still verifies, so it is shown as a warning, not a refusal.
+ * @returns {{ok: boolean, entries: object[], count: number, head: string, file: string, firstBadSeq?: number, error?: string, rewind: {rewound: boolean, detail?: string}}}
+ */
+export function ledgerSnapshot() {
+  const lines = readLines();
+  const out = [];
+  let prev = GENESIS;
+  for (let i = 0; i < lines.length; i++) {
+    let e = null;
+    try { e = JSON.parse(lines[i]); } catch { /* reported below */ }
+    const why = !e || typeof e !== 'object' ? 'line is not valid JSON'
+      : e.seq !== i + 1 ? `expected seq ${i + 1}, found ${e.seq}`
+      : e.prev !== prev ? 'prev does not match the hash of the previous entry'
+      : e.hash !== hashOf(e) ? 'hash does not match the entry'
+      : null;
+    if (why) return { ok: false, entries: [], count: lines.length, firstBadSeq: i + 1, error: why, head: prev, file: logFile, rewind: { rewound: false } };
+    prev = e.hash;
+    out.push(e);
+  }
+  let rewind = { rewound: false };
+  try { rewind = ledgerRewind(); } catch { /* best effort */ }
+  return { ok: true, entries: out, count: lines.length, head: prev, file: logFile, rewind };
+}
+
+/* ---------------- radar pause (LEEWAY_RADAR_PAUSE_ON) ---------------- */
+// A radar rule listed in LEEWAY_RADAR_PAUSE_ON fired: for LEEWAY_RADAR_PAUSE_MIN minutes every decision that would be
+// `allow` becomes `needs_approval` (micro-payments, grants and budget sessions included). Tighten-only: a pause never
+// turns a deny or needs_approval into anything else, and an owner approval still works. Kept in this process's memory
+// (a running server never forgets it, whatever the files say), as a radar_pause entry in the hash-chained ledger (every
+// process reads it; removing it breaks the chain) and in ledger.pause.json; a pause in any of them counts, so editing
+// or deleting the file can only add one, never lift one.
+const pauseFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.pause.json');
+let pauseMem = null;
+let pauseIgnoreSeq = null; // tests (_clearRadarPause): pause entries up to this seq are ignored
+let pauseFileCache = { mtimeMs: -1, size: -1, value: null };
+function filePause() {
+  try {
+    const st = fs.statSync(pauseFile);
+    if (st.mtimeMs !== pauseFileCache.mtimeMs || st.size !== pauseFileCache.size) {
+      const d = JSON.parse(fs.readFileSync(pauseFile, 'utf8'));
+      pauseFileCache = { mtimeMs: st.mtimeMs, size: st.size, value: d && Number.isFinite(Date.parse(d.until)) ? { until: new Date(Date.parse(d.until)).toISOString(), rules: Array.isArray(d.rules) ? d.rules.map(String).slice(0, 20) : [], seqs: Array.isArray(d.seqs) ? d.seqs.filter(Number.isInteger).slice(0, 50) : [] } : null };
+    }
+    return pauseFileCache.value;
+  } catch { return null; }
+}
+/** The radar pause in force at `now`, or null. */
+export function radarPause(now = Date.now()) {
+  const t = new Date(now).getTime();
+  let fromLedger = null;
+  try { const c = readLog(); fromLedger = c.pause && !(pauseIgnoreSeq != null && c.pause.seq <= pauseIgnoreSeq) ? c.pause : null; } catch { /* unreadable ledger: memory and file still count */ }
+  const live = [pauseMem, filePause(), fromLedger].filter((p) => p && t < Date.parse(p.until));
+  if (!live.length) return null;
+  live.sort((a, b) => Date.parse(b.until) - Date.parse(a.until));
+  return { until: live[0].until, rules: [...new Set(live.flatMap((p) => p.rules))], seqs: [...new Set(live.flatMap((p) => p.seqs))].slice(0, 50) };
+}
+/** Starts (or extends, never shortens) the radar pause. Called by radar.js when a rule in LEEWAY_RADAR_PAUSE_ON fires. */
+export function setRadarPause({ rules = [], minutes, seqs = [] }, now = Date.now()) {
+  const t = new Date(now).getTime();
+  if (!(minutes > 0)) return radarPause(t);
+  const until = new Date(t + minutes * 60_000).toISOString();
+  const cur = radarPause(t);
+  const next = { until: cur && Date.parse(cur.until) > Date.parse(until) ? cur.until : until, rules: [...new Set([...(cur?.rules ?? []), ...rules.map(String)])], seqs: [...new Set([...(cur?.seqs ?? []), ...seqs.filter(Number.isInteger)])].slice(-50), at: new Date(t).toISOString() };
+  pauseMem = next;
+  try { withLock(() => { if (!sync().lines) importLegacy(); appendEntry({ at: next.at, day: dayOf(next.at), kind: 'radar_pause', until: next.until, rules: next.rules, seqs: next.seqs.slice(-20) }); }); } catch { /* memory and the file still hold it */ }
+  try { fs.mkdirSync(path.dirname(pauseFile), { recursive: true }); fs.writeFileSync(pauseFile, JSON.stringify(next)); } catch { /* memory still holds it */ }
+  return radarPause(t);
+}
+/** Tests only: forget the in-memory pause and remove the pause file. */
+export function _clearRadarPause() { pauseMem = null; try { pauseIgnoreSeq = sync().lines; } catch { /* none */ } pauseFileCache = { mtimeMs: -1, size: -1, value: null }; try { fs.rmSync(pauseFile, { force: true }); } catch { /* none */ } }
+
+/* ---------------- append listeners (radar) ---------------- */
+const appendListeners = new Set();
+/** Calls `fn(entry)` after every entry this process appends. Listener errors are ignored. */
+export function onLedgerAppend(fn) { appendListeners.add(fn); return () => appendListeners.delete(fn); }
 
 /**
  * Records that owner approval `id` is being used, in the hash-chained ledger, under the ledger lock, before
@@ -342,7 +634,7 @@ function append({ at, valueUsd, counterparty, memo, grant, session }) {
  * ledger fails verification, so the entry cannot be edited out without stopping every approval.
  * @returns {string|null} null when recorded, otherwise why the approval may not be used
  */
-export function markApprovalUsed(id, paramsHash, now = Date.now()) {
+export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = null) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const v = verifyLedger();
@@ -352,21 +644,95 @@ export function markApprovalUsed(id, paramsHash, now = Date.now()) {
     if (rw.rewound) return rewindRefusal(rw);
     if (sync().consumed.has(String(id))) return `approval ${id} was already used`;
     const at = new Date(now).toISOString();
-    appendEntry({ at, day: dayOf(at), kind: 'approval_used', approval: String(id), paramsHash: String(paramsHash) });
+    appendEntry({ at, day: dayOf(at), kind: 'approval_used', approval: String(id), paramsHash: String(paramsHash), ...agentTag(agentId) });
     return null;
   });
 }
 /**
- * Records that the owner approved request `id`, in the hash-chained ledger (kind approval_decided, not a spend), before
- * the decision is stored. A ledger that has decided approvals therefore always has entries and a head marker, so
- * emptying it and removing the marker while approvals.json still lists a usable approval counts as a rewind.
+ * Records the owner's decision on request `approval` (approve or deny) in the hash-chained ledger, before the decision
+ * is stored: one `approval_decided` entry per decision, never rate-limited and not best effort (it throws when the
+ * ledger cannot be written, and then nothing is decided). It carries the union of what the rewind check (D-6:
+ * `approval`, `paramsHash`) and spend radar (`decision`, `by`, `useBy`) need. A ledger that has decided
+ * approvals therefore always has entries and a head marker, so emptying it and removing the marker while
+ * approvals.json still lists a usable approval counts as a rewind. Not a spend.
  */
-export function recordApprovalDecision(id, paramsHash, now = Date.now()) {
-  withLock(() => {
+export function recordApprovalDecision({ approval, paramsHash, decision = 'approve', by = 'owner', useBy = null, agentId = null } = {}, now = Date.now()) {
+  return withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
-    appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(id), paramsHash: String(paramsHash) });
+    const u = useBy && Number.isFinite(Date.parse(useBy)) ? new Date(Date.parse(useBy)).toISOString() : null;
+    return appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(approval), paramsHash: String(paramsHash), decision: decision === 'approve' ? 'approve' : 'deny', by: String(by ?? 'owner').replace(CTRL_RE, ' ').slice(0, 64), ...(u && { useBy: u }), ...agentTag(agentId) });
   });
+}
+const CTRL_RE = /[\u0000-\u001f]/g;
+
+/* ---------------- team approvals (team.js) ---------------- */
+/**
+ * Records one approver's signed decision in the hash-chained ledger: kind approval_vote, for an approval, a grant, a
+ * session or a mandate (`subject`), with the hash it is bound to and a hash of the signature. Written before the vote
+ * is stored, never rate-limited, and it throws when the ledger cannot be written (then nothing is decided). A vote
+ * counts only while its entry is in the ledger, and a deny recorded here stands whatever the JSON files say.
+ */
+export function recordVote({ subject, id, hash, vote, agentId = null }, now = Date.now()) {
+  if (!SUBJECTS.includes(subject)) throw new Error(`unknown vote subject ${subject}`);
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'approval_vote', subject, target: String(id), hash: String(hash), approver: String(vote.approver), decision: vote.decision === 'approve' ? 'approve' : 'deny', via: vote.via === 'telegram' ? 'telegram' : 'key', sigHash: sigHash(vote.sig), ...agentTag(agentId) });
+  });
+}
+/** The approval_vote entries the ledger holds for one subject: [{approver, decision, sigHash, hash}]. */
+export const ledgerVotes = (subject, id) => [...(sync().votes.get(`${subject}:${id}`) ?? [])];
+/**
+ * Team mode: records the quorum an approval request needs when it is created (kind approval_quorum), so editing the
+ * request's value, kind or agent in approvals.json cannot lower it, nor its use-by time be stretched before the approvers
+ * sign it. Throws when the ledger cannot be written.
+ */
+export function recordQuorumNeed({ approval, paramsHash, need, useBy = null, agentId = null }, now = Date.now()) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'approval_quorum', approval: String(approval), paramsHash: String(paramsHash), need: need.map((r) => ({ key: String(r.key), n: Number(r.n), role: r.role ?? null, ...(r.via === 'key' && { via: 'key' }) })), ...(useBy && { useBy: String(useBy) }), ...agentTag(agentId) });
+  });
+}
+/** The quorum recorded for approval `id` when it was created, or null. */
+export const ledgerQuorumNeed = (id) => sync().quorumNeed.get(String(id)) ?? null;
+/** Owner-only (approvers CLI): an approver disabled for good, in the ledger. */
+export function recordApproverEvent(kind, { approverId, by = 'cli', now = Date.now() } = {}) {
+  if (kind !== 'approver_disabled') throw new Error(`unknown approver event ${kind}`);
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind, approver: String(approverId), by: String(by) });
+  });
+}
+/** Approver ids disabled in the ledger or seen disabled by this process. */
+export const approverRevocations = () => new Set([...sync().approversDisabled, ...approversDisabledSeen]); // sync(), not readLog(): never takes the lock (called from inside it)
+setApproverRevocations(approverRevocations);
+
+// A grant or session in team mode counts only with the votes its quorum needs (team.js): signatures over the payload
+// hash and expiry, each recorded in the ledger (approval_vote). Teams create grants and sessions from the CLI only, so
+// only key-signed votes count (a Telegram attestation never does). `c` is the ledger cache (no lock is taken here).
+function teamQuorum(c, subject, id, payload, useBy, votes, ctx) {
+  const ref = { subject, id, hash: payloadHash(payload), useBy };
+  return tally(ref, votes, requirementFor(ctx), { ledger: c.votes.get(`${subject}:${id}`) ?? [], keyOnly: true });
+}
+// Team mode creation, from the CLI only: every given approver signs with their own key (`approvers`: [{id, key}], each
+// key unlocked with that approver's passphrase on a terminal; the same approver twice counts once). No Telegram press,
+// owner key or other channel creates a team grant or session. The votes must meet the quorum, and they are written to
+// the ledger before the grant or session is stored.
+function teamCreate(subject, id, payload, useBy, approvers, ctx) {
+  const ref = { subject, id, hash: payloadHash(payload), useBy };
+  const seen = new Set(), votes = [];
+  for (const a of Array.isArray(approvers) ? approvers : []) {
+    if (!a || seen.has(String(a.id))) continue;
+    if (!a.key || typeof a.key !== 'object' || a.key.asymmetricKeyType !== 'ed25519') throw new Error(`team approvals: ${subject}s are created from the CLI only, each approver signing with their own key (\`--as ${a.id}\` and that approver's passphrase)`);
+    seen.add(String(a.id));
+    votes.push(castVote({ ...ref, decision: 'approve', approver: a.id, signer: a.key }));
+  }
+  const t = tally(ref, votes, requirementFor(ctx), { keyOnly: true });
+  if (!t.met) throw new Error(`team approvals: this ${subject} needs its quorum (${progressText(t)}): sign it with \`--as <approver>\` for each approver`);
+  return { ref, votes };
 }
 // Approved requests in approvals.json still inside their use window (used or not): each one has an approval_decided
 // entry. Counted from what makes an approval usable (status approved, or a use-by time or owner proof, inside the same
@@ -381,13 +747,35 @@ function readDecidedApprovals(t, legacy = false) {
   try {
     const d = JSON.parse(fs.readFileSync(approvalsFile, 'utf8'));
     return (Array.isArray(d.items) ? d.items : []).filter((a) => a && typeof a === 'object' && LEGACY_APPROVAL_ID.test(String(a.id ?? '')) === legacy
-      && (a.status === 'approved' || a.useBy != null || a.proof != null) && t <= Date.parse(a.useBy ?? a.expiresAt)).length;
+      && (a.status === 'approved' || a.useBy != null || a.proof != null || (Array.isArray(a.votes) && a.votes.length > 0)) && t <= Date.parse(a.useBy ?? a.expiresAt)).length;
   } catch { return 0; }
 }
 /** What the agent is told while the ledger reads as rewound (approvals refused, grants and sessions off). */
-export const rewindRefusal = (rw) => `the spend ledger went backwards (${rw.detail}): no approval can be used and no grant or session covers anything until the owner restores the ledger from a backup or runs \`leeway-mcp ledger acknowledge-rewind\` in a terminal, then restarts the server`;
+export const rewindRefusal = (rw) => `the spend ledger went backwards (${rw.detail}): no approval can be used and no grant, session or intent mandate covers anything until the owner restores the ledger from a backup or runs \`leeway-mcp ledger acknowledge-rewind\` in a terminal, then restarts the server`;
+/**
+ * Leeway Verified (verified.js issueStatement): records an issued statement in the hash-chained ledger, kind
+ * verified_issued, with its id, the SHA-256 of what the owner signed, its expiry, the issuer fingerprint, the ledger
+ * head it attests and the agent it is for. Written before the statement is stored; throws when the ledger cannot be
+ * written (then nothing is stored) or when the ledger fails verification or went backwards.
+ */
+export function recordVerifiedIssued({ statement, statementHash, agentId = null, expiresAt, issuer, attestedSeq }, now = Date.now()) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const v = verifyLedger();
+    if (!v.ok) throw new Error(`the ledger fails verification (${v.error}, entry ${v.firstBadSeq}): no statement is issued`);
+    if (ledgerRewind().rewound) throw new Error('the ledger went backwards: no statement is issued until the owner checks it');
+    // the statement attests the head it was built on: an entry appended since (another process) makes it stale
+    if (attestedSeq != null && v.entries !== attestedSeq) throw new Error(`the ledger moved while the statement was being signed (entry ${v.entries}, the statement attests ${attestedSeq}): issue it again`);
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'verified_issued', statement: String(statement), statementHash: String(statementHash), expiresAt: String(expiresAt), issuer: String(issuer ?? ''), attestedSeq: Number(attestedSeq ?? 0), ...agentTag(agentId) });
+  });
+}
+/** The verified_issued record of statement `id` ({statementHash, seq, expiresAt, agentId}), or null. */
+export const ledgerVerifiedIssued = (id) => sync().verifiedIssued.get(String(id)) ?? null;
 /** True when the ledger records approval `id` as used. */
 export const approvalUsedInLedger = (id) => readLog().consumed.has(String(id));
+/** True when the ledger already records a decision (approve or deny) on approval `id`: decision links refuse a second one. */
+export const approvalDecidedInLedger = (id) => readLog().decided.has(String(id));
 
 // Today's entries from a pre-0.6 ledger.json, imported once into an empty log.
 function legacyEntries() {
@@ -408,13 +796,15 @@ function readLog() {
 // Totals for the UTC day of `now`, per counterparty, and the rolling 60-minute window ending at `now`.
 // In-flight spends (reservations made right before signing, see reserveSpend) count like ledger
 // entries, so parallel requests cannot all pass against the same remaining budget.
-function stateAt(c, now, claims = readClaims()) {
+// `agent` (an id, or undefined for everything): only that agent's entries and in-flight claims (multi-agent mode).
+function stateAt(c, now, claims = readClaims(), agent = undefined) {
   const t = new Date(now).getTime(), day = dayOf(t);
-  const pending = claims.filter((x) => typeof x.at === 'number' && x.at <= t).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '' }));
-  const today = [...(c.byDay.get(day) ?? []), ...pending.filter((e) => e.day === day)];
+  const mine = agent === undefined ? () => true : (x) => sameAgent(x, agent);
+  const pending = claims.filter((x) => typeof x.at === 'number' && x.at <= t && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }) }));
+  const today = [...(c.byDay.get(day) ?? []).filter(mine), ...pending.filter((e) => e.day === day)];
   const byCounterparty = {};
   for (const e of today) if (e.counterparty) byCounterparty[e.counterparty] = round((byCounterparty[e.counterparty] ?? 0) + e.valueUsd);
-  const hour = [...[...new Set([dayOf(t - HOUR_MS), day])].flatMap((d) => c.byDay.get(d) ?? []), ...pending]
+  const hour = [...[...new Set([dayOf(t - HOUR_MS), day])].flatMap((d) => (c.byDay.get(d) ?? []).filter(mine)), ...pending]
     .filter((e) => { const at = Date.parse(e.at); return at > t - HOUR_MS && at <= t; });
   return {
     day, today, byCounterparty,
@@ -432,16 +822,77 @@ function stateAt(c, now, claims = readClaims()) {
  * id and `coveredReasons` what it waived.
  * @returns {{decision: 'allow'|'needs_approval'|'deny', reasons: string[], remainingTodayUsd: number, counterparty: string, lastHour: {transactions: number, microPayments: number}, grantScope?: string, grant?: string, coveredReasons?: string[]}}
  */
-export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], x402 = false, x402Host = '', sessions = true, now = Date.now() }) {
+/**
+ * The policy decision, in three layers (each spend is charged to at most one permission):
+ *   1. evaluateEnv: environment limits, then a budget session or spend grant (intent mandates: claimMandate, which
+ *      runs the same layers on the mandate's decision);
+ *   2. policyLayer: the policy file (tighten only; a tightened decision loses grant / session / mandate coverage);
+ *   3. radarLayer: the spend radar pause (tighten only).
+ */
+export function evaluate(args = {}) {
+  return radarLayer(policyLayer(evaluateEnv(args), args), args);
+}
+
+/**
+ * Spend radar pause (LEEWAY_RADAR_PAUSE_ON), the last layer: what would pass now needs the owner; no grant, session,
+ * mandate or micro-allowance covers it. Never turns a deny or needs_approval into anything else.
+ */
+function radarLayer(r, { now = Date.now() } = {}) {
+  const pause = r.decision === 'allow' ? radarPause(now) : null;
+  if (!pause) return r;
+  const { grant, session, mandate, coveredReasons, ...rest } = r;
+  return { ...rest, decision: 'needs_approval', reasons: [`spend radar pause: rule ${pause.rules.join(', ')} fired (LEEWAY_RADAR_PAUSE_ON); every action needs the owner until ${pause.until.slice(0, 16).replace('T', ' ')} UTC`], radarPause: pause };
+}
+
+/**
+ * The policy file as the final, restricting layer: matching rules can turn allow into needs_approval or deny, and
+ * needs_approval into deny, never the other way. A tightened decision loses any grant or session coverage. Every
+ * decision carries the action context (`action`, so reserveSpend re-evaluates the same action) and, with a policy file,
+ * `policy_file`: its sha256, the rules that matched and (with `trace: true`) why each other rule did not.
+ * `policyDoc` overrides the file in force (tests, policy_explain, replay); null disables it.
+ */
+function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = false, now = Date.now() }) {
+  const act = normAction(action);
+  const doc = policyDoc === undefined ? policyFile.doc : policyDoc;
+  const out = { ...r, ...(Object.keys(act).length && { action: act }) };
+  if (!doc) return out;
+  const t = new Date(now).getTime();
+  const input = { ...act, counterparty: r.counterparty, parties: [...new Set(parties.map(normCounterparty))].filter(Boolean), valueUsd: Number(valueUsd) || 0, at: t };
+  const history = stateAt(readLog(), t).today.map(entryContext);
+  const res = applyRules(doc, input, { base: r.decision, history });
+  const info = { sha256: doc.sha256, matched: res.matched.map((m) => m.rule), ...(input.parties.length && { parties: input.parties }), ...(trace && { trace: res.trace }) };
+  const decision = stricter(r.decision, res.decision); // never looser than the environment policy, whatever applyRules says
+  if (rank(decision) === rank(r.decision)) return { ...out, reasons: [...r.reasons, ...res.reasons], policy_file: info };
+  // tightened: the allow reasons (micro-allowance, grant, session or mandate coverage) no longer hold; what a grant,
+  // session or mandate waived is a reason again
+  const { grant, session, mandate, coveredReasons, ...rest } = out;
+  const kept = r.decision === 'allow' ? (coveredReasons ?? []) : r.reasons;
+  return { ...rest, decision, reasons: [...kept, ...res.reasons], policy_file: info };
+}
+
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null }) {
   const c = readLog();
-  const l = stateAt(c, now);
-  const remaining = Math.max(0, policy.dailyLimitUsd - l.spentUsd);
+  const claims = readClaims();
+  const l = stateAt(c, now, claims);
   const who = normCounterparty(merchant || recipient);
   const reasons = [];
   let decision = 'allow';
   const deny = (r) => { decision = 'deny'; reasons.push(r); };
-  const ask = (r) => { if (decision !== 'deny') decision = 'needs_approval'; reasons.push(r); };
+  // kindsOut (internal, claimMandate): which kind of rule asked for a human, so an intent mandate waives only the
+  // approval-type ones (owner rule, per-transaction limit, remaining daily budget)
+  const ask = (r, kind) => { if (decision !== 'deny') decision = 'needs_approval'; reasons.push(r); if (kindsOut) kindsOut.push({ kind, reason: r }); };
   let velocity = false; // a velocity limit was hit: no budget session waives it
+
+  // Multi-agent mode: the spend counts against this agent's own budget AND the global (treasury) one. The agent's
+  // limits come already clamped by the global ones (agents.js), so they can only be stricter. An id that is not an
+  // active registered agent (unknown, disabled, token revoked, unsigned) is denied.
+  const agentId = agent == null || agent === '' ? null : String(agent);
+  const ag = agentId ? resolveAgent(agentId) : null;
+  const A = ag?.limits ?? null;
+  const la = A ? stateAt(c, now, claims, agentId) : null;
+  const agentRemaining = A ? Math.max(0, A.dailyLimitUsd - la.spentUsd) : Infinity;
+  const remaining = Math.min(Math.max(0, policy.dailyLimitUsd - l.spentUsd), agentRemaining);
+  if (agentId && !ag) deny(`agent ${agentId} is not an active registered agent (unknown, disabled or its token was revoked)`);
 
   if (!(valueUsd >= 0)) deny('value must be a non-negative number');
   if (flagged) deny('counterparty is flagged as malicious');
@@ -449,29 +900,42 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
   // whoever really receives the value (x402 pay-to, token transfer recipients, allowance spenders)
   for (const p of new Set(parties.map(normCounterparty))) if (p && p !== who && policy.denylist.includes(p)) deny(`${p} is on the denylist`);
   if (valueUsd > policy.hardCapUsd) deny(`exceeds hard cap of $${policy.hardCapUsd}`);
+  else if (A && valueUsd > A.hardCapUsd) deny(`exceeds the hard cap of agent ${agentId} ($${A.hardCapUsd})`);
   if (policy.allowlist.length && who && !policy.allowlist.includes(who) && valueUsd > policy.microAllowanceUsd) {
     deny(`${who} is not on the allowlist`);
+  } else if (A?.allowlist && who && !A.allowlist.includes(who) && valueUsd > policy.microAllowanceUsd) {
+    deny(`${who} is not on the allowlist of agent ${agentId}`);
+  }
+  // a spend that names no counterparty cannot be checked against a configured allowlist or denylist: a human decides
+  // (never allowed, micro-payments included; grants and sessions need a counterparty, and mandates never waive this)
+  if (decision !== 'deny' && !who && valueUsd > 0 && (policy.allowlist.length || policy.denylist.length || A?.allowlist)) {
+    ask(`the spend names no counterparty, so the ${policy.allowlist.length || A?.allowlist ? 'allowlist' : 'denylist'} cannot be checked: a human decides`, 'counterparty_unknown');
   }
   if (decision !== 'deny') {
     const micro = valueUsd <= policy.microAllowanceUsd;
-    const microOk = micro && l.spentUsd + valueUsd <= policy.dailyLimitUsd;
+    const microOk = micro && l.spentUsd + valueUsd <= policy.dailyLimitUsd && (!A || la.spentUsd + valueUsd <= A.dailyLimitUsd);
     // velocity: a loop of small spends surfaces to a human instead of quietly draining the budget
     // $0 actions count toward the transaction limit only (they are recorded too, see execute.js gate)
-    if (micro && valueUsd > 0 && l.lastHour.microPayments >= policy.maxMicroPerHour) { velocity = true; ask(`more than ${policy.maxMicroPerHour} micro-payments in the last hour`); }
-    if (l.lastHour.transactions >= policy.maxTxPerHour) { velocity = true; ask(`more than ${policy.maxTxPerHour} transactions in the last hour`); }
+    if (micro && valueUsd > 0 && l.lastHour.microPayments >= policy.maxMicroPerHour) { velocity = true; ask(`more than ${policy.maxMicroPerHour} micro-payments in the last hour`, 'velocity'); }
+    else if (A && micro && valueUsd > 0 && la.lastHour.microPayments >= A.maxMicroPerHour) { velocity = true; ask(`agent ${agentId}: more than ${A.maxMicroPerHour} micro-payments in the last hour`, 'velocity'); }
+    if (l.lastHour.transactions >= policy.maxTxPerHour) { velocity = true; ask(`more than ${policy.maxTxPerHour} transactions in the last hour`, 'velocity'); }
+    else if (A && la.lastHour.transactions >= A.maxTxPerHour) { velocity = true; ask(`agent ${agentId}: more than ${A.maxTxPerHour} transactions in the last hour`, 'velocity'); }
     const cap = who ? policy.counterpartyLimits[who] : undefined;
     const spentWho = l.byCounterparty[who] ?? 0;
-    if (cap != null && spentWho + valueUsd > cap) ask(`above daily budget for ${who} ($${spentWho.toFixed(2)} of $${cap})`);
+    if (cap != null && spentWho + valueUsd > cap) ask(`above daily budget for ${who} ($${spentWho.toFixed(2)} of $${cap})`, 'counterparty_budget');
     if (microOk && decision === 'allow' && !reputationUnavailable) {
       reasons.push(valueUsd === 0 ? `moves no priced value (counts toward the limit of ${policy.maxTxPerHour} transactions per hour)` : `within micro-payment allowance ($${policy.microAllowanceUsd})`);
     } else if (!microOk) {
-      if (valueUsd > policy.perTxLimitUsd) ask(`above per-transaction limit of $${policy.perTxLimitUsd}`);
-      if (valueUsd > remaining) ask(`above remaining daily budget ($${remaining.toFixed(2)} of $${policy.dailyLimitUsd})`);
-      if (decision === 'allow' && policy.requireApproval && valueUsd > policy.microAllowanceUsd) ask('owner requires approval for non-micro spends');
+      const globalRemaining = Math.max(0, policy.dailyLimitUsd - l.spentUsd);
+      if (valueUsd > policy.perTxLimitUsd) ask(`above per-transaction limit of $${policy.perTxLimitUsd}`, 'per_tx');
+      else if (A && valueUsd > A.perTxLimitUsd) ask(`above the per-transaction limit of agent ${agentId} ($${A.perTxLimitUsd})`, 'per_tx');
+      if (valueUsd > globalRemaining) ask(`above remaining daily budget ($${globalRemaining.toFixed(2)} of $${policy.dailyLimitUsd})`, 'daily');
+      if (A && valueUsd > agentRemaining) ask(`above the remaining daily budget of agent ${agentId} ($${agentRemaining.toFixed(2)} of $${A.dailyLimitUsd})`, 'daily');
+      if (decision === 'allow' && policy.requireApproval && valueUsd > policy.microAllowanceUsd) ask('owner requires approval for non-micro spends', 'owner_rule');
     }
   }
   // reputation that could not be read is unknown, not clean: a human decides, and no grant waives it
-  if (reputationUnavailable) ask('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute');
+  if (reputationUnavailable) ask('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute', 'reputation');
   if (decision === 'allow' && !reasons.length) reasons.push('within all limits');
   const scope = String(grantScope || '').toLowerCase();
   // Budget sessions cover x402 payments only: the executor passes x402Host (sessionHostOf the paid URL) from
@@ -479,11 +943,12 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
   // or unknown reputation, and must name this exact host (or a wildcard suffix of it).
   const host = typeof x402Host === 'string' ? x402Host : '';
   const isX402 = x402 === true || Boolean(host);
-  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }) };
+  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
-  // to a session. A ledger that fails its chain or went backwards stops every session.
+  // to a session. A ledger that fails its chain or went backwards stops every session. A session covers only the
+  // agent it was started for (agentId), never another one.
   if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && valueUsd > 0 && sessionLedgerOk(c)) {
-    const s = matchSession(c, host, valueUsd, now);
+    const s = matchSession(c, host, valueUsd, now, agentId);
     if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} ($${s.remainingUsd.toFixed(2)} of $${s.maxUsdTotal} left, max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, ...base };
   }
   // deny is sticky above, so needs_approval here only ever carries approval-type reasons (per-tx limit, daily
@@ -491,7 +956,8 @@ export function evaluate({ valueUsd, recipient = '', merchant = '', flagged = fa
   // An x402 payment matches a grant only when its URL's canonical key (sessionHostOf: https, no credentials, no
   // trailing dot, default port) IS the grant's host: http, another port or userinfo never borrow a host's grant.
   const x402Ok = !isX402 || (host !== '' && host === who);
-  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && x402Ok && who && valueUsd > 0 ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now) : null;
+  // a grant covers only the agent it was made for (agentId), never another one
+  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
   // a session or grant names this merchant but does not cover the payment: say why, so the agent does not just retry
   if (decision === 'needs_approval' && who && valueUsd > 0) {
@@ -529,15 +995,26 @@ function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, repu
  * Append a spend to the proof ledger. `counterparty` is the merchant or recipient the policy evaluated.
  * A spend under a grant passes the `claim` id claimGrant() returned: the entry is appended and the claim
  * released under the same ledger lock, so the grant's room is never counted twice or not at all.
+ * `funding` (0.8 on-chain limits only) records what was pulled under which spend permission.
  */
-export function record({ valueUsd, counterparty = '', memo, grant, session, claim, now = Date.now() }) {
+export function record({ valueUsd, counterparty = '', memo, grant, session, mandate, claim, funding, policy: decision, meta, agent = null, now = Date.now() }) {
+  // the action context and, with a policy file, the rules that matched (and the file's hash): replay and per-rule
+  // daily budgets read them back
+  const act = normAction(decision?.action);
+  const pf = decision?.policy_file;
+  const tags = { ...(Object.keys(act).length && { action: act }), ...(pf && { rules: { sha256: String(pf.sha256).slice(0, 16), matched: [...(pf.matched ?? [])].map(String) } }) };
   const at = new Date(now).toISOString();
+  // a spend is charged to at most one owner permission: a grant, a session or an intent mandate, never two
+  if ([grant, session, mandate].filter(Boolean).length > 1) throw new Error('a spend is charged to one grant, session or mandate, not several');
   return withLock(() => {
     if (!sync().lines) importLegacy();
-    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session });
+    // the agent that spent: given by the executor, or the one its reservation (claim) was made for
+    const agentId = agent ?? (claim ? readClaims().find((x) => x.id === claim)?.agent : null) ?? null;
+    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId });
     if (claim) dropClaim((x) => x.id === claim);
     else if (grant) dropClaim((x) => x.grant === grant && x.pid === process.pid);
     else if (session) dropClaim((x) => x.session === session && x.pid === process.pid);
+    else if (mandate) dropClaim((x) => x.mandate === mandate && x.pid === process.pid);
     return entry;
   });
 }
@@ -564,27 +1041,93 @@ export function verifyLedger() {
 }
 
 /** Spend today (UTC day), per-day totals for the last `days` days (max 30), current hour counts and the active policy. */
-export function report({ days = 1, now = Date.now() } = {}) {
+// `agent` (multi-agent mode, an active registered agent id): that agent's own spend, limits, grants and sessions,
+// plus the treasury (global) totals it also counts against. Other agents' entries are not shown.
+export function report({ days = 1, now = Date.now(), agent } = {}) {
   const c = readLog();
-  const l = stateAt(c, now);
+  const claims = readClaims();
+  const A = agent === undefined ? null : resolveAgent(agent)?.limits ?? null;
+  if (agent !== undefined && !A) throw new Error(`agent ${agent} is not an active registered agent`);
+  const g = stateAt(c, now, claims);
+  const l = A ? stateAt(c, now, claims, agent) : g;
+  const lim = A ?? policy;
+  const mine = A ? (e) => sameAgent(e, agent) : () => true;
   const n = Math.min(30, Math.max(1, Math.floor(days) || 1));
   const history = Array.from({ length: n }, (_, i) => {
     const day = dayOf(new Date(now).getTime() - i * 24 * HOUR_MS);
-    const es = c.byDay.get(day) ?? [];
+    const es = (c.byDay.get(day) ?? []).filter(mine);
     return { day, spentUsd: round(es.reduce((a, e) => a + e.valueUsd, 0)), transactions: es.length };
   });
   const counterparties = Object.fromEntries(Object.entries(l.byCounterparty).map(([k, v]) => [k, { spentUsd: v, ...(policy.counterpartyLimits[k] != null && { limitUsd: policy.counterpartyLimits[k] }) }]));
+  const treasuryLeft = Math.max(0, policy.dailyLimitUsd - g.spentUsd);
   return {
-    day: l.day, spentUsd: l.spentUsd, remainingUsd: Math.max(0, policy.dailyLimitUsd - l.spentUsd),
-    entries: l.today.map(({ seq, at, valueUsd, counterparty, memo, grant, session }) => ({ seq, at, valueUsd, counterparty, memo, grant, ...(session && { session }) })),
+    ...(A && { agent: String(agent) }),
+    day: l.day, spentUsd: l.spentUsd, remainingUsd: A ? Math.min(Math.max(0, lim.dailyLimitUsd - l.spentUsd), treasuryLeft) : treasuryLeft,
+    entries: l.today.map(({ seq, at, valueUsd, counterparty, memo, grant, session, mandate, rules, safeTx }) => ({ seq, at, valueUsd, counterparty, memo, grant, ...(session && { session }), ...(mandate && { mandate }), ...(rules?.matched?.length && { rules: rules.matched }), ...(safeTx?.hash && { safe_tx: safeTx.hash }) })),
     counterparties,
-    lastHour: { ...l.lastHour, maxTransactions: policy.maxTxPerHour, maxMicroPayments: policy.maxMicroPerHour },
+    lastHour: { ...l.lastHour, maxTransactions: lim.maxTxPerHour, maxMicroPayments: lim.maxMicroPerHour },
     history,
+    ...(A && { treasury: { spentUsd: g.spentUsd, dailyLimitUsd: policy.dailyLimitUsd, remainingUsd: treasuryLeft, lastHour: { ...g.lastHour, maxTransactions: policy.maxTxPerHour, maxMicroPayments: policy.maxMicroPerHour } } }),
     ledger: { file: logFile, entries: c.valid, head: c.last?.hash ?? GENESIS },
-    grants: listGrants({ now }).filter((g) => g.status === 'active'),
-    sessions: listSessions({ now }).filter((x) => x.status === 'active').map(({ id, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, template }) => ({ id, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, ...(template && { template }) })),
-    policy,
+    grants: listGrants({ now, ...(A && { agent }) }).filter((x) => x.status === 'active'),
+    sessions: listSessions({ now, ...(A && { agent }) }).filter((x) => x.status === 'active').map(({ id, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, template }) => ({ id, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, ...(template && { template }) })),
+    policy: A ? { ...policy, agentLimits: A } : policy,
   };
+}
+
+/**
+ * my_budget: what the calling agent may still spend. Single-agent mode (agent null): the global limits. Multi-agent
+ * mode: the agent's own limits (already clamped by the global ones) and what it spent, plus the treasury (global)
+ * budget it also counts against; effectiveRemainingUsd is the smaller of the two.
+ */
+export function agentBudget(agent = null, now = Date.now()) {
+  const c = readLog(), claims = readClaims();
+  const g = stateAt(c, now, claims);
+  const ag = agent == null ? null : resolveAgent(agent);
+  if (agent != null && !ag) throw new Error(`agent ${agent} is not an active registered agent`);
+  const A = ag?.limits ?? null;
+  const a = A ? stateAt(c, now, claims, agent) : g;
+  const lim = A ?? policy;
+  const treasuryLeft = round(Math.max(0, policy.dailyLimitUsd - g.spentUsd));
+  const ownLeft = round(Math.max(0, lim.dailyLimitUsd - a.spentUsd));
+  return {
+    agent: ag ? { id: ag.id, name: ag.name } : null,
+    day: g.day,
+    spentTodayUsd: a.spentUsd,
+    dailyLimitUsd: lim.dailyLimitUsd,
+    remainingTodayUsd: ownLeft,
+    perTxLimitUsd: lim.perTxLimitUsd,
+    hardCapUsd: lim.hardCapUsd,
+    microAllowanceUsd: policy.microAllowanceUsd,
+    lastHour: { transactions: a.lastHour.transactions, maxTransactions: lim.maxTxPerHour, microPayments: a.lastHour.microPayments, maxMicroPayments: lim.maxMicroPerHour },
+    ...(A && { allowlist: A.allowlist ?? (policy.allowlist.length ? policy.allowlist : null), chains: A.chains }),
+    treasury: { spentTodayUsd: g.spentUsd, dailyLimitUsd: policy.dailyLimitUsd, remainingTodayUsd: treasuryLeft },
+    effectiveRemainingUsd: Math.min(ownLeft, treasuryLeft),
+    requireApproval: policy.requireApproval,
+  };
+}
+
+/**
+ * Owner dashboard: per-agent spend today and over the last `days` UTC days, transaction counts and the last
+ * `last` ledger actions of each agent (newest first). Entries without an agent are grouped under null.
+ * @returns {Map<string|null, {todayUsd: number, periodUsd: number, todayTx: number, periodTx: number, last: object[]}>}
+ */
+export function agentActivity({ days = 7, last = 5, now = Date.now() } = {}) {
+  const c = readLog();
+  const t = new Date(now).getTime(), today = dayOf(t);
+  const out = new Map();
+  const slot = (id) => { if (!out.has(id)) out.set(id, { todayUsd: 0, periodUsd: 0, todayTx: 0, periodTx: 0, last: [] }); return out.get(id); };
+  for (let i = days - 1; i >= 0; i--) {
+    const day = dayOf(t - i * 24 * HOUR_MS);
+    for (const e of c.byDay.get(day) ?? []) {
+      const s = slot(agentOf(e));
+      s.periodUsd = round(s.periodUsd + e.valueUsd); s.periodTx++;
+      if (day === today) { s.todayUsd = round(s.todayUsd + e.valueUsd); s.todayTx++; }
+      s.last.push({ seq: e.seq, at: e.at, valueUsd: e.valueUsd, counterparty: e.counterparty, memo: e.memo, ...(e.grant && { grant: e.grant }), ...(e.session && { session: e.session }) });
+    }
+  }
+  for (const s of out.values()) s.last = s.last.slice(-last).reverse();
+  return out;
 }
 
 /* ---------------- spend grants ---------------- */
@@ -632,9 +1175,12 @@ function dropClaim(pred) {
 }
 
 // What the owner signs when creating a grant (owner key mode): every field that decides what it covers.
-const grantPayload = (g) => ({ t: 'leeway-grant', v: 1, id: g.id, counterparty: g.counterparty, maxUsdTotal: g.maxUsdTotal, maxUsdPerTx: g.maxUsdPerTx ?? null, expiresAt: g.expiresAt, createdAt: g.createdAt });
+// The agent a grant is bound to (multi-agent mode) is signed too, only when set, so grants made before keep verifying.
+const grantPayload = (g) => ({ t: 'leeway-grant', v: 1, id: g.id, counterparty: g.counterparty, maxUsdTotal: g.maxUsdTotal, maxUsdPerTx: g.maxUsdPerTx ?? null, expiresAt: g.expiresAt, createdAt: g.createdAt, ...(g.agentId != null && { agentId: g.agentId }) });
 // with an owner key, a grant without a valid owner signature or Telegram attestation covers nothing
-const unsigned = (g) => ownerKeyConfigured() && !verifyProof(grantPayload(g), g.proof);
+// team mode (team.js): the owner signature is replaced by the quorum of approver votes, recorded in the ledger
+const grantCtx = (g) => ({ kind: 'grant', valueUsd: g.maxUsdTotal, agentId: g.agentId ?? null });
+const unsigned = (g, c = readLog()) => (teamEnabled() ? !teamQuorum(c, 'grant', g.id, grantPayload(g), g.expiresAt, g.quorum, grantCtx(g)).met : ownerKeyConfigured() && !verifyProof(grantPayload(g), g.proof));
 
 function grantView(g, c, now, claims = readClaims()) {
   const t = new Date(now).getTime();
@@ -642,17 +1188,17 @@ function grantView(g, c, now, claims = readClaims()) {
   const remainingUsd = Math.max(0, round(g.maxUsdTotal - spentUsd - claims.filter((x) => x.grant === g.id).reduce((a, x) => a + x.usd, 0)));
   const scope = scopeOf(g.counterparty);
   // !(t < expiry): an unparseable or missing expiry counts as expired, never as forever
-  const status = g.revokedAt ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g) ? 'unsigned' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
-  const { proof, ...rest } = g;
-  return { ...rest, maxUsdPerTx: g.maxUsdPerTx ?? null, scope, spentUsd, remainingUsd, status, ...(proof && { signed_via: proof.via }) };
+  const status = g.revokedAt ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g, c) ? 'unsigned' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
+  const { proof, quorum, ...rest } = g;
+  return { ...rest, maxUsdPerTx: g.maxUsdPerTx ?? null, scope, spentUsd, remainingUsd, status, ...(proof && { signed_via: proof.via }), ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }) };
 }
-function matchGrant(c, key, valueUsd, now) {
+function matchGrant(c, key, valueUsd, now, agentId = null) {
   if (!key || UNSCOPED.has(key)) return null; // a swap evaluated without its scope is never covered by a grant
   // a ledger that went backwards no longer holds what was spent under a grant: no grant covers anything
   if (rewoundHere || ledgerRewind().rewound) return null;
   const claims = readClaims();
   return readGrants().map((g) => grantView(g, c, now, claims))
-    .filter((g) => g.status === 'active' && g.counterparty === key && g.remainingUsd >= valueUsd && (g.maxUsdPerTx == null || valueUsd <= g.maxUsdPerTx))
+    .filter((g) => g.status === 'active' && g.counterparty === key && sameAgent(g, agentId) && g.remainingUsd >= valueUsd && (g.maxUsdPerTx == null || valueUsd <= g.maxUsdPerTx))
     .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))[0] ?? null;
 }
 
@@ -661,16 +1207,16 @@ function matchGrant(c, key, valueUsd, now) {
  * happen under the cross-process ledger lock, against the ledger and every process's open claims.
  * @returns {string|false} a claim id to pass to record() (or releaseClaim()), or false if the grant no longer covers it
  */
-export function claimGrant(id, valueUsd, now = Date.now()) {
+export function claimGrant(id, valueUsd, now = Date.now(), agentId = null) {
   const g = readGrants().find((x) => x.id === id);
-  if (!g || !(valueUsd > 0)) return false;
+  if (!g || !(valueUsd > 0) || !sameAgent(g, agentId)) return false; // another agent's grant is never claimed
   if (!(Date.now() < Date.parse(g.expiresAt))) return false; // the real clock, whatever `now` says
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const claims = readClaims();
     const v = grantView(g, sync(), now, claims);
     if (v.status !== 'active' || v.remainingUsd < valueUsd || (v.maxUsdPerTx != null && valueUsd > v.maxUsdPerTx)) return false;
-    const claim = { id: 'C' + randomBytes(6).toString('hex'), grant: id, usd: Number(valueUsd), who: g.counterparty, at: Date.now(), pid: process.pid, until: Date.now() + CLAIM_MS };
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), grant: id, ...(agentId != null && { agent: String(agentId) }), usd: Number(valueUsd), who: g.counterparty, at: Date.now(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
     return claim.id;
   });
@@ -687,15 +1233,16 @@ export function claimGrant(id, valueUsd, now = Date.now()) {
 export function reserveSpend(prior, valueUsd, now = Date.now()) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
-    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', now };
+    // multi-agent mode: re-evaluated for the same agent (its own budget, velocity and grants), never without one
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', agent: prior?.agent ?? null, now };
     // a session is used only if `prior` was covered by one, and only while the ledger's chain holds and it did
     // not go backwards (checked incrementally in evaluate, see sessionLedgerOk): editing or deleting session
     // spends or a session_ended entry stops every session instead of freeing budget
     // an x402 spend is re-evaluated as one (its canonical host decides whether a grant may cover it)
-    const p = evaluate({ ...args, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', sessions: Boolean(prior?.session) });
+    const p = evaluate({ ...args, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', sessions: Boolean(prior?.session), action: prior?.action });
     if (p.decision !== 'allow') return { policy: p };
     const claims = readClaims();
-    const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), usd: Number(valueUsd), who: p.counterparty, at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), ...(p.agent && { agent: p.agent }), usd: Number(valueUsd), who: p.counterparty, ...(p.action && { action: p.action }), at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
     return { claim: claim.id, ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), policy: p };
   });
@@ -711,7 +1258,7 @@ export function releaseClaim(claim) {
  * Owner-only: create a grant. Never exposed as an MCP tool.
  * Limits: hours <= LEEWAY_GRANT_MAX_HOURS, maxUsdTotal <= LEEWAY_GRANT_MAX_USD (and the hard cap).
  */
-export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, createdVia = 'owner', signer = null, now = Date.now() }) {
+export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, agent = null, createdVia = 'owner', signer = null, approvers = null, now = Date.now() }) {
   const who = normCounterparty(counterparty);
   const total = Number(maxUsdTotal), perTx = maxUsdPerTx == null ? null : Number(maxUsdPerTx), h = Number(hours);
   const maxUsd = Math.min(policy.grantMaxUsd, policy.hardCapUsd);
@@ -725,17 +1272,23 @@ export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, cre
   if (perTx != null && !(perTx > 0 && perTx <= total)) throw new Error('per-transaction cap must be positive and at most the grant amount');
   if (!(h > 0)) throw new Error('grant duration must be a positive number of hours');
   if (h > policy.grantMaxHours) throw new Error(`grant duration ${h}h is above LEEWAY_GRANT_MAX_HOURS (${policy.grantMaxHours}h)`);
+  const agentId = checkGrantAgent(agent);
   const t = new Date(now).getTime();
-  const g = { id: 'G' + randomBytes(8).toString('hex').toUpperCase(), counterparty: who, maxUsdTotal: round(total), ...(perTx != null && { maxUsdPerTx: round(perTx) }), expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia) };
-  const proof = proofFor(signer, grantPayload(g));
-  if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: grants must be signed with it (run `leeway-mcp grant ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
-  if (proof) g.proof = proof;
+  const g = { id: 'G' + randomBytes(8).toString('hex').toUpperCase(), counterparty: who, maxUsdTotal: round(total), ...(perTx != null && { maxUsdPerTx: round(perTx) }), expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia), ...(agentId && { agentId }) };
+  const team = teamEnabled() ? teamCreate('grant', g.id, grantPayload(g), g.expiresAt, approvers, grantCtx(g)) : null;
+  if (team) g.quorum = team.votes;
+  else {
+    const proof = proofFor(signer, grantPayload(g));
+    if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: grants must be signed with it (run `leeway-mcp grant ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+    if (proof) g.proof = proof;
+  }
+  if (team) for (const v of team.votes) recordVote({ subject: 'grant', id: g.id, hash: team.ref.hash, vote: v, agentId: g.agentId ?? null }, t);
   // recorded in the ledger first (kind grant_created, not a spend), like a session start: a ledger with live grants
   // always has entries and a head marker, so emptying it and removing the marker is seen as a rewind (ledgerRewind)
   withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(t).toISOString();
-    appendEntry({ at, day: dayOf(at), kind: 'grant_created', grant: g.id });
+    appendEntry({ at, day: dayOf(at), kind: 'grant_created', grant: g.id, ...agentTag(g.agentId) });
   });
   withLock(() => writeGrants([...readGrants().filter((x) => t - Date.parse(x.expiresAt) < 7 * 24 * HOUR_MS), g]), grantsFile + '.lock');
   return grantView(g, readLog(), now);
@@ -759,9 +1312,9 @@ export function revokeGrant(id, by = 'owner', now = Date.now()) {
  * Active grants, plus those that expired, ran out or were revoked in the last `sinceHours` hours, and
  * pre-0.7.1 unscoped swap grants until they expire. Newest first. `scope` says what each grant covers.
  */
-export function listGrants({ now = Date.now(), sinceHours = 24 } = {}) {
+export function listGrants({ now = Date.now(), sinceHours = 24, agent } = {}) {
   const c = readLog(), t = new Date(now).getTime(), claims = readClaims();
-  return readGrants().map((g) => grantView(g, c, now, claims))
+  return readGrants().filter((g) => agent === undefined || sameAgent(g, agent)).map((g) => grantView(g, c, now, claims))
     .filter((g) => g.status === 'active' || g.status === 'unscoped' || !(t - Math.min(t, Date.parse(g.revokedAt ?? g.expiresAt)) >= sinceHours * HOUR_MS))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
@@ -776,44 +1329,8 @@ export function listGrants({ now = Date.now(), sinceHours = 24 } = {}) {
 // ledger entries carrying the session id, in-flight payments are reserved under the ledger lock (claims), and
 // ending a session is written to the hash-chained ledger as well.
 const sessionsFile = env.LEEWAY_SESSIONS || path.join(path.dirname(logFile), 'sessions.json');
-const HOST_RE = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
-const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 const LOOPBACK = (h) => h === 'localhost' || /^127(\.\d{1,3}){3}$/.test(h);
-// Public Suffix List (ICANN + private sections), vendored and pinned: src/public_suffix_list.dat, refreshed
-// only by scripts/update-psl.mjs. A wildcard on a public suffix, or on a name above one (amazonaws.com sits above
-// s3.amazonaws.com), would cover hosts that belong to strangers. Missing or unreadable list: no wildcard at all.
-const PSL_LOCAL = ['modal.run', 'gradio.live', 'loca.lt', 'localtunnel.me', 'serveo.net', 'pinggy.link', 'lhr.life', 'glitch.me'];
-const PSL = (() => {
-  const out = { version: null, count: 0, local: 0, private: false, rules: new Set(), wild: new Set(), except: new Set(), above: new Set() };
-  try {
-    const text = fs.readFileSync(new URL('./public_suffix_list.dat', import.meta.url), 'utf8');
-    for (const raw of text.split('\n')) {
-      const l = raw.trim();
-      if (l === '// ===BEGIN PRIVATE DOMAINS===') out.private = true;
-      if (!l || l.startsWith('//')) continue;
-      const ex = l.startsWith('!'), wc = l.startsWith('*.');
-      const ascii = domainToASCII(l.replace(/^!|^\*\./, ''));
-      if (!ascii) continue;
-      out.count++;
-      if (ex) { out.except.add(ascii); continue; }
-      (wc ? out.wild : out.rules).add(ascii);
-      const labels = ascii.split('.'); // every name above a suffix (and a wildcard rule's own parent)
-      for (let k = wc ? 0 : 1; k < labels.length; k++) out.above.add(labels.slice(k).join('.'));
-    }
-    out.version = /^\/\/ VERSION: (\S+)/m.exec(text)?.[1] ?? null;
-    // Local supplement: shared hosts that hand out subdomains to anyone but are not on the upstream list (checked
-    // against the 2026-12-03 list). Treated like private-section rules; only ever refuses more wildcards.
-    for (const s of PSL_LOCAL) {
-      out.rules.add(s); out.local++;
-      const labels = s.split('.');
-      for (let k = 1; k < labels.length; k++) out.above.add(labels.slice(k).join('.'));
-    }
-  } catch { /* fail closed below */ }
-  return out;
-})();
-const isPublicSuffix = (h) => !PSL.except.has(h) && (!h.includes('.') || PSL.rules.has(h) || PSL.wild.has(h.slice(h.indexOf('.') + 1)));
-/** Version and size of the vendored Public Suffix List. */
-export const publicSuffixList = () => ({ version: PSL.version, rules: PSL.count, private: PSL.private, local: PSL.local });
+// HOST_RE, the Public Suffix List and merchant patterns live in hosts.js (shared with the policy file)
 const SESSION_MAX_MERCHANTS = 20;
 const SESSION_MAX_PAYMENTS = 100000;
 
@@ -832,43 +1349,6 @@ export function sessionHostOf(url) {
   return u.port ? `${h}:${u.port}` : h;
 }
 
-/**
- * Owner input -> canonical merchant pattern: "api.example.com", "api.example.com:8443" (that port only) or
- * "*.api.example.com" (any subdomain of api.example.com, default port only, not api.example.com itself).
- * IDNs are stored as punycode. Throws on anything else: paths, credentials, trailing dots, inner or bare
- * wildcards, wildcards on IP addresses, on a single label or on a shared hosting suffix.
- */
-export function normSessionMerchant(raw) {
-  let s = String(raw ?? '').trim();
-  const bad = (why) => { throw new Error(`invalid session merchant "${raw}": ${why}`); };
-  if (!s) bad('empty');
-  const wild = s.startsWith('*.');
-  if (wild) s = s.slice(2);
-  if (s.includes('*')) bad('a wildcard is only allowed as a leading "*." label');
-  if (/[\s/\\@?#%]/.test(s) || /^[a-z][a-z0-9+.-]*:\/\//i.test(s)) bad('give a host name only (no scheme, path, credentials or spaces)');
-  if (/\.(:\d+)?$/.test(s)) bad('remove the trailing dot');
-  let u;
-  try { u = new URL(`https://${s}`); } catch { bad('not a valid host name'); }
-  const h = u.hostname;
-  if (!HOST_RE.test(h)) bad('not a valid host name (IPv6 literals are not supported)');
-  if (wild) {
-    if (u.port || /:\d+$/.test(s)) bad('a wildcard pattern cannot name a port');
-    if (IPV4_RE.test(h)) bad('a wildcard cannot cover an IP address');
-    if (h.split('.').length < 2 || /^\d+$/.test(h.split('.').at(-1))) bad('a wildcard needs at least two labels after "*."');
-    if (!PSL.version || !PSL.private) bad('the public suffix list could not be loaded, so no wildcard is allowed');
-    if (isPublicSuffix(h) || PSL.above.has(h)) bad(`${h} is or sits above a public suffix (Public Suffix List): anyone can get a subdomain there`);
-    return `*.${h}`;
-  }
-  return u.port ? `${h}:${u.port}` : h;
-}
-
-/** True when merchant pattern `p` (normSessionMerchant) covers exact key `key` (sessionHostOf). */
-export const sessionMerchantMatches = (p, key) => {
-  if (typeof p !== 'string' || typeof key !== 'string' || !key) return false;
-  if (!p.startsWith('*.')) return p === key;
-  const suffix = p.slice(1); // ".api.example.com"
-  return !key.includes(':') && key.length > suffix.length && key.endsWith(suffix);
-};
 
 // Built-in templates the owner can start by name; LEEWAY_SESSION_TEMPLATES adds or overrides them:
 // "name=budget/perPayment/hours[/maxPayments][@merchant|merchant...]", comma-separated. An invalid entry is a
@@ -905,7 +1385,8 @@ function writeSessions(sessions) {
   fs.renameSync(tmp, sessionsFile);
 }
 // What the owner signs when starting a session (owner key mode): every field that decides what it covers.
-const sessionPayload = (s) => ({ t: 'leeway-session', v: 1, id: s.id, scope: 'x402', merchants: s.merchants, maxUsdTotal: s.maxUsdTotal, maxUsdPerPayment: s.maxUsdPerPayment, maxPayments: s.maxPayments ?? null, expiresAt: s.expiresAt, createdAt: s.createdAt });
+const sessionPayload = (s) => ({ t: 'leeway-session', v: 1, id: s.id, scope: 'x402', merchants: s.merchants, maxUsdTotal: s.maxUsdTotal, maxUsdPerPayment: s.maxUsdPerPayment, maxPayments: s.maxPayments ?? null, expiresAt: s.expiresAt, createdAt: s.createdAt, ...(s.agentId != null && { agentId: s.agentId }) });
+const sessionCtx = (s) => ({ kind: 'session', valueUsd: s.maxUsdTotal, agentId: s.agentId ?? null });
 // a stored session that is not well formed covers nothing (a hand-edited file, a future format)
 const wellFormed = (s) => /^S[0-9A-F]{16}$/.test(s.id) && Date.parse(s.expiresAt) - Date.parse(s.createdAt) <= policy.sessionMaxHours * HOUR_MS + 1000 && Array.isArray(s.merchants) && s.merchants.length > 0 && s.merchants.length <= SESSION_MAX_MERCHANTS && s.merchants.every((m) => { try { return normSessionMerchant(m) === m; } catch { return false; } })
   && s.maxUsdTotal > 0 && s.maxUsdPerPayment > 0 && s.maxUsdPerPayment <= s.maxUsdTotal && (s.maxPayments == null || (Number.isInteger(s.maxPayments) && s.maxPayments >= 1));
@@ -919,19 +1400,19 @@ function sessionView(s, c, now, claims = readClaims()) {
   if (s.endedAt || c.ended.has(s.id)) endedSeen.add(s.id);
   const ended = endedSeen.has(s.id);
   const status = !wellFormed(s) ? 'invalid' : ended ? 'ended' : !(t < Date.parse(s.expiresAt)) ? 'expired'
-    : ownerKeyConfigured() && !verifyProof(sessionPayload(s), s.proof) ? 'unsigned'
+    : (teamEnabled() ? !teamQuorum(c, 'session', s.id, sessionPayload(s), s.expiresAt, s.quorum, sessionCtx(s)).met : ownerKeyConfigured() && !verifyProof(sessionPayload(s), s.proof)) ? 'unsigned'
     : remainingUsd <= 0 || paymentsLeft === 0 ? 'used_up' : 'active';
-  const { proof, ...rest } = s;
-  return { ...rest, scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: used.usd, payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(proof && { signed_via: proof.via }) };
+  const { proof, quorum, ...rest } = s;
+  return { ...rest, ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }), scope: 'x402', maxPayments: s.maxPayments ?? null, spentUsd: used.usd, payments: used.n, inFlight: open.length, remainingUsd, paymentsLeft, status, ...(proof && { signed_via: proof.via }) };
 }
-function matchSession(c, key, valueUsd, now) {
+function matchSession(c, key, valueUsd, now, agentId = null) {
   const claims = readClaims();
   // LEEWAY_SESSION_DAILY_CAP_USD: everything spent (or in flight) under any session today, this payment included
   const day = dayOf(new Date(now).getTime());
   const today = (c.byDay.get(day) ?? []).filter((e) => e.session).reduce((a, e) => a + e.valueUsd, 0) + claims.filter((x) => x.session).reduce((a, x) => a + x.usd, 0);
   if (round(today + valueUsd) > policy.sessionDailyCapUsd) return null;
   return readSessions().map((s) => sessionView(s, c, now, claims))
-    .filter((s) => s.status === 'active' && s.merchants.some((m) => sessionMerchantMatches(m, key)) && valueUsd <= s.maxUsdPerPayment && s.remainingUsd >= valueUsd && (s.paymentsLeft == null || s.paymentsLeft >= 1))
+    .filter((s) => s.status === 'active' && sameAgent(s, agentId) && s.merchants.some((m) => sessionMerchantMatches(m, key)) && valueUsd <= s.maxUsdPerPayment && s.remainingUsd >= valueUsd && (s.paymentsLeft == null || s.paymentsLeft >= 1))
     .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))[0] ?? null;
 }
 
@@ -941,7 +1422,7 @@ function matchSession(c, key, valueUsd, now) {
  * hard cap), per-payment cap <= budget, 1..20 merchants. With an owner key, `signer` (the unlocked owner key or
  * 'telegram') is required.
  */
-export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxPayments, template, createdVia = 'owner', signer = null, now = Date.now() } = {}) {
+export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxPayments, template, agent = null, createdVia = 'owner', signer = null, approvers = null, now = Date.now() } = {}) {
   let tpl = null;
   if (template != null && template !== '') {
     tpl = sessionTemplatesAll[String(template).trim().toLowerCase()];
@@ -962,17 +1443,23 @@ export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxP
   if (!(h > 0)) throw new Error('session duration must be a positive number of hours');
   if (h > policy.sessionMaxHours) throw new Error(`session duration ${h}h is above LEEWAY_SESSION_MAX_HOURS (${policy.sessionMaxHours}h)`);
   if (n != null && !(Number.isInteger(n) && n >= 1 && n <= SESSION_MAX_PAYMENTS)) throw new Error(`max payments must be a whole number from 1 to ${SESSION_MAX_PAYMENTS}`);
+  const agentId = checkGrantAgent(agent);
   const t = new Date(now).getTime();
-  const s = { id: 'S' + randomBytes(8).toString('hex').toUpperCase(), scope: 'x402', merchants: pats, maxUsdTotal: round(total), maxUsdPerPayment: round(per), maxPayments: n, expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia), ...(tpl && { template: String(template).trim().toLowerCase() }) };
-  const proof = proofFor(signer, sessionPayload(s));
-  if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: sessions must be signed with it (run `leeway-mcp session start ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
-  if (proof) s.proof = proof;
+  const s = { id: 'S' + randomBytes(8).toString('hex').toUpperCase(), scope: 'x402', merchants: pats, maxUsdTotal: round(total), maxUsdPerPayment: round(per), maxPayments: n, expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia), ...(tpl && { template: String(template).trim().toLowerCase() }), ...(agentId && { agentId }) };
+  const team = teamEnabled() ? teamCreate('session', s.id, sessionPayload(s), s.expiresAt, approvers, sessionCtx(s)) : null;
+  if (team) s.quorum = team.votes;
+  else {
+    const proof = proofFor(signer, sessionPayload(s));
+    if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: sessions must be signed with it (run `leeway-mcp session start ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+    if (proof) s.proof = proof;
+  }
+  if (team) for (const v of team.votes) recordVote({ subject: 'session', id: s.id, hash: team.ref.hash, vote: v, agentId: s.agentId ?? null }, t);
   // recorded in the ledger first (kind session_started, not a spend): a ledger that has sessions always has entries
   // and a head marker, so emptying it and removing the marker is seen as a rewind too (ledgerRewind)
   withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(t).toISOString();
-    appendEntry({ at, day: dayOf(at), kind: 'session_started', session: s.id });
+    appendEntry({ at, day: dayOf(at), kind: 'session_started', session: s.id, ...agentTag(s.agentId) });
   });
   withLock(() => writeSessions([...readSessions().filter((x) => !(t - Date.parse(x.expiresAt) >= 7 * 24 * HOUR_MS)), s]), sessionsFile + '.lock');
   return sessionView(s, readLog(), now);
@@ -998,15 +1485,15 @@ export function endSession(id, by = 'owner', now = Date.now()) {
   withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
-    appendEntry({ at, day: dayOf(at), kind: 'session_ended', session: key, by: String(by) });
+    appendEntry({ at, day: dayOf(at), kind: 'session_ended', session: key, by: String(by), ...agentTag(v?.agentId) });
   });
   return sessionView(v, readLog(), now);
 }
 
 /** Active sessions plus those that ended, expired or ran out in the last `sinceHours` hours. Newest first. */
-export function listSessions({ now = Date.now(), sinceHours = 24 } = {}) {
+export function listSessions({ now = Date.now(), sinceHours = 24, agent } = {}) {
   const c = readLog(), t = new Date(now).getTime(), claims = readClaims();
-  return readSessions().map((s) => sessionView(s, c, now, claims))
+  return readSessions().filter((s) => agent === undefined || sameAgent(s, agent)).map((s) => sessionView(s, c, now, claims))
     .filter((s) => s.status === 'active' || !(t - Math.min(t, Date.parse(s.endedAt ?? s.expiresAt)) >= sinceHours * HOUR_MS))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
@@ -1029,7 +1516,175 @@ export function sessionEndMismatches() {
   return out;
 }
 
+/** Ledger entries of the last `days` UTC days (oldest first), for on-chain reconciliation (0.8). */
+export function ledgerEntries({ days = 2, now = Date.now() } = {}) {
+  const c = readLog();
+  const t = new Date(now).getTime();
+  return Array.from({ length: Math.max(1, days) }, (_, i) => dayOf(t - (days - 1 - i) * 24 * HOUR_MS)).flatMap((d) => c.byDay.get(d) ?? []);
+}
+
+/**
+ * Every spend entry of the ledger, read straight from the file: no lock, no import of a legacy ledger, no cache, no
+ * write of any kind (policy replay). Lines that are not spends (approvals used, sessions, grants) are left out.
+ * @returns {{entries: object[], verify: object}}
+ */
+export function readLedgerSpends() {
+  const entries = [];
+  for (const l of readLines()) { try { const e = JSON.parse(l); if (e && typeof e.valueUsd === 'number' && (!e.kind || e.kind === 'mandate_used')) entries.push(e); } catch { /* verify reports it */ } }
+  return { entries, verify: verifyLedger() };
+}
+
+/* ---------------- intent mandates: ledger side (the store and the matching live in intents.js) ---------------- */
+// intents.json holds proposed and approved mandates; intents.js owns it. Read here only for rewind detection.
+export const intentsFile = env.LEEWAY_INTENTS || path.join(path.dirname(logFile), 'intents.json');
+function readIntentsRaw() { try { const d = JSON.parse(fs.readFileSync(intentsFile, 'utf8')); return Array.isArray(d.intents) ? d.intents.filter((x) => x && typeof x === 'object') : []; } catch { return []; } }
+// The rules an intent mandate may stand in for: the owner's approval rule, the per-transaction limit and the
+// remaining daily budget. Never: a deny, the hard cap, velocity limits, counterparty budgets, unknown reputation.
+const MANDATE_WAIVABLE = new Set(['owner_rule', 'per_tx', 'daily']);
+
+/**
+ * Records that the owner approved intent mandate `mandate` (kind mandate_created, not a spend), binding its scope hash
+ * and validity. A mandate whose entry is missing, or names another scope hash or end, covers nothing (intents.js).
+ * Refused while the ledger fails verification.
+ */
+export function recordMandateCreated({ mandate, scopeHash, validUntil, agentId = null, now = Date.now() }) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const v = verifyLedger();
+    if (!v.ok) throw new Error(`the spend ledger fails verification (${v.error}, entry ${v.firstBadSeq}): no mandate can be approved until the owner checks ${v.file}`);
+    if (sync().mandateCreated.has(String(mandate))) throw new Error(`mandate ${mandate} is already recorded in the ledger`);
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'mandate_created', mandate: String(mandate), scopeHash: String(scopeHash), validUntil: String(validUntil), ...agentTag(agentId) });
+  });
+}
+/** Records the end of intent mandate `mandate` (kind mandate_ended). This process never treats it as active again. */
+export function recordMandateEnded(mandate, by = 'owner', now = Date.now(), agentId = null) {
+  mandateEndedSeen.add(String(mandate));
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'mandate_ended', mandate: String(mandate), by: String(by), ...agentTag(agentId) });
+  });
+}
+// usage of one mandate: ledger spends (mandate_used), open claims, its mandate_created entry, whether it ended
+function mandateUsageIn(c, claims, id) {
+  const u = c.byMandate.get(id) ?? { usd: 0, n: 0 };
+  const open = claims.filter((x) => x.mandate === id);
+  return { spentUsd: u.usd, transactions: u.n, inFlightUsd: round(open.reduce((a, x) => a + x.usd, 0)), inFlight: open.length, created: c.mandateCreated.get(id) ?? null, ended: c.mandateEnded.has(id) || mandateEndedSeen.has(id) };
+}
+/** What the ledger says about intent mandate `id`: spent USD and transactions, open claims, its mandate_created entry, whether it ended. */
+export function mandateUsage(id) { return mandateUsageIn(readLog(), readClaims(), String(id)); }
+/** True while the ledger's chain holds and it did not go backwards: otherwise no mandate covers anything. */
+export const mandateLedgerOk = () => sessionLedgerOk(readLog());
+
+/**
+ * Re-checks a spend an intent mandate may cover and reserves it, right before signing, under the cross-process ledger
+ * lock. Layer 1 (environment limits, without grants and sessions, which were tried first and keep precedence): the
+ * spend must not be denied, and every rule that asks for a human must be one a mandate may waive (MANDATE_WAIVABLE).
+ * `pick(usage)` (intents.js) then chooses the mandate, with `usage(id)` reading spent, in-flight and ledger records
+ * under the same lock, so parallel spends in this or another process cannot overspend a mandate's budget or count.
+ * Everything mandates cover in one UTC day stays within LEEWAY_INTENT_DAILY_CAP_USD. The mandate's decision then goes
+ * through layers 2 and 3 like any other: a policy-file rule or the radar pause that tightens it drops the mandate
+ * coverage (the normal approval flow runs). Each spend is charged to exactly one permission.
+ * @returns {{claim?: string, mandate?: string, policy?: object, refused?: {mandate?: string, why: string}[]}}
+ */
+export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const c = sync();
+    if (!sessionLedgerOk(c)) return { refused: [{ why: 'the ledger fails verification or went backwards: no mandate covers anything until the owner checks it' }] };
+    const kinds = [];
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), now };
+    const p = evaluateEnv({ ...args, kindsOut: kinds });
+    if (p.decision === 'deny') return { refused: [{ why: `policy denies it (${p.reasons.join('; ')}): a mandate never overrides a deny` }], policy: p };
+    const hard = kinds.filter((k) => !MANDATE_WAIVABLE.has(k.kind));
+    if (hard.length) return { refused: [{ why: `a mandate never waives: ${hard.map((k) => k.reason).join('; ')}` }], policy: p };
+    const claims = readClaims();
+    // LEEWAY_INTENT_DAILY_CAP_USD: everything spent (or in flight) under any mandate today, this spend included
+    const day = dayOf(new Date(now).getTime());
+    const today = round((c.byDay.get(day) ?? []).filter((e) => e.kind === 'mandate_used').reduce((a, e) => a + e.valueUsd, 0) + claims.filter((x) => x.mandate).reduce((a, x) => a + x.usd, 0));
+    if (round(today + (Number(valueUsd) || 0)) > policy.intentDailyCapUsd) return { refused: [{ why: `$${Number(valueUsd) || 0} is above what is left today of the daily cap for mandate-covered spending ($${today.toFixed(2)} of $${policy.intentDailyCapUsd}, LEEWAY_INTENT_DAILY_CAP_USD)` }], policy: p };
+    const r = pick((id) => mandateUsageIn(c, claims, String(id)));
+    if (!r?.mandate) return { refused: r?.refused?.length ? r.refused : [{ why: 'no active mandate covers this' }], policy: p };
+    const covered = { ...p, decision: 'allow', reasons: [r.reason], ...(p.decision === 'needs_approval' && { coveredReasons: p.reasons }), mandate: r.mandate };
+    // layers 2 and 3 (tighten only): the policy file and the radar pause apply to the mandate's decision as well
+    const layered = radarLayer(policyLayer(covered, args), args);
+    if (layered.decision !== 'allow') return { refused: [{ mandate: r.mandate, why: `the mandate covers it, but ${layered.radarPause ? 'the spend radar pause' : 'the policy file'} tightens the decision: ${layered.reasons.filter((x) => !p.reasons.includes(x)).join('; ') || layered.reasons.join('; ')}` }], policy: layered };
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, usd: Number(valueUsd) || 0, who: p.counterparty, ...(p.agent && { agent: p.agent }), at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
+    writeClaims([...claims, claim]);
+    return { claim: claim.id, mandate: r.mandate, policy: layered };
+  });
+}
+
+/* ---------------- Safe proposals (LEEWAY_SIGNER=safe-propose) ---------------- */
+// A proposal is a request to the Safe owners, not a spend: it is recorded as safe_proposed (its simulated value in `usd`,
+// never `valueUsd`, so it counts against no limit) and becomes a spend only when the Safe executes it (settleSafeProposal,
+// from signers/safe-propose.js reconcile). Each proposal settles at most once, under the ledger lock, so two processes
+// reconciling at the same time cannot record it twice.
+const SAFE_TX_RE = /^0x[0-9a-f]{64}$/;
+const cleanText = (r) => String(r).replace(CTRL_RE, ' ').slice(0, 160);
+/** Records a Safe transaction proposed to the Safe Transaction Service (not a spend). */
+export function recordSafeProposal({ safeTxHash, safe, chain, nonce, usd, counterparty = '', decision, reasons = [], action = null, meta, agent = null, now = Date.now() }) {
+  const h = String(safeTxHash).toLowerCase();
+  if (!SAFE_TX_RE.test(h)) throw new Error('safeTxHash must be 0x followed by 64 hex characters');
+  const act = normAction(action);
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'safe_proposed', safeTxHash: h, safe: String(safe).toLowerCase(), chain: /^[a-z0-9-]{1,32}$/.test(String(chain)) ? String(chain) : '', nonce: Number(nonce), usd: round(Number(usd) || 0), counterparty: normCounterparty(counterparty) || '', decision: ['allow', 'needs_approval'].includes(decision) ? decision : 'needs_approval', reasons: reasons.slice(0, 3).map(cleanText), ...(Object.keys(act).length && { action: act }), ...cleanMeta(meta), ...agentTag(agent) });
+  });
+}
+/** Proposals not settled yet (optionally for one Safe and chain), oldest first. */
+export function openSafeProposals({ safe, chain } = {}) {
+  const c = readLog();
+  return [...c.safeProposed.values()].filter((p) => !c.safeSettled.has(p.safeTxHash) && (!safe || p.safe === String(safe).toLowerCase()) && (!chain || p.chain === chain));
+}
+/** How many proposals were recorded in the window of `ms` ending at `now` (the hourly transaction limit counts them). */
+export function recentSafeProposals(ms = HOUR_MS, now = Date.now()) {
+  const t = new Date(now).getTime();
+  return [...readLog().safeProposed.values()].filter((p) => { const at = Date.parse(p.at); return at > t - ms && at <= t; }).length;
+}
+/**
+ * Settles a proposal once: outcome 'executed' appends the spend (the proposal's simulated value, counterparty, action and
+ * agent, with `safeTx`), 'failed' or 'replaced' a safe_settled entry. Returns the entry, or null when the proposal is
+ * unknown or already settled.
+ *
+ * An executed proposal is a spend of the agent that proposed it, counted against the daily budget of the day it is dated
+ * (owner decision): it is dated by `executedAt`, the block time of the Safe's ExecutionSuccess for it (`block`: that
+ * block's number), when that time could be read and is plausible: not before the proposal was recorded (allowing
+ * SAFE_SKEW_MS of clock skew) and not after `now` (same skew). Otherwise it is dated by the record time. The memo says
+ * which, and `safeTx.dated` is 'block' or 'record'. A lying RPC can therefore move a spend at most back to the time it was
+ * proposed, never to an earlier day.
+ */
+const SAFE_SKEW_MS = 10 * 60_000;
+export function settleSafeProposal(safeTxHash, { outcome, txHash = null, executedAt = null, block = null, now = Date.now() } = {}) {
+  const h = String(safeTxHash).toLowerCase();
+  if (!['executed', 'failed', 'replaced'].includes(outcome)) throw new Error(`unknown proposal outcome ${outcome}`);
+  const tx = txHash && SAFE_TX_RE.test(String(txHash).toLowerCase()) ? String(txHash).toLowerCase() : null;
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const c = sync();
+    const p = c.safeProposed.get(h);
+    if (!p || c.safeSettled.has(h)) return null;
+    const rec = new Date(now).getTime();
+    if (outcome === 'executed') {
+      const bt = executedAt == null || executedAt === '' ? NaN : Number(executedAt);
+      const blockNo = Number.isSafeInteger(Number(block)) && Number(block) >= 0 ? Number(block) : null;
+      const proposed = Date.parse(p.at);
+      let dated = 'record', note;
+      if (!Number.isFinite(bt)) note = 'dated by the record time: the ExecutionSuccess block time was not readable';
+      else if (Number.isFinite(proposed) && bt < proposed - SAFE_SKEW_MS) note = `dated by the record time: the block time read (${new Date(bt).toISOString()}) is before the proposal`;
+      else if (bt > rec + SAFE_SKEW_MS) note = `dated by the record time: the block time read (${new Date(bt).toISOString()}) is in the future`;
+      else { dated = 'block'; note = `dated by the ExecutionSuccess block time${blockNo != null ? ` (block ${blockNo})` : ''}`; }
+      const at = new Date(dated === 'block' ? bt : rec).toISOString();
+      return append({ at, valueUsd: Number(p.usd) || 0, counterparty: p.counterparty || '', memo: `safe tx ${tx ?? '(hash unknown)'} on ${p.chain} (proposal ${h.slice(0, 10)}…, executed by the Safe owners; ${note})`, action: p.action, safeTx: { hash: h, ...(tx && { tx }), nonce: p.nonce, safe: p.safe, dated, ...(dated === 'block' && blockNo != null && { block: blockNo }) }, meta: { tool: p.tool, chain: p.chain, asset: p.asset, method: p.method, to: p.to }, agentId: p.agentId ?? null });
+    }
+    const at = new Date(rec).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'safe_settled', safeTxHash: h, outcome, ...(tx && { tx }), ...agentTag(p.agentId) });
+  });
+}
+
 /** Paths of the state files, for `doctor`. */
-export const stateFiles = { ledgerLog: logFile, grantsFile, sessionsFile, ledgerHead: headFile };
+export const stateFiles = { ledgerLog: logFile, grantsFile, sessionsFile, intentsFile, ledgerHead: headFile, radarPause: pauseFile };
 
 initHeadMarker();

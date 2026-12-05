@@ -1,6 +1,6 @@
 // Human-in-the-loop approvals. When the policy says "needs_approval", the action is parked here
-// and the owner decides from Telegram, the CLI or the admin HTTP endpoint. The agent itself has
-// no tool that can approve anything.
+// and the owner decides from Telegram, a decision link (Slack, Discord, email: decisions.js), the CLI or the admin
+// HTTP endpoint. The agent itself has no tool that can approve anything.
 //
 // An approval is bound to a hash of the exact action parameters and can be used once, so an
 // approved $5 payment cannot be swapped for a $500 one, or replayed. A pending request expires after
@@ -12,14 +12,25 @@
 // With an owner key (see owner.js), an approval counts only if its decision carries the owner's
 // signature or the server's Telegram attestation, checked again when it is used: approving by editing
 // approvals.json, or by running the CLI without the passphrase, has no effect.
+//
+// Team mode (team.js, LEEWAY_APPROVERS / LEEWAY_APPROVERS_FILE): the request records the quorum it needs (LEEWAY_QUORUM,
+// written to the ledger as approval_quorum when it is created) and collects one signed vote per approver. It becomes
+// approved, and usable, only when M distinct approvers have approved it; one deny denies it (deny veto, on by default).
+// Every vote is signed over (id, paramsHash, useBy), written to the ledger (approval_vote) before it is stored, and
+// verified again when the approval is used. useBy is fixed when the request is created (its expiry plus
+// LEEWAY_APPROVAL_USE_MIN), so every approver signs the same window. A decision link (Slack, Discord, email) is never a
+// vote: with any team setting present (LEEWAY_APPROVERS, LEEWAY_APPROVERS_FILE, LEEWAY_QUORUM) it can only deny.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { numEnv } from './config.js';
-import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision } from './policy.js';
+import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed } from './policy.js';
+import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER } from './team.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
+/** Why a decision link cannot approve in team mode (decisions.js shows the same text). */
+export const LINK_TEAM_REFUSAL = 'team approvals are on: a decision link from Slack, Discord or email can only deny. Approve with your own key (`leeway-mcp approve <id> --as <approver>` in a terminal) or your own button in the Telegram group';
 
 const env = process.env;
 const file = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
@@ -59,7 +70,13 @@ const refresh = (a) => {
   if (a.status === 'approved' && !a.used && past(a.useBy ?? a.expiresAt)) a.status = 'expired';
   return a;
 };
-const pub = (a, usedInLedger = false) => ({ id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
+// team mode: the votes and what is still missing, as the owner views and the Telegram note show them
+const quorumOf = (a) => {
+  if (!a.team) return null;
+  const t = teamTally(a);
+  return { required: needCount(t.need), rules: t.need, approved_by: t.approvers, denied_by: t.denials, met: t.met, progress: progressText(t) };
+};
+const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
 // what the owner signs when approving: this request, these exact parameters, until this time
 const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1, id, paramsHash, decision: 'approve', useBy });
 
@@ -76,17 +93,24 @@ const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1
 const ID_BYTES = 8;
 export const APPROVAL_ID_RE = /^([0-9A-F]{16}|[0-9A-F]{6})$/i;
 export const LEGACY_ID = /^[0-9A-F]{6}$/i;
-export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null }) {
+// `agentId` (multi-agent mode): the agent that asked. Only that agent can use the approval (consume), and a grant
+// or session the owner makes from it (Telegram) is bound to that agent too. The executor also puts the agent into
+// the hashed parameters, so the owner's signature covers it.
+export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false }) {
   const now = Date.now();
-  const a = { id: null, kind, summary, valueUsd, reasons, counterparty, ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
+  // team mode: the quorum this request needs, from its kind, value, agent and whether it changes authority
+  const team = teamEnabled() ? { team: true, need: requirementFor({ kind, valueUsd, agentId: agentId || null, authority }), authority: Boolean(authority), votes: [], useBy: new Date(now + (TTL_MIN + USE_MIN) * 60_000).toISOString() } : null;
+  const a = { ...team, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString() };
   locked(() => {
     const db = read();
     const taken = new Set(db.items.map((x) => String(x?.id).toUpperCase()));
     for (let i = 0; ; i++) {
       const id = crypto.randomBytes(ID_BYTES).toString('hex').toUpperCase();
-      if (!taken.has(id) && !approvalUsedInLedger(id)) { a.id = id; break; }
+      if (!taken.has(id) && !approvalUsedInLedger(id) && !(team && ledgerQuorumNeed(id))) { a.id = id; break; }
       if (i >= 16) throw new Error('could not draw an unused approval id');
     }
+    // the quorum is recorded in the ledger before the request exists, so a file edit cannot lower it
+    if (team) recordQuorumNeed({ approval: a.id, paramsHash: a.paramsHash, need: a.need, useBy: a.useBy, agentId: a.agentId ?? null }, now);
     db.items = [...db.items.map(refresh).filter((x) => now - Date.parse(x.createdAt) < 7 * 864e5), a];
     write(db);
   });
@@ -111,21 +135,35 @@ export function callbackTag(id, op, extra = '') {
   return a ? tagOf(a, op, extra) : null;
 }
 
-export function getApproval(id) {
+const mineOnly = (a, agent) => agent === undefined || (a.agentId ?? null) === (agent ?? null);
+/** `agent` (multi-agent mode): another agent's approval reads as not found. */
+export function getApproval(id, { agent } = {}) {
   const { a } = only(read().items, id);
-  return a ? pub(refresh(a), approvalUsedInLedger(a.id)) : null;
+  return a && mineOnly(a, agent) ? pub(refresh(a), approvalUsedInLedger(a.id)) : null;
 }
 
-export function listApprovals() {
-  return read().items.map(refresh).slice(-20).reverse().map((a) => pub(a, approvalUsedInLedger(a.id)));
+/**
+ * The full stored record (with paramsHash and agentId) for server-side checks such as decision links (decisions.js).
+ * No tool returns it. Null when there is no such request, or when two stored requests share the id.
+ */
+export function getApprovalRecord(id) {
+  const { a } = only(read().items, id);
+  return a ? { ...refresh(a) } : null;
+}
+
+/** The 20 most recent approval requests (`agent`: only that agent's). */
+export function listApprovals({ agent } = {}) {
+  return read().items.filter((a) => mineOnly(a, agent)).map(refresh).slice(-20).reverse().map((a) => pub(a, approvalUsedInLedger(a.id)));
 }
 
 /**
  * Records the owner's decision. `signer` proves an approval when an owner key is configured: the
- * unlocked owner private key (CLI on a terminal) or 'telegram' (callback from the owner chat). Without
- * an owner key it is optional. Denying never needs a signature.
+ * unlocked owner private key (CLI on a terminal, or a decision link confirmed with the owner passphrase) or
+ * 'telegram' (callback from the owner chat). Without an owner key it is optional. Denying never needs a signature.
+ * `guard(record)` (decision links): re-checks, under the store lock, that the stored request is still the one the
+ * link was issued for; a returned string refuses the decision with that message.
  */
-export function decide(id, decision, by = 'owner', { signer = null, tag = null } = {}) {
+export function decide(id, decision, by = 'owner', { signer = null, tag = null, approver = null, guard = null } = {}) {
   return locked(() => {
     const db = read();
     const { a, error } = only(db.items, id);
@@ -133,8 +171,13 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null }
     if (!a) throw new Error(`no approval with id ${id}`);
     // a Telegram press: the tag in its callback data must match this stored request (checked under the lock)
     if (tag && tagOf(a, tag.op, tag.extra) !== tag.value) throw new Error(`this button does not match approval ${a.id} any more: nothing was decided`);
+    if (guard) { const why = guard({ ...a }); if (why) throw new Error(why); }
     refresh(a);
     if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
+    // a decision link (Slack, Discord, email) carries no approver identity: with any team setting present it can only
+    // deny, whatever signer or approver comes with it (team.js linkCanApprove). Checked here as well as on the page.
+    if (by === LINK_DECIDER && decision === 'approve' && !linkCanApprove()) throw new Error(LINK_TEAM_REFUSAL);
+    if (teamEnabled()) return teamDecide(db, a, decision, by, { signer, approver });
     // a pre-0.7.5 id carries no approval_decided history and is left out of the rewind check (policy.js
     // readDecidedApprovals): approving one now would make that exception cover a 0.7.5 decision
     if (decision === 'approve' && LEGACY_ID.test(a.id)) throw new Error(`approval ${a.id} was requested before 0.7.5 and can no longer be approved: deny it, and ask the agent to request it again (the new request gets a new id)`);
@@ -142,42 +185,117 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null }
     if (decision === 'approve') {
       const useBy = new Date(now + USE_MIN * 60_000).toISOString();
       const proof = proofFor(signer, decisionPayload(a.id, a.paramsHash, useBy));
-      if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
-      // recorded in the ledger first: a ledger later emptied while this approval can still be used reads as a rewind
-      recordApprovalDecision(a.id, a.paramsHash, now);
+      if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: approvals must be signed with it (run `leeway-mcp approve <id>` in a terminal and enter the owner passphrase) or come from the Telegram owner chat, or from a decision link confirmed with the owner passphrase');
       Object.assign(a, { status: 'approved', useBy, ...(proof && { proof }) });
     } else a.status = 'denied';
     a.decidedBy = by;
     a.decidedAt = new Date(now).toISOString();
+    // One approval_decided ledger entry per decision (approve or deny), written before the decision is stored and
+    // never rate-limited: a ledger later emptied while an approved request can still be used reads as a rewind (D-6),
+    // and spend radar counts approvals, denials and approvals expiring unused from the same entry.
+    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null }, now);
     write(db);
     return pub(a);
   });
 }
 
+// Team mode: the request as stored must be a team request (its quorum recorded in the ledger); otherwise it was
+// created before the registry was set (or forged) and can only be denied.
+function teamRef(a) { return { subject: 'approval', id: a.id, hash: a.paramsHash, useBy: a.useBy ?? null }; }
+// what the request needs: the quorum recorded in the ledger at creation, raised by today's rules (never lowered)
+function teamNeed(a) {
+  const rec = ledgerQuorumNeed(a.id);
+  // the use-by time every approver signs is the one recorded at creation: editing it in the file voids the request
+  if (!rec || rec.paramsHash !== a.paramsHash || rec.useBy !== (a.useBy ?? null)) return null;
+  return mergeNeeds(rec.need, requirementFor({ kind: a.kind, valueUsd: a.valueUsd, agentId: a.agentId ?? null, authority: a.authority }));
+}
+function teamTally(a) {
+  const need = teamNeed(a) ?? [{ key: 'unrecorded', n: Infinity, role: null }];
+  return tally(teamRef(a), a.votes, need, { ledger: ledgerVotes('approval', a.id) });
+}
+function teamDecide(db, a, decision, by, { signer, approver }) {
+  const now = Date.now();
+  const settle = (status) => {
+    a.status = status;
+    a.decidedBy = by;
+    a.decidedAt = new Date(now).toISOString();
+    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: status === 'approved' ? 'approve' : 'deny', by, useBy: status === 'approved' ? a.useBy : null, agentId: a.agentId ?? null }, now);
+  };
+  // a deny without an approver identity (the admin endpoint, `deny` without --as, a decision link) only takes permission
+  // away: it denies. A decision link is never an approver's vote, even if an approver id were passed with it, so it never
+  // counts toward a quorum and never as a key-signed vote for a `via:key` rule.
+  if (by === LINK_DECIDER) {
+    if (decision === 'approve') throw new Error(LINK_TEAM_REFUSAL);
+    approver = null;
+  }
+  if (!approver) {
+    if (decision === 'approve') throw new Error('team approvals are on: approve as a registered approver (`leeway-mcp approve <id> --as <approver>` with that approver\'s passphrase, or your own button in the Telegram group)');
+    settle('denied');
+    write(db);
+    return pub(a);
+  }
+  if (!a.team || !teamNeed(a)) {
+    if (decision !== 'approve') { settle('denied'); write(db); return pub(a); }
+    throw new Error(`approval ${a.id} has no quorum recorded in the ledger (it was requested before team approvals were set up, or edited): deny it and ask the agent to request it again`);
+  }
+  const ap = getApprover(approver);
+  if (!ap) throw new Error(`${approver} is not an active registered approver`);
+  // each approver decides once; an approver whose Telegram approval does not count for a via:key rule may add the same
+  // approval signed with their key (team.js repeatVoteRefusal)
+  const prior = [...(a.votes ?? []).filter((v) => v?.approver === ap.id), ...ledgerVotes('approval', a.id).filter((v) => v.approver === ap.id)];
+  const again = repeatVoteRefusal(prior, { decision: decision === 'approve' ? 'approve' : 'deny', signer, need: teamNeed(a) ?? [] });
+  if (again) throw new Error(`approver ${ap.id} has already decided on approval ${a.id}: ${again}`);
+  if (past(a.useBy)) throw new Error(`approval ${a.id} expired`);
+  const vote = castVote({ ...teamRef(a), decision: decision === 'approve' ? 'approve' : 'deny', approver: ap.id, signer, now });
+  // the vote goes to the ledger first: one approval_vote entry per approver and decision
+  recordVote({ subject: 'approval', id: a.id, hash: a.paramsHash, vote, agentId: a.agentId ?? null }, now);
+  a.votes = [...(a.votes ?? []), vote];
+  const t = teamTally(a);
+  if (t.denied) settle('denied');
+  else if (t.met) settle('approved');
+  write(db);
+  return pub(a);
+}
+
 // In-process record of used approvals: an approval restored to "unused" in the file is still refused here.
 const usedHere = new Set();
 
-// Why approval `a` (refreshed) may not be used for these params, or null.
-function unusable(a, hash) {
+// Why approval `a` (refreshed) may not be used for these params by this agent, or null.
+// `agentId`: the agent using it (multi-agent mode); an approval another agent requested is refused.
+function unusable(a, hash, agentId = null) {
   if (a.used || usedHere.has(a.id)) return `approval ${a.id} was already used`;
   if (a.status === 'expired' && a.decidedAt) return `approval ${a.id} expired: it had to be used by ${a.useBy ?? a.expiresAt}. Ask the owner for a new approval`;
   if (a.status !== 'approved') return `approval ${a.id} is ${a.status}`;
+  if ((a.agentId ?? null) !== (agentId == null || agentId === '' ? null : String(agentId))) return `approval ${a.id} was requested by another agent: it can only be used by the agent that asked for it`;
   if (a.paramsHash !== hash) return `approval ${a.id} was granted for different parameters`;
+  if (teamEnabled()) {
+    // team mode: M distinct approvers' signatures over (id, these parameters, useBy), each recorded in the ledger,
+    // against the quorum recorded at creation (raised by today's rules); a deny in the ledger vetoes it. No owner override:
+    // an approval decided outside team mode (or marked approved in the file) has no recorded quorum and is refused
+    if (!a.team || !teamNeed(a)) return `approval ${a.id} has no quorum recorded in the ledger: it cannot be used in team mode`;
+    const t = teamTally(a);
+    if (t.denied) return `approval ${a.id} was denied by ${t.denials.join(', ')}`;
+    if (!t.met) return `approval ${a.id} does not have its quorum: ${progressText(t)}`;
+    return null;
+  }
   // the signature covers the id, the parameters actually being executed and the use-by time
   if (ownerKeyConfigured() && !verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof)) return `approval ${a.id} carries no valid owner signature`;
   return null;
 }
 
-/** Whether an approval could be used for exactly these params, without using it. Null if it could, else why not. */
-export function checkApproval(id, params) {
+/** Whether an approval could be used for exactly these params by this agent, without using it. Null if it could, else why not. */
+export function checkApproval(id, params, agentId = null) {
   const { a, error } = only(read().items, id);
   if (error) return error;
   if (!a) return `no approval with id ${id}`;
-  return unusable(refresh(a), hashParams(params));
+  return unusable(refresh(a), hashParams(params), agentId);
 }
 
-/** Uses an approval for exactly these params. Returns null if it may proceed, or the reason it may not. */
-export function consume(id, params) {
+/**
+ * Uses an approval for exactly these params. Returns null if it may proceed, or the reason it may not.
+ * `agentId`: the agent using it (multi-agent mode); an approval another agent requested is refused.
+ */
+export function consume(id, params, agentId = null) {
   return locked(() => {
     const db = read();
     const { a, error } = only(db.items, id);
@@ -185,10 +303,10 @@ export function consume(id, params) {
     if (!a) return `no approval with id ${id}`;
     refresh(a);
     const hash = hashParams(params);
-    const why = unusable(a, hash);
+    const why = unusable(a, hash, agentId);
     if (why) return why;
     // the durable single-use record: written to the hash-chained ledger first, refused if it is already there
-    const spent = markApprovalUsed(a.id, hash);
+    const spent = markApprovalUsed(a.id, hash, Date.now(), a.agentId ?? null);
     if (spent) return spent;
     a.used = true;
     a.usedAt = new Date().toISOString();
@@ -196,6 +314,20 @@ export function consume(id, params) {
     write(db);
     return null;
   });
+}
+
+/**
+ * Firewall proxy only: the id of an approved, unused, unexpired approval of a `proxy*` kind whose stored parameter
+ * hash equals these exact params (the oldest first), or null. Lets a client that cannot attach an approval id
+ * resend the identical request after the owner approved it. It grants nothing by itself: the id still goes through
+ * consume() (hash, single use in the ledger, owner signature, use-by window).
+ */
+export function approvedFor(params) {
+  const h = hashParams(params);
+  const hit = read().items.map(refresh)
+    .filter((a) => a && a.status === 'approved' && !a.used && !usedHere.has(a.id) && a.paramsHash === h && String(a.kind ?? '').startsWith('proxy') && !approvalUsedInLedger(a.id))
+    .sort((x, y) => Date.parse(x.createdAt) - Date.parse(y.createdAt))[0];
+  return hit?.id ?? null;
 }
 
 export function setMeta(id, meta) {

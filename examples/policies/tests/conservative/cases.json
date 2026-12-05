@@ -1,0 +1,15 @@
+{
+  "description": "Run: leeway-mcp policy test examples/policies/tests/conservative --policy examples/policies/conservative.json",
+  "cases": [
+    { "name": "a small x402 payment on Base, Wednesday morning", "input": { "action": "x402", "chain": "base", "counterparty": "api.example.com", "value_usd": 0.5, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "allow", "rules": ["overall-budget"] } },
+    { "name": "anything on Ethereum mainnet is refused", "input": { "action": "transfer", "chain": "ethereum", "counterparty": "0x2222222222222222222222222222222222222222", "value_usd": 1, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "deny", "rules": ["base-and-testnets-only", "overall-budget"] } },
+    { "name": "$150 is refused whoever approves", "input": { "action": "transfer", "chain": "base", "value_usd": 150, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "deny", "rules": ["no-large-spends", "overall-budget"] } },
+    { "name": "$12 is over the per-action budget", "input": { "action": "transfer", "chain": "base", "value_usd": 12, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "needs_approval", "rules": ["overall-budget"] } },
+    { "name": "a contract call asks", "input": { "action": "contract_call", "chain": "base", "contract": "0x1111111111111111111111111111111111111111", "method": "0x12345678", "value_usd": 0, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "needs_approval", "rules": ["contract-calls-ask", "overall-budget"] } },
+    { "name": "a revoke passes", "input": { "action": "revoke", "chain": "base", "value_usd": 0, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "allow" } },
+    { "name": "quiet hours park a $2 payment", "input": { "action": "x402", "chain": "base", "value_usd": 2, "at": "2026-12-02T23:30:00Z" }, "expect": { "decision": "needs_approval", "rules": ["overall-budget", "quiet-hours"] } },
+    { "name": "weekend spend of $5", "input": { "action": "transfer", "chain": "base-sepolia", "value_usd": 5, "at": "2026-12-05T12:00:00Z" }, "expect": { "decision": "needs_approval", "rules": ["overall-budget", "weekends"] } },
+    { "name": "the daily budget counts today's earlier spends", "input": { "action": "transfer", "chain": "base", "value_usd": 8, "at": "2026-12-02T15:00:00Z" }, "history": [ { "action": "x402", "chain": "base", "value_usd": 9, "at": "2026-12-02T09:00:00Z" }, { "action": "transfer", "chain": "base", "value_usd": 9, "at": "2026-12-02T11:00:00Z" }, { "action": "transfer", "chain": "base", "value_usd": 9, "at": "2026-12-01T11:00:00Z" } ], "expect": { "decision": "needs_approval", "rules": ["overall-budget"] } },
+    { "name": "an environment deny stays deny", "base": "deny", "input": { "action": "x402", "chain": "base", "value_usd": 0.1, "at": "2026-12-02T10:00:00Z" }, "expect": { "decision": "deny" } }
+  ]
+}

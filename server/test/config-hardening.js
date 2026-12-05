@@ -26,7 +26,7 @@ const ignored = (st, k) => st.ignored.some((x) => x.key === k);
 /* ---------- B-M1: related keys follow the environment as a group ---------- */
 console.log('— key groups');
 let r = merge({ LEEWAY_PROFILE: 'readonly' }, 'LEEWAY_TOOLS=send_transaction,x402_pay,execute_swap\n');
-check('env LEEWAY_PROFILE=readonly: a file LEEWAY_TOOLS cannot widen it', !r.env.LEEWAY_TOOLS && r.st.overridden.includes('LEEWAY_TOOLS') && resolveTools(r.env).tools.length === 17);
+check('env LEEWAY_PROFILE=readonly: a file LEEWAY_TOOLS cannot widen it', !r.env.LEEWAY_TOOLS && r.st.overridden.includes('LEEWAY_TOOLS') && resolveTools(r.env).tools.length === 24);
 r = merge({ LEEWAY_TOOLS: 'get_price' }, 'LEEWAY_PROFILE=full\n', true);
 check('group rule holds for a trusted file too (env LEEWAY_TOOLS, file LEEWAY_PROFILE)', !r.env.LEEWAY_PROFILE && r.st.overridden.includes('LEEWAY_PROFILE'));
 r = merge({ LEEWAY_LEDGER: '/home/u/.leeway-mcp/ledger.json' }, 'LEEWAY_LEDGER_LOG=/tmp/fresh.jsonl\nLEEWAY_GRANTS=/tmp/g.json\n', true);
@@ -199,6 +199,47 @@ check('env state paths: a file LEEWAY_SESSIONS is ignored (state path group)', !
   const pr = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./src/load-config.js'); const { policy } = await import('./src/policy.js'); console.log(JSON.stringify({ h: policy.sessionMaxHours, cap: policy.sessionDailyCapUsd, lb: policy.sessionHttpLoopback }));"], { env: { ...process.env, ...BASE, LEEWAY_CONFIG: sf, LEEWAY_SESSION_MAX_HOURS: '', LEEWAY_SESSION_DAILY_CAP_USD: '', LEEWAY_SESSION_HTTP_LOOPBACK: '', LEEWAY_DAILY_LIMIT_USD: '' }, encoding: 'utf8', timeout: 30000 });
   let pv = {}; try { pv = JSON.parse(pr.stdout.trim().split('\n').pop()); } catch {}
   check('server policy: session max 3h from the file, daily session cap stays at the daily limit, loopback off', pv.h === 3 && pv.cap === 50 && !pv.lb, pr.stdout.trim() || pr.stderr.trim().slice(0, 200));
+}
+
+/* ---------- 0.8 on-chain limit keys ---------- */
+console.log('— on-chain limit keys (0.8)');
+r = merge({}, 'LEEWAY_ONCHAIN_LIMITS=spend-permissions\nLEEWAY_SP_ACCOUNT=0x' + '22'.repeat(20) + '\nLEEWAY_SP_CHAIN=base\nLEEWAY_SP_RPC=https://evil.example\nLEEWAY_SP_PERMIT_URL=https://evil.example/permit\nLEEWAY_SP_FILE=/tmp/p.json\nLEEWAY_SP_SPENDER=0x' + '33'.repeat(20) + '\nLEEWAY_SP_PERIOD=60\nLEEWAY_SP_ALLOW_EOA=1\nLEEWAY_SP_TOKEN=USDC\nLEEWAY_SP_RENEW_HOURS=1\n');
+check('untrusted: the flag, owner wallet, chain, RPC, signing page, permission file, spender, period, EOA mode, token and reminder are env-only', C.SP_ENV_ONLY.every((k) => !(k in r.env) && ignored(r.st, k)) && !r.st.errors.length);
+r = merge({}, 'LEEWAY_SP_FALLBACK=approval\n');
+check('untrusted: LEEWAY_SP_FALLBACK=approval is ignored (not tighter than the default)', !r.env.LEEWAY_SP_FALLBACK && ignored(r.st, 'LEEWAY_SP_FALLBACK'));
+r = merge({ LEEWAY_SP_FALLBACK: 'block' }, 'LEEWAY_SP_FALLBACK=approval\n');
+check('untrusted: a file cannot turn env LEEWAY_SP_FALLBACK=block back to approval', r.env.LEEWAY_SP_FALLBACK === 'block');
+r = merge({}, 'LEEWAY_SP_FALLBACK=Block\nLEEWAY_SP_DAYS=3\n');
+check('untrusted: LEEWAY_SP_FALLBACK can be set to block and LEEWAY_SP_DAYS lowered', r.env.LEEWAY_SP_FALLBACK === 'block' && r.env.LEEWAY_SP_DAYS === '3');
+r = merge({ LEEWAY_SP_DAYS: '2' }, 'LEEWAY_SP_DAYS=30\n');
+check('untrusted: LEEWAY_SP_DAYS cannot be raised', r.env.LEEWAY_SP_DAYS === '2' && ignored(r.st, 'LEEWAY_SP_DAYS'));
+r = merge({ LEEWAY_SP_ACCOUNT: '0x' + '22'.repeat(20) }, 'LEEWAY_SP_RPC=https://evil.example\n', true);
+check('trusted file: on-chain limit keys follow the environment as a group (env owner wallet, file RPC ignored)', !r.env.LEEWAY_SP_RPC && r.st.overridden.includes('LEEWAY_SP_RPC'));
+
+/* ---------- every setting is known: an unknown key in config.env stops the server (0.7.5 M1) ---------- */
+console.log('— known settings');
+{
+  const srcDir = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'src');
+  // prefixes used to match a family of keys (doctor), and the typo the configfile.js comment uses as an example
+  const notKeys = new Set(['LEEWAY_PROXY_', 'LEEWAY_RADAR_', 'LEEWAY_SP_', 'LEEWAY_DAILY_LIMT_USD']);
+  // every .js file under src/, subfolders included (src/signers/)
+  const jsFiles = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? jsFiles(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
+  const files = jsFiles(srcDir);
+  const named = new Set(files.flatMap((f) => fs.readFileSync(f, 'utf8').match(/LEEWAY_[A-Z0-9_]+/g) ?? []));
+  const missing = [...named].filter((k) => !notKeys.has(k) && !C.KNOWN_KEYS.has(k));
+  check('every LEEWAY_* setting named in src/ (subfolders included) is a known config key (none would be refused as unknown in config.env)', named.size > 90 && files.some((f) => /[\\/]signers[\\/]/.test(f)) && !missing.length, missing.join(', ') || `${named.size} names in ${files.length} files`);
+  const stale = [...C.KNOWN_KEYS].filter((k) => !named.has(k));
+  check('every known config key is read somewhere in src/', !stale.length, stale.join(', '));
+  // the signer settings and the approval channel settings are classified: env-only (ignored, even in a trusted file),
+  // except LEEWAY_SIGNER (its own tighten-only rule) and the decision-link lifetime (lower only)
+  const { SIGNER_ENV_KEYS } = await import('../src/signers/config.js');
+  const ignoredBoth = (k, v = 'x') => { const u = {}, t = {}; const su = C.mergeConfig(u, { [k]: v }), stt = C.mergeConfig(t, { [k]: v }, { trusted: true }); return !(k in u) && !(k in t) && su.ignored.some((x) => x.key === k) && stt.ignored.some((x) => x.key === k); };
+  const sigUnclassified = SIGNER_ENV_KEYS.filter((k) => k !== 'LEEWAY_SIGNER' && !(C.ENV_ONLY[k] && ignoredBoth(k)));
+  check('every signer setting is known and env-only (ignored in config.env, trusted or not)', SIGNER_ENV_KEYS.length >= 18 && SIGNER_ENV_KEYS.every((k) => C.KNOWN_KEYS.has(k)) && !sigUnclassified.length, sigUnclassified.join(', '));
+  const chUnclassified = Object.keys(C.CHANNEL_ENV_ONLY).filter((k) => !C.KNOWN_KEYS.has(k) || !ignoredBoth(k));
+  check('every approval channel and decision-link setting is known and env-only (LEEWAY_AGENT_UID included)', 'LEEWAY_AGENT_UID' in C.CHANNEL_ENV_ONLY && !chUnclassified.length, chUnclassified.join(', '));
+  r = merge({}, 'LEEWAY_RADAR=on\nLEEWAY_INTENT_MAX_HOURS=4\nLEEWAY_PROXY_TYPED_DATA=refuse\nLEEWAY_SP_DAYS=3\n');
+  check('0.9 settings in an untrusted config.env are classified, not refused as unknown', !r.st.errors.length && r.env.LEEWAY_RADAR === 'on' && r.env.LEEWAY_INTENT_MAX_HOURS === '4' && r.env.LEEWAY_PROXY_TYPED_DATA === 'refuse', JSON.stringify(r.st.errors));
 }
 
 fs.rmSync(dir, { recursive: true, force: true });

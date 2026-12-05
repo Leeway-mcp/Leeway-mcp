@@ -3,17 +3,28 @@
 // Strictly read-only: nothing here can sign, change a limit or decide an approval, and no key or
 // token is ever printed or returned.
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import * as ledger from './policy.js';
-import { policy, report, verifyLedger } from './policy.js';
+import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
+import { describeRule } from './policyfile.js';
 import { listApprovals, approvalsFile } from './approvals.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
+import { activeSigner, signerProblem } from './signers/index.js';
 import { CHAINS, CHAIN_NAMES, rpc } from './data.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint } from './owner.js';
 import { configErrors } from './config.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
 import { loaded as configLoaded } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
+import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
+import { agentsEnabled, listAgents, registryErrors, registrySource } from './agents.js';
+import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, denyVeto, linkCanApprove } from './team.js';
+import { proxySettings, probeProxy, showUrl } from './firewall.js';
+import { urlError, loopbackAllowed } from './outbound.js';
+
+const LOOPBACK = ['localhost', '127.0.0.1', '[::1]', '::1'];
 
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 // A token shorter than 16 characters is masked entirely: four characters of a short secret are too much of it.
@@ -59,6 +70,10 @@ export function ownerAuthGate(req, tokenOk, now = Date.now()) {
   return { status: 401 };
 }
 const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
+// 0.8 on-chain limits: extra doctor rows and a dashboard card, only when LEEWAY_ONCHAIN_LIMITS is on
+// (the module is loaded lazily, so with the flag off nothing here changes)
+const olOn = (env) => !['', 'off', 'false', '0'].includes(String(env.LEEWAY_ONCHAIN_LIMITS ?? 'off').trim().toLowerCase());
+const olSummary = async (env) => (await (await import('./onchainFunding.js')).defaultFunding(env)).summary();
 const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`timed out after ${ms / 1000}s`)), ms).unref())]);
 
 /** Masks the userinfo and query string of every URL in `s` (API keys live there: bundler, paymaster, webhooks); `?token=<PLACEHOLDER>` stays readable. */
@@ -68,8 +83,114 @@ export const redactUrls = (s) => String(s).replace(/\b([a-z][a-z0-9+.-]*:\/\/)([
 
 const ownerKeyError = (x) => /^LEEWAY_OWNER_PUBKEY is set|^owner key file /.test(x);
 
-/** Prints the checklist and resolves to the exit code: 0 when nothing is ✗, 1 otherwise. */
-export async function doctor({ env = process.env, out = console.log, host, port, version = '' } = {}) {
+/**
+ * Slack, Discord, email and decision links. Returns the configured channel names. Never prints a webhook path, token,
+ * password or the secret; flags setups where a decision could be forged or sniffed. Webhook URLs get the checks the
+ * sender applies (outbound.js): a URL the sender would refuse is a problem here.
+ */
+function channelChecks(env, { ok, warn, bad }) {
+  const on = [];
+  const allowLoopback = loopbackAllowed(env);
+  const hookUrl = (label, key, hostRe) => {
+    const why = urlError(env[key], { allowLoopback });
+    if (why) { bad(label, why === 'not a valid URL' ? `${key} is not a valid URL` : / is not https$/.test(why) ? `${showUrl(env[key])} is not https` : `${showUrl(env[key])} refused: ${why}`, 'use the https webhook URL the service gave you (a public host, no credentials in it)'); return false; }
+    const u = new URL(env[key]);
+    if (hostRe && !hostRe.test(u.hostname) && !allowLoopback) warn(label, `${showUrl(u)} is not a ${label} host`, 'check the webhook URL; approval requests go wherever it points');
+    return showUrl(u);
+  };
+  if (env.LEEWAY_SLACK_WEBHOOK_URL) { const s = hookUrl('slack', 'LEEWAY_SLACK_WEBHOOK_URL', /(^|\.)slack\.com$/); if (s) { ok('slack', `incoming webhook ${s}`); on.push('slack'); } }
+  else if (env.LEEWAY_SLACK_BOT_TOKEN || env.LEEWAY_SLACK_CHANNEL) {
+    if (!(env.LEEWAY_SLACK_BOT_TOKEN && env.LEEWAY_SLACK_CHANNEL)) bad('slack', 'needs both LEEWAY_SLACK_BOT_TOKEN and LEEWAY_SLACK_CHANNEL', 'set the missing one, or use LEEWAY_SLACK_WEBHOOK_URL instead');
+    else if (env.LEEWAY_SLACK_API_URL && !hookUrl('slack', 'LEEWAY_SLACK_API_URL', /(^|\.)slack\.com$/)) { /* reported by hookUrl */ }
+    else { ok('slack', `bot ${mask(env.LEEWAY_SLACK_BOT_TOKEN)} → ${env.LEEWAY_SLACK_CHANNEL}`); on.push('slack'); }
+  }
+  if (env.LEEWAY_DISCORD_WEBHOOK_URL) { const s = hookUrl('discord', 'LEEWAY_DISCORD_WEBHOOK_URL', /(^|\.)(discord\.com|discordapp\.com)$/); if (s) { ok('discord', `webhook ${s}`); on.push('discord'); } }
+  const smtp = env.LEEWAY_SMTP_HOST, from = env.LEEWAY_EMAIL_FROM, to = env.LEEWAY_EMAIL_TO;
+  if (smtp || from || to) {
+    if (!(smtp && from && to)) bad('email', 'needs LEEWAY_SMTP_HOST, LEEWAY_EMAIL_FROM and LEEWAY_EMAIL_TO', 'set all three (and LEEWAY_SMTP_USER / LEEWAY_SMTP_PASS if your server needs a login)');
+    else {
+      const port = Number(env.LEEWAY_SMTP_PORT || (env.LEEWAY_SMTP_SECURITY === 'tls' ? 465 : env.LEEWAY_SMTP_SECURITY === 'none' ? 25 : 587));
+      const sec = env.LEEWAY_SMTP_SECURITY || (port === 465 ? 'tls' : 'starttls');
+      const local = LOOPBACK.includes(smtp.toLowerCase());
+      if (!['tls', 'starttls', 'none'].includes(sec)) bad('email', `LEEWAY_SMTP_SECURITY=${sec} is not tls, starttls or none`, 'use tls (port 465) or starttls (port 587)');
+      else if (sec === 'none' && env.LEEWAY_SMTP_USER && !local) bad('email', `${smtp}:${port} without TLS but with a login: the password would travel in clear`, 'use LEEWAY_SMTP_SECURITY=tls or starttls (Leeway refuses to send the login)');
+      else if (sec === 'none' && !local) warn('email', `${smtp}:${port} without TLS: approval links travel in clear`, 'use LEEWAY_SMTP_SECURITY=tls or starttls');
+      else { ok('email', `${smtp}:${port} (${sec}) → ${to.split(',').length} recipient(s)`); on.push('email'); }
+    }
+  }
+  if (allowLoopback && (on.length || env.LEEWAY_APPROVAL_WEBHOOK)) warn('webhooks', 'LEEWAY_WEBHOOK_ALLOW_LOOPBACK is on: webhook URLs may point at this machine, over plain http', 'unset it outside tests and local relays');
+
+  // decision links: what lets Slack, Discord and email decide
+  const base = env.LEEWAY_DECISION_BASE_URL;
+  const file = env.LEEWAY_DECISION_SECRET_FILE || path.join(os.homedir(), '.leeway-mcp', 'decision-link.key');
+  let st = null, valid = false;
+  try { st = fs.statSync(file); valid = /^[0-9a-f]{64,}$/i.test(fs.readFileSync(file, 'utf8').trim()); } catch { /* missing or unreadable */ }
+  if (base || on.length) {
+    if (!base) warn('decision links', `off: ${on.join(', ')} messages say "run leeway-mcp approve" instead of carrying links`, 'run `leeway-mcp decision-secret init`, set LEEWAY_DECISION_BASE_URL and run `leeway-mcp decisions`');
+    else {
+      let u = null;
+      try { u = new URL(base); } catch { bad('decision links', 'LEEWAY_DECISION_BASE_URL is not a valid URL', 'set it to the address you open links on, e.g. http://127.0.0.1:3334'); }
+      if (u) {
+        const local = LOOPBACK.includes(u.hostname.toLowerCase());
+        const ttl = String(env.LEEWAY_DECISION_LINK_TTL_MIN ?? '').trim() || '15';
+        if (!st) bad('decision links', `no secret file at ${file}`, 'run `leeway-mcp decision-secret init` as the user that runs the server');
+        else if (!valid) bad('decision links', `${file} is not a 64+ hex char secret`, 'move it away and run `leeway-mcp decision-secret init`');
+        else if (u.protocol !== 'https:' && !local) warn('decision links', `${showUrl(u)} is plain http on a non-local host: links${ownerKeyConfigured() ? '' : ' and decisions'} travel in clear and anyone on the path can use them`, 'put a TLS reverse proxy in front and use an https LEEWAY_DECISION_BASE_URL');
+        // team mode (team.js linkCanApprove): a link carries no approver identity, so it can only deny, by design
+        else ok('decision links', `${showUrl(u)}/decide · GET shows, POST decides (CSRF-checked) · links last ${ttl} min at most · ${!linkCanApprove(env) ? 'team mode: links can only deny (approvers approve with their own key, `approve <id> --as <approver>`, or their own Telegram button)' : ownerKeyConfigured() ? 'approving needs the owner passphrase' : 'approving needs the typed code only (no owner key)'}`);
+        if (u.protocol !== 'https:' && local && on.includes('email')) warn('decision links', `${u.host} only opens on this machine`, 'links in email or chat work only in a browser on this machine; use an https address to decide from your phone');
+        if (ownerKeyConfigured() && linkCanApprove(env) && u.protocol !== 'https:' && !local) warn('decision links', 'with an owner key the confirmation page refuses the passphrase over plain http from another host', 'use https, or approve those requests in a terminal or in Telegram');
+      }
+      if (st) {
+        // who can read the secret: whoever can read it can mint links (without an owner key: approve)
+        if (process.platform !== 'win32' && (st.mode & 0o077)) warn('decision secret', `${file} is readable by group or others (mode ${(st.mode & 0o777).toString(8)})`, `chmod 600 ${file}`);
+        const agentUid = env.LEEWAY_AGENT_UID != null && env.LEEWAY_AGENT_UID !== '' ? Number(env.LEEWAY_AGENT_UID) : null;
+        if (process.platform !== 'win32' && agentUid != null && (st.uid === agentUid || (st.mode & 0o004))) warn('decision secret', `readable by the agent's user (uid ${agentUid}, LEEWAY_AGENT_UID)`, 'run the server as a separate OS user that owns the secret');
+        let readable = false;
+        try { fs.accessSync(file, fs.constants.R_OK); readable = true; } catch { /* not readable by this user */ }
+        // in team mode a minted link can only deny (team.js linkCanApprove), with or without an owner key
+        if (readable && !ownerKeyConfigured() && linkCanApprove(env)) warn('decision secret', 'readable by the user running doctor and there is no owner key: an agent running as this user could mint a link and approve', 'run the server as a separate OS user, or run `leeway-mcp owner-key init` (links then need the passphrase to approve)');
+        else if (process.platform === 'win32') ok('decision secret', `${file} (Windows ACLs not checked: keep it out of the agent user's reach, e.g. icacls)`);
+        else ok('decision secret', `${file}${!linkCanApprove(env) ? ' · team mode: a leaked secret could deny, never approve' : ownerKeyConfigured() ? ' · a leaked secret could deny, never approve (owner key on)' : ''}`);
+      }
+    }
+  }
+  return on;
+}
+
+/**
+ * What this process can tell about its own isolation. Signals only, never a guarantee: a container
+ * protects nothing if the agent can reach the Docker daemon, and doctor cannot see which user the
+ * agent runs as. Used by doctor; exported for tests.
+ */
+export function isolationSignals({ env = process.env, exists = fs.existsSync, read = (f) => fs.readFileSync(f, 'utf8'), access = fs.accessSync } = {}) {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  let container = null;
+  if (exists('/.dockerenv')) container = 'docker (/.dockerenv)';
+  else if (exists('/run/.containerenv')) container = 'podman (/run/.containerenv)';
+  else if (env.container) container = `${String(env.container).slice(0, 20)} ($container)`;
+  else {
+    try { const m = read('/proc/1/cgroup').match(/docker|kubepods|containerd|libpod|lxc/); if (m) container = `${m[0]} (/proc/1/cgroup)`; } catch { /* not Linux */ }
+  }
+  // EROFS is checked before permissions, so it proves a read-only root even for a non-root user
+  let rootFs = 'unknown';
+  if (container) {
+    try { access('/', fs.constants.W_OK); rootFs = 'writable'; } catch (e) { rootFs = e.code === 'EROFS' ? 'read-only' : e.code === 'EACCES' || e.code === 'EPERM' ? 'not writable by this user' : 'unknown'; }
+  }
+  const sudoUid = /^\d+$/.test(env.SUDO_UID ?? '') ? Number(env.SUDO_UID) : null;
+  const separateUser = uid != null && sudoUid != null && sudoUid !== uid ? { uid, user: env.USER || env.LOGNAME || null, from: sudoUid, fromUser: env.SUDO_USER || null } : null;
+  const dockerSocket = container ? ['/var/run/docker.sock', '/run/docker.sock'].find((f) => exists(f)) || null : null;
+  return { uid, container, rootFs, separateUser, dockerSocket };
+}
+
+/**
+ * Prints the checklist and resolves to the exit code: 0 when nothing is ✗, 1 otherwise.
+ * `health` (`leeway-mcp doctor --health`, the Docker HEALTHCHECK): the same checks without anything that leaves the
+ * machine (RPC, Telegram getMe, on-chain limits, smart account address), plus a probe of this server's own /health
+ * when it serves HTTP (LEEWAY_HTTP_TOKEN or an agent registry; `probe` names another loopback URL, e.g. the firewall's
+ * http://127.0.0.1:8545/health). Prints only the problems and the summary.
+ */
+export async function doctor({ env = process.env, out = console.log, host, port, version = '', health = false, probe = null } = {}) {
   const rows = [];
   const ok = (label, detail) => rows.push(['✓', label, detail]);
   const warn = (label, detail, fix) => rows.push(['!', label, detail, fix]);
@@ -101,12 +222,35 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     ok('tool profile', `${tp.profile} (${tp.source}) · ${tp.tools.length} tools · ${writes.length ? `can sign: ${writes.join(', ')}` : 'read-only: no tool can sign'}`);
     if (tp.source === 'LEEWAY_TOOLS' && String(env.LEEWAY_PROFILE ?? '').trim()) warn('tool profile', `LEEWAY_TOOLS replaces LEEWAY_PROFILE=${String(env.LEEWAY_PROFILE).trim()}: the profile is not applied`, 'unset one of them; LEEWAY_TOOLS wins whenever it is set');
   }
+  // multi-agent mode (agents.js)
+  if (env === process.env && agentsEnabled()) {
+    const src = registrySource();
+    const errs = registryErrors();
+    if (errs.length) bad('agents', `${src.kind === 'file' ? src.file : 'LEEWAY_AGENTS'}: ${errs[0]}`, 'fix the registry: no agent authenticates until then');
+    else {
+      const all = listAgents();
+      const act = all.filter((a) => a.status === 'active');
+      const off = all.filter((a) => a.status !== 'active');
+      (act.length ? ok : warn)('agents', `multi-agent · ${src.kind === 'file' ? src.file : 'inline LEEWAY_AGENTS'} · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id} (${a.profile}, $${a.limits.dailyLimitUsd}/day)`).join(', ')}` : ''}${off.length ? ` · not active: ${off.map((a) => `${a.id} (${a.status}${a.refusedBecause ? `: ${a.refusedBecause}` : ''})`).join(', ')}` : ''}`, act.length ? undefined : 'add one with `leeway-mcp agents add <id>`');
+      if (!ownerKeyConfigured()) warn('agents', 'registry entries are not signed (no owner key): any process running as this OS user can add or widen an agent', 'run `leeway-mcp owner-key init`, then re-add the agents');
+    }
+  }
+  // team approvals (team.js)
+  if (env === process.env && teamEnabled()) {
+    const errs = teamErrors();
+    if (errs.length) bad('approvers', errs[0], 'fix the approver registry: no vote counts until then');
+    else {
+      const all = listApprovers(), act = all.filter((a) => a.status === 'active');
+      (act.length ? ok : bad)('approvers', `team approvals · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id}${a.telegram ? ' (telegram)' : ''}${a.roles.length ? ` [${a.roles.join(',')}]` : ''}`).join(', ')}` : ''}${all.length > act.length ? ` · not active: ${all.filter((a) => a.status !== 'active').map((a) => `${a.id} (${a.status})`).join(', ')}` : ''} · quorum ${formatQuorum(quorumRules())} · deny veto ${denyVeto() ? 'on' : 'off'}`, act.length ? undefined : 'register approvers with `leeway-mcp approvers add`');
+      if (!ownerKeyConfigured()) warn('approvers', 'approver entries are not signed (no owner key): any process running as this OS user that can write the registry file can add an approver', 'run `leeway-mcp owner-key init`, re-add the approvers, or keep the registry inline in LEEWAY_APPROVERS');
+    }
+  }
 
   // policy
   const limits = { LEEWAY_DAILY_LIMIT_USD: p.dailyLimitUsd, LEEWAY_PER_TX_LIMIT_USD: p.perTxLimitUsd, LEEWAY_HARD_CAP_USD: p.hardCapUsd, LEEWAY_MICRO_ALLOWANCE_USD: p.microAllowanceUsd, LEEWAY_MAX_TX_PER_HOUR: p.maxTxPerHour, LEEWAY_MAX_MICRO_PER_HOUR: p.maxMicroPerHour };
   // invalid numeric settings (config.js): the server refuses to start with them
   const broken = [...new Set([...Object.keys(limits).filter((k) => !(limits[k] >= 0)), ...configErrors.map((e) => e.split('=')[0]).filter((k) => k in limits)])];
-  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits) && !tp.errors.includes(x) && !(cf?.errors || []).includes(x) && !ownerKeyError(x))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
+  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits) && !tp.errors.includes(x) && !(cf?.errors || []).includes(x) && !activePolicyFile().errors.includes(x) && !ownerKeyError(x))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
   if (broken.length) bad('policy limits', `not a valid non-negative number: ${broken.join(', ')} (the server refuses to start)`, `set ${broken[0]} to a number, or unset it for the default`);
   else {
     ok('policy limits', `daily ${usd(p.dailyLimitUsd)} · per-tx ${usd(p.perTxLimitUsd)} · hard cap ${usd(p.hardCapUsd)} · micro ${usd(p.microAllowanceUsd)}`);
@@ -124,11 +268,26 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (p.requireApproval) ok('approval rule', 'every non-micro spend asks you first');
   else warn('approval rule', 'off: non-micro spends within limits pass without you (LEEWAY_REQUIRE_APPROVAL=false)', 'unset LEEWAY_REQUIRE_APPROVAL to approve every non-micro spend');
 
+  // policy as code (LEEWAY_POLICY_FILE): only ever restricts
+  const pf = activePolicyFile();
+  if (!pf.file) ok('policy file', 'none (LEEWAY_POLICY_FILE): environment limits only');
+  else if (pf.errors.length) bad('policy file', `${pf.file}: not loaded (the server refuses to start)`, `${pf.errors[0]}${pf.errors.length > 1 ? ` (+${pf.errors.length - 1} more: run \`leeway-mcp policy check\`)` : ''}`);
+  else {
+    const d = pf.doc;
+    const effects = {};
+    for (const r of d.rules) effects[r.effect] = (effects[r.effect] ?? 0) + 1;
+    ok('policy file', `${pf.file} · ${d.rules.length} rule${d.rules.length === 1 ? '' : 's'}${d.rules.length ? ` (${Object.entries(effects).map(([k, v]) => `${v} ${k}`).join(', ')})` : ''} · sha256 ${d.sha256.slice(0, 16)}… · can only restrict`);
+    for (const r of d.rules.slice(0, 5)) ok('  rule', describeRule(r));
+    if (d.rules.length > 5) ok('  rules', `… ${d.rules.length - 5} more: \`leeway-mcp policy check\``);
+    for (const w of pf.warnings) warn('policy file', w, 'see docs/POLICY.md');
+  }
+
   // execution
   const unknown = list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => !CHAINS[c]);
   if (unknown.length) warn('execution chains', `unknown, ignored: ${unknown.join(', ')}`, `valid names: ${CHAIN_NAMES.join(', ')}`);
   // the startup banner says the same: execution needs a wallet to sign with
-  const hasWallet = (() => { try { return Boolean(loadAccount()); } catch { return false; } })();
+  // a remote signer (privy, turnkey, a Safe with such a key) signs without a key on this machine
+  const hasWallet = (() => { try { return Boolean(loadAccount()) || (!['local', 'smart'].includes(activeSigner().name) && !signerProblem(activeSigner())); } catch { return false; } })();
   const noWallet = hasWallet ? '' : ' · no wallet yet, so nothing can sign (`leeway-mcp init-wallet`)';
   if (!execution.enabled) ok('execution', 'off (LEEWAY_EXECUTION=off): no tool can sign');
   else if (!execution.chains.length) warn('execution', 'on, but no chain enabled', 'set LEEWAY_EXECUTION_CHAINS=base-sepolia');
@@ -141,22 +300,38 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // transaction with calldata parks (fail closed); only plain native transfers can pass without the owner
   if (execution.chains.includes('avalanche')) warn('avalanche', 'no public RPC supports eth_simulateV1; contract calls will always need a human', 'expected: only plain AVAX transfers can pass without you; token transfers, swaps and other contract calls on avalanche always ask you first');
 
+  // pluggable signer (signers/): which one, its non-secret identifiers, and whether it can be reached; never a credential
+  const signer = activeSigner();
+  if (!['local', 'smart'].includes(signer.name)) {
+    const problem = signerProblem(signer);
+    if (problem) bad('signer', `${signer.name}: ${problem}`, 'fix the signer settings in the MCP client config env (docs/SIGNERS.md)');
+    else {
+      const info = signer.describe();
+      const ids = Object.entries(info).filter(([k]) => k !== 'signer').map(([k, v]) => `${k} ${Array.isArray(v) ? v.join('|') : v}`).join(' · ');
+      const chain = signer.chains?.[0] ?? execution.chains[0] ?? 'base-sepolia';
+      try { ok('signer', `${signer.name} · account ${await within(signer.getAddress(chain), 8000)} · ${ids}`); }
+      catch (e) { warn('signer', `${signer.name} · ${ids} · account unresolved (${e.message})`, 'check the provider credentials and that its API is reachable'); }
+      if (signer.chains && !signer.chains.every((c) => execution.chains.includes(c))) warn('signer chain', `${signer.chains.join(', ')} is not in LEEWAY_EXECUTION_CHAINS (${execution.chains.join(', ') || 'none'})`, `add ${signer.chains.join(',')} to LEEWAY_EXECUTION_CHAINS, or nothing can be signed`);
+      if (signer.capabilities.proposes) ok('safe proposals', `${signer.open().length} open (proposed, not spent until executed)`);
+    }
+  }
   // wallet: address and where the key comes from, never the key
   let account = null;
   try { account = loadAccount(); } catch (e) { bad('wallet', e.message, 'fix LEEWAY_AGENT_KEY or the key file, or move the file away and run `leeway-mcp init-wallet`'); }
   if (account) {
     const from = account.keySource === 'env' ? 'LEEWAY_AGENT_KEY' : keyFile;
-    if (accountMode === 'smart') {
+    if (accountMode === 'smart' && health) ok('wallet', `smart · owner ${account.address} · key from ${from} (address not resolved: --health)`);
+    else if (accountMode === 'smart') {
       try { ok('wallet', `smart ${await within(agentAddress(execution.chains[0] || 'base-sepolia'), 8000)} · owner ${account.address} · key from ${from}`); }
       catch (e) { warn('wallet', `smart · owner ${account.address} · smart account address unresolved (${e.message})`, 'check RPC reachability for the first execution chain'); }
     } else ok('wallet', `eoa ${account.address} · key from ${from}`);
-  } else if (!rows.some((r) => r[1] === 'wallet')) {
+  } else if (!rows.some((r) => r[1] === 'wallet') && !rows.some((r) => r[1] === 'signer' && r[0] === '✓')) {
     if (execution.enabled) warn('wallet', 'none: read-only mode', 'run `leeway-mcp init-wallet`, then fund the address with a small amount');
     else ok('wallet', 'none: read-only mode');
   }
 
-  // RPC per enabled chain
-  if (execution.enabled) {
+  // RPC per enabled chain (not with --health: a health check never depends on a remote RPC)
+  if (execution.enabled && !health) {
     await Promise.all(execution.chains.map(async (c) => {
       const t = Date.now();
       try {
@@ -171,6 +346,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const tg = env.LEEWAY_TELEGRAM_BOT_TOKEN, chat = env.LEEWAY_TELEGRAM_CHAT_ID, hook = env.LEEWAY_APPROVAL_WEBHOOK;
   if (tg && !chat) bad('telegram', `bot token ${mask(tg)} set, chat id missing`, 'send your bot any message, then set LEEWAY_TELEGRAM_CHAT_ID to your chat id');
   else if (!tg && chat) bad('telegram', 'chat id set, bot token missing', 'set LEEWAY_TELEGRAM_BOT_TOKEN to the token from @BotFather');
+  else if (tg && health) ok('telegram', `→ chat ${chat} · token ${mask(tg)} (not probed: --health)`);
   else if (tg) {
     try {
       const r = await within(fetch(`https://api.telegram.org/bot${tg}/getMe`, { signal: AbortSignal.timeout(5000) }).then((x) => x.json()), 6000);
@@ -179,16 +355,17 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     } catch (e) { warn('telegram', `api.telegram.org unreachable (${e.message}) · token ${mask(tg)}`, 'check your network; until then approvals work from the CLI'); }
   }
   if (hook) {
-    try {
-      const u = new URL(hook);
-      const shown = `${u.protocol}//${u.host}${u.pathname.length > 1 || u.search ? '/…' : ''}`;
-      const local = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
-      if (u.protocol !== 'https:' && !local) warn('approval webhook', `${shown} is not https`, 'use an https URL so approval requests are not sent in clear');
-      else if (!env.LEEWAY_APPROVAL_WEBHOOK_SECRET) warn('approval webhook', `${shown} · unsigned`, 'set LEEWAY_APPROVAL_WEBHOOK_SECRET so the receiver can verify X-Leeway-Signature');
-      else ok('approval webhook', `${shown} · HMAC-signed`);
-    } catch { bad('approval webhook', 'LEEWAY_APPROVAL_WEBHOOK is not a valid URL', 'set it to the full https URL of your receiver'); }
+    // the sender's own checks (outbound.js): https, a public host, no credentials in the URL
+    const why = urlError(hook, { allowLoopback: loopbackAllowed(env) });
+    const shown = showUrl(hook);
+    if (why === 'not a valid URL') bad('approval webhook', 'LEEWAY_APPROVAL_WEBHOOK is not a valid URL', 'set it to the full https URL of your receiver');
+    else if (why) bad('approval webhook', / is not https$/.test(why) ? `${shown} is not https` : `${shown} refused: ${why}`, 'use an https URL on a public host (LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on allows this machine): Leeway refuses to send to it');
+    else if (!env.LEEWAY_APPROVAL_WEBHOOK_SECRET) warn('approval webhook', `${shown} · unsigned`, 'set LEEWAY_APPROVAL_WEBHOOK_SECRET so the receiver can verify X-Leeway-Signature');
+    else if (env.LEEWAY_APPROVAL_WEBHOOK_SECRET.length < 16) warn('approval webhook', `${shown} · secret shorter than 16 chars`, 'use a long random secret: LEEWAY_APPROVAL_WEBHOOK_SECRET=$(openssl rand -hex 32)');
+    else ok('approval webhook', `${shown} · HMAC-signed with timestamp (X-Leeway-Signature-256) · notifies only, cannot decide`);
   }
-  if (!tg && !chat && !hook) warn('approval channel', 'CLI only: `leeway-mcp approve <id>` on this machine', 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone');
+  const linkChannels = channelChecks(env, { ok, warn, bad });
+  if (!tg && !chat && !hook && !linkChannels.length) warn('approval channel', 'CLI only: `leeway-mcp approve <id>` on this machine', 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone, or Slack / Discord / email with decision links');
 
   // ledger and approvals store
   const v = verifyLedger();
@@ -196,7 +373,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else bad('ledger', `${v.file} · broken at seq ${v.firstBadSeq}: ${v.error}`, `entry ${v.firstBadSeq} was edited, removed or reordered; restore the file from a backup and never edit it by hand`);
   // the chain cannot see a truncated or rebuilt file; the head marker (only ever moves forward) can
   const rw = typeof ledger.ledgerRewind === 'function' ? ledger.ledgerRewind() : { rewound: false };
-  if (rw.rewound) bad('ledger head', `${rw.detail}: no approval can be used and no grant or session covers anything until this is resolved`, rw.fix ?? 'restore the ledger from a backup, or run `leeway-mcp ledger acknowledge-rewind` in a terminal; then restart the server');
+  if (rw.rewound) bad('ledger head', `${rw.detail}: no approval can be used and no grant, session or intent mandate covers anything until this is resolved`, rw.fix ?? 'restore the ledger from a backup, or run `leeway-mcp ledger acknowledge-rewind` in a terminal; then restart the server');
   else {
     const head = typeof ledger.ledgerHead === 'function' ? ledger.ledgerHead() : null;
     const legacy = head?.seq === 0 ? [head.legacyGrants && `${head.legacyGrants} grant(s)`, head.legacyApprovals && `${head.legacyApprovals} approved request(s)`].filter(Boolean) : [];
@@ -205,6 +382,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   }
   // the end of a session is recorded twice (sessions.json endedAt, ledger session_ended): they must agree
   for (const x of typeof ledger.sessionEndMismatches === 'function' ? ledger.sessionEndMismatches() : []) bad('sessions', `session ${x.id}: ${x.problem}`, 'restore sessions.json and the ledger from a backup; a running server keeps every session it saw ended');
+  // spend radar: alerts to the owner, never blocks unless LEEWAY_RADAR_PAUSE_ON lists a rule
+  const rc = radarConfig;
+  const rch = [tg && chat && 'telegram', hook && 'webhook'].filter(Boolean);
+  if (!rc.enabled) warn('spend radar', 'off (LEEWAY_RADAR=off): no anomaly alerts', 'unset LEEWAY_RADAR to get alerts when the agent does something unusual');
+  else if (!rch.length) warn('spend radar', 'on, but no channel: alerts are only visible in `leeway-mcp radar`, radar_alerts and /dashboard/radar', 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID (or LEEWAY_APPROVAL_WEBHOOK) to be pinged');
+  else ok('spend radar', `alerts to ${rch.join(' + ')} · max ${rc.maxAlertsPerHour}/h${rc.digestHour != null ? ` · digest ${String(rc.digestHour).padStart(2, '0')}:00 UTC` : ''} · ${rc.pauseOn.length ? `pause on ${rc.pauseOn.length === RADAR_RULES.length ? 'all rules' : rc.pauseOn.join(', ')} (${rc.pauseMin} min)` : 'alerts only, never blocks'}`);
+  const pz = typeof ledger.radarPause === 'function' ? ledger.radarPause() : null;
+  if (pz) warn('radar pause', `every action needs your approval until ${pz.until.slice(0, 16).replace('T', ' ')} UTC (rule ${pz.rules.join(', ')}, evidence seq ${pz.seqs.join(', ')})`, 'run `leeway-mcp radar` to see why; it ends on its own');
   const r = report();
   if (r.spentUsd >= p.dailyLimitUsd) warn('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent: daily limit reached`, 'every further spend needs your approval until 00:00 UTC');
   else ok('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent · ${usd(r.remainingUsd)} left · ${r.lastHour.transactions} spends in the last hour`);
@@ -217,16 +402,45 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     } catch { bad('approvals store', `${approvalsFile} is not valid JSON`, 'move the file away; a new one is created on the next request'); }
   }
 
+  // on-chain limits (0.8): permission state, allowance left, reset, expiry and renewal, ledger vs chain
+  if (olOn(env) && !health) {
+    try {
+      const s = await within(olSummary(env), 20000);
+      const detail = s.lines.join(' · ');
+      if (s.ok || s.state === 'signed') ok('on-chain limits', detail);
+      else warn('on-chain limits', detail, s.state === 'missing' || s.state === 'unsigned' ? 'run `leeway-mcp onchain-limits init`, sign the link in your wallet, then `onchain-limits store-signature <sig>`' : s.state === 'expired' || s.state === 'revoked' ? 'run `leeway-mcp onchain-limits init --force` and sign the new permission' : 'see `leeway-mcp onchain-limits status`');
+      if (s.renewalDue && !s.nextSigned) warn('on-chain renewal', `permission expires in ${Math.round(s.expiresIn / 3600)}h`, 'run `leeway-mcp onchain-limits renew` and sign the link');
+      if (s.reconcile && !s.reconcile.ok) bad('on-chain vs ledger', `this period the chain shows ${s.reconcile.onchain} ${s.token} pulled, the ledger ${s.reconcile.ledger}`, 'something spent through the permission outside Leeway, or a payment failed after its pull (EOA mode). If you did not expect it, revoke: `leeway-mcp onchain-limits revoke`');
+    } catch (e) { bad('on-chain limits', e.message, 'fix LEEWAY_ONCHAIN_LIMITS / LEEWAY_SP_* (see docs/ONCHAIN_LIMITS.md) or check the RPC'); }
+  }
+
   // who can approve: without an owner key, anything running as this OS user can
   const keyErrors = configErrors.filter(ownerKeyError);
   if (keyErrors.length) for (const e of keyErrors) bad('owner key', e, 'the server and every command refuse to start until the owner key is valid again (it is never ignored)');
   else if (ownerKeyConfigured() && env.LEEWAY_OWNER_PUBKEY) ok('owner key', `approvals, grants and sessions must be signed (pinned by LEEWAY_OWNER_PUBKEY · ${ownerKeyFingerprint(ownerPublicKeyB64())}); the admin endpoint can only deny`);
   else if (ownerKeyConfigured()) warn('owner key', `on, but not pinned in the environment: trusted from ${ownerKeyFile}, which anything running as this OS user could replace (${ownerKeyFingerprint(ownerPublicKeyB64())})`, `set LEEWAY_OWNER_PUBKEY=${ownerPublicKeyB64()} in the MCP client config env`);
   else warn('owner key', 'NONE: any process running as this OS user (an agent with a shell) can approve its own requests through the CLI, the admin endpoint or approvals.json', 'run `leeway-mcp owner-key init` in a terminal, then set LEEWAY_OWNER_PUBKEY to the printed key');
-  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.sessionsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
+
+  // isolation: is the server separated from the agent's OS user? (docs/ISOLATION.md)
+  const iso = isolationSignals({ env });
+  const guide = 'see docs/ISOLATION.md';
+  if (iso.container) {
+    const who = iso.uid == null ? '' : ` · uid ${iso.uid}`;
+    if (iso.uid === 0) warn('isolation', `container: ${iso.container}${who} (root)`, `run as a non-root user (the official image uses 65532); ${guide}`);
+    else if (iso.rootFs === 'writable') warn('isolation', `container: ${iso.container}${who} · root filesystem writable`, `run with a read-only root filesystem (--read-only, compose read_only: true); ${guide}`);
+    else ok('isolation', `container: ${iso.container}${who} · root filesystem ${iso.rootFs} · isolated only if the agent cannot reach the Docker daemon`);
+    if (iso.dockerSocket) warn('docker socket', `${iso.dockerSocket} is present in this container`, 'do not mount the Docker socket into the Leeway container: it controls the host');
+  } else if (iso.separateUser) {
+    const s = iso.separateUser;
+    ok('isolation', `running as ${s.user ? `${s.user} (uid ${s.uid})` : `uid ${s.uid}`}, started via sudo by ${s.fromUser ? `${s.fromUser} (uid ${s.from})` : `uid ${s.from}`}: a separate OS user`);
+  } else {
+    warn('isolation', `no container or separate-user signal${iso.uid != null ? ` (uid ${iso.uid})` : ''}: doctor cannot tell whether the agent runs as this user`, `if an agent with a shell runs as this user, run the server in Docker or as its own OS user; ${guide}`);
+  }
+  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.sessionsFile, ledger.stateFiles.intentsFile, ledger.stateFiles.ledgerLog, env.LEEWAY_AGENT_KEY ? null : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
     try { fs.accessSync(fs.existsSync(f) ? f : (f.replace(/[\\/][^\\/]*$/, '') || '.'), fs.constants.W_OK); return true; } catch { return false; }
   });
-  if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants, sessions, key or config file');
+  if (writable.length && (iso.container || iso.separateUser)) ok('state files', `writable by the server's own user${iso.uid != null ? ` (uid ${iso.uid})` : ''}: ${writable.join(', ')}`);
+  else if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants, sessions, intent mandates, key or config file');
 
   // HTTP transport and owner console
   const h = host || env.LEEWAY_HTTP_HOST || '127.0.0.1', prt = port || env.PORT || 3333;
@@ -235,17 +449,54 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (!agentT) ok('http transport', 'not configured (stdio only); set LEEWAY_HTTP_TOKEN to serve remote agents');
   else if (agentT.length < 16) bad('http transport', `agent token ${mask(agentT)} is shorter than 16 chars`, 'use a long random token: LEEWAY_HTTP_TOKEN=$(openssl rand -hex 24)');
   else ok('http transport', `${h}:${prt} · agent token ${mask(agentT)}`);
-  if (open && !ownerT) warn('http bind', `${h} is reachable from the network and no owner token is set`, 'bind to 127.0.0.1 (LEEWAY_HTTP_HOST) or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
+  if (open && !ownerT && iso.container) warn('http bind', `${h} inside the container (reachable wherever the port is published) and no owner token is set`, 'publish the port on 127.0.0.1 only (compose: "127.0.0.1:3333:3333") or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
+  else if (open && !ownerT) warn('http bind', `${h} is reachable from the network and no owner token is set`, 'bind to 127.0.0.1 (LEEWAY_HTTP_HOST) or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
   if (ownerT && agentT && ownerT === agentT) bad('owner token', 'LEEWAY_ADMIN_TOKEN equals LEEWAY_HTTP_TOKEN', 'use a different token, or the agent could approve its own spends');
   else if (!ownerT) warn('owner console', 'dashboard disabled: no owner token', 'set LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) and run `leeway-mcp http`');
   else if (ownerT.length < 16) bad('owner token', `LEEWAY_ADMIN_TOKEN ${mask(ownerT)} is shorter than 16 chars: \`leeway-mcp http\` refuses to start`, 'use a long random token: LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24)');
   else ok('owner console', `http://${open ? '127.0.0.1' : h}:${prt}/dashboard?token=<LEEWAY_ADMIN_TOKEN> · token ${mask(ownerT)}`);
 
+  // Leeway Firewall (`leeway-mcp proxy`): settings from the environment, and whether one answers on its port
+  const fw = proxySettings(env);
+  const fwSet = Object.keys(env).some((k) => k.startsWith('LEEWAY_PROXY_') && String(env[k] ?? '').trim() !== '');
+  const fwLive = fw.port && !health ? await probeProxy(fw.host, fw.port) : null;
+  if (!fwSet && !fwLive) ok('firewall proxy', 'not configured · `leeway-mcp proxy --upstream <rpc-url>` puts this policy in front of any wallet or agent framework');
+  else {
+    // without LEEWAY_PROXY_UPSTREAM the proxy may still run with --upstream: only the other problems count here
+    const errs = fw.errors.filter((e) => !(e.startsWith('no upstream') && !env.LEEWAY_PROXY_UPSTREAM));
+    for (const e of errs) bad('firewall proxy', e, 'fix the LEEWAY_PROXY_* setting: `leeway-mcp proxy` refuses to start until then');
+    const detail = `upstream ${fw.upstream ? showUrl(fw.upstream) : '(--upstream flag)'} · bind ${fw.host}:${fw.port ?? '?'} · auth ${fw.tokens.length ? `${fw.tokens.length} token(s): ${fw.tokens.map((t) => `${t.name} ${mask(t.token)}`).join(', ')}` : 'none (loopback only)'} · personal_sign ${fw.personalSign} · typed data ${fw.typedData}`;
+    const live = fwLive?.name === 'leeway-firewall' ? `running: chain ${fwLive.chain} (${fwLive.chain_id})${fwLive.ok ? '' : ', starting'}` : fwLive?.other ? `something else answers on ${fw.host}:${fw.port} (HTTP ${fwLive.status})` : 'not running';
+    if (fwLive?.other) warn('firewall proxy', `${detail} · ${live}`, 'choose a free port with LEEWAY_PROXY_PORT or --port');
+    else if (!errs.length) ok('firewall proxy', `${detail} · ${live}`);
+    for (const w of fw.warnings) warn('firewall proxy', w, 'use an https upstream');
+    if (fwLive?.chain && CHAINS[fwLive.chain] && !CHAINS[fwLive.chain].testnet) warn('firewall proxy', `guards a MAINNET (${fwLive.chain}): real funds move through it`, 'prove your limits on a testnet first');
+  }
+
+  // --health: this server answers on its own /health (HTTP mode or an explicit loopback probe URL)
+  if (health) {
+    const target = probe || (agentT || agentsEnabled() ? `http://127.0.0.1:${prt}/health` : null);
+    let u = null;
+    try { u = target ? new URL(target) : null; } catch { /* reported below */ }
+    if (target && (!u || u.protocol !== 'http:' || !LOOPBACK.includes(u.hostname.toLowerCase()))) bad('health', `probe ${String(target).slice(0, 80)} is not an http URL on this machine`, 'use --probe http://127.0.0.1:<port>/health');
+    else if (u) {
+      try {
+        const r = await within(fetch(u, { signal: AbortSignal.timeout(4000), redirect: 'manual' }), 5000);
+        const j = await r.json().catch(() => null);
+        if (r.status === 200 && j && j.ok !== false) ok('health', `${u.host}${u.pathname} · ${j.name ?? 'ok'}`);
+        else bad('health', `${u.host}${u.pathname} answered HTTP ${r.status}${j?.ok === false ? ' (not ready)' : ''}`, 'check the server log (docker logs / journalctl)');
+      } catch (e) { bad('health', `${u.host}${u.pathname} unreachable: ${e.message}`, 'the server is not answering: check the server log (docker logs / journalctl)'); }
+    } else ok('health', 'stdio or CLI process: nothing to probe');
+  }
+
   // print, scrubbing any secret that slipped into an error message
-  const secrets = [tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL].filter((s) => s && s.length >= 8);
+  const decisionSecret = (() => { try { return fs.readFileSync(env.LEEWAY_DECISION_SECRET_FILE || path.join(os.homedir(), '.leeway-mcp', 'decision-link.key'), 'utf8').trim(); } catch { return null; } })();
+  const secrets = [...fw.tokens.map((t) => t.token), env.LEEWAY_PROXY_UPSTREAM, tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL,
+    env.LEEWAY_SLACK_WEBHOOK_URL, env.LEEWAY_SLACK_BOT_TOKEN, env.LEEWAY_DISCORD_WEBHOOK_URL, env.LEEWAY_SMTP_PASS, decisionSecret].filter((s) => s && s.length >= 8);
   const scrub = (s) => redactUrls(secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s)));
-  out(`Leeway doctor${version ? ` · v${version}` : ''}`);
+  out(`Leeway doctor${health ? ' --health' : ''}${version ? ` · v${version}` : ''}`);
   for (const [mark, label, detail, fix] of rows) {
+    if (health && mark !== '✗') continue; // the health log keeps only what makes the server unhealthy
     out(scrub(`  ${mark} ${label.padEnd(20)} ${detail}`));
     if (fix) out(scrub(`      fix: ${fix}`));
   }
@@ -287,8 +538,20 @@ async function dashboardData(version) {
     policy: { requireApproval: p.requireApproval, allowlist: p.allowlist.length, denylist: p.denylist.length },
     grants: typeof ledger.listGrants === 'function' ? await ledger.listGrants() : null,
     // x402 budget sessions: active ones plus those that ended, expired or ran out in the last 24 h
+    // multi-agent mode: per-agent spend today and over 7 days, and each agent's last actions
+    agents: agentsEnabled() ? agentRows() : null,
     sessions: typeof ledger.listSessions === 'function' ? ledger.listSessions().map(({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt, template, createdVia }) => ({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt: endedAt ?? null, template: template ?? null, createdVia })) : null,
+    ...(olOn(process.env) && { onchain: await within(olSummary(process.env), 15000).catch((e) => ({ state: 'error', ok: false, lines: [], warnings: [e.message] })) }),
   };
+}
+
+function agentRows() {
+  const act = ledger.agentActivity({ days: 7, last: 5 });
+  const empty = { todayUsd: 0, periodUsd: 0, todayTx: 0, periodTx: 0, last: [] };
+  const rows = listAgents().map((a) => ({ id: a.id, name: a.name, status: a.status, profile: a.profile, tools: a.tools.length, dailyLimitUsd: a.limits.dailyLimitUsd, perTxLimitUsd: a.limits.perTxLimitUsd, ...(act.get(a.id) ?? empty) }));
+  // spends recorded without an agent (before multi-agent mode) or by an id no longer registered
+  for (const [id, v] of act) if (!rows.some((r) => r.id === id)) rows.push({ id: id ?? '(none)', name: id == null ? 'no agent' : id, status: id == null ? 'unassigned' : 'unregistered', profile: null, tools: null, dailyLimitUsd: null, perTxLimitUsd: null, ...v });
+  return rows;
 }
 
 /** Handles GET /dashboard and GET /dashboard/data. Disabled (404) without an owner token. */
@@ -298,7 +561,8 @@ export async function serveDashboard(req, res, url, ownerToken, version) {
   if (!ownerToken) return json(404, { error: 'not found' });
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'application/json', '{"error":"read-only: use GET"}', { Allow: 'GET' });
   const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-  const page = url.pathname === '/dashboard';
+  const radar = url.pathname.startsWith('/dashboard/radar');
+  const page = url.pathname === '/dashboard' || url.pathname === '/dashboard/radar';
   const given = bearer || (page ? url.searchParams.get('token') || '' : '');
   const nonce = crypto.randomBytes(16).toString('base64');
   const html = (code, body) => send(code, 'text/html; charset=utf-8', body.replaceAll('__NONCE__', nonce), { 'Content-Security-Policy': csp(nonce) });
@@ -307,9 +571,15 @@ export async function serveDashboard(req, res, url, ownerToken, version) {
   const auth = ownerAuthGate(req, sameToken(given, ownerToken));
   if (auth.status === 429) return send(429, 'application/json', JSON.stringify({ error: `too many failed owner-token attempts: retry in ${auth.wait}s` }), { 'Retry-After': String(auth.wait) });
   if (auth.status !== 200) return page ? html(401, LOGIN) : send(401, 'application/json', '{"error":"owner token required"}', { 'WWW-Authenticate': 'Bearer' });
-  if (page) return html(200, PAGE);
-  return json(200, await dashboardData(version));
+  if (page) return html(200, radar ? RADAR_PAGE : PAGE.replace('/*ONCHAIN_CARD*/', olOn(process.env) ? ONCHAIN_CARD : ''));
+  return json(200, radar ? { version, generated_at: new Date().toISOString(), ...radarDashboardData() } : await dashboardData(version));
 }
+
+// Dashboard card for the on-chain limit, spliced into PAGE only when the flag is on.
+const ONCHAIN_CARD = "if(d.onchain){var O=d.onchain,t=function(x){return x?new Date(x*1000).toISOString().slice(0,16).replace('T',' ')+' UTC':'–'};"
+  + "out+=card('On-chain limit'+(O.chain?' · '+O.chain:''),(O.remaining!=null?'<div class=\"big '+(O.ok||O.state==='signed'?'ok':'bad')+'\">'+esc(O.remaining)+' <small>'+esc(O.token)+' left of '+esc(O.allowance)+'</small></div>'+bar(Number(O.spent),Number(O.allowance)):'<div class=\"big bad\">'+esc(O.state)+'</div>')"
+  + "+'<div class=\"kv\"><span>state</span><span>'+esc(O.state)+'</span><span>period resets</span><span>'+esc(t(O.periodEnd))+'</span><span>expires</span><span>'+esc(t(O.end))+(O.renewalDue?' · renew':'')+'</span><span>ledger vs chain</span><span>'+(O.reconcile?(O.reconcile.ok?'match':'MISMATCH'):'–')+'</span>'+(O.exposure!=null?'<span>worst case</span><span>'+esc(O.exposure)+' '+esc(O.token)+'</span>':'')+'</div>'"
+  + "+(O.warnings||[]).map(function(w){return '<div class=\"bad gap\">'+esc(w)+'</div>'}).join(''))}";
 
 /* The pages are self-contained: inline CSS and JS (nonce-allowed by the CSP), no fonts, images or
    scripts from anywhere else, so the console works offline. */
@@ -323,7 +593,7 @@ const HEAD = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0 14px;border-bottom:1px solid var(--line);margin-bottom:14px}
 header h1{font:600 17px/1 var(--f-head);margin:0;letter-spacing:-.01em}header h1 b{background:linear-gradient(180deg,var(--g1),var(--g2) 55%,var(--g3));-webkit-background-clip:text;background-clip:text;color:transparent}
 .sp{flex:1}.pill{font:500 11px/1 var(--f-mono);padding:5px 8px;border:1px solid var(--line);border-radius:99px;color:var(--muted);white-space:nowrap}
-.pill.gold{color:var(--g2);border-color:rgba(231,185,79,.35)}.pill.red{color:var(--down);border-color:rgba(255,77,77,.4)}.pill.green{color:var(--up);border-color:rgba(33,211,107,.35)}
+a.pill{text-decoration:none}a.pill:hover{color:var(--text);border-color:rgba(231,185,79,.35)}.pill.gold{color:var(--g2);border-color:rgba(231,185,79,.35)}.pill.red{color:var(--down);border-color:rgba(255,77,77,.4)}.pill.green{color:var(--up);border-color:rgba(33,211,107,.35)}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--up);margin-right:6px;vertical-align:1px}.dot.off{background:var(--down)}
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}.wide{grid-column:1/-1}
 .card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:14px 14px 12px;min-width:0}
@@ -358,7 +628,7 @@ else if(s){go(s);return}
 document.getElementById('f').addEventListener('submit',function(e){e.preventDefault();var t=document.getElementById('t').value.trim();if(t)go(t)})})();
 </script></body></html>`;
 
-const PAGE = `${HEAD}<span class="sp"></span><span class="pill gold">read-only</span><span class="pill" id="live"><span class="dot"></span>loading</span></header>
+const PAGE = `${HEAD}<span class="sp"></span><a class="pill" href="dashboard/radar">spend radar</a><span class="pill gold">read-only</span><span class="pill" id="live"><span class="dot"></span>loading</span></header>
 <svg width="0" height="0" class="defs" aria-hidden="true"><defs>
 <linearGradient id="gold" x1="0" x2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".5" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient>
 <linearGradient id="goldv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".5" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs></svg>
@@ -380,7 +650,12 @@ function ago(iso){var m=Math.round((Date.parse(iso)-Date.now())/60000);return m>
 function short(a){a=String(a||'');return a.length>24?a.slice(0,10)+'…'+a.slice(-6):a}
 function approvals(rows,expiry){if(!rows.length)return '<div class="empty">none</div>';
 return '<div class="tw"><table><thead><tr><th>id</th><th>status</th><th>amount</th><th>counterparty</th><th class="hide-sm">what</th><th>'+(expiry?'expires':'decided')+'</th></tr></thead><tbody>'+rows.map(function(a){
-return '<tr><td class="mono">'+esc(a.id)+'</td><td><span class="st '+esc(a.status)+'">'+esc(a.status)+'</span>'+(a.used?' <span class="muted">used</span>':'')+'</td><td class="num">'+(a.value_usd==null?'?':usd(a.value_usd))+'</td><td class="mono">'+esc(short(a.counterparty||'–'))+'</td><td class="hide-sm muted">'+esc(a.summary)+'</td><td class="num">'+esc(expiry?ago(a.expires_at):(a.decided_by||'–'))+'</td></tr>'}).join('')+'</tbody></table></div>'}
+return '<tr><td class="mono">'+esc(a.id)+'</td><td><span class="st '+esc(a.status)+'">'+esc(a.status)+'</span>'+(a.used?' <span class="muted">used</span>':'')+'</td><td class="num">'+(a.value_usd==null?'?':usd(a.value_usd))+'</td><td class="mono">'+esc(short(a.counterparty||'–'))+'</td><td class="hide-sm muted">'+(a.agent_id?'<b>'+esc(a.agent_name||a.agent_id)+'</b>: ':'')+esc(a.summary)+'</td><td class="num">'+esc(expiry?ago(a.expires_at):(a.decided_by||'–'))+'</td></tr>'}).join('')+'</tbody></table></div>'}
+function agents(rows,treasury){if(!rows.length)return '<div class="empty">no agents registered</div>';
+return '<div class="tw"><table><thead><tr><th>agent</th><th>status</th><th>today</th><th class="num">7 days</th><th class="hide-sm">last actions</th></tr></thead><tbody>'+rows.map(function(a){
+var lim=a.dailyLimitUsd!=null?a.dailyLimitUsd:treasury;
+var last=(a.last||[]).map(function(e){return '<div><span class="mono">'+esc(ago(e.at))+'</span> '+esc(usd(e.valueUsd))+' · '+esc(short(e.counterparty||'–'))+'</div>'}).join('')||'<span class="empty">none</span>';
+return '<tr><td><b>'+esc(a.name)+'</b><div class="mono dim">'+esc(a.id)+(a.profile?' · '+esc(a.profile)+' ('+esc(a.tools)+')':'')+'</div></td><td><span class="st '+(a.status==='active'?'approved':a.status==='unassigned'||a.status==='unregistered'?'pending':'denied')+'">'+esc(a.status)+'</span></td><td style="min-width:120px">'+meter(a.todayTx+' spends',num(a.todayUsd),lim,usd)+'</td><td class="num">'+esc(usd(a.periodUsd))+'<div class="dim">'+esc(a.periodTx)+' spends</div></td><td class="hide-sm muted">'+last+'</td></tr>'}).join('')+'</tbody></table></div>'}
 function hist(h,limit){var W=300,H=110,n=h.length,bw=W/n,max=Math.max(limit||0,Math.max.apply(null,h.map(function(d){return num(d.spentUsd)})))||1;
 var s='<svg class="hist" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" role="img" aria-label="Spend per day, last '+n+' days">';
 h.forEach(function(d,i){var v=num(d.spentUsd),bh=v>0?Math.max(2,v/max*(H-4)):2;s+='<rect class="hb'+(v>0?'':' zero')+'" x="'+(i*bw+bw*.15).toFixed(2)+'" y="'+(H-bh).toFixed(2)+'" width="'+(bw*.7).toFixed(2)+'" height="'+bh.toFixed(2)+'"><title>'+esc(d.day+': '+usd(v)+' · '+d.transactions+' spends')+'</title></rect>'});
@@ -391,10 +666,11 @@ out+=card('Today · '+T.day,'<div class="big">'+usd(T.spentUsd)+' <small>of '+us
 out+=card('Velocity · last hour',meter('spends',V.transactions,V.maxTransactions)+meter('micro-payments',V.microPayments,V.maxMicroPayments));
 out+=card('Ledger integrity','<div class="big '+(L.ok?'ok':'bad')+'">'+(L.ok?'intact':'broken')+'</div><div class="kv"><span>entries</span><span>'+L.entries+'</span><span>head</span><span>'+esc(L.head)+'…</span>'+(L.ok?'':'<span>first bad seq</span><span class="bad">'+esc(L.firstBadSeq)+'</span><span>why</span><span class="bad">'+esc(L.error)+'</span>')+'</div><div class="mono dim gap">'+esc(L.file)+'</div>');
 out+=card('Wallet',(W.address?'<div class="mono">'+esc(W.address)+'</div>':'<div class="empty">'+(W.owner?'smart account address unresolved':'no wallet: read-only mode')+'</div>')+'<div class="kv"><span>mode</span><span>'+esc(W.mode)+'</span>'+(W.owner?'<span>owner</span><span>'+esc(short(W.owner))+'</span>':'')+'<span>execution</span><span>'+(W.execution?'on':'off')+'</span></div><p>'+(W.chains.length?W.chains.map(function(c){return '<span class="pill '+(c.testnet?'':'red')+'">'+esc(c.name)+(c.testnet?'':' · mainnet')+'</span>'}).join(' '):'<span class="empty">no chains</span>')+'</p>');
-out+=card('Spend · last '+d.history.length+' days',hist(d.history,T.limitUsd),'wide');
+/*ONCHAIN_CARD*/out+=card('Spend · last '+d.history.length+' days',hist(d.history,T.limitUsd),'wide');
 out+=card('Counterparties · today',d.counterparties.length?d.counterparties.map(function(c){return meter(short(c.counterparty),c.spentUsd,c.limitUsd,usd)}).join(''):'<div class="empty">no spends today, no budgets set</div>');
 if(d.grants){out+=card('Spend grants',d.grants.length?d.grants.map(function(g){var max=g.maxUsdTotal!=null?g.maxUsdTotal:(g.maxUsd!=null?g.maxUsd:g.limitUsd);var ex=g.expiresAt||g.expires_at;return meter(short(g.counterparty||g.scope||g.id),g.spentUsd!=null?g.spentUsd:(g.usedUsd||0),max,usd)+'<div class="empty">'+esc(g.id||'')+(ex?' · expires '+esc(ago(ex)):'')+'</div>'}).join(''):'<div class="empty">no active grants</div>')}
 if(d.sessions){out+=card('Budget sessions · x402',d.sessions.length?d.sessions.map(function(x){var left=x.status==='active'?(x.paymentsLeft!=null?' · '+x.paymentsLeft+' payments left':' · '+x.payments+' payments')+' · expires '+esc(ago(x.expiresAt)):' · '+esc(x.status);return meter((x.merchants||[]).join(', '),x.spentUsd,x.maxUsdTotal,usd)+'<div class="empty">'+esc(x.id)+' · max '+esc(usd(x.maxUsdPerPayment))+'/payment · '+esc(usd(x.remainingUsd))+' left'+left+'</div>'}).join(''):'<div class="empty">no budget sessions</div>')}
+if(d.agents){out+=card('Agents · today and last 7 days',agents(d.agents,T.limitUsd),'wide')}
 out+=card('Pending approvals',approvals(d.approvals.pending,true),'wide');
 out+=card('Recent approvals',approvals(d.approvals.recent,false),'wide');
 document.getElementById('app').innerHTML=out}
@@ -405,4 +681,61 @@ fetch('dashboard/data',{headers:{Authorization:'Bearer '+k},cache:'no-store',cre
 if(r.status===401){try{sessionStorage.removeItem(K)}catch(e){}throw new Error('owner token rejected: reopen with ?token=')}
 if(!r.ok)throw new Error('server responded '+r.status);return r.json()}).then(function(d){render(d);err.style.display='none';status(true,'live · v'+d.version+' · '+d.generated_at.slice(11,19)+' UTC')}).catch(function(e){err.style.display='block';err.textContent=e.message;status(false,'offline')})}
 load();setInterval(load,10000)})();
+</script></body></html>`;
+
+// Spend radar page: same look as the console, charts are inline SVG drawn by the inline (nonce-allowed) script.
+const RADAR_PAGE = `${HEAD}<span class="sp"></span><a class="pill" href="../dashboard">overview</a><span class="pill gold">spend radar · read-only</span><span class="pill" id="live"><span class="dot"></span>loading</span></header>
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs>
+<linearGradient id="gold" x1="0" x2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".5" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient>
+<linearGradient id="goldv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".5" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs></svg>
+<div class="err" id="err"></div>
+<div class="grid" id="app"></div>
+</div><script nonce="__NONCE__">
+(function(){
+var K='leeway-owner-token',q=new URLSearchParams(location.search),t=q.get('token');
+try{if(t)sessionStorage.setItem(K,t)}catch(e){}
+if(q.has('token'))history.replaceState(null,'',location.pathname);
+function tok(){try{return sessionStorage.getItem(K)||t}catch(e){return t}}
+var esc=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
+var usd=function(n){return '$'+Number(n||0).toFixed(2)};
+var num=function(n){return Number.isFinite(Number(n))?Number(n):0};
+function short(a){a=String(a||'');return a.length>24?a.slice(0,10)+'…'+a.slice(-6):a}
+function card(title,body,cls){return '<section class="card'+(cls?' '+cls:'')+'"><h2>'+esc(title)+'</h2>'+body+'</section>'}
+function bar(v,max){var p=max>0?Math.min(100,v/max*100):0;return '<svg class="bar" viewBox="0 0 100 8" preserveAspectRatio="none"><rect class="track" width="100" height="8" rx="4"/><rect class="fill" width="'+p.toFixed(2)+'" height="8" rx="4"/></svg>'}
+function rows(list,label,val,fmt){if(!list.length)return '<div class="empty">nothing in this period</div>';var max=Math.max.apply(null,list.map(function(x){return num(val(x))}))||1;
+return list.slice(0,8).map(function(x){return '<div class="row"><div class="lbl"><b>'+esc(short(label(x)))+'</b><span class="mono">'+esc(fmt(val(x)))+' · '+esc(x.count)+'</span></div>'+bar(num(val(x)),max)+'</div>'}).join('')}
+function cols(vals,labels,titles,H){var W=300,n=vals.length,bw=W/n,max=Math.max.apply(null,vals)||1;H=H||110;
+var s='<svg class="hist" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" role="img">';
+vals.forEach(function(v,i){var bh=v>0?Math.max(2,v/max*(H-4)):2;s+='<rect class="hb'+(v>0?'':' zero')+'" x="'+(i*bw+bw*.15).toFixed(2)+'" y="'+(H-bh).toFixed(2)+'" width="'+(bw*.7).toFixed(2)+'" height="'+bh.toFixed(2)+'"><title>'+esc(titles[i])+'</title></rect>'});
+return s+'</svg><div class="axis"><span>'+esc(labels[0])+'</span><span>max '+esc(labels[2])+'</span><span>'+esc(labels[1])+'</span></div>'}
+function alerts(list){if(!list.length)return '<div class="empty">no alerts in the last 7 days</div>';
+return '<div class="tw"><table><thead><tr><th>severity</th><th>rule</th><th>what</th><th class="hide-sm">evidence (seq)</th><th>delivered</th></tr></thead><tbody>'+list.slice().reverse().map(function(a){
+return '<tr><td><span class="st '+(a.severity==='high'?'denied':a.severity==='warn'?'pending':'approved')+'">'+esc(a.severity)+'</span></td><td class="mono">'+esc(a.rule)+'</td><td class="muted">'+esc(a.detail)+'</td><td class="mono hide-sm">'+esc(a.seqs.join(', '))+'</td><td class="num">'+esc(a.delivered?a.delivered.slice(5,16).replace('T',' '):'–')+'</td></tr>'}).join('')+'</tbody></table></div>'}
+function render(d){var out='';
+if(!d.ok){out+=card('Ledger fails verification','<div class="big bad">no analytics</div><p class="bad">'+esc(d.error)+'</p><div class="kv"><span>first bad seq</span><span class="bad">'+esc(d.ledger.firstBadSeq)+'</span><span>why</span><span class="bad">'+esc(d.ledger.reason)+'</span></div>','wide');document.getElementById('app').innerHTML=out;return}
+var T=d.totals,A=d.approvals,P=d.pause;
+if(P)out+=card('Radar pause','<div class="big bad">every action needs you</div><p class="muted">until '+esc(P.until.slice(0,16).replace('T',' '))+' UTC · rule '+esc(P.rules.join(', '))+' · evidence seq '+esc(P.seqs.join(', '))+'</p>','wide');
+if(d.ledger.warning)out+=card('Ledger warning','<p class="bad">'+esc(d.ledger.warning)+'</p>','wide');
+out+=card('Spent · last '+d.period.days+' days','<div class="big">'+usd(T.spentUsd)+' <small>'+T.spends+' spends</small></div><div class="kv"><span>average</span><span>'+usd(T.avgUsd)+'</span><span>largest</span><span>'+usd(T.maxUsd)+'</span><span>$0 actions</span><span>'+T.zeroValue+'</span><span>denied by policy</span><span>'+d.denials.byPolicy+'</span><span>ledger</span><span class="ok">intact · '+d.ledger.entries+'</span></div>');
+var fun=[['requested',A.requested],['approved',A.approved],['denied',A.denied],['used',A.used],['expired unused',A.expiredUnused],['pending',A.pending]],fmax=Math.max(1,A.requested);
+out+=card('Approvals',fun.map(function(f){return '<div class="row"><div class="lbl"><b>'+esc(f[0])+'</b><span class="mono">'+f[1]+'</span></div>'+bar(f[1],fmax)+'</div>'}).join(''));
+var G=d.grants,S=d.sessions;
+out+=card('Grants and sessions','<div class="kv"><span>grants created</span><span>'+G.created+'</span><span>grants used</span><span>'+G.used.length+'</span><span>sessions started</span><span>'+S.started+'</span><span>sessions ended</span><span>'+S.ended+'</span><span>sessions used</span><span>'+S.used.length+'</span></div>'+rows(G.used.concat(S.used),function(x){return x.id},function(x){return x.spentUsd},usd));
+var by=d.byDay,mx=Math.max.apply(null,by.map(function(x){return num(x.spentUsd)}));
+out+=card('Spend per day',cols(by.map(function(x){return num(x.spentUsd)}),[by[0]&&by[0].day,by[by.length-1]&&by[by.length-1].day,usd(mx)],by.map(function(x){return x.day+': '+usd(x.spentUsd)+' · '+x.count+' spends'})),'wide');
+var h=d.hours,hm=Math.max.apply(null,h.map(function(x){return x.actions}));
+out+=card('Time of day · UTC',cols(h.map(function(x){return x.actions}),['00:00','23:00',hm+' actions'],h.map(function(x){return String(x.hour).padStart(2,'0')+':00 UTC: '+x.actions+' actions · '+usd(x.spentUsd)}),90),'wide');
+out+=card('Top merchants',rows(d.topMerchants,function(x){return x.counterparty},function(x){return x.spentUsd},usd));
+out+=card('By chain',rows(d.byChain,function(x){return x.key},function(x){return x.spentUsd},usd));
+out+=card('By tool',rows(d.byTool,function(x){return x.key},function(x){return x.spentUsd},usd));
+out+=card('By asset',rows(d.byAsset,function(x){return x.key},function(x){return x.spentUsd},usd));
+out+=card('Alerts · last 7 days'+(d.radar&&d.radar.channels.length?' · to '+d.radar.channels.join(' + '):' · no channel configured'),alerts(d.alerts),'wide');
+document.getElementById('app').innerHTML=out}
+var live=document.getElementById('live'),err=document.getElementById('err');
+function status(ok,text){live.innerHTML='<span class="dot'+(ok?'':' off')+'"></span>'+esc(text)}
+function load(){var k=tok();if(!k){err.style.display='block';err.textContent='No owner token in this tab. Open /dashboard/radar?token=<LEEWAY_ADMIN_TOKEN>.';status(false,'no token');return}
+fetch('radar/data',{headers:{Authorization:'Bearer '+k},cache:'no-store',credentials:'omit'}).then(function(r){
+if(r.status===401){try{sessionStorage.removeItem(K)}catch(e){}throw new Error('owner token rejected: reopen with ?token=')}
+if(!r.ok)throw new Error('server responded '+r.status);return r.json()}).then(function(d){render(d);err.style.display='none';status(d.ok,(d.ok?'live':'LEDGER BROKEN')+' · '+new Date().toISOString().slice(11,19)+' UTC')}).catch(function(e){err.style.display='block';err.textContent=e.message;status(false,'offline')})}
+load();setInterval(load,15000)})();
 </script></body></html>`;

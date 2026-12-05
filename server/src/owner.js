@@ -100,6 +100,21 @@ export async function initOwnerKeyInteractive(prompt = promptPassphrase) {
   return initOwnerKey(pass);
 }
 
+/**
+ * Decrypts any key file in the owner key format (team approvals: an approver's own key) without comparing it with the
+ * owner key. Throws on a wrong passphrase.
+ */
+export function unlockKeyFile(passphrase, file) {
+  const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const k = crypto.scryptSync(String(passphrase).normalize('NFKC'), Buffer.from(d.kdf.salt, 'base64'), 32, { N: d.kdf.N, r: d.kdf.r, p: d.kdf.p, maxmem: SCRYPT.maxmem });
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', k, Buffer.from(d.cipher.iv, 'base64'));
+    decipher.setAuthTag(Buffer.from(d.cipher.tag, 'base64'));
+    const der = Buffer.concat([decipher.update(Buffer.from(d.cipher.data, 'base64')), decipher.final()]);
+    return crypto.createPrivateKey({ key: der, format: 'der', type: 'pkcs8' });
+  } catch { throw new Error('wrong passphrase'); }
+}
+
 /** Decrypts the owner private key. Throws on a wrong passphrase. */
 export function unlockOwnerKey(passphrase, file = ownerKeyFile) {
   const d = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -149,7 +164,7 @@ export function verifyProof(payload, proof) {
  * script, a pipe or an agent's shell tool cannot feed it.
  */
 export function promptPassphrase(question = 'Owner passphrase: ') {
-  if (!process.stdin.isTTY || !process.stderr.isTTY) return Promise.reject(new Error('the owner passphrase is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal'));
+  if (!process.stdin.isTTY || !process.stderr.isTTY) return Promise.reject(new Error('the owner passphrase (and an approver passphrase) is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal'));
   return new Promise((resolve, reject) => {
     const input = process.stdin;
     let s = '';

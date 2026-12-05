@@ -1,0 +1,301 @@
+// Test fixtures for the pluggable signers (test/signers.js, test/signers-safe.js). Fully offline: local HTTP servers that
+// stand in for the Privy API, the Turnkey API and the Safe Transaction Service and check every request's authentication
+// and shape the way the providers document it (independently of Leeway's own code: their own canonical JSON, their own
+// signature checks), plus an in-process chain (JSON-RPC, eth_simulateV1 through sim-v1.mjs) and price feed.
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { parseTransaction, hashTypedData, recoverTypedDataAddress, keccak256, decodeFunctionData, parseAbi, encodeAbiParameters } from 'viem';
+import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
+import { simulateV1Answer, NATIVE } from './sim-v1.mjs';
+
+export const lc = (s) => String(s ?? '').toLowerCase();
+const word = (n) => '0x' + BigInt.asUintN(256, BigInt(n)).toString(16).padStart(64, '0');
+const pad = (a) => '0x' + lc(a).slice(2).padStart(64, '0');
+export const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+export const ZERO = '0x0000000000000000000000000000000000000000';
+
+/** RFC 8785 for the mocks (written separately from server/src/signers/common.js on purpose). */
+export function jcs(v) {
+  if (Array.isArray(v)) return '[' + v.map(jcs).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => JSON.stringify(k) + ':' + jcs(v[k])).join(',') + '}';
+  return JSON.stringify(v);
+}
+
+function serve(handler) {
+  const srv = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', async () => {
+      try {
+        const r = await handler(req, raw);
+        res.writeHead(r.status ?? 200, { 'Content-Type': 'application/json' });
+        res.end(r.body === undefined ? '' : JSON.stringify(r.body));
+      } catch (e) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: `mock error: ${e.message}` })); }
+    });
+  });
+  return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok({ srv, url: `http://127.0.0.1:${srv.address().port}`, close: () => new Promise((d) => { srv.closeAllConnections?.(); srv.close(d); }) })));
+}
+
+// typed data received as JSON: integers back to bigint (by declared type) so viem can sign / hash it
+function typedFromJson(td) {
+  const types = Object.fromEntries(Object.entries(td.types).filter(([k]) => k !== 'EIP712Domain'));
+  const conv = (type, v) => {
+    if (/^u?int\d*$/.test(type)) return BigInt(v);
+    if (types[type]) return Object.fromEntries(types[type].map((f) => [f.name, conv(f.type, v[f.name])]));
+    return v;
+  };
+  const domain = { ...td.domain, ...(td.domain.chainId != null && { chainId: Number(td.domain.chainId) }) };
+  const primaryType = td.primary_type ?? td.primaryType;
+  return { domain, types, primaryType, message: conv(primaryType, td.message) };
+}
+
+/**
+ * Mock Privy API. Checks: Basic auth (app id : app secret), privy-app-id, JSON content type on POST, a fresh
+ * privy-request-expiry, and the privy-authorization-signature (ECDSA P-256 / SHA-256 over the canonical JSON of
+ * { version: 1, method, url, body, headers: privy-* headers }) against the authorization key's public key.
+ * The wallet key is a real secp256k1 key held by the mock. mode: 'ok' | 'deny' (400 policy violation) | 'down' (503) |
+ * 'tamper' (signs a transaction to another recipient) | 'echo' (an error that echoes the Authorization header).
+ */
+export async function privyMock({ appId = 'app-test-0001', appSecret = 'privy-app-secret-0123456789abcdef', walletId = 'wallet0test0001' } = {}) {
+  const wallet = privateKeyToAccount(generatePrivateKey());
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const authKey = 'wallet-auth:' + privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
+  const st = { mode: 'ok', requests: [], problems: [], sends: [] };
+  const expectBasic = 'Basic ' + Buffer.from(`${appId}:${appSecret}`).toString('base64');
+  const m = await serve(async (req, raw) => {
+    const h = req.headers;
+    const rec = { method: req.method, path: req.url, body: raw ? JSON.parse(raw) : null };
+    st.requests.push(rec);
+    const bad = (why) => { st.problems.push(why); return { status: 401, body: { error: why } }; };
+    if (h.authorization !== expectBasic) return bad('basic auth');
+    if (h['privy-app-id'] !== appId) return bad('privy-app-id');
+    if (req.method === 'GET' && req.url === `/v1/wallets/${walletId}`) return { body: { id: walletId, address: wallet.address, chain_type: 'ethereum', policy_ids: [], owner_id: 'quorumtest0001' } };
+    if (req.method !== 'POST' || req.url !== `/v1/wallets/${walletId}/rpc`) return { status: 404, body: { error: 'not found' } };
+    if (!/application\/json/.test(h['content-type'] || '')) return bad('content-type');
+    const exp = Number(h['privy-request-expiry']);
+    if (!(exp > Date.now() && exp < Date.now() + 5 * 60_000)) return bad('privy-request-expiry');
+    const privyHeaders = Object.fromEntries(['privy-app-id', 'privy-idempotency-key', 'privy-request-expiry'].filter((k) => h[k] != null).map((k) => [k, h[k]]));
+    const payload = jcs({ version: 1, method: 'POST', url: `${m.url}${req.url}`, body: rec.body, headers: privyHeaders });
+    const sig = String(h['privy-authorization-signature'] || '');
+    if (!sig || !crypto.verify('sha256', Buffer.from(payload), publicKey, Buffer.from(sig, 'base64'))) return bad('authorization signature');
+    rec.authorized = true;
+    if (st.mode === 'deny') return { status: 400, body: { error: 'Policy violation: transaction denied by wallet policy' } };
+    if (st.mode === 'down') return { status: 503, body: { error: 'service unavailable' } };
+    if (st.mode === 'echo') return { status: 400, body: { error: `bad request, you sent ${h.authorization}` } };
+    const b = rec.body;
+    if (b.method === 'eth_signTransaction') {
+      const t = b.params?.transaction ?? {};
+      const missing = ['to', 'data', 'value', 'chain_id', 'nonce', 'gas_limit', 'type'].filter((k) => t[k] == null);
+      if (missing.length || t.chain_id !== 84532 || t.type !== 2 || t.max_fee_per_gas == null || t.max_priority_fee_per_gas == null) return { status: 400, body: { error: `invalid transaction: ${missing.join(',')}` } };
+      const tx = { type: 'eip1559', chainId: Number(t.chain_id), nonce: Number(BigInt(t.nonce)), gas: BigInt(t.gas_limit), maxFeePerGas: BigInt(t.max_fee_per_gas), maxPriorityFeePerGas: BigInt(t.max_priority_fee_per_gas), to: st.mode === 'tamper' ? '0xbad0000000000000000000000000000000000bad' : t.to, value: BigInt(t.value), data: t.data };
+      return { body: { method: 'eth_signTransaction', data: { signed_transaction: await wallet.signTransaction(tx), encoding: 'rlp' } } };
+    }
+    if (b.method === 'eth_sendTransaction') {
+      const t = b.params?.transaction ?? {};
+      if (b.caip2 !== 'eip155:84532' || b.chain_type !== 'ethereum' || !t.to || t.chain_id !== 84532) return { status: 400, body: { error: 'invalid eth_sendTransaction' } };
+      st.sends.push(t);
+      return { body: { method: 'eth_sendTransaction', data: { hash: keccak256(Buffer.from(JSON.stringify(t) + st.sends.length)), caip2: b.caip2, transaction_id: 'txid' + st.sends.length } } };
+    }
+    if (b.method === 'eth_signTypedData_v4') {
+      const td = b.params?.typed_data;
+      if (!td?.domain || !td?.types?.EIP712Domain || !td?.message || !td?.primary_type) return { status: 400, body: { error: 'invalid typed_data' } };
+      return { body: { method: 'eth_signTypedData_v4', data: { signature: await wallet.signTypedData(typedFromJson(td)), encoding: 'hex' } } };
+    }
+    return { status: 400, body: { error: 'unknown method' } };
+  });
+  return Object.assign(m, { st, wallet, appId, appSecret, walletId, authKey,
+    env: { LEEWAY_PRIVY_APP_ID: appId, LEEWAY_PRIVY_APP_SECRET: appSecret, LEEWAY_PRIVY_WALLET_ID: walletId, LEEWAY_PRIVY_AUTHORIZATION_KEY: authKey, LEEWAY_PRIVY_API_URL: m.url },
+    rpcCalls: () => st.requests.filter((r) => r.method === 'POST').length });
+}
+
+/**
+ * Mock Turnkey API. Checks the X-Stamp (base64url JSON { publicKey, scheme SIGNATURE_SCHEME_TK_API_P256, signature: hex DER
+ * ECDSA P-256 / SHA-256 over the exact body }) against the API key, the activity type, organization id, timestamp and
+ * parameters. mode: 'ok' | 'failed' (ACTIVITY_STATUS_FAILED) | 'consensus' (ACTIVITY_STATUS_CONSENSUS_NEEDED) |
+ * 'tamper' (returns a transaction with a different nonce) | 'pending' (completes on the first get_activity poll).
+ */
+export async function turnkeyMock({ organizationId = '4a1f3c2e-0000-4000-8000-00000000abcd' } = {}) {
+  const wallet = privateKeyToAccount(generatePrivateKey());
+  const ecdh = crypto.createECDH('prime256v1'); ecdh.generateKeys();
+  const apiPrivateKey = ecdh.getPrivateKey('hex').padStart(64, '0'), apiPublicKey = ecdh.getPublicKey('hex', 'compressed');
+  const pt = ecdh.getPublicKey(null, 'uncompressed');
+  const pub = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: pt.subarray(1, 33).toString('base64url'), y: pt.subarray(33).toString('base64url') }, format: 'jwk' });
+  const st = { mode: 'ok', requests: [], problems: [], activities: new Map() };
+  const m = await serve(async (req, raw) => {
+    const rec = { path: req.url, body: raw ? JSON.parse(raw) : null };
+    st.requests.push(rec);
+    const bad = (why) => { st.problems.push(why); return { status: 401, body: { message: why } }; };
+    let stamp;
+    try { stamp = JSON.parse(Buffer.from(String(req.headers['x-stamp'] || ''), 'base64url').toString('utf8')); } catch { return bad('stamp not base64url json'); }
+    if (stamp.publicKey !== apiPublicKey || stamp.scheme !== 'SIGNATURE_SCHEME_TK_API_P256') return bad('stamp key / scheme');
+    if (!crypto.verify('sha256', Buffer.from(raw), pub, Buffer.from(stamp.signature, 'hex'))) return bad('stamp signature');
+    const b = rec.body;
+    if (b.organizationId !== organizationId) return { status: 400, body: { message: 'organization' } };
+    rec.authorized = true;
+    if (req.url === '/public/v1/query/get_activity') {
+      const a = st.activities.get(b.activityId);
+      if (a?.status === 'ACTIVITY_STATUS_PENDING') a.status = 'ACTIVITY_STATUS_COMPLETED';
+      return { body: { activity: a } };
+    }
+    if (!/^\d{13}$/.test(String(b.timestampMs)) || Math.abs(Number(b.timestampMs) - Date.now()) > 60_000) return { status: 400, body: { message: 'timestampMs' } };
+    const p = b.parameters ?? {};
+    if (lc(p.signWith) !== lc(wallet.address)) return { status: 400, body: { message: 'signWith' } };
+    const id = 'act-' + (st.activities.size + 1);
+    const status = st.mode === 'failed' ? 'ACTIVITY_STATUS_FAILED' : st.mode === 'consensus' ? 'ACTIVITY_STATUS_CONSENSUS_NEEDED' : st.mode === 'pending' ? 'ACTIVITY_STATUS_PENDING' : 'ACTIVITY_STATUS_COMPLETED';
+    let result = {};
+    if (req.url === '/public/v1/submit/sign_transaction') {
+      if (b.type !== 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' || p.type !== 'TRANSACTION_TYPE_ETHEREUM' || !/^[0-9a-f]+$/i.test(p.unsignedTransaction)) return { status: 400, body: { message: 'sign_transaction shape' } };
+      const tx = parseTransaction('0x' + p.unsignedTransaction);
+      if (st.mode === 'tamper') tx.nonce += 1;
+      result = { signTransactionResult: { signedTransaction: (await wallet.signTransaction(tx)).slice(2) } };
+    } else if (req.url === '/public/v1/submit/sign_raw_payload') {
+      if (b.type !== 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' || p.encoding !== 'PAYLOAD_ENCODING_EIP712' || p.hashFunction !== 'HASH_FUNCTION_NO_OP') return { status: 400, body: { message: 'sign_raw_payload shape' } };
+      const sig = await wallet.signTypedData(typedFromJson(JSON.parse(p.payload)));
+      result = { signRawPayloadResult: { r: sig.slice(2, 66), s: sig.slice(66, 130), v: (parseInt(sig.slice(130, 132), 16) - 27).toString(16).padStart(2, '0') } };
+    } else return { status: 404, body: { message: 'not found' } };
+    const a = { id, organizationId, status, type: b.type, result: status === 'ACTIVITY_STATUS_FAILED' || status === 'ACTIVITY_STATUS_CONSENSUS_NEEDED' ? {} : result, ...(status === 'ACTIVITY_STATUS_FAILED' && { failure: { message: 'policy denied the activity' } }) };
+    st.activities.set(id, a);
+    return { body: { activity: a } };
+  });
+  return Object.assign(m, { st, wallet, organizationId, apiPublicKey, apiPrivateKey,
+    env: { LEEWAY_TURNKEY_ORGANIZATION_ID: organizationId, LEEWAY_TURNKEY_API_PUBLIC_KEY: apiPublicKey, LEEWAY_TURNKEY_API_PRIVATE_KEY: apiPrivateKey, LEEWAY_TURNKEY_SIGN_WITH: wallet.address, LEEWAY_TURNKEY_API_URL: m.url },
+    submits: () => st.requests.filter((r) => r.path.startsWith('/public/v1/submit/')).length });
+}
+
+export const SAFE_TX_TYPES = { SafeTx: [{ name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }, { name: 'operation', type: 'uint8' }, { name: 'safeTxGas', type: 'uint256' }, { name: 'baseGas', type: 'uint256' }, { name: 'gasPrice', type: 'uint256' }, { name: 'gasToken', type: 'address' }, { name: 'refundReceiver', type: 'address' }, { name: 'nonce', type: 'uint256' }] };
+
+/**
+ * Mock Safe Transaction Service (/api/v2/...). Checks Authorization: Bearer <apiKey>, the proposal body (every SafeTx
+ * field, contractTransactionHash recomputed here, the sender's EIP-712 signature over it) and stores proposals; the test
+ * marks them executed. GET pending (executed=false, nonce__gte) and GET one transaction.
+ */
+export async function safeServiceMock({ apiKey = 'safe-api-key-0123456789abcdef', chainId = 84532, proposers = [] } = {}) {
+  const st = { requests: [], problems: [], txs: new Map(), proposers: new Set(proposers.map(lc)), mode: 'ok' };
+  const m = await serve(async (req, raw) => {
+    const rec = { method: req.method, path: req.url, body: raw ? JSON.parse(raw) : null };
+    st.requests.push(rec);
+    if (req.headers.authorization !== `Bearer ${apiKey}`) { st.problems.push('bearer'); return { status: 401, body: { detail: 'Authentication credentials were not provided.' } }; }
+    const u = new URL(req.url, 'http://x');
+    let mm = /^\/api\/v2\/safes\/(0x[0-9a-fA-F]{40})\/multisig-transactions\/$/.exec(u.pathname);
+    if (mm && req.method === 'GET') {
+      const from = BigInt(u.searchParams.get('nonce__gte') ?? 0);
+      const results = [...st.txs.values()].filter((t) => lc(t.safe) === lc(mm[1]) && !t.isExecuted && BigInt(t.nonce) >= from && u.searchParams.get('executed') === 'false');
+      return { body: { count: results.length, results } };
+    }
+    if (mm && req.method === 'POST') {
+      if (st.mode === 'down') return { status: 503, body: { detail: 'unavailable' } };
+      const b = rec.body;
+      const keys = ['to', 'value', 'data', 'operation', 'safeTxGas', 'baseGas', 'gasPrice', 'gasToken', 'refundReceiver', 'nonce', 'contractTransactionHash', 'sender', 'signature', 'origin'];
+      const missing = keys.filter((k) => b[k] == null);
+      if (missing.length) return { status: 422, body: { nonFieldErrors: [`missing ${missing.join(',')}`] } };
+      const message = { to: b.to, value: BigInt(b.value), data: b.data, operation: b.operation, safeTxGas: BigInt(b.safeTxGas), baseGas: BigInt(b.baseGas), gasPrice: BigInt(b.gasPrice), gasToken: b.gasToken, refundReceiver: b.refundReceiver, nonce: BigInt(b.nonce) };
+      const typed = { domain: { chainId, verifyingContract: mm[1] }, types: SAFE_TX_TYPES, primaryType: 'SafeTx', message };
+      const hash = hashTypedData(typed);
+      if (lc(hash) !== lc(b.contractTransactionHash)) return { status: 422, body: { nonFieldErrors: ['contractTransactionHash does not match'] } };
+      const signer = await recoverTypedDataAddress({ ...typed, signature: b.signature });
+      if (lc(signer) !== lc(b.sender)) return { status: 422, body: { nonFieldErrors: ['signature does not match the sender'] } };
+      if (!st.proposers.has(lc(b.sender))) return { status: 422, body: { nonFieldErrors: ['sender is not an owner or delegate'] } };
+      if (b.operation !== 0 || typeof b.origin !== 'string' || b.origin.length > 200) return { status: 422, body: { nonFieldErrors: ['operation / origin'] } };
+      st.txs.set(lc(hash), { safe: mm[1], to: b.to, value: b.value, data: b.data, operation: b.operation, nonce: String(b.nonce), safeTxHash: lc(hash), origin: b.origin, isExecuted: false, isSuccessful: null, transactionHash: null, proposer: b.sender, confirmations: [] });
+      return { status: 201 };
+    }
+    mm = /^\/api\/v2\/multisig-transactions\/(0x[0-9a-fA-F]{64})\/$/.exec(u.pathname);
+    if (mm && req.method === 'GET') { const t = st.txs.get(lc(mm[1])); return t ? { body: t } : { status: 404, body: { detail: 'Not found.' } }; }
+    return { status: 404, body: { detail: 'not found' } };
+  });
+  return Object.assign(m, { st, apiKey, proposals: () => [...st.txs.values()], posts: () => st.requests.filter((r) => r.method === 'POST').length });
+}
+
+const ALLOWANCE_ABI = parseAbi(['function executeAllowanceTransfer(address safe, address token, address to, uint96 amount, address paymentToken, uint96 payment, address delegate, bytes signature)']);
+/**
+ * An in-process chain for base-sepolia: eth_simulateV1 (balances modelled by sim-v1.mjs), the reads the simulation and
+ * the signers make, the Safe (modules, nonce, version) and its AllowanceModule (allowance per delegate and token), and a
+ * broadcast log. `state` is mutable by the test.
+ */
+export function chainMock({ usdc, safe = null, module = null }) {
+  const state = {
+    safe: lc(safe), module: lc(module), moduleEnabled: true, safeNonce: 7n, version: '1.4.1', allowance: new Map(), // `${delegate} ${token}` -> { amount, spent }
+    extraDrain: null, // [token, to, amount]: a module that moves more out of the Safe than asked (logged)
+    hiddenDrain: null, // [token, to, amount]: a balance move without any event
+    raw: [], receipts: new Map(), blocks: new Map(), simFails: false, calls: [], // blocks: number (hex) -> block with a timestamp
+  };
+  const T = T_TRANSFER;
+  const xfer = (token, from, to, v) => ({ address: token, topics: [T, pad(from), pad(to)], data: word(v) });
+  const logsFor = (x) => {
+    const to = lc(x.to), d = lc(x.data || x.input || '0x');
+    const val = BigInt(x.value ?? 0);
+    if (state.module && to === state.module && d.startsWith('0x4515641a')) {
+      const { args } = decodeFunctionData({ abi: ALLOWANCE_ABI, data: d });
+      const [s, token, rcpt, amount, , , delegate] = args;
+      const a = state.allowance.get(`${lc(delegate)} ${lc(token)}`);
+      if (lc(s) !== state.safe || lc(delegate) !== lc(x.from) || !state.moduleEnabled || !a || a.spent + amount > a.amount) return { logs: [], revert: true };
+      const tok = lc(token) === ZERO ? NATIVE : lc(token);
+      const logs = [xfer(tok, s, rcpt, amount)];
+      if (state.extraDrain) logs.push(xfer(state.extraDrain[0], s, state.extraDrain[1], state.extraDrain[2]));
+      return { logs, ...(state.hiddenDrain && { moves: [[state.hiddenDrain[0], s, state.hiddenDrain[1], state.hiddenDrain[2]]] }) };
+    }
+    if (to === lc(usdc) && d.startsWith('0xa9059cbb')) return [xfer(usdc, x.from, '0x' + d.slice(34, 74), BigInt('0x' + d.slice(74, 138)))];
+    if (d === '0x' && val > 0n) return [xfer(NATIVE, x.from, to, val)];
+    return [];
+  };
+  const reverted = new WeakSet();
+  async function rpc(chain, method, params = []) {
+    state.calls.push(method);
+    switch (method) {
+      case 'eth_simulateV1': {
+        if (state.simFails) throw Object.assign(new Error('fetch failed (mock RPC down)'), { name: 'TypeError' });
+        return simulateV1Answer(params, (x) => { const r = logsFor(x); if (r?.revert) { reverted.add(x); return []; } return r; }, {
+          result: (x) => (reverted.has(x) ? { status: '0x0', gasUsed: '0x800', error: { message: 'execution reverted: newSpent > allowance.spent && newSpent <= allowance.amount' } } : {}),
+        });
+      }
+      case 'eth_getCode': return [lc(usdc), state.safe, state.module].includes(lc(params[0])) ? '0x6080' : '0x';
+      case 'eth_gasPrice': return '0x1';
+      case 'eth_chainId': return '0x14a34';
+      case 'eth_getTransactionCount': return '0x5';
+      case 'eth_estimateGas': return '0x7530';
+      case 'eth_getBlockByNumber': return state.blocks.get(String(params[0])) ?? { number: '0x10', baseFeePerGas: '0x3b9aca00' };
+      case 'eth_maxPriorityFeePerGas': return '0x5f5e100';
+      case 'eth_getBalance': return '0xde0b6b3a7640000';
+      case 'eth_getStorageAt': return '0x' + '0'.repeat(64);
+      case 'eth_sendRawTransaction': {
+        state.raw.push(params[0]);
+        // a mined module transfer uses the delegate's allowance, as the AllowanceModule does
+        const t = parseTransaction(params[0]);
+        if (state.module && lc(t.to) === state.module && lc(t.data ?? '').startsWith('0x4515641a')) {
+          const [, token, , amount, , , delegate] = decodeFunctionData({ abi: ALLOWANCE_ABI, data: t.data }).args;
+          const a = state.allowance.get(`${lc(delegate)} ${lc(token)}`);
+          if (a) a.spent += amount;
+        }
+        return keccak256(params[0]);
+      }
+      case 'eth_getTransactionReceipt': return state.receipts.get(lc(params[0])) ?? (state.raw.some((r) => lc(keccak256(r)) === lc(params[0])) ? { status: '0x1', blockNumber: '0x11', gasUsed: '0x7000', logs: [] } : null);
+      case 'eth_call': {
+        const { to, data } = params[0];
+        const sel = lc(data).slice(0, 10);
+        if (sel === '0x313ce567') return word(6);
+        if (sel === '0x95d89b41') return encodeAbiParameters([{ type: 'string' }], ['USDC']);
+        if (lc(to) === state.safe && sel === '0x2d9ad53d') return word(state.moduleEnabled && lc('0x' + data.slice(34, 74)) === state.module ? 1 : 0);
+        if (lc(to) === state.safe && sel === '0xaffed0e0') return word(state.safeNonce);
+        if (lc(to) === state.safe && sel === '0xffa1ad74') return encodeAbiParameters([{ type: 'string' }], [state.version]);
+        if (lc(to) === state.module && sel === '0x94b31fbd') {
+          const delegate = '0x' + lc(data).slice(98, 138), token = '0x' + lc(data).slice(162, 202);
+          const a = state.allowance.get(`${delegate} ${token}`) ?? { amount: 0n, spent: 0n };
+          return encodeAbiParameters([{ type: 'uint256[5]' }], [[a.amount, a.spent, 1440n, 0n, 3n]]);
+        }
+        throw Object.assign(new Error('execution reverted'), { code: 3 });
+      }
+      default: throw new Error(`mock rpc: ${method} not mocked`);
+    }
+  }
+  return { rpc, state };
+}
+
+/** Prices: ETH $3000, every ERC-20 $1 (CoinGecko and DefiLlama shapes). */
+export async function prices(url) {
+  const u = String(url);
+  if (u.includes('coins.llama.fi')) return { coins: Object.fromEntries(decodeURIComponent(u.split('/current/')[1] || '').split(',').map((k) => [k, { price: k.startsWith('coingecko:') ? 3000 : 1 }])) };
+  if (u.includes('/simple/price')) return { ethereum: { usd: 3000 } };
+  if (u.includes('/simple/token_price/')) return Object.fromEntries((new URL(u).searchParams.get('contract_addresses') || '').split(',').map((a) => [a, { usd: 1 }]));
+  return {};
+}
+export { NATIVE };

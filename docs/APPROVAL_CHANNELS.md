@@ -1,0 +1,122 @@
+# Approval channels: Slack, Discord, email, webhook and decision links
+
+_Unreleased (0.9 line). Every channel is off until you configure it; with nothing set, Leeway behaves exactly as before._
+
+When the policy parks an action for a human, Leeway sends the approval request to every configured channel: Telegram (buttons), Slack, Discord, email, and the signed JSON webhook. Every channel shows the same facts as the Telegram message: the agent that asked (multi-agent mode), the request, value and counterparty, assets out and in, allowances, on-chain funding, risk, policy reasons and expiry, with the same length limits.
+
+Slack, Discord and email cannot send a button press back to a server on your machine, so they decide through **decision links**: two short-lived URLs (Approve once, Deny) that open a confirmation page on your own Leeway decision endpoint.
+
+## Setup
+
+All of these settings are **environment only** (the MCP client config `env`, a systemd `EnvironmentFile`, a Docker `env_file`). `config.env` cannot set or change any of them, not even a root-owned one, because they decide where approval requests and their links go, or hold secrets. `doctor` lists them as ignored if they appear there.
+
+### 1. Decision links (needed for Slack, Discord and email to decide)
+
+```bash
+npx leeway-mcp decision-secret init        # as the OS user that runs the server: ~/.leeway-mcp/decision-link.key, mode 600
+export LEEWAY_DECISION_BASE_URL=http://127.0.0.1:3334   # a browser on this machine, or https://leeway.example.com behind TLS
+npx leeway-mcp decisions                   # serves /decide on 127.0.0.1:3334
+```
+
+`leeway-mcp http` serves `/decide` too, and a stdio server serves it when `LEEWAY_DECISION_PORT` is set (`LEEWAY_DECISION_HOST`, default `127.0.0.1`). To decide from your phone, put a TLS reverse proxy in front and use an `https://` base URL. Without a base URL, messages say "run `leeway-mcp approve <id>`" instead of carrying links.
+
+### 2. Slack
+
+Either an incoming webhook (simplest) or a bot.
+
+**Incoming webhook (owner steps).**
+1. Go to https://api.slack.com/apps, **Create New App** > **From scratch**, name it "Leeway", pick your workspace.
+2. **Incoming Webhooks** > turn on **Activate Incoming Webhooks** > **Add New Webhook to Workspace** > pick a private channel only you (and co-owners) can read > **Allow**.
+3. Copy the webhook URL (`https://hooks.slack.com/services/T…/B…/…`). It is a secret: anyone with it can post to the channel.
+4. `export LEEWAY_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/…`
+
+**Bot (alternative).** In the same app: **OAuth & Permissions** > Bot Token Scopes > add `chat:write` > **Install to Workspace** > copy the `xoxb-…` token; invite the bot to the channel (`/invite @Leeway`); then set `LEEWAY_SLACK_BOT_TOKEN=xoxb-…` and `LEEWAY_SLACK_CHANNEL=<channel id, C…>`. Leeway calls `chat.postMessage` on `https://slack.com/api` (`LEEWAY_SLACK_API_URL` only for a compatible gateway).
+
+Leeway turns off link unfurling, escapes request text, and breaks any URL inside it, so the only links in the message are the decision links.
+
+### 3. Discord
+
+Channel settings > **Integrations** > **Webhooks** > **New Webhook** > choose a private channel > **Copy Webhook URL**, then `export LEEWAY_DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/…`. Messages are sent with mentions disabled (`allowed_mentions: {parse: []}`) and embeds suppressed; markdown in request text is escaped.
+
+### 4. Email
+
+```bash
+export LEEWAY_SMTP_HOST=smtp.example.com LEEWAY_SMTP_PORT=587 LEEWAY_SMTP_SECURITY=starttls
+export LEEWAY_SMTP_USER=leeway@example.com LEEWAY_SMTP_PASS=…        # if your server needs a login
+export LEEWAY_EMAIL_FROM=leeway@example.com LEEWAY_EMAIL_TO=you@example.com
+```
+
+Built in, no dependency. `tls` (port 465), `starttls` (enforced: a server that does not offer it is refused, so a downgrade cannot strip TLS) or `none` (a relay on this machine only; a login is never sent without TLS to a remote host). The subject carries no request text, and CR/LF cannot add headers.
+
+### 5. Webhook (custom integrations)
+
+`LEEWAY_APPROVAL_WEBHOOK=https://…` receives every approval request (and spend radar alerts and digests) as JSON. It only notifies: it carries no decision link and no secret. With `LEEWAY_APPROVAL_WEBHOOK_SECRET` (16+ random characters) each body is signed:
+
+```
+X-Leeway-Signature:     sha256=<hex HMAC-SHA256(secret, body)>      (unchanged since 0.6)
+X-Leeway-Timestamp:     <unix seconds>
+X-Leeway-Event-Id:      <random id, also event_id in the body>
+X-Leeway-Signature-256: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>
+```
+
+Receivers should check `v1`, reject a timestamp more than 5 minutes off, and drop a repeated `event_id`; `verifyWebhook()` in `server/src/notify.js` does all three.
+
+Run `npx leeway-mcp doctor` afterwards: it shows each channel, the decision links, the secret's permissions, and every problem with a fix line. It never prints a webhook path, token, password or the secret.
+
+## How a decision link works
+
+1. **The link.** Each message carries an approve and a deny link: `<base>/decide?t=<token>`. The token is HMAC-SHA256, keyed by the decision-link secret, over the request id, its exact parameters hash (`paramsHash`), the agent that asked, a digest of what you are shown (summary, value, reasons, counterparty, agent, expiry), the decision, and its issue and expiry times. Tokens are derived on the fly: nothing in `approvals.json` or in any tool output mints one, and the agent is told only which channels were notified (`notified_via`), never a link.
+2. **Short-lived.** A link works until the request expires or `LEEWAY_DECISION_LINK_TTL_MIN` minutes after it was sent (default 15, at most 60), whichever comes first. A config file can only lower this. After that, decide in a terminal (`leeway-mcp approve <id>` / `deny <id>`), in Telegram, or ask the agent to request again.
+3. **GET never decides.** Opening the link only renders a confirmation page with the request. Slack and Discord unfurlers, mail scanners and link prefetchers that fetch it decide nothing.
+4. **The confirmation POST.** The page sets an HttpOnly, SameSite=Strict cookie with a random value and puts an HMAC of it in the form (CSRF pair). The POST is refused unless the pair matches, its `Origin` is your base URL's origin, `Sec-Fetch-Site` is not cross-site, and it is a form post. To approve, you also type:
+   - **without an owner key**: the 4-character code shown on the page, so a scanner that "clicks" every button still does not approve;
+   - **with an owner key**: your owner passphrase. The server unlocks the owner key and signs the approval with it, exactly like `leeway-mcp approve <id>` in a terminal, and checks the signature again when the agent uses the approval. The passphrase is accepted only over https or from this machine; five wrong passphrases lock that request's links in the server process. This needs the encrypted owner key file where the decision endpoint runs: when the server only has the public key (`LEEWAY_OWNER_PUBKEY`, the recommended Docker layout), the page says so and you approve in Telegram or the owner CLI instead.
+   Denying needs neither: it only takes permission away.
+5. **Checked again before writing.** Under the approvals lock, the stored request must still have the same parameters, agent, text and expiry, still be pending, and the ledger must not already hold a decision for it. The decision is written to the hash-chained ledger first (`approval_decided`, `by: decision-link`, with the agent), so spend radar counts it and rewind detection covers it.
+6. **Single use.** After a decision, both links of that request are refused, even if `approvals.json` is put back to "pending" (the ledger entry stays).
+7. **Bound to the agent.** In multi-agent mode the approval can only be used by the agent that asked, once, for those exact parameters, as with every other channel.
+
+## Outbound requests: SSRF guard
+
+Slack, Discord, the Slack Web API and the webhook are called through `server/src/outbound.js`:
+
+- https only; plain http only to a loopback host, and only with `LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on` (environment only; for tests and a local relay);
+- no credentials in the URL;
+- the host must resolve to public addresses only: loopback, RFC 1918, CGNAT, link-local (cloud metadata), unspecified, multicast, reserved and documentation ranges, IPv6 unique-local / link-local, and IPv4-mapped, NAT64 and 6to4 forms of them are refused. If any address of a name is refused, nothing is sent;
+- the checked address is the one connected to (no DNS rebinding between check and connect), redirects are never followed, the response is capped at 64 KB and each request times out after 5 s.
+
+`doctor` applies the same rules to the configured URLs and marks a URL the sender would refuse as a problem.
+
+## Team approvals (quorum)
+
+**In team mode a decision link can only deny, never approve.** Team mode here means any team setting in the environment: `LEEWAY_APPROVERS`, `LEEWAY_APPROVERS_FILE` or `LEEWAY_QUORUM` (a quorum set without a registry counts too: fail closed). A link carries no approver identity and no approver signature, so approving from it would bypass the quorum. Approvals in team mode go through votes signed with an approver's own key (`leeway-mcp approve <id> --as <approver>`) or presses of an identified approver in the Telegram group ([TEAM_APPROVALS.md](TEAM_APPROVALS.md)).
+
+- Slack, Discord and email messages carry only the **Deny** link, show the quorum line (`Quorum: 2 approver(s) · default=2 · …`) and say how approvers approve. Every channel names the agent that asked.
+- The confirmation page of an approve link (one minted before team mode was turned on, or with a leaked secret) shows no approve button, its POST is refused (403), and `decide` refuses a link approval as well, whatever approver or key comes with it.
+- A link deny denies the whole request, like `deny` without `--as`, and is recorded as `approval_decided` (by `decision-link`), never as an `approval_vote`. A rule flagged `via:key` therefore treats every link action as non-key: a link is never a vote at all.
+- `doctor` shows `decision links … team mode: links can only deny`.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `LEEWAY_SLACK_WEBHOOK_URL` | (unset) | Slack incoming webhook |
+| `LEEWAY_SLACK_BOT_TOKEN` + `LEEWAY_SLACK_CHANNEL` | (unset) | Slack bot (`chat:write`), instead of a webhook |
+| `LEEWAY_SLACK_API_URL` | `https://slack.com/api` | Slack Web API base (a compatible gateway only) |
+| `LEEWAY_DISCORD_WEBHOOK_URL` | (unset) | Discord channel webhook |
+| `LEEWAY_SMTP_HOST` / `_PORT` / `_SECURITY` / `_USER` / `_PASS` | (unset) / 587 (465 for `tls`) / `starttls` | SMTP for approval emails |
+| `LEEWAY_EMAIL_FROM` / `LEEWAY_EMAIL_TO` | (unset) | Sender and recipients (comma list) |
+| `LEEWAY_APPROVAL_WEBHOOK` / `LEEWAY_APPROVAL_WEBHOOK_SECRET` | (unset) | JSON webhook and its signing secret |
+| `LEEWAY_DECISION_BASE_URL` | (unset) | Where decision links point |
+| `LEEWAY_DECISION_SECRET_FILE` | `~/.leeway-mcp/decision-link.key` | Secret that signs links (`decision-secret init`) |
+| `LEEWAY_DECISION_PORT` / `LEEWAY_DECISION_HOST` | (unset) / `127.0.0.1` | Serve `/decide` from a stdio server |
+| `LEEWAY_DECISION_LINK_TTL_MIN` | 15 (max 60) | Link lifetime; a config file can only lower it |
+| `LEEWAY_WEBHOOK_ALLOW_LOOPBACK` | off | Allow loopback webhook hosts (and plain http to them) |
+
+All except `LEEWAY_DECISION_LINK_TTL_MIN` are environment only.
+
+## Limits
+
+- **Without an owner key, a decision link is a bearer credential for one decision**, and the decision-link secret can mint links. Anyone who can read the Slack channel, Discord channel or mailbox, and type the code from the page, can approve that request until its link expires. Configure an owner key (links then need your passphrase to approve), keep the secret readable only by the server's OS user (threat model L2, docs/ISOLATION.md), and use https for the decision endpoint.
+- A leaked Slack, Discord or SMTP credential lets someone read requests or post misleading messages, not decide.
+- The confirmation page shows your configured base URL: check it before typing your passphrase.

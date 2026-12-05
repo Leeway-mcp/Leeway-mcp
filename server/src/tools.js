@@ -2,20 +2,39 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, ledgerRewind, policy } from './policy.js';
+import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget } from './policy.js';
+import { ACTIONS, methodSelector } from './policyfile.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
-import { executeTx, executeSwap, payX402, quoteX402, accountRefusal } from './execute.js';
+import { activeSigner, signerConfigured, signerProblem } from './signers/index.js';
+import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOnchainPermission } from './execute.js';
 import { getApproval, listApprovals } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
 import { contractCallCheck, accountTargets, knownTokenList } from './contracts.js';
-import { telegramEnabled } from './telegram.js';
+import { telegramEnabled, notifyIntent } from './telegram.js';
+import { enabledChannels } from './notify.js';
+import { proposeIntent, getIntent, listIntents, INTENT_ACTIONS } from './intents.js';
 import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from './equities.js';
-import { activeTools } from './profiles.js';
+import { activeTools, onchainLimitsOn } from './profiles.js';
+import { spendReport, radarAlerts, snapshotFor } from './radar.js';
+import { getAgent } from './agents.js';
+import { currentStatement } from './verified.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
 export const ctx = { CHAINS: data.CHAINS, rpc: data.rpc, getJSON: data.getJSON, tokenSecurity: data.tokenSecurity, addressSecurity: data.addressSecurity, evaluate, contractCallCheck, accountTargets, knownTokens: knownTokenList };
+
+/**
+ * The execution context of one agent (agents.js): every policy evaluation is made for that agent (its own budget,
+ * velocity, allowlist, grants and sessions, plus the treasury limits), and execute.js labels its ledger entries,
+ * binds its approvals and checks its chains with ctx.agent. agent.bindId is null in single-agent mode (then the id,
+ * LEEWAY_AGENT_ID, only labels ledger entries).
+ */
+export function contextFor(agent) {
+  if (!agent) return ctx;
+  const bind = agent.bindId ?? null;
+  return { ...ctx, agent, evaluate: (args) => evaluate({ ...args, agent: bind }) };
+}
 
 
 const ok = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
@@ -29,14 +48,21 @@ const READ = { readOnlyHint: true, openWorldHint: true };
 const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether', tao: 'bittensor', fet: 'fetch-ai', render: 'render-token', near: 'near', virtual: 'virtual-protocol', avax: 'avalanche-2', pol: 'polygon-ecosystem-token', arb: 'arbitrum', op: 'optimism', link: 'chainlink', doge: 'dogecoin' };
 
 /**
- * @param {{tools?: string[]}} [opts] tool names to expose (default: the active profile, profiles.js).
- *   A tool outside the set is never registered, so the client cannot list or call it.
+ * @param {{tools?: string[], agent?: object}} [opts] tool names to expose (default: the agent's tools, else the active
+ *   profile, profiles.js). A tool outside the set is never registered, so the client cannot list or call it.
+ *   `agent` (agents.js): the agent this server answers for; every tool then works for that agent only.
  */
-export function createServer({ tools = activeTools.tools } = {}) {
-  const server = new McpServer({ name: 'leeway-mcp', version: '0.7.5' });
+export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools } = {}) {
+  const server = new McpServer({ name: 'leeway-mcp', version: '0.9.0' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
-  server.registerTool = (name, ...rest) => (visible.has(name) ? register(name, ...rest) : undefined);
+  const ctx = contextFor(agent);
+  const bind = agent?.bindId ?? null;
+  // multi-agent mode: views are scoped to this agent (its grants, sessions, approvals, spend), and every call checks
+  // that the agent is still active, so disabling it or rotating its token stops a long-lived stdio session too
+  const mine = bind ? { agent: bind } : {};
+  const alive = (cb) => (bind ? async (...args) => (getAgent(bind) ? cb(...args) : fail(`agent ${bind} is no longer active (disabled, token rotated, or the registry or ledger needs the owner's attention)`)) : cb);
+  server.registerTool = (name, config, cb) => (visible.has(name) ? register(name, config, alive(cb)) : undefined);
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
     title: 'Get token prices',
@@ -143,7 +169,7 @@ export function createServer({ tools = activeTools.tools } = {}) {
     const sim = await simulateTx(ctx, { chain, from, to, data: calldata, valueWei: parseUnits(value, 18), fundSender: fund_sender });
     // from the agent's own account: preview what send_transaction enforces (account-management targets are refused)
     let agentFrom = null;
-    try { agentFrom = loadAccount() ? await agentAddress(chain) : null; } catch { agentFrom = null; }
+    try { agentFrom = signerConfigured() ? await agentAddress(chain) : null; } catch { agentFrom = null; }
     const refusal = agentFrom && String(from).toLowerCase() === String(agentFrom).toLowerCase() ? await accountRefusal(ctx, chain, agentFrom, to, calldata).catch(() => null) : null;
     if (!refusal) return sim;
     return { ...sim, verdict: 'DO_NOT_SIGN', warnings: [...(sim.warnings || []), { severity: 'high', message: refusal }], policy: { ...(sim.policy || {}), decision: 'deny', reasons: [...(sim.policy?.reasons || []), refusal] } };
@@ -181,12 +207,51 @@ export function createServer({ tools = activeTools.tools } = {}) {
         flagged = flags.length > 0;
       } catch { reputationUnavailable = true; } // reputation service down: unknown, so a human decides
     }
-    return { ...evaluate({ valueUsd: value_usd, recipient, merchant, flagged, reputationUnavailable }), recipient_flags: flags, ...(recipient && { reputation: reputationUnavailable ? 'unavailable' : 'checked' }) };
+    return { ...ctx.evaluate({ valueUsd: value_usd, recipient, merchant, flagged, reputationUnavailable }), recipient_flags: flags, ...(recipient && { reputation: reputationUnavailable ? 'unavailable' : 'checked' }) };
+  }));
+
+  server.registerTool('policy_explain', {
+    title: 'Explain a policy decision (with the policy file rule trace)',
+    description: 'Dry-runs a proposed action through the whole policy: the environment limits (daily, per-transaction, hard cap, lists, budgets, velocity, grants, sessions) and then the owner policy file (LEEWAY_POLICY_FILE), which can only add restrictions. Returns the decision (allow, needs_approval, deny) with reasons, the decision before the policy file, and the rule trace: every rule, whether it matched, which condition did not, and per-rule budgets used today. Give as much as you know (chain, asset, contract, method, slippage): a rule condition on a field you leave out does not match here, while execution always fills it in. Does not check reputation, simulate, sign or record anything.',
+    inputSchema: {
+      action: z.enum(ACTIONS).describe('transfer (native or ERC-20 transfer), contract_call, revoke, swap, x402, permit or signature (the last two: firewall signatures)'),
+      value_usd: z.number().nonnegative().max(1e9).describe('USD value of the proposed action'),
+      chain: z.enum(data.CHAIN_NAMES).optional(),
+      counterparty: z.string().max(300).optional().describe('Merchant host, recipient 0x address, or "kyberswap" for swaps (the default for action swap)'),
+      url: z.string().url().optional().describe('x402 only: the paid URL (decides the merchant host)'),
+      asset: z.array(z.string().min(1).max(64)).max(16).optional().describe('Assets the action moves: symbols (USDC, ETH), "native" or token addresses'),
+      contract: Address.optional().describe('Contract called (contract_call, revoke)'),
+      method: z.string().max(200).optional().describe('4-byte selector (0xa9059cbb) or function signature (transfer(address,uint256))'),
+      slippage_bps: z.number().int().min(0).max(10000).optional().describe('Swap slippage in basis points'),
+      parties: z.array(Address).max(16).optional().describe('Other addresses that receive value (pay-to, token recipients, spenders)'),
+    },
+    annotations: { readOnlyHint: true },
+  }, safe(({ action, value_usd, chain, counterparty, url, asset, contract, method, slippage_bps, parties = [] }) => {
+    let sel;
+    if (method != null) { sel = methodSelector(method); if (!sel) throw new Error(`method "${method}" is not a 4-byte selector or a function signature`); }
+    let who = counterparty ?? (action === 'swap' ? 'kyberswap' : '');
+    if (url) { if (action !== 'x402') throw new Error('url is for action x402 only'); who = normCounterparty(new URL(url).host); }
+    const addr = /^0x[0-9a-fA-F]{40}$/.test(String(who));
+    const act = { type: action, chain, assets: asset, contract, method: sel, slippageBps: slippage_bps };
+    const args = { valueUsd: value_usd, ...(addr ? { recipient: who } : { merchant: who }), parties, action: act, ...(action === 'x402' && { x402: true }), trace: true };
+    const full = ctx.evaluate(args);
+    const env = ctx.evaluate({ ...args, policyDoc: null });
+    const pf = activePolicyFile();
+    const { policy_file: info, ...decision } = full;
+    return {
+      ...decision,
+      environment_decision: { decision: env.decision, reasons: env.reasons },
+      policy_file: pf.doc
+        ? { file: pf.file, version: pf.doc.version, ...(pf.doc.description && { description: pf.doc.description }), sha256: pf.doc.sha256, rules: pf.doc.rules.length, matched: info?.matched ?? [], tightened: env.decision !== full.decision }
+        : { file: null, note: 'no policy file (LEEWAY_POLICY_FILE is unset): only the environment limits apply' },
+      rule_trace: info?.trace ?? [],
+      note: 'Dry run: reputation is not checked and nothing is simulated, signed or recorded; for x402, budget sessions are not considered (x402_quote shows whether one covers a price). Execution runs the same policy on the simulated action.',
+    };
   }));
 
   server.registerTool('x402_quote', {
     title: 'Quote an x402 paywalled resource',
-    description: 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (price, asset, network, pay-to address, whether x402_pay can settle it) plus the policy decision for paying the cheapest priced option. Does not pay.',
+    description: 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.',
     inputSchema: { url: z.string().url() },
     annotations: READ,
   }, safe(({ url }) => quoteX402(ctx, { url })));
@@ -196,14 +261,21 @@ export function createServer({ tools = activeTools.tools } = {}) {
     description: 'What the agent has spent today, the remaining budget, per-counterparty totals, transactions in the last hour, per-day totals for recent days, active spend grants, active x402 budget sessions (budget used and left, payments, expiry) and the active policy limits.',
     inputSchema: { days: z.number().int().min(1).max(30).default(1).describe('How many UTC days of per-day totals to include (today counts as 1)') },
     annotations: { readOnlyHint: true },
-  }, safe(({ days }) => report({ days })));
+  }, safe(({ days }) => report({ days, ...mine })));
+
+  server.registerTool('my_budget', {
+    title: 'My remaining budget',
+    description: 'What this agent may still spend: its own daily limit, spent today and remaining, per-transaction limit, hard cap and hourly velocity (transactions and micro-payments), plus the shared treasury (global) budget it also counts against. effectiveRemainingUsd is the smaller of the two. In multi-agent mode each agent sees only its own budget; in single-agent mode these are the global limits. Read-only.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, safe(() => agentBudget(bind)));
 
   server.registerTool('list_grants', {
     title: 'Spend grants',
     description: 'Spend grants the owner created: time-boxed pre-approvals of up to $X to one counterparty (a merchant host or 0x address), or for swaps to selling one token on one chain (counterparty kyberswap:<chain>:<sellTokenAddress>; each grant has a scope field). Lists active grants and those that expired, ran out or were revoked in the last 24 hours, with spent and remaining USD and expiry; pre-0.7.2 swap grants for plain "kyberswap" show status unscoped and cover nothing. A matching spend inside an active grant passes without a new approval; grants never override a deny and never cover tokenized-stock buys. Read-only: only the owner can create or revoke grants (Telegram or CLI).',
     inputSchema: {},
     annotations: { readOnlyHint: true },
-  }, safe(() => ({ grants: listGrants(), limits: { maxHours: policy.grantMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd) } })));
+  }, safe(() => ({ grants: listGrants(mine), limits: { maxHours: policy.grantMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd) } })));
 
   server.registerTool('list_sessions', {
     title: 'x402 budget sessions',
@@ -213,8 +285,25 @@ export function createServer({ tools = activeTools.tools } = {}) {
   }, safe(() => {
     // a ledger that went backwards (truncated or rebuilt) stops every session; say so instead of looking normal
     const rw = ledgerRewind();
-    return { sessions: listSessions(), templates: sessionTemplates(), limits: { maxHours: policy.sessionMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd), dailyCapUsd: policy.sessionDailyCapUsd }, ledger: rw.rewound ? { rewound: true, detail: rw.detail, note: 'no session or grant covers anything and no approval can be used until the owner restores the ledger from a backup or runs `leeway-mcp ledger acknowledge-rewind` in a terminal, then restarts the server' } : { rewound: false } };
+    return { sessions: listSessions(mine), templates: sessionTemplates(), limits: { maxHours: policy.sessionMaxHours, maxUsd: Math.min(policy.grantMaxUsd, policy.hardCapUsd), dailyCapUsd: policy.sessionDailyCapUsd }, ledger: rw.rewound ? { rewound: true, detail: rw.detail, note: 'no session or grant covers anything and no approval can be used until the owner restores the ledger from a backup or runs `leeway-mcp ledger acknowledge-rewind` in a terminal, then restarts the server' } : { rewound: false } };
   }));
+
+  server.registerTool('list_intents', {
+    title: 'Intent mandates',
+    description: 'Intent mandates: scoped pre-approvals the owner signed for one intent the agent proposed with propose_intent (action, chain, assets, counterparties or contract and method pins, exact allowance pins, max slippage, budget in total and per transaction, max transactions, validity). Lists active mandates first, then pending, denied, expired, used-up and ended ones, with spent and remaining USD and transactions left from the ledger. A transaction that would need approval passes without one only if it matches an active mandate exactly (approved_by mandate:<id>); a mandate never overrides a deny, the hard cap, velocity limits, counterparty budgets or unknown reputation. Read-only: only the owner approves or ends a mandate (Telegram or CLI).',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, safe(() => {
+    const rw = ledgerRewind();
+    return { intents: listIntents(mine), limits: { maxHours: policy.intentMaxHours, maxUsd: Math.min(policy.intentMaxUsd, policy.hardCapUsd) }, ledger: rw.rewound ? { rewound: true, detail: rw.detail, note: 'no mandate covers anything until the owner checks the ledger and restarts the server' } : { rewound: false } };
+  }));
+
+  server.registerTool('intent_status', {
+    title: 'Intent mandate status',
+    description: 'Status of one intent request or mandate: pending, approved and active, denied, expired, used_up, ended, unsigned or unrecorded, with its exact scope, scope hash, validity window, spent and remaining USD and transactions left. Agents cannot approve; only the owner can (Telegram or `leeway-mcp intent approve <id>`).',
+    inputSchema: { intent_id: z.string().regex(/^M[0-9A-Fa-f]{16}$/, 'an intent id: M followed by 16 hex characters') },
+    annotations: { readOnlyHint: true },
+  }, safe(({ intent_id }) => getIntent(intent_id, Date.now(), mine) ?? { error: `no intent with id ${intent_id}` }));
 
   server.registerTool('verify_ledger', {
     title: 'Verify the spend ledger',
@@ -223,13 +312,69 @@ export function createServer({ tools = activeTools.tools } = {}) {
     annotations: { readOnlyHint: true },
   }, safe(() => verifyLedger()));
 
+  // Leeway Verified (preview, verified.js): the owner-signed policy statement this agent can show a merchant, partner
+  // or auditor. Read-only and offline: only the owner issues a statement (CLI, owner key, terminal).
+  server.registerTool('verified_statement', {
+    title: 'Leeway Verified statement (preview)',
+    description: 'Returns the current Leeway Verified statement for this agent: a JSON document the owner signed with the owner key (Ed25519) stating the spending policy (per-transaction, daily and hard caps, velocity, when a human must approve, the policy-file sha256, the ledger head at issue time, and the on-chain Coinbase Spend Permission if the owner disclosed it), with its expiry. Also returns a local check (signature, owner key, expiry) and how far the ledger moved since. Hand "statement" to a merchant, partner or auditor as is: they verify it with `npx leeway-mcp verified verify` or https://leeway.icu/verify.html. It proves what the owner configured and signed; it does not prove the agent has no other wallet or how it will behave. Read-only: only the owner can issue a statement.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, safe(() => currentStatement({ agent: bind })));
+
+  /* ---------------- spend radar (radar.js): read-only analytics and anomaly alerts ---------------- */
+  server.registerTool('spend_report', {
+    title: 'Spend radar report',
+    description: 'Analytics computed from the verified hash-chained ledger: spend for a period grouped by day, counterparty, chain, tool (tx, swap, x402), asset or UTC hour, plus totals, top merchants, approvals requested / approved / denied / used / expired unused, policy denials, grant and budget session use and the time-of-day pattern. If the ledger fails verification it returns ok: false and computes nothing. Read-only.',
+    inputSchema: {
+      period: z.enum(['1d', '7d', '30d', '90d']).default('7d').describe('UTC days up to now (1d = today)'),
+      group_by: z.enum(['day', 'counterparty', 'chain', 'tool', 'asset', 'hour']).default('day').describe('How to group spend'),
+    },
+    annotations: { readOnlyHint: true },
+  }, safe(({ period, group_by }) => spendReport({ period, groupBy: group_by, ...(bind && { snapshot: snapshotFor(bind) }) })));
+
+  server.registerTool('radar_alerts', {
+    title: 'Spend radar alerts',
+    description: 'Anomaly alerts recomputed from the verified ledger with deterministic rules: first-ever counterparty, spend spike vs the trailing 7-day median, burst of denials, repeated near-limit amounts, new contract method, activity at unusual hours, x402 price change for the same URL, approvals expiring unused. Each alert names its rule, threshold and evidence (ledger seq numbers), and whether it was delivered to the owner. Also returns a radar pause in force (rules the owner listed in LEEWAY_RADAR_PAUSE_ON switch every action to needs_approval for a while). Read-only: nothing here changes a setting or lifts a pause.',
+    inputSchema: { window_hours: z.number().int().min(1).max(672).optional().describe('Look-back window in hours (default LEEWAY_RADAR_LOOKBACK_HOURS, 24)') },
+    annotations: { readOnlyHint: true },
+  }, safe(({ window_hours }) => radarAlerts({ hours: window_hours, ...(bind && { snapshot: snapshotFor(bind) }) })));
+
   /* ---------------- resources ---------------- */
   server.registerResource('policy', 'leeway://policy', { title: 'Active spending policy', mimeType: 'application/json' },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(policy, null, 2) }] }));
+  // the calling agent's remaining budget (the my_budget tool as a resource)
+  server.registerResource('my-budget', 'leeway://my-budget', { title: 'My remaining budget', mimeType: 'application/json' },
+    async (uri) => {
+      if (bind && !getAgent(bind)) throw new Error(`agent ${bind} is no longer active`);
+      return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(agentBudget(bind), null, 2) }] };
+    });
 
-  registerEquityTools(server);
-  registerExecutionTools(server);
+  registerEquityTools(server, ctx);
+  registerExecutionTools(server, ctx, mine);
+  if (OL_ON) registerOnchainLimitTools(server, ctx);
   return server;
+}
+
+/* ---------------- 0.8 on-chain limits: two extra tools, only with LEEWAY_ONCHAIN_LIMITS on ---------------- */
+// Registered only with the flag on, and like every tool only when the profile lists it (profiles.js ONCHAIN_LIMIT_TOOLS:
+// onchain_limits in every profile, revoke_onchain_permission only where the agent may sign: payments and full).
+const OL_ON = onchainLimitsOn(process.env);
+let olFunding = null;
+const funding = () => (olFunding ??= import('./onchainFunding.js').then((m) => m.defaultFunding()));
+function registerOnchainLimitTools(server, ctx) {
+  server.registerTool('onchain_limits', {
+    title: 'On-chain spend limit',
+    description: 'Status of the owner-signed on-chain spend permission (Coinbase SpendPermissionManager) that funds USDC spends: state, allowance per period, spent and left this period, when it resets, expiry and renewal, worst case if the agent key leaked, and whether the ledger matches the chain. USDC spends above what is left go to owner approval; the agent cannot raise the allowance. Read-only.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  }, safe(async () => (await funding()).summary()));
+
+  server.registerTool('revoke_onchain_permission', {
+    title: 'Revoke my on-chain permission',
+    description: 'Kill switch: the agent gives up its on-chain spend permission for good (SpendPermissionManager.revokeAsSpender). Moves no funds, costs gas. Use it if you believe the agent key or this machine is compromised, or when the owner asks. Only the owner can create a new permission.',
+    inputSchema: { confirm: z.literal(true).describe('Must be true') },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  }, safe(async () => revokeOnchainPermission(ctx))); // execute.js: works in any account mode, recorded in the ledger
 }
 
 /* ---------------- execution (phase 3): the only tools that can move funds ---------------- */
@@ -241,7 +386,7 @@ const Decimal = z.string().regex(/^\d+(\.\d+)?$/, 'must be a decimal number');
 /* ---------------- Equity Rails (phase 4, read-only) ---------------- */
 const Ticker = z.string().regex(TICKER_RE, 'must be a stock ticker, e.g. "TSLA"').describe('US stock or ETF ticker, e.g. TSLA, AAPL, NVDA, SPY');
 
-function registerEquityTools(server) {
+function registerEquityTools(server, ctx) {
   server.registerTool('get_equity_quote', {
     title: 'Stock quote + tokenized versions',
     description: 'Reference exchange price for a US stock or ETF (Yahoo Finance, Nasdaq fallback) with previous close, change and market session, plus the on-chain price and premium of each verified tokenized version (xStocks, Ondo Global Markets, Robinhood Chain stock tokens) with contract addresses. Robinhood tokens are priced from their Chainlink feed read on-chain and compared after uiMultiplier (shares per token); each comes with its status (ok, PAUSED, NO_PRICE for a stale feed, UNVERIFIED) and issuer caveats. A tokenized share is not the stock: it has its own issuer rules.',
@@ -276,16 +421,45 @@ function registerEquityTools(server) {
       chain: z.enum(data.CHAIN_NAMES).optional().describe('Chain to read current holdings on'),
     },
     annotations: READ,
-  }, safe(async ({ ticker, value_usd, token, chain }) => equityGuard({ ticker, token, valueUsd: value_usd, chain, owner: chain && loadAccount() ? await agentAddress(chain).catch(() => null) : null, rpc: data.rpc })));
+  }, safe(async ({ ticker, value_usd, token, chain }) => equityGuard({ ticker, token, valueUsd: value_usd, chain, owner: chain && signerConfigured() ? await agentAddress(chain).catch(() => null) : null, rpc: data.rpc })));
 }
 
-function registerExecutionTools(server) {
+// wallet_info for a signer that is not the local key: what it is (describe(), never a secret), the account whose funds
+// move, the key that sends (Safe delegate / proposer), balances, and open Safe proposals (safe-propose)
+async function remoteWalletInfo(signer) {
+  const problem = signerProblem(signer);
+  if (problem) return { configured: false, signer: signer.name, problem, next: 'Owner: fix the signer settings in the MCP client config env (see docs/SIGNERS.md), then restart.' };
+  const chains = signer.chains ? execution.chains.filter((c) => signer.chains.includes(c)) : execution.chains;
+  if (signer.reconcile) await Promise.resolve().then(() => signer.reconcile()).catch(() => null);
+  const balances = await Promise.all(chains.map(async (c) => {
+    let addr = null, sender = null;
+    try {
+      addr = await signer.getAddress(c);
+      sender = signer.sender ? await signer.sender(c).catch(() => null) : null;
+      const [bal, gas] = await Promise.all([data.rpc(c, 'eth_getBalance', [addr, 'latest']), sender ? data.rpc(c, 'eth_getBalance', [sender, 'latest']).catch(() => null) : null]);
+      return { chain: c, address: addr, testnet: Boolean(data.CHAINS[c].testnet), balance: data.formatUnits(BigInt(bal)), symbol: data.CHAINS[c].symbol, ...(sender && { sender, sender_balance: gas != null ? data.formatUnits(BigInt(gas)) : null }) };
+    } catch (e) { return { chain: c, ...(addr && { address: addr }), ...(sender && { sender }), error: e.message }; }
+  }));
+  const open = signer.open ? signer.open().map((p) => ({ safe_tx_hash: p.safeTxHash, nonce: p.nonce, usd: p.usd, counterparty: p.counterparty, proposed_at: p.at })) : null;
+  return {
+    configured: true, ...signer.describe(), capabilities: signer.capabilities, address: balances.find((b) => b.address)?.address ?? null,
+    execution_enabled: execution.enabled, execution_chains: chains, balances,
+    ...(open && { open_proposals: open }),
+    approvals: enabledChannels().length ? `${enabledChannels().join(' + ')} + cli` : 'cli / admin endpoint (set LEEWAY_TELEGRAM_BOT_TOKEN and LEEWAY_TELEGRAM_CHAT_ID for Telegram)',
+    note: signer.capabilities.proposes ? 'send_transaction proposes Safe transactions; the Safe owners sign them in their Safe app. Proposed is not spent: the ledger counts a proposal once it executed.' : 'Every action is simulated and checked by Leeway before the signer sees it.',
+  };
+}
+
+function registerExecutionTools(server, ctx, mine = {}) {
   server.registerTool('wallet_info', {
     title: 'Agent wallet',
     description: 'The agent wallet address, where it is allowed to execute, its native balance there, and whether Telegram approvals are configured. Never returns key material.',
     inputSchema: {},
     annotations: READ,
   }, safe(async () => {
+    const signer = activeSigner();
+    // pluggable signers (signers/): a remote wallet or a Safe; never a credential
+    if (!['local', 'smart'].includes(signer.name)) return remoteWalletInfo(signer);
     const a = loadAccount();
     if (!a) return { configured: false, next: 'Owner: run `npx leeway-mcp init-wallet`, then fund the printed address with a small amount (start on Base Sepolia).' };
     const balances = await Promise.all(execution.chains.map(async (c) => {
@@ -296,12 +470,12 @@ function registerExecutionTools(server) {
       }
       catch (e) { return { chain: c, error: e.message }; }
     }));
-    return { configured: true, account_mode: accountMode, owner_address: a.address, address: accountMode === 'smart' ? balances[0]?.address ?? null : a.address, ...(accountMode === 'smart' && { smart_account: 'Coinbase Smart Wallet (ERC-4337, EntryPoint v0.6), owned by the agent key; deployed on the first user operation', x402_payer: a.address }), key_source: a.keySource, execution_enabled: execution.enabled, execution_chains: execution.chains, balances, approvals: telegramEnabled ? 'telegram + cli' : 'cli / admin endpoint (set LEEWAY_TELEGRAM_BOT_TOKEN and LEEWAY_TELEGRAM_CHAT_ID for Telegram)' };
+    return { configured: true, signer: signer.name, account_mode: accountMode, owner_address: a.address, address: accountMode === 'smart' ? balances[0]?.address ?? null : a.address, ...(accountMode === 'smart' && { smart_account: 'Coinbase Smart Wallet (ERC-4337, EntryPoint v0.6), owned by the agent key; deployed on the first user operation', x402_payer: a.address }), key_source: a.keySource, execution_enabled: execution.enabled, execution_chains: execution.chains, balances, approvals: enabledChannels().length ? `${enabledChannels().join(' + ')} + cli` : 'cli / admin endpoint (set LEEWAY_TELEGRAM_BOT_TOKEN and LEEWAY_TELEGRAM_CHAT_ID for Telegram)' };
   }));
 
   server.registerTool('send_transaction', {
     title: 'Send a transaction (policy-gated)',
-    description: 'Sends a transaction from the agent wallet. It is simulated first and blocked if it would revert or looks malicious; then the policy engine decides. Calldata to a contract the owner has not allowlisted (LEEWAY_CONTRACT_ALLOWLIST) always needs a human, whatever its USD value; plain transfers, plain ERC-20 transfers of curated tokens and revokes do not. Every sent transaction, $0 calls included, counts toward the hourly transaction limit. If a human must approve, this returns status "pending_approval" with an approval_id: wait for the owner, then call again with the SAME arguments plus approval_id. Only runs on chains the owner enabled (default: base-sepolia).',
+    description: 'Sends a transaction from the agent wallet. It is simulated first and blocked if it would revert or looks malicious; then the policy engine decides. Calldata to a contract the owner has not allowlisted (LEEWAY_CONTRACT_ALLOWLIST) always needs a human, whatever its USD value; plain transfers, plain ERC-20 transfers of curated tokens and revokes do not. Every sent transaction, $0 calls included, counts toward the hourly transaction limit. If a human must approve, this returns status "pending_approval" with an approval_id: wait for the owner, then call again with the SAME arguments plus approval_id. Only runs on chains the owner enabled (default: base-sepolia). With a Safe signer (LEEWAY_SIGNER=safe-allowance) only transfers are possible, within the Safe allowance; with LEEWAY_SIGNER=safe-propose the transaction is proposed to the Safe owners instead (status "proposed": nothing moves until they sign it in their Safe app).',
     inputSchema: {
       chain: ExecChain,
       to: Address.describe('Recipient wallet or contract'),
@@ -328,10 +502,10 @@ function registerExecutionTools(server) {
 
   server.registerTool('x402_pay', {
     title: 'Pay for an x402 resource',
-    description: 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in USDC on Base / Base Sepolia with an EIP-3009 signed authorization, within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).',
+    description: 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS) with scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).',
     inputSchema: {
       url: z.string().url(),
-      max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price is above this'),
+      max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price (for upto: the maximum) is above this'),
       approval_id: ApprovalId,
     },
     annotations: WRITE,
@@ -347,7 +521,7 @@ function registerExecutionTools(server) {
     },
     annotations: READ,
   }, safe(async ({ chain, owner, pairs }) => {
-    const who = owner ?? (loadAccount() ? await agentAddress(chain) : null);
+    const who = owner ?? (signerConfigured() ? await agentAddress(chain) : null);
     if (!who) throw new Error('no agent wallet configured: pass `owner`, or run `npx leeway-mcp init-wallet`');
     return listAllowances(ctx, { chain, owner: who, pairs });
   }));
@@ -364,19 +538,47 @@ function registerExecutionTools(server) {
     annotations: WRITE,
   }, safe(({ chain, token, spender, approval_id }) => revokeAllowance(ctx, { chain, token, spender, approvalId: approval_id })));
 
+  server.registerTool('propose_intent', {
+    title: 'Propose an intent mandate (owner approves)',
+    description: 'Asks the owner to approve ONE intent in advance, as a scoped mandate, instead of approving every payment. Describe exactly what you will do: action (swap, transfer, x402, contract-call), chain, assets (swap: tokens to sell; transfer: tokens to send; contract-call: tokens that may leave, may be empty; x402: USDC), buy_assets and max_slippage_bps (swaps), counterparties (transfer: recipient 0x addresses; x402: exact merchant hosts), contract and methods (contract-call: 4-byte selectors), optional exact allowance pins (contract-call), max_total_usd, max_per_tx_usd, valid_hours, max_transactions and a short purpose. This only creates a PENDING request: the owner sees the whole scope in Telegram or the CLI and approves or denies it. Once approved, a transaction that would need approval passes without one only if every field is within the mandate (approved_by mandate:<id>); anything outside it takes the normal approval flow. A mandate never overrides a deny, the hard cap, velocity limits, counterparty budgets or unknown reputation, and never covers authority changes or tokenized-stock buys. Ask for the narrowest scope that does the job.',
+    inputSchema: {
+      action: z.enum(INTENT_ACTIONS).describe('swap, transfer, x402 or contract-call'),
+      chain: z.enum(data.CHAIN_NAMES).describe('Chain the transactions run on (x402: a network x402_pay settles on, e.g. base, base-sepolia, polygon, polygon-amoy)'),
+      schemes: z.array(z.enum(['exact', 'upto'])).min(1).max(2).optional().describe('x402 only: the payment schemes covered (default exact; upto is charged at its maximum)'),
+      assets: z.array(z.string().min(1)).max(10).optional().describe('Tokens that may leave the wallet: native, a curated symbol (USDC) or a 0x address'),
+      buy_assets: z.array(z.string().min(1)).max(10).optional().describe('Swaps only: tokens that may be bought'),
+      max_slippage_bps: z.number().int().min(1).max(300).optional().describe('Swaps only: highest slippage allowed, in basis points'),
+      counterparties: z.array(z.string().min(1)).max(20).optional().describe('transfer: recipient 0x addresses; x402: exact merchant hosts (api.example.com or api.example.com:8443, no wildcards)'),
+      contract: Address.optional().describe('contract-call only: the contract'),
+      methods: z.array(z.string().regex(/^0x[0-9a-fA-F]{8}$/)).max(10).optional().describe('contract-call only: 4-byte selectors that may be called'),
+      allowances: z.array(z.object({ token: Address, spender: Address, amount_atomic: z.string().regex(/^\d+$/) })).max(5).optional().describe('contract-call only: allowances the calls may grant, exactly (token, spender, amount in the smallest unit). Without a pin no allowance is covered'),
+      max_total_usd: z.number().positive().describe('Budget for the whole mandate in USD'),
+      max_per_tx_usd: z.number().positive().describe('Most any one transaction may move, in USD'),
+      valid_hours: z.number().positive().describe('How long the mandate is valid after the owner approves it, in hours'),
+      max_transactions: z.number().int().min(1).max(1000).describe('Most transactions the mandate may cover'),
+      purpose: z.string().min(1).max(280).describe('One sentence for the owner: what this is for'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  }, safe(async (args) => {
+    // the agent a mandate is bound to comes from the authenticated session, never from the arguments
+    const i = proposeIntent({ ...args, agent: mine.agent ?? null });
+    const notified = await notifyIntent(i);
+    return { ...i, notified_via: notified ? 'telegram' : null, next: `Ask the owner to approve intent ${i.id} (${telegramEnabled ? 'tap Approve mandate in the Telegram message, or ' : ''}run \`npx leeway-mcp intent approve ${i.id}\`). Check it with intent_status. Until it is approved and active, transactions take the normal approval flow.` };
+  }));
+
   server.registerTool('approval_status', {
     title: 'Approval status',
-    description: 'Status of an approval request: pending, approved, denied or expired. Agents cannot approve; only the owner can (Telegram, CLI or admin endpoint).',
+    description: 'Status of an approval request: pending, approved, denied or expired. Agents cannot approve; only the owner can (Telegram, a decision link from Slack / Discord / email, CLI or admin endpoint).',
     inputSchema: { approval_id: z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/) },
     annotations: { readOnlyHint: true },
-  }, async ({ approval_id }) => { try { const a = getApproval(approval_id); return a ? ok(a) : fail(`no approval with id ${approval_id}`); } catch (e) { return fail(e); } });
+  }, async ({ approval_id }) => { try { const a = getApproval(approval_id, mine); return a ? ok(a) : fail(`no approval with id ${approval_id}`); } catch (e) { return fail(e); } });
 
   server.registerTool('list_approvals', {
     title: 'Recent approvals',
     description: 'The 20 most recent approval requests and their status.',
     inputSchema: {},
     annotations: { readOnlyHint: true },
-  }, safe(() => listApprovals()));
+  }, safe(() => listApprovals(mine)));
 }
 
 function round(v, d = 2) { return v == null || Number.isNaN(v) ? null : Math.round(v * 10 ** d) / 10 ** d; }

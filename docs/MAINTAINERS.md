@@ -18,12 +18,14 @@ branch ─► pull request ─► CI green ─► merge to main ─► GitHub Re
       - `server/server.json` → `version` and `packages[0].version`
       - `server/src/index.js` → `const VERSION = 'X.Y.Z';`
       - `server/package-lock.json` (run `npm install --package-lock-only` in `server/`)
+      - `server/Dockerfile` → `ARG VERSION=X.Y.Z` (checked by the Docker workflow), and the default tag `${LEEWAY_VERSION:-X.Y.Z}` in `deploy/docker/docker-compose.yml`
    2. Merge it. Then on GitHub: **Releases → Draft a new release → Choose a tag →** type `vX.Y.Z` → **Create new tag on publish**, target `main`, title `leeway-mcp vX.Y.Z`, paste the CHANGELOG entry, **Publish release**.
    3. `.github/workflows/npm-publish.yml` starts. It checks that the tag equals every version field, runs the full server test suite, generates a CycloneDX SBOM, runs `npm publish --provenance --access public` from `server/`, and attaches `leeway-mcp-X.Y.Z.cdx.json` to the release. A release marked **pre-release** is published under the npm dist-tag `next` instead of `latest`.
    4. Check the result: the npm page shows a **Provenance** section linking back to the workflow run, and `npm audit signatures` in any project that installs `leeway-mcp` reports a verified attestation.
-6. **Release Leeway Guard.** Unchanged: bump `extension/manifest.json`, merge, push a tag `guard-vX.Y.Z`; `.github/workflows/release.yml` builds the zips and creates the release. Store uploads stay manual. `guard-v*` releases never trigger the npm workflow.
+6. **Docker image.** The same release also starts `.github/workflows/docker.yml`: it lints the Dockerfile, builds the image and runs `deploy/docker/smoke-test.sh` (non-root, read-only root, stdio and HTTP checks), then builds `linux/amd64` + `linux/arm64` and pushes `ghcr.io/leeway-mcp/leeway-mcp:X.Y.Z` (plus `:latest` unless it is a pre-release) with a SLSA provenance attestation (`mode=max`) and an SBOM attached to the image. On pull requests that touch `server/` or `deploy/docker/` it only builds and tests; nothing is pushed. One-time owner steps: section 2b.
+7. **Release Leeway Guard.** Unchanged: bump `extension/manifest.json`, merge, push a tag `guard-vX.Y.Z`; `.github/workflows/release.yml` builds the zips and creates the release. Store uploads stay manual. `guard-v*` releases never trigger the npm workflow.
 
-The npm workflow runs **only** when a release is published for a tag that starts with `v`. Ordinary pushes, pull requests and Guard tags never publish anything.
+The npm and Docker publish jobs run **only** when a release is published for a tag that starts with `v`. Ordinary pushes, pull requests and Guard tags never publish anything.
 
 If a publish fails after the tests passed (for example a missing token), fix the cause and use **Actions → Publish leeway-mcp to npm → the failed run → Re-run all jobs**. npm refuses to publish the same version twice, so a re-run after a successful publish fails harmlessly.
 
@@ -52,6 +54,20 @@ No other secret is needed by CI. Bot tokens, the treasury key and agent keys mus
 (Alternatively **Settings → Secrets and variables → Actions → New repository secret** → `NPM_TOKEN`. The workflow reads either.)
 
 **Later: tokenless publishing.** npm supports trusted publishing from GitHub Actions over OIDC (npmjs.com → package `leeway-mcp` → **Settings → Trusted Publisher → GitHub Actions**: organization `Leeway-mcp`, repository `Leeway-mcp`, workflow `npm-publish.yml`, environment `npm`). It needs npm CLI 11.5.1 or newer in the workflow. Once set up and tested, the `NPM_TOKEN` secret can be deleted and the token revoked on npm.
+
+## 2b. Docker image on GHCR
+
+The image is pushed with the workflow's own `GITHUB_TOKEN` (`packages: write`, only in the publish job); no extra secret is needed.
+
+1. **Optional environment.** The publish job uses the GitHub environment `ghcr`; GitHub creates it on the first run. To gate pushes like npm: **Settings → Environments → `ghcr`** → **Required reviewers** (yourself) and **Deployment branches and tags** → Tag rule `v*`.
+2. **After the first release**, the package appears under the organization: **github.com/orgs/Leeway-mcp/packages → leeway-mcp**. New GHCR packages are **private**. Open it → **Package settings**:
+   - **Danger Zone → Change visibility → Public**, so `docker pull ghcr.io/leeway-mcp/leeway-mcp:X.Y.Z` works without a login.
+   - **Manage Actions access**: make sure the repository `Leeway-mcp` is listed with **Write** (it is linked automatically through the `org.opencontainers.image.source` label; add it if not).
+   - Check that the package page shows the repository link and the README.
+3. If the org restricts package creation (**Organization settings → Packages**), allow public packages for members/Actions, or create the first push from an owner account.
+4. **Verify** a release: `docker buildx imagetools inspect ghcr.io/leeway-mcp/leeway-mcp:X.Y.Z --format '{{json .Provenance}}'` (provenance) and `--format '{{json .SBOM}}'` (SBOM).
+
+If the Docker publish fails after the npm publish succeeded, fix the cause and re-run only the failed job (**Actions → Docker image → the run → Re-run failed jobs**). Pushing the same tag again overwrites it, so never re-run a release for a version whose code changed: cut a new version.
 
 ## 3. Private vulnerability reporting and security features
 

@@ -1,0 +1,3 @@
+# real env files hold tokens: never commit them
+*.env
+!*.env.example

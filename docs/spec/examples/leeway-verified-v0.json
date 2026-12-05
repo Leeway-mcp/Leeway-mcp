@@ -1,0 +1,106 @@
+{
+  "payload": {
+    "type": "leeway.verified.statement",
+    "version": 0,
+    "id": "lv_2d80b79747032766",
+    "issued_at": "2026-12-04T12:00:00.000Z",
+    "expires_at": "2026-12-11T12:00:00.000Z",
+    "issuer": {
+      "alg": "Ed25519",
+      "public_key": "MCowBQYDK2VwAyEAXfUISsEKkthPekLykSobnCsXnj6XAGImFCKJPCMCTsE=",
+      "fingerprint": "D8:A4:81:0C:DC:C4:4C:51:8F:77:33:65:55:7A:B4:40:45:0B:29:32:B9:87:35:78:11:9B:DE:AE:B0:5B:57:2E"
+    },
+    "subject": {
+      "agent_id": "default",
+      "mode": "single-agent",
+      "wallet_commitments": [
+        "sha256:ee91ec2507ae73e2d24ad327f2cba83d0049ac4272ecaf465e32012dc1d9e176"
+      ]
+    },
+    "limits": {
+      "currency": "USD",
+      "per_tx_usd": 25,
+      "daily_usd": 50,
+      "hard_cap_usd": 500,
+      "micro_allowance_usd": 1,
+      "velocity": {
+        "max_tx_per_hour": 20,
+        "max_micro_per_hour": 10
+      }
+    },
+    "approval": {
+      "mode": "above-micro-allowance",
+      "required_above_usd": 1,
+      "denied_above_usd": 500,
+      "velocity_exceeded": "needs-approval",
+      "owner_signature_required": true,
+      "channels": [
+        "owner-key-cli"
+      ],
+      "pre_approvals": {
+        "grants": {
+          "active": 0,
+          "remaining_usd": 0
+        },
+        "sessions": {
+          "active": 0,
+          "remaining_usd": 0
+        },
+        "mandates": {
+          "active": 0,
+          "remaining_usd": 0
+        }
+      },
+      "caps": {
+        "grant_max_usd": 50,
+        "grant_max_hours": 24,
+        "session_daily_cap_usd": 50,
+        "intent_daily_cap_usd": 50
+      }
+    },
+    "lists": {
+      "allowlist_count": 0,
+      "denylist_count": 0,
+      "counterparty_budgets_count": 0
+    },
+    "policy_file": null,
+    "ledger": {
+      "seq": 41,
+      "head": "e3afc8774f0767a54ab3bb7f528c981fc894ffbcdbc16c151d84dc400ddc82d8"
+    },
+    "onchain": {
+      "mechanism": "coinbase-spend-permissions",
+      "chain": "base",
+      "chain_id": 8453,
+      "manager": "0xf85210B21cC50302F477BA56686d2019dC9b67Ad",
+      "token": "USDC",
+      "token_address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "decimals": 6,
+      "allowance_units": "50000000",
+      "period_seconds": 86400,
+      "start": 1796342400,
+      "end": 1796947200,
+      "permission_hash": "0x8315df56260e72e28fdaa3c23bd9597f4ce14d9d3ae5148b2310379041ff38ff",
+      "disclosed": true,
+      "permission": {
+        "account": "0x5a5A5a5a5A5a5a5a5a5A5a5A5A5a5a5A5A5A5A5A",
+        "spender": "0xCd1d8c1e68B1b5d5C456E521c6D5b5808FC1813B",
+        "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "allowance": "50000000",
+        "period": 86400,
+        "start": 1796342400,
+        "end": 1796947200,
+        "salt": "0",
+        "extraData": "0x"
+      }
+    },
+    "disclosed": [
+      "onchain"
+    ]
+  },
+  "signature": {
+    "alg": "Ed25519",
+    "public_key": "MCowBQYDK2VwAyEAXfUISsEKkthPekLykSobnCsXnj6XAGImFCKJPCMCTsE=",
+    "value": "Z45S4xjXOIlSqKy4vjsXBackunr1UvTvrvVsssKMWDJ7nwWMZwOMh1cFYzRLAT3biUGkO8Ax6uckQYFqF8IPAA=="
+  }
+}
