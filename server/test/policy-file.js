@@ -324,7 +324,7 @@ const lastEntry = () => readLedgerSpends().entries.at(-1);
   const small = await pay(0.03);
   check('x402 $0.03: within the micro-allowance and every rule: paid', small.status === 'paid', small.reason ?? '');
   const e = lastEntry();
-  check('ledger: the spend carries its action context and the rules that matched', e.action?.type === 'x402' && e.action.chain === 'base-sepolia' && e.action.assets.includes('usdc') && e.rules?.matched.includes('noted') && e.rules.sha256 === activePolicyFile().doc.sha256.slice(0, 16), JSON.stringify({ a: e.action, r: e.rules }));
+  check('ledger: the spend carries its action context and the rules that matched', e.action?.type === 'x402' && e.action.chain === 'base-sepolia' && e.action.assets.includes('usdc') && e.rules?.matched.includes('noted') && e.rules.sha256 === activePolicyFile().doc.sha256, JSON.stringify({ a: e.action, r: e.rules }));
   check('the ledger chain still verifies with the new fields', verifyLedger().ok);
 
   const parked = await pay(0.05);

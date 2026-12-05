@@ -1,5 +1,6 @@
 // GENERATED from server/src/verified-core.js by `npm run sync-site`. Do not edit here.
-// Leeway Verified v0: the isomorphic core of the statement format and its verifier (docs/spec/leeway-verified-v0.md).
+// Leeway Verified v1: the isomorphic core of the statement, attestation and key-document formats and their verifier
+// (docs/specs/leeway-verified-v1.md; v0 statements of the 0.9 preview still verify, docs/spec/leeway-verified-v0.md).
 // No imports and no Node APIs: the same file runs in Node (server/src/verified-verify.js) and in the browser
 // (site/verify.html, a generated copy in site/js/verified-core.js, kept in sync by scripts/sync-site.mjs --check).
 // Crypto and network are injected:
@@ -7,16 +8,43 @@
 //   sha256Hex(bytes) -> Promise<string>          (lower-case hex)
 //   rpc(method, params) -> Promise<any>          (JSON-RPC result; read-only calls only: eth_chainId, eth_getCode, eth_call, eth_getBlockByNumber)
 //   hashPermission(permission, chainId) -> string (optional: local EIP-712 hash, Node only)
+// Not a certification: a verdict is valid, valid-with-warnings or invalid, nothing stronger, and the values of a
+// document whose signature does not verify are claims nobody signed.
 
 export const STATEMENT_TYPE = 'leeway.verified.statement';
-export const STATEMENT_VERSION = 0;
-/** Domain separation: what is signed is this prefix followed by the canonical JSON of the payload. */
-export const SIGNING_CONTEXT = 'leeway-verified/v0\n';
+export const STATEMENT_VERSION = 1;
+/** Statement versions this verifier reads: the 0.9 preview (v0) and v1. */
+export const STATEMENT_VERSIONS = [0, 1];
+export const ATTESTATION_TYPE = 'leeway.verified.attestation';
+export const ATTESTATION_VERSION = 1;
+export const KEYS_TYPE = 'leeway.verified.keys';
+export const KEYS_VERSION = 1;
+/** Where an owner publishes the key document on their site (spec section 6). */
+export const KEYS_WELL_KNOWN_PATH = '/.well-known/leeway-verified.json';
+/**
+ * Domain separation: what is signed is a context line followed by the canonical JSON of the payload. One context per
+ * document type and version, so a signature over one kind of document is never a valid signature over another.
+ */
+export function signingContext(type, version) {
+  if (type === STATEMENT_TYPE) return `leeway-verified/v${version}\n`;
+  if (type === ATTESTATION_TYPE) return `leeway-verified/v${version}/attestation\n`;
+  if (type === KEYS_TYPE) return `leeway-verified/v${version}/keys\n`;
+  throw new Error(`no signing context for ${type}`);
+}
+/** The context of a current statement (kept for callers of the 0.9 API). */
+export const SIGNING_CONTEXT = signingContext(STATEMENT_TYPE, STATEMENT_VERSION);
 export const MAX_VALIDITY_SECONDS = 90 * 86400;
 export const CLOCK_SKEW_SECONDS = 300;
+/** How long after a rotation a rotated-out key's signatures (dated inside its window) are still accepted as valid. */
+export const ROTATION_GRACE_SECONDS = 7 * 86400;
 export const DISCLOSE_OPTIONS = ['onchain', 'policy', 'lists', 'wallet'];
+/** Attestation disclosure: by default an attestation names no counterparty. */
+export const ATTEST_DISCLOSE_OPTIONS = ['counterparty'];
+/** The wallet commitment scheme did not change between v0 and v1: one tag. */
 export const WALLET_COMMITMENT_TAG = 'leeway-verified/v0/wallet';
 export const LEDGER_GENESIS = '0'.repeat(64);
+export const KEY_ROLES = ['owner', 'issuer'];
+export const DECISION_PATHS = ['policy', 'grant', 'session', 'mandate', 'approval', 'unrecorded'];
 
 // Coinbase SpendPermissionManager (same CREATE2 address on Base and Base Sepolia; see server/src/onchainLimits.js)
 export const SPEND_PERMISSION_MANAGER = '0xf85210B21cC50302F477BA56686d2019dC9b67Ad';
@@ -39,8 +67,8 @@ export function canonicalize(v) {
   throw new Error(`canonical JSON: unsupported value of type ${typeof v}`);
 }
 const enc = (s) => new TextEncoder().encode(s);
-/** The exact bytes the owner signs. */
-export const signingBytes = (payload) => enc(SIGNING_CONTEXT + canonicalize(payload));
+/** The exact bytes that are signed: the document's context line (by type and version) and the canonical payload. */
+export const signingBytes = (payload) => enc(signingContext(payload?.type, payload?.version) + canonicalize(payload));
 
 export function b64decode(s) {
   const str = String(s ?? '');
@@ -84,37 +112,65 @@ export const MAX_DECIMALS = 36;
 const isHex = (s, n) => typeof s === 'string' && new RegExp(`^0x[0-9a-fA-F]{${n}}$`).test(s);
 const isAddr = (s) => isHex(s, 40);
 const isDec = (s) => typeof s === 'string' && /^(0|[1-9]\d{0,77})$/.test(s);
+const isHex64 = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
+const isShort = (s, n = 64) => typeof s === 'string' && s.length > 0 && s.length <= n && !/[\u0000-\u001f]/.test(s);
+// Bounds on untrusted strings and lists (spec section 7): nothing a document carries can make a report or a page large.
+export const MAX_AGENT_ID = 32, MAX_PUBLIC_KEY_B64 = 60, MAX_FINGERPRINT = 95, MAX_SIGNATURE_B64 = 88, MAX_LIST = 256, MAX_LIST_ITEM = 200, MAX_SUMMARY_LINES = 1024;
+const isAgentId = (s) => typeof s === 'string' && /^[a-z0-9][a-z0-9_.-]{0,31}$/i.test(s);
+const isHttps = (s) => typeof s === 'string' && s.length <= 300 && /^https:\/\/[^\s"'<>]+$/.test(s);
 
-/**
- * Structural check of an envelope {payload, signature, disclosures?}. Unknown top-level payload keys are errors (a
- * v0 verifier must not silently accept fields it cannot explain); unknown keys inside sections are allowed and shown.
- * @returns {string[]} problems (empty = well formed)
- */
-export function shapeErrors(env) {
+/** The envelope and signature block every document shares. Returns problems, or null when the payload is missing. */
+function envelopeErrors(env, what) {
   const e = [];
-  if (!isObj(env)) return ['the statement is not a JSON object'];
+  if (!isObj(env)) return { e: [`the ${what} is not a JSON object`], stop: true };
   const allowedTop = ['payload', 'signature', 'disclosures'];
   for (const k of Object.keys(env)) if (!allowedTop.includes(k)) e.push(`unknown envelope field "${k}"`);
   const p = env.payload, s = env.signature;
-  if (!isObj(p)) return [...e, 'payload is missing'];
+  if (!isObj(p)) return { e: [...e, 'payload is missing'], stop: true };
   if (!isObj(s)) e.push('signature is missing');
   else {
     if (s.alg !== 'Ed25519') e.push('signature.alg must be "Ed25519"');
-    if (typeof s.value !== 'string') e.push('signature.value must be base64');
-    if (typeof s.public_key !== 'string') e.push('signature.public_key must be base64 SPKI');
+    if (typeof s.value !== 'string' || s.value.length > MAX_SIGNATURE_B64) e.push(`signature.value must be base64 (at most ${MAX_SIGNATURE_B64} characters)`);
+    if (typeof s.public_key !== 'string' || s.public_key.length > MAX_PUBLIC_KEY_B64) e.push(`signature.public_key must be base64 SPKI (at most ${MAX_PUBLIC_KEY_B64} characters)`);
   }
+  return { e, stop: false };
+}
+/** Every key block ({alg, public_key, fingerprint}) is bounded: an Ed25519 SPKI DER is 44 bytes = 60 base64 characters, a fingerprint 95. */
+const keyBlockErrors = (k, what) => (!isObj(k) || k.alg !== 'Ed25519' || typeof k.public_key !== 'string' || k.public_key.length > MAX_PUBLIC_KEY_B64 || typeof k.fingerprint !== 'string' || k.fingerprint.length > MAX_FINGERPRINT ? [`${what} must be {alg: "Ed25519", public_key (at most ${MAX_PUBLIC_KEY_B64} characters), fingerprint (at most ${MAX_FINGERPRINT})}`] : []);
+const isShortList = (xs, n = MAX_LIST, len = MAX_LIST_ITEM) => Array.isArray(xs) && xs.length <= n && xs.every((x) => typeof x === 'string' && x.length <= len);
+const issuerErrors = (iss, roles = null) => {
+  const bad = keyBlockErrors(iss, 'issuer');
+  if (bad.length) return bad;
+  const e = [];
+  if (iss.role != null && !KEY_ROLES.includes(iss.role)) e.push(`issuer.role must be one of ${KEY_ROLES.join(', ')}`);
+  if (roles && !roles.includes(iss.role)) e.push(`issuer.role must be ${roles.join(' or ')}`);
+  if (iss.keys != null && !isHttps(iss.keys)) e.push('issuer.keys must be an https URL (where the key document is published)');
+  return e;
+};
+
+/**
+ * Structural check of a statement envelope {payload, signature, disclosures?}. Unknown top-level payload keys are errors
+ * (a verifier must not silently accept fields it cannot explain); unknown keys inside sections are allowed and shown.
+ * v0 (the 0.9 preview) and v1 statements share one shape; v1 adds issuer.role ("owner") and the optional issuer.keys URL.
+ * @returns {string[]} problems (empty = well formed)
+ */
+export function shapeErrors(env) {
+  const { e, stop } = envelopeErrors(env, 'statement');
+  if (stop) return e;
+  const p = env.payload;
   const known = ['type', 'version', 'id', 'issued_at', 'expires_at', 'issuer', 'subject', 'limits', 'approval', 'lists', 'policy_file', 'ledger', 'onchain', 'disclosed'];
-  for (const k of Object.keys(p)) if (!known.includes(k)) e.push(`unknown payload field "${k}" (not in v0)`);
+  const v = STATEMENT_VERSIONS.includes(p.version) ? p.version : STATEMENT_VERSION;
+  for (const k of Object.keys(p)) if (!known.includes(k)) e.push(`unknown payload field "${k}" (not in v${v})`);
   if (p.type !== STATEMENT_TYPE) e.push(`type must be "${STATEMENT_TYPE}"`);
-  if (p.version !== STATEMENT_VERSION) e.push(`version must be ${STATEMENT_VERSION}`);
+  if (!STATEMENT_VERSIONS.includes(p.version)) e.push(`version must be one of ${STATEMENT_VERSIONS.join(', ')}`);
   if (typeof p.id !== 'string' || !/^lv_[0-9a-f]{16}$/.test(p.id)) e.push('id must be lv_ followed by 16 hex characters');
   if (!isIso(p.issued_at)) e.push('issued_at must be an ISO 8601 UTC time');
   if (!isIso(p.expires_at)) e.push('expires_at must be an ISO 8601 UTC time');
-  if (!isObj(p.issuer) || p.issuer.alg !== 'Ed25519' || typeof p.issuer.public_key !== 'string' || typeof p.issuer.fingerprint !== 'string') e.push('issuer must be {alg: "Ed25519", public_key, fingerprint}');
-  if (!isObj(p.subject) || typeof p.subject.agent_id !== 'string' || !['single-agent', 'multi-agent'].includes(p.subject.mode)) e.push('subject must have agent_id and mode (single-agent | multi-agent)');
+  e.push(...issuerErrors(p.issuer, p.version >= 1 ? ['owner'] : null));
+  if (!isObj(p.subject) || !isAgentId(p.subject.agent_id) || !['single-agent', 'multi-agent'].includes(p.subject.mode)) e.push(`subject must have agent_id (at most ${MAX_AGENT_ID} characters: letters, digits, _ . -) and mode (single-agent | multi-agent)`);
   else {
-    if (p.subject.wallet_commitments != null && (!Array.isArray(p.subject.wallet_commitments) || p.subject.wallet_commitments.some((c) => !/^sha256:[0-9a-f]{64}$/.test(String(c))))) e.push('subject.wallet_commitments must be sha256:<hex> strings');
-    if (p.subject.wallets != null && (!Array.isArray(p.subject.wallets) || p.subject.wallets.some((w) => !isAddr(w)))) e.push('subject.wallets must be 0x addresses');
+    if (p.subject.wallet_commitments != null && (!Array.isArray(p.subject.wallet_commitments) || p.subject.wallet_commitments.length > MAX_LIST || p.subject.wallet_commitments.some((c) => !/^sha256:[0-9a-f]{64}$/.test(String(c))))) e.push(`subject.wallet_commitments must be at most ${MAX_LIST} sha256:<hex> strings`);
+    if (p.subject.wallets != null && (!Array.isArray(p.subject.wallets) || p.subject.wallets.length > MAX_LIST || p.subject.wallets.some((w) => !isAddr(w)))) e.push(`subject.wallets must be at most ${MAX_LIST} 0x addresses`);
     if (p.subject.shared_wallet != null && typeof p.subject.shared_wallet !== 'boolean') e.push('subject.shared_wallet must be true or false');
   }
   const L = p.limits;
@@ -128,7 +184,13 @@ export function shapeErrors(env) {
     if (!isObj(T) || !strs(T.quorum) || !T.quorum.length || !isInt(T.approvers_active) || typeof T.deny_veto !== 'boolean' || typeof T.telegram_votes !== 'boolean' || !strs(T.via_key_rules) || (T.decision_links != null && T.decision_links !== 'deny-only')) e.push('approval.team must be {quorum, approvers_active, deny_veto, telegram_votes, via_key_rules, decision_links?}');
   }
   if (p.lists != null && !isObj(p.lists)) e.push('lists must be an object');
+  else if (p.lists != null) {
+    for (const k of ['allowlist', 'denylist']) if (p.lists[k] != null && !isShortList(p.lists[k])) e.push(`lists.${k} must be at most ${MAX_LIST} strings of at most ${MAX_LIST_ITEM} characters`);
+    const b = p.lists.counterparty_budgets_usd;
+    if (b != null && (!isObj(b) || Object.keys(b).length > MAX_LIST || Object.entries(b).some(([k, v]) => k.length > MAX_LIST_ITEM || !isUsd(v)))) e.push(`lists.counterparty_budgets_usd must map at most ${MAX_LIST} short names to USD amounts`);
+  }
   if (p.policy_file != null && (!isObj(p.policy_file) || !/^[0-9a-f]{64}$/.test(String(p.policy_file.sha256)) || !isInt(p.policy_file.rules))) e.push('policy_file must be null or {sha256, rules, ...}');
+  else if (p.policy_file?.summary != null && !isShortList(p.policy_file.summary, MAX_SUMMARY_LINES)) e.push(`policy_file.summary must be at most ${MAX_SUMMARY_LINES} lines of at most ${MAX_LIST_ITEM} characters`);
   if (!isObj(p.ledger) || !isInt(p.ledger.seq) || !/^[0-9a-f]{64}$/.test(String(p.ledger.head))) e.push('ledger must be {seq, head}');
   if (p.onchain != null) e.push(...onchainShapeErrors(p.onchain));
   if (!Array.isArray(p.disclosed) || p.disclosed.some((d) => !DISCLOSE_OPTIONS.includes(d))) e.push(`disclosed must list only ${DISCLOSE_OPTIONS.join(', ')}`);
@@ -245,12 +307,449 @@ export function encodePermissionCall(selector, q) {
 const decodeBool = (hex) => { const h = String(hex).replace(/^0x/, ''); if (h.length < 64) throw new Error('short return data'); return BigInt('0x' + h.slice(0, 64)) === 1n; };
 const decodeBytes32 = (hex) => { const h = String(hex).replace(/^0x/, ''); if (h.length < 64) throw new Error('short return data'); return '0x' + h.slice(0, 64).toLowerCase(); };
 
+/* ---------------- key documents (spec section 6) ---------------- */
+/**
+ * Structural check of a key document {payload, signature}: the owner's published list of keys (the owner key and the
+ * issuer keys that sign attestations), each with its validity window, and the revocation list.
+ * @returns {string[]} problems
+ */
+export function keysShapeErrors(env) {
+  const { e, stop } = envelopeErrors(env, 'key document');
+  if (stop) return e;
+  const p = env.payload;
+  const known = ['type', 'version', 'id', 'issued_at', 'owner', 'keys', 'revoked', 'publish'];
+  for (const k of Object.keys(p)) if (!known.includes(k)) e.push(`unknown payload field "${k}" (not in key documents v${KEYS_VERSION})`);
+  if (p.type !== KEYS_TYPE) e.push(`type must be "${KEYS_TYPE}"`);
+  if (p.version !== KEYS_VERSION) e.push(`version must be ${KEYS_VERSION}`);
+  if (p.id != null && !/^lk_[0-9a-f]{16}$/.test(String(p.id))) e.push('id must be lk_ followed by 16 hex characters');
+  if (!isIso(p.issued_at)) e.push('issued_at must be an ISO 8601 UTC time');
+  e.push(...keyBlockErrors(p.owner, 'owner'));
+  if (!Array.isArray(p.keys) || !p.keys.length || p.keys.length > 32) e.push('keys must list 1 to 32 keys');
+  else {
+    for (const [i, k] of p.keys.entries()) {
+      if (keyBlockErrors(k, 'key').length || !KEY_ROLES.includes(k.role) || !isIso(k.valid_from) || (k.valid_until != null && !isIso(k.valid_until)) || (k.label != null && !isShort(k.label, 64))) e.push(`keys[${i}] must be {alg: "Ed25519", public_key, fingerprint, role: owner | issuer, valid_from, valid_until: time | null, label?}`);
+    }
+    const seen = new Set();
+    for (const k of p.keys) { if (isObj(k) && typeof k.public_key === 'string') { if (seen.has(k.public_key)) e.push('keys lists one public key twice'); seen.add(k.public_key); } }
+  }
+  if (!Array.isArray(p.revoked) || p.revoked.length > 64 || p.revoked.some((r) => !isObj(r) || typeof r.fingerprint !== 'string' || normFingerprint(r.fingerprint).length !== 64 || !isIso(r.revoked_at) || (r.reason != null && !isShort(r.reason, 160)))) e.push('revoked must be a list (at most 64) of {fingerprint (a SHA-256 fingerprint, 64 hex), revoked_at, reason?}');
+  if (p.publish != null && !isHttps(p.publish)) e.push('publish must be the https URL the document is published at');
+  if (env.disclosures != null) e.push('a key document has no disclosures');
+  return e;
+}
+
+/**
+ * Verifies a key document: shape, the owner signature, and that the signing owner key is itself listed (role owner)
+ * and not revoked. `pinnedKey` (the owner fingerprint or public key the verifier expects) MUST match the signing key.
+ * Never throws for a bad document.
+ * @returns {Promise<{ok: boolean, verdict: string, checks: object[], payload: object|null, signed: boolean, summary: string|null}>}
+ */
+export async function verifyKeyDocument(env, o = {}) {
+  const checks = [];
+  const add = (id, status, detail) => checks.push({ id, status, detail });
+  const now = o.now ?? Date.now();
+  const done = (payload, signed) => {
+    const fail = checks.some((c) => c.status === 'fail'), warn = checks.some((c) => c.status === 'warn');
+    const summary = payload && signed && !fail ? summarizeKeys(payload, now) : null;
+    return { ok: !fail, verdict: fail ? 'invalid' : warn ? 'valid-with-warnings' : 'valid', checks, summary, payload: payload ?? null, signed: Boolean(signed), kind: 'keys' };
+  };
+  const shape = keysShapeErrors(env);
+  if (shape.length) { add('format', 'fail', shape.join('; ')); return done(isObj(env) && isObj(env.payload) ? env.payload : null, false); }
+  add('format', 'pass', `well-formed ${KEYS_TYPE} v${KEYS_VERSION}`);
+  const p = env.payload;
+  const { keyBytes, sigOk } = await signatureCheck(add, env, o, p.owner);
+  if (keyBytes) {
+    const fp = fingerprintFromHex(await o.sha256Hex(keyBytes));
+    if (normFingerprint(p.owner.fingerprint) !== normFingerprint(fp)) add('issuer', 'fail', `owner.fingerprint does not match the public key (${fp})`);
+    else if (!sigOk) add('issuer', 'fail', `claimed owner key ${fp}: NOT verified, the signature does not match the document`);
+    else {
+      const self = p.keys.find((k) => k.public_key === p.owner.public_key);
+      const revoked = isRevoked(p, p.owner.fingerprint);
+      if (!self || self.role !== 'owner') add('issuer', 'fail', `the signing key ${fp} is not listed in keys with role owner`);
+      else if (revoked) add('issuer', 'fail', `the signing owner key ${fp} is listed as revoked (${revoked.revoked_at}): a revoked key cannot publish keys`);
+      else if (o.pinnedKey) {
+        const pin = String(o.pinnedKey).trim();
+        const match = pin === p.owner.public_key || normFingerprint(pin) === normFingerprint(fp);
+        add('issuer', match ? 'pass' : 'fail', match ? `signed by the expected owner key ${fp}` : `signed by ${fp}, not by the expected owner key: this is someone else's key document`);
+      } else add('issuer', 'warn', `signed by owner key ${fp}. No key was pinned: anyone can publish a key document, so compare this fingerprint with one the owner published out of band (pass --key)`);
+    }
+  }
+  const iss = Date.parse(p.issued_at);
+  if (iss > now + CLOCK_SKEW_SECONDS * 1000) add('time', 'fail', `issued in the future (${p.issued_at})`);
+  else add('time', 'pass', `issued ${p.issued_at}`);
+  const notes = [];
+  for (const k of p.keys) {
+    const vf = Date.parse(k.valid_from), vu = k.valid_until == null ? null : Date.parse(k.valid_until);
+    if (vu != null && vu < vf) notes.push(`${k.fingerprint.slice(0, 23)}… ends before it starts`);
+    if (vf > iss + CLOCK_SKEW_SECONDS * 1000) notes.push(`${k.fingerprint.slice(0, 23)}… becomes valid after the document was issued`);
+    if (normFingerprint(k.fingerprint) !== normFingerprint(fingerprintFromHex(await o.sha256Hex(b64decodeSafe(k.public_key))).replace(/:/g, ''))) notes.push(`${k.fingerprint.slice(0, 23)}…: fingerprint does not match its public key`);
+  }
+  const current = p.keys.filter((k) => k.role === 'owner' && k.valid_until == null && !isRevoked(p, k.fingerprint));
+  if (!current.length) notes.push('no current owner key (every owner key is rotated out or revoked)');
+  add('consistency', notes.length ? 'fail' : 'pass', notes.length ? notes.join('; ') : `${p.keys.length} key(s), ${p.revoked.length} revoked; every fingerprint matches its key`);
+  return done(p, sigOk);
+}
+const b64decodeSafe = (s) => { try { return b64decode(s); } catch { return new Uint8Array(0); } };
+const isRevoked = (keysPayload, fingerprint) => keysPayload.revoked.find((r) => normFingerprint(r.fingerprint) === normFingerprint(fingerprint)) ?? null;
+function summarizeKeys(p, now) {
+  const live = p.keys.filter((k) => !isRevoked(p, k.fingerprint) && (k.valid_until == null || Date.parse(k.valid_until) > now));
+  return `Key document of owner ${p.owner.fingerprint.slice(0, 23)}…: ${live.filter((k) => k.role === 'owner').length} owner key(s) and ${live.filter((k) => k.role === 'issuer').length} issuer key(s) in force, ${p.keys.length - live.length} rotated out, ${p.revoked.length} revoked.`;
+}
+/**
+ * The status of a key in a (verified) key document for a signature made at `at` (ms): valid, revoked, rotated-out
+ * (the signature is dated after the key's valid_until), not-yet-valid, wrong-role or unknown.
+ */
+export function keyStatus(keysPayload, publicKeyB64, { at, roles = KEY_ROLES } = {}) {
+  const k = keysPayload.keys.find((x) => x.public_key === publicKeyB64);
+  if (!k) return { status: 'unknown', key: null };
+  const rv = isRevoked(keysPayload, k.fingerprint);
+  if (rv) return { status: 'revoked', key: k, revoked: rv };
+  if (!roles.includes(k.role)) return { status: 'wrong-role', key: k };
+  if (at < Date.parse(k.valid_from)) return { status: 'not-yet-valid', key: k };
+  if (k.valid_until != null && at > Date.parse(k.valid_until)) return { status: 'rotated-out', key: k };
+  return { status: 'valid', key: k };
+}
+
+/* ---------------- shared checks ---------------- */
+// Ed25519 by the key named in the payload (which the signature also covers). `named` is the key block the payload names.
+async function signatureCheck(add, env, o, named = env.payload.issuer) {
+  let keyBytes = null, sigOk = false;
+  try {
+    keyBytes = b64decode(named.public_key);
+    if (env.signature.public_key !== named.public_key) add('signature', 'fail', 'signature.public_key differs from the key named in the payload');
+    else {
+      sigOk = await o.verifyEd25519(keyBytes, signingBytes(env.payload), b64decode(env.signature.value));
+      add('signature', sigOk ? 'pass' : 'fail', sigOk ? 'Ed25519 signature over the canonical payload verifies' : 'the signature does not match the payload (a field was changed after signing, or another key signed it)');
+    }
+  } catch (e) { add('signature', 'fail', `cannot check the signature: ${e.message}`); }
+  return { keyBytes, sigOk };
+}
+// The key document the verifier was given (o.keys: an envelope or its JSON text), verified against the pinned owner key.
+async function keysCheck(add, o) {
+  if (o.keys == null) { add('keys', 'skip', 'no key document given: the issuer key is checked against the pinned key only; rotation and revocation are not checked'); return null; }
+  let env = o.keys;
+  if (typeof env === 'string') { try { env = JSON.parse(env); } catch { add('keys', 'fail', 'the key document is not JSON'); return { ok: false }; } }
+  const r = await verifyKeyDocument(env, { now: o.now, pinnedKey: o.pinnedKey, verifyEd25519: o.verifyEd25519, sha256Hex: o.sha256Hex });
+  const bad = r.checks.filter((c) => c.status === 'fail').map((c) => `${c.id}: ${c.detail}`);
+  if (!r.ok) add('keys', 'fail', `the key document does not verify (${bad.join('; ')})`);
+  else add('keys', r.verdict === 'valid' ? 'pass' : 'warn', `${r.summary}${r.verdict === 'valid' ? '' : ` (${r.checks.filter((c) => c.status === 'warn').map((c) => c.detail).join('; ')})`}`);
+  return r;
+}
+// The issuer key: its fingerprint, then the key document (rotation, revocation, role) or the pinned key.
+async function issuerCheck(add, p, o, { keyBytes, sigOk, keys, roles, what }) {
+  if (!keyBytes) return;
+  const fp = fingerprintFromHex(await o.sha256Hex(keyBytes));
+  const role = p.issuer.role ?? roles[0];
+  if (normFingerprint(p.issuer.fingerprint) !== normFingerprint(fp)) return add('issuer', 'fail', `issuer.fingerprint does not match the public key (${fp})`);
+  if (!sigOk) return add('issuer', 'fail', `claimed key ${fp}: NOT verified, the signature does not match the payload`);
+  if (keys) {
+    if (!keys.ok) return add('issuer', 'fail', `signed by ${fp}, but the key document does not verify, so this key cannot be checked against it`);
+    const st = keyStatus(keys.payload, p.issuer.public_key, { at: Date.parse(p.issued_at), roles });
+    const k = st.key;
+    const window = k ? `valid from ${k.valid_from}${k.valid_until ? ` to ${k.valid_until}` : ''}` : '';
+    // an unpinned key document is anyone's: the wording never calls it the owner's
+    const listed = `${k?.role ?? role} key ${fp}${k?.label ? ` (${k.label})` : ''}, listed in ${o.pinnedKey ? "the owner's" : 'an unpinned'} key document (${window})`;
+    if (st.status === 'valid') {
+      // a key document cannot prove when a document was really signed: a rotated-out key's signatures are accepted on
+      // their own date only for a short grace period after the rotation; a key that may have leaked must be revoked
+      if (k.valid_until) {
+        const now = o.now ?? Date.now();
+        const grace = Date.parse(k.valid_until) + ROTATION_GRACE_SECONDS * 1000;
+        if (now > grace) return add('issuer', 'warn', `signed by ${listed}, dated before the rotation; more than ${ROTATION_GRACE_SECONDS / 86400} days have passed since, and a key document cannot prove when it was really signed (a rotated-out key that leaked could still date a ${what} inside its window). Treat this as unverified unless the owner re-issues it with the current key`);
+        if (!o.pinnedKey) return add('issuer', 'warn', `signed by ${listed}, dated before the rotation: pass --key with the owner fingerprint the owner published`);
+        return add('issuer', 'pass', `signed by ${listed}, dated before the rotation (a key document cannot prove when it was really signed; accepted for ${ROTATION_GRACE_SECONDS / 86400} days after the rotation, then only re-issued with the current key)`);
+      }
+      if (!o.pinnedKey) return add('issuer', 'warn', `signed by ${listed}: anyone can publish a key document, so pass --key with the owner fingerprint the owner published`);
+      return add('issuer', 'pass', `signed by ${listed}`);
+    }
+    if (st.status === 'revoked') return add('issuer', 'fail', `signed by ${fp}, which the owner REVOKED at ${st.revoked.revoked_at}${st.revoked.reason ? ` (${st.revoked.reason})` : ''}: nothing signed by it counts, whenever it was signed`);
+    if (st.status === 'rotated-out') return add('issuer', 'fail', `signed by ${fp} and dated ${p.issued_at}, after the owner rotated it out (${window}): a rotated-out key signs nothing it dates after the rotation`);
+    if (st.status === 'not-yet-valid') return add('issuer', 'fail', `signed by ${fp} at ${p.issued_at}, before the key was valid (${window})`);
+    if (st.status === 'wrong-role') return add('issuer', 'fail', `signed by ${fp}, a ${k.role} key: a ${what} must be signed by ${roles.join(' or ')} key`);
+    return add('issuer', 'fail', `signed by ${fp}, which the owner's key document does not list`);
+  }
+  if (o.pinnedKey) {
+    const pin = String(o.pinnedKey).trim();
+    const match = pin === p.issuer.public_key || normFingerprint(pin) === normFingerprint(fp);
+    return add('issuer', match ? 'pass' : 'fail', match ? `signed by the expected ${role} key ${fp}` : `signed by ${fp}, not by the expected key`);
+  }
+  add('issuer', 'warn', `signed by ${role} key ${fp}. No key was pinned and no key document given: anyone can make a key and sign a ${what}, so compare this fingerprint with one the owner published (pass --key, or --keys with the owner's key document)`);
+}
+function timeCheck(add, p, now, what) {
+  const iss = Date.parse(p.issued_at), exp = Date.parse(p.expires_at);
+  if (iss > now + CLOCK_SKEW_SECONDS * 1000) add('time', 'fail', `issued in the future (${p.issued_at})`);
+  else if (exp <= iss) add('time', 'fail', 'expires_at is not after issued_at');
+  else if ((exp - iss) / 1000 > MAX_VALIDITY_SECONDS) add('time', 'fail', `valid for more than 90 days: ${what}s are short-lived by design`);
+  else if (now >= exp) add('time', 'fail', `expired at ${p.expires_at}`);
+  else add('time', 'pass', `valid until ${p.expires_at} (issued ${p.issued_at})`);
+}
+
+/* ---------------- the environment-policy digest (spec section 4.3) ---------------- */
+/**
+ * The limits that guard a spend, as one object: the digest over its canonical JSON is written to every spend entry of
+ * the ledger (policy.js) and is recomputable from a statement's limits (policyDigestInputFromStatement), so an
+ * attestation can be matched against the statement that was in force.
+ */
+export const policyDigestInput = ({ dailyUsd, perTxUsd, hardCapUsd, microAllowanceUsd, maxTxPerHour, maxMicroPerHour, requireApproval }) => ({
+  currency: 'USD', daily_usd: Number(dailyUsd), per_tx_usd: Number(perTxUsd), hard_cap_usd: Number(hardCapUsd), micro_allowance_usd: Number(microAllowanceUsd),
+  max_tx_per_hour: Number(maxTxPerHour), max_micro_per_hour: Number(maxMicroPerHour), require_approval: Boolean(requireApproval),
+});
+export const policyDigestInputFromStatement = (p) => policyDigestInput({ dailyUsd: p.limits.daily_usd, perTxUsd: p.limits.per_tx_usd, hardCapUsd: p.limits.hard_cap_usd, microAllowanceUsd: p.limits.micro_allowance_usd, maxTxPerHour: p.limits.velocity.max_tx_per_hour, maxMicroPerHour: p.limits.velocity.max_micro_per_hour, requireApproval: p.approval.mode === 'above-micro-allowance' });
+export const policyDigest = async (input, sha256Hex) => sha256Hex(enc(canonicalize(input)));
+
+/* ---------------- attestations (spec section 5) ---------------- */
+const APPROVAL_ID_RE = /^[0-9A-F]{6,16}$/;
+/**
+ * Structural check of an attestation envelope {payload, signature}: a signed statement that one ledger entry (a spend)
+ * was guarded by one policy, with the decision path that let it through.
+ * @returns {string[]} problems
+ */
+export function attestationShapeErrors(env) {
+  const { e, stop } = envelopeErrors(env, 'attestation');
+  if (stop) return e;
+  const p = env.payload;
+  const known = ['type', 'version', 'id', 'issued_at', 'expires_at', 'issuer', 'subject', 'entry', 'policy', 'decision', 'simulation', 'ledger', 'disclosed'];
+  for (const k of Object.keys(p)) if (!known.includes(k)) e.push(`unknown payload field "${k}" (not in attestations v${ATTESTATION_VERSION})`);
+  if (p.type !== ATTESTATION_TYPE) e.push(`type must be "${ATTESTATION_TYPE}"`);
+  if (p.version !== ATTESTATION_VERSION) e.push(`version must be ${ATTESTATION_VERSION}`);
+  if (typeof p.id !== 'string' || !/^la_[0-9a-f]{16}$/.test(p.id)) e.push('id must be la_ followed by 16 hex characters');
+  if (!isIso(p.issued_at)) e.push('issued_at must be an ISO 8601 UTC time');
+  if (!isIso(p.expires_at)) e.push('expires_at must be an ISO 8601 UTC time');
+  e.push(...issuerErrors(p.issuer, KEY_ROLES));
+  if (!isObj(p.subject) || !isAgentId(p.subject.agent_id) || !['single-agent', 'multi-agent'].includes(p.subject.mode)) e.push(`subject must have agent_id (at most ${MAX_AGENT_ID} characters) and mode (single-agent | multi-agent)`);
+  const E = p.entry;
+  if (!isObj(E) || !isInt(E.seq) || E.seq < 1 || !isHex64(E.hash) || !isIso(E.at) || !['spend', 'mandate_used'].includes(E.kind) || !isUsd(E.value_usd) || ![0, 1].includes(E.format)) e.push('entry must be {seq >= 1, hash (sha256 hex), at, kind: spend | mandate_used, value_usd, format: 0 | 1, ...}');
+  else {
+    if (E.tool != null && !isShort(E.tool, 16)) e.push('entry.tool must be a short string');
+    if (E.chain != null && !isShort(E.chain, 32)) e.push('entry.chain must be a short string');
+    if (E.counterparty != null && !isShort(E.counterparty, 200)) e.push('entry.counterparty must be a string of at most 200 characters');
+  }
+  const P = p.policy;
+  if (!isObj(P)) e.push('policy must be an object');
+  else {
+    if (P.file != null && (!isObj(P.file) || typeof P.file.sha256 !== 'string' || !/^[0-9a-f]{16}([0-9a-f]{48})?$/.test(P.file.sha256) || !Array.isArray(P.file.matched) || P.file.matched.length > 32 || P.file.matched.some((r) => !isShort(r, 120)))) e.push('policy.file must be null or {sha256 (16 or 64 hex), matched: [rule names]}');
+    if (P.env_digest != null && !isHex64(P.env_digest)) e.push('policy.env_digest must be null or a sha256 hex');
+    if (P.statement != null && (!isObj(P.statement) || !/^lv_[0-9a-f]{16}$/.test(String(P.statement.id)) || !isHex64(P.statement.hash) || !isInt(P.statement.seq))) e.push('policy.statement must be null or {id, hash, seq}');
+  }
+  const D = p.decision;
+  if (!isObj(D) || !DECISION_PATHS.includes(D.path)) e.push(`decision.path must be one of ${DECISION_PATHS.join(', ')}`);
+  else {
+    for (const k of ['grant', 'session', 'mandate']) if (D[k] != null && !isShort(D[k], 40)) e.push(`decision.${k} must be a short id`);
+    if (D.approval != null) {
+      const A = D.approval;
+      if (!isObj(A) || typeof A.id !== 'string' || !APPROVAL_ID_RE.test(A.id) || !isShort(A.channel, 32) || (A.decided_at != null && !isIso(A.decided_at))) e.push('decision.approval must be {id, channel, decided_at?, team?}');
+      else if (A.team != null) {
+        const T = A.team;
+        if (!isObj(T) || !Array.isArray(T.quorum) || T.quorum.length > 32 || T.quorum.some((q) => !isShort(q, 120)) || !isInt(T.required) || !isInt(T.approved) || !Array.isArray(T.votes) || T.votes.length > 32
+          || T.votes.some((v) => !isObj(v) || !isShort(v.approver, 32) || (v.fingerprint != null && !isShort(v.fingerprint, 95)) || !['key', 'telegram'].includes(v.via) || !['approve', 'deny'].includes(v.decision))) e.push('decision.approval.team must be {quorum, required, approved, votes: [{approver, fingerprint, via, decision}]}');
+      }
+    }
+    if (D.path === 'approval' && !isObj(D.approval)) e.push('decision.path approval needs decision.approval');
+    for (const k of ['grant', 'session', 'mandate']) if (D.path === k && !D[k]) e.push(`decision.path ${k} needs decision.${k}`);
+  }
+  if (p.simulation != null && (!isObj(p.simulation) || !isHex64(p.simulation.sha256) || !isShort(p.simulation.verdict, 32))) e.push('simulation must be null or {sha256, verdict}');
+  if (!isObj(p.ledger) || !isInt(p.ledger.seq) || !isHex64(String(p.ledger.head))) e.push('ledger must be {seq, head}');
+  if (!Array.isArray(p.disclosed) || p.disclosed.some((d) => !ATTEST_DISCLOSE_OPTIONS.includes(d))) e.push(`disclosed must list only ${ATTEST_DISCLOSE_OPTIONS.join(', ')}`);
+  if (env.disclosures != null) e.push('an attestation has no disclosures');
+  return e;
+}
+
+/** The decision channel category, from the ledger's `by` of an approval_decided entry (never a username or chat id). */
+export function channelOf(by) {
+  const s = String(by ?? '');
+  if (!s) return 'unrecorded';
+  if (s === 'cli') return 'owner-cli';
+  if (s.startsWith('cli:')) return 'approver-key-cli';
+  if (s.startsWith('telegram')) return 'telegram';
+  if (s === 'decision-link') return 'decision-link';
+  if (s === 'admin-http') return 'admin-http';
+  return 'other';
+}
+/** A quorum rule as the ledger's approval_quorum.need records it, in the text form statements and attestations use. */
+export const formatNeed = (r) => `${r.key}=${r.n}${r.role ? `@${r.role}` : ''}${r.via === 'key' ? ' via:key' : ''}`;
+/**
+ * Step 6 of the attestation check: the approval evidence the attestation states must be exactly what the export holds
+ * before the entry: the last approval_decided for that approval (channel category, time) and, in team mode, the
+ * approval_quorum record (rules, N) and the approval_vote entries one to one (approver, via, decision). An attestation
+ * that states team evidence for an approval the export shows no votes for, or hides votes the export holds, fails.
+ */
+export function approvalEvidenceDiffs(before, approvalId, A) {
+  const d = [];
+  const decided = before.filter((x) => x.kind === 'approval_decided' && x.approval === approvalId).at(-1) ?? null;
+  if (!decided) { if (A.channel !== 'unrecorded' || A.decided_at != null) d.push(`the export holds no approval_decided record for ${approvalId}, the attestation names channel ${A.channel}`); }
+  else {
+    if (channelOf(decided.by) !== A.channel) d.push(`the approval was decided via ${channelOf(decided.by)}, the attestation says ${A.channel}`);
+    if ((decided.at ?? null) !== (A.decided_at ?? null)) d.push('decision.approval.decided_at differs from the approval_decided record');
+  }
+  const quorum = before.find((x) => x.kind === 'approval_quorum' && x.approval === approvalId) ?? null;
+  const votes = before.filter((x) => x.kind === 'approval_vote' && x.subject === 'approval' && x.target === approvalId);
+  const T = A.team ?? null;
+  if (!T) { if (quorum || votes.length) d.push(`the export holds a team quorum or votes for ${approvalId}, the attestation shows none`); return d; }
+  if (!quorum) d.push(`the attestation states a team quorum, the export holds no approval_quorum record for ${approvalId}`);
+  else {
+    const need = Array.isArray(quorum.need) ? quorum.need : [];
+    if (JSON.stringify(need.map(formatNeed)) !== JSON.stringify(T.quorum)) d.push('team.quorum differs from the approval_quorum record');
+    if (need.reduce((a, r) => Math.max(a, Number(r.n) || 0), 0) !== T.required) d.push('team.required differs from the approval_quorum record');
+  }
+  if (votes.length !== T.votes.length) d.push(`the export holds ${votes.length} vote(s) for ${approvalId}, the attestation lists ${T.votes.length}`);
+  else for (const [i, v] of votes.entries()) {
+    const w = T.votes[i];
+    if (String(v.approver) !== w.approver || (v.via === 'telegram' ? 'telegram' : 'key') !== w.via || (v.decision === 'approve' ? 'approve' : 'deny') !== w.decision) d.push(`vote ${i + 1} differs from the approval_vote record (${v.approver} ${v.decision} via ${v.via})`);
+  }
+  if (!d.length && votes.filter((v) => v.decision === 'approve').length !== T.approved) d.push('team.approved differs from the approving votes in the export');
+  return d;
+}
+
+/** The one-line claim of an attestation (computed only once the signature verifies). */
+export function summarizeAttestation(p) {
+  const D = p.decision, E = p.entry;
+  const how = D.path === 'approval' ? (D.approval.team ? `approved by team quorum (${D.approval.team.approved} of ${D.approval.team.required} required: ${D.approval.team.votes.filter((v) => v.decision === 'approve').map((v) => v.approver).join(', ')})` : `approved by the owner via ${D.approval.channel}`)
+    : D.path === 'grant' ? `covered by owner grant ${D.grant}` : D.path === 'session' ? `covered by budget session ${D.session}` : D.path === 'mandate' ? `covered by intent mandate ${D.mandate}`
+    // a 1.0 entry the policy let through without a human; one without a simulation record is a $0 revoke or housekeeping entry
+    : D.path === 'policy' ? (p.simulation ? `allowed by the policy${p.policy.file?.matched?.length ? ` (rules ${p.policy.file.matched.join(', ')})` : ' within every limit'}` : `recorded by the policy without a simulation (${E.value_usd === 0 ? 'a $0 revoke or housekeeping entry' : 'no simulation recorded'}; no human decision was involved)`)
+    : 'recorded before 1.0: the decision path was not written to the ledger';
+  const pol = p.policy.file ? `policy file ${p.policy.file.sha256.slice(0, 12)}…` : 'no policy file';
+  const st = p.policy.statement ? `statement ${p.policy.statement.id} in force` : 'no statement in force';
+  return `Ledger entry #${E.seq} of agent ${p.subject.agent_id} (${usd(E.value_usd)}${E.counterparty ? ` to ${E.counterparty}` : ''}, ${E.at}) was ${how}; ${pol}, ${st}${p.simulation ? `, simulation ${p.simulation.verdict}` : ''}; ledger head #${p.ledger.seq} at issue.`;
+}
+
+/**
+ * Verifies an attestation. Never throws for a bad one: every problem is a check with status "fail". Options as for
+ * verifyStatement, plus `keys` (the owner's key document), `ledger` (a ledger export: the entry must be in it with this
+ * hash) and `statement` (the statement the attestation names: id, hash and policy digest must agree).
+ */
+export async function verifyAttestation(env, o = {}) {
+  const checks = [];
+  const add = (id, status, detail) => checks.push({ id, status, detail });
+  const now = o.now ?? Date.now();
+  const done = (payload) => {
+    const fail = checks.some((c) => c.status === 'fail'), warn = checks.some((c) => c.status === 'warn');
+    const signed = checks.some((c) => c.id === 'signature' && c.status === 'pass');
+    let summary = null;
+    try { summary = payload && signed && !checks.some((c) => c.id === 'format' && c.status === 'fail') ? summarizeAttestation(payload) : null; } catch { summary = null; }
+    return { ok: !fail, verdict: fail ? 'invalid' : warn ? 'valid-with-warnings' : 'valid', checks, summary, payload: payload ?? null, signed, kind: 'attestation' };
+  };
+  const shape = attestationShapeErrors(env);
+  if (shape.length) { add('format', 'fail', shape.join('; ')); return done(isObj(env) && isObj(env.payload) ? env.payload : null); }
+  add('format', 'pass', `well-formed ${ATTESTATION_TYPE} v${ATTESTATION_VERSION}`);
+  const p = env.payload;
+
+  const { keyBytes, sigOk } = await signatureCheck(add, env, o);
+  const keys = await keysCheck(add, o);
+  await issuerCheck(add, p, o, { keyBytes, sigOk, keys, roles: KEY_ROLES, what: 'attestation' });
+  timeCheck(add, p, now, 'attestation');
+
+  // internal consistency: the entry precedes the issue and the attested head; the decision path carries its evidence
+  const notes = [];
+  const E = p.entry, D = p.decision;
+  if (Date.parse(E.at) > Date.parse(p.issued_at) + CLOCK_SKEW_SECONDS * 1000) notes.push('the entry is dated after the attestation was issued');
+  if (E.seq > p.ledger.seq) notes.push(`entry #${E.seq} is beyond the attested ledger head #${p.ledger.seq}`);
+  if (p.policy.statement && p.policy.statement.seq >= E.seq) notes.push('the statement named as in force was recorded after the entry');
+  if (D.path === 'approval') {
+    const T = D.approval.team;
+    if (T) {
+      const yes = T.votes.filter((v) => v.decision === 'approve').length;
+      if (T.approved !== yes) notes.push('team.approved differs from the approving votes listed');
+      if (yes < T.required) notes.push(`team quorum not met: ${yes} approving vote(s), ${T.required} required`);
+    }
+  }
+  for (const k of ['grant', 'session', 'mandate']) if (D[k] && D.path !== k) notes.push(`decision.${k} is present but the path is ${D.path}`);
+  if (D.approval && D.path !== 'approval') notes.push('decision.approval is present but the path is not approval');
+  if (E.format === 0 && (D.approval || p.simulation || p.policy.env_digest)) notes.push('an entry written before 1.0 (format 0) carries no approval link, simulation hash or policy digest');
+  if (E.format === 1 && D.path === 'unrecorded') notes.push('a 1.0 entry always records its decision path');
+  if (p.disclosed.includes('counterparty') !== (E.counterparty != null)) notes.push('entry.counterparty and disclosed do not agree');
+  add('consistency', notes.length ? 'fail' : 'pass', notes.length ? notes.join('; ') : 'entry, decision path and attested head agree');
+
+  // the ledger export: the entry is there with this hash, the attested head too, and the export's entry carries the
+  // same decision evidence (an attestation can describe only what the ledger holds)
+  if (o.ledger == null) add('ledger', 'skip', `not checked (no ledger export given). Claimed: entry #${E.seq} ${E.hash.slice(0, 12)}…, head #${p.ledger.seq} ${p.ledger.head.slice(0, 12)}…`);
+  else {
+    const r = await verifyLedgerExport(o.ledger, p.ledger, o.sha256Hex, null);
+    if (!r.ok) add('ledger', 'fail', r.detail);
+    else {
+      const entries = Array.isArray(o.ledger) ? o.ledger : String(o.ledger).split('\n').filter((s) => s.trim()).map((s) => JSON.parse(s));
+      const le = entries[E.seq - 1];
+      const diffs = [];
+      if (!le) diffs.push(`the export has no entry #${E.seq}`);
+      else {
+        if (le.hash !== E.hash) diffs.push(`entry #${E.seq} has hash ${String(le.hash).slice(0, 12)}…, the attestation says ${E.hash.slice(0, 12)}…`);
+        if (typeof le.valueUsd !== 'number' || (le.kind && le.kind !== 'mandate_used')) diffs.push(`entry #${E.seq} is not a spend (${le.kind ?? 'no kind'})`);
+        else {
+          if (Math.abs(le.valueUsd - E.value_usd) > 1e-9) diffs.push('value_usd differs from the entry');
+          if (le.at !== E.at) diffs.push('entry.at differs from the entry');
+          if ((le.kind ?? 'spend') !== E.kind) diffs.push('entry.kind differs from the entry');
+          if ((typeof le.envDigest === 'string') !== (E.format === 1)) diffs.push(`entry.format ${E.format} does not match the entry (${typeof le.envDigest === 'string' ? 'it carries 1.0 evidence' : 'it was written before 1.0 and carries none'})`);
+          for (const k of ['tool', 'chain']) if ((le[k] ?? null) !== (E[k] ?? null)) diffs.push(`entry.${k} differs from the entry`);
+          for (const k of ['grant', 'session', 'mandate', 'approval']) if ((le[k] ?? null) !== ((k === 'approval' ? D.approval?.id : D[k]) ?? null)) diffs.push(`decision.${k} differs from the entry`);
+          if ((le.sim?.sha256 ?? null) !== (p.simulation?.sha256 ?? null)) diffs.push('simulation.sha256 differs from the entry');
+          if ((le.sim?.verdict ?? null) !== (p.simulation?.verdict ?? null)) diffs.push('simulation.verdict differs from the entry');
+          if ((le.rules?.sha256 ?? null) !== (p.policy.file?.sha256 ?? null)) diffs.push('policy.file.sha256 differs from the entry');
+          if (JSON.stringify(le.rules?.matched ?? null) !== JSON.stringify(p.policy.file?.matched ?? null)) diffs.push('policy.file.matched differs from the entry');
+          if ((le.envDigest ?? null) !== (p.policy.env_digest ?? null)) diffs.push('policy.env_digest differs from the entry');
+          if (p.subject.mode === 'multi-agent' && le.agentId !== p.subject.agent_id) diffs.push(`the entry belongs to agent ${le.agentId ?? '(none)'}, not ${p.subject.agent_id}`);
+          if (E.counterparty != null && le.counterparty !== E.counterparty) diffs.push('counterparty differs from the entry');
+          // the approval evidence: the decision record (channel, time) and, in team mode, the quorum and every vote, one to one
+          if (le.approval && D.approval) diffs.push(...approvalEvidenceDiffs(entries.slice(0, E.seq - 1), le.approval, D.approval));
+          // the statement named as in force must be the last unexpired verified_issued record before the entry
+          const inForce = entries.slice(0, E.seq - 1).filter((x) => x.kind === 'verified_issued' && (x.agentId ?? null) === (le.agentId ?? null) && Date.parse(x.expiresAt) > Date.parse(le.at)).at(-1) ?? null;
+          if ((inForce?.statement ?? null) !== (p.policy.statement?.id ?? null) || (inForce?.statementHash ?? null) !== (p.policy.statement?.hash ?? null) || (inForce?.seq ?? null) !== (p.policy.statement?.seq ?? null)) diffs.push(inForce ? `the statement in force at the entry was ${inForce.statement} (entry #${inForce.seq}), not what the attestation names` : 'the attestation names a statement in force, but the export records none for this entry');
+        }
+      }
+      add('ledger', diffs.length ? 'fail' : 'pass', diffs.length ? diffs.join('; ') : `hash chain intact; entry #${E.seq} is in the export with this hash and the same decision evidence; head #${p.ledger.seq} matches`);
+    }
+  }
+
+  // the statement in force: the attestation names it (id and hash) and its policy digest must be the one that guarded the entry
+  if (o.statement == null) add('statement', 'skip', p.policy.statement ? `not checked (no statement given). Claimed in force: ${p.policy.statement.id}` : 'no Leeway Verified statement was in force when the entry was recorded');
+  else {
+    let s = o.statement;
+    if (typeof s === 'string') { try { s = JSON.parse(s); } catch { s = null; } }
+    const sp = s?.payload;
+    if (!isObj(sp) || sp.type !== STATEMENT_TYPE) add('statement', 'fail', 'the statement given is not a Leeway Verified statement');
+    else {
+      // the statement is verified as of the entry's time (it had to be in force then), against the same pin; its issuer key
+      // is checked against the key document (role owner) at the statement's own date. Any failing step fails this one.
+      const entryAt = Date.parse(E.at);
+      const sr = await verifyStatement(s, { now: entryAt, pinnedKey: o.pinnedKey, verifyEd25519: o.verifyEd25519, sha256Hex: o.sha256Hex });
+      const ran = sr.checks.filter((c) => c.status !== 'skip').map((c) => `${c.id}:${c.status}`);
+      const notes2 = sr.checks.filter((c) => c.status === 'fail').map((c) => `statement ${c.id}: ${c.detail}`);
+      if (sr.signed && isObj(sp.issuer) && keys?.ok) {
+        const ks = keyStatus(keys.payload, sp.issuer.public_key, { at: Date.parse(sp.issued_at), roles: ['owner'] });
+        if (ks.status !== 'valid') notes2.push(`statement issuer: the key document lists its signing key as ${ks.status}`);
+      }
+      const hash = sr.signed ? await o.sha256Hex(signingBytes(sp)) : null;
+      if (!p.policy.statement) notes2.push('the attestation names no statement in force');
+      else if (sr.signed && (p.policy.statement.id !== sp.id || p.policy.statement.hash !== hash)) notes2.push(`the attestation names statement ${p.policy.statement.id} (${p.policy.statement.hash.slice(0, 12)}…), this is ${sp.id} (${hash.slice(0, 12)}…)`);
+      if (isObj(sp.subject) && (sp.subject.agent_id !== p.subject.agent_id || sp.subject.mode !== p.subject.mode)) notes2.push('the statement is about another agent (or another mode)');
+      if (notes2.length) add('statement', 'fail', `${notes2.join('; ')} [statement checks at ${E.at}: ${ran.join(' ')}]`);
+      else {
+        const digest = await policyDigest(policyDigestInputFromStatement(sp), o.sha256Hex);
+        const how = `verified as of ${E.at} (${ran.join(' ')})${keys?.ok ? ', signing key listed as owner in the key document' : ''}`;
+        if (!p.policy.env_digest) add('statement', 'warn', `statement ${sp.id} is the one named, ${how}; the entry carries no policy digest to compare its limits with`);
+        else if (digest === p.policy.env_digest) add('statement', sr.verdict === 'valid' ? 'pass' : 'warn', `statement ${sp.id} is the one named, ${how}, and the limits it states are the ones that guarded this entry (policy digest ${digest.slice(0, 12)}…)${sr.verdict === 'valid' ? '' : `; statement warnings: ${sr.checks.filter((c) => c.status === 'warn').map((c) => c.detail).join('; ')}`}`);
+        else add('statement', 'warn', `statement ${sp.id} is the one named, ${how}, but the limits that guarded this entry differ from the ones it states (a config file tightened them, or the agent's own limits apply): digests ${p.policy.env_digest.slice(0, 12)}… vs ${digest.slice(0, 12)}…`);
+      }
+    }
+  }
+  return done(p);
+}
+
+/** Verifies any Leeway Verified document by its payload.type. */
+export async function verifyDocument(env, o = {}) {
+  const t = env?.payload?.type;
+  if (t === ATTESTATION_TYPE) return verifyAttestation(env, o);
+  if (t === KEYS_TYPE) return verifyKeyDocument(env, o);
+  if (t === STATEMENT_TYPE || isObj(env?.payload)) return { ...await verifyStatement(env, o), kind: 'statement' };
+  return { ok: false, verdict: 'invalid', checks: [{ id: 'format', status: 'fail', detail: 'not a Leeway Verified document: no payload.type' }], summary: null, payload: null, signed: false, kind: 'unknown' };
+}
+
 /* ---------------- verification ---------------- */
 /**
  * Verifies a statement envelope. Never throws for a bad statement: every problem is a check with status "fail".
  * @param {object} env  the envelope {payload, signature, disclosures?}
  * @param {object} o
  *   now (ms), pinnedKey (base64 SPKI or fingerprint hex: the key the verifier expects), verifyEd25519, sha256Hex,
+ *   keys (optional: the owner's key document, envelope or JSON text; then rotation and revocation are checked),
  *   rpc (optional, for the on-chain check), ledger (optional JSONL text or entries), wallet (optional address to
  *   check against the commitments; its salt from walletSalt or env.disclosures.wallets), hashPermission (optional local EIP-712 hash)
  * @returns {Promise<{ok: boolean, verdict: 'valid'|'valid-with-warnings'|'invalid', checks: {id, status, detail}[], summary: string|null, payload: object|null}>}
@@ -271,39 +770,13 @@ export async function verifyStatement(env, o = {}) {
 
   const shape = shapeErrors(env);
   if (shape.length) { add('format', 'fail', shape.join('; ')); return done(isObj(env) && isObj(env.payload) ? env.payload : null); }
-  add('format', 'pass', `well-formed ${STATEMENT_TYPE} v${STATEMENT_VERSION}`);
+  add('format', 'pass', `well-formed ${STATEMENT_TYPE} v${env.payload.version}`);
   const p = env.payload;
 
-  // signature: Ed25519 by the key named in the payload (which the signature also covers)
-  let keyBytes = null, sigOk = false;
-  try {
-    keyBytes = b64decode(p.issuer.public_key);
-    if (env.signature.public_key !== p.issuer.public_key) add('signature', 'fail', 'signature.public_key differs from payload.issuer.public_key');
-    else {
-      sigOk = await o.verifyEd25519(keyBytes, signingBytes(p), b64decode(env.signature.value));
-      add('signature', sigOk ? 'pass' : 'fail', sigOk ? 'Ed25519 signature over the canonical payload verifies' : 'the signature does not match the payload (a field was changed after signing, or another key signed it)');
-    }
-  } catch (e) { add('signature', 'fail', `cannot check the signature: ${e.message}`); }
-
-  // issuer key: fingerprint consistency, then the pin
-  if (keyBytes) {
-    const fp = fingerprintFromHex(await o.sha256Hex(keyBytes));
-    if (normFingerprint(p.issuer.fingerprint) !== normFingerprint(fp)) add('issuer', 'fail', `issuer.fingerprint does not match the public key (${fp})`);
-    else if (!sigOk) add('issuer', 'fail', `claimed key ${fp}: NOT verified, the signature does not match the payload`);
-    else if (o.pinnedKey) {
-      const pin = String(o.pinnedKey).trim();
-      const match = pin === p.issuer.public_key || normFingerprint(pin) === normFingerprint(fp);
-      add('issuer', match ? 'pass' : 'fail', match ? `signed by the expected owner key ${fp}` : `signed by ${fp}, not by the expected owner key`);
-    } else add('issuer', 'warn', `signed by owner key ${fp}. No key was pinned: anyone can make a key and sign a statement, so compare this fingerprint with one the owner published (pass --key)`);
-  }
-
-  // time
-  const iss = Date.parse(p.issued_at), exp = Date.parse(p.expires_at);
-  if (iss > now + CLOCK_SKEW_SECONDS * 1000) add('time', 'fail', `issued in the future (${p.issued_at})`);
-  else if (exp <= iss) add('time', 'fail', 'expires_at is not after issued_at');
-  else if ((exp - iss) / 1000 > MAX_VALIDITY_SECONDS) add('time', 'fail', 'valid for more than 90 days: v0 statements are short-lived by design');
-  else if (now >= exp) add('time', 'fail', `expired at ${p.expires_at}`);
-  else add('time', 'pass', `valid until ${p.expires_at} (issued ${p.issued_at})`);
+  const { keyBytes, sigOk } = await signatureCheck(add, env, o);
+  const keys = await keysCheck(add, o);
+  await issuerCheck(add, p, o, { keyBytes, sigOk, keys, roles: ['owner'], what: 'statement' });
+  timeCheck(add, p, now, 'statement');
 
   // internal consistency
   const L = p.limits, A = p.approval, notes = [];

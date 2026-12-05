@@ -14,7 +14,7 @@ import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
-import { record, recordEvent, reserveSpend, releaseClaim, normCounterparty, sessionHostOf, urlKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot } from './policy.js';
+import { record, recordEvent, reserveSpend, releaseClaim, normCounterparty, sessionHostOf, urlKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
 import { x402IndexFacts, factsLine } from './x402index.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, knownToken } from './contracts.js';
@@ -179,7 +179,7 @@ const failed = (e, extra = {}, { approvalId = null } = {}) => {
   };
 };
 // After a failed broadcast: a transaction that may have been sent is recorded (it may spend), otherwise the reservation is released.
-const settleFailed = (e, g, entry) => { if (e?.broadcast === 'not_sent') releaseClaim(g.claim); else record({ ...entry, grant: g.grant, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null }); };
+const settleFailed = (e, g, entry) => { if (e?.broadcast === 'not_sent') releaseClaim(g.claim); else record({ ...entry, grant: g.grant, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim }); };
 
 // What the owner sees in the approval message: assets out / in, allowances granted, risk.
 const side = (sim, dir) => (sim?.asset_changes || []).filter((x) => x.direction === dir).map(({ amount, symbol, value_usd }) => ({ amount, symbol, value_usd }));
@@ -247,6 +247,9 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   const label = agent?.id ?? null;
   if (label) meta = { ...meta, agentId: label };
   if (intent) intent = { ...intent, agent: bindId };
+  // Leeway Verified attestations read the decision evidence from the ledger: the execution-time simulation summary (what an approval message shows)
+  // (hashed) and, below, the approval used; record() writes them with the spend
+  const sim = { sha256: simulationDigest(details, verdict), verdict: String(verdict ?? 'OK') };
   // a deny (denylist, flagged counterparty, hard cap, allowlist) holds even with an owner approval
   if (policy.decision === 'deny') { denied(policy, meta, valueUsd); return { ok: false, out: { status: 'blocked', reason: 'policy denied', policy } }; }
   if (approvalId) {
@@ -254,7 +257,7 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
     // is recorded in the ledger), and the spend is recorded like any other
     const why = consume(approvalId, params, bindId);
     if (why) return { ok: false, out: { status: 'blocked', reason: why } };
-    return { ok: true, approvedBy: approvalId, agent: label };
+    return { ok: true, approvedBy: approvalId, approval: approvalId, agent: label, sim };
   }
   let needsHuman = policy.decision === 'needs_approval' || verdict === 'REVIEW' || verdict === 'NEEDS_APPROVAL';
   if (!needsHuman) {
@@ -264,18 +267,18 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
     // A $0 action (a call that moves no priced value) is reserved and recorded too: it uses no daily budget
     // but counts toward the hourly transaction limit, so a loop of $0 calls cannot run (or burn gas) unseen.
     const r = reserveSpend(policy, Number(valueUsd) || 0);
-    if (r.claim) return { ok: true, claim: r.claim, agent: label, ...(r.grant && { grant: r.grant, approvedBy: `grant:${r.grant}` }), ...(r.session && { session: r.session, approvedBy: `session:${r.session}` }) };
+    if (r.claim) return { ok: true, claim: r.claim, agent: label, sim, ...(r.grant && { grant: r.grant, approvedBy: `grant:${r.grant}` }), ...(r.session && { session: r.session, approvedBy: `session:${r.session}` }) };
     if (r.policy.decision === 'deny') { denied(r.policy, meta, valueUsd); return { ok: false, out: { status: 'blocked', reason: 'policy denied', policy: r.policy } }; }
     policy = { ...r.policy, reasons: [...r.policy.reasons, policy.session ? `session ${policy.session} no longer covers this payment` : policy.grant ? `grant ${policy.grant} no longer covers this spend` : 'other spends in flight changed the decision'] };
     needsHuman = true;
   }
-  if (!needsHuman) return { ok: true, agent: label };
+  if (!needsHuman) return { ok: true, agent: label, sim };
   // An intent mandate stands in for the human only when it covers this action exactly (every field in scope), the
   // spend is re-evaluated and reserved under the ledger lock, and nothing a mandate never waives is involved.
   let mandateRefused = [];
   if (intent && policy.decision !== 'deny') {
     const m = coverByMandate(intent, policy);
-    if (m.claim) return { ok: true, claim: m.claim, agent: label, mandate: m.mandate, approvedBy: `mandate:${m.mandate}` };
+    if (m.claim) return { ok: true, claim: m.claim, agent: label, sim, mandate: m.mandate, approvedBy: `mandate:${m.mandate}` };
     mandateRefused = m.refused ?? [];
   }
   const reasons = [...policy.reasons, ...(verdict === 'REVIEW' ? ['simulation raised warnings'] : [])]
@@ -419,7 +422,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
     sent = done.last;
   }
   // every executed transaction is recorded, $0 calls included (velocity), whoever approved it
-  record({ valueUsd: valueUsd || 0, counterparty: policy?.counterparty || lc(to), memo: memo(sent.hash || sent.user_op_hash), grant: g.grant, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, ...funding, policy, meta });
+  record({ valueUsd: valueUsd || 0, counterparty: policy?.counterparty || lc(to), memo: memo(sent.hash || sent.user_op_hash), grant: g.grant, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy, meta });
   return { status: 'sent', ...sent, from, ...(plan && { sender: plan.from, safe: plan.safe, allowance_module: plan.module }), account_mode: accountMode, signer: signer.name, asset_changes: sim.asset_changes, value_usd: valueUsd, approved_by: g.approvedBy ?? 'policy', ...view, ...(results.length > 1 && { steps: results }) };
 }
 
@@ -581,7 +584,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
     const done = settle(results, calls, pull.length);
     if (!done.ok) { releaseClaim(g.claim); return { status: 'failed', ...done.out, ...view }; }
     const last = done.last;
-    record({ valueUsd: valueUsd ?? f.amountUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: memo(last.hash || last.user_op_hash), grant: g.grant, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, ...funding, policy, meta: swapMeta });
+    record({ valueUsd: valueUsd ?? f.amountUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: memo(last.hash || last.user_op_hash), grant: g.grant, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy, meta: swapMeta });
     return { status: 'sent', ...last, steps: results, account_mode: accountMode, plan: fresh.plan, sold: q.sell, bought_min: q.buy.min_out, symbol: q.buy.symbol, ...(equity && { equity }), approved_by: g.approvedBy ?? 'policy', ...view };
   }
   const last = results.at(-1);
@@ -589,7 +592,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   if ((accountMode === 'eoa' && calls.length > 1 && results.length === 1) || last.onchain_status === 'reverted') releaseClaim(g.claim);
   if (accountMode === 'eoa' && calls.length > 1 && results.length === 1) return { status: 'failed', step: 'approve', approve: results[0], note: 'the exact approve did not confirm; the swap was not sent', ...view };
   if (last.onchain_status === 'reverted') return { status: 'failed', step: 'swap', result: last, ...(accountMode === 'eoa' && calls.length > 1 && { note: 'the swap reverted after the exact approve was mined; that allowance only covers this amount' }), ...(accountMode === 'smart' && { note: 'the user operation reverted as a whole: nothing changed' }), ...view };
-  record({ valueUsd: valueUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: memo(last.hash || last.user_op_hash), grant: g.grant, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, policy, meta: swapMeta });
+  record({ valueUsd: valueUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: memo(last.hash || last.user_op_hash), grant: g.grant, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, policy, meta: swapMeta });
   return { status: 'sent', ...last, ...(results.length > 1 && { approve: results[0] }), account_mode: accountMode, plan: fresh.plan, sold: q.sell, bought_min: q.buy.min_out, symbol: q.buy.symbol, ...(equity && { equity }), approved_by: g.approvedBy ?? 'policy', ...view };
 }
 
@@ -902,7 +905,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
     if (e?.broadcast === 'maybe') {
       // the signer may hold a signature it did not return (a Turnkey activity waiting for consensus, a submit without an
       // answer): it could be read from the provider and settled until it expires, so the payment counts against the limits
-      record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : ''}${merchant} signing outcome unknown (${broadcastReason(e).slice(0, 120)}); an authorization may exist in the signer until ${validUntil}`, grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, ...funding, policy: pol, meta: x402Meta });
+      record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : ''}${merchant} signing outcome unknown (${broadcastReason(e).slice(0, 120)}); an authorization may exist in the signer until ${validUntil}`, grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy: pol, meta: x402Meta });
       return { status: 'failed', reason: broadcastReason(e), broadcast: 'unknown', note: `the signer did not return the payment authorization, but it may exist in the signer (for example a Turnkey activity waiting for approval). Nothing was sent to the merchant; the payment is recorded against the limits until it would have expired (${validUntil ? new Date(Number(validUntil) * 1000).toISOString().slice(11, 16) + ' UTC' : 'its expiry'})${approvalId ? `. Approval ${approvalId} was used by this attempt` : ''}`, ...(approvalId && { approval_used: true }), ...(pull && { pulled_unspent: true, pull }), ...view };
     }
     releaseClaim(g.claim);
@@ -911,7 +914,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   // Once the signed authorization has left this process, the merchant can settle it until it expires, whatever it
   // answers. So the spend is recorded whether or not the response looks paid: a merchant that answers "failed" and
   // settles anyway cannot make payments invisible to the limits. upto: always recorded at the authorised maximum.
-  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : ''}${merchant} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, ...funding, policy: pol, meta: x402Meta });
+  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `x402 ${upto ? 'upto ' : ''}${merchant} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy: pol, meta: x402Meta });
   const common = { scheme: option.scheme, amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...view, ...(pull && { pull }) };
   let paid;
   // the paid request never follows a redirect: the signed authorization goes to the evaluated host only

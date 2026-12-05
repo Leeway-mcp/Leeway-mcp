@@ -38,8 +38,10 @@
 //                                    roster that the current roster approves (key-signed votes, every rule in force)
 //   leeway-mcp team show | log [--json] [--limit N] | log verify <ledger.jsonl> [--owner-key K]   who may approve, who voted
 //   leeway-mcp verified issue [--expires 7d] [--disclose onchain,policy,lists,wallet] [--agent <id>]
-//   leeway-mcp verified show [--agent <id>] [--json] | verify <file|url> [--key K] [--ledger F] [--wallet 0x..] [--offline]
-//                                    Leeway Verified (preview): signed policy statement (docs/VERIFIED.md)
+//   leeway-mcp verified show [--agent <id>] [--json] | verify <file|url> [--key K] [--keys F] [--ledger F] [--statement F] [--wallet 0x..] [--offline]
+//   leeway-mcp verified attest <seq> [--expires 30d] [--disclose counterparty] [--agent <id>] [--json]
+//   leeway-mcp verified issuer init|rotate|revoke <fingerprint>|show | keys [--json] | keys sign
+//                                    Leeway Verified: signed policy statement, per-payment attestations, key document (docs/VERIFIED.md)
 //   leeway-mcp ledger acknowledge-rewind   owner, on a terminal: accept a ledger that went backwards (README)
 //   leeway-mcp ledger verify [--json]      recompute the hash chain and check the head marker (same as the MCP tool verify_ledger)
 //   leeway-mcp ledger export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound]
@@ -83,7 +85,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | verified issue|show|verify (preview) | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | --version]';
+const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | verified issue|show|verify (preview) | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
 // USAGE as one alternative per line, and the lines of one command
 const USAGE_LINES = USAGE.replace(/^usage: leeway-mcp \[/, '').replace(/\]$/, '').split(' | ');
 const usageFor = (c) => { const m = USAGE_LINES.filter((a) => a.split(/[ |]/)[0] === (c === 'firewall' ? 'proxy' : c === 'sessions' ? 'session' : c === 'intents' ? 'intent' : c)); return m.length ? m.map((a) => `usage: leeway-mcp ${a}`).join('\n') : null; };
@@ -472,7 +474,7 @@ switch (cmd) {
     break;
   }
   case 'verified': {
-    // Leeway Verified (preview): issue is owner-only (owner key, passphrase from a terminal, like approve); show and
+    // Leeway Verified: issue is owner-only (owner key, passphrase from a terminal, like approve); show and
     // verify only read. The agent's MCP tool verified_statement returns the stored statement and cannot issue one.
     const sub = argv[1] || 'show';
     try {
@@ -497,6 +499,59 @@ switch (cmd) {
         console.log(`  owner key fingerprint ${r.envelope.payload.issuer.fingerprint} (publish it where merchants and auditors can compare it)`);
         console.log(`  verify: npx leeway-mcp verified verify ${r.file} --key ${r.envelope.payload.issuer.fingerprint.replace(/:/g, '')}`);
         console.log('  the agent can now present it with the verified_statement tool (it signs nothing and cannot change it)');
+      } else if (sub === 'attest') {
+        // from the ledger only, signed with the issuer key: no passphrase, nothing written (the MCP tool verified_attest does the same)
+        const { attestForTool, parseAttestExpires, parseAttestDisclose } = await import('./verified.js');
+        parseAttestExpires(opt('expires', '30d')); parseAttestDisclose(opt('disclose', ''));
+        const seq = Number(argv[2]);
+        if (!Number.isSafeInteger(seq) || seq < 1) throw new Error('usage: leeway-mcp verified attest <ledger entry seq> [--expires 30d] [--disclose counterparty] [--agent <id>] [--json]');
+        const r = await attestForTool({ seq, agent: opt('agent') ?? null, expires: opt('expires', '30d'), disclose: opt('disclose', '') });
+        if (!r.present) throw new Error(r.error);
+        if (argv.includes('--json')) console.log(JSON.stringify(r.attestation, null, 2));
+        else {
+          console.log(`${r.attestation.payload.id}  ${r.verdict.toUpperCase()}  (entry #${r.seq}, agent ${r.agent_id})`);
+          console.log(`  ${r.summary}`);
+          for (const c of r.checks) console.log(`  ${c.status === 'pass' ? '✓' : c.status === 'fail' ? '✗' : '!'} ${c.id.padEnd(12)} ${c.detail}`);
+          for (const n of r.notes) console.log(`  note: ${n}`);
+          console.log(`  ${r.how_to_verify}`);
+          console.log('  (--json prints the attestation itself)');
+        }
+        process.exitCode = r.verdict === 'invalid' ? 1 : 0;
+      } else if (sub === 'issuer') {
+        // owner only: the issuer key (signs attestations unattended) and the owner-signed key document that lists it
+        const V = await import('./verified.js');
+        const what = argv[2] || 'show';
+        if (what === 'show') {
+          const k = await V.currentKeys();
+          if (argv.includes('--json')) console.log(JSON.stringify(k, null, 2));
+          else {
+            console.log(k.issuer ? `issuer key ${k.issuer.fingerprint}\n  created ${k.issuer.created_at} · ${k.issuer.file}` : `no issuer key${k.issuer_error ? ` (${k.issuer_error})` : ''}: run \`leeway-mcp verified issuer init\` (owner passphrase)`);
+            if (k.keys) { console.log(`key document ${k.keys.verdict.toUpperCase()} · ${k.keys.file}\n  ${k.keys.summary ?? ''}`); for (const c of k.keys.checks) if (c.status !== 'skip') console.log(`  ${c.status === 'pass' ? '✓' : c.status === 'fail' ? '✗' : '!'} ${c.id.padEnd(12)} ${c.detail}`); console.log(`  publish it at ${k.keys.document.payload.publish ?? k.publish_at} (leeway-mcp verified keys --json prints it)`); } else console.log('no key document yet: `leeway-mcp verified issuer init` writes one');
+          }
+        } else if (what === 'init' || what === 'rotate' || what === 'revoke') {
+          if (!ownerKeyConfigured()) throw new Error('Leeway Verified needs an owner key: run `leeway-mcp owner-key init` first (the key document is signed with it)');
+          const fp = argv[3];
+          if (what === 'revoke' && (!fp || fp.startsWith('--'))) throw new Error('usage: leeway-mcp verified issuer revoke <key fingerprint> [--reason "..."]');
+          console.log(what === 'init' ? 'About to create the issuer key and sign the key document that lists it.' : what === 'rotate' ? 'About to create a new issuer key; the current one is rotated out (what it signed before still verifies until it expires).' : `About to revoke ${fp}: nothing it signed counts any more, whenever it was signed.`);
+          const signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs the key document): '));
+          const r = what === 'init' ? V.issuerInit({ signer, publish: opt('publish') }) : what === 'rotate' ? V.issuerRotate({ signer }) : V.issuerRevoke({ signer, fingerprint: fp, reason: opt('reason') });
+          if (r.issuer) console.log(`issuer key ${r.issuer.fingerprint}: ${r.issuer.file}${r.rotatedOut ? `\n  rotated out: ${r.rotatedOut}` : ''}`);
+          if (r.revoked) console.log(`revoked ${r.revoked}${r.removedIssuerKey ? ' (it was the current issuer key: its file was removed; run `verified issuer init` for a new one)' : ''}`);
+          console.log(`key document signed: ${r.keys.file}\n  publish it at ${r.keys.envelope.payload.publish ?? 'https://<your site>/.well-known/leeway-verified.json'} (\`leeway-mcp verified keys --json\` prints it) and give verifiers your owner key fingerprint ${r.keys.envelope.payload.owner.fingerprint}`);
+        } else throw new Error('usage: leeway-mcp verified issuer init [--publish <https url>] | rotate | revoke <fingerprint> [--reason "..."] | show [--json]');
+      } else if (sub === 'keys') {
+        const V = await import('./verified.js');
+        if (argv[2] === 'sign') {
+          if (!ownerKeyConfigured()) throw new Error('Leeway Verified needs an owner key: run `leeway-mcp owner-key init` first');
+          const signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs the key document): '));
+          const r = V.keysSign({ signer, publish: opt('publish') });
+          console.log(`key document signed by owner key ${r.keys.envelope.payload.owner.fingerprint}: ${r.keys.file}`);
+        } else {
+          const k = await V.currentKeys();
+          if (!k.keys) throw new Error('no key document: run `leeway-mcp verified issuer init` (owner passphrase)');
+          if (argv.includes('--json')) console.log(JSON.stringify(k.keys.document, null, 2));
+          else { console.log(`${k.keys.verdict.toUpperCase()} · ${k.keys.summary}`); for (const x of k.keys.document.payload.keys) console.log(`  ${x.role.padEnd(6)} ${x.fingerprint}  from ${x.valid_from}${x.valid_until ? ` until ${x.valid_until}` : ''}`); for (const x of k.keys.document.payload.revoked) console.log(`  REVOKED ${x.fingerprint}  at ${x.revoked_at}${x.reason ? ` (${x.reason})` : ''}`); console.log(`  publish at ${k.keys.document.payload.publish ?? k.publish_at}; --json prints the document`); }
+        }
       } else if (sub === 'show') {
         const { currentStatement } = await import('./verified.js');
         const s = await currentStatement({ agent: opt('agent') });
@@ -509,7 +564,7 @@ switch (cmd) {
           console.log(`  ledger now: entry ${s.ledger_now.seq} (${s.ledger_now.entries_since_issue} since issue)${s.ledger_now.ok ? '' : ' · the ledger does NOT verify'}`);
           process.exitCode = s.verdict === 'invalid' ? 1 : 0;
         }
-      } else throw new Error('usage: leeway-mcp verified issue [--expires 7d] [--disclose onchain,policy,lists,wallet] [--agent <id>] | show [--agent <id>] [--json] | verify <file|url> [--key K] [--ledger F] [--wallet 0x..] [--rpc URL] [--offline] [--json]');
+      } else throw new Error('usage: leeway-mcp verified issue [--expires 7d] [--disclose onchain,policy,lists,wallet] [--agent <id>] | show [--agent <id>] [--json] | attest <seq> [--expires 30d] [--disclose counterparty] [--agent <id>] [--json] | issuer init|rotate|revoke <fp>|show | keys [--json] | keys sign | verify <file|url> [--key K] [--keys F] [--ledger F] [--statement F] [--wallet 0x..] [--rpc URL] [--offline] [--json]');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }

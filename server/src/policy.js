@@ -12,6 +12,7 @@ export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
 import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank } from './policyfile.js';
 import { screenReasons, screenReasonsDetail } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
+import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
@@ -460,8 +461,53 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
 }
 // `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
 // chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
-function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...cleanMeta(meta), ...agentTag(agentId) });
+function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...cleanMeta(meta), ...agentTag(agentId) });
+}
+/**
+ * SHA-256 (hex) of the limits that guard a spend of `agentId` now (the live policy; in multi-agent mode the agent's own
+ * limits, clamped by the global ones), over the canonical object of verified-core.js policyDigestInput. Written to
+ * every spend entry since 1.0; a Leeway Verified statement's limits digest to the same value when they are the ones
+ * in force, which is how an attestation is matched against a statement.
+ */
+export function envPolicyDigest(agentId = null) {
+  const a = agentId ? resolveAgent(agentId) : null;
+  const L = a?.limits ?? {};
+  const pick = (k) => (L[k] == null ? policy[k] : Math.min(Number(L[k]), policy[k]));
+  const input = policyDigestInput({ dailyUsd: pick('dailyLimitUsd'), perTxUsd: pick('perTxLimitUsd'), hardCapUsd: pick('hardCapUsd'), microAllowanceUsd: policy.microAllowanceUsd, maxTxPerHour: pick('maxTxPerHour'), maxMicroPerHour: pick('maxMicroPerHour'), requireApproval: policy.requireApproval });
+  return createHash('sha256').update(verifiedCanonical(input)).digest('hex');
+}
+/** SHA-256 (hex) of a simulation summary (what the owner saw: assets out and in, approvals, warnings, risk) and its verdict. */
+export const simulationDigest = (details, verdict) => createHash('sha256').update(verifiedCanonical(JSON.parse(JSON.stringify({ details: details ?? {}, verdict: String(verdict ?? '') }, (k, v) => (typeof v === 'bigint' ? v.toString() : v))))).digest('hex');
+
+/**
+ * Leeway Verified attestations (verified.js attestEntry): the evidence the ledger holds about spend entry `seq`, read
+ * straight from the file (no lock, no cache, nothing written): the entry, the approval decision and votes it used, the
+ * statement that was in force when it was recorded, and the current head. Null when there is no such spend entry.
+ * Throws when the chain does not verify: an attestation is never built on a broken ledger.
+ */
+export function attestationContext(seq) {
+  const v = verifyLedger();
+  if (!v.ok) throw new Error(`the ledger does not verify (entry ${v.firstBadSeq}: ${v.error}): no attestation is issued on a broken ledger`);
+  const n = Number(seq);
+  if (!Number.isSafeInteger(n) || n < 1 || n > v.entries) return null;
+  const lines = readLines();
+  const parse = (i) => { try { return JSON.parse(lines[i]); } catch { return null; } };
+  const entry = parse(n - 1);
+  if (!entry || typeof entry.valueUsd !== 'number' || (entry.kind && entry.kind !== 'mandate_used')) return null;
+  const before = [];
+  for (let i = 0; i < n - 1; i++) { const e = parse(i); if (e) before.push(e); }
+  const agentOfEntry = entry.agentId ?? null;
+  const approval = entry.approval ? {
+    decided: before.filter((e) => e.kind === 'approval_decided' && e.approval === entry.approval).at(-1) ?? null,
+    used: before.filter((e) => e.kind === 'approval_used' && e.approval === entry.approval).at(-1) ?? null,
+    quorum: before.find((e) => e.kind === 'approval_quorum' && e.approval === entry.approval) ?? null,
+    votes: before.filter((e) => e.kind === 'approval_vote' && e.subject === 'approval' && e.target === entry.approval),
+  } : null;
+  // the statement in force: the last verified_issued for this agent before the entry, unexpired at the entry's time
+  const t = Date.parse(entry.at);
+  const statement = before.filter((e) => e.kind === 'verified_issued' && (e.agentId ?? null) === agentOfEntry && Date.parse(e.expiresAt) > t).at(-1) ?? null;
+  return { entry, approval, statement, head: { seq: v.entries, head: v.head }, file: v.file };
 }
 /** `{ agentId }` for a known agent id, else nothing (single-agent entries stay as they were). */
 export const agentTag = (id) => (id != null && id !== '' ? { agentId: String(id) } : {});
@@ -1060,12 +1106,18 @@ export function approvedByTag({ approvedBy, grant, session, mandate }) {
   if (m && approvedBy !== 'policy') return m[1] ? `${m[1]}:${m[2]}` : `approval:${m[2]}`;
   return grant ? `grant:${grant}` : session ? `session:${session}` : mandate ? `mandate:${mandate}` : 'policy';
 }
-export function record({ valueUsd, counterparty = '', memo, grant, session, mandate, claim, funding, policy: decision, meta, agent = null, approvedBy = null, now = Date.now() }) {
+export function record({ valueUsd, counterparty = '', memo, grant, session, mandate, claim, funding, policy: decision, meta, approval = null, sim = null, agent = null, approvedBy = null, now = Date.now() }) {
   // the action context and, with a policy file, the rules that matched (and the file's hash): replay and per-rule
-  // daily budgets read them back
+  // daily budgets read them back. Since 1.0 the full file hash is written (older entries hold its first 16 hex).
   const act = normAction(decision?.action);
   const pf = decision?.policy_file;
-  const tags = { ...(Object.keys(act).length && { action: act }), ...(pf && { rules: { sha256: String(pf.sha256).slice(0, 16), matched: [...(pf.matched ?? [])].map(String) } }) };
+  const tags = { ...(Object.keys(act).length && { action: act }), ...(pf && { rules: { sha256: String(pf.sha256), matched: [...(pf.matched ?? [])].map(String) } }) };
+  // Leeway Verified attestations (verified.js) are built from the ledger alone, so the decision evidence is written
+  // here: the owner approval the spend used (`approval`; a grant, session or mandate is its own field), the SHA-256 of
+  // the execution-time simulation summary (what an approval message shows) and its verdict (`sim`), and the digest of the limits that guarded the spend
+  // (`envDigest`: verified-core.js policyDigestInput over the live policy for this agent).
+  const approvalId = typeof approval === 'string' && /^[0-9A-F]{6,16}$/i.test(approval) ? approval.toUpperCase() : null;
+  const simTag = sim && typeof sim === 'object' && /^[0-9a-f]{64}$/.test(String(sim.sha256)) ? { sha256: String(sim.sha256), verdict: String(sim.verdict ?? 'unknown').replace(CTRL_RE, ' ').slice(0, 32) } : null;
   const at = new Date(now).toISOString();
   // a spend is charged to at most one owner permission: a grant, a session or an intent mandate, never two
   if ([grant, session, mandate].filter(Boolean).length > 1) throw new Error('a spend is charged to one grant, session or mandate, not several');
@@ -1073,7 +1125,7 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, mand
     if (!sync().lines) importLegacy();
     // the agent that spent: given by the executor, or the one its reservation (claim) was made for
     const agentId = agent ?? (claim ? readClaims().find((x) => x.id === claim)?.agent : null) ?? null;
-    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }) });
+    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId) });
     if (claim) dropClaim((x) => x.id === claim);
     else if (grant) dropClaim((x) => x.grant === grant && x.pid === process.pid);
     else if (session) dropClaim((x) => x.session === session && x.pid === process.pid);

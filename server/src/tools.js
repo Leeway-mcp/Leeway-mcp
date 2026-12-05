@@ -18,7 +18,7 @@ import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from '
 import { activeTools, onchainLimitsOn } from './profiles.js';
 import { spendReport, radarAlerts, snapshotFor } from './radar.js';
 import { getAgent } from './agents.js';
-import { currentStatement } from './verified.js';
+import { currentStatement, attestForTool } from './verified.js';
 import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, registerCardResource } from './card.js';
 import { x402IndexFacts } from './x402index.js';
 import { ledgerExportTool } from './ledgerexport.js';
@@ -340,14 +340,22 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     annotations: { readOnlyHint: true },
   }, safe(({ format, since, until, spends_only, from_seq, max_rows }) => ledgerExportTool({ format, since, until, spendsOnly: spends_only, fromSeq: from_seq, maxRows: max_rows, agent: bind ?? null })));
 
-  // Leeway Verified (preview, verified.js): the owner-signed policy statement this agent can show a merchant, partner
-  // or auditor. Read-only and offline: only the owner issues a statement (CLI, owner key, terminal).
+  // Leeway Verified (verified.js): the owner-signed policy statement this agent can show a merchant, partner or
+  // auditor. Read-only and offline: only the owner issues a statement (CLI, owner key, terminal).
   server.registerTool('verified_statement', {
-    title: 'Leeway Verified statement (preview)',
-    description: 'Returns the current Leeway Verified statement for this agent: a JSON document the owner signed with the owner key (Ed25519) stating the spending policy (per-transaction, daily and hard caps, velocity, when a human must approve, the policy-file sha256, the ledger head at issue time, and the on-chain Coinbase Spend Permission if the owner disclosed it), with its expiry. Also returns a local check (signature, owner key, expiry) and how far the ledger moved since. Hand "statement" to a merchant, partner or auditor as is: they verify it with `npx leeway-mcp verified verify` or https://leeway.icu/verify.html. It proves what the owner configured and signed; it does not prove the agent has no other wallet or how it will behave. Read-only: only the owner can issue a statement.',
+    title: 'Leeway Verified statement',
+    description: 'Returns the current Leeway Verified statement for this agent: a JSON document the owner signed with the owner key (Ed25519) stating the spending policy (per-transaction, daily and hard caps, velocity, when a human must approve, the policy-file sha256, the ledger head at issue time, and the on-chain Coinbase Spend Permission if the owner disclosed it), with its expiry. Also returns a local check (signature, owner key, expiry) and how far the ledger moved since. Hand "statement" to a merchant, partner or auditor as is: they verify it with `npx leeway-mcp verified verify` or https://leeway.icu/verify.html. It proves what the owner configured and signed; it does not prove the agent has no other wallet or how it will behave. Not a certification. Read-only: only the owner can issue a statement.',
     inputSchema: {},
     annotations: { readOnlyHint: true },
   }, safe(() => currentStatement({ agent: bind })));
+  // A per-payment attestation: built from the ledger alone (never from request data), signed with the server's issuer
+  // key, nothing written. In multi-agent mode an agent can attest only its own entries.
+  server.registerTool('verified_attest', {
+    title: 'Leeway Verified attestation for one payment',
+    description: 'Returns a signed Leeway Verified attestation that one ledger entry (a spend, by its entry number) was guarded by a specific policy: the entry hash and number, the policy-file sha256 and the digest of the limits in force, the decision path (allowed by the policy, covered by a grant / session / mandate, or approved by the owner via which channel, or by a team quorum with the voters\' key fingerprints), the simulation summary hash, the statement that was in force, timestamps and the issuer key. Built from the hash-chained ledger only, nothing from this request; signed with the issuer key the owner lists in their published key document. Hand "attestation" over as is: anyone verifies it with `npx leeway-mcp verified verify` or https://leeway.icu/verify.html, offline. It proves what this server\'s ledger recorded about that payment; it is not a certification. Read-only: nothing is written. In multi-agent mode only this agent\'s own entries can be attested.',
+    inputSchema: { seq: z.number().int().min(1).describe('The ledger entry number (seq) of the spend to attest, as spending_report / verify_ledger show it') },
+    annotations: { readOnlyHint: true },
+  }, safe(({ seq }) => attestForTool({ seq, agent: bind })));
 
   /* ---------------- spend radar (radar.js): read-only analytics and anomaly alerts ---------------- */
   server.registerTool('spend_report', {

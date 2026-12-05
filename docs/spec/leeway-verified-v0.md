@@ -1,7 +1,6 @@
 # Leeway Verified v0: a signed statement of an agent's spending policy
 
-Status: **draft, preview** (December 2026). Implemented in `leeway-mcp` on the `next/0.9` line behind the `verified`
-command; the format may change before 1.0. Licence: MIT, like the rest of the repository. Anyone may implement it.
+Status: **superseded by [v1](../specs/leeway-verified-v1.md)** (December 2026). This is the format of the 0.9 preview; a v1 verifier still reads v0 statements until they expire, and 1.0 issues v1 statements only. Licence: MIT, like the rest of the repository.
 
 A Leeway Verified statement is a small JSON document in which the **owner** of an AI agent states, and signs with their
 owner key, how the agent's spending is limited: per-transaction, daily and hard caps, velocity limits, when a human
