@@ -329,7 +329,9 @@ If the site already runs wave 2, it degrades quietly without `/api`: analytics s
 ## Crew Pass (release/crew): after Ops, before the site
 
 The Crew Pass service (`community/crew/server.mjs`) is one container: the API behind `leeway.icu/api/crew`, the bot
-@LeewayProBot, Wallet Watch (alerts through the same bot) and the hourly pass re-check, with one SQLite file. Design:
+@LeewayProBot, Wallet Watch (alerts through the same bot), agent alerts (the hosted Radar relay, webhook at
+`leeway.icu/api/crew/hook/<feed id>`), agent profiles (files served at `leeway.icu/agent/`) and the hourly pass
+re-check, with one SQLite file. Design:
 `docs/design/crew-pass.md`; service and bot: `community/crew/README.md`; Wallet Watch: `community/crew/WATCH.md`.
 
 **Order: Ops first, then crew, then the site.**
@@ -378,6 +380,7 @@ sudo install -m 600 /opt/leeway/crew-src/deploy/leeway-crew/crew.env.example /op
 openssl rand -hex 24                                          # -> CREW_PROXY_SECRET
 sudo nano /opt/leeway/crew/crew.env
 sudo install -d -o 1000 -g 1000 -m 700 /var/lib/leeway-crew
+sudo install -d -o 1000 -g 1000 -m 755 /var/lib/leeway-crew-public    # published agent profiles (public by design)
 # TEMPORARY: in /opt/leeway/crew/docker-compose.yml change the line
 #     - /opt/leeway/repo:/repo:ro      to      - /opt/leeway/crew-src:/repo:ro
 ```
@@ -398,13 +401,19 @@ In `crew.env`:
   (USDC, WETH, cbBTC, DAI, AERO and Permit2). The bot says which in every `/watch` reply, and the owner gets one
   notice. An RPC URL often contains an API key: keep it only in `crew.env` (failure notices never include the URL).
   The provider receives the watched addresses, which `site/privacy.html#crew` already says.
-- Leave `CREW_ALLOW_LOCALHOST` unset (tests only).
+- **`CREW_ALERTS_FEED_KEY`** (agent alerts): `openssl rand -hex 32`. Every member's webhook secret is derived from it,
+  so it is as sensitive as the bot token: only in `crew.env`, never logged, backed up somewhere safe. Changing it
+  revokes every feed (members run `/alerts` again). Without it, agent alerts stay off (`/alerts` says so, the hook
+  answers 404). The standalone Radar bot is **not** deployed as a hosted service: the hosted relay is this one.
+- `CREW_OWNER_ID` is also the only account that can approve agent profiles (`/queue`, `/approve`, `/reject`,
+  `/takedown`). Without it profiles can be submitted but never published.
+- Leave `CREW_ALLOW_LOCALHOST` unset (tests only). Leave `CREW_PROFILES_DIR` as the compose file sets it.
 
 ### C4. Start
 
 ```sh
 cd /opt/leeway/crew && sudo docker compose up -d && sudo docker compose logs --tail=30 crew
-sudo docker exec leeway-crew wget -qO- http://127.0.0.1:8791/api/crew/health     # {"ok":true,"version":"1.1.0","open":true}
+sudo docker exec leeway-crew wget -qO- http://127.0.0.1:8791/api/crew/health     # {"ok":true,"version":"1.2.0","open":true,"alerts":true}
 ```
 
 The log must show `bot @LeewayProBot polling` and `Wallet Watch started: base (curated scope), robinhood (full
@@ -441,7 +450,7 @@ sudo sed -i "s/REPLACE_WITH_CREW_PROXY_SECRET/$SECRET/" /opt/edge/sites/leeway.c
 sudo grep -c REPLACE_WITH /opt/edge/sites/leeway.caddy        # must print 0
 docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
-curl -s https://leeway.icu/api/crew/health                    # {"ok":true,"version":"1.1.0","open":true}
+curl -s https://leeway.icu/api/crew/health                    # {"ok":true,"version":"1.2.0","open":true,"alerts":true}
 curl -s https://leeway.icu/api/health                         # Ops still answers
 ```
 
@@ -465,9 +474,49 @@ curl -sI 'https://leeway.icu/?c=test-code' | head -1          # 200
 docker compose exec web tail -n 1 /var/log/caddy/access.log   # the uri has no c=
 ```
 
+### C6b. Agent profiles: serve the published files
+
+The crew container writes approved profiles to `/var/lib/leeway-crew-public/agent/` (`<name>.json` and
+`badge/<name>.svg`; the compose file mounts it as `/public` and sets `CREW_PROFILES_DIR=/public/agent`). The static
+site container serves them under `leeway.icu/agent/`, next to the page in git (`site/agent/index.html`). In
+`/opt/leeway/docker-compose.yml` (the versioned copy is `deploy/leeway-web/docker-compose.yml`) add one read-only
+volume to `web`:
+
+```yaml
+      - /var/lib/leeway-crew-public/agent:/agent-data:ro   # Crew Pass agent profiles (written by leeway-crew)
+```
+
+and in `/opt/leeway/Caddyfile`, before the final `handle { file_server }`, the two blocks from
+`deploy/leeway-web/Caddyfile` (keep the live file's stats password hash):
+
+```caddy
+	@agentdata path_regexp agentdata ^/agent/(badge/)?[a-z0-9][a-z0-9-]{1,30}[a-z0-9]\.(json|svg)$
+	handle @agentdata {
+		uri strip_prefix /agent
+		root * /agent-data
+		header Cache-Control "public, max-age=300"
+		header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+		file_server
+	}
+	@agentpage path_regexp agentpage ^/agent/[a-z0-9][a-z0-9-]{1,30}[a-z0-9]/?$
+	rewrite @agentpage /agent/index.html
+```
+
+```sh
+sudo install -d -o 1000 -g 1000 -m 755 /var/lib/leeway-crew-public/agent
+cd /opt/leeway
+docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose up -d --force-recreate web
+curl -sI https://leeway.icu/agent/badge/none-yet.svg | head -1   # 404 (nothing published yet), not the site's 200 page
+```
+
+The badge answer must carry `Cache-Control: public, max-age=300` (not the 30 days of other SVGs), so a README badge
+turns "expired" within minutes of the hourly refresh.
+
 ### C7. Check before the site goes live
 
-From your own Telegram: `/help` and `/privacy` answer (the bot is up). Do not hand out join links yet.
+From your own Telegram: `/help` and `/privacy` answer (the bot is up), `/alerts` answers (agent alerts on, or "off"
+without `CREW_ALERTS_FEED_KEY`), `/queue` answers you as the owner. Do not hand out join links yet.
 
 ### C8. Only now: `main`
 
@@ -501,6 +550,11 @@ Re-run the `npm ci` line whenever `community/package-lock.json` changes. After a
 - `/watch <your wallet> base`: the reply says what Base covers (curated tokens and Permit2 on the public RPC, or
   everything with `CREW_WATCH_RPC_BASE`). Optional: from a throwaway wallet, approve 1 USDC on Base to any contract;
   an alert should arrive within about a minute. Revoke it afterwards.
+- Agent alerts: `/alerts` (as crew) shows the two env lines; put them in a test leeway-mcp's environment, trigger an
+  approval request (a payment above the micro-allowance), and the message arrives in the bot chat. `/alerts revoke`.
+- Agent profiles: `npx leeway-mcp verified issue`, then `/profile new <name> <Display Name>` with the statement file;
+  `/approve <name>` as the owner; `https://leeway.icu/agent/<name>` shows VERIFIED and the badge loads;
+  `/profile delete <name>` and the page answers "No such profile".
 - `/delete`, then `/delete confirm`.
 - In the Ops dashboard's Audit log, a fresh sign-in still shows your own network (the shared trusted-proxy code).
 
@@ -511,7 +565,8 @@ cd /opt/leeway/crew && sudo docker compose down
 # take the @crewapi handle out of /opt/edge/sites/leeway.caddy (or restore the copy from C0), then:
 docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
-sudo rm -rf /var/lib/leeway-crew /opt/leeway/crew
+sudo rm -rf /var/lib/leeway-crew /var/lib/leeway-crew-public /opt/leeway/crew
+# and take the agent-data volume and the two /agent blocks out of /opt/leeway (C6b)
 ```
 
 Without `/api/crew` the join page cannot link a wallet (it shows an error) and the bot is gone; nothing else on the site

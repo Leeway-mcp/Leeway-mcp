@@ -12,6 +12,7 @@ services:
       - ./repo/site:/srv:ro
       - caddy-logs:/var/log/caddy        # the only writable path (access log)
       - stats-report:/stats:ro           # GoAccess HTML, served at /_stats/
+      - /var/lib/leeway-crew-public/agent:/agent-data:ro   # Crew Pass agent profiles (written by leeway-crew), leeway.icu/agent/
     tmpfs: [/data, /config, /tmp]
     read_only: true
     networks:

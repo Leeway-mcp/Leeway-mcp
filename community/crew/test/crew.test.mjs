@@ -492,7 +492,7 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null } = {}) {
   let out = await w.say(me, '/help');
   check('/help: lists the menu commands and the anti-phishing line', ['/crew', '/status', '/wallets', '/unlink', '/watch', '/watches', '/unwatch', '/privacy', '/delete'].every((c) => out.includes(c)) && out.includes(ANTI_PHISHING));
   check('/start answers like /help', (await w.say(me, '/start')).includes('/crew'));
-  check('COMMANDS matches the bot menu exactly', COMMANDS.join(' ') === '/crew /status /watch /watches /unwatch /wallets /unlink /privacy /delete /help');
+  check('COMMANDS matches the bot menu exactly (M4 /alerts and M5 /profile included)', COMMANDS.join(' ') === '/crew /status /watch /watches /unwatch /alerts /profile /wallets /unlink /privacy /delete /help');
   out = await w.say(me, '/status');
   check('/status before linking: "No Crew Pass yet"', /No Crew Pass yet/.test(out));
   out = await w.say(me, '/crew');

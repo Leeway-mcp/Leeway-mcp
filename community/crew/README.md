@@ -1,11 +1,13 @@
-# Leeway Crew Pass (crew core + Wallet Watch)
+# Leeway Crew Pass (crew core, Wallet Watch, agent alerts, agent profiles)
 
 > **Hold $LEEWAY, join the crew. The crew gets the full shield.**
 
 Crew Pass extends Leeway's protection from AI agents to the people around them. A holder links a wallet with one
 free sign-in message (no transaction, no gas); while the linked wallets together hold at least the threshold,
 measured as the **lowest combined balance over the last 72 hours**, the member is crew and gets the crew allowance of
-hosted perks, starting with Wallet Watch ([WATCH.md](WATCH.md)). Nothing is locked, staked or sent anywhere, and nothing is paid out.
+hosted perks: Wallet Watch ([WATCH.md](WATCH.md)), agent alerts (the hosted Radar relay, [below](#agent-alerts-m4))
+and "Guarded by Leeway" agent profiles ([below](#agent-profiles-m5)). Nothing is locked, staked or sent anywhere, and
+nothing is paid out.
 
 - Design: [docs/design/crew-pass.md](../../docs/design/crew-pass.md). Bot identity: [docs/telegram/BOT.md](../../docs/telegram/BOT.md) (`@LeewayProBot`).
 - Pages: [leeway.icu/crew.html](https://leeway.icu/crew.html) (landing) and `leeway.icu/crew/join.html` (wallet link). API: `leeway.icu/api/crew`.
@@ -24,19 +26,30 @@ community/crew/
   lib/recheck.mjs      pass states and transitions, Telegram notices, the hourly re-check
   lib/store.mjs        SQLite (node:sqlite, secure_delete): members, wallets, codes, nonces, watches, alerts, Watch state, audit
   lib/watch/           Wallet Watch: pollers, alert rules, dedup, caps, Telegram delivery (WATCH.md)
+  lib/alerts.mjs       agent alerts (M4): feeds, the signed webhook /api/crew/hook/<id>, pass gating, delivery
+  lib/alerts-billing.mjs  burn-to-pay for non-members (the Radar bot's payment path: codes, verify-burn, ledger)
+  lib/profiles.mjs     agent profiles (M5): statement checks (verified-core), names and denylist, moderation, files, badge
+  profile-denylist.json   brands, impersonation words and reserved paths refused as profile names (owner edits it)
   ../ops/lib/ip.mjs, ../ops/lib/net.mjs   IP truncation, rate limiters, trusted-proxy rule: shared with Leeway Ops
-  test/                offline tests (fake Telegram, fake JSON-RPC, fixture Transfer logs) + a headless join-page test
-  data/                gitignored: crew.db (Wallet Watch state included) and the Transfer-log cache
+  ../radar-bot/lib.mjs feed secrets, webhook signature and body checks, alert rendering: shared with the Radar bot
+  test/                offline tests (fake Telegram, fake JSON-RPC, fixture Transfer logs) + headless page tests
+  data/                gitignored: crew.db (Wallet Watch state included), the Transfer-log cache,
+                       alerts-billing/ (burn payment record), public/agent/ (published profiles, default CREW_PROFILES_DIR)
 site/crew.html, site/crew.css, site/crew/join.html, site/crew/join.js     the pages
+site/agent/index.html, agent.js, agent.css                                the profile page (verifies in the browser)
+site/js/verified-core.js, server/src/verified-core.js                     Leeway Verified core (verbatim from release/0.9.1)
 deploy/leeway-crew/                                                        compose file and env example
-server/scripts/crew-claims.mjs                                             site-claims check for the crew pages
+server/scripts/crew-claims.mjs, server/scripts/agent-claims.mjs           site-claims checks for the crew and profile pages
 ```
 
-Tests: `cd community && npm ci && npm run test:crew && npm run test:crew-watch` (offline; `test:crew-watch` runs the
-engine tests and the M3 integration test: link, watch, alert to the right chat, the free tier, a blocked bot, `/delete`).
-Browser test of the join page with a mocked
-EIP-6963 wallet: `node crew/test/join-browser.test.mjs <dir with node_modules/puppeteer-core> [chrome]` (skips when
-puppeteer-core or Chrome is missing). The site check: `node server/test/crew-claims.js` (part of `server` `npm test`).
+Tests: `cd community && npm ci && npm run test:crew && npm run test:crew-watch && npm run test:crew-m45` (offline;
+`test:crew-watch` runs the engine tests and the M3 integration test: link, watch, alert to the right chat, the free
+tier, a blocked bot, `/delete`; `test:crew-m45` runs the agent alerts test, end to end over HTTP with a fake Telegram,
+and the agent profiles test). Browser tests, a real Chrome through puppeteer-core:
+`node crew/test/join-browser.test.mjs <dir with node_modules/puppeteer-core> [chrome]` (the join page with a mocked
+EIP-6963 wallet) and `node crew/test/profile-browser.test.mjs <dir> [chrome]` (the profile page: valid, expired,
+tampered and re-keyed statements, hostile text); both skip when puppeteer-core or Chrome is missing. The site checks:
+`node server/test/crew-claims.js` and `node server/test/agent-claims.js` (part of `server` `npm test`).
 
 ---
 
@@ -140,7 +153,8 @@ malformed exclusions file changes nothing (fail closed).
 | `POST /api/crew/nonce` | `{code, address?}` | `{ok, domain, uri, version, chainId, nonce, statement, issuedAt, expirationTime, address, message?}` (`message` when `address` is given) |
 | `POST /api/crew/link` | `{code, address, message, signature}` | `{ok, wallet (masked), kind: eoa\|erc1271, already, pass, wallets}`; the bot confirms in Telegram |
 | `GET /api/crew/status?code=` | | `{ok, linked, wallets (masked), pass}`; a code works while unexpired and 30 minutes after use |
-| `GET /api/crew/health` | | `{ok, version, open}` |
+| `GET /api/crew/health` | | `{ok, version, open, alerts}` |
+| `POST /api/crew/hook/<feed id>` | a signed body from the member's own leeway-mcp server (`X-Leeway-Signature: sha256=<hex HMAC>`) | `202 {ok, queued}`; `401` unknown feed or bad signature (one answer for both); `402` agent alerts not active for this member; `409` replay; `400`/`422` bad, unknown or stale body; `410` the member blocked the bot; `413` over 16 KB; `429` rate limited. Server to server: no `Origin` needed, no CORS headers. See [Agent alerts](#agent-alerts-m4) |
 
 `pass` = `{open, state, crew, countdownMs, activeAt, graceEnds, threshold, windowHours, graceHours, current, windowMin, checkedAt}`.
 Errors: `{error: <code>, message: <for people>}` with 400/401/403/404/409/410/413/415/429/503 (`closed`,
@@ -158,15 +172,115 @@ with `CREW_TRUST_PROXY=1` and the `X-Leeway-Proxy` header carrying `CREW_PROXY_S
 ## Bot (`@LeewayProBot`)
 
 The menu: `/crew` (explanation, the anti-phishing line in bold and the one-time join link), `/status` (state,
-countdown, masked wallets, watch allowance), `/watch 0x… [chain]`, `/watches`, `/unwatch <id>`, `/wallets`,
-`/unlink 0x…`, `/privacy`, `/delete` (then `/delete confirm` within 5 minutes), `/help` (`/start` too). Owner:
-`/crewstats` (counts only, `CREW_OWNER_ID`). Private chats only, 8 commands a minute per user. `/watch` without a
+countdown, masked wallets, watch allowance, agent alerts, profiles), `/watch 0x… [chain]`, `/watches`, `/unwatch <id>`,
+`/alerts` (agent alerts, M4), `/profile` (agent profiles, M5), `/wallets`, `/unlink 0x…`, `/privacy`, `/delete` (then
+`/delete confirm` within 5 minutes), `/help` (`/start` too). Owner (`CREW_OWNER_ID`): `/crewstats` (counts only),
+`/queue`, `/approve <name>`, `/reject <name> [reason]`, `/takedown <name> [reason]`, `/alerts grant <telegram id> <days>`. Private chats only, 8 commands a minute per user. `/watch` without a
 chain uses every launch chain for crew; free members pick their one chain. Each `/watch` reply says what Wallet Watch
 covers on that chain (on Base with the public RPC: the curated tokens and Permit2 only). Alerts come from the same
 bot; a member whose chat answers 403 (they blocked the bot) has their watches paused until they message it again.
 
 Anti-phishing, in `/crew`, `/help` and on both pages: **"Leeway never asks you to send tokens, approve tokens or sign
 a transaction to join. Only one sign-in message."**
+
+## Agent alerts (M4)
+
+The hosted Radar relay, moved from `community/radar-bot` into this service on `@LeewayProBot`. A member's own
+leeway-mcp server sends approval requests (today) and Spend radar alerts and the daily digest (where it has them) to
+the bot; the bot relays the text to the member's chat. **Crew members get it included. Everyone else keeps the
+Radar bot's burn-to-pay path**, now as `/alerts plans`, `/alerts pay` and `/alerts verify <tx>` in the same bot
+(every price in `radar-bot/plans.json` is still `null`: "launching soon", nothing can be paid). The standalone
+`community/radar-bot` stays in the repository as the MIT relay anyone can run for free.
+
+1. `/alerts` (crew, or during a burn-paid period) creates a feed: a random 16-byte id and a random salt. The webhook
+   secret is the Radar bot's derivation, `base64url(HMAC-SHA256(CREW_ALERTS_FEED_KEY, "leeway-radar-feed-v1:" + id +
+   ":" + salt))`, so `crew.db` holds no secret. The reply shows the two lines for the member's server, once:
+
+   ```
+   LEEWAY_APPROVAL_WEBHOOK=https://leeway.icu/api/crew/hook/<feed id>
+   LEEWAY_APPROVAL_WEBHOOK_SECRET=<secret>
+   ```
+
+   `/alerts` again shows the feed (never the secret); `/alerts new` replaces it (the old one stops working at once);
+   `/alerts revoke` deletes it with any queued text.
+2. `POST /api/crew/hook/<id>` checks exactly what the Radar bot checks, in its order and with its limits
+   (`radar-bot/lib.mjs`, `ALERT_LIMITS` in `lib/alerts.mjs`): 120 a minute per IP and 1,200 in total before the
+   signature; 16 KB; the HMAC (`X-Leeway-Signature`, the header leeway-mcp already sends); 10 a minute and 60 an hour
+   per feed; then the body: `radar_alert` (`alert.at` within 24 hours), `radar_digest` (today or yesterday, UTC) or
+   `approval_requested` (`expires_at` in the future, within 7 days); every field escaped and cut to size; an exact
+   replay refused for 7 days (SHA-256 of feed id + body, longer than every freshness window); at most 50 undelivered
+   messages per feed.
+3. The text is queued in `crew.db` (`alert_outbox`), sent to the member's chat and **deleted as soon as Telegram accepts
+   it**; undelivered text never lives longer than 7 days (the hourly retention cuts it early). A chat that blocked the
+   bot drops its queue and pauses the member's watches, as for Wallet Watch; the hook then answers 410 until the member
+   messages the bot again.
+
+**Pass gating.** Delivery runs while the member is crew (pass `active` or in `grace`) or a burn-paid period runs. When
+the pass pauses, the hook answers 402, nothing is queued, text already queued is dropped at delivery time, and the
+member gets one notice a day that says why (the paused-pass notice says it too). The feed is kept, so delivery
+resumes by itself when the pass is active again. Owner `/alerts grant <telegram id> <days>` adds burn-free days (beta
+testers), recorded in the payment ledger as `type: grant`.
+
+**Burn-to-pay** (`lib/alerts-billing.mjs`): the Radar bot's rules unchanged: a 6-digit payment code in the last
+decimals of the burned amount, checked on Robinhood Chain by `payments/verify-burn.mjs` (receipt, $LEEWAY to
+`0x…dEaD`, amount, 20 confirmations, 7 days old at most, the code's time window, never used before). Codes live in
+`crew.db` (`alert_pay_codes`: deleted by `/delete` and after their claim window). The payment record is
+`data/alerts-billing/subscriptions.jsonl` (append-only, hash-chained; the service refuses to start if it was edited)
+and `used-txs.jsonl`, keyed by Telegram user id and kept for the life of the service: `/delete` does not remove it
+(privacy.html says so). A crash between "tx used" and "period written" is repaired at start.
+
+**Migration.** The standalone Radar bot never went live (no prices), so there are no feeds to move. If the owner
+reuses the Radar bot's master key as `CREW_ALERTS_FEED_KEY`, nothing else changes; a new key simply makes members run
+`/alerts` once.
+
+## Agent profiles (M5)
+
+A public page per agent at `leeway.icu/agent/<name>`, built only from a Leeway Verified statement
+([docs/VERIFIED.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/VERIFIED.md)).
+
+1. A crew member sends `/profile new <name> <Display Name>` with the statement on the next lines, or as a `.json`
+   document (with the command as caption, or right after the command). The statement comes from
+   `npx leeway-mcp verified issue` / `verified show --json` on the member's own machine.
+2. `lib/profiles.mjs` checks it with `server/src/verified-core.js`, the code the CLI and the browser run: format,
+   Ed25519 signature, internal consistency and time (not expired, not issued in the future, at most 90 days). A forged,
+   tampered, malformed or expired statement is refused with the reason; the reply shows the issuer key fingerprint.
+   Wallet salts (`disclosures`) are dropped. Statements up to 64 KB.
+3. Names: the slug is 3 to 32 characters `a-z 0-9 -`; the display name 2 to 40 plain ASCII characters (no look-alike
+   letters from other scripts). `profile-denylist.json` refuses brands, projects and people anywhere in either name
+   (after lower-casing, dropping separators and undoing digit-for-letter swaps), impersonation words (official,
+   support, verified, admin, airdrop, …) and reserved paths. Then **the owner reviews every new profile** by hand:
+   `/queue`, `/approve <name>`, `/reject <name> [reason]` (owner-only; the member is told either way, with the reason).
+4. On approval the service re-checks the statement and writes, atomically, `<CREW_PROFILES_DIR>/<name>.json`
+   (`{type: "leeway.agent.profile", version: 1, slug, name, issuer_fingerprint, published_at, updated_at, statement}`)
+   and `<CREW_PROFILES_DIR>/badge/<name>.svg`. The member gets the page URL and the README snippet:
+
+   ```markdown
+   [![Guarded by Leeway · verified](https://leeway.icu/agent/badge/<name>.svg)](https://leeway.icu/agent/<name>)
+   ```
+
+5. `site/agent/index.html` (`/agent/<name>` or `/agent/?name=<name>`) loads the JSON and verifies the statement in the
+   visitor's browser with `site/js/verified-core.js`, the owner key pinned to the fingerprint the profile was approved
+   with. VERIFIED (green) only when every check passes; **an expired statement shows EXPIRED, never valid**; a tampered
+   or re-keyed one shows INVALID with its values marked "claimed, NOT verified". Strict CSP (`default-src 'none'`,
+   scripts, styles and requests only from leeway.icu, no fonts, no analytics), everything shown with `textContent`,
+   `noindex`.
+6. The badge is generated with fixed texts only (no member text in the SVG) and a status colour: `verified` green,
+   `expired` grey, `invalid` red. The hourly refresh re-checks every published statement and rewrites a badge whose
+   status changed, drops submissions whose statement expired before review (the member is told) and removes stray
+   files in the directory.
+
+Renewals: `/profile update <name>` with a newer statement from the same owner key and the same agent goes live at once
+when every free-text value (agent id, approval channels, team rules, policy rule lines, list entries, token symbol, …)
+is unchanged; otherwise it waits for the owner while the page keeps the previous statement. Another key or agent is
+refused (delete and submit a new profile). Crew-only to submit or update (pass active or in grace), at most 3 profiles
+per member (pending ones count), 6 submissions a day. `/profile delete <name>` (always allowed) and `/delete` remove
+the files and the record at once; the owner can `/takedown <name> [reason]`. A paused pass keeps its pages, which turn
+EXPIRED when their statement runs out, since updates need an active pass.
+
+Serving: the container mounts the repository read-only, so profiles cannot go into `site/agent/` on the server.
+`CREW_PROFILES_DIR` (default `data/public/agent`) is served by the static site container as `leeway.icu/agent/*.json`
+and `leeway.icu/agent/badge/*.svg` (`deploy/leeway-web/Caddyfile`, docs/OPS-DEPLOY.md step C6b); the page itself is in
+git. For a local preview, `CREW_PROFILES_DIR=../site/agent` writes next to the page (those files are gitignored).
 
 ## Wallet Watch in the Crew process (`lib/store.mjs` interface)
 
@@ -208,6 +322,12 @@ Token names and symbols in alert text are attacker-controlled: escape them (`esc
 - Logs never contain a Telegram id, a wallet address or the bot token (tested). The bot token comes from
   `CREW_BOT_TOKEN` only; the service refuses a token of another Leeway bot.
 - Never published: the member list, who holds what, who watches which wallet. `stats()` and `/crewstats` are counts.
+- Agent alerts: the feed id and salt (never the secret; `CREW_ALERTS_FEED_KEY` is env only and never logged), alert
+  text until Telegram accepts it (7 days at most), body hashes for 7 days. Never the member's server address, keys or
+  ledger. Logs never contain alert text or a secret (tested). Burn payment records are kept (see above).
+- Agent profiles are public by design: the names and the statement as signed, only the fields the owner chose to
+  disclose. No Telegram id or member id in the files; the statement and names stay in `crew.db` only while the
+  profile exists.
 - `site/privacy.html#crew` says the same in plain words. No backups are configured; adding one means updating the
   privacy page (how long a deleted member can survive in a backup).
 
@@ -230,6 +350,9 @@ Token names and symbols in alert text are attacker-controlled: escape them (`esc
 | `CREW_WATCH_RPC_ROBINHOOD` | `https://rpc.mainnet.chain.robinhood.com` | Wallet Watch RPC for Robinhood Chain |
 | `CREW_WATCH_CHAINS` | config `launchChains` | chains Wallet Watch polls |
 | `CREW_WATCH_BLOCKLIST` | `community/crew/watch-blocklist.json` | see WATCH.md |
+| `CREW_ALERTS_FEED_KEY` | — | agent alerts master key, at least 64 hex (`openssl rand -hex 32`); env only, never logged. Without it `/alerts` says agent alerts are off and the hook answers 404. Changing it revokes every feed |
+| `CREW_PUBLIC_URL` | `https://leeway.icu` | base of the webhook URL shown by `/alerts` and of profile links |
+| `CREW_PROFILES_DIR` | `<CREW_DATA_DIR>/public/agent` | where approved profiles are written: `<name>.json` and `badge/<name>.svg`, served as `leeway.icu/agent/` |
 
 Local run: `cd community && CREW_ALLOW_LOCALHOST=1 node crew/server.mjs` (API only), then
 `curl http://127.0.0.1:8791/api/crew/health`.
@@ -252,3 +375,8 @@ filter all come before `main` moves. Only on the owner's go, after the hands-on 
 - [ ] Publish the bot handle in the GitHub README and the pinned channel post (the site already shows it).
 - [ ] Confirm or extend the exclusions (`community/supply/excluded.json`, `config.json` `excludedAddresses`).
 - [ ] Later: a backup policy (and the matching privacy text), and whether to show live crew counts on the metrics page.
+- [ ] Agent alerts: `CREW_ALERTS_FEED_KEY` in `crew.env` (generate once, keep it, back it up), and the go to switch the
+      hosted relay on inside the crew service (the standalone Radar bot is not deployed as a hosted service).
+- [ ] Agent profiles: `CREW_OWNER_ID` (only the owner can approve), the `leeway-crew-public` mount and the
+      leeway-web Caddy block (docs/OPS-DEPLOY.md C6b), and a look at `profile-denylist.json`.
+- [ ] Prices for the non-member burn-to-pay plans (`community/radar-bot/plans.json`), when wanted.

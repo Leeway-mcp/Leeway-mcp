@@ -67,13 +67,31 @@ export function makeChain({ deployBlock = 100, head = 40_000, t0 = Math.floor(Da
   return c;
 }
 
-/** Fake Telegram Bot API: records sendMessage bodies; getMe answers @LeewayProBot. */
+/**
+ * Fake Telegram Bot API: records sendMessage bodies; getMe answers @LeewayProBot. Documents: put text in
+ * tg.files (file_id -> content) and getFile plus the file download answer for it. tg.fail: 'network' (throws),
+ * 'blocked' (403 on sendMessage), 'down' (502 on sendMessage); tg.blockedChats: chats that answer 403.
+ */
 export function makeTelegramFake() {
-  const tg = { sent: [], urls: [], updates: [], fail: null };
-  tg.fetch = async (url, init) => {
+  const tg = { sent: [], urls: [], updates: [], fail: null, files: new Map(), blockedChats: new Set(), downloads: 0 };
+  tg.fetch = async (url, init = {}) => {
     tg.urls.push(url);
+    const file = /\/file\/bot[^/]+\/documents\/([^/?#]+)$/.exec(url);
+    if (file) {
+      tg.downloads++;
+      const c = tg.files.get(file[1]);
+      if (c == null) return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+      const b = Buffer.from(c);
+      return { ok: true, status: 200, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.length) };
+    }
     const method = url.split('/').pop(); const body = JSON.parse(init.body);
     if (tg.fail === 'network') throw new TypeError('fetch failed');
+    if (method === 'sendMessage' && (tg.fail === 'blocked' || tg.blockedChats.has(String(body.chat_id)))) return { status: 403, json: async () => ({ ok: false, description: 'Forbidden: bot was blocked by the user' }) };
+    if (method === 'sendMessage' && tg.fail === 'down') return { status: 502, json: async () => ({ ok: false, description: 'Bad Gateway' }) };
+    if (method === 'getFile') {
+      const c = tg.files.get(body.file_id);
+      return { status: 200, json: async () => (c == null ? { ok: false, description: 'Bad Request: invalid file_id' } : { ok: true, result: { file_id: body.file_id, file_path: `documents/${body.file_id}`, file_size: Buffer.byteLength(c) } }) };
+    }
     if (method === 'sendMessage') tg.sent.push(body);
     const result = method === 'getMe' ? { id: 1, is_bot: true, username: 'LeewayProBot' } : method === 'getUpdates' ? tg.updates.splice(0) : { message_id: tg.sent.length };
     return { status: 200, json: async () => ({ ok: true, result }) };

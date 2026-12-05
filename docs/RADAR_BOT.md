@@ -1,5 +1,12 @@
 # Leeway Radar bot (hosted, paid by burning $LEEWAY)
 
+> **Moved into Crew Pass (M4).** The hosted relay now runs inside the Crew Pass service on the official bot
+> [@LeewayProBot](telegram/BOT.md) as `/alerts` (`community/crew/lib/alerts.mjs`, `community/crew/README.md`):
+> **crew members get it included**, and everyone else keeps the burn-to-pay path described below, as `/alerts plans`,
+> `/alerts pay` and `/alerts verify <tx>` (same plans file, same payment codes and checks, same webhook format, limits
+> and privacy rules). The webhook URL is `https://leeway.icu/api/crew/hook/<feed id>`. This standalone bot
+> (`community/radar-bot`) is not deployed as a hosted service; it stays MIT so anyone can run their own relay for free.
+
 **Status: coming soon.** The code is here and tested. Prices are not set, so the bot accepts no payment and says
 "launching soon". Do not burn anything for it until the prices in `community/radar-bot/plans.json` are set and announced
 on leeway.icu and @leewaymcp.

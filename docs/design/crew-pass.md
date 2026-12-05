@@ -1,6 +1,6 @@
 # Leeway Crew Pass: design
 
-Status: design proposal for owner review, 4 December 2026. Not built yet.
+Status: design approved by the owner on 4 December 2026 (section 14). M1 to M5 are built on `release/crew` branches and are in review; nothing is deployed yet (section 13).
 
 ## 1. The idea in one line
 
@@ -103,6 +103,8 @@ Telegram alerts when something risky happens to a watched wallet.
 
 Already built as the Radar bot (`community/radar-bot`). For crew members the hosted relay is included: their own Leeway server sends signed Spend radar alerts and the daily digest to the bot, the bot forwards them to Telegram and deletes the text. The bot holds no keys and no ledger. The burn-to-pay path built earlier stays available for people who are not crew.
 
+**Built in M4** (`community/crew/lib/alerts.mjs`, `lib/alerts-billing.mjs`; details in `community/crew/README.md`): the relay runs inside the crew service on @LeewayProBot. `/alerts` creates a feed (random id and salt; the webhook secret is derived from `CREW_ALERTS_FEED_KEY` exactly as the Radar bot derives it, never stored) and shows the two env lines for the member's leeway-mcp server (`LEEWAY_APPROVAL_WEBHOOK`, `LEEWAY_APPROVAL_WEBHOOK_SECRET`); `/alerts new` replaces it, `/alerts revoke` deletes it. The webhook `leeway.icu/api/crew/hook/<id>` accepts `radar_alert`, `radar_digest` and `approval_requested` with the Radar bot's signature, body checks, freshness windows, replay refusal and rate limits (shared code), delivers to the member's chat and deletes the text on delivery (7 days at most). A paused pass stops delivery (402, one notice a day) unless a burn-paid period runs; non-members use `/alerts plans`, `/alerts pay` and `/alerts verify` (prices still null: launching soon). The standalone Radar bot stays as the free self-hosted relay.
+
 ### 7.3 "Guarded by Leeway" agent profiles
 
 A public page per agent at `leeway.icu/agent/<name>`, built on Leeway Verified:
@@ -111,6 +113,8 @@ A public page per agent at `leeway.icu/agent/<name>`, built on Leeway Verified:
 - The page shows the agent's limits, who approves spends, the on-chain limit if any, the statement's expiry, and verifies the signature in the visitor's browser.
 - A badge snippet for READMEs: "Guarded by Leeway · verified".
 - Expired statements show as expired, never as valid. Names are moderated (no impersonation of brands or people). Crew-only, to keep spam out.
+
+**Built in M5** (`community/crew/lib/profiles.mjs`, `site/agent/`; details in `community/crew/README.md`): `/profile new <name> <Display Name>` takes the statement pasted or as a .json document and checks it with verified-core (format, Ed25519 signature, consistency, expiry; the issuer key fingerprint is shown). Slug and display name pass a format check and a denylist (`profile-denylist.json`: brands, projects, people, impersonation words, reserved paths, with digit-swap spellings), then the owner approves or rejects with owner-only bot commands (`/queue`, `/approve`, `/reject`, `/takedown`). On approval the service writes `<name>.json` and `badge/<name>.svg` to the directory served as `leeway.icu/agent/` (the container mounts the repository read-only, so the files live in a data directory served by the static site, not in git). `site/agent/index.html` verifies the statement in the visitor's browser with `site/js/verified-core.js`, pinned to the approved key; expired shows EXPIRED, tampered shows INVALID; strict CSP, no external scripts, everything shown as text. Badge colours: verified green, expired grey, invalid red, refreshed hourly. At most 3 profiles per member, `/profile update` for renewals (live at once only when no free text changed), `/profile delete` and `/delete` remove page, badge and record at once.
 
 ### 7.4 Early access
 
@@ -127,6 +131,7 @@ community/crew/
   lib/holding.mjs   72-hour minimum balance from Transfer logs (reuses rewards indexer)
   lib/watch.mjs     per-chain log pollers, alert rules, dedup
   lib/profiles.mjs  Verified statement intake, moderation queue, static page output
+  lib/alerts.mjs    the hosted agent alerts relay (M4); lib/alerts-billing.mjs the non-member burn-to-pay path
   bot.mjs           Telegram commands: /crew /status /watch /unwatch /alerts /profile /privacy /delete
   test/             offline tests: fake Telegram, fake RPC, fixture logs
 ```
@@ -171,15 +176,15 @@ Linking a wallet to a Telegram account is sensitive: it connects an identity to 
 
 ## 13. Roadmap
 
-Every milestone follows the same team process: build on its own branch with tests first, then a hands-on review by someone who did not build it, then a red-team pass for anything that touches wallets or signatures, then deploy only on the owner's go. Statuses: 🔨 building, ⏭ next, 🧭 planned.
+Every milestone follows the same team process: build on its own branch with tests first, then a hands-on review by someone who did not build it, then a red-team pass for anything that touches wallets or signatures, then deploy only on the owner's go. Statuses: ✅ built (tests green, waiting for review, red team and the owner's go), 🔨 building, ⏭ next, 🧭 planned. Nothing is deployed yet.
 
 | Milestone | What ships | Status |
 |---|---|---|
-| **M1 · Crew core** | `community/crew` service: join codes, SIWE wallet linking (EOA + ERC-1271), the 72-hour minimum-balance check from Transfer logs, grace period, pass status, `/crew` `/status` `/delete` in the bot, the `leeway.icu/crew` landing and join pages, privacy section | 🔨 |
-| **M2 · Wallet Watch** | per-chain log pollers for Base and Robinhood Chain, alert rules (approvals, Permit2, flagged spenders, large outflows, address poisoning, drainers), dedup and rate caps, Telegram delivery with revoke links, free tier 1 wallet, crew up to 10 | 🔨 |
-| **M3 · Launch gate** | M1 + M2 integrated, hands-on review, red team, deploy checklist, the announcement | ⏭ |
-| **M4 · Agent alerts for crew** | the Radar relay (`community/radar-bot`) included for crew members; burn-to-pay stays for non-members | 🧭 after M3 |
-| **M5 · "Guarded by Leeway" profiles** | profile pages from Leeway Verified statements, browser verification, README badge, moderation queue | 🧭 after the 0.9 release (Verified ships in 0.9) |
+| **M1 · Crew core** | `community/crew` service: join codes, SIWE wallet linking (EOA + ERC-1271), the 72-hour minimum-balance check from Transfer logs, grace period, pass status, `/crew` `/status` `/delete` in the bot, the `leeway.icu/crew` landing and join pages, privacy section | ✅ built (`release/crew`) |
+| **M2 · Wallet Watch** | per-chain log pollers for Base and Robinhood Chain, alert rules (approvals, Permit2, flagged spenders, large outflows, address poisoning, drainers), dedup and rate caps, Telegram delivery with revoke links, free tier 1 wallet, crew up to 10 | ✅ built (`release/crew`) |
+| **M3 · Launch gate** | M1 + M2 integrated, hands-on review, red team, deploy checklist, the announcement | 🔨 integrated; hands-on review and red team running |
+| **M4 · Agent alerts for crew** | the Radar relay moved into the crew service on @LeewayProBot: `/alerts` feeds with derived secrets, the signed webhook with the Radar bot's checks and limits, delivery with the text deleted, pass gating with a notice; burn-to-pay stays for non-members (`/alerts plans`, `pay`, `verify`) | ✅ built (`feat/crew-m45`), review and red team next |
+| **M5 · "Guarded by Leeway" profiles** | `/profile` with Leeway Verified statements (verified-core), denylist plus owner moderation (`/queue`, `/approve`, `/reject`, `/takedown`), profile JSON and a status-coloured badge, the CSP-strict page that verifies in the browser (expired shows expired), up to 3 per member, `/profile delete` | ✅ built (`feat/crew-m45`, verified-core from release/0.9.1), review and red team next |
 | **M6 · More chains** | Ethereum, Arbitrum, Optimism, Polygon for Watch, crew first | 🧭 |
 | **M7 · Early-access previews** | hosted previews (for example a Firewall sandbox) opened to the crew first | 🧭 |
 
