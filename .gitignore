@@ -34,3 +34,6 @@ docs/twitter/creatives/**/frames/
 docs/twitter/creatives/**/cap/
 docs/twitter/creatives/**/node_modules/
 server/LICENSE
+
+# crew pass data (Telegram ids, linked and watched wallets, Watch state): private, never commit
+community/crew/data/
