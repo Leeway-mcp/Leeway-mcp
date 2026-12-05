@@ -19,6 +19,7 @@ import { activeTools, onchainLimitsOn } from './profiles.js';
 import { spendReport, radarAlerts, snapshotFor } from './radar.js';
 import { getAgent } from './agents.js';
 import { currentStatement } from './verified.js';
+import { x402IndexFacts } from './x402index.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -226,13 +227,15 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
       parties: z.array(Address).max(16).optional().describe('Other addresses that receive value (pay-to, token recipients, spenders)'),
     },
     annotations: { readOnlyHint: true },
-  }, safe(({ action, value_usd, chain, counterparty, url, asset, contract, method, slippage_bps, parties = [] }) => {
+  }, safe(async ({ action, value_usd, chain, counterparty, url, asset, contract, method, slippage_bps, parties = [] }) => {
     let sel;
     if (method != null) { sel = methodSelector(method); if (!sel) throw new Error(`method "${method}" is not a 4-byte selector or a function signature`); }
     let who = counterparty ?? (action === 'swap' ? 'kyberswap' : '');
     if (url) { if (action !== 'x402') throw new Error('url is for action x402 only'); who = normCounterparty(new URL(url).host); }
     const addr = /^0x[0-9a-fA-F]{40}$/.test(String(who));
-    const act = { type: action, chain, assets: typeof asset === 'string' ? [asset] : asset, contract, method: sel, slippageBps: slippage_bps };
+    // x402 Trust Index (LEEWAY_X402_INDEX): the facts for this URL (and the first party as the pay-to, on chain base)
+    const ix = action === 'x402' && url ? await x402IndexFacts({ url, payTo: parties[0] ?? null, network: chain === 'base' ? 'base' : chain ?? null }) : null;
+    const act = { type: action, chain, assets: typeof asset === 'string' ? [asset] : asset, contract, method: sel, slippageBps: slippage_bps, ...(ix && { x402Index: ix.policy }) };
     const args = { valueUsd: value_usd, ...(addr ? { recipient: who } : { merchant: who }), parties, action: act, ...(action === 'x402' && { x402: true }), trace: true };
     const full = ctx.evaluate(args);
     const env = ctx.evaluate({ ...args, policyDoc: null });
@@ -245,13 +248,14 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
         ? { file: pf.file, version: pf.doc.version, ...(pf.doc.description && { description: pf.doc.description }), sha256: pf.doc.sha256, rules: pf.doc.rules.length, matched: info?.matched ?? [], tightened: env.decision !== full.decision }
         : { file: null, note: 'no policy file (LEEWAY_POLICY_FILE is unset): only the environment limits apply' },
       rule_trace: info?.trace ?? [],
+      ...(ix && { x402_index: ix.display }),
       note: 'Dry run: reputation is not checked and nothing is simulated, signed or recorded; for x402, budget sessions are not considered (x402_quote shows whether one covers a price). Execution runs the same policy on the simulated action.',
     };
   }));
 
   server.registerTool('x402_quote', {
     title: 'Quote an x402 paywalled resource',
-    description: 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.',
+    description: 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Trust Index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.',
     inputSchema: { url: z.string().url() },
     annotations: READ,
   }, safe(({ url }) => quoteX402(ctx, { url })));

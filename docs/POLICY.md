@@ -97,6 +97,7 @@ string is a one-entry list. Empty lists are refused (they would never match).
 | `slippage_bps` | Swap slippage in basis points, `min` and / or `max` | `{ "min": 101 }` |
 | `utc_hours` | UTC hour of the action, `from` (inclusive, 0-23) to `to` (exclusive, 1-24); wraps past midnight | `{ "from": 22, "to": 7 }` |
 | `days` | UTC weekday | `["sat", "sun"]` |
+| `x402_index` | x402 payments only: facts about the paid endpoint and its pay-to from the x402 Trust Index (`LEEWAY_X402_INDEX`), an object of facts that must all match ([below](#x402-trust-index-facts-x402_index)) | `{ "uptime_7d": { "max": 0.89 } }` |
 
 A condition on something the action does not have (slippage on a transfer, a contract on an x402 payment) does not
 match.
@@ -111,6 +112,58 @@ should not hit chain or time rules; `policy replay` keeps matching ledger entrie
 context) strictly. Execution always fills in everything it knows: `send_transaction` and `revoke_allowance` from the simulation,
 swaps from the quote (type, chain, both tokens, slippage, router), x402 payments from the payment option (chain,
 USDC).
+
+### x402 Trust Index facts (`x402_index`)
+
+`LEEWAY_X402_INDEX` (environment only, off by default) points at an x402 Trust Index: an https URL such as
+`https://leeway.icu/x402-index/index.json`, or a file path (read with the same checks as `config.env`, at most
+16 MB). The index is an open dataset of facts about public x402 endpoints, rebuilt by
+[`community/x402-index/`](../community/x402-index/README.md) from public discovery lists, unpaid probes and public chain
+data. It holds no ratings. When it is set, `x402_quote`, `x402_pay` and `policy_explain` (action `x402` with a
+`url`) show `x402_index` for the URL and for the pay-to the live 402 advertised, the owner sees one line of facts in
+the approval request, and a rule can test them:
+
+| Fact | Type | Meaning |
+|---|---|---|
+| `listed` | `true` / `false` | The index has probed this endpoint (exact URL, or the same path without the query) |
+| `uptime_7d` | range, 0-1 | Share of the index's probes in the last 7 days that got an HTTP answer below 500 |
+| `returned_402_7d` | range, 0-1 | Share of those probes that answered 402 |
+| `price_changes_30d` | range, whole number | Changes of the advertised options (scheme, network, asset, amount) between consecutive probes, last 30 days |
+| `flags` | list of flag ids, or `"any"` | Prompt-injection-like text found in the listing or 402 description fields (`ignore-instructions`, `role-override`, `chat-markup`, `conceal-from-user`, `bypass-controls`, `secret-request`, `tool-directive`, `hidden-characters`); matches when the endpoint has any listed flag |
+| `pay_to_matches` | `true` / `false` | The pay-to of this 402 is one the index saw this endpoint advertise |
+| `age_days` | range | Base only: days since the pay-to was first seen. A lower bound when it already held USDC or had a nonce at a checkpoint (30, 7 or 1 day back), exact when its first USDC transfer is in the last 24 hours |
+| `payers_24h` | range, whole number | Base only: distinct senders of USDC to the pay-to in the last 24 hours |
+
+Ranges take `min` and / or `max`, both inclusive, so "uptime below 90%" is `{ "max": 0.89 }`.
+
+```json
+{ "name": "flaky-endpoint", "when": { "action": "x402", "x402_index": { "uptime_7d": { "max": 0.89 } } }, "effect": "needs_approval" },
+{ "name": "new-pay-to", "when": { "action": "x402", "chain": "base", "x402_index": { "age_days": { "max": 7 } } }, "effect": "needs_approval" },
+{ "name": "unlisted", "when": { "action": "x402", "x402_index": { "listed": false } }, "effect": "needs_approval" },
+{ "name": "injection-text", "when": { "action": "x402", "x402_index": { "listed": true, "flags": ["ignore-instructions", "secret-request"] } }, "effect": "needs_approval" }
+```
+
+**Unknown facts fail closed, so the index can only add restrictions.** A fact the index does not have is unknown:
+the index is unset, unreachable, malformed, older than 8 days (stale: its facts are shown, but the policy sees them as
+unknown), the endpoint is not listed (every endpoint fact but `listed`), the pay-to is not on Base or not in the index
+(`age_days`, `payers_24h`). A `deny` or `needs_approval` rule that tests an unknown fact matches, like any unknown
+field, and `doctor` warns when such rules exist while `LEEWAY_X402_INDEX` is unset. So an unavailable index can only
+ask for more approvals, never fewer, and no index content can loosen the environment policy (the policy file never
+does). Two consequences when you write rules:
+
+- A `deny` rule on an index fact refuses every x402 payment while the index is unavailable. Use `needs_approval`
+  if you would rather be asked.
+- A rule on `flags` also matches an endpoint the index never listed (its flags are unknown). Add `"listed": true`
+  to the rule to leave unlisted endpoints to a separate `listed: false` rule.
+
+An `allow` rule with a budget matches index facts strictly (an unknown fact does not match it), like every other field.
+The facts a decision saw are part of its `action` (`action.x402Index`), so the reservation, the ledger entry and
+`policy replay` use the same facts. `policy test` fixtures take them as `"x402_index": { "uptime_7d": 0.5 }` in `input`
+(a fact left out is unknown).
+
+`LEEWAY_X402_INDEX` is environment only: `config.env` cannot set or redirect it, because a forged index could keep
+`x402_index` rules from firing (an unset index makes them fail closed). A URL must be https; redirects are not
+followed; the index is cached for an hour (a failure for five minutes).
 
 ### Effects and budgets
 
@@ -182,7 +235,7 @@ other `*.json` in the directory holds one case, a list of cases or `{ "cases": [
 ```
 
 `input` takes `action`, `chain`, `counterparty`, `parties`, `value_usd` (required), `at` (ISO time, for time windows
-and daily budgets), `asset`, `contract`, `method`, `slippage_bps`. `base` is the decision the environment policy
+and daily budgets), `asset`, `contract`, `method`, `slippage_bps` and `x402_index` (the index facts, see above). `base` is the decision the environment policy
 reached (default `allow`); `history` lists earlier spends for daily budgets. `expect.rules`, when given, must equal
 the set of rules that matched (an empty list means none). Fixtures are parsed as strictly as the policy file, and an
 unknown key (a typo) is an error.

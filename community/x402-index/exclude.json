@@ -1,0 +1,5 @@
+{
+  "description": "Endpoints removed on request (corrections and takedown, README.md). A host removes every endpoint on it; a URL removes that endpoint (its key). Read by probe.mjs (never probed) and build.mjs (never published).",
+  "hosts": [],
+  "urls": []
+}

@@ -1,0 +1,69 @@
+name: x402 Trust Index
+# Rebuilds the open x402 Trust Index (https://leeway.icu/x402-index.html): runs the four steps in
+# community/x402-index/ (crawl public discovery lists, probe endpoints without paying, read Base chain facts for each
+# pay-to, build) and commits site/x402-index/index.json + index.csv back to main, only when they changed. Facts from
+# public data, no ratings. Method, limits and the sources' terms: community/x402-index/README.md.
+#
+# MANUAL ONLY until the owner enables it: there is no schedule yet (Actions > x402 Trust Index > Run workflow).
+# To run it daily, uncomment the `schedule` block below. To stop it: Actions > x402 Trust Index > "..." > Disable
+# workflow (or delete this file).
+# Politeness per run: the discovery lists are read 100 items per request, 1 s apart, at most 500 items per source; at
+# most 100 endpoints are probed (one unpaid GET each, robots.txt honoured, 2 s between requests to one host, at most 5
+# endpoints per host); at most 1500 read-only calls to the public Base RPC.
+# Every action is pinned by full commit SHA. Only this job can write, and only repository contents. The steps need no
+# npm install (Node built-ins only).
+on:
+  workflow_dispatch:
+  # schedule:
+  #   - cron: '41 5 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x402-index
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    name: Rebuild and commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # push the two index files back to main
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Pipeline tests (offline, fixtures)
+        run: node community/x402-index/test/x402-index.test.mjs
+
+      - name: Crawl public discovery lists
+        run: node community/x402-index/crawl.mjs --max-per-source 500
+
+      - name: Probe endpoints (unpaid, read-only)
+        run: node community/x402-index/probe.mjs --max 100
+
+      - name: Read Base chain facts (read-only)
+        run: node community/x402-index/chain.mjs --max-calls 1500
+
+      - name: Build the index
+        run: node community/x402-index/build.mjs
+
+      - name: Commit the index if anything changed
+        run: |
+          git add site/x402-index/index.json site/x402-index/index.csv
+          if git diff --cached --quiet; then
+            echo "No change in the index."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "x402 Trust Index: $(date -u +%F)"
+          git push origin HEAD:main

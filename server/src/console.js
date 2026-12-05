@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import * as ledger from './policy.js';
 import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
 import { describeRule } from './policyfile.js';
+import { indexSetting } from './x402index.js';
 import { listApprovals, approvalsFile } from './approvals.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { activeSigner, signerProblem } from './signers/index.js';
@@ -283,6 +284,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (d.rules.length > 5) ok('  rules', `… ${d.rules.length - 5} more: \`leeway-mcp policy check\``);
     for (const w of pf.warnings) warn('policy file', w, 'see docs/POLICY.md');
   }
+  // x402 Trust Index (LEEWAY_X402_INDEX): facts for policy-file rules, never loosens (read on use, not here)
+  const ixs = indexSetting(env);
+  if (!ixs) ok('x402 index', 'off (LEEWAY_X402_INDEX): x402_quote and x402_pay show no index facts; a policy-file rule on x402_index treats every fact as unknown (fail closed)');
+  else if (ixs.error) warn('x402 index', `LEEWAY_X402_INDEX: ${ixs.error}: every fact is unknown (fail closed)`, 'use an https URL or a file path (docs/POLICY.md)');
+  else ok('x402 index', `${ixs.kind} ${ixs.where} · facts only: policy-file rules on x402_index can only restrict; unavailable = unknown, never allow more`);
 
   // execution
   const unknown = list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => !CHAINS[c]);

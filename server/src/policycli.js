@@ -5,7 +5,7 @@
 // Read-only: nothing here signs, records, reserves or rewrites a state file.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadPolicyFile, parseStrictJson, applyRules, entryContext, describeRule, canonicalJson, normAction, methodSelector, EFFECTS, ACTIONS } from './policyfile.js';
+import { loadPolicyFile, parseStrictJson, applyRules, entryContext, describeRule, canonicalJson, normAction, methodSelector, EFFECTS, ACTIONS, X402_INDEX_KEYS } from './policyfile.js';
 import { canonCounterparty } from './config.js';
 
 const USAGE = `usage: leeway-mcp policy check [--policy <file>] [--json]
@@ -55,7 +55,7 @@ function check({ file, json, out, err }) {
 }
 
 /* ---------------- test ---------------- */
-const INPUT_KEYS = ['action', 'chain', 'counterparty', 'parties', 'value_usd', 'at', 'asset', 'contract', 'method', 'slippage_bps'];
+const INPUT_KEYS = ['action', 'chain', 'counterparty', 'parties', 'value_usd', 'at', 'asset', 'contract', 'method', 'slippage_bps', 'x402_index'];
 const CASE_KEYS = ['name', 'description', 'input', 'base', 'history', 'expect'];
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -71,7 +71,9 @@ export function fixtureInput(i, where) {
   if (i.method != null) { method = methodSelector(i.method); if (!method) throw new Error(`${where}: input.method must be a selector or a function signature`); }
   const who = i.counterparty != null ? canonCounterparty(i.counterparty) : '';
   if (who == null) throw new Error(`${where}: input.counterparty "${i.counterparty}" is not a host or 0x address`);
-  const act = normAction({ type: i.action, chain: i.chain, assets: i.asset, contract: i.contract, method, slippageBps: i.slippage_bps });
+  // x402_index: the facts the index would give ({ "uptime_7d": 0.8, "age_days": 3, "flags": [] }); a fact left out is unknown
+  if (i.x402_index != null && (!isObj(i.x402_index) || Object.keys(i.x402_index).some((k) => !X402_INDEX_KEYS.includes(k)))) throw new Error(`${where}: input.x402_index must be an object of x402 index facts (${X402_INDEX_KEYS.join(', ')})`);
+  const act = normAction({ type: i.action, chain: i.chain, assets: i.asset, contract: i.contract, method, slippageBps: i.slippage_bps, ...(i.x402_index != null && { x402Index: { status: 'ok', ...i.x402_index } }) });
   if (i.chain != null && !act.chain) throw new Error(`${where}: input.chain "${i.chain}" is not a known chain`);
   const parties = (Array.isArray(i.parties) ? i.parties : i.parties != null ? [i.parties] : []).map((p) => canonCounterparty(p)).filter(Boolean);
   return { ...act, counterparty: who, parties, valueUsd: i.value_usd, ...(at != null && { at }) };

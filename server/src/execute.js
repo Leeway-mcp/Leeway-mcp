@@ -16,6 +16,7 @@ import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
 import { record, recordEvent, reserveSpend, releaseClaim, normCounterparty, sessionHostOf, urlKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
+import { x402IndexFacts, factsLine } from './x402index.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, knownToken } from './contracts.js';
 import { coverByMandate, txFact } from './intents.js';
 import { randomBytes } from 'node:crypto';
@@ -674,6 +675,12 @@ function noOptionReason(req, version) {
 // What the policy file matches on for an x402 payment: type, chain (CAIP-2 or legacy name) and the asset (symbol and
 // pinned address), on every network x402_pay settles on
 const x402Action = (o) => ({ type: 'x402', chain: x402Chain(o.network), assets: ['usdc', lc(o.asset)] });
+// x402 Trust Index (LEEWAY_X402_INDEX, off by default): facts about the URL and the pay-to the live 402 advertised, for
+// the policy file's x402_index conditions and for display. null when off; never throws (unknown index = unknown facts)
+const indexFor = async (ctx, url, o) => {
+  try { return await (ctx.x402IndexFacts ?? x402IndexFacts)({ url, payTo: o?.payTo ?? null, network: o?.network ?? null }); } catch { return null; }
+};
+const withIndex = (action, ix) => (ix ? { ...action, x402Index: ix.policy } : action);
 /** x402_quote: request a URL and, if it answers 402, list its payment options and the policy decision. Never pays. */
 export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
   const res = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(12000) });
@@ -700,9 +707,11 @@ export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
   // reads. upto: decided and charged at the maximum, exactly like pay.
   const settle = req.accepts.find(supportedOption(version));
   const merchant = normCounterparty(new URL(url).host);
-  const decision = settle ? ctx.evaluate({ valueUsd: usdOf(settle), merchant, parties: [settle.payTo], x402: true, x402Host: sessionHostOf(url) || '', action: x402Action(settle) }) : null;
+  const ix = await indexFor(ctx, url, settle ?? req.accepts.find((a) => a && typeof a === 'object'));
+  const decision = settle ? ctx.evaluate({ valueUsd: usdOf(settle), merchant, parties: [settle.payTo], x402: true, x402Host: sessionHostOf(url) || '', action: withIndex(x402Action(settle), ix) }) : null;
   return {
     url, status: 402, paywalled: true, x402_version: req.x402Version, options,
+    ...(ix && { x402_index: ix.display }),
     ...(settle && { settles: { scheme: settle.scheme, network: settle.network, chain: x402Chain(settle.network), pay_to: settle.payTo, amount_usd: usdOf(settle), charged_usd: usdOf(settle), ...(settle.scheme === 'upto' && { note: 'upto: the merchant may settle less, but limits, sessions, grants and the ledger are charged the full maximum' }) } }),
     ...(!settle && options.length && { reason: noOptionReason(req, version) }),
     policy: decision,
@@ -767,9 +776,11 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   } catch { reputationUnavailable = true; }
   // budget sessions: only x402 passes the exact merchant host a session can match (null: no session may cover this URL)
   const x402Host = sessionHostOf(url);
-  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402: true, x402Host: x402Host || '', action: x402Action(option) });
+  const ix = await indexFor(ctx, url, option);
+  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402: true, x402Host: x402Host || '', action: withIndex(x402Action(option), ix) });
   const x402Meta = { tool: 'x402', chain, asset: 'USDC', urlKey: urlKeyOf(url), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
-  if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }) }; }
+  const indexView = ix ? { x402_index: ix.display } : {};
+  if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }
   // an approval is bound to the scheme (and, for upto, the facilitator the witness names) as well as the amount
   const params = { kind: 'x402', url, payTo: lc(option.payTo), asset: lc(option.asset), amount: atomic.toString(), network: chain, ...(upto && { scheme: 'upto', facilitator: lc(option.extra.facilitatorAddress) }) };
   // on-chain limits ("exact" only): the merchant settles an EIP-3009 authorization signed by the agent EOA, so the pull
@@ -782,7 +793,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   const f = ol && !upto ? await ol.plan({ chain, token: option.asset, amount: atomic, spender }) : null;
   if (f?.route === 'block') return olBlocked(ol, f);
   const funded = f?.route === 'permission';
-  const view = f ? { onchain: ol.view(f) } : {};
+  const view = { ...(f && { onchain: ol.view(f) }), ...indexView };
   let pol = policy;
   if (f?.route === 'approval') ({ policy: pol } = ol.fallbackPolicy(ctx, f, { policy, valueUsd: usd, merchant, parties: [option.payTo] }));
   if (ol && upto && pol.decision !== 'deny') {
@@ -792,7 +803,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, fetchImpl = fetch 
   const what = upto ? `up to $${usd} USDC (upto, charged at the maximum)` : `$${usd} USDC`;
   const g = await gate({
     kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${url}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
-    details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} USDC → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: upto ? ['upto: the merchant decides the final amount, up to this maximum'] : [], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}`, ...(f && { onchain: ol.note(f) }) },
+    details: { out: [{ amount: String(usd), symbol: 'USDC', value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} USDC → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: upto ? ['upto: the merchant decides the final amount, up to this maximum'] : [], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
     grantable: false, sessionHost: x402Host, meta: x402Meta, agent: ctx.agent,
     // an intent mandate covers x402 only for the scheme it names (exact unless the owner approved upto)
     intent: f || (ol && upto) ? null : { action: 'x402', chain, host: x402Host, asset: lc(option.asset), scheme: option.scheme, valueUsd: usd, reputationUnavailable },
