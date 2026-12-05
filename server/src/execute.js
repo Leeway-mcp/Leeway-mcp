@@ -181,10 +181,13 @@ const settleFailed = (e, g, entry) => { if (e?.broadcast === 'not_sent') release
 
 // What the owner sees in the approval message: assets out / in, allowances granted, risk.
 const side = (sim, dir) => (sim?.asset_changes || []).filter((x) => x.direction === dir).map(({ amount, symbol, value_usd }) => ({ amount, symbol, value_usd }));
+const SEV = { high: 0, medium: 1, low: 2 };
+const rank = (a) => (a?.amount === 'unlimited' || a?.type === 'all_nfts' ? 0 : a?.spender_is_contract === false ? 1 : 2);
 const simDetails = (sim, risk) => ({
   out: side(sim, 'out'), in: side(sim, 'in'),
-  approvals: (sim?.approvals || []).map((a) => (a.type === 'all_nfts' ? `all NFTs of ${a.collection} → ${a.operator}` : `${a.amount} ${a.symbol} → ${a.spender}`)),
-  warnings: (sim?.warnings || []).map((w) => w.message),
+  // riskiest first (unlimited, every NFT, a wallet spender; high-severity warnings), so no bounded view cuts them off
+  approvals: [...(sim?.approvals || [])].sort((x, y) => rank(x) - rank(y)).map((a) => (a.type === 'all_nfts' ? `all NFTs of ${a.collection} → ${a.operator}` : `${a.amount} ${a.symbol} → ${a.spender}${a.spender_is_contract === false ? ' (a wallet)' : ''}`)),
+  warnings: [...(sim?.warnings || [])].sort((x, y) => (SEV[x?.severity] ?? 3) - (SEV[y?.severity] ?? 3)).map((w) => w.message),
   risk: risk ?? sim?.verdict ?? null,
 });
 

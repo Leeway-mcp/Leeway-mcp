@@ -13,7 +13,7 @@
 import { decide, getApproval, setMeta, callbackTag, LEGACY_ID } from './approvals.js';
 import { createHash } from 'node:crypto';
 import { createGrant, createSession, normSessionMerchant, policy } from './policy.js';
-import { numEnv } from './config.js';
+import { numEnv, mcpAppsSetting } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 import { teamEnabled, approverByTelegram } from './team.js';
 import { agentLine, quorumLine, formats } from './content.js';
@@ -24,6 +24,14 @@ export const telegramEnabled = Boolean(token && chatId);
 const api = (method, body) => fetch(`https://api.telegram.org/bot${token}/${method}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(35_000),
 }).then((r) => r.json());
+// The bot's public @username, read with getMe when polling starts, only with the MCP Apps card on (LEEWAY_MCP_APPS), and
+// tried once more a minute later if that fails. Only the card (card.js) uses it: its "Open Telegram" button links to
+// https://t.me/<username> (no token, nothing that decides). Null until known.
+const BOT_USERNAME_RE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
+let botUsername = null;
+export const telegramBotUsername = () => botUsername;
+/** True when the owner chat is a private chat with the bot (a positive chat id), not a group. */
+export const telegramChatIsPrivate = () => /^\d+$/.test(String(chatId ?? '').trim());
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
 export const GRANT_HOURS = 1;
@@ -275,6 +283,11 @@ let polling = false;
 export function startTelegramPolling() {
   if (!telegramEnabled || polling) return;
   polling = true;
+  if (mcpAppsSetting().on) {
+    const getMe = (retry) => api('getMe', {}).then((r) => { const u = r?.ok ? r.result?.username : null; if (BOT_USERNAME_RE.test(String(u ?? ''))) botUsername = String(u); else throw new Error('no username'); })
+      .catch(() => { if (retry) setTimeout(() => getMe(false), 60_000).unref?.(); });
+    getMe(true);
+  }
   let offset = 0;
   const tick = async () => {
     try {

@@ -440,6 +440,25 @@ LEEWAY_SIGNER=safe-propose LEEWAY_SAFE_ADDRESS=0x... LEEWAY_SAFE_CHAIN=base LEEW
 
 One signer per server: in multi-agent mode every agent signs through it, under its own limits. Team quorum and intent mandates apply before signing; with `safe-propose` the Safe owners are the approval (a spend the policy would park is proposed, a deny never is), and an executed proposal is a spend of the agent that proposed it, dated by its `ExecutionSuccess` block. Credentials are environment only, never `config.env`, never logged. **Honest limit:** if the agent can read the provider credentials, it can call the provider without Leeway. Isolate Leeway, or mirror the limits in Privy or Turnkey policies (examples in the docs). For a Safe, the module allowance and the owners' signatures still hold. Not yet live-tested against the providers. Setup per provider, the security model and the verified API details: [docs/SIGNERS.md](docs/SIGNERS.md).
 
+## Approval cards in Claude and ChatGPT (MCP Apps, preview)
+
+_Preview, unreleased, off by default._ With `LEEWAY_MCP_APPS=on` (environment only), hosts that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) render a Leeway card next to a parked request. That covers Claude, ChatGPT, VS Code, Goose and Cursor. The card shows the action, amount, assets, counterparty, risk, policy reasons, the agent, the expiry and the quorum. It also says where you decide: an **Open Telegram** button for your owner chat, the links already in your Slack, Discord or email message, or `leeway-mcp approve <id>` in a terminal.
+
+```bash
+LEEWAY_MCP_APPS=on npx leeway-mcp          # in the MCP client config env; hosts without MCP Apps keep getting text
+```
+
+**The card cannot approve.**
+- **No approving tool.** No MCP tool approves, and the card exposes none.
+- **What the card calls.** It only reads the request on screen through `approval_status` or `intent_status`.
+- **No decision link.** It carries no decision link or token, so nothing in it lets the agent decide.
+- **Only two tools are callable from the card.** Every tool except `approval_status` and `intent_status` is `visibility: ["model"]`, so a host must refuse it from any app view.
+- **Approving stays bound to the owner.** That means the owner key, the Telegram owner chat, or the team quorum.
+- **Static, locked-down page.** The page is static HTML with a hash-pinned CSP: no network, no frames, no forms, no external scripts. Every field is rendered as text.
+- **Text unchanged.** Tool results keep the same text, and the card data rides in result `_meta`.
+
+Design, spec findings, sources and threat model: [docs/design/mcp-apps-approval-cards.md](docs/design/mcp-apps-approval-cards.md).
+
 ## Security model
 
 - **The key never reaches the model.** It lives in the server process (or `~/.leeway-mcp/agent-key.json`, mode 600). No tool returns it.

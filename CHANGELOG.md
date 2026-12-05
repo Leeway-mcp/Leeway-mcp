@@ -2,6 +2,24 @@
 
 ## Server
 
+### Unreleased
+Everything below is integrated on the branch `next/1.0` and ships in the next release; the version is bumped at release.
+
+#### Added
+- **Approval cards in MCP Apps hosts.** With `LEEWAY_MCP_APPS=on` (environment only, off by default), Claude, ChatGPT, VS Code and other hosts that support MCP Apps render `ui://leeway/approval-card` next to a parked request:
+  - The card shows the action, amount, assets, counterparty, risk, reasons, agent, expiry and quorum, and refreshes the status with `approval_status` or `intent_status`.
+  - It is linked from `send_transaction`, `execute_swap`, `x402_pay`, `revoke_allowance`, `propose_intent`, `approval_status` and `intent_status`, so firewall requests show up through `approval_status`.
+  - It cannot approve: no tool decides, the card exposes no app tools, and it carries no decision link or token.
+  - It sends the owner to the Telegram owner chat (an **Open Telegram** button to the bot, private chat only), the links already in Slack, Discord or email, or `leeway-mcp approve <id>`.
+  - Every tool except `approval_status` and `intent_status` gets `_meta.ui.visibility: ["model"]`, so a card can call only those two.
+  - Intent cards show every scope field, allowance pins and x402 schemes included. Nothing is cut silently: the riskiest allowances and high-severity warnings come first, and the card, the CLI and the decision page say "+N more". An unpriced request shows "unknown (no price)".
+  - The card data says nothing about the owner's setup (owner key, team, channels); the card names the official Telegram bot when it links to it. The bot name is read with `getMe` only with the card on.
+  - An invalid `LEEWAY_MCP_APPS` value refuses to start the server (fail closed).
+  - The page is static HTML with a hash-pinned CSP (no network, frames, forms or external scripts), and every field is rendered as text.
+  - Result text is unchanged for hosts without MCP Apps; the card data rides in result `_meta["icu.leeway/approval-card"]`.
+  - Design, spec findings and threat model: `docs/design/mcp-apps-approval-cards.md` (threat model S28).
+- Tests: `test/mcp-apps.js`, 123 checks, in `npm test`.
+
 ### 0.9.1
 Fixes for every known issue listed in 0.9.0, plus hardening from further red-team and hands-on review rounds; upgrade recommended for everyone on 0.9.0, especially if you use the Safe signers, the Firewall or Leeway Verified.
 

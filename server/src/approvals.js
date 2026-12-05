@@ -103,7 +103,13 @@ function boundedDetails(d) {
   if (!d || typeof d !== 'object') return null;
   const assets = (xs) => (Array.isArray(xs) ? xs.slice(0, 8).map((x) => ({ amount: cutText(x?.amount, 40), symbol: cutText(x?.symbol, 48), value_usd: Number.isFinite(Number(x?.value_usd)) && x?.value_usd != null ? Number(x.value_usd) : null })) : []);
   const texts = (xs, k, n) => (Array.isArray(xs) ? xs.slice(0, k).map((x) => cutText(x, n)) : []);
-  const out = { out: assets(d.out), in: assets(d.in), approvals: texts(d.approvals, 10, 160), warnings: texts(d.warnings, 3, 160), ...(d.risk != null && { risk: cutText(d.risk, 250) }), ...(d.onchain != null && { onchain: cutText(d.onchain, 300) }) };
+  // the riskiest allowances first (unlimited, every NFT, to a wallet), so a cut never hides them; warnings arrive
+  // sorted by severity (execute.js simDetails). What is cut is counted: *_total is the full number (the lines say "+N more")
+  const risky = (s) => (/unlimited|all NFTs|operator|wallet/i.test(String(s)) ? 0 : 1);
+  const approvals = Array.isArray(d.approvals) ? [...d.approvals].sort((x, y) => risky(x) - risky(y)) : [];
+  const total = (xs, k) => (Array.isArray(xs) && xs.length > k ? xs.length : null);
+  const totals = Object.fromEntries([['out_total', total(d.out, 8)], ['in_total', total(d.in, 8)], ['approvals_total', total(d.approvals, 10)], ['warnings_total', total(d.warnings, 3)]].filter(([, v]) => v != null));
+  const out = { out: assets(d.out), in: assets(d.in), approvals: texts(approvals, 10, 160), warnings: texts(d.warnings, 3, 160), ...totals, ...(d.risk != null && { risk: cutText(d.risk, 250) }), ...(d.onchain != null && { onchain: cutText(d.onchain, 300) }) };
   return out.out.length || out.in.length || out.approvals.length || out.warnings.length || out.risk || out.onchain ? out : null;
 }
 
