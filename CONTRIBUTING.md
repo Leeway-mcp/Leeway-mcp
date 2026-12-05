@@ -22,12 +22,12 @@ npm run test:boot   # offline: server boots, 21 tools, policy engine
 npm test            # full suite against live public APIs (takes a few minutes)
 ```
 
-Community tools (holder rewards, contest):
+Community tools (payout runner for contest and bug-hunt prizes, contest draw):
 
 ```bash
 cd community
 npm ci
-LEEWAY_SKIP_LIVE=1 npm test               # rewards engine + payout runner, offline
+LEEWAY_SKIP_LIVE=1 npm test               # payout runner (+ the time-weighted balance code), offline
 LEEWAY_SKIP_LIVE=1 npm run test:contest   # contest bot + draw, offline
 ```
 
@@ -45,7 +45,7 @@ Run the site locally: `npx serve site` and open the printed URL.
 | Approvals, Telegram, webhooks | `server/src/approvals.js`, `telegram.js`, `notify.js` |
 | Equity Rails | `server/src/equities.js` |
 | Browser extension | `extension/` |
-| Holder rewards, payout runner, contest | `community/` |
+| Payout runner (contest and bug-hunt prizes), contest, seasons, bounties | `community/` |
 | Landing, docs, The Agent Sea | `site/` |
 
 `server/src/onchain.js` is copied into `site/js/onchain.js` and `extension/lib/onchain.js`. After editing it, run:

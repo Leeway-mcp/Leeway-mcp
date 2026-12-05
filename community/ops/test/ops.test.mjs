@@ -498,8 +498,8 @@ let session = null; let csrf = null;
 /* ---------- leaderboard loader ---------- */
 {
   const lb = loadLeaderboard(SITE, { demo: true });
-  check('leaderboard: reads quests/bounties/rewards/contest demo files', lb.sources.every((s) => s.status === 'ok') && lb.rows.length > 5 && lb.rows[0].points >= lb.rows[1].points && lb.rows[0].sources.includes('quests'), JSON.stringify(lb.sources));
-  check('leaderboard: bounty winners and contest winners merged in', lb.rows.some((r) => r.sources.some((s) => s.startsWith('bounty'))) && lb.rows.some((r) => r.contestWins > 0) && lb.rows.some((r) => r.rewardTokens !== '0'));
+  check('leaderboard: reads quests/bounties/contest demo files (no holder rewards)', lb.sources.every((s) => s.status === 'ok') && lb.rows.length > 5 && lb.rows[0].points >= lb.rows[1].points && lb.rows[0].sources.includes('quests'), JSON.stringify(lb.sources));
+  check('leaderboard: bounty winners and contest winners merged in', lb.rows.some((r) => r.sources.some((s) => s.startsWith('bounty'))) && lb.rows.some((r) => r.contestWins > 0) && lb.rows.every((r) => r.rewardTokens === '0' || r.rewardTokens === undefined));
   const empty = loadLeaderboard(path.join(tmp, 'nosite'));
   check('leaderboard: missing files reported, no crash', empty.rows.length === 0 && empty.sources.every((s) => s.status === 'missing'));
 }

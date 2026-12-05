@@ -20,7 +20,7 @@ check('committed crew files pass the claims check', failing(checkCrew(real)).len
 const ANTI = 'Leeway never asks you to send tokens, approve tokens or sign a transaction to join. Only one sign-in message.';
 // every crew page carries the launch slots, the GoPlus wording and the full contract address (red team J, hands-on P2/P3)
 const MUST = `<p>${LAUNCH_SLOTS['launch-hero'][0]} ${LAUNCH_SLOTS['launch-watch'][0]} ${LAUNCH_SLOTS['launch-terms'][0]}.</p><p>Alerts for spenders flagged by GoPlus or on the Leeway blocklist.</p><p>Contract <a href="https://robinhoodchain.blockscout.com/token/${TOKEN_ADDRESS}"><code>${TOKEN_ADDRESS}</code></a>.</p>`;
-const page = ({ threshold = '<b data-crew="threshold">announced at launch</b>', bot = '<a data-crew="bot">announced at launch</a>', extra = '' } = {}) => `<html><body><nav><a href="rewards.html">Rewards</a></nav><main>${MUST}
+const page = ({ threshold = '<b data-crew="threshold">announced at launch</b>', bot = '<a data-crew="bot">announced at launch</a>', extra = '' } = {}) => `<html><body><nav><a href="giveaway.html">Giveaway</a></nav><main>${MUST}
 <h1>Hold $LEEWAY, join the crew.</h1><p><b>${ANTI}</b></p><p>Hold at least ${threshold} over <span data-crew="window">72 hours</span>, grace <span data-crew="grace">48 hours</span>.</p>
 <table><tr><td data-crew="free-tier">1 wallet on 1 chain</td><td><span data-crew="crew-tier">up to 10 wallets</span></td></tr></table><p>Bot: ${bot}</p>${extra}</main></body></html>`;
 const JOIN = `<html><head><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'" /></head><body><main><p><b>${ANTI}</b></p></main><script type="module" src="join.js"></script></body></html>`;
@@ -55,7 +55,7 @@ for (const w of ['earn', 'Earn more', 'yield', 'returns', 'APY', 'passive income
   r = checkCrew(files({ crewHtml: page({ extra: `<p>Hold and ${w} with the crew.</p>` }) }));
   check(`"${w}" on crew.html: fails`, has(r, /crew\.html: no "yield", "earn", "returns"/));
 }
-check('the nav outside <main> may still link to Rewards; "learn" is not "earn"', failing(checkCrew(files({ crewHtml: page({ extra: '<p>Learn more.</p>' }) }))).length === 0);
+check('the nav outside <main> is not checked for wording; "learn" is not "earn"', failing(checkCrew(files({ crewHtml: page({ extra: '<p>Learn more.</p>' }) }))).length === 0);
 r = checkCrew(files({ joinJs: "show('Linked. Expect returns soon.');" }));
 check('"returns" in a crew/join.js string: fails', has(r, /join\.js: no "yield"/));
 check('the JavaScript keyword and comments are not user text', failing(checkCrew(files({ joinJs: "// returns the code\nfunction f() { return 'Wallet linked.'; }" }))).length === 0);

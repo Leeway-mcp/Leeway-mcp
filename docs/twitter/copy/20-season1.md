@@ -1,5 +1,7 @@
 # 20 · Season 1 teaser + "Rewards follow time held"
 
+> **Superseded 2026-12-05 (owner decision): there are no holder rewards.** Section B ("Rewards follow time held") and every `leeway.icu/rewards.html` link must not be posted; that URL is now a short notice. Holding $LEEWAY will only unlock Leeway Crew Pass (access, not payouts). The season teaser (section A) still counts holding as a points source: owner to confirm before posting.
+
 Creatives:
 - `creatives/season1/leeway-season1-teaser-final.png` (3200x1800, from `season1-teaser.html`, 1600x900 CSS @2x)
 - `creatives/season1/leeway-time-held-1x1.png` (2160x2160, from `time-held.html`, 1080x1080 CSS @2x)

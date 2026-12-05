@@ -13,7 +13,7 @@ Leeway is in its 0.x phase. Only the latest release of each component gets secur
 | Leeway MCP server | [`leeway-mcp` on npm](https://www.npmjs.com/package/leeway-mcp), [`server/`](server/) | latest release (0.7.x today) |
 | Leeway Guard extension | Chrome Web Store, Firefox Add-ons, [`extension/`](extension/) | latest store version (0.3.x today) |
 | Website | [leeway.icu](https://leeway.icu), [`site/`](site/) | the live site |
-| Community payout tools | [`community/`](community/) (holder rewards, contest draw, payout runner) | `main` |
+| Community payout tools | [`community/`](community/) (contest draw, payout runner for contest and bug-hunt prizes, seasons, bounties) | `main` |
 
 Older versions get no fixes. Please upgrade first and check whether the problem is still there.
 

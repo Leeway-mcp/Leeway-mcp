@@ -1,4 +1,4 @@
-// Leeway · shared behaviour for the simple content pages (token.html, treasury.html):
+// Leeway · shared behaviour for the simple content pages (token.html, treasury.html, rewards.html):
 // the nav (scroll state, burger menu), reveal-on-scroll and copy buttons, same as the other pages.
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];

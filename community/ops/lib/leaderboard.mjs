@@ -2,9 +2,9 @@
 // (the same files the site pages fetch), so the dashboard never shows anything the site does not:
 //   site/leaderboard/latest.json   quests season (quests/season.mjs live|close): rank, wallet, points, breakdown, github
 //   site/bounties/latest.json      bounties (bounties.mjs export): paid / in-review winners and their $LEEWAY
-//   site/rewards/latest.json       holder rewards epoch (rewards/compute.mjs): holders -> amount (wei)
 //   site/contest/winners.json      giveaway winners (contest/draw.mjs): [{ rank, address }]
-// With demo: true the site's demo files are read instead (site/leaderboard/demo, site/bounties/demo, site/rewards/demo).
+// There are no holder rewards (owner decision, 5 December 2026: Crew Pass is the only holder utility).
+// With demo: true the site's demo files are read instead (site/leaderboard/demo, site/bounties/demo, site/giveaway/demo).
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -20,14 +20,14 @@ const wholeTokens = (wei) => { try { return (BigInt(wei) / E18).toString(); } ca
 
 export function sourcePaths(siteDir, demo = false) {
   return demo
-    ? { quests: path.join(siteDir, 'leaderboard/demo/latest.json'), bounties: path.join(siteDir, 'bounties/demo/latest.json'), rewards: path.join(siteDir, 'rewards/demo/latest.json'), contest: path.join(siteDir, 'rewards/demo/winners.json') }
-    : { quests: path.join(siteDir, 'leaderboard/latest.json'), bounties: path.join(siteDir, 'bounties/latest.json'), rewards: path.join(siteDir, 'rewards/latest.json'), contest: path.join(siteDir, 'contest/winners.json') };
+    ? { quests: path.join(siteDir, 'leaderboard/demo/latest.json'), bounties: path.join(siteDir, 'bounties/demo/latest.json'), contest: path.join(siteDir, 'giveaway/demo/winners.json') }
+    : { quests: path.join(siteDir, 'leaderboard/latest.json'), bounties: path.join(siteDir, 'bounties/latest.json'), contest: path.join(siteDir, 'contest/winners.json') };
 }
 
 /**
  * -> { demo, sources: [{ id, file, status, note }], rows: [{ rank, wallet, label, github, points, breakdown, sources[],
  *      bountyTokens, rewardTokens, contestWins }] }
- * Ranked by season points, then $LEEWAY from bounties, then holder rewards; users with only a contest win come last.
+ * Ranked by season points, then $LEEWAY from bounties; users with only a contest win come last.
  */
 export function loadLeaderboard(siteDir, { demo = false } = {}) {
   const files = sourcePaths(siteDir, demo);
@@ -61,17 +61,6 @@ export function loadLeaderboard(siteDir, { demo = false } = {}) {
     }
     sources.push({ id: 'bounties', file: files.bounties, status: 'ok', note: `${n} awarded${bs.data._demo ? ' · DEMO' : ''}` });
   } else sources.push({ id: 'bounties', file: files.bounties, status: bs.status === 'ok' ? 'error' : bs.status, note: bs.error || 'not published yet' });
-
-  const rs = readJson(files.rewards);
-  if (rs.status === 'ok' && rs.data?.holders && typeof rs.data.holders === 'object') {
-    let n = 0;
-    for (const [addr, h] of Object.entries(rs.data.holders)) {
-      if (!ADDR_RE.test(addr)) continue;
-      const tk = wholeTokens(h?.amount); if (tk === null) continue;
-      const u = user(addr); u.rewardTokens += BigInt(tk); u.sources.add(`holder rewards #${rs.data.id ?? '?'}`); n++;
-    }
-    sources.push({ id: 'rewards', file: files.rewards, status: 'ok', note: `epoch ${rs.data.id ?? '?'} · ${n} holders${rs.data._demo ? ' · DEMO' : ''}` });
-  } else sources.push({ id: 'rewards', file: files.rewards, status: rs.status === 'ok' ? 'error' : rs.status, note: rs.error || 'not published yet' });
 
   const cs = readJson(files.contest);
   if (cs.status === 'ok' && Array.isArray(cs.data?.winners)) {

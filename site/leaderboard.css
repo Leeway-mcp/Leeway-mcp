@@ -1,7 +1,7 @@
 /* =========================================================
    Leeway · Activity season leaderboard (leaderboard.html)
    All selectors are prefixed lb- or scoped to .lb-body.
-   Mirrors rewards.css (rw-) so both pages read as one system.
+   Mirrors giveaway.css (rw-) so both pages read as one system.
    ========================================================= */
 .lb-body { --lb-warn: #ff8a6b; --lb-ok: #7ff0b0; }
 .lb-body [id] { scroll-margin-top: 92px; }
