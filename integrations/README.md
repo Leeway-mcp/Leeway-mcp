@@ -1,6 +1,6 @@
 # Use Leeway with your framework
 
-Runnable examples that plug [Leeway MCP](../server/) into the agent frameworks people use. Each one starts the published `leeway-mcp@0.7.5` from npm (`npx -y leeway-mcp@0.7.5`) **read-only** (`LEEWAY_EXECUTION=off`), lists its tools, and runs an agent that calls `policy_check`, `simulate_tx` and `x402_quote` before it acts. Each also connects to a remote Leeway over Streamable HTTP when you set `LEEWAY_MCP_URL` and `LEEWAY_HTTP_TOKEN`.
+Runnable examples that plug [Leeway MCP](../server/) into the agent frameworks people use. Each one starts the published `leeway-mcp` from npm (`npx -y leeway-mcp@latest`) **read-only** (`LEEWAY_EXECUTION=off`), lists its tools, and runs an agent that calls `policy_check`, `simulate_tx` and `x402_quote` before it acts. Each also connects to a remote Leeway over Streamable HTTP when you set `LEEWAY_MCP_URL` and `LEEWAY_HTTP_TOKEN`.
 
 | Framework | Folder | MCP API used | Pinned |
 |---|---|---|---|

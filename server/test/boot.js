@@ -10,7 +10,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-boot-'));
 const client = new Client({ name: 'leeway-boot', version: '0.0.1' });
 await client.connect(new StdioClientTransport({
   command: process.execPath, args: ['src/index.js'],
-  env: { ...process.env, LEEWAY_LEDGER: path.join(dir, 'l.json'), LEEWAY_APPROVALS: path.join(dir, 'a.json'), LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json') },
+  env: { ...process.env, LEEWAY_CONFIG: process.env.LEEWAY_CONFIG ?? 'none', LEEWAY_LEDGER: path.join(dir, 'l.json'), LEEWAY_APPROVALS: path.join(dir, 'a.json'), LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json') },
 }));
 let failed = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!ok) failed++; };

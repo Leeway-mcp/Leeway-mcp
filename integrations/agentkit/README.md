@@ -8,7 +8,7 @@
 
 | File | What it does |
 |---|---|
-| `list-tools.mjs` | Starts `npx -y leeway-mcp@0.7.5` read-only, lists its tools and the AgentKit actions (as is / guarded / dropped). No LLM key, no CDP key, no funds. |
+| `list-tools.mjs` | Starts `npx -y leeway-mcp@latest` read-only, lists its tools and the AgentKit actions (as is / guarded / dropped). No LLM key, no CDP key, no funds. |
 | `agent.mjs` | AgentKit actions as Vercel AI SDK tools in a `generateText` loop. Without `OPENAI_API_KEY` it calls `leeway_policy_check` and then the guarded transfer directly, and you see Leeway refuse it before anything is signed. |
 | `leeway.mjs` | MCP connection, the action provider, the transfer guard and the instructions. |
 | `wallet.mjs` | A throwaway in-memory key on Base Sepolia that holds nothing. Replace it with your wallet provider. |
@@ -33,13 +33,13 @@ The core of it:
 import { AgentKit, walletActionProvider } from '@coinbase/agentkit';
 import { connectLeeway, guardActions, leewayActionProvider } from './leeway.mjs';
 
-const leeway = await connectLeeway();                     // MCP client -> npx -y leeway-mcp@0.7.5
+const leeway = await connectLeeway();                     // MCP client -> npx -y leeway-mcp@latest
 const agentKit = await AgentKit.from({ walletProvider, actionProviders: [walletActionProvider(), leewayActionProvider(leeway)] });
 const actions = guardActions(agentKit.getActions(), leeway, walletProvider);
 // give `actions` to your framework (AI SDK, LangChain, ...)
 ```
 
-**Remote server (Streamable HTTP).** `LEEWAY_MCP_URL=http://127.0.0.1:3333/mcp LEEWAY_HTTP_TOKEN=<agent token> npm run list-tools`, with Leeway started as `LEEWAY_HTTP_TOKEN=<agent token> npx -y leeway-mcp@0.7.5 http --port 3333`.
+**Remote server (Streamable HTTP).** `LEEWAY_MCP_URL=http://127.0.0.1:3333/mcp LEEWAY_HTTP_TOKEN=<agent token> npm run list-tools`, with Leeway started as `LEEWAY_HTTP_TOKEN=<agent token> npx -y leeway-mcp@latest http --port 3333`.
 
 ## Environment
 
@@ -56,7 +56,7 @@ const actions = guardActions(agentKit.getActions(), leeway, walletProvider);
 The agent cannot approve itself, and neither can this app. There are two set-ups, and they differ:
 
 - **AgentKit signs (this example).** The AgentKit wallet holds the key and signs. Leeway is a pre-flight check: `needs_approval` means *refused*, because AgentKit has no way to park the spend and wait. Nothing is recorded in Leeway's ledger and daily budgets do not move. This is real protection against the model sending what Leeway would block, but the key is still in the agent's process.
-- **Leeway signs (recommended for real money).** Give the agent Leeway's own `send_transaction` / `x402_pay` / `execute_swap` (see the other folders) instead of AgentKit's transfer actions. Then a spend that needs a human is parked: the owner gets a Telegram message with *Approve once*, *Approve + 1h grant* or *Deny* (or runs `npx leeway-mcp@0.7.5 approve <id>`), the approval is bound to the exact parameters, works once, expires after 15 minutes, and every spend lands in the hash-chained ledger. No MCP tool approves.
+- **Leeway signs (recommended for real money).** Give the agent Leeway's own `send_transaction` / `x402_pay` / `execute_swap` (see the other folders) instead of AgentKit's transfer actions. Then a spend that needs a human is parked: the owner gets a Telegram message with *Approve once*, *Approve + 1h grant* or *Deny* (or runs `npx leeway-mcp@latest approve <id>`), the approval is bound to the exact parameters, works once, expires after 15 minutes, and every spend lands in the hash-chained ledger. No MCP tool approves.
 
 ## Safety notes
 

@@ -101,4 +101,4 @@ Side effect to know about: the spend runs in the approval hook when Leeway allow
 - Python frameworks (OpenAI Agents SDK for Python, LangChain Python): MCP path only (`integrations/`).
 - Persistent parked-call store across processes: pluggable (`store`, Map-compatible), in memory by default.
 - A real model (`OPENAI_API_KEY`) was not run against the adapters; only scripted models.
-- The `integrations/` MCP examples still pin `leeway-mcp@0.7.5`.
+- The `integrations/` MCP examples run `leeway-mcp@latest` (they pinned 0.7.5 until 1.0.0).

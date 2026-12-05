@@ -296,25 +296,28 @@ export function toPdf(x, { now = Date.now() } = {}) {
   table('Totals per counterparty', x.totals.by_counterparty, 'counterparty');
   table('Totals per agent', x.totals.by_agent, 'agent');
 
-  // the entry table: two lines per entry (the long hashes on the second)
+  // the entry table: three lines per entry (counterparty and the full approved-by on the second, the long hashes on the third)
   const S = 6.4;
-  const C1 = [['time_utc', 20], ['seq', 7], ['kind', 18], ['agent', 12], ['chain', 13], ['action', 13], ['asset', 10], ['amount', 18], ['usd_value', 12], ['approved_by', 34], ['policy_rules', 30]];
+  const C1 = [['time_utc', 20], ['seq', 7], ['kind', 18], ['agent', 12], ['chain', 13], ['action', 13], ['asset', 10], ['amount', 18], ['usd_value', 12], ['policy_rules', 66]];
   const cellOf = (r, k) => (k === 'usd_value' && r[k] !== '' ? Number(r[k]).toFixed(2) : k === 'time_utc' ? String(r[k]).slice(0, 19).replace('T', ' ') : r[k]);
   const line1 = (r) => C1.map(([k, n]) => fit(cellOf(r, k), n)).join(' ');
-  const line2 = (r) => `  cp ${fit(r.counterparty, 42)}  tx ${fit(r.tx_hash, 66)}  hash ${r.entry_hash}`;
+  const line2 = (r) => `  cp ${fit(r.counterparty, 42)}  approved by ${String(r.approved_by ?? '')}`;
+  const line3 = (r) => `  tx ${fit(r.tx_hash, 66)}  hash ${r.entry_hash}`;
   const tableHead = () => {
     doc.text(M, y - 9, 'Entries', { font: 'bold', size: 11 }); y -= 16;
     doc.text(M, y - S, C1.map(([k, n]) => fit(LABELS[k], n)).join(' '), { font: 'monobold', size: S }); y -= S + 2;
-    doc.text(M, y - S, `  ${fit('counterparty', 45)}  ${fit('tx hash', 69)}  entry hash`, { font: 'monobold', size: S }); y -= S + 3;
+    doc.text(M, y - S, `  ${fit('counterparty', 45)}  approved by`, { font: 'monobold', size: S }); y -= S + 2;
+    doc.text(M, y - S, `  ${fit('tx hash', 69)}  entry hash`, { font: 'monobold', size: S }); y -= S + 3;
     doc.line(M, y + 1, W - M, y + 1);
     y -= 3;
   };
   page(); tableHead();
   if (!x.rows.length) write('(no entries in this range)', { font: 'mono', size: 8 });
   for (const r of x.rows) {
-    if (y - (2 * S + 6) < M + 20) { page(); tableHead(); }
+    if (y - (3 * S + 7.5) < M + 20) { page(); tableHead(); }
     doc.text(M, y - S, line1(r), { font: 'mono', size: S }); y -= S + 1.5;
-    doc.text(M, y - S, line2(r), { font: 'mono', size: S, gray: 0.4 }); y -= S + 4;
+    doc.text(M, y - S, line2(r), { font: 'mono', size: S }); y -= S + 1.5;
+    doc.text(M, y - S, line3(r), { font: 'mono', size: S, gray: 0.4 }); y -= S + 4;
   }
   // last: how to re-verify
   need(40);

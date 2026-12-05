@@ -1111,7 +1111,7 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl = fetch, 
     headers = { [f.headerName]: credentialHeader(cred) };
   } catch (e) {
     if (e?.broadcast === 'maybe') {
-      record({ valueUsd: usd, counterparty: merchant, memo: `mpp ${method} ${merchant} signing outcome unknown (${broadcastReason(e).slice(0, 120)}); an authorization may exist in the signer until ${validUntil}`, grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, policy: pol, meta });
+      record({ valueUsd: usd, counterparty: merchant, memo: `mpp ${method} ${merchant} signing outcome unknown (${broadcastReason(e).slice(0, 120)}); an authorization may exist in the signer until ${validUntil}`, grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, policy: pol, meta });
       return { status: 'failed', reason: broadcastReason(e), broadcast: 'unknown', protocol: 'mpp', note: `the signer did not return the payment authorization, but it may exist in the signer. Nothing was sent to the merchant; the payment is recorded against the limits until it would have expired`, ...(approvalId && { approval_used: true }) };
     }
     releaseClaim(g.claim);
@@ -1120,7 +1120,7 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl = fetch, 
   // the signed authorization leaves this process now: whatever the merchant answers, it can settle it until validUntil
   const realm = /^[A-Za-z0-9.:_-]{1,64}$/.test(f.realm) ? ` realm ${f.realm}` : '';
   let settlement = 'unknown';
-  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `mpp ${method} ${merchant}${realm} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, policy: pol, meta: { ...meta, validUntil: Number(validUntil), settlement } });
+  const spent = (note) => record({ valueUsd: usd, counterparty: merchant, memo: `mpp ${method} ${merchant}${realm} ${note}`.trim(), grant: g.grant, session: g.session, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, policy: pol, meta: { ...meta, validUntil: Number(validUntil), settlement } });
   const common = { protocol: 'mpp', method, intent: 'charge', challenge_id: f.ref, amount_usd: usd, charged_usd: usd, network: chain, pay_to: recipient, valid_until: validUntil, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...(capped && { note: `the challenge expires at ${new Date(f.expiresMs).toISOString()}; the authorization was signed for 300 s only (validBefore ${validUntil}), Leeway never widens its window` }) };
   const redirectedPaid = (why) => {
     spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`);

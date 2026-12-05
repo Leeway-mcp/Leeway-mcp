@@ -29,6 +29,9 @@ export const formats = {
   discord: { esc: discordEsc, bold: (s) => `**${discordEsc(s)}**`, code: (s) => `\`${defang(s).replace(/`/g, '')}\`` },
   // plain text (email body, webhook `text`, the decision page, which HTML-escapes it again)
   plain: { esc: (s) => defang(s), bold: (s) => defang(s), code: (s) => defang(s) },
+  // the owner's own terminal (`leeway-mcp approvals`, `approve`): no markup and nothing to defang, so a URL copied from
+  // the terminal stays intact (a chat channel keeps the defang above)
+  cli: { esc: (s) => String(s), bold: (s) => String(s), code: (s) => String(s) },
 };
 
 // the bounds of telegram.js approvalText: a request cannot make a message unbounded

@@ -719,7 +719,7 @@ export async function verifyAttestation(env, o = {}) {
       }
       const hash = sr.signed ? await o.sha256Hex(signingBytes(sp)) : null;
       if (!p.policy.statement) notes2.push('the attestation names no statement in force');
-      else if (sr.signed && (p.policy.statement.id !== sp.id || p.policy.statement.hash !== hash)) notes2.push(`the attestation names statement ${p.policy.statement.id} (${p.policy.statement.hash.slice(0, 12)}…), this is ${sp.id} (${hash.slice(0, 12)}…)`);
+      else if (sr.signed && (p.policy.statement.id !== sp.id || p.policy.statement.hash !== hash)) notes2.push(`the attestation names statement ${p.policy.statement.id} (${p.policy.statement.hash.slice(0, 12)}…), this is ${sp.id} (${hash.slice(0, 12)}…)${Number.isFinite(Date.parse(sp.issued_at)) && Date.parse(sp.issued_at) > entryAt ? `; ${sp.id} was issued at ${sp.issued_at}, after this entry (${E.at}), so it cannot be the statement in force: pass the statement the attestation names` : ''}`);
       if (isObj(sp.subject) && (sp.subject.agent_id !== p.subject.agent_id || sp.subject.mode !== p.subject.mode)) notes2.push('the statement is about another agent (or another mode)');
       if (notes2.length) add('statement', 'fail', `${notes2.join('; ')} [statement checks at ${E.at}: ${ran.join(' ')}]`);
       else {

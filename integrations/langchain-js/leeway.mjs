@@ -1,7 +1,7 @@
 // Shared helpers: Leeway MCP tools as LangChain tools via @langchain/mcp-adapters.
 import { MCPAdapter } from '@langchain/mcp-adapters';
 
-export const LEEWAY_PACKAGE = 'leeway-mcp@0.7.5';
+export const LEEWAY_PACKAGE = 'leeway-mcp@latest';
 
 // Tools that can sign or move funds: only handed to the agent when LEEWAY_EXECUTION=on.
 // Even then the server simulates, checks policy and parks the action for the owner's approval.
@@ -19,7 +19,7 @@ export function leewayEnv() {
   return env;
 }
 
-// stdio by default; Streamable HTTP when LEEWAY_MCP_URL is set (server: `npx leeway-mcp@0.7.5 http`).
+// stdio by default; Streamable HTTP when LEEWAY_MCP_URL is set (server: `npx leeway-mcp@latest http`).
 export function leewayAdapter() {
   const leeway = process.env.LEEWAY_MCP_URL
     ? { url: process.env.LEEWAY_MCP_URL, headers: { Authorization: `Bearer ${process.env.LEEWAY_HTTP_TOKEN ?? ''}` } }

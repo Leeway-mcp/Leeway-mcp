@@ -58,6 +58,9 @@ through the resolver). The routes carry no bearer token: each request is authent
 exposing them adds no shared secret; still, expose `/team` and `/decide` only, keep `/mcp` on the agents' network and
 `/dashboard` and `/approvals` (admin token) on the host.
 
+**Probes.** Every `/team` route, `GET /team/roster` included, answers `401` to an unsigned request by design. Point liveness
+checks and reverse-proxy health probes at `/health`, never at a team route.
+
 ## 2. Each owner joins, on their own machine
 
 ```bash

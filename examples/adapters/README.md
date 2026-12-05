@@ -20,3 +20,5 @@ What every example does (`leeway-demo.mjs`, the same file in each folder):
 - uses `0x000000000000000000000000000000000000dEaD` as the wallet: it holds test ETH, so the firewall's simulation on live Base Sepolia works, and nobody holds its key.
 
 The examples need network access (Base Sepolia RPC, price feeds) and Node 22 (LangChain: 20). They depend on this repository's `server/` (`"leeway-mcp": "file:../../../server"`); outside the repository, use the released `leeway-mcp` version that ships the adapters. Docs: [docs/ADAPTERS.md](../../docs/ADAPTERS.md).
+
+Install each example with `npm ci` (the lockfiles were generated with npm 11); a plain `npm install` under another npm version may rewrite them.

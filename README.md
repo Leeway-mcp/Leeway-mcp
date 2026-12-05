@@ -150,7 +150,7 @@ Refusing to run without a terminal keeps the wizard out of scripts and logs; it 
 
 ## Use with your framework
 
-Runnable examples for the **Vercel AI SDK**, **OpenAI Agents SDK** (JS and Python), **LangChain** (JS and Python) and **Coinbase AgentKit** are in [`integrations/`](integrations/). Each starts `npx -y leeway-mcp@0.7.5` read-only, lists the tools, and runs an agent that calls `policy_check`, `simulate_tx` and `x402_quote` before it acts. The agent cannot approve its own spends: the owner approves in Telegram.
+Runnable examples for the **Vercel AI SDK**, **OpenAI Agents SDK** (JS and Python), **LangChain** (JS and Python) and **Coinbase AgentKit** are in [`integrations/`](integrations/). Each starts `npx -y leeway-mcp@latest` read-only, lists the tools, and runs an agent that calls `policy_check`, `simulate_tx` and `x402_quote` before it acts. The agent cannot approve its own spends: the owner approves in Telegram.
 
 **Adapters (1.0).** `leeway-mcp/adapters/*` puts Leeway inside the framework itself, as subpath exports of this package (no framework becomes a dependency):
 
@@ -433,7 +433,7 @@ Thresholds, delivery and the pause are described in [docs/RADAR.md](docs/RADAR.m
 
 ## Leeway Firewall
 
-**The independent guardrail layer over any wallet.** `leeway-mcp proxy` is a local JSON-RPC proxy. Point any client's RPC URL at it: reads pass through to your node unchanged, and everything that moves value or signs gets the same gate as `send_transaction`. That means simulation, strict contract calls, limits, velocity, authority rules, reputation, owner approval and the hash-chained ledger. The proxy holds no key and never re-signs: it forwards a request unchanged or refuses it.
+**A guardrail layer that sits in front of any wallet, separate from it.** `leeway-mcp proxy` is a local JSON-RPC proxy. Point any client's RPC URL at it: reads pass through to your node unchanged, and everything that moves value or signs gets the same gate as `send_transaction`. That means simulation, strict contract calls, limits, velocity, authority rules, reputation, owner approval and the hash-chained ledger. The proxy holds no key and never re-signs: it forwards a request unchanged or refuses it.
 
 ```bash
 npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com     # listens on http://127.0.0.1:8545
@@ -566,7 +566,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_STRICT_CONTRACT_CALLS` | `on` | Calldata to a contract that is not on `LEEWAY_CONTRACT_ALLOWLIST` needs a human, whatever its USD value. Automatic: plain native transfers, plain ERC-20 `transfer` on curated / verified tokens, genuine revokes proven on-chain (a live allowance or operator approval being removed), the route `execute_swap` builds (raw calldata to the router is not exempt). Also accepts `true` / `1` / `yes` and `false` / `0` / `no`. `off` restores the pre-0.7.4 behaviour: **unsafe**, any $0 call then passes as a micro-payment |
 | `LEEWAY_REQUIRE_APPROVAL` | `true` | Ask for approval on every non-micro spend |
 | `LEEWAY_POLICY_FILE` | (empty) | [Policy as code](docs/POLICY.md): a `leeway.policy.json` of named rules applied last, which can only park or refuse more (never loosen). Environment only (`config.env` cannot set it); a missing or invalid file stops the server. Check it with `leeway-mcp policy check` |
-| `LEEWAY_X402_INDEX` | (empty, off) | An [x402 Trust Index](community/x402-index/README.md) (https URL or file): `x402_quote` / `x402_pay` show facts about the endpoint and its pay-to (uptime, price changes, pattern flags, pay-to age and payers; facts, not ratings), and `x402_index` rules in the policy file can test them. An unavailable or stale index means unknown facts, which fail closed; but whoever serves the index can make those rules not fire, so use a source you trust and pin `LEEWAY_X402_INDEX_PUBKEY` (signed index). Environment only ([docs](docs/POLICY.md#x402-trust-index-facts-x402_index)) |
+| `LEEWAY_X402_INDEX` | (empty, off) | An [x402 Trust Index](community/x402-index/README.md) (facts about public endpoints, not ratings or endorsements; https URL or file): `x402_quote` / `x402_pay` show facts about the endpoint and its pay-to (uptime, price changes, pattern flags, pay-to age and payers; facts, not ratings), and `x402_index` rules in the policy file can test them. An unavailable or stale index means unknown facts, which fail closed; but whoever serves the index can make those rules not fire, so use a source you trust and pin `LEEWAY_X402_INDEX_PUBKEY` (signed index). Environment only ([docs](docs/POLICY.md#x402-trust-index-facts-x402_index)) |
 | `LEEWAY_EXECUTION_CHAINS` | `base-sepolia` | Chains where the agent may sign; mainnet is opt-in |
 | `LEEWAY_EXECUTION` | `on` | `off` disables every signing tool (`false`, `0`, `no` also, since 0.7.4) |
 | `LEEWAY_AGENT_KEY` / `LEEWAY_AGENT_KEY_FILE` | `~/.leeway-mcp/agent-key.json` | Agent key, or where it is stored |

@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import * as ledger from './policy.js';
 import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
 import { describeRule } from './policyfile.js';
-import { indexSetting, indexPubkey } from './x402index.js';
+import { indexSetting, indexPubkey, loadIndex, STALE_MS } from './x402index.js';
 import { listApprovals, approvalsFile } from './approvals.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { activeSigner, signerProblem } from './signers/index.js';
@@ -311,6 +311,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else if (ixk?.key) ok('x402 index', `${ixs.kind} ${ixs.where} · ${signed} · facts for policy-file rules; an unavailable, stale or unsigned index means unknown facts`);
     else warn('x402 index', `${ixs.kind} ${ixs.where} · ${signed}: whoever serves this index can make your x402_index rules not fire`, 'point it only at a source you trust, and pin LEEWAY_X402_INDEX_PUBKEY so only a file the key holder signed counts');
     if (ixs.kind === 'file') { try { for (const w of readConfigFile(ixs.where, { what: 'x402 index', maxBytes: 16 * 1024 * 1024 }).warnings) warn('x402 index', w.replace('an untrusted file can only tighten settings', 'whoever can edit it decides what your x402_index rules see'), 'keep the index file inside your profile, writable only by you'); } catch { /* reported on use */ } }
+    // the index itself, read as x402_quote reads it: a stale or unsigned index means every fact is unknown (fail closed)
+    const li = await loadIndex({ env }).catch((e) => ({ status: 'unavailable', error: String(e?.message ?? e).slice(0, 120) }));
+    const sigName = ixs.kind === 'file' ? `${path.basename(ixs.where)}.sig` : `${ixs.where}.sig`;
+    const ageDays = li.status === 'ok' ? Math.floor((Date.now() - Date.parse(li.generated_at)) / 86_400_000) : 0;
+    if (li.status === 'ok' && Date.now() - Date.parse(li.generated_at) > STALE_MS) warn('x402 index', `stale: generated_at ${li.generated_at} (${ageDays} days ago, limit ${STALE_MS / 86_400_000}): every fact is unknown`, 'rebuild or refresh the index (community/x402-index) and sign it again if a key is pinned');
+    else if (li.status === 'unverified' && /^no signature/.test(li.error ?? '')) warn('x402 index', `signature required (LEEWAY_X402_INDEX_PUBKEY) but ${sigName} is missing: every fact is unknown`, 'sign the index with community/x402-index/sign.mjs and publish the .sig next to it');
+    else if (li.status !== 'ok') warn('x402 index', `${li.status}: ${li.error ?? 'cannot be read'}: every fact is unknown`, 'fix the source, or unset LEEWAY_X402_INDEX if no policy rule uses x402_index');
+    else ok('x402 index', `read: ${li.count} endpoints, generated_at ${li.generated_at} (${ageDays} days ago)${li.signed ? ', signature verified' : ''}`);
   }
   for (const r of activePolicyFile().doc?.rules ?? []) if (r.when?.x402_index && r.effect === 'allow') warn('policy file', `rule "${r.name}": an allow rule on x402_index changes nothing`, 'use needs_approval or deny for rules on index facts');
 
@@ -413,7 +421,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else {
     const head = typeof ledger.ledgerHead === 'function' ? ledger.ledgerHead() : null;
     const legacy = head?.seq === 0 ? [head.legacyGrants && `${head.legacyGrants} grant(s)`, head.legacyApprovals && `${head.legacyApprovals} approved request(s)`].filter(Boolean) : [];
-    if (head?.seq === 0) ok('ledger head', `first 0.7.5 start recorded on an empty ledger (${head.at?.slice(0, 16).replace('T', ' ')} UTC)${legacy.length ? ` · ${legacy.join(' and ')} from before 0.7.5 carry no ledger entry and stay usable until they expire` : ''}`);
+    if (head?.seq === 0) ok('ledger head', `head marker created on first start (empty ledger) (${head.at?.slice(0, 16).replace('T', ' ')} UTC)${legacy.length ? ` · ${legacy.join(' and ')} from before 0.7.5 carry no ledger entry and stay usable until they expire` : ''}`);
     else if (head) ok('ledger head', `entry ${head.seq} · matches the ledger${head.acknowledged ? ' · reset by `ledger acknowledge-rewind`' : ''}`);
   }
   // the end of a session is recorded twice (sessions.json endedAt, ledger session_ended): they must agree

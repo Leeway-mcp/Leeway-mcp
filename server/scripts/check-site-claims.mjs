@@ -8,6 +8,8 @@
 //      community/bounties/program.json and CHANGELOG.md; placeholders carry no numbers (offline, break-leeway-claims.mjs).
 //   6. treasury: site/treasury/ledger.json verifies, and no treasury number is shown until
 //      site/treasury/config.json has an address (offline check, see site-claims-treasury.mjs).
+//   7. every tool count the site states (index.html, docs.html, js/main.js) is the count of src/profiles.js, and the
+//      homepage catalog lists exactly the tools of the default `full` profile (offline check).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -15,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
+import { catalogue } from '../src/profiles.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const allowOffline = process.argv.includes('--allow-offline');
@@ -36,6 +39,33 @@ const shown = home.match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*lates
   const want = { heroBurnPct: pct, burnTotal: total, burnPct: pct, burnCount: String(snap.count), bar: pct };
   const got = { heroBurnPct: grab(/id="heroBurnPct">([^<]*)</), burnTotal: grab(/id="burnTotal">([^<]*)</), burnPct: grab(/id="burnPct">([^<]*)</), burnCount: grab(/id="burnCount">([^<]*)</), bar: grab(/class="burns__bar"[^>]*><span style="--p:([^"]*)"/) };
   for (const k of Object.keys(want)) check(`burn fallback ${k} matches token/burns.json`, got[k] === want[k], `page ${got[k]} · snapshot ${want[k]}`);
+}
+
+// Tool counts: what the site says must be what src/profiles.js registers (on-chain limits off, the default).
+{
+  const prof = catalogue({ LEEWAY_ONCHAIN_LIMITS: 'off' }).profiles;
+  const n = { readonly: prof.readonly.length, payments: prof.payments.length, full: prof.full.length };
+  const docs = pages[1][1];
+  const all = (html, re) => [...html.matchAll(re)].map((m) => m.slice(1).map(Number));
+  const expectAll = (name, found, want) => check(`${name}: ${found.length ? found.map((f) => f.join('/')).join(', ') : 'pattern not found'} (profiles.js ${want.join('/')})`, found.length > 0 && found.every((f) => f.every((v, i) => v === want[i])));
+  expectAll('index.html hero counter', all(home, /data-count="(\d+)">0<\/b><span>Live MCP tools/g), [n.full]);
+  expectAll('index.html "MCP tools in v…"', all(home, /<b>(\d+)<\/b><span>MCP tools in v/g), [n.full]);
+  expectAll('index.html readonly install notes', [...all(home, /only the (\d+) read-only tools/g), ...all(home, /profile lists (\d+) tools/g)], [n.readonly]);
+  expectAll('docs.html meta descriptions', all(docs, /(\d+) MCP tools/g), [n.full]);
+  expectAll('docs.html "All N tools: M read-only"', all(docs, /All (\d+) tools: (\d+) read-only/g), [n.full, n.readonly]);
+  expectAll('docs.html "At a glance"', all(docs, /<em>Tools<\/em><span>(\d+): (\d+) read-only/g), [n.full, n.readonly]);
+  expectAll('docs.html readonly install notes', [...all(docs, /only the (\d+) read-only tools/g), ...all(docs, /profile lists (\d+) tools/g)], [n.readonly]);
+  expectAll('docs.html "N tools appears in the tools menu"', all(docs, /with (\d+) tools appears/g), [n.full]);
+  expectAll('docs.html catalog figcaption', all(docs, /exactly the (\d+) tools documented/g), [n.full]);
+  expectAll('docs.html profiles table: readonly', all(docs, /<tr><td><code>readonly<\/code><\/td><td>(\d+)<\/td>/g), [n.readonly]);
+  expectAll('docs.html profiles table: payments', all(docs, /<tr><td><code>payments<\/code><\/td><td>(\d+)<\/td>/g), [n.payments]);
+  expectAll('docs.html profiles table: full', all(docs, /<tr><td><code>full<\/code> \(default\)<\/td><td>(\d+)<\/td>/g), [n.full]);
+  const mainJs = fs.readFileSync(path.join(root, 'site', 'js', 'main.js'), 'utf8');
+  const block = mainJs.slice(mainJs.indexOf('const TOOLS = {'), mainJs.indexOf('\n};', mainJs.indexOf('const TOOLS = {')));
+  const listed = [...block.matchAll(/^\s+\['([a-z0-9_]+)',/gm)].map((m) => m[1]);
+  const missing = prof.full.filter((t) => !listed.includes(t)), extra = listed.filter((t) => !prof.full.includes(t));
+  check(`js/main.js catalog lists exactly the ${n.full} tools of the full profile`, listed.length === n.full && !missing.length && !extra.length, `listed ${listed.length}${missing.length ? ` · missing ${missing.join(', ')}` : ''}${extra.length ? ` · extra ${extra.join(', ')}` : ''}`);
+  expectAll('js/main.js catalog comment', all(mainJs, /Exactly the (\d+) tools registered/g), [n.full]);
 }
 
 // Bug bounty page: amounts only from community/bounties/program.json, never invented.

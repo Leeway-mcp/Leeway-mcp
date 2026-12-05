@@ -1,6 +1,6 @@
 # Leeway Firewall
 
-**The independent guardrail layer over any wallet.** Leeway Firewall is a local JSON-RPC proxy. You point a wallet's or an agent framework's RPC URL at it, and every request that moves value or signs runs through Leeway's policy engine before it reaches the real node. viem and ethers agents, Coinbase AgentKit wallets that broadcast through an RPC URL, a MetaMask custom network and server wallets with an RPC endpoint all work the same way. None of them has to be Leeway's own wallet.
+**A guardrail layer that sits in front of any wallet, separate from it.** Leeway Firewall is a local JSON-RPC proxy. You point a wallet's or an agent framework's RPC URL at it, and every request that moves value or signs runs through Leeway's policy engine before it reaches the real node. viem and ethers agents, Coinbase AgentKit wallets that broadcast through an RPC URL, a MetaMask custom network and server wallets with an RPC endpoint all work the same way. None of them has to be Leeway's own wallet.
 
 ```bash
 npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com

@@ -37,7 +37,7 @@ LEEWAY_MPP=preview        # in the MCP client config env only
   (threat model S38).
 - With the flag off nothing changes: `tools/list` is byte-identical to 0.9.1 (no MPP word, no new argument), `x402_pay` never signs an
   MPP credential, and `x402_quote` lists MPP challenges unpriced with `problem: "MPP is disabled (LEEWAY_MPP …)"`.
-- With the flag on the tool count stays 34. `x402_pay` gains an optional `protocol: auto | x402 | mpp` argument and `propose_intent` an
+- With the flag on the tool list keeps the same 36 tools (26 / 32 / 36); only `x402_pay` gains an optional `protocol: auto | x402 | mpp` argument and `propose_intent` an
   optional `protocols: [x402 | mpp]` field; every result row and payment result carries `protocol` (`x402` or `mpp`).
 
 ## What works (stage 1 and 2 of the design)

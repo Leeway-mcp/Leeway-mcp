@@ -38,7 +38,7 @@ Parity: feed / (reference × uiMultiplier) − 1; a Robinhood token with no usab
    FAIL parity       RHAAPL (Robinhood Chain): NO_PRICE: feed is stale: updated 240984s ago, max 86400s (heartbeat 86400s); fails closed, no price means no trade
    PASS trade_cap    $12.95 ≤ per-trade cap $100
    PASS position_cap AAPL position after trade $12.95 (held $0) vs cap $500
-   PASS leverage     RHAAPL is an unleveraged tokenized share (Robinhood; one token = uiMultiplier ? shares); leveraged products are not on the registry
+   PASS leverage     RHAAPL is an unleveraged tokenized share (Robinhood; uiMultiplier not read: no usable feed); leveraged products are not on the registry
    => deny: execute_swap returns { status: "blocked", reason: "equity guardrails" } and records policy_denied with: RHAAPL (Robinhood Chain): NO_PRICE: feed is stale: updated 240984s ago, max 86400s (heartbeat 86400s); fails closed, no price means no trade
 
 Summary: 1 buy allowed (read-only guard: no transaction built), 2 of 2 refused by Parity Guard.

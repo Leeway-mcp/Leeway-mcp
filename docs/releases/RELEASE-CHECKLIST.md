@@ -9,6 +9,30 @@ Prepared on branch `release/1.0-prep` (worktree `D:\leeway-wt-rel10`, built on `
 - [ ] Screening stays on by default (`LEEWAY_SANCTIONS` default `on`); MPP stays a preview pending a live run.
 - [ ] `CHANGELOG.md` and `docs/releases/v1.0.0.md` read correctly; `npm test`, `npm run test:boot`, the `npm pack` smoke and the community tests are green on the prep commit (they were when prepared).
 
+## Release-day flips (applied on `release/1.0-prep`; re-check with `git grep` before publishing)
+
+Every place that changes between "next release" and "released", so none is forgotten next time:
+
+| Where | What flips |
+|---|---|
+| `server/package.json`, `server/package-lock.json` | `version` (`npm version X --no-git-tag-version`) |
+| `server/server.json` | `version` and `packages[0].version` (the MCP Registry; `test/claude-plugin.js` checks them) |
+| `server/src/index.js` `VERSION`, `server/src/tools.js` `McpServer({ version })` | the version the CLI and `serverInfo` report |
+| `server/mcpb/manifest.json`, `claude-plugin/.claude-plugin/plugin.json` | `version` |
+| `server/Dockerfile` `ARG VERSION`, `deploy/docker/docker-compose.yml` (three `LEEWAY_VERSION:-` defaults) | the image tag |
+| `CHANGELOG.md` | `### Unreleased` → `### X · title (date)`; a fresh `### Unreleased` after the release |
+| `README.md` | "unreleased" / "next release" labels (plugin, team approvals, adapters, ledger export, screening, MCP Apps card), the Docker image note, the `integrations/` pin (`leeway-mcp@latest`) |
+| `docs/ADAPTERS.md`, `LEDGER_EXPORT.md`, `SCREENING.md`, `MPP.md`, `TEAM_APPROVALS.md` (line 3), `docs/ISOLATION.md` | status lines |
+| `docs/ROADMAP.md` | "in next release" → ✅ with the version; "Where we are"; "Last updated" |
+| `docs/REGISTRY.md`, `docs/distribution/README.md`, `docs/distribution/LISTINGS.md` | version and tool counts |
+| `integrations/**` (`LEEWAY_PACKAGE`, READMEs) | `leeway-mcp@latest` (no pin to an old version) |
+| `site/index.html` | badge (`<b>vX</b> … latest release`), JSON-LD `softwareVersion`, hero counter and "MCP tools in vX", readonly install notes, "What's new · vX" (preview chips only for what the code calls a preview), the shipping-log post (date), roadmap stage cards |
+| `site/docs.html` | meta descriptions, "All N tools", "At a glance", install notes, "N tools appears", the catalog figcaption, the profiles table, feature sections and their "(preview)" labels, the tool reference |
+| `site/js/main.js` | the `TOOLS` catalog (one entry per tool in `src/profiles.js`) |
+| `docs/releases/vX.md`, `docs/twitter/copy/NN-release.md` | the notes and the posts |
+
+`node server/scripts/check-site-claims.mjs` asserts the tool counts stated in `site/index.html`, `site/docs.html` and `site/js/main.js` against `server/src/profiles.js`, and the badge version against npm.
+
 ## 1. Publish to npm (owner's terminal, 2FA)
 
 ```bash

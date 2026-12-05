@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+// `npm test`: runs every suite in order and stops at the first failure, like the old `a && b && c` chain, with one
+// difference: LEEWAY_CONFIG defaults to `none`, so a developer's own ~/.leeway-mcp/config.env never changes what a
+// test sees (a suite that tests the config file sets LEEWAY_CONFIG itself). Set LEEWAY_CONFIG to keep yours.
+// Usage: node scripts/run-tests.mjs [--list] [--from <n>]   (the steps are numbered from 1 in the output)
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const STEPS = [
+  "node scripts/sync-site.mjs --check",
+  "node scripts/vendor-base-account.mjs --check",
+  "node ../extension/scripts/sync-core.mjs --check",
+  "node ../extension/test/poison.test.mjs",
+  "node ../extension/test/coverage.test.mjs",
+  "node test/smoke.js",
+  "node test/policy.js",
+  "node test/equities.js",
+  "node test/execution.js",
+  "node test/smart.js",
+  "node test/allowances.js",
+  "node test/grants.js",
+  "node test/grant-race.js",
+  "node test/x402.js",
+  "node test/sessions.js",
+  "node test/robinhood.js",
+  "node test/robinhood-stocks.js",
+  "node test/parity-guard-demo.js",
+  "node test/console.js",
+  "node test/channels.js",
+  "node test/security.js",
+  "node test/owner-key.js",
+  "node test/profiles.js",
+  "node test/config-hardening.js",
+  "node test/security-074.js",
+  "node test/security-074-ext.js",
+  "node test/ux-074.js",
+  "node test/redteam.js",
+  "node test/redteam-075.js",
+  "node test/redteam-075c.js",
+  "node test/redteam-075d.js",
+  "node test/redteam-075e.js",
+  "node test/redteam-075f.js",
+  "node test/review-075.js",
+  "node ../extension/test/simulation-errors.test.mjs",
+  "node test/simulation-errors.js",
+  "node test/break-leeway-claims.js",
+  "node test/site-claims-treasury.js",
+  "node test/onchainLimits.js",
+  "node test/onchainExec.js",
+  "node test/policy-file.js",
+  "node test/radar.js",
+  "node test/intents.js",
+  "node test/intents-layers.js",
+  "node test/multi-agent.js",
+  "node test/multi-agent-09.js",
+  "node test/firewall.js",
+  "node test/x402-v2.js",
+  "node test/x402-v2-integration.js",
+  "node test/balance-diff-09.js",
+  "node test/redteam-09g.js",
+  "node test/redteam-09i.js",
+  "node test/verified.js",
+  "node test/team-approvals.js",
+  "node test/signers.js",
+  "node test/signers-safe.js",
+  "node test/signers-09.js",
+  "node test/mcp-apps.js",
+  "node test/x402-index.js",
+  "node ../community/x402-index/test/x402-index.test.mjs",
+  "node test/ledger-export.js",
+  "node test/screening.js",
+  "node test/claude-plugin.js",
+  "node test/adapters.js",
+  "node test/team-1.0.js",
+  "node scripts/verified-vectors.mjs --check",
+  "node test/verified-10.js",
+  "node test/mpp.js"
+];
+
+const args = process.argv.slice(2);
+if (args.includes('--list')) { STEPS.forEach((s, i) => console.log(`${String(i + 1).padStart(2)}  ${s}`)); process.exit(0); }
+const from = Math.max(1, Number(args[args.indexOf('--from') + 1] || 1) || 1);
+const env = { ...process.env, LEEWAY_CONFIG: process.env.LEEWAY_CONFIG ?? 'none' };
+const started = Date.now();
+for (const [i, step] of STEPS.entries()) {
+  if (i + 1 < from) continue;
+  const [cmd, ...rest] = step.split(' ');
+  if (cmd !== 'node') { console.error(`step ${i + 1}: only node commands are run here: ${step}`); process.exit(2); }
+  console.log(`\n[${i + 1}/${STEPS.length}] ${step}`);
+  const r = spawnSync(process.execPath, rest, { cwd: serverDir, env, stdio: 'inherit' });
+  if (r.status !== 0) { console.error(`\nnpm test: step ${i + 1} failed (${step}) with ${r.status ?? r.signal}; rerun from here with: node scripts/run-tests.mjs --from ${i + 1}`); process.exit(r.status ?? 1); }
+}
+console.log(`\nnpm test: ${STEPS.length - from + 1} suite(s) passed in ${Math.round((Date.now() - started) / 1000)} s`);

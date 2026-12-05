@@ -237,7 +237,7 @@ With `LEEWAY_ONCHAIN_LIMITS=spend-permissions` (S15) the owner's funds move to t
 
 **L23. A ledger export holds counterparties and amounts (unreleased).** Whoever gets an export (or the agent, through the read-only `ledger_export` tool) learns who the agent paid, when and how much. Share exports like bank statements, narrow them with a range and `--agent`, and hide the tool with `LEEWAY_TOOLS` if the agent should not read its history; `docs/LEDGER_EXPORT.md`.
 
-**L13. No external audit yet.** The policy engine, execution gate and Guard have been reviewed internally and by independent agents, not by an external auditor. An external audit is on the roadmap (0.9).
+**L13. No external audit yet.** The policy engine, execution gate and Guard have been reviewed internally, including by the project's own red-team agent runs; not by an external auditor. An external audit is on the roadmap (0.9).
 
 ## 6. Supply chain
 

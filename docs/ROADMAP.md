@@ -1,6 +1,6 @@
 # Leeway engineering roadmap
 
-Leeway is an **independent guardrail layer for AI agents that spend money**. Every spend is simulated first, checked against limits that live in code, approved by a human where the policy says so, and written to a ledger anyone can verify. It sits on top of a wallet instead of replacing it: it signs with its own agent key, and since 0.9 it also guards spends signed by the wallet you already use, through Leeway Firewall in front of any wallet and, as a preview, through pluggable signers (Privy, Turnkey, Safe). On-chain limits through Coinbase Spend Permissions (0.8) are in the package as an opt-in.
+Leeway is **a guardrail layer for AI agents that spend money, separate from the wallet it guards**. Every spend is simulated first, checked against limits that live in code, approved by a human where the policy says so, and written to a ledger anyone can verify. It sits on top of a wallet instead of replacing it: it signs with its own agent key, and since 0.9 it also guards spends signed by the wallet you already use, through Leeway Firewall in front of any wallet and, as a preview, through pluggable signers (Privy, Turnkey, Safe). On-chain limits through Coinbase Spend Permissions (0.8) are in the package as an opt-in.
 
 Two products share one engine: **Leeway MCP** (the MCP server) and **Leeway Guard** (a browser extension that shows what a transaction or signature really does). The direction does not change: the agent gets more autonomy only when the owner gets more control and better proof.
 
@@ -259,7 +259,7 @@ The stock-token support was built in 0.7.3 and is on npm since 0.7.4. We present
 
 | Area | What |
 |---|---|
-| Scope | The policy engine, the execution gate, the approval paths (all channels and the owner key) and the 0.8 on-chain integration. So far reviewed internally and by independent agents (threat model L13) |
+| Scope | The policy engine, the execution gate, the approval paths (all channels and the owner key) and the 0.8 on-chain integration. So far reviewed internally, including by the project's own red-team agent runs; not by an external auditor (threat model L13) |
 | Output | The report published in the repository; findings and fixes listed in the changelog |
 | Bug bounty | Break Leeway, paid in $LEEWAY, is next on the [token track](#leeway-token-track); rules and scope are on [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html), amounts are announced at launch. Until then, rewards stay discretionary as described in [SECURITY.md](../SECURITY.md) |
 

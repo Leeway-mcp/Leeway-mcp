@@ -428,6 +428,26 @@ section('doctor');
   const off = [];
   await doctor({ env: { ...process.env, LEEWAY_X402_INDEX: '' }, out: (l) => off.push(String(l)) }).catch(() => {});
   check('doctor says when the index is off', off.some((l) => /x402 index/.test(l) && /off \(LEEWAY_X402_INDEX\)/.test(l)));
+  // P2-4 of the 1.0 hands-on review: doctor reads the index like x402_quote does and names a stale index and a missing signature
+  IX.clearIndexCache();
+  const staleIndex = write('doctor-stale.json', indexDoc({ generated_at: iso(10 * DAY) }));
+  const st = [];
+  await doctor({ env: { ...process.env, LEEWAY_X402_INDEX: staleIndex, LEEWAY_X402_INDEX_PUBKEY: '' }, out: (l) => st.push(String(l)) }).catch(() => {});
+  check('doctor warns on a stale index with its date, its age and the limit', st.some((l) => /x402 index/.test(l) && /stale: generated_at \S+ \(10 days ago, limit 8\): every fact is unknown/.test(l)), st.filter((l) => /x402 index/.test(l)).join(' | '));
+  IX.clearIndexCache();
+  const { generateKeyPairSync } = await import('node:crypto');
+  const noSigDir = fs.mkdtempSync(path.join(dir, 'nosig-'));
+  const unsignedIndex = path.join(noSigDir, 'index.json');
+  fs.writeFileSync(unsignedIndex, JSON.stringify(indexDoc()));
+  const pinned = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const ns = [];
+  await doctor({ env: { ...process.env, LEEWAY_X402_INDEX: unsignedIndex, LEEWAY_X402_INDEX_PUBKEY: pinned }, out: (l) => ns.push(String(l)) }).catch(() => {});
+  check('doctor warns when a key is pinned and index.json.sig is missing', ns.some((l) => /x402 index/.test(l) && /signature required \(LEEWAY_X402_INDEX_PUBKEY\) but index\.json\.sig is missing: every fact is unknown/.test(l)), ns.filter((l) => /x402 index/.test(l)).join(' | '));
+  IX.clearIndexCache();
+  const fresh = [];
+  await doctor({ env: { ...process.env, LEEWAY_X402_INDEX: write('doctor-fresh.json', indexDoc()), LEEWAY_X402_INDEX_PUBKEY: '' }, out: (l) => fresh.push(String(l)) }).catch(() => {});
+  check('doctor reports a readable fresh index with its endpoint count and age', fresh.some((l) => /x402 index/.test(l) && /read: \d+ endpoints, generated_at \S+ \(0 days ago\)/.test(l)), fresh.filter((l) => /x402 index/.test(l)).join(' | '));
+  IX.clearIndexCache();
 }
 
 fs.rmSync(dir, { recursive: true, force: true });
