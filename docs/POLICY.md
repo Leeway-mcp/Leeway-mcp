@@ -97,6 +97,7 @@ string is a one-entry list. Empty lists are refused (they would never match).
 | `slippage_bps` | Swap slippage in basis points, `min` and / or `max` | `{ "min": 101 }` |
 | `utc_hours` | UTC hour of the action, `from` (inclusive, 0-23) to `to` (exclusive, 1-24); wraps past midnight | `{ "from": 22, "to": 7 }` |
 | `days` | UTC weekday | `["sat", "sun"]` |
+| `x402_index` | x402 payments only: facts about the paid endpoint and its pay-to from an x402 Trust Index you point it at (`LEEWAY_X402_INDEX`; whoever serves it decides whether these rules fire), an object of facts that must all match ([below](#x402-trust-index-facts-x402_index)) | `{ "uptime_7d": { "max": 0.89 } }` |
 
 A condition on something the action does not have (slippage on a transfer, a contract on an x402 payment) does not
 match.
@@ -111,6 +112,77 @@ should not hit chain or time rules; `policy replay` keeps matching ledger entrie
 context) strictly. Execution always fills in everything it knows: `send_transaction` and `revoke_allowance` from the simulation,
 swaps from the quote (type, chain, both tokens, slippage, router), x402 payments from the payment option (chain,
 USDC).
+
+### x402 Trust Index facts (`x402_index`)
+
+`LEEWAY_X402_INDEX` (environment only, off by default) points at an x402 Trust Index: an https URL such as
+`https://leeway.icu/x402-index/index.json`, or a local file (read with the same checks as `config.env`, at most
+16 MB; UNC and network paths are refused). The index is an open dataset of facts about public x402 endpoints, rebuilt
+by [`community/x402-index/`](../community/x402-index/README.md) from public discovery lists, unpaid probes and public
+chain data. It holds no ratings. When it is set, `x402_quote`, `x402_pay` and `policy_explain` (action `x402` with a
+`url`) show `x402_index` for the URL and for the pay-to the live 402 advertised, the owner sees one line of facts in
+the approval request, and a rule can test them.
+
+**Whoever serves the index can make these rules not fire.** The rules below only restrict, and nothing in the index
+can take a decision below the environment policy. But the facts come from whoever serves the file: a forged or
+compromised index can report a flaky, new or flagged endpoint as clean, and then a rule on those facts does not apply.
+Point `LEEWAY_X402_INDEX` only at a source you trust, and pin `LEEWAY_X402_INDEX_PUBKEY` (below) so that only a file
+the key holder signed counts. `doctor` warns while the index is unsigned.
+
+| Fact | Type | Meaning |
+|---|---|---|
+| `listed` | `true` / `false` | The index has probed this exact endpoint (same endpoint key: scheme, host, path and query). Another URL on the same path with a different query does NOT count: it is shown as `path_match` for information, and this URL is not listed |
+| `uptime_7d` | range, 0-1 | Share of the index's probes in the last 7 days that got an HTTP answer below 500 |
+| `returned_402_7d` | range, 0-1 | Share of those probes that answered 402 |
+| `price_changes_30d` | range, whole number | Changes of the advertised options (scheme, network, asset, amount) between consecutive probes, last 30 days |
+| `flags` | list of pattern ids, or `"any"` | Text patterns found in the description fields of the 402 the endpoint itself served (never in a listing about it): `pattern-instruction-override`, `pattern-role-reassignment`, `pattern-chat-markup`, `pattern-user-concealment`, `pattern-approval-bypass`, `pattern-secret-phrase`, `pattern-tool-name`, `pattern-invisible-characters`; matches when the endpoint has any listed id. Any other id is an error |
+| `pay_to_matches` | `true` / `false` | The pay-to of this 402 is one the index saw this endpoint advertise |
+| `age_days` | range | Base only: days since the pay-to was first seen, as far as a bounded scan can tell. A lower bound when it held USDC or had a nonce at a checkpoint (30, 7 or 1 day back); otherwise days since its earliest USDC transfer received in the last 24 hours, which is not necessarily its first ever (an address emptied through signed authorizations looks new) |
+| `payers_24h` | range, whole number | Base only: distinct senders of USDC to the pay-to in the last 24 hours. Anyone can manufacture payers (wash payments): never read it alone |
+
+Ranges take `min` and / or `max`, both inclusive, so "uptime below 90%" is `{ "max": 0.89 }`.
+
+```json
+{ "name": "flaky-endpoint", "when": { "action": "x402", "x402_index": { "uptime_7d": { "max": 0.89 } } }, "effect": "needs_approval" },
+{ "name": "new-pay-to", "when": { "action": "x402", "chain": "base", "x402_index": { "age_days": { "max": 7 } } }, "effect": "needs_approval" },
+{ "name": "unlisted", "when": { "action": "x402", "x402_index": { "listed": false } }, "effect": "needs_approval" },
+{ "name": "pattern-text", "when": { "action": "x402", "x402_index": { "listed": true, "flags": ["pattern-instruction-override", "pattern-secret-phrase"] } }, "effect": "needs_approval" }
+```
+
+**A missing flag says nothing.** The patterns are few and narrow, skip text that reads as a mention (negated, quoted,
+"such as" examples), and are easy to evade with other words; an endpoint can also serve different text to the probe
+than to you. Use flags to ask for approval more often, never as evidence that an endpoint is safe.
+
+**Unknown facts fail closed.** A fact the index does not have is unknown: the index is unset, unreachable, malformed,
+unsigned while a key is pinned, older than 8 days (stale: its facts are shown, but the policy sees them as unknown),
+the endpoint is not listed under its exact key (every endpoint fact but `listed`; a key that appears twice in the index
+is ambiguous and counts as not listed), the pay-to is not on Base or not in the index (`age_days`, `payers_24h`). A
+`deny` or `needs_approval` rule that tests an unknown fact matches, like any unknown field, and `doctor` warns when
+such rules exist while `LEEWAY_X402_INDEX` is unset. So an index that cannot answer asks for more approvals, not fewer;
+an index that answers falsely is the case above. Two consequences when you write rules:
+
+- A `deny` rule on an index fact refuses every x402 payment while the index is unavailable. Use `needs_approval`
+  if you would rather be asked.
+- A rule on `flags` also matches an endpoint the index never listed (its flags are unknown). Add `"listed": true`
+  to the rule to leave unlisted endpoints to a separate `listed: false` rule.
+
+An `allow` rule with a budget cannot test `x402_index` (it would match only known facts, so an unknown index would
+silently skip its budget): `policy check` refuses it, and `doctor` warns about an `allow` rule on index facts. The facts
+a decision saw are part of its `action` (`action.x402Index`), so the reservation, the ledger entry and `policy replay`
+use the same facts. `policy test` fixtures take them as `"x402_index": { "uptime_7d": 0.5 }` in `input` (a fact left
+out is unknown).
+
+**Signed index (`LEEWAY_X402_INDEX_PUBKEY`).** Set it to a base64 SPKI Ed25519 public key (the format
+`community/x402-index/sign.mjs --keygen` prints, like `LEEWAY_OWNER_PUBKEY`). Leeway then reads `<index>.sig` next to the
+index (`index.json.sig`, a base64 Ed25519 signature over the exact bytes) and treats an index without a valid signature
+as `unverified`: every fact unknown. A set key that is not a valid Ed25519 key also makes every fact unknown; it is
+never ignored. The published index is signed on the key holder's machine after review (`sign.mjs --key <file>`); the
+key is never in CI.
+
+`LEEWAY_X402_INDEX` and `LEEWAY_X402_INDEX_PUBKEY` are environment only: `config.env` cannot set or redirect them,
+because a forged index could keep `x402_index` rules from firing (an unset index makes them fail closed). A URL must be
+https; redirects are not followed; the index is cached for an hour (a failure for five minutes); `generated_at` must
+carry a time zone and may not be more than five minutes in the future.
 
 ### Effects and budgets
 
@@ -182,7 +254,7 @@ other `*.json` in the directory holds one case, a list of cases or `{ "cases": [
 ```
 
 `input` takes `action`, `chain`, `counterparty`, `parties`, `value_usd` (required), `at` (ISO time, for time windows
-and daily budgets), `asset`, `contract`, `method`, `slippage_bps`. `base` is the decision the environment policy
+and daily budgets), `asset`, `contract`, `method`, `slippage_bps` and `x402_index` (the index facts, see above). `base` is the decision the environment policy
 reached (default `allow`); `history` lists earlier spends for daily budgets. `expect.rules`, when given, must equal
 the set of rules that matched (an empty list means none). Fixtures are parsed as strictly as the policy file, and an
 unknown key (a typo) is an error.

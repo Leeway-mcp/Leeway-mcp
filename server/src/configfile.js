@@ -12,7 +12,7 @@
 //     EQ_MARKET_HOURS_ONLY can only be turned on, EXECUTION only off; execution chains and the contract
 //     allowlist are intersected with the environment (or default), the denylist is a union, counterparty
 //     budgets take the lower value per name; a profile or merchant allowlist (narrowing by nature) fills in
-//   - LEEWAY_POLICY_FILE is environment-only (ignored here, trusted file or not): see ENV_ONLY
+//   - LEEWAY_POLICY_FILE, LEEWAY_X402_INDEX and LEEWAY_X402_INDEX_PUBKEY are environment-only (ignored here, trusted file or not): see ENV_ONLY
 //   - team approvals (team.js): the approver registry (LEEWAY_APPROVERS, LEEWAY_APPROVERS_FILE) is env-only;
 //     LEEWAY_QUORUM is tighten-only (the file's rules are added, the higher N wins per rule, so it can only raise what
 //     a request needs; a "via:key" rule is a rule of its own) and LEEWAY_QUORUM_DENY_VETO can only be turned on
@@ -87,6 +87,11 @@ export const ENV_ONLY = {
   // Leeway Verified (verified.js): where issued statements are kept. A writable file pointing it at another folder could
   // make the agent present an older (looser) statement the owner signed earlier
   LEEWAY_VERIFIED_DIR: 'the Leeway Verified statement folder is env-only: set it in the MCP client config env',
+  // x402 Trust Index (x402index.js): the policy file's x402_index conditions read what it says, so a writable file
+  // pointing it at a forged index could keep those rules from firing (an unset index makes them fail closed)
+  LEEWAY_X402_INDEX: 'the x402 index source is env-only: set it in the MCP client config env',
+  // the key that must have signed the index: a writable file could swap it for its own key
+  LEEWAY_X402_INDEX_PUBKEY: 'the x402 index signing key is a trust anchor: set it in the MCP client config env',
   // team approvals (team.js): who may approve is a trust anchor, like the agent registry
   LEEWAY_APPROVERS: 'the approver registry is env-only: a config file cannot add approvers',
   LEEWAY_APPROVERS_FILE: 'the approver registry path is env-only: a config file cannot point at another registry',
@@ -205,7 +210,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SP_CHAIN', 'LEEWAY_SP_DAYS', 'LEEWAY_SP_FALLBACK', 'LEEWAY_SP_FILE', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_PERMIT_URL',
   'LEEWAY_SP_RENEW_HOURS', 'LEEWAY_SP_RPC', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_TOKEN', 'LEEWAY_STRICT_CONTRACT_CALLS',
   'LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_TELEGRAM_SESSION_HOURS', 'LEEWAY_TELEGRAM_SESSION_USD', 'LEEWAY_TOOLS',
-  'LEEWAY_VERIFIED_DIR', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_QUORUM_DENY_VETO', 'LEEWAY_MCP_APPS',
+  'LEEWAY_VERIFIED_DIR', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_QUORUM_DENY_VETO', 'LEEWAY_MCP_APPS', 'LEEWAY_X402_INDEX', 'LEEWAY_X402_INDEX_PUBKEY',
   // approval channels and decision links (notify.js, decisions.js, outbound.js): env-only (CHANNEL_ENV_ONLY), the link lifetime only lowers
   'LEEWAY_SLACK_WEBHOOK_URL', 'LEEWAY_SLACK_BOT_TOKEN', 'LEEWAY_SLACK_CHANNEL', 'LEEWAY_SLACK_API_URL', 'LEEWAY_DISCORD_WEBHOOK_URL',
   'LEEWAY_SMTP_HOST', 'LEEWAY_SMTP_PORT', 'LEEWAY_SMTP_SECURITY', 'LEEWAY_SMTP_USER', 'LEEWAY_SMTP_PASS', 'LEEWAY_EMAIL_FROM', 'LEEWAY_EMAIL_TO',
@@ -409,7 +414,9 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
 }
 
 /** Reads the config file with the checks above. @returns {{exists, text, trusted, mode, errors, warnings}} */
-export function readConfigFile(file, { platform = process.platform, home = os.homedir(), what = 'config file' } = {}) {
+export function readConfigFile(file, { platform = process.platform, home = os.homedir(), what = 'config file', maxBytes = MAX_CONFIG_BYTES } = {}) {
+  // maxBytes: the x402 index (x402index.js) is read with these checks and a larger cap
+  const big = `${file} is larger than ${maxBytes === MAX_CONFIG_BYTES ? '64 KB' : `${Math.round(maxBytes / 1048576)} MB`}`;
   const r = { exists: false, text: null, trusted: false, mode: null, errors: [], warnings: [] };
   if (platform === 'win32') {
     let lst;
@@ -418,11 +425,11 @@ export function readConfigFile(file, { platform = process.platform, home = os.ho
     r.mode = lst.mode & 0o777;
     if (lst.isSymbolicLink()) r.errors.push(`${file} is a symlink: refusing to follow it`);
     else if (!lst.isFile()) r.errors.push(`${file} is not a regular file`);
-    else if (lst.size > MAX_CONFIG_BYTES) r.errors.push(`${file} is larger than 64 KB`);
+    else if (lst.size > maxBytes) r.errors.push(big);
     if (r.errors.length) return r;
     if (!insideProfile(file, home, platform)) r.warnings.push(`${file} is outside your user profile: other accounts may be able to edit it (an untrusted file can only tighten settings)`);
     const buf = fs.readFileSync(file);
-    if (buf.length > MAX_CONFIG_BYTES) { r.errors.push(`${file} is larger than 64 KB`); return r; }
+    if (buf.length > maxBytes) { r.errors.push(big); return r; }
     r.text = buf.toString('utf8');
     return r; // never trusted on Windows
   }
@@ -442,14 +449,14 @@ export function readConfigFile(file, { platform = process.platform, home = os.ho
     if (!st.isFile()) r.errors.push(`${file} is not a regular file`);
     else if (st.uid !== me && st.uid !== 0) r.errors.push(`${file} is owned by another user (uid ${st.uid})`);
     else if (st.mode & 0o022) r.errors.push(`${file} is writable by other users (mode ${r.mode.toString(8)}): run chmod 600 ${file}`);
-    else if (st.size > MAX_CONFIG_BYTES) r.errors.push(`${file} is larger than 64 KB`);
+    else if (st.size > maxBytes) r.errors.push(big);
     if (r.errors.length) return r;
     const dir = path.dirname(path.resolve(file));
     if (fs.statSync(dir).mode & 0o022) { r.errors.push(`${dir}: the directory holding the ${what} is writable by other users: run chmod 700 on it`); return r; }
     r.trusted = st.uid === 0 && me !== 0 && parentsTrusted(dir);
-    const buf = Buffer.alloc(Math.min(st.size, MAX_CONFIG_BYTES) + 1);
+    const buf = Buffer.alloc(Math.min(st.size, maxBytes) + 1);
     const n = fs.readSync(fd, buf, 0, buf.length, 0);
-    if (n > MAX_CONFIG_BYTES) { r.errors.push(`${file} is larger than 64 KB`); return r; }
+    if (n > maxBytes) { r.errors.push(big); return r; }
     r.text = buf.subarray(0, n).toString('utf8');
     return r;
   } finally { fs.closeSync(fd); }

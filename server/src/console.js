@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import * as ledger from './policy.js';
 import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
 import { describeRule } from './policyfile.js';
+import { indexSetting, indexPubkey } from './x402index.js';
 import { listApprovals, approvalsFile } from './approvals.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { activeSigner, signerProblem } from './signers/index.js';
@@ -16,7 +17,7 @@ import { CHAINS, CHAIN_NAMES, rpc } from './data.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint } from './owner.js';
 import { configErrors } from './config.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
-import { loaded as configLoaded } from './configfile.js';
+import { loaded as configLoaded, readConfigFile } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource } from './agents.js';
@@ -283,6 +284,20 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (d.rules.length > 5) ok('  rules', `… ${d.rules.length - 5} more: \`leeway-mcp policy check\``);
     for (const w of pf.warnings) warn('policy file', w, 'see docs/POLICY.md');
   }
+  // x402 Trust Index (LEEWAY_X402_INDEX): facts for policy-file rules (read on use, not here). Whoever serves it decides
+  // whether those rules fire, so doctor names the source, the pinned key and a file other accounts may edit
+  const ixs = indexSetting(env);
+  const ixk = indexPubkey(env);
+  if (!ixs) ok('x402 index', 'off (LEEWAY_X402_INDEX): x402_quote and x402_pay show no index facts; a policy-file rule on x402_index treats every fact as unknown (fail closed)');
+  else if (ixs.error) warn('x402 index', `LEEWAY_X402_INDEX: ${ixs.error}: every fact is unknown (fail closed)`, 'use a local file or an https URL (docs/POLICY.md)');
+  else {
+    const signed = ixk?.key ? 'signature required (LEEWAY_X402_INDEX_PUBKEY)' : 'unsigned';
+    if (ixk?.error) warn('x402 index', `${ixk.error}: every fact is unknown until it is fixed`, 'set the base64 SPKI Ed25519 key printed by community/x402-index/sign.mjs --keygen');
+    else if (ixk?.key) ok('x402 index', `${ixs.kind} ${ixs.where} · ${signed} · facts for policy-file rules; an unavailable, stale or unsigned index means unknown facts`);
+    else warn('x402 index', `${ixs.kind} ${ixs.where} · ${signed}: whoever serves this index can make your x402_index rules not fire`, 'point it only at a source you trust, and pin LEEWAY_X402_INDEX_PUBKEY so only a file the key holder signed counts');
+    if (ixs.kind === 'file') { try { for (const w of readConfigFile(ixs.where, { what: 'x402 index', maxBytes: 16 * 1024 * 1024 }).warnings) warn('x402 index', w.replace('an untrusted file can only tighten settings', 'whoever can edit it decides what your x402_index rules see'), 'keep the index file inside your profile, writable only by you'); } catch { /* reported on use */ } }
+  }
+  for (const r of activePolicyFile().doc?.rules ?? []) if (r.when?.x402_index && r.effect === 'allow') warn('policy file', `rule "${r.name}": an allow rule on x402_index changes nothing`, 'use needs_approval or deny for rules on index facts');
 
   // execution
   const unknown = list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => !CHAINS[c]);

@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>x402 Trust Index: open facts about x402 endpoints · Leeway</title>
+  <meta name="description" content="An open, reproducible dataset of facts about public x402 endpoints: unpaid probes, advertised prices and pay-to addresses, metadata flags and public chain facts. Facts from public data, not ratings or endorsements." />
+  <!-- preview: not in the navigation or the sitemap yet; remove noindex when the owner launches it -->
+  <meta name="robots" content="noindex" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'" />
+  <meta name="theme-color" content="#06060a" />
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="metrics.css" />
+  <link rel="stylesheet" href="x402-index.css" />
+  <link rel="canonical" href="https://leeway.icu/x402-index.html" />
+</head>
+<body class="mx-body ix-body">
+  <div class="noise" aria-hidden="true"></div>
+  <a class="mx-skip" href="#main">Skip to content</a>
+
+  <!-- ============ NAV ============ -->
+  <header class="nav" id="nav">
+    <div class="container nav__inner">
+      <a href="index.html" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs>
+            <linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient>
+            <linearGradient id="lg2" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6d77a"/><stop offset="1" stop-color="#5a380b"/></linearGradient>
+          </defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <nav class="nav__links" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="index.html#protocol">Protocol</a>
+        <a href="index.html#playground">Playground</a>
+        <a href="index.html#guard">Extension</a>
+        <a href="sea.html" class="nav-sea">Sea <i class="nav-live" aria-hidden="true"></i></a>
+        <a href="token.html">Token</a>
+        <a href="rewards.html">Rewards</a>
+        <a href="leaderboard.html">Leaderboard</a>
+        <a href="index.html#roadmap">Roadmap</a>
+        <a href="docs.html">Docs</a>
+      </nav>
+      <div class="nav__cta">
+        <a href="index.html#guard" class="nav__ext" aria-label="Leeway Guard browser extension, live on Chrome and Firefox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.4"/><path d="M12 8.6h8M9.1 13.7 5 6.6M14.9 13.7 11 20.9"/></svg><span>Leeway Guard</span><em>live</em></a>
+        <a href="https://github.com/Leeway-mcp/Leeway-mcp" class="nav__gh" aria-label="GitHub" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        </a>
+        <a href="index.html#install" class="btn btn--gold btn--sm">Get started</a>
+        <button class="nav__burger" id="burger" aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu"><span></span><span></span></button>
+      </div>
+    </div>
+    <div class="mobile-menu" id="mobileMenu">
+      <a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html" class="nav-sea">The Agent Sea <i class="nav-live" aria-hidden="true"></i></a><a href="token.html">Token</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="index.html#roadmap">Roadmap</a><a href="docs.html">Docs</a>
+      <a href="index.html#install" class="btn btn--gold">Get started ✦</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ============ HERO ============ -->
+    <section class="mx-hero">
+      <div class="mx-hero__frame">
+        <div class="hero__glow" aria-hidden="true"></div>
+        <div class="hero__grid" aria-hidden="true"></div>
+        <div class="container mx-hero__inner">
+          <p class="label reveal">[ x402 Trust Index · preview ]</p>
+          <h1 class="mx-hero__title reveal">Open facts about<br /><span class="mx-gold">who your agent is paying.</span></h1>
+          <p class="mx-hero__lead reveal">Public x402 endpoints from public discovery lists, probed without paying: did they answer, did they ask for payment, what did they ask for, did the price or pay-to change, and what the public chain shows about the pay-to address. Facts anyone can re-measure. No ratings, no scores, no accusations.</p>
+          <div class="mx-meta reveal" aria-live="polite">
+            <span class="mx-badge" id="ixBadge"><i aria-hidden="true"></i><b>Loading</b></span>
+            <span>Built <b id="ixTime">loading…</b></span>
+            <span>Method <b id="ixMethod">—</b></span>
+            <span><b id="ixCount">—</b> endpoints · <b id="ixPayTo">—</b> Base pay-to addresses</span>
+          </div>
+        </div>
+        <span class="cross cross--bl" aria-hidden="true">+</span><span class="cross cross--br" aria-hidden="true">+</span>
+      </div>
+    </section>
+
+    <!-- ============ TABLE ============ -->
+    <section class="section mx-sec" id="facts">
+      <div class="container">
+        <p class="mx-note card ix-disclaimer"><b>Facts from public data, not ratings or endorsements.</b> A pattern flag means a text pattern from a <a href="#method">documented list</a> was found in what the endpoint itself served, not that anyone did anything wrong. A missing flag says nothing either. Whoever serves this file controls what it says. Read every number with its definition below.</p>
+        <noscript><p class="mx-note card">This page fills its table with JavaScript. The raw data is public: <a href="x402-index/index.json">x402-index/index.json</a> and <a href="x402-index/index.csv">index.csv</a>.</p></noscript>
+        <p class="mx-note mx-note--warn card" id="ixError" role="alert" hidden>The index file could not be loaded right now. Nothing is shown rather than old or made-up facts. Try again later, or read <a href="x402-index/index.json">x402-index/index.json</a> directly.</p>
+        <div class="ix-tools">
+          <label class="ix-search"><span>Filter</span><input type="search" id="ixFilter" placeholder="host, path, network, flag…" autocomplete="off" /></label>
+          <label class="ix-check"><input type="checkbox" id="ixFlagged" /> <span>Only endpoints with a flag</span></label>
+          <span class="ix-shown" id="ixShown" aria-live="polite"></span>
+        </div>
+        <div class="ix-wrap card" tabindex="0" role="region" aria-label="x402 endpoints, sortable table">
+          <table class="ix-table" id="ixTable">
+            <caption class="ix-sr">x402 endpoints and their facts. Select a column header to sort.</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-key="url" data-type="text"><button type="button">Endpoint</button></th>
+                <th scope="col" data-key="status" data-type="num"><button type="button">Last probe</button></th>
+                <th scope="col" data-key="price" data-type="num"><button type="button">Asks</button></th>
+                <th scope="col" data-key="network" data-type="text"><button type="button">Network</button></th>
+                <th scope="col" data-key="uptime" data-type="num"><button type="button">Uptime 7d</button></th>
+                <th scope="col" data-key="r402" data-type="num"><button type="button">402 share 7d</button></th>
+                <th scope="col" data-key="probes" data-type="num"><button type="button">Probes 7d</button></th>
+                <th scope="col" data-key="ms" data-type="num"><button type="button">Median ms</button></th>
+                <th scope="col" data-key="changes" data-type="num"><button type="button">Price changes 30d</button></th>
+                <th scope="col" data-key="flags" data-type="num"><button type="button">Flags</button></th>
+                <th scope="col" data-key="age" data-type="num"><button type="button">Pay-to age</button></th>
+                <th scope="col" data-key="payers" data-type="num"><button type="button">Payers 24h</button></th>
+              </tr>
+            </thead>
+            <tbody id="ixBody"><tr><td colspan="12" class="ix-empty">Loading…</td></tr></tbody>
+          </table>
+        </div>
+        <p class="ix-legend">Last probe: the HTTP status of our latest unpaid GET (“no answer” when none came back). Asks: the first advertised option, in USD for USDC. Pay-to age: Base only; “≥ 30 d” is a lower bound. A dash is unknown.</p>
+      </div>
+    </section>
+
+    <!-- ============ METHOD ============ -->
+    <section class="section mx-why-sec" id="method">
+      <div class="container">
+        <div class="mx-why card reveal">
+          <div class="mx-why__copy">
+            <p class="label">Method</p>
+            <h2>How each fact is measured</h2>
+            <p><b>Sources.</b> Public, documented discovery lists only, read politely: the PayAI and Dexter facilitator catalogs. Circle's catalog stays off until its terms are reviewed; the Coinbase CDP Bazaar is not used, because its terms restrict storing and sharing its data without written authorization. Each source's terms are recorded in the data.</p>
+            <p><b>Probes.</b> One unpaid GET per endpoint, no payment header, redirects not followed, robots.txt honoured, 2 seconds between requests to one host, a bounded number of endpoints per run. Uptime is the share of probes in the last 7 days that got an HTTP answer below 500. Price changes count changes of the advertised scheme, network, asset or amount between consecutive probes.</p>
+            <p><b>Pattern flags.</b> Eight narrow text patterns (for example an instruction to ignore earlier instructions, chat markup, a request for a seed phrase, invisible characters), matched only against the 402 an endpoint itself served, never against a listing someone wrote about it. A flag records the pattern and the field, no text. Wording that reads as a mention (negated, quoted, an example) is skipped. The list is easy to evade: a missing flag says nothing.</p>
+            <p><b>Chain facts.</b> Base only, read-only: distinct USDC payers to the pay-to in the last 24 hours, and its age from its USDC balance and nonce 30, 7 and 1 day back. The age is a lower bound or unknown for most addresses; it can make an address look younger than it is, never older. Payer counts can be manufactured, so read them with the age and the history.</p>
+            <p><b>Corrections and takedown.</b> If a fact about your endpoint is wrong or you want it removed, write to <a href="mailto:support@leeway.icu">support@leeway.icu</a> or open a GitHub issue with the URL. To opt out of probing, disallow <code>leeway-x402-index</code> in your robots.txt.</p>
+            <a class="link-arrow" href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/community/x402-index" target="_blank" rel="noopener">Read the method and the code <i>↗</i></a>
+          </div>
+          <dl class="mx-proof">
+            <div><dt>Raw data</dt><dd><a href="x402-index/index.json">x402-index/index.json</a> · <a href="x402-index/index.csv">index.csv</a></dd></div>
+            <div><dt>Re-run it</dt><dd><code>node community/x402-index/crawl.mjs</code>, then <code>probe.mjs</code>, <code>chain.mjs</code>, <code>build.mjs</code></dd></div>
+            <div><dt>Use it in Leeway</dt><dd><code>LEEWAY_X402_INDEX</code>: x402_quote and x402_pay show these facts, and a policy-file rule can ask for approval on them. Whoever serves the index controls what it says and can make those rules not fire: point it only at a source you trust, and pin <code>LEEWAY_X402_INDEX_PUBKEY</code> to accept only a signed file.</dd></div>
+            <div><dt>Sources read</dt><dd id="ixSources">—</dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="footer">
+    <div class="footer__glow" aria-hidden="true"></div>
+    <div class="container">
+      <div class="footer__top">
+        <div class="fbox fbox--brand">
+          <a href="index.html" class="logo"><svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true"><g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg><span>LEEWAY</span></a>
+          <p>Give your agents leeway, not a private key.</p>
+          <div class="follow" aria-label="Follow the build">
+            <p class="follow__lbl">Follow the build</p>
+            <div class="follow__links">
+              <a href="https://x.com/Leewayicu" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8L17.8 3Zm-1.1 16.2h1.7L7.4 4.7H5.5l11.2 14.5Z"/></svg><span>X</span></a>
+              <a href="https://t.me/leewaymcp" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.8.8l-4.8-3.6-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2L6.4 13.2 1.7 11.7c-1-.3-1-1 .2-1.5l18.5-7.1c.9-.3 1.6.2 1.5 1.2Z"/></svg><span>Telegram</span></a>
+              <a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg><span>GitHub</span></a>
+            </div>
+          </div>
+        </div>
+        <div class="fbox"><h4>Quick links</h4><a href="index.html">Home</a><a href="index.html#protocol">Protocol</a><a href="index.html#playground">Playground</a><a href="index.html#guard">Extension</a><a href="sea.html">The Agent Sea</a><a href="index.html#tools">Tools</a><a href="token.html">Token utility</a><a href="index.html#burns">Burns</a><a href="rewards.html">Rewards</a><a href="leaderboard.html">Leaderboard</a><a href="metrics.html">Metrics</a><a href="break-leeway.html">Bug bounty</a><a href="treasury.html">Treasury</a><a href="index.html#roadmap">Roadmap</a></div>
+        <div class="fbox"><h4>Developers</h4><a href="docs.html">Documentation</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a><a href="docs.html#quickstart">Quickstart</a><a href="docs.html#tools">Tool reference</a><a href="docs.html#guard">Extension docs</a><a href="index.html#terminal">Scripted demo</a></div>
+        <div class="fbox"><h4>Support</h4><a href="mailto:support@leeway.icu">support@leeway.icu</a><a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a><a href="https://x.com/Leewayicu" target="_blank" rel="noopener">X (Twitter)</a><a href="docs.html#faq">FAQ</a><a href="privacy.html">Privacy policy</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
+      </div>
+      <div class="footer__bottom">
+        <div class="fbox fbox--row"><span>Leeway ©2026. Open source, MIT. Not financial advice.</span></div>
+        <div class="fbox fbox--row socials">
+          <a href="https://x.com/Leewayicu" aria-label="X" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8L17.8 3Zm-1.1 16.2h1.7L7.4 4.7H5.5l11.2 14.5Z" fill="currentColor"/></svg></a>
+          <a href="https://github.com/Leeway-mcp/Leeway-mcp" aria-label="GitHub" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg></a>
+          <a href="https://t.me/leewaymcp" aria-label="Telegram" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.8.8l-4.8-3.6-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2l-11 6.9-4.7-1.5c-1-.3-1-1 .2-1.5L20.5 3c.9-.3 1.6.2 1.4 1.3Z"/></svg></a>
+        </div>
+      </div>
+    </div>
+    <div class="footer__word" aria-hidden="true">LEEWAY</div>
+  </footer>
+
+  <script type="module" src="js/x402-index.js"></script>
+  <script type="module" src="js/cursor.js"></script>
+</body>
+</html>

@@ -1,0 +1,124 @@
+name: x402 Trust Index
+# Rebuilds the open x402 Trust Index (https://leeway.icu/x402-index.html) and PROPOSES it as a pull request; it never
+# pushes to main. Facts from public data, no ratings. Method, limits and the sources' terms:
+# community/x402-index/README.md.
+#
+#   build   contents: read, no stored credentials. Runs the four steps (crawl public discovery lists, probe endpoints
+#           without paying, read Base chain facts, build) on third-party data and uploads the two index files.
+#   propose contents: write + pull-requests: write. Runs no third-party code: it downloads the two files, checks them
+#           against the published index (community/x402-index/delta.mjs from main; a large change fails the job) and
+#           opens a pull request for a person to review.
+# The index is unsigned when built here. A Leeway server that pins LEEWAY_X402_INDEX_PUBKEY treats it as unknown until
+# the owner signs the merged file on their own machine (community/x402-index/sign.mjs); the key is never in CI.
+#
+# MANUAL ONLY until the owner enables it (Actions > x402 Trust Index > Run workflow). To run it daily, uncomment the
+# `schedule` block. Politeness per run: discovery lists read 100 items per request, 1 s apart, at most 500 per source;
+# at most 100 endpoints probed (one unpaid GET each, robots.txt honoured, 2 s between requests to one host, at most 5
+# endpoints and 60 s per host); at most 1500 read-only calls to the public Base RPC.
+# Every action is pinned by full commit SHA.
+on:
+  workflow_dispatch:
+  # schedule:
+  #   - cron: '41 5 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x402-index
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Pipeline tests (offline, fixtures)
+        run: node community/x402-index/test/x402-index.test.mjs
+
+      - name: Crawl public discovery lists
+        run: node community/x402-index/crawl.mjs --max-per-source 500
+
+      - name: Probe endpoints (unpaid, read-only)
+        run: node community/x402-index/probe.mjs --max 100
+
+      - name: Read Base chain facts (read-only)
+        run: node community/x402-index/chain.mjs --max-calls 1500
+
+      - name: Build the index
+        run: node community/x402-index/build.mjs
+
+      - name: Upload the index files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: x402-index
+          path: |
+            site/x402-index/index.json
+            site/x402-index/index.csv
+          retention-days: 7
+
+  propose:
+    name: Propose as a pull request
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the proposal branch
+      pull-requests: write # open the pull request
+      actions: read # download the build job's files
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+
+      - name: Download the index files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/x402-index
+          gh run download "${{ github.run_id }}" --name x402-index --dir /tmp/x402-index
+
+      - name: Check the change against the published index (a large change fails here)
+        run: |
+          node community/x402-index/delta.mjs site/x402-index/index.json /tmp/x402-index/index.json | tee /tmp/x402-delta.txt
+          exit "${PIPESTATUS[0]}"
+
+      - name: Open a pull request if anything changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp /tmp/x402-index/index.json /tmp/x402-index/index.csv site/x402-index/
+          rm -f site/x402-index/index.json.sig
+          git add -A site/x402-index
+          if git diff --cached --quiet; then
+            echo "No change in the index."
+            exit 0
+          fi
+          branch="x402-index/$(date -u +%Y%m%d-%H%M)"
+          git switch -c "$branch"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "x402 Trust Index: $(date -u +%F)"
+          git push origin "$branch"
+          {
+            echo "Rebuilt by the x402 Trust Index workflow. Review before merging; if a pinned key is in use, sign the merged file locally (community/x402-index/sign.mjs)."
+            echo
+            echo '```'
+            cat /tmp/x402-delta.txt
+            echo '```'
+          } > /tmp/x402-body.md
+          gh pr create --base main --head "$branch" --title "x402 Trust Index: $(date -u +%F)" --body-file /tmp/x402-body.md

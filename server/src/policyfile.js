@@ -45,7 +45,18 @@ const APPLIES = {
   contract: ['contract_call', 'revoke'],
   method: ['contract_call', 'revoke'],
   slippage_bps: ['swap'],
+  x402_index: ['x402'],
 };
+// x402 Trust Index facts a rule can test (x402index.js FACT_KEYS): "x402_index": { "uptime_7d": { "max": 0.9 } }.
+// Every fact the index does not have is unknown (null), and an unknown fact fails closed like any other field. Flag ids
+// are the index's pattern ids (community/x402-index/lib.mjs HEURISTICS); an unknown id is an error, not a silent no-op.
+// An allow rule with a budget cannot test index facts: it matches strictly, so an unknown fact would skip its budget.
+export const X402_INDEX_BOOL = ['listed', 'pay_to_matches'];
+export const X402_INDEX_RANGE = { uptime_7d: { max: 1 }, returned_402_7d: { max: 1 }, age_days: {}, price_changes_30d: { int: true }, payers_24h: { int: true } };
+export const X402_INDEX_KEYS = [...X402_INDEX_BOOL, ...Object.keys(X402_INDEX_RANGE), 'flags'];
+const FLAG_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const X402_INDEX_FLAGS = ['pattern-instruction-override', 'pattern-role-reassignment', 'pattern-chat-markup', 'pattern-user-concealment', 'pattern-approval-bypass', 'pattern-secret-phrase', 'pattern-tool-name', 'pattern-invisible-characters'];
+const INDEX_STATUSES = ['ok', 'unavailable', 'invalid', 'stale'];
 export const EFFECTS = ['allow', 'needs_approval', 'deny'];
 export const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const RANK = { allow: 0, needs_approval: 1, deny: 2 };
@@ -142,7 +153,7 @@ const ADDR_RE = /^0x[0-9a-f]{40}$/;
 const SYMBOL_RE = /^[a-z0-9][a-z0-9.$_-]{0,23}$/;
 const TOP_KEYS = ['version', 'description', 'rules'];
 const RULE_KEYS = ['name', 'description', 'when', 'effect', 'budget'];
-const WHEN_KEYS = ['chain', 'action', 'asset', 'counterparty', 'contract', 'method', 'usd', 'utc_hours', 'days', 'slippage_bps'];
+const WHEN_KEYS = ['chain', 'action', 'asset', 'counterparty', 'contract', 'method', 'usd', 'utc_hours', 'days', 'slippage_bps', 'x402_index'];
 const BUDGET_KEYS = ['per_tx_usd', 'daily_usd', 'over'];
 const MAX_LIST = 100;
 
@@ -195,6 +206,46 @@ const normMethod = (x, bad) => {
   return bad('expected a 4-byte selector (0xa9059cbb) or a function signature (transfer(address,uint256))'), null;
 };
 
+/** `when.x402_index`: an object of facts (X402_INDEX_KEYS); each must match (AND). */
+function indexCondition(v, where, errors) {
+  if (!isObj(v)) { errors.push(`${where}: expected an object of x402 index facts (${X402_INDEX_KEYS.join(', ')})`); return null; }
+  const keys = Object.keys(v);
+  if (!keys.length) { errors.push(`${where}: give at least one fact (${X402_INDEX_KEYS.join(', ')})`); return null; }
+  const out = {};
+  for (const k of keys) {
+    if (!X402_INDEX_KEYS.includes(k)) { errors.push(`${where}: unknown fact "${k}" (expected ${X402_INDEX_KEYS.join(', ')})`); return null; }
+    if (X402_INDEX_BOOL.includes(k)) {
+      if (typeof v[k] !== 'boolean') { errors.push(`${where}.${k}: expected true or false`); return null; }
+      out[k] = v[k];
+    } else if (k === 'flags') {
+      const list = listOf(v[k], `${where}.flags`, errors, (x, bad) => (x.toLowerCase() === 'any' || X402_INDEX_FLAGS.includes(x.toLowerCase()) ? x.toLowerCase() : bad(`expected "any" or a pattern id (${X402_INDEX_FLAGS.join(', ')})`)));
+      if (!list) return null;
+      out.flags = list.includes('any') ? ['any'] : list;
+    } else {
+      const r = rangeOf(v[k], `${where}.${k}`, errors, X402_INDEX_RANGE[k]);
+      if (!r) return null;
+      out[k] = r;
+    }
+  }
+  return out;
+}
+
+/** The x402 index facts of an action context (x402index.js factsFor().policy), normalised; null when absent. */
+export function normIndexFacts(f) {
+  if (!f || typeof f !== 'object' || Array.isArray(f)) return null;
+  const out = { status: INDEX_STATUSES.includes(f.status) ? f.status : 'unavailable' };
+  for (const k of X402_INDEX_BOOL) out[k] = typeof f[k] === 'boolean' ? f[k] : null;
+  for (const [k, o] of Object.entries(X402_INDEX_RANGE)) out[k] = typeof f[k] === 'number' && Number.isFinite(f[k]) && f[k] >= 0 && (o.max == null || f[k] <= o.max) && (!o.int || Number.isInteger(f[k])) ? f[k] : null;
+  out.flags = Array.isArray(f.flags) ? [...new Set(f.flags.filter((x) => typeof x === 'string' && FLAG_ID_RE.test(x)))].slice(0, 20) : null;
+  if (out.status !== 'ok') for (const k of X402_INDEX_KEYS) out[k] = null; // an index that cannot answer knows nothing
+  return out;
+}
+const indexFactHit = (k, c, v) => {
+  if (X402_INDEX_BOOL.includes(k)) return v === c;
+  if (k === 'flags') return Array.isArray(v) && (c.includes('any') ? v.length > 0 : v.some((id) => c.includes(id)));
+  return typeof v === 'number' && (c.min == null || v >= c.min) && (c.max == null || v <= c.max);
+};
+
 /**
  * Validates parsed JSON and returns the canonical policy (sorted, de-duplicated, hosts canonicalised, methods as
  * selectors). Never throws.
@@ -235,6 +286,7 @@ export function validatePolicy(raw) {
     if (w.slippage_bps != null) when.slippage_bps = rangeOf(w.slippage_bps, `${W}.slippage_bps`, errors, { int: true, max: 10000 });
     if (w.days != null) when.days = listOf(w.days, `${W}.days`, errors, (x, bad) => (DAYS.includes(x.toLowerCase().slice(0, 3)) && /^(sun|mon|tue|wed|thu|fri|sat)[a-z]*$/.test(x.toLowerCase()) ? x.toLowerCase().slice(0, 3) : bad(`expected a day name (${DAYS.join(', ')})`)));
     if (when.days) when.days.sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
+    if (w.x402_index != null) when.x402_index = indexCondition(w.x402_index, `${W}.x402_index`, errors);
     if (w.utc_hours != null) {
       const h = w.utc_hours;
       const okKeys = isObj(h) && Object.keys(h).every((k) => ['from', 'to'].includes(k));
@@ -258,6 +310,7 @@ export function validatePolicy(raw) {
         budget.over = b.over ?? 'needs_approval';
       }
     }
+    if (when.x402_index && r.effect === 'allow' && budget) errors.push(`${where}: an allow rule with a budget cannot test x402_index (it matches only known facts, so an unknown index would skip the budget); use effect needs_approval or deny, or a budget rule without x402_index`);
     if (errors.length > before) continue;
     const rule = { name: r.name, ...(r.description && { description: r.description }), when, effect: r.effect, ...(budget && { budget }) };
     if (rule.effect === 'allow' && !budget) warnings.push(`rule "${r.name}": effect allow without a budget changes nothing (the policy file never loosens); it only shows up in the trace`);
@@ -307,7 +360,16 @@ export function loadPolicyFile(file, { platform = process.platform } = {}) {
 export function policyFileFromEnv(env = process.env) {
   const f = String(env.LEEWAY_POLICY_FILE ?? '').trim();
   if (!f) return { file: null, doc: null, errors: [], warnings: [], mode: null };
-  return loadPolicyFile(f);
+  const p = loadPolicyFile(f);
+  p.warnings.push(...indexWarnings(p.doc, env));
+  return p;
+}
+/** A restricting rule on x402_index while LEEWAY_X402_INDEX is unset: every fact is unknown, so it always applies. */
+export function indexWarnings(doc, env = process.env) {
+  const off = ['', 'off', 'none', 'false', '0', 'no'].includes(String(env.LEEWAY_X402_INDEX ?? '').trim().toLowerCase());
+  const uses = (doc?.rules ?? []).filter((r) => r.when.x402_index && r.effect !== 'allow').map((r) => `"${r.name}"`);
+  if (!off || !uses.length) return [];
+  return [`rule${uses.length > 1 ? 's' : ''} ${uses.join(', ')} test${uses.length > 1 ? '' : 's'} x402_index but LEEWAY_X402_INDEX is not set: every fact is unknown, so ${uses.length > 1 ? 'they apply' : 'it applies'} to every x402 payment (fail closed)`];
 }
 
 /* ---------------- matching ---------------- */
@@ -326,6 +388,8 @@ export function normAction(a = {}) {
   if (typeof a.contract === 'string' && ADDR_RE.test(lc(a.contract))) out.contract = lc(a.contract);
   if (typeof a.method === 'string' && /^0x[0-9a-f]{8}$/.test(lc(a.method))) out.method = lc(a.method);
   if (typeof a.slippageBps === 'number' && Number.isFinite(a.slippageBps)) out.slippageBps = a.slippageBps;
+  const ix = normIndexFacts(a.x402Index);
+  if (ix) out.x402Index = ix;
   return out;
 }
 
@@ -369,6 +433,23 @@ export function matchRule(rule, input, { unknownMatches = false, failClosed = fa
     ['slippage_bps', () => cond('slippage_bps', input.slippageBps, (v) => inRange(w.slippage_bps, v))],
     ['utc_hours', () => cond('utc_hours', input.at, (t) => { const h = hourOf(t), { from, to } = w.utc_hours; return from < to ? h >= from && h < to : h >= from || h < to; })],
     ['days', () => cond('days', input.at, (t) => w.days.includes(dayName(t)))],
+    // x402 index facts, each its own field: an unknown fact (null) fails closed for a restricting rule
+    ['x402_index', () => {
+      if (!w.x402_index) return true;
+      const applies = !type || APPLIES.x402_index.includes(type);
+      const facts = input.x402Index && typeof input.x402Index === 'object' ? input.x402Index : null;
+      for (const [k, c] of Object.entries(w.x402_index)) {
+        const v = facts ? facts[k] : null;
+        if (v == null) {
+          const hit = unknownMatches || (failClosed && applies);
+          if (!hit) return false;
+          if (!unknownMatches) unknownFields.push(`x402_index.${k}`);
+          continue;
+        }
+        if (!indexFactHit(k, c, v)) return false;
+      }
+      return true;
+    }],
   ];
   for (const [name, test] of checks) if (!test()) return { matched: false, failed: name };
   return { matched: true, failed: null, ...(unknownFields.length && { unknown: unknownFields }) };
@@ -443,6 +524,7 @@ export function describeRule(r) {
   if (w.slippage_bps) parts.push(`slippage ${w.slippage_bps.min ?? 0}..${w.slippage_bps.max ?? '∞'} bps`);
   if (w.utc_hours) parts.push(`${String(w.utc_hours.from).padStart(2, '0')}:00-${String(w.utc_hours.to).padStart(2, '0')}:00 UTC`);
   if (w.days) parts.push(`on ${w.days.join(',')}`);
+  if (w.x402_index) parts.push(`x402 index ${Object.entries(w.x402_index).map(([k, c]) => (typeof c === 'boolean' ? `${k}=${c}` : Array.isArray(c) ? `${k} ${c.join('|')}` : `${k} ${c.min ?? 0}..${c.max ?? 'inf'}`)).join(', ')}`);
   const b = r.budget ? ` · budget${r.budget.per_tx_usd != null ? ` ${usd(r.budget.per_tx_usd)}/tx` : ''}${r.budget.daily_usd != null ? ` ${usd(r.budget.daily_usd)}/day` : ''}, then ${r.budget.over}` : '';
   return `${r.name}: ${parts.length ? `when ${parts.join(' and ')}` : 'always'} → ${r.effect}${b}`;
 }

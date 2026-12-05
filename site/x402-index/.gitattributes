@@ -1,0 +1,3 @@
+# The index files are published byte for byte: index.json.sig is an Ed25519 signature over the exact bytes,
+# so no line-ending conversion may touch them.
+* -text
