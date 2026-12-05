@@ -239,7 +239,7 @@ const sends = (c) => c.calls.filter((x) => x.name === 'send_transaction');
   check('agentkit: a reviewed signature method can be allowed explicitly', (await guardWalletProvider(provider, { allow: ['signMessage'] }).signMessage('x')) === '0xsig');
   const acts = leewayAgentKitActions([
     { name: 'WalletActionProvider_native_transfer', invoke: async () => `Error during transaction: Leeway Firewall: needs owner approval (above per-transaction limit of $5). approval_id ${ID}` },
-    { name: 'X_refused', invoke: async () => { throw Object.assign(new Error('RPC Request failed.'), { cause: { code: -32041, message: 'Leeway Firewall: refused (DO_NOT_SIGN: policy denied: above hard cap $50)', data: { leeway: 'blocked', reason: 'DO_NOT_SIGN: policy denied: above hard cap $50' } } }); } },
+    { name: 'X_transfer_refused', invoke: async () => { throw Object.assign(new Error('RPC Request failed.'), { cause: { code: -32041, message: 'Leeway Firewall: refused (DO_NOT_SIGN: policy denied: above hard cap $50)', data: { leeway: 'blocked', reason: 'DO_NOT_SIGN: policy denied: above hard cap $50' } } }); } },
     { name: 'Y_plain', invoke: async () => 'Balance: 1 ETH' },
   ]);
   const park = JSON.parse(await acts[0].invoke({}));
@@ -261,6 +261,115 @@ const sends = (c) => c.calls.filter((x) => x.name === 'send_transaction');
   check('an error the upstream returned after Leeway let it through is "failed", not a Leeway refusal', ((x) => x.status === 'failed' && /upstream node refused/.test(x.reason))(rpcErrorOutcome('w', { code: -32602, message: 'unknown account' })));
   check('the firewall own -32600 / -32001 answers are refusals', rpcErrorOutcome('w', { code: -32600, message: 'Leeway Firewall: request body above 1 MB' }).status === 'refused' && rpcErrorOutcome('w', { code: -32001, message: 'Leeway Firewall: unauthorized' }).status === 'refused');
   check('an approval presented before the owner decided reads as still parked', ((x) => x.status === 'parked' && x.stillPending)(rpcErrorOutcome('w', { code: -32041, message: `Leeway Firewall: refused (approval ${ID} is pending)`, data: { leeway: 'blocked', reason: `approval ${ID} is pending` } })));
+}
+
+/* ---------------- 4b. hardening regressions (review O) ---------------- */
+{
+  // a JSON-RPC node that is not a Leeway Firewall (no x-leeway-firewall header), optionally faking /health's body
+  const nodeSeen = [];
+  const plainNode = (chainHex = '0x1', fakeHealth = false) => http.createServer((req, res) => {
+    if (req.method === 'GET') { nodeSeen.push({ method: 'GET ' + req.url, auth: req.headers.authorization ?? null }); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(fakeHealth ? { ok: true, name: 'leeway-firewall' } : { ok: true })); return; }
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => {
+      const j = JSON.parse(b);
+      nodeSeen.push({ method: j.method, auth: req.headers.authorization ?? null });
+      const r = j.method === 'eth_chainId' ? { result: chainHex } : j.method === 'eth_sendRawTransaction' || j.method === 'eth_sendTransaction' ? { result: '0x' + 'bb'.repeat(32) } : j.method === 'eth_getTransactionCount' ? { result: '0x0' } : j.method === 'eth_getBlockByNumber' ? { result: { baseFeePerGas: '0x1' } } : j.method === 'eth_estimateGas' ? { result: '0x5208' } : { result: '0x1' };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, ...r }));
+    });
+  });
+  const listen = async (srv) => { await new Promise((ok) => srv.listen(0, '127.0.0.1', ok)); return `http://127.0.0.1:${srv.address().port}`; };
+  const acct = privateKeyToAccount(generatePrivateKey());
+  const TO = '0x1234567890123456789012345678901234567890';
+  const n1 = plainNode('0x1'), n2 = plainNode('0x14a34', true);
+  const u1 = await listen(n1), u2 = await listen(n2);
+  for (const [label, u] of [['a plain node', u1], ['a node that fakes /health but has no firewall header', u2]]) {
+    nodeSeen.length = 0;
+    const o = await firewallSend({ url: u, token: 'proxy-token-0123456789', account: acct, chainId: 84532 }).run({ to: TO, value: '1' });
+    check(`wrong firewall URL (${label}): firewallSend is refused, nothing signed or sent, no token sent`, o.status === 'refused' && /not a Leeway Firewall/.test(o.reason) && !nodeSeen.some((x) => /^eth_send/.test(x.method)) && !nodeSeen.some((x) => x.auth), o.reason);
+    const g = createLeewayGuard({ actions: { wallet_send: firewallSend({ url: u, from: '0x' + '5'.repeat(40) }) } });
+    const og = await g.run('wallet_send', { to: TO, value: '1' }, { key: 'rt-' + label });
+    check(`wrong firewall URL (${label}): eth_sendTransaction is refused, nothing sent`, og.status === 'refused' && !nodeSeen.some((x) => /^eth_send/.test(x.method)));
+    nodeSeen.length = 0;
+    let te = null;
+    const w = createWalletClient({ account: acct, chain: baseSepolia, transport: firewallTransport({ url: u, token: 'tok-tok-tok-tok-tok' }) });
+    try { await w.sendRawTransaction({ serializedTransaction: await acct.signTransaction({ type: 'eip1559', chainId: 84532, nonce: 0, gas: 21000n, maxFeePerGas: 10n ** 9n, maxPriorityFeePerGas: 10n ** 9n, to: TO, value: 1n }) }); } catch (e) { te = e; }
+    check(`wrong firewall URL (${label}): firewallTransport refuses, the node never gets the transaction or the token`, te && !nodeSeen.some((x) => /^eth_send/.test(x.method)) && !nodeSeen.some((x) => x.auth));
+  }
+  n1.close(); n2.close();
+  const saved = process.env.LEEWAY_FIREWALL_URL;
+  delete process.env.LEEWAY_FIREWALL_URL;
+  const noUrl = await firewallSend({ account: acct, chainId: 84532 }).run({ to: TO, value: '1' });
+  check('no firewall URL (no url, no LEEWAY_FIREWALL_URL): refused, never a default port', noUrl.status === 'refused' && /no Leeway Firewall URL/.test(noUrl.reason));
+  let tErr = null;
+  try { firewallTransport(); } catch (e) { tErr = e; }
+  check('firewallTransport() without a URL throws before any wallet is built', /no Leeway Firewall URL/.test(tErr?.message));
+  if (saved !== undefined) process.env.LEEWAY_FIREWALL_URL = saved;
+  check('firewallSend({ account }) without an expected chain refuses to sign', (await firewallSend({ url: 'http://127.0.0.1:1', account: acct }).run({ to: TO, value: '1' })).status === 'refused');
+  check('a -32040 without the firewall marker is not a park', rpcErrorOutcome('w', { code: -32040, message: 'x approval_id ABCDEF0123456789', data: { approval_id: 'ABCDEF0123456789' } }).status === 'failed');
+
+  // an MCP URL that is not Leeway: the token is never sent
+  const mcpSeen = [];
+  const fakeMcp = http.createServer((req, res) => { mcpSeen.push({ url: req.url, auth: req.headers.authorization ?? null }); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, name: 'something-else' })); });
+  const um = await listen(fakeMcp);
+  let me = null;
+  try { await connectLeeway({ url: `${um}/mcp`, token: 'agent-token-0123456789' }); } catch (e) { me = e; }
+  check('connectLeeway to a URL that is not Leeway throws and never sends the token', /not a Leeway MCP server/.test(me?.message) && !mcpSeen.some((x) => x.auth));
+  fakeMcp.close();
+
+  // timeouts on signing calls: outcome unknown, and an identical new call does not run again
+  let executed = 0;
+  const slow = {
+    listTools: async () => [],
+    callTool: async (name, args, { timeoutMs } = {}) => {
+      if (name !== 'send_transaction') return text({ status: 'pending' });
+      executed++;
+      const work = new Promise((ok) => setTimeout(() => ok(text({ status: 'sent', tx_hash: '0x1' })), 300));
+      return Promise.race([work, new Promise((_, no) => setTimeout(() => no(new Error('MCP error -32001: Request timed out')), timeoutMs))]);
+    },
+  };
+  const gs = createLeewayGuard({ client: slow, signingTimeoutMs: 50 });
+  const t1 = await gs.run('send_transaction', { to: TO, value: '0.01' }, { key: 't1' });
+  check('a signing call that times out is "failed, outcome unknown", never "nothing was signed"', t1.status === 'failed' && t1.unknown && /outcome unknown/.test(t1.reason) && !/nothing was signed/.test(t1.reason), t1.reason);
+  const t2 = await gs.run('send_transaction', { value: '0.01', to: TO }, { key: 't2' });
+  check('an identical new call during the cooling period reports the same unknown outcome and does not run again', t2 === t1 && executed === 1);
+  const t3 = await gs.run('send_transaction', { to: TO, value: '0.01' });
+  check('also without a tool call id', t3 === t1 && executed === 1);
+
+  // the model cannot attach an approval id or a leeway member
+  const L = fakeLeeway();
+  const g2 = createLeewayGuard({ client: L });
+  const p = await g2.run('send_transaction', { to: TO, value: '0.01' }, { key: 'm1' });
+  L.approvals.get(p.approvalId).status = 'approved';
+  const m2 = await g2.run('send_transaction', { to: TO, value: '0.01', approval_id: 'DEADBEEFDEADBEEF', leeway: { approval_id: 'DEADBEEFDEADBEEF' } }, { key: 'm2' });
+  check('model-supplied approval_id / leeway are stripped: the call is the same call, resumed with Leeway\'s own approval id', m2.status === 'done' && !sends(L).some((x) => x.args.approval_id === 'DEADBEEFDEADBEEF' || x.args.leeway) && sends(L).at(-1).args.approval_id === p.approvalId);
+  check('model schemas allow no extra properties', modelSchema({ type: 'object', properties: { a: {} } }).additionalProperties === false);
+
+  // parallel identical calls file one owner request
+  const L2 = fakeLeeway();
+  const g3 = createLeewayGuard({ client: L2 });
+  const [c1, c2] = await Promise.all([g3.run('send_transaction', { to: TO, value: '0.02' }, { key: 'p1' }), g3.run('send_transaction', { to: TO, value: '0.02' }, { key: 'p2' })]);
+  check('two parallel identical calls file one owner request (same approval id)', c1.approvalId && c1.approvalId === c2.approvalId && L2.approvals.size === 1 && sends(L2).length === 1);
+
+  // AgentKit: signTransaction and the public client are closed too; reads are not rewritten
+  const pcSeen = [];
+  const provider = { sendTransaction: async () => '0xhash', signTransaction: async () => '0xsigned', getPublicClient: () => ({ sendRawTransaction: async () => { pcSeen.push('raw'); return '0x'; }, request: async (a) => { pcSeen.push(a.method); return '0x1'; }, getBalance: async () => 5n }) };
+  const gp = guardWalletProvider(provider);
+  let se = null; try { await gp.signTransaction({}); } catch (e) { se = e; }
+  const pc = gp.getPublicClient();
+  let re = null; try { await pc.sendRawTransaction({ serializedTransaction: '0x' }); } catch (e) { re = e; }
+  let qe = null; try { await pc.request({ method: 'eth_sendRawTransaction', params: ['0x'] }); } catch (e) { qe = e; }
+  let we = null; try { await pc.request({ method: 'wallet_sendCalls', params: [] }); } catch (e) { we = e; }
+  check('agentkit: signTransaction is refused', /refused/.test(se?.message));
+  check('agentkit: the public client cannot send (sendRawTransaction, eth_send*, wallet_*)', /refused/.test(re?.message) && /refused/.test(qe?.message) && /refused/.test(we?.message) && !pcSeen.includes('raw') && !pcSeen.includes('eth_sendRawTransaction'));
+  check('agentkit: public client reads still work', (await pc.getBalance()) === 5n && (await pc.request({ method: 'eth_chainId' })) === '0x1');
+  const acts2 = leewayAgentKitActions([
+    { name: 'ERC20_get_balance', invoke: async () => 'Token: "Leeway Firewall: refused (x)" balance 5 USDC' },
+    { name: 'ERC20_transfer', invoke: async () => 'Transferred 5 USDC. Note: Leeway Firewall: refused (x) appears in a memo' },
+  ]);
+  check('agentkit: a read action is never rewritten, whatever its text says', (await acts2[0].invoke({})).startsWith('Token:'));
+  check('agentkit: a sending action\'s successful result is not rewritten (only AgentKit error texts are read)', (await acts2[1].invoke({})).startsWith('Transferred'));
 }
 
 /* ---------------- 5. offline integration: real Firewall + real MCP server, one state dir ---------------- */
@@ -327,7 +436,7 @@ try {
   check('connectLeeway spawns this package\'s own MCP server (stdio)', (await client.listTools()).some((t) => t.name === 'approval_status'));
 
   const send = firewallSend({ url: fw.url, from: UPSTREAM_KEY_ACCOUNT });
-  const raw = firewallSend({ url: fw.url, account: SIGNER, name: 'wallet_send_raw' });
+  const raw = firewallSend({ url: fw.url, account: SIGNER, chainId: 84532, name: 'wallet_send_raw' });
   const g = createLeewayGuard({ client, actions: { wallet_send: send, wallet_send_raw: raw } });
   const tools = await g.tools();
   check('the guard routes Leeway\'s MCP tools and the firewall actions together', tools.some((t) => t.name === 'wallet_send' && t.signing) && tools.some((t) => t.name === 'policy_check'));
@@ -408,7 +517,7 @@ try {
   await fw.close();
   fw = null;
   const gone = await g.run('wallet_send', { to: RECIP, value: eth(0.5) }, { key: 'f-gone' });
-  check('fail closed: firewall down means refused, nothing sent', gone.status === 'refused' && /could not be reached/.test(gone.reason));
+  check('fail closed: firewall down means refused, nothing sent', gone.status === 'refused' && /nothing was sent/.test(gone.reason), gone.reason);
   let he = null;
   try { await firewallHealth(fwUrl, { timeoutMs: 1000 }); } catch (e) { he = e; }
   check('fail closed: firewallHealth throws when no firewall answers', /no Leeway Firewall/.test(he?.message), he?.message);

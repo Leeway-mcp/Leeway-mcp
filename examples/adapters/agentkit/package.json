@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Leeway adapter for Coinbase AgentKit: the AgentKit wallet sends through the Leeway Firewall",
   "engines": { "node": ">=22" },
-  "scripts": { "agent": "node agent.mjs" },
+  "scripts": { "agent": "node --import ./telemetry.mjs agent.mjs" },
   "dependencies": {
     "@coinbase/agentkit": "0.10.4",
     "leeway-mcp": "file:../../../server",

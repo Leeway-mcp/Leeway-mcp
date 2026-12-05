@@ -8,7 +8,7 @@ import { createWalletClient } from 'viem';
 import { firewallTransport } from 'leeway-mcp/adapters/firewall';
 import { guardWalletProvider, leewayAgentKitActions } from 'leeway-mcp/adapters/agentkit';
 
-const walletClient = createWalletClient({ account, chain: baseSepolia, transport: firewallTransport() });
+const walletClient = createWalletClient({ account, chain: baseSepolia, transport: firewallTransport({ url: process.env.LEEWAY_FIREWALL_URL }) }); // no default URL
 const walletProvider = guardWalletProvider(new ViemWalletProvider(walletClient)); // refuses off-RPC signatures
 const agentKit = await AgentKit.from({ walletProvider, actionProviders: [walletActionProvider()] });
 const actions = leewayAgentKitActions(agentKit.getActions()); // firewall answers as pending_owner_approval / refused_by_leeway

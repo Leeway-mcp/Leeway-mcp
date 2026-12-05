@@ -17,22 +17,71 @@ import { custom, parseEther, parseTransaction, recoverTransactionAddress, toHex,
 import { SERVER_ENTRY, refused } from './index.js';
 
 export const FIREWALL_CODES = Object.freeze({ NEEDS_APPROVAL: -32040, BLOCKED: -32041, METHOD_REFUSED: -32042, UPSTREAM: -32050, UNAUTHORIZED: -32001 });
+/** The port `leeway-mcp proxy` listens on by default. The adapters never fall back to it: the URL is always explicit. */
 export const DEFAULT_FIREWALL_URL = 'http://127.0.0.1:8545';
+/** Response header the Leeway Firewall sets on every answer (JSON-RPC and /health). */
+export const FIREWALL_HEADER = 'x-leeway-firewall';
 
 const STILL_PENDING = /\bapproval ([0-9A-Fa-f]{6}|[0-9A-Fa-f]{16}) (is pending|does not have its quorum)/;
 const APPROVAL_IN_TEXT = /approval_id ([0-9A-F]{16}|[0-9A-F]{6})\b/;
-const firewallUrl = (url) => url ?? process.env.LEEWAY_FIREWALL_URL ?? DEFAULT_FIREWALL_URL;
 const cut = (s, n = 400) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n)}…` : t; };
+// `sent`: false when the request certainly never reached a server (nothing can have run), true when it may have
+const fwError = (message, sent) => Object.assign(new Error(message), { leewayFirewall: true, sent });
+
+/**
+ * The firewall URL: `url`, else LEEWAY_FIREWALL_URL. There is no default: which server receives the agent's
+ * transactions (and the proxy token) is a trust decision, so it is never guessed. Throws when neither is set.
+ */
+export function firewallUrl(url) {
+  const u = url ?? process.env.LEEWAY_FIREWALL_URL;
+  if (!u) throw fwError('no Leeway Firewall URL: pass `url` or set LEEWAY_FIREWALL_URL (nothing was sent)', false);
+  return String(u);
+}
+const originOf = (url) => { const u = new URL(firewallUrl(url)); return `${u.protocol}//${u.host}`; };
+
+// connection failures where the request never left this machine
+const NOT_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
+const neverSent = (e) => NOT_SENT.has(e?.cause?.code) || NOT_SENT.has(e?.code);
+
+// the /health identity check, once per firewall origin; again after a transport error
+const verified = new Map();
+/** Make sure `url` is a Leeway Firewall (GET /health: name and header) before anything, the token included, is sent to it. */
+export function ensureFirewall(url, { timeoutMs = 5000 } = {}) {
+  const key = originOf(url);
+  let p = verified.get(key);
+  if (!p) {
+    p = firewallHealth(url, { timeoutMs });
+    verified.set(key, p);
+    p.catch(() => { if (verified.get(key) === p) verified.delete(key); });
+  }
+  return p;
+}
+/** Forget the identity check of a URL: the next request checks /health again. */
+export function forgetFirewall(url) { try { verified.delete(originOf(url)); } catch { /* no URL */ } }
 
 let rpcId = 1;
-/** One JSON-RPC request to the firewall. Returns the parsed response ({result} or {error}); throws when nothing answered. */
+/**
+ * One JSON-RPC request to the firewall, after its identity check. Returns the parsed response ({result} or {error}).
+ * Throws when nothing usable answered; `error.sent` says whether the request may have reached the server. An answer
+ * without the firewall's header is refused: it did not come from a Leeway Firewall.
+ */
 export async function firewallRpc(method, params, { url, token, approvalId, timeoutMs = 120_000 } = {}) {
+  const target = firewallUrl(url);
+  try { await ensureFirewall(target); } catch (e) { throw fwError(`${e.message} (nothing was sent)`, false); }
   const headers = { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }), ...(approvalId && { 'x-leeway-approval': approvalId }) };
-  const r = await fetch(firewallUrl(url), { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: rpcId++, method, params }), signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
-  const text = await r.text();
+  let r, text;
+  try {
+    r = await fetch(target, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: rpcId++, method, params }), signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+    text = await r.text();
+  } catch (e) {
+    forgetFirewall(target);
+    const sent = !neverSent(e);
+    throw fwError(`the Leeway Firewall did not answer (${cut(e?.cause?.code ?? e?.message ?? e, 120)})${sent ? '' : ': nothing was sent'}`, sent);
+  }
+  if (!r.headers.get(FIREWALL_HEADER)) { forgetFirewall(target); throw fwError(`${originOf(target)} is not a Leeway Firewall (no ${FIREWALL_HEADER} header on its answer)`, true); }
   let j;
-  try { j = JSON.parse(text); } catch { throw new Error(`the firewall answered HTTP ${r.status} without JSON-RPC`); }
-  if (!j || typeof j !== 'object' || (!('result' in j) && !('error' in j))) throw new Error(`the firewall answered HTTP ${r.status} without a JSON-RPC response`);
+  try { j = JSON.parse(text); } catch { throw fwError(`the firewall answered HTTP ${r.status} without JSON-RPC`, true); }
+  if (!j || typeof j !== 'object' || (!('result' in j) && !('error' in j))) throw fwError(`the firewall answered HTTP ${r.status} without a JSON-RPC response`, true);
   return j;
 }
 
@@ -45,6 +94,8 @@ export function rpcErrorOutcome(tool, err) {
   if (!err || typeof err !== 'object' || typeof err.code !== 'number') return null;
   const d = err.data && typeof err.data === 'object' ? err.data : {};
   const msg = String(err.message ?? '');
+  // a -32040 is a park only with the firewall's own marker: an upstream error that merely reuses the code is not one
+  if (err.code === FIREWALL_CODES.NEEDS_APPROVAL && d.leeway !== 'needs_approval') return { status: 'failed', tool, reason: `the upstream node answered: ${cut(msg)}`, data: { code: err.code } };
   if (err.code === FIREWALL_CODES.NEEDS_APPROVAL) {
     const id = String(d.approval_id ?? APPROVAL_IN_TEXT.exec(msg)?.[1] ?? '').toUpperCase();
     if (!/^[0-9A-F]{16}$|^[0-9A-F]{6}$/.test(id)) return refused(tool, `the firewall parked the request but gave no usable approval id: ${cut(msg)}`);
@@ -100,10 +151,11 @@ export function firewallOutcome(e, tool = 'wallet') {
 /** GET /health of the firewall. Throws when it is not a Leeway Firewall or does not answer: start nothing then. */
 export async function firewallHealth(url, { timeoutMs = 3000 } = {}) {
   const u = new URL(firewallUrl(url));
+  if (!['http:', 'https:'].includes(u.protocol)) throw new Error(`the firewall URL must be http(s), not ${u.protocol}`);
   // a token in the path (http://host:port/<token>) is for JSON-RPC; /health takes no token
   const r = await fetch(`${u.protocol}//${u.host}/health`, { signal: AbortSignal.timeout(timeoutMs), redirect: 'error' }).catch((e) => { throw new Error(`no Leeway Firewall at ${u.protocol}//${u.host} (${e?.cause?.code ?? e?.message}): start it with \`npx leeway-mcp proxy --upstream <rpc-url>\``); });
   const j = await r.json().catch(() => null);
-  if (j?.name !== 'leeway-firewall') throw new Error(`${u.protocol}//${u.host} is not a Leeway Firewall (GET /health answered HTTP ${r.status})`);
+  if (j?.name !== 'leeway-firewall' || !r.headers.get(FIREWALL_HEADER)) throw new Error(`${u.protocol}//${u.host} is not a Leeway Firewall (GET /health answered HTTP ${r.status})`);
   if (!j.ok) throw new Error(`the Leeway Firewall at ${u.protocol}//${u.host} is not ready`);
   return j;
 }
@@ -121,9 +173,11 @@ const hexData = /^0x([0-9a-fA-F]{2})*$/;
  *
  * Model input: { to, value (native units, e.g. "0.01"), data? }. The firewall decides everything else.
  */
-export function firewallSend({ url, token = process.env.LEEWAY_PROXY_TOKEN, account = null, from = null, name = 'wallet_send', description, timeoutMs = 120_000 } = {}) {
+export function firewallSend({ url, token = process.env.LEEWAY_PROXY_TOKEN, account = null, from = null, chainId = null, chain = null, name = 'wallet_send', description, timeoutMs = 300_000 } = {}) {
   if (!account && !from) throw new Error('firewallSend needs `account` (a viem local account) or `from` (an address the upstream signs for)');
   const sender = account ? account.address : getAddress(from);
+  // with a local key the chain is the caller's decision, never the server's answer
+  const expectedChain = chainId ?? chain?.id ?? null;
   const opts = { url, token, timeoutMs };
   return {
     signing: true,
@@ -144,18 +198,23 @@ export function firewallSend({ url, token = process.env.LEEWAY_PROXY_TOKEN, acco
       if (!decimal.test(value)) return refused(name, `"value" must be a decimal amount: ${cut(value, 60)}`);
       if (!hexData.test(data)) return refused(name, '"data" must be 0x-prefixed hex');
       const wei = parseEther(value);
+      if (account && !(Number.isSafeInteger(expectedChain) && expectedChain > 0)) return refused(name, 'firewallSend({ account }) needs `chainId` (or `chain`): the chain this key may sign for. Nothing was signed');
       let j;
       try {
         if (account) {
           // the approved retry sends the bytes the owner approved; a first send prepares and signs a new transaction
-          if (!approvalId || !memo.raw) memo.raw = await signThroughFirewall(account, { to: getAddress(to.toLowerCase()), value: wei, data }, opts);
+          if (!approvalId || !memo.raw) {
+            try { memo.raw = await signThroughFirewall(account, { to: getAddress(to.toLowerCase()), value: wei, data, chainId: expectedChain }, opts); } catch (e) { return refused(name, `${cut(e?.message ?? e, 300)}. Nothing was signed or sent`); }
+          }
           j = await firewallRpc('eth_sendRawTransaction', [memo.raw], { ...opts, approvalId });
         } else {
           const tx = { from: sender.toLowerCase(), to: to.toLowerCase(), value: toHex(wei), ...(data !== '0x' && { data: data.toLowerCase() }) };
           j = await firewallRpc('eth_sendTransaction', [tx], { ...opts, approvalId });
         }
       } catch (e) {
-        return refused(name, `the Leeway Firewall could not be reached or did not answer (${cut(e?.message ?? e, 200)}): nothing was sent`);
+        if (e?.sent === false) return refused(name, `${cut(e?.message ?? e, 300)}`);
+        // the request may have reached the firewall and been forwarded: never "nothing was sent"
+        return { status: 'failed', tool: name, unknown: true, reason: `outcome unknown: ${cut(e?.message ?? e, 200)}. The transaction may have been sent; check list_approvals, spending_report or the explorer before retrying`, data: { from: sender, to, value } };
       }
       if ('error' in j) return rpcErrorOutcome(name, j.error) ?? refused(name, 'unreadable firewall error');
       if (typeof j.result !== 'string') return { status: 'failed', tool: name, reason: 'the upstream answered without a transaction hash', data: j.result };
@@ -165,26 +224,36 @@ export function firewallSend({ url, token = process.env.LEEWAY_PROXY_TOKEN, acco
 }
 
 // prepare (nonce, gas, fees, chain id: reads that pass through the firewall) and sign locally; the key never leaves `account`
-async function signThroughFirewall(account, { to, value, data }, opts) {
+// The chain id comes from the caller and must match both the firewall's /health and eth_chainId; nonce, gas and fees
+// from the server are checked for sanity before anything is signed.
+async function signThroughFirewall(account, { to, value, data, chainId: expected }, opts) {
   const read = async (method, params) => {
     const j = await firewallRpc(method, params, opts);
     if ('error' in j) throw new Error(`${method}: ${j.error?.message ?? 'error'}`);
     return j.result;
   };
+  const health = await ensureFirewall(opts.url);
   const from = account.address;
-  const [chainId, nonce, block, tip] = await Promise.all([read('eth_chainId', []), read('eth_getTransactionCount', [from, 'pending']), read('eth_getBlockByNumber', ['latest', false]), read('eth_maxPriorityFeePerGas', []).catch(() => '0x3b9aca00')]);
-  const gas = await read('eth_estimateGas', [{ from, to, value: toHex(value), ...(data !== '0x' && { data }) }]);
-  const base = BigInt(block?.baseFeePerGas ?? '0x0');
-  const maxPriorityFeePerGas = BigInt(tip);
-  return account.signTransaction({ type: 'eip1559', chainId: Number(BigInt(chainId)), nonce: Number(BigInt(nonce)), gas: (BigInt(gas) * 12n) / 10n, maxFeePerGas: base * 2n + maxPriorityFeePerGas, maxPriorityFeePerGas, to, value, data });
+  const [chainHex, nonceHex, block, tip] = await Promise.all([read('eth_chainId', []), read('eth_getTransactionCount', [from, 'pending']), read('eth_getBlockByNumber', ['latest', false]), read('eth_maxPriorityFeePerGas', []).catch(() => '0x3b9aca00')]);
+  const gasHex = await read('eth_estimateGas', [{ from, to, value: toHex(value), ...(data !== '0x' && { data }) }]);
+  const big = (v, what) => { try { return BigInt(v); } catch { throw new Error(`the firewall gave an unreadable ${what}`); } };
+  const chainId = big(chainHex, 'chain id');
+  if (chainId !== BigInt(expected)) throw new Error(`the firewall serves chain ${chainId}, not the expected chain ${expected}`);
+  if (health?.chain_id != null && BigInt(health.chain_id) !== chainId) throw new Error(`the firewall's /health says chain ${health.chain_id} but eth_chainId says ${chainId}`);
+  const nonce = big(nonceHex, 'nonce'), gas = big(gasHex, 'gas estimate'), base = big(block?.baseFeePerGas ?? '0x0', 'base fee'), maxPriorityFeePerGas = big(tip, 'priority fee');
+  const GWEI = 10n ** 9n;
+  if (nonce < 0n || nonce > 2n ** 32n || gas < 21000n || gas > 30_000_000n || base > 10_000n * GWEI || maxPriorityFeePerGas > 1_000n * GWEI) throw new Error('the firewall gave inconsistent values (nonce, gas or fees out of range)');
+  return account.signTransaction({ type: 'eip1559', chainId: Number(chainId), nonce: Number(nonce), gas: (gas * 12n) / 10n, maxFeePerGas: base * 2n + maxPriorityFeePerGas, maxPriorityFeePerGas, to, value, data });
 }
 
 /**
  * A viem transport to the Leeway Firewall, for a wallet you already have:
  *
- *   createWalletClient({ account, chain: baseSepolia, transport: firewallTransport() })
+ *   createWalletClient({ account, chain: baseSepolia, transport: firewallTransport({ url }) })
  *   new ViemWalletProvider(walletClient)        // Coinbase AgentKit
  *
+ * - checks once (and after a transport error) that `url` is a Leeway Firewall (GET /health) before sending anything,
+ *   and refuses every answer without the firewall's header;
  * - sends `Authorization: Bearer <token>` when a token is set (LEEWAY_PROXY_TOKEN by default);
  * - never retries a request by itself (a retried send would park twice);
  * - keeps the signed bytes of a parked eth_sendRawTransaction. Wallets re-sign a retried send (new fees), which the
@@ -195,7 +264,7 @@ async function signThroughFirewall(account, { to, value, data }, opts) {
  */
 export function firewallTransport({ url, token = process.env.LEEWAY_PROXY_TOKEN, timeoutMs = 120_000, keepParked = true } = {}) {
   const parked = new Map(); // intent -> { raw, approvalId, at }
-  const opts = { url, token, timeoutMs };
+  const opts = { url: firewallUrl(url), token, timeoutMs }; // no URL: throws here, before any wallet is built
   const fail = (err) => Object.assign(new Error(String(err?.message ?? 'Leeway Firewall error')), { code: err?.code, data: err?.data });
   const intentOf = async (raw) => {
     const tx = parseTransaction(raw);
@@ -222,7 +291,7 @@ export function firewallTransport({ url, token = process.env.LEEWAY_PROXY_TOKEN,
         }
         const j = await send(method, [raw]);
         if ('error' in j) {
-          if (intent && j.error?.code === FIREWALL_CODES.NEEDS_APPROVAL && j.error?.data?.approval_id) parked.set(intent, { raw, approvalId: String(j.error.data.approval_id), at: Date.now() });
+          if (intent && j.error?.code === FIREWALL_CODES.NEEDS_APPROVAL && j.error?.data?.leeway === 'needs_approval' && j.error?.data?.approval_id) parked.set(intent, { raw, approvalId: String(j.error.data.approval_id), at: Date.now() });
           throw fail(j.error);
         }
         if (intent) parked.delete(intent);

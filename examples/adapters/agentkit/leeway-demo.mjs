@@ -39,10 +39,13 @@ export async function startDemoLeeway({ firewall: withFirewall = true } = {}) {
 
 // The Leeway processes' environment: every state path in the demo folder (whatever LEEWAY_* paths your shell sets),
 // no agent key, no config file, demo limits. HOME is changed for the Leeway processes only.
+// approval channels and tokens your shell may set: the demo never notifies anyone or authenticates anywhere
+const CHANNELS = ['LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_APPROVAL_WEBHOOK', 'LEEWAY_APPROVAL_WEBHOOK_SECRET', 'LEEWAY_SLACK_WEBHOOK_URL', 'LEEWAY_SLACK_BOT_TOKEN', 'LEEWAY_SLACK_CHANNEL', 'LEEWAY_DISCORD_WEBHOOK_URL', 'LEEWAY_SMTP_HOST', 'LEEWAY_SMTP_USER', 'LEEWAY_SMTP_PASS', 'LEEWAY_EMAIL_TO', 'LEEWAY_EMAIL_FROM', 'LEEWAY_DECISION_BASE_URL', 'LEEWAY_DECISION_PORT', 'LEEWAY_HTTP_TOKEN', 'LEEWAY_ADMIN_TOKEN', 'LEEWAY_PROXY_TOKEN', 'LEEWAY_PROXY_CLIENT_TOKENS', 'LEEWAY_SIGNER'];
 const STATE_PATHS = ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG', 'LEEWAY_APPROVALS', 'LEEWAY_GRANTS', 'LEEWAY_SESSIONS', 'LEEWAY_INTENTS', 'LEEWAY_OWNER_KEY_FILE', 'LEEWAY_AGENT_KEY_FILE', 'LEEWAY_DECISION_SECRET_FILE', 'LEEWAY_VERIFIED_DIR', 'LEEWAY_SP_FILE', 'LEEWAY_AGENTS_FILE', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_POLICY_FILE'];
 export function demoEnv(state) {
   return {
     ...Object.fromEntries(STATE_PATHS.map((k) => [k, ''])), // empty = the default under HOME, i.e. the demo folder
+    ...Object.fromEntries(CHANNELS.map((k) => [k, ''])),
     HOME: state, USERPROFILE: state, LEEWAY_CONFIG: 'none', LEEWAY_AGENT_KEY: '', LEEWAY_AGENTS: '', LEEWAY_APPROVERS: '', LEEWAY_QUORUM: '',
     LEEWAY_EXECUTION: process.env.LEEWAY_EXECUTION === 'on' ? 'on' : 'off',
     LEEWAY_PER_TX_LIMIT_USD: process.env.LEEWAY_PER_TX_LIMIT_USD ?? '0.5',

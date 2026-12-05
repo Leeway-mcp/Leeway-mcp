@@ -28,8 +28,12 @@ export const SERVER_ENTRY = path.join(HERE, '..', 'index.js');
 /** Leeway MCP tools that sign or move value. A framework binding maps their "parked" outcome to its approval flow. */
 export const SIGNING_TOOLS = Object.freeze(['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'revoke_onchain_permission']);
 
-/** Default per-call timeout: a spend runs a simulation and price lookups, x402 fetches a URL. */
+/** Default per-call timeout for reads. */
 export const DEFAULT_CALL_TIMEOUT_MS = 120_000;
+/** Default timeout for signing calls: a spend runs a simulation, price lookups and a broadcast; x402 fetches a URL. */
+export const DEFAULT_SIGNING_TIMEOUT_MS = 300_000;
+/** How long an "outcome unknown" signing call answers for identical new calls instead of running again. */
+export const UNKNOWN_COOLDOWN_MS = 10 * 60_000;
 
 const APPROVAL_ID = /^[0-9A-Fa-f]{16}$|^[0-9A-Fa-f]{6}$/;
 // Leeway's answer when an approval id is presented before the owner decided (approvals.js unusable): still waiting
@@ -39,7 +43,9 @@ const STILL_PENDING = /\bapproval ([0-9A-Fa-f]{6}|[0-9A-Fa-f]{16}) (is pending|d
  * Connect to a Leeway MCP server.
  *
  * - `url` (or `LEEWAY_MCP_URL`): a running server over Streamable HTTP (`leeway-mcp http`), with `token`
- *   (or `LEEWAY_HTTP_TOKEN`) as the agent's bearer token.
+ *   (or `LEEWAY_HTTP_TOKEN`) as the agent's bearer token. The URL is a trust decision: before the token is sent, its
+ *   GET /health must answer as `leeway-mcp`; after connecting, the server must name itself `leeway-mcp` and offer
+ *   `approval_status`. Anything else closes the connection and throws.
  * - otherwise stdio: spawns this package's own server (`node <leeway-mcp>/src/index.js`) unless `command` / `args`
  *   say otherwise. The child gets the platform's default environment plus every `LEEWAY_*` variable of this process
  *   and `env`. Nothing else is passed, so an LLM API key never reaches Leeway.
@@ -50,7 +56,16 @@ export async function connectLeeway({ url = process.env.LEEWAY_MCP_URL, token = 
   const mcp = new Client({ name, version: '1.0.0' });
   let transport;
   if (url) {
-    transport = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: token ? { Authorization: `Bearer ${token}` } : {} } });
+    const u = new URL(url);
+    if (!['http:', 'https:'].includes(u.protocol)) throw new Error(`the Leeway MCP URL must be http(s), not ${u.protocol}`);
+    const origin = `${u.protocol}//${u.host}`;
+    // identity first, without the token: GET /health of `leeway-mcp http` answers { name: 'leeway-mcp' }
+    let h = null;
+    try { const r = await fetch(`${origin}/health`, { signal: AbortSignal.timeout(5000), redirect: 'error' }); h = await r.json().catch(() => null); } catch (e) {
+      throw new Error(`no Leeway MCP server at ${origin} (${e?.cause?.code ?? e?.message}): the token was not sent`);
+    }
+    if (h?.name !== 'leeway-mcp') throw new Error(`${origin} is not a Leeway MCP server (GET /health did not answer as leeway-mcp): the token was not sent`);
+    transport = new StreamableHTTPClientTransport(u, { requestInit: { headers: token ? { Authorization: `Bearer ${token}` } : {} } });
   } else {
     const childEnv = { ...getDefaultEnvironment() };
     for (const [k, v] of Object.entries(process.env)) if (k.startsWith('LEEWAY_') && v !== undefined) childEnv[k] = v;
@@ -58,6 +73,14 @@ export async function connectLeeway({ url = process.env.LEEWAY_MCP_URL, token = 
     transport = new StdioClientTransport({ command: command ?? process.execPath, args: args ?? [SERVER_ENTRY], env: childEnv, cwd, stderr });
   }
   await mcp.connect(transport);
+  // the server must be Leeway: its own name, and the tool the adapter reads the owner's decisions from
+  const info = mcp.getServerVersion?.();
+  let names = [];
+  try { names = (await mcp.listTools()).tools.map((t) => t.name); } catch { names = []; }
+  if (info?.name !== 'leeway-mcp' || !names.includes('approval_status')) {
+    await mcp.close().catch(() => {});
+    throw new Error(`the MCP server is not Leeway (serverInfo.name ${JSON.stringify(info?.name ?? null)}${names.includes('approval_status') ? '' : ', no approval_status tool'})`);
+  }
   return {
     mcp,
     callTool: (toolName, toolArgs = {}, opts = {}) => mcp.callTool({ name: toolName, arguments: toolArgs }, undefined, { timeout: opts.timeoutMs ?? timeoutMs }),
@@ -147,9 +170,11 @@ const sleep = (ms, signal) => new Promise((ok, no) => {
  * @param {string[]} [o.include] only these tools (default: every tool the server exposes, plus the actions)
  * @param {string[]} [o.exclude] never these tools
  */
-export function createLeewayGuard({ client = null, actions = {}, store = new Map(), waitForOwnerMs = 0, pollMs = 2000, recordTtlMs = 6 * 3600_000, callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS, include = null, exclude = [] } = {}) {
+export function createLeewayGuard({ client = null, actions = {}, store = new Map(), waitForOwnerMs = 0, pollMs = 2000, recordTtlMs = 6 * 3600_000, callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS, signingTimeoutMs = DEFAULT_SIGNING_TIMEOUT_MS, unknownCooldownMs = UNKNOWN_COOLDOWN_MS, include = null, exclude = [] } = {}) {
   if (!client && !Object.keys(actions).length) throw new Error('createLeewayGuard needs a Leeway client (connectLeeway) or at least one action');
-  const inflight = new Map();
+  const inflight = new Map(); // by tool call key
+  const inflightCall = new Map(); // by (tool, canonical arguments): identical calls wait for each other
+  const unknown = new Map(); // (tool, canonical arguments) -> { outcome, at }: signing calls whose outcome is unknown
   let listed = null;
 
   const signing = (name) => (actions[name] ? actions[name].signing !== false : SIGNING_TOOLS.includes(name));
@@ -164,16 +189,24 @@ export function createLeewayGuard({ client = null, actions = {}, store = new Map
     return listed;
   }
 
-  // one call to Leeway; never throws: an exception is a refusal (fail closed)
+  // one call to Leeway; never throws. Fail closed: an exception is never "done". For a signing tool, an exception after
+  // the request may have left is "failed, outcome unknown" (Leeway may have run it), never "nothing was signed".
   async function invoke(name, args, { approvalId = null, memo = {} } = {}) {
+    const isSigning = signing(name);
     try {
       if (actions[name]) return await actions[name].run(args, { approvalId, memo });
       if (!client) return refused(name, `no Leeway client: ${name} cannot be routed`);
-      const res = await client.callTool(name, approvalId ? { ...args, approval_id: approvalId } : args, { timeoutMs: callTimeoutMs });
+      const res = await client.callTool(name, approvalId ? { ...args, approval_id: approvalId } : args, { timeoutMs: isSigning ? signingTimeoutMs : callTimeoutMs });
       return classifyToolResult(name, res);
     } catch (e) {
-      return refused(name, `Leeway could not be reached or did not answer (${cut(e?.message ?? e, 300)}): nothing was signed`);
+      const msg = cut(e?.message ?? e, 300);
+      if (!isSigning || /not connected|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH/i.test(msg)) return refused(name, `Leeway could not be reached (${msg}): nothing was sent`);
+      return unknownOutcome(name, msg);
     }
+  }
+
+  function unknownOutcome(name, msg) {
+    return { status: 'failed', tool: name, unknown: true, reason: `outcome unknown: ${msg}. Leeway may have run it; check spending_report / list_approvals / the explorer before retrying` };
   }
 
   /**
@@ -228,16 +261,27 @@ export function createLeewayGuard({ client = null, actions = {}, store = new Map
    * with its approval id only once the owner approved). Different arguments under the same key are a new call.
    */
   async function run(name, args = {}, { key = null, waitMs, signal } = {}) {
-    args = args && typeof args === 'object' ? args : {};
-    if (!key) return invoke(name, args);
+    args = modelArgs(args);
+    const canon = canonicalJson(args);
+    const callKey = `${name}\n${canon}`;
+    // a recent signing call with the same arguments whose outcome is unknown: report that, never run it again
+    const unk = unknown.get(callKey);
+    if (unk && Date.now() - unk.at < unknownCooldownMs) return unk.outcome;
+    if (unk) unknown.delete(callKey);
+    const remember = (o) => { if (o?.unknown) unknown.set(callKey, { outcome: o, at: Date.now() }); return o; };
+    if (!key) return remember(await invoke(name, args));
     if (inflight.has(key)) return inflight.get(key);
+    // identical calls under other keys decide after the one before them (one owner request for parallel identical calls)
+    const before = inflightCall.get(callKey);
     const job = (async () => {
+      if (before) await before.catch(() => {});
+      const again = unknown.get(callKey);
+      if (again && Date.now() - again.at < unknownCooldownMs) return again.outcome;
       purge();
-      const canon = canonicalJson(args);
       const rec = store.get(key);
       if (rec && rec.name === name && rec.canon === canon) {
         if (rec.outcome.status !== 'parked') return rec.outcome;
-        const o = await resume(rec, { waitMs, signal });
+        const o = remember(await resume(rec, { waitMs, signal }));
         store.set(key, { ...rec, outcome: o, at: Date.now() });
         return o;
       }
@@ -253,18 +297,19 @@ export function createLeewayGuard({ client = null, actions = {}, store = new Map
         if (twin) {
           const [twinKey, t] = twin;
           store.set(twinKey, { ...t, movedTo: key });
-          const o = await resume(t, { waitMs, signal });
+          const o = remember(await resume(t, { waitMs, signal }));
           store.set(key, { ...t, outcome: o, at: Date.now(), parkedOnce: true, movedTo: undefined });
           return o;
         }
       }
       const memo = {};
-      const o = await invoke(name, args, { memo });
+      const o = remember(await invoke(name, args, { memo }));
       store.set(key, { name, canon, args, memo, outcome: o, at: Date.now(), parkedOnce: o.status === 'parked', parked: o.status === 'parked' ? o : null });
       return o;
     })();
     inflight.set(key, job);
-    try { return await job; } finally { inflight.delete(key); }
+    inflightCall.set(callKey, job);
+    try { return await job; } finally { inflight.delete(key); if (inflightCall.get(callKey) === job) inflightCall.delete(callKey); }
   }
 
   /** The remembered call for a key, if any: { name, args, outcome, parkedOnce, parked (the first parked outcome) }. */
@@ -287,7 +332,17 @@ export async function frameworkModule(given, specifier, what) {
   }
 }
 
-/** A tool's JSON Schema with the approval_id property removed: the adapter attaches approval ids itself. */
+/**
+ * The arguments as the model gave them, without `approval_id` and `leeway`: only the adapter attaches an approval id,
+ * the one Leeway gave it for this exact call.
+ */
+export function modelArgs(args) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return {};
+  const { approval_id: _a, leeway: _l, ...rest } = args;
+  return rest;
+}
+
+/** A tool's JSON Schema without approval_id and with no extra properties: the adapter attaches approval ids itself. */
 export function modelSchema(schema) {
   const s = schema && typeof schema === 'object' ? structuredClone(schema) : { type: 'object', properties: {} };
   if (s.properties && 'approval_id' in s.properties) {
@@ -297,5 +352,6 @@ export function modelSchema(schema) {
   delete s.$schema;
   if (!s.type) s.type = 'object';
   if (!s.properties) s.properties = {};
+  s.additionalProperties = false;
   return s;
 }
