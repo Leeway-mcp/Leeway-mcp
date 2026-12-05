@@ -75,7 +75,7 @@ claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport st
 
 ## Install as a Claude Code plugin
 
-_Unreleased (not tied to an npm release: the plugin starts the server from npm)._ It bundles the server with the same read-only settings as the one-click installs, plus a **check-before-you-pay** skill. In Claude Code:
+_Since 1.0.0 (the plugin starts the server from npm)._ It bundles the server with the same read-only settings as the one-click installs, plus a **check-before-you-pay** skill. In Claude Code:
 
 ```
 /plugin marketplace add Leeway-mcp/Leeway-mcp
@@ -116,7 +116,7 @@ A spend counts against the agent's own budget and the treasury's. Approvals, gra
 
 ## Team approvals
 
-_Preview in 0.9, out of preview in the next release (roadmap 1.0, the team version: one policy for several agents and several owners, self-hosted first; deployment guide [docs/TEAM.md](docs/TEAM.md))._ Several approvers instead of one owner: a request that needs a human becomes usable only when **M of N** approvers have approved it, and every decision is signed by the approver who made it.
+_Preview in 0.9, out of preview since 1.0.0 (roadmap 1.0, the team version: one policy for several agents and several owners, self-hosted first; deployment guide [docs/TEAM.md](docs/TEAM.md))._ Several approvers instead of one owner: a request that needs a human becomes usable only when **M of N** approvers have approved it, and every decision is signed by the approver who made it.
 
 ```bash
 npx leeway-mcp team join alice --server https://leeway.example.com       # each approver, on their own machine: their key never leaves it
@@ -152,7 +152,7 @@ Refusing to run without a terminal keeps the wizard out of scripts and logs; it 
 
 Runnable examples for the **Vercel AI SDK**, **OpenAI Agents SDK** (JS and Python), **LangChain** (JS and Python) and **Coinbase AgentKit** are in [`integrations/`](integrations/). Each starts `npx -y leeway-mcp@0.7.5` read-only, lists the tools, and runs an agent that calls `policy_check`, `simulate_tx` and `x402_quote` before it acts. The agent cannot approve its own spends: the owner approves in Telegram.
 
-**Adapters (unreleased).** `leeway-mcp/adapters/*` puts Leeway inside the framework itself, as subpath exports of this package (no framework becomes a dependency):
+**Adapters (1.0).** `leeway-mcp/adapters/*` puts Leeway inside the framework itself, as subpath exports of this package (no framework becomes a dependency):
 
 - a spend Leeway parks for the owner becomes the framework's own approval flow: an AI SDK tool approval request, an Agents SDK interruption, a LangChain human-in-the-loop interrupt. Approving in the app never approves the spend: the adapter retries it only after the owner approved it in Leeway;
 - a wallet the agent already has (a viem account, Coinbase AgentKit's `ViemWalletProvider`) sends through the [Leeway Firewall](docs/FIREWALL.md);
@@ -225,7 +225,7 @@ docker compose run --rm leeway init-wallet
 docker compose --profile firewall up -d firewall            # optional: Leeway Firewall on 127.0.0.1:8545
 ```
 
-Node.js 24 on Alpine pinned by digest, no package manager at run time, non-root (UID 65532), read-only root filesystem, all state in the `/data` volume, no secret in the image, health checked by `leeway-mcp doctor --health`. Stdio clients can start it with `docker run -i --rm`. The image `ghcr.io/leeway-mcp/leeway-mcp:<version>` is pushed by a tag-triggered workflow (amd64 + arm64, provenance, SBOM); until the first tagged release, build it yourself as above. Setup, client config and what it does not protect against: [docs/ISOLATION.md](docs/ISOLATION.md).
+Node.js 24 on Alpine pinned by digest, no package manager at run time, non-root (UID 65532), read-only root filesystem, all state in the `/data` volume, no secret in the image, health checked by `leeway-mcp doctor --health`. Stdio clients can start it with `docker run -i --rm`. The image `ghcr.io/leeway-mcp/leeway-mcp:<version>` is pushed by a tag-triggered workflow (amd64 + arm64, provenance, SBOM); `1.0.0` is the first version published this way (for older versions, build it yourself as above). Setup, client config and what it does not protect against: [docs/ISOLATION.md](docs/ISOLATION.md).
 </details>
 
 On npm: `npx -y leeway-mcp` ([npmjs.com/package/leeway-mcp](https://www.npmjs.com/package/leeway-mcp)).
@@ -469,7 +469,7 @@ npx leeway-mcp verified verify attestation.json --keys https://you.example/.well
 - **Keys:** the owner key signs statements and the key document (`/.well-known/leeway-verified.json` on your site: every key with its validity window, plus revocations); the issuer key, held by the server, signs attestations. A rotated-out key's documents verify until they expire; a revoked key's never do.
 - **In the browser:** `site/verify.html` verifies a pasted statement, attestation or key document client-side (WebCrypto Ed25519, the same code as the CLI); its only optional network call besides the on-chain check is one https fetch of the key document, without redirects.
 
-## Ledger export (unreleased)
+## Ledger export (1.0)
 
 **A statement your accountant or auditor can read, from a ledger that verifies.** `leeway-mcp ledger export` writes the hash-chained ledger as CSV, JSON or a PDF report, for a range and optionally one agent. It refuses a ledger whose hash chain fails, and every export names the ledger head (entry and hash) and says how to re-verify it.
 
@@ -487,7 +487,7 @@ leeway-mcp ledger verify                      # the head the export names, or a 
 
 Details and the re-verification steps: [docs/LEDGER_EXPORT.md](docs/LEDGER_EXPORT.md).
 
-## Recipient screening (unreleased)
+## Recipient screening (1.0)
 
 **A sanctioned address is a hard deny.** Leeway ships the U.S. Treasury OFAC SDN list's digital currency addresses in 0x form, pinned with its source URL, publish date and SHA-256, and refuses any spend whose counterparty or any simulated recipient is on it: `sanctioned address (OFAC SDN, list dated …)`. No owner approval, grant, budget session or intent mandate can cover it. The firewall refuses such calls, batches and signatures before simulating them, and every signer refuses them before signing. A plain revoke of a listed spender's allowance is still allowed.
 
@@ -514,7 +514,7 @@ One signer per server: in multi-agent mode every agent signs through it, under i
 
 ## Approval cards in Claude and ChatGPT (MCP Apps, preview)
 
-_Preview, unreleased, off by default._ With `LEEWAY_MCP_APPS=on` (environment only), hosts that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) render a Leeway card next to a parked request. That covers Claude, ChatGPT, VS Code, Goose and Cursor. The card shows the action, amount, assets, counterparty, risk, policy reasons, the agent, the expiry and the quorum. It also says where you decide: an **Open Telegram** button for your owner chat, the links already in your Slack, Discord or email message, or `leeway-mcp approve <id>` in a terminal.
+_Preview since 1.0.0, off by default._ With `LEEWAY_MCP_APPS=on` (environment only), hosts that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) render a Leeway card next to a parked request. That covers Claude, ChatGPT, VS Code, Goose and Cursor. The card shows the action, amount, assets, counterparty, risk, policy reasons, the agent, the expiry and the quorum. It also says where you decide: an **Open Telegram** button for your owner chat, the links already in your Slack, Discord or email message, or `leeway-mcp approve <id>` in a terminal.
 
 ```bash
 LEEWAY_MCP_APPS=on npx leeway-mcp          # in the MCP client config env; hosts without MCP Apps keep getting text

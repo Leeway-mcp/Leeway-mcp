@@ -1,6 +1,6 @@
 # Team approvals
 
-_Roadmap 1.0, "Team version, self-hosted first". Preview in 0.9; out of preview in the next release except where this
+_Roadmap 1.0, "Team version, self-hosted first". Preview in 0.9; out of preview since 1.0.0 except where this
 page says so. Deployment guide: [TEAM.md](TEAM.md)._
 
 One owner deciding everything does not fit a team that shares a treasury. Team approvals let several approvers decide, require **M of N** approvers for the actions that matter, and keep **one signed decision per approver**. Without an approver registry nothing changes: Leeway runs in single-owner mode exactly as before.

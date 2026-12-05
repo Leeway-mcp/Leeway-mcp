@@ -1,6 +1,6 @@
 # Framework adapters
 
-_New in the next release (unreleased). Design notes and sources: [design/adapters.md](design/adapters.md)._
+_New in 1.0.0. Design notes and sources: [design/adapters.md](design/adapters.md)._
 
 Leeway's checks inside the frameworks agents are built with: the Vercel AI SDK, the OpenAI Agents SDK (JS), LangChain.js and Coinbase AgentKit. There are two ways in, and you can use both:
 

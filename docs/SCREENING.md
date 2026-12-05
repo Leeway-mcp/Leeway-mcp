@@ -1,6 +1,6 @@
 # Recipient screening (OFAC SDN)
 
-_Unreleased (next version)._ Leeway refuses any spend whose counterparty, or any recipient the simulation sees, is on a sanctions list. The list it ships is the **U.S. Treasury OFAC Specially Designated Nationals (SDN) list's digital currency addresses in 0x form** (ETH and the EVM entries listed under USDT, USDC, ETC, ARB, BSC …).
+_Since 1.0.0, on by default._ Leeway refuses any spend whose counterparty, or any recipient the simulation sees, is on a sanctions list. The list it ships is the **U.S. Treasury OFAC Specially Designated Nationals (SDN) list's digital currency addresses in 0x form** (ETH and the EVM entries listed under USDT, USDC, ETC, ARB, BSC …).
 
 > **Screening is a convenience, not legal compliance advice.** It checks addresses against one public list at the date the list was published. It does not make you compliant with any law, does not screen people, entities, jurisdictions or indirect exposure (an address that received funds from a listed one), and does not cover addresses the list does not name or names in another form. Lists change: refresh regularly, and ask a lawyer what your obligations are.
 

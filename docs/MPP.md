@@ -1,6 +1,6 @@
 # MPP (Machine Payments Protocol) · preview
 
-Status: **preview, off by default, unreleased, pending a live run** (no payment to a live `mppx` merchant has been made yet;
+Status: **preview, off by default, in the package since 1.0.0, pending a live run** (no payment to a live `mppx` merchant has been made yet;
 [E2E-MPP.md](E2E-MPP.md) is the recipe, and the record of that run is the bar before the preview is announced). `x402_quote` and `x402_pay` can read an MPP challenge
 (`WWW-Authenticate: Payment`, the Stripe / Tempo protocol) and, with `LEEWAY_MPP=preview`, pay an MPP `charge` in Circle USDC
 through the same gate every x402 payment runs through. Design and sources: [design/mpp.md](design/mpp.md); the vocabulary map

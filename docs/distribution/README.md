@@ -1,4 +1,4 @@
-# Distribution kit (0.9.1): owner steps
+# Distribution kit (1.0.0): owner steps
 
 Everything here is prepared. **Nothing has been submitted, published or pushed.** Each step below needs the owner's own account. The texts to paste are in [LISTINGS.md](LISTINGS.md), and the plugin design and sources are in [docs/design/claude-plugin.md](../design/claude-plugin.md). Checked on 2026-12-05.
 
@@ -7,7 +7,7 @@ Order matters: the registry first (others read from it), then Glama, then the aw
 | # | Where | State on 2026-12-05 | Owner action |
 |---|---|---|---|
 | 0 | GitHub `main` | The plugin is on branch `feat/claude-plugin` | Merge and push, so the `Leeway-mcp/Leeway-mcp` marketplace serves `claude-plugin/` |
-| 1 | Official MCP Registry | Not listed (`/v0.1/servers?search=io.github.Leeway-mcp/leeway-mcp` returns 0). npm 0.9.1 carries `mcpName: io.github.Leeway-mcp/leeway-mcp`. `server/server.json` validates against the `2025-12-11` schema | [§1](#1-official-mcp-registry) |
+| 1 | Official MCP Registry | Not listed (`/v0.1/servers?search=io.github.Leeway-mcp/leeway-mcp` returns 0). npm 1.0.0 carries `mcpName: io.github.Leeway-mcp/leeway-mcp` (as 0.9.1 did). `server/server.json` validates against the `2025-12-11` schema | [§1](#1-official-mcp-registry) |
 | 2 | Glama | No listing yet (`glama.ai/mcp/servers/Leeway-mcp/Leeway-mcp` returns 404) | Add Server, then claim with `glama.json`, then add the badge ([LISTINGS §2](LISTINGS.md#2-glama-glamaaimcpservers--add-server)) |
 | 3 | PulseMCP | Submissions paused; it picks up servers from the official registry | Nothing beyond step 1. If the form reopens, [LISTINGS §3](LISTINGS.md#3-pulsemcp-pulsemcpcomsubmit) |
 | 4 | mcp.so | Form open (Type, Repository URL, Name); free review | Submit the free form ([LISTINGS §4](LISTINGS.md#4-mcpso-mcpsosubmit)) |
@@ -49,9 +49,9 @@ cd server
 curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Leeway-mcp/leeway-mcp"
 ```
 
-The answer should list `io.github.Leeway-mcp/leeway-mcp`, version `0.9.1`, titled `Leeway: spending guardrails for AI agents`.
+The answer should list `io.github.Leeway-mcp/leeway-mcp`, version `1.0.0`, titled `Leeway: spending guardrails for AI agents`.
 
-**What was checked here:** `server/server.json` passes ajv against `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`, still the schema the quickstart uses. Its description is 92 characters (limit 100), and the title is 41. `name` equals `mcpName` in `server/package.json` and in the published npm 0.9.1. `version` and `packages[0].version` are `0.9.1`. `server/test/claude-plugin.js` keeps these, and the profile tool counts in the `LEEWAY_PROFILE` description, in sync on every `npm test`. `mcp-publisher validate` itself was **not** run here, so run it in step 2.
+**What was checked here:** `server/server.json` passes ajv against `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`, still the schema the quickstart uses. Its description is 92 characters (limit 100), and the title is 41. `name` equals `mcpName` in `server/package.json` and in the published npm package. `version` and `packages[0].version` are `1.0.0`. `server/test/claude-plugin.js` keeps these, and the profile tool counts in the `LEEWAY_PROFILE` description, in sync on every `npm test`. `mcp-publisher validate` itself was **not** run here, so run it in step 2.
 
 **Changed on this branch:** the `title` (from "Leeway — policy-guarded wallet for AI agents" to "Leeway: spending guardrails for AI agents"), and the stale tool counts in the `LEEWAY_PROFILE` description (17/22/26 → 24/30/34). The registry reads `server.json` from your folder, not from the npm tarball, so these changes need no npm release.
 

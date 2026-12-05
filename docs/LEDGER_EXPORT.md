@@ -1,6 +1,6 @@
 # Ledger export (CSV, JSON, PDF)
 
-_Unreleased (next version)._ Every spend, approval, denial and bookkeeping event Leeway records goes into a hash-chained, append-only ledger (`~/.leeway-mcp/ledger.jsonl`). `leeway-mcp ledger export` turns it into a file an accountant or auditor can read, and the read-only MCP tool `ledger_export` gives an agent the same rows for a range.
+_Since 1.0.0._ Every spend, approval, denial and bookkeeping event Leeway records goes into a hash-chained, append-only ledger (`~/.leeway-mcp/ledger.jsonl`). `leeway-mcp ledger export` turns it into a file an accountant or auditor can read, and the read-only MCP tool `ledger_export` gives an agent the same rows for a range.
 
 An export is made **from a verified ledger only**. The file is read and its hash chain recomputed (the parsed, verified ledger is kept in memory while the file's size, modification time and head are unchanged, so repeated exports do not re-read it); if any entry was edited, removed, reordered or inserted, the export is refused (nothing partial is written) and the first broken entry is named:
 

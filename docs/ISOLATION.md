@@ -1,8 +1,8 @@
 # Running Leeway isolated from the agent
 
 _The image is `ghcr.io/leeway-mcp/leeway-mcp:<version>` (and `:latest`), built for linux/amd64 and linux/arm64 and pushed by
-[`.github/workflows/docker-image.yml`](../.github/workflows/docker-image.yml) when a `v*` tag is pushed. No tag has been
-published with that workflow yet, so until the first tagged release, build it yourself from this checkout:
+[`.github/workflows/docker-image.yml`](../.github/workflows/docker-image.yml) when a `v*` tag is pushed. `1.0.0` is the first version
+published this way; for an older version, or to check the build, build it yourself from this checkout:
 `docker compose build` in `deploy/docker/`, or `docker build -t leeway-mcp server/`._
 
 Leeway's limits, approvals and ledger are enforced by the Leeway server process. They hold against anything that talks
@@ -64,7 +64,7 @@ The image built from [`server/Dockerfile`](../server/Dockerfile):
 The tag workflow (see [MAINTAINERS.md](MAINTAINERS.md) 2b) publishes it as `ghcr.io/leeway-mcp/leeway-mcp:<version>`
 and `:latest` for linux/amd64 and linux/arm64, with a SLSA provenance attestation and an SBOM attached to the image and
 a GitHub build attestation for its digest (`gh attestation verify oci://ghcr.io/leeway-mcp/leeway-mcp:<version> --owner Leeway-mcp`).
-Until the first tagged release, build it yourself (above).
+For a version older than 1.0.0, build it yourself (above).
 
 > **The one rule:** Docker isolates Leeway from the agent only if the agent **cannot use Docker**. Anyone who can run
 > `docker` commands (a member of the `docker` group, or your user on Docker Desktop) can open a shell next to the

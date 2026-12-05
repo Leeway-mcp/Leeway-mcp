@@ -1,6 +1,6 @@
 # Registry and one-click install: owner steps
 
-Everything below is prepared in the repo; nothing has been submitted. These are the steps only the owner can run. The 0.9.1 directory kit (Glama, PulseMCP, mcp.so, Smithery, awesome-mcp-servers, the Claude Code plugin) and the registry checklist are in [docs/distribution/README.md](distribution/README.md), with paste-ready texts in [docs/distribution/LISTINGS.md](distribution/LISTINGS.md).
+Everything below is prepared in the repo; nothing has been submitted. These are the steps only the owner can run. The 1.0.0 directory kit (Glama, PulseMCP, mcp.so, Smithery, awesome-mcp-servers, the Claude Code plugin) and the registry checklist are in [docs/distribution/README.md](distribution/README.md), with paste-ready texts in [docs/distribution/LISTINGS.md](distribution/LISTINGS.md).
 
 | Channel | What is ready | Owner action |
 |---|---|---|
@@ -9,12 +9,12 @@ Everything below is prepared in the repo; nothing has been submitted. These are 
 | Claude Code (MCP) | `claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp` | none |
 | Claude Code (plugin) | `claude-plugin/` and the repo-root `.claude-plugin/marketplace.json` ([design notes](design/claude-plugin.md)) | merge to `main`; nothing to submit |
 | Claude Desktop | `server/mcpb/manifest.json`, `server/scripts/build-mcpb.mjs`, `mcpb` job in `.github/workflows/npm-publish.yml` | attach the bundle to a server release, then switch the site button on (section 3) |
-| Official MCP Registry | `server/server.json` (validated against the `2025-12-11` schema); npm 0.9.1 carries the matching `mcpName` | section 1 |
+| Official MCP Registry | `server/server.json` (validated against the `2025-12-11` schema); npm 1.0.0 carries the matching `mcpName` (in `package.json`, as since 0.9.1) | section 1 |
 | Smithery | nothing: no submission path since 2026-10-31 | section 2 |
 
 ## 0. Release first
 
-The MCP Registry checks that the npm package it points at exists and carries the same `mcpName`. Done for 0.9.1: `npm view leeway-mcp@0.9.1 mcpName` prints `io.github.Leeway-mcp/leeway-mcp` (checked 2026-12-05), and `server/server.json` says `0.9.1`.
+The MCP Registry checks that the npm package it points at exists and carries the same `mcpName`. Checked for 0.9.1 on 2026-12-05 (`npm view leeway-mcp@0.9.1 mcpName` printed `io.github.Leeway-mcp/leeway-mcp`); repeat for 1.0.0 after publishing: `npm view leeway-mcp@1.0.0 mcpName`, and `server/server.json` says `1.0.0`.
 
 ## 1. Official MCP Registry (`registry.modelcontextprotocol.io`)
 
@@ -61,7 +61,7 @@ curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Lee
 
 **Every later release:** bump `version` and `packages[0].version` in `server/server.json` together with `server/package.json` (the publish workflow already refuses a tag that does not match all three) and `claude-plugin/.claude-plugin/plugin.json` (`test/claude-plugin.js` refuses a mismatch). Release, then run `mcp-publisher publish` again.
 
-`server.json` validates against `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`, still the schema the registry quickstart uses on 2026-12-05. Its description is 92 characters (limit 100), and its title is now "Leeway: spending guardrails for AI agents". The full 0.9.1 checklist is in [docs/distribution/README.md § 1](distribution/README.md#1-official-mcp-registry).
+`server.json` validates against `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`, still the schema the registry quickstart uses on 2026-12-05. Its description is 92 characters (limit 100), and its title is now "Leeway: spending guardrails for AI agents". The full checklist is in [docs/distribution/README.md § 1](distribution/README.md#1-official-mcp-registry).
 
 ## 2. Smithery
 

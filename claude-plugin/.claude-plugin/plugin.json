@@ -1,7 +1,7 @@
 {
   "name": "leeway",
   "displayName": "Leeway: spending guardrails for AI agents",
-  "version": "0.9.1",
+  "version": "1.0.0",
   "description": "Spending guardrails for AI agents (npm: leeway-mcp). Adds the Leeway MCP server read-only (no tool can sign) and a check-before-you-pay skill that runs Leeway's risk, simulation and policy tools before Claude pays, swaps, approves or sends anything. Plus /leeway-status and /leeway-policy.",
   "author": {
     "name": "Leeway",
