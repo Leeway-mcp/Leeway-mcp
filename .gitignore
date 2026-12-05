@@ -24,7 +24,7 @@ community/bounties/data/
 community/holders/data/
 # radar bot data (Telegram ids, payment codes, subscription ledger, queued alert text): private, never commit
 community/radar-bot/data/
-# Crew Pass data (Telegram ids, linked and watched wallets, the Transfer-log cache): private, never commit
+# Crew Pass data (Telegram ids, linked and watched wallets, Wallet Watch state, the Transfer-log cache): private, never commit
 community/crew/data/
 
 # Rendered media stays local (heavy); sources, posters, gifs and copy are tracked

@@ -23,6 +23,7 @@
     "test:site-browser": "node ops/test/site-browser.test.mjs",
     "ops": "node ops/server.mjs",
     "test:crew": "node crew/test/crew.test.mjs",
+    "test:crew-watch": "node crew/test/watch.test.mjs",
     "test:crew-browser": "node crew/test/join-browser.test.mjs",
     "crew": "node crew/server.mjs"
   },
