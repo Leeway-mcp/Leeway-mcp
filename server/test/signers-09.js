@@ -151,7 +151,8 @@ check('ledger: hash chain intact, every executed proposal counted once', policyM
 /* ================= spend radar sees signer spends ================= */
 const a = radar.analyze({ days: 1 });
 const byCp = (cp) => a.byCounterparty.find((g) => g.key === lc(cp));
-check('radar: Privy spends and executed Safe proposals are in the analysis', a.ok && a.totals.spentUsd === spent() && a.totals.spends === 5 && byCp(USDC)?.spentUsd === 58 && byCp(SAFE_PAYEE)?.spentUsd === 39, JSON.stringify(a.byCounterparty));
+// a USDC transfer is counted against its recipient (the merchant), not the token contract
+check('radar: Privy spends and executed Safe proposals are in the analysis', a.ok && a.totals.spentUsd === spent() && a.totals.spends === 5 && byCp(MERCHANT)?.spentUsd === 58 && byCp(SAFE_PAYEE)?.spentUsd === 39, JSON.stringify(a.byCounterparty));
 const mine = radar.analyze({ days: 1, snapshot: radar.snapshotFor('alpha') });
 check('radar: the executed Safe spends are attributed to the agent that proposed them', mine.ok && mine.totals.spentUsd === 39 && mine.totals.spends === 3);
 const alerts = radar.detect({});

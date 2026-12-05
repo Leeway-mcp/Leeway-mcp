@@ -738,6 +738,19 @@ export function scoreToken(s) {
 const REPUTATION_LOOKUPS = 8;
 const CURATED_EXEMPT = new Set(['honeypot_related_address']);
 const curatedToken = (chain, a) => Object.values(TOKENS[chain] || {}).some(([t]) => lc(t) === lc(a));
+// transfer(address to, uint256) and transferFrom(address from, address to, uint256), exactly: clean address words, no
+// trailing bytes. Anything else is not decoded.
+const PAYEE_TRANSFER = /^0xa9059cbb0{24}([0-9a-f]{40})[0-9a-f]{64}$/;
+const PAYEE_TRANSFER_FROM = /^0x23b872dd0{24}[0-9a-f]{40}0{24}([0-9a-f]{40})[0-9a-f]{64}$/;
+/**
+ * The recipient of a plain ERC-20 transfer or transferFrom calldata, or null. simulateTx uses it as the counterparty
+ * when the token is curated (TOKENS) or known to the host (ctx.knownTokens): the token contract is not who gets paid.
+ */
+export function tokenPayee(data) {
+  const d = lc(data || '0x');
+  const m = PAYEE_TRANSFER.exec(d) ?? PAYEE_TRANSFER_FROM.exec(d);
+  return m ? '0x' + m[1] : null;
+}
 async function reputationOf(ctx, addrs, { curatedTo = null } = {}) {
   const flagged = {}, unavailable = [];
   const all = [...new Set(addrs.map(lc))];
@@ -1205,7 +1218,11 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     : [];
   const reputationUnavailable = rep.unavailable.length > 0;
   const unknownOutflow = unmeasuredBlocks || unattributed.length > 0 || untracedValue;
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], action: txAction({ action, chain, to, data, changes, symbol: c.symbol }) });
+  // The counterparty the allowlist, counterparty budgets and grants are evaluated against: the merchant the caller names,
+  // else, for a plain ERC-20 transfer / transferFrom of a curated or host-known token, the decoded recipient (tokenPayee),
+  // else the called address
+  const payee = !merchant && !pre.length && (curatedToken(chain, to) || hostTokens.some((t) => lc(t) === to)) ? tokenPayee(data) : null;
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], action: txAction({ action, chain, to, data, changes, symbol: c.symbol }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {
