@@ -537,8 +537,10 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   const same = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(String(a)).digest(), crypto.createHash('sha256').update(String(b)).digest());
   const hostOnly = (h) => { const v = String(h ?? ''); const m = /^\[([^\]]+)\](:\d+)?$/.exec(v) ?? /^([^:]+)(:\d+)?$/.exec(v); return m ? m[1] : null; };
 
+  const fwTag = String(version || 'unknown');
   async function handle(req, res) {
-    const send = (code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...extra }); res.end(obj === undefined ? undefined : JSON.stringify(obj)); };
+    // x-leeway-firewall on every answer: clients (leeway-mcp/adapters/firewall) refuse a responder without it
+    const send = (code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-leeway-firewall': fwTag, ...extra }); res.end(obj === undefined ? undefined : JSON.stringify(obj)); };
     if (req.headers['x-leeway-firewall-hop'] === hop) { loop = true; return send(508, rpcErr(null, PROXY_CODES.METHOD_REFUSED, 'Leeway Firewall: request loop: the upstream points back at this proxy')); }
     // DNS rebinding: on a loopback bind the Host header must name a loopback host
     if (isLoopbackHost(s.host) && !isLoopbackHost(hostOnly(req.headers.host))) return send(403, rpcErr(null, -32600, 'Leeway Firewall: the Host header must name a loopback address'));
@@ -606,7 +608,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   }
 
   const server = http.createServer((req, res) => {
-    handle(req, res).catch((e) => { try { if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json' }); res.end(JSON.stringify(rpcErr(null, -32603, 'Leeway Firewall: internal error'))); } } catch { /* closed */ } log(`internal error: ${String(e?.message ?? e).split('\n')[0]}`); });
+    handle(req, res).catch((e) => { try { if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json', 'x-leeway-firewall': fwTag }); res.end(JSON.stringify(rpcErr(null, -32603, 'Leeway Firewall: internal error'))); } } catch { /* closed */ } log(`internal error: ${String(e?.message ?? e).split('\n')[0]}`); });
   });
   server.requestTimeout = 120_000;
   await new Promise((ok, no) => { server.once('error', no); server.listen(s.port, s.host, () => { server.off('error', no); ok(); }); });

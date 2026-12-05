@@ -1,0 +1,13 @@
+{
+  "name": "leeway-adapter-openai-agents-example",
+  "private": true,
+  "type": "module",
+  "description": "Leeway adapter for the OpenAI Agents SDK (JS): spends through the Leeway Firewall, parked spends as SDK interruptions",
+  "engines": { "node": ">=22" },
+  "scripts": { "agent": "node agent.mjs" },
+  "dependencies": {
+    "@openai/agents": "0.23.1",
+    "leeway-mcp": "file:../../../server",
+    "zod": "4.6.7"
+  }
+}
