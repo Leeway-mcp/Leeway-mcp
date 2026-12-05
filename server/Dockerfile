@@ -19,7 +19,7 @@
 # Runs on the build machine's platform: the dependencies are plain JavaScript (installed with --ignore-scripts), so
 # the same node_modules serve every target platform without emulation.
 # hadolint ignore=DL3029
-FROM --platform=$BUILDPLATFORM node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS build
+FROM --platform=$BUILDPLATFORM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS build
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
@@ -32,7 +32,7 @@ COPY README.md server.json ./
 RUN mkdir -p /out/data && chmod 0700 /out/data
 
 # ---- runtime ----
-FROM node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
 ARG VERSION=1.0.0
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="leeway-mcp" \
