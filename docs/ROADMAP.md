@@ -208,13 +208,13 @@ Token work (burns, Break Leeway, the treasury) has its own section: [$LEEWAY tok
 
 ## Next 🧭
 
-### 1.0 · Works everywhere, provable, for teams 🧭 next
+### 1.0 · Works everywhere, provable, for teams 🧭
 
 | Area | What |
 |---|---|
 | Adapters | Leeway's checks inside the frameworks agents are built with: Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit |
 | Leeway Verified | Out of preview: attestations of which policy guarded a payment, under an open spec with a free verifier anyone can run. Not a certification |
-| Team version | Out of preview: one policy for several agents and several owners, self-hosted first (team approvals and multi-agent budgets shipped in 0.9) |
+| Team version | Out of preview: one policy for several agents and several owners, self-hosted first (multi-agent budgets shipped in 0.9; team approvals are a preview in 0.9) |
 | Pluggable signers | Out of preview once tested live against Privy, Turnkey and Safe |
 
 ### More payment protocols 🧭
