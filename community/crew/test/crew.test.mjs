@@ -673,6 +673,11 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null } = {}) {
   check('COMMANDS matches the bot menu exactly (M4 /alerts and M5 /profile included)', COMMANDS.join(' ') === '/crew /status /watch /watches /unwatch /threshold /alerts /profile /wallets /unlink /keep /privacy /delete /help');
   out = await w.say(me, '/status');
   check('/status before linking: "No Crew Pass yet"', /No Crew Pass yet/.test(out));
+  { // hands-on review P3-12: a linked wallet with nothing held over the window is the free tier, not "Pending"
+    const z = acct(44); await w.link(6079, z);
+    const st = await w.say(6079, '/status');
+    check('/status with nothing held: "Not crew (free tier)", not "Pending"', /Not crew \(free tier\)/.test(st) && !/<b>Pending<\/b>/.test(st), st);
+  }
   out = await w.bot.handleUpdate({ update_id: 777, message: { message_id: 777, chat: { id: me, type: 'private' }, from: { id: me, username: 'crew_tester', first_name: 'Ann' }, text: '/crew' } });
   const code = /join\.html\?c=([A-Za-z0-9_-]{24})/.exec(out)?.[1];
   const crewMsg = w.tg.to(me).at(-1);
@@ -697,7 +702,7 @@ function world({ cfgOver = {}, dbFile = ':memory:', cacheDir = null } = {}) {
   out = await w.say(me, `/watch ${target} base`);
   const wid = Number(/id <b>(\d+)<\/b>/.exec(out)?.[1]);
   check('/watch 0x… base: saved with an id; says what Base covers (curated tokens and Permit2 on the public RPC) and where alerts arrive', wid > 0
-    && /Base covers: approvals, look-alike and blocklisted transfers of USDC, WETH, cbBTC, DAI, AERO and Permit2 only/.test(out)
+    && /Base covers: approvals \(Permit2 included\), look-alike and blocklisted transfers of USDC, WETH, cbBTC, DAI and AERO only/.test(out)
     && /Approvals of other tokens and NFTs are not seen on Base yet: the public Base RPC answers log queries only for named contracts/.test(out)
     && out.includes('worth more than $1,000') && /Alerts arrive in this chat/.test(out) && !/not sent yet/.test(out), out);
   check('/watch: a second wallet on the free tier is refused with the short limit message', (await w.say(me, `/watch ${'0x' + '5b'.repeat(20)} base`)).includes('Not added. Free tier: 1 wallet on 1 chain. /unwatch &lt;id&gt; to swap, or /crew.'));

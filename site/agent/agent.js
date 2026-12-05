@@ -17,6 +17,8 @@ const el = (tag, attrs = {}, ...kids) => {
 const usd = (n) => `$${Number(n).toLocaleString('en-US', { maximumFractionDigits: 6 })}`;
 const MARK = { pass: '✓', fail: '✗', warn: '!', skip: '·' };
 const OWN_WORDS = "the owner's own words, not reviewed by Leeway";
+/** 2026-12-05T13:44:45.123Z -> "2026-12-05 13:44 UTC" (the text as signed is unchanged; only its display). */
+const utcMin = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? `${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC` : String(iso); };
 const day = (iso) => String(iso ?? '').slice(0, 10);
 
 function slugFromLocation() {
@@ -62,7 +64,7 @@ function facts(p, doc) {
     const o = p.onchain;
     add('On-chain limit', `${formatUnits(o.allowance_units, o.decimals)} ${o.token} per ${o.period_seconds === 86400 ? 'day' : `${o.period_seconds}s`} via Coinbase Spend Permissions on ${SP_CHAIN_IDS[o.chain_id] ?? `chain ${o.chain_id}`}, until ${new Date(o.end * 1000).toISOString().slice(0, 10)}${o.disclosed ? '' : ' (details not disclosed, so nobody can check it on chain)'}`);
   } else add('On-chain limit', 'none claimed');
-  add('Valid', `${p.issued_at} → ${p.expires_at}`);
+  add('Valid', `${utcMin(p.issued_at)} → ${utcMin(p.expires_at)}`);
   add('Owner key', el('span', { class: 'ag-mono' }, p.issuer.fingerprint));
   add('Ledger head', el('span', {}, `entry ${p.ledger.seq} · `, el('span', { class: 'ag-mono' }, p.ledger.head)));
   add('Policy file', p.policy_file ? el('span', {}, el('span', { class: 'ag-mono' }, String(p.policy_file.sha256)), ` · ${p.policy_file.rules} rules, can only restrict`) : 'none');
@@ -85,9 +87,9 @@ function render(doc, r, slug) {
   $('verdict').textContent = label;
   $('verdict').className = `ag-badge ag-badge--${status}`;
   $('verdictText').textContent = status === 'verified'
-    ? `Signed by key ${p.issuer.fingerprint}. Reviewed by Leeway on ${day(doc.reviewed_at || doc.published_at)}. Valid until ${p.expires_at}.`
+    ? `Signed by key ${p.issuer.fingerprint}. Reviewed by Leeway on ${day(doc.reviewed_at || doc.published_at)}. Valid until ${utcMin(p.expires_at)}.`
     : status === 'expired'
-      ? `This statement expired at ${p.expires_at}. Its limits are no longer attested: the owner has to issue a new one. Signed by key ${p.issuer.fingerprint}.`
+      ? `This statement expired at ${utcMin(p.expires_at)}. Its limits are no longer attested: the owner has to issue a new one. Signed by key ${p.issuer.fingerprint}.`
       : 'Do not rely on this profile: its statement does not verify in your browser (see the checks below).';
   if (r.summary && status === 'verified') { $('summary').textContent = r.summary; $('summary').hidden = false; } else $('summary').hidden = true;
   const card = $('facts').closest('.ag-card');

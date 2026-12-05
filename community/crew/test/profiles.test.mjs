@@ -167,6 +167,14 @@ const exists = (slug) => fs.existsSync(path.join(w.profilesDir, `${slug}.json`))
   check('renewal for another agent is refused', /Submit a new profile for another agent/.test(out));
   out = await w.say(M, `/profile update research-agent\n${JSON.stringify(changed)}`);
   check('the same statement again is refused', /already shows/.test(out));
+  { // hands-on review P1-3: a rejected UPDATE tells the member how to fix it, not the naming rule
+    const again = statement(keyA, w.now(), { agent: 'research', channels: ['telegram', 'slack'] });
+    await w.say(M, `/profile update research-agent
+${JSON.stringify(again)}`);
+    await w.say(Number(OWNER), '/reject research-agent the channels text is unclear');
+    const note = w.tg.last(M);
+    check('/reject of an update: "Issue a corrected statement and send /profile update <name> again", no naming rule', /was not published; the page keeps the previous statement/.test(note) && /Issue a corrected statement and send \/profile update research-agent again/.test(note) && !/Names that could pass/.test(note), note);
+  }
   out = await w.say(OTHER, `/profile update research-agent\n${JSON.stringify(statement(keyA, w.now()))}`);
   check('nobody can update someone else\'s profile', /no profile with that name/.test(out));
 

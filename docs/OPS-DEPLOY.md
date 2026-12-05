@@ -417,11 +417,11 @@ sudo install -d -m 755 /opt/leeway/crew
 sudo cp /opt/leeway/crew-src/deploy/leeway-crew/docker-compose.yml /opt/leeway/crew/
 sudo install -m 600 /opt/leeway/crew-src/deploy/leeway-crew/crew.env.example /opt/leeway/crew/crew.env
 openssl rand -hex 24                                           # -> CREW_PROXY_SECRET
-sudo nano /opt/leeway/crew/crew.env
-sudo install -d -o 1000 -g 1000 -m 700 /var/lib/leeway-crew
-sudo install -d -o 1000 -g 1000 -m 755 /var/lib/leeway-crew-public /var/lib/leeway-crew-public/agent   # published agent profiles (public by design)
 openssl rand -hex 32                                           # -> CREW_ALERTS_FEED_KEY
 openssl rand -hex 32                                           # -> CREW_LEDGER_KEY
+sudo nano /opt/leeway/crew/crew.env                            # paste the three values (and the rest, below)
+sudo install -d -o 1000 -g 1000 -m 700 /var/lib/leeway-crew
+sudo install -d -o 1000 -g 1000 -m 755 /var/lib/leeway-crew-public /var/lib/leeway-crew-public/agent   # published agent profiles (public by design)
 # TEMPORARY: run the service from the release checkout (C9 switches it back to /opt/leeway/repo)
 sudo sed -i 's#- /opt/leeway/repo:/repo:ro#- /opt/leeway/crew-src:/repo:ro#' /opt/leeway/crew/docker-compose.yml
 sudo grep -n ':/repo:ro' /opt/leeway/crew/docker-compose.yml   # must print: - /opt/leeway/crew-src:/repo:ro
@@ -458,7 +458,8 @@ In `crew.env`:
 - `CREW_OWNER_ID` is also the only account that can approve agent profiles (`/queue`, `/approve <name> <statement
   id>`, `/reject`, `/takedown`); without it profiles can be submitted but never published.
 - `CREW_MEM_ALARM_MB` (optional, default 400): the owner alarm threshold for the service's memory. The compose file
-  allows 512 MB. Leave `CREW_PROFILES_DIR` as the compose file sets it.
+  allows 512 MB and half a CPU (`cpus: 0.5`: the bot, two Wallet Watch pollers and the hourly holding walk). On day
+  one, look at `sudo docker stats --no-stream leeway-crew`; if Watch polls lag (`/crewstats`, the log), raise it. Leave `CREW_PROFILES_DIR` as the compose file sets it.
 - Leave `CREW_ALLOW_LOCALHOST` unset (tests only).
 
 **The bot token must be polled by this service only.** Telegram delivers updates either to a webhook or to one
@@ -565,10 +566,16 @@ The crew container writes approved profiles to `/var/lib/leeway-crew-public/agen
 user 65534, 32 MB) that mounts only that directory read-only. The site container never mounts it, and the crew service
 refuses to keep links there.
 
-**[server]**: in `/opt/leeway/docker-compose.yml` (`sudo nano`) add the `agent-files` service exactly as in
-`/opt/leeway/crew-src/deploy/leeway-web/docker-compose.yml`. In `/opt/leeway/Caddyfile`, before the final
-`handle { file_server }`, add the two blocks from `deploy/leeway-web/Caddyfile` (keep the live file's stats password
-hash):
+**[server]**: compare the live files with the versioned ones first, then copy over what is missing (do not retype it):
+
+```sh
+sudo diff -u /opt/leeway/docker-compose.yml /opt/leeway/crew-src/deploy/leeway-web/docker-compose.yml
+sudo diff -u /opt/leeway/Caddyfile /opt/leeway/crew-src/deploy/leeway-web/Caddyfile
+```
+
+In `/opt/leeway/docker-compose.yml` (`sudo nano`) copy the whole `agent-files` service from the versioned file. In
+`/opt/leeway/Caddyfile`, before the final `handle { file_server }`, copy the two `/agent` blocks from the versioned
+Caddyfile (they are shown below; keep the live file's own differences, such as the stats password hash):
 
 ```caddy
 	@agentdata path_regexp agentdata ^/agent/(badge/)?[a-z0-9][a-z0-9-]{1,30}[a-z0-9]\.(json|svg)$

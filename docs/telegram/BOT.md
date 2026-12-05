@@ -14,7 +14,7 @@ The official Leeway bot. It runs Leeway Crew Pass: wallet linking, pass status, 
 | Description | set (shown in an empty chat before the user presses Start) |
 | Commands | set (the menu button) |
 
-Publish the handle in three places so clones are easy to spot: the site footer and `/crew` page, the GitHub README, and the pinned post in the Telegram channel.
+Publish the handle in three places so clones are easy to spot: the site (the footer Support column of every main page says "Official bot: @LeewayProBot", and crew.html), the GitHub README, and the pinned post in the Telegram channel (owner to do).
 
 ## Profile texts
 

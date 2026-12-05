@@ -43,7 +43,7 @@ services:
     # bursts; the owner is alarmed above CREW_MEM_ALARM_MB (default 400) well before the limit
     mem_limit: 512m
     memswap_limit: 512m
-    cpus: 0.25
+    cpus: 0.5 # the bot, two Wallet Watch pollers and the hourly holding walk (docs/OPS-DEPLOY.md, C3)
     pids_limit: 64
     networks: [edge]
     logging:

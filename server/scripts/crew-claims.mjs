@@ -10,7 +10,8 @@
 //   - no crew chat and no polls (owner decision: both are parked);
 //   - the anti-phishing sentence on both pages; join.html loads no external script and has no inline script or handler;
 //   - the sitemap lists crew.html;
-//   - launch labels follow config.launched (one switch): every data-crew="launch-*" slot on crew.html and token.html
+//   - launch labels follow config.launched (one switch): every data-crew="launch-*" slot on crew.html, token.html,
+//     index.html and rewards.html
 //     shows the "soon" text while it is false and the "live" text once it is true (applyLaunch() rewrites them:
 //     node server/scripts/crew-claims.mjs --apply-launch);
 //   - privacy.html#crew promises the alert-text retention the store enforces (community/crew/lib/store.mjs
@@ -25,6 +26,7 @@
 // checkCrew() returns [name, ok, extra] rows so it can be tested without touching the real files.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const ANTI_PHISHING = 'Leeway never asks you to send tokens, approve tokens or sign a transaction to join. Only one sign-in message.';
 export const BANNED = /\b(yield\w*|earn(?:s|ed|ing|ings)?|returns?|APY|APR|passive income)\b/i;
@@ -86,7 +88,16 @@ export const LAUNCH_SLOTS = Object.freeze({
   'launch-watch': ['<em class="st st--soon" data-crew="launch-watch">Next</em>', '<em class="st st--live" data-crew="launch-watch">Live</em>'],
   'launch-terms': ['<span data-crew="launch-terms">Crew Pass is in beta and launching soon</span>', '<span data-crew="launch-terms">Crew Pass is live, in beta</span>'],
   'launch-token': ['<em class="st st--soon" data-crew="launch-token">Next</em>', '<em class="st st--live" data-crew="launch-token">Live</em>'],
+  'launch-roadmap': ['<span data-crew="launch-roadmap">Beta, launching soon</span>', '<span data-crew="launch-roadmap">Beta, live</span>'],
+  'launch-rewards': ['<span data-crew="launch-rewards">beta, launching soon</span>', '<span data-crew="launch-rewards">beta, live</span>'],
 });
+/** Pages with launch slots, and which slots each must carry. */
+export const LAUNCH_PAGES = Object.freeze({
+  'site/crew.html': ['launch-hero', 'launch-watch', 'launch-terms'], 'site/token.html': ['launch-token'],
+  'site/index.html': ['launch-roadmap'], 'site/rewards.html': ['launch-rewards'],
+});
+/** Crew Pass status text outside the switch that would go stale at launch ("coming soon", "no dates yet"). */
+export const STALE_LAUNCH = /Crew Pass[^.]{0,120}\b(coming soon|launching soon|no dates yet)\b|\bno dates yet\b|Crew Pass · soon/i;
 /** Rewrites every launch slot of a page for config.launched. */
 export function applyLaunch(html, launched) {
   let out = String(html);
@@ -104,7 +115,7 @@ export const PRIVACY_FACTS = Object.freeze([
   ['GoPlus for spenders and counterparties', /GoPlus[\s\S]{0,200}(counterpart|recipient)/i], ['/delete', /\/delete/],
 ]);
 
-export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHtml, privacyHtml = null, storeSrc = null, botSrc = null, excludedJson = null }) {
+export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHtml, privacyHtml = null, storeSrc = null, botSrc = null, excludedJson = null, indexHtml = null, rewardsHtml = null, giveawayHtml = null }) {
   const rows = [];
   const add = (name, ok, extra = '') => rows.push([name, Boolean(ok), extra]);
   const t = config?.thresholdTokens ?? null;
@@ -165,12 +176,24 @@ export function checkCrew({ config, crewHtml, joinHtml, joinJs, sitemap, tokenHt
   add('sitemap.xml lists https://leeway.icu/crew.html', (sitemap || '').includes('<loc>https://leeway.icu/crew.html</loc>'));
   const launched = config?.launched === true;
   add('crew config: launched is true or false (the one launch switch)', config?.launched === undefined || typeof config.launched === 'boolean', String(config?.launched));
-  for (const [file, html, names] of [['crew.html', crewHtml || '', ['launch-hero', 'launch-watch', 'launch-terms']], ['token.html', tokenHtml || '', ['launch-token']]]) {
+  const launchPages = [['crew.html', crewHtml || '', LAUNCH_PAGES['site/crew.html']], ['token.html', tokenHtml || '', LAUNCH_PAGES['site/token.html']]];
+  if (indexHtml !== null) launchPages.push(['index.html', indexHtml, LAUNCH_PAGES['site/index.html']]);
+  if (rewardsHtml !== null) launchPages.push(['rewards.html', rewardsHtml, LAUNCH_PAGES['site/rewards.html']]);
+  for (const [file, html, names] of launchPages) {
     for (const name of names) {
       const found = slots(html, name);
       const want = LAUNCH_SLOTS[name][launched ? 1 : 0];
       add(`${file}: data-crew="${name}" shows the ${launched ? 'live' : 'launching soon'} label (config.launched = ${launched})`, found.length > 0 && found.every((x) => html.slice(x.start, x.end) === want), found.map((x) => html.slice(x.start, x.end)).join(' | ') || 'no slot');
     }
+  }
+  // no Crew Pass status text outside the switch: it must read true before and after launched flips
+  for (const [file, html] of [['token.html', tokenHtml], ['index.html', indexHtml], ['rewards.html', rewardsHtml], ['giveaway.html', giveawayHtml]]) {
+    if (html === null || html === undefined) continue;
+    let rest = String(html);
+    for (const name of Object.keys(LAUNCH_SLOTS)) rest = without(rest, slots(rest, name));
+    rest = rest.replace(/<meta name="description" content="([^"]*)"/g, ' $1 ');
+    const hit = STALE_LAUNCH.exec(textOf(rest));
+    add(`${file}: no Crew Pass "coming soon" / "no dates yet" text outside the launch switch`, !hit, hit ? hit[0] : '');
   }
   add('token.html: the Crew Pass line carries the launch slot', /Crew Pass[^<]*<\/b>\s*<em [^>]*data-crew="launch-token"/.test(tokenHtml || ''));
   const crewText = textOf(mainOf(crewHtml || ''));
@@ -217,14 +240,24 @@ export function readCrewFiles(root) {
     crewHtml: read('site/crew.html'), joinHtml: read('site/crew/join.html'), joinJs: read('site/crew/join.js'),
     sitemap: read('site/sitemap.xml'), tokenHtml: read('site/token.html'),
     privacyHtml: read('site/privacy.html'), storeSrc: read('community/crew/lib/store.mjs'), botSrc: read('community/crew/bot.mjs'),
+    indexHtml: read('site/index.html'), rewardsHtml: read('site/rewards.html'), giveawayHtml: read('site/giveaway.html'),
     excludedJson: JSON.parse(read('community/supply/excluded.json')),
   };
 }
 
-// node server/scripts/crew-claims.mjs --apply-launch : rewrite the launch labels on crew.html and token.html from
-// community/crew/config.json "launched" (the one switch), then run check-site-claims.
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')) && process.argv.includes('--apply-launch')) {
-  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..');
+// node server/scripts/crew-claims.mjs --apply-launch : rewrite the launch labels on every page in LAUNCH_PAGES from
+// community/crew/config.json "launched" (the one switch), then run check-site-claims. Paths come from fileURLToPath,
+// so a checkout under a path with spaces works. Exit 1 with "nothing rewritten" when no label changed.
+const SELF = fileURLToPath(import.meta.url);
+if (process.argv[1] && path.resolve(process.argv[1]) === SELF && process.argv.includes('--apply-launch')) {
+  const root = path.resolve(path.dirname(SELF), '../..');
   const launched = JSON.parse(fs.readFileSync(path.join(root, 'community/crew/config.json'), 'utf8')).launched === true;
-  for (const f of ['site/crew.html', 'site/token.html']) { const p = path.join(root, f); fs.writeFileSync(p, applyLaunch(fs.readFileSync(p, 'utf8'), launched)); console.log(`${f}: launch labels set for launched = ${launched}`); }
+  let changed = 0;
+  for (const f of Object.keys(LAUNCH_PAGES)) {
+    const p = path.join(root, f);
+    const before = fs.readFileSync(p, 'utf8');
+    const after = applyLaunch(before, launched);
+    if (after !== before) { fs.writeFileSync(p, after); changed++; console.log(`${f}: launch labels set for launched = ${launched}`); }
+  }
+  if (!changed) { console.error(`nothing rewritten: every launch label already matches launched = ${launched}`); process.exit(1); }
 }

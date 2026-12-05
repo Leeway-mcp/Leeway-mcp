@@ -15,7 +15,7 @@ const BOT = (document.querySelector('[data-crew="bot"]')?.textContent || '@Leewa
 const NEW_LINK = new Set(['bad_code', 'code_unknown', 'code_used', 'code_expired', 'code_replaced', 'too_many_nonces', 'closed']);
 const AGAIN = new Set(['nonce_expired', 'nonce_used', 'nonce_unknown', 'message_mismatch', 'bad_signature', 'chain_unavailable']);
 
-const state = { code: null, wallet: null, address: null, message: null, busy: false, expiresAt: null };
+const state = { code: null, wallet: null, address: null, message: null, busy: false, expiresAt: null, clockOffset: 0 };
 const JOIN_URL = 'https://leeway.icu/crew/join.html';
 
 /** The code from ?c= (then removed from the address bar and kept for this tab only), or from this tab's storage. */
@@ -146,10 +146,12 @@ async function sign() {
 /* ---------- the join code: checked first, shown with its account, copyable, with the time left ---------- */
 let timer = null;
 const stopTimer = () => { if (timer) clearInterval(timer); timer = null; $('timeLeft').textContent = ''; };
+// The countdown runs on the server's clock (offset from /status), so a phone with a wrong clock shows the right time.
+// It only informs: the server decides whether the link still works, so no step is hidden on this check alone.
 function tick() {
   if (!state.expiresAt) return;
-  const left = state.expiresAt - Date.now();
-  if (left <= 0) { stopTimer(); $('stepWallet').hidden = true; $('stepSign').hidden = true; return show('err', 'This join link expired.', 'Links work for 10 minutes.', `Send /crew to ${BOT} for a new link.`); }
+  const left = state.expiresAt - (Date.now() + state.clockOffset);
+  if (left <= 0) { stopTimer(); $('timeLeft').textContent = `This link has probably expired (links work for 10 minutes). If signing fails, send /crew to ${BOT} for a new one.`; return; }
   $('timeLeft').textContent = `This link works for about ${duration(left)} more.`;
 }
 async function checkCode() {
@@ -162,6 +164,7 @@ async function checkCode() {
   const label = st.account?.label;
   $('accountLabel').textContent = label || 'that asked the bot for this link (it has no @username)';
   $('account').hidden = false;
+  if (Number.isFinite(st.now)) state.clockOffset = st.now - Date.now();
   if (Number.isFinite(st.code?.expiresAt)) { state.expiresAt = st.code.expiresAt; tick(); timer = setInterval(tick, 15000); }
   return true;
 }

@@ -2,9 +2,12 @@
 // number while it is null, the exact threshold once set, window, grace, tiers, bot handle), no yield/earn/returns
 // wording and no chat or polls on the crew pages, the anti-phishing line, a CSP-friendly join page, the sitemap entry
 // and "Crew Pass: Next" on the token page. Also runs the check against the real committed files.
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LAUNCH_SLOTS, TOKEN_ADDRESS, applyLaunch, checkCrew, jsStrings, parseAlertDays, readCrewFiles } from '../scripts/crew-claims.mjs';
+import { LAUNCH_PAGES, LAUNCH_SLOTS, TOKEN_ADDRESS, applyLaunch, checkCrew, jsStrings, parseAlertDays, readCrewFiles } from '../scripts/crew-claims.mjs';
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -122,6 +125,37 @@ check('the contract address shortened (0x5be2…b986) without the full address: 
   check('exclusions list empty and the page claims team/treasury wallets are excluded: fails', has(checkCrew({ ...withClaim, excludedJson: empty }), /excluded\.json is empty/));
   const honest = files({ crewHtml: page({ extra: '<p>The owner publishes excluded addresses in community/supply/excluded.json.</p>' }) });
   check('exclusions list empty and the page says the owner publishes excluded addresses there: passes', !has(checkCrew({ ...honest, excludedJson: empty }), /excluded\.json is empty/));
+}
+
+// 8. no Crew Pass status text outside the switch on the other pages (hands-on review P1-2)
+{
+  const idx = `<main><li id="crew-pass">${LAUNCH_SLOTS['launch-roadmap'][0]}: Leeway Crew Pass. Hold $LEEWAY.</li></main>`;
+  const rw = `<main><h2>Leeway Crew Pass · ${LAUNCH_SLOTS['launch-rewards'][0]}</h2></main>`;
+  const ok = checkCrew({ ...files(), indexHtml: idx, rewardsHtml: rw, giveawayHtml: '<main><p>Holding only unlocks Leeway Crew Pass.</p></main>' });
+  check('index.html and rewards.html with their launch slots and neutral text: pass', failing(ok).length === 0, failing(ok).join('; '));
+  const stale = checkCrew({ ...files(), indexHtml: idx, rewardsHtml: rw, giveawayHtml: '<main><p>Holding will unlock Leeway Crew Pass (coming soon).</p></main>' });
+  check('"Crew Pass (coming soon)" outside the switch: fails', has(stale, /giveaway\.html: no Crew Pass "coming soon"/));
+  const meta = checkCrew({ ...files(), indexHtml: idx, rewardsHtml: rw, giveawayHtml: '<head><meta name="description" content="Crew Pass access, no dates yet." /></head><main></main>' });
+  check('"no dates yet" in a meta description: fails too', has(meta, /giveaway\.html: no Crew Pass/));
+  check('flipped to launched without --apply-launch: index and rewards slots fail', has(checkCrew({ ...files({ config: { launched: true } }), indexHtml: idx, rewardsHtml: rw }), /index\.html: data-crew="launch-roadmap" shows the live label/));
+}
+// 9. --apply-launch from a checkout whose path has a space (hands-on review P1-1)
+{
+  const base = fs.mkdtempSync(path.join(process.env.LEEWAY_TEST_TMP || os.tmpdir(), 'crew claims '));
+  const root2 = path.join(base, 'repo with space');
+  fs.mkdirSync(path.join(root2, 'server/scripts'), { recursive: true });
+  fs.copyFileSync(path.join(root, 'server/scripts/crew-claims.mjs'), path.join(root2, 'server/scripts/crew-claims.mjs'));
+  fs.mkdirSync(path.join(root2, 'community/crew'), { recursive: true });
+  for (const f of Object.keys(LAUNCH_PAGES)) { fs.mkdirSync(path.dirname(path.join(root2, f)), { recursive: true }); fs.copyFileSync(path.join(root, f), path.join(root2, f)); }
+  const cfg = JSON.parse(fs.readFileSync(path.join(root, 'community/crew/config.json'), 'utf8'));
+  fs.writeFileSync(path.join(root2, 'community/crew/config.json'), JSON.stringify({ ...cfg, launched: !cfg.launched }));
+  const run = () => spawnSync(process.execPath, [path.join(root2, 'server/scripts/crew-claims.mjs'), '--apply-launch'], { encoding: 'utf8' });
+  const r1 = run();
+  const live = Object.keys(LAUNCH_PAGES).every((f) => LAUNCH_PAGES[f].every((n) => fs.readFileSync(path.join(root2, f), 'utf8').includes(LAUNCH_SLOTS[n][cfg.launched ? 0 : 1])));
+  check('--apply-launch works from a path with spaces: every launch page rewritten', r1.status === 0 && live, `${r1.status} ${r1.stdout}${r1.stderr}`);
+  const r2 = run();
+  check('--apply-launch with nothing to change: exit 1, "nothing rewritten"', r2.status === 1 && /nothing rewritten/.test(r2.stderr), `${r2.status} ${r2.stderr}`);
+  fs.rmSync(base, { recursive: true, force: true });
 }
 
 console.log(failed ? `\n${failed} site-claims crew check(s) failed` : '\nsite-claims crew: all checks passed');

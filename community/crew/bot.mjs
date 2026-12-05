@@ -41,7 +41,7 @@ export function coverageLine(cov, usd) {
   const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] || '');
   const out = Number.isFinite(usd) && usd > 0 ? `outgoing ${list([...syms, cov.nativeSymbol])} worth more than $${usd.toLocaleString('en-US')}` : 'no outflow alerts (turned off for this watch)';
   if (cov.scope === 'full') return `${cov.name} covers: every token and NFT approval (Permit2 too), look-alike and blocklisted transfers, and ${out}.`;
-  return `${cov.name} covers: approvals, look-alike and blocklisted transfers of ${list([...syms, 'Permit2'])} only, and ${out}. Approvals of other tokens and NFTs are not seen on ${cov.name} yet: the ${cov.customRpc ? 'RPC in use' : `public ${cov.name} RPC`} answers log queries only for named contracts.`;
+  return `${cov.name} covers: approvals (Permit2 included), look-alike and blocklisted transfers of ${list(syms)} only, and ${out}. Approvals of other tokens and NFTs are not seen on ${cov.name} yet: the ${cov.customRpc ? 'RPC in use' : `public ${cov.name} RPC`} answers log queries only for named contracts.`;
 }
 
 /**
@@ -163,7 +163,7 @@ export function createCrewBot(o) {
       '',
       HELP_LIST,
       '',
-      `Wallet Watch: free for everyone with a linked wallet on ${esc(freeLine())}; crew members get ${esc(crewLine())}.`,
+      `Wallet Watch: free with any linked wallet (${esc(freeLine())}); crew members get ${esc(crewLine())}.`,
       `Crew members also get agent alerts (/alerts) and up to ${PROFILE_LIMITS.perMember} agent profiles (/profile).`,
       '',
       `<b>${esc(ANTI_PHISHING)}</b> The team never DMs first and never asks for a seed phrase or private key.`,
@@ -190,7 +190,7 @@ export function createCrewBot(o) {
       ...intro,
       '• Link a wallet with one free sign-in message: no transaction, no gas.',
       `• While your linked wallets together hold at least <b>${esc(T())}</b>, measured as the lowest combined balance over the last ${esc(cfg.windowHours)} hours, you are crew. New holders see a countdown.`,
-      `• Crew: Wallet Watch for ${esc(crewLine())}, agent alerts (/alerts) and up to ${PROFILE_LIMITS.perMember} agent profiles (/profile). Free with any linked wallet: Wallet Watch for ${esc(freeLine())}.`,
+      `• Wallet Watch: free with any linked wallet (${esc(freeLine())}); crew members get ${esc(crewLine())}, agent alerts (/alerts) and up to ${PROFILE_LIMITS.perMember} agent profiles (/profile).`,
       '• Nothing is locked, staked or sent anywhere: your tokens stay in your wallet. Perks may change during the beta.',
       '',
       `<b>${esc(ANTI_PHISHING)}</b>`,
@@ -226,7 +226,9 @@ export function createCrewBot(o) {
     const L = ['<b>Your Crew Pass</b>'];
     if (!v.open) L.push('Crew Pass is not open yet.');
     else {
-      let s = `State: <b>${esc(STATE_LABEL[v.state] || v.state)}</b>`;
+      // a pending pass with nothing held over the window is the free tier, not a pass on its way
+      const freeTier = v.state === 'pending' && m.windowMin === 0n && v.countdownMs === null;
+      let s = `State: <b>${esc(freeTier ? 'Not crew (free tier)' : STATE_LABEL[v.state] || v.state)}</b>`;
       if (v.state === 'active') s += ': crew perks are on.';
       if (v.state === 'grace') s += `. ${graceLine(m, cfg, now())}`;
       if ((v.state === 'pending' || v.state === 'paused') && v.countdownMs !== null) s += `: active in about <b>${esc(fmtDuration(v.countdownMs))}</b> (${esc(utc(v.activeAt))}) if your linked wallets keep holding.`;
@@ -446,7 +448,7 @@ export function createCrewBot(o) {
         `Included with Crew Pass (/crew). Your pass: ${esc(STATE_LABEL[state] || state)}${state === 'paused' ? ': hosted delivery is paused until the pass is active again' : ''}.`,
         ...(feed ? ['Your feed is kept, but nothing is delivered while agent alerts are off. /alerts revoke deletes it.'] : []),
         ...(billing ? billing.statusLines(uid) : []),
-        billing ? 'Without Crew Pass: pay by burning $LEEWAY (/alerts plans), or run your own relay for free (community/radar-bot, MIT).' : 'Or run your own relay for free (community/radar-bot, MIT).',
+        billing?.onSale?.() ? 'Without Crew Pass: pay by burning $LEEWAY (/alerts plans), or run your own relay for free (community/radar-bot, MIT).' : 'Or run your own relay for free (community/radar-bot, MIT).',
       ].join('\n');
     }
     if (feed && s !== 'new') {
@@ -644,7 +646,7 @@ export function createCrewBot(o) {
     try {
       const { profile, kind } = profiles.reject(slug);
       const m = store.getMember(profile.memberId);
-      if (m) notify(m.chatId, `${kind === 'new' ? `Your agent profile <b>${esc(profile.slug)}</b> was not published.` : `The update of your agent profile <b>${esc(profile.slug)}</b> was not published; the page keeps the previous statement.`}${reason ? ` Reason: ${esc(reason)}` : ''}\nNames that could pass for a brand, a project or a person are refused. /profile shows how to submit again.`);
+      if (m) notify(m.chatId, `${kind === 'new' ? `Your agent profile <b>${esc(profile.slug)}</b> was not published.` : `The update of your agent profile <b>${esc(profile.slug)}</b> was not published; the page keeps the previous statement.`}${reason ? ` Reason: ${esc(reason)}` : ''}\n${kind === 'new' ? 'Names that could pass for a brand, a project or a person are refused. /profile shows how to submit again.' : `Issue a corrected statement and send /profile update ${esc(profile.slug)} again.`}`);
       return `Rejected ${esc(profile.slug)} (${kind}).`;
     } catch (e) { if (e instanceof ProfileError) return esc(e.message); throw e; }
   }

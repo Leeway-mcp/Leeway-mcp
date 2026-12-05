@@ -241,7 +241,7 @@ const X1 = '0x' + '3c'.repeat(20); const X2 = '0x' + '4d'.repeat(20);
   node.head += 10; const probed = await eng.pollOnce('base');
   check('the first real log query falls back to curated scope and coverage says so (detected)', probed.scope === 'curated' && eng.coverage('base').scope === 'curated' && eng.coverage('base').detected);
   const line = coverageLine(eng.coverage('base'), 1000);
-  check('the /watch line names the curated tokens, Permit2 and what is not seen', /USDC, WETH, cbBTC, DAI, AERO and Permit2 only/.test(line) && /not seen on Base yet/.test(line) && /public Base RPC/.test(line), line);
+  check('the /watch line names the curated tokens, Permit2 and what is not seen', /approvals \(Permit2 included\).*USDC, WETH, cbBTC, DAI and AERO only/.test(line) && /not seen on Base yet/.test(line) && /public Base RPC/.test(line), line);
   const custom = createCrewWatch({ store: { ...mstore, watchState: memoryStateStore(), setBotBlocked: () => false }, token: BOT_TOKEN, log: () => {}, notifier: { send: async () => ({ ok: true }) }, chains: ['base'], opsChatId: null, env: { CREW_WATCH_RPC_BASE: 'https://paid-rpc.example/key' } });
   check('CREW_WATCH_RPC_BASE: full scope expected and marked as a custom RPC (until a query says otherwise)', custom.coverage('base').scope === 'full' && custom.coverage('base').customRpc && !custom.coverage('base').detected);
 }

@@ -113,7 +113,7 @@ export function eventMessage(event, member, cfg, { reason = 'recheck', now = Dat
       REMOVAL_REASONS.has(reason)
         ? 'A wallet the pass needed was unlinked or moved to another Telegram account, so the pass paused at once (the grace period is only for balance changes).'
         : `Your linked wallets did not hold at least ${esc(T)} together for the whole last ${esc(W)}${low}.`,
-      `Crew perks are off. Watched wallets beyond the free tier are paused, not deleted. Hosted agent alerts stop (unless a burn-paid period runs: /alerts); published agent profiles stay up but cannot be updated, so they show as expired when their statement runs out. The pass comes back by itself about ${esc(cfg.windowHours)} h after your linked wallets hold at least ${esc(T)} again (/status shows the countdown).`,
+      `Crew perks are off. Watched wallets beyond the free tier are paused, not deleted. Hosted agent alerts stop; published agent profiles stay up but cannot be updated, so they show as expired when their statement runs out. The pass comes back by itself about ${esc(cfg.windowHours)} h after your linked wallets hold at least ${esc(T)} again (/status shows the countdown).`,
     ].join('\n');
     case 'resumed':
     case 'recovered': return `<b>Crew Pass active again.</b> Your linked wallets held at least ${esc(T)} together for the last ${esc(W)}. Crew perks are back on, including every watched wallet up to ${esc(cfg.crewTier.wallets)} and hosted agent alerts.`;

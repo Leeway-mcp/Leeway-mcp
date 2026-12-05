@@ -87,7 +87,8 @@ export function createAlerts(o) {
   const PAUSED_NOTICE = [
     '<b>Agent alerts are paused.</b>',
     'Your leeway-mcp server sent an alert, but hosted delivery is off because your Crew Pass is not active. The alert text was not kept.',
-    'Delivery resumes by itself when your pass is active again (/status shows the countdown). Without Crew Pass, the relay can be paid by burning $LEEWAY (/alerts plans), or you can run your own relay (MIT).',
+    // the burn-paid relay is named only once it has prices (alerts-billing onSale); until then only the free option
+    `Delivery resumes by itself when your pass is active again (/status shows the countdown). ${billing?.onSale?.() ? 'Without Crew Pass, the relay can be paid by burning $LEEWAY (/alerts plans), or you can run your own relay (MIT).' : 'Or run your own relay for free (community/radar-bot, MIT).'}`,
     'Your feed is kept. /alerts revoke deletes it.',
   ].join('\n');
   /** At most one "paused" notice a day per feed. Never throws. */

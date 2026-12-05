@@ -158,7 +158,7 @@ export function textProblem(p) {
  * changes any of them goes back to the owner.
  */
 export function freeTextOf(payload) {
-  const skip = new Set(['issued_at', 'expires_at', 'id', 'head', 'value', 'public_key', 'fingerprint', 'permission_hash', 'sha256', 'salt', 'extraData', 'wallet_commitments', 'type']);
+  const skip = new Set(['issued_at', 'expires_at', 'id', 'head', 'value', 'public_key', 'fingerprint', 'permission_hash', 'sha256', 'salt', 'extraData', 'wallet_commitments', 'type', 'alg', 'currency']); // alg and currency are fixed by the format (Ed25519, USD)
   const out = new Set();
   const walk = (v, k) => {
     if (skip.has(k)) return;

@@ -203,7 +203,7 @@ export function createCrewApi(o) {
       if (p === '/api/crew/status' && req.method === 'GET') {
         const l = limited('status', req); if (l) return tooMany(l);
         const { code, member } = linker.memberForCode(url.searchParams.get('code') || '');
-        return send(res, 200, { ok: true, ...memberView(store, cfg, member, now()), account: { label: code.label ?? null }, code: { used: !!code.usedAt, expiresAt: code.expiresAt } }, cors);
+        return send(res, 200, { ok: true, ...memberView(store, cfg, member, now()), account: { label: code.label ?? null }, code: { used: !!code.usedAt, expiresAt: code.expiresAt }, now: now() }, cors);
       }
       if (['/api/crew/nonce', '/api/crew/link', '/api/crew/status', '/api/crew/health'].includes(p)) return send(res, 405, { error: 'method', message: 'Method not allowed.' }, cors);
       return send(res, 404, { error: 'not_found', message: 'Not found.' }, cors);
