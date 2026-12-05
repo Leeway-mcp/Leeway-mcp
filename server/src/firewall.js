@@ -282,7 +282,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   };
   // after a forward: record what may have been spent, give back the reservation of what was not
   const settle = (f, g, entry, { sends }) => {
-    if (f.ok || (!f.answered && sends)) P.record({ ...entry, ...(!f.ok && { memo: `${entry.memo}: upstream did not answer, outcome unknown` }), grant: g.grant, claim: g.claim, agent: g.agent ?? null });
+    if (f.ok || (!f.answered && sends)) P.record({ ...entry, ...(!f.ok && { memo: `${entry.memo}: upstream did not answer, outcome unknown` }), grant: g.grant, claim: g.claim, agent: g.agent ?? null, approval: g.approval, sim: g.sim });
     else P.releaseClaim(g.claim);
   };
   const tag = (f) => (typeof f.resp?.result === 'string' ? f.resp.result.slice(0, 66) : typeof f.resp?.result?.id === 'string' ? f.resp.result.id.slice(0, 80) : '');

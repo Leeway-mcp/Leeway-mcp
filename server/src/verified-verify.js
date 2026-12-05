@@ -1,18 +1,23 @@
 #!/usr/bin/env node
-// Leeway Verified v0: standalone verifier (docs/spec/leeway-verified-v0.md, docs/VERIFIED.md).
+// Leeway Verified v1: standalone verifier for statements, attestations and key documents
+// (docs/specs/leeway-verified-v1.md, docs/VERIFIED.md). Not a certification: a verdict is never stronger than "valid".
 //
-//   node server/src/verified-verify.js <file|url> [--key <owner public key or fingerprint>] [--ledger <file|url>]
+//   node server/src/verified-verify.js <file|url> [--key <public key or fingerprint>] [--keys <key document file|url>]
+//                                      [--fetch-keys] [--ledger <file|url>] [--statement <file|url>]
 //                                      [--wallet 0x... [--salt <hex>]] [--rpc <url>] [--offline] [--json]
 //   npx leeway-mcp verified verify <file|url> [same options]
 //
-// Needs no Leeway configuration, no wallet and no owner key: it reads the statement, checks the Ed25519 signature,
-// the issuer key (against --key when given), the expiry, internal consistency, the on-chain permission through a
-// public RPC (read-only eth_call; skipped with --offline or when the owner did not disclose it), a ledger export
-// (--ledger) and a wallet binding (--wallet). Exit 0 when the statement is valid, 1 when it is not, 2 on usage errors.
+// Needs no Leeway configuration, no wallet and no owner key: it reads the document, checks the Ed25519 signature,
+// the signing key (against --key, or against the owner's key document given with --keys: role, rotation, revocation),
+// the expiry, internal consistency, and, for a statement, the on-chain permission through a public RPC (read-only
+// eth_call; skipped with --offline or when the owner did not disclose it), a ledger export (--ledger) and a wallet
+// binding (--wallet); for an attestation, the ledger export and the statement it names (--statement). No network at
+// all with --offline, except that --keys <https url> or --fetch-keys (the URL the document itself names) reads the key
+// document over https, without redirects. Exit 0 when valid, 1 when invalid, 2 on usage errors.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { verifyStatement, PUBLIC_RPC } from './verified-core.js';
+import { verifyDocument, PUBLIC_RPC, ATTESTATION_TYPE, KEYS_TYPE } from './verified-core.js';
 
 export const nodeVerifyEd25519 = async (spki, msg, sig) => {
   try {
@@ -83,55 +88,75 @@ async function permissionHasher() {
  * now, fetchImpl. Without rpc/rpcUrl and not offline, a disclosed on-chain permission is checked through the public
  * RPC of its chain.
  */
-export async function verify(statement, { key, ledger, wallet, walletSalt, rpc, rpcUrl, offline = false, now, fetchImpl } = {}) {
+export async function verify(statement, { key, keys, ledger, statement: stmt, wallet, walletSalt, rpc, rpcUrl, offline = false, now, fetchImpl } = {}) {
   let env = statement;
   if (typeof statement === 'string') {
-    try { env = JSON.parse(statement); } catch { return { ok: false, verdict: 'invalid', checks: [{ id: 'format', status: 'fail', detail: 'not JSON' }], summary: null, payload: null }; }
+    try { env = JSON.parse(statement); } catch { return { ok: false, verdict: 'invalid', checks: [{ id: 'format', status: 'fail', detail: 'not JSON' }], summary: null, payload: null, kind: 'unknown' }; }
   }
-  const oc = env?.payload?.onchain;
+  const oc = env?.payload?.type === ATTESTATION_TYPE || env?.payload?.type === KEYS_TYPE ? null : env?.payload?.onchain;
   let client = rpc ?? null;
   if (!client && !offline && oc?.disclosed) {
     const url = rpcUrl || PUBLIC_RPC[oc.chain_id];
     if (url) client = httpRpc(url, { fetchImpl });
   }
   const hashPermission = oc?.disclosed ? await permissionHasher().catch(() => null) : null;
-  return verifyStatement(env, { now, pinnedKey: key, verifyEd25519: nodeVerifyEd25519, sha256Hex: nodeSha256Hex, rpc: client, ledger, wallet, walletSalt, hashPermission });
+  return verifyDocument(env, { now, pinnedKey: key, keys, verifyEd25519: nodeVerifyEd25519, sha256Hex: nodeSha256Hex, rpc: client, ledger, statement: stmt, wallet, walletSalt, hashPermission });
 }
 
 const MARK = { pass: '✓', fail: '✗', warn: '!', skip: '·' };
+const KIND_LABEL = { statement: 'statement', attestation: 'attestation', keys: 'key document', unknown: 'document' };
 /** Plain-text report. */
 export function formatResult(r) {
   const head = r.verdict === 'valid' ? 'VALID' : r.verdict === 'valid-with-warnings' ? 'VALID, WITH WARNINGS' : 'INVALID';
-  const lines = [`Leeway Verified statement: ${head}`];
+  const kind = KIND_LABEL[r.kind] ?? 'statement';
+  const lines = [`Leeway Verified ${kind}: ${head}`];
   const p = r.payload;
   const signed = r.signed ?? r.checks?.some((c) => c.id === 'signature' && c.status === 'pass');
   if (r.summary) lines.push(`  ${r.summary}`);
-  else if (p && !signed) lines.push('  The values in this statement are claimed, NOT verified: its signature does not verify, so nobody signed them.');
-  if (signed && p?.approval?.team) {
+  else if (p && !signed) lines.push(`  The values in this ${kind} are claimed, NOT verified: its signature does not verify, so nobody signed them.`);
+  if (r.kind !== 'attestation' && r.kind !== 'keys' && signed && p?.approval?.team) {
     const t = p.approval.team;
     lines.push(`  Team approvals: quorum ${t.quorum.join(', ')}; ${t.approvers_active} active approver(s); a deny ${t.deny_veto ? 'by one approver denies the request' : 'is one vote'}; Telegram votes ${t.telegram_votes ? 'count' : 'do not count'}${t.via_key_rules.length ? ` (except under ${t.via_key_rules.join(', ')}: key-signed votes only)` : ''}; decision links can only deny; no owner signature is required.`);
   }
-  if (signed && p?.subject?.shared_wallet) lines.push('  Shared wallet: every agent of this server pays from the same wallet, so a wallet binding cannot tell this agent\'s payments from another agent\'s (docs/VERIFIED.md).');
+  if (r.kind !== 'attestation' && r.kind !== 'keys' && signed && p?.subject?.shared_wallet) lines.push('  Shared wallet: every agent of this server pays from the same wallet, so a wallet binding cannot tell this agent\'s payments from another agent\'s (docs/VERIFIED.md).');
+  if (r.kind === 'attestation' && signed && p?.decision?.approval?.team) {
+    for (const v of p.decision.approval.team.votes) lines.push(`  vote: ${v.approver} ${v.decision} via ${v.via}${v.fingerprint ? ` (key ${v.fingerprint})` : ' (key not known)'}`);
+  }
   for (const c of r.checks) lines.push(`  ${MARK[c.status] ?? '?'} ${c.id.padEnd(12)} ${c.detail}`);
-  lines.push('  Proves what the owner configured and signed, and the ledger head when it was issued. It does not prove that the agent has no other wallet, or how it behaves later (docs/VERIFIED.md).');
+  if (r.kind === 'attestation') lines.push('  Proves what the issuing server\'s ledger recorded about this one payment and which policy guarded it. It does not prove the payment was wise, that the host was uncompromised, or that anyone audited anything: not a certification (docs/VERIFIED.md).');
+  else if (r.kind === 'keys') lines.push('  Proves which keys the holder of this owner key declares valid, rotated out or revoked. Trust in the owner key itself comes from a fingerprint published out of band: not a certification.');
+  else lines.push('  Proves what the owner configured and signed, and the ledger head when it was issued. It does not prove that the agent has no other wallet, or how it behaves later: not a certification (docs/VERIFIED.md).');
   return lines.join('\n') + '\n';
 }
 
 /** CLI entry: argv without the command words. Returns the exit code. */
 export async function verifyMain(args, { out = process.stdout, err = process.stderr } = {}) {
   const opt = (n) => { const i = args.indexOf(`--${n}`); return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : undefined; };
-  const valued = new Set(['--key', '--ledger', '--wallet', '--salt', '--rpc']);
+  const valued = new Set(['--key', '--keys', '--ledger', '--statement', '--wallet', '--salt', '--rpc']);
   const pos = args.filter((a, i) => !a.startsWith('--') && !valued.has(args[i - 1]));
   if (!pos[0] || args.includes('--help')) {
-    err.write('usage: leeway-mcp verified verify <statement file|https url> [--key <owner public key|fingerprint>] [--ledger <ledger.jsonl|url>] [--wallet 0x... [--salt <hex>]] [--rpc <url>] [--offline] [--json]\n');
+    err.write('usage: leeway-mcp verified verify <statement|attestation|key document file|https url> [--key <public key|fingerprint>] [--keys <key document file|url>] [--fetch-keys] [--ledger <ledger.jsonl|url>] [--statement <statement.json|url>] [--wallet 0x... [--salt <hex>]] [--rpc <url>] [--offline] [--json]\n');
     return 2;
   }
-  let text, ledger;
+  let text, ledger, keys, stmt;
+  const offline = args.includes('--offline');
+  const isUrl = (s) => /^[a-z]+:\/\//i.test(String(s ?? ''));
+  if (offline && (args.includes('--fetch-keys') || [pos[0], opt('ledger'), opt('statement'), opt('keys')].some(isUrl))) { err.write('--offline: nothing is read from the network (no URLs, no --fetch-keys); save the files and pass them\n'); return 2; }
   try {
     text = await readSource(pos[0]);
     if (opt('ledger')) ledger = await readSource(opt('ledger'));
+    if (opt('statement')) stmt = await readSource(opt('statement'));
+    if (opt('keys')) keys = await readSource(opt('keys'));
+    else if (args.includes('--fetch-keys')) {
+      // the only network the verifier opens on its own: the key document at the https URL the document names, no redirects
+      let url = null;
+      try { url = JSON.parse(text)?.payload?.issuer?.keys ?? null; } catch { /* reported by the verifier */ }
+      if (!url) { err.write('--fetch-keys: the document names no issuer.keys URL\n'); return 2; }
+      if (!/^https:\/\//i.test(url)) { err.write(`--fetch-keys: ${url} is not an https URL\n`); return 2; }
+      keys = await readSource(url);
+    }
   } catch (e) { err.write(`${e.message}\n`); return 2; }
-  const r = await verify(text, { key: opt('key'), ledger, wallet: opt('wallet'), walletSalt: opt('salt'), rpcUrl: opt('rpc'), offline: args.includes('--offline') });
+  const r = await verify(text, { key: opt('key'), keys, ledger, statement: stmt, wallet: opt('wallet'), walletSalt: opt('salt'), rpcUrl: opt('rpc'), offline });
   out.write(args.includes('--json') ? JSON.stringify(r, null, 2) + '\n' : formatResult(r));
   return r.ok ? 0 : 1;
 }

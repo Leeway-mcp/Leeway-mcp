@@ -223,7 +223,7 @@ async function serverView(extra) {
   } finally { await c.close(); }
 }
 // tools registered with the flag off (the two on-chain limit tools come on top with the flag on)
-const BASE_TOOLS = 34;
+const BASE_TOOLS = 35;
 try {
   const unset = await serverView({ LEEWAY_ONCHAIN_LIMITS: undefined });
   const off = await serverView({ LEEWAY_ONCHAIN_LIMITS: 'off' });

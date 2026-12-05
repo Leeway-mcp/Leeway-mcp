@@ -33,7 +33,7 @@
 
 | | For | What it is |
 |---|---|---|
-| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 34 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks, spend analytics and a policy-gated wallet. [`server/`](server/) |
+| **Leeway MCP** | AI agents | A [Model Context Protocol](https://modelcontextprotocol.io) server for Claude, Cursor and any agent: 35 tools for market data, risk, simulation, swaps, x402 payments, tokenized stocks, spend analytics and a policy-gated wallet. [`server/`](server/) |
 | **Leeway Firewall** | Any wallet or agent framework | `leeway-mcp proxy`: a local JSON-RPC proxy that runs the same policy, simulation, approvals and ledger in front of wallets Leeway does not control (viem / ethers agents, Coinbase AgentKit, a MetaMask custom network). Point the RPC URL at it. [docs/FIREWALL.md](docs/FIREWALL.md) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
@@ -79,9 +79,9 @@ _Since 0.7.5._ Every tool an agent can see costs context and is attack surface (
 
 | `LEEWAY_PROFILE` | Tools | What the agent can do |
 |---|---|---|
-| `readonly` | 24 | The 24 read-only tools (the 4 equity tools and `verified_statement` included). Nothing can sign. Used by the one-click installs |
-| `payments` | 30 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`, `propose_intent`. Pays x402 merchants within policy; cannot send, swap or revoke |
-| `full` (default) | 34 | Everything, as before profiles existed |
+| `readonly` | 25 | The 25 read-only tools (the 4 equity tools, `verified_statement` and `verified_attest` included). Nothing can sign. Used by the one-click installs |
+| `payments` | 31 | `readonly` + `x402_pay`, `wallet_info`, `approval_status`, `list_approvals`, `list_grants`, `propose_intent`. Pays x402 merchants within policy; cannot send, swap or revoke |
+| `full` (default) | 35 | Everything, as before profiles existed |
 
 `LEEWAY_TOOLS=get_price,scan_token,simulate_tx` exposes an explicit list instead (it replaces the profile). An unknown profile or tool name stops the server with a message naming it: it never falls back to all tools. Profiles only hide tools; limits, strict contract calls, the owner key and velocity limits apply as before. `doctor` shows the active profile.
 
@@ -299,7 +299,7 @@ From then on, a transaction that would need approval passes without one only if 
 ## Tools
 
 <details>
-<summary><b>Read-only (20)</b>: market, risk, simulation, policy, budget, sessions, spend radar, intents, Leeway Verified</summary>
+<summary><b>Read-only (21)</b>: market, risk, simulation, policy, budget, sessions, spend radar, intents, Leeway Verified</summary>
 
 | Tool | What it does |
 |---|---|
@@ -322,7 +322,8 @@ From then on, a transaction that would need approval passes without one only if 
 | `verify_ledger` | Recomputes the ledger's hash chain; reports the first edited, removed or inserted entry |
 | `spend_report` | Spend radar analytics from the verified ledger: a period grouped by day, counterparty, chain, tool, asset or hour, plus top merchants, approvals requested / approved / denied / expired, denials, grant and session use. Computes nothing from a ledger that fails verification |
 | `radar_alerts` | Spend radar anomaly alerts with their evidence (ledger seq numbers) and any radar pause in force. See [docs/RADAR.md](docs/RADAR.md) |
-| `verified_statement` | **Preview.** The owner-signed Leeway Verified statement of this agent's spending policy, with a local check and how to verify it, for the agent to show a merchant or auditor. Read-only: only the owner issues one. See [docs/VERIFIED.md](docs/VERIFIED.md) |
+| `verified_statement` | The owner-signed Leeway Verified statement of this agent's spending policy, with a local check and how to verify it, for the agent to show a merchant or auditor. Read-only: only the owner issues one. See [docs/VERIFIED.md](docs/VERIFIED.md) |
+| `verified_attest` | A signed Leeway Verified attestation that one ledger entry (by `seq`) was guarded by a specific policy: entry hash, policy-file hash and limits digest, decision path (policy rule, grant, session, mandate, owner approval and channel, or team quorum with voter key fingerprints), simulation hash, the statement in force. Built from the ledger only, signed with the issuer key; in multi-agent mode only the agent's own entries. Read-only. Not a certification |
 </details>
 
 <details>
@@ -409,23 +410,27 @@ npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com     # li
 
 Integration snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, error codes, approval binding, settings and the full threat model: [docs/FIREWALL.md](docs/FIREWALL.md).
 
-## Leeway Verified (preview)
+## Leeway Verified
 
-> **Preview (since 0.9).** Draft format, may change before 1.0. Not a certification. Spec: [docs/spec/leeway-verified-v0.md](docs/spec/leeway-verified-v0.md) · guide: [docs/VERIFIED.md](docs/VERIFIED.md)
+> **Not a certification.** Open spec: [docs/specs/leeway-verified-v1.md](docs/specs/leeway-verified-v1.md) (v0 statements of the 0.9 preview still verify) · guide: [docs/VERIFIED.md](docs/VERIFIED.md) · test vectors: [docs/specs/vectors/verified-v1.json](docs/specs/vectors/verified-v1.json)
 
-A statement of your agent's spending policy, signed with your owner key, that the agent can show a merchant, a partner or an auditor: *"guarded: $50/day, per-tx $25, human approval above $1, refused above $500, ledger #41 e3afc8…, on-chain limit 50 USDC/day via Coinbase Spend Permissions"*. Anyone can check it, offline, with an open verifier.
+Two kinds of signed, checkable documents. A **statement** of your agent's spending policy, signed with your owner key, that the agent can show a merchant, a partner or an auditor: *"guarded: $50/day, per-tx $25, human approval above $1, refused above $500, ledger #41 e3afc8…, on-chain limit 50 USDC/day via Coinbase Spend Permissions"*. An **attestation** of one recorded payment: which policy guarded it (policy-file hash, limits digest, the statement in force) and which decision path let it through (a policy rule, a grant, a session, a mandate, an owner approval via a named channel, or a team quorum with the voters' key fingerprints), with the simulation summary hash. Anyone can check both, offline, with the free verifier (CLI or `site/verify.html`).
 
 ```bash
 leeway-mcp verified issue --expires 7d --disclose onchain     # owner only: owner key, passphrase from a terminal
-leeway-mcp verified show                                       # the current statement and a local check
+leeway-mcp verified issuer init                                # owner only: the issuer key that signs attestations + the key document to publish
+leeway-mcp verified attest 41 --json                           # attestation for ledger entry #41 (the MCP tool verified_attest does the same)
+leeway-mcp verified issuer rotate | revoke <fingerprint>       # key hygiene: the key document records both
 npx leeway-mcp verified verify statement.json --key <owner fingerprint> [--ledger ledger.jsonl] [--wallet 0x… --salt …]
+npx leeway-mcp verified verify attestation.json --keys https://you.example/.well-known/leeway-verified.json --key <owner fingerprint> [--ledger ledger.jsonl] [--statement statement.json]
 ```
 
-- **Proves:** what you configured and signed, the ledger head (entry and hash) at that moment, and, when you disclose it, the on-chain limit (the verifier reads Coinbase's SpendPermissionManager through a public RPC, read-only).
-- **Does not prove:** that the agent has no other wallet, or how it behaves later. Keep statements short-lived (default 7 days, at most 90).
-- **Private by default:** no address or counterparty unless you add `--disclose onchain,policy,lists,wallet`. The agent is bound to its wallets through salted commitments it opens only for a counterparty it pays.
-- **The agent cannot forge or widen it:** `verified_statement` (read-only MCP tool, every profile) only returns it; issuing needs the owner key; only environment limits are attested (an untrusted `config.env` is left out, a trusted one that sets an attested limit blocks issuing); `LEEWAY_VERIFIED_DIR` is environment only; every statement is recorded in the ledger (`verified_issued`) before it is stored, so a rewound ledger is caught.
-- **In the browser:** `site/verify.html` verifies a pasted statement client-side (WebCrypto Ed25519, the same code as the CLI). Not linked from the site navigation yet.
+- **Proves:** what you configured and signed, the ledger head (entry and hash) at that moment, and, when you disclose it, the on-chain limit (the verifier reads Coinbase's SpendPermissionManager through a public RPC, read-only). An attestation proves what your server's ledger recorded about one payment and which policy guarded it.
+- **Does not prove:** that the agent has no other wallet, or how it behaves later, or that a payment was wise. Keep statements short-lived (default 7 days, at most 90; attestations 30 days, re-issuable from the ledger any time).
+- **Private by default:** no address or counterparty unless you add `--disclose onchain,policy,lists,wallet` (statements) or `--disclose counterparty` (attestations). The agent is bound to its wallets through salted commitments it opens only for a counterparty it pays.
+- **The agent cannot forge or widen it:** `verified_statement` and `verified_attest` (read-only MCP tools, every profile) only return documents; issuing a statement needs the owner key; attestations are built from the ledger alone (never from the request) and in multi-agent mode only for the agent's own entries; only environment limits are attested (an untrusted `config.env` is left out, a trusted one that sets an attested limit blocks issuing); `LEEWAY_VERIFIED_DIR` and the issuer key path are environment only; every statement is recorded in the ledger (`verified_issued`) before it is stored, so a rewound ledger is caught.
+- **Keys:** the owner key signs statements and the key document (`/.well-known/leeway-verified.json` on your site: every key with its validity window, plus revocations); the issuer key, held by the server, signs attestations. A rotated-out key's documents verify until they expire; a revoked key's never do.
+- **In the browser:** `site/verify.html` verifies a pasted statement, attestation or key document client-side (WebCrypto Ed25519, the same code as the CLI); its only optional network call besides the on-chain check is one https fetch of the key document, without redirects.
 
 ## Pluggable signers (preview, since 0.9)
 
@@ -512,7 +517,8 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_SP_ACCOUNT` / `LEEWAY_SP_CHAIN` / `LEEWAY_SP_PERIOD` / `LEEWAY_SP_DAYS` / `LEEWAY_SP_RENEW_HOURS` / `LEEWAY_SP_FALLBACK` | (empty) / `base-sepolia` / `86400` / `7` / `48` / `approval` | On-chain limits: your smart wallet, chain, period, term, renewal reminder, and what happens to spends the permission does not cover (`approval` or `block`) |
 | `LEEWAY_SP_PERMIT_URL` / `LEEWAY_SP_RPC` / `LEEWAY_SP_FILE` | `https://leeway.icu/permit.html` / public node / `~/.leeway-mcp/spend-permission.json` | Signing page, RPC for permission reads, permission store |
 | `LEEWAY_SP_ALLOW_EOA` | (empty) | On-chain limits need `LEEWAY_ACCOUNT=smart` (atomic pull + payment); `1` allows EOA mode (two transactions, not atomic) |
-| `LEEWAY_VERIFIED_DIR` | `~/.leeway-mcp/verified` | Leeway Verified (preview): where issued statements are kept, one file per agent (environment only) |
+| `LEEWAY_VERIFIED_DIR` | `~/.leeway-mcp/verified` | Leeway Verified: where issued statements and the key document are kept, one statement file per agent (environment only) |
+| `LEEWAY_VERIFIED_ISSUER_KEY_FILE` | `<LEEWAY_VERIFIED_DIR>/issuer-key.json` | Leeway Verified: the issuer key that signs attestations (created by `verified issuer init`; environment only) |
 | `LEEWAY_PROXY_UPSTREAM` / `LEEWAY_PROXY_PORT` / `LEEWAY_PROXY_HOST` / `LEEWAY_PROXY_CHAIN` | (none) / `8545` / `127.0.0.1` / from the upstream | Leeway Firewall (`leeway-mcp proxy`): the real RPC URL (environment only), listen port, bind address (non-loopback needs a token), expected chain (`--upstream` / `--port` / `--host` / `--chain` override) |
 | `LEEWAY_PROXY_TOKEN` / `LEEWAY_PROXY_CLIENT_TOKENS` / `LEEWAY_PROXY_ALLOWED_ORIGINS` | (empty) | Firewall client tokens: shared, and per client as `name=token,…` (16+ chars each, environment only); browser origins allowed to call it |
 | `LEEWAY_PROXY_PERSONAL_SIGN` / `LEEWAY_PROXY_TYPED_DATA` | `approve` / `approve` | Firewall: `personal_sign`, and typed data it cannot decode, need a human (`approve`) or are refused (`refuse`); a config file can only move them to `refuse` |

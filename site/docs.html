@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="docs.css" />
   <meta property="og:title" content="Leeway Docs" />
-  <meta property="og:description" content="How Leeway works: quick start, 34 MCP tools, policy engine, execution and approvals, x402, Leeway Guard and security model." />
+  <meta property="og:description" content="How Leeway works: quick start, 35 MCP tools, policy engine, execution and approvals, x402, Leeway Guard and security model." />
   <meta property="og:type" content="website" />
   <link rel="canonical" href="https://leeway.icu/docs.html" />
   <meta property="og:site_name" content="Leeway" />
@@ -24,7 +24,7 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:site" content="@Leewayicu" />
   <meta name="twitter:title" content="Leeway Docs" />
-  <meta name="twitter:description" content="How Leeway works: quick start, 34 MCP tools, policy engine, execution and approvals, x402, Leeway Guard and security model." />
+  <meta name="twitter:description" content="How Leeway works: quick start, 35 MCP tools, policy engine, execution and approvals, x402, Leeway Guard and security model." />
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
 </head>
 <body class="docs-body">
@@ -91,6 +91,7 @@
         <a href="#t-spend_report" class="sub">spend_report</a>
         <a href="#t-radar_alerts" class="sub">radar_alerts</a>
         <a href="#t-verified_statement" class="sub">verified_statement</a>
+        <a href="#t-verified_attest" class="sub">verified_attest</a>
         <a href="#t-get_equity_quote" class="sub">get_equity_quote</a>
         <a href="#t-parity_check" class="sub">parity_check</a>
         <a href="#t-market_hours" class="sub">market_hours</a>
@@ -148,7 +149,7 @@
         <p class="lead">Leeway is an open-source <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">Model Context Protocol</a> server that gives AI agents safe, policy-guarded access to on-chain value. Plug it into Claude, Cursor or any MCP client, and your agent can read markets, check wallets, scan tokens for scams and price x402 payments. Every spend goes through a policy engine that you configure, and nothing the agent says can change it.</p>
         <div class="doc-cards">
           <a href="#quickstart" class="doc-card"><b>Quick start →</b><span>Install and connect your agent in under a minute.</span></a>
-          <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 34 tools: 24 read-only (4 for stocks), 10 for execution, approvals and intent requests.</span></a>
+          <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 35 tools: 25 read-only (4 for stocks), 10 for execution, approvals and intent requests.</span></a>
           <a href="#guard" class="doc-card"><b>Leeway Guard →</b><span>The browser extension: see what you sign before your wallet does.</span></a>
         </div>
         <figure class="shot">
@@ -159,7 +160,7 @@
         <div class="kv">
           <div><em>What</em><span>MCP server (Node.js, ESM, zero build step)</span></div>
           <div><em>For</em><span>AI agents that need market data, wallet reads, risk checks and spend control</span></div>
-          <div><em>Tools</em><span>34: 24 read-only (incl. 4 Equity Rails), 10 for execution, approvals and intent requests</span></div>
+          <div><em>Tools</em><span>35: 25 read-only (incl. 4 Equity Rails), 10 for execution, approvals and intent requests</span></div>
           <div><em>Extension</em><span>Leeway Guard: the same checks in your browser, before every signature</span></div>
           <div><em>Chains</em><span>Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia and Sepolia</span></div>
           <div><em>Data</em><span>PublicNode RPC · GoPlus Security · DefiLlama · CoinGecko · KyberSwap · Yahoo / Nasdaq (equities). Free, no API keys</span></div>
@@ -247,7 +248,7 @@
 
       <section id="quickstart" class="doc-sec">
         <h2>Quick start</h2>
-        <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 24 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
+        <p>Requirements: <strong>Node.js 18.17+</strong> and git. No API keys needed. The 25 read-only tools work without a wallet; the execution tools need an agent wallet (see <a href="#execution">Execution &amp; approvals</a>).</p>
         <h3>Option A · one click <span class="fade">(recommended)</span></h3>
         <p>Pick your client. Every option runs <a href="https://www.npmjs.com/package/leeway-mcp" target="_blank" rel="noopener">the npm package</a> (<code>npx -y leeway-mcp</code>) and starts read-only; see <a href="#config">Configuration</a> to turn signing on.</p>
         <div class="ib" data-install>
@@ -365,7 +366,7 @@ node test/execution.js</code></pre></div>
         <p>Every tool returns JSON as text content. Errors come back with <code>isError: true</code> and a readable message, so the agent can recover. Tools marked <span class="pill pill--ro">read-only</span> never move funds; tools marked <span class="pill pill--gold">write · policy-gated</span> can, only through the <a href="#execution">execution gate</a>.</p>
         <figure class="shot shot--tight">
           <img src="docs/img/landing-tools.jpg" alt="Tool catalog on the landing page showing live and upcoming tools" loading="lazy" width="1212" height="387" />
-          <figcaption>The tool catalog on the landing page (an older screenshot). Today the catalog lists exactly the 34 tools documented below.</figcaption>
+          <figcaption>The tool catalog on the landing page (an older screenshot). Today the catalog lists exactly the 35 tools documented below.</figcaption>
         </figure>
 
         <article class="tool-doc" id="t-get_price">
@@ -576,8 +577,14 @@ node test/execution.js</code></pre></div>
         </article>
 
         <article class="tool-doc" id="t-verified_statement">
-          <header><h3><code>verified_statement</code></h3><span class="pill pill--ro">read-only</span><span class="pill">proof</span><span class="pill pill--gold">preview</span></header>
+          <header><h3><code>verified_statement</code></h3><span class="pill pill--ro">read-only</span><span class="pill">proof</span></header>
           <p>Returns the current <a href="#verified">Leeway Verified</a> statement for this agent: a JSON document the owner signed with the owner key, stating the spending policy and the ledger head at issue time, with its expiry, plus a local check and how far the ledger moved since. The agent hands the statement to a merchant, partner or auditor as is; only the owner can issue one. No parameters.</p>
+        </article>
+        <article class="tool-doc" id="t-verified_attest">
+          <header><h3><code>verified_attest</code></h3><span class="pill pill--ro">read-only</span><span class="pill">proof</span></header>
+          <p>Returns a signed <a href="#verified">Leeway Verified</a> attestation that one ledger entry (<code>seq</code>) was guarded by a specific policy: the entry hash, the policy-file hash and the digest of the limits in force, the decision path (allowed by the policy, covered by a grant, session or mandate, approved by the owner via a named channel, or by a team quorum with the voters' key fingerprints), the simulation summary hash and the statement that was in force. Built from the hash-chained ledger only, never from the request; signed with the issuer key the owner lists in their published key document; nothing is written. In multi-agent mode an agent can attest only its own entries. Not a certification.</p>
+          <table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Description</th></tr></thead><tbody>
+            <tr><td><code>seq</code></td><td>integer</td><td>The ledger entry number of the spend to attest</td></tr></tbody></table>
         </article>
 
         <h3 id="t-equities">Equity tools <span class="fade">(new in 0.4)</span></h3>
@@ -808,9 +815,9 @@ node test/execution.js</code></pre></div>
         <h3 id="profiles">Profiles <span class="fade">(0.7.5)</span></h3>
         <p>Every tool an agent can see costs context and is attack surface (OWASP MCP Top 10: excessive tool exposure). A profile limits the tools the server lists at all: a hidden tool cannot be listed or called. Profiles only hide tools; the policy engine, strict contract calls, the owner key and velocity limits apply exactly as before to the ones that stay visible.</p>
         <table class="params"><thead><tr><th><code>LEEWAY_PROFILE</code></th><th>Tools</th><th>What the agent can do</th></tr></thead><tbody>
-          <tr><td><code>readonly</code></td><td>24</td><td>The 20 read-only tools plus the 4 equity tools: prices, risk scans, simulation, policy checks and explanations, budget, sessions, intent mandates, spend radar, the Leeway Verified statement, stocks. <strong>Nothing can sign. Recommended for a first install</strong>, and what the one-click install buttons use</td></tr>
-          <tr><td><code>payments</code></td><td>30</td><td><code>readonly</code> plus <code>x402_pay</code>, <code>wallet_info</code>, <code>approval_status</code>, <code>list_approvals</code>, <code>list_grants</code> and <code>propose_intent</code>. Pays x402 merchants within policy; cannot send transactions, swap or revoke</td></tr>
-          <tr><td><code>full</code> (default)</td><td>34</td><td>Every tool, as before profiles existed. With <a href="#onchain-limits">on-chain limits</a> on: 36 (<code>payments</code> 32, <code>readonly</code> 25)</td></tr>
+          <tr><td><code>readonly</code></td><td>25</td><td>The 21 read-only tools plus the 4 equity tools: prices, risk scans, simulation, policy checks and explanations, budget, sessions, intent mandates, spend radar, the Leeway Verified statement, stocks. <strong>Nothing can sign. Recommended for a first install</strong>, and what the one-click install buttons use</td></tr>
+          <tr><td><code>payments</code></td><td>31</td><td><code>readonly</code> plus <code>x402_pay</code>, <code>wallet_info</code>, <code>approval_status</code>, <code>list_approvals</code>, <code>list_grants</code> and <code>propose_intent</code>. Pays x402 merchants within policy; cannot send transactions, swap or revoke</td></tr>
+          <tr><td><code>full</code> (default)</td><td>35</td><td>Every tool, as before profiles existed. With <a href="#onchain-limits">on-chain limits</a> on: 37 (<code>payments</code> 33, <code>readonly</code> 26)</td></tr>
         </tbody></table>
         <p><code>LEEWAY_TOOLS</code> takes an explicit comma-separated list of tool names instead, for example <code>LEEWAY_TOOLS=get_price,scan_token,simulate_tx</code>; it replaces the profile. An unknown profile or tool name fails closed: the server refuses to start and names the bad value, it never falls back to all tools. <code>leeway-mcp doctor</code> prints the active profile, its tool count and whether any visible tool can sign.</p>
 
@@ -1152,11 +1159,14 @@ LEEWAY_AGENT_ID=buyer npx leeway-mcp                      <span class="c"># or s
         <h3 id="team-approvals">Team approvals</h3>
         <p>Several approvers instead of one owner: a request that needs a human becomes usable only when <b>M of N</b> approvers have approved it, and every decision is signed by the approver who made it. Rules such as <code>LEEWAY_QUORUM="default=1;over:500=2;authority=2"</code> combine with AND, one deny from any approver denies by default, and every vote, the quorum a request needs and the final decision are hash-chained ledger entries. The first piece of the 1.0 team version, self-hosted first. Details: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/TEAM_APPROVALS.md" target="_blank" rel="noopener">docs/TEAM_APPROVALS.md</a>.</p>
         <h3 id="verified">Leeway Verified</h3>
-        <p>A statement of your agent's spending policy, signed with your owner key, that the agent can show a merchant, a partner or an auditor, and that anyone can check offline with an open verifier: <i>"guarded: $50/day, per-tx $25, human approval above $1, refused above $500, ledger #41 e3afc8…"</i>. It proves what you configured and signed and the ledger head at that moment; it does not prove that the agent has no other wallet, or how it behaves later. Private by default, short-lived (7 days by default, at most 90). A draft format, not a certification.</p>
+        <p>Two kinds of signed, checkable documents, under an open spec with a free verifier (CLI and <a href="/verify.html">verify.html</a>). A <b>statement</b> of your agent's spending policy, signed with your owner key, that the agent can show a merchant, a partner or an auditor: <i>"guarded: $50/day, per-tx $25, human approval above $1, refused above $500, ledger #41 e3afc8…"</i>. An <b>attestation</b> of one recorded payment: which policy guarded it and which decision path let it through (a policy rule, a grant, a session, a mandate, an owner approval via a named channel, or a team quorum with the voters' keys), built from the hash-chained ledger alone and signed with an issuer key you list in a key document published on your site (<code>/.well-known/leeway-verified.json</code>, with rotation and revocation). They prove what you configured and signed and what the ledger recorded; they do not prove that the agent has no other wallet, or how it behaves later. Private by default, short-lived. Not a certification.</p>
         <div class="code"><div class="code__bar"><em>terminal</em><button class="copy copy--sm" data-copy-next>Copy</button></div>
 <pre><code>npx leeway-mcp verified issue --expires 7d     <span class="c"># owner only: owner key, passphrase from a terminal</span>
-npx leeway-mcp verified verify statement.json --key &lt;owner fingerprint&gt;</code></pre></div>
-        <p>Spec and guide: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/spec/leeway-verified-v0.md" target="_blank" rel="noopener">docs/spec/leeway-verified-v0.md</a> · <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/VERIFIED.md" target="_blank" rel="noopener">docs/VERIFIED.md</a>.</p>
+npx leeway-mcp verified issuer init            <span class="c"># owner only: issuer key + key document to publish</span>
+npx leeway-mcp verified attest 41 --json       <span class="c"># attestation for ledger entry #41 (also the MCP tool verified_attest)</span>
+npx leeway-mcp verified verify statement.json --key &lt;owner fingerprint&gt;
+npx leeway-mcp verified verify attestation.json --keys https://you.example/.well-known/leeway-verified.json --key &lt;owner fingerprint&gt;</code></pre></div>
+        <p>Spec and guide: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/specs/leeway-verified-v1.md" target="_blank" rel="noopener">docs/specs/leeway-verified-v1.md</a> · <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/VERIFIED.md" target="_blank" rel="noopener">docs/VERIFIED.md</a>.</p>
       </section>
 
       <section id="onchain-limits" class="doc-sec">
@@ -1401,7 +1411,7 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
 
       <section id="faq" class="doc-sec">
         <h2>FAQ</h2>
-        <details><summary>Do I need an API key or wallet?</summary><p>No API keys: everything runs on free public endpoints. The 24 read-only tools need no wallet. To let the agent act, the owner creates a small agent wallet with <code>npx leeway-mcp init-wallet</code> (from source: <code>node src/index.js init-wallet</code>).</p></details>
+        <details><summary>Do I need an API key or wallet?</summary><p>No API keys: everything runs on free public endpoints. The 25 read-only tools need no wallet. To let the agent act, the owner creates a small agent wallet with <code>npx leeway-mcp init-wallet</code> (from source: <code>node src/index.js init-wallet</code>).</p></details>
         <details><summary>Can my agent actually move money today?</summary><p>Yes, from v0.3, within limits. It can send transactions, swap (native coin or ERC-20, with an exact allowance) and pay x402 merchants from its own wallet, and only after simulation, the policy engine and, when the policy asks, your approval. By default it can do this only on the Base Sepolia testnet; mainnets are opt-in through <code>LEEWAY_EXECUTION_CHAINS</code>.</p></details>
         <details><summary>Does Leeway Guard replace my wallet?</summary><p>No. It sits in front of your wallet: it reads the signature request, shows what it would do, and then passes the original request to MetaMask, Rabby or any other wallet if you continue. Your wallet still holds your keys and does the signing.</p></details>
         <details><summary>Does Leeway Guard see my keys?</summary><p>No. It never touches keys, seed phrases or passwords. It only reads the request a website sends to the wallet, before the wallet receives it. See the <a href="privacy.html">privacy policy</a>.</p></details>

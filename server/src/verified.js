@@ -1,9 +1,15 @@
-// Leeway Verified v0 (preview): the owner issues a signed statement of the agent's spending policy, the agent can show
-// it, anyone can verify it (docs/spec/leeway-verified-v0.md, docs/VERIFIED.md).
+// Leeway Verified v1: the owner issues a signed statement of the agent's spending policy, the server issues signed
+// attestations of which policy guarded one ledger entry, the agent can show both, anyone can verify them
+// (docs/specs/leeway-verified-v1.md, docs/VERIFIED.md). Not a certification.
 //
 //   leeway-mcp verified issue [--expires 7d] [--disclose onchain,policy,lists,wallet] [--agent <id>]
 //                                owner only: needs the owner key, passphrase from a terminal (like approve)
 //   leeway-mcp verified show [--agent <id>] [--json]
+//   leeway-mcp verified attest <seq> [--expires 30d] [--disclose counterparty] [--agent <id>] [--json]
+//                                from the ledger only, signed with the issuer key (also the read-only MCP tool verified_attest)
+//   leeway-mcp verified issuer init|rotate|revoke <fingerprint>|show
+//                                owner only: the issuer key and the owner-signed key document (rotation, revocation)
+//   leeway-mcp verified keys [--json] | keys sign
 //   leeway-mcp verified verify <file|url> [...]   (verified-verify.js, needs no configuration)
 //
 // What goes into a statement comes only from sources the agent cannot write: the client config env, the env-only
@@ -20,16 +26,16 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { readNumEnv, normCounterparty } from './config.js';
 import { loaded } from './configfile.js';
-import { ownerKeyConfigured, ownerPublicKeyB64, ownerKeyFingerprint } from './owner.js';
-import { verifyLedger, ledgerRewind, listGrants, listSessions, activePolicyFile, recordVerifiedIssued, ledgerVerifiedIssued } from './policy.js';
+import { ownerKeyConfigured, ownerPublicKeyB64, ownerKeyFingerprint, ownerKeyFile } from './owner.js';
+import { verifyLedger, ledgerRewind, listGrants, listSessions, activePolicyFile, recordVerifiedIssued, ledgerVerifiedIssued, attestationContext } from './policy.js';
 import { describeRule } from './policyfile.js';
 import { listIntents } from './intents.js';
 import { agentsEnabled, getAgent, agentOwnLimits } from './agents.js';
 import { loadAccount, accountMode, agentAddress, execution } from './wallet.js';
 import { activeSigner, signerProblem } from './signers/index.js';
-import { teamEnabled, quorumRules, formatRule, denyVeto, listApprovers } from './team.js';
+import { teamEnabled, quorumRules, formatRule, denyVeto, listApprovers, getApprover } from './team.js';
 import { onchainLimitsOn } from './profiles.js';
-import { STATEMENT_TYPE, STATEMENT_VERSION, SIGNING_CONTEXT, DISCLOSE_OPTIONS, MAX_VALIDITY_SECONDS, canonicalize, signingBytes, walletCommitment, verifyStatement, summarize } from './verified-core.js';
+import { STATEMENT_TYPE, STATEMENT_VERSION, SIGNING_CONTEXT, DISCLOSE_OPTIONS, ATTEST_DISCLOSE_OPTIONS, MAX_VALIDITY_SECONDS, ATTESTATION_TYPE, ATTESTATION_VERSION, KEYS_TYPE, KEYS_VERSION, KEYS_WELL_KNOWN_PATH, canonicalize, signingBytes, walletCommitment, verifyStatement, verifyAttestation, verifyKeyDocument, summarize, summarizeAttestation } from './verified-core.js';
 import { nodeVerifyEd25519, nodeSha256Hex } from './verified-verify.js';
 
 const env = process.env;
@@ -245,10 +251,12 @@ export async function buildStatement({ agent, expires = '7d', disclose = [], now
   if (!wallets.length) notes.push('no agent wallet: the statement is not bound to an address');
 
   const pub = ownerPublicKeyB64();
+  // v1: the issuer names its role and, when the owner published a key document, where it lives
+  const keysUrl = loadKeyDocument()?.envelope?.payload?.publish ?? null;
   const payload = {
     type: STATEMENT_TYPE, version: STATEMENT_VERSION, id: `lv_${crypto.randomBytes(8).toString('hex')}`,
     issued_at: new Date(now).toISOString(), expires_at: new Date(now + ttl * 1000).toISOString(),
-    issuer: { alg: 'Ed25519', public_key: pub, fingerprint: ownerKeyFingerprint(pub) },
+    issuer: { alg: 'Ed25519', public_key: pub, fingerprint: ownerKeyFingerprint(pub), role: 'owner', ...(keysUrl && { keys: keysUrl }) },
     // multi-agent mode: every agent pays through the server's one signer, so the wallet binding cannot single out this agent
     subject: { agent_id: who.id, mode: who.mode, ...(who.mode === 'multi-agent' && { shared_wallet: true }), ...(commitments.length && { wallet_commitments: commitments }), ...(show.has('wallet') && wallets.length && { wallets }) },
     limits, approval, lists, policy_file,
@@ -310,11 +318,11 @@ export async function currentStatement({ agent = null, now = Date.now() } = {}) 
   try { id = statementAgent(agent).id; } catch (e) { return { present: false, error: e.message }; }
   let s;
   try { s = loadStatement(id); } catch (e) { return { present: false, agent_id: id, error: `cannot read the statement: ${e.message}` }; }
-  if (!s) return { present: false, agent_id: id, note: 'no statement has been issued for this agent. The owner issues one with `leeway-mcp verified issue` (preview).' };
+  if (!s) return { present: false, agent_id: id, note: 'no statement has been issued for this agent. The owner issues one with `leeway-mcp verified issue`.' };
   let proof = null;
   try { const j = JSON.parse(fs.readFileSync(proofFile(s.file), 'utf8')); if (j?.statement_id === s.envelope?.payload?.id && Array.isArray(j.wallets)) proof = j; } catch { /* none */ }
   const pin = ownerPublicKeyB64();
-  const r = await verifyStatement(s.envelope, { now, pinnedKey: pin ?? undefined, verifyEd25519: nodeVerifyEd25519, sha256Hex: nodeSha256Hex });
+  const r = await verifyStatement(s.envelope, { now, pinnedKey: pin ?? undefined, keys: loadKeyDocument()?.envelope, verifyEd25519: nodeVerifyEd25519, sha256Hex: nodeSha256Hex });
   const v = verifyLedger();
   const p = r.payload;
   // the verified_issued entry for this statement (statement hash), written when it was issued
@@ -327,7 +335,235 @@ export async function currentStatement({ agent = null, now = Date.now() } = {}) 
     ledger_now: { seq: v.entries, head: v.head, ok: v.ok, entries_since_issue: rec?.seq ? Math.max(0, v.entries - rec.seq) : p?.ledger ? Math.max(0, v.entries - p.ledger.seq) : null, recorded_at: rec?.seq ?? null },
     statement: s.envelope,
     ...(proof && { wallet_proof: { wallets: proof.wallets, note: 'Opens the wallet commitment in the statement. Show it only to a counterparty you pay from that address (it reveals the address): attach it to the statement as "disclosures": {"wallets": [...]}, and the verifier checks the payer with --wallet.' } }),
-    how_to_verify: 'Save "statement" as JSON and run `npx leeway-mcp verified verify <file> --key <owner fingerprint>`, or paste it into https://leeway.icu/verify.html. It proves what the owner configured and signed and the ledger head at issue time; it does not prove the agent has no other wallet, or future behaviour.',
+    how_to_verify: 'Save "statement" as JSON and run `npx leeway-mcp verified verify <file> --key <owner fingerprint>`, or paste it into https://leeway.icu/verify.html. It proves what the owner configured and signed and the ledger head at issue time; it does not prove the agent has no other wallet, or future behaviour. Not a certification.',
+  };
+}
+
+/* ======================= issuer key and key document (spec section 6) ======================= */
+// The issuer key signs attestations unattended, so the server process holds it (an Ed25519 key pair in a 0600 file,
+// environment-only path). It proves "this server's ledger holds this entry and this evidence": the same trust as the
+// ledger itself, no more. The OWNER key never leaves its passphrase-encrypted file: it signs the key document that
+// lists the issuer keys (each with a validity window) and the revocation list, which the owner publishes on their site.
+export const issuerKeyFile = () => env.LEEWAY_VERIFIED_ISSUER_KEY_FILE || path.join(statementDir(), 'issuer-key.json');
+export const keysFile = () => path.join(statementDir(), 'keys.json');
+const writeJson = (f, obj) => { fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', { mode: 0o600 }); fs.renameSync(tmp, f); };
+const spkiB64 = (key) => crypto.createPublicKey(key).export({ format: 'der', type: 'spki' }).toString('base64');
+
+/** The issuer key: {publicKey (base64 SPKI), fingerprint, privateKey (KeyObject), createdAt, file}, or null when none. Throws on a corrupt file. */
+export function loadIssuerKey() {
+  const file = issuerKeyFile();
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw new Error(`cannot read the issuer key ${file}: ${e.code || e.message}`); }
+  let d;
+  try { d = JSON.parse(text); } catch { throw new Error(`the issuer key file ${file} is not JSON: restore it from a backup or run \`leeway-mcp verified issuer init\` again`); }
+  if (d?.v !== 1 || d.alg !== 'ed25519' || typeof d.privateKey !== 'string' || typeof d.publicKey !== 'string') throw new Error(`the issuer key file ${file} is corrupt`);
+  let privateKey;
+  try { privateKey = crypto.createPrivateKey({ key: Buffer.from(d.privateKey, 'base64'), format: 'der', type: 'pkcs8' }); } catch { throw new Error(`the issuer key file ${file} holds no usable Ed25519 key`); }
+  if (privateKey.asymmetricKeyType !== 'ed25519' || spkiB64(privateKey) !== d.publicKey) throw new Error(`the issuer key file ${file} is inconsistent (public key does not match the private key)`);
+  return { publicKey: d.publicKey, fingerprint: ownerKeyFingerprint(d.publicKey), privateKey, createdAt: d.createdAt, file };
+}
+function generateIssuerKey(now = Date.now()) {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const pub = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  return { v: 1, alg: 'ed25519', role: 'issuer', publicKey: pub, fingerprint: ownerKeyFingerprint(pub), privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'), createdAt: new Date(now).toISOString() };
+}
+
+/** The stored key document ({file, envelope}) or null. */
+export function loadKeyDocument() {
+  let text;
+  try { text = fs.readFileSync(keysFile(), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  try { return { file: keysFile(), envelope: JSON.parse(text) }; } catch { throw new Error(`the key document ${keysFile()} is not JSON`); }
+}
+const ownerKeyCreatedAt = () => { try { const d = JSON.parse(fs.readFileSync(ownerKeyFile, 'utf8')); return Number.isFinite(Date.parse(d?.createdAt)) ? new Date(Date.parse(d.createdAt)).toISOString() : null; } catch { return null; } };
+const keyEntry = (pub, role, validFrom, label = null) => ({ alg: 'Ed25519', public_key: pub, fingerprint: ownerKeyFingerprint(pub), role, valid_from: validFrom, valid_until: null, ...(label && { label }) });
+/** Signs a key-document payload with the unlocked owner key and returns the envelope. */
+export function signKeyDocument(payload, signer) {
+  const pub = spkiB64(signer);
+  if (pub !== payload.owner.public_key) throw new Error('the key document names another owner key than the one signing it');
+  canonicalize(payload);
+  return { payload, signature: { alg: 'Ed25519', public_key: pub, value: crypto.sign(null, Buffer.from(signingBytes(payload)), signer).toString('base64') } };
+}
+/**
+ * Builds the next key document from the stored one (or from nothing): the current owner key is the signer and is listed
+ * (role owner); a previous owner key is kept, rotated out at `now`; `change` edits the keys and the revocation list.
+ */
+function nextKeyDocument({ now = Date.now(), change = (p) => p, publish } = {}) {
+  const pub = ownerPublicKeyB64();
+  if (!pub) throw new Error('Leeway Verified needs an owner key: run `leeway-mcp owner-key init` first (the key document is signed with it)');
+  const at = new Date(now).toISOString();
+  const prev = loadKeyDocument()?.envelope?.payload ?? null;
+  const keys = prev ? prev.keys.map((k) => ({ ...k })) : [];
+  const revoked = prev ? prev.revoked.map((r) => ({ ...r })) : [];
+  // the owner key that signs: listed as the current owner key; an earlier owner key (owner key rotation) ends now
+  for (const k of keys) if (k.role === 'owner' && k.public_key !== pub && k.valid_until == null) k.valid_until = at;
+  if (!keys.some((k) => k.public_key === pub)) keys.push(keyEntry(pub, 'owner', prev ? at : ownerKeyCreatedAt() ?? at, 'owner key'));
+  const payload = change({ type: KEYS_TYPE, version: KEYS_VERSION, id: `lk_${crypto.randomBytes(8).toString('hex')}`, issued_at: at, owner: { alg: 'Ed25519', public_key: pub, fingerprint: ownerKeyFingerprint(pub) }, keys, revoked, ...((publish ?? prev?.publish) && { publish: publish ?? prev.publish }) }, at);
+  if (payload.keys.length > 32) throw new Error('the key document lists 32 keys already: revoke or drop old ones first');
+  return payload;
+}
+const needSigner = (signer, what) => { if (!signer || typeof signer !== 'object') throw new Error(`${what} needs the owner key: run it yourself in a terminal (owner passphrase)`); };
+
+/** Owner only: creates the issuer key (refuses to overwrite one) and signs the key document that lists it. */
+export function issuerInit({ signer, now = Date.now(), publish } = {}) {
+  needSigner(signer, 'creating the issuer key');
+  if (fs.existsSync(issuerKeyFile())) throw new Error(`an issuer key already exists: ${issuerKeyFile()} (rotate it with \`leeway-mcp verified issuer rotate\`)`);
+  const k = generateIssuerKey(now);
+  const payload = nextKeyDocument({ now, publish, change: (p, at) => ({ ...p, keys: [...p.keys, keyEntry(k.publicKey, 'issuer', at, 'issuer key')] }) });
+  const envelope = signKeyDocument(payload, signer);
+  writeJson(issuerKeyFile(), k);
+  writeJson(keysFile(), envelope);
+  return { issuer: { publicKey: k.publicKey, fingerprint: k.fingerprint, file: issuerKeyFile() }, keys: { file: keysFile(), envelope } };
+}
+/** Owner only: a new issuer key; the old one is rotated out at `now` (what it signed before still verifies until it expires). */
+export function issuerRotate({ signer, now = Date.now() } = {}) {
+  needSigner(signer, 'rotating the issuer key');
+  const old = loadIssuerKey();
+  if (!old) throw new Error(`no issuer key to rotate: run \`leeway-mcp verified issuer init\` first`);
+  const k = generateIssuerKey(now);
+  const payload = nextKeyDocument({ now, change: (p, at) => ({ ...p, keys: [...p.keys.map((x) => (x.public_key === old.publicKey && x.valid_until == null ? { ...x, valid_until: at } : x)), keyEntry(k.publicKey, 'issuer', at, 'issuer key')] }) });
+  const envelope = signKeyDocument(payload, signer);
+  writeJson(issuerKeyFile(), k);
+  writeJson(keysFile(), envelope);
+  return { issuer: { publicKey: k.publicKey, fingerprint: k.fingerprint, file: issuerKeyFile() }, rotatedOut: old.fingerprint, keys: { file: keysFile(), envelope } };
+}
+/** Owner only: revokes a key by fingerprint (nothing it signed counts any more). Revoking the current issuer key removes it. */
+export function issuerRevoke({ signer, fingerprint, reason = null, now = Date.now() } = {}) {
+  needSigner(signer, 'revoking a key');
+  const norm = (s) => String(s ?? '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+  const want = norm(fingerprint);
+  if (want.length !== 64) throw new Error('pass the key fingerprint (64 hex characters, with or without colons) as printed by `leeway-mcp verified keys`');
+  const prev = loadKeyDocument()?.envelope?.payload;
+  const k = prev?.keys.find((x) => norm(x.fingerprint) === want);
+  if (!k) throw new Error(`no key with fingerprint ${fingerprint} is listed in the key document`);
+  if (k.public_key === ownerPublicKeyB64()) throw new Error('the current owner key cannot revoke itself: install a new owner key, run `leeway-mcp verified keys sign`, then revoke the old one');
+  if (prev.revoked.some((r) => norm(r.fingerprint) === want)) throw new Error(`${k.fingerprint} is already revoked`);
+  const payload = nextKeyDocument({ now, change: (p, at) => ({ ...p, revoked: [...p.revoked, { fingerprint: k.fingerprint, revoked_at: at, ...(reason && { reason: String(reason).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160) }) }] }) });
+  const envelope = signKeyDocument(payload, signer);
+  writeJson(keysFile(), envelope);
+  let removed = false;
+  const cur = (() => { try { return loadIssuerKey(); } catch { return null; } })();
+  if (cur && cur.publicKey === k.public_key) { fs.rmSync(cur.file, { force: true }); removed = true; }
+  return { revoked: k.fingerprint, removedIssuerKey: removed, keys: { file: keysFile(), envelope } };
+}
+/** Owner only: re-signs the key document with the current owner key (after an owner key rotation, or to set `publish`). */
+export function keysSign({ signer, now = Date.now(), publish } = {}) {
+  needSigner(signer, 'signing the key document');
+  const issuer = (() => { try { return loadIssuerKey(); } catch { return null; } })();
+  const payload = nextKeyDocument({ now, publish, change: (p, at) => (issuer && !p.keys.some((k) => k.public_key === issuer.publicKey) ? { ...p, keys: [...p.keys, keyEntry(issuer.publicKey, 'issuer', issuer.createdAt ?? at, 'issuer key')] } : p) });
+  const envelope = signKeyDocument(payload, signer);
+  writeJson(keysFile(), envelope);
+  return { keys: { file: keysFile(), envelope } };
+}
+/** The key document and issuer key as stored, with a local check (for `verified issuer show` / `verified keys`). */
+export async function currentKeys({ now = Date.now() } = {}) {
+  let issuer = null, issuerError = null;
+  try { issuer = loadIssuerKey(); } catch (e) { issuerError = e.message; }
+  const doc = loadKeyDocument();
+  const pin = ownerPublicKeyB64();
+  const check = doc ? await verifyKeyDocument(doc.envelope, { now, pinnedKey: pin ?? undefined, verifyEd25519: nodeVerifyEd25519, sha256Hex: nodeSha256Hex }) : null;
+  return {
+    issuer: issuer ? { fingerprint: issuer.fingerprint, public_key: issuer.publicKey, created_at: issuer.createdAt, file: issuer.file } : null, issuer_error: issuerError,
+    keys: doc ? { file: doc.file, document: doc.envelope, verdict: check.verdict, checks: check.checks, summary: check.summary } : null,
+    publish_at: `https://<your site>${KEYS_WELL_KNOWN_PATH}`,
+  };
+}
+
+/* ======================= per-payment attestations (spec section 5) ======================= */
+/** "30d", "48h" -> seconds; between 1 hour and 90 days (attestations can always be issued again from the ledger). */
+export const parseAttestExpires = (s = '30d') => parseExpires(s);
+export function parseAttestDisclose(v) {
+  const items = String(v ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const bad = items.filter((x) => x !== 'none' && !ATTEST_DISCLOSE_OPTIONS.includes(x));
+  if (bad.length) throw new Error(`--disclose: unknown ${bad.join(', ')} (attestations can disclose: ${ATTEST_DISCLOSE_OPTIONS.join(', ')})`);
+  return ATTEST_DISCLOSE_OPTIONS.filter((x) => items.includes(x));
+}
+// The decision channel, from the ledger's `by` of the approval_decided entry (never a username or chat id).
+function channelOf(by) {
+  const s = String(by ?? '');
+  if (!s) return 'unrecorded';
+  if (s === 'cli') return 'owner-cli';
+  if (s.startsWith('cli:')) return 'approver-key-cli';
+  if (s.startsWith('telegram')) return 'telegram';
+  if (s === 'decision-link') return 'decision-link';
+  if (s === 'admin-http') return 'admin-http';
+  return 'other';
+}
+const formatNeed = (r) => `${r.key}=${r.n}${r.role ? `@${r.role}` : ''}${r.via === 'key' ? ' via:key' : ''}`;
+
+/**
+ * Builds and signs an attestation for spend entry `seq`, from the ledger alone (policy.js attestationContext): nothing
+ * from the request, nothing written. `agent` (multi-agent mode: the calling agent's id) restricts it to that agent's own
+ * entries. Needs the issuer key (`leeway-mcp verified issuer init`, owner).
+ * @returns {Promise<{envelope: object, summary: string, notes: string[]}>}
+ */
+export async function attestEntry({ seq, agent = null, expires = '30d', disclose = [], now = Date.now() } = {}) {
+  const issuer = loadIssuerKey();
+  if (!issuer) throw new Error('no issuer key: the owner creates one with `leeway-mcp verified issuer init` (it signs attestations; the owner key never signs unattended)');
+  const ttl = parseAttestExpires(expires);
+  const show = new Set(parseAttestDisclose(Array.isArray(disclose) ? disclose.join(',') : disclose));
+  const n = Number(seq);
+  if (!Number.isSafeInteger(n) || n < 1) throw new Error('seq must be a ledger entry number (1 or more)');
+  const rw = ledgerRewind();
+  if (rw.rewound) throw new Error(`the ledger went backwards (${rw.detail}): no attestation is issued until the owner checks it`);
+  const ctx = attestationContext(n); // throws on a broken chain
+  if (!ctx) throw new Error(`ledger entry #${n} is not a spend (or does not exist): attestations are issued for spend entries only`);
+  const e = ctx.entry;
+  const multi = agentsEnabled();
+  if (agent != null && String(agent) !== '') {
+    const mine = String(agent).trim().toLowerCase();
+    if (multi && !getAgent(mine)) throw new Error(`agent ${mine} is not an active registered agent`);
+    if ((e.agentId ?? null) !== mine) throw new Error(`ledger entry #${n} is not one of agent ${mine}'s entries`);
+  }
+  const notes = [];
+  const format = typeof e.envDigest === 'string' ? 1 : 0;
+  if (format === 0) notes.push('this entry was recorded before 1.0: the ledger holds no approval link, simulation hash or policy digest for it, so the decision path is reported as unrecorded unless a grant, session or mandate covered it');
+  const path_ = e.grant ? 'grant' : e.session ? 'session' : e.mandate ? 'mandate' : e.approval ? 'approval' : format === 1 ? 'policy' : 'unrecorded';
+  let approval = null;
+  if (e.approval) {
+    const A = ctx.approval;
+    const team = (A.quorum || A.votes.length) ? (() => {
+      const need = Array.isArray(A.quorum?.need) ? A.quorum.need : [];
+      const votes = A.votes.map((v) => { const ap = getApprover(v.approver); return { approver: String(v.approver), fingerprint: ap?.publicKey ? ownerKeyFingerprint(ap.publicKey) : null, via: v.via === 'telegram' ? 'telegram' : 'key', decision: v.decision === 'approve' ? 'approve' : 'deny' }; });
+      if (votes.some((v) => !v.fingerprint)) notes.push('an approver who voted is no longer in the registry: their key fingerprint is not known');
+      return { quorum: need.map(formatNeed), required: need.reduce((a, r) => Math.max(a, Number(r.n) || 0), 0), approved: votes.filter((v) => v.decision === 'approve').length, votes };
+    })() : null;
+    approval = { id: String(e.approval), channel: channelOf(A.decided?.by), ...(A.decided?.at && { decided_at: A.decided.at }), ...(team && { team }) };
+    if (!A.decided) notes.push(`the ledger holds no approval_decided record for approval ${e.approval}: the channel is unrecorded`);
+  }
+  const statement = ctx.statement ? { id: ctx.statement.statement, hash: ctx.statement.statementHash, seq: ctx.statement.seq } : null;
+  const payload = {
+    type: ATTESTATION_TYPE, version: ATTESTATION_VERSION, id: `la_${crypto.randomBytes(8).toString('hex')}`,
+    issued_at: new Date(now).toISOString(), expires_at: new Date(now + ttl * 1000).toISOString(),
+    issuer: { alg: 'Ed25519', public_key: issuer.publicKey, fingerprint: issuer.fingerprint, role: 'issuer', ...(loadKeyDocument()?.envelope?.payload?.publish && { keys: loadKeyDocument().envelope.payload.publish }) },
+    subject: { agent_id: e.agentId ?? (String(env.LEEWAY_AGENT_ID ?? '').trim().toLowerCase() || DEFAULT_AGENT), mode: multi ? 'multi-agent' : 'single-agent' },
+    entry: { seq: e.seq, hash: e.hash, at: e.at, kind: e.kind === 'mandate_used' ? 'mandate_used' : 'spend', value_usd: e.valueUsd, format, ...(e.tool && { tool: e.tool }), ...(e.chain && { chain: e.chain }), ...(show.has('counterparty') && { counterparty: String(e.counterparty ?? '') }) },
+    policy: { file: e.rules ? { sha256: String(e.rules.sha256), matched: [...(e.rules.matched ?? [])].map(String).slice(0, 32) } : null, env_digest: format ? e.envDigest : null, statement },
+    decision: { path: path_, ...(e.grant && { grant: String(e.grant) }), ...(e.session && { session: String(e.session) }), ...(e.mandate && { mandate: String(e.mandate) }), ...(approval && { approval }) },
+    simulation: e.sim && /^[0-9a-f]{64}$/.test(String(e.sim.sha256)) ? { sha256: String(e.sim.sha256), verdict: String(e.sim.verdict ?? 'unknown') } : null,
+    ledger: { seq: ctx.head.seq, head: ctx.head.head },
+    disclosed: ATTEST_DISCLOSE_OPTIONS.filter((x) => show.has(x)),
+  };
+  if (!statement) notes.push('no Leeway Verified statement was in force when this entry was recorded (the owner issues one with `leeway-mcp verified issue`)');
+  canonicalize(payload);
+  const envelope = { payload, signature: { alg: 'Ed25519', public_key: issuer.publicKey, value: crypto.sign(null, Buffer.from(signingBytes(payload)), issuer.privateKey).toString('base64') } };
+  return { envelope, summary: summarizeAttestation(payload), notes };
+}
+
+/**
+ * The read-only MCP tool verified_attest and `verified attest`: the attestation for one entry, a local check (signature,
+ * the issuer key against the stored key document when there is one) and how to verify it. Never throws for a missing
+ * issuer key: it says what the owner must do.
+ */
+export async function attestForTool({ seq, agent = null, expires, disclose, now = Date.now() } = {}) {
+  let r;
+  try { r = await attestEntry({ seq, agent, expires, disclose, now }); } catch (e) { return { present: false, error: e.message }; }
+  // the local check pins what a verifier would: the owner key when a key document exists (it governs the issuer key), else the issuer key itself
+  const doc = loadKeyDocument()?.envelope;
+  const check = await verifyAttestation(r.envelope, { now, pinnedKey: doc ? ownerPublicKeyB64() ?? undefined : r.envelope.payload.issuer.public_key, keys: doc, verifyEd25519: nodeVerifyEd25519, sha256Hex: nodeSha256Hex });
+  return {
+    present: true, seq: r.envelope.payload.entry.seq, agent_id: r.envelope.payload.subject.agent_id, summary: r.summary, verdict: check.verdict,
+    checks: check.checks.filter((c) => c.status !== 'skip'), notes: r.notes, attestation: r.envelope,
+    how_to_verify: `Save "attestation" as JSON and run \`npx leeway-mcp verified verify <file> --key <issuer fingerprint> [--keys <the owner's key document>] [--ledger <export>] [--statement <statement.json>]\`, or paste it into https://leeway.icu/verify.html. It proves that this server's ledger holds this entry with this decision evidence, signed by the issuer key the owner lists in their key document${doc?.payload?.publish ? ` (${doc.payload.publish})` : ''}. It does not prove the payment was wise, that the host is uncompromised, or anything a certification would. Not a certification.`,
   };
 }
 

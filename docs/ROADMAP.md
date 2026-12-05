@@ -151,7 +151,7 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | Process isolation | Docker and systemd setups that run the server as a separate user (threat model L2). The Docker image is not published yet: build it from the repository ([ISOLATION.md](ISOLATION.md)) | ✅ setups · 🔨 image |
 | Pluggable signers | Privy, Turnkey, Safe AllowanceModule and Safe proposals behind Leeway's gate. Off by default, not yet live-tested against the providers ([SIGNERS.md](SIGNERS.md)) | 🔨 preview |
 | Team approvals | M of N approvers with signed votes, recorded in the ledger: the first piece of the 1.0 team version ([TEAM_APPROVALS.md](TEAM_APPROVALS.md)) | 🔨 preview |
-| Leeway Verified | An owner-signed statement of the agent's spending policy, with an open spec and verifier; a draft format, not a certification ([VERIFIED.md](VERIFIED.md)) | 🔨 preview |
+| Leeway Verified | An owner-signed statement of the agent's spending policy and per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run; issuer key rotation and revocation through a published key document. Not a certification ([VERIFIED.md](VERIFIED.md)) | ✅ 1.0 (unreleased) |
 | npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` (`latest`) | ✅ |
 
 ### 0.8 · On-chain limits via Coinbase Spend Permissions: opt-in, end-to-end run pending 🔨
@@ -213,7 +213,7 @@ Token work (burns, Break Leeway, the treasury) has its own section: [$LEEWAY tok
 | Area | What |
 |---|---|
 | Adapters | Leeway's checks inside the frameworks agents are built with: Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit |
-| Leeway Verified | Out of preview: attestations of which policy guarded a payment, under an open spec with a free verifier anyone can run. Not a certification |
+| Leeway Verified | Done on `main` (1.0, unreleased): attestations of which policy guarded a payment, under an open spec with a free verifier anyone can run. Not a certification |
 | Team version | Out of preview: one policy for several agents and several owners, self-hosted first (multi-agent budgets shipped in 0.9; team approvals are a preview in 0.9) |
 | Pluggable signers | Out of preview once tested live against Privy, Turnkey and Safe |
 

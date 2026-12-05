@@ -1,4 +1,4 @@
-// Leeway Verified v0 (preview): issue, show, verify. Offline: the on-chain check runs against a mocked RPC.
+// Leeway Verified: issue, show, verify (statements; v0 of the 0.9 preview still verifies). Offline: the on-chain check runs against a mocked RPC.
 //   tampered fields, an expired statement and a wrong key are refused; an on-chain mismatch is detected; a statement
 //   that discloses nothing carries no address; an untrusted config file cannot influence what is issued.
 import { spawnSync } from 'node:child_process';
@@ -136,7 +136,7 @@ check('the owner\'s statement checked against another pinned key is refused', !w
 // an attacker re-signs a looser copy with their own key, keeping the payload self-consistent
 const forged = clone(p1);
 forged.limits.daily_usd = 10000;
-forged.issuer = { alg: 'Ed25519', public_key: otherPub, fingerprint: owner.ownerKeyFingerprint(otherPub) };
+forged.issuer = { alg: 'Ed25519', public_key: otherPub, fingerprint: owner.ownerKeyFingerprint(otherPub), role: 'owner' };
 const forgedEnv = { payload: forged, signature: { alg: 'Ed25519', public_key: otherPub, value: crypto.sign(null, Buffer.from(core.signingBytes(forged)), other.privateKey).toString('base64') } };
 const fr = await verify(forgedEnv, { offline: true, key: FP });
 check('a statement re-signed with another key is refused against the pinned owner key', !fr.ok && status(fr, 'signature') === 'pass' && status(fr, 'issuer') === 'fail');

@@ -18,7 +18,7 @@ MCP server that gives Claude, Cursor and any AI agent safe, policy-guarded acces
 }
 ```
 
-**34 tools.** Read-only: `get_price`, `trending_tokens`, `get_gas`, `get_balance`, `scan_token`, `check_address`, `swap_quote`, `simulate_tx`, `policy_check`, `policy_explain`, `x402_quote`, `spending_report`, `my_budget`, `list_sessions`, `list_intents`, `intent_status`, `verify_ledger`, `spend_report`, `radar_alerts`, `verified_statement` (preview: the owner-signed [Leeway Verified](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/VERIFIED.md) statement). Equity Rails: `get_equity_quote`, `parity_check`, `market_hours`, `equity_policy_check`. Execution: `wallet_info`, `send_transaction`, `execute_swap`, `x402_pay`, `list_allowances`, `revoke_allowance`, `approval_status`, `list_approvals`, `list_grants`. Intent mandates: `propose_intent` (the owner approves the scope once; see [docs/INTENTS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/INTENTS.md)).
+**35 tools.** Read-only: `get_price`, `trending_tokens`, `get_gas`, `get_balance`, `scan_token`, `check_address`, `swap_quote`, `simulate_tx`, `policy_check`, `policy_explain`, `x402_quote`, `spending_report`, `my_budget`, `list_sessions`, `list_intents`, `intent_status`, `verify_ledger`, `spend_report`, `radar_alerts`, `verified_statement`, `verified_attest` (the owner-signed [Leeway Verified](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/VERIFIED.md) statement and per-payment attestations). Equity Rails: `get_equity_quote`, `parity_check`, `market_hours`, `equity_policy_check`. Execution: `wallet_info`, `send_transaction`, `execute_swap`, `x402_pay`, `list_allowances`, `revoke_allowance`, `approval_status`, `list_approvals`, `list_grants`. Intent mandates: `propose_intent` (the owner approves the scope once; see [docs/INTENTS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/INTENTS.md)).
 
 Every spend is simulated, checked by a policy engine enforced in code (`allow` / `needs_approval` / `deny`), and parked for your approval in Telegram when needed. The agent signs only on chains you enable (default: Base Sepolia testnet).
 
@@ -34,7 +34,7 @@ Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain
 
 **Pluggable signers (preview).** `LEEWAY_SIGNER=privy|turnkey|safe-allowance|safe-propose` keeps your wallet and puts Leeway in front of it: a Privy or Turnkey wallet signs after Leeway's checks (the signed transaction is checked field by field before broadcast), a Safe spends through its AllowanceModule within the owners' allowance, or Leeway proposes Safe transactions the owners sign. Credentials are environment only. If the agent can read them it can bypass Leeway, so isolate it or mirror the limits in the provider's policies. See [docs/SIGNERS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SIGNERS.md).
 
-**Profiles.** `LEEWAY_PROFILE=readonly` (24 read-only tools, nothing can sign: start here), `payments` (30: adds `x402_pay`, approval / grant status and `propose_intent`) or `full` (all 34, the default); `LEEWAY_TOOLS=a,b,c` for an explicit list. An unknown name stops the server.
+**Profiles.** `LEEWAY_PROFILE=readonly` (25 read-only tools, nothing can sign: start here), `payments` (31: adds `x402_pay`, approval / grant status and `propose_intent`) or `full` (all 35, the default); `LEEWAY_TOOLS=a,b,c` for an explicit list. An unknown name stops the server.
 
 ```bash
 npx leeway-mcp init            # setup wizard: tighten-only ~/.leeway-mcp/config.env + client config snippets
