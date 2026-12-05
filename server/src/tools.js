@@ -53,7 +53,7 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  *   `agent` (agents.js): the agent this server answers for; every tool then works for that agent only.
  */
 export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools } = {}) {
-  const server = new McpServer({ name: 'leeway-mcp', version: '0.9.0' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '0.9.1' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
   const ctx = contextFor(agent);
