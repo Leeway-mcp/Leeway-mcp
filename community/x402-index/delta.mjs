@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// x402 Trust Index: compares a newly built index with the published one before it is proposed (the workflow's pull
+// x402 Endpoint Facts: compares a newly built index with the published one before it is proposed (the workflow's pull
 // request job). Prints a short summary for the pull request body and exits 1 when the change is large enough that a
 // person should look first: a malformed new file, more than half of the endpoints gone, the number of flagged
 // endpoints or of pay-to changes jumping, or a method version change.

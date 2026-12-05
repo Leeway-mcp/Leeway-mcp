@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// x402 Trust Index: optional Ed25519 signature over the exact bytes of index.json, written next to it as index.json.sig
+// x402 Endpoint Facts: optional Ed25519 signature over the exact bytes of index.json, written next to it as index.json.sig
 // (one line: the base64 signature). A Leeway server with LEEWAY_X402_INDEX_PUBKEY set treats an index without a valid
 // signature as unknown (every fact null), so whoever can change the published file cannot change what that server's
 // rules see without the key.

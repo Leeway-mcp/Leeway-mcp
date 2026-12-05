@@ -89,7 +89,7 @@ export const ENV_ONLY = {
   // Leeway Verified (verified.js): where issued statements are kept. A writable file pointing it at another folder could
   // make the agent present an older (looser) statement the owner signed earlier
   LEEWAY_VERIFIED_DIR: 'the Leeway Verified statement folder is env-only: set it in the MCP client config env',
-  // x402 Trust Index (x402index.js): the policy file's x402_index conditions read what it says, so a writable file
+  // x402 Endpoint Facts (x402index.js): the policy file's x402_index conditions read what it says, so a writable file
   // pointing it at a forged index could keep those rules from firing (an unset index makes them fail closed)
   LEEWAY_X402_INDEX: 'the x402 index source is env-only: set it in the MCP client config env',
   // the key that must have signed the index: a writable file could swap it for its own key

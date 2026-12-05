@@ -1,4 +1,4 @@
-// Leeway · x402 Trust Index page (no dependencies)
+// Leeway · x402 Endpoint Facts page (no dependencies)
 // Renders site/x402-index/index.json written by community/x402-index/build.mjs as a sortable, filterable table.
 // Facts only: every cell is a value from the file or a dash for unknown; nothing is scored or ranked. All text from
 // the file is set with textContent (it comes from third-party listings and endpoints).

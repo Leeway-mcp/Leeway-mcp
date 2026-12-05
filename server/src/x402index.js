@@ -1,4 +1,4 @@
-// x402 Trust Index: an optional, read-only policy input (LEEWAY_X402_INDEX=<https URL | file path>, environment only).
+// x402 Endpoint Facts: an optional, read-only policy input (LEEWAY_X402_INDEX=<https URL | file path>, environment only).
 //
 // The index (community/x402-index, published at https://leeway.icu/x402-index/index.json) is an open dataset of FACTS
 // about public x402 endpoints: whether they answered recent probes, whether their advertised price or pay-to changed,

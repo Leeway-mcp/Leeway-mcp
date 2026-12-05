@@ -48,7 +48,7 @@ const APPLIES = {
   x402_index: ['x402'],
   protocol: ['x402'],
 };
-// x402 Trust Index facts a rule can test (x402index.js FACT_KEYS): "x402_index": { "uptime_7d": { "max": 0.9 } }.
+// x402 Endpoint Facts a rule can test (x402index.js FACT_KEYS): "x402_index": { "uptime_7d": { "max": 0.9 } }.
 // Every fact the index does not have is unknown (null), and an unknown fact fails closed like any other field. Flag ids
 // are the index's pattern ids (community/x402-index/lib.mjs HEURISTICS); an unknown id is an error, not a silent no-op.
 // An allow rule with a budget cannot test index facts: it matches strictly, so an unknown fact would skip its budget.

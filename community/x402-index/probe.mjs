@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// x402 Trust Index, step 2 of 4: probe endpoints without paying.
+// x402 Endpoint Facts, step 2 of 4: probe endpoints without paying.
 //
 // For each selected endpoint: one GET (Accept: application/json, User-Agent "leeway-x402-index (+https://leeway.icu)"),
 // no payment header, redirects not followed, body read up to 64 KB, 10 s deadline. Records whether it answered at all,

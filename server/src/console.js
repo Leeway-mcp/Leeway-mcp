@@ -299,7 +299,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (d.rules.length > 5) ok('  rules', `… ${d.rules.length - 5} more: \`leeway-mcp policy check\``);
     for (const w of pf.warnings) warn('policy file', w, 'see docs/POLICY.md');
   }
-  // x402 Trust Index (LEEWAY_X402_INDEX): facts for policy-file rules (read on use, not here). Whoever serves it decides
+  // x402 Endpoint Facts (LEEWAY_X402_INDEX): facts for policy-file rules (read on use, not here). Whoever serves it decides
   // whether those rules fire, so doctor names the source, the pinned key and a file other accounts may edit
   const ixs = indexSetting(env);
   const ixk = indexPubkey(env);

@@ -1,6 +1,6 @@
 # 31 · Leeway 1.0 "Works everywhere, provable, for teams" (post only after 1.0.0 is on npm)
 
-Creative: docs/twitter/creatives/series-10/leeway-s10-07-close-16x9.png (X) and leeway-s10-07-close-1x1.png (Telegram), the closing piece of the series-10 teaser ("Give your agents leeway, not a private key"). Alternative: the series poster `leeway-s10-00-poster-*` as the recap. Re-render from the `.html` sources if the owner renames the x402 feature (`NAMES.x402` in `s10.js`; the creatives say "x402 Endpoint Facts", the code and docs say "x402 Trust Index": pick one name before posting).
+Creative: docs/twitter/creatives/series-10/leeway-s10-07-close-16x9.png (X) and leeway-s10-07-close-1x1.png (Telegram), the closing piece of the series-10 teaser ("Give your agents leeway, not a private key"). Alternative: the series poster `leeway-s10-00-poster-*` as the recap. The creatives, the code and the docs all say "x402 Endpoint Facts" (renamed 2026-12-06); no re-render needed.
 Version number: replace "1.0" if the release ships under another number.
 Not claimed: on-chain limits (0.8, opt-in, end-to-end run pending), audits, live-tested Privy/Turnkey/Safe accounts, a live MPP payment, prices, CoinGecko. No "independent", no yield / earn / APY words.
 Bot handle: on X the bot is written as text, "LeewayProBot on Telegram" (an X mention tags whoever owns that name on X); in Telegram the `@` form is correct.
@@ -79,7 +79,7 @@ Next: Leeway Crew Pass via @LeewayProBot, and a one-time Break Leeway bounty rou
 | Team version out of preview: roster in the ledger, changed by quorum, votes from own machines | CHANGELOG "Team version out of preview"; docs/TEAM.md |
 | Approval cards (MCP Apps) preview, off by default | CHANGELOG "Approval cards in MCP Apps hosts (preview)" |
 | MPP preview through the same gate as x402, off by default | CHANGELOG "MPP (Machine Payments Protocol) preview"; docs/MPP.md |
-| x402 endpoint facts as an optional policy input, "facts, not ratings" | CHANGELOG "x402 Trust Index (MVP)"; community/x402-index/README.md (name may change) |
+| x402 endpoint facts as an optional policy input, "facts, not ratings" | CHANGELOG "x402 Endpoint Facts (MVP)"; community/x402-index/README.md |
 | 36 tools | server/src/profiles.js; test/boot.js; `npm pack` smoke (tools/list 36) |
 | Hardened by red-team rounds and hands-on reviews | D:\leeway-redteam\K, M, N, O, P, Q, R (private) and the hands-on review D:\leeway-review-10; worded without "independent" |
 | Crew Pass coming soon, perks, no staking, no lockups | docs/design/crew-pass.md (main); docs/ROADMAP.md token track "⏭ coming soon" |

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// x402 Trust Index, step 4 of 4: write site/x402-index/index.json and index.csv.
+// x402 Endpoint Facts, step 4 of 4: write site/x402-index/index.json and index.csv.
 //
 // Merges this run's crawl, probes and chain facts into the previous index: every probed endpoint gets one compact
 // history entry per probe (kept 60 days, at most 90 entries), and the history fields are computed from it:

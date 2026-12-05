@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// x402 Trust Index, step 3 of 4: read-only public chain facts for each pay-to address (Base first).
+// x402 Endpoint Facts, step 3 of 4: read-only public chain facts for each pay-to address (Base first).
 //
 // For every distinct payTo that a probed endpoint advertised on Base (eip155:8453), from a public JSON-RPC endpoint:
 //   - payers_24h / transfers_24h: distinct senders and number of USDC Transfer logs TO the payTo in the last 24 hours,

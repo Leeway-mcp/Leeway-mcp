@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// x402 Trust Index, step 1 of 4: collect x402 endpoints from public discovery lists.
+// x402 Endpoint Facts, step 1 of 4: collect x402 endpoints from public discovery lists.
 //
 // Reads documented, public, keyless discovery APIs (the x402 Bazaar list format: { items, pagination }) page by page,
 // politely (one request at a time, 1 s apart, a bounded number of pages), keeps HTTP endpoints with an https resource

@@ -1,4 +1,4 @@
-// x402 Trust Index pipeline, offline: every source, endpoint and RPC is a fixture (no network). Checks the crawl
+// x402 Endpoint Facts pipeline, offline: every source, endpoint and RPC is a fixture (no network). Checks the crawl
 // (paging, caps, terms gate, merging), the probe (selection, robots.txt, 402 parsing, politeness), the injection
 // heuristic (hits and conservative misses), the chain facts (bounded and counted RPC calls, chunking, checkpoints,
 // timestamp search) and the build (history fields, delisting, caps, CSV, unchanged output). Node built-ins only.

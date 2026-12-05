@@ -1,4 +1,4 @@
-// x402 Trust Index as a policy input (LEEWAY_X402_INDEX): reading the index (URL and file, size and schema checks,
+// x402 Endpoint Facts as a policy input (LEEWAY_X402_INDEX): reading the index (URL and file, size and schema checks,
 // staleness, cache), the facts for one payment, the policy file's x402_index conditions (validation, matching, fail
 // closed), the tighten-only property (an unknown index never decides looser than any known one), x402_quote and
 // x402_pay with the index in force (facts shown, rules applied, the approval line, the ledger), the policy test

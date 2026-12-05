@@ -1,8 +1,8 @@
-# x402 Trust Index
+# x402 Endpoint Facts
 
 An open, reproducible dataset of **facts** about public x402 endpoints, rebuilt from public data by the code in this
 folder. Leeway's policy can read it as one more input before paying (`LEEWAY_X402_INDEX`, see
-[docs/POLICY.md](../../docs/POLICY.md#x402-trust-index-facts-x402_index)). Anyone can re-run it and should get the same
+[docs/POLICY.md](../../docs/POLICY.md#x402-endpoint-facts-x402_index)). Anyone can re-run it and should get the same
 kind of facts from the same public sources.
 
 **Facts, not ratings.** The index says what a reader can re-measure: whether an endpoint answered our probes, whether
@@ -206,7 +206,7 @@ is quoted; one that could start a spreadsheet formula is also prefixed with an a
 `x402_quote`, `x402_pay` and `policy_explain` show the facts, and policy-file rules on `x402_index` can park or refuse
 a payment. An unavailable, malformed, unsigned (with a pinned key) or stale (8 days) index means every fact is unknown,
 and a restricting rule on an unknown fact applies (fail closed). An index that answers falsely is not caught by that:
-whoever serves it can make those rules not fire. Details and examples: [docs/POLICY.md](../../docs/POLICY.md#x402-trust-index-facts-x402_index).
+whoever serves it can make those rules not fire. Details and examples: [docs/POLICY.md](../../docs/POLICY.md#x402-endpoint-facts-x402_index).
 
 ## Corrections and takedown
 

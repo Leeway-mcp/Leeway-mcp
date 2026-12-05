@@ -709,7 +709,7 @@ function noOptionReason(req, version) {
 // `protocol` names the wire protocol that carried the challenge (x402 | mpp), so a rule can say "no MPP yet"
 const x402Action = (o) => ({ type: 'x402', chain: x402Chain(o.network), assets: ['usdc', lc(o.asset)], protocol: 'x402' });
 
-// x402 Trust Index (LEEWAY_X402_INDEX, off by default): facts about the URL and the pay-to the live 402 advertised, for
+// x402 Endpoint Facts (LEEWAY_X402_INDEX, off by default): facts about the URL and the pay-to the live 402 advertised, for
 // the policy file's x402_index conditions and for display. null when off; never throws (unknown index = unknown facts)
 const indexFor = async (ctx, url, o) => {
   try { return await (ctx.x402IndexFacts ?? x402IndexFacts)({ url, payTo: o?.payTo ?? null, network: o?.network ?? null }); } catch { return null; }

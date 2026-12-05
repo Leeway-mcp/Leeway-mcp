@@ -4,8 +4,8 @@ Prepared on branch `release/1.0-prep` (worktree `D:\leeway-wt-rel10`, built on `
 
 **Before step 1, decide and apply:**
 - [ ] The version stays **1.0.0** (if not: `cd server && npm version <v> --no-git-tag-version`, then the same version in `server/server.json` (two fields), `server/src/index.js` `VERSION`, `server/src/tools.js` `McpServer` version, `server/mcpb/manifest.json`, `claude-plugin/.claude-plugin/plugin.json`, `server/Dockerfile` `ARG VERSION`, `deploy/docker/docker-compose.yml` default tags, `docs/releases/v1.0.0.md` (rename), CHANGELOG heading, the site badge, JSON-LD and "What's new" block, `docs/ROADMAP.md`, `docs/distribution/*`).
-- [ ] The release date: replace `2026-12-XX` in `CHANGELOG.md` (the 1.0.0 heading) and in `site/index.html` (the 1.0 shipping-log post: `datetime="2026-12-XX"` and `[December XX, 2026]`); set `Last updated` in `docs/ROADMAP.md`.
-- [ ] The x402 feature name ("x402 Trust Index" in code and docs, "x402 Endpoint Facts" on the series-10 creatives): keep or rename before posting; the occurrence list is in the prep report.
+- [x] The release date: 2026-12-06 is set in `CHANGELOG.md` (the 1.0.0 heading), `site/index.html` (the 1.0 shipping-log post) and `Last updated` in `docs/ROADMAP.md`.
+- [x] The x402 feature name is **x402 Endpoint Facts** everywhere (owner decision, 2026-12-06; the series-10 creatives already said so). Identifiers are unchanged: `LEEWAY_X402_INDEX`, `LEEWAY_X402_INDEX_PUBKEY`, the `x402_index` policy condition, `community/x402-index/`, `site/x402-index.html`, the workflow file name.
 - [ ] Screening stays on by default (`LEEWAY_SANCTIONS` default `on`); MPP stays a preview pending a live run.
 - [ ] `CHANGELOG.md` and `docs/releases/v1.0.0.md` read correctly; `npm test`, `npm run test:boot`, the `npm pack` smoke and the community tests are green on the prep commit (they were when prepared).
 
@@ -79,7 +79,7 @@ ssh -i ~/.ssh/id_ed25519_hop -o IdentitiesOnly=yes hopdeploy@179.67.198.12 "cd /
 ```
 
 - [ ] Verify https://leeway.icu/: the badge says **v1.0.0**, the hero counter says **36** tools, "What's new · v1.0.0" shows the adapters card first, the shipping log's first entry is "Leeway 1.0: works everywhere, provable, for teams" linking `docs/releases/v1.0.0.md` on GitHub (the link resolves only after step 2).
-- [ ] https://leeway.icu/docs.html: the sidebar lists `ledger_export`; sections Framework adapters, Ledger export, Recipient screening, x402 Trust Index, Claude Code plugin, Team version, Leeway Verified, Previews (signers, approval cards, MPP) render; the profiles table says 26 / 32 / 36.
+- [ ] https://leeway.icu/docs.html: the sidebar lists `ledger_export`; sections Framework adapters, Ledger export, Recipient screening, x402 Endpoint Facts, Claude Code plugin, Team version, Leeway Verified, Previews (signers, approval cards, MPP) render; the profiles table says 26 / 32 / 36.
 - [ ] `curl -sI https://leeway.icu/docs.html | head -1` is 200; the JSON-LD `softwareVersion` is `1.0.0` (`curl -s https://leeway.icu/ | grep -o '"softwareVersion":"[^"]*"'`).
 
 ## 5. Registry and directories (after npm shows 1.0.0)

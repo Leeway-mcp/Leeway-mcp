@@ -1,4 +1,4 @@
-// x402 Trust Index: shared helpers for crawl.mjs, probe.mjs, chain.mjs and build.mjs. Node built-ins only (no
+// x402 Endpoint Facts: shared helpers for crawl.mjs, probe.mjs, chain.mjs and build.mjs. Node built-ins only (no
 // dependencies), so anyone can re-run the pipeline with a plain `node`.
 //
 // Facts, not ratings: every value here is something a reader can re-measure from public data (a discovery list, an

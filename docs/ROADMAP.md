@@ -6,7 +6,7 @@ Two products share one engine: **Leeway MCP** (the MCP server) and **Leeway Guar
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-Last updated 2026-12-05. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.0.
+Last updated 2026-12-06. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.0.
 
 The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-doing) with the token are at the end.
 
@@ -14,7 +14,7 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 
 | Area | State |
 |---|---|
-| Leeway MCP | 1.0.0 live on npm (`npx -y leeway-mcp`): framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, the x402 Trust Index (MVP), the Parity Guard demo, the Docker image on GHCR, 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (pending a live run), pluggable signers; 0.8 on-chain limits as an opt-in, end-to-end run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
+| Leeway MCP | 1.0.0 live on npm (`npx -y leeway-mcp`): framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image on GHCR, 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (pending a live run), pluggable signers; 0.8 on-chain limits as an opt-in, end-to-end run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
 | Leeway Guard | 0.3.2 in the code, rolling out to the Chrome and Firefox stores; the stores serve older versions until the update is approved |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot. No external audit yet |
@@ -161,7 +161,7 @@ Released as `leeway-mcp@1.0.0` (`latest`). Release notes: [v1.0.0](releases/v1.0
 | Area | What | Status |
 |---|---|---|
 | Approval cards in MCP Apps | With `LEEWAY_MCP_APPS=on` (off by default) Claude, ChatGPT, VS Code and other MCP Apps hosts render a read-only card next to a parked request. The card cannot approve: no tool decides, approving stays with the owner (Telegram, the decision links, the CLI) ([design/mcp-apps-approval-cards.md](design/mcp-apps-approval-cards.md)) | ✅ 1.0.0 (preview) |
-| x402 Trust Index | An open dataset of facts about public x402 endpoints (`community/x402-index/`, published on the site); with `LEEWAY_X402_INDEX` set (off by default) `x402_quote`, `x402_pay`, `policy_explain` and the approval request show the facts, and policy files can test them (`x402_index` condition) | ✅ 1.0.0 (MVP) |
+| x402 Endpoint Facts | An open dataset of facts about public x402 endpoints (`community/x402-index/`, published on the site); with `LEEWAY_X402_INDEX` set (off by default) `x402_quote`, `x402_pay`, `policy_explain` and the approval request show the facts, and policy files can test them (`x402_index` condition) | ✅ 1.0.0 (MVP) |
 | Ledger export | `leeway-mcp ledger export` (CSV, JSON, PDF) and `ledger verify` from a verified hash chain only, plus the read-only tool `ledger_export` in every profile ([LEDGER_EXPORT.md](LEDGER_EXPORT.md)) | ✅ 1.0.0 |
 | Recipient screening | A counterparty or recipient on the OFAC SDN list is a hard deny on every path (the agent wallet, every signer, the Firewall), with the bundled list pinned by source, date and hash; on by default, `LEEWAY_SANCTIONS=off` turns it off ([SCREENING.md](SCREENING.md)) | ✅ 1.0.0 |
 | Parity Guard demo | `examples/demos/parity-guard/`: offline on recorded fixtures, run by `npm test` ([demos/PARITY_GUARD.md](demos/PARITY_GUARD.md)) | ✅ 1.0.0 |

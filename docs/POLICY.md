@@ -98,7 +98,7 @@ string is a one-entry list. Empty lists are refused (they would never match).
 | `protocol` | The wire protocol of an `x402` payment: `x402` (the x402 header or body) or `mpp` (an MPP `WWW-Authenticate: Payment` challenge, preview, see [MPP.md](MPP.md)). Applies to `action: x402` only; an x402-type action that does not state it fails closed against a `deny` or `needs_approval` rule | `["mpp"]` |
 | `utc_hours` | UTC hour of the action, `from` (inclusive, 0-23) to `to` (exclusive, 1-24); wraps past midnight | `{ "from": 22, "to": 7 }` |
 | `days` | UTC weekday | `["sat", "sun"]` |
-| `x402_index` | x402 payments only: facts about the paid endpoint and its pay-to from an x402 Trust Index you point it at (`LEEWAY_X402_INDEX`; whoever serves it decides whether these rules fire), an object of facts that must all match ([below](#x402-trust-index-facts-x402_index)) | `{ "uptime_7d": { "max": 0.89 } }` |
+| `x402_index` | x402 payments only: facts about the paid endpoint and its pay-to from an x402 Endpoint Facts index you point it at (`LEEWAY_X402_INDEX`; whoever serves it decides whether these rules fire), an object of facts that must all match ([below](#x402-endpoint-facts-x402_index)) | `{ "uptime_7d": { "max": 0.89 } }` |
 
 A condition on something the action does not have (slippage on a transfer, a contract on an x402 payment) does not
 match.
@@ -114,9 +114,9 @@ context) strictly. Execution always fills in everything it knows: `send_transact
 swaps from the quote (type, chain, both tokens, slippage, router), x402 payments from the payment option (chain,
 USDC).
 
-### x402 Trust Index facts (`x402_index`)
+### x402 Endpoint Facts (`x402_index`)
 
-`LEEWAY_X402_INDEX` (environment only, off by default) points at an x402 Trust Index: an https URL such as
+`LEEWAY_X402_INDEX` (environment only, off by default) points at an x402 Endpoint Facts index: an https URL such as
 `https://leeway.icu/x402-index/index.json`, or a local file (read with the same checks as `config.env`, at most
 16 MB; UNC and network paths are refused). The index is an open dataset of facts about public x402 endpoints, rebuilt
 by [`community/x402-index/`](../community/x402-index/README.md) from public discovery lists, unpaid probes and public
