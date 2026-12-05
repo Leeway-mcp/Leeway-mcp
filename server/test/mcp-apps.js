@@ -48,7 +48,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 await import('./fixtures/chain-stub.mjs'); // replaces globalThis.fetch: RPC and APIs answered locally, broadcasts refused
 const card = await import('../src/card.js');
-const { CARD_URI, CARD_MIME, CARD_META_KEY, CARD_TOOLS, READ_BACK, CARD_CSP, cardHtml, cardParts, approvalCard, intentCard, cardFor, withCard, decideFor, mcpAppsSetting, uiToolMeta } = card;
+const { CARD_URI, CARD_MIME, CARD_META_KEY, CARD_TOOLS, READ_BACK, CARD_CSP, cardHtml, cardParts, approvalCard, intentCard, cardFor, withCard, decideFor, cardText, mcpAppsSetting, uiToolMeta } = card;
 const { createServer } = await import('../src/tools.js');
 const { createApproval, getApproval } = await import('../src/approvals.js');
 const { decisionLinksEnabled } = await import('../src/decisions.js');
@@ -94,14 +94,14 @@ check('on: descriptions and input schemas are unchanged', toolsOn.every((t, i) =
   check('card tools link the card: _meta.ui.resourceUri and the legacy flat _meta["ui/resourceUri"] are ui://leeway/approval-card', cardTools.every((t) => t._meta?.ui?.resourceUri === CARD_URI && t._meta['ui/resourceUri'] === CARD_URI));
   check('non-card tools link no UI', toolsOn.filter((t) => !CARD_TOOLS.includes(t.name)).every((t) => !t._meta?.ui?.resourceUri && !t._meta?.['ui/resourceUri']));
   const writes = toolsOn.filter((t) => t.annotations?.readOnlyHint !== true);
-  check('every tool that is not read-only is model-only: _meta.ui.visibility is exactly ["model"] (a host must refuse it from an app view)', writes.length >= 5 && writes.every((t) => same(t._meta?.ui?.visibility, ['model'])), writes.map((t) => t.name).join(','));
+  check('every tool but approval_status and intent_status is model-only: _meta.ui.visibility is exactly ["model"] (a host must refuse it from an app view)', toolsOn.filter((t) => !READ_BACK[t.name]).every((t) => same(t._meta?.ui?.visibility, ['model'])) && writes.length >= 5);
   check('the tools that can move funds or ask the owner are among them', ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'propose_intent'].every((n) => same(byName[n]._meta.ui.visibility, ['model'])));
   check('the card refreshes only with read-only tools: approval_status and intent_status are ["model", "app"] and readOnlyHint', Object.keys(READ_BACK).every((n) => same(byName[n]._meta.ui.visibility, ['model', 'app']) && byName[n].annotations.readOnlyHint === true));
   const appCallable = toolsOn.filter((t) => (t._meta?.ui?.visibility ?? ['model', 'app']).includes('app'));
-  check('every tool an app view may call (explicit or the spec default) is read-only', appCallable.every((t) => t.annotations?.readOnlyHint === true), appCallable.filter((t) => t.annotations?.readOnlyHint !== true).map((t) => t.name).join(','));
+  check('the set of tools an app view may call is exactly {approval_status, intent_status} (no fetch, scan or listing from the card)', same(appCallable.map((t) => t.name).sort(), Object.keys(READ_BACK).sort()) && appCallable.every((t) => t.annotations?.readOnlyHint === true), appCallable.map((t) => t.name).join(','));
   check('no tool approves, denies, decides or grants: the tool names are the catalogue with no decision tool', toolsOn.every((t) => !/(^|_)(approve|deny|decide|grant|vote|sign_off)(_|$)/.test(t.name) || ['list_grants'].includes(t.name)), toolsOn.map((t) => t.name).filter((n) => /approve|deny|decide/.test(n)).join(','));
   check('visibility values are only "model" and "app"', toolsOn.every((t) => (t._meta?.ui?.visibility ?? []).every((v) => v === 'model' || v === 'app')));
-  check('uiToolMeta leaves a read-only non-card tool untouched', uiToolMeta('get_price', { annotations: { readOnlyHint: true } }) === undefined);
+  check('uiToolMeta: a read-only non-card tool (x402_quote, which fetches a URL) is model-only too', same(uiToolMeta('x402_quote', { annotations: { readOnlyHint: true } }), { ui: { visibility: ['model'] } }));
 }
 
 /* ================= the resource ================= */
@@ -128,7 +128,7 @@ const HTML = cardHtml();
   check('CSP: default-src, connect-src, frame-src, child-src, worker-src, object-src, img-src, font-src, media-src are none', ['default-src', 'connect-src', 'frame-src', 'child-src', 'worker-src', 'object-src', 'img-src', 'font-src', 'media-src', 'manifest-src'].every((k) => same(dirs[k], ["'none'"])));
   check('CSP: base-uri and form-action are none', same(dirs['base-uri'], ["'none'"]) && same(dirs['form-action'], ["'none'"]));
   check('CSP: no unsafe-inline, unsafe-eval, wildcard or remote host', !/unsafe-|\*|https?:|data:|blob:/.test(CARD_CSP));
-  check('CSP: the inline script and style are pinned by SHA-256 of exactly the code in the page', same(dirs['script-src'], ["'self'", h(script)]) && same(dirs['style-src'], ["'self'", h(style)]) && HTML.includes(`<script>${script}</script>`) && HTML.includes(`<style>${style}</style>`));
+  check('CSP: the inline script and style are pinned by SHA-256 of exactly the code in the page (no self)', same(dirs['script-src'], [h(script)]) && same(dirs['style-src'], [h(style)]) && HTML.includes(`<script>${script}</script>`) && HTML.includes(`<style>${style}</style>`));
   check('one inline script, no external script, stylesheet, frame, form, link, image or object', (HTML.match(/<script/g) || []).length === 1 && !/<script[^>]*\bsrc=|<link\b|<iframe|<frame|<form|<a\s|<img|<object|<embed|<base\b|@import|url\(/i.test(HTML));
   check('no absolute URL in the page (the only one the card ever opens is checked against https://t.me/<bot>)', !/https?:\/\//.test(HTML.replace(/https:\\\/\\\/t\\\.me/, '')));
   check('no dangerous DOM sinks in the script (innerHTML, document.write, eval, Function, inline handlers, storage, network)', !/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|setAttribute\(['"]on|\.src\s*=|\.href\s*=|location|localStorage|sessionStorage|indexedDB|fetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts/.test(script));
@@ -152,7 +152,7 @@ let parked;
   check('the result carries the card data in _meta["icu.leeway/approval-card"]', m && m.v === 1 && m.type === 'approval' && m.id === out.approval_id && m.status === 'pending');
   check('the card data is the stored request (value, counterparty, out asset, reasons, expiry)', m && m.value_usd === 30 && String(m.counterparty).toLowerCase() === R1 && m.out?.[0]?.symbol === 'ETH' && m.reasons.length > 0 && m.expires_at === out.expires_at, JSON.stringify(m).slice(0, 300));
   check('the card refreshes with approval_status for this id only', m && same(m.refresh, { tool: 'approval_status', arguments: { approval_id: out.approval_id } }));
-  check('the card tells the owner how to decide outside the chat (terminal command for this id)', m && m.decide.channels.some((c) => c.kind === 'terminal' && c.command === `leeway-mcp approve ${out.approval_id}`) && /cannot approve or deny/.test(m.decide.note));
+  check('the card data says nothing about the owner setup: decide is only {tg_url: null} here (no owner-key, team, channel or link wording)', m && same(m.decide, { tg_url: null }) && !/owner key|passphrase|team|quorum rule|Slack|Discord|Email|decision link/i.test(JSON.stringify({ ...m, summary: '', reasons: [] })));
   const rOff = await off.callTool({ name: 'send_transaction', arguments: { chain: 'base-sepolia', to: R1, value: '0.01' } });
   const outOff = JSON.parse(textOf(rOff));
   const norm = (o) => JSON.stringify({ ...o, approval_id: 'X', expires_at: 'X', next: String(o.next).split(o.approval_id).join('X') });
@@ -260,8 +260,12 @@ const toolResult = (result) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool
   check('the card renders the request: title, action, amount, counterparty, out asset, risk, why, expiry', /Owner approval needed/.test(v.text()) && /x402 payment/.test(v.text()) && /\$12\.50/.test(v.text()) && /Expires/.test(v.text()) && /Why/.test(v.text()) && /Risk/.test(v.text()));
   check('attacker markup is rendered as text only (escaped, never an element)', html.includes('&lt;img src=x onerror=alert(1)&gt;') && html.includes('&lt;/script&gt;&lt;script&gt;') && html.includes('&lt;svg onload=alert(4)&gt;') && !/<img|<script|<svg|<b>/i.test(html));
   let tags = true, attrs = true, links = 0;
-  walk(v.root, (e) => { if (!ALLOWED_TAGS.has(e.tagName)) tags = false; if (Object.keys(e.attrs).some((k) => !['type', 'title'].includes(k))) attrs = false; if (e.tagName === 'A') links++; });
-  check('only fixed element types, no links, and no attributes besides type and title', tags && attrs && links === 0);
+  walk(v.root, (e) => { if (!ALLOWED_TAGS.has(e.tagName)) tags = false; if (Object.keys(e.attrs).some((k) => !['type', 'title', 'dir'].includes(k)) || (e.attrs.dir && e.attrs.dir !== 'auto')) attrs = false; if (e.tagName === 'A') links++; });
+  check('only fixed element types, no links, and no attributes besides type, title and dir="auto"', tags && attrs && links === 0);
+  let isolated = true;
+  walk(v.root, (e) => { if ((e.tagName === 'DD' || e.tagName === 'LI') && e.attrs.dir !== 'auto') isolated = false; });
+  check('every value (dd) and list entry (li) is bidi-isolated (dir=auto)', isolated);
+  check('the request and the reasons are labelled as text from the agent or merchant', /Request \(from the agent or merchant\)/.test(v.text()) && /Why \(may quote the agent or merchant\)/.test(v.text()));
   check('no Open Telegram button without a Telegram link from the server', v.buttons().map((b) => b.textContent).join('|') === 'Refresh status');
   check('no button approves or denies', v.buttons().every((b) => !/approve|deny|confirm|sign/i.test(b.textContent)));
   check('the card says it cannot approve and that Leeway never asks for a passphrase in a chat', /cannot approve or deny/.test(v.text()) && /never asks for a passphrase/.test(v.text()));
@@ -291,9 +295,9 @@ const toolResult = (result) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool
 
 /* ---------- Telegram button: only https://t.me/<bot>, only after a click, only through ui/open-link ---------- */
 {
-  const tgModel = { ...evilModel, decide: decideFor('approval', evil.id, { tg: { enabled: true, username: 'leeway_owner_bot', privateChat: true } }) };
-  check('decideFor: a private owner chat with a known bot username gives https://t.me/<bot>', tgModel.decide.channels[0].kind === 'telegram' && tgModel.decide.channels[0].url === 'https://t.me/leeway_owner_bot');
-  check('decideFor: a group chat or an unknown or malformed username gives no link', decideFor('approval', evil.id, { tg: { enabled: true, username: 'leeway_owner_bot', privateChat: false } }).channels[0].url === null && decideFor('approval', evil.id, { tg: { enabled: true, username: null, privateChat: true } }).channels[0].url === null && decideFor('approval', evil.id, { tg: { enabled: true, username: 'evil.example/x', privateChat: true } }).channels[0].url === null);
+  const tgModel = { ...evilModel, decide: decideFor({ tg: { enabled: true, username: 'leeway_owner_bot', privateChat: true } }) };
+  check('decideFor: a private owner chat with a known bot username gives only {tg_url: https://t.me/<bot>}', same(tgModel.decide, { tg_url: 'https://t.me/leeway_owner_bot' }));
+  check('decideFor: a group chat, Telegram off, or an unknown or malformed username gives no link', [{ enabled: true, username: 'leeway_owner_bot', privateChat: false }, { enabled: false, username: 'leeway_owner_bot', privateChat: true }, { enabled: true, username: null, privateChat: true }, { enabled: true, username: 'evil.example/x', privateChat: true }].every((tg) => decideFor({ tg }).tg_url === null));
   const v = await loadCard();
   await v.deliver(toolResult(resultWith(tgModel)));
   const before = v.reqs('ui/open-link').length;
@@ -316,10 +320,14 @@ const toolResult = (result) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool
   check('without ui/open-link the card falls back to window.openai.openExternal with the same URL', same(opened, [{ href: 'https://t.me/leeway_owner_bot' }]));
 
   // a forged model (not from this server): bad URLs and a refresh that would call a spending tool are refused
-  const forged = { ...evilModel, decide: { channels: [{ kind: 'telegram', text: 'a', url: 'javascript:alert(1)' }, { kind: 'telegram', text: 'b', url: 'https://t.me.evil.example/x' }, { kind: 'telegram', text: 'c', url: 'https://evil.example/' }, { kind: 'telegram', text: 'd', url: 'https://t.me/ok_bot_name?start=approve' }, { kind: 'link', text: 'e', url: 'https://t.me/leeway_owner_bot' }], note: 'n' }, refresh: { tool: 'send_transaction', arguments: { chain: 'base-sepolia', to: R1, value: '1', approval_id: evil.id } } };
+  const forged = { ...evilModel, refresh: { tool: 'send_transaction', arguments: { chain: 'base-sepolia', to: R1, value: '1', approval_id: evil.id } } };
+  for (const url of ['javascript:alert(1)', 'https://t.me.evil.example/x', 'https://evil.example/', 'https://t.me/ok_bot_name?start=approve', 'http://t.me/leeway_owner_bot', 'https://t.me/leeway_owner_bot/../x']) {
+    const vf = await loadCard();
+    await vf.deliver(toolResult(resultWith({ ...evilModel, decide: { tg_url: url } })));
+    check(`forged link gets no button: ${url}`, !vf.buttons().some((b) => b.textContent === 'Open Telegram'));
+  }
   const v3 = await loadCard();
   await v3.deliver(toolResult(resultWith(forged)));
-  check('forged links (javascript:, look-alike hosts, query strings, other kinds) get no button', !v3.buttons().some((b) => b.textContent === 'Open Telegram'));
   check('a forged refresh that names a spending tool gets no Refresh button and no timer', !v3.buttons().length && !v3.liveTimer(5000));
   const v4 = await loadCard();
   await v4.deliver(toolResult(resultWith({ ...evilModel, refresh: { tool: 'approval_status', arguments: { approval_id: parked.approval_id } } })));
@@ -351,7 +359,7 @@ const toolResult = (result) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool
   const out = JSON.parse(textOf(r));
   const m = r._meta?.[CARD_META_KEY];
   check('propose_intent: the result carries an intent card for the pending mandate', m && m.type === 'intent' && m.id === out.id && m.status === 'pending' && m.value_usd === 5 && m.per_tx_usd === 1 && same(m.counterparties, ['api.weather.example']), JSON.stringify(m).slice(0, 200));
-  check('intent card: the decision is outside the chat (intent approve command), refresh with intent_status only', m.decide.channels.some((c) => c.command === `leeway-mcp intent approve ${out.id}`) && same(m.refresh, { tool: 'intent_status', arguments: { intent_id: out.id } }));
+  check('intent card: refresh with intent_status only, no setup detail in the data', same(m.decide, { tg_url: null }) && same(m.refresh, { tool: 'intent_status', arguments: { intent_id: out.id } }));
   const s = await on.callTool({ name: 'intent_status', arguments: { intent_id: out.id } });
   check('intent_status carries the same intent card', s._meta?.[CARD_META_KEY]?.id === out.id && s._meta[CARD_META_KEY].type === 'intent');
   const v = await loadCard();
@@ -365,18 +373,75 @@ const toolResult = (result) => ({ jsonrpc: '2.0', method: 'ui/notifications/tool
 /* ================= team mode, channels, agents ================= */
 {
   process.env.LEEWAY_QUORUM = 'default=2';
-  const d = decideFor('approval', evil.id, { tg: { enabled: true, username: 'leeway_owner_bot', privateChat: true } });
-  check('team mode: no Telegram link (votes happen in the team group), each approver signs with --as', d.channels[0].url === null && /team group/.test(d.channels[0].text) && d.channels.some((c) => c.command === `leeway-mcp approve ${evil.id} --as <approver>`));
-  const di = decideFor('intent', 'M0123456789ABCDEF', { tg: { enabled: true, username: 'leeway_owner_bot', privateChat: true } });
-  check('team mode, intents: each approver approves the mandate with --as', di.channels.some((c) => c.command === 'leeway-mcp intent approve M0123456789ABCDEF --as <approver>'));
+  check('team mode: no Telegram link (votes happen in the team group), and nothing else about the setup', same(decideFor({ tg: { enabled: true, username: 'leeway_owner_bot', privateChat: true } }), { tg_url: null }));
   delete process.env.LEEWAY_QUORUM;
-  Object.assign(process.env, { LEEWAY_SMTP_HOST: 'smtp.example.com', LEEWAY_EMAIL_FROM: 'leeway@example.com', LEEWAY_EMAIL_TO: 'owner@example.com' });
-  const de = decideFor('approval', evil.id, { tg: { enabled: false } });
-  check('with email and decision links: the card points at the links in the email, without carrying one', de.channels.some((c) => c.kind === 'message' && /Email: the message has Approve and Deny links/.test(c.text)) && !/https?:|decide\?t=/.test(JSON.stringify(de)));
-  process.env.LEEWAY_QUORUM = 'default=2';
-  check('team mode with email: the card says a link can only deny', decideFor('approval', evil.id, { tg: { enabled: false } }).channels.some((c) => /can only deny/.test(c.text)));
-  delete process.env.LEEWAY_QUORUM;
-  for (const k of ['LEEWAY_SMTP_HOST', 'LEEWAY_EMAIL_FROM', 'LEEWAY_EMAIL_TO']) delete process.env[k];
+  Object.assign(process.env, { LEEWAY_SMTP_HOST: 'smtp.example.com', LEEWAY_EMAIL_FROM: 'leeway@example.com', LEEWAY_EMAIL_TO: 'owner@example.com', LEEWAY_OWNER_PUBKEY_X: '1' });
+  const de = approvalCard(getApproval(evil.id), { tg: { enabled: false } });
+  check('with email and decision links on, the card data still carries no channel, link or owner-key detail', same(de.decide, { tg_url: null }) && !/https?:|decide\?t=|Email|owner key/i.test(JSON.stringify(de.decide)));
+  for (const k of ['LEEWAY_SMTP_HOST', 'LEEWAY_EMAIL_FROM', 'LEEWAY_EMAIL_TO', 'LEEWAY_OWNER_PUBKEY_X']) delete process.env[k];
+  const vg = await loadCard();
+  await vg.deliver(toolResult(resultWith(approvalCard(getApproval(evil.id)))));
+  check('the card shows the same generic ways to decide for every setup (Telegram, the message links, the terminal command with the team note)', /Telegram: tap Approve or Deny in the chat or group with your Leeway bot/.test(vg.text()) && /Slack, Discord or email: use the links in the message Leeway sent you/.test(vg.text()) && vg.text().includes(`leeway-mcp approve ${evil.id}`) && /team approvers add --as/.test(vg.text()));
+  const vt = await loadCard();
+  await vt.deliver(toolResult(resultWith({ ...approvalCard(getApproval(evil.id)), decide: { tg_url: 'https://t.me/leeway_owner_bot' } })));
+  check('with a Telegram link the card names the official bot in the decision line and in the note', /chat with @leeway_owner_bot/.test(vt.text()) && /official bot for this server is @leeway_owner_bot/.test(vt.text()));
+}
+
+/* ================= M1: every intent scope field is rendered ================= */
+{
+  const { proposeIntent } = await import('../src/intents.js');
+  const TOKEN = '0x036CbD53842c5426634e7929541eC2318f3dCF7e', SPENDER = '0x000000000000000000000000000000000000dEaD', CONTRACT = '0x4444444444444444444444444444444444444444';
+  const intents = [
+    proposeIntent({ action: 'contract-call', chain: 'base-sepolia', contract: CONTRACT, methods: ['0x095ea7b3'], assets: [], allowances: [{ token: TOKEN, spender: SPENDER, amount_atomic: '28948022309329048855892746252171976963317496166410141009864396001978282409984' }], max_total_usd: 5, max_per_tx_usd: 5, valid_hours: 1, max_transactions: 1, purpose: 'pin test' }),
+    proposeIntent({ action: 'x402', chain: 'base-sepolia', schemes: ['exact', 'upto'], counterparties: ['api.weather.example'], max_total_usd: 3, max_per_tx_usd: 1, valid_hours: 2, max_transactions: 5, purpose: 'schemes test' }),
+    proposeIntent({ action: 'swap', chain: 'base-sepolia', assets: ['native'], buy_assets: ['USDC'], max_slippage_bps: 75, max_total_usd: 4, max_per_tx_usd: 2, valid_hours: 3, max_transactions: 2, purpose: 'swap test' }),
+    proposeIntent({ action: 'contract-call', chain: 'base-sepolia', contract: CONTRACT, methods: ['0xa9059cbb'], assets: [], max_total_usd: 2, max_per_tx_usd: 2, valid_hours: 1, max_transactions: 1, purpose: 'no pins' }),
+  ];
+  // every key of the public scope (intents.js pubScope) and the text that shows it on the card; a new key fails here
+  const shows = {
+    action: (sc) => [sc.action], chain: (sc) => [sc.chain], assets: (sc) => (sc.assets.length ? sc.assets.map((a) => a.asset) : ['none may leave the wallet']),
+    buy_assets: (sc) => sc.buy_assets.map((a) => a.asset), counterparties: (sc) => sc.counterparties, contract: (sc) => [sc.contract], methods: (sc) => sc.methods,
+    allowances: (sc) => sc.allowances.flatMap((a) => [a.amount_atomic, a.token, a.spender]), max_slippage_bps: (sc) => [`${sc.max_slippage_bps} bps`],
+    schemes: (sc) => [...sc.schemes, 'upto is charged at its maximum'], max_total_usd: (sc) => [`$${sc.max_total_usd.toFixed(2)} in total`], max_per_tx_usd: (sc) => [`at most $${sc.max_per_tx_usd.toFixed(2)} per transaction`],
+    hours: (sc) => [`${sc.hours} h after approval`], max_transactions: (sc) => [`at most ${sc.max_transactions} transactions`], purpose: (sc) => [sc.purpose], agent: (sc) => [sc.agent],
+  };
+  const keys = new Set(intents.flatMap((i) => Object.keys(i.scope)));
+  check('M1: the test knows every public scope key (agent is shown when bound; nothing is waived)', [...keys].every((k) => shows[k]) && keys.size >= 15, [...keys].filter((k) => !shows[k]).join(','));
+  for (const i of intents) {
+    const v = await loadCard();
+    await v.deliver(toolResult(resultWith(intentCard(i, { visible: new Set(['intent_status']) }))));
+    const missing = Object.keys(i.scope).flatMap((k) => shows[k](i.scope).filter((t) => !v.text().toLowerCase().includes(String(t).toLowerCase())).map((t) => `${k}:${t}`));
+    check(`M1: the ${i.scope.action} mandate card renders every scope field (${Object.keys(i.scope).join(', ')})`, !missing.length, missing.join(' | '));
+  }
+  const vn = await loadCard();
+  await vn.deliver(toolResult(resultWith(intentCard(intents[3]))));
+  check('M1: a contract-call mandate without pins says it may grant no allowance', /Allowances it may grant \(exact\)none/.test(vn.text()));
+}
+
+/* ================= M3, L1, L2: nothing cut silently, unpriced, invisible characters ================= */
+{
+  const { approvalLines, formats } = await import('../src/content.js');
+  const approvals = [...Array.from({ length: 10 }, (_, k) => `${k + 1} USDC → 0x${k}`), 'unlimited USDC → 0x99 (a wallet)'];
+  const warnings = ['low one', 'low two', 'low three', 'HIGH: unlimited approval to a wallet'];
+  const out = Array.from({ length: 11 }, (_, k) => ({ amount: String(k + 1), symbol: `T${k}`, value_usd: 1 }));
+  const big = createApproval({ kind: 'tx', params: { kind: 'tx', n: 'many' }, summary: 'many', valueUsd: null, reasons: Array.from({ length: 12 }, (_, k) => `reason ${k + 1}`), details: { out, in: [], approvals, warnings, risk: 'REVIEW' } });
+  const a = getApproval(big.id);
+  check('M3: the riskiest allowance is kept when the list is cut (unlimited and wallet spenders first)', a.details.approvals[0].startsWith('unlimited USDC') && a.details.approvals.length === 10 && a.details.approvals_total === 11);
+  check('M3: the stored details keep the totals of what was cut', a.details.out_total === 11 && a.details.warnings_total === 4 && a.details.in_total === undefined);
+  check('M3: the notification lines say "+N more" from the stored totals (CLI, decision page)', approvalLines(a, formats.plain).some((l) => /^Allowances: .*\+1 more$/.test(l)) && approvalLines(a, formats.plain).some((l) => /^Out: .*\+3 more/.test(l)) && approvalLines(a, formats.plain).some((l) => /\+1 more$/.test(l) && l.startsWith('Risk:')));
+  const m = approvalCard(a);
+  check('M3: the card data counts what it does not show', same(m.more, { out: 3, in: 0, allowances: 1, warnings: 1, reasons: 2 }), JSON.stringify(m.more));
+  const v = await loadCard();
+  await v.deliver(toolResult(resultWith(m)));
+  const t = v.text();
+  check('M3: the card says "+N more" for assets, allowances, warnings and reasons', ['+3 more', '+1 more', '+2 more'].every((x) => t.includes(x)) && (t.match(/more \(see the full request in Telegram or leeway-mcp approvals\)/g) || []).length === 4);
+  let amountRisk = false;
+  walk(v.root, (e) => { if (e.tagName === 'DD' && e.className === 'risk' && e.textContent === 'unknown (no price)') amountRisk = true; });
+  check('L1: an unpriced request shows "Amount: unknown (no price)" in the warning colour', /Amountunknown \(no price\)/.test(t) && amountRisk);
+  const hidden = [0x202e, 0xe0041, 0xe0101, 0x180b, 0x180d, 0x180f, 0x034f, 0x2800, 0x1d173, 0x1d17a, 0xfffc, 0x200b, 0x2028, 0x2029, 0x00ad, 0xf8ff, 0x3164, 0xfe0f, 0xe007f].map((x) => String.fromCodePoint(x));
+  const cleaned = cardText(`a${hidden.join('')}b`, 200);
+  check('L2: tag characters, variation selectors, Mongolian selectors, CGJ, braille blank, musical formatting, U+FFFC, private use and separators are all removed', cleaned === 'a b' && hidden.every((c) => !cardText(`x${c}y`, 20).includes(c)), JSON.stringify(cleaned));
+  check('L2: ordinary text survives (accents, CJK, Arabic, emoji)', cardText('USDC é 中 ب 😀', 40) === 'USDC é 中 ب 😀');
 
   const mineA = createApproval({ kind: 'tx', params: { kind: 'tx', n: 'alpha' }, summary: 'alpha spend', valueUsd: 40, reasons: ['over limit'], agentId: 'alpha', agentName: 'Alpha' });
   check('multi-agent: a parked result is read back for the calling agent only (another agent gets no card)', cardFor('send_transaction', { status: 'pending_approval', approval_id: mineA.id }, { mine: { agent: 'beta' } }) === null && cardFor('send_transaction', { status: 'pending_approval', approval_id: mineA.id }, { mine: { agent: 'alpha' } })?.agent?.name === 'Alpha');

@@ -33,24 +33,25 @@ export const formats = {
 
 // the bounds of telegram.js approvalText: a request cannot make a message unbounded
 const cut = (v, n) => { const t = String(v ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-const cutList = (xs, each, k = 10) => (xs ?? []).slice(0, k).map((x) => cut(x, each)).join('; ') + ((xs?.length ?? 0) > k ? `; +${xs.length - k} more` : '');
+// `total`: the full count when the stored list was already cut (approvals.js boundedDetails *_total)
+const cutList = (xs, each, k = 10, total = null) => { const n = Math.max(total ?? 0, xs?.length ?? 0); return (xs ?? []).slice(0, k).map((x) => cut(x, each)).join('; ') + (n > Math.min(k, xs?.length ?? 0) ? `; +${n - Math.min(k, xs?.length ?? 0)} more` : ''); };
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
 
 /** The approval message as lines, in format `f` (one of `formats`). `a` is the public approval (approvals.js pub). */
 export function approvalLines(a, f = formats.plain) {
   const d = a.details || {};
-  const asset = (xs, n) => f.esc(cut(xs.slice(0, 8).map((x) => `${cut(x.amount, 40)} ${cut(x.symbol, 48)} (${usd(x.value_usd)})`).join(', ') + (xs.length > 8 ? `, +${xs.length - 8} more` : ''), n));
+  const asset = (xs, n, total = null) => { const shown = Math.min(8, xs.length), all = Math.max(total ?? 0, xs.length); return f.esc(cut(xs.slice(0, 8).map((x) => `${cut(x.amount, 40)} ${cut(x.symbol, 48)} (${usd(x.value_usd)})`).join(', ') + (all > shown ? `, +${all - shown} more` : ''), n)); };
   return [
     `${f.bold('Leeway · approval needed')}  ${f.code(cut(a.id, 32))}`,
     agentLine(a, f),
     f.esc(cut(a.summary, 400)),
     '',
     `Value: ${f.bold(`$${cut(a.value_usd ?? '?', 24)}`)}${a.counterparty ? `  ·  to ${f.code(cut(a.counterparty, 100))}` : ''}`,
-    d.out?.length ? `Out: ${asset(d.out, 300)}` : null,
-    d.in?.length ? `In: ${asset(d.in, 300)}` : null,
-    d.approvals?.length ? `Allowances: ${f.esc(cut(cutList(d.approvals, 160), 500))}` : null,
+    d.out?.length ? `Out: ${asset(d.out, 300, d.out_total)}` : null,
+    d.in?.length ? `In: ${asset(d.in, 300, d.in_total)}` : null,
+    d.approvals?.length ? `Allowances: ${f.esc(cut(cutList(d.approvals, 160, 10, d.approvals_total), 500))}` : null,
     d.onchain ? `On-chain: ${f.esc(cut(d.onchain, 300))}` : null,
-    d.risk ? `Risk: ${f.esc(cut(d.risk, 250))}${d.warnings?.length ? ` · ${f.esc(cut(cutList(d.warnings, 160, 3), 250))}` : ''}` : null,
+    d.risk ? `Risk: ${f.esc(cut(d.risk, 250))}${d.warnings?.length ? ` · ${f.esc(cut(cutList(d.warnings, 160, 3, d.warnings_total), 250))}` : ''}` : null,
     a.reasons?.length ? `Why: ${f.esc(cut(cutList(a.reasons, 300), 800))}` : null,
     quorumLine(a, f),
     `Expires: ${String(a.expires_at).slice(11, 16)} UTC`,

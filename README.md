@@ -452,7 +452,7 @@ LEEWAY_MCP_APPS=on npx leeway-mcp          # in the MCP client config env; hosts
 - **No approving tool.** No MCP tool approves, and the card exposes none.
 - **What the card calls.** It only reads the request on screen through `approval_status` or `intent_status`.
 - **No decision link.** It carries no decision link or token, so nothing in it lets the agent decide.
-- **Spending tools are model-only.** Every tool that can spend is `visibility: ["model"]`, so a host must refuse it from any app view.
+- **Only two tools are callable from the card.** Every tool except `approval_status` and `intent_status` is `visibility: ["model"]`, so a host must refuse it from any app view.
 - **Approving stays bound to the owner.** That means the owner key, the Telegram owner chat, or the team quorum.
 - **Static, locked-down page.** The page is static HTML with a hash-pinned CSP: no network, no frames, no forms, no external scripts. Every field is rendered as text.
 - **Text unchanged.** Tool results keep the same text, and the card data rides in result `_meta`.

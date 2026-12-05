@@ -85,13 +85,14 @@ With an owner key a leaked approve link still needs the passphrase. But a link r
 
 **Resource.** `ui://leeway/approval-card`, `text/html;profile=mcp-app` (`server/src/card.js`).
 - *Static.* One document, the same bytes for every request and every configuration. It holds no data, no secret and no URL; hosts can hash, cache and review it.
-- *CSP in the page.* A `<meta>` CSP: `default-src 'none'`, `script-src` and `style-src` pinned to the SHA-256 of the card's own inline code (plus `'self'`), and `connect-src`, `img-src`, `font-src`, `frame-src`, `child-src`, `worker-src`, `object-src`, `base-uri` and `form-action` set to `'none'`. No `unsafe-inline`, no `unsafe-eval`, no remote host, no external script, stylesheet or font. This applies on top of the host's own CSP.
+- *CSP in the page.* A `<meta>` CSP: `default-src 'none'`, `script-src` and `style-src` pinned to the SHA-256 of the card's own inline code and nothing else, and `connect-src`, `img-src`, `font-src`, `frame-src`, `child-src`, `worker-src`, `object-src`, `base-uri` and `form-action` set to `'none'`. No `unsafe-inline`, no `unsafe-eval`, no remote host, no external script, stylesheet or font. This applies on top of the host's own CSP.
 - *Resource `_meta.ui`.* Every CSP domain list is empty, no permissions are asked for, there is no `domain`, and `prefersBorder` is false (the card draws its own border).
-- *Rendering.* Every field goes in with `textContent` into fixed element types. There are no links, no `innerHTML` and no inline handlers. Control, zero-width and bidi-override characters are removed server-side, and fields are bounded like the notifications.
+- *Rendering.* Every field goes in with `textContent` into fixed element types, each value and list entry bidi-isolated (`dir="auto"`, `unicode-bidi: isolate`). There are no links, no `innerHTML` and no inline handlers. Server-side, every control, format, private-use, unassigned and separator code point is removed, plus invisible letters and marks (tags, variation selectors, Hangul fillers, the braille blank and the like); fields are bounded like the notifications, and the request text and reasons are labelled as coming from the agent or merchant.
+- *Nothing cut silently.* The stored request keeps the totals of what its bounded lists cut, with the riskiest allowances (unlimited, every NFT, a wallet spender) and high-severity warnings first; the card, the CLI and the decision page say "+N more". An unpriced request shows "Amount: unknown (no price)" in the warning colour. An intent card shows every scope field, as Telegram does: allowance pins ("none" for a contract call without), x402 schemes with the upto note, the scope hash.
 
 **Tools.** With `LEEWAY_MCP_APPS=on`:
 - *Linked to the card.* `send_transaction`, `execute_swap`, `x402_pay`, `revoke_allowance` and `propose_intent` (the tools that park), plus `approval_status` and `intent_status`, link the card with `_meta.ui.resourceUri` and the legacy flat key. Requests the Leeway Firewall parks (`proxy_*` approvals) show up through `approval_status`.
-- *Model-only.* Every tool that is not read-only gets `_meta.ui.visibility: ["model"]`, so a host must refuse it from any view, even a compromised one.
+- *Model-only.* Every tool except the two read-back tools gets `_meta.ui.visibility: ["model"]`, so a host must refuse it from any view, even a compromised one. That includes read-only tools: `x402_quote` makes the server fetch a URL, and others scan or list, so a view must not reach them either.
 - *Readable by the card.* `approval_status` and `intent_status` are explicitly `["model", "app"]`, because the card refreshes with them.
 - *Nothing added.* No tool is added and none changes its name, description, schema or annotations.
 
@@ -99,10 +100,10 @@ With an owner key a leaked approve link still needs the passphrase. But a link r
 - *Text unchanged.* `content` is exactly what it was, so text-only hosts and the model see no change.
 - *Card data in `_meta`.* The card data rides in result `_meta["icu.leeway/approval-card"]`. For a parked request it is read back from the store, scoped to the calling agent, and nothing in it is secret.
 - *What the card shows.* Action, summary, amount, assets out and in, counterparty, allowances, funding, risk, warnings, the policy reasons, the agent, expiry, quorum, and the channels notified.
-- *How the owner decides.* This part is computed from configuration, never from request data.
-  - Telegram: an "Open Telegram" button to `https://t.me/<bot>`, offered only for a private owner chat outside team mode. The username comes from `getMe`; the button opens the chat where the Approve and Deny buttons already are, bound to the owner chat.
-  - The decision links already sent to Slack, Discord or email. In team mode they can only deny.
-  - The terminal command: `leeway-mcp approve <id>` (or `--as <approver>` in team mode, or `intent approve` for a mandate).
+- *How the owner decides.* `_meta` reaches every client, so the card data carries nothing about the setup (owner key, team mode, channels, decision links). The only field is `decide.tg_url`, set only for a private owner chat outside team mode; the card shows the same generic ways to decide for everyone and, with a link, names the official bot.
+  - Telegram: an "Open Telegram" button to `https://t.me/<bot>` when `tg_url` is set. The username comes from `getMe`, called only with the card on (one retry); the button opens the chat where the Approve and Deny buttons already are, bound to the owner chat.
+  - The decision links already sent to Slack, Discord or email (generic text).
+  - The terminal command: `leeway-mcp approve <id>` (or `intent approve` for a mandate), with a note that team approvers add `--as <approver>`.
 - *Requests that park nothing.* These get a status-only card ("No owner decision pending").
 
 **The card's bridge.** This is a minimal JSON-RPC client written inline, without the SDK, so no external script is needed.
@@ -121,12 +122,14 @@ With an owner key a leaked approve link still needs the passphrase. But a link r
 | A view (compromised, or rendering attacker text) calls a spending tool | Every non-read-only tool is `visibility: ["model"]`, so the host must refuse it from a view. The card has no `innerHTML`, no links and no inline handlers, and its CSP pins its own code by hash. |
 | "App-only" tool used as an approval path | Not used (section 2): the server cannot tell the caller, hosts without MCP Apps expose it, and Claude skips the prompt for view calls. |
 | Decision link or secret leaks to the agent through the card | No result or card carries a link, a token or anything that mints one. The page is static. Tests assert no `/decide`, secret, agent token or admin token in results. |
-| Phishing: the card asks for a passphrase or links to a fake page | The card never takes input. The only URL it opens is `https://t.me/<bot>`, built by the server from `getMe`, and checked again in the card. The card says that Leeway never asks for a passphrase, code or key inside a chat. |
+| Phishing: the card asks for a passphrase or links to a fake page; a look-alike card from another server | The card never takes input. The only URL it opens is `https://t.me/<bot>`, built by the server from `getMe`, and checked again in the card. The card names the official bot and says that Leeway never asks for a passphrase, code or key inside a chat. |
 | Attacker-controlled fields (token symbols, merchant hosts, summaries, reasons) spoof or inject | Server: control, zero-width and bidi-override characters removed, fields bounded. Card: text only, fixed element types. Tests render attacker payloads in a fake DOM that throws on `innerHTML`. The card was also checked by hand in Chrome under its CSP, in a sandboxed iframe host. |
 | The card shows one request while the owner decides another | The card never switches ids on refresh. Every decision surface (Telegram, the decision page, the CLI) shows the stored request again before deciding. |
 | Prompt injection into the model through the card | The card never writes to the conversation or model context. The result text is unchanged, and the card data sits in `_meta`, which hosts keep out of model context. |
 | Configuration tampering (an agent edits `config.env` to turn the card on or off) | `LEEWAY_MCP_APPS` is environment-only. Off is the default, and with it off nothing changes (tested byte for byte on tools/list). |
-| Data exposure to the host | The card shows what the agent already gets from `approval_status`. No owner key, no passphrase and no link pass through the host. |
+| Data exposure to the host or other clients | The card shows what the agent already gets from `approval_status`. No owner key, no passphrase and no link pass through the host, and the card data says nothing about the setup beyond the bot address. |
+| A view used as a proxy (fetch, scan, list) | Only `approval_status` and `intent_status` are callable from a view; every other tool is model-only. |
+| A risky entry hidden by a cut, or an unpriced amount hidden | The riskiest entries are kept first, every cut is counted ("+N more"), and an unpriced request says so. Intent cards show every scope field (a test fails if a new one is not rendered). |
 
 **Known limits.**
 - *Card text is a mirror.* The authoritative view is the decision surface.

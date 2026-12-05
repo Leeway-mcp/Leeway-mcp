@@ -21,60 +21,56 @@
 // under `icu.leeway/approval-card` (nothing in it is secret), and hosts without MCP Apps ignore the tools' `_meta.ui`.
 // With LEEWAY_MCP_APPS off (the default) nothing here is registered and tools/list is byte-for-byte what it was.
 import crypto from 'node:crypto';
-import { configErrors } from './config.js';
+import { configErrors, mcpAppsSetting } from './config.js';
 import { getApproval, APPROVAL_ID_RE } from './approvals.js';
 import { telegramEnabled, telegramBotUsername, telegramChatIsPrivate } from './telegram.js';
-import { enabledChannels } from './notify.js';
-import { decisionLinksEnabled } from './decisions.js';
-import { ownerKeyConfigured } from './owner.js';
 import { teamEnabled, linkCanApprove } from './team.js';
 
 export const CARD_URI = 'ui://leeway/approval-card';
 export const CARD_MIME = 'text/html;profile=mcp-app';
 /** The MCP Apps extension id (client capability `extensions["io.modelcontextprotocol/ui"]`). */
 export const APPS_EXTENSION = 'io.modelcontextprotocol/ui';
-/** Result `_meta` key that carries the card data (never a secret). */
+/** Result `_meta` key that carries the card data (never a secret, nothing about the owner's setup). */
 export const CARD_META_KEY = 'icu.leeway/approval-card';
 /** Tools whose results the card renders: every tool that can park a request, plus the two that read one back. */
 export const CARD_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'propose_intent', 'approval_status', 'intent_status'];
-/** The read-only tools the card may call to refresh what it shows, and their id argument. */
+/** The only tools the card may call (read-only, to refresh what it shows), and their id argument. */
 export const READ_BACK = { approval_status: 'approval_id', intent_status: 'intent_id' };
 
 /* ---------------- setting ---------------- */
-const ON = ['on', 'true', '1', 'yes'], OFF = ['', 'off', 'false', '0', 'no'];
-/** LEEWAY_MCP_APPS: on | off (default off). Anything else is a configuration error and reads as off. */
-export function mcpAppsSetting(env = process.env) {
-  const v = String(env.LEEWAY_MCP_APPS ?? '').trim().toLowerCase();
-  if (ON.includes(v)) return { on: true, error: null };
-  if (OFF.includes(v)) return { on: false, error: null };
-  return { on: false, error: `LEEWAY_MCP_APPS="${env.LEEWAY_MCP_APPS}" is invalid: expected on or off` };
-}
+// LEEWAY_MCP_APPS: on | off (default off), read in config.js. An invalid value refuses start-up (index.js).
+export { mcpAppsSetting };
 { const s = mcpAppsSetting(); if (s.error) configErrors.push(s.error); }
 
 /* ---------------- tool metadata ---------------- */
 /**
  * The `_meta` of tool `name` with MCP Apps on. Card tools link the card (`_meta.ui.resourceUri`, plus the legacy flat
- * `ui/resourceUri` older hosts read). Every tool that is not read-only gets visibility ["model"]: a host must refuse
- * a tools/call for it from any app view, so not even a compromised view of this server can make it spend. The two
- * read-back tools are explicitly ["model", "app"] (the spec default) because the card refreshes with them.
+ * `ui/resourceUri` older hosts read). Every tool but the two read-back tools gets visibility ["model"]: a host must
+ * refuse a tools/call for it from any app view, so a compromised view of this server can neither spend nor make the
+ * server fetch, scan or list anything. Only approval_status and intent_status are ["model", "app"]: the card refreshes
+ * with them.
  */
 export function uiToolMeta(name, config = {}) {
-  const readOnly = config.annotations?.readOnlyHint === true;
   const card = CARD_TOOLS.includes(name);
-  if (!card && readOnly) return config._meta;
-  const visibility = !readOnly ? ['model'] : READ_BACK[name] ? ['model', 'app'] : undefined;
-  return { ...config._meta, ui: { ...(card && { resourceUri: CARD_URI }), ...(visibility && { visibility }) }, ...(card && { 'ui/resourceUri': CARD_URI }) };
+  return { ...config._meta, ui: { ...(card && { resourceUri: CARD_URI }), visibility: READ_BACK[name] ? ['model', 'app'] : ['model'] }, ...(card && { 'ui/resourceUri': CARD_URI }) };
 }
 
 /* ---------------- the card data ---------------- */
-// Request text can carry what an attacker chose (a token symbol, a merchant host, a summary): control, zero-width and
-// bidirectional-override characters are replaced (no visual spoofing), every field is bounded like the notifications
-// (content.js), and the card renders it as text only.
-const STRIP = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb]/g;
+// Request text can carry what an attacker chose (a token symbol, a merchant host, a summary). Every control, format
+// (zero-width, bidi overrides, tags), private-use, unassigned, surrogate and line or paragraph separator code point is
+// replaced, plus the invisible letters and marks fonts draw as nothing (Hangul fillers, variation selectors, the
+// combining grapheme joiner, Mongolian free variation selectors, the braille blank, musical formatting, the object
+// replacement character). Fields are bounded like the notifications (content.js) and rendered as text only.
+const BS = String.fromCharCode(92);
+const cps = [0x00ad, 0x034f, 0x115f, 0x1160, 0x17b4, 0x17b5, [0x180b, 0x180f], 0x2800, 0x3164, [0xfe00, 0xfe0f], 0xffa0, 0xfffc, [0x1d173, 0x1d17a], [0xe0000, 0xe007f], [0xe0100, 0xe01ef]]
+  .map((x) => (Array.isArray(x) ? `${String.fromCodePoint(x[0])}-${String.fromCodePoint(x[1])}` : String.fromCodePoint(x))).join('');
+const STRIP = new RegExp(`[${['Cc', 'Cf', 'Co', 'Cn', 'Cs', 'Zl', 'Zp'].map((c) => `${BS}p{${c}}`).join('')}${cps}]`, 'gu');
 export const cardText = (v, n) => { const s = String(v ?? '').replace(STRIP, ' ').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const list = (xs, k, n) => (Array.isArray(xs) ? xs.slice(0, k).map((x) => cardText(x, n)).filter(Boolean) : []);
 const assets = (xs) => (Array.isArray(xs) ? xs.slice(0, 8).map((x) => ({ amount: cardText(x?.amount, 40), symbol: cardText(x?.symbol, 48), value_usd: num(x?.value_usd) })) : []);
+// how many entries a list had beyond what the card shows (the stored *_total, approvals.js boundedDetails)
+const more = (xs, total, k) => { const n = Array.isArray(xs) ? xs.length : 0; return Math.max(0, Math.max(num(total) ?? 0, n) - Math.min(k, n)); };
 const iso = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : null);
 const ID16 = /^[0-9A-F]{16}$/;
 const MANDATE_ID = /^M[0-9A-F]{16}$/;
@@ -82,8 +78,6 @@ const APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired'];
 const INTENT_STATUSES = ['pending', 'active', 'approved', 'denied', 'expired', 'used_up', 'ended', 'unsigned', 'unrecorded', 'invalid', 'not_yet_valid', 'over_limit'];
 const KINDS = { tx: 'Transaction', swap: 'Swap', x402: 'x402 payment', proxy_tx: 'Firewall: transaction', proxy_raw: 'Firewall: raw transaction', proxy_calls: 'Firewall: batched calls', proxy_sign: 'Firewall: signature' };
 const actionOf = (kind) => KINDS[kind] ?? (kind ? cardText(kind, 40) : 'Request');
-const CHANNEL_NAMES = { slack: 'Slack', discord: 'Discord', email: 'Email' };
-const names = (xs) => xs.map((x) => CHANNEL_NAMES[x] ?? x).join(', ').replace(/, ([^,]*)$/, ' and $1');
 
 function agentOf(a) {
   if (a?.agent_id != null && a.agent_id !== '') return { id: cardText(a.agent_id, 64), name: cardText(a.agent_name ?? a.agent_id, 64) };
@@ -93,30 +87,14 @@ function agentOf(a) {
 const quorumOf = (q) => (q && typeof q === 'object' ? { required: num(q.required), approved_by: list(q.approved_by, 20, 32), denied_by: list(q.denied_by, 20, 32), met: Boolean(q.met), progress: cardText(q.progress, 200) } : null);
 
 /**
- * Where and how the owner decides, from this server's configuration (computed here, never from request data). The only
- * URL is the Telegram bot's public t.me address, offered only for a private owner chat outside team mode.
+ * The one piece of the owner's setup the card data carries: the Telegram bot's public t.me address, offered only for a
+ * private owner chat outside team mode (null otherwise). Nothing about the owner key, the team, the channels or the
+ * decision links: `_meta` reaches every client, and the card shows the same generic ways to decide for everyone.
  */
-export function decideFor(type, id, { tg = { enabled: telegramEnabled, username: telegramBotUsername(), privateChat: telegramChatIsPrivate() } } = {}) {
+export function decideFor({ tg = { enabled: telegramEnabled, username: telegramBotUsername(), privateChat: telegramChatIsPrivate() } } = {}) {
   const team = teamEnabled() || !linkCanApprove();
-  const channels = [];
-  if (tg.enabled) {
-    const dm = !team && tg.privateChat && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(tg.username ?? ''));
-    const text = team
-      ? `Telegram: each approver taps ${type === 'intent' ? 'Approve mandate' : 'Approve'} in the team group (their own button, one vote each).`
-      : `Telegram: tap ${type === 'intent' ? 'Approve mandate' : 'Approve once'} or Deny in your chat with the Leeway bot.`;
-    channels.push({ kind: 'telegram', text, url: dm ? `https://t.me/${tg.username}` : null });
-  }
-  if (type === 'approval') {
-    const linked = enabledChannels().filter((c) => CHANNEL_NAMES[c]);
-    if (linked.length) {
-      channels.push({ kind: 'message', text: !decisionLinksEnabled() ? `${names(linked)}: the message says how to approve.`
-        : team ? `${names(linked)}: the message has a Deny link (in team mode a link can only deny).`
-          : `${names(linked)}: the message has Approve and Deny links${ownerKeyConfigured() ? '; approving there asks for your owner passphrase on your own Leeway address' : ''}.` });
-    }
-  }
-  const cmd = type === 'intent' ? `leeway-mcp intent approve ${id}` : `leeway-mcp approve ${id}`;
-  channels.push({ kind: 'terminal', text: team ? 'Terminal: each approver signs with their own key:' : ownerKeyConfigured() ? 'Terminal: signs with your owner key (passphrase):' : 'Terminal:', command: team ? `${cmd} --as <approver>` : cmd });
-  return { channels, note: 'This card cannot approve or deny. Approving happens outside this chat and stays bound to the owner. Leeway never asks for a passphrase, code or key inside a chat.' };
+  const ok = tg.enabled && !team && tg.privateChat && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(String(tg.username ?? ''));
+  return { tg_url: ok ? `https://t.me/${tg.username}` : null };
 }
 
 /** Card data for a stored approval (approvals.js pub). `visible`: the tools this server exposes (refresh needs approval_status). */
@@ -130,32 +108,37 @@ export function approvalCard(a, { notified = null, visible = null, tg } = {}) {
     value_usd: num(a.value_usd), counterparty: a.counterparty ? cardText(a.counterparty, 100) : null,
     out: assets(d.out), in: assets(d.in), allowances: list(d.approvals, 10, 160),
     risk: d.risk ? cardText(d.risk, 250) : null, warnings: list(d.warnings, 3, 160), onchain: d.onchain ? cardText(d.onchain, 300) : null,
+    more: { out: more(d.out, d.out_total, 8), in: more(d.in, d.in_total, 8), allowances: more(d.approvals, d.approvals_total, 10), warnings: more(d.warnings, d.warnings_total, 3), reasons: more(a.reasons, null, 10) },
     reasons: list(a.reasons, 10, 300), agent: agentOf(a),
     created_at: iso(a.created_at), expires_at: iso(a.expires_at), use_by: iso(a.use_by), decided_by: a.decided_by ? cardText(a.decided_by, 64) : null,
     quorum: quorumOf(a.quorum),
     notified: Array.isArray(notified) ? notified.filter((c) => ['telegram', 'slack', 'discord', 'email', 'webhook'].includes(c)) : null,
-    decide: decideFor('approval', id, tg ? { tg } : undefined),
+    decide: decideFor(tg ? { tg } : undefined),
     refresh: visible?.has('approval_status') && ID16.test(id) ? { tool: 'approval_status', arguments: { approval_id: id } } : null,
   };
 }
 
-/** Card data for an intent request or mandate (intents.js view). */
+/** Card data for an intent request or mandate (intents.js view): every scope field, as Telegram's intentText shows it. */
 export function intentCard(i, { visible = null, tg } = {}) {
   if (!i || typeof i !== 'object' || !MANDATE_ID.test(String(i.id ?? '').toUpperCase()) || !i.scope || typeof i.scope !== 'object') return null;
   const id = String(i.id).toUpperCase();
   const s = i.scope;
-  const sym = (xs) => (Array.isArray(xs) ? xs.slice(0, 10).map((x) => cardText(x?.symbol || x?.asset, 64)).filter(Boolean) : []);
+  const sym = (xs) => (Array.isArray(xs) ? xs.slice(0, 10).map((x) => cardText(x?.symbol ? `${x.symbol} ${x.asset ?? ''}` : x?.asset, 64)).filter(Boolean) : []);
   return {
     v: 1, type: 'intent', id, status: INTENT_STATUSES.includes(i.status) ? i.status : 'unknown',
+    scope_action: cardText(s.action, 20), chain: cardText(s.chain, 32),
     action: `Intent mandate: ${cardText(s.action, 20)} on ${cardText(s.chain, 32)}`, purpose: cardText(s.purpose, 280),
     value_usd: num(s.max_total_usd), per_tx_usd: num(s.max_per_tx_usd), max_transactions: num(s.max_transactions), hours: num(s.hours),
     assets: sym(s.assets), buy_assets: sym(s.buy_assets), counterparties: list(s.counterparties, 20, 100),
     contract: s.contract ? cardText(s.contract, 42) : null, methods: list(s.methods, 10, 10), max_slippage_bps: num(s.max_slippage_bps), schemes: list(s.schemes, 2, 8),
+    // exact allowance pins (contract-call): what the mandate lets the agent grant, never left out
+    allowances: Array.isArray(s.allowances) ? s.allowances.slice(0, 5).map((x) => ({ amount_atomic: cardText(x?.amount_atomic, 80), token: cardText(x?.token, 42), spender: cardText(x?.spender, 42) })) : null,
     agent: s.agent ? { id: cardText(s.agent, 64), name: cardText(s.agent, 64) } : null,
+    scope_hash: i.scope_hash ? cardText(i.scope_hash, 64) : null,
     created_at: iso(i.created_at), expires_at: iso(i.expires_at), valid_until: iso(i.valid_until),
     spent_usd: num(i.spent_usd), remaining_usd: num(i.remaining_usd), transactions_left: num(i.transactions_left),
     quorum: quorumOf(i.quorum),
-    decide: decideFor('intent', id, tg ? { tg } : undefined),
+    decide: decideFor(tg ? { tg } : undefined),
     refresh: visible?.has('intent_status') ? { tool: 'intent_status', arguments: { intent_id: id } } : null,
   };
 }
@@ -207,7 +190,9 @@ h1{font-size:15px;font-weight:600;margin:10px 0 2px}
 .summary{color:var(--muted);margin:0 0 10px;overflow-wrap:anywhere}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;margin:0;padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 dt{color:var(--dim);font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;padding-top:2px}
-dd{margin:0;overflow-wrap:anywhere}
+dd{margin:0;overflow-wrap:anywhere;unicode-bidi:isolate}
+li,span,code,.summary{unicode-bidi:isolate}
+.more{color:var(--warn);font-size:12px}
 .amount{font-weight:600;color:var(--gold1)}
 .mono{font-family:ui-monospace,"JetBrains Mono",Menlo,monospace;font-size:12.5px}
 .risk{color:var(--warn)}
@@ -362,18 +347,29 @@ function assetText(xs) {
   return xs.map(function (x) { var u = money(x && x.value_usd); return String(x && x.amount) + ' ' + String(x && x.symbol) + (u ? ' (' + u + ')' : ''); }).join(', ');
 }
 function strings(xs) { return Array.isArray(xs) ? xs.filter(function (x) { return typeof x === 'string' && x; }) : []; }
-function row(dl, label, value, cls) {
+function row(dl, label, value, cls, extra) {
   if (value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length)) return;
   dl.appendChild(el('dt', null, label));
   var dd = el('dd', cls || null);
+  dd.setAttribute('dir', 'auto');
   if (Array.isArray(value)) {
     var ul = el('ul');
-    value.forEach(function (v) { ul.appendChild(el('li', null, v)); });
+    value.forEach(function (v) { var li = el('li', null, v); li.setAttribute('dir', 'auto'); ul.appendChild(li); });
     dd.appendChild(ul);
-  } else dd.textContent = String(value);
+  } else dd.appendChild(el('span', null, String(value)));
+  if (extra) dd.appendChild(el('span', 'more', extra));
   dl.appendChild(dd);
 }
+// what a bounded list left out: never silent
+function moreText(n) { return typeof n === 'number' && n > 0 ? ' +' + n + ' more (see the full request in Telegram or leeway-mcp approvals)' : null; }
+function moreOf(m, key) { return m.more && typeof m.more === 'object' ? moreText(m.more[key]) : null; }
 function setStatus(text) { statusText = String(text || ''); render(); }
+function line(sec, text, command) {
+  var p = el('p', 'line');
+  p.appendChild(el('span', null, text));
+  if (command) p.appendChild(el('code', null, command));
+  sec.appendChild(p);
+}
 
 function render() {
   root.replaceChildren();
@@ -388,33 +384,41 @@ function render() {
   if (!m) { root.appendChild(el('p', 'summary', 'Waiting for the tool result...')); return finish(); }
   if (m.type === 'result') {
     root.appendChild(el('h1', null, 'No owner decision pending'));
-    root.appendChild(el('p', 'summary', m.note ? String(m.note) : 'This call did not park a request for the owner.'));
+    var pn = el('p', 'summary', m.note ? String(m.note) : 'This call did not park a request for the owner.');
+    pn.setAttribute('dir', 'auto');
+    root.appendChild(pn);
     return finish();
   }
   var titles = TAGS[m.type] || {};
   root.appendChild(el('h1', null, titles[m.status] || (m.type === 'intent' ? 'Intent mandate' : 'Approval request')));
-  if (m.summary) root.appendChild(el('p', 'summary', m.summary));
   var dl = el('dl');
   row(dl, 'Action', m.action);
   if (m.type === 'intent') {
+    var x402 = m.scope_action === 'x402';
+    row(dl, 'Purpose (written by the agent)', m.purpose);
     row(dl, 'Budget', m.value_usd != null ? money(m.value_usd) + ' in total' + (m.per_tx_usd != null ? ', at most ' + money(m.per_tx_usd) + ' per transaction' : '') + (m.max_transactions != null ? ', at most ' + m.max_transactions + ' transactions' : '') : null, 'amount');
     row(dl, 'Valid for', m.hours != null ? m.hours + ' h after approval' : null);
-    row(dl, 'Assets', strings(m.assets).join(', ') || null, 'mono');
-    row(dl, 'Buys', strings(m.buy_assets).join(', ') || null, 'mono');
-    row(dl, 'Counterparties', strings(m.counterparties), 'mono');
-    row(dl, 'Contract', m.contract ? m.contract + (strings(m.methods).length ? ' · ' + strings(m.methods).join(', ') : '') : null, 'mono');
-    row(dl, 'Slippage', m.max_slippage_bps != null ? 'at most ' + m.max_slippage_bps + ' bps' : null);
-    row(dl, 'Purpose (written by the agent)', m.purpose);
+    row(dl, m.scope_action === 'swap' ? 'Sell' : 'Assets that may leave', strings(m.assets).join(', ') || 'none may leave the wallet', 'mono');
+    row(dl, 'Buy', strings(m.buy_assets).join(', ') || null, 'mono');
+    row(dl, 'Max slippage', m.max_slippage_bps != null ? m.max_slippage_bps + ' bps' : null);
+    row(dl, 'x402 schemes', strings(m.schemes).length ? strings(m.schemes).join(', ') + (strings(m.schemes).indexOf('upto') >= 0 ? ' (upto is charged at its maximum)' : '') : null);
+    row(dl, x402 ? 'Merchants' : 'Recipients', strings(m.counterparties), 'mono');
+    row(dl, 'Contract', m.contract ? m.contract + (strings(m.methods).length ? ' · methods ' + strings(m.methods).join(', ') : '') : null, 'mono');
+    var pins = Array.isArray(m.allowances) ? m.allowances.filter(function (a) { return a && typeof a === 'object'; }).map(function (a) { return String(a.amount_atomic) + ' (smallest unit) of ' + String(a.token) + ' to ' + String(a.spender); }) : [];
+    row(dl, 'Allowances it may grant (exact)', pins.length ? pins : m.scope_action === 'contract-call' ? 'none' : null, 'mono');
+    row(dl, 'Scope hash', m.scope_hash ? String(m.scope_hash).slice(0, 16) : null, 'mono');
     row(dl, 'Used', m.spent_usd != null ? money(m.spent_usd) + ' spent, ' + money(m.remaining_usd) + ' left' + (m.transactions_left != null ? ', ' + m.transactions_left + ' transactions left' : '') : null);
   } else {
-    row(dl, 'Amount', money(m.value_usd), 'amount');
+    row(dl, 'Request (from the agent or merchant)', m.summary);
+    if (typeof m.value_usd === 'number') row(dl, 'Amount', money(m.value_usd), 'amount');
+    else row(dl, 'Amount', 'unknown (no price)', 'risk');
     row(dl, 'Counterparty', m.counterparty, 'mono');
-    row(dl, 'Out', assetText(m.out), 'mono');
-    row(dl, 'In', assetText(m.in), 'mono');
-    row(dl, 'Allowances', strings(m.allowances), 'mono');
+    row(dl, 'Out', assetText(m.out), 'mono', moreOf(m, 'out'));
+    row(dl, 'In', assetText(m.in), 'mono', moreOf(m, 'in'));
+    row(dl, 'Allowances', strings(m.allowances), 'mono', moreOf(m, 'allowances'));
     row(dl, 'Funding', m.onchain);
-    row(dl, 'Risk', m.risk ? m.risk + (strings(m.warnings).length ? ' · ' + strings(m.warnings).join('; ') : '') : strings(m.warnings).join('; ') || null, 'risk');
-    row(dl, 'Why', strings(m.reasons));
+    row(dl, 'Risk', m.risk ? m.risk + (strings(m.warnings).length ? ' · ' + strings(m.warnings).join('; ') : '') : strings(m.warnings).join('; ') || null, 'risk', moreOf(m, 'warnings'));
+    row(dl, 'Why (may quote the agent or merchant)', strings(m.reasons), null, moreOf(m, 'reasons'));
   }
   row(dl, 'Agent', m.agent && m.agent.id ? (m.agent.name && m.agent.name !== m.agent.id ? m.agent.name + ' (' + m.agent.id + ')' : m.agent.id) : null);
   if (m.status === 'pending') row(dl, 'Expires', when(m.expires_at));
@@ -425,25 +429,25 @@ function render() {
   if (Array.isArray(m.notified) && m.notified.length) row(dl, 'Sent to', m.notified.map(function (c) { return CHANNELS[c] || String(c); }).join(', '));
   root.appendChild(dl);
 
+  // How to decide: the same generic text for every setup (the card data says nothing about it), plus the bot's
+  // t.me address when the server offers one
+  var tgUrl = m.decide && typeof m.decide.tg_url === 'string' && TG_RE.test(m.decide.tg_url) ? m.decide.tg_url : null;
+  var bot = tgUrl ? '@' + tgUrl.slice(13) : null;
   var actions = el('div', 'actions');
-  if (m.status === 'pending' && m.decide && Array.isArray(m.decide.channels)) {
+  if (m.status === 'pending' && (m.type === 'approval' || m.type === 'intent') && ID_RE[m.type === 'intent' ? 'intent_status' : 'approval_status'].test(String(m.id))) {
     var sec = el('div', 'decide');
     sec.appendChild(el('h2', null, 'How the owner decides'));
-    m.decide.channels.forEach(function (c) {
-      if (!c || typeof c !== 'object' || typeof c.text !== 'string') return;
-      var p = el('p', 'line');
-      p.appendChild(el('span', null, c.text));
-      if (typeof c.command === 'string' && c.command) p.appendChild(el('code', null, c.command));
-      sec.appendChild(p);
-      if (c.kind === 'telegram' && typeof c.url === 'string' && TG_RE.test(c.url)) {
-        var b = el('button', 'primary', 'Open Telegram');
-        b.setAttribute('type', 'button');
-        b.setAttribute('title', c.url);
-        b.addEventListener('click', function () { openTelegram(c.url); });
-        actions.appendChild(b);
-      }
-    });
+    line(sec, bot ? 'Telegram: tap Approve or Deny in your chat with ' + bot + '.' : 'Telegram: tap Approve or Deny in the chat or group with your Leeway bot.');
+    if (m.type === 'approval') line(sec, 'Slack, Discord or email: use the links in the message Leeway sent you.');
+    line(sec, 'Terminal (team approvers add --as <approver>):', (m.type === 'intent' ? 'leeway-mcp intent approve ' : 'leeway-mcp approve ') + String(m.id));
     root.appendChild(sec);
+    if (tgUrl) {
+      var b = el('button', 'primary', 'Open Telegram');
+      b.setAttribute('type', 'button');
+      b.setAttribute('title', tgUrl);
+      b.addEventListener('click', function () { openTelegram(tgUrl); });
+      actions.appendChild(b);
+    }
   }
   if (canRefresh()) {
     var r = el('button', null, 'Refresh status');
@@ -452,7 +456,7 @@ function render() {
     actions.appendChild(r);
   }
   if (actions.children.length) root.appendChild(actions);
-  root.appendChild(el('p', 'note', m.decide && typeof m.decide.note === 'string' ? m.decide.note : 'This card cannot approve or deny. Leeway never asks for a passphrase, code or key inside a chat.'));
+  root.appendChild(el('p', 'note', 'This card cannot approve or deny. Approve only in your own Leeway channels' + (bot ? ' (the official bot for this server is ' + bot + ')' : '') + ', never in a chat or on a page someone links you to. Leeway never asks for a passphrase, code or key inside a chat.'));
   return finish();
 }
 function finish() {
@@ -477,7 +481,7 @@ request('ui/initialize', { appInfo: { name: 'leeway-approval-card', version: '1.
 
 const sha256 = (s) => `'sha256-${crypto.createHash('sha256').update(s, 'utf8').digest('base64')}'`;
 /** The card's own CSP: its inline script and style by hash, nothing from the network, no frames, forms or plugins. */
-export const CARD_CSP = `default-src 'none'; script-src 'self' ${sha256(SCRIPT)}; style-src 'self' ${sha256(STYLE)}; img-src 'none'; font-src 'none'; connect-src 'none'; media-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'`;
+export const CARD_CSP = `default-src 'none'; script-src ${sha256(SCRIPT)}; style-src ${sha256(STYLE)}; img-src 'none'; font-src 'none'; connect-src 'none'; media-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'`;
 const HTML = `<!doctype html>
 <html lang="en">
 <head>
