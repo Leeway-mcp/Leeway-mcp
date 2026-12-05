@@ -23,6 +23,8 @@ import { agentsEnabled, listAgents, registryErrors, registrySource } from './age
 import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, denyVeto, linkCanApprove } from './team.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
 import { urlError, loopbackAllowed } from './outbound.js';
+import { ownerChannels, refusedChannels } from './notify.js';
+import { listIntents } from './intents.js';
 
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]', '::1'];
 
@@ -139,7 +141,7 @@ function channelChecks(env, { ok, warn, bad }) {
         // team mode (team.js linkCanApprove): a link carries no approver identity, so it can only deny, by design
         else ok('decision links', `${showUrl(u)}/decide · GET shows, POST decides (CSRF-checked) · links last ${ttl} min at most · ${!linkCanApprove(env) ? 'team mode: links can only deny (approvers approve with their own key, `approve <id> --as <approver>`, or their own Telegram button)' : ownerKeyConfigured() ? 'approving needs the owner passphrase' : 'approving needs the typed code only (no owner key)'}`);
         if (u.protocol !== 'https:' && local && on.includes('email')) warn('decision links', `${u.host} only opens on this machine`, 'links in email or chat work only in a browser on this machine; use an https address to decide from your phone');
-        if (ownerKeyConfigured() && linkCanApprove(env) && u.protocol !== 'https:' && !local) warn('decision links', 'with an owner key the confirmation page refuses the passphrase over plain http from another host', 'use https, or approve those requests in a terminal or in Telegram');
+        if (ownerKeyConfigured() && linkCanApprove(env) && u.protocol !== 'https:' && !local) warn('decision links', `with an owner key the confirmation page accepts the passphrase only when LEEWAY_DECISION_BASE_URL is https, or a loopback address opened on this machine: ${showUrl(u)} is neither, so approving from a link is refused (even through a reverse proxy on this host)`, 'use an https LEEWAY_DECISION_BASE_URL, or approve those requests in a terminal or in Telegram');
       }
       if (st) {
         // who can read the secret: whoever can read it can mint links (without an owner key: approve)
@@ -309,8 +311,12 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       const info = signer.describe();
       const ids = Object.entries(info).filter(([k]) => k !== 'signer').map(([k, v]) => `${k} ${Array.isArray(v) ? v.join('|') : v}`).join(' · ');
       const chain = signer.chains?.[0] ?? execution.chains[0] ?? 'base-sepolia';
-      try { ok('signer', `${signer.name} · account ${await within(signer.getAddress(chain), 8000)} · ${ids}`); }
-      catch (e) { warn('signer', `${signer.name} · ${ids} · account unresolved (${e.message})`, 'check the provider credentials and that its API is reachable'); }
+      // --health never contacts the provider (a health check must not depend on, or leak to, a remote API)
+      if (health) ok('signer', `${signer.name} · ${ids} (account not resolved: --health)`);
+      else {
+        try { ok('signer', `${signer.name} · account ${await within(signer.getAddress(chain), 8000)} · ${ids}`); }
+        catch (e) { warn('signer', `${signer.name} · ${ids} · account unresolved (${e.message})`, 'check the provider credentials and that its API is reachable'); }
+      }
       if (signer.chains && !signer.chains.every((c) => execution.chains.includes(c))) warn('signer chain', `${signer.chains.join(', ')} is not in LEEWAY_EXECUTION_CHAINS (${execution.chains.join(', ') || 'none'})`, `add ${signer.chains.join(',')} to LEEWAY_EXECUTION_CHAINS, or nothing can be signed`);
       if (signer.capabilities.proposes) ok('safe proposals', `${signer.open().length} open (proposed, not spent until executed)`);
     }
@@ -384,9 +390,12 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   for (const x of typeof ledger.sessionEndMismatches === 'function' ? ledger.sessionEndMismatches() : []) bad('sessions', `session ${x.id}: ${x.problem}`, 'restore sessions.json and the ledger from a backup; a running server keeps every session it saw ended');
   // spend radar: alerts to the owner, never blocks unless LEEWAY_RADAR_PAUSE_ON lists a rule
   const rc = radarConfig;
-  const rch = [tg && chat && 'telegram', hook && 'webhook'].filter(Boolean);
+  // the channels radar really sends to (notify.js notifyOwner): Telegram, Slack, Discord, email and the webhook, minus a URL
+  // channel the sender refuses (plain http, a private address)
+  const rch = ownerChannels();
+  const refused = refusedChannels();
   if (!rc.enabled) warn('spend radar', 'off (LEEWAY_RADAR=off): no anomaly alerts', 'unset LEEWAY_RADAR to get alerts when the agent does something unusual');
-  else if (!rch.length) warn('spend radar', 'on, but no channel: alerts are only visible in `leeway-mcp radar`, radar_alerts and /dashboard/radar', 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID (or LEEWAY_APPROVAL_WEBHOOK) to be pinged');
+  else if (!rch.length) warn('spend radar', `on, but no channel: alerts are only visible in \`leeway-mcp radar\`, radar_alerts and /dashboard/radar${refused.length ? ` (refused: ${refused.join('; ')})` : ''}`, 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID, Slack, Discord, email or an https LEEWAY_APPROVAL_WEBHOOK to be pinged');
   else ok('spend radar', `alerts to ${rch.join(' + ')} · max ${rc.maxAlertsPerHour}/h${rc.digestHour != null ? ` · digest ${String(rc.digestHour).padStart(2, '0')}:00 UTC` : ''} · ${rc.pauseOn.length ? `pause on ${rc.pauseOn.length === RADAR_RULES.length ? 'all rules' : rc.pauseOn.join(', ')} (${rc.pauseMin} min)` : 'alerts only, never blocks'}`);
   const pz = typeof ledger.radarPause === 'function' ? ledger.radarPause() : null;
   if (pz) warn('radar pause', `every action needs your approval until ${pz.until.slice(0, 16).replace('T', ' ')} UTC (rule ${pz.rules.join(', ')}, evidence seq ${pz.seqs.join(', ')})`, 'run `leeway-mcp radar` to see why; it ends on its own');
@@ -540,6 +549,8 @@ async function dashboardData(version) {
     // x402 budget sessions: active ones plus those that ended, expired or ran out in the last 24 h
     // multi-agent mode: per-agent spend today and over 7 days, and each agent's last actions
     agents: agentsEnabled() ? agentRows() : null,
+    // intent mandates: active ones and those that ended in the last 24 h (what an owner pre-approved, and what is left)
+    mandates: (() => { try { const t = Date.now(); return listIntents({ now: t }).filter((i) => i.status === 'active' || t - Date.parse(i.ended_at ?? i.valid_until ?? i.expires_at ?? 0) < 864e5).slice(0, 20).map((i) => ({ id: i.id, status: i.status, spent_usd: i.spent_usd ?? 0, remaining_usd: i.remaining_usd ?? null, max_usd: i.scope?.maxTotalUsd ?? i.scope?.max_total_usd ?? null, valid_until: i.valid_until ?? i.expires_at ?? null, agent: i.scope?.agent ?? null })); } catch { return null; } })(),
     sessions: typeof ledger.listSessions === 'function' ? ledger.listSessions().map(({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt, template, createdVia }) => ({ id, status, merchants, maxUsdTotal, maxUsdPerPayment, maxPayments, spentUsd, remainingUsd, payments, paymentsLeft, expiresAt, endedAt: endedAt ?? null, template: template ?? null, createdVia })) : null,
     ...(olOn(process.env) && { onchain: await within(olSummary(process.env), 15000).catch((e) => ({ state: 'error', ok: false, lines: [], warnings: [e.message] })) }),
   };
@@ -671,6 +682,7 @@ out+=card('Counterparties · today',d.counterparties.length?d.counterparties.map
 if(d.grants){out+=card('Spend grants',d.grants.length?d.grants.map(function(g){var max=g.maxUsdTotal!=null?g.maxUsdTotal:(g.maxUsd!=null?g.maxUsd:g.limitUsd);var ex=g.expiresAt||g.expires_at;return meter(short(g.counterparty||g.scope||g.id),g.spentUsd!=null?g.spentUsd:(g.usedUsd||0),max,usd)+'<div class="empty">'+esc(g.id||'')+(ex?' · expires '+esc(ago(ex)):'')+'</div>'}).join(''):'<div class="empty">no active grants</div>')}
 if(d.sessions){out+=card('Budget sessions · x402',d.sessions.length?d.sessions.map(function(x){var left=x.status==='active'?(x.paymentsLeft!=null?' · '+x.paymentsLeft+' payments left':' · '+x.payments+' payments')+' · expires '+esc(ago(x.expiresAt)):' · '+esc(x.status);return meter((x.merchants||[]).join(', '),x.spentUsd,x.maxUsdTotal,usd)+'<div class="empty">'+esc(x.id)+' · max '+esc(usd(x.maxUsdPerPayment))+'/payment · '+esc(usd(x.remainingUsd))+' left'+left+'</div>'}).join(''):'<div class="empty">no budget sessions</div>')}
 if(d.agents){out+=card('Agents · today and last 7 days',agents(d.agents,T.limitUsd),'wide')}
+if(d.mandates){out+=card('Intent mandates',d.mandates.length?d.mandates.map(function(m){return meter(esc(m.id)+(m.agent?' · '+esc(m.agent):'')+' · '+esc(m.status)+(m.valid_until?' · until '+esc(ago(m.valid_until)):''),m.spent_usd||0,m.max_usd,usd)}).join(''):'<div class="empty">no intent mandates</div>')}
 out+=card('Pending approvals',approvals(d.approvals.pending,true),'wide');
 out+=card('Recent approvals',approvals(d.approvals.recent,false),'wide');
 document.getElementById('app').innerHTML=out}
@@ -729,7 +741,7 @@ out+=card('Top merchants',rows(d.topMerchants,function(x){return x.counterparty}
 out+=card('By chain',rows(d.byChain,function(x){return x.key},function(x){return x.spentUsd},usd));
 out+=card('By tool',rows(d.byTool,function(x){return x.key},function(x){return x.spentUsd},usd));
 out+=card('By asset',rows(d.byAsset,function(x){return x.key},function(x){return x.spentUsd},usd));
-out+=card('Alerts · last 7 days'+(d.radar&&d.radar.channels.length?' · to '+d.radar.channels.join(' + '):' · no channel configured'),alerts(d.alerts),'wide');
+out+=card('Alerts · last 7 days'+(d.radar&&!d.radar.enabled?' · radar off (LEEWAY_RADAR=off)':d.radar&&d.radar.channels.length?' · to '+d.radar.channels.join(' + '):' · no channel: alerts show here only'),alerts(d.alerts),'wide');
 document.getElementById('app').innerHTML=out}
 var live=document.getElementById('live'),err=document.getElementById('err');
 function status(ok,text){live.innerHTML='<span class="dot'+(ok?'':' off')+'"></span>'+esc(text)}

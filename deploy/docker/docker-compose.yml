@@ -67,7 +67,9 @@ services:
 
   # Leeway Firewall (profile "firewall"): the policy in front of a wallet or agent framework that speaks JSON-RPC.
   # Same image, volume and ledger as `leeway`. Binding 0.0.0.0 inside the container needs client tokens
-  # (LEEWAY_PROXY_CLIENT_TOKENS or LEEWAY_PROXY_TOKEN in leeway.env), and LEEWAY_PROXY_UPSTREAM names the RPC.
+  # (LEEWAY_PROXY_CLIENT_TOKENS or LEEWAY_PROXY_TOKEN in firewall.env), and LEEWAY_PROXY_UPSTREAM names the RPC.
+  # It reads its own minimal firewall.env (firewall.env.example): the limits, the proxy settings and the approval
+  # channel, never the admin, agent or signer secrets of leeway.env. Keep its limits the same as leeway.env.
   # The agent reaches it at http://firewall:8545 on agent-net; this host at 127.0.0.1:8545.
   firewall:
     image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-0.7.5}
@@ -75,7 +77,7 @@ services:
     <<: [*hardening, *limits]
     command: ["proxy"]
     env_file:
-      - path: ./leeway.env
+      - path: ./firewall.env      # limits, proxy settings and approval channel only; chmod 600
         required: true
     environment:
       LEEWAY_PROXY_HOST: 0.0.0.0

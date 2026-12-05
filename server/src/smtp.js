@@ -65,6 +65,10 @@ export async function sendMail({ host, port, security = 'starttls', user, pass, 
     if (security === 'starttls') {
       if (!/^250[ -]STARTTLS\b/im.test(ehlo.text)) throw new Error('SMTP server does not offer STARTTLS (LEEWAY_SMTP_SECURITY=starttls)');
       await cmd('STARTTLS', [220]);
+      // anything the server sent after its 220 arrived before TLS: an on-path attacker can append fake replies there
+      // (STARTTLS response injection). Abort rather than read them as replies inside TLS.
+      if (buf.length) throw new Error('SMTP server sent data after the STARTTLS reply, before TLS: refused (possible response injection)');
+      buf = '';
       sock.removeListener('data', onData); sock.removeListener('error', onErr);
       sock = tls.connect({ socket: sock, servername: net.isIP(host) ? undefined : host, ...tlsOptions });
       await new Promise((ok, bad) => { sock.once('secureConnect', ok); sock.once('error', bad); });

@@ -53,7 +53,7 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  *   `agent` (agents.js): the agent this server answers for; every tool then works for that agent only.
  */
 export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools } = {}) {
-  const server = new McpServer({ name: 'leeway-mcp', version: '0.9.0' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '0.9.1' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
   const ctx = contextFor(agent);
@@ -219,7 +219,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
       chain: z.enum(data.CHAIN_NAMES).optional(),
       counterparty: z.string().max(300).optional().describe('Merchant host, recipient 0x address, or "kyberswap" for swaps (the default for action swap)'),
       url: z.string().url().optional().describe('x402 only: the paid URL (decides the merchant host)'),
-      asset: z.array(z.string().min(1).max(64)).max(16).optional().describe('Assets the action moves: symbols (USDC, ETH), "native" or token addresses'),
+      asset: z.union([z.string().min(1).max(64), z.array(z.string().min(1).max(64)).max(16)]).optional().describe('Assets the action moves: symbols (USDC, ETH), "native" or token addresses (one string or a list)'),
       contract: Address.optional().describe('Contract called (contract_call, revoke)'),
       method: z.string().max(200).optional().describe('4-byte selector (0xa9059cbb) or function signature (transfer(address,uint256))'),
       slippage_bps: z.number().int().min(0).max(10000).optional().describe('Swap slippage in basis points'),
@@ -232,7 +232,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     let who = counterparty ?? (action === 'swap' ? 'kyberswap' : '');
     if (url) { if (action !== 'x402') throw new Error('url is for action x402 only'); who = normCounterparty(new URL(url).host); }
     const addr = /^0x[0-9a-fA-F]{40}$/.test(String(who));
-    const act = { type: action, chain, assets: asset, contract, method: sel, slippageBps: slippage_bps };
+    const act = { type: action, chain, assets: typeof asset === 'string' ? [asset] : asset, contract, method: sel, slippageBps: slippage_bps };
     const args = { valueUsd: value_usd, ...(addr ? { recipient: who } : { merchant: who }), parties, action: act, ...(action === 'x402' && { x402: true }), trace: true };
     const full = ctx.evaluate(args);
     const env = ctx.evaluate({ ...args, policyDoc: null });

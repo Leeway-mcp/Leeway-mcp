@@ -347,9 +347,14 @@ export function matchRule(rule, input, { unknownMatches = false, failClosed = fa
   const w = rule.when;
   const unknown = (v) => v == null || (Array.isArray(v) && !v.length);
   const type = ACTIONS.includes(input.type) ? input.type : null;
+  const unknownFields = []; // fields the rule tests that the input does not know, matched only to fail closed
   const cond = (name, value, test) => {
     if (!w[name]) return true;
-    if (unknown(value)) return unknownMatches || (failClosed && (!type || !APPLIES[name] || APPLIES[name].includes(type)));
+    if (unknown(value)) {
+      const hit = unknownMatches || (failClosed && (!type || !APPLIES[name] || APPLIES[name].includes(type)));
+      if (hit && !unknownMatches) unknownFields.push(name);
+      return hit;
+    }
     return test(value);
   };
   const who = [input.counterparty, ...(input.parties ?? [])].filter(Boolean);
@@ -366,7 +371,7 @@ export function matchRule(rule, input, { unknownMatches = false, failClosed = fa
     ['days', () => cond('days', input.at, (t) => w.days.includes(dayName(t)))],
   ];
   for (const [name, test] of checks) if (!test()) return { matched: false, failed: name };
-  return { matched: true, failed: null };
+  return { matched: true, failed: null, ...(unknownFields.length && { unknown: unknownFields }) };
 }
 
 // $2, $1.20, $0.005: cents always shown, sub-cent x402 prices not rounded away
@@ -409,13 +414,14 @@ export function applyRules(doc, input, { base = 'allow', history = [], failClose
     decision = stricter(decision, effect);
     matched.push({ rule: rule.name, effect, reasons: why });
     reasons.push(...why);
-    trace.push({ rule: rule.name, matched: true, effect, ...(budget && { budget }) });
+    // a match that rests on fields the action did not state is labelled: "matched: <field> unknown (fail closed)"
+    trace.push({ rule: rule.name, matched: true, effect, ...(m.unknown && { fail_closed: m.unknown, note: `matched: ${m.unknown.join(', ')} unknown (fail closed)` }), ...(budget && { budget }) });
   }
   return { decision, matched, trace, reasons };
 }
 
 /* ---------------- ledger history ---------------- */
-/** Action context of a ledger spend entry: its recorded action, or what its memo says (entries before 0.7.5). */
+/** Action context of a ledger spend entry: its recorded action, or what its memo says (entries before 0.9). */
 export function entryContext(e) {
   const a = e.action && typeof e.action === 'object' ? normAction(e.action) : {};
   const memo = String(e.memo ?? '');

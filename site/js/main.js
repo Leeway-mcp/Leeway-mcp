@@ -108,7 +108,7 @@ fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${COINS.map((c) => c.id
   .catch(() => {});
 
 /* ---------- tools catalog ---------- */
-// Exactly the 26 tools registered in server/src/tools.js (v0.7.5). Nothing listed here is hypothetical.
+// Exactly the 34 tools registered in server/src/tools.js (v0.9.1; the default `full` profile, on-chain limits off). Nothing listed here is hypothetical.
 const TOOLS = {
   market: [
     ['get_price', 'USD price, 24h change, market cap and volume for one or more tokens.', 'read'],
@@ -123,12 +123,17 @@ const TOOLS = {
     ['approval_status', 'Pending, approved, denied or expired: the owner decides, never the agent.', 'read'],
     ['list_approvals', 'Recent approval requests and their outcome.', 'read'],
     ['list_grants', 'Owner-created spend grants with spent and remaining USD. The agent cannot create one.', 'read'],
+    ['propose_intent', 'Ask the owner to approve one scoped intent (action, chain, assets, recipients, budget, validity) as a mandate. Signs and approves nothing.', 'request'],
+    ['list_intents', 'Intent mandates: active, pending and ended, with the exact scope, spent and remaining USD and transactions left.', 'read'],
+    ['intent_status', 'One intent request or mandate: pending, active, used up, expired or ended, with its exact scope.', 'read'],
   ],
   risk: [
     ['scan_token', 'Honeypot, mint, hidden owner, taxes, blacklist, proxy, holders and LP lock: a 0–100 risk score.', 'read'],
     ['check_address', 'Phishing, drainer and sanctions reputation of any address.', 'read'],
     ['simulate_tx', 'Dry-run any transaction on live state: assets in/out, approvals, reverts, gas, verdict.', 'read'],
     ['policy_check', 'Ask the policy engine: allow, needs approval or deny, with reasons.', 'read'],
+    ['policy_explain', 'Dry-run an action through the limits and the policy file: the decision, the decision without the file, and the rule trace.', 'read'],
+    ['verified_statement', "Preview: the owner-signed Leeway Verified statement of this agent's spending policy, to show a merchant or auditor. Only the owner issues one.", 'read'],
   ],
   trade: [
     ['swap_quote', 'Best DEX route with price impact, gas share, token risk and policy checks built in.', 'read'],
@@ -141,6 +146,9 @@ const TOOLS = {
     ['spending_report', "Today's spend, remaining budget, per-counterparty totals and up to 30 days of history.", 'read'],
     ['list_sessions', 'Owner-started x402 budget sessions: budget used and left, payments, merchants, expiry. The agent cannot start one.', 'read'],
     ['verify_ledger', 'Recompute the hash-chained spend ledger and report the first edited entry.', 'read'],
+    ['my_budget', "What this agent may still spend: its own limits plus the shared treasury budget it counts against (multi-agent mode).", 'read'],
+    ['spend_report', 'Spend radar analytics from the verified ledger, by day, merchant, chain, tool, asset or hour. Computes nothing from a broken ledger.', 'read'],
+    ['radar_alerts', 'Spend radar alerts with their rule, threshold and ledger evidence, and any radar pause in force.', 'read'],
   ],
   equity: [
     ['get_equity_quote', 'US stock reference price next to verified tokenized versions (xStocks, Ondo).', 'read'],
@@ -151,7 +159,7 @@ const TOOLS = {
 };
 function renderTools(cat) {
   $('#toolList').innerHTML = TOOLS[cat].map(([n, d, t], i) =>
-    `<div class="tool-item" style="animation-delay:${i * 0.05}s"><div class="tool-item__head"><code>${n}()</code><em class="live">● live</em></div><p>${d}</p><small class="${t === 'write' ? 'w' : ''}">${t === 'write' ? 'write · policy-guarded' : 'read-only'}</small></div>`).join('');
+    `<div class="tool-item" style="animation-delay:${i * 0.05}s"><div class="tool-item__head"><code>${n}()</code><em class="live">● live</em></div><p>${d}</p><small class="${t === 'write' ? 'w' : ''}">${t === 'write' ? 'write · policy-guarded' : t === 'request' ? 'request · the owner approves' : 'read-only'}</small></div>`).join('');
 }
 renderTools('market');
 $$('.tool').forEach((b) => b.addEventListener('click', () => {

@@ -56,6 +56,11 @@ function details(p) {
   add('Velocity', `${L.velocity.max_tx_per_hour} transactions / hour, ${L.velocity.max_micro_per_hour} micro-payments / hour; beyond that a human decides`);
   add('Human approval', A.mode === 'above-micro-allowance' ? `every spend above ${usd(A.required_above_usd)} (micro-allowance)` : `above ${usd(A.required_above_usd)} per transaction`);
   add('Approval channels', `${A.channels.join(', ')}${A.owner_signature_required ? ' · approvals must carry the owner signature' : ''}`);
+  if (A.team) {
+    const t = A.team;
+    add('Team approvals', `quorum ${t.quorum.join(', ')} · ${t.approvers_active} active approver(s) · a deny ${t.deny_veto ? 'by one approver denies the request' : 'is one vote'} · Telegram votes ${t.telegram_votes ? 'count' : 'do not count'}${t.via_key_rules.length ? ` (key-signed votes only under ${t.via_key_rules.join(', ')})` : ''} · decision links can only deny · no owner signature is required`);
+  }
+  if (p.subject.shared_wallet) add('Wallet', 'shared with the other agents of this server: a wallet binding cannot tell this agent\'s payments from another agent\'s');
   const pa = A.pre_approvals;
   if (pa) add('Owner pre-approvals at issue', `${pa.grants?.active ?? 0} grants (${usd(pa.grants?.remaining_usd ?? 0)} left), ${pa.sessions?.active ?? 0} x402 sessions (${usd(pa.sessions?.remaining_usd ?? 0)} left), ${pa.mandates?.active ?? 0} intent mandates (${usd(pa.mandates?.remaining_usd ?? 0)} left)`);
   if (p.lists) add('Lists', `${p.lists.allowlist_count} allowed, ${p.lists.denylist_count} denied, ${p.lists.counterparty_budgets_count} counterparty budgets${p.lists.allowlist ? `: ${p.lists.allowlist.join(', ') || 'no allowlist'}` : ''}`);
@@ -82,7 +87,8 @@ function render(r) {
     r.summary ? el('p', { class: 'vf-summary' }, r.summary) : null,
     el('h2', {}, 'Checks'),
     el('ul', { class: 'vf-checks' }, ...r.checks.map((c) => el('li', {}, el('span', { class: `vf-s-${c.status}`, 'aria-label': c.status }, MARK[c.status] ?? '?'), el('span', { class: 'vf-id' }, c.id), el('span', { class: 'vf-detail' }, c.detail)))),
-    r.payload && !r.checks.some((c) => c.id === 'format' && c.status === 'fail') ? el('div', {}, el('h2', {}, 'What the owner signed'), details(r.payload)) : null,
+    // the payload of a statement whose signature does not verify is shown only as claims nobody signed
+    r.payload && !r.checks.some((c) => c.id === 'format' && c.status === 'fail') ? el('div', {}, el('h2', {}, r.signed ? 'What the owner signed' : 'Claimed, NOT verified: the signature does not verify, nobody signed these values'), details(r.payload)) : null,
   );
   box.append(card);
   box.hidden = false;
@@ -102,6 +108,6 @@ $('go').addEventListener('click', async () => {
   try {
     const r = await verifyStatement(env, { ...adapters, pinnedKey: $('pin').value.trim() || undefined, wallet: $('wallet').value.trim() || undefined, ledger, rpc });
     render(r);
-    status(r.ok ? '' : 'This statement does not verify: see the checks above.', !r.ok);
+    status(r.ok ? '' : 'This statement does not verify: see the checks in the result below.', !r.ok);
   } catch (e) { status(`Could not verify: ${e.message}`, true); }
 });

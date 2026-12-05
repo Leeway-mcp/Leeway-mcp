@@ -1,12 +1,12 @@
 # Leeway engineering roadmap
 
-Leeway is an **independent guardrail layer for AI agents that spend money**. Every spend is simulated first, checked against limits that live in code, approved by a human where the policy says so, and written to a ledger anyone can verify. It sits on top of a wallet instead of replacing it: today it signs with its own agent key, and the plan is to let it guard spends signed by the wallet you already use, first through Coinbase Spend Permissions (0.8), then through Leeway Firewall in front of any wallet (0.9).
+Leeway is an **independent guardrail layer for AI agents that spend money**. Every spend is simulated first, checked against limits that live in code, approved by a human where the policy says so, and written to a ledger anyone can verify. It sits on top of a wallet instead of replacing it: it signs with its own agent key, and since 0.9 it also guards spends signed by the wallet you already use, through Leeway Firewall in front of any wallet and, as a preview, through pluggable signers (Privy, Turnkey, Safe). On-chain limits through Coinbase Spend Permissions (0.8) are in the package as an opt-in.
 
 Two products share one engine: **Leeway MCP** (the MCP server) and **Leeway Guard** (a browser extension that shows what a transaction or signature really does). The direction does not change: the agent gets more autonomy only when the owner gets more control and better proof.
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-Last updated 2026-12-04. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 0.7.5.
+Last updated 2026-12-05. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 0.9.1.
 
 The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-doing) with the token are at the end.
 
@@ -14,7 +14,7 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 
 | Area | State |
 |---|---|
-| Leeway MCP | 0.7.5 live on npm (`npx -y leeway-mcp`): a security release with budget sessions for x402, tool profiles, the `leeway-mcp init` setup wizard and a tighten-only config file. 0.8 is next |
+| Leeway MCP | 0.9.1 live on npm (`npx -y leeway-mcp`): Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`, 34 tools; previews of pluggable signers, team approvals and Leeway Verified; 0.8 on-chain limits as an opt-in, end-to-end run pending. 1.0 is next |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
 | Leeway Guard | 0.3.2 in the code, rolling out to the Chrome and Firefox stores; the stores serve older versions until the update is approved |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot. No external audit yet |
@@ -95,6 +95,19 @@ Upgrade recommended for everyone; details in the security advisory. Thanks to @a
 | Carries 0.7.3 | Robinhood stock tokens under Parity Guard and one-click installs, published together with the security fixes | ✅ |
 | npm publish | `leeway-mcp@0.7.4` published on npm | ✅ |
 
+### 0.7.5 · Security release, budget sessions, tool profiles, setup wizard ✅ (on npm)
+
+Faster to set up, cheaper to run for small payments, and harder to misuse. Security release: upgrade recommended for everyone, especially if you allowlist a Safe or smart account; details in the security advisory. Thanks to our internal red team and a hands-on review of the release candidate.
+
+| Area | What | Status |
+|---|---|---|
+| Security hardening | Further hardening of contract calls through allowlisted Safes and smart accounts, approvals and settings; details in the advisory. Reports go through [SECURITY.md](../SECURITY.md), never public issues | ✅ |
+| Budget sessions for x402 | The owner sets a total budget, a cap per payment, which merchant hosts it covers, when it ends and optionally a maximum number of payments; covered `x402_pay` calls pass without a prompt, anything outside it still asks. CLI `leeway-mcp session start`, built-in templates, an "Approve + start a session" button in Telegram, and the read-only `list_sessions` tool (26 tools) | ✅ |
+| Tool profiles | `LEEWAY_PROFILE=readonly` (17 tools, nothing can sign), `payments` (22) or `full` (26, the default); a hidden tool is never registered | ✅ |
+| `leeway-mcp init` wizard | A terminal wizard that writes the client config and your limits, testnet first, instead of hand-written env vars | ✅ |
+| Config file, tighten-only | `~/.leeway-mcp/config.env` is treated as untrusted: it can lower limits and turn protections on, never loosen them | ✅ |
+| npm publish | `leeway-mcp@0.7.5` published on npm | ✅ |
+
 ### Leeway Guard 0.3.2 ✅ in code · rolling out to the stores
 
 Look-alike check on Permit / Permit2 spenders and typed-data recipients; EIP-5792 `wallet_sendCalls` batches decoded, simulated and judged call by call; NFT `setApprovalForAll` verdicts with the collection name. Offline unit tests run in CI.
@@ -122,18 +135,36 @@ $LEEWAY is live on Pons (Robinhood Chain, chain ID 4663, contract `0x5be29ba60b0
 
 ## Now 🔨
 
-### 0.7.5 · Security release, budget sessions, tool profiles, setup wizard ✅ (on npm, current release)
+### 0.9 · Leeway Firewall: guard the wallet you already have ✅ (on npm, current release: 0.9.1)
 
-Faster to set up, cheaper to run for small payments, and harder to misuse. Security release: upgrade recommended for everyone, especially if you allowlist a Safe or smart account; details in the security advisory. Thanks to our internal red team and a hands-on review of the release candidate.
+Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same checks in front of the wallet you already use, so you do not have to move funds to get limits, approvals and a ledger. 0.9.1 fixes every known issue listed in 0.9.0, plus hardening from further red-team and hands-on review rounds: upgrade recommended for everyone on 0.9.0. Release notes: [v0.9.0](releases/v0.9.0.md) · [v0.9.1](releases/v0.9.1.md).
 
 | Area | What | Status |
 |---|---|---|
-| Security hardening | Further hardening of contract calls through allowlisted Safes and smart accounts, approvals and settings; details in the advisory. Reports go through [SECURITY.md](../SECURITY.md), never public issues | ✅ |
-| Budget sessions for x402 | The owner sets a total budget, a cap per payment, which merchant hosts it covers, when it ends and optionally a maximum number of payments; covered `x402_pay` calls pass without a prompt, anything outside it still asks. CLI `leeway-mcp session start`, built-in templates, an "Approve + start a session" button in Telegram, and the read-only `list_sessions` tool (26 tools) | ✅ |
-| Tool profiles | `LEEWAY_PROFILE=readonly` (17 tools, nothing can sign), `payments` (22) or `full` (26, the default); a hidden tool is never registered | ✅ |
-| `leeway-mcp init` wizard | A terminal wizard that writes the client config and your limits, testnet first, instead of hand-written env vars | ✅ |
-| Config file, tighten-only | `~/.leeway-mcp/config.env` is treated as untrusted: it can lower limits and turn protections on, never loosen them | ✅ |
-| npm publish | `leeway-mcp@0.7.5` is `latest` on npm | ✅ |
+| Leeway Firewall | `leeway-mcp proxy`: a local JSON-RPC proxy in front of any wallet; transactions and signature requests pass simulation, policy, approval and the ledger before they reach the signer. The proxy holds no key ([FIREWALL.md](FIREWALL.md)) | ✅ |
+| Intent mandates | The agent proposes one scoped intent with `propose_intent`; the owner approves it once; anything outside it needs a human ([INTENTS.md](INTENTS.md)) | ✅ |
+| Policy as code with replay | A reviewable `leeway.policy.json` that can only restrict, with `policy check`, `policy test` and `policy replay` against the real ledger; example policies ship in the package ([POLICY.md](POLICY.md)) | ✅ |
+| Multi-agent budgets | Several agents, each with its own token, tools and budget inside one shared budget, each tagged in the ledger ([MULTI_AGENT.md](MULTI_AGENT.md)) | ✅ |
+| Spend radar | Deterministic alerts when spending looks unusual, a daily digest, an optional tighten-only pause. Computed locally, no telemetry ([RADAR.md](RADAR.md)) | ✅ |
+| Slack, Discord, email | Approval requests with the same content as the Telegram card and single-use decision links; with an owner key, approving still needs the owner's passphrase ([APPROVAL_CHANNELS.md](APPROVAL_CHANNELS.md)) | ✅ |
+| x402 v2 | The `upto` scheme, always charged at its maximum, and Circle USDC on more networks | ✅ |
+| Process isolation | Docker and systemd setups that run the server as a separate user (threat model L2). The Docker image is not published yet: build it from the repository ([ISOLATION.md](ISOLATION.md)) | ✅ setups · 🔨 image |
+| Pluggable signers | Privy, Turnkey, Safe AllowanceModule and Safe proposals behind Leeway's gate. Off by default, not yet live-tested against the providers ([SIGNERS.md](SIGNERS.md)) | 🔨 preview |
+| Team approvals | M of N approvers with signed votes, recorded in the ledger: the first piece of the 1.0 team version ([TEAM_APPROVALS.md](TEAM_APPROVALS.md)) | 🔨 preview |
+| Leeway Verified | An owner-signed statement of the agent's spending policy, with an open spec and verifier; a draft format, not a certification ([VERIFIED.md](VERIFIED.md)) | 🔨 preview |
+| npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` (`latest`) | ✅ |
+
+### 0.8 · On-chain limits via Coinbase Spend Permissions: opt-in, end-to-end run pending 🔨
+
+By default the server enforces its limits on itself ([threat model](THREAT_MODEL.md), limitation L1). 0.8 moves the most important limit, "at most X per period", onto the chain, so it holds even if the server or the agent key is compromised. The code shipped inside 0.9.0, behind `LEEWAY_ONCHAIN_LIMITS` and off by default; it is not called released on its own until the end-to-end run below is done ([ONCHAIN_LIMITS.md](ONCHAIN_LIMITS.md)).
+
+| Area | What | Status |
+|---|---|---|
+| Spend Permissions | Built on Coinbase Spend Permissions (`SpendPermissionManager`), an audited contract deployed on Base and Base Sepolia. Leeway does not write its own session-key module | ✅ in the package, opt-in |
+| Owner signs once | The owner's wallet signs one readable EIP-712 permission: token, allowance, period, start, end. The agent key is only the spender | ✅ in the package, opt-in |
+| Enforced by the contract | The contract refuses anything above the allowance in a period, outside the time window, or after the owner revokes. All off-chain policy keeps running on top | ✅ in the package, opt-in |
+| Safe rollout | Behind a flag, off by default. With the flag on and no valid permission, spends are refused, never routed around it | ✅ |
+| End-to-end test | A full run on a test network, from the owner's signature to a refused over-limit spend ([E2E-0.8.md](E2E-0.8.md)) | 🧭 pending |
 
 ### Distribution: be where agents and developers already look 🔨
 
@@ -141,7 +172,7 @@ Most people find MCP servers through a registry, a directory or a one-click butt
 
 | Area | What | Status |
 |---|---|---|
-| npm release | 0.7.5 is on npm (needed before any registry listing: the registry checks the npm package) | ✅ |
+| npm release | 0.9.1 is on npm (needed before any registry listing: the registry checks the npm package) | ✅ |
 | Official MCP Registry | Publish `server/server.json` under a clear title, so Leeway is not confused with unrelated servers that use the same word. Other directories and clients read from this registry. Owner steps: [docs/REGISTRY.md](REGISTRY.md) | 🔨 manifest ready |
 | Directories | Glama, PulseMCP, mcp.so, Smithery (now a directory only), and a pull request to awesome-mcp-servers | 🧭 |
 | Claude plugin | A Claude Code plugin that installs the MCP server together with a short "check before you pay" skill, since the Claude directory takes local servers through plugins | 🧭 |
@@ -154,8 +185,8 @@ The owner should approve from the app they already have open, with the same simu
 | Area | What | Status |
 |---|---|---|
 | Telegram | Approval card with simulation summary and buttons | ✅ |
-| Slack, Discord, email | Same content as the Telegram card, plus one-time signed decision links; with an owner key, approving still needs the owner's passphrase | 🔨 in review |
-| Process isolation | Docker and systemd setups that run the server as a separate user, so a coding agent with a shell cannot touch its files (threat model L2) | 🔨 in review |
+| Slack, Discord, email | Same content as the Telegram card, plus one-time signed decision links; with an owner key, approving still needs the owner's passphrase | ✅ (0.9) |
+| Process isolation | Docker and systemd setups that run the server as a separate user, so a coding agent with a shell cannot touch its files (threat model L2) | ✅ setups (0.9) · 🔨 image not published |
 
 ### Measurement 🔨
 
@@ -177,17 +208,14 @@ Token work (burns, Break Leeway, the treasury) has its own section: [$LEEWAY tok
 
 ## Next 🧭
 
-### 0.8 · On-chain limits via Coinbase Spend Permissions 🔨 in review · next release
+### 1.0 · Works everywhere, provable, for teams 🧭
 
-Today the server enforces its limits on itself ([threat model](THREAT_MODEL.md), limitation L1). 0.8 moves the most important limit, "at most X per period", onto the chain, so it holds even if the server or the agent key is compromised. It is also the first **pluggable signer**: the owner's own Coinbase wallet holds the funds, and Leeway only spends inside what that wallet allowed.
-
-| Area | What | Status |
-|---|---|---|
-| Spend Permissions | Built on Coinbase Spend Permissions (`SpendPermissionManager`), an audited contract deployed on Base and Base Sepolia. Leeway does not write its own session-key module | 🔨 in review |
-| Owner signs once | The owner's wallet signs one readable EIP-712 permission: token, allowance, period, start, end. The agent key is only the spender | 🔨 in review |
-| Enforced by the contract | The contract refuses anything above the allowance in a period, outside the time window, or after the owner revokes. All off-chain policy (per-tx limit, velocity, counterparty budgets, approvals, ledger) keeps running on top | 🔨 in review |
-| Safe rollout | Behind a flag, off by default. With the flag on and no valid permission, spends are refused, never routed around it | 🔨 in review |
-| End-to-end test | A full run on a test network, from the owner's signature to a refused over-limit spend, before it ships | 🧭 before release |
+| Area | What |
+|---|---|
+| Adapters | Leeway's checks inside the frameworks agents are built with: Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit |
+| Leeway Verified | Out of preview: attestations of which policy guarded a payment, under an open spec with a free verifier anyone can run. Not a certification |
+| Team version | Out of preview: one policy for several agents and several owners, self-hosted first (multi-agent budgets shipped in 0.9; team approvals are a preview in 0.9) |
+| Pluggable signers | Out of preview once tested live against Privy, Turnkey and Safe |
 
 ### More payment protocols 🧭
 
@@ -217,37 +245,16 @@ The stock-token support was built in 0.7.3 and is on npm since 0.7.4. We present
 | Output | The report published in the repository; findings and fixes listed in the changelog |
 | Bug bounty | Break Leeway, paid in $LEEWAY, is next on the [token track](#leeway-token-track); rules and scope are on [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html), amounts are announced at launch. Until then, rewards stay discretionary as described in [SECURITY.md](../SECURITY.md) |
 
-### 0.9 · Leeway Firewall: guard the wallet you already have 🧭
-
-Today Leeway guards the spends of its own agent wallet. 0.9 puts the same checks in front of the wallet you already use, so you do not have to move funds to get limits, approvals and a ledger.
-
-| Area | What |
-|---|---|
-| Leeway Firewall | A JSON-RPC proxy in front of any wallet: transactions and signature requests pass simulation, policy, approval and the ledger before they reach the signer |
-| Intent mandates | The owner states an intent ("buy X, up to $Y, from these merchants, until Z"); anything outside it needs a human |
-| Policy as code with replay | The policy as a versioned file; replay past ledger entries against a new policy before rolling it out ("what would this change have blocked?") |
-| Multi-agent budgets | Several agents, each with its own budget inside one shared budget, each tagged in the ledger |
-| Spend radar | Alerts in your approval channel when spending looks unusual: a new merchant, an unusual size or rate. Computed locally, no telemetry |
-| x402 v2 | The `upto` scheme (pay up to a maximum, counted at that maximum against your limits) and more networks priced in USD |
-
-### 1.0 · Works everywhere, provable, for teams 🧭
-
-| Area | What |
-|---|---|
-| Adapters | Leeway's checks inside the frameworks agents are built with: Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit |
-| Leeway Verified | Attestations of which policy guarded a payment, under an open spec with a free verifier anyone can run. Not a certification |
-| Team version | One policy for several agents and several owners, self-hosted first |
-
 ### Pluggable signers 🧭
 
 Leeway decides and records; the wallet you already trust signs. Policy, simulation, approvals and the ledger stay the same whichever signer is used.
 
 | Signer | Plan |
 |---|---|
-| Coinbase Spend Permissions | First, in 0.8 (above) |
-| Any wallet, through Leeway Firewall | In 0.9 (above) |
-| Safe | Allowance module or roles, for teams and treasuries that already use Safe |
-| Privy, Turnkey | Their server wallets as signers, with Leeway's checks running before the signing request |
+| Coinbase Spend Permissions | 0.8, in the package since 0.9.0 as an opt-in; end-to-end run pending (above) |
+| Any wallet, through Leeway Firewall | ✅ shipped in 0.9 (above) |
+| Safe | Preview in 0.9: the AllowanceModule (`safe-allowance`) and proposals the owners sign (`safe-propose`). No Zodiac Roles signer yet |
+| Privy, Turnkey | Preview in 0.9: their server wallets as signers, with Leeway's checks running before the signing request and the signed transaction checked before broadcast |
 
 ### Later ideas 🧭
 

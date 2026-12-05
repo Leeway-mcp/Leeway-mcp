@@ -1,3 +1,5 @@
 
 # copied from the repository root at pack time (scripts/copy-changelog.mjs)
 CHANGELOG.md
+# copied from the repository at pack time (scripts/copy-changelog.mjs)
+examples/

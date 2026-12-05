@@ -37,14 +37,33 @@ export function httpRpc(url, { fetchImpl = fetch, timeoutMs = 15000 } = {}) {
 }
 
 const MAX_BYTES = 4 * 1024 * 1024;
-/** Reads a local file or an https URL (statements and ledger exports). */
+/**
+ * Reads a local file or an https URL (statements and ledger exports). A URL: https only, redirects never followed (a
+ * redirect answer is an error, and a response that says it came from elsewhere is refused), the body streamed and cut
+ * at 4 MB before it is read to the end.
+ */
 export async function readSource(src, { fetchImpl = fetch } = {}) {
   if (/^https:\/\//i.test(src)) {
-    const res = await fetchImpl(src, { signal: AbortSignal.timeout(15000), redirect: 'follow' });
+    let res;
+    try { res = await fetchImpl(src, { signal: AbortSignal.timeout(15000), redirect: 'error' }); } catch (e) {
+      throw new Error(`${src}: ${/redirect/i.test(`${e?.message} ${e?.cause?.message ?? ''}`) ? 'the server redirected; redirects are not followed (use the final https URL)' : e?.message ?? e}`);
+    }
+    let from = null;
+    try { from = res.url ? new URL(res.url) : null; } catch { from = null; }
+    if (res.redirected || (res.status >= 300 && res.status < 400) || (from && (from.protocol !== 'https:' || from.host !== new URL(src).host))) throw new Error(`${src}: the server redirected; redirects are not followed (use the final https URL)`);
     if (!res.ok) throw new Error(`${src}: HTTP ${res.status}`);
-    const text = await res.text();
-    if (text.length > MAX_BYTES) throw new Error(`${src} is larger than 4 MB`);
-    return text;
+    const reader = res.body?.getReader?.();
+    if (!reader) { const t = await res.text(); if (Buffer.byteLength(t) > MAX_BYTES) throw new Error(`${src} is larger than 4 MB`); return t; }
+    const chunks = [];
+    let n = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      n += value.byteLength;
+      if (n > MAX_BYTES) { reader.cancel().catch(() => {}); throw new Error(`${src} is larger than 4 MB`); }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks).toString('utf8');
   }
   if (/^[a-z]+:\/\//i.test(src)) throw new Error(`${src}: only https URLs and local files are read`);
   const st = fs.statSync(src);
@@ -84,7 +103,15 @@ const MARK = { pass: '✓', fail: '✗', warn: '!', skip: '·' };
 export function formatResult(r) {
   const head = r.verdict === 'valid' ? 'VALID' : r.verdict === 'valid-with-warnings' ? 'VALID, WITH WARNINGS' : 'INVALID';
   const lines = [`Leeway Verified statement: ${head}`];
+  const p = r.payload;
+  const signed = r.signed ?? r.checks?.some((c) => c.id === 'signature' && c.status === 'pass');
   if (r.summary) lines.push(`  ${r.summary}`);
+  else if (p && !signed) lines.push('  The values in this statement are claimed, NOT verified: its signature does not verify, so nobody signed them.');
+  if (signed && p?.approval?.team) {
+    const t = p.approval.team;
+    lines.push(`  Team approvals: quorum ${t.quorum.join(', ')}; ${t.approvers_active} active approver(s); a deny ${t.deny_veto ? 'by one approver denies the request' : 'is one vote'}; Telegram votes ${t.telegram_votes ? 'count' : 'do not count'}${t.via_key_rules.length ? ` (except under ${t.via_key_rules.join(', ')}: key-signed votes only)` : ''}; decision links can only deny; no owner signature is required.`);
+  }
+  if (signed && p?.subject?.shared_wallet) lines.push('  Shared wallet: every agent of this server pays from the same wallet, so a wallet binding cannot tell this agent\'s payments from another agent\'s (docs/VERIFIED.md).');
   for (const c of r.checks) lines.push(`  ${MARK[c.status] ?? '?'} ${c.id.padEnd(12)} ${c.detail}`);
   lines.push('  Proves what the owner configured and signed, and the ledger head when it was issued. It does not prove that the agent has no other wallet, or how it behaves later (docs/VERIFIED.md).');
   return lines.join('\n') + '\n';

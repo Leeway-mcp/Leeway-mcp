@@ -77,7 +77,9 @@ export function webCryptoAdapters(subtle = globalThis.crypto?.subtle) {
 const isObj = (x) => x != null && typeof x === 'object' && !Array.isArray(x);
 const isIso = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(s) && Number.isFinite(Date.parse(s));
 const isUsd = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
-const isInt = (x) => Number.isInteger(x) && x >= 0;
+// integers are bounded to what a JSON number holds exactly; decimals to what a real token uses (formatUnits stays cheap)
+const isInt = (x) => Number.isSafeInteger(x) && x >= 0;
+export const MAX_DECIMALS = 36;
 const isHex = (s, n) => typeof s === 'string' && new RegExp(`^0x[0-9a-fA-F]{${n}}$`).test(s);
 const isAddr = (s) => isHex(s, 40);
 const isDec = (s) => typeof s === 'string' && /^(0|[1-9]\d{0,77})$/.test(s);
@@ -112,12 +114,18 @@ export function shapeErrors(env) {
   else {
     if (p.subject.wallet_commitments != null && (!Array.isArray(p.subject.wallet_commitments) || p.subject.wallet_commitments.some((c) => !/^sha256:[0-9a-f]{64}$/.test(String(c))))) e.push('subject.wallet_commitments must be sha256:<hex> strings');
     if (p.subject.wallets != null && (!Array.isArray(p.subject.wallets) || p.subject.wallets.some((w) => !isAddr(w)))) e.push('subject.wallets must be 0x addresses');
+    if (p.subject.shared_wallet != null && typeof p.subject.shared_wallet !== 'boolean') e.push('subject.shared_wallet must be true or false');
   }
   const L = p.limits;
   if (!isObj(L) || L.currency !== 'USD' || !['per_tx_usd', 'daily_usd', 'hard_cap_usd', 'micro_allowance_usd'].every((k) => isUsd(L[k])) || !isObj(L.velocity) || !isInt(L.velocity.max_tx_per_hour) || !isInt(L.velocity.max_micro_per_hour)) e.push('limits must have currency USD, per_tx_usd, daily_usd, hard_cap_usd, micro_allowance_usd and velocity {max_tx_per_hour, max_micro_per_hour}');
   else if (L.treasury != null && (!isObj(L.treasury) || !isUsd(L.treasury.daily_usd))) e.push('limits.treasury must be {daily_usd}');
   const A = p.approval;
   if (!isObj(A) || !['above-micro-allowance', 'above-per-tx-limit'].includes(A.mode) || !isUsd(A.required_above_usd) || !isUsd(A.denied_above_usd) || typeof A.owner_signature_required !== 'boolean' || !Array.isArray(A.channels)) e.push('approval must have mode, required_above_usd, denied_above_usd, owner_signature_required and channels');
+  else if (A.channels.length > 16 || A.channels.some((c) => typeof c !== 'string' || c.length > 64)) e.push('approval.channels must be at most 16 short strings');
+  else if (A.team != null) {
+    const T = A.team, strs = (xs) => Array.isArray(xs) && xs.length <= 32 && xs.every((x) => typeof x === 'string' && x.length <= 120);
+    if (!isObj(T) || !strs(T.quorum) || !T.quorum.length || !isInt(T.approvers_active) || typeof T.deny_veto !== 'boolean' || typeof T.telegram_votes !== 'boolean' || !strs(T.via_key_rules) || (T.decision_links != null && T.decision_links !== 'deny-only')) e.push('approval.team must be {quorum, approvers_active, deny_veto, telegram_votes, via_key_rules, decision_links?}');
+  }
   if (p.lists != null && !isObj(p.lists)) e.push('lists must be an object');
   if (p.policy_file != null && (!isObj(p.policy_file) || !/^[0-9a-f]{64}$/.test(String(p.policy_file.sha256)) || !isInt(p.policy_file.rules))) e.push('policy_file must be null or {sha256, rules, ...}');
   if (!isObj(p.ledger) || !isInt(p.ledger.seq) || !/^[0-9a-f]{64}$/.test(String(p.ledger.head))) e.push('ledger must be {seq, head}');
@@ -133,7 +141,8 @@ function onchainShapeErrors(o) {
   if (!isInt(o.chain_id)) e.push('onchain.chain_id must be an integer');
   if (!isAddr(o.manager)) e.push('onchain.manager must be an address');
   if (typeof o.token !== 'string' || !isAddr(o.token_address)) e.push('onchain.token and token_address are required');
-  if (!isDec(o.allowance_units) || !isInt(o.decimals) || o.decimals > 36 || !isInt(o.period_seconds) || o.period_seconds === 0 || !isInt(o.start) || !isInt(o.end)) e.push('onchain needs allowance_units (decimal string), decimals, period_seconds, start and end');
+  if (!isDec(o.allowance_units) || !isInt(o.decimals) || !isInt(o.period_seconds) || o.period_seconds === 0 || !isInt(o.start) || !isInt(o.end)) e.push('onchain needs allowance_units (decimal string), decimals, period_seconds, start and end');
+  else if (o.decimals > MAX_DECIMALS) e.push(`onchain.decimals must be at most ${MAX_DECIMALS}`);
   if (!isHex(o.permission_hash, 64)) e.push('onchain.permission_hash must be a 32-byte hex hash');
   if (typeof o.disclosed !== 'boolean') e.push('onchain.disclosed must be true or false');
   if (o.disclosed) {
@@ -150,6 +159,7 @@ export function summarize(p) {
   const L = p.limits, A = p.approval;
   const parts = [`${usd(L.daily_usd)}/day`, `per-tx ${usd(L.per_tx_usd)}`, `human approval above ${usd(A.required_above_usd)}`, `refused above ${usd(A.denied_above_usd)}`, `max ${L.velocity.max_tx_per_hour} tx/hour`];
   if (L.treasury) parts.push(`shared daily cap ${usd(L.treasury.daily_usd)}`);
+  if (A.team) parts.push(`team approvals: quorum ${A.team.quorum.join(', ')} (${A.team.approvers_active} active approver${A.team.approvers_active === 1 ? '' : 's'}; no owner signature required)`);
   if (p.policy_file) parts.push(`policy file ${p.policy_file.sha256.slice(0, 12)}… (${p.policy_file.rules} rules)`);
   parts.push(`ledger #${p.ledger.seq} ${p.ledger.head.slice(0, 12)}…`);
   if (p.onchain) {
@@ -157,11 +167,19 @@ export function summarize(p) {
     const per = o.period_seconds === 86400 ? 'day' : `${o.period_seconds}s`;
     parts.push(`on-chain limit ${formatUnits(o.allowance_units, o.decimals)} ${o.token}/${per} via Coinbase Spend Permissions on ${SP_CHAIN_IDS[o.chain_id] ?? `chain ${o.chain_id}`}${o.disclosed ? '' : ' (details not disclosed)'}`);
   }
+  if (p.subject.shared_wallet) parts.push('wallet shared with the other agents of this server');
   return `Agent ${p.subject.agent_id} is guarded: ${parts.join(', ')}.`;
 }
+/** Base units as a decimal string (decimals 0..36; linear time, no regular expression over the digits). */
 export function formatUnits(units, decimals) {
-  const s = String(units).padStart(decimals + 1, '0');
-  const whole = s.slice(0, s.length - decimals), frac = decimals ? s.slice(-decimals).replace(/0+$/, '') : '';
+  const d = Number(decimals), u = String(units);
+  if (!Number.isSafeInteger(d) || d < 0 || d > MAX_DECIMALS) throw new Error(`decimals must be 0 to ${MAX_DECIMALS}`);
+  if (!/^\d{1,78}$/.test(u)) throw new Error('units must be a decimal string');
+  const s = u.length > d ? u : '0'.repeat(d + 1 - u.length) + u;
+  const whole = s.slice(0, s.length - d);
+  let end = s.length;
+  while (end > s.length - d && s.charCodeAt(end - 1) === 48) end--;
+  const frac = s.slice(s.length - d, end);
   return frac ? `${whole}.${frac}` : whole;
 }
 
@@ -173,15 +191,17 @@ const ledgerCanonical = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   : JSON.stringify(v));
 /**
  * Verifies a ledger export (the JSONL file, or an array of entries) up to and including entry `seq`, and that this
- * entry's hash is `head`. Entries after `seq` are allowed (the ledger kept growing) and are chain-checked too.
+ * entry's hash is `head`. Entries after `seq` are allowed (the ledger kept growing) and are chain-checked too; then
+ * entry seq+1 must be the statement's own verified_issued record (`statement`: {id, hash}, the hash the server records:
+ * SHA-256 of the signed bytes), or the export continues another history after the attested head.
  * @returns {Promise<{ok: boolean, detail: string, entries: number}>}
  */
-export async function verifyLedgerExport(input, { seq, head }, sha256Hex) {
+export async function verifyLedgerExport(input, { seq, head }, sha256Hex, statement = null) {
   let entries;
   try {
     entries = Array.isArray(input) ? input : String(input).split('\n').filter((s) => s.trim()).map((s) => JSON.parse(s));
   } catch { return { ok: false, detail: 'the ledger export is not JSONL (one JSON entry per line) or a JSON array', entries: 0 }; }
-  if (seq === 0) return { ok: head === LEDGER_GENESIS, detail: head === LEDGER_GENESIS ? 'the statement was issued on an empty ledger' : 'seq 0 must carry the genesis hash', entries: entries.length };
+  if (seq === 0 && head !== LEDGER_GENESIS) return { ok: false, detail: 'seq 0 must carry the genesis hash', entries: entries.length };
   let prev = LEDGER_GENESIS;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
@@ -196,7 +216,12 @@ export async function verifyLedgerExport(input, { seq, head }, sha256Hex) {
     prev = hash;
   }
   if (entries.length < seq) return { ok: false, detail: `the export has ${entries.length} entries; the statement names entry ${seq}`, entries: entries.length };
-  return { ok: true, detail: `hash chain intact; entry ${seq} matches the statement${entries.length > seq ? ` (${entries.length - seq} later entries also chain correctly)` : ''}`, entries: entries.length };
+  if (entries.length > seq && statement) {
+    const r = entries[seq];
+    if (r?.kind !== 'verified_issued' || r.statement !== statement.id || r.statementHash !== statement.hash) return { ok: false, detail: `entry ${seq + 1} is not this statement's verified_issued record (${r?.kind ?? 'a spend'}${r?.statement ? ` of ${String(r.statement).slice(0, 24)}` : ''}): the export continues another history after the attested head`, entries: entries.length };
+  }
+  const tail = entries.length > seq ? ` (entry ${seq + 1} records this statement; ${entries.length - seq} later entries chain correctly)` : '';
+  return { ok: true, detail: seq === 0 && entries.length === 0 ? 'the statement was issued on an empty ledger' : `hash chain intact; entry ${seq} matches the statement${tail}`, entries: entries.length };
 }
 
 /* ---------------- wallet commitments ---------------- */
@@ -233,11 +258,14 @@ export async function verifyStatement(env, o = {}) {
   const checks = [];
   const add = (id, status, detail) => checks.push({ id, status, detail });
   const now = o.now ?? Date.now();
+  // the one-line summary is computed only for a well-formed statement whose signature verifies: an invalid statement's
+  // values are claims nobody signed (payload is still returned, for display as "claimed, NOT verified")
   const done = (payload) => {
     const fail = checks.some((c) => c.status === 'fail'), warn = checks.some((c) => c.status === 'warn');
+    const signed = checks.some((c) => c.id === 'signature' && c.status === 'pass');
     let summary = null;
-    try { summary = payload && !checks.some((c) => c.id === 'format' && c.status === 'fail') ? summarize(payload) : null; } catch { summary = null; }
-    return { ok: !fail, verdict: fail ? 'invalid' : warn ? 'valid-with-warnings' : 'valid', checks, summary, payload: payload ?? null };
+    try { summary = payload && signed && !checks.some((c) => c.id === 'format' && c.status === 'fail') ? summarize(payload) : null; } catch { summary = null; }
+    return { ok: !fail, verdict: fail ? 'invalid' : warn ? 'valid-with-warnings' : 'valid', checks, summary, payload: payload ?? null, signed };
   };
 
   const shape = shapeErrors(env);
@@ -260,6 +288,7 @@ export async function verifyStatement(env, o = {}) {
   if (keyBytes) {
     const fp = fingerprintFromHex(await o.sha256Hex(keyBytes));
     if (normFingerprint(p.issuer.fingerprint) !== normFingerprint(fp)) add('issuer', 'fail', `issuer.fingerprint does not match the public key (${fp})`);
+    else if (!sigOk) add('issuer', 'fail', `claimed key ${fp}: NOT verified, the signature does not match the payload`);
     else if (o.pinnedKey) {
       const pin = String(o.pinnedKey).trim();
       const match = pin === p.issuer.public_key || normFingerprint(pin) === normFingerprint(fp);
@@ -305,7 +334,7 @@ export async function verifyStatement(env, o = {}) {
   // ledger export
   if (o.ledger == null) add('ledger', 'skip', `not checked (no ledger export given). Claimed head: entry ${p.ledger.seq}, ${p.ledger.head}`);
   else {
-    const r = await verifyLedgerExport(o.ledger, p.ledger, o.sha256Hex);
+    const r = await verifyLedgerExport(o.ledger, p.ledger, o.sha256Hex, { id: p.id, hash: await o.sha256Hex(signingBytes(p)) });
     add('ledger', r.ok ? 'pass' : 'fail', r.detail);
   }
 

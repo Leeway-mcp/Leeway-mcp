@@ -1,6 +1,6 @@
 {
   "name": "leeway-mcp",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "mcpName": "io.github.Leeway-mcp/leeway-mcp",
   "description": "Open-source MCP server that gives AI agents a policy-guarded wallet: risk scans, guarded swaps, pre-sign simulation, x402 payments and human approvals via Telegram.",
   "type": "module",
@@ -13,7 +13,8 @@
     "README.md",
     "server.json",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "examples"
   ],
   "scripts": {
     "start": "node src/index.js",

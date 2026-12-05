@@ -2,6 +2,37 @@
 
 ## Server
 
+### 0.9.1
+Fixes for every known issue listed in 0.9.0, plus hardening from further red-team and hands-on review rounds; upgrade recommended for everyone on 0.9.0, especially if you use the Safe signers, the Firewall or Leeway Verified.
+
+#### Fixes
+- **Safe AllowanceModule (`safe-allowance`).** The policy file, the reservation, the ledger and replay see the transfer the agent asked for (action `transfer`, the token contract and transfer method or a native transfer, and its recipient), not the AllowanceModule call that carries it
+- **Safe proposals (`safe-propose`).** A proposal is settled as replaced only on evidence: another executed transaction at its nonce in the Transaction Service, or readable logs with no `ExecutionSuccess` / `ExecutionFailure` for it since it was proposed and 15 minutes after its nonce was first seen used. An execution event in the logs settles it as executed or failed even while the service lags; anything less leaves it open. Proposals record the block they were made at
+- **Safe proposals.** The hourly cap and the nonce are reserved under the ledger lock (a provisional slot next to the ledger, dropped when the proposal is recorded or fails); nonces count proposals in flight and recorded, so parallel calls neither pass the cap together nor share a nonce
+- **Safe proposals.** Calldata to a module enabled on the Safe, its guard, module guard or fallback handler is refused (read from the chain before every proposal; unreadable means refused). Zodiac Roles v1 / v2, Delay, Scope Guard and module admin functions and events count as authority changes on every path
+- **Remote signers.** A transaction Privy or Turnkey signs must serialize, without its signature, to the same bytes as the unsigned transaction requested: same type, and no access list, EIP-7702 authorization list or blob field that was not asked for
+- **Turnkey.** A submit with no answer or a 5xx is an unknown outcome (the activity may exist in Turnkey). x402: a payment whose authorization may exist in the signer is recorded against the limits instead of released
+- **Firewall.** The fee fields a client sets on `eth_sendTransaction` / `eth_signTransaction` are valued: their maximum, gas limit x fee cap, counts as native leaving the sender, against every limit (docs/FIREWALL.md, threat model L18)
+- **Spend radar sees every policy deny.** A deny reached in the simulation (denylist, hard cap, allowlist, policy-file rule), a firewall deny and a firewall refusal are recorded as `policy_denied` with the reasons, the agent and the firewall client, so `denial_burst` fires. `send_transaction` and firewall errors name the reason (`DO_NOT_SIGN: policy denied: <reasons>`)
+- **Decision links.** The owner passphrase is accepted only with an https base URL, or a loopback base URL opened on this machine. Five wrong codes or passphrases lock that request's links; ten in an hour lock link approvals for 15 minutes; every wrong one is written to the ledger (`link_auth_failed`). New radar rule `link_guessing` (high)
+- **Approval messages.** URLs without a scheme (`www.host/path`, `host.io/x`) in request text are broken with a zero-width space in Slack, Discord, email and on the decision page, like URLs with one. Email: data after the STARTTLS reply and before TLS aborts the session
+- **Outbound requests.** IPv4-translated addresses (`::ffff:0:0/96`) are refused, `localhost.` counts as loopback, and the 5 s timeout is a total deadline
+- **Channel status.** A webhook, Slack or Discord URL the sender refuses (plain http, a private address) is not an enabled channel: the startup log warns, and the banner, `doctor` (radar line included), the dashboard and `notified_via` no longer list it. `doctor`'s radar line lists the channels alerts really go to
+- **Leeway Verified.** Team mode: `owner_signature_required: false` and an `approval.team` section (quorum rules, active approvers, deny veto, Telegram votes, via:key rules), accurate `channels`. Multi-agent mode: `subject.shared_wallet: true`. The verifier bounds every integer (decimals at most 36) with a linear `formatUnits`, computes the summary only once the signature verifies, labels an invalid statement's values "claimed, NOT verified" (CLI and verify.html), never reports an issuer match for a bad signature, requires the statement's `verified_issued` record at entry seq+1 of a ledger export, and reads URLs over https only, without redirects, streaming at most 4 MB. Spec and docs/VERIFIED.md updated
+- `doctor --health` no longer contacts a remote signer's API
+- **CLI and decision page.** The confirmation page, `leeway-mcp approvals` and the `approve` prompt show the notification lines (assets out and in, allowances with amount or "unlimited" and deadline, risk, reasons, the agent that asked). `approve --as <id>` stops before the passphrase when that approver already voted. `<command> --help` prints that command's usage; `--help` prints one command per line. The init wizard points at the 0.9 features
+- Firewall start line: `auth agent tokens required` in multi-agent mode, and the approval channels in use. `leeway-mcp decisions` says links can only deny in team mode; agent-facing text says "the approvers" in team mode
+- Policy as code: a rule that matched only because the action did not state a field it tests is labelled `matched: <field> unknown (fail closed)` in the trace; `policy_explain` accepts `asset` as one string. Ledger entries "before 0.9" (not 0.7.5) carry no action context, in the docs and the replay note
+- Dashboard: an intent mandates card; the radar card says "radar off" or "no channel" when that is the case
+- The npm package ships `examples/policies` (copied at pack time)
+- Docker: the firewall container reads its own minimal `firewall.env` (`firewall.env.example`), not `leeway.env`
+- Tests: `test/redteam-09i.js`, 94 checks in 19 sections, in `npm test`
+
+#### Upgrade notes
+- A webhook, Slack or Discord URL on plain http or a private address was never delivered to. It is now reported at start (`warning: approval channel refused`) and no longer listed as a channel: use an https URL on a public host, or set `LEEWAY_WEBHOOK_ALLOW_LOOPBACK=on` for a receiver on this machine
+- Docker with the firewall profile: create `deploy/docker/firewall.env` from `firewall.env.example` (keep its limits equal to `leeway.env`) before `docker compose --profile firewall up`
+- A denied `send_transaction` now answers `reason: "DO_NOT_SIGN: policy denied: <reasons>"` instead of `"DO_NOT_SIGN"` alone; a client matching the exact string should match the prefix
+
 ### 0.9.0 · Leeway Firewall
 Leeway in front of the wallet you already have: the Firewall proxy, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack, Discord and email approvals, x402 v2 `upto`, and previews of pluggable signers, team approvals and Leeway Verified. Grouped by feature below.
 
@@ -235,7 +266,7 @@ Reported by @anakintrading94 (thanks again):
 - **Strict contract calls, on by default (behaviour change).** A transaction with calldata to a contract that is not on the new `LEEWAY_CONTRACT_ALLOWLIST` now needs a human decision whatever its USD value, with the reason `contract call to a non-allowlisted contract`. Still automatic, within every limit: plain native transfers, a plain ERC-20 `transfer` on a curated or verified token, a genuine revoke proven on-chain (a live allowance or operator approval being removed; revoke-shaped calldata on an arbitrary contract, `approve(0x0, …)` and `approve(x, 0)` on an ERC-721 are not revokes), and the route `execute_swap` builds (raw calldata to the router is not exempt). Allowlisting a contract means trusting all calldata sent to it, except allowance, operator and authority changes. `simulate_tx` previews the same decision, including the refusal of account-management targets in smart account mode. `LEEWAY_STRICT_CONTRACT_CALLS=off` restores the old behaviour and is not recommended. An invalid value of either setting stops the server
 - **Every executed transaction counts toward the velocity limit.** $0 transactions were not recorded, so a loop of them never reached `LEEWAY_MAX_TX_PER_HOUR` and could burn gas without limit. Every executed transaction is now reserved and recorded in the ledger, $0 included; $0 entries count toward the hourly transaction limit but use none of the daily USD budget and do not count as micro-payments
 
-Found by a separate internal review:
+Found by an independent review:
 - **x402 no longer follows redirects.** Limits, grants, lists and budgets are decided on the requested merchant host, but a redirect could make the agent pay, and send the signed payment to, another host (an open redirect on an allowed merchant, or an https to http downgrade), recorded under the allowed merchant. `x402_pay` and `x402_quote` now refuse any redirect ("merchant redirected to …; call again with the final URL", which is then evaluated itself), the paid request never follows one, and a response that comes from another origin is refused as well
 
 Found by an internal red-team review:

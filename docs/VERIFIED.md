@@ -112,6 +112,16 @@ active the agent is. Everything else is opt-in with `--disclose`.
 ## Limits of the preview
 
 - No revocation: keep `--expires` short.
+- **Multi-agent mode: one shared wallet.** Every agent of a server pays through its one signer, so every agent's
+  statement commits to the same addresses. The statement says `subject.shared_wallet: true` and the verifier prints it:
+  a wallet binding then shows that a payment came from this server, not from this particular agent.
+- **Team mode.** Approvals are approver votes up to a quorum, not owner signatures: the statement says
+  `owner_signature_required: false` and states the quorum rules, the number of active approvers, the deny veto, whether
+  Telegram votes count and which rules count only key-signed votes (`approval.team`). The verifier prints them.
+- The verifier treats a statement as untrusted input: integers are bounded (decimals at most 36), a statement whose
+  signature does not verify gets no summary (its values are shown as claimed, not verified), a ledger export must carry
+  the statement's own `verified_issued` record right after the attested head, and a URL is read over https only,
+  without redirects, at most 4 MB.
 - One on-chain mechanism (Coinbase Spend Permissions on Base and Base Sepolia).
 - Statements are not anchored on chain yet, and there is no HTTP header for x402 payments yet (both planned, see the
   spec, section 11).

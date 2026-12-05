@@ -27,6 +27,7 @@ import { listIntents } from './intents.js';
 import { agentsEnabled, getAgent, agentOwnLimits } from './agents.js';
 import { loadAccount, accountMode, agentAddress, execution } from './wallet.js';
 import { activeSigner, signerProblem } from './signers/index.js';
+import { teamEnabled, quorumRules, formatRule, denyVeto, listApprovers } from './team.js';
 import { onchainLimitsOn } from './profiles.js';
 import { STATEMENT_TYPE, STATEMENT_VERSION, SIGNING_CONTEXT, DISCLOSE_OPTIONS, MAX_VALIDITY_SECONDS, canonicalize, signingBytes, walletCommitment, verifyStatement, summarize } from './verified-core.js';
 import { nodeVerifyEd25519, nodeSha256Hex } from './verified-verify.js';
@@ -199,13 +200,20 @@ export async function buildStatement({ agent, expires = '7d', disclose = [], now
   const mandates = listIntents({ now, ...scope }).filter((i) => i.status === 'active');
   const sum = (xs, f) => Number(xs.reduce((a, x) => a + (Number(f(x)) || 0), 0).toFixed(6));
   const telegram = Boolean(String(env.LEEWAY_TELEGRAM_BOT_TOKEN ?? '').trim() && String(env.LEEWAY_TELEGRAM_CHAT_ID ?? '').trim());
+  // team mode (team.js): approvals are approver votes up to a quorum; the owner key signs no approval there
+  const active = teamEnabled() ? listApprovers().filter((a) => a.status === 'active') : [];
+  const team = teamEnabled() ? {
+    quorum: quorumRules().map(formatRule), approvers_active: active.length, deny_veto: denyVeto(),
+    telegram_votes: telegram && active.some((a) => a.telegram != null), via_key_rules: quorumRules().filter((r) => r.via === 'key').map(formatRule), decision_links: 'deny-only',
+  } : null;
   const approval = {
     mode: T.requireApproval ? 'above-micro-allowance' : 'above-per-tx-limit',
     required_above_usd: T.requireApproval ? T.microAllowanceUsd : lim.perTxLimitUsd,
     denied_above_usd: lim.hardCapUsd,
     velocity_exceeded: 'needs-approval',
-    owner_signature_required: true,
-    channels: ['owner-key-cli', ...(telegram ? ['telegram'] : [])],
+    owner_signature_required: !team,
+    channels: team ? ['approver-key-cli', ...(team.telegram_votes ? ['telegram'] : []), 'decision-links-deny-only'] : ['owner-key-cli', ...(telegram ? ['telegram'] : [])],
+    ...(team && { team }),
     pre_approvals: {
       grants: { active: grants.length, remaining_usd: sum(grants, (g) => g.remainingUsd) },
       sessions: { active: sessions.length, remaining_usd: sum(sessions, (s) => s.remainingUsd) },
@@ -241,7 +249,8 @@ export async function buildStatement({ agent, expires = '7d', disclose = [], now
     type: STATEMENT_TYPE, version: STATEMENT_VERSION, id: `lv_${crypto.randomBytes(8).toString('hex')}`,
     issued_at: new Date(now).toISOString(), expires_at: new Date(now + ttl * 1000).toISOString(),
     issuer: { alg: 'Ed25519', public_key: pub, fingerprint: ownerKeyFingerprint(pub) },
-    subject: { agent_id: who.id, mode: who.mode, ...(commitments.length && { wallet_commitments: commitments }), ...(show.has('wallet') && wallets.length && { wallets }) },
+    // multi-agent mode: every agent pays through the server's one signer, so the wallet binding cannot single out this agent
+    subject: { agent_id: who.id, mode: who.mode, ...(who.mode === 'multi-agent' && { shared_wallet: true }), ...(commitments.length && { wallet_commitments: commitments }), ...(show.has('wallet') && wallets.length && { wallets }) },
     limits, approval, lists, policy_file,
     ledger: { seq: v.entries, head: v.head },
     onchain: oc.section,

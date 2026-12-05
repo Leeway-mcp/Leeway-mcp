@@ -94,19 +94,31 @@ export async function prepareTransaction(rpc, chain, { from, to, data = '0x', va
 export const serializeUnsigned = (tx) => serializeTransaction(tx);
 
 /**
- * Checks that a transaction a provider signed is exactly the one Leeway asked for (chain, nonce, recipient, value,
- * calldata, gas and fees) and that it was signed by `from`. A provider (or anything between it and Leeway) can therefore
- * never get a different transaction broadcast. Throws 'not_sent' on any difference.
+ * Checks that a transaction a provider signed is exactly the one Leeway asked for and that it was signed by `from`: the
+ * signed transaction without its signature must serialize to the same bytes as the unsigned request (type, chain, nonce,
+ * recipient, value, calldata, gas, fees, and no access list, EIP-7702 authorization list or blob field Leeway did not
+ * ask for). A provider (or anything between it and Leeway) can therefore never get a different transaction broadcast.
+ * Throws 'not_sent' on any difference, naming the fields that differ.
  */
 export async function verifySignedTransaction(serialized, tx, from) {
   let p, signer;
   try { p = parseTransaction(serialized); signer = await recoverTransactionAddress({ serializedTransaction: serialized }); } catch (e) { throw signerError(`the provider returned a transaction that does not parse (${e?.shortMessage ?? e?.message})`, 'not_sent'); }
   const diffs = [];
   const eq = (k, a, b) => { if (String(a ?? '') !== String(b ?? '')) diffs.push(k); };
+  if (p.type !== tx.type) diffs.push(`type (${p.type}, expected ${tx.type})`);
+  if (p.accessList?.length) diffs.push('accessList');
+  if (p.authorizationList?.length) diffs.push('authorizationList (EIP-7702 delegation)');
+  if (p.blobVersionedHashes?.length || p.maxFeePerBlobGas != null || p.sidecars) diffs.push('blob fields');
   eq('chainId', p.chainId, tx.chainId); eq('nonce', p.nonce, tx.nonce); eq('to', lc(p.to), lc(tx.to)); eq('value', p.value ?? 0n, tx.value ?? 0n);
   eq('data', lc(p.data ?? '0x'), lc(tx.data ?? '0x')); eq('gas', p.gas, tx.gas);
   if (tx.type === 'eip1559') { eq('maxFeePerGas', p.maxFeePerGas, tx.maxFeePerGas); eq('maxPriorityFeePerGas', p.maxPriorityFeePerGas, tx.maxPriorityFeePerGas); } else eq('gasPrice', p.gasPrice, tx.gasPrice);
   if (lc(signer) !== lc(from)) diffs.push(`signer (${signer}, expected ${from})`);
+  // the whole unsigned payload, byte for byte (whatever field a future transaction type adds)
+  if (!diffs.length) {
+    let same = false;
+    try { const { r, s, v, yParity, ...unsigned } = p; same = serializeTransaction(unsigned) === serializeTransaction(tx); } catch { same = false; }
+    if (!same) diffs.push('the unsigned payload');
+  }
   if (diffs.length) throw signerError(`the provider signed a different transaction than requested (${diffs.join(', ')}): refused, nothing was broadcast`, 'not_sent');
   return p;
 }

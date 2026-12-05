@@ -95,7 +95,7 @@ A deny (deny list, flagged counterparty, hard cap, allow list) holds even with a
 | Code | Meaning |
 |---|---|
 | `-32040` | Parked: needs owner approval. `data.approval_id`, `data.reason` |
-| `-32041` | Refused by policy or by the firewall's rules. `data.reason` |
+| `-32041` | Refused by policy or by the firewall's rules. `data.reason` and the message carry the real reason (for a policy deny: `DO_NOT_SIGN: policy denied: <reasons>`). Every refusal is recorded in the ledger as `policy_denied` (with the client and agent), so spend radar sees it (`denial_burst`) |
 | `-32042` | The method is not allowed through the firewall |
 | `-32050` | The upstream did not answer, or answered without a JSON-RPC response |
 | `-32001` | Unauthorized (HTTP 401): token missing or wrong |
@@ -114,6 +114,8 @@ An error the upstream returns (a revert, insufficient funds, a nonce problem) is
 - **No secrets in logs.** The log line, `doctor` and errors show the upstream as scheme and host only, because API keys live in the path, query or userinfo. Tokens are never printed, and `doctor` masks them.
 
 ## Multi-agent mode
+
+The start line says `auth agent tokens required` in this mode.
 
 With an agent registry (`LEEWAY_AGENTS` or `LEEWAY_AGENTS_FILE`, see [MULTI_AGENT.md](MULTI_AGENT.md)) every firewall client is one registered agent: it authenticates with its own agent token (`Authorization: Bearer <agent token>` or `http://host:port/<agent token>`), always, even on loopback. The shared proxy tokens (`LEEWAY_PROXY_TOKEN`, `LEEWAY_PROXY_CLIENT_TOKENS`) are refused in this mode. Each request is evaluated against that agent's own limits and the treasury's, a parked request creates an approval bound to that agent (only it can use the approval, also when the identical request is resent), and its ledger entries carry the agent id. Without a registry, `LEEWAY_AGENT_ID` labels the firewall's ledger entries.
 
@@ -241,7 +243,7 @@ Add a network with the RPC URL `http://127.0.0.1:8545` and the upstream's chain 
    - Without either, treat the firewall as a seatbelt against mistakes and injected instructions, not against an agent that is actively trying to get around it.
 2. **The same OS user can change it.** As with the MCP server, a process running as the same OS user as the proxy can edit the ledger and approvals, change `LEEWAY_*` settings and restart it, or approve its own requests when no owner key is set. Use an owner key, and run the proxy as a separate OS user or in its own container (threat model L2).
 3. **Simulation trusts its data sources.** The firewall simulates through Leeway's RPC for the chain, not through the upstream. It prices with DefiLlama and CoinGecko and reads reputation from GoPlus. A local fork or devnet upstream whose state differs from the real chain is simulated against the real chain (threat model L5).
-4. **Fees are not a policy value.** For raw transactions, the agent chooses the gas limit and fee caps. The firewall evaluates value moved, allowances and calls, not the fee cap. An agent that holds the key can already spend its gas balance anyway (item 1).
+4. **Fees.** On `eth_sendTransaction` / `eth_signTransaction` the upstream signs whatever fee fields it is given, so the fee fields a client sets (`gas`, `gasPrice`, `maxFeePerGas`, `maxPriorityFeePerGas`) are valued: their maximum, gas limit x fee cap, counts as native leaving the sender, priced like any outflow and counted against every limit (a field the client left out is the node's: twice the simulated gas and twice the current gas price). A request that sets none of them is valued without a fee, as before. For raw transactions the agent chose the gas limit and fee caps and holds the key, so it can already spend its gas balance anyway (item 1): their fee cap is not valued.
 5. **Signatures beyond the decoders.** Only Permit, Permit2, marketplace orders and EIP-3009 are understood. Every other typed-data signature and every `personal_sign` needs a human (or is refused), which is safe but can be noisy. `eth_sign` is always refused.
 6. **Not covered yet:** ERC-4337 user operations (`eth_sendUserOperation` is refused), contract deployments (refused), EIP-7702 authorizations (refused), and requests that never go to an RPC: hosted-API wallets, and signatures handled inside the wallet UI.
 7. **No TLS.** It is meant for loopback. Expose it only behind a TLS reverse proxy, with tokens.

@@ -242,6 +242,7 @@ export async function runWizard(io) {
   out('\nKeep the client config private (it can hold your bot token). If your agent has a shell, run the server as a separate OS user.');
   out('Then check everything with `npx -y leeway-mcp doctor`.');
   if (canSpend) out('Create the agent wallet with `npx -y leeway-mcp init-wallet` and fund it with a small amount (testnet first).');
+  out('\nMore, when you need it (environment settings, docs/): a policy file of named rules (LEEWAY_POLICY_FILE, docs/POLICY.md), spend radar alerts (docs/RADAR.md), Slack, Discord or email approvals with decision links (docs/APPROVAL_CHANNELS.md), several agents with their own budgets (docs/MULTI_AGENT.md), team approvals with a quorum (docs/TEAM_APPROVALS.md), other signers such as a Safe, Privy or Turnkey (docs/SIGNERS.md), the JSON-RPC firewall (docs/FIREWALL.md) and Leeway Verified statements (docs/VERIFIED.md).');
   return { written: true, file, values: fileValues, clientEnv, snippets };
 }
 

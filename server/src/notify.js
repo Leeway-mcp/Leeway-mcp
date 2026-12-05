@@ -32,13 +32,20 @@ import { approvalLines, formats, fromHtml } from './content.js';
 import { decisionLinks } from './decisions.js';
 import { linkCanApprove } from './team.js';
 import { sendMail } from './smtp.js';
-import { transport } from './outbound.js';
+import { transport, urlError, loopbackAllowed } from './outbound.js';
 
 const env = process.env;
 const TIMEOUT = 5000;
-export const webhookEnabled = () => Boolean(env.LEEWAY_APPROVAL_WEBHOOK);
-export const slackEnabled = () => Boolean(env.LEEWAY_SLACK_WEBHOOK_URL || (env.LEEWAY_SLACK_BOT_TOKEN && env.LEEWAY_SLACK_CHANNEL));
-export const discordEnabled = () => Boolean(env.LEEWAY_DISCORD_WEBHOOK_URL);
+// A URL channel whose URL the sender refuses (plain http, a private or loopback address, credentials in the URL: see
+// outbound.js) is not enabled: nothing is ever sent to it, so the banner, doctor, radar and the agent's notified_via never
+// list it. refusedChannels() says which and why (startup warning, doctor).
+const urlOk = (u) => Boolean(u) && !urlError(u, { allowLoopback: loopbackAllowed(env) });
+export const webhookEnabled = () => urlOk(env.LEEWAY_APPROVAL_WEBHOOK);
+export const slackEnabled = () => urlOk(env.LEEWAY_SLACK_WEBHOOK_URL) || Boolean(env.LEEWAY_SLACK_BOT_TOKEN && env.LEEWAY_SLACK_CHANNEL && (!env.LEEWAY_SLACK_API_URL || urlOk(env.LEEWAY_SLACK_API_URL)));
+export const discordEnabled = () => urlOk(env.LEEWAY_DISCORD_WEBHOOK_URL);
+/** Configured URL channels the sender refuses: ["webhook: <why>", ...] (never a path or query of the URL). */
+export const refusedChannels = () => [['webhook', env.LEEWAY_APPROVAL_WEBHOOK], ['slack', env.LEEWAY_SLACK_WEBHOOK_URL], ['discord', env.LEEWAY_DISCORD_WEBHOOK_URL]]
+  .filter(([, u]) => u && !urlOk(u)).map(([name, u]) => `${name}: ${urlError(u, { allowLoopback: loopbackAllowed(env) })}`);
 export const emailEnabled = () => Boolean(env.LEEWAY_SMTP_HOST && env.LEEWAY_EMAIL_FROM && env.LEEWAY_EMAIL_TO);
 /** Names of the channels configured in this process. */
 export const enabledChannels = () => [telegramEnabled && 'telegram', slackEnabled() && 'slack', discordEnabled() && 'discord', emailEnabled() && 'email', webhookEnabled() && 'webhook'].filter(Boolean);

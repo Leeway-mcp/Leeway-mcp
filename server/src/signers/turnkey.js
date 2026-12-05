@@ -34,12 +34,13 @@ export function turnkeySigner(cfg, d) {
   /**
    * Runs one activity and returns its result. Nothing Turnkey does broadcasts (Leeway broadcasts), so a refusal or a
    * failure is 'not_sent'; an activity still waiting for consensus is 'maybe': once approved in Turnkey, the signed
-   * transaction exists there, and anyone with API access to the organization could read and broadcast it.
+   * transaction exists there, and anyone with API access to the organization could read and broadcast it. A submit that
+   * got no answer, or a 5xx, is 'maybe' as well: Turnkey may have created and completed the activity.
    */
   async function activity(path, type, parameters) {
     let a;
     try { a = (await post(`/public/v1/submit/${path}`, { type, timestampMs: String(d.now()), organizationId: cfg.organizationId, parameters })).json?.activity; }
-    catch (e) { e.broadcast = 'not_sent'; throw e; }
+    catch (e) { if (e.broadcast !== 'maybe') e.broadcast = 'not_sent'; throw e; }
     for (let i = 0; a && WAITING.has(a.status) && i < (d.turnkeyPolls ?? 10); i++) {
       await new Promise((ok) => setTimeout(ok, d.turnkeyPollMs ?? 1000));
       a = (await post('/public/v1/query/get_activity', { organizationId: cfg.organizationId, activityId: a.id }).catch(() => ({ json: { activity: a } }))).json?.activity ?? a;
