@@ -10,7 +10,7 @@ One Leeway server can guard a **team** of agents: a research bot that only reads
 
 All agents share one wallet, so they also share the **treasury**: the global limits (`LEEWAY_DAILY_LIMIT_USD`, `LEEWAY_PER_TX_LIMIT_USD`, `LEEWAY_HARD_CAP_USD`, the velocity limits, `LEEWAY_ALLOWLIST`, `LEEWAY_EXECUTION_CHAINS`). Every spend counts against the agent's own budget **and** the treasury budget. The owner sees who spent what in the owner console.
 
-Without a registry, Leeway runs in single-agent mode, exactly as before.
+Without a registry, Leeway runs in single-agent mode, exactly as before. Several owners deciding for the team (approvers with M-of-N quorum rules, each voting from their own machine) are the other half of the team version: [TEAM_APPROVALS.md](TEAM_APPROVALS.md), and the whole deployment in [TEAM.md](TEAM.md).
 
 ## Quick start
 

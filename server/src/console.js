@@ -20,7 +20,7 @@ import { loaded as configLoaded } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource } from './agents.js';
-import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, denyVeto, linkCanApprove } from './team.js';
+import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, denyVeto, linkCanApprove, rosterState } from './team.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
 import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
@@ -244,7 +244,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else {
       const all = listApprovers(), act = all.filter((a) => a.status === 'active');
       (act.length ? ok : bad)('approvers', `team approvals · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id}${a.telegram ? ' (telegram)' : ''}${a.roles.length ? ` [${a.roles.join(',')}]` : ''}`).join(', ')}` : ''}${all.length > act.length ? ` · not active: ${all.filter((a) => a.status !== 'active').map((a) => `${a.id} (${a.status})`).join(', ')}` : ''} · quorum ${formatQuorum(quorumRules())} · deny veto ${denyVeto() ? 'on' : 'off'}`, act.length ? undefined : 'register approvers with `leeway-mcp approvers add`');
-      if (!ownerKeyConfigured()) warn('approvers', 'approver entries are not signed (no owner key): any process running as this OS user that can write the registry file can add an approver', 'run `leeway-mcp owner-key init`, re-add the approvers, or keep the registry inline in LEEWAY_APPROVERS');
+      // the roster (1.0): anchored in the ledger, changes need the team's quorum; a 0.9 registry is still owner-managed
+      const rs = rosterState();
+      if (rs.anchored) ok('roster', `v${rs.version} ${String(rs.hash).slice(0, 16)}… anchored in the ledger (entry ${rs.ledger?.seq}) · changes need the quorum (\`leeway-mcp team add | remove | quorum --as\`) · \`leeway-mcp team log\` shows every vote`);
+      else warn('roster', 'the approver registry is a 0.9 registry: not anchored in the ledger, changed by the owner alone', 'run `leeway-mcp team init` (owner) so that every roster change needs the team quorum and is recorded in the ledger');
+      if (!ownerKeyConfigured() && !rs.anchored) warn('approvers', 'approver entries are not signed (no owner key): any process running as this OS user that can write the registry file can add an approver', 'run `leeway-mcp owner-key init`, re-add the approvers, or keep the registry inline in LEEWAY_APPROVERS');
     }
   }
 

@@ -150,7 +150,7 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | x402 v2 | The `upto` scheme, always charged at its maximum, and Circle USDC on more networks | ✅ |
 | Process isolation | Docker and systemd setups that run the server as a separate user (threat model L2). The Docker image is not published yet: build it from the repository ([ISOLATION.md](ISOLATION.md)) | ✅ setups · 🔨 image |
 | Pluggable signers | Privy, Turnkey, Safe AllowanceModule and Safe proposals behind Leeway's gate. Off by default, not yet live-tested against the providers ([SIGNERS.md](SIGNERS.md)) | 🔨 preview |
-| Team approvals | M of N approvers with signed votes, recorded in the ledger: the first piece of the 1.0 team version ([TEAM_APPROVALS.md](TEAM_APPROVALS.md)) | 🔨 preview |
+| Team approvals | M of N approvers with signed votes, recorded in the ledger: the first piece of the 1.0 team version ([TEAM_APPROVALS.md](TEAM_APPROVALS.md)) | 🔨 preview in 0.9 · out of preview on main ([TEAM.md](TEAM.md)) |
 | Leeway Verified | An owner-signed statement of the agent's spending policy, with an open spec and verifier; a draft format, not a certification ([VERIFIED.md](VERIFIED.md)) | 🔨 preview |
 | npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` (`latest`) | ✅ |
 
@@ -214,7 +214,7 @@ Token work (burns, Break Leeway, the treasury) has its own section: [$LEEWAY tok
 |---|---|
 | Adapters | Leeway's checks inside the frameworks agents are built with: Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit |
 | Leeway Verified | Out of preview: attestations of which policy guarded a payment, under an open spec with a free verifier anyone can run. Not a certification |
-| Team version | Out of preview: one policy for several agents and several owners, self-hosted first (multi-agent budgets shipped in 0.9; team approvals are a preview in 0.9) |
+| Team version | Out of preview: one policy for several agents and several owners, self-hosted first (multi-agent budgets shipped in 0.9; team approvals are a preview in 0.9). On main: the roster anchored in the ledger and changed only by the team's quorum, votes signed on each owner's machine, `team log` with offline signature checks, [TEAM.md](TEAM.md). Still a preview: grants and sessions for a distributed team |
 | Pluggable signers | Out of preview once tested live against Privy, Turnkey and Safe |
 
 ### More payment protocols 🧭
