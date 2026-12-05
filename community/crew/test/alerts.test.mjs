@@ -7,10 +7,10 @@
 // burn on a fake chain; owner grants); /alerts new and revoke; delivery failures; 7-day retention; /delete removing
 // the feed and queued text from every byte of crew.db; the privacy text; secrets and ids never logged.
 import fs from 'node:fs';
+import httpMod from 'node:http';
 import path from 'node:path';
 import { DEAD, TOKEN } from '../../burns/snapshot.mjs';
 import { amountForCode } from '../../payments/verify-burn.mjs';
-import { verifyEvents } from '../../contest/lib.mjs';
 import { feedSecret, parsePlans, signBody } from '../../radar-bot/lib.mjs';
 import { ALERT_LIMITS } from '../lib/alerts.mjs';
 import { COMMANDS } from '../bot.mjs';
@@ -192,7 +192,7 @@ const ME = 7001;
   // queued before the pause, delivered after: dropped at delivery time
   // burn-paid (owner grant) restores delivery while paused
   out = await w.say(Number(OWNER), `/alerts grant ${G} 30`);
-  check('owner /alerts grant: 30 days for beta testers, recorded in the payment ledger', /Granted 30 days/.test(out) && verifyEvents(w.billing.files.subs).entries === 1);
+  check('owner /alerts grant: 30 days for beta testers, recorded in the payment ledger', /Granted 30 days/.test(out) && w.billing.verifyLedger().entries === 1);
   check('/alerts grant is owner-only', /I understand/.test(await w.say(G, `/alerts grant ${G} 30`)));
   tick(w);
   r = await post(w, env.url, approval(w, { summary: 'paid while paused' }), env.secret);
@@ -268,7 +268,7 @@ const ME = 7001;
   const r = await post(p, env.url, approval(p, { summary: 'non-member alert' }), env.secret);
   await p.api.flush();
   check('burn-paid non-member: delivered', r.status === 202 && /non-member alert/.test(p.tg.last(N)));
-  check('the payment record is hash-chained and verifies', verifyEvents(p.billing.files.subs).ok && verifyEvents(p.billing.files.subs).entries === 1);
+  check('the payment record is hash-chained and verifies', p.billing.verifyLedger().ok && p.billing.verifyLedger().entries === 1 && p.billing.keyed);
   // /delete: feed, queued text and open codes go; the payment record stays (documented)
   p.tg.fail = 'down';
   const q = await post(p, env.url, approval(p, { summary: 'SECRET-QUEUED-TEXT-zz9' }), env.secret);
@@ -304,6 +304,61 @@ const ME = 7001;
   }
   const logs = w.logs.join('\n');
   check('logs never contain the bot token, a webhook secret, a Telegram id or alert text', !logs.includes(BOT_TOKEN) && !logs.includes('CREW-M45') && !/700[1-4]/.test(logs) && !/approval requested|Pay 12 USDC/.test(logs), logs.slice(0, 300));
+}
+
+/* ================= webhook hardening (red team L) ================= */
+{
+  const h = await makeWorld({ dir: tmpRoot() });
+  const { member } = await h.crewMember(7101);
+  const feed = h.alerts.connect(member);
+  const good = (sum = 'pay 5 USDC') => { const b = JSON.stringify(approval(h, { summary: sum })); return { body: b, headers: { 'x-leeway-signature': signBody(feed.secret, b) } }; };
+  const call = (ip, x, url = `/api/crew/hook/${feed.id}`) => h.alerts.handleWebhook({ method: 'POST', url, headers: x.headers || {}, body: x.body, ip });
+  // junk from many addresses of one IPv6 /64, and from many networks, never blocks a valid feed elsewhere
+  for (let i = 0; i < 1300; i++) call(`2001:db8:1:2::${i.toString(16)}`, { body: '{}' }, `/api/crew/hook/${'0'.repeat(32)}`);
+  let r = call('198.51.100.7', good());
+  check('1,300 unsigned requests from one IPv6 /64 never block a valid signed body from another network', r.status === 202, JSON.stringify(r.body));
+  r = call('2001:db8:1:2::ffff', good());
+  check('the /64 that sent bad signatures is refused (429), whatever the address inside it', r.status === 429);
+  for (let n = 0; n < 1300; n++) call(`10.${(n >> 8) & 255}.${n & 255}.9`, { body: '{}', headers: { 'x-leeway-signature': 'sha256=' + 'ab'.repeat(32) } });
+  r = call('203.0.113.50', good('after a distributed flood'));
+  check('a distributed flood of bad signatures (1,300 networks) still never blocks a valid feed', r.status === 202, JSON.stringify(r.body));
+  r = call('192.0.2.200', { body: '{}', headers: { 'x-leeway-signature': 'sha256=' + 'cd'.repeat(32) } });
+  r = call('192.0.2.201', { body: '{}', headers: { 'x-leeway-signature': 'sha256=' + 'cd'.repeat(32) } });
+  r = call('192.0.2.202', { body: '{}', headers: { 'x-leeway-signature': 'sha256=' + 'cd'.repeat(32) } });
+  r = call('192.0.2.203', good());
+  check('during a global flood a network is refused after a few bad signatures (IPv4 grouped by /24)', r.status === 429);
+  check('preCheck runs on headers alone (path, method, network limits, feed lookup)', h.alerts.preCheck({ method: 'GET', url: `/api/crew/hook/${feed.id}`, ip: '198.51.100.8' }).status === 405 && h.alerts.preCheck({ method: 'POST', url: `/api/crew/hook/${'e'.repeat(32)}`, ip: '198.51.100.9' }).status === 401 && h.alerts.preCheck({ method: 'POST', url: `/api/crew/hook/${feed.id}`, ip: '198.51.100.10' }).ok === true);
+  // the HTTP server answers an unknown feed before reading a large body
+  const big = await new Promise((resolve) => {
+    const http = httpMod;
+    const rq = http.request(`${h.base}/api/crew/hook/${'a'.repeat(32)}`, { method: 'POST', headers: { 'content-type': 'application/json', 'content-length': 10_000_000 } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+    rq.on('error', () => resolve('error'));
+    rq.write('x'.repeat(1024)); // the rest never comes: the answer must not wait for it
+  });
+  check('HTTP: an unknown feed is answered (401) from the headers, without waiting for a 10 MB body', big === 401, String(big));
+  // merchant text in the chat is defanged
+  await h.alerts.flush();
+  const sum = 'Merchant "Support at https://evil.example.com, DM @fake_help, t.me/fakehelp"';
+  r = call('198.51.100.7', good(sum));
+  await h.alerts.flush();
+  const txt = h.tg.last(7101);
+  check('relayed merchant text is defanged (no live URL, domain, t.me link or @mention) and carries the merchant note', r.status === 202 && !/https:\/\/|evil\.example|t\.me\/|@fake_help/.test(txt) && /hxxps/.test(txt) && /never follow links in them/.test(txt), txt);
+  // the keyed payment ledger
+  await h.say(Number(OWNER), '/alerts grant 7101 3');
+  const subs = h.billing.files.subs;
+  const line = JSON.parse(fs.readFileSync(subs, 'utf8').trim().split('\n').at(-1));
+  const { hashOf } = await import('../../contest/lib.mjs');
+  const forged = { ...line, until: new Date(h.now() + 3650 * DAY).toISOString() }; delete forged.hash; forged.hash = hashOf(forged);
+  fs.writeFileSync(subs, `${JSON.stringify(forged)}\n`);
+  check('the payment ledger is keyed (HMAC with CREW_LEDGER_KEY): an entry rewritten with a recomputed plain hash fails', h.billing.keyed && !h.billing.verifyLedger().ok);
+  const { createAlertsBilling, ledgerKeyOf } = await import('../lib/alerts-billing.mjs');
+  let refused = '';
+  try { createAlertsBilling({ store: h.store, dataDir: h.dir, ledgerKey: 'ef'.repeat(32) }); } catch (e) { refused = e.message; }
+  check('the service refuses to start on a ledger that fails verification', /fails verification/.test(refused));
+  check('CREW_LEDGER_KEY must be 64+ hex characters', (() => { try { ledgerKeyOf('short'); return false; } catch { return true; } })() && ledgerKeyOf('') === null);
+  const { ownerIdOf } = await import('../server.mjs');
+  check('CREW_OWNER_ID is trimmed and must be 1 to 15 digits', ownerIdOf(' 4242 ') === '4242' && ownerIdOf('42a') === '' && ownerIdOf('@owner') === '' && ownerIdOf('') === '');
+  await h.close();
 }
 
 await w.close();

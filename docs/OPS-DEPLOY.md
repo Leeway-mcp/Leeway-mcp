@@ -401,11 +401,14 @@ In `crew.env`:
   (USDC, WETH, cbBTC, DAI, AERO and Permit2). The bot says which in every `/watch` reply, and the owner gets one
   notice. An RPC URL often contains an API key: keep it only in `crew.env` (failure notices never include the URL).
   The provider receives the watched addresses, which `site/privacy.html#crew` already says.
+- **`CREW_LEDGER_KEY`**: `openssl rand -hex 32`, set before the first payment. It keys the hash chain of the agent
+  alerts payment ledger (HMAC), so whoever could write the data directory still could not rewrite the record; back it
+  up with the data. Without it the service warns at start and chains with plain SHA-256.
 - **`CREW_ALERTS_FEED_KEY`** (agent alerts): `openssl rand -hex 32`. Every member's webhook secret is derived from it,
   so it is as sensitive as the bot token: only in `crew.env`, never logged, backed up somewhere safe. Changing it
   revokes every feed (members run `/alerts` again). Without it, agent alerts stay off (`/alerts` says so, the hook
   answers 404). The standalone Radar bot is **not** deployed as a hosted service: the hosted relay is this one.
-- `CREW_OWNER_ID` is also the only account that can approve agent profiles (`/queue`, `/approve`, `/reject`,
+- `CREW_OWNER_ID` (digits only; the service warns at start and ignores anything else) is also the only account that can approve agent profiles (`/queue`, `/approve`, `/reject`,
   `/takedown`). Without it profiles can be submitted but never published.
 - Leave `CREW_ALLOW_LOCALHOST` unset (tests only). Leave `CREW_PROFILES_DIR` as the compose file sets it.
 
@@ -434,14 +437,24 @@ In `/opt/edge/sites/leeway.caddy`, next to the Ops `@opsapi` handle and **before
 	@crewapi path /api/crew/*
 	handle @crewapi {
 		log_skip
+		request_body {
+			max_size 32KB
+		}
 		reverse_proxy leeway-crew:8791 {
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Leeway-Proxy "REPLACE_WITH_CREW_PROXY_SECRET"
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 20s
+			}
 		}
 	}
 ```
 
-`log_skip` is required (privacy.html says Crew API requests are not written to access logs), and so is overwriting
+`request_body max_size` caps every crew request (the API takes at most 16 KB, the agent alerts webhook too) before it
+reaches the service, and the transport timeouts bound a slow upstream; the service itself checks the webhook's
+network limits and feed on the headers before it reads a body, and caps its connections. `log_skip` is required
+(privacy.html says Crew API requests are not written to access logs), and so is overwriting
 `X-Forwarded-For`. The two matchers do not overlap (`@opsapi` is `/api/t/event /api/tickets /api/health`). Then:
 
 ```sh
@@ -477,26 +490,26 @@ docker compose exec web tail -n 1 /var/log/caddy/access.log   # the uri has no c
 ### C6b. Agent profiles: serve the published files
 
 The crew container writes approved profiles to `/var/lib/leeway-crew-public/agent/` (`<name>.json` and
-`badge/<name>.svg`; the compose file mounts it as `/public` and sets `CREW_PROFILES_DIR=/public/agent`). The static
-site container serves them under `leeway.icu/agent/`, next to the page in git (`site/agent/index.html`). In
-`/opt/leeway/docker-compose.yml` (the versioned copy is `deploy/leeway-web/docker-compose.yml`) add one read-only
-volume to `web`:
-
-```yaml
-      - /var/lib/leeway-crew-public/agent:/agent-data:ro   # Crew Pass agent profiles (written by leeway-crew)
-```
-
-and in `/opt/leeway/Caddyfile`, before the final `handle { file_server }`, the two blocks from
-`deploy/leeway-web/Caddyfile` (keep the live file's stats password hash):
+`badge/<name>.svg`; the compose file mounts it as `/public` and sets `CREW_PROFILES_DIR=/public/agent`). They are
+served under `leeway.icu/agent/`, next to the page in git (`site/agent/index.html`), by a **separate minimal
+container** (`agent-files`) that mounts only that directory, read-only, as an unprivileged user. The static site
+container never mounts it: a link planted in the directory could only reach the tiny container's own image, never the
+site, its access logs or the stats report. The crew service also refuses to keep links there (the hourly refresh
+removes any it finds). In `/opt/leeway/docker-compose.yml` (the versioned copy is
+`deploy/leeway-web/docker-compose.yml`) add the `agent-files` service from the versioned copy, and in
+`/opt/leeway/Caddyfile`, before the final `handle { file_server }`, the two blocks from `deploy/leeway-web/Caddyfile`
+(keep the live file's stats password hash):
 
 ```caddy
 	@agentdata path_regexp agentdata ^/agent/(badge/)?[a-z0-9][a-z0-9-]{1,30}[a-z0-9]\.(json|svg)$
 	handle @agentdata {
 		uri strip_prefix /agent
-		root * /agent-data
-		header Cache-Control "public, max-age=300"
-		header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox"
-		file_server
+		reverse_proxy leeway-agent-files:8080 {
+			header_down Cache-Control "public, max-age=300"
+			header_down Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+			header_down X-Content-Type-Options nosniff
+			header_down -Server
+		}
 	}
 	@agentpage path_regexp agentpage ^/agent/[a-z0-9][a-z0-9-]{1,30}[a-z0-9]/?$
 	rewrite @agentpage /agent/index.html
@@ -506,7 +519,7 @@ and in `/opt/leeway/Caddyfile`, before the final `handle { file_server }`, the t
 sudo install -d -o 1000 -g 1000 -m 755 /var/lib/leeway-crew-public/agent
 cd /opt/leeway
 docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-docker compose up -d --force-recreate web
+docker compose up -d agent-files && docker compose up -d --force-recreate web
 curl -sI https://leeway.icu/agent/badge/none-yet.svg | head -1   # 404 (nothing published yet), not the site's 200 page
 ```
 
@@ -566,7 +579,7 @@ cd /opt/leeway/crew && sudo docker compose down
 docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker exec edge-caddy-1 caddy reload   --config /etc/caddy/Caddyfile --adapter caddyfile
 sudo rm -rf /var/lib/leeway-crew /var/lib/leeway-crew-public /opt/leeway/crew
-# and take the agent-data volume and the two /agent blocks out of /opt/leeway (C6b)
+# and take the agent-files service and the two /agent blocks out of /opt/leeway (C6b)
 ```
 
 Without `/api/crew` the join page cannot link a wallet (it shows an error) and the bot is gone; nothing else on the site

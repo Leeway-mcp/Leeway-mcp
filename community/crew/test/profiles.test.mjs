@@ -90,6 +90,9 @@ const w = await makeWorld();
 const M = 8001; const OTHER = 8002; const NOPASS = 8003;
 const read = (slug) => JSON.parse(fs.readFileSync(path.join(w.profilesDir, `${slug}.json`), 'utf8'));
 const badgeOf = (slug) => fs.readFileSync(path.join(w.profilesDir, 'badge', `${slug}.svg`), 'utf8');
+/** The command the owner copies from the latest review notice: /approve <slug> <statement id>. */
+const approveCmd = (slug) => { const all = [...w.tg.to(OWNER).map((m) => m.text).join(' ').matchAll(new RegExp(`/approve ${slug} (lv_[0-9a-f]{16})`, 'g'))]; return `/approve ${slug} ${all.at(-1)?.[1]}`; };
+const ownerRecent = () => w.tg.to(OWNER).slice(-2).map((m) => m.text).join(' ');
 const exists = (slug) => fs.existsSync(path.join(w.profilesDir, `${slug}.json`)) || fs.existsSync(path.join(w.profilesDir, 'badge', `${slug}.svg`));
 {
   await w.crewMember(M); await w.crewMember(OTHER);
@@ -111,7 +114,7 @@ const exists = (slug) => fs.existsSync(path.join(w.profilesDir, `${slug}.json`))
   out = await w.say(M, `/profile new research-agent Research Agent\n${JSON.stringify({ ...st1, disclosures: { wallets: [{ address: '0x' + '34'.repeat(20), salt: 'cd'.repeat(16) }] } })}`);
   check('submitted (pasted JSON): checked, the issuer key shown, waiting for review', /Submitted for review/.test(out) && out.includes(keyA.fingerprint) && /signature ✓/.test(out) && /waiting for review|reviews every new name/.test(out), out);
   check('the record is pending; nothing is published yet', w.store.getProfile('research-agent')?.status === 'pending' && !exists('research-agent'));
-  const review = w.tg.last(OWNER);
+  const review = ownerRecent();
   check('the owner gets a review notice: names, agent, key, summary, /approve and /reject', /Agent profile for review/.test(review) && /research-agent/.test(review) && review.includes(keyA.fingerprint) && /\/approve research-agent/.test(review) && /\/reject research-agent/.test(review));
 
   // document upload with caption, and the two-step draft
@@ -134,7 +137,7 @@ const exists = (slug) => fs.existsSync(path.join(w.profilesDir, `${slug}.json`))
   check('/approve is owner-only (others get the normal menu)', /I understand/.test(out) && w.store.getProfile('research-agent').status === 'pending');
   out = await w.say(Number(OWNER), '/queue');
   check('/queue (owner) lists what waits: slug, display name, agent, key, /approve and /reject', /Waiting for review<\/b> \(3\)/.test(out) && /research-agent/.test(out) && /shop-agent/.test(out) && out.includes(keyA.fingerprint));
-  out = await w.say(Number(OWNER), '/approve research-agent');
+  out = await w.say(Number(OWNER), approveCmd('research-agent'));
   check('/approve (owner): published, badge verified', /Published research-agent \(new, badge: verified\)/.test(out), out);
   const doc = read('research-agent');
   check('profile JSON: type, slug, display name, the issuer fingerprint it was approved with, the statement', doc.type === 'leeway.agent.profile' && doc.version === 1 && doc.slug === 'research-agent' && doc.name === 'Research Agent' && doc.issuer_fingerprint === keyA.fingerprint && doc.statement.payload.id === st1.payload.id);
@@ -155,8 +158,8 @@ const exists = (slug) => fs.existsSync(path.join(w.profilesDir, `${slug}.json`))
   check('renewal with the same key, agent and text: live at once', /Profile updated/.test(out) && read('research-agent').statement.payload.id === renew.payload.id, out);
   const changed = statement(keyA, w.now(), { agent: 'research', channels: ['telegram', 'owner-key-cli'] });
   out = await w.say(M, `/profile update research-agent\n${JSON.stringify(changed)}`);
-  check('renewal with changed text (approval channels): waits for review, the page keeps the previous statement', /Update waiting for review/.test(out) && read('research-agent').statement.payload.id === renew.payload.id && /update with changed text/.test(w.tg.last(OWNER)));
-  out = await w.say(Number(OWNER), '/approve research-agent');
+  check('renewal with changed text (approval channels): waits for review, the page keeps the previous statement', /Update waiting for review/.test(out) && read('research-agent').statement.payload.id === renew.payload.id && /update with changed text/.test(ownerRecent()));
+  out = await w.say(Number(OWNER), approveCmd('research-agent'));
   check('owner approves the update: the new statement is live', /Published research-agent \(update/.test(out) && read('research-agent').statement.payload.id === changed.payload.id);
   out = await w.say(M, `/profile update research-agent\n${JSON.stringify(statement(keyB, w.now(), { agent: 'research' }))}`);
   check('renewal signed by another key is refused', /another key/.test(out));
@@ -182,7 +185,7 @@ const exists = (slug) => fs.existsSync(path.join(w.profilesDir, `${slug}.json`))
   const P = 8004;
   const { account } = await w.crewMember(P);
   await w.say(P, `/profile new paused-agent Paused Agent\n${JSON.stringify(statement(keyB, w.now(), { agent: 'p' }))}`);
-  await w.say(Number(OWNER), '/approve paused-agent');
+  await w.say(Number(OWNER), approveCmd('paused-agent'));
   check('setup: a published profile of a member who will pause', exists('paused-agent'));
   await w.pausePass(account);
   out = await w.say(P, `/profile update paused-agent\n${JSON.stringify(statement(keyB, w.now(), { agent: 'p' }))}`);
@@ -192,14 +195,14 @@ const exists = (slug) => fs.existsSync(path.join(w.profilesDir, `${slug}.json`))
 
   // takedown and /delete
   await w.say(OTHER, `/profile new other-agent Other Agent\n${JSON.stringify(statement(keyB, w.now(), { agent: 'o' }))}`);
-  await w.say(Number(OWNER), '/approve other-agent');
+  await w.say(Number(OWNER), approveCmd('other-agent'));
   out = await w.say(Number(OWNER), '/takedown other-agent spam');
   check('/takedown (owner): files and record gone, the member told why', /Taken down: other-agent/.test(out) && !exists('other-agent') && !w.store.getProfile('other-agent') && /taken down/.test(w.tg.last(OTHER)) && /spam/.test(w.tg.last(OTHER)));
   check('/takedown is owner-only', /I understand/.test(await w.say(M, '/takedown research-agent')) && exists('research-agent'));
 
   w.chain.advanceHours(1);
   await w.say(M, `/profile new second-agent Second Agent\n${JSON.stringify(statement(keyA, w.now(), { agent: 'second' }))}`);
-  await w.say(Number(OWNER), '/approve second-agent');
+  await w.say(Number(OWNER), approveCmd('second-agent'));
   await w.say(M, '/alerts');
   check('setup: the member has two published profiles and an alert feed', exists('research-agent') && exists('second-agent') && !!w.store.feedOfMember(w.store.getMemberByTg(M).id));
   await w.say(M, '/delete');
@@ -211,6 +214,83 @@ const exists = (slug) => fs.existsSync(path.join(w.profilesDir, `${slug}.json`))
   const stats = await w.say(Number(OWNER), '/crewstats');
   check('/crewstats counts profiles and feeds, never names', /agent profiles: \d+ published, \d+ waiting for review/.test(stats) && !/research-agent/.test(stats));
   check('logs never contain a statement, a key or a Telegram id', !w.logs.join('\n').includes(keyA.spkiB64) && !/800[1-4]/.test(w.logs.join('\n')));
+}
+
+/* ================= review hardening (red team L) ================= */
+{
+  const R = 8101;
+  await w.crewMember(R);
+  // the statement under review is the one the approval names
+  const first = statement(keyA, w.now(), { agent: 'swap' });
+  await w.say(R, `/profile new swap-agent Swap Agent\n${JSON.stringify(first)}`);
+  const firstCmd = approveCmd('swap-agent');
+  check('the review notice names the statement id: /approve <name> <statement id>', firstCmd.endsWith(first.payload.id));
+  let out = await w.say(Number(OWNER), '/approve swap-agent');
+  check('/approve without the statement id is refused and shows the id to use', /Name the statement you reviewed/.test(out) && out.includes(first.payload.id) && w.store.getProfile('swap-agent').status === 'pending');
+  const ownerBefore = w.tg.to(OWNER).length;
+  const second = statement(keyA, w.now(), { agent: 'swap', channels: ['telegram'] });
+  out = await w.say(R, `/profile update swap-agent\n${JSON.stringify(second)}`);
+  check('replacing the statement of a pending submission sends the owner a new review ("review it again")', /Statement replaced/.test(out) && w.tg.to(OWNER).length > ownerBefore && /review it again/.test(ownerRecent()) && ownerRecent().includes(second.payload.id));
+  out = await w.say(Number(OWNER), firstCmd);
+  check('an approval for the statement reviewed before the swap is refused (it names the statement waiting now)', /changed after the review/.test(out) && out.includes(second.payload.id) && !exists('swap-agent'));
+  out = await w.say(Number(OWNER), approveCmd('swap-agent'));
+  check('approving the statement waiting now publishes exactly that one', /Published swap-agent/.test(out) && read('swap-agent').statement.payload.id === second.payload.id);
+  const doc = read('swap-agent');
+  check('the profile records when Leeway reviewed it (reviewed_at)', !!doc.reviewed_at && Date.parse(doc.reviewed_at) <= w.now());
+  w.chain.advanceHours(2);
+  const renewed = statement(keyA, w.now(), { agent: 'swap', channels: ['telegram'], seq: 50 });
+  await w.say(R, `/profile update swap-agent\n${JSON.stringify(renewed)}`);
+  check('an automatic renewal (same text) keeps the review date', read('swap-agent').statement.payload.id === renewed.payload.id && read('swap-agent').reviewed_at === doc.reviewed_at);
+  const changedUpdate = statement(keyA, w.now(), { agent: 'swap', channels: ['email'] });
+  await w.say(R, `/profile update swap-agent\n${JSON.stringify(changedUpdate)}`);
+  const oldId = changedUpdate.payload.id;
+  const again = statement(keyA, w.now(), { agent: 'swap', channels: ['sms'] });
+  await w.say(R, `/profile update swap-agent\n${JSON.stringify(again)}`);
+  out = await w.say(Number(OWNER), `/approve swap-agent ${oldId}`);
+  check('a pending update replaced after review: the old approval is refused too', /changed after the review/.test(out) && read('swap-agent').statement.payload.id === renewed.payload.id);
+
+  // every string the page renders reaches the owner
+  const p = payloadFor(keyA, { agent: 'shop agent 7', issuedAt: w.now() - 3600_000, expiresAt: w.now() + 5 * DAY, channels: ['ops desk on call', 'owner-key-cli'] });
+  p.policy_file = { sha256: 'cd'.repeat(32), rules: 2, summary: ['spend only on cloud invoices', 'never pay new merchants'] };
+  await w.say(R, `/profile new text-agent Text Agent\n${JSON.stringify(sign(p, keyA))}`);
+  const seen = w.tg.to(OWNER).slice(-2).map((m) => m.text).join('\n');
+  check('the review shows every text the page renders: full agent id, approval channels, policy summary lines', seen.includes('shop agent 7') && seen.includes('ops desk on call') && seen.includes('spend only on cloud invoices') && seen.includes('never pay new merchants'));
+
+  // limits on the owner's own words
+  const refuse = async (mut) => { const q = payloadFor(keyA, { issuedAt: NOW - 3600_000, expiresAt: NOW + DAY }); mut(q); return (await checkStatement(sign(q, keyA), { now: NOW })).error || ''; };
+  check('agent id over 64 characters is refused', /agent id must be/.test(await refuse((q) => { q.subject.agent_id = 'a'.repeat(65); })));
+  check('agent id with other characters (markup, links) is refused', /agent id must be/.test(await refuse((q) => { q.subject.agent_id = 'bot <b>x</b>'; })) && /agent id must be/.test(await refuse((q) => { q.subject.agent_id = 'see t.me/x?y'; })));
+  check('a policy summary over 20 lines or with a line over 160 characters is refused', /policy summary/.test(await refuse((q) => { q.policy_file = { sha256: 'ab'.repeat(32), rules: 21, summary: Array(21).fill('x') }; })) && /policy summary/.test(await refuse((q) => { q.policy_file = { sha256: 'ab'.repeat(32), rules: 1, summary: ['y'.repeat(161)] }; })));
+  check('bidi overrides and zero-width characters anywhere are refused', /invisible/.test(await refuse((q) => { q.approval.channels = ['tele‮gram']; })) && /invisible/.test(await refuse((q) => { q.policy_file = { sha256: 'ab'.repeat(32), rules: 1, summary: ['ok​ok'] }; })));
+  const { textProblem } = await import('../lib/profiles.mjs');
+  check('a token symbol over 16 characters or with other characters is refused', /token symbol/.test(textProblem({ subject: { agent_id: 'a' }, onchain: { token: 'USDC-CLAIM-AT-EXAMPLE' } }) || '') && /token symbol/.test(textProblem({ subject: { agent_id: 'a' }, onchain: { token: 'US DC' } }) || '') && textProblem({ subject: { agent_id: 'a' }, onchain: { token: 'USDC.e' } }) === null);
+
+  // look-alike names
+  const deny = loadDenylist();
+  const refused = [['ieeway-guard', 'Ieeway Guard'], ['guard-one', 'Ieeway Guard'], ['leevvay-agent', 'Leevvay Agent'], ['metarnask-agent', 'Agent'], ['my-agent', 'Coinbaze Agent'], ['officialbot', 'Officialbot'], ['supportdesk', 'Supportdesk'], ['claimdesk', 'Claim Desk'], ['refundbot', 'Refund Bot'], ['b1nance', 'Bin ance'], ['6itcoin-agent', 'Agent'], ['teamhelper', 'Team Helper']];
+  const passed = refused.filter(([s, n]) => nameProblem(s, n, deny) === null);
+  check('look-alike spellings (I as l, vv, rn, z for s, 6 for b) and risky words inside other words are refused', passed.length === 0, passed.map((x) => x.join('/')).join(', '));
+
+  // nothing in the served directory is ever a link
+  const evilTarget = fs.mkdtempSync(path.join(w.dir, 'outside-'));
+  fs.writeFileSync(path.join(evilTarget, 'secret.txt'), 'not public');
+  let linked = 0;
+  for (const [where, type] of [[path.join(w.profilesDir, 'stolen-agent.json'), 'junction'], [path.join(w.profilesDir, 'badge', 'stolen-agent.svg'), 'junction']]) {
+    try { fs.symlinkSync(evilTarget, where, type); linked++; } catch { /* no link support here */ }
+  }
+  const r = await w.profiles.refresh();
+  check('the hourly refresh removes every link in the served directory (and keeps the real files)', linked === 2 && r.links === 2 && !fs.existsSync(path.join(w.profilesDir, 'stolen-agent.json')) && exists('swap-agent') && fs.existsSync(path.join(evilTarget, 'secret.txt')), `linked ${linked}, removed ${r.links}`);
+  fs.rmSync(path.join(w.profilesDir, 'badge'), { recursive: true, force: true });
+  let badgeLinked = false;
+  try { fs.symlinkSync(evilTarget, path.join(w.profilesDir, 'badge'), 'junction'); badgeLinked = true; } catch { /* no link support */ }
+  await w.profiles.writeFiles(w.store.getProfile('swap-agent'));
+  check('writing a badge where the badge directory was replaced by a link writes into a real directory instead', badgeLinked && !fs.lstatSync(path.join(w.profilesDir, 'badge')).isSymbolicLink() && fs.existsSync(path.join(w.profilesDir, 'badge', 'swap-agent.svg')) && !fs.existsSync(path.join(evilTarget, 'swap-agent.svg')));
+
+  // the daily submission limit survives a restart (crew.db, one-way hash of the Telegram id)
+  const h = 'f'.repeat(64);
+  for (let i = 0; i < PROFILE_LIMITS.submitPerDay; i++) w.store.takeSubmitSlot(h, PROFILE_LIMITS.submitPerDay, DAY);
+  check('the daily profile limit is kept in crew.db: the next submission is refused', w.store.takeSubmitSlot(h, PROFILE_LIMITS.submitPerDay, DAY) === false && Number(w.store.db.prepare('SELECT COUNT(*) AS n FROM profile_submits').get().n) >= PROFILE_LIMITS.submitPerDay);
+  check('the limit table holds hashes, never a Telegram id', !w.store.db.prepare('SELECT h FROM profile_submits').all().some((x) => /^\d+$/.test(x.h)));
 }
 
 await w.close();

@@ -16,6 +16,8 @@ const el = (tag, attrs = {}, ...kids) => {
 };
 const usd = (n) => `$${Number(n).toLocaleString('en-US', { maximumFractionDigits: 6 })}`;
 const MARK = { pass: '✓', fail: '✗', warn: '!', skip: '·' };
+const OWN_WORDS = "the owner's own words, not reviewed by Leeway";
+const day = (iso) => String(iso ?? '').slice(0, 10);
 
 function slugFromLocation() {
   const q = new URLSearchParams(location.search).get('name');
@@ -50,7 +52,8 @@ function facts(p, doc) {
   add('Per day', usd(L.daily_usd) + (L.treasury ? ` (shared cap ${usd(L.treasury.daily_usd)})` : ''));
   add('Hard cap', `${usd(L.hard_cap_usd)}: anything above is refused`);
   add('Velocity', `${L.velocity.max_tx_per_hour} transactions / hour, ${L.velocity.max_micro_per_hour} micro-payments / hour; beyond that a human decides`);
-  add('Who approves spends', `${A.mode === 'above-micro-allowance' ? `a human, for every spend above ${usd(A.required_above_usd)} (micro-allowance)` : `a human, above ${usd(A.required_above_usd)} per transaction`} · through ${A.channels.join(', ') || 'no channel listed'}${A.owner_signature_required ? ' · approvals must carry the owner signature' : ''}`);
+  add('Who approves spends', `${A.mode === 'above-micro-allowance' ? `a human, for every spend above ${usd(A.required_above_usd)} (micro-allowance)` : `a human, above ${usd(A.required_above_usd)} per transaction`}${A.owner_signature_required ? ' · approvals must carry the owner signature' : ''}`);
+  add('Approval channels', el('span', {}, A.channels.join(', ') || 'none listed', ' ', el('em', { class: 'ag-own' }, `(${OWN_WORDS})`)));
   if (A.team) {
     const t = A.team;
     add('Team approvals', `quorum ${t.quorum.join(', ')} · ${t.approvers_active} active approver(s) · a deny ${t.deny_veto ? 'by one approver denies the request' : 'is one vote'} · Telegram votes ${t.telegram_votes ? 'count' : 'do not count'} · no owner signature is required`);
@@ -63,7 +66,7 @@ function facts(p, doc) {
   add('Owner key', el('span', { class: 'ag-mono' }, p.issuer.fingerprint));
   add('Ledger head', el('span', {}, `entry ${p.ledger.seq} · `, el('span', { class: 'ag-mono' }, p.ledger.head)));
   add('Policy file', p.policy_file ? el('span', {}, el('span', { class: 'ag-mono' }, String(p.policy_file.sha256)), ` · ${p.policy_file.rules} rules, can only restrict`) : 'none');
-  if (Array.isArray(p.policy_file?.summary)) add('Rules', el('ul', { class: 'ag-facts' }, ...p.policy_file.summary.slice(0, 50).map((r) => el('li', {}, String(r)))));
+  if (Array.isArray(p.policy_file?.summary)) add('Rules', el('div', {}, el('em', { class: 'ag-own' }, `${OWN_WORDS[0].toUpperCase()}${OWN_WORDS.slice(1)}:`), el('ul', { class: 'ag-facts' }, ...p.policy_file.summary.slice(0, 20).map((r) => el('li', {}, String(r))))));
   if (p.subject.shared_wallet) add('Wallet', 'shared with the other agents of this server');
   if (Array.isArray(p.subject.wallets)) add('Wallets', el('span', { class: 'ag-mono' }, p.subject.wallets.join(', ')));
   add('Disclosed', p.disclosed.join(', ') || 'nothing beyond limits, approval rules, hashes and the ledger head');
@@ -82,9 +85,9 @@ function render(doc, r, slug) {
   $('verdict').textContent = label;
   $('verdict').className = `ag-badge ag-badge--${status}`;
   $('verdictText').textContent = status === 'verified'
-    ? `Signed by the owner key this profile was approved with, valid until ${p.expires_at}.`
+    ? `Signed by key ${p.issuer.fingerprint}. Reviewed by Leeway on ${day(doc.reviewed_at || doc.published_at)}. Valid until ${p.expires_at}.`
     : status === 'expired'
-      ? `This statement expired at ${p.expires_at}. Its limits are no longer attested: the owner has to issue a new one.`
+      ? `This statement expired at ${p.expires_at}. Its limits are no longer attested: the owner has to issue a new one. Signed by key ${p.issuer.fingerprint}.`
       : 'Do not rely on this profile: its statement does not verify in your browser (see the checks below).';
   if (r.summary && status === 'verified') { $('summary').textContent = r.summary; $('summary').hidden = false; } else $('summary').hidden = true;
   const card = $('facts').closest('.ag-card');

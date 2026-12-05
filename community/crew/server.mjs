@@ -22,7 +22,8 @@
 // Wallet Watch (lib/watch, WATCH.md): CREW_WATCH_RPC_BASE (optional paid RPC for full coverage on Base),
 // CREW_WATCH_RPC_ROBINHOOD, CREW_WATCH_CHAINS (default: config launchChains), CREW_OPS_CHAT_ID (owner chat for chain
 // failure notices; default CREW_OWNER_ID), CREW_WATCH_BLOCKLIST.
-// Agent alerts (M4): CREW_ALERTS_FEED_KEY (64+ hex, required to switch them on; never logged), CREW_PUBLIC_URL
+// Agent alerts (M4): CREW_ALERTS_FEED_KEY (64+ hex, required to switch them on; never logged), CREW_LEDGER_KEY (64+
+// hex: keys the burn payment ledger chain; unset = plain hashes, with a warning), CREW_PUBLIC_URL
 // (https://leeway.icu: the webhook URL shown to members). Agent profiles (M5): CREW_PROFILES_DIR (the directory served
 // as leeway.icu/agent/ for <slug>.json and badge/<slug>.svg; default <CREW_DATA_DIR>/public/agent), CREW_OWNER_ID
 // (moderation: /queue /approve /reject /takedown).
@@ -44,6 +45,7 @@ import { createWatchEngine } from './lib/watch/engine.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
 
 export const VERSION = '1.2.0';
+export const MAX_CONNECTIONS = 256;
 export const LIMITS = Object.freeze({
   noncePerNetworkMinute: 20, nonceGlobalMinute: 600,
   linkPerNetworkMinute: 10, linkGlobalMinute: 300,
@@ -164,9 +166,13 @@ export function createCrewApi(o) {
       // Agent alerts: server to server (a member's leeway-mcp), so no Origin and no CORS. The signature is the auth.
       if (p.startsWith(HOOK_PATH)) {
         if (!o.alerts) return send(res, 404, { ok: false, error: 'not found' });
+        // headers first: path, method, per-network limits and the feed lookup, before any of the body is read
+        const ip = ipOf.clientIp(req);
+        const pre = o.alerts.preCheck({ method: req.method, url: p, ip });
+        if (!pre.ok) { req.resume(); return send(res, pre.status, pre.body, { connection: 'close' }); }
         let raw;
-        if (req.method === 'POST') { try { raw = await readRaw(req, ALERT_LIMITS.maxBody + 1); } catch (e) { if (e instanceof HttpError) return send(res, 413, { ok: false, error: 'body too large' }); throw e; } }
-        const r = o.alerts.handleWebhook({ method: req.method, url: p, headers: req.headers, body: raw ?? Buffer.alloc(0), ip: ipOf.clientIp(req) });
+        try { raw = await readRaw(req, ALERT_LIMITS.maxBody + 1); } catch (e) { if (e instanceof HttpError) return send(res, 413, { ok: false, error: 'body too large' }); throw e; }
+        const r = o.alerts.handleWebhook({ method: req.method, url: p, headers: req.headers, body: raw, ip, prechecked: pre });
         if (r.notice) track(r.notice);
         if (r.queued) track(o.alerts.flush());
         return send(res, r.status, r.body);
@@ -202,15 +208,18 @@ export function createCrewApi(o) {
   return { handle, ready: ipOf.ready, flush: () => Promise.all([...pending]), close: () => ipOf.close() };
 }
 
+/** CREW_OWNER_ID: a numeric Telegram user id (trimmed), or '' when unset or not one (the start-up log warns). */
+export const ownerIdOf = (v) => { const s = String(v ?? '').trim(); return /^\d{1,15}$/.test(s) ? s : ''; };
+
 export function configFromEnv(env = process.env) {
   const list = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
   return {
     port: Number(env.CREW_PORT || 8791), host: env.CREW_HOST || '127.0.0.1', dataDir: env.CREW_DATA_DIR || DEFAULT_DATA_DIR,
-    configFile: env.CREW_CONFIG || DEFAULT_CONFIG, rpcUrl: env.CREW_RPC_URL || '', botToken: env.CREW_BOT_TOKEN || '', ownerId: env.CREW_OWNER_ID || '',
+    configFile: env.CREW_CONFIG || DEFAULT_CONFIG, rpcUrl: env.CREW_RPC_URL || '', botToken: env.CREW_BOT_TOKEN || '', ownerId: ownerIdOf(env.CREW_OWNER_ID), ownerIdRaw: String(env.CREW_OWNER_ID ?? '').trim(),
     trustProxy: env.CREW_TRUST_PROXY === '1', proxySecret: env.CREW_PROXY_SECRET || '', trustedProxies: list(env.CREW_TRUSTED_PROXIES),
     allowedOrigins: list(env.CREW_ALLOWED_ORIGINS).length ? list(env.CREW_ALLOWED_ORIGINS) : ['https://leeway.icu'],
     allowLocalhost: env.CREW_ALLOW_LOCALHOST === '1',
-    watchChains: list(env.CREW_WATCH_CHAINS), opsChatId: env.CREW_OPS_CHAT_ID || env.CREW_OWNER_ID || '',
+    watchChains: list(env.CREW_WATCH_CHAINS), opsChatId: String(env.CREW_OPS_CHAT_ID || '').trim() || ownerIdOf(env.CREW_OWNER_ID),
     alertsFeedKey: env.CREW_ALERTS_FEED_KEY || '', publicUrl: env.CREW_PUBLIC_URL || 'https://leeway.icu',
     profilesDir: env.CREW_PROFILES_DIR || path.join(env.CREW_DATA_DIR || DEFAULT_DATA_DIR, 'public', 'agent'),
   };
@@ -265,11 +274,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const tg = makeTelegram(env.botToken);
     const send = (chatId, html) => tg('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true });
     let billing = null;
-    try { billing = createAlertsBilling({ store, dataDir: env.dataDir, rpcUrl, log }); } catch (e) { console.error(`[crew] agent alerts billing: ${e.message}`); process.exit(1); }
+    try { billing = createAlertsBilling({ store, dataDir: env.dataDir, rpcUrl, log, ledgerKey: process.env.CREW_LEDGER_KEY || null }); } catch (e) { console.error(`[crew] agent alerts billing: ${e.message}`); process.exit(1); }
     if (env.alertsFeedKey) {
       try { alerts = createAlerts({ store, feedKey: env.alertsFeedKey, billing, send, publicUrl: env.publicUrl, log }); } catch (e) { console.error(`[crew] agent alerts: ${e.message}`); process.exit(1); }
     } else log('CREW_ALERTS_FEED_KEY not set: agent alerts are off (/alerts says so)');
     profiles = createProfiles({ store, dir: env.profilesDir, publicUrl: env.publicUrl, log });
+    if (env.ownerIdRaw && !env.ownerId) console.warn('[crew] CREW_OWNER_ID is not a numeric Telegram user id (1 to 15 digits): ignored, so owner commands and profile moderation are off');
     if (!env.ownerId) log('CREW_OWNER_ID not set: agent profiles can be submitted but nobody can approve them');
     bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles });
   } else log('CREW_BOT_TOKEN not set: API only (no bot, no Telegram notices, no Wallet Watch, no agent alerts, no profiles)');
@@ -280,6 +290,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (env.trustProxy && !env.proxySecret && !env.trustedProxies.length) console.warn('[crew] CREW_TRUST_PROXY=1 without CREW_PROXY_SECRET or CREW_TRUSTED_PROXIES: X-Forwarded-For is believed only from 127.0.0.1 and ::1');
   const server = http.createServer((req, res) => { api.handle(req, res); });
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000;
+  server.maxConnections = MAX_CONNECTIONS; // slow or idle clients cannot pile up (the edge Caddy also caps bodies and times)
   server.listen(env.port, env.host, () => log(`Leeway Crew ${VERSION} on http://${env.host}:${env.port} · ${isOpen(cfg) ? `threshold ${cfg.thresholdTokens} $LEEWAY, window ${cfg.windowHours} h, grace ${cfg.graceHours} h` : 'not open yet (thresholdTokens is null)'}`));
   const recheck = async () => { try { const r = await runRecheck({ store, holding, cfg, exclusions, notify, log }); log(`re-check ${JSON.stringify(r)}`); } catch (e) { console.error(`[crew] re-check failed: ${e.message}`); } };
   const retention = () => { try { log(`retention ${JSON.stringify(store.runRetention())}`); } catch (e) { console.error(`[crew] retention failed: ${e.message}`); } };

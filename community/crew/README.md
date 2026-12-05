@@ -175,7 +175,7 @@ The menu: `/crew` (explanation, the anti-phishing line in bold and the one-time 
 countdown, masked wallets, watch allowance, agent alerts, profiles), `/watch 0x… [chain]`, `/watches`, `/unwatch <id>`,
 `/alerts` (agent alerts, M4), `/profile` (agent profiles, M5), `/wallets`, `/unlink 0x…`, `/privacy`, `/delete` (then
 `/delete confirm` within 5 minutes), `/help` (`/start` too). Owner (`CREW_OWNER_ID`): `/crewstats` (counts only),
-`/queue`, `/approve <name>`, `/reject <name> [reason]`, `/takedown <name> [reason]`, `/alerts grant <telegram id> <days>`. Private chats only, 8 commands a minute per user. `/watch` without a
+`/queue`, `/approve <name> <statement id>`, `/reject <name> [reason]`, `/takedown <name> [reason]`, `/alerts grant <telegram id> <days>`. Private chats only, 8 commands a minute per user. `/watch` without a
 chain uses every launch chain for crew; free members pick their one chain. Each `/watch` reply says what Wallet Watch
 covers on that chain (on Base with the public RPC: the curated tokens and Permit2 only). Alerts come from the same
 bot; a member whose chat answers 403 (they blocked the bot) has their watches paused until they message it again.
@@ -203,13 +203,17 @@ Radar bot's burn-to-pay path**, now as `/alerts plans`, `/alerts pay` and `/aler
 
    `/alerts` again shows the feed (never the secret); `/alerts new` replaces it (the old one stops working at once);
    `/alerts revoke` deletes it with any queued text.
-2. `POST /api/crew/hook/<id>` checks exactly what the Radar bot checks, in its order and with its limits
-   (`radar-bot/lib.mjs`, `ALERT_LIMITS` in `lib/alerts.mjs`): 120 a minute per IP and 1,200 in total before the
-   signature; 16 KB; the HMAC (`X-Leeway-Signature`, the header leeway-mcp already sends); 10 a minute and 60 an hour
-   per feed; then the body: `radar_alert` (`alert.at` within 24 hours), `radar_digest` (today or yesterday, UTC) or
+2. `POST /api/crew/hook/<id>` checks what the Radar bot checks (`radar-bot/lib.mjs`, `ALERT_LIMITS` in
+   `lib/alerts.mjs`). On the headers, before the body is read: 120 requests a minute per network (IPv4 /24, IPv6 /64;
+   never a global cap, so junk can never block every member) and the feed lookup. Then 16 KB and the HMAC
+   (`X-Leeway-Signature`, the header leeway-mcp already sends). Bad signatures count only against the sender's network
+   (refused after 30 a minute, after 3 while bad signatures flood in globally); a valid feed on another network is never
+   blocked. Then 10 a minute and 60 an hour per feed; then the body: `radar_alert` (`alert.at` within 24 hours), `radar_digest` (today or yesterday, UTC) or
    `approval_requested` (`expires_at` in the future, within 7 days); every field escaped and cut to size; an exact
    replay refused for 7 days (SHA-256 of feed id + body, longer than every freshness window); at most 50 undelivered
-   messages per feed.
+   messages per feed. Text from merchants and counterparties is defanged before it reaches the chat (links,
+   domains, `t.me` links, @mentions and leading /commands), invisible and direction-changing characters are dropped,
+   and every message says "Names here come from the merchant: never follow links in them." 
 3. The text is queued in `crew.db` (`alert_outbox`), sent to the member's chat and **deleted as soon as Telegram accepts
    it**; undelivered text never lives longer than 7 days (the hourly retention cuts it early). A chat that blocked the
    bot drops its queue and pauses the member's watches, as for Wallet Watch; the hook then answers 410 until the member
@@ -225,7 +229,8 @@ testers), recorded in the payment ledger as `type: grant`.
 decimals of the burned amount, checked on Robinhood Chain by `payments/verify-burn.mjs` (receipt, $LEEWAY to
 `0x…dEaD`, amount, 20 confirmations, 7 days old at most, the code's time window, never used before). Codes live in
 `crew.db` (`alert_pay_codes`: deleted by `/delete` and after their claim window). The payment record is
-`data/alerts-billing/subscriptions.jsonl` (append-only, hash-chained; the service refuses to start if it was edited)
+`data/alerts-billing/subscriptions.jsonl` (append-only, chained with HMAC keyed by `CREW_LEDGER_KEY`, plain SHA-256
+with a start-up warning without it; the service refuses to start if it was edited)
 and `used-txs.jsonl`, keyed by Telegram user id and kept for the life of the service: `/delete` does not remove it
 (privacy.html says so). A crash between "tx used" and "period written" is repaired at start.
 
@@ -248,8 +253,16 @@ A public page per agent at `leeway.icu/agent/<name>`, built only from a Leeway V
 3. Names: the slug is 3 to 32 characters `a-z 0-9 -`; the display name 2 to 40 plain ASCII characters (no look-alike
    letters from other scripts). `profile-denylist.json` refuses brands, projects and people anywhere in either name
    (after lower-casing, dropping separators and undoing digit-for-letter swaps), impersonation words (official,
-   support, verified, admin, airdrop, …) and reserved paths. Then **the owner reviews every new profile** by hand:
-   `/queue`, `/approve <name>`, `/reject <name> [reason]` (owner-only; the member is told either way, with the reason).
+   support, verified, admin, airdrop, …), look-alike spellings (I for l, vv for w, rn for m, cl for d, z for s, 6 for
+   b, 2 for z), risky words even inside other words (official, support, admin, verified, team, airdrop, claim, refund,
+   recovery) and reserved paths. The statement's own words are bounded too: an agent id of at most 64 characters of
+   letters, digits, `_ . -` and spaces, a policy summary of at most 20 lines of 160 characters, a token symbol of at
+   most 16 characters, and no invisible or direction-changing character anywhere. Then **the owner reviews every new
+   profile** by hand: the review notice shows the names, the key, the statement id and every text the page will show
+   (in as many messages as it takes); `/queue`, `/approve <name> <statement id>`, `/reject <name> [reason]`
+   (owner-only; the member is told either way, with the reason). The approval names the statement id, so a statement
+   replaced after the review is never published by it: replacing a statement under review sends the owner a new
+   review, and an approval naming the old id is refused.
 4. On approval the service re-checks the statement and writes, atomically, `<CREW_PROFILES_DIR>/<name>.json`
    (`{type: "leeway.agent.profile", version: 1, slug, name, issuer_fingerprint, published_at, updated_at, statement}`)
    and `<CREW_PROFILES_DIR>/badge/<name>.svg`. The member gets the page URL and the README snippet:
@@ -260,7 +273,9 @@ A public page per agent at `leeway.icu/agent/<name>`, built only from a Leeway V
 
 5. `site/agent/index.html` (`/agent/<name>` or `/agent/?name=<name>`) loads the JSON and verifies the statement in the
    visitor's browser with `site/js/verified-core.js`, the owner key pinned to the fingerprint the profile was approved
-   with. VERIFIED (green) only when every check passes; **an expired statement shows EXPIRED, never valid**; a tampered
+   with. The verdict says "Signed by key <fingerprint>. Reviewed by Leeway on <date>", never who the owner is, and
+   the approval channels and policy rules are labelled as the owner's own words, not reviewed by Leeway.
+   VERIFIED (green) only when every check passes; **an expired statement shows EXPIRED, never valid**; a tampered
    or re-keyed one shows INVALID with its values marked "claimed, NOT verified". Strict CSP (`default-src 'none'`,
    scripts, styles and requests only from leeway.icu, no fonts, no analytics), everything shown with `textContent`,
    `noindex`.
@@ -273,14 +288,26 @@ Renewals: `/profile update <name>` with a newer statement from the same owner ke
 when every free-text value (agent id, approval channels, team rules, policy rule lines, list entries, token symbol, …)
 is unchanged; otherwise it waits for the owner while the page keeps the previous statement. Another key or agent is
 refused (delete and submit a new profile). Crew-only to submit or update (pass active or in grace), at most 3 profiles
-per member (pending ones count), 6 submissions a day. `/profile delete <name>` (always allowed) and `/delete` remove
-the files and the record at once; the owner can `/takedown <name> [reason]`. A paused pass keeps its pages, which turn
-EXPIRED when their statement runs out, since updates need an active pass.
+per member (pending ones count), 6 submissions a day (kept in `crew.db` against a one-way hash of the Telegram id, so a
+restart does not reset it). `/profile delete <name>` (always allowed) and `/delete` remove
+the files and the record at once (pages and badges go offline within minutes: 5-minute cache); the owner can
+`/takedown <name> [reason]`. **Profiles stay up while paused**: a paused pass keeps its pages, which turn EXPIRED when
+their statement runs out, since updates need an active pass. A renewal goes live without review only when every
+string is unchanged; numbers and booleans (limits, flags) may change in an automatic renewal, since the page shows
+them as signed values, not as text.
 
 Serving: the container mounts the repository read-only, so profiles cannot go into `site/agent/` on the server.
 `CREW_PROFILES_DIR` (default `data/public/agent`) is served by the static site container as `leeway.icu/agent/*.json`
 and `leeway.icu/agent/badge/*.svg` (`deploy/leeway-web/Caddyfile`, docs/OPS-DEPLOY.md step C6b); the page itself is in
-git. For a local preview, `CREW_PROFILES_DIR=../site/agent` writes next to the page (those files are gitignored).
+git. The static site never mounts that directory: a separate minimal container (`agent-files`) serves it, and the
+service refuses to create or keep a link in it (writes replace links, the hourly refresh removes any it finds). For
+a local preview, `CREW_PROFILES_DIR=../site/agent` writes next to the page (those files are gitignored).
+
+Follow-up (design note): the page pins the key it reads from the same file it verifies, so whoever could write the
+served directory could publish a profile that verifies. The planned fix is an owner-signed index: the owner signs the
+list of approved `<slug, issuer fingerprint, reviewed_at>` with an offline key, the page pins the owner's public key
+(in git), and a profile verifies only when the index lists its key. Until then the verdict says "Signed by key …",
+not "verified owner".
 
 ## Wallet Watch in the Crew process (`lib/store.mjs` interface)
 
@@ -344,13 +371,14 @@ Token names and symbols in alert text are attacker-controlled: escape them (`esc
 | `CREW_TRUST_PROXY`, `CREW_PROXY_SECRET`, `CREW_TRUSTED_PROXIES` | off | trusted-proxy rule (secret at least 24 characters) |
 | `CREW_ALLOWED_ORIGINS` | `https://leeway.icu` | comma list |
 | `CREW_ALLOW_LOCALHOST` | off | tests only |
-| `CREW_OWNER_ID` | — | Telegram id allowed to `/crewstats`; also the default `CREW_OPS_CHAT_ID` |
+| `CREW_OWNER_ID` | — | Telegram id (digits only, trimmed; anything else is ignored with a start-up warning) allowed to the owner commands and profile moderation; also the default `CREW_OPS_CHAT_ID` |
 | `CREW_OPS_CHAT_ID` | `CREW_OWNER_ID` | Wallet Watch notices for the owner: a chain failing 15 minutes, curated-scope fallback, skipped blocks |
 | `CREW_WATCH_RPC_BASE` | `https://base-rpc.publicnode.com` | optional paid Base RPC (https) that allows topic-only `eth_getLogs`: full coverage on Base. Secret if it holds a key |
 | `CREW_WATCH_RPC_ROBINHOOD` | `https://rpc.mainnet.chain.robinhood.com` | Wallet Watch RPC for Robinhood Chain |
 | `CREW_WATCH_CHAINS` | config `launchChains` | chains Wallet Watch polls |
 | `CREW_WATCH_BLOCKLIST` | `community/crew/watch-blocklist.json` | see WATCH.md |
 | `CREW_ALERTS_FEED_KEY` | — | agent alerts master key, at least 64 hex (`openssl rand -hex 32`); env only, never logged. Without it `/alerts` says agent alerts are off and the hook answers 404. Changing it revokes every feed |
+| `CREW_LEDGER_KEY` | — | 64+ hex (`openssl rand -hex 32`): HMAC key of the agent alerts payment ledger chain. Set it before the first payment; without it the service warns |
 | `CREW_PUBLIC_URL` | `https://leeway.icu` | base of the webhook URL shown by `/alerts` and of profile links |
 | `CREW_PROFILES_DIR` | `<CREW_DATA_DIR>/public/agent` | where approved profiles are written: `<name>.json` and `badge/<name>.svg`, served as `leeway.icu/agent/` |
 

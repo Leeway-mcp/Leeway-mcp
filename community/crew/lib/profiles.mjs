@@ -37,19 +37,31 @@ export const BADGE_STATES = Object.freeze({ verified: '#2ea043', expired: '#8b8b
 export class ProfileError extends Error { constructor(code, message) { super(message); this.code = code; } }
 
 /* ---------------- names ---------------- */
-const LEET = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', 8: 'b', 9: 'g' };
-/** Ways a name can spell a word: lower-cased, separators dropped, digit-for-letter swaps undone (1 as i and as l). */
+const LEET = { 0: 'o', 1: 'i', 2: 'z', 3: 'e', 4: 'a', 5: 's', 6: 'b', 7: 't', 8: 'b', 9: 'g' };
+/** Letters that look alike in common fonts, folded to the letter they imitate. */
+const foldLookAlikes = (x) => x.replace(/vv/g, 'w').replace(/rn/g, 'm').replace(/cl/g, 'd');
+/**
+ * Ways a name can spell a word: lower-cased (a capital I also read as l), separators dropped, digit-for-letter swaps
+ * undone (1 as i and as l, 2 as z), look-alike letters folded (vv -> w, rn -> m, cl -> d), and z read as s, i as l.
+ */
 function spellings(s) {
-  const squash = String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
-  const swap = (x, one) => x.replace(/[01345789]/g, (c) => (c === '1' ? one : LEET[c]));
-  return [...new Set([squash, swap(squash, 'i'), swap(squash, 'l')])];
+  const out = new Set();
+  for (const base of [String(s), String(s).replace(/I/g, 'l')]) {
+    const squash = base.toLowerCase().replace(/[^a-z0-9]/g, '');
+    out.add(squash);
+    for (const one of ['i', 'l']) {
+      const x = squash.replace(/[0-9]/g, (c) => (c === '1' ? one : LEET[c]));
+      for (const y of [x, foldLookAlikes(x)]) { out.add(y); out.add(y.replace(/z/g, 's')); out.add(y.replace(/i/g, 'l')); }
+    }
+  }
+  return [...out];
 }
 const tokensOf = (s) => String(s).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).flatMap((t) => spellings(t));
 
 export function loadDenylist(file = DEFAULT_DENYLIST) {
   const j = JSON.parse(fs.readFileSync(file, 'utf8'));
   const list = (k) => (Array.isArray(j[k]) ? j[k].map((x) => String(x).toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean) : []);
-  return { reserved: new Set(list('reserved')), brands: list('brands'), words: new Set(list('words')) };
+  return { reserved: new Set(list('reserved')), brands: list('brands'), words: new Set(list('words')), risky: list('risky') };
 }
 
 /** null when the slug and display name may go to review, else the reason (plain text). */
@@ -61,6 +73,8 @@ export function nameProblem(slug, name, deny) {
     const sp = spellings(text);
     const brand = deny.brands.find((b) => sp.some((s) => s.includes(b)));
     if (brand) return 'Names that contain a brand, a project or a person are refused (impersonation). Pick a name of your own.';
+    const risky = deny.risky.find((r) => sp.some((s) => s.includes(r)));
+    if (risky) return `Names containing "${risky}" are refused, even inside another word: they can pass for an official account or a promise. Pick another name.`;
     const word = tokensOf(text).find((t) => deny.words.has(t));
     if (word) return `Names with words like "${word}" are refused: they can pass for an official account or a promise. Pick another name.`;
   }
@@ -110,10 +124,32 @@ export async function checkStatement(raw, { now = Date.now(), pinnedKey } = {}) 
   if (fail('issuer')) return { ok: false, error: pinnedKey ? `Refused: this statement is signed by another key than the one this profile was approved with (${cut(fail('issuer').detail)}). Delete the profile and submit a new one for a new key.` : `Refused: ${cut(fail('issuer').detail)}` };
   if (fail('time')) return { ok: false, error: /^expired at/.test(fail('time').detail) ? `Refused: this statement ${cut(fail('time').detail)}. Issue a fresh one (leeway-mcp verified issue) and send it again.` : `Refused: ${cut(fail('time').detail)}` };
   if (fail('consistency')) return { ok: false, error: `Refused: the statement contradicts itself (${cut(fail('consistency').detail)}).` };
+  const why = textProblem(result.payload);
+  if (why) return { ok: false, error: `Refused: ${why}` };
   const other = result.checks.find((c) => c.status === 'fail');
   if (other) return { ok: false, error: `Refused: ${other.id}: ${cut(other.detail)}` };
   const p = result.payload;
   return { ok: true, env: bare, payload: p, fingerprint: p.issuer.fingerprint, expiresAt: Date.parse(p.expires_at), summary: result.summary, result };
+}
+
+/** Invisible or direction-changing characters (bidi overrides and isolates, zero-width, BOM, soft hyphen) and controls. */
+export const INVISIBLE_RE = /[\u0000-\u001f\u007f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
+export const TEXT_LIMITS = Object.freeze({ agentId: 64, summaryLines: 20, summaryChars: 160, token: 16 });
+/**
+ * Limits on the owner's own words a profile page shows (on top of verified-core's format check): the agent id at most
+ * 64 characters of letters, digits, _ . - and spaces; a policy summary of at most 20 lines of 160 characters; a token
+ * symbol of at most 16 characters of A-Z a-z 0-9 . $ -; and no invisible or direction-changing character anywhere.
+ * -> null or the reason
+ */
+export function textProblem(p) {
+  if (!/^[\w.\- ]{1,64}$/.test(String(p?.subject?.agent_id ?? ''))) return `the agent id must be 1 to ${TEXT_LIMITS.agentId} characters: letters, digits, _ . - and spaces.`;
+  const sum = p.policy_file?.summary;
+  if (sum != null && (!Array.isArray(sum) || sum.length > TEXT_LIMITS.summaryLines || sum.some((l) => typeof l !== 'string' || l.length > TEXT_LIMITS.summaryChars))) return `the policy summary must be at most ${TEXT_LIMITS.summaryLines} lines of ${TEXT_LIMITS.summaryChars} characters.`;
+  if (p.onchain && !/^[A-Za-z0-9.$-]{1,16}$/.test(String(p.onchain.token ?? ''))) return `the token symbol must be 1 to ${TEXT_LIMITS.token} characters: A-Z a-z 0-9 . $ -.`;
+  let bad = false;
+  const walk = (v) => { if (bad) return; if (typeof v === 'string') bad = INVISIBLE_RE.test(v); else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x); };
+  walk(p);
+  return bad ? 'the statement contains invisible or direction-changing characters.' : null;
 }
 
 /**
@@ -157,8 +193,15 @@ export function badgeSvg(status) {
 }
 
 /* ---------------- the service ---------------- */
+/** A real directory (a symlink or a file in its place is removed first): nothing in the served tree is a link. */
+const realDir = (d) => {
+  let st = null;
+  try { st = fs.lstatSync(d); } catch { st = null; }
+  if (st && !st.isDirectory()) fs.rmSync(d, { force: true });
+  fs.mkdirSync(d, { recursive: true });
+};
 const writeAtomic = (file, text) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  realDir(path.dirname(file));
   const tmp = `${file}.tmp-${crypto.randomBytes(6).toString('hex')}`;
   fs.writeFileSync(tmp, text, { mode: 0o644 });
   fs.renameSync(tmp, file);
@@ -185,7 +228,6 @@ export function createProfiles(o) {
     return deny;
   };
   denylist();
-  const submits = new Map(); // tg id -> [times] (submissions and updates per day)
   const files = (slug) => ({ json: path.join(dir, `${slug}.json`), badge: path.join(dir, 'badge', `${slug}.svg`) });
   const lastStatus = new Map(); // slug -> badge status written
 
@@ -195,11 +237,10 @@ export function createProfiles(o) {
     snippet: `[![${BADGE_LABEL} · verified](${publicUrl}/agent/badge/${slug}.svg)](${publicUrl}/agent/${slug})`,
   });
 
+  /** At most submitPerDay submissions and updates a day per Telegram user, kept in crew.db (survives a restart). */
   function limitSubmit(tgUserId) {
-    const t = now(); const k = String(tgUserId);
-    const xs = (submits.get(k) || []).filter((x) => t - x < 24 * 3600_000);
-    if (xs.length >= PROFILE_LIMITS.submitPerDay) throw new ProfileError('LIMIT', `At most ${PROFILE_LIMITS.submitPerDay} profile submissions a day. Please try again tomorrow.`);
-    xs.push(t); submits.set(k, xs);
+    const h = crypto.createHash('sha256').update(`leeway-crew-profile-limit:${tgUserId}`).digest('hex');
+    if (!store.takeSubmitSlot(h, PROFILE_LIMITS.submitPerDay, 24 * 3600_000)) throw new ProfileError('LIMIT', `At most ${PROFILE_LIMITS.submitPerDay} profile submissions a day. Please try again tomorrow.`);
   }
 
   /** Writes the profile JSON and its badge for a published profile. -> badge status */
@@ -210,6 +251,7 @@ export function createProfiles(o) {
     const doc = {
       type: PROFILE_TYPE, version: 1, slug: p.slug, name: p.name, issuer_fingerprint: p.fingerprint,
       published_at: new Date(p.publishedAt ?? now()).toISOString(), updated_at: new Date(p.updatedAt ?? p.publishedAt ?? now()).toISOString(),
+      reviewed_at: new Date(p.reviewedAt ?? p.publishedAt ?? now()).toISOString(),
       statement: env,
     };
     const f = files(p.slug);
@@ -268,11 +310,18 @@ export function createProfiles(o) {
     return { profile, check, mode: same ? 'live' : 'pending' };
   }
 
-  /** Owner: publish a new profile or a pending update, after re-checking its statement now. -> { profile, status } */
-  async function approve(slug) {
+  /**
+   * Owner: publish a new profile or a pending update, after re-checking its statement now. Bound to the statement the
+   * owner reviewed: statementId must be the id of the statement waiting now (shown in the review notice and /queue),
+   * so a statement swapped after the review is never published by an old approval. -> { profile, status, kind }
+   */
+  async function approve(slug, statementId) {
     const p = store.getProfile(String(slug || '').toLowerCase());
     if (!p || (p.status !== 'pending' && !p.pendingStatement)) throw new ProfileError('NOT_FOUND', 'Nothing waits for review under that name. /queue lists what does.');
     const candidate = p.status === 'pending' ? p.statement : p.pendingStatement;
+    const waiting = JSON.parse(candidate).payload?.id;
+    if (!statementId) throw new ProfileError('USAGE', `Name the statement you reviewed: /approve ${p.slug} ${waiting}`);
+    if (String(statementId) !== waiting) throw new ProfileError('MISMATCH', `Not published: the statement waiting for ${p.slug} is ${waiting}, not ${String(statementId).slice(0, 40)}. It changed after the review you approved; review it again (/queue).`);
     const check = await checkStatement(candidate, { now: now(), pinnedKey: p.fingerprint });
     if (!check.ok) throw new ProfileError('STATEMENT', `Not published: ${check.error}`);
     const why = nameProblem(p.slug, p.name, denylist());
@@ -316,12 +365,33 @@ export function createProfiles(o) {
     .sort((a, b) => (a.kind === 'new' ? a.submittedAt : a.pendingAt) - (b.kind === 'new' ? b.submittedAt : b.pendingAt));
 
   /**
+   * Nothing in the served directory may be a symbolic link (the web server would follow it) or anything but a regular
+   * file (and the badge directory): removes what is not. -> number removed
+   */
+  function dropLinks() {
+    let n = 0;
+    const rm = (f, st) => { try { fs.rmSync(f, { force: true, recursive: !st.isSymbolicLink() }); n++; } catch (e) { log(`profiles: could not remove ${path.basename(f)}: ${String(e.message).slice(0, 80)}`); } };
+    for (const d of [dir, path.join(dir, 'badge')]) {
+      let st;
+      try { st = fs.lstatSync(d); } catch { continue; }
+      if (d !== dir && !st.isDirectory()) { rm(d, st); continue; }
+      if (st.isSymbolicLink()) continue; // the configured directory itself is the operator's choice
+      for (const name of fs.readdirSync(d)) {
+        const f = path.join(d, name);
+        let s2; try { s2 = fs.lstatSync(f); } catch { continue; }
+        if (s2.isSymbolicLink() || !(s2.isFile() || (d === dir && name === 'badge' && s2.isDirectory()))) rm(f, s2);
+      }
+    }
+    return n;
+  }
+
+  /**
    * Hourly: rewrite each published profile's files when its badge status changed (or a file is missing), drop
    * submissions and updates whose statement expired before review, remove files of profiles that no longer exist.
    * -> { rewritten, expiredPending: [{ slug, memberId, kind }], strays }
    */
   async function refresh() {
-    const out = { rewritten: 0, expiredPending: [], strays: 0 };
+    const out = { rewritten: 0, expiredPending: [], strays: 0, links: dropLinks() };
     const t = now();
     const published = new Set();
     for (const p of store.allProfiles()) {
@@ -347,5 +417,5 @@ export function createProfiles(o) {
     return out;
   }
 
-  return { submit, update, approve, reject, takedown, remove, removeAllOf, queue, refresh, urls, writeFiles, files, dir, nameProblem: (s, n) => nameProblem(s, n, denylist()) };
+  return { submit, update, approve, reject, takedown, remove, removeAllOf, queue, refresh, dropLinks, urls, writeFiles, files, dir, nameProblem: (s, n) => nameProblem(s, n, denylist()) };
 }

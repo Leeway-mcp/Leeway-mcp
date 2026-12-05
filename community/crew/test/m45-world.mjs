@@ -24,6 +24,7 @@ import { ZERO, makeChain, makeTelegramFake } from './fixtures.mjs';
 export const BOT_TOKEN = '987654321:CREW-M45-SECRET-BOT-TOKEN-never-log';
 export const OWNER = '4242';
 export const FEED_KEY = 'cd'.repeat(32);
+export const LEDGER_KEY = 'ef'.repeat(32);
 export const SINK = '0x000000000000000000000000000000000000a11c';
 export const tmpRoot = () => fs.mkdtempSync(path.join(process.env.LEEWAY_TEST_TMP || os.tmpdir(), 'leeway-crew-m45-'));
 const RAW = JSON.parse(fs.readFileSync(path.join(HERE, 'config.json'), 'utf8'));
@@ -56,7 +57,7 @@ export async function makeWorld(o = {}) {
   const tg = makeTelegramFake();
   const tgApi = makeTelegram(BOT_TOKEN, tg.fetch);
   const send = (chatId, html) => tgApi('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true });
-  const billing = createAlertsBilling({ store, dataDir: dir, now, log, ...(o.plans ? { plans: o.plans } : {}), ...(o.rpcFetch ? { rpcFetch: o.rpcFetch, rpcUrl: 'http://rpc.test' } : {}) });
+  const billing = createAlertsBilling({ store, dataDir: dir, now, log, ledgerKey: o.ledgerKey === undefined ? LEDGER_KEY : o.ledgerKey, ...(o.plans ? { plans: o.plans } : {}), ...(o.rpcFetch ? { rpcFetch: o.rpcFetch, rpcUrl: 'http://rpc.test' } : {}) });
   const alerts = createAlerts({ store, feedKey: FEED_KEY, billing, send, now, log, publicUrl: 'https://leeway.icu' });
   const profilesDir = path.join(dir, 'public', 'agent');
   const profiles = createProfiles({ store, dir: profilesDir, now, log, publicUrl: 'https://leeway.icu' });

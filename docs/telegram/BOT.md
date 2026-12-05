@@ -69,7 +69,7 @@ delete - delete all your data now
 help - how Leeway Crew works
 ```
 
-Owner-only (not in the menu, answered only for `CREW_OWNER_ID`): `/crewstats` (counts only), `/queue`, `/approve <name>`, `/reject <name> [reason]`, `/takedown <name> [reason]` (agent profile moderation) and `/alerts grant <telegram id> <days>`.
+Owner-only (not in the menu, answered only for `CREW_OWNER_ID`): `/crewstats` (counts only), `/queue`, `/approve <name> <statement id>`, `/reject <name> [reason]`, `/takedown <name> [reason]` (agent profile moderation) and `/alerts grant <telegram id> <days>`.
 
 To change the menu later, edit the list and run the profile script (below), or use BotFather `/setcommands`.
 

@@ -87,16 +87,18 @@
 		file_server
 	}
 
-	# Crew Pass agent profiles (docs/OPS-DEPLOY.md C6b): <name>.json and badge/<name>.svg come from the crew
-	# service's public directory (mounted read-only at /agent-data); the page itself (site/agent/) is in git.
+	# Crew Pass agent profiles (docs/OPS-DEPLOY.md C6b): <name>.json and badge/<name>.svg come from the separate
+	# agent-files container (it mounts only the crew service's public directory); the page itself (site/agent/) is in git.
 	# Short cache so a README badge turns "expired" soon after the hourly refresh; a sandbox CSP for direct opens.
 	@agentdata path_regexp agentdata ^/agent/(badge/)?[a-z0-9][a-z0-9-]{1,30}[a-z0-9]\.(json|svg)$
 	handle @agentdata {
 		uri strip_prefix /agent
-		root * /agent-data
-		header Cache-Control "public, max-age=300"
-		header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox"
-		file_server
+		reverse_proxy leeway-agent-files:8080 {
+			header_down Cache-Control "public, max-age=300"
+			header_down Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+			header_down X-Content-Type-Options nosniff
+			header_down -Server
+		}
 	}
 	# Pretty profile URLs: /agent/<name> -> the static page, which reads the name from the path
 	@agentpage path_regexp agentpage ^/agent/[a-z0-9][a-z0-9-]{1,30}[a-z0-9]/?$

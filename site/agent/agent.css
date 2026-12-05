@@ -9,7 +9,7 @@
 .ag-state--bad h1 { color: #ff8a8a; }
 .ag-sub { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
 .ag-verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; margin: 0 0 18px; }
-.ag-verdict__text { color: #d6d6de; font-size: 15px; line-height: 1.6; min-width: 0; flex: 1 1 260px; }
+.ag-verdict__text { color: #d6d6de; font-size: 15px; line-height: 1.6; min-width: 0; flex: 1 1 260px; overflow-wrap: anywhere; }
 .ag-badge { padding: 4px 10px; border-radius: 4px; font: 600 13px var(--f-mono); letter-spacing: 0.08em; }
 .ag-badge--verified { background: rgba(46, 160, 67, 0.14); color: #5fd47a; border: 1px solid rgba(46, 160, 67, 0.5); }
 .ag-badge--expired { background: rgba(139, 139, 149, 0.14); color: #c9c9d3; border: 1px solid rgba(139, 139, 149, 0.5); }
@@ -27,6 +27,7 @@
 .ag-s-pass { color: var(--up); } .ag-s-fail { color: #ff8a8a; } .ag-s-warn { color: var(--gold-1); } .ag-s-skip { color: var(--dim); }
 .ag-id { font-family: var(--f-mono); font-size: 12px; color: var(--muted); padding-top: 2px; }
 .ag-detail { min-width: 0; overflow-wrap: anywhere; }
+.ag-own { color: var(--muted); font-size: 12.5px; font-style: italic; }
 .ag-note { color: var(--muted) !important; font-size: 13px !important; }
 .ag-pre { margin: 10px 0; padding: 10px 12px; background: #000; border: 1px solid var(--line-2); border-radius: 4px; font: 12px/1.5 var(--f-mono); color: var(--text); white-space: pre-wrap; word-break: break-all; }
 .ag-facts { margin: 0; padding-left: 18px; color: #c9c9d3; font-size: 14px; line-height: 1.7; }

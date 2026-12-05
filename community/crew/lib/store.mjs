@@ -79,8 +79,10 @@ CREATE TABLE IF NOT EXISTS profiles(
   slug TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, name TEXT NOT NULL,
   fingerprint TEXT NOT NULL, statement TEXT NOT NULL, expires_at INTEGER NOT NULL, status TEXT NOT NULL,
   submitted_at INTEGER NOT NULL, published_at INTEGER, updated_at INTEGER,
-  pending_statement TEXT, pending_expires_at INTEGER, pending_at INTEGER);
+  pending_statement TEXT, pending_expires_at INTEGER, pending_at INTEGER, reviewed_at INTEGER);
 CREATE INDEX IF NOT EXISTS profiles_member ON profiles(member_id);
+CREATE TABLE IF NOT EXISTS profile_submits(h TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS profile_submits_h ON profile_submits(h, at);
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
 BEGIN SELECT RAISE(ABORT, 'audit rows are never changed (rows are only added, and deleted by retention or /delete)'); END;
 `;
@@ -111,6 +113,8 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   const memberCols = new Set(db.prepare("SELECT name FROM pragma_table_info('members')").all().map((r) => r.name));
   if (!memberCols.has('removal_pending')) db.exec('ALTER TABLE members ADD COLUMN removal_pending INTEGER NOT NULL DEFAULT 0');
   if (!memberCols.has('bot_blocked_at')) db.exec('ALTER TABLE members ADD COLUMN bot_blocked_at INTEGER');
+  const profileCols = new Set(db.prepare("SELECT name FROM pragma_table_info('profiles')").all().map((r) => r.name));
+  if (!profileCols.has('reviewed_at')) db.exec('ALTER TABLE profiles ADD COLUMN reviewed_at INTEGER');
   if (file !== ':memory:') for (const f of [file, `${file}-wal`, `${file}-shm`]) try { fs.chmodSync(f, 0o600); } catch { /* not on this OS */ }
   const q = (sql) => db.prepare(sql);
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
@@ -465,6 +469,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     slug: r.slug, memberId: r.member_id, name: r.name, fingerprint: r.fingerprint, statement: r.statement, expiresAt: r.expires_at,
     status: r.status, submittedAt: r.submitted_at, publishedAt: r.published_at ?? null, updatedAt: r.updated_at ?? null,
     pendingStatement: r.pending_statement ?? null, pendingExpiresAt: r.pending_expires_at ?? null, pendingAt: r.pending_at ?? null,
+    reviewedAt: r.reviewed_at ?? null,
   } : null);
   const getProfile = (slug) => toProfile(q('SELECT * FROM profiles WHERE slug = ?').get(String(slug)));
   const profilesOf = (memberId) => q('SELECT * FROM profiles WHERE member_id = ? ORDER BY submitted_at, slug').all(String(memberId)).map(toProfile);
@@ -484,8 +489,8 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     return tx(() => {
       const p = getProfile(slug); if (!p) return null;
       const t = now();
-      if (p.status === 'pending') q("UPDATE profiles SET status = 'published', published_at = ?, updated_at = ? WHERE slug = ?").run(t, t, p.slug);
-      else if (p.pendingStatement) q('UPDATE profiles SET statement = pending_statement, expires_at = pending_expires_at, pending_statement = NULL, pending_expires_at = NULL, pending_at = NULL, updated_at = ? WHERE slug = ?').run(t, p.slug);
+      if (p.status === 'pending') q("UPDATE profiles SET status = 'published', published_at = ?, updated_at = ?, reviewed_at = ? WHERE slug = ?").run(t, t, t, p.slug);
+      else if (p.pendingStatement) q('UPDATE profiles SET statement = pending_statement, expires_at = pending_expires_at, pending_statement = NULL, pending_expires_at = NULL, pending_at = NULL, updated_at = ?, reviewed_at = ? WHERE slug = ?').run(t, t, p.slug);
       else return null;
       audit('profile.approve', p.memberId);
       return getProfile(slug);
@@ -501,6 +506,19 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     return n > 0;
   }
   const dropPendingUpdate = (slug) => q('UPDATE profiles SET pending_statement = NULL, pending_expires_at = NULL, pending_at = NULL WHERE slug = ?').run(String(slug)).changes > 0;
+  /**
+   * Daily limit on profile submissions, kept here so a restart does not reset it. h is a one-way hash of the Telegram
+   * id (never the id itself); rows go after windowMs. -> true when a slot was taken, false when the limit is reached
+   */
+  function takeSubmitSlot(h, max, windowMs) {
+    return tx(() => {
+      const t = now();
+      q('DELETE FROM profile_submits WHERE at <= ?').run(t - windowMs);
+      if (Number(q('SELECT COUNT(*) AS n FROM profile_submits WHERE h = ?').get(String(h)).n) >= max) return false;
+      q('INSERT INTO profile_submits(h, at) VALUES (?, ?)').run(String(h), t);
+      return true;
+    });
+  }
   function deleteProfile(slug, action = 'profile.delete') {
     const p = getProfile(slug); if (!p) return false;
     q('DELETE FROM profiles WHERE slug = ?').run(p.slug);
@@ -558,6 +576,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
       alerts: q('DELETE FROM alerts WHERE created <= ?').run(t - RETENTION.alertDays * DAY + RETENTION_EVERY_MS).changes,
       audit: q('DELETE FROM audit WHERE at < ?').run(t - RETENTION.auditDays * DAY).changes,
       payCodes: q('DELETE FROM alert_pay_codes WHERE claim_until < ?').run(t).changes,
+      profileSubmits: q('DELETE FROM profile_submits WHERE at <= ?').run(t - DAY).changes,
     };
     // agent alert text: cut early like Wallet Watch alerts, so it never passes alertDays; replay hashes (no text) are
     // kept the full alertDays, the longest freshness window a body can have (lib/alerts.mjs)
@@ -594,7 +613,7 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
     watchState, watchedAddresses, pruneWatchState,
     getFeed, feedOfMember, setFeed, deleteFeed, setFeedNotice, queueAlert, outboxItems, dropOutbox, dropOutboxOfFeed, bumpOutbox, queuedFor, pruneAlerts,
     payCodesOf, claimablePayCodes, addPayCode, usePayCode,
-    getProfile, profilesOf, allProfiles, insertProfile, approveProfile, updateProfileStatement, dropPendingUpdate, deleteProfile,
+    getProfile, profilesOf, allProfiles, insertProfile, approveProfile, updateProfileStatement, dropPendingUpdate, deleteProfile, takeSubmitSlot,
     deleteMemberByTg, runRetention, stats,
   };
 }

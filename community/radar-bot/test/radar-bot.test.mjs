@@ -311,6 +311,14 @@ check('the bot token never appears in any log line (also on network errors)', lo
   check('a weak RADAR_BOT_FEED_KEY is refused', threw);
 }
 check('renderWebhook: approval expiring in more than 7 days refused', renderWebhook({ type: 'approval_requested', approval: { id: 'x', expires_at: new Date(clock + 8 * DAY).toISOString() } }, clock).status === 422);
+{
+  // merchant text never becomes a live link, a mention or a command in the chat; invisible and bidi characters go
+  const h = renderWebhook({ type: 'approval_requested', approval: { id: 'x', summary: 'Pay to "Support https://evil.example.com DM @fake_help t.me/fake"', reasons: ['/delete confirm', 'a‮b​c'], expires_at: new Date(clock + 3600_000).toISOString() } }, clock).html;
+  check('renderWebhook: merchant URLs, domains, t.me links and @mentions are defanged; no leading /command', !/https:\/\/|evil\.example|t\.me\/|@fake_help/.test(h) && /hxxps:\/\/evil\[\.\]example\[\.\]com/.test(h) && /\(at\)fake_help/.test(h) && !/(^|\s)\/delete/m.test(h), h);
+  check('renderWebhook: bidi overrides and zero-width characters are stripped', !/[‪-‮​-‏⁦-⁩]/.test(h) && /• abc/.test(h));
+  check('renderWebhook: messages carry "Names here come from the merchant: never follow links in them."', /Names here come from the merchant: never follow links in them\./.test(h) && /never follow links/.test(renderWebhook({ type: 'radar_alert', alert: { title: 't', at: clock } }, clock).html));
+  check('renderWebhook: amounts and ids are not defanged', /\(\$12\.50\)/.test(renderWebhook({ type: 'approval_requested', approval: { id: 'ap_1.2', value_usd: 12.5, expires_at: new Date(clock + 3600_000).toISOString() } }, clock).html));
+}
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall radar bot checks passed');
 fs.rmSync(tmp, { recursive: true, force: true });

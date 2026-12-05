@@ -11,10 +11,10 @@
 // Data (in the crew data directory, gitignored): alerts-billing/subscriptions.jsonl (append-only, hash-chained:
 // Telegram user id, plan, tx, amount, payer, period) and alerts-billing/used-txs.jsonl (append-only). Both are the
 // payment record and are kept for the life of the service; /delete does not remove them (privacy.html#crew says so).
-import { randomInt } from 'node:crypto';
+import { createHmac, randomInt } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { appendEvent, escapeHtml as esc, verifyEvents } from '../../contest/lib.mjs';
+import { GENESIS, canonical, escapeHtml as esc, hashOf } from '../../contest/lib.mjs';
 import { DEAD, TOKEN } from '../../burns/snapshot.mjs';
 import { CODE_DIGITS, amountForCode, formatCode, formatTokens, openUsedTxStore, parseTokens, verifyBurn } from '../../payments/verify-burn.mjs';
 import { limiter } from '../../ops/lib/net.mjs';
@@ -25,6 +25,47 @@ const EXPLORER = 'https://robinhoodchain.blockscout.com';
 const TX_RE = /^0x[0-9a-fA-F]{64}$/;
 const iso = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
+/* ---------- the payment ledger: append-only, chained, keyed when CREW_LEDGER_KEY is set ---------- */
+/** CREW_LEDGER_KEY: 64+ hex characters (openssl rand -hex 32), or null when unset. Throws on a malformed key. */
+export function ledgerKeyOf(v) {
+  if (Buffer.isBuffer(v)) return v;
+  const s = String(v ?? '').trim();
+  if (!s) return null;
+  if (!/^[0-9a-fA-F]{64,}$/.test(s)) throw new Error('CREW_LEDGER_KEY must be at least 64 hex characters (openssl rand -hex 32)');
+  return Buffer.from(s, 'hex');
+}
+/**
+ * The link of one entry: HMAC-SHA256(key, canonical entry) when keyed, so whoever can write the data directory but
+ * not read the environment cannot forge or rewrite the chain; plain SHA-256 otherwise (start-up warns).
+ */
+const linkOf = (key, entry) => (key ? createHmac('sha256', key).update(canonical(entry)).digest('hex') : hashOf(entry));
+const readLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()) : []);
+/** -> { ok, entries } | { ok: false, badLine, error } */
+export function verifyLedger(file, key) {
+  const lines = readLines(file);
+  let prev = GENESIS;
+  for (let i = 0; i < lines.length; i++) {
+    let e;
+    try { e = JSON.parse(lines[i]); } catch { return { ok: false, badLine: i + 1, error: 'not JSON' }; }
+    const { hash, ...rest } = e;
+    if (e.seq !== i + 1) return { ok: false, badLine: i + 1, error: 'seq out of order' };
+    if (e.prev !== prev) return { ok: false, badLine: i + 1, error: 'prev mismatch' };
+    if (!!e.keyed !== !!key) return { ok: false, badLine: i + 1, error: key ? 'an unkeyed entry in a keyed ledger' : 'a keyed entry: set CREW_LEDGER_KEY to check it' };
+    if (hash !== linkOf(key, rest)) return { ok: false, badLine: i + 1, error: 'hash mismatch' };
+    prev = hash;
+  }
+  return { ok: true, entries: lines.length };
+}
+function appendLedger(file, key, event) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const lines = readLines(file);
+  const last = lines.length ? JSON.parse(lines[lines.length - 1]) : null;
+  const entry = { seq: (last?.seq ?? 0) + 1, ...event, keyed: !!key, prev: last?.hash ?? GENESIS };
+  entry.hash = linkOf(key, entry);
+  fs.appendFileSync(file, `${JSON.stringify(entry)}\n`);
+  return entry;
+}
+
 /**
  * @param {object} o
  * @param {object} o.store      the crew store (alert_pay_codes)
@@ -32,6 +73,7 @@ const iso = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' 
  * @param {object} [o.plans]    parsed plans (radar-bot/lib.mjs parsePlans); default radar-bot/plans.json
  * @param {string} [o.rpcUrl]   Robinhood Chain RPC for the burn check
  * @param {Function} [o.rpcFetch] fetch for the RPC (tests: fake)
+ * @param {Buffer|string} [o.ledgerKey] CREW_LEDGER_KEY: keys the payment ledger chain (HMAC); unset = plain hashes, with a warning
  */
 export function createAlertsBilling(o) {
   const { store } = o;
@@ -41,7 +83,9 @@ export function createAlertsBilling(o) {
   const dir = path.join(o.dataDir, 'alerts-billing');
   const files = { subs: path.join(dir, 'subscriptions.jsonl'), used: path.join(dir, 'used-txs.jsonl') };
   fs.mkdirSync(dir, { recursive: true });
-  const chain = verifyEvents(files.subs);
+  const ledgerKey = ledgerKeyOf(o.ledgerKey);
+  if (!ledgerKey) log('alerts billing: CREW_LEDGER_KEY is not set: the payment ledger is chained with plain SHA-256, so anyone who can write the data directory could rewrite it. Set it before the first payment.');
+  const chain = verifyLedger(files.subs, ledgerKey);
   if (!chain.ok) throw new Error(`alerts-billing/subscriptions.jsonl fails verification at line ${chain.badLine} (${chain.error}): restore it from a backup, never edit it by hand`);
   const used = openUsedTxStore(files.used);
   const verifyLimit = limiter(BILLING_LIMITS.verify.max, BILLING_LIMITS.verify.windowMs, now);
@@ -50,7 +94,7 @@ export function createAlertsBilling(o) {
   const until = new Map(); const ledgerTx = new Set();
   const apply = (e) => { if (e.until) until.set(String(e.userId), Math.max(until.get(String(e.userId)) || 0, Date.parse(e.until))); if (e.tx) ledgerTx.add(e.tx); };
   if (fs.existsSync(files.subs)) for (const l of fs.readFileSync(files.subs, 'utf8').split('\n')) if (l.trim()) apply(JSON.parse(l));
-  const record = (e) => { const entry = appendEvent(files.subs, { ...e, at: new Date(now()).toISOString() }); apply(entry); return entry; };
+  const record = (e) => { const entry = appendLedger(files.subs, ledgerKey, { ...e, at: new Date(now()).toISOString() }); apply(entry); return entry; };
   /** Extends from max(now, current end): a burn never shortens or overlaps a paid period. */
   const extend = (uid, days, fields) => {
     const from = Math.max(now(), until.get(String(uid)) || 0);
@@ -164,5 +208,5 @@ export function createAlertsBilling(o) {
     return L;
   }
 
-  return { activeUntil, plansText, pay, verify, grant, statusLines, onSale: () => onSale(cfg).length > 0, files };
+  return { activeUntil, plansText, pay, verify, grant, statusLines, onSale: () => onSale(cfg).length > 0, files, verifyLedger: () => verifyLedger(files.subs, ledgerKey), keyed: !!ledgerKey };
 }

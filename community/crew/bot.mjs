@@ -22,7 +22,7 @@ import { escapeHtml as esc, makeTelegram } from '../contest/lib.mjs';
 import { isMain } from '../rewards/lib.mjs';
 import { CHAINS, CrewError, chainKeyOf, fmtTokens, isAddr, isOpen, lc, maskAddr } from './lib/config.mjs';
 import { ANTI_PHISHING, LinkError } from './lib/link.mjs';
-import { PROFILE_LIMITS, ProfileError } from './lib/profiles.mjs';
+import { PROFILE_LIMITS, ProfileError, freeTextOf } from './lib/profiles.mjs';
 import { limiter } from '../ops/lib/net.mjs';
 import { eventMessage, evaluateMember, fmtDuration, passView } from './lib/recheck.mjs';
 import { RETENTION } from './lib/store.mjs';
@@ -80,7 +80,7 @@ export function createCrewBot(o) {
   };
   const now = o.now || Date.now;
   const log = o.log || ((m) => console.log(`[crew-bot] ${m}`));
-  const owner = o.ownerId ? String(o.ownerId) : '';
+  const owner = /^\d{1,15}$/.test(String(o.ownerId ?? '').trim()) ? String(o.ownerId).trim() : ''; // never a partial match
   const api = makeTelegram(o.token, fetchImpl);
   const cmdLimit = limiter(BOT_LIMITS.commands.max, BOT_LIMITS.commands.windowMs, now);
   const freshLimit = limiter(BOT_LIMITS.freshStatus.max, BOT_LIMITS.freshStatus.windowMs, now);
@@ -282,7 +282,7 @@ export function createCrewBot(o) {
     `Join links expire after 10 minutes and are deleted within two hours. Alert texts are kept at most ${RETENTION.alertDays} days.`,
     'To watch a wallet, our server reads public chain data for its address (Base and Robinhood Chain RPCs), checks a new spender with GoPlus and prices tokens with DefiLlama and CoinGecko. None of them gets your Telegram id.',
     `Agent alerts: a random feed id and salt (the webhook secret is never stored), and the alert text your own server sends, deleted as soon as it reaches you and kept at most ${RETENTION.alertDays} days; hashes of received bodies (no text) for ${RETENTION.alertDays} days, to refuse replays. Never your server address, keys or ledger. Without Crew Pass, a burn payment record (transaction, amount, payer address, your Telegram id, period) is kept as the record of the payment.`,
-    'Agent profiles are public by design: the name, the display name and the statement you submit (only the fields you chose to disclose when you issued it). Your Telegram id is never on the page.',
+    'Agent profiles are public by design: the name, the display name and the statement you submit (only the fields you chose to disclose when you issued it). Your Telegram id is never on the page. Submission times are kept 24 hours against a one-way hash of your Telegram id, to limit spam. Deleted profiles go offline within minutes.',
     '/delete removes your member record, linked wallets, watches, your alert feed with any queued alert text, and your agent profiles immediately.',
     'Full policy: https://leeway.icu/privacy.html#crew',
   ].join('\n');
@@ -304,7 +304,7 @@ export function createCrewBot(o) {
     confirmDelete.set(key, now() + BOT_LIMITS.deleteConfirmMs);
     return [
       '<b>Delete all your Crew data?</b>',
-      'This removes, immediately and for good: your member record, every linked wallet, every watched wallet and its alert history, your agent alert feed with any queued alert text, your agent profiles (their pages and badges go offline), and your join links. Your pass ends. Your tokens and wallets are not touched.',
+      'This removes, immediately and for good: your member record, every linked wallet, every watched wallet and its alert history, your agent alert feed with any queued alert text, your agent profiles (their pages and badges go offline within minutes), and your join links. Your pass ends. Your tokens and wallets are not touched.',
       'To go ahead, send <code>/delete confirm</code> within 5 minutes.',
     ].join('\n');
   }
@@ -418,16 +418,30 @@ export function createCrewBot(o) {
       check.summary ? `<i>${esc(check.summary.slice(0, PROFILE_LIMITS.summaryChars))}</i>` : '',
     ].filter(Boolean);
   }
-  function ownerReview(profile, check, kind) {
+  /**
+   * The owner's review: the names, the key, the statement id the approval must name, and every free-text value the
+   * page will show (the owner's own words), in as many messages as it takes. Sent again whenever the statement waiting
+   * for review changes, so an approval always refers to text the owner has seen.
+   */
+  async function ownerReview(profile, check, kind) {
     if (!owner) return;
-    notify(owner, [
-      `<b>Agent profile for review</b> (${kind === 'new' ? 'new' : 'update with changed text'})`,
+    const id = check.payload.id;
+    await notify(owner, [
+      `<b>Agent profile for review</b> (${kind === 'new' ? 'new' : kind === 'replaced' ? 'new, statement replaced: review it again' : 'update with changed text'})`,
       `Name: <b>${esc(profile.slug)}</b> · display name "${esc(profile.name)}"`,
-      `Agent <code>${esc(String(check.payload.subject.agent_id).slice(0, 80))}</code> · owner key <code>${esc(check.fingerprint)}</code> · valid until ${esc(utc(check.expiresAt))}`,
+      `Agent <code>${esc(check.payload.subject.agent_id)}</code> · owner key <code>${esc(check.fingerprint)}</code> · valid until ${esc(utc(check.expiresAt))}`,
+      `Statement <code>${esc(id)}</code>`,
       check.summary ? esc(check.summary.slice(0, PROFILE_LIMITS.summaryChars)) : '',
-      'Check the names for impersonation (brands, projects, people) and the statement text for anything misleading.',
-      `/approve ${esc(profile.slug)} · /reject ${esc(profile.slug)} &lt;reason&gt;`,
+      'Check the names for impersonation (brands, projects, people) and every text below for anything misleading: the page shows all of it.',
+      `/approve ${esc(profile.slug)} ${esc(id)} · /reject ${esc(profile.slug)} &lt;reason&gt;`,
     ].filter(Boolean).join('\n'));
+    const lines = freeTextOf(check.payload).map((x) => { const i = x.indexOf('='); return `• ${esc(x.slice(0, i) || 'text')}: <code>${esc(x.slice(i + 1))}</code>`; });
+    let chunk = [`<b>Text the page of ${esc(profile.slug)} shows</b> (statement <code>${esc(id)}</code>, the owner's own words):`];
+    for (const l of lines) {
+      if (chunk.join('\n').length + l.length > 3800) { await notify(owner, chunk.join('\n')); chunk = ['(continued)']; }
+      chunk.push(l);
+    }
+    await notify(owner, chunk.join('\n'));
   }
   async function runProfile(msg, { kind, slug, name, raw }) {
     const member = store.getMemberByTg(msg.from.id);
@@ -436,11 +450,12 @@ export function createCrewBot(o) {
     try {
       if (kind === 'new') {
         const { profile, check } = await profiles.submit({ member, slug, name, raw });
-        ownerReview(profile, check, 'new');
+        await ownerReview(profile, check, 'new');
         return [`<b>Submitted for review:</b> ${esc(profile.slug)} "${esc(profile.name)}"`, ...checkedLines(check), 'The owner reviews every new name to keep out impersonation. You get a message here when the page is live (or why not).'].join('\n');
       }
       const { profile, check, mode } = await profiles.update({ member, slug, raw });
-      if (mode === 'pending') ownerReview(profile, check, 'update');
+      if (mode === 'pending') await ownerReview(profile, check, 'update');
+      if (mode === 'replaced-pending') await ownerReview(profile, check, 'replaced');
       const u = profiles.urls(profile.slug);
       return [
         mode === 'live' ? `<b>Profile updated:</b> ${esc(u.page)}` : mode === 'pending' ? `<b>Update waiting for review</b> (the statement's text changed). The page keeps showing the previous statement until then.` : `<b>Statement replaced</b> in your submission ${esc(profile.slug)}, still waiting for review.`,
@@ -471,7 +486,7 @@ export function createCrewBot(o) {
     }
     if (s === 'delete') {
       if (!slug) return 'Send /profile delete &lt;name&gt;.';
-      try { const p = profiles.remove(member || { id: '' }, slug); drafts.delete(uid); return `Deleted: ${esc(p.slug)}. Its page and badge are offline now.`; } catch (e) { if (e instanceof ProfileError) return esc(e.message); throw e; }
+      try { const p = profiles.remove(member || { id: '' }, slug); drafts.delete(uid); return `Deleted: ${esc(p.slug)}. Its page and badge go offline within minutes (cached copies expire).`; } catch (e) { if (e instanceof ProfileError) return esc(e.message); throw e; }
     }
     if (s !== 'new' && s !== 'update') return PROFILE_USAGE;
     if (!slug || (s === 'new' && !name)) return PROFILE_USAGE;
@@ -508,17 +523,17 @@ export function createCrewBot(o) {
       const pl = p.candidate.payload;
       return [
         `• <b>${esc(p.slug)}</b> "${esc(p.name)}" · ${p.kind}${p.kind === 'update' ? ' (text changed)' : ''} · agent <code>${esc(String(pl.subject.agent_id).slice(0, 60))}</code>`,
-        `  key <code>${esc(p.fingerprint)}</code> · valid until ${esc(utc(Date.parse(pl.expires_at)))}`,
-        `  /approve ${esc(p.slug)} · /reject ${esc(p.slug)} &lt;reason&gt;`,
+        `  key <code>${esc(p.fingerprint)}</code> · valid until ${esc(utc(Date.parse(pl.expires_at)))} · statement <code>${esc(pl.id)}</code>`,
+        `  /approve ${esc(p.slug)} ${esc(pl.id)} · /reject ${esc(p.slug)} &lt;reason&gt;`,
       ].join('\n');
     }), ...(q.length > 5 ? [`… and ${q.length - 5} more.`] : [])].join('\n');
   }
   async function cmdApprove(_msg, arg) {
     if (!profiles) return 'Agent profiles are not switched on.';
-    const slug = arg.split(/\s+/)[0] || '';
-    if (!slug) return 'Usage: /approve &lt;name&gt;';
+    const [slug = '', statementId = ''] = arg.split(/\s+/);
+    if (!slug) return 'Usage: /approve &lt;name&gt; &lt;statement id&gt; (both are in the review notice and /queue)';
     try {
-      const { profile, status, kind } = await profiles.approve(slug);
+      const { profile, status, kind } = await profiles.approve(slug, statementId);
       const u = profiles.urls(profile.slug);
       const m = store.getMember(profile.memberId);
       if (m) {
@@ -553,7 +568,7 @@ export function createCrewBot(o) {
       const p = profiles.takedown(slug);
       const m = store.getMember(p.memberId);
       if (m) notify(m.chatId, `Your agent profile <b>${esc(p.slug)}</b> was taken down by the Leeway team.${reason ? ` Reason: ${esc(reason)}` : ''}`);
-      return `Taken down: ${esc(p.slug)} (page, badge and record deleted).`;
+      return `Taken down: ${esc(p.slug)} (record and files deleted; the page and badge go offline within minutes).`;
     } catch (e) { if (e instanceof ProfileError) return esc(e.message); throw e; }
   }
 
