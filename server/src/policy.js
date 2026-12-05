@@ -11,7 +11,7 @@ import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList 
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
 import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank } from './policyfile.js';
 import { screenReasons, screenReasonsDetail } from './sanctions.js';
-import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, sigHash, progressText, SUBJECTS } from './team.js';
+import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
@@ -175,7 +175,7 @@ function withLock(fn, lock = logFile + '.lock') {
 // write seen is that recent ("unsettled"), the bytes already ingested are compared with their running digest.
 const SETTLE_MS = 2000;
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -216,6 +216,10 @@ function ingest(c, line) {
   }
   if (e?.kind === 'approval_quorum' && typeof e.approval === 'string') { if (!c.quorumNeed.has(e.approval)) c.quorumNeed.set(e.approval, { paramsHash: String(e.paramsHash), useBy: e.useBy == null ? null : String(e.useBy), need: Array.isArray(e.need) ? e.need : [] }); c.valid++; c.last = e; return; }
   if (e?.kind === 'approver_disabled' && typeof e.approver === 'string') { c.approversDisabled.add(e.approver); approversDisabledSeen.add(e.approver); c.valid++; c.last = e; return; }
+  // the team's roster (team.js): the latest roster_changed entry is the roster in force (version, hash); the file must match it
+  if (e?.kind === 'roster_changed' && Number.isInteger(e.version) && typeof e.rosterHash === 'string') { if (!c.roster || e.version > c.roster.version) c.roster = { version: e.version, hash: e.rosterHash, seq: e.seq, at: e.at }; c.valid++; c.last = e; return; }
+  // a refused vote (expired or decided request, replay, unknown approver, bad signature): not a spend; the team log shows it
+  if (e?.kind === 'vote_refused') { c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
   // a wrong passphrase or code on a decision link (decisions.js): not a spend; spend radar reads it (link_guessing)
   if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'link_auth_failed') { c.valid++; c.last = e; return; }
@@ -337,12 +341,12 @@ function stateNeedingEntries(t = Date.now()) {
   const live = readGrants().filter((g) => g && typeof g === 'object' && !g.revokedAt && t < Date.parse(g.expiresAt));
   const legacyGrants = live.filter((g) => LEGACY_GRANT_ID.test(String(g.id ?? ''))).length;
   const mandates = readIntentsRaw().filter((i) => i?.status === 'approved' && !i.endedAt && t < Date.parse(i.validUntil)).length;
-  return { sessions: readSessions().length, grants: live.length - legacyGrants, legacyGrants, approvals: readDecidedApprovals(t), legacyApprovals: readDecidedApprovals(t, true), mandates, statements: liveStatements(t) };
+  return { sessions: readSessions().length, grants: live.length - legacyGrants, legacyGrants, approvals: readDecidedApprovals(t), legacyApprovals: readDecidedApprovals(t, true), mandates, statements: liveStatements(t), roster: rosterFileVersion() };
 }
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|radar_pause|policy_denied|approval_requested|link_auth_failed|safe_proposed|safe_settled)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|approval_requested|link_auth_failed|safe_proposed|safe_settled)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -373,6 +377,8 @@ export function ledgerRewind() {
     if (s.mandates) return rewound('emptied', `intents.json lists ${s.mandates} approved intent mandate(s), but the ledger is empty and ${none}`);
     // every Leeway Verified statement is recorded in the ledger (verified_issued) before it is stored
     if (s.statements) return rewound('emptied', `the statement folder holds ${s.statements} unexpired Leeway Verified statement(s), but the ledger is empty and ${none}`);
+    // every roster is recorded in the ledger (roster_changed) before the roster file is written
+    if (s.roster) return rewound('emptied', `the approver registry carries roster v${s.roster}, but the ledger is empty and ${none}`);
     return { rewound: false };
   }
   if (c.lines < m.seq) return rewound('shorter', `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)`);
@@ -407,7 +413,7 @@ function initHeadMarker() {
       // nothing is created for an install that has no state directory yet (`--version`, `doctor` on a new machine)
       if (!fs.existsSync(path.dirname(headFile))) return;
       const s = stateNeedingEntries();
-      if (s.sessions || s.grants || s.approvals || s.mandates || s.statements) return;
+      if (s.sessions || s.grants || s.approvals || s.mandates || s.statements || s.roster) return;
       withLock(() => {
         if (readMark() || fs.existsSync(headFile) || readLines().length) return;
         fs.writeFileSync(headFile, JSON.stringify({ seq: 0, hash: GENESIS, at: new Date().toISOString(), init: 'first start of 0.7.5 on an empty ledger', ...(s.legacyGrants && { legacyGrants: s.legacyGrants }), ...(s.legacyApprovals && { legacyApprovals: s.legacyApprovals }) }));
@@ -517,7 +523,7 @@ export function urlKeyOf(url) {
  * 1 + dropped (an aggregate as dropped alone), so denial_burst sees every denial. At most cap + 60 + 60 entries per
  * kind per hour reach the file.
  */
-const EVENT_KINDS = new Set(['policy_denied', 'approval_requested', 'link_auth_failed']);
+const EVENT_KINDS = new Set(['policy_denied', 'approval_requested', 'link_auth_failed', 'vote_refused']);
 const EVENT_MAX_PER_HOUR = 600, EVENT_AGG_MS = 60_000;
 const eventState = new Map(); // kind -> { times, dropped, lastAgg, timer }
 const evState = (kind) => { if (!eventState.has(kind)) eventState.set(kind, { times: [], dropped: 0, lastAgg: -Infinity, timer: null }); return eventState.get(kind); };
@@ -555,6 +561,11 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     if (typeof body.approval === 'string' && /^[0-9A-F]{6,16}$/i.test(body.approval)) e.approval = body.approval.toUpperCase();
     if (body.decision === 'approve' || body.decision === 'deny') e.decision = body.decision;
     if (body.by) e.by = String(body.by).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64);
+    // team approvals (vote_refused): the approver (or Telegram user) whose vote was refused, the request and why
+    if (typeof body.approver === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(body.approver)) e.approver = body.approver;
+    if (typeof body.target === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(body.target) && e.approval == null) e.target = body.target;
+    if (typeof body.subject === 'string' && SUBJECTS.includes(body.subject)) e.subject = body.subject;
+    if (typeof body.reason === 'string' && body.reason) e.reason = body.reason.replace(/[\u0000-\u001f]/g, ' ').slice(0, 160);
     for (const k of ['expiresAt', 'useBy']) if (body[k] && Number.isFinite(Date.parse(body[k]))) e[k] = new Date(Date.parse(body[k])).toISOString();
     if (Array.isArray(body.reasons)) e.reasons = body.reasons.slice(0, 3).map((r) => String(r).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160));
     // recipient screening hits, structured (sanctions.js): the radar reads these, never the reason text
@@ -686,12 +697,17 @@ const CTRL_RE = /[\u0000-\u001f]/g;
  * is stored, never rate-limited, and it throws when the ledger cannot be written (then nothing is decided). A vote
  * counts only while its entry is in the ledger, and a deny recorded here stands whatever the JSON files say.
  */
-export function recordVote({ subject, id, hash, vote, agentId = null }, now = Date.now()) {
+export function recordVote({ subject, id, hash, useBy, vote, agentId = null }, now = Date.now()) {
   if (!SUBJECTS.includes(subject)) throw new Error(`unknown vote subject ${subject}`);
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
-    return appendEntry({ at, day: dayOf(at), kind: 'approval_vote', subject, target: String(id), hash: String(hash), approver: String(vote.approver), decision: vote.decision === 'approve' ? 'approve' : 'deny', via: vote.via === 'telegram' ? 'telegram' : 'key', sigHash: sigHash(vote.sig), ...agentTag(agentId) });
+    // a key-signed vote carries its Ed25519 signature and the use-by time it covers, so the team log (teamlog.js) and
+    // anyone holding a ledger export can verify it offline against the roster the ledger records; a Telegram attestation
+    // (an HMAC keyed by the bot token) is recorded by its hash only
+    const key = vote.via !== 'telegram';
+    // `hash` is overwritten by the chain hash in appendEntry (every entry's `hash` is its own hash): the bound hash is `bound`
+    return appendEntry({ at, day: dayOf(at), kind: 'approval_vote', subject, target: String(id), hash: String(hash), bound: String(hash), ...(useBy !== undefined && { useBy: useBy == null ? null : String(useBy) }), approver: String(vote.approver), decision: vote.decision === 'approve' ? 'approve' : 'deny', via: key ? 'key' : 'telegram', sigHash: sigHash(vote.sig), ...(key && typeof vote.sig === 'string' && { sig: vote.sig }), ...agentTag(agentId) });
   });
 }
 /** The approval_vote entries the ledger holds for one subject: [{approver, decision, sigHash, hash}]. */
@@ -722,6 +738,26 @@ export function recordApproverEvent(kind, { approverId, by = 'cli', now = Date.n
 /** Approver ids disabled in the ledger or seen disabled by this process. */
 export const approverRevocations = () => new Set([...sync().approversDisabled, ...approversDisabledSeen]); // sync(), not readLog(): never takes the lock (called from inside it)
 setApproverRevocations(approverRevocations);
+/**
+ * The team's roster (team.js): records a roster (kind roster_changed: version, hash, approvers with their public keys,
+ * quorum, the change and the request that carried it) before the roster file is written. Throws when the ledger cannot
+ * be written, fails verification or went backwards (then nothing changes).
+ */
+export function recordRosterChange(entry, now = Date.now()) {
+  if (entry?.kind !== 'roster_changed') throw new Error('not a roster entry');
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    if (!sync().chainOk) throw new Error('the ledger fails verification: no roster change until the owner checks it');
+    const rw = ledgerRewind();
+    if (rw.rewound) throw new Error(rewindRefusal(rw));
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), ...entry });
+  });
+}
+/** The roster the ledger records ({version, hash, seq, at}), or null. sync(), not readLog(): called from inside the lock. */
+export const ledgerRoster = () => sync().roster ?? null;
+setRosterLedger({ latest: ledgerRoster, record: recordRosterChange });
+checkTeamStartup();
 
 // A grant or session in team mode counts only with the votes its quorum needs (team.js): signatures over the payload
 // hash and expiry, each recorded in the ledger (approval_vote). Teams create grants and sessions from the CLI only, so
@@ -1333,7 +1369,7 @@ export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, age
     if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: grants must be signed with it (run `leeway-mcp grant ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
     if (proof) g.proof = proof;
   }
-  if (team) for (const v of team.votes) recordVote({ subject: 'grant', id: g.id, hash: team.ref.hash, vote: v, agentId: g.agentId ?? null }, t);
+  if (team) for (const v of team.votes) recordVote({ subject: 'grant', id: g.id, hash: team.ref.hash, useBy: team.ref.useBy, vote: v, agentId: g.agentId ?? null }, t);
   // recorded in the ledger first (kind grant_created, not a spend), like a session start: a ledger with live grants
   // always has entries and a head marker, so emptying it and removing the marker is seen as a rewind (ledgerRewind)
   withLock(() => {
@@ -1504,7 +1540,7 @@ export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxP
     if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: sessions must be signed with it (run `leeway-mcp session start ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
     if (proof) s.proof = proof;
   }
-  if (team) for (const v of team.votes) recordVote({ subject: 'session', id: s.id, hash: team.ref.hash, vote: v, agentId: s.agentId ?? null }, t);
+  if (team) for (const v of team.votes) recordVote({ subject: 'session', id: s.id, hash: team.ref.hash, useBy: team.ref.useBy, vote: v, agentId: s.agentId ?? null }, t);
   // recorded in the ledger first (kind session_started, not a spend): a ledger that has sessions always has entries
   // and a head marker, so emptying it and removing the marker is seen as a rewind too (ledgerRewind)
   withLock(() => {

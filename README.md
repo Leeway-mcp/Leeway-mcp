@@ -114,19 +114,20 @@ LEEWAY_AGENT_ID=buyer npx leeway-mcp                      # or stdio, as one age
 
 A spend counts against the agent's own budget and the treasury's. Approvals, grants, budget sessions and intent mandates are bound to the agent that asked: agent B cannot use agent A's approval, grant, session or mandate. Every ledger entry carries the agent id (inside the hash chain: spends, approvals used and decided, grants, sessions, mandates, radar events and firewall requests), Telegram approvals name the agent, `my_budget` shows an agent what it has left, and the owner console shows per-agent spend today and over 7 days with the last actions. `agents list | rotate <id> | disable <id>` are owner-only; with an owner key they need the passphrase in a terminal and sign the registry. Details: [docs/MULTI_AGENT.md](docs/MULTI_AGENT.md).
 
-## Team approvals (preview)
+## Team approvals
 
-_Preview since 0.9: the first piece of the 1.0 team version, self-hosted first._ Several approvers instead of one owner: a request that needs a human becomes usable only when **M of N** approvers have approved it, and every decision is signed by the approver who made it.
+_Preview in 0.9, out of preview in the next release (roadmap 1.0, the team version: one policy for several agents and several owners, self-hosted first; deployment guide [docs/TEAM.md](docs/TEAM.md))._ Several approvers instead of one owner: a request that needs a human becomes usable only when **M of N** approvers have approved it, and every decision is signed by the approver who made it.
 
 ```bash
-npx leeway-mcp approver-key init alice                                   # each approver: their own Ed25519 key and passphrase
-npx leeway-mcp approvers add alice --public-key <key> --telegram 123456789 --roles treasurer   # owner
-export LEEWAY_APPROVERS_FILE=~/.leeway-mcp/approvers.json                # env only, never config.env
-export LEEWAY_QUORUM="default=1;over:500=2;authority=2;agent:treasury=2"
-npx leeway-mcp approve 3F2A9C41D07B6E58 --as alice                       # one signed vote; or each approver's own button in the Telegram group
+npx leeway-mcp team join alice --server https://leeway.example.com       # each approver, on their own machine: their key never leaves it
+npx leeway-mcp team init --quorum "default=1;over:500=2;authority=2;agent:treasury=2" --approver alice=<key> --approver bob=<key>   # on the server, once
+export LEEWAY_APPROVERS_FILE=~/.leeway-mcp/approvers.json                # the roster: env only, never config.env
+npx leeway-mcp approve 3F2A9C41D07B6E58 --as alice                       # one signed vote, from alice's machine over HTTPS; or her own Telegram button
+npx leeway-mcp team add carol --public-key <key> --as alice              # a roster change: the current roster votes on it, then it is applied
+npx leeway-mcp team log verify ledger.jsonl                              # anyone: every vote's signature checked offline against the roster
 ```
 
-Rules combine with AND, so they can only raise what a request needs, and `config.env` can only add rules or raise them. One deny from any approver denies (`LEEWAY_QUORUM_DENY_VETO`, on by default). In a Telegram group a press counts only for the registered approver whose Telegram user id pressed it; a rule flagged `via:key` (`over:500=2 via:key`) counts only votes signed with the approvers' own keys, never a Telegram press. Every vote, the quorum a request needs and the final decision are hash-chained ledger entries, checked again when the approval is used. Creating a grant, a budget session or an intent mandate needs its quorum too (`--as` for each approver, `kind:grant` / `kind:session` / `kind:mandate` rules); teams create grants and sessions from the CLI only. There is no owner override: in team mode the owner key signs the approver registry, not decisions. Without a registry, single-owner mode is unchanged. Details: [docs/TEAM_APPROVALS.md](docs/TEAM_APPROVALS.md).
+Rules combine with AND, so they can only raise what a request needs, and `config.env` can only add rules or raise them. One deny from any approver denies (`LEEWAY_QUORUM_DENY_VETO`, on by default). In a Telegram group a press counts only for the registered approver whose Telegram user id pressed it; a rule flagged `via:key` (`over:500=2 via:key`) counts only votes signed with the approvers' own keys, never a Telegram press. Every vote, the quorum a request needs and the final decision are hash-chained ledger entries, checked again when the approval is used; key-signed votes carry their signature, so `team log` verifies them offline. The roster itself (who may approve, the quorum) is anchored in the ledger and changes only by the team's quorum: no single owner or approver can widen it, and an edited or restored roster file counts for nothing. Creating a grant, a budget session or an intent mandate needs its quorum too (`--as` for each approver, `kind:grant` / `kind:session` / `kind:mandate` rules); teams create grants and sessions from the CLI only. There is no owner override: in team mode the owner key signs the approver registry, not decisions. Without a registry, single-owner mode is unchanged. Still a preview: grants and budget sessions for a team spread over several machines. Details: [docs/TEAM_APPROVALS.md](docs/TEAM_APPROVALS.md), deployment: [docs/TEAM.md](docs/TEAM.md).
 
 ## Setup wizard
 

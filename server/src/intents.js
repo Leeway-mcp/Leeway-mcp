@@ -33,8 +33,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent, recordVote, ledgerVotes } from './policy.js';
-import { teamEnabled, requirementFor, tally, castVote, getApprover, progressText, needCount, repeatVoteRefusal } from './team.js';
+import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent, recordVote, ledgerVotes, recordEvent } from './policy.js';
+import { teamEnabled, requirementFor, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal } from './team.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { readNumEnv } from './config.js';
 import { CHAINS, X402_USDC as X402_PINS } from './data.js';
@@ -289,16 +289,18 @@ export function intentCallbackTag(id) { const i = only(read(), id); return i ? t
  * terminal, or 'telegram' for a press in the owner chat); a Telegram press must carry the tag of the scope its message
  * showed (`tag`). The validity window starts now. The approval is written to the ledger first (mandate_created).
  */
-export function decideIntent(id, decision, by = 'owner', { signer = null, tag = null, approver = null, now = Date.now() } = {}) {
+export function decideIntent(id, decision, by = 'owner', { signer = null, tag = null, approver = null, vote = null, now = Date.now() } = {}) {
   return locked(() => {
     const all = read();
     const i = only(all, id);
     if (!i) throw new Error(`no intent with id ${id}`);
+    // team mode: a refused vote (expired or decided mandate, replay, unknown approver, bad signature) is written to the ledger
+    const refuse = (reason, message) => { if (teamEnabled()) recordEvent('vote_refused', { target: i.id, subject: 'mandate', by, ...(approver && { approver: String(approver) }), reason, agentId: i.scope?.agent ?? null }, now); throw new Error(message); };
     let hash = null;
     try { hash = scopeHashOf(i.scope); } catch { /* below */ }
     if (tag != null && (!hash || tagOf(i.id, hash) !== String(tag))) throw new Error(`this button does not match intent ${i.id} any more: nothing was decided`);
-    if (i.status !== 'pending') throw new Error(`intent ${i.id} is already ${i.status}`);
-    if (past(i.expiresAt, now)) throw new Error(`intent ${i.id} expired at ${i.expiresAt}: the agent must propose it again`);
+    if (i.status !== 'pending') refuse(`mandate already ${i.status}`, `intent ${i.id} is already ${i.status}`);
+    if (past(i.expiresAt, now)) refuse('mandate expired', `intent ${i.id} expired at ${i.expiresAt}: the agent must propose it again`);
     if (!hash || hash !== i.scopeHash) throw new Error(`intent ${i.id} was changed after it was proposed (its scope no longer matches its hash): nothing was decided; check ${intentsFile}`);
     if (decision !== 'approve' && decision !== 'deny') throw new Error('decision must be approve or deny');
     // team mode: one approver's signed vote; the mandate is approved when its quorum is met, denied on a veto
@@ -307,14 +309,19 @@ export function decideIntent(id, decision, by = 'owner', { signer = null, tag = 
       if (!approver && decision === 'approve') throw new Error('team approvals are on: approve the mandate as a registered approver (`leeway-mcp intent approve <id> --as <approver>`, or your own button in the Telegram group)');
       if (approver) {
         const ap = getApprover(approver);
-        if (!ap) throw new Error(`${approver} is not an active registered approver`);
+        if (!ap) refuse('not an active approver', `${approver} is not an active registered approver`);
+        // a vote signed on the approver's own machine (teamhttp.js): checked against the roster like a stored one
+        if (vote) {
+          if (vote.via !== 'key' || vote.approver !== ap.id || vote.decision !== decision || !verifyVote(mandateRef(i), vote)) refuse('bad signature', `the signed vote does not verify for approver ${ap.id} on intent ${i.id}`);
+          signer = ap.key;
+        }
         const prior = [...(i.votes ?? []).filter((v) => v?.approver === ap.id), ...ledgerVotes('mandate', i.id).filter((v) => v.approver === ap.id)];
         const again = repeatVoteRefusal(prior, { decision, signer, need: mandateTally(i).need });
-        if (again) throw new Error(`approver ${ap.id} has already decided on intent ${i.id}: ${again}`);
+        if (again) refuse(vote && prior.some((v) => v?.sig === vote.sig) ? 'replayed vote' : 'already voted', `approver ${ap.id} has already decided on intent ${i.id}: ${again}`);
         if (decision === 'approve' && !mandateLedgerOk()) throw new Error('the ledger fails verification or went backwards: no mandate can be approved until the owner checks it');
-        const vote = castVote({ ...mandateRef(i), decision, approver: ap.id, signer, now });
-        recordVote({ subject: 'mandate', id: i.id, hash: i.scopeHash, vote, agentId: i.scope.agent ?? null }, now);
-        i.votes = [...(i.votes ?? []), vote];
+        const cast = vote ? { approver: ap.id, decision, via: 'key', sig: vote.sig, at: new Date(now).toISOString() } : castVote({ ...mandateRef(i), decision, approver: ap.id, signer, now });
+        recordVote({ subject: 'mandate', id: i.id, hash: i.scopeHash, useBy: i.expiresAt ?? null, vote: cast, agentId: i.scope.agent ?? null }, now);
+        i.votes = [...(i.votes ?? []), cast];
         const t = mandateTally(i);
         teamVotes = t;
         if (!t.met && !t.denied) { write(all); return view(i, now); }
@@ -479,4 +486,10 @@ export function txFact({ chain, to, data, sim, strict }) {
     ...(strict && String(strict).startsWith(ACCOUNT_CALL) && { strictOther: strict }),
     allowances,
   };
+}
+
+/** What an approver signs for this mandate ({subject, id, hash, useBy}), for a vote made on another machine (teamhttp.js). */
+export function intentVoteRef(id) {
+  const i = only(read(), id);
+  return i ? { ...mandateRef(i), status: i.status } : null;
 }

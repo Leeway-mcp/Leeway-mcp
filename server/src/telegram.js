@@ -12,7 +12,7 @@
 // CLI with --as for each approver).
 import { decide, getApproval, setMeta, callbackTag, LEGACY_ID } from './approvals.js';
 import { createHash } from 'node:crypto';
-import { createGrant, createSession, normSessionMerchant, policy } from './policy.js';
+import { createGrant, createSession, normSessionMerchant, policy, recordEvent } from './policy.js';
 import { numEnv, mcpAppsSetting } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 import { teamEnabled, approverByTelegram } from './team.js';
@@ -208,7 +208,10 @@ export function handleCallback(q) {
  */
 function handleTeamCallback(q, op, id, tag) {
   const ap = approverByTelegram(q.from?.id);
-  if (!ap) return 'Not authorised: you are not a registered approver';
+  // a press by someone who is not an approver is refused and written to the ledger (the team log shows it)
+  if (!ap) { recordEvent('vote_refused', { ...(/^[0-9A-F]{6,16}$/i.test(id) ? { approval: id } : { target: id }), by: `telegram:${q.from?.id ?? '?'}`, reason: 'not a registered approver' }); return 'Not authorised: you are not a registered approver'; }
+  // roster changes (team.js) are decided with key-signed votes only
+  if (op === 'ap' && getApproval(id)?.kind === 'roster') return `Roster changes need key-signed votes: run leeway-mcp approve ${id} --as ${ap.id} on your machine (or deny here)`;
   const by = `telegram:${ap.id}`;
   const signer = { telegram: String(q.from.id) };
   try {
