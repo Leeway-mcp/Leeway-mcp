@@ -5,7 +5,7 @@ import { ctx, chainName } from './lib/chains.js';
 import { analyzeTypedData, analyzeMessage, scanAddress, signatureTargets } from './lib/analyze.js';
 import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, worstCheck } from './lib/poison.js';
 import { decodeCall, callFacts, assessCall, rejudge, worst, RANK, PERMIT2 } from './lib/calls.js';
-import { innerCalls, MAX_INNER } from './lib/wrappers.js';
+import { innerCalls, labelOn, MAX_INNER } from './lib/wrappers.js';
 import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isSanctioned } from './lib/screen.js';
 import { SLUG_RE, fetchProfile, verifyBadge, NO_PROFILE } from './lib/badge.js';
 
@@ -68,7 +68,7 @@ async function analyzeCalls(p, chain, list, batch) {
     const facts = await callFacts(ctx, chain, d);
     const c = { ...e, d, cp, check, facts, ...assessCall(d, facts) };
     const w = e.wrap ?? (e.inner?.wrapper ? { name: e.inner.wrapper, count: e.inner.count } : null);
-    if (w) c.label = `${w.name} on ${short(d.to)} · ${plural(w.count, 'inner call')}`;
+    if (w) c.label = `${labelOn(w.name, d.to)} · ${plural(w.count, 'inner call')}`;
     if (e.inner?.delegate && !e.inner.multisendCallOnly) { c.verdict = worst(c.verdict, 'REVIEW'); c.note = 'delegatecall: runs another contract\'s code as the Safe'; }
     if (e.inner?.self) { c.verdict = worst(c.verdict, 'REVIEW'); c.note = 'changes the Safe itself (owners, modules, threshold or guard)'; }
     return c;

@@ -31,7 +31,7 @@ export const MULTISEND_CALL_ONLY = new Set(['0x40a2accbd92bca938b02010e17a5b8929
 // that delegatecalled it). Every other deployment sends such an entry to address(0).
 export const MULTISEND_150 = '0xa83c336b20401af773b6219ba5027174338d1836';
 // Multicall3 is deployed at this address on every chain. The same selectors on any other contract are only shaped like
-// Multicall3: they are labelled "aggregate3-shaped call on 0x…", never "Multicall3".
+// Multicall3: they are labelled with that address, "aggregate3-shaped call on 0xabcd…1234", never "Multicall3".
 export const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11';
 
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -124,8 +124,13 @@ function decode(layout, args, room, self) { // self: what to = 0x0 means in a mu
 }
 
 const MULTICALL3_LAYOUTS = new Set(['aggregate3', 'aggregate3Value', 'aggregate', 'tryAggregate']);
-/** The name of a wrapper on `to`: "Multicall3 aggregate3" on Multicall3's own address, "aggregate3-shaped call" elsewhere. */
-const nameOn = ([name, layout], to) => (MULTICALL3_LAYOUTS.has(layout) && lc(to) !== MULTICALL3 ? `${name.replace(/^Multicall3 /, '')}-shaped call` : name);
+/**
+ * The name of a wrapper on `to`: "Multicall3 aggregate3" on Multicall3's own address, "aggregate3-shaped call on
+ * 0xabcd…1234" (the address it was sent to, shortened) elsewhere.
+ */
+const nameOn = ([name, layout], to) => (MULTICALL3_LAYOUTS.has(layout) && lc(to) !== MULTICALL3 ? `${name.replace(/^Multicall3 /, '')}-shaped call on ${short(to)}` : name);
+/** A wrapper's name with the address it runs on: "Multicall3 aggregate3 on 0xcA11…CA11"; a shaped call names it already. */
+export const labelOn = (name, to) => (/-shaped call on /.test(name) ? name : `${name} on ${short(to)}`);
 
 /** The wrapper name of a call's selector (on `to`, when given: see nameOn), or null. */
 export function wrapperName(data, to = MULTICALL3) {
@@ -157,16 +162,16 @@ export function innerCalls(tx = {}, budget = { left: MAX_INNER }) {
   const walk = (wto, wdata, spec, depth, prefix, self, inherited) => {
     const [, layout] = spec;
     const name = nameOn(spec, wto);
-    if (wdata.length > 2 + MAX_CALLDATA_BYTES * 2) { problems.push(`${name} on ${short(wto)}: calldata larger than ${MAX_CALLDATA_BYTES / 1e6} MB`); return null; }
-    if (!isHex(wdata)) { problems.push(`${name} on ${short(wto)}: calldata that is not hex`); return null; }
-    if (depth > MAX_DEPTH) { problems.push(`${name} on ${short(wto)}: wrapped calls nested deeper than ${MAX_DEPTH} levels`); return null; }
+    if (wdata.length > 2 + MAX_CALLDATA_BYTES * 2) { problems.push(`${labelOn(name, wto)}: calldata larger than ${MAX_CALLDATA_BYTES / 1e6} MB`); return null; }
+    if (!isHex(wdata)) { problems.push(`${labelOn(name, wto)}: calldata that is not hex`); return null; }
+    if (depth > MAX_DEPTH) { problems.push(`${labelOn(name, wto)}: wrapped calls nested deeper than ${MAX_DEPTH} levels`); return null; }
     // the Safe the inner calls run as: execTransaction's own context, or a wrapper delegatecalled from a Safe
     const account = layout === 'safe' ? self : inherited;
     let got;
     try { got = decode(layout, wdata.slice(10), budget.left, layout === 'multiSend' && wto === MULTISEND_150 ? self : null); }
-    catch (e) { if (!(e instanceof Malformed)) throw e; problems.push(`${name} on ${short(wto)}: ${e.message}`); return null; }
+    catch (e) { if (!(e instanceof Malformed)) throw e; problems.push(`${labelOn(name, wto)}: ${e.message}`); return null; }
     budget.left -= got.calls.length;
-    if (got.more) problems.push(`${name} on ${short(wto)}: more than ${MAX_INNER} inner calls in this request, ${got.more} not checked`);
+    if (got.more) problems.push(`${labelOn(name, wto)}: more than ${MAX_INNER} inner calls in this request, ${got.more} not checked`);
     got.calls.forEach((c, i) => {
       const ref = prefix ? `${prefix}.${i + 1}` : String(i + 1);
       const ctoLc = lc(c.to);

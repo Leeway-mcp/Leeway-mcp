@@ -313,8 +313,9 @@ check('wallet_sendCalls: a Safe call in a batch shows its inner call 2.1, which 
   check('M1: the same call to the canonical Permit2, confirmed by its event → Looks safe, a calm revoke row via Permit2', r.verdict === 'SAFE_TO_SIGN' && r.revokes?.[0]?.via === 'Permit2' && calmFor(r, ROUTER), r.verdict);
   // wrappers on addresses that are not Multicall3 are only shaped like it
   r = await tx(FAKE, aggregate3([{ to: USDC, data: transfer(CLEAN) }]));
-  check('M1: aggregate3 calldata to a contract that is not Multicall3 → method "aggregate3-shaped call · 1 inner call", never "Multicall3"', r.method === 'aggregate3-shaped call · 1 inner call' && !/Multicall3/.test(JSON.stringify(r)), `${r.method} · ${r.summary}`);
-  check('M1: wrapperName names the wrapper by its address', wrapperName(aggregate3([]), MC3) === 'Multicall3 aggregate3' && wrapperName(aggregate3([]), FAKE) === 'aggregate3-shaped call' && innerCalls({ to: FAKE, data: aggregate3([{ to: FAKE, data: aggregate([]) }]) }).calls[0].wrapper === 'aggregate-shaped call');
+  check('M1: aggregate3 calldata to a contract that is not Multicall3 → method "aggregate3-shaped call on 0xeeee…eeee · 1 inner call" (the target named), never "Multicall3"', r.method === 'aggregate3-shaped call on 0xeeee…eeee · 1 inner call' && !/Multicall3/.test(JSON.stringify(r)), `${r.method} · ${r.summary}`);
+  check('M1: … the overlay row and the summary name the target once ("aggregate3-shaped call on 0xeeee…eeee")', r.calls?.length === 1 && /^aggregate3-shaped call on 0xeeee…eeee with 1 inner call/.test(r.summary || '') && !/on 0xeeee…eeee on /.test(JSON.stringify(r)), `${r.summary}`);
+  check('M1: wrapperName names the wrapper by its address', wrapperName(aggregate3([]), MC3) === 'Multicall3 aggregate3' && wrapperName(aggregate3([]), FAKE) === 'aggregate3-shaped call on 0xeeee…eeee' && innerCalls({ to: FAKE, data: aggregate3([{ to: FAKE, data: aggregate([]) }]) }).calls[0].wrapper === 'aggregate-shaped call on 0xeeee…eeee');
   // I3: counterparties of Multicall3 inner calls (they run as Multicall3) are not remembered; the Safe's are
   r = await tx(MC3, aggregate3([{ to: USDC, data: transfer(CLEAN) }]));
   check('I3: a recipient inside Multicall3 is not offered as a counterparty to remember', !(r.counterparties || []).includes(CLEAN), JSON.stringify(r.counterparties));
