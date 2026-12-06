@@ -166,7 +166,9 @@ leeway-mcp session propose --budget 5 --per-payment 0.5 --merchant api.example.c
 #   -> "G3F2A9C41D07B6E58 pending: grant: up to $40 to 0xabc… for agent ops, from … to … UTC · quorum 1/2 approved (alice)"
 leeway-mcp grant proposals --as bob                       # pending proposals on the saved server
 leeway-mcp grant approve G3F2A9C41D07B6E58 --as bob       # shows the terms, signs, posts: created when the quorum is met
+leeway-mcp grant withdraw G3F2A9C41D07B6E58 --as carol    # any ONE approver withdraws a pending proposal
 leeway-mcp grant revoke G3F2A9C41D07B6E58 --as carol      # any ONE approver revokes a grant or ends a session
+#   -> "G3F2A9C41D07B6E58 revoked: $0 of $40 was used (receipt verified: ledger entry #812, team key 3A:9C:…)"
 ```
 
 - **What is fixed and signed.** The proposal fixes the whole record at once (id, start, expiry, amount, counterparty or
@@ -185,11 +187,24 @@ leeway-mcp grant revoke G3F2A9C41D07B6E58 --as carol      # any ONE approver rev
 - **The same grant as any other.** It never overrides a deny, never covers tokenized-stock buys or token allowances,
   never waives a velocity limit or unknown reputation; spends under it use the signing tools' idempotency keys as
   before. No MCP tool proposes, votes or revokes: the tool list is unchanged with the preview on or off.
-- **Routes** (signed per request like every `/team` route): `GET /team/grants`, `GET /team/grants/<id>`,
-  `POST /team/grants`, `POST /team/grants/<id>/vote`, `POST /team/grants/<id>/revoke`. With the preview off they answer
-  404 like any unknown team route.
+- **A revocation is confirmed by the server's team key.** `team join <id> --server <url>` pins the server's team key
+  (it prints the fingerprint: compare it with `leeway-mcp team show` on the server, or give `--server-key <key>`). A
+  revocation prints "revoked" only when the server's answer carries a receipt signed by that key (the ledger entries it
+  wrote); otherwise the CLI prints `WARNING: … revocation UNCONFIRMED` and exits 2: treat the grant as active and
+  check on the server. A saved team server that is plain http (loopback included) is refused: give `--server` on the
+  command line for one. **Limit:** a program running as your OS user can rewrite `~/.leeway-mcp/team.json` (server
+  and pinned key) or a leeway-mcp install it can write to. If an agent runs as your user, install and run the approver
+  CLI as a separate OS user ([ISOLATION.md](ISOLATION.md)).
+- **Routes** (each request signed with the version 2 header: method, path, host, body hash, one-time nonce, time):
+  `GET /team/grants`, `GET /team/grants/<id>`, `POST /team/grants`, `POST /team/grants/<id>/vote`,
+  `POST /team/grants/<id>/withdraw`, `POST /team/grants/<id>/revoke`, and `GET /team/server-key` (unsigned: the
+  public team key). With the preview off they answer 404 like any unknown team route, and the CLI subcommands
+  (`grant|session propose|approve|deny|withdraw|revoke|proposals`) refuse with "distributed-team grants are off
+  (LEEWAY_TEAM_GRANTS=preview)" and write nothing. A reverse proxy in front of the server must pass the `Host` header
+  through (the signature covers it).
 - **Preview limits.** No notification is sent for a proposal (approvers list them with `grant proposals`), no
-  Telegram button (key-signed votes only, by design); at most 5 proposals an hour per approver and 10 pending.
+  Telegram button (key-signed votes only, by design); at most 5 proposals an hour and 3 pending per approver, 10 pending
+  in all.
 
 ## What this does not cover
 
