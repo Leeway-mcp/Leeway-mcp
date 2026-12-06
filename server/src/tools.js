@@ -23,6 +23,7 @@ import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, registerCardResource 
 import { x402IndexFacts } from './x402index.js';
 import { ledgerExportTool } from './ledgerexport.js';
 import { mppOn } from './mpp.js';
+import { withIdempotency, toolScope, withoutKeys, KEY_RE, KEY_RULE } from './idempotency.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -424,6 +425,12 @@ const WRITE = { readOnlyHint: false, destructiveHint: true, openWorldHint: true 
 const ExecChain = z.enum(data.CHAIN_NAMES).default('base-sepolia');
 const ApprovalId = z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/).optional().describe('Id of an approval the owner granted for exactly these arguments');
 const Decimal = z.string().regex(/^\d+(\.\d+)?$/, 'must be a decimal number');
+// idempotency.js: an optional client key under which the call's outcome is recorded for 24 hours (across restarts, per
+// agent). The same key with the same arguments returns that outcome instead of running again; with other arguments it
+// is refused. The key is never part of the action (not hashed into an approval, not written with the spend).
+const IdempotencyKey = z.string().regex(KEY_RE, KEY_RULE).optional().describe('Optional idempotency key (1-128 characters: letters, digits, _ . : -). Repeating a call with the same key and the same arguments returns the recorded outcome (sent, failed, or pending_approval with the same approval_id) for 24 hours instead of running again, also after a restart; the same key with other arguments is refused. Use one key per intended action, and a new key for a new attempt.');
+/** Run a signing tool's executor once per idempotency key (idempotency.js); without a key, as before. */
+const idempotent = (mine, tool, args, run) => withIdempotency({ key: args.idempotency_key ?? null, scope: toolScope(mine.agent ?? null), tool, params: withoutKeys(args), approvalId: args.approval_id ?? null, agentId: mine.agent ?? null }, run);
 
 /* ---------------- Equity Rails (phase 4, read-only) ---------------- */
 const Ticker = z.string().regex(TICKER_RE, 'must be a stock ticker, e.g. "TSLA"').describe('US stock or ETF ticker, e.g. TSLA, AAPL, NVDA, SPY');
@@ -525,9 +532,10 @@ function registerExecutionTools(server, ctx, mine = {}) {
       value: Decimal.default('0').describe('Native token amount in whole units, e.g. "0.001"'),
       data: z.string().regex(/^0x([0-9a-fA-F]{2})*$/, 'must be 0x-prefixed hex').default('0x').describe('Calldata, "0x" for a plain transfer'),
       approval_id: ApprovalId,
+      idempotency_key: IdempotencyKey,
     },
     annotations: WRITE,
-  }, safe(({ chain, to, value, data: calldata, approval_id }) => executeTx(ctx, { chain, to, data: calldata, valueWei: parseUnits(value, 18), approvalId: approval_id })));
+  }, safe((args) => idempotent(mine, 'send_transaction', args, () => executeTx(ctx, { chain: args.chain, to: args.to, data: args.data, valueWei: parseUnits(args.value, 18), approvalId: args.approval_id }))));
 
   server.registerTool('execute_swap', {
     title: 'Execute a swap (policy-gated)',
@@ -539,9 +547,10 @@ function registerExecutionTools(server, ctx, mine = {}) {
       amount: Decimal.describe('Amount to sell in whole units'),
       slippage_bps: z.number().int().min(1).max(300).default(50),
       approval_id: ApprovalId,
+      idempotency_key: IdempotencyKey,
     },
     annotations: WRITE,
-  }, safe(({ chain, sell, buy, amount, slippage_bps, approval_id }) => executeSwap(ctx, { chain, sell, buy, amount, slippageBps: slippage_bps, approvalId: approval_id })));
+  }, safe((args) => idempotent(mine, 'execute_swap', args, () => executeSwap(ctx, { chain: args.chain, sell: args.sell, buy: args.buy, amount: args.amount, slippageBps: args.slippage_bps, approvalId: args.approval_id }))));
 
   server.registerTool('x402_pay', {
     title: 'Pay for an x402 resource',
@@ -552,10 +561,11 @@ function registerExecutionTools(server, ctx, mine = {}) {
       url: z.string().url(),
       max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price (for upto: the maximum) is above this'),
       approval_id: ApprovalId,
+      idempotency_key: IdempotencyKey,
       ...(mpp && { protocol: z.enum(['auto', 'x402', 'mpp']).optional().describe('Which protocol to pay when the 402 offers several: auto (default) pays x402 first, then MPP; x402 or mpp pays that protocol only. Never both in one call') }),
     },
     annotations: WRITE,
-  }, safe(({ url, max_usd, approval_id, protocol }) => payX402(ctx, { url, maxUsd: max_usd, approvalId: approval_id, ...(mpp && protocol && { protocol }) })));
+  }, safe((args) => idempotent(mine, 'x402_pay', args, () => payX402(ctx, { url: args.url, maxUsd: args.max_usd, approvalId: args.approval_id, ...(mpp && args.protocol && { protocol: args.protocol }) }))));
 
   server.registerTool('list_allowances', {
     title: 'List token allowances',
@@ -580,9 +590,10 @@ function registerExecutionTools(server, ctx, mine = {}) {
       token: Address.describe('ERC-20 token contract'),
       spender: Address.describe('Spender whose allowance to revoke'),
       approval_id: ApprovalId,
+      idempotency_key: IdempotencyKey,
     },
     annotations: WRITE,
-  }, safe(({ chain, token, spender, approval_id }) => revokeAllowance(ctx, { chain, token, spender, approvalId: approval_id })));
+  }, safe((args) => idempotent(mine, 'revoke_allowance', args, () => revokeAllowance(ctx, { chain: args.chain, token: args.token, spender: args.spender, approvalId: args.approval_id }))));
 
   server.registerTool('propose_intent', {
     title: 'Propose an intent mandate (owner approves)',

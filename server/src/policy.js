@@ -347,7 +347,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|approval_requested|link_auth_failed|safe_proposed|safe_settled)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -577,7 +577,7 @@ export function urlKeyOf(url) {
  * 1 + dropped (an aggregate as dropped alone), so denial_burst sees every denial. At most cap + 60 + 60 entries per
  * kind per hour reach the file.
  */
-const EVENT_KINDS = new Set(['policy_denied', 'approval_requested', 'link_auth_failed', 'vote_refused']);
+const EVENT_KINDS = new Set(['policy_denied', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed']);
 const EVENT_MAX_PER_HOUR = 600, EVENT_AGG_MS = 60_000;
 const eventState = new Map(); // kind -> { times, dropped, lastAgg, timer }
 const evState = (kind) => { if (!eventState.has(kind)) eventState.set(kind, { times: [], dropped: 0, lastAgg: -Infinity, timer: null }); return eventState.get(kind); };

@@ -12,6 +12,10 @@ One folder per framework. Each runs with **no keys and nothing that can sign**: 
 | [`openai-agents/`](openai-agents/) | OpenAI Agents SDK (JS) 0.23 | `needsApproval` → `result.interruptions` |
 | [`langchain/`](langchain/) | LangChain.js 1.6 | `humanInTheLoopMiddleware` → `__interrupt__` |
 | [`agentkit/`](agentkit/) | Coinbase AgentKit 0.10 | the AgentKit wallet sends through the firewall |
+| [`python/openai-agents/`](python/openai-agents/) | OpenAI Agents SDK (Python) 0.26 | MCP only, no package: `needs_approval` → `result.interruptions` |
+| [`python/langchain/`](python/langchain/) | LangChain (Python) 1.5 | MCP only, no package: `interrupt()` in the tool → `__interrupt__` |
+
+The Python examples work differently from the JS ones (no firewall, no adapter package): Leeway runs read-only by default, and `--spend` turns execution on for a throwaway key against a local x402 merchant. See [`python/`](python/).
 
 What every example does (`leeway-demo.mjs`, the same file in each folder):
 

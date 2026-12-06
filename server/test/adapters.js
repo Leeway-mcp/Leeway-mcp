@@ -11,11 +11,11 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { createWalletClient, keccak256, parseTransaction } from 'viem';
+import { createWalletClient, keccak256, parseTransaction, parseEther, toHex } from 'viem';
 import { baseSepolia } from 'viem/chains';
 // through the package's own exports map (self-reference), as an app would import them
-import { connectLeeway, createLeewayGuard, classifyToolResult, outcomeForModel, canonicalJson, modelSchema, approvalPrompt, frameworkModule, SIGNING_TOOLS } from 'leeway-mcp/adapters';
-import { firewallSend, firewallTransport, firewallOutcome, firewallHealth, rpcErrorOutcome, startFirewall } from 'leeway-mcp/adapters/firewall';
+import { connectLeeway, createLeewayGuard, classifyToolResult, outcomeForModel, canonicalJson, modelSchema, approvalPrompt, frameworkModule, SIGNING_TOOLS, idempotencyKeyFor, fileStore, UNKNOWN_PREFIX } from 'leeway-mcp/adapters';
+import { firewallSend, firewallTransport, firewallOutcome, firewallHealth, firewallRpc, rpcErrorOutcome, startFirewall } from 'leeway-mcp/adapters/firewall';
 import { leewayAiTools, leewayToolApproval } from 'leeway-mcp/adapters/vercel-ai';
 import { leewayAgentTools, leewayInterruption } from 'leeway-mcp/adapters/openai-agents';
 import { leewayLangChainTools, leewayInterruptOn } from 'leeway-mcp/adapters/langchain';
@@ -47,8 +47,9 @@ check('the model sees a parked call as pending_owner_approval, told it cannot ap
 check('the model sees a refusal as refused_by_leeway', JSON.parse(outcomeForModel({ status: 'refused', tool: 't', reason: 'r' })).status === 'refused_by_leeway');
 check('the approver prompt says approving in the framework does not approve the spend', /does not approve the spend/.test(approvalPrompt({ status: 'parked', tool: 'x', approvalId: ID, reason: 'r' })) && approvalPrompt({ status: 'done' }) === '');
 check('canonical JSON ignores key order', canonicalJson({ b: 1, a: { d: [1, { y: 2, x: 1 }], c: null } }) === canonicalJson({ a: { c: null, d: [1, { x: 1, y: 2 }] }, b: 1 }));
-const ms = modelSchema({ $schema: 'x', type: 'object', properties: { to: { type: 'string' }, approval_id: { type: 'string' } }, required: ['to', 'approval_id'] });
-check('model schemas drop approval_id (the adapter attaches approval ids itself)', !('approval_id' in ms.properties) && ms.required.join() === 'to' && !ms.$schema);
+const ms = modelSchema({ $schema: 'x', type: 'object', properties: { to: { type: 'string' }, approval_id: { type: 'string' }, idempotency_key: { type: 'string' } }, required: ['to', 'approval_id'] });
+check('model schemas drop approval_id and idempotency_key (the adapter attaches both itself)', !('approval_id' in ms.properties) && !('idempotency_key' in ms.properties) && ms.required.join() === 'to' && !ms.$schema);
+check('idempotencyKeyFor is deterministic, differs per call id and fits Leeway\'s key rule', idempotencyKeyFor('t', '{}', 'c1') === idempotencyKeyFor('t', '{}', 'c1') && idempotencyKeyFor('t', '{}', 'c1') !== idempotencyKeyFor('t', '{}', 'c2') && /^lw1-[0-9a-f]{40}$/.test(idempotencyKeyFor('t', '{}', 'c1')));
 check('SIGNING_TOOLS lists Leeway\'s signing tools', ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance'].every((t) => SIGNING_TOOLS.includes(t)));
 let fwErr = null;
 try { await frameworkModule(null, 'leeway-no-such-framework-xyz', 'test'); } catch (e) { fwErr = e; }
@@ -380,12 +381,14 @@ const wei = (usd) => BigInt(Math.round(usd * 1e6)) * 10n ** 12n / 3000n; // ETH 
 const eth = (usd) => { const w = wei(usd); const s = (w / 10n ** 18n).toString() + '.' + (w % 10n ** 18n).toString().padStart(18, '0'); return s.replace(/\.?0+$/, ''); };
 
 const seen = [];
+let upHook = null; // runs once before the upstream answers (red team T N5: the store is broken mid-forward)
 const up = http.createServer((req, res) => {
   let b = '';
   req.on('data', (c) => { b += c; });
   req.on('end', () => {
     const j = JSON.parse(b);
     seen.push(j);
+    if (upHook && upHook(j)) upHook = null;
     const r = (() => {
       switch (j.method) {
         case 'eth_chainId': return { result: '0x14a34' };
@@ -398,6 +401,9 @@ const up = http.createServer((req, res) => {
         case 'eth_call': return { result: '0x' };
         case 'eth_sendTransaction': return { result: '0x' + 'aa'.repeat(32) };
         case 'eth_sendRawTransaction': return { result: keccak256(j.params[0]) };
+        // a signed transaction longer than 200 characters; value 0x3 asks for one above the store's bound
+        case 'eth_signTransaction': return { result: j.params[0]?.value === '0x3' ? '0x02' + 'e'.repeat(300_000) : '0x02' + 'f'.repeat(400) };
+        case 'wallet_sendCalls': return { result: { id: `0xbundle${seen.length}` } };
         default: return { error: { code: -32601, message: `upstream: ${j.method} not found` } };
       }
     })();
@@ -470,6 +476,110 @@ try {
   check('the same call is not forwarded twice', again.status === 'done' && sentUp('eth_sendTransaction', n).length === 1);
   const ledger = fs.readFileSync(ENV.LEEWAY_LEDGER_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   check('the approved spend is in Leeway\'s hash-chained ledger', ledger.some((e) => e.valueUsd === 9 && /firewall eth_sendTransaction/.test(e.memo ?? '')));
+
+  // idempotency keys (1.0.1): the adapter derives one from the tool call id, the firewall records the answer under it,
+  // so a guard with no memory of the call (a restarted process) gets the recorded answer instead of a second send
+  n = seen.length;
+  const idemArgs = { to: RECIP, value: eth(2) };
+  const k1 = await g.run('wallet_send', idemArgs, { key: 'idem-1' });
+  check('idempotency: a firewall send carries a key derived from the tool call id', k1.status === 'done' && g.recall('idem-1').idempotencyKey === idempotencyKeyFor('wallet_send', canonicalJson(idemArgs), 'idem-1') && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(k1));
+  const fresh = createLeewayGuard({ client, actions: { wallet_send: send, wallet_send_raw: raw } }); // a new process: empty memory
+  const k2 = await fresh.run('wallet_send', idemArgs, { key: 'idem-1' });
+  check('idempotency: the same tool call from a fresh process is answered by the firewall\'s record, not sent again', k2.status === 'done' && k2.data.tx_hash === k1.data.tx_hash && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(k2));
+  // the derived key binds tool, arguments and call id: the firewall refuses that key for other parameters
+  const k3 = await firewallRpc('eth_sendTransaction', [{ from: UPSTREAM_KEY_ACCOUNT.toLowerCase(), to: RECIP.toLowerCase(), value: '0x1' }], { url: fw.url, idempotencyKey: g.recall('idem-1').idempotencyKey });
+  check('idempotency: the same key with other parameters is refused by the firewall (-32041, conflict), nothing sent', k3.error?.code === -32041 && k3.error.data?.idempotency?.state === 'conflict' && /different call/.test(k3.error.message) && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(k3.error).slice(0, 200));
+  const k4 = await firewallRpc('eth_sendTransaction', [{ from: UPSTREAM_KEY_ACCOUNT.toLowerCase(), to: RECIP.toLowerCase(), value: '0x1' }], { url: fw.url, idempotencyKey: g.recall('idem-1').idempotencyKey + 'x' });
+  check('idempotency: a different key is a different request', typeof k4.result === 'string' && sentUp('eth_sendTransaction', n).length === 2);
+  n = seen.length;
+  const direct = await fetch(fw.url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-leeway-idempotency-key': 'bad key' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }) }).then((r) => r.json());
+  check('idempotency: an invalid key header is refused before anything else', direct.error && /idempotency key is 1 to 128/.test(direct.error.message), JSON.stringify(direct.error));
+  const parkedBefore = JSON.parse(fs.readFileSync(ENV.LEEWAY_APPROVALS, 'utf8')).items.length;
+  const pk1 = await g.run('wallet_send', { to: RECIP, value: eth(11) }, { key: 'idem-2' });
+  const pk2 = await fresh.run('wallet_send', { to: RECIP, value: eth(11) }, { key: 'idem-2' });
+  check('idempotency: a parked send asked again from a fresh process keeps its approval id (one owner request)', pk1.status === 'parked' && pk2.status === 'parked' && pk2.approvalId === pk1.approvalId && JSON.parse(fs.readFileSync(ENV.LEEWAY_APPROVALS, 'utf8')).items.length === parkedBefore + 1, JSON.stringify(pk2));
+  approve(pk1.approvalId);
+  const pk3 = await fresh.run('wallet_send', { to: RECIP, value: eth(11) }, { key: 'idem-2' });
+  const pk4 = await g.run('wallet_send', { to: RECIP, value: eth(11) }, { key: 'idem-2' });
+  check('idempotency: after the owner approved, the approved retry is forwarded once, whichever process asks', pk3.status === 'done' && pk4.status === 'done' && pk4.data.tx_hash === pk3.data.tx_hash && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify([pk3, pk4]));
+  // the MCP server records errors under a key too (an executor may throw after it sent): replayed, not run again
+  const e1 = await client.callTool('send_transaction', { chain: 'base-sepolia', to: RECIP, value: '0.001', idempotency_key: 'mcp-err-1' });
+  const e2 = await client.callTool('send_transaction', { chain: 'base-sepolia', to: RECIP, value: '0.001', idempotency_key: 'mcp-err-1' });
+  check('idempotency (MCP): a signing call that errored is replayed under its key with a note', e1.isError && e2.isError && /execution is turned off|no agent wallet/.test(e2.content[0].text) && /recorded outcome, replayed/.test(e2.content[0].text), e2.content[0].text.slice(0, 160));
+  // red team T: a header on a batch body is refused, never dropped; replays carry a header; idempotency refusals read as unknown
+  const batchHdr = await fetch(fw.url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-leeway-idempotency-key': 'batch-key-1' }, body: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }]) }).then((r) => r.json());
+  check('idempotency: X-Leeway-Idempotency-Key on a batch body is refused with a clear error (never silently dropped)', batchHdr.error?.code === -32600 && /single requests/.test(batchHdr.error.message) && /leeway/.test(batchHdr.error.message), JSON.stringify(batchHdr.error).slice(0, 160));
+  const apHdr = await fetch(fw.url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-leeway-approval': 'ABCDEF0123456789' }, body: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }]) }).then((r) => r.json());
+  check('idempotency: X-Leeway-Approval on a batch body is refused the same way', apHdr.error?.code === -32600 && /X-Leeway-Approval/.test(apHdr.error.message));
+  const rpHdr = await fetch(fw.url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-leeway-idempotency-key': g.recall('idem-1').idempotencyKey }, body: JSON.stringify({ jsonrpc: '2.0', id: 77, method: 'eth_sendTransaction', params: [{ from: UPSTREAM_KEY_ACCOUNT.toLowerCase(), to: RECIP.toLowerCase(), value: toHex(parseEther(idemArgs.value)) }] }) });
+  const rpBody = await rpHdr.json();
+  check('idempotency: a replayed success carries the X-Leeway-Idempotency: replayed header and the request id', rpHdr.headers.get('x-leeway-idempotency') === 'replayed' && rpBody.id === 77 && rpBody.result === k1.data.tx_hash && sentUp('eth_sendTransaction', n).length === 1, 'header=' + rpHdr.headers.get('x-leeway-idempotency') + ' forwards=' + sentUp('eth_sendTransaction', n).length + ' ' + JSON.stringify(rpBody).slice(0, 120));
+  const inflight = classifyToolResult('send_transaction', text({ status: 'blocked', reason: 'idempotency key "x" is still running: outcome unknown', idempotency: { key: 'x', state: 'in_flight' } }));
+  const inflightModel = JSON.parse(outcomeForModel(inflight));
+  const replayedErr = classifyToolResult('x402_pay', { isError: true, content: [{ type: 'text', text: 'Error: merchant gone (idempotency key "x": the recorded outcome, replayed; nothing was run again. Use a new key for a new attempt)' }] });
+  const conflictFw = rpcErrorOutcome('w', { code: -32041, message: 'Leeway Firewall: refused (idempotency key "x" was already used for a different call)', data: { leeway: 'blocked', reason: 'different call', idempotency: { key: 'x', state: 'conflict' } } });
+  check('an in-flight / conflicting / replayed-error idempotency answer is "failed, outcome unknown" for the model, never "nothing was signed or sent"', inflight.status === 'failed' && inflight.unknown && /outcome unknown/.test(inflight.reason) && inflightModel.status === 'failed' && !/Nothing was signed or sent/.test(JSON.stringify(inflightModel)) && replayedErr.status === 'failed' && replayedErr.unknown && conflictFw.status === 'failed' && conflictFw.unknown, inflight.reason);
+  // red team T N3: firewall replays return the recorded result whole (a signed transaction, a call bundle id); a result
+  // above the store's bound is answered -32050 "outcome retained only as a hash", never a success with altered data
+  n = seen.length;
+  const signReq = (value) => [{ from: UPSTREAM_KEY_ACCOUNT.toLowerCase(), to: RECIP.toLowerCase(), value }];
+  const sg1 = await firewallRpc('eth_signTransaction', signReq('0x2'), { url: fw.url, idempotencyKey: 'n3-sign-1' });
+  const sg2 = await firewallRpc('eth_signTransaction', signReq('0x2'), { url: fw.url, idempotencyKey: 'n3-sign-1' });
+  check('N3 (firewall): an eth_signTransaction replay returns the full signed transaction (never cut at 200 characters), nothing forwarded again', sg1.result?.length === 404 && sg2.result === sg1.result && sentUp('eth_signTransaction', n).length === 1, `${sg1.result?.length} / ${sg2.result?.length ?? JSON.stringify(sg2.error)}`);
+  const calls = [{ version: '2.0.0', chainId: '0x14a34', from: UPSTREAM_KEY_ACCOUNT.toLowerCase(), atomicRequired: true, calls: [{ to: RECIP.toLowerCase(), value: '0x2' }] }];
+  const bc1 = await firewallRpc('wallet_sendCalls', calls, { url: fw.url, idempotencyKey: 'n3-calls-1' });
+  const bc2 = await firewallRpc('wallet_sendCalls', calls, { url: fw.url, idempotencyKey: 'n3-calls-1' });
+  check('N3 (firewall): a wallet_sendCalls replay returns the call bundle id (never null), nothing forwarded again', typeof bc1.result?.id === 'string' && bc2.result?.id === bc1.result.id && sentUp('wallet_sendCalls', n).length === 1, JSON.stringify([bc1, bc2]).slice(0, 200));
+  const big1 = await firewallRpc('eth_signTransaction', signReq('0x3'), { url: fw.url, idempotencyKey: 'n3-sign-big' });
+  const big2 = await firewallRpc('eth_signTransaction', signReq('0x3'), { url: fw.url, idempotencyKey: 'n3-sign-big' });
+  check('N3 (firewall): a result above the bound reaches the first caller whole; its replay is -32050 "outcome retained only as a hash", never a success', big1.result?.length === 300_004 && big2.error?.code === -32050 && /retained only as a hash/.test(big2.error.message) && big2.result === undefined && sentUp('eth_signTransaction', n).length === 2, JSON.stringify(big2.error ?? big2.result?.length).slice(0, 200));
+  // red team T N5: the store breaks between the forward and the commit: the client still gets the answer, the ledger
+  // entry is written, idempotency_commit_failed is recorded, and the key stays refused (never forwarded again)
+  n = seen.length;
+  const idemDir = path.join(STATE, 'idempotency');
+  const ledgerNow = () => fs.readFileSync(ENV.LEEWAY_LEDGER_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const sendsBefore = ledgerNow().filter((e) => /firewall eth_sendTransaction/.test(e.memo ?? '')).length;
+  let swapped = null;
+  upHook = (j) => {
+    if (j.method !== 'eth_sendTransaction') return false;
+    for (const name of fs.readdirSync(idemDir)) {
+      if (!/^[0-9a-f]{16}-[0-9a-f]{32}\.json$/.test(name)) continue;
+      const f = path.join(idemDir, name);
+      try { const text = fs.readFileSync(f, 'utf8'); const r = JSON.parse(text); if (r.key === 'n5-commit' && r.state === 'running') { swapped = { f, text }; fs.rmSync(f); fs.mkdirSync(f); } } catch { /* another record */ }
+    }
+    return true;
+  };
+  const n5tx = [{ from: UPSTREAM_KEY_ACCOUNT.toLowerCase(), to: RECIP.toLowerCase(), value: '0x5' }];
+  const cf1 = await firewallRpc('eth_sendTransaction', n5tx, { url: fw.url, idempotencyKey: 'n5-commit' });
+  if (swapped) { fs.rmSync(swapped.f, { recursive: true, force: true }); fs.writeFileSync(swapped.f, swapped.text); }
+  const cf2 = await firewallRpc('eth_sendTransaction', n5tx, { url: fw.url, idempotencyKey: 'n5-commit' });
+  const led = ledgerNow();
+  check('N5 (firewall): a commit that fails after the forward still answers the client and writes the ledger entry (settle runs)', swapped && typeof cf1.result === 'string' && led.filter((e) => /firewall eth_sendTransaction/.test(e.memo ?? '')).length === sendsBefore + 1, JSON.stringify(cf1).slice(0, 160));
+  check('N5 (firewall): idempotency_commit_failed is in the ledger and the key stays refused (in flight), nothing forwarded again', led.some((e) => e.kind === 'idempotency_commit_failed' && e.target === 'n5-commit') && cf2.error?.code === -32041 && cf2.error.data?.idempotency?.state === 'in_flight' && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(cf2.error).slice(0, 200));
+  // firewallSend({ account }): a fresh guard asks the firewall what it recorded under the key before signing anything
+  n = seen.length;
+  const rawArgs = { to: RECIP, value: eth(2.2) };
+  const ra1 = await g.run('wallet_send_raw', rawArgs, { key: 'raw-idem-1' });
+  const freshRaw = createLeewayGuard({ client, actions: { wallet_send: send, wallet_send_raw: raw } });
+  const ra2 = await freshRaw.run('wallet_send_raw', rawArgs, { key: 'raw-idem-1' });
+  check('idempotency (local key): a fresh guard gets the recorded hash from the firewall (leeway_idempotency) and signs nothing', ra1.status === 'done' && ra2.status === 'done' && ra2.data.tx_hash === ra1.data.tx_hash && ra2.data.idempotency?.state === 'replayed' && sentUp('eth_sendRawTransaction', n).length === 1, JSON.stringify(ra2).slice(0, 200));
+  const rp1 = await g.run('wallet_send_raw', { to: RECIP, value: eth(12) }, { key: 'raw-idem-2' });
+  const freshRaw2 = createLeewayGuard({ client, actions: { wallet_send: send, wallet_send_raw: raw } });
+  const rp2 = await freshRaw2.run('wallet_send_raw', { to: RECIP, value: eth(12) }, { key: 'raw-idem-2' });
+  check('idempotency (local key): a parked raw send asked from a fresh guard keeps its approval id, nothing new signed or parked', rp1.status === 'parked' && rp2.status === 'parked' && rp2.approvalId === rp1.approvalId && sentUp('eth_sendRawTransaction', n).length === 1, JSON.stringify(rp2).slice(0, 200));
+  approve(rp1.approvalId);
+  const rp3 = await g.run('wallet_send_raw', { to: RECIP, value: eth(12) }, { key: 'raw-idem-2' });
+  const rp4 = await freshRaw2.run('wallet_send_raw', { to: RECIP, value: eth(12) }, { key: 'raw-idem-2' });
+  check('idempotency (local key): the guard holding the bytes forwards the approved retry once; a guard without them gets the recorded hash', rp3.status === 'done' && rp4.status === 'done' && rp4.data.tx_hash === rp3.data.tx_hash && sentUp('eth_sendRawTransaction', n).length === 2, JSON.stringify([rp3.status, rp4]).slice(0, 220));
+  // the "outcome unknown" memory lives in the store: with a file store it survives a new guard
+  const storeFile = path.join(STATE, 'guard-store.json');
+  const slowClient = { listTools: async () => [{ name: 'send_transaction', inputSchema: { type: 'object', properties: { idempotency_key: {} } } }], callTool: async (name, args, { timeoutMs } = {}) => { if (name !== 'send_transaction') return text({ status: 'pending' }); return new Promise((_, no) => setTimeout(() => no(new Error('MCP error -32001: Request timed out')), timeoutMs)); } };
+  const gsf = createLeewayGuard({ client: slowClient, signingTimeoutMs: 30, store: fileStore(storeFile) });
+  const u1 = await gsf.run('send_transaction', { to: RECIP, value: '0.5' }, { key: 'u-1' });
+  const gsf2 = createLeewayGuard({ client: { listTools: slowClient.listTools, callTool: async () => { throw new Error('must not be called'); } }, store: fileStore(storeFile) });
+  const u2 = await gsf2.run('send_transaction', { value: '0.5', to: RECIP }, { key: 'u-2' });
+  check('a persistent store keeps the "outcome unknown" memory across guards: the identical call is not sent again', u1.unknown && u2.unknown && /idempotency key/.test(u1.reason) && gsf2.recall('u-1')?.idempotencyKey === idempotencyKeyFor('send_transaction', canonicalJson({ to: RECIP, value: '0.5' }), 'u-1'), u2.reason);
+  check('recall() never returns an unknown-memory record', gsf2.recall(UNKNOWN_PREFIX + 'send_transaction\n' + canonicalJson({ to: RECIP, value: '0.5' }))?.unknown === true && gsf2.recall('nope') === null);
 
   // a local key: the parked signed bytes are what the approved retry sends
   n = seen.length;
