@@ -1,11 +1,11 @@
 {
   "_README": "Break Leeway Round 1, a ranked contest (docs/BREAK_LEEWAY.md, docs/design/break-leeway-round.md). OWNER-EDITABLE DRAFT: nothing here is announced until `round.mjs program build` and `round.mjs sign` turn it into rounds/round-1-program.json, signed with the pinned owner key; the site shows only what is signed. start / end: ISO UTC, whole seconds, null until decided (the program may be signed with the prizes first and replaced once by the same program with dates). prizes: whole $LEEWAY for ranks 1 to 3 (owner decision of 2026-12-06, a one-time promotion; no USD value is ever stated). points: per VALID, FIRST report of a unique issue; info, duplicates and out-of-scope reports score 0. qualityBonusPct: extra percent for a report with a working PoC and a suggested fix (triage flag quality_bonus).",
   "round": "round-1",
-  "start": null,
-  "end": null,
+  "start": "2026-12-09T14:00:00Z",
+  "end": "2026-12-23T14:00:00Z",
   "points": { "critical": 100, "high": 40, "medium": 15, "low": 5 },
   "qualityBonusPct": 20,
-  "prizes": { "first": 2600000, "second": 1600000, "third": 1050000 },
+  "prizes": { "first": 1750000, "second": 1050000, "third": 700000 },
   "eligibility": { "minAccountAgeDays": 30 },
   "scope": ["leeway-mcp 1.0.x on npm", "Leeway Firewall", "Leeway Guard", "Leeway Crew Pass (once it ships)"]
 }

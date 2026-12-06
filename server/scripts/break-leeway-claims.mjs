@@ -70,6 +70,25 @@ const programAmount = (program, slot, cur) => (slot === 'pool' ? program?.pool?.
 const roundDates = (r) => [r?.meta?.round?.start, r?.meta?.round?.end].filter((d) => typeof d === 'string').map((d) => d.slice(0, 10));
 const ISO_DATE = /\b(\d{4}-\d{2}-\d{2})\b/g;
 export const STATUS_SOON = 'Coming soon · dates announced at launch';
+// the placeholders of the round slots before a signed program states them (no digits, ever)
+export const PRIZE_PLACEHOLDER = 'In the announcement · confirmed here once signed';
+export const WINDOW_PLACEHOLDER = 'Start and end announced at launch';
+const PLACEHOLDER_WORDS = /announced at launch|confirmed here once signed/i;
+const commas = (v) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+/**
+ * The page with the Round 1 slots stated exactly as the claims check wants them: the three prize slots and the window from
+ * a signed program (the placeholders without one) and the pinned owner key in <meta name="leeway-owner-key">. Used by
+ * `community/bounty/round.mjs publish`, so nobody edits these slots by hand. Pure.
+ */
+export function setRoundSlots(html, { program = null, ownerPublicKey = null } = {}) {
+  let h = html.replace(/(<meta\s+name="leeway-owner-key"\s+content=")[^"]*(")/i, `$1${ownerPublicKey ?? ''}$2`);
+  for (const rank of RANKS) {
+    const v = program?.prizes?.[rank];
+    h = h.replace(new RegExp(`(<([a-z0-9]+)\\b[^>]*\\sdata-prize="${rank}"[^>]*>)[^<]*(</\\2>)`, 'i'), (m, open, tag, close) => `${open}${v ? `${commas(v)} $LEEWAY` : PRIZE_PLACEHOLDER}${close}`);
+  }
+  const dated = typeof program?.start === 'string' && typeof program?.end === 'string';
+  return h.replace(/(<([a-z0-9]+)\b[^>]*\sdata-round-window(?=[\s>])[^>]*>)[^<]*(<\/\2>)/i, (m, open, tag, close) => `${open}${dated ? `${program.start.slice(0, 10)} to ${program.end.slice(0, 10)} (UTC)` : WINDOW_PLACEHOLDER}${close}`);
+}
 // fiat and other currencies: the contest states prizes in $LEEWAY only
 const USD = new RegExp(`(?:US)?\\$\\s?\\d|\\b(?:USD|EUR|GBP|BTC|ETH)\\s?\\d|(?<![\\w.,])\\d[\\d,.]*\\s*${MULT}?\\+?\\s*(?:USD|US dollars?|dollars?|bucks|EUR|euros?|GBP|pounds?|BTC|ETH)\\b|[€£¥₿]\\s?\\d|\\d\\s?[€£¥₿]`, 'i');
 // any other way of writing a date: never allowed on the page (only ISO dates of a signed program are)
@@ -101,7 +120,7 @@ export function checkBreakLeeway(html, program, changelog = null, rounds = [], c
   let shown = 0;
   for (const slot of SLOTS) {
     const g = grab(rest, 'data-reward', slot);
-    check(`break-leeway: reward slot "${slot}" present`, g, g ? '' : 'missing data-reward element');
+    // the standing program's slots are optional (the page may not show them while Round 1 runs); amounts outside them fail below
     if (!g) continue;
     rest = g.rest;
     const t = text(g.inner);
@@ -126,7 +145,6 @@ export function checkBreakLeeway(html, program, changelog = null, rounds = [], c
   const programHasAmount = SLOTS.some((s) => CURRENCIES.some((c) => programAmount(program, s, c) !== null));
   if (shown || programHasAmount) check('break-leeway: program.json has a payout wallet (required once any amount exists)', isAddr(program?.payoutWallet), String(program?.payoutWallet));
   const w = grab(html, 'data-payout-wallet');
-  check('break-leeway: payout wallet slot present', w);
   if (w) {
     const wt = text(w.inner);
     const a = wt.match(/0x[0-9a-fA-F]{40}/)?.[0];
@@ -135,7 +153,6 @@ export function checkBreakLeeway(html, program, changelog = null, rounds = [], c
   }
 
   const pl = grab(html, 'data-pledges');
-  check('break-leeway: pledges section present', pl);
   if (pl && program?.pledges?.enabled !== true) check('break-leeway: pledges say "coming at launch" (no pledge mechanism in program.json)', /coming at launch/i.test(text(pl.inner)));
 
   const rt = grab(html, 'data-redteam-count');
@@ -164,7 +181,7 @@ export function checkBreakLeeway(html, program, changelog = null, rounds = [], c
       const dates = [...wt.matchAll(ISO_DATE)].map((m) => m[1]);
       if (!dated) {
         check(`break-leeway: ${id} has no committed manifest, so its window has no numbers`, !/\d/.test(wt), wt);
-        check(`break-leeway: ${id} window says dates are announced at launch`, /announced at launch/i.test(wt), wt);
+        check(`break-leeway: ${id} window says dates are announced at launch`, PLACEHOLDER_WORDS.test(wt), wt);
       } else {
         const want = roundDates(manifest);
         check(`break-leeway: ${id} window shows exactly the committed start and end (${want.join(' → ')})`, dates.length === 2 && dates[0] === want[0] && dates[1] === want[1] && !/\d/.test(wt.replace(ISO_DATE, '')), wt);
@@ -184,7 +201,7 @@ export function checkBreakLeeway(html, program, changelog = null, rounds = [], c
       const want = manifest?.prizes?.[rank];
       if (!want) {
         check(`break-leeway: ${id} has no signed program, so the ${rank} prize has no numbers`, !/\d/.test(pt), pt);
-        check(`break-leeway: ${id} ${rank} prize says it is announced at launch`, /announced at launch/i.test(pt), pt);
+        check(`break-leeway: ${id} ${rank} prize says it is announced at launch (or confirmed here once signed)`, PLACEHOLDER_WORDS.test(pt), pt);
       } else {
         const m = /^([\d,]+) \$LEEWAY$/.exec(pt);
         check(`break-leeway: ${id} ${rank} prize shows exactly the signed amount (${want} $LEEWAY)`, Boolean(m) && m[1].replace(/,/g, '') === String(want), pt);

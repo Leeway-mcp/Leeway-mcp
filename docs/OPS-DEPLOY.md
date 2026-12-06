@@ -54,3 +54,7 @@ Nothing in this repository changes the server. The owner applies this once, by h
 Notes: the GitHub API is read anonymously (60 requests per hour per IP; the gate makes at most 6). A commit whose CI fails is never deployed; the next green commit is. To deploy by hand in an emergency, run `git -C /opt/leeway/repo reset --hard <sha>` yourself, knowing that it skips the gate.
 
 `deploy/setup.sh` (for a dedicated server, not the shared VPS) installs the same ungated pull; anyone using it should apply the same change.
+
+## Installed version (2026-12-06)
+
+The gate that runs on leeway.icu is [`deploy/leeway-web/pull-if-green.py`](../deploy/leeway-web/pull-if-green.py) (Python 3, no `jq`), installed as `/opt/leeway/bin/pull-if-green.py` and run from `/etc/cron.d/leeway-site` as the repo owner every 10 minutes, logging to `/opt/leeway/pull.log`. Besides green CI it lets through commits that only touch the files the scheduled bots push (`site/api/supply*`, `site/metrics/*.json`), because GitHub runs no CI on those pushes; it fast-forwards only and never resets.

@@ -4,9 +4,9 @@ Round 1 is a **ranked contest**. For a fixed window, hunters earn points for ver
 
 It is a one-time promotion. It pays by rank, not per report, and it is not a holder reward: you do not need to hold, stake or buy anything to take part. $LEEWAY is never required to use Leeway.
 
-> **Beta: Leeway is in active development; bugs are expected — that is the point. Test on testnets only.**
+> **Leeway is in beta testing; bugs are expected, that is the point. Small bugs count too: a Low finding still scores 5 points. Test on testnets only.**
 
-> **Status: coming soon · dates announced at launch.** Prizes: top 3 in $LEEWAY (1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000), paid by the owner after the round; the signed program is published here at launch. The dates and prizes count once the owner has signed the round's program file ([`community/bounty/rounds/`](../community/bounty/rounds/)); [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html) shows amounts and dates only from that signed file, and CI enforces that.
+> **Status: coming soon · dates announced at launch.** Prizes: top 3 in $LEEWAY (1st 1,750,000 · 2nd 1,050,000 · 3rd 700,000), paid by the owner after the round; the signed program is published here at launch. The dates and prizes count once the owner has signed the round's program file ([`community/bounty/rounds/`](../community/bounty/rounds/)); [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html) shows amounts and dates only from that signed file, and CI enforces that.
 
 > **Two programs, two folders.** This page is about **Round 1**, the ranked contest: its draft is [`community/bounty/program.json`](../community/bounty/program.json) and its owner-signed files go to [`community/bounty/rounds/`](../community/bounty/rounds/) ([`community/bounty/`](../community/bounty/README.md)). The **standing program** (per-report awards, outside any round) is a separate file: [`community/bounties/program.json`](../community/bounties/program.json), with its rules in [SECURITY.md](../SECURITY.md#bug-bounty-break-leeway) and [`community/bounties/`](../community/bounties/README.md). Note the folder names: `bounty/` (singular) is Round 1, `bounties/` (plural) is the standing program.
 
@@ -15,8 +15,8 @@ It is a one-time promotion. It pays by rank, not per report, and it is not a hol
 1. **Read the scope** (section 1 below), including what is out of scope.
 2. **Test locally and on testnets only**, with your own wallets and throwaway keys.
 3. **Report privately** through GitHub private vulnerability reporting, one issue per report, with steps to reproduce, the impact, a proof of concept, and the public handle you want on the leaderboard.
-4. **Triage:** we acknowledge within 72 hours and decide (valid or not, first or duplicate, severity) within 7 days. Your points appear on the leaderboard once the report is valid and its severity final.
-5. **After the close**, the top 3 by points give a wallet in their own private advisory thread, confirm it there, and receive their prize in $LEEWAY.
+4. **Triage:** we acknowledge within 72 hours and decide (valid or not, first or duplicate, severity) within 7 days. Your points appear on the leaderboard once the report is valid and its severity final. Only reports opened after the start (and before the end) score.
+5. **After the close**, the top 3 by points give a wallet in their own private advisory thread and confirm it there. Within 14 days after the close the owner signs the final standings and the payout file, and the prizes are paid in $LEEWAY from that file.
 
 ## 1. Scope
 
@@ -26,6 +26,8 @@ In scope:
 - **Leeway Firewall** (`leeway-mcp firewall`, the policy gate in front of any wallet)
 - **Leeway Guard** (the browser extension)
 - **Leeway Crew Pass**, once it ships. Until then it is out of scope; the signed program lists the scope that applies
+
+Still welcome but 0 points in Round 1: bugs in the site source (`site/`) and the community bots and payout tools (`community/`), found by reading the code or trying it locally. Report them the same way.
 
 Out of scope: leeway.icu and the server behind it (including denial of service); social engineering; third-party services (RPC providers, price and reputation APIs, bundlers, Telegram, GitHub, npm) unless Leeway fails open where it should fail closed; mainnet funds of others; known issues, that is the known limitations listed in [THREAT_MODEL.md](THREAT_MODEL.md#5-known-limitations); the $LEEWAY token contract and the Pons launchpad; losses from limits you configured yourself; attacks that need code already running as the owner's OS user; scanner output without a demonstrated impact. The longer lists are in [SECURITY.md](../SECURITY.md#scope).
 
@@ -37,7 +39,7 @@ Out of scope: leeway.icu and the server behind it (including denial of service);
 
 ## 3. How to report
 
-Report **privately** through GitHub private vulnerability reporting: <https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new> (the repository's Security tab, "Report a vulnerability"). If you cannot use GitHub, email security@leeway.icu with `SECURITY` in the subject.
+Report **privately** through GitHub private vulnerability reporting: <https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new> (the repository's Security tab, "Report a vulnerability"). If you cannot use GitHub, email security@leeway.icu with `SECURITY` in the subject: we open a private advisory for you and continue there (a top-3 wallet is asked for in that thread too).
 
 - **One issue per report.** Several bugs, several reports; one root cause, one report.
 - Include: the component and version, steps to reproduce, the impact, a proof of concept if you can, a suggested fix if you have one, and the **public handle** you want on the leaderboard (your GitHub handle).
@@ -77,9 +79,9 @@ The point values live in [`community/bounty/program.json`](../community/bounty/p
 
 ## 6. Prizes
 
-The top 3 by points on the final scoreboard receive the first, second and third prize. If fewer than 3 hunters score, fewer prizes are awarded. Prizes are paid in $LEEWAY on Robinhood Chain, as a plain token transfer from the owner's payout wallet to the wallet you give privately. You never sign anything, connect a wallet or pay anything to receive a prize.
+The top 3 by points on the final scoreboard receive the first, second and third prize. If fewer than 3 hunters score, fewer prizes are awarded. Target: the final scoreboard and the payout file are signed within 14 days after the close (triage of the last reports comes first), and the prizes are paid right after. Prizes are paid in $LEEWAY on Robinhood Chain, as a plain token transfer from the owner's payout wallet to the wallet you give privately. You never sign anything, connect a wallet or pay anything to receive a prize.
 
-Amounts: **1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000 $LEEWAY**, decided by the owner for this one-time promotion and paid by the owner after the round. They are final once the owner signs the program (the page shows them from that signed file); the owner may sign the prizes before the dates, and nothing scores until a program with dates is signed.
+Amounts: **1st 1,750,000 · 2nd 1,050,000 · 3rd 700,000 $LEEWAY**, decided by the owner for this one-time promotion and paid by the owner after the round. They are final once the owner signs the program (the page shows them from that signed file); the owner may sign the prizes before the dates, and nothing scores until a program with dates is signed.
 
 The payout file names each winner's handle, rank, points and wallet, so **a top-3 handle and its wallet become public** when the file is signed. If a wallet turns out to be wrong before anything is paid, the owner voids the file and signs a corrected one that names the voided one and the reason; once any transfer is confirmed on chain, the file can no longer be voided.
 

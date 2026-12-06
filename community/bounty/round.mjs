@@ -26,14 +26,16 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { isMain, parseArgs } from '../rewards/lib.mjs';
 import { readJson } from '../contest/lib.mjs';
+import { setRoundSlots } from '../../server/scripts/break-leeway-claims.mjs';
 import {
-  findingsDigest, describeDoc, programSignProblem, walletsFromIntake,
+  findingsDigest, describeDoc, programSignProblem, walletsFromIntake, openReports, commas,
   BHERE, DEFAULT_BCONFIG, KIND, KIND_BOARD, KIND_PROGRAM, NOT_PINNED, boardFileOf, buildProgram, buildScoreboard, buildSiteRound, buildWinners, checkProgram, checkScoreboard, checkRound, hasWindow, programReplaceProblem,
   loadContest, loadProgram, loadRoundConfig, manifestOf, normHandle, normalizeFindings, programFileOf, readSigned, roundStatus, scoreFindings, sigFileOf, signDoc, stableJson, unlockOwnerKeyFile,
   verifyRoundFile, verifyRoundSignature, winnersFileOf, writeFileAtomic,
 } from './lib.mjs';
 
 const SITE_DIR = path.resolve(BHERE, '..', '..', 'site', 'break-leeway');
+const PAGE = path.resolve(BHERE, '..', '..', 'site', 'break-leeway.html');
 const JOURNALS = path.resolve(BHERE, '..', 'rewards', 'payouts');
 
 async function headBlock(url) {
@@ -43,16 +45,16 @@ async function headBlock(url) {
   return Number(BigInt(j.result));
 }
 /** Asks for a typed "yes" on the terminal (refuses without one). */
-function confirmYes(lines) {
+export function confirmYes(lines, question = 'Sign exactly this? Type "yes": ') {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return Promise.reject(new Error('signing needs a terminal: the owner reads what is signed and types "yes"'));
   for (const l of lines) console.log(l);
   return new Promise((resolve, reject) => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    rl.question('Sign exactly this? Type "yes": ', (a) => { rl.close(); if (a.trim() === 'yes') resolve(); else reject(new Error('not confirmed; nothing signed')); });
+    rl.question(question, (a) => { rl.close(); if (a.trim() === 'yes') resolve(); else reject(new Error('not confirmed (you did not type yes); nothing was changed')); });
   });
 }
 /** Reads a passphrase from the controlling terminal without echo. Refuses when stdin is not a TTY (no scripts, no agents). */
-function promptPassphrase(question) {
+export function promptPassphrase(question) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return Promise.reject(new Error('the owner passphrase can only be typed on a terminal'));
   return new Promise((resolve, reject) => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
@@ -68,6 +70,13 @@ function paidFromJournal(id) {
   return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((e) => e && e.status === 'confirmed').map((e) => ({ address: e.address, amount: e.amount, txHash: e.txHash }));
 }
 const DEST = { [KIND_PROGRAM]: programFileOf, [KIND_BOARD]: boardFileOf, [KIND]: winnersFileOf };
+/** Throws, before any prompt, when the owner key file is missing, is not an owner key, or is not the pinned key. */
+export function ownerKeyFileProblem(file, pinned) {
+  if (!fs.existsSync(file)) throw new Error(`no owner key file at ${file}: pass the file that \`leeway-mcp owner-key init\` created (on Windows: C:\\Users\\<you>\\.leeway-mcp\\owner-key.json)`);
+  let d; try { d = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw new Error(`${file} is not an owner key file (not JSON)`); }
+  if (d?.alg !== 'ed25519' || typeof d.publicKey !== 'string') throw new Error(`${file} is not an owner key file (leeway-mcp owner-key init)`);
+  if (d.publicKey.trim() !== pinned) throw new Error(`this key file holds public key ${d.publicKey.slice(0, 24)}…, but community/bounty/config.json pins ${String(pinned).slice(0, 24)}…: use the matching key file, or send your public key (npx leeway-mcp owner-key show) to the maintainer to pin`);
+}
 
 if (isMain(import.meta.url)) {
   const args = parseArgs(process.argv.slice(2));
@@ -111,6 +120,8 @@ if (isMain(import.meta.url)) {
       const str = (k, d) => (typeof args[k] === 'string' ? args[k] : d);
       const flag = (k, d) => (args[k] === undefined ? d : args[k] !== 'false');
       const f = { id: arg, advisory: str('advisory', old.advisory), handle: normHandle(str('handle', old.handle)), severity: str('severity', old.severity), status: str('status', old.status ?? 'pending'), final: flag('final', old.final ?? false), qualityBonus: flag('quality-bonus', old.qualityBonus ?? false), reportedAt: str('reported-at', old.reportedAt), fixed: flag('fixed', old.fixed ?? false), published: flag('published', old.published ?? false), ...((str('duplicate-of', old.duplicateOf)) && { duplicateOf: str('duplicate-of', old.duplicateOf) }), ...((str('same-as', old.sameAs)) && { sameAs: str('same-as', old.sameAs) }) };
+      if (typeof args['reported-at'] === 'string' && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(args['reported-at'])) throw new Error(`--reported-at ${args['reported-at']}: write the time the private report was opened, in UTC, like 2027-01-15T09:30:00Z`);
+      if (f.reportedAt && Date.parse(f.reportedAt) > Date.now()) throw new Error(`--reported-at ${f.reportedAt} is in the future: check the year, month and day (UTC)`);
       if (i >= 0) raw.findings[i] = f; else raw.findings.push(f);
       normalizeFindings(raw, { maintainers: cfg.maintainers });
       writeFileAtomic(findingsFile, stableJson(raw));
@@ -131,7 +142,7 @@ if (isMain(import.meta.url)) {
       // the disqualification review: every scoring handle checked (account age, one person one account, sockpuppets)
       const program = signedProgram(); const fd = loadFindings();
       const lines = [`disqualification review of ${id} (${fd.findings.length} finding(s), disqualified: ${fd.disqualified.join(', ') || 'none'})`, ...scoreFindings(fd, program).map((r) => `  #${r.rank} ${r.handle} ${r.points} pts`), 'Each handle above: account at least 30 days old at the start, one person one account, no split or self-duplicated findings.'];
-      await confirmYes(lines);
+      await confirmYes(lines, 'Did you check every handle above? Type "yes": ');
       writeFileAtomic(reviewFile, stableJson({ round: id, digest: findingsDigest(fd), reviewedAt: nowIso() }));
       say(`✓ review recorded → ${reviewFile} (private). Any later triage change needs a new review before --final.`);
     } else if (cmd === 'score' && sub === 'board') {
@@ -140,9 +151,12 @@ if (isMain(import.meta.url)) {
       const at = typeof args.at === 'string' ? args.at : nowIso();
       if (Date.parse(at) > Date.now()) throw new Error(`--at ${at} is in the future: a scoreboard is dated at or before the time it is built`);
       const fd = loadFindings();
-      if (args.final) { const rv = readJson(reviewFile, null); if (!rv || rv.digest !== findingsDigest(fd)) throw new Error('no disqualification review for the current triage state: run score review first (and again after any change)'); }
       const supersede = args.supersede ? (typeof args.reason === 'string' ? args.reason : '') : null;
+      // the blockers a review cannot fix come first, so the owner is not asked for the review twice
       if (supersede !== null && fs.existsSync(winnersFileOf(cfg.roundsDir, id))) throw new Error('a winners manifest is committed: the final scoreboard can no longer be superseded (void and reissue the manifest instead, while nothing is paid)');
+      if (args.final && Date.parse(at) < Date.parse(program.end)) throw new Error(`the round ends ${program.end}: the scoreboard can be final only after that`);
+      if (args.final) { const open = openReports(fd, program); if (open.length) throw new Error(`the scoreboard cannot be final: ${open.length} report(s) from the window are still in triage (${open.map((f) => f.id).join(', ')}); finish each with score add <id> --update --status ... --final`); }
+      if (args.final) { const rv = readJson(reviewFile, null); if (!rv || rv.digest !== findingsDigest(fd)) throw new Error('no disqualification review for the current triage state: run score review first (and again after any change)'); }
       const doc = buildScoreboard({ findingsDoc: fd, program, updatedAt: at, final: Boolean(args.final), prev, supersede });
       const f = out(`${id}-scoreboard.json`, doc);
       say(`✓ scoreboard seq ${doc.seq}${doc.final ? ' (FINAL)' : ''}: ${doc.rows.length} hunter(s); no titles, components or details in it`);
@@ -191,6 +205,7 @@ if (isMain(import.meta.url)) {
         if (cur.final && fs.existsSync(winnersFileOf(cfg.roundsDir, doc.id))) throw new Error('a winners manifest is committed: the final scoreboard can no longer be superseded');
       }
       if (doc.kind === KIND_BOARD && !fs.existsSync(dest) && (doc.seq !== 1 || doc.reason !== null)) throw new Error('the first scoreboard has seq 1 and no reason');
+      ownerKeyFileProblem(path.resolve(args['owner-key-file']), cfg.ownerPublicKey);
       await confirmYes(describeDoc(doc));
       const key = unlockOwnerKeyFile(path.resolve(args['owner-key-file']), await promptPassphrase(`Owner passphrase (signs the ${doc.kind} of ${doc.id}): `));
       const sig = signDoc(doc, key);
@@ -198,7 +213,7 @@ if (isMain(import.meta.url)) {
       writeFileAtomic(dest, stableJson(doc));
       writeFileAtomic(sigFileOf(dest), stableJson(sig));
       if (path.resolve(file) !== path.resolve(dest)) { try { fs.unlinkSync(file); } catch { /* keep the copy */ } }
-      say(`✓ signed ${doc.kind} of ${doc.id} with the pinned owner key → ${dest} + .sig\nCommit both, then: node bounty/round.mjs publish`);
+      say(`✓ signed ${doc.kind} of ${doc.id} with the pinned owner key → ${dest} + .sig\nnext: node bounty/round.mjs publish, then commit community/bounty/rounds/ and site/ together`);
     } else if (cmd === 'verify') {
       if (!sub) throw new Error('usage: verify <file.json> [--owner-pubkey <base64>]');
       const r = verifyRoundFile(path.resolve(sub), { prog, cfg, ownerPubkey: needKey() });
@@ -210,6 +225,12 @@ if (isMain(import.meta.url)) {
       const f = path.join(SITE_DIR, `${id}.json`);
       writeFileAtomic(f, stableJson(site));
       say(`✓ ${id}: program ${site.program ? 'yes' : 'no'}, scoreboard ${site.scoreboard ? `seq ${site.scoreboard.seq}` : 'no'}, winners ${site.winners ? 'yes' : 'no'} → ${f}`);
+      // the static page must state exactly what is signed (the claims check): prize slots, window and the pinned key follow it
+      if (id === 'round-1' && fs.existsSync(PAGE)) {
+        const before = fs.readFileSync(PAGE, 'utf8');
+        const after = setRoundSlots(before, { program: site.program, ownerPublicKey: site.ownerPublicKey });
+        if (after !== before) { writeFileAtomic(PAGE, after); say(`✓ page slots set from the signed files → ${PAGE}${site.program ? ` (prizes ${['first', 'second', 'third'].map((k) => commas(site.program.prizes[k])).join(' / ')}${site.program.start ? `, ${site.program.start.slice(0, 10)} to ${site.program.end.slice(0, 10)}` : ', no dates yet'})` : ''}`); }
+      }
     } else {
       console.error('usage: node bounty/round.mjs status | program build | score add|disqualify|list|board|sign|publish | build | sign <file> --owner-key-file f | verify <file> | publish');
       process.exit(2);

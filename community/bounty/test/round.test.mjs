@@ -10,7 +10,7 @@ import { staticChecks, payoutStartBlock, loadRoundContext } from '../../rewards/
 import { loadProgram, SHERE } from '../../bounties/security.mjs';
 import {
   KIND, KIND_BOARD, KIND_PROGRAM, boardFileOf, buildProgram, buildScoreboard, buildSiteRound, buildWinners, checkProgram, checkRound, checkScoreboard, loadContest, loadRoundConfig, normalizeFindings,
-  pointsFor, programFileOf, programReplaceProblem, publicKeyB64, STATUS_SOON, findingsDigest, walletsFromIntake, programSignProblem, describeDoc, readSigned, roundStatus, scoreFindings, sigFileOf, signDoc, unlockOwnerKeyFile, verifyRoundFile, verifyRoundSignature, winnersFileOf,
+  openReports, pointsFor, programFileOf, programReplaceProblem, publicKeyB64, STATUS_SOON, findingsDigest, walletsFromIntake, programSignProblem, describeDoc, readSigned, roundStatus, scoreFindings, sigFileOf, signDoc, unlockOwnerKeyFile, verifyRoundFile, verifyRoundSignature, winnersFileOf,
 } from '../lib.mjs';
 
 let failed = 0;
@@ -27,11 +27,19 @@ const prog = loadProgram();
 const realCfg = loadRoundConfig();
 const realContest = loadContest(realCfg.contestFile);
 check('program.json (the owner draft): Critical 100, High 40, Medium 15, Low 5, +20% quality bonus', realContest.points.critical === 100 && realContest.points.high === 40 && realContest.points.medium === 15 && realContest.points.low === 5 && realContest.qualityBonusPct === 20);
-check('program.json: the owner prizes 2,600,000 / 1,600,000 / 1,050,000 $LEEWAY, no dates yet: signable (prizes first), not announced', realContest.start === null && realContest.end === null && realContest.prizes.first === '2600000' && realContest.prizes.second === '1600000' && realContest.prizes.third === '1050000' && realContest.signable && !realContest.announced);
-check('the committed draft builds an undated program (window null, the three prizes as whole-token strings)', (() => { const p = buildProgram({ contest: realContest, cfg: realCfg, prog }); return p.start === null && p.end === null && p.prizes.first === '2600000' && checkProgram(p).length === 0; })());
+check('program.json: the owner prizes 1,750,000 / 1,050,000 / 700,000 $LEEWAY; signable (prizes first), announced only once both dates are set', realContest.prizes.first === '1750000' && realContest.prizes.second === '1050000' && realContest.prizes.third === '700000' && realContest.signable && realContest.announced === (realContest.start !== null));
+check('the committed draft builds a valid program (window null or both dates, the three prizes as whole-token strings)', (() => { const p = buildProgram({ contest: realContest, cfg: realCfg, prog }); return p.start === realContest.start && p.end === realContest.end && p.prizes.first === '1750000' && checkProgram(p).length === 0; })());
 check('the scope names the 1.0.x package, the Firewall, Guard and Crew Pass', ['1.0', 'Firewall', 'Guard', 'Crew Pass'].every((w) => realContest.scope.some((s) => s.includes(w))));
-check('no owner key is pinned and nothing signed is committed: status is "Coming soon"', realCfg.ownerPublicKey === null && !fs.readdirSync(realCfg.roundsDir).some((f) => f.endsWith('.json')) && roundStatus({}).label === 'Coming soon · dates announced at launch' && STATUS_SOON === roundStatus({}).label);
-check('without a pinned key, publication and the pay check refuse', throws(() => buildSiteRound('round-1', { prog, cfg: realCfg }), /owner public key not pinned/) && checkRound({ kind: KIND, id: 'round-1', token: addr(1), chainId: 1, decimals: 18, total: '1', recipients: [{ address: addr(2), amount: '1' }], meta: {}, prevManifest: '0'.repeat(64), manifest: '0'.repeat(64) }, { prog, cfg: realCfg }).some((e) => /not pinned/.test(e)));
+// The committed state moves forward at launch (key pinned, then signed files). These checks follow whatever is committed,
+// so the owner's launch commit does not turn CI red: before the pin, everything refuses; after it, everything verifies.
+const committedFiles = fs.readdirSync(realCfg.roundsDir).filter((f) => /^round-\d+(-program|-scoreboard)?\.json$/.test(f));
+if (realCfg.ownerPublicKey === null) {
+  check('no owner key is pinned and nothing signed is committed: status is "Coming soon"', committedFiles.length === 0 && roundStatus({}).label === 'Coming soon · dates announced at launch' && STATUS_SOON === roundStatus({}).label);
+  check('without a pinned key, publication and the pay check refuse', throws(() => buildSiteRound('round-1', { prog, cfg: realCfg }), /owner public key not pinned/) && checkRound({ kind: KIND, id: 'round-1', token: addr(1), chainId: 1, decimals: 18, total: '1', recipients: [{ address: addr(2), amount: '1' }], meta: {}, prevManifest: '0'.repeat(64), manifest: '0'.repeat(64) }, { prog, cfg: realCfg }).some((e) => /not pinned/.test(e)));
+} else {
+  check('the owner key is pinned: every committed round file verifies against it', committedFiles.every((f) => verifyRoundFile(path.join(realCfg.roundsDir, f), { prog, cfg: realCfg }).ok), committedFiles.join(', '));
+  check('the owner key is pinned: the committed files publish (the site file can be rebuilt from them)', (() => { try { buildSiteRound('round-1', { prog, cfg: realCfg }); return true; } catch (e) { console.log(`    (${e.message})`); return false; } })());
+}
 
 /* ---------- a temp repo: config with the pinned key, a draft with dates and prizes ---------- */
 const roundsDir = path.join(tmp, 'rounds'); fs.mkdirSync(roundsDir);
@@ -152,9 +160,9 @@ check('checkRound refuses a manifest when the committed scoreboard is not final,
 const wf = winnersFileOf(roundsDir, 'round-1');
 const pay = (opts = {}) => staticChecks(win, rewardsCfg, { roundContext: { prog, cfg, sig: signDoc(win, owner.privateKey) }, ...opts });
 check('pay.mjs: dry run and --send pass with the signed manifest and the pinned key', pay().length === 0 && pay({ send: true, expectManifest: win.manifest }).length === 0, pay().join('; '));
-check('pay.mjs refuses: no .sig, a .sig from another key, no pinned key, the real repo (nothing signed)', staticChecks(win, rewardsCfg, { roundContext: { prog, cfg, sig: null } }).some((e) => /owner signature: no signature file/.test(e))
+check('pay.mjs refuses: no .sig, a .sig from another key, no pinned key, the real repo (refuses a manifest its pinned key did not sign)', staticChecks(win, rewardsCfg, { roundContext: { prog, cfg, sig: null } }).some((e) => /owner signature: no signature file/.test(e))
   && staticChecks(win, rewardsCfg, { roundContext: { prog, cfg, sig: signDoc(win, crypto.generateKeyPairSync('ed25519').privateKey) } }).some((e) => /owner signature/.test(e))
-  && staticChecks(win, rewardsCfg, { roundContext: { prog, cfg: { ...cfg, ownerPublicKey: null }, sig: null } }).some((e) => /not pinned/.test(e)) && staticChecks(win, rewardsCfg, { roundContext: loadRoundContext() }).some((e) => /not pinned/.test(e)));
+  && staticChecks(win, rewardsCfg, { roundContext: { prog, cfg: { ...cfg, ownerPublicKey: null }, sig: null } }).some((e) => /not pinned/.test(e)) && staticChecks(win, rewardsCfg, { roundContext: loadRoundContext() }).length > 0);
 
 /* ---------- verify, status transitions, publication ---------- */
 check('verify: program, scoreboard and (once signed) the manifest each pass; an edited scoreboard or one signed by another key fails', verifyRoundFile(programFileOf(roundsDir, 'round-1'), { prog, cfg }).ok && verifyRoundFile(boardFileOf(roundsDir, 'round-1'), { prog, cfg }).ok && (() => { put(wf, win); const ok = verifyRoundFile(wf, { prog, cfg }).ok; fs.rmSync(wf); fs.rmSync(sigFileOf(wf)); return ok; })()
@@ -208,7 +216,7 @@ check('V-M8: void-and-reissue: the new manifest names the voided one and a reaso
 // V-L8: no signing a program whose window has started; V-L11: zero scorers close as "no valid findings"; V-L6: sign shows what it signs
 check('V-L8: a dated program whose start is not in the future cannot be signed; an undated one can', /not in the future/.test(programSignProblem(program, Date.parse('2027-02-01T00:00:00Z'))) && programSignProblem(program, Date.parse('2027-01-01T00:00:00Z')) === null && programSignProblem(undated, Date.parse('2030-01-01T00:00:00Z')) === null);
 check('V-L11: a final scoreboard with nobody scored reads "Closed · no valid findings"', roundStatus({ program, scoreboard: buildScoreboard({ findingsDoc: normalizeFindings({ findings: [] }), program, updatedAt: '2027-02-20T00:00:00Z', final: true }), now: at('2027-02-21T00:00:00Z') }).label === 'Closed · no valid findings');
-check('V-L6: the signing preview lists the prizes and window, every row, and every recipient with amount', describeDoc(program).join('\n').includes('1st 2600000') && describeDoc(program).join('\n').includes('2027-02-01T00:00:00Z') && describeDoc(board2).filter((l) => /^ {2}#/.test(l)).length === board2.rows.length && describeDoc(win).filter((l) => / -> 0x/.test(l)).length === 3);
+check('V-L6: the signing preview lists the prizes and window, every row, and every recipient with amount', describeDoc(program).join('\n').includes('1st 2,600,000') && describeDoc(program).join('\n').includes('2027-02-01T00:00:00Z') && describeDoc(board2).filter((l) => /^ {2}#/.test(l)).length === board2.rows.length && describeDoc(win).filter((l) => / -> 0x/.test(l)).length === 3);
 check('V-M7: the published site file carries the owner signatures of the program, the scoreboard and the winners manifest (and the full manifest) for in-browser verification', (() => { const st = buildSiteRound('round-1', { prog, cfg }); return st.sigs.program.manifest === program.manifest && st.sigs.scoreboard.manifest === st.scoreboard.manifest && st.sigs.winners.manifest === win.manifest && st.winners.doc.manifest === win.manifest && verifyRoundSignature(st.program, { ...st.sigs.program }, pub).ok; })());
 
 check('V-L7: pay.mjs refuses an --owner-pubkey that is not the pinned key (a payout is never checked against a key of the caller choice)', (() => { const other = crypto.generateKeyPairSync('ed25519'); const sg = signDoc(win, other.privateKey); return staticChecks(win, rewardsCfg, { roundContext: { prog, cfg, sig: sg }, ownerPubkey: publicKeyB64(other.publicKey) }).some((e) => /must equal the owner key pinned/.test(e)) && staticChecks(win, rewardsCfg, { roundContext: { prog, cfg, sig: signDoc(win, owner.privateKey) }, ownerPubkey: pub }).length === 0; })());
@@ -225,6 +233,29 @@ check('V-M5: no winners manifest without the current disqualified list, and none
   fs.writeFileSync(keyFile, JSON.stringify({ v: 1, alg: 'ed25519', publicKey: pub, kdf: { name: 'scrypt', N: 2 ** 15, r: 8, p: 1, salt: salt.toString('base64') }, cipher: { name: 'aes-256-gcm', iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: ct.toString('base64') } }));
   const sig = signDoc(board2, unlockOwnerKeyFile(keyFile, 'correct horse battery'));
   check('the owner key file (leeway-mcp owner-key init format) unlocks with the passphrase, signs a scoreboard, and refuses a wrong passphrase', verifyRoundSignature(board2, sig, pub).ok && throws(() => unlockOwnerKeyFile(keyFile, 'nope nope nope'), /wrong passphrase/) && throws(() => signDoc({ ...board2, manifest: 'a'.repeat(64) }, owner.privateKey), /rebuild/));
+}
+
+/* ---------- launch rehearsal findings (docs/ops/ROUND1-LAUNCH.md) ---------- */
+{
+  const { ownerKeyFileProblem } = await import('../round.mjs');
+  check('rehearsal: what sign shows reads in whole $LEEWAY with separators (prizes and recipients), not only in wei', (() => { const p = describeDoc(program).join('\n'); const w = describeDoc(win).join('\n'); return /1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000 \$LEEWAY/.test(p) && /-> 0x[0-9a-fA-F]{40} 2,600,000 \$LEEWAY/.test(w) && /total 5,250,000 \$LEEWAY/.test(w); })(), describeDoc(win).join(' | '));
+  check('rehearsal: a finding dated after the scoreboard (a typo in --reported-at) is refused, it would score before it exists', throws(() => buildScoreboard({ findingsDoc: fd, program, updatedAt: '2027-02-03T00:00:00Z' }), /after this scoreboard/));
+  check('rehearsal: openReports lists the reports still in triage (the board checks it before asking for the review)', openReports(fd, program).map((f) => f.id).join() === 'p1' && openReports(fd, { ...program, start: null, end: null }).length === 0);
+  const keyFile = path.join(tmp, 'owner-key-pub.json');
+  fs.writeFileSync(keyFile, JSON.stringify({ v: 1, alg: 'ed25519', publicKey: pub }));
+  check('rehearsal: sign checks the owner key file before any prompt (missing, not a key file, another key than the pinned one)', throws(() => ownerKeyFileProblem(path.join(tmp, 'nope.json'), pub), /no owner key file at/)
+    && throws(() => ownerKeyFileProblem(path.join(tmp, 'config.json'), pub), /not an owner key file/)
+    && throws(() => ownerKeyFileProblem(keyFile, publicKeyB64(crypto.generateKeyPairSync('ed25519').publicKey)), /pins .*use the matching key file/)
+    && (() => { try { ownerKeyFileProblem(keyFile, pub); return true; } catch { return false; } })());
+  const { launchProblem } = await import('../launch.mjs');
+  const dated = { ...draft(), start: '2027-02-01T00:00:00Z', end: '2027-02-15T00:00:00Z', signable: true, announced: true };
+  const before = Date.parse('2027-01-20T00:00:00Z');
+  check('launch.mjs stops before any prompt, in one sentence: no key file, key not pinned (prints the public key to send), another key, no dates, a start in the past', /no owner key file/.test(launchProblem({ cfg, contest: dated, keyFile: path.join(tmp, 'nope.json'), now: before }))
+    && (() => { const m = launchProblem({ cfg: { ...cfg, ownerPublicKey: null }, contest: dated, keyFile, now: before }); return /not pinned/.test(m) && m.includes(pub); })()
+    && /use the matching key file/.test(launchProblem({ cfg: { ...cfg, ownerPublicKey: publicKeyB64(crypto.generateKeyPairSync('ed25519').publicKey) }, contest: dated, keyFile, now: before }))
+    && /no dates yet/.test(launchProblem({ cfg, contest: { ...dated, start: null, end: null, announced: false }, keyFile, now: before }))
+    && /not in the future/.test(launchProblem({ cfg, contest: dated, keyFile, now: Date.parse('2027-02-02T00:00:00Z') }))
+    && launchProblem({ cfg, contest: dated, keyFile, now: before }) === null);
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

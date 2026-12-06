@@ -89,18 +89,31 @@ async function verifyRound(r) {
 }
 const set = (sel, value) => { const el = $(sel); if (el) el.textContent = value; };
 const tokens = (v) => `${String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} $LEEWAY`;
-function cell(tr, value, cls) { const td = document.createElement('td'); if (cls) td.className = cls; td.textContent = String(value); tr.appendChild(td); return td; }
+function cell(tr, value, cls, label) { const td = document.createElement('td'); if (cls) td.className = cls; if (label) td.dataset.label = label; td.textContent = String(value); tr.appendChild(td); return td; }
+/** The short line in the hero badge for each status (the static HTML keeps the pre-launch line). */
+function badgeFor(status, p) {
+  if (status.startsWith('Upcoming')) return `Round 1 starts ${day(p.start)} (UTC). Only reports sent after the start score points.`;
+  if (status.startsWith('Open')) return `Round 1: ${day(p.start)} to ${day(p.end)} (UTC). Only reports sent inside the window score points.`;
+  if (status === 'Closed · triage') return 'Round 1 has closed: triage, then the final standings.';
+  if (status === 'Closed · no valid findings') return 'Round 1 has closed with no valid findings.';
+  if (status === 'Winners') return 'Round 1 is over: final standings and the signed top 3 below.';
+  return null;
+}
 async function renderRound(raw) {
   if (!raw || typeof raw !== 'object' || !raw.program) return;
   let r = null;
   try { r = await verifyRound(raw); } catch { r = null; }
   if (!r) { set('[data-round-status]', UNVERIFIED); return; }
   const p = r.program;
-  set('[data-round-status]', roundStatus({ program: p, winners: r.winners, scoreboard: r.scoreboard }));
-  if (/^\d{4}-\d{2}-\d{2}T/.test(p.start) && /^\d{4}-\d{2}-\d{2}T/.test(p.end)) set('[data-round-window]', `${p.start.slice(0, 10)} to ${p.end.slice(0, 10)} (UTC)`);
+  const status = roundStatus({ program: p, winners: r.winners, scoreboard: r.scoreboard });
+  set('[data-round-status]', status);
+  set('[data-round-label]', `Ranked contest · ${status}`);
+  const badge = badgeFor(status, p);
+  if (badge) set('[data-round-badge]', badge);
+  if (/^\d{4}-\d{2}-\d{2}T/.test(p.start) && /^\d{4}-\d{2}-\d{2}T/.test(p.end)) { set('[data-round-window]', `${p.start.slice(0, 10)} to ${p.end.slice(0, 10)} (UTC)`); $$('[data-dates-note]').forEach((el) => { el.hidden = true; }); }
   const prized = ['first', 'second', 'third'].filter((k) => /^[1-9]\d*$/.test(String(p.prizes?.[k])));
   for (const k of prized) set(`[data-prize="${k}"]`, tokens(p.prizes[k]));
-  if (prized.length === 3) $$('[data-launch-note]').forEach((el) => { el.hidden = true; });
+  if (prized.length === 3) { $$('[data-launch-note]').forEach((el) => { el.hidden = true; }); $$('[data-launch-done]').forEach((el) => { el.hidden = false; }); }
   const b = r.scoreboard;
   if (!b || !Array.isArray(b.rows)) return;
   const body = $('[data-board-rows]'), table = $('[data-board-table]'), empty = $('[data-board-empty]'), meta = $('[data-board-meta]');
@@ -109,21 +122,45 @@ async function renderRound(raw) {
   for (const row of b.rows.slice(0, 200)) {
     const tr = document.createElement('tr');
     if (b.final && row.rank <= 3) tr.className = 'bl-win';
-    cell(tr, `#${Number(row.rank)}`); cell(tr, row.handle); cell(tr, Number(row.points), 'lb-num');
-    for (const k of ['critical', 'high', 'medium', 'low']) cell(tr, Number(row.counts?.[k] ?? 0), 'lb-num');
-    cell(tr, Number(row.fixed), 'lb-num'); cell(tr, Number(row.pending), 'lb-num');
-    cell(tr, typeof row.tiebreakAt === 'string' ? row.tiebreakAt.replace('T', ' ').replace('Z', '') : '');
-    const adv = cell(tr, '');
+    // data-label: the column name shown next to each number on narrow screens (break-leeway.css)
+    cell(tr, `#${Number(row.rank)}`); cell(tr, row.handle); cell(tr, `${Number(row.points)}`, 'lb-num', 'Points');
+    for (const [k, l] of [['critical', 'Critical'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']]) cell(tr, Number(row.counts?.[k] ?? 0), 'lb-num', l);
+    cell(tr, Number(row.fixed), 'lb-num', 'Fixed'); cell(tr, Number(row.pending), 'lb-num', 'Pending');
+    const tb = cell(tr, typeof row.tiebreakAt === 'string' ? row.tiebreakAt.replace('T', ' ').replace('Z', '') : '', '', 'Tie-break (UTC)'); if (!tb.textContent) tb.classList.add('is-empty');
+    const adv = cell(tr, '', '', 'Advisories');
     // the scoreboard lists an advisory only once its fix shipped and the advisory is published
     for (const id of (Array.isArray(row.advisories) ? row.advisories : []).filter((x) => /^GHSA(-[0-9a-z]{4}){3}$/.test(x))) {
       const a = document.createElement('a');
       a.className = 'bl-a'; a.rel = 'noopener'; a.target = '_blank'; a.href = `https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/${id}`; a.textContent = id;
       adv.appendChild(a); adv.appendChild(document.createTextNode(' '));
     }
+    if (!adv.textContent) adv.classList.add('is-empty');
     body.appendChild(tr);
   }
   if (b.rows.length) { table.hidden = false; if (empty) empty.hidden = true; } else if (empty) empty.textContent = 'Nobody has scored yet.';
+  renderWinners(r.winners);
   if (meta) { meta.hidden = false; meta.textContent = `${b.final ? 'Final standings' : 'Standings'} · update ${Number(b.seq)} · ${String(b.updatedAt)}${b.reason ? ` · ${String(b.reason)}` : ''} · signature verified · ${String(b.manifest).slice(0, 16)}…`; }
+}
+/** The signed top 3 (from the verified payout file only): rank, handle, points, prize and the wallet it is paid to. */
+function renderWinners(doc) {
+  const box = $('[data-winners]');
+  if (!box || !doc || !Array.isArray(doc.recipients)) return;
+  box.textContent = '';
+  const h = document.createElement('h3'); h.textContent = 'The signed top 3'; box.appendChild(h);
+  const ol = document.createElement('ol');
+  const decimals = BigInt(Number.isSafeInteger(doc.decimals) ? doc.decimals : 18);
+  for (const x of doc.recipients.slice(0, 3)) {
+    const li = document.createElement('li');
+    let whole = ''; try { whole = (BigInt(String(x.amount)) / 10n ** decimals).toString(); } catch { whole = '?'; }
+    const b = document.createElement('b'); b.textContent = `#${Number(x.rank)} ${String(x.handle)}`; li.appendChild(b);
+    li.appendChild(document.createTextNode(` · ${Number(x.points)} points · ${tokens(whole)} · `));
+    const a = document.createElement('a'); a.className = 'bl-a'; a.rel = 'noopener'; a.target = '_blank';
+    if (/^0x[0-9a-fA-F]{40}$/.test(String(x.address))) { a.href = `https://robinhoodchain.blockscout.com/address/${x.address}`; a.textContent = String(x.address); li.appendChild(a); }
+    ol.appendChild(li);
+  }
+  box.appendChild(ol);
+  const note = document.createElement('p'); note.textContent = 'Each prize is a plain $LEEWAY transfer from the owner\'s payout wallet to the address above; look it up on the explorer.'; box.appendChild(note);
+  box.hidden = false;
 }
 // no pinned owner key, nothing to verify and nothing published (round.mjs publish needs the key): no request at all,
 // so a visit before launch does not log a 404 for round-1.json
