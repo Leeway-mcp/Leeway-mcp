@@ -14,6 +14,21 @@ export const DEPLOY_BLOCK = 129188988;
 export const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 export const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
 
+const group = (d) => d.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+/**
+ * Burn line figures from a burns.json document (or readBurns() result), for posts and creatives:
+ * whole tokens burned (rounded down, grouped "55,439,010"), percent of the on-chain totalSupply rounded half-up
+ * to 0.01% ("5.54%", exact BigInt math, the rule the bughunt creatives use), and the number of burns.
+ * Also used by community/announce (Telegram release posts).
+ */
+export function burnSummary(d) {
+  const ok = (v) => typeof v === 'string' && /^\d{1,78}$/.test(v);
+  if (!d || !ok(d.burned) || !ok(d.totalSupply) || BigInt(d.totalSupply) === 0n || !Number.isInteger(d.count) || d.count < 0) throw new Error('unexpected burns data');
+  const burned = BigInt(d.burned), supply = BigInt(d.totalSupply);
+  const bps = (burned * 20000n + supply) / (2n * supply); // basis points, half-up
+  return { tokens: group((burned / 10n ** 18n).toString()), pct: `${bps / 100n}.${String(bps % 100n).padStart(2, '0')}%`, count: d.count, updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : null };
+}
+
 /** JSON-RPC call with retry on HTTP 429. Also used by payments/verify-burn.mjs. */
 export async function rpc(method, params, rpcUrl = RPC, fetchImpl = globalThis.fetch) {
   for (let i = 0; i < 5; i++) {
