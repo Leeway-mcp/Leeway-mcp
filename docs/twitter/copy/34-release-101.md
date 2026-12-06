@@ -1,6 +1,6 @@
 # 34 · Leeway 1.0.1 "Idempotency, Guard 0.4, Zodiac Roles (preview)" (post only after 1.0.1 is on npm)
 
-Creative: none made for 1.0.1 yet. A Monolith-style card (the hero-10 look) with "Asked twice. Run once." fits; until one exists, post with the link preview of leeway.icu.
+Creative: `docs/twitter/creatives/hero-10/leeway-hero10-r101-{16x9,4x5,1x1}.png` (Monolith look, "Asked twice. Runs once.", chip "1.0.1 on npm"; post only after publish). X: 16x9; Telegram: 1x1 or 4x5.
 Version number: replace "1.0.1" if the release ships under another number.
 Not claimed: a published Docker image (not on GHCR until the tag workflow runs and the package is public), a live Zodiac Roles modifier, live-tested Privy/Turnkey/Safe accounts, Leeway Guard 0.4 in the stores, an open Break Leeway round, audits, prices, CoinGecko. No "independent", no yield / earn / APY words, no prize amounts.
 Bot handle: on X the bot is written as text, "LeewayProBot on Telegram"; in Telegram the `@` form is correct.
