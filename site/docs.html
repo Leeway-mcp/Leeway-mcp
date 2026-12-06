@@ -44,6 +44,7 @@
       <nav class="nav__links" aria-label="Primary">
         <a href="index.html">Home</a>
         <a href="index.html#tools">Tools</a>
+        <a href="developers.html" class="nav-dev">Developers</a>
         <a href="docs.html" class="is-active">Docs</a>
         <a href="index.html#roadmap">Roadmap</a>
         <a href="sea.html">Sea</a>
@@ -159,6 +160,9 @@
           <a href="#quickstart" class="doc-card"><b>Quick start →</b><span>Install and connect your agent in under a minute.</span></a>
           <a href="#tools" class="doc-card"><b>Tool reference →</b><span>All 36 tools: 26 read-only (4 for stocks), 10 for execution, approvals and intent requests.</span></a>
           <a href="#guard" class="doc-card"><b>Leeway Guard →</b><span>The browser extension: see what you sign before your wallet does.</span></a>
+          <a href="developers.html" class="doc-card"><b>Build with Leeway →</b><span>One page for developers: install, the four framework adapters, the Firewall, policy as code, Docker.</span></a>
+          <a href="compare.html" class="doc-card"><b>Payments side by side →</b><span>Leeway sessions and mandates next to x402, MPP, Coinbase Spend Permissions, AP2, Visa and Mastercard.</span></a>
+          <a href="verify.html" class="doc-card"><b>Verify a document →</b><span>Check a Leeway Verified statement or attestation in your browser.</span></a>
         </div>
         <figure class="shot">
           <img src="docs/img/landing-hero.jpg" alt="Leeway landing page hero with an interactive 3D globe showing agent gateway nodes" loading="lazy" width="1440" height="900" />
@@ -1105,6 +1109,7 @@ npx leeway-mcp session end S4B21C9E07A13F26D</code></pre></div>
           <li><b><code>upto</code></b>: the merchant names a maximum and settles what the request used. Leeway signs a Permit2 witness transfer for at most that maximum, only to <code>payTo</code>, through the pinned x402 upto proxy, single use, for at most 300 seconds, and never sends a standing approval. <strong>Policy, limits, sessions, grants and the ledger are always charged the maximum.</strong> An <code>upto</code> with no maximum, a zero maximum or a maximum above the hard cap is refused.</li>
           <li><b><code>batch-settlement</code></b> is refused (an escrow sized by the merchant cannot be bounded per payment); redirects are never followed.</li>
         </ul>
+        <p>How x402 <code>exact</code> and <code>upto</code>, MPP, Coinbase Spend Permissions and AP2 mandates compare with Leeway budget sessions and intent mandates: <a href="compare.html">agent payments, side by side</a>.</p>
         <p>Since 1.0, with <code>LEEWAY_X402_INDEX</code> set, quotes, payments and approval requests also show <a href="#x402-index">x402 Endpoint Facts</a> about the endpoint, and <code>LEEWAY_MPP=preview</code> lets the same tools pay <a href="#mpp">MPP</a> challenges (preview). With both unset nothing changes.</p>
       </section>
 
@@ -1522,7 +1527,7 @@ TSLAon  <span class="k">"premium_pct"</span>: -0.28    <span class="k">"verdict"
     </main>
   </div>
 
-  <footer class="legal-foot container container--wide docs-foot"><span>Leeway ©2026. Open source, MIT. Not financial advice.</span><a href="index.html">Home</a><a href="token.html">Token utility</a><a href="index.html#burns">Burns</a><a href="treasury.html">Treasury</a><a href="break-leeway.html">Bug bounty</a><a href="metrics.html">Metrics</a><a href="privacy.html">Privacy policy</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a></footer>
+  <footer class="legal-foot container container--wide docs-foot"><span>Leeway ©2026. Open source, MIT. Not financial advice.</span><a href="index.html">Home</a><a href="developers.html">Build with Leeway</a><a href="compare.html">Payments side by side</a><a href="token.html">Token utility</a><a href="index.html#burns">Burns</a><a href="treasury.html">Treasury</a><a href="break-leeway.html">Bug bounty</a><a href="metrics.html">Metrics</a><a href="privacy.html">Privacy policy</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a></footer>
 
   <div class="lightbox" id="lightbox" hidden><img alt="" /></div>
   <script type="module" src="js/docs.js"></script>

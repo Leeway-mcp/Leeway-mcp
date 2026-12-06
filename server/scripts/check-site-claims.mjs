@@ -8,13 +8,16 @@
 //      community/bounties/program.json and CHANGELOG.md; placeholders carry no numbers (offline, break-leeway-claims.mjs).
 //   6. treasury: site/treasury/ledger.json verifies, and no treasury number is shown until
 //      site/treasury/config.json has an address (offline check, see site-claims-treasury.mjs).
-//   7. every tool count the site states (index.html, docs.html, js/main.js) is the count of src/profiles.js, and the
-//      homepage catalog lists exactly the tools of the default `full` profile (offline check).
+//   7. every tool count the site states (index.html, docs.html, developers.html, js/main.js) is the count of src/profiles.js,
+//      and the homepage catalog lists exactly the tools of the default `full` profile (offline check).
 //   8. no site page, README, isolation guide, roadmap, release notes, changelog section or compose comment claims a
 //      published Docker image (none is published yet) unless LEEWAY_IMAGE_PUBLISHED=<version> or --image-published
 //      says one is (offline check, image-claims.mjs).
+//   9. developer pages (developers.html, compare.html): every Leeway version they name is published on npm, every
+//      preview flag they mention sits next to a "Preview" label, and every comparison row names its sources and the
+//      date they were checked (offline, except the npm lookup).
+//  10. community/bounty/rounds/ only moves forward since --base <rev> (default origin/main; break-leeway-history.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
-//   8. community/bounty/rounds/ only moves forward since --base <rev> (default origin/main; break-leeway-history.mjs).
 // Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,7 +33,7 @@ const allowOffline = process.argv.includes('--allow-offline');
 let failed = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!ok) failed++; };
 
-const pages = ['index.html', 'docs.html'].map((f) => [f, fs.readFileSync(path.join(root, 'site', f), 'utf8')]);
+const pages = ['index.html', 'docs.html', 'developers.html', 'compare.html'].map((f) => [f, fs.readFileSync(path.join(root, 'site', f), 'utf8')]);
 const names = new Set();
 for (const [, html] of pages) for (const m of html.matchAll(/npx\s+(?:-y\s+)?([a-z0-9@/._-]+)/gi)) if (!m[1].startsWith('-')) names.add(m[1].replace(/@[\d.]+.*$/, ''));
 const home = pages[0][1];
@@ -71,7 +74,28 @@ const shown = home.match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*lates
   const listed = [...block.matchAll(/^\s+\['([a-z0-9_]+)',/gm)].map((m) => m[1]);
   const missing = prof.full.filter((t) => !listed.includes(t)), extra = listed.filter((t) => !prof.full.includes(t));
   check(`js/main.js catalog lists exactly the ${n.full} tools of the full profile`, listed.length === n.full && !missing.length && !extra.length, `listed ${listed.length}${missing.length ? ` · missing ${missing.join(', ')}` : ''}${extra.length ? ` · extra ${extra.join(', ')}` : ''}`);
+  expectAll('developers.html "N MCP tools in the default profile; the readonly profile has M"', all(pages[2][1], /(\d+) MCP tools in the default profile; the <code>readonly<\/code> profile has (\d+)/g), [n.full, n.readonly]);
   expectAll('js/main.js catalog comment', all(mainJs, /Exactly the (\d+) tools registered/g), [n.full]);
+}
+
+// Developer pages: preview features are labelled, comparison rows are sourced and dated.
+const devPages = pages.slice(2);
+{
+  const PREVIEW_FLAGS = ['LEEWAY_MCP_APPS', 'LEEWAY_MPP', 'LEEWAY_SIGNER'];
+  for (const [name, html] of devPages) {
+    const blocks = html.split(/(?=<article\b|<td\b|<li\b)/);
+    const unlabelled = [];
+    for (const flag of PREVIEW_FLAGS) for (const b of blocks) if (b.includes(flag) && !/\bPreview\b/.test(b)) unlabelled.push(flag);
+    check(`${name}: preview flags carry a "Preview" label`, unlabelled.length === 0, unlabelled.join(', '));
+  }
+  const compare = pages[3][1];
+  const rows = [...compare.matchAll(/<tr\b[^>]*>\s*<th scope="row">([\s\S]*?)<\/tr>/g)];
+  const bad = rows.filter((r) => {
+    const src = r[1].match(/<td[^>]*class="dv-src"[^>]*>([\s\S]*?)<\/td>/)?.[1] || '';
+    const linked = /<a\s[^>]*href=/.test(src);
+    return !(linked || /naming only/.test(src)) || (linked && !/<time datetime="\d{4}-\d{2}-\d{2}">/.test(src));
+  });
+  check(`compare.html: every comparison row has a source and a checked date (${rows.length} rows)`, rows.length > 0 && bad.length === 0, bad.map((r) => r[1].replace(/<[^>]+>/g, '').slice(0, 40)).join('; '));
 }
 
 // Bug bounty page: amounts only from community/bounties/program.json, never invented.
@@ -108,6 +132,12 @@ for (const n of names) {
 const main = registry['leeway-mcp'];
 check('homepage shows a "latest release" version', Boolean(shown), shown ? `v${shown}` : 'pattern not found');
 if (shown && main?.versions) check(`homepage v${shown} is published on npm`, Boolean(main.versions[shown]), `npm latest ${main['dist-tags']?.latest}`);
+for (const [name, html] of devPages) {
+  // Leeway's own versions only (a third-party "v0.1.0" in a source link is not ours).
+  const vs = new Set([...html.matchAll(/(?:Developers · |repository at <b>|Leeway )v(\d+\.\d+\.\d+)\b/g)].map((m) => m[1]));
+  check(`${name}: names the Leeway version it describes`, vs.size > 0);
+  for (const v of vs) check(`${name}: v${v} is published on npm`, Boolean(main?.versions?.[v]), `npm latest ${main?.['dist-tags']?.latest}`);
+}
 
 // The Claude Desktop bundle button must never point at a file that is not on GitHub yet.
 const assets = new Set();

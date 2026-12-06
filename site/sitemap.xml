@@ -6,7 +6,7 @@
   </url>
   <url>
     <loc>https://leeway.icu/docs.html</loc>
-    <lastmod>2026-12-03</lastmod>
+    <lastmod>2026-12-06</lastmod>
   </url>
   <url>
     <loc>https://leeway.icu/sea.html</loc>
@@ -43,5 +43,13 @@
   <url>
     <loc>https://leeway.icu/bounties.html</loc>
     <lastmod>2026-12-04</lastmod>
+  </url>
+  <url>
+    <loc>https://leeway.icu/developers.html</loc>
+    <lastmod>2026-12-06</lastmod>
+  </url>
+  <url>
+    <loc>https://leeway.icu/compare.html</loc>
+    <lastmod>2026-12-06</lastmod>
   </url>
 </urlset>
