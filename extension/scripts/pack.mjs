@@ -95,7 +95,10 @@ function zip(entries) {
 const dist = path.join(ext, 'dist');
 fs.mkdirSync(dist, { recursive: true });
 for (const f of fs.readdirSync(dist)) if (/^leeway-guard-.*\.zip$/.test(f)) fs.rmSync(path.join(dist, f)); // old builds only
-const runtime = files.map((rel) => [rel, fs.readFileSync(path.join(ext, rel))]);
+// text files are packed with LF line endings whatever the checkout wrote (Windows autocrlf), so a rebuild is byte-identical
+const TEXT = /\.(js|mjs|html|css|json|md|txt)$|^LICENSE$/i;
+const readRuntime = (rel) => { const b = fs.readFileSync(path.join(ext, rel)); return TEXT.test(path.basename(rel)) ? Buffer.from(b.toString('utf8').replace(/\r\n/g, '\n')) : b; };
+const runtime = files.map((rel) => [rel, readRuntime(rel)]);
 console.log(`✓ manifest valid · v${manifest.version} · ${files.length + 1} files · no remote code, no raw HTML writes`);
 for (const [name, m] of targets) {
   const out = path.join(dist, `leeway-guard-${manifest.version}-${name}.zip`);

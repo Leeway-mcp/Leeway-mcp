@@ -1,16 +1,24 @@
-// Recipient screening in Leeway Guard: the same bundled OFAC SDN address list as the Leeway MCP server
-// (lib/sanctions-list.js, generated from server/src/sanctions-ofac-sdn.json by scripts/sync-core.mjs), applied to what a
-// request would send to, approve or sign for. A hit is "Do not sign" whatever the simulation says; a stale list is an
-// information line, so the user knows the check is weaker than it could be. Pure: no browser APIs, no network.
-import { SANCTIONS } from './sanctions-list.js';
+// Recipient screening in Leeway Guard: a thin wrapper around the server's screening core (lib/sanctions-core.js, copied
+// from server/src/sanctions-core.js by scripts/sync-core.mjs) over the server's bundled OFAC SDN list and its curated
+// ERC-20 set (lib/sanctions-list.js). The decisions are the server's: calldata is scanned at every byte offset (so a
+// listed address inside a multicall, a smart-account execute, a Safe execTransaction, a MultiSend or a packed swap path
+// is seen without decoding the wrapper), typed data and messages are scanned as strings with or without 0x at any
+// offset and as the low 160 bits of numbers, 48 levels deep, and the only revokes let through are
+// setApprovalForAll(x, false) and approve(x, 0) on a known ERC-20 (elsewhere the spender is screened until the
+// simulation shows the allowance at zero). A hit is "Do not sign" whatever the simulation says; a stale list is an
+// information line. Pure: no browser APIs, no network. Parity with the server: test/parity.test.mjs.
+import { screenCallsDetail, screenPayloadDetail, screenReasonsDetail, revokesConfirmed, sanctionsReason, ADDR } from './sanctions-core.js';
+import { SANCTIONS, KNOWN_ERC20 } from './sanctions-list.js';
 
 export const STALE_DAYS = 30; // same as the server's doctor warning
-const ADDR = /^0x[0-9a-f]{40}$/;
-const ZERO = /^0x0{40}$/;
 const lc = (s) => String(s ?? '').toLowerCase();
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-const sets = new WeakMap();
-const setOf = (list) => { let s = sets.get(list); if (!s) { s = new Set((list.addresses || []).map(lc)); sets.set(list, s); } return s; };
+
+/** The loaded screening in the shape the core expects (server: sanctions.js loadSanctions). */
+export const LIST = { enabled: true, broken: false, errors: [], map: new Map((SANCTIONS.addresses || []).map((a) => [lc(a), { address: lc(a), list: SANCTIONS.list, list_date: SANCTIONS.list_date }])) };
+const ERC20 = new Set(KNOWN_ERC20.map(lc));
+/** True for one of the server's curated ERC-20 contracts (any chain). */
+export const knownErc20 = (address) => ERC20.has(lc(address));
 
 /** The list's identity and age: { list, list_date, count, ageDays, stale }. */
 export function listStatus(list = SANCTIONS, now = Date.now()) {
@@ -20,36 +28,32 @@ export function listStatus(list = SANCTIONS, now = Date.now()) {
 }
 
 /** True when `address` is on the list (case-insensitive). */
-export const isSanctioned = (address, list = SANCTIONS) => { const a = lc(address); return ADDR.test(a) && setOf(list).has(a); };
+export const isSanctioned = (address) => { const a = lc(address); return ADDR.test(a) && LIST.map.has(a); };
+
+/** The listed addresses among `addresses`, deduplicated: [{ address, list, list_date }]. */
+export const screenAddresses = (addresses) => screenReasonsDetail(addresses, LIST).sanctioned;
 
 /**
- * The addresses one call names, for screening: its target (`to`) and every 32-byte word of its calldata that holds an
- * address (12 zero bytes, then 20 non-zero bytes), so a recipient, spender or operator inside any method is seen, as
- * the server's firewall does. Revokes are the exception the server makes too: `approve(x, 0)` and
- * `setApprovalForAll(x, false)` take rights away and move nothing, so only the contract itself is screened.
+ * Screens calls ({to, data | input}) as the server screens them before signing: the core's result
+ * { reason, sanctioned: [{address, list, list_date}], deferrable, deferred } or null. `deferrable`: every hit is the
+ * spender of a revoke-shaped call on a contract that is not a known ERC-20; the simulation can still clear it
+ * (revokesConfirmed) when it shows the allowance at zero.
  */
-export function addressesOf(tx = {}) {
-  const out = new Set();
-  const to = lc(tx.to);
-  if (ADDR.test(to) && !ZERO.test(to)) out.add(to);
-  const data = lc(tx.data || tx.input || '0x');
-  if (!/^0x[0-9a-f]*$/.test(data) || data.length < 10) return [...out];
-  const selector = data.slice(0, 10);
-  const word = (i) => data.slice(10 + 64 * i, 10 + 64 * (i + 1));
-  const revoke = (selector === '0x095ea7b3' && data.length >= 138 && /^0*$/.test(word(1))) || (selector === '0xa22cb465' && data.length >= 138 && /^0*$/.test(word(1)));
-  if (revoke) return [...out];
-  for (let i = 0; 10 + 64 * (i + 1) <= data.length; i++) {
-    const w = word(i);
-    if (/^0{24}[0-9a-f]{40}$/.test(w) && !/^0{64}$/.test(w)) out.add(`0x${w.slice(24)}`);
-  }
-  return [...out];
-}
+export const screenCalls = (calls) => screenCallsDetail((calls || []).map((c) => ({ to: c?.to, data: c?.data || c?.input || '0x' })), { erc20: knownErc20 }, LIST);
+/** Screens a typed-data payload or a message (any JSON value or string) as the server's Firewall does. */
+export const screenPayload = (payload) => screenPayloadDetail(payload, LIST);
+export { revokesConfirmed, sanctionsReason };
 
-/** The listed addresses among `addresses`, deduplicated: [{ address }]. */
-export function screenAddresses(addresses, list = SANCTIONS) {
-  const hits = new Set();
-  for (const a of addresses || []) { const x = lc(a); if (isSanctioned(x, list)) hits.add(x); }
-  return [...hits].map((address) => ({ address }));
+/**
+ * The policy the simulation core consults (ctx.evaluate): humans decide in the overlay, so it never parks, but it
+ * screens what the simulation traced (`screen`: every from and to of every traced transfer and every granting spender,
+ * else the parties) and the recipient, as the server's policy does. A hit is a deny with the server's reasons.
+ */
+export function policyEvaluate({ recipient = '', merchant = '', screen = null, parties = [] } = {}) {
+  const who = lc(merchant || recipient);
+  const hits = screenAddresses([who, ...(Array.isArray(screen) ? screen : parties || [])]);
+  if (hits.length) return { decision: 'deny', reasons: hits.map(sanctionsReason), remainingTodayUsd: null, sanctioned: hits };
+  return { decision: 'allow', reasons: ['you decide'], remainingTodayUsd: null };
 }
 
 export const sanctionsMessage = (hit, status) => `Sanctioned address: ${short(hit.address)} is on the ${status.list} list (dated ${status.list_date}). Sending to it, approving it or signing for it is a hard no, whatever the simulation shows.`;

@@ -5,7 +5,7 @@ import { ctx, chainName } from './lib/chains.js';
 import { analyzeTypedData, analyzeMessage, scanAddress, signatureTargets } from './lib/analyze.js';
 import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, worstCheck } from './lib/poison.js';
 import { decodeCall, callFacts, assessCall, rejudge, worst } from './lib/calls.js';
-import { listStatus, addressesOf, screenAddresses, withScreening, isSanctioned } from './lib/screen.js';
+import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isSanctioned } from './lib/screen.js';
 import { fetchStatement, verifyBadge } from './lib/badge.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
@@ -40,8 +40,11 @@ const step = (tx) => ({ to: lc(tx.to), data: tx.data || tx.input || '0x', valueW
 async function analyzeCalls(p, chain, list, batch) {
   const from = lc(list[0]?.from || p.from);
   const mem = await recipients();
-  // recipient screening: every address a call names (target, calldata words), against the bundled OFAC SDN list
-  const hits = screenAddresses(list.flatMap((tx) => addressesOf(tx)));
+  // recipient screening, the server's way (lib/sanctions-core.js): every call's target and its calldata at every byte
+  // offset, nested calls and packed paths included; a revoke's spender on a contract that is not a known ERC-20 is a
+  // hit the simulation may still clear (revokesConfirmed)
+  const detail = screenCalls(list);
+  let hits = detail?.sanctioned ?? [];
   const calls = await Promise.all(list.map(async (tx) => {
     const d = decodeCall(tx);
     const cp = counterparty(tx);
@@ -69,6 +72,10 @@ async function analyzeCalls(p, chain, list, batch) {
     r = { verdict: 'DO_NOT_SIGN', method: calls[0].label.split(' ')[0], asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e.message}` }] };
   }
   r = { ...r, kind: 'tx', verdict: r.verdict === 'NEEDS_APPROVAL' ? 'REVIEW' : r.verdict };
+  // the simulation cleared a deferred revoke (the allowance went to zero), or found listed parties the calldata did not
+  // show (an intermediary paying a listed address: the policy stub screens what the simulation traced)
+  if (detail?.deferrable && revokesConfirmed(detail, r)) hits = [];
+  for (const h of r.policy?.sanctioned || []) if (!hits.some((x) => x.address === h.address)) hits.push(h);
   // NFT approvals in Guard's own words: a contract operator is Review, a plain wallet Do not sign
   if (r.status && calls.some((c) => c.d.kind === 'setApprovalForAll')) {
     r.warnings = r.warnings.filter((w) => !/^setApprovalForAll gives /.test(w.message));
@@ -79,7 +86,7 @@ async function analyzeCalls(p, chain, list, batch) {
   r.warnings = [...own.filter((w) => w.severity !== 'info'), ...r.warnings, ...own.filter((w) => w.severity === 'info')];
   calls.forEach((c, i) => {
     if (r.steps?.[i] ? r.steps[i].status === 'reverted' : r.status === 'reverted') c.verdict = worst(c.verdict, 'WILL_REVERT');
-    if (addressesOf(list[i]).some((a) => isSanctioned(a))) { c.verdict = 'DO_NOT_SIGN'; c.note = 'names a sanctioned address'; }
+    if (hits.length && screenCalls([list[i]])?.sanctioned.some((h) => hits.some((x) => x.address === h.address))) { c.verdict = 'DO_NOT_SIGN'; c.note = 'names a sanctioned address'; }
     else if (c.check?.level === 'lookalike') { c.verdict = 'DO_NOT_SIGN'; c.note = 'look-alike of an address you used before'; }
     else if (c.check?.level === 'suffix') c.verdict = worst(c.verdict, 'REVIEW');
   });
@@ -97,21 +104,6 @@ async function analyzeCalls(p, chain, list, batch) {
   // remembered only once you continue, and never a flagged look-alike or a sanctioned address
   const keep = [...new Set(calls.filter((c) => c.cp && c.cp.address !== from && c.check?.level !== 'lookalike' && !isSanctioned(c.cp.address)).map((c) => c.cp.address))];
   return keep.length ? { ...r, counterparties: keep } : r;
-}
-
-/** Every 0x address a typed-data message names (up to three levels deep), plus its verifying contract. */
-function typedAddresses(typed) {
-  const out = new Set();
-  if (/^0x[0-9a-fA-F]{40}$/.test(String(typed?.domain?.verifyingContract ?? ''))) out.add(lc(typed.domain.verifyingContract));
-  const scan = (o, depth) => {
-    if (!o || typeof o !== 'object' || depth > 3) return;
-    for (const v of Object.values(o)) {
-      if (typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v)) out.add(lc(v));
-      else if (v && typeof v === 'object') scan(v, depth + 1);
-    }
-  };
-  scan(typed?.message, 0);
-  return [...out];
 }
 
 /** "Scan with Leeway": the GoPlus result, plus the bundled sanctions list (a listed address is flagged whatever GoPlus says). */
@@ -162,16 +154,16 @@ async function analyze(p) {
     const mem = await recipients();
     const targets = signatureTargets(typed).filter((t) => t.address !== lc(p.from)).map((t) => ({ ...t, check: checkRecipient(mem, t.address) }));
     r = withRecipientCheck(r, worstCheck(targets.map((t) => t.check)));
-    // screening: spenders, recipients and every address the message names (a listed spender or recipient is a hard no)
-    r = withScreening(r, screenAddresses([...targets.map((t) => t.address), ...typedAddresses(typed)].filter((a) => a !== lc(p.from))));
+    // screening as the server's Firewall screens typed data: the spenders and recipients found above, and the whole
+    // payload (strings with or without 0x at any offset, uint fields, 48 levels deep)
+    r = withScreening(r, [...new Map([...screenAddresses(targets.map((t) => t.address)), ...(screenPayload({ domain: typed?.domain, message: typed?.message })?.sanctioned ?? [])].map((h) => [h.address, h])).values()]);
     const keep = targets.filter((t) => t.role === 'spender' && t.check?.level !== 'lookalike' && !isSanctioned(t.address)).map((t) => t.address);
     return keep.length ? { ...r, counterparties: keep } : r;
   }
   if (p.kind === 'message') {
     const r = { ...analyzeMessage({ method: p.method, message: p.message, from: p.from, origin: p.origin }), chain };
-    // a message that names a listed address (as text): screened like the Firewall screens personal_sign
-    const named = (String(r.message ?? '').match(/0x[0-9a-fA-F]{40}/g) || []).map(lc).filter((a) => a !== lc(p.from));
-    return withScreening(r, screenAddresses(named));
+    // a message naming a listed address, as text at any offset or as raw hex: screened like the Firewall screens personal_sign
+    return withScreening(r, screenPayload([p.message, r.message])?.sanctioned ?? []);
   }
   throw new Error('unknown request');
 }

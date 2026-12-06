@@ -1,5 +1,7 @@
 // Chains Leeway Guard understands (same shape as server/src/data.js) and the browser data layer
 // handed to the shared core. Every request goes to a public, keyless endpoint; nothing else.
+import { policyEvaluate } from './screen.js';
+
 export const CHAINS = {
   ethereum: { id: 1, rpc: 'https://ethereum-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum' },
   base: { id: 8453, rpc: 'https://base-rpc.publicnode.com', symbol: 'ETH', cg: 'ethereum' },
@@ -35,7 +37,8 @@ export async function addressSecurity(address) {
   return (await getJSON(`https://api.gopluslabs.io/api/v1/address_security/${address}`)).result ?? null;
 }
 
-// Humans decide in the overlay, so the policy stub never blocks: verdicts come from the
-// simulation and the signature analysis alone.
-const evaluate = () => ({ decision: 'allow', reasons: ['you decide'], remainingTodayUsd: null });
+// Humans decide in the overlay, so the policy never parks or budgets; it does screen what the simulation traced
+// (`screen`: every party of every traced transfer, the granting spenders) against the bundled sanctions list, as the
+// server's policy does, so a listed address an intermediary pays in the same transaction is a deny too.
+const evaluate = policyEvaluate;
 export const ctx = { CHAINS, rpc, getJSON, tokenSecurity, addressSecurity, evaluate };
