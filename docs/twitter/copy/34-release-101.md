@@ -66,7 +66,7 @@ leeway.icu · release notes: github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/rel
 | Claim | Source (D:\leeway-wt-rel101, release/1.0.1-prep) |
 |---|---|
 | Four signing tools take `idempotency_key`; the Firewall takes `X-Leeway-Idempotency-Key` | CHANGELOG 1.0.1 "Idempotency keys on the signing paths"; server/src/tools.js; docs/FIREWALL.md |
-| Same key + same arguments → recorded outcome (hash, failure, parked with the same approval id), across restarts | CHANGELOG 1.0.1; test/idempotency.js; hands-on review D:\leeway-review\release-101\report.md (MCP idempotency across restarts) |
+| Same key + same arguments → recorded outcome (hash, failure, parked with the same approval id), across restarts | CHANGELOG 1.0.1; test/idempotency.js; private hands-on review of 2026-12-06 (MCP idempotency across restarts) |
 | Other arguments or a running call refused and written to the ledger (`idempotency_refused`); never "nothing was sent" | CHANGELOG 1.0.1; src/idempotency.js |
 | Adapters: key from the tool call id; after a timeout the same tool call asks again under the key; a new tool call is a new spend | CHANGELOG "Adapters use it"; docs/ADAPTERS.md; test/adapters.js ("timeout, then the same run: done with the transaction hash, 1 broadcast in all") |
 | Python examples, OpenAI Agents SDK and LangChain, over MCP | examples/adapters/python/README.md; test/python-examples.js |
@@ -74,7 +74,7 @@ leeway.icu · release notes: github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/rel
 | Docker smoke-test fix, image not published | CHANGELOG 1.0.1 Fixed "Docker image smoke test"; server/scripts/image-claims.mjs |
 | Leeway Guard 0.4 built, screening with the server's code | CHANGELOG Leeway Guard 0.4.0 "(built, not uploaded to the stores)" |
 | 36 tools | server/src/profiles.js; test/boot.js; `npm pack` smoke (tools/list 26 / 32 / 36) |
-| Hardened by red-team rounds and hands-on reviews | red-team rounds S, T, U, V (private) and the hands-on review D:\leeway-review\release-101; worded without "independent" |
+| Hardened by red-team rounds and hands-on reviews | red-team rounds S, T, U, V (private) and a private hands-on review (2026-12-06); worded without "independent" |
 
 ## Burn line (owner request, 2026-12-06)
 Added to all three texts: "53,460,757 $LEEWAY burned so far: 5.35% of the supply, in 14 on-chain burns." Source: `community/burns/snapshot.mjs` read on 2026-12-06 12:39 UTC (14 burns, 53,460,757.093 LEEWAY; percent half-up to 0.01% as on the site). Re-run the snapshot before posting on a later day.
