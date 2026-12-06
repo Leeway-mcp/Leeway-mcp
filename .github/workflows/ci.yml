@@ -47,6 +47,7 @@ jobs:
         run: |
           node server/test/break-leeway-claims.js
           node server/test/break-leeway-history.js
+          node server/test/break-leeway-page.js
       - name: Extension unit tests (offline)
         run: |
           node extension/test/poison.test.mjs

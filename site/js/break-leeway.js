@@ -44,9 +44,11 @@ $('#subscribe')?.addEventListener('submit', (e) => { e.preventDefault(); e.targe
 /* ---------- Round 1: status, window, prizes and the leaderboard, from the published signed files ---------- */
 // Nothing from break-leeway/round-1.json is shown unless its owner signatures verify, in this browser (WebCrypto Ed25519),
 // against the owner key pinned in this page's <meta name="leeway-owner-key"> (the claims check keeps it equal to
-// community/bounty/config.json). A file that does not verify, or a browser without Ed25519, shows "Unverified".
+// community/bounty/config.json). A file that does not verify, belongs to another round than this page's, or is older than
+// the newest scoreboard this browser already verified, or a browser without Ed25519, shows "Unverified".
 const STATUS_SOON = 'Coming soon · dates announced at launch';
 const UNVERIFIED = 'Unverified · the published standings do not match the owner signature';
+const STALE = 'Unverified · older than the standings this browser already verified; reload later';
 const day = (iso) => String(iso).slice(0, 10);
 /** Same rule and labels as community/bounty/lib.mjs roundStatus: Coming soon, Upcoming · dates, Open · dates, Closed · triage, Winners. */
 export function roundStatus({ program = null, winners = null, scoreboard = null, now = Date.now() } = {}) {
@@ -68,23 +70,40 @@ async function verifyDoc(doc, sig, key, pin) {
   if (sig.manifest !== manifest || hex(await crypto.subtle.digest('SHA-256', bytes(canonical(rest)))) !== manifest) return false;
   return crypto.subtle.verify({ name: 'Ed25519' }, key, unb64(sig.sig), bytes(canonical({ kind: doc.kind, id: doc.id, manifest })));
 }
-/** The verified parts of a published round file, or null when anything present fails to verify. */
-async function verifyRound(r) {
+/** The round this page shows: "round-<n>" from the round section's data-round, else round-1. */
+const pageRoundId = () => { const n = document.querySelector('[data-round]')?.dataset?.round; return /^[1-9]\d{0,3}$/.test(String(n ?? '')) ? `round-${n}` : 'round-1'; };
+// The newest signed scoreboard this browser has verified for the round (seq and manifest), so an older signed update or a
+// file without the scoreboard is never shown as the current standings. Storage may be blocked: then nothing is remembered.
+const seenKey = (id) => `leeway-break-leeway-${id}-scoreboard`;
+function seenBoard(id) {
+  try { const v = JSON.parse(globalThis.localStorage?.getItem(seenKey(id)) ?? 'null'); return v && Number.isSafeInteger(v.seq) && typeof v.manifest === 'string' ? v : null; } catch { return null; }
+}
+function rememberBoard(id, b) { try { globalThis.localStorage?.setItem(seenKey(id), JSON.stringify({ seq: b.seq, manifest: b.manifest })); } catch { /* storage blocked */ } }
+/**
+ * The verified parts of a published round file; null when anything present fails to verify or belongs to another round;
+ * 'stale' when the file is older than the newest scoreboard this browser already verified (an older seq, or none at all).
+ */
+export async function verifyRound(r) {
   const pin = document.querySelector('meta[name="leeway-owner-key"]')?.content?.trim();
   if (!pin || !globalThis.crypto?.subtle) return null;
   const key = await crypto.subtle.importKey('spki', unb64(pin), { name: 'Ed25519' }, false, ['verify']);
   const s = r.sigs || {};
-  if (!(await verifyDoc(r.program, s.program, key, pin)) || r.program.kind !== 'security-round-program') return null;
+  const id = pageRoundId();
+  if (!(await verifyDoc(r.program, s.program, key, pin)) || r.program.kind !== 'security-round-program' || r.program.id !== id || (r.id !== undefined && r.id !== id)) return null;
   let scoreboard = null, winners = null;
   if (r.scoreboard) {
-    if (!(await verifyDoc(r.scoreboard, s.scoreboard, key, pin)) || r.scoreboard.programManifest !== r.program.manifest) return null;
-    scoreboard = r.scoreboard;
+    const b = r.scoreboard;
+    if (!(await verifyDoc(b, s.scoreboard, key, pin)) || b.kind !== 'security-round-scoreboard' || b.id !== id || b.programManifest !== r.program.manifest || !Number.isSafeInteger(b.seq) || b.seq < 1) return null;
+    scoreboard = b;
   }
   if (r.winners) {
     const doc = r.winners.doc;
-    if (!(await verifyDoc(doc, s.winners, key, pin)) || doc.kind !== 'security-round' || !scoreboard || doc.meta?.scoreboardManifest !== scoreboard.manifest) return null;
+    if (!(await verifyDoc(doc, s.winners, key, pin)) || doc.kind !== 'security-round' || doc.id !== id || !scoreboard || scoreboard.final !== true || doc.meta?.scoreboardManifest !== scoreboard.manifest) return null;
     winners = doc;
   }
+  const seen = seenBoard(id);
+  if (seen && (!scoreboard || scoreboard.seq < seen.seq || (scoreboard.seq === seen.seq && scoreboard.manifest !== seen.manifest))) return 'stale';
+  if (scoreboard && (!seen || scoreboard.seq > seen.seq)) rememberBoard(id, scoreboard);
   return { program: r.program, scoreboard, winners };
 }
 const set = (sel, value) => { const el = $(sel); if (el) el.textContent = value; };
@@ -103,6 +122,7 @@ async function renderRound(raw) {
   if (!raw || typeof raw !== 'object' || !raw.program) return;
   let r = null;
   try { r = await verifyRound(raw); } catch { r = null; }
+  if (r === 'stale') { set('[data-round-status]', STALE); return; }
   if (!r) { set('[data-round-status]', UNVERIFIED); return; }
   const p = r.program;
   const status = roundStatus({ program: p, winners: r.winners, scoreboard: r.scoreboard });
