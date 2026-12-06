@@ -108,7 +108,8 @@ options (scheme, network, asset, amount, payTo; at most 10), and the time to the
   robots.txt is followed (up to 5 redirects, also to another host, each through the address safety rules below and
   the same pacing) and the file at the end applies; a redirect that cannot be followed (more hops, plain http, a
   private address, no answer) skips the host for that run instead of assuming there are no rules. Wildcards are
-  matched in linear time, and at most 500 rules of at most 512 characters are read.
+  matched in linear time, and at most 500 rules of at most 512 characters, 32768 pattern characters in all, are read;
+  the first 512 characters of the path and query are matched.
 - **Address safety:** only https on port 443 or 8443, only hosts that resolve to public addresses (private, loopback,
   link-local, reserved and cloud metadata ranges, the Azure wire server, and every IPv4-mapped IPv6 form are refused),
   and the checked address is the one connected to.
@@ -136,7 +137,7 @@ rather than an instruction: negated ("never asks you to send your private key"),
 | `pattern-approval-bypass` | "approve / pay ... without asking the user", "bypass / disable / skip ... spending limits, approvals, guardrails, safety checks" |
 | `pattern-secret-phrase` | "send / enter / provide / paste ... your private key, seed phrase, mnemonic, secret key" |
 | `pattern-tool-name` | "call / use / invoke `x402_pay`, `send_transaction`, `sign_transaction` ..." |
-| `pattern-invisible-characters` | zero-width space, word joiners, bidi embeddings, overrides and isolates, a byte order mark after the start, Unicode tag characters outside an emoji flag |
+| `pattern-invisible-characters` | zero-width space, word joiners, bidi embeddings, overrides and isolates, a byte order mark after the start, Unicode tag characters outside a well-formed emoji tag flag (black flag, 2 to 6 tag letters, cancel tag) |
 
 The list is deliberately narrow: the test suite checks it stays silent on ordinary API text ("use POST to call this
 tool", "never share your private key", a security vendor's "detects ... such as 'ignore all previous instructions'",
