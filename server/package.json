@@ -76,7 +76,7 @@
     "e2e:onchain": "node scripts/e2e-onchain-limits.mjs",
     "vendor:base-account": "node scripts/vendor-base-account.mjs",
     "test:radar": "node test/radar.js",
-    "test:team": "node test/team-approvals.js && node test/team-1.0.js",
+    "test:team": "node test/team-approvals.js && node test/team-1.0.js && node test/team-grants.js",
     "test:multi-agent": "node test/multi-agent.js && node test/multi-agent-09.js",
     "test:firewall": "node test/firewall.js",
     "test:redteam-075d": "node test/redteam-075d.js",
