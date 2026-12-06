@@ -311,7 +311,7 @@ async function run(argv, io) {
   if (!VERSION_RE.test(version)) throw new Error(`not a version: ${pos[0]}`);
   const wait = Number(o.wait);
   if (!Number.isFinite(wait) || wait < 0 || wait > 120) throw new Error('--wait takes minutes between 0 and 120');
-  const stateFile = io.stateFile || DEFAULT_STATE;
+  const stateFile = io.stateFile || env.LEEWAY_ANNOUNCE_STATE || DEFAULT_STATE;
 
   const p = buildPost({ root, version, image: o.image || null, burns: o.burns });
   const already = isAnnounced(readState(stateFile), version);

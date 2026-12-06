@@ -79,3 +79,6 @@ jobs:
           npm test
           npm run test:contest
           npm run test:bounties
+      - name: "Telegram release announcer tests (offline: fake npm registry and Bot API)"
+        working-directory: community
+        run: npm run test:announce
