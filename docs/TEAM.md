@@ -152,12 +152,51 @@ exits 2; with the wrong key it fails (exit 1); with your owner's public key (`le
 band) it reports OK (exit 0). `team log` on the server always checks against the server's own owner key. A roster started
 without an owner key has no such anchor, and the log says so.
 
+## 7. Grants and sessions for a distributed team (preview, off by default)
+
+_Unreleased preview. Design and threat model: [design/team-grants.md](design/team-grants.md)._ Without it, a team grant
+or budget session is created on one machine with every approver's key present (`grant … --as alice,bob`). With
+`LEEWAY_TEAM_GRANTS=preview` in the server's environment (environment only: a config file cannot turn it on), the
+approvers vote on it from their own machines, like on an approval:
+
+```bash
+# alice proposes (on her machine; her key signs her approval there)
+leeway-mcp grant propose 0xabc… 40 4 --agent ops --as alice --server https://leeway.example.com
+leeway-mcp session propose --budget 5 --per-payment 0.5 --merchant api.example.com --hours 4 --agent ops --as alice
+#   -> "G3F2A9C41D07B6E58 pending: grant: up to $40 to 0xabc… for agent ops, from … to … UTC · quorum 1/2 approved (alice)"
+leeway-mcp grant proposals --as bob                       # pending proposals on the saved server
+leeway-mcp grant approve G3F2A9C41D07B6E58 --as bob       # shows the terms, signs, posts: created when the quorum is met
+leeway-mcp grant revoke G3F2A9C41D07B6E58 --as carol      # any ONE approver revokes a grant or ends a session
+```
+
+- **What is fixed and signed.** The proposal fixes the whole record at once (id, start, expiry, amount, counterparty or
+  merchants, caps, agent), checked like `grant` / `session start`. Each vote is the team-approvals vote over the grant's
+  payload hash and expiry: exactly the vote `grant --as` casts. The voting CLI recomputes that hash from the terms it
+  shows and refuses to sign a different one, or a window that does not fit its own clock. The grant's time starts at
+  the proposal: voting time comes out of it.
+- **Quorum.** `kind:grant` / `kind:session`, `over:` (the amount) and `agent:` rules, recorded in the ledger when the
+  proposal is made (`team_grant_proposed`) and raised, never lowered, by later rules. Key-signed votes only; one deny
+  ends the proposal (deny veto). A proposal expires after 24 hours (`--ttl <minutes>`) and never outlives its window.
+  A roster change before the quorum is met makes it stale (denied): votes never carry over to another roster.
+- **Creation and revocation in the ledger.** Every vote (`approval_vote`) before `grant_created` / `session_started`;
+  a revocation is a signed deny with its own time, then `grant_revoked` or `session_ended`, so restoring `grants.json`
+  does not bring a revoked grant back. Refused votes are logged (`vote_refused`) and `team log verify` checks every
+  grant vote and revocation offline.
+- **The same grant as any other.** It never overrides a deny, never covers tokenized-stock buys or token allowances,
+  never waives a velocity limit or unknown reputation; spends under it use the signing tools' idempotency keys as
+  before. No MCP tool proposes, votes or revokes: the tool list is unchanged with the preview on or off.
+- **Routes** (signed per request like every `/team` route): `GET /team/grants`, `GET /team/grants/<id>`,
+  `POST /team/grants`, `POST /team/grants/<id>/vote`, `POST /team/grants/<id>/revoke`. With the preview off they answer
+  404 like any unknown team route.
+- **Preview limits.** No notification is sent for a proposal (approvers list them with `grant proposals`), no
+  Telegram button (key-signed votes only, by design); at most 5 proposals an hour per approver and 10 pending.
+
 ## What this does not cover
 
-- **Grants and budget sessions for a distributed team.** They are created from the CLI with every approver's key
-  present (`grant … --as alice,bob`): there is no remote co-signing flow for them yet, and no Telegram button in team
-  mode. Create them where the approvers can sign together, or use intent mandates (which collect votes like approvals,
-  remotely too). This part stays a preview.
+- **Grants and budget sessions for a distributed team, outside the preview.** Without `LEEWAY_TEAM_GRANTS=preview`
+  they are created from the CLI with every approver's key present (`grant … --as alice,bob`), with no Telegram button in
+  team mode. Create them where the approvers can sign together, use intent mandates (which collect votes like
+  approvals, remotely too), or turn on the preview (section 7).
 - **Per-approver links.** Slack, Discord and email links can only deny in team mode: a link carries no approver key, and
   an approver's key is on the approver's machine, not on the decision server. Approve from the CLI or Telegram.
 - **The usual boundaries.** The server's OS user is the security boundary (THREAT_MODEL L2): whoever can write the

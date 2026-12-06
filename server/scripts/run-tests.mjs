@@ -83,6 +83,7 @@ export const STEPS = [
   "node test/adapters.js",
   "node test/python-examples.js",
   "node test/team-1.0.js",
+  "node test/team-grants.js",
   "node scripts/verified-vectors.mjs --check",
   "node test/verified-10.js",
   "node test/mpp.js",
