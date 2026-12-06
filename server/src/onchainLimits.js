@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseAbi, encodeFunctionData, encodeAbiParameters, decodeErrorResult, hashTypedData, keccak256, toHex, getAddress, isAddress, parseUnits, formatUnits, recoverTypedDataAddress, isAddressEqual } from 'viem';
+import { isHexBytes } from './hex.js';
 
 export const MODES = ['off', 'spend-permissions'];
 export function onchainLimitsMode(env = process.env) {
@@ -110,7 +111,7 @@ export function buildPermission({ account, spender, token, allowance, period, st
     account: addr(account, 'account'), spender: addr(spender, 'spender'), token: addr(token, 'token'),
     allowance: uint(allowance, U160, 'allowance'), period: Number(uint(period, U48, 'period')),
     start: Number(uint(start, U48, 'start')), end: Number(uint(end, U48, 'end')),
-    salt: uint(salt, U256, 'salt'), extraData: /^0x([0-9a-fA-F]{2})*$/.test(extraData) ? extraData : (() => { throw new Error('extraData must be 0x-hex bytes'); })(),
+    salt: uint(salt, U256, 'salt'), extraData: isHexBytes(extraData) ? extraData : (() => { throw new Error('extraData must be 0x-hex bytes'); })(),
   };
   if (p.allowance === 0n) throw new Error('allowance must be > 0');
   if (p.period === 0) throw new Error('period must be > 0');
@@ -388,7 +389,7 @@ export function checkPermissionConfig(p, { cfg, spender, policy }) {
  * never accepted unverified.
  */
 export async function verifyPermissionSignature({ permission: p, chainId, signature, client = null }) {
-  if (!/^0x([0-9a-fA-F]{2})+$/.test(String(signature || ''))) return { valid: false, reason: 'signature must be 0x-prefixed hex' };
+  if (!isHexBytes(String(signature || ''), { min: 1 })) return { valid: false, reason: 'signature must be 0x-prefixed hex' };
   const td = typedData(p, chainId);
   if (signature.length === 132) {
     try { if (isAddressEqual(await recoverTypedDataAddress({ ...td, signature }), p.account)) return { valid: true, method: 'ecdsa' }; } catch { /* not a plain ECDSA signature */ }

@@ -24,6 +24,7 @@ import { x402IndexFacts } from './x402index.js';
 import { ledgerExportTool } from './ledgerexport.js';
 import { mppOn } from './mpp.js';
 import { withIdempotency, toolScope, withoutKeys, KEY_RE, KEY_RULE } from './idempotency.js';
+import { MAX_HEX_DATA } from './hex.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -47,6 +48,9 @@ const fail = (err) => ({ isError: true, content: [{ type: 'text', text: `Error: 
 const safe = (fn) => async (args) => { try { return ok(await fn(args)); } catch (e) { return fail(e); } };
 
 const Address = z.string().regex(/^0x[a-fA-F0-9]{40}$/, 'must be a 0x-prefixed 20-byte hex address');
+// calldata: a length cap first, then a plain character class and an even length (a regex repeating a byte group
+// overflows the regex stack on megabytes of input); every failure is the same validation message
+const HexData = (message) => z.string().max(MAX_HEX_DATA, { message, abort: true }).regex(/^0x[0-9a-fA-F]*$/, { message, abort: true }).refine((s) => s.length % 2 === 0, { message });
 const Chain = z.enum(data.CHAIN_NAMES).default('ethereum');
 const READ = { readOnlyHint: true, openWorldHint: true };
 
@@ -171,7 +175,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
       chain: Chain,
       from: Address.describe('Sender (the agent wallet)'),
       to: Address.describe('Destination contract or wallet'),
-      data: z.string().regex(/^0x([0-9a-fA-F]{2})*$/, 'must be 0x-prefixed hex calldata').default('0x').describe('Calldata, "0x" for a plain transfer'),
+      data: HexData('must be 0x-prefixed hex calldata').default('0x').describe('Calldata, "0x" for a plain transfer'),
       value: z.string().regex(/^\d+(\.\d+)?$/, 'must be a decimal number').default('0').describe('Native token value in whole units, e.g. "0.01" ETH'),
       fund_sender: z.boolean().default(false).describe('Give the sender hypothetical native balance for the simulation (what-if mode)'),
     },
@@ -530,7 +534,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
       chain: ExecChain,
       to: Address.describe('Recipient wallet or contract'),
       value: Decimal.default('0').describe('Native token amount in whole units, e.g. "0.001"'),
-      data: z.string().regex(/^0x([0-9a-fA-F]{2})*$/, 'must be 0x-prefixed hex').default('0x').describe('Calldata, "0x" for a plain transfer'),
+      data: HexData('must be 0x-prefixed hex').default('0x').describe('Calldata, "0x" for a plain transfer'),
       approval_id: ApprovalId,
       idempotency_key: IdempotencyKey,
     },

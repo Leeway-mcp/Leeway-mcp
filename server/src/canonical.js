@@ -10,6 +10,7 @@
 //   - canonicalTypedData: EIP-712 data validated against its own types (strict addresses, booleans, integers in range,
 //     sized bytes, no missing or extra fields), checked and hashed with viem, rebuilt as canonical JSON.
 import { isAddress, validateTypedData, hashTypedData } from 'viem';
+import { isHexBytes, MAX_HEX_DATA } from './hex.js';
 
 /** Thrown for a request the firewall refuses; `kind` is 'invalid' (malformed) or 'refused' (never forwarded). */
 export class CanonError extends Error { constructor(message, kind = 'invalid') { super(message); this.kind = kind; } }
@@ -124,7 +125,8 @@ export function quantity(v, what) {
   return BigInt(v);
 }
 const qtyOut = (b) => '0x' + b.toString(16);
-const HEXDATA = /^0x([0-9a-fA-F]{2})*$/;
+// calldata and typed-data bytes: whole bytes, at most MAX_HEX_DATA characters (the request body cap), checked linearly
+const hexData = (v) => isHexBytes(v, { max: MAX_HEX_DATA });
 /** A strict 0x address: 40 hex digits, all lower or all upper case, or a valid EIP-55 checksum. */
 export const strictAddress = (v) => typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v) && isAddress(v, { strict: !/^0x([0-9a-f]{40}|[0-9A-F]{40})$/.test(v) });
 
@@ -173,7 +175,7 @@ export function txObject(raw, what = 'transaction', { allowed = TX_KEYS } = {}) 
   }
   for (const k of ['data', 'input']) {
     if (raw[k] == null) continue;
-    if (typeof raw[k] !== 'string' || !HEXDATA.test(raw[k])) throw invalid(`"${k}" must be 0x-prefixed hex bytes`);
+    if (!hexData(raw[k])) throw invalid(`"${k}" must be 0x-prefixed hex bytes`);
     tx[k] = raw[k].toLowerCase();
   }
   if (tx.data != null && tx.input != null && tx.data !== tx.input) throw refused('"data" and "input" differ: a node could run the one the firewall did not check');
@@ -272,7 +274,7 @@ export function canonicalTypedData(t) {
     if (type === 'bool') { if (typeof v !== 'boolean') throw invalid(`${where} (bool) must be a JSON boolean (true or false)`); return [v, v]; }
     if (type === 'string') { if (typeof v !== 'string') throw invalid(`${where} (string) must be a string`); return [v, v]; }
     if (type.startsWith('bytes')) {
-      if (typeof v !== 'string' || !HEXDATA.test(v)) throw invalid(`${where} (${type}) must be 0x hex bytes`);
+      if (!hexData(v)) throw invalid(`${where} (${type}) must be 0x hex bytes`);
       if (type !== 'bytes' && (v.length - 2) / 2 !== Number(type.slice(5))) throw invalid(`${where} (${type}) must be exactly ${type.slice(5)} bytes`);
       return [v.toLowerCase(), v.toLowerCase()];
     }

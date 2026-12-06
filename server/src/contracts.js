@@ -35,6 +35,7 @@ import { TOKENS, isRevokeCall, accountWalk, rpcFailure } from './onchain.js';
 import { TOKENIZED } from './equities.js';
 import { CHAINS, X402_USDC } from './data.js';
 import { configErrors, parseContractAllowlist, formatAllowEntry } from './config.js';
+import { isHexBytes } from './hex.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
 const ON = ['on', 'true', '1', 'yes'], OFF = ['off', 'false', '0', 'no'];
@@ -76,7 +77,7 @@ const PROBE_TTL_MS = 60_000;
 const probeCache = new Map();
 /** Forgets cached smart-account probe results (tests). */
 export const clearAccountProbeCache = () => probeCache.clear();
-const hexBody = (r) => (typeof r === 'string' && /^0x([0-9a-f]{2})*$/i.test(r) ? r.slice(2).toLowerCase() : '');
+const hexBody = (r) => (isHexBytes(r) ? r.slice(2).toLowerCase() : '');
 const wordN = (h, i) => { const w = h.slice(i * 64, i * 64 + 64); return w.length === 64 ? BigInt('0x' + w) : -1n; };
 const isAddrWord = (w) => /^0{24}[0-9a-f]{40}$/.test(w) && /[1-9a-f]/.test(w);
 // what a smart account answers (an EOA answers "0x", a token or protocol contract reverts). Selectors: keccak-256.
