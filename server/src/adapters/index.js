@@ -41,8 +41,9 @@ export const UNKNOWN_PREFIX = 'unknown\n';
 
 /**
  * The Leeway idempotency key of one framework tool call: the tool, its canonical arguments and the framework's tool
- * call id, hashed. Leeway (1.0.1+) records a signing call's outcome under it for 24 hours, so the same tool call asked
- * again (after a timeout, or by a restarted process) gets that outcome and never a second spend. Fits Leeway's key
+ * call id, hashed. Leeway (1.0.1+) records a signing call's outcome under it (at least 24 hours after it finished,
+ * 7 days with a transaction hash, open while parked), so the same tool call asked again (after a timeout, or by a
+ * restarted process) gets that outcome and never a second spend; a new tool call is a new spend. Fits Leeway's key
  * rule (letters, digits, "-"; 44 characters).
  */
 export function idempotencyKeyFor(tool, canonicalArgs, callId) {

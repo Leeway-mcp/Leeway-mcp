@@ -156,7 +156,7 @@ Runnable examples for the **Vercel AI SDK**, **OpenAI Agents SDK** (JS and Pytho
 
 - a spend Leeway parks for the owner becomes the framework's own approval flow: an AI SDK tool approval request, an Agents SDK interruption, a LangChain human-in-the-loop interrupt. Approving in the app never approves the spend: the adapter retries it only after the owner approved it in Leeway;
 - a wallet the agent already has (a viem account, Coinbase AgentKit's `ViemWalletProvider`) sends through the [Leeway Firewall](docs/FIREWALL.md);
-- fail closed: no Leeway, no spend. Every signing call carries an idempotency key derived from the framework's tool call id (1.0.1): the same tool call asked again gets Leeway's recorded outcome instead of a second spend (records last 24 hours, 7 days with a transaction hash); a new tool call is a new spend.
+- fail closed: no Leeway, no spend. Every signing call carries an idempotency key derived from the framework's tool call id (1.0.1): the same tool call asked again gets Leeway's recorded outcome instead of a second spend (records last at least 24 hours, 7 days with a transaction hash, and stay open while the call is parked for approval); a new tool call is a new spend.
 
 ```js
 import * as ai from 'ai';
