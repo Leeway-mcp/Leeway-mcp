@@ -16,6 +16,12 @@
 //   GET  /team/intents | /team/intents/<id>, POST /team/intents/<id>/vote   intent mandates
 //   POST /team/roster                    {change: {op: add|remove|quorum, ...}, ttlMin?}: proposes a roster change (a
 //                                        request of kind roster the approvers then vote on)
+// With LEEWAY_TEAM_GRANTS=preview only (distributed-team grants, teamgrants.js; otherwise these answer like any unknown route):
+//   GET  /team/grants                    pending grant / session proposals, each with its record and ref
+//   GET  /team/grants/<id>               a proposal and / or the stored grant or session (with the ref a revocation binds)
+//   POST /team/grants                    {subject: grant|session, terms, ttlMin?}: proposes one (the proposer votes next)
+//   POST /team/grants/<id>/vote          {approver, decision, sig}
+//   POST /team/grants/<id>/revoke        {approver, sig, at}: one approver revokes a grant or ends a session
 //
 // Client side (`leeway-mcp approve <id> --as alice --server https://leeway.example.com`, `team join --server`): the
 // server URL must be https, or http on a loopback address (the request text travels in the clear otherwise, and the vote
@@ -27,6 +33,7 @@ import { canonical } from './teamlog.js';
 import { listApprovals, getApproval, voteRef, decide, createApproval, pendingRosterChanges, APPROVAL_ID_RE } from './approvals.js';
 import { listIntents, getIntent, intentVoteRef, decideIntent } from './intents.js';
 import { notifyApproval } from './notify.js';
+import { teamGrantsEnabled, listTeamGrantProposals, teamGrantInfo, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, signTeamGrantVote, signTeamGrantRevocation, termsProblem, TEAM_GRANT_ID_RE } from './teamgrants.js';
 
 const AUTH_SKEW_MS = 2 * 60_000;
 const authPayload = ({ approver, method, path, ts }) => ({ t: 'leeway-team-auth', v: 1, approver: String(approver), method: String(method).toUpperCase(), path: String(path), ts: Number(ts) });
@@ -86,6 +93,29 @@ export async function handleTeamHttp(req, res, url, { send, body }) {
       if (req.method !== 'POST') return send(res, 405, { error: 'POST a vote' }), true;
       const v = await readVote(req, body, me);
       return send(res, 200, decideIntent(i.id, v.decision, `http:${me.id}`, { approver: me.id, vote: { approver: me.id, decision: v.decision, via: 'key', sig: v.sig } })), true;
+    }
+    // distributed-team grants (preview): only with LEEWAY_TEAM_GRANTS=preview; off, these paths fall through to 404 as before
+    if (teamGrantsEnabled() && (path === '/team/grants' || path.startsWith('/team/grants/'))) {
+      if (req.method === 'GET' && path === '/team/grants') return send(res, 200, { approver: me.id, pending: listTeamGrantProposals({ pendingOnly: true }) }), true;
+      if (req.method === 'POST' && path === '/team/grants') {
+        const b = await body(req);
+        if (!b || typeof b !== 'object' || !b.terms || typeof b.terms !== 'object') throw new Error('a proposal is {subject: grant|session, terms: {...}, ttlMin?}');
+        return send(res, 200, proposeTeamGrant(String(b.subject), b.terms, { proposer: me.id, by: `http:${me.id}`, ttlMin: b.ttlMin ?? null })), true;
+      }
+      const g = /^\/team\/grants\/([GS][0-9A-Fa-f]{16})(\/vote|\/revoke)?$/.exec(path);
+      if (g) {
+        const id = g[1].toUpperCase();
+        if (!g[2]) { const info = req.method === 'GET' ? teamGrantInfo(id) : null; return send(res, info ? 200 : req.method === 'GET' ? 404 : 405, info ?? { error: req.method === 'GET' ? `no grant, session or proposal ${id}` : 'GET it, or POST /vote or /revoke' }), true; }
+        if (req.method !== 'POST') return send(res, 405, { error: 'POST it' }), true;
+        if (g[2] === '/vote') {
+          const v = await readVote(req, body, me);
+          return send(res, 200, voteTeamGrant(id, v.decision, { approver: me.id, vote: { approver: me.id, decision: v.decision, via: 'key', sig: v.sig }, by: `http:${me.id}` })), true;
+        }
+        const b = await body(req);
+        if (!b || typeof b !== 'object' || b.approver !== me.id) throw new Error(`a revocation is {approver, sig, at}, signed by the approver who signs the request (${me.id})`);
+        if (typeof b.sig !== 'string' || !VOTE_SIG.test(b.sig) || typeof b.at !== 'string') throw new Error('sig must be the approver\'s Ed25519 signature (base64) and at the time it was signed');
+        return send(res, 200, revokeTeamGrant(id, { approver: me.id, vote: { approver: me.id, sig: b.sig, at: b.at }, by: `http:${me.id}` })), true;
+      }
     }
     if (req.method === 'POST' && path === '/team/roster') {
       const b = await body(req);
@@ -186,3 +216,37 @@ export async function remoteVote(server, signer, kind, id, decision, { show = ()
 /** Proposes a roster change on the team server. */
 export const remotePropose = (server, signer, change, ttlMin = null) => call(server, signer, 'POST', '/team/roster', { change, ...(ttlMin && { ttlMin }) });
 export { APPROVER_ID_RE };
+
+/* ---------------- client: distributed-team grants (preview) ---------------- */
+// Every vote and revocation is signed here, over a hash recomputed from the terms the server shows (teamgrants.js
+// refProblem): the server cannot show one grant and collect a signature for another.
+const grantPath = (id) => `/team/grants/${encodeURIComponent(id)}`;
+export const remoteGrantInfo = (server, signer, id) => call(server, signer, 'GET', grantPath(id));
+export const remoteGrantProposals = (server, signer) => call(server, signer, 'GET', '/team/grants');
+/** Votes on a proposal: fetches it, `show(proposal)` runs before signing (the CLI prints the terms), checks, signs, posts. */
+export async function remoteGrantVote(server, signer, id, decision, { show = () => {}, now = Date.now } = {}) {
+  if (!TEAM_GRANT_ID_RE.test(String(id))) throw new Error(`not a grant or session id: ${id}`);
+  const info = await remoteGrantInfo(server, signer, id);
+  const p = info?.proposal;
+  if (!p) throw new Error(`${id} has no proposal on ${server}`);
+  if (p.status !== 'pending') throw new Error(`proposal ${id} is already ${p.status}`);
+  await show(p);
+  const v = signTeamGrantVote(signer.key, signer.id, p.subject, String(id), p.record, p.ref, decision, now());
+  return call(server, signer, 'POST', `${grantPath(id)}/vote`, { approver: signer.id, decision, sig: v.sig });
+}
+/** Proposes on the server, checks the stored record is what was asked, then casts the proposer's approval. */
+export async function remoteGrantPropose(server, signer, subject, terms, { ttlMin = null, now = Date.now } = {}) {
+  const p = await call(server, signer, 'POST', '/team/grants', { subject, terms, ...(ttlMin && { ttlMin }) });
+  const why = termsProblem(subject, terms, p?.record ?? {}, now());
+  if (why) throw new Error(`${why}: not voting on proposal ${p?.id}`);
+  const v = signTeamGrantVote(signer.key, signer.id, subject, p.id, p.record, p.ref, 'approve', now());
+  return call(server, signer, 'POST', `${grantPath(p.id)}/vote`, { approver: signer.id, decision: 'approve', sig: v.sig });
+}
+/** Revokes a stored grant or ends a session alone: a signed deny bound to its payload hash and this moment. */
+export async function remoteGrantRevoke(server, signer, id, { show = () => {}, now = Date.now } = {}) {
+  const info = await remoteGrantInfo(server, signer, id);
+  if (!info?.stored) throw new Error(`${id} is not a stored grant or session on ${server}`);
+  await show(info);
+  const r = signTeamGrantRevocation(signer.key, signer.id, info.subject, String(id).toUpperCase(), info.stored.record, info.stored.ref, now());
+  return call(server, signer, 'POST', `${grantPath(id)}/revoke`, r);
+}
