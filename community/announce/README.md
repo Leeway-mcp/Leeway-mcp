@@ -1,0 +1,79 @@
+# Telegram release announcer
+
+Posts the release announcement for a `leeway-mcp` version to the Telegram channel [@leewaymcp](https://t.me/leewaymcp).
+The post is built from the repository itself, so nothing is typed by hand:
+
+- the title from the CHANGELOG heading of that version (`### 1.0.1 · Idempotency, Guard 0.4, Zodiac Roles (preview) (2026-12-06)`)
+- 3-5 short bullets from the bold lead-ins of that version's `#### Added`, `#### Changed` and `#### Fixed` (first sentences only when there are not enough)
+- the install line `npx -y leeway-mcp@latest`
+- a link to `docs/releases/v<version>.md` on GitHub (when that file exists) and to leeway.icu
+- with `--burns`, the burn line from `site/token/burns.json`: whole tokens, percent of the on-chain total supply rounded half-up to 0.01%, number of burns (the same figures as `community/burns/snapshot.mjs`)
+
+Telegram HTML formatting, every value from the repository HTML-escaped. With an image the post is a photo with a
+caption (1024 characters at most); without one it is a text message (4096 at most). If the post is too long, bullets
+are dropped from the end; it is never cut mid-text.
+
+Safety rules built in:
+
+- **Dry run by default.** Without `--send` it prints the exact post and sends nothing.
+- **npm first.** `--send` refuses unless `latest` on registry.npmjs.org is that version. An unpublished version is never announced.
+- **No double posts.** `--send` refuses a version listed in `announced.json` and records the version there after posting. The GitHub workflow also leaves a marker so a re-run posts nothing.
+- **Token from the environment only**: `TELEGRAM_BOT_TOKEN`, or `BT`. It is never written to a file and never printed, not even in error messages.
+
+## One-time owner setup
+
+1. **Bot in the channel.** In Telegram, open the channel @leewaymcp > Administrators > Add administrator, pick the bot, and leave it only **Post messages** (nothing else is needed).
+2. **Repository secret.** On GitHub: Leeway-mcp/Leeway-mcp > Settings > Secrets and variables > Actions > New repository secret. Name `TELEGRAM_BOT_TOKEN`, value the bot token from @BotFather. Optional: a secret `TELEGRAM_CHAT` to post somewhere other than `@leewaymcp` (a `@channel` name or a numeric chat id).
+
+Without the secret the workflow prints a notice ("TELEGRAM_BOT_TOKEN is not set") and succeeds, so nothing fails.
+
+## Release flow (automatic)
+
+1. `npm publish` from `server/` as usual.
+2. Push the tag: `git tag v1.0.2 && git push origin v1.0.2`.
+3. `.github/workflows/announce.yml` starts on the tag, waits up to 30 minutes for npm `latest` to show the version, and posts. Pre-release versions (`1.1.0-rc.1`) are skipped.
+
+To add a picture, commit `docs/releases/v<version>.png` (or `.jpg`) before pushing the tag: the workflow attaches it and the text becomes the caption.
+
+To post again by hand from GitHub: Actions > Announce release on Telegram > Run workflow, type the version (it must be npm `latest`), and tick "Add the burn line" if wanted. A version an earlier run already posted is skipped (the run's artifact `telegram-announced-v<version>`, kept 90 days); to post it once more on purpose, delete that artifact first.
+
+## Running it by hand
+
+From the repository root (Node 18 or newer, no install needed):
+
+```bash
+# dry run: prints the exact post, checks npm, sends nothing
+node community/announce/announce.mjs 1.0.1
+node community/announce/announce.mjs 1.0.1 --burns --image path/to/card.png
+
+# post it (PowerShell: $env:TELEGRAM_BOT_TOKEN="<token>"; bash: export TELEGRAM_BOT_TOKEN=...)
+node community/announce/announce.mjs 1.0.1 --send
+```
+
+After a manual `--send`, commit the updated `community/announce/announced.json` so neither a later manual run nor the
+workflow (which also reads this file) posts the same version again.
+
+Options: `--image <file>` (.png, .jpg or .webp, 10 MB at most), `--burns`, `--chat @channel` (else env `TELEGRAM_CHAT`,
+else `@leewaymcp`), `--wait <minutes>` (with `--send`: keep checking npm up to that long), `--no-record` (do not write
+`announced.json`). Exit codes: 0 done, 1 error, 2 npm `latest` is not that version, 3 already announced.
+
+### Any other post
+
+`post` replaces the old ad-hoc helper: any image and caption file, the same token rules, a dry run by default.
+
+```bash
+node community/announce/announce.mjs post card.png caption.txt          # dry run
+node community/announce/announce.mjs post card.png caption.txt --send   # photo with caption (1024 max)
+node community/announce/announce.mjs post - caption.txt --send          # text only (4096 max)
+```
+
+The caption is sent as plain text; add `--html` if it uses Telegram HTML tags (`<b>`, `<a href>`, `<code>`).
+
+## Wording rules for anything posted
+
+Never "independent". No prices or values in any currency. No yield, earn or APY wording. The burn line is a plain
+on-chain fact.
+
+## Tests
+
+`npm run test:announce` in `community/` (offline: a fake npm registry and a fake Telegram Bot API). It also runs in CI.
