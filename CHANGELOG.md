@@ -2,6 +2,11 @@
 
 ## Server
 
+### Unreleased
+
+#### Added
+- **Break Leeway Round 1 (design and tooling, not announced).** A one-time, time-boxed bug bounty round against the 1.0 package, Leeway Firewall and Leeway Crew Pass once live: `docs/design/break-leeway-round.md` (scope, four tiers with placeholder amounts, rules, triage SLA, anti-sybil and anti-self-report rules, what stays private). `community/bounty/`: the round manifest (shared payout schema, kind `security-round`, one file per round, hash-chained to the previous round), its builder, static checks, owner-key signature (`round.mjs sign`, passphrase on a terminal only; sidecar `.sig`), `round.mjs verify` for anyone (exit 2 without a pinned owner key), the site listing, and `rewards/pay.mjs` support (amounts re-derived from `program.json`, payout wallet must be the treasury, `--send` needs `--owner-pubkey` and a valid `.sig`). The page gets a Round 1 section that says "announced at launch"; `check-site-claims` now fails on any date on the page that is not in a committed `community/bounty/rounds/round-N.json`, and on "live / open / paid" wording before one exists. No amount, date or wallet is set.
+
 ### 1.0.0 · Works everywhere, provable, for teams (2026-12-06)
 Leeway inside the frameworks agents are built with, a ledger you can hand to an auditor, screening on by default, and the team version and Leeway Verified out of preview: framework adapters, ledger export, recipient screening (OFAC SDN), approval cards in MCP Apps hosts (preview), x402 Endpoint Facts (MVP), a Claude Code plugin, the Docker image workflow, the Parity Guard demo, and an MPP preview pending a live run. Preview features stay off by default. Release notes: [docs/releases/v1.0.0.md](docs/releases/v1.0.0.md).
 

@@ -1,11 +1,13 @@
 // Site claims for the Break Leeway bug bounty page (server/scripts/break-leeway-claims.mjs, run by
 // check-site-claims.mjs): reward amounts shown must equal community/bounties/program.json, any amount needs a payout
 // wallet, placeholders carry no numbers, no amount appears outside the reward slots, pledges stay "coming at launch"
-// without a mechanism, and the internal red-team count matches CHANGELOG.md. Offline.
+// without a mechanism, the internal red-team count matches CHANGELOG.md, and the Round section states no date (and no
+// "live / open / paid") that is not in a committed, self-consistent community/bounty/rounds/round-N.json. Offline.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkBreakLeeway, checkBreakLeewayFiles, redTeamCount } from '../scripts/break-leeway-claims.mjs';
+import { checkBreakLeeway, checkBreakLeewayFiles, readRounds, redTeamCount } from '../scripts/break-leeway-claims.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let failed = 0;
@@ -64,6 +66,32 @@ check('the payout wallet shown equal to program.json passes', allOk(checkBreakLe
 check('pledges shown as live without a mechanism fail', fails(checkBreakLeeway(html.replace('Coming at launch</span>\n', 'Live now</span>\n').replace(/Coming at launch<\/span>\r?\n/, 'Live now</span>\n'), program, changelog), /pledges/));
 check('a red-team count that differs from the CHANGELOG fails', fails(checkBreakLeeway(html.replace(/(data-redteam-count>)\d+/, '$199'), program, changelog), /red-team/));
 check('redTeamCount counts only bullets under the red-team heading', redTeamCount('x\nFound by an internal red-team review:\n- a\n- b\n\n- c\nFound by an internal red-team review:\n- d\n') === 3);
+
+/* ---------- Round 1: dates and status only from a committed manifest ---------- */
+const WINDOW_RE = /(data-round-window>)[^<]*/;
+const round1 = { id: 'round-1', kind: 'security-round', meta: { round: { id: 'round-1', start: '2027-02-01T00:00:00Z', end: '2027-02-28T00:00:00Z' } } };
+check('no round manifest is committed yet (community/bounty/rounds/)', readRounds(root).length === 0);
+check('the page has a Round section with a window slot that says "announced at launch" and no digits', html.includes('data-round="1"') && /data-round-window>[^<]*announced at launch/i.test(html) && !/\d/.test(html.match(WINDOW_RE)?.[0].replace('data-round-window>', '') ?? '1'));
+check('the page shows no ISO date at all before a manifest is committed', !/\b\d{4}-\d{2}-\d{2}\b/.test(html.replace(/<[^>]*>/g, ' ')));
+check('a date in the window slot without a committed manifest fails', fails(checkBreakLeeway(html.replace(WINDOW_RE, '$12027-02-01 to 2027-02-28'), program, changelog), /round-1 has no committed manifest/));
+check('a window that drops "announced at launch" fails', fails(checkBreakLeeway(html.replace(WINDOW_RE, '$1Soon'), program, changelog), /round-1 window says dates are announced at launch/));
+check('a stray date anywhere on the page fails (not in a committed manifest)', fails(checkBreakLeeway(html.replace('</main>', '<p>Round 1 opens 2027-02-01</p></main>'), program, changelog), /every date on the page/));
+check('with a committed manifest, the window must show exactly its start and end', allOk(checkBreakLeeway(html.replace(WINDOW_RE, '$12027-02-01 to 2027-02-28'), program, changelog, [round1]))
+  && fails(checkBreakLeeway(html.replace(WINDOW_RE, '$12027-02-01 to 2027-03-15'), program, changelog, [round1]), /window shows exactly/)
+  && fails(checkBreakLeeway(html.replace(WINDOW_RE, '$12027-02-01 to 2027-02-28, 3 weeks'), program, changelog, [round1]), /window shows exactly/)
+  && fails(checkBreakLeeway(html, program, changelog, [round1]), /window shows exactly/));
+check('a committed manifest for round 2 does not license dates for round 1', fails(checkBreakLeeway(html.replace(WINDOW_RE, '$12027-02-01 to 2027-02-28'), program, changelog, [{ ...round1, id: 'round-2' }]), /round-1 has no committed manifest/));
+check('"live now" / "paid out" in the round section without a manifest fails', fails(checkBreakLeeway(html.replace('Coming · dates announced at launch', 'Live now'), program, changelog), /not announced as live/)
+  && fails(checkBreakLeeway(html.replace('<h3>The round</h3>', '<h3>The round</h3><p>Rewards were paid out.</p>'), program, changelog), /not announced as live/));
+check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sdata-round="1"/, ''), program, changelog), /round section/));
+check('readRounds ignores a manifest whose id does not match its file name', (() => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-rounds-'));
+  fs.mkdirSync(path.join(dir, 'community', 'bounty', 'rounds'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'community', 'bounty', 'rounds', 'round-1.json'), JSON.stringify({ ...round1, id: 'round-9' }));
+  fs.writeFileSync(path.join(dir, 'community', 'bounty', 'rounds', 'round-2.json'), JSON.stringify({ ...round1, id: 'round-2' }));
+  const r = readRounds(dir); fs.rmSync(dir, { recursive: true, force: true });
+  return r.length === 1 && r[0].id === 'round-2';
+})());
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall break-leeway claim checks passed');
 process.exit(failed ? 1 : 0);

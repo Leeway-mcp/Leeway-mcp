@@ -1,4 +1,5 @@
-// Owner-run payout runner for ANY file in the shared payout schema (kind "rewards", "contest", "quests" or "bounty").
+// Owner-run payout runner for ANY file in the shared payout schema (kind "rewards", "contest", "quests", "bounty" or
+// "security-round").
 //
 //   node rewards/pay.mjs out/epoch-1/rewards.json                        dry run (default): checks + estimates, sends nothing
 //   node rewards/pay.mjs <file> --send --key-file ~/.leeway/treasury.key --expect-manifest <64hex> [--max-recipients N] [--max-total T]
@@ -28,6 +29,10 @@
 //   * kind "bounty": the dry run and the confirmation list every recipient (bounty, issue, address, GitHub login + id);
 //     bounties.json and awards.json must have no uncommitted changes, so the expected manifest can be rebuilt from git;
 //     earlier (replaced) winners must not have received the bounty amount since the first award.
+//   * kind "security-round" (a Break Leeway round, community/bounty/): every award's amount is re-derived from the tier
+//     in community/bounties/program.json (never the file's), program.json must be launched with payoutWallet equal to
+//     the treasury, recipients must not be excluded or maintainers, and --send needs --owner-pubkey and a valid
+//     <file>.sig (the owner key's signature over the manifest). Scan from meta.awardedBlock.
 // - Each tx is signed locally, its hash + nonce journaled BEFORE broadcast. A pending tx is looked up by
 //   hash on restart; if it vanished it is re-sent with the SAME nonce, so at most one can be mined.
 // - The key comes from --key-file, a hidden prompt (--key-prompt) or env LEEWAY_TREASURY_KEY. It is
@@ -47,6 +52,8 @@ import {
   HERE, TRANSFER_TOPIC, manifestOf, validatePayout, parseArgs, isMain, lc, fmtUnits, isAddr, loadConfig,
   findEpoch, toUnits, rejectList, acquireLock,
 } from './lib.mjs';
+import { checkRound, loadRoundConfig, readSig, verifyRoundSignature } from '../bounty/lib.mjs';
+import { loadProgram } from '../bounties/security.mjs';
 import { spawnSync } from 'node:child_process';
 
 /** The only token this runner will ever move. Never read from the input file. */
@@ -142,7 +149,7 @@ export function journalState(entries) {
  * Checks that need no network. Returns a list of errors (empty = ok).
  * Uses EXPECTED + config only; the file's own token/chainId/decimals are what is being checked.
  */
-export function staticChecks(doc, config, { send = false, expectManifest, maxTotal, expected = EXPECTED, questsConfig, bountyContext } = {}) {
+export function staticChecks(doc, config, { send = false, expectManifest, maxTotal, expected = EXPECTED, questsConfig, bountyContext, roundContext, ownerPubkey = null } = {}) {
   const errs = [];
   if (lc(doc.token) !== expected.token) errs.push(`token ${doc.token} is not $LEEWAY ${expected.token}`);
   if (doc.chainId !== expected.chainId) errs.push(`chainId ${doc.chainId} is not ${expected.chainId}`);
@@ -197,6 +204,17 @@ export function staticChecks(doc, config, { send = false, expectManifest, maxTot
       const ctx = bountyContext === undefined ? loadBountyContext() : bountyContext;
       errs.push(...checkBountyPayout(doc, ctx || {}));
     } catch (e) { errs.push(e.message); }
+  } else if (doc.kind === 'security-round') {
+    // A Break Leeway round (community/bounty/lib.mjs): amounts from program.json tiers, the payout wallet is the treasury,
+    // and a --send needs the owner's signature over the manifest for the pinned owner key.
+    try {
+      const ctx = roundContext === undefined ? loadRoundContext() : roundContext;
+      errs.push(...checkRound(doc, { prog: ctx.prog, cfg: ctx.cfg, treasury: isAddr(config.treasury) ? lc(config.treasury) : null }));
+      if (send) {
+        if (!ownerPubkey) errs.push('--send on a security-round needs --owner-pubkey <base64 SPKI> (the owner key that signed the manifest)');
+        else { const v = verifyRoundSignature(doc, ctx.sig ?? null, ownerPubkey); if (!v.ok) errs.push(`owner signature: ${v.why}`); }
+      }
+    } catch (e) { errs.push(e.message); }
   }
   if (maxTotal !== undefined && maxTotal !== null) {
     const cap = toUnits(maxTotal, expected.decimals);
@@ -212,7 +230,13 @@ export function staticChecks(doc, config, { send = false, expectManifest, maxTot
 /** Block from which treasury transfers for this payout are scanned. */
 export const payoutStartBlock = (doc) => (doc.kind === 'rewards' ? doc.meta?.epoch?.endBlock
   : doc.kind === 'quests' ? doc.meta?.seasonEndBlock
-    : doc.kind === 'bounty' ? doc.meta?.awardedBlock : doc.meta?.drawBlock ?? doc.meta?.endBlock);
+    : doc.kind === 'bounty' || doc.kind === 'security-round' ? doc.meta?.awardedBlock : doc.meta?.drawBlock ?? doc.meta?.endBlock);
+
+/** Break Leeway round context: program.json (amounts), bounty/config.json (maintainers) and the manifest's .sig file. */
+export function loadRoundContext({ file, programFile, configFile } = {}) {
+  const cfg = loadRoundConfig(configFile);
+  return { cfg, prog: loadProgram(programFile || cfg.programFile), sig: file ? readSig(file) : null };
+}
 
 /** Live chain adapter built on viem. `account` is optional (dry run without a key). */
 export function viemChain({ rpc, chainId, account = null }) {
@@ -310,7 +334,7 @@ export async function runPay(opts) {
 async function runPayUnlocked({
   file, send = false, maxRecipients = Infinity, chain, config = loadConfig(), confirm = askLine, log = console.log,
   now = () => new Date().toISOString(), gasBufferPct = 20n, expectManifest, maxTotal, retryFailed = [], sinceBlock,
-  journalDir = DEFAULT_JOURNAL_DIR, expected = EXPECTED, questsConfig, bountyContext, acceptChainMatch = [], gitCheck = gitClean,
+  journalDir = DEFAULT_JOURNAL_DIR, expected = EXPECTED, questsConfig, bountyContext, roundContext, ownerPubkey = null, acceptChainMatch = [], gitCheck = gitClean,
 }) {
   const lines = []; const say = (s) => { lines.push(s); log(s); };
   const mode = send ? 'send' : 'dry-run';
@@ -325,9 +349,10 @@ async function runPayUnlocked({
   say(`${manifestOk ? '✓' : '✕'} manifest ${manifestOk ? 'verified' : 'MISMATCH'}: ${doc.manifest}`);
   if (!manifestOk) return result(false);
   say(`  kind ${doc.kind}, id ${doc.id}, recipients ${doc.recipients.length}, total ${fmtUnits(BigInt(doc.total), DEC)} LEEWAY (${doc.total} wei)`);
-  let bctx = null;
+  let bctx = null, rctx = roundContext;
   if (doc.kind === 'bounty') { try { bctx = bountyContext === undefined ? loadBountyContext() : bountyContext; } catch (e) { return fail(e.message); } }
-  const errs = staticChecks(doc, config, { send, expectManifest, maxTotal, expected, questsConfig, bountyContext: bctx ?? bountyContext });
+  if (doc.kind === 'security-round' && rctx === undefined) { try { rctx = loadRoundContext({ file }); } catch (e) { return fail(e.message); } }
+  const errs = staticChecks(doc, config, { send, expectManifest, maxTotal, expected, questsConfig, bountyContext: bctx ?? bountyContext, roundContext: rctx, ownerPubkey });
   if (errs.length) { for (const e of errs) say(`✕ ${e}`); return result(false); }
   say(`✓ token, chainId, decimals, recipients and total match $LEEWAY and config${send ? '; manifest matches --expect-manifest' : ''}`);
   const recipientLines = [];
@@ -342,6 +367,10 @@ async function runPayUnlocked({
       recipientLines.push(`  → bounty ${r.bounty} (issue #${m.issue}): ${r.address}  ${fmtUnits(BigInt(r.amount), DEC)} LEEWAY  to GitHub ${a.githubLogin ?? '?'} (id ${a.githubId ?? '?'})`);
     }
     for (const l of recipientLines) say(l);
+  }
+  if (doc.kind === 'security-round') {
+    say(`  round ${doc.meta.round.id}: ${doc.meta.round.start} -> ${doc.meta.round.end}${send ? ', owner signature verified' : rctx?.sig ? ', .sig present (verified on --send)' : ', no .sig yet'}`);
+    for (const r of doc.recipients) say(`  -> ${r.handle.padEnd(20)} ${r.address}  ${fmtUnits(BigInt(r.amount), DEC)} LEEWAY  ${r.awards.map((a) => `${a.severity} ${a.advisory}`).join(', ')}`);
   }
 
   const jfile = journalPath(doc, journalDir);
@@ -538,7 +567,7 @@ if (isMain(import.meta.url)) {
   const args = parseArgs(process.argv.slice(2));
   const file = args._[0];
   if (!file) {
-    console.error('usage: node rewards/pay.mjs <payout.json> [--send --expect-manifest <hex> (--key-file f | --key-prompt)] [--max-recipients N] [--max-total TOKENS] [--retry-failed 0x…[,0x…]] [--since-block N] [--config f] [--quests-config f] [--accept-chain-match 0xtx[,0xtx]] [--bounties-config f --bounties-awards f --quests-data dir] [--rpc url]');
+    console.error('usage: node rewards/pay.mjs <payout.json> [--send --expect-manifest <hex> (--key-file f | --key-prompt)] [--max-recipients N] [--max-total TOKENS] [--retry-failed 0x…[,0x…]] [--since-block N] [--config f] [--quests-config f] [--accept-chain-match 0xtx[,0xtx]] [--bounties-config f --bounties-awards f --quests-data dir] [--owner-pubkey <base64 SPKI> (security-round)] [--rpc url]');
     process.exit(2);
   }
   try {
@@ -571,6 +600,7 @@ if (isMain(import.meta.url)) {
         }),
       }),
       retryFailed: typeof args['retry-failed'] === 'string' ? args['retry-failed'].split(',') : [],
+      ownerPubkey: typeof args['owner-pubkey'] === 'string' ? args['owner-pubkey'] : null,
     });
     process.exit(r.ok ? 0 : 1);
   } catch (e) {

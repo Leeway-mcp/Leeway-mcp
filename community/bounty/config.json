@@ -1,0 +1,11 @@
+{
+  "_README": "Break Leeway rounds (docs/design/break-leeway-round.md, community/bounty/README.md). Amounts, the pool and the payout wallet live in community/bounties/program.json, never here. `maintainers` are GitHub handles that can never be paid (anti-self-report); `scope` is the default scope line copied into a round manifest; `disclosureDays` and `sla` are the published targets. Round manifests are committed to rounds/round-<n>.json with their .sig; none exists until the owner announces Round 1.",
+  "program": "break-leeway",
+  "roundsDir": "rounds",
+  "programFile": "../bounties/program.json",
+  "rewardsConfig": "../rewards/config.json",
+  "maintainers": ["Leeway-mcp"],
+  "scope": ["leeway-mcp 1.0.x (server, Firewall proxy, signers preview, Verified, team version, plugin, approval card)", "Leeway Firewall", "Leeway Crew Pass (when live)"],
+  "disclosureDays": 90,
+  "sla": { "acknowledgeHours": 72, "assessDays": 7, "manifestDaysAfterEnd": 14 }
+}

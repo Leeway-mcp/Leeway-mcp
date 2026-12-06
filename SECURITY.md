@@ -56,6 +56,7 @@ Valid reports are eligible for **[Break Leeway](https://leeway.icu/break-leeway.
 - **Rewards.** Paid in $LEEWAY or USDC, as the owner decides per award. Amounts per tier, the pool and the payout wallet are set only in [`community/bounties/program.json`](community/bounties/program.json); until they are set, reward amounts are announced at launch. Payments are sent by the owner from the payout wallet and recorded in [`community/bounties/security-awards.json`](community/bounties/security-awards.json) after an on-chain check ([`security.mjs`](community/bounties/README.md#break-leeway-security-bounties)).
 - **Holder pledges** (holders topping up the reward for a specific target) are coming at launch; no pledge mechanism exists yet, so never send tokens to anyone for a pledge.
 - **Hall of Fame** of credited researchers, matching the CHANGELOG.
+- **Round 1**, a one-time, time-boxed round against the 1.0 package (plus Leeway Firewall and Leeway Crew Pass once live), paid from one owner-signed manifest per round that anyone can verify ([`community/bounty/`](community/bounty/README.md), design in [docs/design/break-leeway-round.md](docs/design/break-leeway-round.md)). Its dates are announced at launch; until the signed manifest is committed, reports are handled exactly as this page describes.
 
 Rewards are payment for security work, not an investment, interest or yield, and $LEEWAY is not required to use Leeway. Rewards are not available where prohibited by law.
 

@@ -55,6 +55,10 @@
 
 /* rules + safe harbor */
 .bl-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+/* round section: the status list inside a panel, then a note */
+.bl-panel .bl-status { margin: 4px 0 14px; }
+.bl-panel .bl-status dd { font-size: 13px; }
+.bl-status dd .bl-a { color: var(--gold-1); }
 
 /* submit */
 .bl-submit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }

@@ -4,7 +4,11 @@
 //   - any amount shown requires program.json to have a valid payoutWallet; a wallet shown must equal it;
 //   - no "<number> $LEEWAY / USDC" anywhere else on the page (no invented numbers outside the reward slots);
 //   - pledges read "coming at launch" while program.json has no pledge mechanism;
-//   - the internal red-team count equals the bullets under "Found by an internal red-team review:" in CHANGELOG.md.
+//   - the internal red-team count equals the bullets under "Found by an internal red-team review:" in CHANGELOG.md;
+//   - rounds (data-round="N"): the window slot (data-round-window) is the placeholder ("… announced at launch", no digits)
+//     unless community/bounty/rounds/round-N.json is committed, and then shows exactly its start and end dates; no date
+//     (YYYY-MM-DD) anywhere on the page that is not the start or end of a committed round; without a committed manifest
+//     the round section never says the round is live, open or paid.
 // Pure functions, no network. Returns [{ name, ok, extra }].
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,7 +43,13 @@ function grab(html, attr, value) {
 /** Program amount for a slot and currency, or null. */
 const programAmount = (program, slot, cur) => (slot === 'pool' ? program?.pool?.[cur] : program?.tiers?.[slot]?.[cur]) ?? null;
 
-export function checkBreakLeeway(html, program, changelog = null) {
+/** Dates a committed round manifest states (its window), YYYY-MM-DD. */
+const roundDates = (r) => [r?.meta?.round?.start, r?.meta?.round?.end].filter((d) => typeof d === 'string').map((d) => d.slice(0, 10));
+const ISO_DATE = /\b(\d{4}-\d{2}-\d{2})\b/g;
+// wording that would announce a round as running or settled; allowed only with a committed manifest
+const LIVE_WORDS = /\b(live now|open now|now open|is open|has started|started on|paid out|has been paid|was paid)\b/i;
+
+export function checkBreakLeeway(html, program, changelog = null, rounds = []) {
   const out = [];
   const check = (name, ok, extra = '') => out.push({ name, ok: Boolean(ok), extra });
   let rest = html;
@@ -90,7 +100,45 @@ export function checkBreakLeeway(html, program, changelog = null) {
     const got = text(rt.inner);
     check('break-leeway: internal red-team count matches CHANGELOG.md', want > 0 && got === String(want), `page ${got} · changelog ${want}`);
   }
+
+  // rounds: dates only from a committed, signed manifest
+  const committed = new Map((rounds || []).map((r) => [String(r?.id ?? ''), r]));
+  const allDates = new Set([...committed.values()].flatMap(roundDates));
+  const roundIds = [...new Set([...html.matchAll(/\sdata-round="(\d+)"/g)].map((m) => m[1]))];
+  check('break-leeway: a round section (data-round="N") is present', roundIds.length > 0);
+  for (const n of roundIds) {
+    const g = grab(html, 'data-round', n);
+    if (!g) continue;
+    const id = `round-${n}`;
+    const manifest = committed.get(id) ?? null;
+    const sec = text(g.inner);
+    const w = grab(g.inner, 'data-round-window');
+    check(`break-leeway: ${id} window slot (data-round-window) present`, w);
+    if (w) {
+      const wt = text(w.inner);
+      const dates = [...wt.matchAll(ISO_DATE)].map((m) => m[1]);
+      if (!manifest) {
+        check(`break-leeway: ${id} has no committed manifest, so its window has no numbers`, !/\d/.test(wt), wt);
+        check(`break-leeway: ${id} window says dates are announced at launch`, /announced at launch/i.test(wt), wt);
+      } else {
+        const want = roundDates(manifest);
+        check(`break-leeway: ${id} window shows exactly the committed start and end (${want.join(' → ')})`, dates.length === 2 && dates[0] === want[0] && dates[1] === want[1] && !/\d/.test(wt.replace(ISO_DATE, '')), wt);
+      }
+    }
+    if (!manifest) check(`break-leeway: ${id} is not announced as live, open or paid before a manifest is committed`, !LIVE_WORDS.test(sec), sec.match(LIVE_WORDS)?.[0] ?? '');
+  }
+  const stray = [...text(html).matchAll(ISO_DATE)].map((m) => m[1]).filter((d) => !allDates.has(d));
+  check('break-leeway: every date on the page is the start or end of a committed round manifest', stray.length === 0, stray.join(', '));
   return out;
+}
+
+/** Committed round manifests (community/bounty/rounds/round-*.json) with a self-consistent id, in file order. */
+export function readRounds(root) {
+  const dir = path.join(root, 'community', 'bounty', 'rounds');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => /^round-\d+\.json$/.test(f)).sort().map((f) => {
+    try { const r = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); return r?.id === f.replace(/\.json$/, '') ? r : null; } catch { return null; }
+  }).filter(Boolean);
 }
 
 /** Bullets under every "Found by an internal red-team review:" heading in the changelog. */
@@ -110,5 +158,5 @@ export function checkBreakLeewayFiles(root) {
   if (!fs.existsSync(page)) return [];
   const program = JSON.parse(fs.readFileSync(path.join(root, 'community', 'bounties', 'program.json'), 'utf8'));
   const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
-  return checkBreakLeeway(fs.readFileSync(page, 'utf8'), program, changelog);
+  return checkBreakLeeway(fs.readFileSync(page, 'utf8'), program, changelog, readRounds(root));
 }
