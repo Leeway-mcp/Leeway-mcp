@@ -11,7 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { getAddress } from 'viem';
-import { GENESIS, canonical, isAddr, isoToSec, lc, manifestOf, stableJson, toUnits, validatePayout, withManifest, writeFileAtomic } from '../rewards/lib.mjs';
+import { GENESIS, canonical, fmtUnits, isAddr, isoToSec, lc, manifestOf, stableJson, toUnits, validatePayout, withManifest, writeFileAtomic } from '../rewards/lib.mjs';
 import { REPORT_REF, TIERS, loadProgram, securityExcluded } from '../bounties/security.mjs';
 
 export const BHERE = path.dirname(fileURLToPath(import.meta.url));
@@ -36,6 +36,8 @@ const tokenStr = (v) => typeof v === 'string' && /^[1-9]\d{0,29}$/.test(v);
 const prizeStr = (v) => (tokenStr(v) ? v : Number.isSafeInteger(v) && v > 0 ? String(v) : null);
 /** YYYY-MM-DD of an ISO UTC time. */
 export const day = (iso) => String(iso).slice(0, 10);
+/** Whole tokens with thousands separators ("2,600,000"): what the owner reads before signing. */
+export const commas = (v) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 /** True when a signed program has its window (the owner may sign the prizes first and the dates later). */
 export const hasWindow = (p) => typeof p?.start === 'string' && typeof p?.end === 'string';
 
@@ -313,12 +315,18 @@ const ISO_SEC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
  * The public scoreboard: redacted rows only (rank, handle, points, counts per severity, fixed / pending counts, and the
  * advisory ids of FIXED findings). `final` closes the round: allowed only at or after the end, with nothing left in triage.
  */
+/** Reports from the window that triage has not finished (pending, or valid with a severity that is not final yet). */
+export const openReports = (findingsDoc, program) => (hasWindow(program) ? findingsDoc.findings.filter((f) => { const t = isoToSec(f.reportedAt); return t >= isoToSec(program.start) && t < isoToSec(program.end) && (f.status === 'pending' || (f.status === 'valid' && !f.final)); }) : []);
+
 export function buildScoreboard({ findingsDoc, program, updatedAt, final = false, prev = null, supersede = null }) {
   if (!hasWindow(program)) throw new Error('the signed program has no dates yet: sign a program with start and end before any scoreboard');
   const now = isoToSec(updatedAt);
+  // a report dated after the scoreboard is a typo in --reported-at (a year or a month off): it would score before it exists
+  const late = findingsDoc.findings.filter((f) => isoToSec(f.reportedAt) > now);
+  if (late.length) throw new Error(`finding ${late[0].id} is reported at ${late[0].reportedAt}, after this scoreboard (${updatedAt}): fix its time with score add ${late[0].id} --update --reported-at <ISO UTC>`);
   if (final) {
     if (now < isoToSec(program.end)) throw new Error('the scoreboard can be final only after the round has ended');
-    const open = findingsDoc.findings.filter((f) => { const t = isoToSec(f.reportedAt); return t >= isoToSec(program.start) && t < isoToSec(program.end) && (f.status === 'pending' || (f.status === 'valid' && !f.final)); });
+    const open = openReports(findingsDoc, program);
     if (open.length) throw new Error(`the scoreboard cannot be final: ${open.length} report(s) from the window are still in triage (${open.map((f) => f.id).join(', ')})`);
   }
   // a final scoreboard is updated only by a superseding final (a disqualification found after the final, before any
@@ -491,15 +499,16 @@ export function walletsFromIntake(intake, findingsDoc) {
 export function describeDoc(doc) {
   const L = [`${doc.kind} of ${doc.id}, manifest ${doc.manifest}`];
   if (doc.kind === KIND_PROGRAM) {
-    L.push(`  window   ${hasWindow(doc) ? `${doc.start} → ${doc.end}` : 'no dates (prizes only)'}`, `  prizes   1st ${doc.prizes.first} · 2nd ${doc.prizes.second} · 3rd ${doc.prizes.third} $LEEWAY`);
+    L.push(`  window   ${hasWindow(doc) ? `${doc.start} → ${doc.end}` : 'no dates (prizes only)'}`, `  prizes   1st ${commas(doc.prizes.first)} · 2nd ${commas(doc.prizes.second)} · 3rd ${commas(doc.prizes.third)} $LEEWAY`);
     L.push(`  points   ${TIERS.map((t) => `${t} ${doc.points[t]}`).join(', ')}, bonus +${doc.qualityBonusPct}%`, `  scope    ${doc.scope.join('; ')}`);
   } else if (doc.kind === KIND_BOARD) {
     L.push(`  seq ${doc.seq}${doc.final ? ' FINAL' : ''}, updated ${doc.updatedAt}${doc.reason ? `, supersedes the final: ${doc.reason}` : ''}`);
     for (const r of doc.rows) L.push(`  #${r.rank} ${r.handle} ${r.points} pts (c${r.counts.critical} h${r.counts.high} m${r.counts.medium} l${r.counts.low}, fixed ${r.fixed}, pending ${r.pending})${r.tiebreakAt ? ` tie-break ${r.tiebreakAt}` : ''}`);
     if (!doc.rows.length) L.push('  no hunter scored');
   } else {
-    L.push(`  total ${doc.total} wei, awardedBlock ${doc.meta?.awardedBlock}${doc.meta?.voids ? `, VOIDS ${doc.meta.voids}: ${doc.meta.voidReason}` : ''}`);
-    for (const r of doc.recipients) L.push(`  #${r.rank} ${r.handle} ${r.points} pts -> ${r.address} ${r.amount} wei`);
+    const tok = (wei) => `${fmtUnits(BigInt(wei), doc.decimals, 0)} $LEEWAY`;
+    L.push(`  total ${tok(doc.total)} (${doc.total} wei), awardedBlock ${doc.meta?.awardedBlock}${doc.meta?.voids ? `, VOIDS ${doc.meta.voids}: ${doc.meta.voidReason}` : ''}`);
+    for (const r of doc.recipients) L.push(`  #${r.rank} ${r.handle} ${r.points} pts -> ${r.address} ${tok(r.amount)}`);
   }
   return L;
 }

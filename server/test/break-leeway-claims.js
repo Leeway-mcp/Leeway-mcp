@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { checkBreakLeeway, checkBreakLeewayFiles, checkRoundFiles, readRoundFiles, readRounds, redTeamCount, STATUS_SOON } from '../scripts/break-leeway-claims.mjs';
+import { checkBreakLeeway, checkBreakLeewayFiles, checkRoundFiles, readRoundFiles, readRounds, redTeamCount, setRoundSlots, PRIZE_PLACEHOLDER, WINDOW_PLACEHOLDER, STATUS_SOON } from '../scripts/break-leeway-claims.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let failed = 0;
@@ -17,7 +17,17 @@ const allOk = (res) => res.length > 0 && res.every((r) => r.ok);
 const fails = (res, re) => res.some((r) => !r.ok && re.test(r.name));
 const bad = (res) => res.filter((r) => !r.ok).map((r) => `${r.name} (${r.extra})`).join('; ');
 
-const html = fs.readFileSync(path.join(root, 'site', 'break-leeway.html'), 'utf8');
+// The committed page changes at launch: `round.mjs publish` writes the signed prizes, the window and the pinned key into it.
+// The variant tests below run on its pre-launch view (the same page with those slots reset, setRoundSlots with nothing
+// signed), so the owner's launch commit does not break them; the committed page itself is checked against the committed
+// files by checkBreakLeewayFiles. The standing program's reward slots are not shown during Round 1; when the page has none,
+// a fixture with them is appended so the slot rules keep their tests.
+const committedHtml = fs.readFileSync(path.join(root, 'site', 'break-leeway.html'), 'utf8');
+const STANDING = '<section data-fixture="standing">'
+  + ['critical', 'high', 'medium', 'low'].map((t) => `<span class="bl-amt is-tba" data-reward="${t}">Reward amounts are announced at launch</span>`).join('')
+  + '<dd data-reward="pool">Announced at launch</dd><dd data-payout-wallet>Announced at launch</dd><div data-pledges><span class="bl-soon">Coming at launch</span>\n</div></section>';
+const prelaunch = (h) => { const p = setRoundSlots(h, {}); return /\sdata-reward="/.test(p) ? p : p.replace('</main>', `${STANDING}</main>`); };
+const html = prelaunch(committedHtml);
 const program = JSON.parse(fs.readFileSync(path.join(root, 'community', 'bounties', 'program.json'), 'utf8'));
 const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
 const PLACE = 'Reward amounts are announced at launch';
@@ -61,7 +71,8 @@ check('a placeholder with a number in it fails ("up to 1M soon")', fails(checkBr
 check('a placeholder that drops "announced at launch" fails', fails(checkBreakLeeway(setSlot(html, 'low', 'TBD'), program, changelog), /low.*announced at launch/));
 check('an amount next to a stray number fails', fails(checkBreakLeeway(setSlot(html, 'critical', 'Top 3: 500,000 $LEEWAY'), launched(), changelog), /no number outside/));
 check('an invented amount outside the reward slots fails', fails(checkBreakLeeway(html.replace('</main>', '<p>Win up to 1,000,000 $LEEWAY</p></main>'), program, changelog), /outside the reward slots/));
-check('a missing reward slot fails', fails(checkBreakLeeway(html.replace('data-reward="low"', 'data-x="low"'), program, changelog), /"low" present/));
+check('the standing program slots are optional (not shown during Round 1), but an amount where a slot was still fails', allOk(checkBreakLeeway(html.replace('data-reward="low"', 'data-x="low"'), program, changelog))
+  && fails(checkBreakLeeway(setSlot(html, 'low', '10,000 $LEEWAY').replace('data-reward="low"', 'data-x="low"'), launched(), changelog), /outside the reward slots/));
 check('a payout wallet shown that differs from program.json fails', fails(checkBreakLeeway(html.replace(/(data-payout-wallet>)[^<]*/, '$1<code>0x1111111111111111111111111111111111111111</code>'), launched(), changelog), /payout wallet shown/));
 check('the payout wallet shown equal to program.json passes', allOk(checkBreakLeeway(html.replace(/(data-payout-wallet>)[^<]*/, `$1<code>${WALLET}</code>`), launched(), changelog)));
 check('pledges shown as live without a mechanism fail', fails(checkBreakLeeway(html.replace('Coming at launch</span>\n', 'Live now</span>\n').replace(/Coming at launch<\/span>\r?\n/, 'Live now</span>\n'), program, changelog), /pledges/));
@@ -71,7 +82,7 @@ check('redTeamCount counts only bullets under the red-team heading', redTeamCoun
 /* ---------- Round 1: dates and status only from a committed manifest ---------- */
 const WINDOW_RE = /(data-round-window>)[^<]*/;
 const round1 = { id: 'round-1', kind: 'security-round', meta: { round: { id: 'round-1', start: '2027-02-01T00:00:00Z', end: '2027-02-28T00:00:00Z' } } };
-check('no round manifest is committed yet (community/bounty/rounds/)', readRounds(root).length === 0);
+check('round files are committed only once the owner key is pinned (community/bounty/rounds/)', readRounds(root).length === 0 || Boolean(readRoundFiles(root).pub));
 check('the page has a Round section with a window slot that says "announced at launch" and no digits', html.includes('data-round="1"') && /data-round-window>[^<]*announced at launch/i.test(html) && !/\d/.test(html.match(WINDOW_RE)?.[0].replace('data-round-window>', '') ?? '1'));
 check('the page shows no ISO date at all before a manifest is committed', !/\b\d{4}-\d{2}-\d{2}\b/.test(html.replace(/<[^>]*>/g, ' ')));
 check('a date in the window slot without a committed manifest fails', fails(checkBreakLeeway(html.replace(WINDOW_RE, '$12027-02-01 to 2027-02-28'), program, changelog), /round-1 has no committed manifest/));
@@ -146,8 +157,15 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
   const setPrize = (h, k, v) => h.replace(new RegExp(`(data-prize="${k}">)[^<]*`), `$1${v}`);
   const withWindow = html.replace(WINDOW_RE, '$12027-02-01 to 2027-02-28');
   const launchedPage = setPrize(setPrize(setPrize(withWindow, 'first', '500,000 $LEEWAY'), 'second', '250,000 $LEEWAY'), 'third', '100,000 $LEEWAY');
-  check('the committed draft has the owner prizes but no dates and nothing is signed; the page shows three "Announced at launch" prize slots and the "top 3 in $LEEWAY, amounts announced at launch" line', contest.start === null && contest.prizes.first === 2600000 && ['first', 'second', 'third'].every((k) => new RegExp(`data-prize="${k}">Announced at launch<`).test(html))
-    && html.includes('Prizes: top 3 in $LEEWAY, paid by the owner after the round; the amounts are in the') && html.includes('the signed program is published here at launch') && !/2,?600,?000|1,?600,?000|1,?050,?000/.test(html));
+  check('the owner draft has the prizes; before anything is signed the page shows three placeholder prize slots, the launch note, and no prize value anywhere', contest.prizes.first === 2600000 && ['first', 'second', 'third'].every((k) => html.includes(`data-prize="${k}">${PRIZE_PLACEHOLDER}<`))
+    && /data-launch-note>[^<]*Top 3 in \$LEEWAY/i.test(html) && !/2,?600,?000|1,?600,?000|1,?050,?000/.test(html));
+  check('publish keeps the page and the signed program in step: setRoundSlots states the signed prizes and window (and the pinned key), and resets them without a program', (() => {
+    const signedP = { prizes: { first: '500000', second: '250000', third: '100000' }, start: '2027-02-01T00:00:00Z', end: '2027-02-28T00:00:00Z' };
+    const page = setRoundSlots(html, { program: signedP, ownerPublicKey: 'MCowBQYDK2VwAyEA' + 'B'.repeat(43) + '=' });
+    const r = [{ id: 'round-1', meta: { round: { start: signedP.start, end: signedP.end } }, prizes: signedP.prizes, points: contest.points, qualityBonusPct: contest.qualityBonusPct, winners: false, paid: false }];
+    return allOk(checkBreakLeeway(page, program, changelog, r, contest, { ownerPublicKey: 'MCowBQYDK2VwAyEA' + 'B'.repeat(43) + '=' })) && setRoundSlots(page, {}) === html
+      && /data-round-window>2027-02-01 to 2027-02-28 \(UTC\)</.test(page) && page.includes('data-prize="first">500,000 $LEEWAY<') && html.includes(`>${WINDOW_PLACEHOLDER}<`);
+  })());
   check('the draft prizes alone license nothing: the amounts on the page without a signed program fail', fails(checkBreakLeeway(setPrize(setPrize(setPrize(html, 'first', '2,600,000 $LEEWAY'), 'second', '1,600,000 $LEEWAY'), 'third', '1,050,000 $LEEWAY'), program, changelog, [], contest), /prize has no numbers/));
   {
     // the owner signs the prizes before the dates: the prizes are licensed, the dates and "open" wording are not
@@ -185,7 +203,7 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
   const js = fs.readFileSync(path.join(root, 'site', 'js', 'break-leeway.js'), 'utf8');
   check('the page script writes text only (no innerHTML, insertAdjacentHTML, document.write or eval), reads only break-leeway/round-1.json, and has the five status labels', !/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/.test(js) && [...js.matchAll(/fetch\('([^']+)'/g)].map((m) => m[1]).join() === 'break-leeway/round-1.json'
     && [STATUS_SOON, '`Upcoming · ${span}`', '`Open · ${span}`', "'Closed · triage'", "'Winners'"].every((s) => js.includes(s)) && !/<script(?![^>]*\ssrc=)[^>]*>[^<]/.test(html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, '')));
-  check('the committed repo: no round file, no published site file, and the file-level checks pass', readRoundFiles(root).problems.length === 0 && readRoundFiles(root).programs.size === 0 && !fs.existsSync(path.join(root, 'site', 'break-leeway')) && allOk(checkRoundFiles(root)));
+  check('the committed repo: every round file is signed by the pinned key, a published site file exists only with a signed program, and the file-level checks pass', readRoundFiles(root).problems.length === 0 && (readRoundFiles(root).programs.size > 0 || !fs.existsSync(path.join(root, 'site', 'break-leeway', 'round-1.json'))) && allOk(checkRoundFiles(root)));
 }
 
 /* ---------- S-B3: wording and date formats that must fail without a committed manifest ---------- */
