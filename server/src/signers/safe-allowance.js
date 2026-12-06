@@ -36,6 +36,30 @@ export function safeAllowanceSigner(cfg, key, d) {
     describe: () => ({ signer: 'safe-allowance', safe, chain: cfg.chain, allowance_module: resolved.get(cfg.chain) ?? cfg.modules, delegate_key: key.name }),
     getAddress: async () => safe,
     sender: (chain) => key.getAddress(chain),
+    /**
+     * doctor: the Safe, the module enabled on it, the delegate's native allowance and gas, from chain reads only. Signs
+     * nothing. The delegate key's own probe (Privy, Turnkey) runs first when it has one.
+     */
+    async probe(chain = cfg.chain) {
+      const out = key.probe ? await key.probe(chain) : [];
+      const rpc = d.rpc;
+      let delegate;
+      try { delegate = getAddress(await key.getAddress(chain)); } catch (e) { return [...out, { status: 'bad', text: `safe-allowance: the delegate key is not usable (${e.message})`, fix: 'fix LEEWAY_SAFE_KEY_SIGNER and its settings' }]; }
+      const module = await moduleFor(rpc, chain);
+      if (module.refused) return [...out, { status: 'bad', text: `safe-allowance: ${module.refused}`, fix: 'in Safe{Wallet}: Settings, Spending limits: add a limit for the delegate key (this enables the module)' }];
+      out.push({ status: 'ok', text: `safe-allowance: Safe ${safe} on ${chain} has AllowanceModule ${module} enabled; delegate ${delegate}` });
+      try {
+        const a = await tokenAllowance(rpc, chain, module, safe, delegate, ZERO);
+        if (a.amount === 0n) out.push({ status: 'warn', text: `safe-allowance: no ${CHAINS[chain].symbol} allowance for the delegate (token allowances are read per spend)`, fix: 'add a spending limit per token the agent should move' });
+        else out.push({ status: 'ok', text: `safe-allowance: ${CHAINS[chain].symbol} allowance ${a.amount} base units, ${a.amount > a.spent ? a.amount - a.spent : 0n} left${a.resetTimeMin ? `, resets every ${a.resetTimeMin} min` : ''}` });
+      } catch (e) { out.push({ status: 'warn', text: `safe-allowance: could not read the delegate's allowance (${e?.message ?? e})`, fix: 'check the RPC for the Safe chain' }); }
+      try {
+        const bal = BigInt(await rpc(chain, 'eth_getBalance', [delegate, 'latest']));
+        if (bal === 0n) out.push({ status: 'warn', text: `safe-allowance: the delegate ${delegate} holds no ${CHAINS[chain].symbol} for gas: module calls cannot be sent`, fix: 'send the delegate key a little native coin' });
+        else out.push({ status: 'ok', text: `safe-allowance: the delegate holds ${bal} wei for gas` });
+      } catch { /* the RPC row of doctor reports the chain */ }
+      return out;
+    },
     /** Addresses send_transaction never calls with data: the Safe, the module, the delegate key. */
     async accountTargets(chain) {
       const delegate = await key.getAddress(chain).catch(() => null);

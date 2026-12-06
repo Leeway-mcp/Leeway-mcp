@@ -12,7 +12,7 @@ The signer is always the **last** step. Every request first goes through the sam
 
 Only then does the request reach the signer. Afterwards the spend is recorded in the hash-chained ledger, and spend radar sees it. A request that is denied, parked, would revert or could not be simulated never reaches the signer.
 
-> Status: preview, unreleased (built on `next/0.9`). It is tested offline against mock servers that follow each provider's documented API. It has not been run against the live Privy, Turnkey or Safe services yet.
+> Status: preview (since 0.9, off by default). Tested offline against mock servers that follow each provider's documented API, re-checked against the providers' documentation on 2026-12-06 ([design/signers-e2e.md](design/signers-e2e.md)), and covered by a record/replay E2E harness (`server/test/signers-e2e/`). It has not been run against the live Privy, Turnkey or Safe services yet: the owner's live run and its evidence are described in [E2E-SIGNERS.md](E2E-SIGNERS.md), and the signers leave preview once that run is recorded.
 
 ## One signer per server
 
@@ -149,7 +149,7 @@ Turnkey evaluates its policies for every activity. Examples in Turnkey's policy 
 
 `eth.tx.value` limits native value. Limits on token amounts use `eth.tx.contract_call_args`, which needs the contract's ABI uploaded to Turnkey. Turnkey warns that `eth.eip_712.domain.name` is set by whoever builds the payload, so pin the chain id and the verifying contract instead.
 
-A policy with `consensus` makes an activity wait for approvers (`ACTIVITY_STATUS_CONSENSUS_NEEDED`). Leeway then stops waiting and reports the outcome as **unknown**: it broadcasts nothing, but once an approver approves in Turnkey the signed transaction exists there, and anyone with API access to the organization could read and broadcast it. The spend therefore stays counted against the limits.
+A policy with `consensus` makes an activity wait for approvers (`ACTIVITY_STATUS_CONSENSUS_NEEDED`), and an activity can also wait for another authenticator (`ACTIVITY_STATUS_AUTHENTICATORS_NEEDED`). Leeway then stops waiting and reports the outcome as **unknown**: it broadcasts nothing, but once a human completes the activity in Turnkey the signed transaction exists there, and anyone with API access to the organization could read and broadcast it. The spend therefore stays counted against the limits. An activity an approver rejects (`ACTIVITY_STATUS_REJECTED`) or that fails (`ACTIVITY_STATUS_FAILED`) signed nothing: the reservation is released. Turnkey's policy language reads `eth.tx.*` and `eth.eip_712.*`; `eth.eip_712.message` is legacy in Turnkey's docs and `typed_message` the current field, which is why the examples above pin the domain and `primary_type` only.
 
 ## Safe: spending through the AllowanceModule (`safe-allowance`)
 
@@ -225,7 +225,7 @@ An executed proposal therefore counts against the daily budget before the next r
 
 Setup:
 
-1. In Safe{Wallet}, Settings, Setup, Proposers: add the agent's key as a proposer. A proposer can propose but cannot sign or execute.
+1. In Safe{Wallet}, Settings, Setup, Proposers: add the agent's key as a proposer. A proposer can propose, and can execute a transaction once the owners have fully signed it, but it cannot sign: nothing moves without the owners' signatures.
 2. Create an API key at developer.safe.global. The hosted service requires it.
 3. Set:
 
@@ -241,6 +241,10 @@ LEEWAY_SAFE_API_KEY=<Safe API key>
 Requests: `POST https://api.safe.global/tx-service/<short name>/api/v2/safes/<safe>/multisig-transactions/` with the SafeTx fields, `contractTransactionHash`, `sender`, `signature` and `origin`. `GET .../v2/multisig-transactions/<safeTxHash>/` reads the status, and `GET .../v2/safes/<safe>/multisig-transactions/?executed=false&nonce__gte=<n>` reads the pending queue. All carry `Authorization: Bearer <API key>`. Short names: `eth`, `base`, `basesep`, `sep`, `arb1`, `oeth`, `pol`, `bnb`, `avax`, `robinhood`. The safeTxHash is the EIP-712 hash of `SafeTx` with the domain `{chainId, verifyingContract}`, so Safe 1.3.0 or later is required.
 
 `leeway-mcp safe-proposals [--json]` settles what executed and lists what is still open.
+
+**Safe Queue Service (noted 2026-12-06).** Safe has moved the write endpoints of the Transaction Service (proposals, confirmations, delegates, messages) to a separate Safe Queue Service (`https://api.safe.global/queue`). Both services run side by side and copy each other's writes, and Safe gives no sunset date for the Transaction Service endpoints Leeway uses, so proposals keep going to the Transaction Service and show up in Safe{Wallet} as before. The Queue Service's proposal body differs (`chainId`, `safe`, `signatures[]`, `originName` / `originUrl` / `notes`; `409` for a duplicate; `422 {detail: [...]}`), and Leeway reads its error shape already; a Queue Service write path is the follow-up once a sunset is announced or a live run shows the copy lagging ([design/signers-e2e.md](design/signers-e2e.md)).
+
+**API key and rate limits.** The Safe API key is a JWT with the expiry you choose at developer.safe.global; an expired key answers `401` (`doctor` names it). Limits are per account: a monthly quota of API units (one per request) and a per-second limit (5 per second on the Builder plan in Safe's examples), with `X-RateLimit-*` headers and a `429 {"error_msg": …}` answer that Leeway reports as `rate_limited` (nothing is proposed; retry later). Privy and Turnkey answer `429` as well, without a `Retry-After` header; Turnkey's free and pay-as-you-go plans allow one request per second, which fits one spend at a time (the submit plus the `get_activity` polls one second apart), not parallel spends.
 
 ## Zodiac Roles
 
@@ -277,7 +281,18 @@ Other limits:
 - **Safe signers live on one chain** (`LEEWAY_SAFE_CHAIN`). They support no swaps and no x402 payments (a Safe cannot sign an EIP-3009 or Permit2 authorization without its owners).
 - **`safe-propose` simulates the call as the Safe would make it** (from the Safe, before owner signatures). It does not run a Safe guard, and it cannot know what else the owners execute first. The owners see the real transaction in their app.
 - **Executed status comes from the Transaction Service.** It is confirmed against the Safe's `ExecutionSuccess` / `ExecutionFailure` event in the receipt when the chain can be read. An unreadable receipt counts the spend.
-- **Not live-tested yet.** The request formats follow each provider's current documentation (below) and are checked by mock servers in `server/test/`. A live end-to-end run on testnets is still to do.
+- **Not live-tested yet.** The request formats follow each provider's documentation (below, re-checked on 2026-12-06) and are checked by mock servers in `server/test/` and by the record/replay harness in `server/test/signers-e2e/` (happy path, provider timeout, a mismatched signed transaction, rejected requests, a nonce race, Transaction Service lag). The live run on testnets is the owner's step: [E2E-SIGNERS.md](E2E-SIGNERS.md).
+
+## `doctor`: the signer check
+
+`leeway-mcp doctor` shows the signer, its identifiers and the account it resolves to, and then runs a **signer check** that reads the provider's view of the setup without signing anything (never with `--health`, which contacts no provider):
+
+| Signer | What is read | What it names |
+|---|---|---|
+| `privy` | the wallet (`GET /v1/wallets/{id}`) | refused credentials, an unknown wallet; an owned wallet without `LEEWAY_PRIVY_AUTHORIZATION_KEY` (every request would be refused); a wallet without an owner (the app secret alone signs); a key quorum above one signature; no Privy policy attached; additional signers |
+| `turnkey` | `whoami` (stamped, read-only) | a refused stamp or organization; otherwise the API user and the organization |
+| `safe-allowance` | the chain: the module enabled on the Safe, the delegate's native allowance, the delegate's gas; plus the delegate key's own check when it is Privy or Turnkey | module not enabled, no allowance, no gas |
+| `safe-propose` | the chain (Safe version, nonce) and the Transaction Service (`GET /v1/safes/{safe}/`, `GET /v2/delegates/`); plus the proposer key's own check | a Safe below 1.3.0, a refused or expired API key, a service that lags behind the chain, a proposer that is an owner, a proposer the service does not list (every proposal would be refused) |
 
 ## Configuration reference
 
@@ -305,5 +320,7 @@ Read on 2026-12-04:
 - Turnkey API reference: `sign_transaction`, `sign_raw_payload`, `get_activity` (docs.turnkey.com/api-reference/…), stamps (docs.turnkey.com/developer-reference/api-overview/stamps), policy language and Ethereum examples (docs.turnkey.com/features/policies/language, docs.turnkey.com/concepts/policies/examples/ethereum). `@turnkey/api-key-stamper` source (`X-Stamp`, SHA-256, hex DER), `@turnkey/viem` source (EIP-712 payload, unsigned transaction without 0x). SDKs: `@turnkey/sdk-server` 8.11.0, `@turnkey/http` 6.9.0, `@turnkey/api-key-stamper` 0.6.20, `@turnkey/viem` 0.14.52.
 - Safe: `AllowanceModule.sol` at tags `v0.1.0` and `allowance/v0.1.1` of safe-global/safe-modules (`executeAllowanceTransfer`, empty signature means `msg.sender`, `getTokenAllowance`); deployments from safe-global/safe-modules-deployments (`allowance-module/v0.1.0`, `v0.1.1`); `@safe-global/api-kit` 5.0.4 (hosted service URL and short names, Bearer API key, `proposeTransaction`, `getTransaction`, `getPendingTransactions`); `@safe-global/protocol-kit` 8.0.13 (SafeTx EIP-712 types and domain); help.safe.global (proposers); docs.safe.global/core-api/how-to-use-api-keys.
 - Zodiac Roles: `Roles.sol` on the main branch of gnosisguild/zodiac-modifier-roles (`execTransactionWithRole`, `execTransactionWithSignature`). SDK: `zodiac-roles-sdk` 4.2.0.
+
+Re-checked on 2026-12-06, endpoint by endpoint, against the same documentation sites (the Privy reference pages moved to `…/ethereum/eth-sign-transaction`, `eth-send-transaction`, `eth-signtypeddata-v4`; Turnkey's rate limits are at docs.turnkey.com/reference/rate-limits; Safe's Queue Service pages at docs.safe.global/core-api/safe-queue-service-*). Findings, drift and the code changes are in [design/signers-e2e.md](design/signers-e2e.md).
 
 Leeway uses none of these SDKs: the requests are built with Node's crypto and viem (already a dependency), so the server's runtime dependencies stay at three.

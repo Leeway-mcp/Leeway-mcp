@@ -233,7 +233,7 @@ Token work (burns, Break Leeway, the treasury) has its own section: [$LEEWAY tok
 | Adapters | Leeway's checks inside the frameworks agents are built with: Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit (`leeway-mcp/adapters`, [ADAPTERS.md](ADAPTERS.md)) | ✅ 1.0.0 |
 | Leeway Verified | Out of preview in 1.0: per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run. Not a certification | ✅ 1.0.0 |
 | Team version | Out of preview in 1.0.0: one policy for several agents and several owners, self-hosted first (multi-agent budgets shipped in 0.9; team approvals were a preview in 0.9): the roster anchored in the ledger and changed only by the team's quorum, votes signed on each owner's machine, `team log` with offline signature checks, [TEAM.md](TEAM.md). Still a preview: grants and sessions for a distributed team | ✅ 1.0.0 · 🧭 distributed-team grants |
-| Pluggable signers | Out of preview once tested live against Privy, Turnkey and Safe | 🧭 preview in 0.9, live tests pending |
+| Pluggable signers | Out of preview once tested live against Privy, Turnkey and Safe. Provider APIs re-checked on 2026-12-06, a record/replay E2E harness runs offline in `npm test`, and `doctor` checks a signer's provider-side setup without signing; the live testnet run is the owner's step ([E2E-SIGNERS.md](E2E-SIGNERS.md)) | 🔨 harness ready · live run pending |
 
 ### More payment protocols 🧭
 
@@ -271,8 +271,8 @@ Leeway decides and records; the wallet you already trust signs. Policy, simulati
 |---|---|
 | Coinbase Spend Permissions | 0.8, in the package since 0.9.0 as an opt-in; end-to-end run pending (above) |
 | Any wallet, through Leeway Firewall | ✅ shipped in 0.9 (above) |
-| Safe | Preview in 0.9: the AllowanceModule (`safe-allowance`) and proposals the owners sign (`safe-propose`). No Zodiac Roles signer yet |
-| Privy, Turnkey | Preview in 0.9: their server wallets as signers, with Leeway's checks running before the signing request and the signed transaction checked before broadcast |
+| Safe | Preview in 0.9: the AllowanceModule (`safe-allowance`) and proposals the owners sign (`safe-propose`). No Zodiac Roles signer yet. Next: a write path to the Safe Queue Service once Safe announces a sunset for the Transaction Service endpoints |
+| Privy, Turnkey | Preview in 0.9: their server wallets as signers, with Leeway's checks running before the signing request and the signed transaction checked before broadcast. E2E harness and live-run checklist ready ([design/signers-e2e.md](design/signers-e2e.md), [E2E-SIGNERS.md](E2E-SIGNERS.md)) |
 
 ### Later ideas 🧭
 

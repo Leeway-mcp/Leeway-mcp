@@ -1,0 +1,527 @@
+{
+ "version": 1,
+ "recorded_at": "2026-12-06T00:14:49.618Z",
+ "provider": "privy",
+ "scenario": "privy-send-happy",
+ "mode": "mock",
+ "chain": "base-sepolia",
+ "chain_id": 84532,
+ "leeway_version": "1.0.0",
+ "commit": "2f5137c52ce3c409444972b6c3f1fa28fa6a69ef",
+ "http": [
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59312/v1/wallets/wallet0test0001",
+    "header_names": [
+     "authorization",
+     "privy-app-id"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/v1/wallets/wallet0test0001",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 200,
+   "response": {
+    "id": "wallet0test0001",
+    "address": "0xF505d7E3bEe6158812549dAC00C8247dcB9CCB94",
+    "chain_type": "ethereum",
+    "policy_ids": [],
+    "owner_id": "quorumtest0001"
+   },
+   "ms": 6
+  },
+  {
+   "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:59312/v1/wallets/wallet0test0001/rpc",
+    "header_names": [
+     "authorization",
+     "content-type",
+     "privy-app-id",
+     "privy-authorization-signature",
+     "privy-idempotency-key",
+     "privy-request-expiry"
+    ],
+    "body": {
+     "method": "eth_sendTransaction",
+     "caip2": "eip155:84532",
+     "chain_type": "ethereum",
+     "params": {
+      "transaction": {
+       "to": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+       "data": "0xa9059cbb000000000000000000000000222222222222222222222222222222222222222200000000000000000000000000000000000000000000000000000000004c4b40",
+       "value": "0x0",
+       "chain_id": 84532
+      }
+     }
+    },
+    "shape": {
+     "method": "POST",
+     "path": "/v1/wallets/wallet0test0001/rpc",
+     "keys": [
+      "caip2",
+      "chain_type",
+      "method",
+      "params",
+      "params.transaction",
+      "params.transaction.chain_id",
+      "params.transaction.data",
+      "params.transaction.to",
+      "params.transaction.value"
+     ],
+     "fields": {
+      "method": "eth_sendTransaction",
+      "caip2": "eip155:84532",
+      "chain_type": "ethereum",
+      "params.transaction.to": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "params.transaction.data": "0xa9059cbb000000000000000000000000222222222222222222222222222222222222222200000000000000000000000000000000000000000000000000000000004c4b40",
+      "params.transaction.value": "0x0",
+      "params.transaction.chain_id": 84532
+     }
+    }
+   },
+   "status": 200,
+   "response": {
+    "method": "eth_sendTransaction",
+    "data": {
+     "hash": "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7",
+     "caip2": "eip155:84532",
+     "transaction_id": "txid1"
+    }
+   },
+   "ms": 3
+  }
+ ],
+ "rpc": [
+  {
+   "chain": "base-sepolia",
+   "method": "eth_simulateV1",
+   "params": [
+    {
+     "blockStateCalls": [
+      {
+       "stateOverrides": {
+        "0x1ee700000000000000000000000000000000ba1a": {
+         "code": "0x6000353160005260206000f3"
+        }
+       },
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x000000000000000000000000f505d7e3bee6158812549dac00c8247dcb9ccb94",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0x70a08231000000000000000000000000f505d7e3bee6158812549dac00c8247dcb9ccb94",
+         "gas": "0x13880"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0xf505d7e3bee6158812549dac00c8247dcb9ccb94",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0xa9059cbb000000000000000000000000222222222222222222222222222222222222222200000000000000000000000000000000000000000000000000000000004c4b40",
+         "value": "0x0"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x000000000000000000000000f505d7e3bee6158812549dac00c8247dcb9ccb94",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0x70a08231000000000000000000000000f505d7e3bee6158812549dac00c8247dcb9ccb94",
+         "gas": "0x13880"
+        }
+       ]
+      }
+     ],
+     "traceTransfers": true,
+     "validation": false
+    },
+    "latest"
+   ],
+   "result": [
+    {
+     "number": "0x10",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      }
+     ]
+    },
+    {
+     "number": "0x11",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xc350",
+       "returnData": "0x0000000000000000000000000000000000000000000000000000000000000001",
+       "logs": [
+        {
+         "address": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "topics": [
+          "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+          "0x000000000000000000000000f505d7e3bee6158812549dac00c8247dcb9ccb94",
+          "0x0000000000000000000000002222222222222222222222222222222222222222"
+         ],
+         "data": "0x00000000000000000000000000000000000000000000000000000000004c4b40"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "number": "0x12",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea3fb3b4c0",
+       "logs": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getCode",
+   "params": [
+    "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+    "latest"
+   ],
+   "result": "0x6080"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_gasPrice",
+   "params": [],
+   "result": "0x1"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+     "data": "0x95d89b41"
+    },
+    "latest"
+   ],
+   "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000045553444300000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+     "data": "0x313ce567"
+    },
+    "latest"
+   ],
+   "result": "0x0000000000000000000000000000000000000000000000000000000000000006"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xef91001d9f25ef4228eee56c2298e9036f9a2c17354cf826075709ef333931a7"
+   ],
+   "result": null
+  }
+ ],
+ "ids": {
+  "app_id": "app-test-0001",
+  "wallet_id": "wallet0test0001",
+  "authorization_key": true
+ }
+}

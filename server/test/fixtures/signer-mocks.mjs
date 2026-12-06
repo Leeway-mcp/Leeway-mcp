@@ -79,8 +79,9 @@ export async function privyMock({ appId = 'app-test-0001', appSecret = 'privy-ap
     const sig = String(h['privy-authorization-signature'] || '');
     if (!sig || !crypto.verify('sha256', Buffer.from(payload), publicKey, Buffer.from(sig, 'base64'))) return bad('authorization signature');
     rec.authorized = true;
-    if (st.mode === 'deny') return { status: 400, body: { error: 'Policy violation: transaction denied by wallet policy' } };
+    if (st.mode === 'deny') return { status: 400, body: { error: 'Policy violation: transaction denied by wallet policy', code: 'policy_violation' } };
     if (st.mode === 'down') return { status: 503, body: { error: 'service unavailable' } };
+    if (st.mode === 'ratelimit') return { status: 429, body: { error: 'Too many requests', code: 'rate_limited' } }; // no Retry-After, as documented
     if (st.mode === 'echo') return { status: 400, body: { error: `bad request, you sent ${h.authorization}` } };
     const b = rec.body;
     if (b.method === 'eth_signTransaction') {
@@ -137,11 +138,16 @@ export async function turnkeyMock({ organizationId = '4a1f3c2e-0000-4000-8000-00
       if (a?.status === 'ACTIVITY_STATUS_PENDING') a.status = 'ACTIVITY_STATUS_COMPLETED';
       return { body: { activity: a } };
     }
+    // whoami (who-am-i reference): the stamped API user and its organization, no timestamp, no activity
+    if (req.url === '/public/v1/query/whoami') return { body: { organizationId, organizationName: 'Leeway test org', userId: 'user-0000-leeway', username: 'leeway-agent' } };
     if (!/^\d{13}$/.test(String(b.timestampMs)) || Math.abs(Number(b.timestampMs) - Date.now()) > 60_000) return { status: 400, body: { message: 'timestampMs' } };
     const p = b.parameters ?? {};
     if (lc(p.signWith) !== lc(wallet.address)) return { status: 400, body: { message: 'signWith' } };
+    // the gRPC-style error envelope of Turnkey's errors reference (code, message, details[].turnkeyErrorCode)
+    if (st.mode === 'invalid') return { status: 400, body: { code: 3, message: 'Turnkey error 3: could not parse the unsigned transaction', details: [{ '@type': 'type.googleapis.com/errors.v1.TurnkeyErrorDetail', turnkeyErrorCode: 'REQUEST_INVALID' }] } };
     const id = 'act-' + (st.activities.size + 1);
-    const status = st.mode === 'failed' ? 'ACTIVITY_STATUS_FAILED' : st.mode === 'consensus' ? 'ACTIVITY_STATUS_CONSENSUS_NEEDED' : st.mode === 'pending' ? 'ACTIVITY_STATUS_PENDING' : 'ACTIVITY_STATUS_COMPLETED';
+    const STATUS = { failed: 'ACTIVITY_STATUS_FAILED', consensus: 'ACTIVITY_STATUS_CONSENSUS_NEEDED', authenticators: 'ACTIVITY_STATUS_AUTHENTICATORS_NEEDED', rejected: 'ACTIVITY_STATUS_REJECTED', pending: 'ACTIVITY_STATUS_PENDING' };
+    const status = STATUS[st.mode] ?? 'ACTIVITY_STATUS_COMPLETED';
     let result = {};
     if (req.url === '/public/v1/submit/sign_transaction') {
       if (b.type !== 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' || p.type !== 'TRANSACTION_TYPE_ETHEREUM' || !/^[0-9a-f]+$/i.test(p.unsignedTransaction)) return { status: 400, body: { message: 'sign_transaction shape' } };
@@ -153,7 +159,11 @@ export async function turnkeyMock({ organizationId = '4a1f3c2e-0000-4000-8000-00
       const sig = await wallet.signTypedData(typedFromJson(JSON.parse(p.payload)));
       result = { signRawPayloadResult: { r: sig.slice(2, 66), s: sig.slice(66, 130), v: (parseInt(sig.slice(130, 132), 16) - 27).toString(16).padStart(2, '0') } };
     } else return { status: 404, body: { message: 'not found' } };
-    const a = { id, organizationId, status, type: b.type, result: status === 'ACTIVITY_STATUS_FAILED' || status === 'ACTIVITY_STATUS_CONSENSUS_NEEDED' ? {} : result, ...(status === 'ACTIVITY_STATUS_FAILED' && { failure: { message: 'policy denied the activity' } }) };
+    // a PENDING activity keeps its result: the mock completes it on the first get_activity poll
+    const done = status === 'ACTIVITY_STATUS_COMPLETED' || status === 'ACTIVITY_STATUS_PENDING';
+    // mode 'nested': the result nested once more, as the reference's 200 example shows (activity.result.activity.result)
+    const res = !done ? {} : st.mode === 'nested' ? { activity: { id, status, type: b.type, result } } : result;
+    const a = { id, organizationId, status, type: b.type, result: res, ...(status === 'ACTIVITY_STATUS_FAILED' && { failure: { message: 'policy denied the activity' } }), ...(status === 'ACTIVITY_STATUS_REJECTED' && { failure: { message: 'rejected by an approver' } }) };
     st.activities.set(id, a);
     return { body: { activity: a } };
   });
@@ -169,13 +179,22 @@ export const SAFE_TX_TYPES = { SafeTx: [{ name: 'to', type: 'address' }, { name:
  * field, contractTransactionHash recomputed here, the sender's EIP-712 signature over it) and stores proposals; the test
  * marks them executed. GET pending (executed=false, nonce__gte) and GET one transaction.
  */
-export async function safeServiceMock({ apiKey = 'safe-api-key-0123456789abcdef', chainId = 84532, proposers = [] } = {}) {
-  const st = { requests: [], problems: [], txs: new Map(), proposers: new Set(proposers.map(lc)), mode: 'ok', lagPending: false };
+export async function safeServiceMock({ apiKey = 'safe-api-key-0123456789abcdef', chainId = 84532, proposers = [], owners = [], threshold = 1 } = {}) {
+  // safeInfo: GET /api/v1/safes/{safe}/ as the service answers it (nonce is the service's view: set it behind the chain to model lag)
+  const st = { requests: [], problems: [], txs: new Map(), proposers: new Set(proposers.map(lc)), mode: 'ok', lagPending: false, safeInfo: { owners, threshold, nonce: '7', version: '1.4.1', modules: [], fallbackHandler: ZERO, guard: ZERO } };
   const m = await serve(async (req, raw) => {
     const rec = { method: req.method, path: req.url, body: raw ? JSON.parse(raw) : null };
     st.requests.push(rec);
     if (req.headers.authorization !== `Bearer ${apiKey}`) { st.problems.push('bearer'); return { status: 401, body: { detail: 'Authentication credentials were not provided.' } }; }
+    if (st.mode === 'expired') return { status: 401, body: { detail: 'Given token not valid for any token type', code: 'token_not_valid' } }; // an expired API key (JWT)
     const u = new URL(req.url, 'http://x');
+    const si = /^\/api\/v1\/safes\/(0x[0-9a-fA-F]{40})\/$/.exec(u.pathname);
+    if (si && req.method === 'GET') return { body: { address: si[1], ...st.safeInfo } };
+    if (u.pathname === '/api/v2/delegates/' && req.method === 'GET') {
+      const want = lc(u.searchParams.get('delegate') ?? '');
+      const results = [...st.proposers].filter((p) => !want || p === want).map((p) => ({ safe: u.searchParams.get('safe'), delegate: p, delegator: owners[0] ?? ZERO, label: 'leeway-agent' }));
+      return { body: { count: results.length, results } };
+    }
     let mm = /^\/api\/v2\/safes\/(0x[0-9a-fA-F]{40})\/multisig-transactions\/$/.exec(u.pathname);
     if (mm && req.method === 'GET') {
       const from = BigInt(u.searchParams.get('nonce__gte') ?? 0);
@@ -228,6 +247,9 @@ export function chainMock({ usdc, safe = null, module = null }) {
     // getModulesPaginated lists the module (when enabled) and extraModules; modulesFail: that read reverts. guard: the
     // Safe's guard storage slot. blockNumber: eth_blockNumber.
     logs: [], logsFail: false, blockNumber: 0x40n, extraModules: [], guard: null, modulesFail: false,
+    // trackNonces: eth_getTransactionCount answers `nonce` and eth_sendRawTransaction refuses a nonce below it (-32000
+    // "nonce too low", as a node does) and advances it, so two transactions prepared in parallel race like on a real chain
+    trackNonces: false, nonce: 5n,
   };
   const T = T_TRANSFER;
   const xfer = (token, from, to, v) => ({ address: token, topics: [T, pad(from), pad(to)], data: word(v) });
@@ -261,7 +283,7 @@ export function chainMock({ usdc, safe = null, module = null }) {
       case 'eth_getCode': return [lc(usdc), state.safe, state.module].includes(lc(params[0])) ? '0x6080' : '0x';
       case 'eth_gasPrice': return '0x1';
       case 'eth_chainId': return '0x14a34';
-      case 'eth_getTransactionCount': return '0x5';
+      case 'eth_getTransactionCount': return state.trackNonces ? '0x' + state.nonce.toString(16) : '0x5';
       case 'eth_estimateGas': return '0x7530';
       case 'eth_getBlockByNumber': return state.blocks.get(String(params[0])) ?? { number: '0x10', baseFeePerGas: '0x3b9aca00' };
       case 'eth_maxPriorityFeePerGas': return '0x5f5e100';
@@ -276,9 +298,13 @@ export function chainMock({ usdc, safe = null, module = null }) {
         return state.logs.filter((l) => (!q.address || lc(l.address) === lc(q.address)) && BigInt(l.blockNumber ?? 0) >= from && (t0 == null || (Array.isArray(t0) ? t0.map(lc).includes(lc(l.topics[0])) : lc(t0) === lc(l.topics[0]))));
       }
       case 'eth_sendRawTransaction': {
+        const t = parseTransaction(params[0]);
+        if (state.trackNonces) {
+          if (BigInt(t.nonce) < state.nonce) throw Object.assign(new Error('nonce too low: next nonce 0x' + state.nonce.toString(16)), { code: -32000 });
+          state.nonce = BigInt(t.nonce) + 1n;
+        }
         state.raw.push(params[0]);
         // a mined module transfer uses the delegate's allowance, as the AllowanceModule does
-        const t = parseTransaction(params[0]);
         if (state.module && lc(t.to) === state.module && lc(t.data ?? '').startsWith('0x4515641a')) {
           const [, token, , amount, , , delegate] = decodeFunctionData({ abi: ALLOWANCE_ABI, data: t.data }).args;
           const a = state.allowance.get(`${lc(delegate)} ${lc(token)}`);

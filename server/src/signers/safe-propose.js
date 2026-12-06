@@ -53,6 +53,34 @@ export function safeProposeSigner(cfg, key, d) {
     getAddress: async () => safe,
     sender: (chain) => key.getAddress(chain),
     /**
+     * doctor: the Safe on chain (version, nonce), the Transaction Service (API key, its view of the Safe, lag behind the
+     * chain) and whether the proposer key is a delegate of the Safe. Reads only; signs and proposes nothing.
+     */
+    async probe(chain = cfg.chain) {
+      const out = key.probe ? await key.probe(chain) : [];
+      const rpc = d.rpc;
+      let version, onchain, proposer;
+      try { [version, onchain] = await Promise.all([safeVersion(rpc, chain, safe), safeNonce(rpc, chain, safe)]); } catch (e) { return [...out, { status: 'bad', text: `safe-propose: could not read Safe ${safe} on ${chain} (${e?.message ?? e})`, fix: 'check LEEWAY_SAFE_ADDRESS, LEEWAY_SAFE_CHAIN and the RPC' }]; }
+      if (!versionSupported(version)) out.push({ status: 'bad', text: `safe-propose: Safe ${safe} reports version ${version}; proposals need Safe 1.3.0 or later`, fix: 'upgrade the Safe in Safe{Wallet}' });
+      else out.push({ status: 'ok', text: `safe-propose: Safe ${safe} v${version} on ${chain}, nonce ${onchain}` });
+      try { proposer = getAddress(await key.getAddress(chain)); } catch (e) { return [...out, { status: 'bad', text: `safe-propose: the proposer key is not usable (${e.message})`, fix: 'fix LEEWAY_SAFE_KEY_SIGNER and its settings' }]; }
+      let info;
+      try { info = await svc.safeInfo(safe); } catch (e) {
+        const auth = e?.status === 401 || e?.status === 403;
+        return [...out, { status: 'bad', text: `safe-propose: the Transaction Service refused (${e.message})`, fix: auth ? 'LEEWAY_SAFE_API_KEY was refused: Safe API keys are JWTs with an expiry; create a new one at developer.safe.global' : e?.status === 404 ? 'the service does not know this Safe on this chain: check LEEWAY_SAFE_CHAIN' : 'check LEEWAY_SAFE_TX_SERVICE_URL and that the service is reachable' }];
+      }
+      const owners = Array.isArray(info?.owners) ? info.owners.length : null;
+      const svcNonce = info?.nonce != null ? BigInt(info.nonce) : null;
+      out.push({ status: 'ok', text: `safe-propose: Transaction Service ${new URL(cfg.txServiceUrl).host} knows the Safe (${owners ?? '?'} owners, threshold ${info?.threshold ?? '?'}), API key accepted` });
+      if (svcNonce != null && svcNonce < onchain) out.push({ status: 'warn', text: `safe-propose: the service's nonce (${svcNonce}) is behind the chain (${onchain}): it lags; executed proposals are settled from the chain's events meanwhile`, fix: 'nothing to do; Leeway never counts a lagging proposal as replaced' });
+      if (owners != null && info.owners.some((o) => lc(o) === lc(proposer))) out.push({ status: 'warn', text: `safe-propose: the proposer key ${proposer} is a Safe OWNER: its proposals carry an owner signature`, fix: 'use a key that is a proposer only (Settings, Setup, Proposers), so the agent can never sign' });
+      try {
+        if (await svc.isDelegate(safe, proposer)) out.push({ status: 'ok', text: `safe-propose: ${proposer} is a proposer (service delegate) of the Safe` });
+        else if (!(owners != null && info.owners.some((o) => lc(o) === lc(proposer)))) out.push({ status: 'bad', text: `safe-propose: ${proposer} is neither a proposer nor an owner of the Safe: the service will refuse every proposal (422)`, fix: 'in Safe{Wallet}: Settings, Setup, Proposers: add the key' });
+      } catch (e) { out.push({ status: 'warn', text: `safe-propose: could not check the proposer with the service (${e.message})` }); }
+      return out;
+    },
+    /**
      * Addresses a proposal never calls with data: the Safe, the proposer key, and every module enabled on the Safe, its
      * guard, module guard and fallback handler (read from the chain; throws when they cannot be read, and execute.js
      * then refuses calldata).
