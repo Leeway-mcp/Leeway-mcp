@@ -47,7 +47,7 @@ x-limits: &limits
 
 services:
   leeway:
-    image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-1.0.1}
+    image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-1.0.2}
     build:
       context: ../../server
     <<: [*hardening, *limits]
@@ -75,7 +75,7 @@ services:
   # channel, never the admin, agent or signer secrets of leeway.env. Keep its limits the same as leeway.env.
   # The agent reaches it at http://firewall:8545 on agent-net; this host at 127.0.0.1:8545.
   firewall:
-    image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-1.0.1}
+    image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-1.0.2}
     profiles: ["firewall"]
     <<: [*hardening, *limits]
     command: ["proxy"]
@@ -123,7 +123,7 @@ services:
   #   docker compose --profile owner run --rm owner grant api.example.com 20 4
   #   docker compose --profile owner run --rm owner decision-secret init      # decision links (Slack, Discord, email)
   owner:
-    image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-1.0.1}
+    image: ghcr.io/leeway-mcp/leeway-mcp:${LEEWAY_VERSION:-1.0.2}
     profiles: ["owner"]
     <<: *hardening
     env_file:

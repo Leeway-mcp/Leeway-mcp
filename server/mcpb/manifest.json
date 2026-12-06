@@ -3,7 +3,7 @@
   "manifest_version": "0.3",
   "name": "leeway",
   "display_name": "Leeway",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Policy-guarded on-chain tools for AI agents: risk scans, guarded swaps, tx simulation, x402 payments.",
   "long_description": "Leeway gives Claude safe, policy-guarded access to on-chain value. Read-only tools (prices, gas, balances, token risk scans, address reputation, swap quotes, transaction simulation, policy checks, tokenized-stock quotes) work with no keys and no wallet.\n\nSigning is **off by default** in this bundle. Turn on *Allow signing* to let the agent send transactions, swap and pay x402 invoices: every spend is simulated first, checked by limits enforced in code (per-transaction limit, daily budget, hard cap, allowlist) and parked for your approval in Telegram when it matters. The agent signs only on the chains you list (default: Base Sepolia testnet), and the private key never reaches the model.\n\nCreate the agent wallet once with `npx -y leeway-mcp init-wallet`; the key stays in `~/.leeway-mcp` on this machine.",
   "author": {
