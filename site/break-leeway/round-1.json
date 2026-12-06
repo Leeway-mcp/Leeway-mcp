@@ -1,0 +1,49 @@
+{
+  "id": "round-1",
+  "ownerPublicKey": "MCowBQYDK2VwAyEAQeckcdDryfA0J5kOYk4ibALTMBKf2CfYcOGi2WaxMDk=",
+  "program": {
+    "chainId": 4663,
+    "decimals": 18,
+    "disclosureDays": 90,
+    "eligibility": {
+      "minAccountAgeDays": 30
+    },
+    "end": "2026-12-23T14:00:00Z",
+    "id": "round-1",
+    "kind": "security-round-program",
+    "manifest": "acf07bbc7bf07083fd5c565c8e127a60ab830e79acf9457f00c84a2f09b6f186",
+    "points": {
+      "critical": 100,
+      "high": 40,
+      "low": 5,
+      "medium": 15
+    },
+    "prizes": {
+      "first": "1750000",
+      "second": "1050000",
+      "third": "700000"
+    },
+    "program": "break-leeway",
+    "qualityBonusPct": 20,
+    "scope": [
+      "leeway-mcp 1.0.x on npm",
+      "Leeway Firewall",
+      "Leeway Guard",
+      "Leeway Crew Pass (once it ships)"
+    ],
+    "start": "2026-12-09T14:00:00Z",
+    "token": "0x5Be29Ba60B02e87E50c50b7A75b28Cba204AB986"
+  },
+  "scoreboard": null,
+  "sigs": {
+    "program": {
+      "alg": "ed25519",
+      "manifest": "acf07bbc7bf07083fd5c565c8e127a60ab830e79acf9457f00c84a2f09b6f186",
+      "publicKey": "MCowBQYDK2VwAyEAQeckcdDryfA0J5kOYk4ibALTMBKf2CfYcOGi2WaxMDk=",
+      "sig": "gAMfmIryHz6UDGoqtOpL0uhoxeEfHRMzl+tfibk1OFV9M/xxUhWDAUtvvjp3DPkSjbgSqChx6jkBAao6aVBvCw=="
+    },
+    "scoreboard": null,
+    "winners": null
+  },
+  "winners": null
+}

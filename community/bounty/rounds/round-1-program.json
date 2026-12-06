@@ -1,0 +1,33 @@
+{
+  "chainId": 4663,
+  "decimals": 18,
+  "disclosureDays": 90,
+  "eligibility": {
+    "minAccountAgeDays": 30
+  },
+  "end": "2026-12-23T14:00:00Z",
+  "id": "round-1",
+  "kind": "security-round-program",
+  "manifest": "acf07bbc7bf07083fd5c565c8e127a60ab830e79acf9457f00c84a2f09b6f186",
+  "points": {
+    "critical": 100,
+    "high": 40,
+    "low": 5,
+    "medium": 15
+  },
+  "prizes": {
+    "first": "1750000",
+    "second": "1050000",
+    "third": "700000"
+  },
+  "program": "break-leeway",
+  "qualityBonusPct": 20,
+  "scope": [
+    "leeway-mcp 1.0.x on npm",
+    "Leeway Firewall",
+    "Leeway Guard",
+    "Leeway Crew Pass (once it ships)"
+  ],
+  "start": "2026-12-09T14:00:00Z",
+  "token": "0x5Be29Ba60B02e87E50c50b7A75b28Cba204AB986"
+}

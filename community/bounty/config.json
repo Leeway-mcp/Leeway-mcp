@@ -2,7 +2,7 @@
   "_README": "Break Leeway Round 1, a ranked contest (docs/BREAK_LEEWAY.md, docs/design/break-leeway-round.md, community/bounty/README.md). Dates, points and prizes live in program.json next to this file (the owner draft) and count only once signed into rounds/. `maintainers` are GitHub handles that can never be paid (anti-self-report); `scope` is the default scope line copied into a round manifest; `disclosureDays` and `sla` are the published targets. Round manifests are committed to rounds/round-<n>.json with their .sig; none exists until the owner announces Round 1.",
   "program": "break-leeway",
   "_ownerPublicKey": "OWNER: the base64 SPKI Ed25519 public key of the owner key that signs round manifests, as `leeway-mcp owner-key show` prints it. Until it is set, verify, publish, pay.mjs and the site claims check refuse every round (owner public key not pinned).",
-  "ownerPublicKey": null,
+  "ownerPublicKey": "MCowBQYDK2VwAyEAQeckcdDryfA0J5kOYk4ibALTMBKf2CfYcOGi2WaxMDk=",
   "roundsDir": "rounds",
   "dataDir": "data",
   "programFile": "../bounties/program.json",
