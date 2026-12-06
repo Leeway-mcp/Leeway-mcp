@@ -27,6 +27,13 @@
           "isSecret": false
         },
         {
+          "name": "LEEWAY_TOOLS",
+          "description": "Explicit comma-separated tool list that replaces the profile; an unknown tool name stops the server",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
           "name": "LEEWAY_CONFIG",
           "description": "Config file to read (default ~/.leeway-mcp/config.env, written by `leeway-mcp init`; it can only tighten settings and must exist when named), or none to read no file",
           "isRequired": false,
@@ -76,6 +83,13 @@
           "isSecret": false
         },
         {
+          "name": "LEEWAY_POLICY_FILE",
+          "description": "Optional policy file (named rules: chain, action, asset, counterparty, contract, USD range, hours) applied as a last layer that can only restrict",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
           "name": "LEEWAY_STRICT_CONTRACT_CALLS",
           "description": "on (default; also true/1/yes): calldata to a contract not on LEEWAY_CONTRACT_ALLOWLIST needs a human decision. off (also false/0/no) restores the pre-0.7.4 behaviour (unsafe)",
           "isRequired": false,
@@ -92,6 +106,13 @@
         {
           "name": "LEEWAY_EXECUTION_CHAINS",
           "description": "Chains where the agent may sign (default base-sepolia)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "LEEWAY_SANCTIONS",
+          "description": "on (default) or off: screen recipients against the bundled U.S. Treasury OFAC SDN list of digital currency addresses; a hit is a hard deny",
           "isRequired": false,
           "format": "string",
           "isSecret": false
@@ -116,6 +137,20 @@
           "isRequired": false,
           "format": "string",
           "isSecret": false
+        },
+        {
+          "name": "LEEWAY_SLACK_WEBHOOK_URL",
+          "description": "Slack incoming webhook for approval requests (decided with decision links)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": true
+        },
+        {
+          "name": "LEEWAY_DISCORD_WEBHOOK_URL",
+          "description": "Discord channel webhook for approval requests (decided with decision links)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": true
         },
         {
           "name": "LEEWAY_APPROVAL_WEBHOOK",
