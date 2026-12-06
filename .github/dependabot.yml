@@ -33,5 +33,10 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    # the image is pinned to Node.js 24 LTS (deploy/docker/smoke-test.sh asserts it): digest and minor/patch updates
+    # only. A move to another Node.js major is a deliberate change, made by hand with the smoke test and the docs.
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps(docker)"

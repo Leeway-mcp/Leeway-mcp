@@ -30,17 +30,22 @@ uid="$(docker run --rm "${HARD[@]}" --entrypoint node "$IMG" -e 'process.stdout.
 [ "$uid" = "65532" ] && ok "runs as uid $uid" || bad "runs as uid '$uid'"
 ro="$(docker run --rm "${HARD[@]}" --entrypoint node "$IMG" -e 'try{require("fs").writeFileSync("/app/x","")}catch(e){process.stdout.write(e.code)}')"
 [ "$ro" = "EROFS" ] && ok "root filesystem is read-only (EROFS)" || bad "root filesystem write gave '$ro'"
-docker run --rm "${HARD[@]}" --network none "$IMG" init-wallet | grep -q 'agent wallet' && ok "init-wallet writes the key to /data" || bad "init-wallet failed"
+# outputs are captured before grep reads them: with pipefail, `docker run | grep -q` fails when grep exits on the
+# first match and docker then dies of SIGPIPE writing the rest
+iw="$(docker run --rm "${HARD[@]}" --network none "$IMG" init-wallet 2>&1 || true)"
+grep -q 'agent wallet' <<<"$iw" && ok "init-wallet writes the key to /data" || { bad "init-wallet failed"; echo "$iw"; }
 mode="$(docker run --rm "${HARD[@]}" --entrypoint node "$IMG" -e 'const fs=require("fs");process.stdout.write((fs.statSync("/data").mode&0o777).toString(8)+" "+(fs.statSync("/data/agent-key.json").mode&0o777).toString(8))')"
 [ "$mode" = "700 600" ] && ok "/data is 700, key file is 600" || bad "modes are '$mode', expected '700 600'"
 
 ver="$(docker run --rm "${HARD[@]}" --entrypoint node "$IMG" -p 'process.versions.node.split(".")[0]')"
-[ "$ver" = "24" ] && ok "Node.js $ver" || bad "Node.js major is '$ver', expected 24"
+# the image is pinned to Node.js 24 (LTS); .github/dependabot.yml ignores node major bumps. Moving to another major
+# is a deliberate change: base images, this check, server/scripts/container-smoke.mjs and docs/ISOLATION.md together
+[ "$ver" = "24" ] && ok "Node.js $ver" || bad "Node.js major is '$ver', expected 24: the image is pinned to Node.js 24 LTS; a base-image major bump (e.g. a Dependabot node:$ver PR) needs this check, server/scripts/container-smoke.mjs and docs/ISOLATION.md updated in the same change"
 if docker run --rm "${HARD[@]}" --entrypoint /bin/sh "$IMG" -c 'command -v npm || command -v npx || command -v yarn || command -v corepack' >/dev/null 2>&1; then bad "a package manager is left in the runtime image"; else ok "no npm, npx, yarn or corepack in the runtime image"; fi
 
 # 3. doctor inside the container sees the container and the read-only root
 doc="$(docker run --rm "${HARD[@]}" --network none "$IMG" doctor || true)"
-echo "$doc" | grep -Eq '✓ isolation +container: .*uid 65532 · root filesystem read-only' && ok "doctor reports container, uid and read-only root" || { bad "doctor isolation line"; echo "$doc"; }
+grep -Eq '✓ isolation +container: .*uid 65532 · root filesystem read-only' <<<"$doc" && ok "doctor reports container, uid and read-only root" || { bad "doctor isolation line"; echo "$doc"; }
 
 docker run --rm "${HARD[@]}" --network none "$IMG" doctor --health >/dev/null && ok "doctor --health passes (stdio, offline)" || bad "doctor --health failed"
 
@@ -50,8 +55,8 @@ out="$(printf '%s\n' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
   | timeout 60 docker run -i --rm "${HARD[@]}" --no-healthcheck "$IMG" 2>/dev/null || true)"
-echo "$out" | grep -q '"serverInfo":{"name":"leeway-mcp"' && ok "stdio initialize" || bad "stdio initialize: $out"
-n="$(echo "$out" | grep -o '"name":"[a-z_0-9]*","title"' | wc -l | tr -d ' ')"
+grep -q '"serverInfo":{"name":"leeway-mcp"' <<<"$out" && ok "stdio initialize" || bad "stdio initialize: $out"
+n="$(grep -o '"name":"[a-z_0-9]*","title"' <<<"$out" | wc -l | tr -d ' ')"
 [ "$n" -ge 20 ] && ok "stdio tools/list returned $n tools" || bad "stdio tools/list returned $n tools"
 
 # 5. HTTP: /health, auth on /mcp, Docker health status
@@ -66,8 +71,9 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/m
 code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/dashboard")"
 [ "$code" = "404" ] && ok "dashboard is off without an owner token" || bad "dashboard gave $code"
 health=""
-for _ in $(seq 1 45); do health="$(docker inspect -f '{{.State.Health.Status}}' "$NAME")"; [ "$health" = "healthy" ] && break; sleep 1; done
-[ "$health" = "healthy" ] && ok "Docker health status: healthy" || bad "Docker health status: $health"
+# the first probe runs one --interval (30s) after the start
+for _ in $(seq 1 60); do health="$(docker inspect -f '{{.State.Health.Status}}' "$NAME")"; [ "$health" = "healthy" ] && break; sleep 1; done
+[ "$health" = "healthy" ] && ok "Docker health status: healthy" || { bad "Docker health status: $health"; docker inspect -f '{{json .State.Health}}' "$NAME"; docker logs "$NAME" 2>&1 | tail -20; }
 
 # 6. compose file parses (with the example env files when no real ones exist; removed afterwards)
 if docker compose version >/dev/null 2>&1; then

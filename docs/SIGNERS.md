@@ -12,7 +12,7 @@ The signer is always the **last** step. Every request first goes through the sam
 
 Only then does the request reach the signer. Afterwards the spend is recorded in the hash-chained ledger, and spend radar sees it. A request that is denied, parked, would revert or could not be simulated never reaches the signer.
 
-> Status: preview, unreleased (built on `next/0.9`). It is tested offline against mock servers that follow each provider's documented API. It has not been run against the live Privy, Turnkey or Safe services yet.
+> Status: preview, in the `leeway-mcp` package since 0.9.0 (and in 1.0.0), off by default (`LEEWAY_SIGNER` unset means the local signer). It is tested offline against mock servers that follow each provider's documented API. It has not been run against the live Privy, Turnkey or Safe services yet.
 
 ## One signer per server
 

@@ -93,7 +93,9 @@
     "test:claude-plugin": "node test/claude-plugin.js",
     "test:adapters": "node test/adapters.js",
     "test:adapters-frameworks": "node test/adapters-frameworks.js",
-    "test:mpp": "node test/mpp.js"
+    "test:mpp": "node test/mpp.js",
+    "test:image-claims": "node test/image-claims.js",
+    "test:container-smoke": "node scripts/container-smoke.mjs"
   },
   "keywords": [
     "mcp",

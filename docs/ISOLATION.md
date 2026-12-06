@@ -1,9 +1,9 @@
 # Running Leeway isolated from the agent
 
-_The image is `ghcr.io/leeway-mcp/leeway-mcp:<version>` (and `:latest`), built for linux/amd64 and linux/arm64 and pushed by
-[`.github/workflows/docker-image.yml`](../.github/workflows/docker-image.yml) when a `v*` tag is pushed. `1.0.0` is the first version
-published this way; for an older version, or to check the build, build it yourself from this checkout:
-`docker compose build` in `deploy/docker/`, or `docker build -t leeway-mcp server/`._
+_No image is published yet. The image workflow ([`.github/workflows/docker-image.yml`](../.github/workflows/docker-image.yml):
+linux/amd64 + linux/arm64 to `ghcr.io/leeway-mcp/leeway-mcp:<version>`, on a `v*` tag) is in place, but the 1.0.0 image was
+not published because the workflow's smoke test failed; it will be published from the next tagged release. Until then,
+build it yourself from this checkout: `docker compose build` in `deploy/docker/`, or `docker build -t leeway-mcp server/`._
 
 Leeway's limits, approvals and ledger are enforced by the Leeway server process. They hold against anything that talks
 to Leeway **through MCP** (or through the firewall's JSON-RPC port). They do not hold against a program that can act
@@ -61,10 +61,11 @@ The image built from [`server/Dockerfile`](../server/Dockerfile):
 - ports: **3333** (MCP over HTTP, the owner dashboard, the admin endpoint and `/decide` for decision links) and
   **8545** (Leeway Firewall, `proxy`).
 
-The tag workflow (see [MAINTAINERS.md](MAINTAINERS.md) 2b) publishes it as `ghcr.io/leeway-mcp/leeway-mcp:<version>`
+The tag workflow (see [MAINTAINERS.md](MAINTAINERS.md) 2b) is set up to publish it as `ghcr.io/leeway-mcp/leeway-mcp:<version>`
 and `:latest` for linux/amd64 and linux/arm64, with a SLSA provenance attestation and an SBOM attached to the image and
 a GitHub build attestation for its digest (`gh attestation verify oci://ghcr.io/leeway-mcp/leeway-mcp:<version> --owner Leeway-mcp`).
-For a version older than 1.0.0, build it yourself (above).
+The 1.0.0 image was not published (its smoke test failed); the first published image comes from the next tagged
+release. Until then, build it yourself (above).
 
 > **The one rule:** Docker isolates Leeway from the agent only if the agent **cannot use Docker**. Anyone who can run
 > `docker` commands (a member of the `docker` group, or your user on Docker Desktop) can open a shell next to the

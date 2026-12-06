@@ -14,9 +14,10 @@
 #   * CLI: docker compose --profile owner run --rm owner approve <id>
 #     (a short-lived container that mounts the encrypted owner key read-only and asks for the passphrase)
 #
-# The image is ghcr.io/leeway-mcp/leeway-mcp:<version>, built and pushed by .github/workflows/docker-image.yml on each
-# v* tag (linux/amd64 + arm64, provenance, SBOM); 1.0.0 is the first version published this way. To build it yourself
-# from this checkout:
+# The image name is ghcr.io/leeway-mcp/leeway-mcp:<version>, set up to be built and pushed by
+# .github/workflows/docker-image.yml on each v* tag (linux/amd64 + arm64, provenance, SBOM). No image is published yet:
+# the 1.0.0 image was not published because the workflow's smoke test failed; the next tagged release publishes the
+# first one. Until then, build it from this checkout:
 #   docker compose build   (uses the `build:` section below)
 
 name: leeway

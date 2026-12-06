@@ -10,6 +10,9 @@
 //      site/treasury/config.json has an address (offline check, see site-claims-treasury.mjs).
 //   7. every tool count the site states (index.html, docs.html, js/main.js) is the count of src/profiles.js, and the
 //      homepage catalog lists exactly the tools of the default `full` profile (offline check).
+//   8. no site page, README, isolation guide, roadmap, release notes, changelog section or compose comment claims a
+//      published Docker image (none is published yet) unless LEEWAY_IMAGE_PUBLISHED=<version> or --image-published
+//      says one is (offline check, image-claims.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -17,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
+import { checkImageClaims } from './image-claims.mjs';
 import { catalogue } from '../src/profiles.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -73,6 +77,9 @@ for (const c of checkBreakLeewayFiles(root)) check(c.name, c.ok, c.ok ? '' : c.e
 
 // Treasury: numbers only once the public config has an address, and the published ledger must verify.
 for (const [name, ok, extra] of checkTreasury(readTreasuryFiles(root))) check(name, ok, extra);
+
+// Docker image: never "published" before a published image exists (the 1.0.0 one was not pushed).
+for (const [name, ok, extra] of checkImageClaims(root)) check(name, ok, ok ? '' : extra);
 
 let registry;
 try {

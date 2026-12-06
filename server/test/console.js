@@ -80,6 +80,23 @@ const erofs = () => { const e = new Error('read-only'); e.code = 'EROFS'; throw 
 const none = () => false, noCgroup = () => { throw new Error('ENOENT'); };
 const dock = isolationSignals({ env: {}, exists: (f) => f === '/.dockerenv', read: noCgroup, access: erofs });
 check('isolation: /.dockerenv is a container, EROFS means a read-only root', dock.container === 'docker (/.dockerenv)' && dock.rootFs === 'read-only' && dock.dockerSocket === null);
+// `docker run --read-only` as uid 65532: "/" is bind-remounted ro, the overlay superblock stays rw, so access(2)
+// answers EACCES (permissions come first), not EROFS. The mount table must still report a read-only root.
+const { rootMountReadOnly } = await import('../src/console.js');
+const roMounts = '1180 1100 0:290 / / ro,relatime master:640 - overlay overlay rw,lowerdir=/l,upperdir=/u,workdir=/w\n1181 1180 0:293 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw\n1190 1180 0:300 / /data rw,relatime - ext4 /dev/sda1 rw\n';
+const rwMounts = roMounts.replace('/ / ro,relatime', '/ / rw,relatime');
+const eacces = () => { const e = new Error('denied'); e.code = 'EACCES'; throw e; };
+const readMounts = (text) => (f) => { if (f === '/proc/self/mountinfo') return text; throw new Error('ENOENT'); };
+check('rootMountReadOnly: per-mount ro, superblock ro, rw, the last entry for "/" wins, no entry is null',
+  rootMountReadOnly(roMounts) === true && rootMountReadOnly(rwMounts) === false
+  && rootMountReadOnly('22 1 8:1 / / rw,relatime - ext4 /dev/sda1 ro,errors=remount-ro\n') === true
+  && rootMountReadOnly(`${roMounts}1300 1180 0:310 / / rw,relatime - overlay overlay rw\n`) === false
+  && rootMountReadOnly('1181 1180 0:293 / /proc rw - proc proc rw\n') === null && rootMountReadOnly('') === null);
+check('isolation: docker --read-only as a non-root user (EACCES on "/") is a read-only root, from the mount table',
+  isolationSignals({ env: {}, exists: (f) => f === '/.dockerenv', read: readMounts(roMounts), access: eacces }).rootFs === 'read-only');
+check('isolation: a read-write root this user cannot write stays "not writable by this user"',
+  isolationSignals({ env: {}, exists: (f) => f === '/.dockerenv', read: readMounts(rwMounts), access: eacces }).rootFs === 'not writable by this user'
+  && isolationSignals({ env: {}, exists: (f) => f === '/.dockerenv', read: readMounts(rwMounts), access: () => {} }).rootFs === 'writable');
 const sock = isolationSignals({ env: {}, exists: (f) => f === '/.dockerenv' || f === '/var/run/docker.sock', read: noCgroup, access: () => {} });
 check('isolation: writable root and a mounted Docker socket are reported', sock.rootFs === 'writable' && sock.dockerSocket === '/var/run/docker.sock');
 const cg = isolationSignals({ env: {}, exists: none, read: () => '0::/system.slice/docker-abc.scope\n', access: erofs });

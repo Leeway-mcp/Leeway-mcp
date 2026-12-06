@@ -225,7 +225,7 @@ docker compose run --rm leeway init-wallet
 docker compose --profile firewall up -d firewall            # optional: Leeway Firewall on 127.0.0.1:8545
 ```
 
-Node.js 24 on Alpine pinned by digest, no package manager at run time, non-root (UID 65532), read-only root filesystem, all state in the `/data` volume, no secret in the image, health checked by `leeway-mcp doctor --health`. Stdio clients can start it with `docker run -i --rm`. The image `ghcr.io/leeway-mcp/leeway-mcp:<version>` is pushed by a tag-triggered workflow (amd64 + arm64, provenance, SBOM); `1.0.0` is the first version published this way (for older versions, build it yourself as above). Setup, client config and what it does not protect against: [docs/ISOLATION.md](docs/ISOLATION.md).
+Node.js 24 on Alpine pinned by digest, no package manager at run time, non-root (UID 65532), read-only root filesystem, all state in the `/data` volume, no secret in the image, health checked by `leeway-mcp doctor --health`. Stdio clients can start it with `docker run -i --rm`. The image workflow (tag-triggered, amd64 + arm64, provenance, SBOM, to `ghcr.io/leeway-mcp/leeway-mcp:<version>`) is in place; the 1.0.0 image was not published because the workflow's smoke test failed, and it will be published from the next tagged release. Until then, build it yourself as above (`docker compose build`, or `docker build -t leeway-mcp server/`). Setup, client config and what it does not protect against: [docs/ISOLATION.md](docs/ISOLATION.md).
 </details>
 
 On npm: `npx -y leeway-mcp` ([npmjs.com/package/leeway-mcp](https://www.npmjs.com/package/leeway-mcp)).
