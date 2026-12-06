@@ -120,8 +120,14 @@ class GateTest(unittest.TestCase):
         self.runs[c] = [wf_run(c, path='.github/workflows/other.yml'), wf_run(c, event='pull_request'),
                         wf_run(c, event='workflow_dispatch'), wf_run(c, branch='feature'),
                         wf_run(c, head_repo='someone/fork'), wf_run(c, repo='someone/fork'),
-                        wf_run('0' * 40)]
+                        wf_run('0' * 40), wf_run(c, path='.github/workflows/ci.yml.evil'),
+                        wf_run(c, path='x/.github/workflows/ci.yml'), wf_run(c, path=None)]
         self.assertFalse(self.deploy())
+
+    def test_run_path_with_ref_suffix_counts(self):
+        c = self.commit('code', {'site/app.js': 'ok()'})
+        self.runs[c] = [wf_run(c, path='.github/workflows/ci.yml@refs/heads/main')]
+        self.assertTrue(self.deploy())
 
     def test_newest_run_decides_failure_beats_older_success(self):
         c = self.commit('code', {'site/app.js': 'x'})
@@ -237,7 +243,7 @@ class GateTest(unittest.TestCase):
         self.assertFalse(self.deploy())
 
     def test_bot_txt_must_be_a_plain_decimal(self):
-        cases = [(v, False) for v in ('<b>1</b>', '1e5', '-1', '1.2.3', ' 1', '1\n\n', '', '١', '1.')]
+        cases = [(v, False) for v in ('<b>1</b>', '1e5', '-1', '1.2.3', ' 1', '1\n\n', '', chr(0x661), '1.')]
         cases += [(v, True) for v in ('0', '12\n', '944560989.722428300979335944')]
         for value, ok in cases:
             sha = self.commit(f'txt {value!r}', {'site/api/supply/circulating.txt': value})

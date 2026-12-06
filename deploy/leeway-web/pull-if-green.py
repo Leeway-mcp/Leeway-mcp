@@ -83,7 +83,8 @@ def ci_green(sha):
             and r.get('head_sha') == sha
             and r.get('event') == 'push'
             and r.get('head_branch') == 'main'
-            and r.get('path') == WORKFLOW_PATH
+            and isinstance(r.get('path'), str)
+            and (r['path'] == WORKFLOW_PATH or r['path'].startswith(WORKFLOW_PATH + '@'))
             and (r.get('repository') or {}).get('full_name') == SLUG
             and (r.get('head_repository') or {}).get('full_name') == SLUG]
     if not mine:
