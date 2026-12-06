@@ -73,7 +73,7 @@ jobs:
       - name: Install
         working-directory: community
         run: npm ci
-      - name: Payout tooling tests (offline: rewards, contest, bounties, Break Leeway rounds)
+      - name: "Payout tooling tests (offline: rewards, contest, bounties, Break Leeway rounds)"
         working-directory: community
         run: |
           npm test
