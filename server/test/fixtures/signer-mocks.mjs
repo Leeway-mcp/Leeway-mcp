@@ -226,7 +226,7 @@ const rolesError = (name, args = []) => Object.assign(new Error('execution rever
 export function chainMock({ usdc, safe = null, module = null, roles = null }) {
   const state = {
     safe: lc(safe), module: lc(module), moduleEnabled: true, safeNonce: 7n, version: '1.4.1', allowance: new Map(), // `${delegate} ${token}` -> { amount, spent }
-    roles: roles ? { modifier: lc(roles.modifier), roleKey: lc(roles.roleKey), members: new Set((roles.members || []).map(lc)), avatar: lc(safe), target: lc(safe), enabledOnSafe: true, allow: () => true, allowSend: true, calls: 0 } : null,
+    roles: roles ? { modifier: lc(roles.modifier), roleKey: lc(roles.roleKey), members: new Set((roles.members || []).map(lc)), avatar: lc(safe), target: lc(safe), enabledOnSafe: true, allow: () => true, allowSend: true, calls: 0, mastercopy: lc(roles.mastercopy || '0xF2964CE6161ce0e75964Fe7927cE114cb0B283D5'), deployed: true } : null,
     extraDrain: null, // [token, to, amount]: a module that moves more out of the Safe than asked (logged)
     hiddenDrain: null, // [token, to, amount]: a balance move without any event
     raw: [], receipts: new Map(), blocks: new Map(), simFails: false, calls: [], // blocks: number (hex) -> block with a timestamp
@@ -282,7 +282,11 @@ export function chainMock({ usdc, safe = null, module = null, roles = null }) {
           result: (x) => (reverted.has(x) ? { status: '0x0', gasUsed: '0x800', error: { message: 'execution reverted: newSpent > allowance.spent && newSpent <= allowance.amount' } } : {}),
         });
       }
-      case 'eth_getCode': return [lc(usdc), state.safe, state.module, state.roles?.modifier].includes(lc(params[0])) ? '0x6080' : '0x';
+      case 'eth_getCode': {
+        // the Roles modifier is an EIP-1167 minimal proxy of its mastercopy (or nothing, when not deployed)
+        if (state.roles && lc(params[0]) === state.roles.modifier) return state.roles.deployed ? (state.roles.mastercopy ? `0x363d3d373d3d3d363d73${state.roles.mastercopy.slice(2)}5af43d82803e903d91602b57fd5bf3` : '0x6080') : '0x';
+        return [lc(usdc), state.safe, state.module].includes(lc(params[0])) ? '0x6080' : '0x';
+      }
       case 'eth_gasPrice': return '0x1';
       case 'eth_chainId': return '0x14a34';
       case 'eth_getTransactionCount': return '0x5';

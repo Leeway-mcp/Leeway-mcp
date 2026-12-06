@@ -35,6 +35,7 @@ export const ROLES_ABI = parseAbi([
 export const ROLES_ERRORS_ABI = parseAbi([
   'error NoMembership()',
   'error ConditionViolation(uint8 status, bytes32 info)',
+  'error ModuleTransactionFailed()',
   'error NotAuthorized(address sender)',
   'error MembershipNotYetValid()',
   'error MembershipExpired()',
@@ -105,17 +106,40 @@ export async function tokenAllowance(rpc, chain, module, safe, delegate, token) 
 export const rolesAvatar = (rpc, chain, modifier) => read(rpc, chain, modifier, 'avatar', [], ROLES_ABI);
 export const rolesTarget = (rpc, chain, modifier) => read(rpc, chain, modifier, 'target', [], ROLES_ABI);
 export const rolesMemberEnabled = (rpc, chain, modifier, member) => read(rpc, chain, modifier, 'isModuleEnabled', [member], ROLES_ABI);
-/** A role key: 0x + 64 hex, or a label of at most 32 bytes right-padded with zeros (the Roles SDK's encodeKey). Null if invalid. */
+// A role label as the Roles app / SDK encode it (ethers encodeBytes32String: at most 31 bytes, right-padded); never 0x-prefixed,
+// so a short hex string can never be mistaken for a label. Hex keys are the full 32 bytes.
+export const ROLE_LABEL = /^(?!0x)[A-Za-z0-9_.:-]{1,31}$/;
+export const ROLE_HEX = /^0x[0-9a-fA-F]{64}$/;
+/** A role key: 0x + 64 hex, or a label of at most 31 bytes right-padded with zeros (the Roles SDK's encodeKey). Null if invalid. */
 export function roleKeyOf(v) {
   const s = String(v ?? '').trim();
-  if (/^0x[0-9a-fA-F]{64}$/.test(s)) return lc(s);
-  if (/^[A-Za-z0-9_.:-]{1,32}$/.test(s)) return lc(stringToHex(s, { size: 32 }));
+  if (ROLE_HEX.test(s)) return lc(s);
+  if (ROLE_LABEL.test(s)) return lc(stringToHex(s, { size: 32 }));
   return null;
 }
 /** Human form of a role key: its label when it is a right-padded ASCII label, else the hex. */
 export function roleLabel(key) {
-  try { const t = hexToString(key, { size: 32 }); if (/^[A-Za-z0-9_.:-]{1,32}$/.test(t)) return t; } catch { /* not a label */ }
+  try { const t = hexToString(key, { size: 32 }); if (ROLE_LABEL.test(t)) return t; } catch { /* not a label */ }
   return lc(key);
+}
+// Roles v2 (zodiaceco/zodiac-modifier-roles-v2 README, read 2026-12-06): the Roles contract every instance is a minimal proxy
+// of, and the deprecated 2.1.0 contract the README says is no longer safe to use.
+export const ROLES_MASTERCOPY = '0xf2964ce6161ce0e75964fe7927ce114cb0b283d5';
+export const ROLES_DEPRECATED = Object.freeze({ '0x9646fdad06d3e24444381f44362a3b0eb343d337': 'Roles 2.1.0 (deprecated, documented as no longer safe to use)' });
+/** The target of an EIP-1167 minimal proxy (0x363d3d373d3d3d363d73<target>5af43d82803e903d91602b57fd5bf3), or null. */
+export function minimalProxyTarget(code) {
+  const m = /^0x363d3d373d3d3d363d73([0-9a-f]{40})5af43d82803e903d91602b57fd5bf3$/.exec(lc(code));
+  return m ? '0x' + m[1] : null;
+}
+/**
+ * The modifier's identity from its code: { code: false } when nothing is deployed there, else { code: true, mastercopy }
+ * (null when the contract is not a minimal proxy). Throws when the code cannot be read.
+ */
+export async function rolesIdentity(rpc, chain, modifier) {
+  const code = await rpc(chain, 'eth_getCode', [modifier, 'latest']);
+  if (typeof code !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(code)) throw new Error('eth_getCode answered no bytecode');
+  if (code === '0x') return { code: false, mastercopy: null };
+  return { code: true, mastercopy: minimalProxyTarget(code) };
 }
 export const execWithRoleData = ({ to, value, data, roleKey, operation = 0, shouldRevert = true }) => encodeFunctionData({ abi: ROLES_ABI, functionName: 'execTransactionWithRole', args: [getAddress(to), BigInt(value), data, operation, roleKey, shouldRevert] });
 export function decodeExecWithRole(data) {
@@ -134,6 +158,7 @@ export function rolesRefusal(data) {
     const e = decodeErrorResult({ abi: ROLES_ERRORS_ABI, data: hex });
     if (e.errorName === 'ConditionViolation') { const st = Number(e.args[0]); return `ConditionViolation(${ROLES_STATUS[st] ?? st})`; }
     if (e.errorName === 'NoMembership') return 'NoMembership (the key is not a member of this role)';
+    if (e.errorName === 'ModuleTransactionFailed') return 'ModuleTransactionFailed (the inner call failed in the Safe)';
     if (e.errorName === 'NotAuthorized') return 'NotAuthorized (the key is not a module of the modifier)';
     if (e.errorName === 'Error') return `Error(${String(e.args[0]).slice(0, 80)})`;
     return `${e.errorName}${e.args?.length ? `(${e.args.map((a) => String(a)).join(', ')})` : ''}`;

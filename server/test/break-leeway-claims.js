@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { checkBreakLeeway, checkBreakLeewayFiles, readRounds, redTeamCount } from '../scripts/break-leeway-claims.mjs';
 
@@ -84,14 +85,54 @@ check('a committed manifest for round 2 does not license dates for round 1', fai
 check('"live now" / "paid out" in the round section without a manifest fails', fails(checkBreakLeeway(html.replace('Coming · dates announced at launch', 'Live now'), program, changelog), /not announced as live/)
   && fails(checkBreakLeeway(html.replace('<h3>The round</h3>', '<h3>The round</h3><p>Rewards were paid out.</p>'), program, changelog), /not announced as live/));
 check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sdata-round="1"/, ''), program, changelog), /round section/));
-check('readRounds ignores a manifest whose id does not match its file name', (() => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-rounds-'));
-  fs.mkdirSync(path.join(dir, 'community', 'bounty', 'rounds'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'community', 'bounty', 'rounds', 'round-1.json'), JSON.stringify({ ...round1, id: 'round-9' }));
-  fs.writeFileSync(path.join(dir, 'community', 'bounty', 'rounds', 'round-2.json'), JSON.stringify({ ...round1, id: 'round-2' }));
-  const r = readRounds(dir); fs.rmSync(dir, { recursive: true, force: true });
-  return r.length === 1 && r[0].id === 'round-2';
-})());
+/* ---------- S-B2: readRounds accepts only complete, self-consistent manifests signed by the pinned owner key ---------- */
+{
+  const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}` : Array.isArray(v) ? `[${v.map(canonical).join(',')}]` : JSON.stringify(v));
+  const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+  const spki = (k) => k.export({ format: 'der', type: 'spki' }).toString('base64');
+  const owner = crypto.generateKeyPairSync('ed25519'), mallory = crypto.generateKeyPairSync('ed25519');
+  const mk = (id) => { const r = { kind: 'security-round', id, token: '0x5be29ba60b02e87e50c50b7a75b28cba204ab986', chainId: 4663, decimals: 18, total: '5', recipients: [{ address: '0x00000000000000000000000000000000000A11cE', amount: '5', handle: '@a', awards: [] }], meta: { program: 'break-leeway', round: { id, start: '2027-02-01T00:00:00Z', end: '2027-02-28T00:00:00Z' }, credits: [] }, prevManifest: '0'.repeat(64) }; r.manifest = sha(canonical(r)); return r; };
+  const sign = (r, key) => ({ alg: 'ed25519', publicKey: spki(key.publicKey), manifest: r.manifest, sig: crypto.sign(null, Buffer.from(canonical({ kind: r.kind, id: r.id, manifest: r.manifest })), key.privateKey).toString('base64') });
+  const setup = (files, pinned = spki(owner.publicKey)) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-rounds-'));
+    fs.mkdirSync(path.join(dir, 'community', 'bounty', 'rounds'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'community', 'bounty', 'config.json'), JSON.stringify({ ownerPublicKey: pinned }));
+    for (const [name, content] of files) fs.writeFileSync(path.join(dir, 'community', 'bounty', 'rounds', name), JSON.stringify(content));
+    const r = readRounds(dir); fs.rmSync(dir, { recursive: true, force: true }); return r;
+  };
+  const r1 = mk('round-1'), r2 = mk('round-2');
+  const tampered = { ...r1, total: '6', recipients: [{ ...r1.recipients[0], amount: '6' }] };
+  check('S-B2: a complete manifest signed by the pinned owner key is accepted', setup([['round-1.json', r1], ['round-1.json.sig', sign(r1, owner)]]).length === 1);
+  check('S-B2: an unsigned manifest (a build output committed before sign) licenses nothing', setup([['round-1.json', r1]]).length === 0);
+  check('S-B2: a .sig from another key, a schema-less {id, meta} file, an id that does not match the file, a tampered amount, a manifest for another round, and no pinned key are all rejected',
+    setup([['round-1.json', r1], ['round-1.json.sig', sign(r1, mallory)]]).length === 0
+    && setup([['round-1.json', { id: 'round-1', meta: { round: { start: '2027-02-01T00:00:00Z', end: '2027-02-28T00:00:00Z' } } }]]).length === 0
+    && setup([['round-1.json', r2], ['round-1.json.sig', sign(r2, owner)]]).length === 0
+    && setup([['round-1.json', tampered], ['round-1.json.sig', sign(r1, owner)]]).length === 0
+    && setup([['round-1.json', r1], ['round-1.json.sig', sign(r1, owner)]], null).length === 0
+    && setup([['round-1.json', r1], ['round-1.json.sig', sign(r1, owner)]], 'not-a-key').length === 0);
+}
+
+/* ---------- S-B3: wording and date formats that must fail without a committed manifest ---------- */
+{
+  const variants = {
+    'Round 1 is live': html.replace('<h3>The round</h3>', '<h3>The round</h3><p>Round 1 is live.</p>'),
+    'now live, accepting reports': html.replace('<h3>The round</h3>', '<h3>The round</h3><p>Now live and accepting reports until the end of the month.</p>'),
+    'opens on / closes at': html.replace('<h3>The round</h3>', '<h3>The round</h3><p>The round opens on the first and closes at midnight.</p>'),
+    'ongoing / running': html.replace('<h3>The round</h3>', '<h3>The round</h3><p>The round is ongoing and running smoothly.</p>'),
+    'guaranteed': html.replace('<h3>The round</h3>', '<h3>The round</h3><p>Every valid report gets paid. Rewards are guaranteed.</p>'),
+    'opens 1 February 2027 in the window': html.replace(WINDOW_RE, '$1Opens 1 February 2027, closes 28 February 2027 (announced at launch)'),
+    'Feb 1, 2027 anywhere': html.replace('</main>', '<p>Round 1 starts Feb 1, 2027.</p></main>'),
+    'February 1st anywhere': html.replace('</main>', '<p>See you on February 1st.</p></main>'),
+    '02/01/2027 anywhere': html.replace('</main>', '<p>From 02/01/2027.</p></main>'),
+    '01.02.2027 anywhere': html.replace('</main>', '<p>From 01.02.2027.</p></main>'),
+    'half a million $LEEWAY': html.replace('</main>', '<p>Up to half a million $LEEWAY for a critical.</p></main>'),
+    'two thousand USDC': html.replace('</main>', '<p>Two thousand USDC per report.</p></main>'),
+    'ten million LEEWAY': html.replace('</main>', '<p>A pool of ten million LEEWAY.</p></main>'),
+  };
+  for (const [k, h] of Object.entries(variants)) check(`S-B3: "${k}" fails without a committed manifest`, !allOk(checkBreakLeeway(h, program, changelog)));
+  check('S-B3: ordinary wording still passes (pays $LEEWAY, paid in $LEEWAY or USDC, once it ships, Leeway ©2026)', allOk(checkBreakLeeway(html, program, changelog)) && /once it ships/.test(html) && /pays \$LEEWAY/.test(html));
+}
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall break-leeway claim checks passed');
 process.exit(failed ? 1 : 0);

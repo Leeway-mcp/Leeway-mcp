@@ -61,6 +61,8 @@ export function safeAllowanceSigner(cfg, key, d) {
       if ([lc(safe), ...cfg.modules.map(lc)].includes(lc(token))) return { refused: 'the token address is the Safe or the AllowanceModule: refused' };
       const rpc = ctx?.rpc ?? d.rpc;
       const delegate = getAddress(await key.getAddress(chain));
+      // the Safe never pays the agent's own delegate key (or itself, or the module) through its allowance
+      if ([lc(delegate), lc(safe), ...cfg.modules.map(lc)].includes(lc(recipient))) return { refused: `the transfer pays ${lc(recipient) === lc(delegate) ? 'the agent\'s own delegate key' : lc(recipient) === lc(safe) ? 'the Safe itself' : 'the AllowanceModule'} (${recipient}): the Safe never pays the agent through its allowance. Nothing was signed` };
       const module = await moduleFor(rpc, chain);
       if (module.refused) return module;
       let a;

@@ -15,7 +15,10 @@ export const DEFAULT_BCONFIG = path.join(BHERE, 'config.json');
 export const KIND = 'security-round';
 export const ROUND_ID = /^round-[1-9]\d{0,3}$/;
 export const HANDLE = /^@?[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+/** A credit note: plain text only (it goes into the public listing). */
+export const NOTE = /^[A-Za-z0-9 .,:;()'-]{1,80}$/;
 export const ANON = 'anonymous';
+export const NOT_PINNED = 'owner public key not pinned: set ownerPublicKey in community/bounty/config.json (base64 SPKI, as `leeway-mcp owner-key show` prints it)';
 const SIG_ALG = 'ed25519';
 const stripMeta = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !k.startsWith('_')));
 const normHandle = (h) => (h == null || h === '' || lc(h) === ANON ? ANON : `@${String(h).replace(/^@/, '')}`);
@@ -27,8 +30,14 @@ export function loadRoundConfig(file = DEFAULT_BCONFIG) {
   const base = path.dirname(path.resolve(file));
   const maintainers = (r.maintainers || []).map((h) => lc(normHandle(h)));
   for (const h of maintainers) if (!HANDLE.test(h)) throw new Error(`config: maintainer "${h}" is not a GitHub handle`);
+  let ownerPublicKey = null;
+  if (r.ownerPublicKey !== null && r.ownerPublicKey !== undefined) {
+    const k = parsePublic(r.ownerPublicKey);
+    if (!k) throw new Error('config: ownerPublicKey must be null or a base64 SPKI Ed25519 public key');
+    ownerPublicKey = publicKeyB64(k);
+  }
   return {
-    program: String(r.program || 'break-leeway'), roundsDir: path.resolve(base, r.roundsDir || 'rounds'),
+    program: String(r.program || 'break-leeway'), roundsDir: path.resolve(base, r.roundsDir || 'rounds'), dataDir: path.resolve(base, r.dataDir || 'data'), ownerPublicKey,
     programFile: path.resolve(base, r.programFile || '../bounties/program.json'), rewardsConfig: path.resolve(base, r.rewardsConfig || '../rewards/config.json'),
     maintainers, scope: Array.isArray(r.scope) ? r.scope.map(String) : [], disclosureDays: Number(r.disclosureDays ?? 90), sla: r.sla || {}, file: path.resolve(file),
   };
@@ -95,7 +104,9 @@ export function buildRound({ input, prog, cfg, awardedBlock, prevManifest }) {
     const handle = normHandle(c.handle);
     if (handle !== ANON && !HANDLE.test(handle)) throw new Error(`credit ${c.advisory}: handle "${c.handle}" is not a GitHub handle`);
     if (seenAdvisory.get(lc(c.advisory)) && lc(seenAdvisory.get(lc(c.advisory))) === lc(handle) && handle !== ANON) throw new Error(`credit ${c.advisory}: ${handle} already holds the award for it; a duplicate by the same reporter counts once`);
-    return { advisory: String(c.advisory), handle, note: typeof c.note === 'string' && c.note ? c.note.slice(0, 80) : 'duplicate' };
+    const note = typeof c.note === 'string' && c.note ? c.note : 'duplicate';
+    if (!NOTE.test(note)) throw new Error(`credit ${c.advisory}: note must be plain text (letters, digits, space . , : ; ( ) ' -), at most 80 characters`);
+    return { advisory: String(c.advisory), handle, note };
   });
   const recipients = [...byWallet.values()].sort((x, y) => (lc(x.address) < lc(y.address) ? -1 : 1)).map((rec) => {
     rec.awards.sort((x, y) => (x.advisory < y.advisory ? -1 : 1));
@@ -173,7 +184,8 @@ export function checkRound(doc, { prog, cfg, treasury = null } = {}) {
   for (const c of m.credits || []) {
     if (!REPORT_REF.test(String(c.advisory || ''))) errs.push(`credit: advisory "${c.advisory}" is not a GHSA id or a short reference`);
     const h = normHandle(c.handle);
-    if (c.handle !== h) errs.push(`credit ${c.advisory}: handle must be @name or "anonymous"`);
+    if (c.handle !== h || (h !== ANON && !HANDLE.test(h))) errs.push(`credit ${c.advisory}: handle must be @name or "anonymous"`);
+    if (typeof c.note !== 'string' || !NOTE.test(c.note)) errs.push(`credit ${c.advisory}: note must be plain text, at most 80 characters`);
     if (h !== ANON && advisories.get(lc(c.advisory)) && handles.get(lc(h)) === advisories.get(lc(c.advisory))) errs.push(`credit ${c.advisory}: ${h} already holds the award for it`);
   }
   return errs;
@@ -204,7 +216,7 @@ export function verifyRoundChain(file, { maxDepth = 1000 } = {}) {
 /** The bytes the owner signs: canonical JSON of { kind, id, manifest } (same canonical scheme as server/src/owner.js). */
 export const signedPayload = (doc) => canonical({ kind: doc.kind, id: doc.id, manifest: doc.manifest });
 export const publicKeyB64 = (key) => (key.type === 'public' ? key : crypto.createPublicKey(key)).export({ format: 'der', type: 'spki' }).toString('base64');
-const parsePublic = (b64) => {
+export const parsePublic = (b64) => {
   const s = String(b64 ?? '').trim();
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s) || Buffer.from(s, 'base64').toString('base64') !== s) return null;
   try { const k = crypto.createPublicKey({ key: Buffer.from(s, 'base64'), format: 'der', type: 'spki' }); return k.asymmetricKeyType === 'ed25519' ? k : null; } catch { return null; }
@@ -255,9 +267,10 @@ export function unlockOwnerKeyFile(file, passphrase) {
 
 /**
  * Verifies a committed round file: schema and manifest, the static rules against program.json, the hash chain, and the
- * owner signature when `ownerPubkey` is given (without it that check is null: UNSIGNED CHECK). Returns { ok, signed, checks }.
+ * owner signature against `ownerPubkey` (the pinned config key by default). Without a key the signature check fails: a
+ * round is never "ok" unverified. Returns { ok, signed, checks }.
  */
-export function verifyRoundFile(file, { prog, cfg, ownerPubkey = null, treasury = null } = {}) {
+export function verifyRoundFile(file, { prog, cfg, ownerPubkey = cfg?.ownerPublicKey ?? null, treasury = null } = {}) {
   const checks = [];
   let doc;
   try { doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return { ok: false, signed: null, checks: [{ name: 'file parses as JSON', ok: false, detail: e.message }] }; }
@@ -272,22 +285,32 @@ export function verifyRoundFile(file, { prog, cfg, ownerPubkey = null, treasury 
     const v = verifyRoundSignature(doc, sig, ownerPubkey);
     signed = v.ok;
     checks.push({ name: 'owner signature (.sig) verifies for the pinned owner key', ok: v.ok, detail: v.ok ? `${String(sig.publicKey).slice(0, 16)}… signed ${sig.signedAt}` : v.why });
-  } else checks.push({ name: 'owner signature', ok: null, detail: sig ? `present (${String(sig.publicKey).slice(0, 16)}…) but not checked: pass --owner-pubkey <base64 SPKI>` : 'no .sig file next to the manifest' });
+  } else { signed = false; checks.push({ name: 'owner signature (.sig) verifies for the pinned owner key', ok: false, detail: NOT_PINNED }); }
   return { ok: checks.every((c) => c.ok !== false), signed, checks, doc };
 }
 
 /* ---------- publication ---------- */
 
-/** Public listing of every committed round for the site (site/break-leeway/rounds.json). `journals`: id -> paid tx list. */
-export function buildRoundsListing(roundsDir, { generatedAt, journals = () => [] } = {}) {
+/**
+ * Public listing of every committed round for the site (site/break-leeway/rounds.json). Every round is verified first
+ * (verifyRoundFile with the pinned owner key and the treasury); a round that fails throws, so nothing unverified is ever
+ * published, and `signed` means "the owner signature verified". `journals`: id -> paid tx list.
+ */
+export function buildRoundsListing(roundsDir, { generatedAt, journals = () => [], prog, cfg, ownerPubkey = cfg?.ownerPublicKey ?? null, treasury = null } = {}) {
+  if (!ownerPubkey) throw new Error(NOT_PINNED);
+  if (!prog || !cfg) throw new Error('publish needs program.json and bounty/config.json to verify every round');
   const files = fs.existsSync(roundsDir) ? fs.readdirSync(roundsDir).filter((f) => /^round-\d+\.json$/.test(f)).sort((a, b) => roundNumber(a.replace('.json', '')) - roundNumber(b.replace('.json', ''))) : [];
   const rounds = files.map((f) => {
-    const d = JSON.parse(fs.readFileSync(path.join(roundsDir, f), 'utf8'));
-    const sig = readSig(path.join(roundsDir, f));
+    const file = path.join(roundsDir, f);
+    const v = verifyRoundFile(file, { prog, cfg, ownerPubkey, treasury });
+    if (!v.ok || v.signed !== true) throw new Error(`${f} does not verify: ${v.checks.filter((c) => c.ok !== true).map((c) => `${c.name}${c.detail ? ` (${c.detail})` : ''}`).join('; ')}; nothing published`);
+    const d = v.doc;
+    if (d.id !== f.replace(/\.json$/, '')) throw new Error(`${f} holds round ${d.id}; nothing published`);
+    const sig = readSig(file);
     const awards = d.recipients.flatMap((r) => r.awards.map((a) => ({ severity: a.severity, advisory: a.advisory, handle: r.handle, tokens: a.tokens, wallet: r.address })));
     return {
       id: d.id, start: d.meta.round.start, end: d.meta.round.end, scope: d.meta.round.scope, tiers: d.meta.tiers, manifest: d.manifest, prevManifest: d.prevManifest,
-      signed: Boolean(sig), signer: sig ? sig.publicKey : null, recipients: d.recipients.length, totalTokens: (BigInt(d.total) / 10n ** BigInt(d.decimals)).toString(), awards, credits: d.meta.credits || [], paid: journals(d.id),
+      signed: true, signer: sig.publicKey, recipients: d.recipients.length, totalTokens: (BigInt(d.total) / 10n ** BigInt(d.decimals)).toString(), awards, credits: d.meta.credits || [], paid: journals(d.id),
     };
   });
   return { generatedAt, program: 'break-leeway', token: '0x5be29ba60b02e87e50c50b7a75b28cba204ab986', chainId: 4663, rounds };

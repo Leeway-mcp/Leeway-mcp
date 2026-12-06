@@ -31,11 +31,11 @@ member -> modifier.execTransactionWithRole(to, value, data, Call, roleKey, shoul
 and goes through the same gate as every other signer, in this order:
 
 1. **Account refusal.** Calldata to the Safe, to the modifier or to the member key is refused outright (account and role administration is never signed by the agent).
-2. **Plan (fail closed).** Before anything else is read or signed the signer checks, on chain: `modifier.avatar() == Safe`, `modifier.target() == Safe` (Leeway drives the Safe directly, never a modifier chained to another module), `Safe.isModuleEnabled(modifier)`, `modifier.isModuleEnabled(member)`. Then a **dry run** of the exact outer call with `eth_call` from the member: a revert is decoded (`NoMembership`, `ConditionViolation(<Status name>)`, `NotAuthorized`, the v3 errors) and refuses the request with that reason. An unreadable answer refuses too. Nothing is signed.
+2. **Plan (fail closed).** A transfer-shaped inner call (native value, ERC-20 `transfer` / `transferFrom`) whose recipient is the member key, the Safe or the modifier is refused outright (the Safe never pays the agent; a plain native gas top-up of the member key is the one exception and is parked for a human). Then the signer checks, on chain: the modifier has code and that code is a minimal proxy (EIP-1167) whose target is not the deprecated Roles 2.1.0 contract (`doctor` warns when it is not the Roles v2 contract the README names), `modifier.avatar() == Safe`, `modifier.target() == Safe` (Leeway drives the Safe directly, never a modifier chained to another module), `Safe.isModuleEnabled(modifier)`, `modifier.isModuleEnabled(member)`. Then a **dry run** of the exact outer call with `eth_call` from the member: a revert is decoded (`NoMembership`, `ConditionViolation(<Status name>)`, `ModuleTransactionFailed`, the v3 errors) and refuses the request with that reason. An unreadable answer refuses too. Only a call whose dry run passed is remembered as planned, for ten minutes. Nothing is signed.
 3. **Simulation** of the outer call with the Safe as a measured account: every outflow of the Safe counts, an extra transfer the modifier makes is caught, a balance drop no event explains needs a human.
 4. **Strict contract calls and the policy** judge the *inner* call as the Safe makes it: a plain transfer (native or ERC-20) is a transfer to its recipient (same counterparty as a direct transfer, so denylist, allowlist, counterparty budgets and grants apply to the recipient); any other call is a contract call to its target, allowlisted or needing a human; allowance grants always need a human.
 5. **Approval and reservation** as usual (team quorum, mandates, sessions, radar pause).
-6. **Sign and send.** The member key sends only the exact calldata `plan()` built (byte for byte, once), to the configured modifier, with the configured role, `Call`, `shouldRevert = true` and no value on the outer call.
+6. **Sign and send.** The member key sends only the exact calldata `plan()` built (byte for byte, once, within ten minutes of its dry run), to the configured modifier, with the configured role, `Call`, `shouldRevert = true` and no value on the outer call; the wiring of step 2 is read again right before signing. Every outcome of the gate other than a send (a refusal, a deny, a park, a failed pre-flight) discards the plan, so that calldata is not sendable until it is planned and dry-run again.
 7. **Ledger.** The spend entry carries `signer: "safe-roles"`, `modifier` and `role` (the bytes32 key) next to the usual fields, so the export and the radar can tell role spends apart.
 
 Swaps and x402 payments are not available (a swap is two role-scoped calls; a Safe cannot sign an EIP-3009 or Permit2 authorization without its owners); `execute_swap` and `x402_pay` answer `blocked` with the reason. On-chain limits (`LEEWAY_ONCHAIN_LIMITS`) do not combine with it.
@@ -65,7 +65,9 @@ The 0.9 internal red team (I1) found, on the two Safe signers, that the policy f
 
 - the policy, the strict contract rule and the ledger always see the **inner** call (`plan.inner`), never `execTransactionWithRole`
 - there is no asynchronous settlement: the member key executes, the receipt is the outcome, like `safe-allowance`
-- the signer sends only calldata it planned, once; a parked request is planned again when the approved retry comes
+- the signer sends only calldata it planned, once, within ten minutes; a parked, denied or refused request discards its plan and is planned again when the approved retry comes
+- the Safe never pays the member key through the role (a token transfer to it is refused, a native gas top-up needs a human), and the same rule holds for the AllowanceModule delegate
+- a modifier that is not deployed, or is a proxy of the deprecated Roles 2.1.0 contract, is refused; an unexpected mastercopy spends but `doctor` warns
 - the Roles v1 and v2 admin selectors and events (`assignRoles`, `setDefaultRole`, `scopeTarget`, `scopeFunction`, `setAllowance`, `setTransactionUnwrapper`, ...) are authority changes on every path (0.9), and a call to the modifier is refused before the walk
 
 Exploit details of the red-team runs stay private.
@@ -76,6 +78,7 @@ Exploit details of the red-team runs stay private.
 - whether to read `allowances(bytes32)` and show the remaining role allowance in `wallet_info`, as `safe-allowance` shows the module allowance (needs the allowance key the owners chose for the role)
 - Roles v3: `isMember(roleKey, module)` would replace the `isModuleEnabled` half-check; the error set already includes the v3 names
 - `execTransactionWithSignature` (relayed, EIP-712) stays unsupported: Leeway always has the member key sign a transaction
+- a role allowance consumed between the dry run and the send makes the modifier call revert on chain: the result is `sent` with `onchain_status: reverted` and the spend stays counted (the conservative side, as for every reverted transaction)
 
 ## 7. Sources
 

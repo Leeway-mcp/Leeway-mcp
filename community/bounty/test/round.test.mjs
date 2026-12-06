@@ -20,12 +20,15 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-round-'));
 const addr = (n) => '0x' + n.toString(16).padStart(40, '0');
 const TREASURY = addr(0xbeef01), R1 = addr(0xa11ce), R2 = addr(0xb0b), R3 = addr(0xca501);
 const T = 10n ** 18n;
+const owner = crypto.generateKeyPairSync('ed25519');
+const pub = publicKeyB64(owner.publicKey);
 
 /* ---------- the committed state: no round exists, program pre-launch ---------- */
 const realCfg = loadRoundConfig();
 const realProg = loadProgram();
 check('config.json loads: maintainers listed, default scope names the 1.0 package, Firewall and Crew Pass', realCfg.maintainers.length > 0 && realCfg.scope.some((s) => /1\.0/.test(s)) && realCfg.scope.some((s) => /Firewall/.test(s)) && realCfg.scope.some((s) => /Crew Pass/.test(s)));
 check('no round manifest is committed (rounds/ holds only the README)', !fs.readdirSync(realCfg.roundsDir).some((f) => /^round-\d+\.json/.test(f)));
+check('no owner public key is pinned yet (owner decision): verify, publish and pay refuse every round until it is', realCfg.ownerPublicKey === null && throws(() => buildRoundsListing(realCfg.roundsDir, { generatedAt: 'x', prog: realProg, cfg: realCfg }), /owner public key not pinned/));
 check('pre-launch program.json: a round cannot be built', throws(() => buildRound({ input: { round: { id: 'round-1', start: '2027-01-01T00:00:00Z', end: '2027-01-31T00:00:00Z' }, awards: [{ advisory: 'GHSA-2222-3333-4444', severity: 'high', handle: '@a', wallet: R1 }] }, prog: realProg, cfg: realCfg, awardedBlock: 1 }), /pre-launch/));
 
 /* ---------- a launched copy of program.json in a temp dir ---------- */
@@ -44,8 +47,13 @@ const prog = launchedProgram();
 const roundsDir = path.join(tmp, 'rounds');
 fs.mkdirSync(roundsDir, { recursive: true });
 const cfgFile = path.join(tmp, 'config.json');
-fs.writeFileSync(cfgFile, JSON.stringify({ program: 'break-leeway', roundsDir: 'rounds', programFile: 'program.json', rewardsConfig: path.relative(tmp, path.join(SHERE, '..', 'rewards', 'config.json')).split(path.sep).join('/'), maintainers: ['@maintainer'], scope: ['leeway-mcp 1.0.x', 'Leeway Firewall'] }));
+const cfgRaw = { program: 'break-leeway', roundsDir: 'rounds', programFile: 'program.json', rewardsConfig: path.relative(tmp, path.join(SHERE, '..', 'rewards', 'config.json')).split(path.sep).join('/'), maintainers: ['@maintainer'], scope: ['leeway-mcp 1.0.x', 'Leeway Firewall'], ownerPublicKey: pub };
+fs.writeFileSync(cfgFile, JSON.stringify(cfgRaw));
 const cfg = loadRoundConfig(cfgFile);
+const cfgNoKey = { ...cfg, ownerPublicKey: null };
+check('config.json pins the owner public key (base64 SPKI Ed25519); garbage or an RSA key is refused', cfg.ownerPublicKey === pub && cfg.dataDir === path.join(tmp, 'data')
+  && throws(() => { fs.writeFileSync(path.join(tmp, 'bad.json'), JSON.stringify({ ...cfgRaw, ownerPublicKey: 'nope' })); loadRoundConfig(path.join(tmp, 'bad.json')); }, /ownerPublicKey/)
+  && throws(() => { fs.writeFileSync(path.join(tmp, 'bad.json'), JSON.stringify({ ...cfgRaw, ownerPublicKey: publicKeyB64(crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey) })); loadRoundConfig(path.join(tmp, 'bad.json')); }, /ownerPublicKey/));
 const input = (awards, credits = [], round = {}) => ({ round: { id: 'round-1', start: '2027-01-01T00:00:00Z', end: '2027-01-31T00:00:00Z', ...round }, awards, credits });
 const A1 = { advisory: 'GHSA-2222-3333-4444', severity: 'high', handle: '@alice', wallet: R1 };
 const A2 = { advisory: 'GHSA-5555-6666-7777', severity: 'low', handle: 'alice', wallet: R1 };
@@ -79,6 +87,10 @@ check('a tier without an amount is refused', throws(() => buildRound({ input: in
 launchedProgram();
 check('round 2 without round 1 committed: refused (rounds are built in order)', throws(build([A1], [], { id: 'round-2' }), /previous round file/));
 check('a missing block is refused', throws(() => buildRound({ input: input([A1]), prog, cfg, awardedBlock: 0 }), /awardedBlock/));
+check('S-B4: a credit note with markup, control characters or over 80 characters is refused; plain text passes', throws(build([A1], [{ advisory: 'GHSA-5555-6666-7777', handle: '@bob', note: '<img src=x onerror=alert(1)>' }]), /note must be plain text/)
+  && throws(build([A1], [{ advisory: 'GHSA-5555-6666-7777', handle: '@bob', note: 'x\u001b[31m' }]), /note must be plain text/)
+  && throws(build([A1], [{ advisory: 'GHSA-5555-6666-7777', handle: '@bob', note: 'a'.repeat(81) }]), /note must be plain text/)
+  && build([A1], [{ advisory: 'GHSA-5555-6666-7777', handle: '@bob', note: 'duplicate of the first report (same root cause), credited' }])().meta.credits[0].note.startsWith('duplicate of'));
 
 /* ---------- static checks (what pay.mjs runs) ---------- */
 const rewardsCfg = loadRewardsConfig();
@@ -92,13 +104,14 @@ launchedProgram();
 check('a recipient swapped for a maintainer or an excluded wallet is caught', checkRound(edited((d) => { d.recipients[0].handle = '@maintainer'; }), { prog, cfg }).some((e) => /maintainer/.test(e)) && checkRound(edited((d) => { d.recipients[0].address = '0x000000000000000000000000000000000000dEaD'; }), { prog, cfg }).some((e) => /excluded/.test(e)));
 check('a non-checksummed address is caught', checkRound(edited((d) => { d.recipients[0].address = lc(d.recipients[0].address); }), { prog, cfg }).some((e) => /checksummed/.test(e)));
 check('the payout wallet must be the treasury pay.mjs signs with', checkRound(doc, { prog, cfg, treasury: addr(0x1234) }).some((e) => /not the treasury/.test(e)) && checkRound(doc, { prog, cfg, treasury: TREASURY }).length === 0);
-check('pay.mjs staticChecks accepts the kind with a round context, scans from meta.awardedBlock', staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { roundContext: { prog, cfg, sig: null } }).length === 0 && payoutStartBlock(doc) === 130000000, staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { roundContext: { prog, cfg, sig: null } }).join('; '));
-check('pay.mjs --send without --owner-pubkey is refused for a round', staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { send: true, expectManifest: doc.manifest, roundContext: { prog, cfg, sig: null } }).some((e) => /--owner-pubkey/.test(e)));
-check('pay.mjs with the real (pre-launch) program.json refuses a round', staticChecks(doc, rewardsCfg, { roundContext: loadRoundContext() }).some((e) => /pre-launch|changed since/.test(e)));
-check('pay.mjs loads the round context from the repo by default', (() => { const c = loadRoundContext(); return c.cfg.maintainers.length > 0 && c.prog.program === 'break-leeway' && c.sig === null; })());
+check('S-B6: pay.mjs refuses a round while no owner key is pinned (dry run too); scans from meta.awardedBlock', staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { roundContext: { prog, cfg: cfgNoKey, sig: null } }).some((e) => /owner public key not pinned/.test(e)) && staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { send: true, expectManifest: doc.manifest, roundContext: { prog, cfg: cfgNoKey, sig: null } }).some((e) => /owner public key not pinned/.test(e)) && payoutStartBlock(doc) === 130000000);
+check('pay.mjs with the pinned key but no .sig refuses (dry run too)', staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { roundContext: { prog, cfg, sig: null } }).some((e) => /owner signature: no signature file/.test(e)));
+check('S-B4: an edited credit note in the file is caught', checkRound(edited((d) => { d.meta.credits[0].note = '<script>'; }), { prog, cfg }).some((e) => /note must be plain text/.test(e)));
+check('pay.mjs with the real (pre-launch) program.json refuses a round', staticChecks(doc, rewardsCfg, { roundContext: loadRoundContext() }).some((e) => /pre-launch|changed since|not pinned/.test(e)));
+check('pay.mjs loads the round context from the repo by default (no key pinned yet)', (() => { const c = loadRoundContext(); return c.cfg.maintainers.length > 0 && c.prog.program === 'break-leeway' && c.sig === null && c.cfg.ownerPublicKey === null; })());
 
 /* ---------- owner signature: key file in the owner-key format ---------- */
-const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+const { publicKey, privateKey } = owner;
 const keyFile = path.join(tmp, 'owner-key.json');
 {
   const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
@@ -107,7 +120,6 @@ const keyFile = path.join(tmp, 'owner-key.json');
   const ct = Buffer.concat([cipher.update(privateKey.export({ format: 'der', type: 'pkcs8' })), cipher.final()]);
   fs.writeFileSync(keyFile, JSON.stringify({ v: 1, alg: 'ed25519', publicKey: publicKeyB64(publicKey), kdf: { name: 'scrypt', N: 2 ** 15, r: 8, p: 1, salt: salt.toString('base64') }, cipher: { name: 'aes-256-gcm', iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: ct.toString('base64') } }));
 }
-const pub = publicKeyB64(publicKey);
 check('the owner key file (leeway-mcp owner-key init format) unlocks with the passphrase and refuses a wrong one', publicKeyB64(unlockOwnerKeyFile(keyFile, 'correct horse battery')) === pub && throws(() => unlockOwnerKeyFile(keyFile, 'nope nope nope'), /wrong passphrase/));
 const roundFile = path.join(roundsDir, 'round-1.json');
 fs.writeFileSync(roundFile, stableJson(doc));
@@ -117,16 +129,20 @@ check('the signature verifies for the owner public key', sig.alg === 'ed25519' &
 check('another key, an edited manifest, or a signature over another manifest fail', !verifyRoundSignature(doc, sig, publicKeyB64(crypto.generateKeyPairSync('ed25519').publicKey)).ok && !verifyRoundSignature(edited((d) => { d.meta.round.end = '2027-02-28T00:00:00Z'; }), sig, pub).ok && !verifyRoundSignature(doc, { ...sig, sig: Buffer.from('00'.repeat(64), 'hex').toString('base64') }, pub).ok);
 check('an RSA key or garbage is not accepted as the owner key', !verifyRoundSignature(doc, sig, 'not-a-key').ok && !verifyRoundSignature(doc, sig, publicKeyB64(crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey)).ok);
 check('signing a manifest whose hash does not match its content is refused', throws(() => signRound({ ...doc, manifest: 'a'.repeat(64) }, privateKey), /rebuild/));
-check('pay.mjs --send with the pinned owner key and the .sig passes; a wrong key fails', staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { send: true, expectManifest: doc.manifest, ownerPubkey: pub, roundContext: { prog, cfg, sig } }).length === 0 && staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { send: true, expectManifest: doc.manifest, ownerPubkey: publicKeyB64(crypto.generateKeyPairSync('ed25519').publicKey), roundContext: { prog, cfg, sig } }).some((e) => /owner signature/.test(e)));
+check('pay.mjs --send with the owner key (pinned in config, or --owner-pubkey) and the .sig passes; a wrong key fails', staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { send: true, expectManifest: doc.manifest, roundContext: { prog, cfg, sig } }).length === 0 && staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { roundContext: { prog, cfg, sig } }).length === 0 && staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { send: true, expectManifest: doc.manifest, ownerPubkey: pub, roundContext: { prog, cfg: cfgNoKey, sig } }).length === 0 && staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { send: true, expectManifest: doc.manifest, ownerPubkey: publicKeyB64(crypto.generateKeyPairSync('ed25519').publicKey), roundContext: { prog, cfg, sig } }).some((e) => /owner signature/.test(e)));
 
 /* ---------- verify a committed file, hash chain across rounds ---------- */
 const v1 = verifyRoundFile(roundFile, { prog, cfg, ownerPubkey: pub, treasury: TREASURY });
 check('verify: schema, amounts, chain to genesis and the owner signature all pass', v1.ok && v1.signed === true && v1.checks.every((c) => c.ok === true), v1.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`).join('; '));
-const v1u = verifyRoundFile(roundFile, { prog, cfg });
-check('verify without --owner-pubkey: ok but the signature check is null (UNSIGNED CHECK)', v1u.ok && v1u.signed === null && v1u.checks.some((c) => c.ok === null && /owner signature/.test(c.name)));
+const v1u = verifyRoundFile(roundFile, { prog, cfg: cfgNoKey });
+check('S-B6: verify without a pinned owner key fails (never an "unsigned ok")', !v1u.ok && v1u.signed === false && v1u.checks.some((c) => c.ok === false && /owner public key not pinned/.test(c.detail)));
+check('verify uses the key pinned in config.json by default', verifyRoundFile(roundFile, { prog, cfg }).signed === true);
 const doc2 = buildRound({ input: { round: { id: 'round-2', start: '2027-03-01T00:00:00Z', end: '2027-03-31T00:00:00Z' }, awards: [{ advisory: 'GHSA-aaaa-bbbb-cccc', severity: 'medium', handle: '@dave', wallet: R3 }] }, prog, cfg, awardedBlock: 130500000 });
 const round2 = path.join(roundsDir, 'round-2.json');
 fs.writeFileSync(round2, stableJson(doc2));
+const listingOpts = { generatedAt: '2027-04-01T00:00:00.000Z', journals: (id) => (id === 'round-1' ? [{ address: R1, amount: '1', txHash: '0x' + 'ab'.repeat(32), at: 'x' }] : []), prog, cfg, treasury: TREASURY };
+check('S-B1: publish refuses while a committed round is unsigned', throws(() => buildRoundsListing(roundsDir, listingOpts), /round-2\.json does not verify/));
+fs.writeFileSync(sigFileOf(round2), stableJson(signRound(doc2, privateKey)));
 check('round 2 chains to round 1', doc2.prevManifest === doc.manifest && verifyRoundChain(round2).every((c) => c.ok));
 fs.writeFileSync(roundFile, stableJson(edited((d) => { d.recipients[0].handle = '@mallory'; })));
 check('editing round 1 after round 2 breaks the chain', verifyRoundChain(round2).some((c) => c.ok === false) && !verifyRoundFile(roundFile, { prog, cfg, ownerPubkey: pub }).ok);
@@ -134,9 +150,22 @@ fs.writeFileSync(roundFile, stableJson(doc));
 check('a tampered .sig is reported by verify', (() => { fs.writeFileSync(sigFileOf(roundFile), stableJson({ ...sig, manifest: 'b'.repeat(64) })); const r = verifyRoundFile(roundFile, { prog, cfg, ownerPubkey: pub }); fs.writeFileSync(sigFileOf(roundFile), stableJson(sig)); return !r.ok && r.signed === false; })());
 
 /* ---------- site listing ---------- */
-const listing = buildRoundsListing(roundsDir, { generatedAt: '2027-04-01T00:00:00.000Z', journals: (id) => (id === 'round-1' ? [{ address: R1, amount: '1', txHash: '0x' + 'ab'.repeat(32), at: 'x' }] : []) });
-check('the public listing has every round in order with window, manifest chain, awards (handle, tier, advisory), signer and payments', listing.rounds.length === 2 && listing.rounds[0].id === 'round-1' && listing.rounds[1].prevManifest === doc.manifest && listing.rounds[0].signed === true && listing.rounds[0].signer === pub && listing.rounds[1].signed === false && listing.rounds[0].awards.length === 3 && listing.rounds[0].awards.every((a) => a.handle && a.severity && a.advisory && a.tokens) && listing.rounds[0].paid.length === 1 && listing.rounds[0].totalTokens === '710000');
+const listing = buildRoundsListing(roundsDir, listingOpts);
+check('the public listing has every verified round in order with window, manifest chain, awards (handle, tier, advisory), signer and payments', listing.rounds.length === 2 && listing.rounds[0].id === 'round-1' && listing.rounds[1].prevManifest === doc.manifest && listing.rounds[0].signed === true && listing.rounds[0].signer === pub && listing.rounds[1].signed === true && listing.rounds[0].awards.length === 3 && listing.rounds[0].awards.every((a) => a.handle && a.severity && a.advisory && a.tokens) && listing.rounds[0].paid.length === 1 && listing.rounds[0].totalTokens === '710000');
 check('the listing names no private field (no email, no report text)', !/email|report\b|telegram/i.test(JSON.stringify(listing)));
+// S-B1: a tampered manifest with a .sig from another key, a handle edited after the build, an unpinned key: nothing published
+{
+  const mallory = crypto.generateKeyPairSync('ed25519');
+  const t = structuredClone(doc); t.recipients[1].awards[0].tokens = '900000'; t.recipients[1].amount = (710000n * T).toString(); t.total = (BigInt(t.total) - 210000n * T + 710000n * T).toString();
+  const t2 = { ...t, manifest: manifestOf(t) };
+  fs.writeFileSync(roundFile, stableJson(t2)); fs.writeFileSync(sigFileOf(roundFile), stableJson(signRound(t2, mallory.privateKey)));
+  const tampered = throws(() => buildRoundsListing(roundsDir, listingOpts), /round-1\.json does not verify/);
+  const h = structuredClone(doc); h.recipients[0].handle = '@alice](https://phish.example) <script>'; const h2 = { ...h, manifest: manifestOf(h) };
+  fs.writeFileSync(roundFile, stableJson(h2)); fs.writeFileSync(sigFileOf(roundFile), stableJson(signRound(h2, privateKey)));
+  const handle = throws(() => buildRoundsListing(roundsDir, listingOpts), /round-1\.json does not verify/);
+  fs.writeFileSync(roundFile, stableJson(doc)); fs.writeFileSync(sigFileOf(roundFile), stableJson(sig));
+  check('S-B1: publish verifies every round against the pinned owner key: a tampered amount signed by another key, and a handle edited after signing, publish nothing', tampered && handle && throws(() => buildRoundsListing(roundsDir, { ...listingOpts, cfg: cfgNoKey }), /owner public key not pinned/) && buildRoundsListing(roundsDir, listingOpts).rounds.length === 2);
+}
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(failed ? `\n${failed} round check(s) failed` : '\nall Break Leeway round checks passed');

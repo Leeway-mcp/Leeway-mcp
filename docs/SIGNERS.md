@@ -160,7 +160,7 @@ The agent spends from a Safe within an allowance the Safe owners set for its key
 delegate -> AllowanceModule.executeAllowanceTransfer(safe, token, to, amount, 0x0, 0, delegate, 0x)
 ```
 
-The token is `0x0` for the native coin. With an empty signature the module uses `msg.sender` as the delegate (both released versions, `v0.1.0` and `v0.1.1`). That exact call is what Leeway simulates. The policy, though, evaluates the transfer the agent asked for: a policy file sees action `transfer` with the token contract and the transfer method (or a native transfer) and its recipient, the reservation and the ledger record that action, and replay matches it, never the module call. The Safe is a measured account: its balance diff is the spend, and anything else that leaves it is counted too. An extra transfer to another address is caught, and a balance drop no event explains needs a human. Before anything is signed Leeway reads the module enabled on the Safe (`isModuleEnabled`) and the delegate's remaining allowance for the token (`getTokenAllowance`). A spend above it is refused with the amount left. The signer only ever sends module calls it planned for the configured Safe and delegate, with no payment and no signature.
+The token is `0x0` for the native coin. With an empty signature the module uses `msg.sender` as the delegate (both released versions, `v0.1.0` and `v0.1.1`). That exact call is what Leeway simulates. A transfer whose recipient is the delegate key itself, the Safe or the module is refused: the Safe never pays the agent through its allowance. The policy, though, evaluates the transfer the agent asked for: a policy file sees action `transfer` with the token contract and the transfer method (or a native transfer) and its recipient, the reservation and the ledger record that action, and replay matches it, never the module call. The Safe is a measured account: its balance diff is the spend, and anything else that leaves it is counted too. An extra transfer to another address is caught, and a balance drop no event explains needs a human. Before anything is signed Leeway reads the module enabled on the Safe (`isModuleEnabled`) and the delegate's remaining allowance for the token (`getTokenAllowance`). A spend above it is refused with the amount left. The signer only ever sends module calls it planned for the configured Safe and delegate, with no payment and no signature.
 
 Setup:
 
@@ -253,7 +253,7 @@ member -> RolesModifier.execTransactionWithRole(to, value, data, Call, roleKey, 
 
 and the Safe (the modifier's avatar) runs the inner call. That exact outer call is what Leeway simulates (the Safe is a measured account: every outflow counts) and the member key signs; the strict contract rule and the policy judge the **inner** call as the Safe makes it (a plain transfer is a transfer to its recipient, any other call is a contract call to its target; allowance grants need a human). The ledger entry carries `signer: safe-roles`, the `modifier` and the `role` key. Design, interface and sources: [design/signers-zodiac.md](design/signers-zodiac.md).
 
-Before anything is signed, and fail closed: the modifier's `avatar()` and `target()` must both be the configured Safe; the modifier must be enabled on the Safe; the member key must be enabled on the modifier (the readable half of membership in v2); and a **dry run** of the exact call (`eth_call` from the member) must not revert. A Roles refusal is decoded and returned as the reason (`NoMembership`, `ConditionViolation(TargetAddressNotAllowed)`, `ConditionViolation(AllowanceExceeded)`, ...), and nothing is signed. Calldata to the Safe, the modifier or the member key is refused as account management. The signer sends only the exact calldata it planned, once. Swaps and x402 payments are not available (a swap is two role-scoped calls; a Safe cannot sign an EIP-3009 or Permit2 authorization); `LEEWAY_ONCHAIN_LIMITS` does not combine with it. Leeway never administers roles: `assignRoles`, `scopeTarget`, `scopeFunction`, `setAllowance` and the other admin functions are authority changes the agent never signs.
+Before anything is signed, and fail closed: the modifier must have code that is a minimal proxy of a current Roles v2 contract (a proxy of the deprecated Roles 2.1.0 contract is refused; `doctor` warns when the mastercopy is not the one the Zodiac README names); its `avatar()` and `target()` must both be the configured Safe; the modifier must be enabled on the Safe; the member key must be enabled on the modifier (the readable half of membership in v2); and a **dry run** of the exact call (`eth_call` from the member) must not revert. A Roles refusal is decoded and returned as the reason (`NoMembership`, `ConditionViolation(TargetAddressNotAllowed)`, `ConditionViolation(AllowanceExceeded)`, `ModuleTransactionFailed`, ...), and nothing is signed. All of this is read again right before the member key signs. Calldata to the Safe, the modifier or the member key is refused as account management. **The Safe never pays the agent through the role:** a transfer-shaped inner call (native value, ERC-20 `transfer` or `transferFrom`) whose recipient is the member key, the Safe or the modifier is refused; the one exception, a plain native top-up of the member key for gas, is parked for a human. The signer sends only the exact calldata it planned, once, within ten minutes of a passed dry run; a plan that ends in anything but a send is forgotten. Swaps and x402 payments are not available (a swap is two role-scoped calls; a Safe cannot sign an EIP-3009 or Permit2 authorization); `LEEWAY_ONCHAIN_LIMITS` does not combine with it. Leeway never administers roles: `assignRoles`, `scopeTarget`, `scopeFunction`, `setAllowance` and the other admin functions are authority changes the agent never signs.
 
 Setup:
 
@@ -266,7 +266,7 @@ LEEWAY_SIGNER=safe-roles
 LEEWAY_SAFE_ADDRESS=0x<Safe>
 LEEWAY_SAFE_CHAIN=base                      # the Safe's chain; must also be in LEEWAY_EXECUTION_CHAINS
 LEEWAY_SAFE_ROLES_MODIFIER=0x<the Roles modifier enabled on the Safe>
-LEEWAY_SAFE_ROLE_KEY=agent-payments         # the role label as the Roles app shows it, or the bytes32 key
+LEEWAY_SAFE_ROLE_KEY=agent-payments         # the role label as the Roles app shows it (1 to 31 characters), or the full bytes32 key
 # LEEWAY_SAFE_KEY_SIGNER=local              # the member key: local (default), privy or turnkey
 ```
 
@@ -323,7 +323,7 @@ Other limits:
 | `LEEWAY_SAFE_API_KEY` | safe-propose | Safe API key (credential), required for `api.safe.global` |
 | `LEEWAY_SAFE_TX_SERVICE_URL` | safe-propose | your own Transaction Service, ending in `/api` |
 | `LEEWAY_SAFE_ROLES_MODIFIER` | safe-roles | the Zodiac Roles modifier enabled on the Safe |
-| `LEEWAY_SAFE_ROLE_KEY` | safe-roles | the role: its label (at most 32 characters, encoded as the Roles SDK does) or the bytes32 key |
+| `LEEWAY_SAFE_ROLE_KEY` | safe-roles | the role: its label (1 to 31 characters, never starting with `0x`, encoded as the Roles SDK does) or the full bytes32 key (0x + 64 hex) |
 
 ## Sources
 

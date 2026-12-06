@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { parseTransaction, recoverTransactionAddress, decodeFunctionData, parseAbi, stringToHex } from 'viem';
+import { parseTransaction, recoverTransactionAddress, decodeFunctionData, parseAbi, stringToHex, toFunctionSelector } from 'viem';
 import { chainMock, prices, lc, ZERO } from './fixtures/signer-mocks.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-signers-roles-'));
@@ -25,7 +25,7 @@ Object.assign(process.env, {
   LEEWAY_SAFE_ROLES_MODIFIER: '', LEEWAY_SAFE_ROLE_KEY: '',
 });
 const { createSigner, signerConfig } = await import('../src/signers/index.js');
-const { roleKeyOf, roleLabel, rolesRefusal } = await import('../src/signers/safe.js');
+const { roleKeyOf, roleLabel, rolesRefusal, execWithRoleData, ROLES_MASTERCOPY } = await import('../src/signers/safe.js');
 const { executeTx, executeSwap, payX402 } = await import('../src/execute.js');
 const policyMod = await import('../src/policy.js');
 const { contractCallCheck } = await import('../src/contracts.js');
@@ -165,6 +165,77 @@ check('the exact planned call is sent once; a replay of the same calldata is ref
 raws = chain.state.raw.length;
 check('signTransaction and signTypedData are not offered', await sr.signTransaction('base-sepolia', {}).then(() => false, (e) => e.broadcast === 'not_sent') && await sr.signTypedData('base-sepolia', {}).then(() => false, (e) => e.broadcast === 'not_sent'));
 check('no agent key in the ledger or in any result', !fs.readFileSync(path.join(dir, 'ledger.jsonl'), 'utf8').includes(agentKey.slice(2)) && !JSON.stringify([r1, rn, notMember, wrongRole, approve, sr.describe()]).includes(agentKey.slice(2)));
+
+/* ================= red team S regressions ================= */
+const ok = (to, sel, value) => (to === lc(USDC) && sel === '0xa9059cbb') || (sel === '0x' && value > 0n) || 2;
+chain.state.roles.allow = ok;
+raws = chain.state.raw.length;
+// S-A1 / S-A7: a key that starts with 0x must be the full 32-byte key; a label has at most 31 characters
+check('S-A1: LEEWAY_SAFE_ROLE_KEY="0xdead" is a configuration error (never a mis-sized key that throws at spend time)', signerConfig({ ...base, LEEWAY_SAFE_ROLE_KEY: '0xdead' }).errors.some((e) => /full 32-byte key/.test(e)) && roleKeyOf('0xdead') === null && await executeTx(ctxFor(createSigner(signerConfig({ ...base, LEEWAY_SAFE_ROLE_KEY: '0xdead' }), deps)), { chain: 'base-sepolia', to: USDC, data: transferData(MERCHANT, u(1)) }).then((r) => r.status === 'blocked', (e) => /signer configuration is invalid/.test(e.message)));
+check('S-A7: a 32-character label is refused, 31 accepted (the Roles SDK encodes at most 31 bytes)', signerConfig({ ...base, LEEWAY_SAFE_ROLE_KEY: 'a'.repeat(32) }).errors.length > 0 && signerConfig({ ...base, LEEWAY_SAFE_ROLE_KEY: 'a'.repeat(31) }).errors.length === 0 && roleKeyOf('a'.repeat(32)) === null && roleLabel(roleKeyOf('a'.repeat(31))) === 'a'.repeat(31));
+// S-A2: the Safe never pays the agent's own key, itself or the modifier through the role
+const selfUsdc = await executeTx(ctxFor(sr), { chain: 'base-sepolia', to: USDC, data: transferData(member, u(5)) });
+const selfFrom = await executeTx(ctxFor(sr), { chain: 'base-sepolia', to: USDC, data: '0x23b872dd' + lc(SAFE).slice(2).padStart(64, '0') + lc(member).slice(2).padStart(64, '0') + u(5).toString(16).padStart(64, '0') });
+const toModifierUsdc = await executeTx(ctxFor(sr), { chain: 'base-sepolia', to: USDC, data: transferData(MODIFIER, u(1)) });
+const toSafeUsdc = await executeTx(ctxFor(sr), { chain: 'base-sepolia', to: USDC, data: transferData(SAFE, u(1)) });
+const selfNative = await executeTx(ctxFor(sr), { chain: 'base-sepolia', to: member, valueWei: 10n ** 15n });
+check('S-A2: USDC transfer / transferFrom to the member key, to the modifier or to the Safe are refused before the dry run; nothing sent', selfUsdc.status === 'blocked' && /own member key/.test(selfUsdc.reason) && selfFrom.status === 'blocked' && /own member key/.test(selfFrom.reason) && toModifierUsdc.status === 'blocked' && /Roles modifier/.test(toModifierUsdc.reason) && toSafeUsdc.status === 'blocked' && /Safe itself/.test(toSafeUsdc.reason) && chain.state.raw.length === raws, [selfUsdc.reason, selfFrom.reason, toModifierUsdc.reason, toSafeUsdc.reason].join(' | ').slice(0, 300));
+check('S-A2: a plain native top-up of the member key (gas) is parked for a human, never automatic', selfNative.status === 'pending_approval' && (selfNative.reasons || []).some((r) => /gas top-up/.test(r)) && chain.state.raw.length === raws, `${selfNative.status} ${(selfNative.reasons || []).join('; ').slice(0, 120)}`);
+// S-A3: only calldata whose dry run passed and that led nowhere else is sendable
+{
+  const fresh = createSigner(signerConfig(base), deps);
+  chain.state.roles.allow = () => 2;
+  const refused = await fresh.plan(ctxFor(fresh), 'base-sepolia', { to: USDC, data: transferData(MERCHANT, u(1)), valueWei: 0n });
+  chain.state.roles.allow = ok;
+  const outer = execWithRoleData({ to: USDC, value: 0n, data: transferData(MERCHANT, u(1)), roleKey: lc(ROLE) });
+  const sentRefused = await fresh.sendTransaction('base-sepolia', { to: MODIFIER, data: outer, valueWei: 0n }).then(() => 'sent', (e) => e.broadcast);
+  const denied2 = await executeTx(ctxFor(fresh), { chain: 'base-sepolia', to: USDC, data: transferData(BAD, u(2)) });
+  const sentDenied = await fresh.sendTransaction('base-sepolia', { to: MODIFIER, data: execWithRoleData({ to: USDC, value: 0n, data: transferData(BAD, u(2)), roleKey: lc(ROLE) }), valueWei: 0n }).then(() => 'sent', (e) => e.broadcast);
+  const parked = await executeTx(ctxFor(fresh), { chain: 'base-sepolia', to: MERCHANT, valueWei: 9n * 10n ** 15n });
+  const sentParked = await fresh.sendTransaction('base-sepolia', { to: MODIFIER, data: execWithRoleData({ to: MERCHANT, value: 9n * 10n ** 15n, data: '0x', roleKey: lc(ROLE) }), valueWei: 0n }).then(() => 'sent', (e) => e.broadcast);
+  check('S-A3: calldata whose dry run the modifier refused, a policy-denied plan and a parked plan are not sendable (discarded)', Boolean(refused.refused) && sentRefused === 'not_sent' && denied2.status === 'blocked' && sentDenied === 'not_sent' && parked.status === 'pending_approval' && sentParked === 'not_sent' && chain.state.raw.length === raws, [sentRefused, denied2.status, sentDenied, parked.status, sentParked].join(' '));
+}
+// S-A4: the wiring is read again right before signing
+{
+  const fresh = createSigner(signerConfig(base), deps);
+  const p = await fresh.plan(ctxFor(fresh), 'base-sepolia', { to: USDC, data: transferData(MERCHANT, u(1)), valueWei: 0n });
+  chain.state.roles.enabledOnSafe = false;
+  const sent = await fresh.sendTransaction('base-sepolia', { to: MODIFIER, data: p.data, valueWei: 0n }).then(() => 'sent', (e) => `${e.broadcast}: ${e.message}`);
+  chain.state.roles.enabledOnSafe = true;
+  const again = await fresh.sendTransaction('base-sepolia', { to: MODIFIER, data: p.data, valueWei: 0n }).then(() => 'sent', (e) => e.broadcast);
+  check('S-A4: a modifier disabled between the plan and the send refuses the send, and that plan is forgotten', /^not_sent: refused right before signing/.test(sent) && again === 'not_sent' && chain.state.raw.length === raws, `${sent.slice(0, 100)} · ${again}`);
+}
+// plans expire
+{
+  let t = 1_700_000_000_000;
+  const clock = createSigner(signerConfig(base), { ...deps, now: () => t });
+  const p = await clock.plan(ctxFor(clock), 'base-sepolia', { to: USDC, data: transferData(MERCHANT, u(1)), valueWei: 0n });
+  t += 11 * 60_000;
+  const late = await clock.sendTransaction('base-sepolia', { to: MODIFIER, data: p.data, valueWei: 0n }).then(() => 'sent', (e) => e.broadcast);
+  const p2 = await clock.plan(ctxFor(clock), 'base-sepolia', { to: USDC, data: transferData(MERCHANT, u(1)), valueWei: 0n });
+  t += 60_000;
+  const fresh = await clock.sendTransaction('base-sepolia', { to: MODIFIER, data: p2.data, valueWei: 0n }).then(() => 'sent', (e) => e.broadcast);
+  check('a plan older than ten minutes is not sendable; a fresh one is', Boolean(p.data) && late === 'not_sent' && fresh === 'sent' && chain.state.raw.length === raws + 1, `${late} ${fresh}`);
+  raws = chain.state.raw.length;
+}
+// S-A5
+check('S-A5: ModuleTransactionFailed() is decoded as the inner call failing in the Safe', /ModuleTransactionFailed \(the inner call failed in the Safe\)/.test(rolesRefusal(toFunctionSelector('ModuleTransactionFailed()'))), rolesRefusal(toFunctionSelector('ModuleTransactionFailed()')));
+// S-A11: the modifier's identity
+{
+  chain.state.roles.mastercopy = '0x9646fdad06d3e24444381f44362a3b0eb343d337';
+  const dep = await executeTx(ctxFor(sr), { chain: 'base-sepolia', to: USDC, data: transferData(MERCHANT, u(1)) });
+  const w1 = await sr.check('base-sepolia');
+  chain.state.roles.mastercopy = '0x' + '77'.repeat(20);
+  const unknown = await executeTx(ctxFor(sr), { chain: 'base-sepolia', to: USDC, data: transferData(MERCHANT, u(1)) });
+  const w2 = await sr.check('base-sepolia');
+  chain.state.roles.deployed = false;
+  const none = await executeTx(ctxFor(sr), { chain: 'base-sepolia', to: USDC, data: transferData(MERCHANT, u(1)) });
+  chain.state.roles.deployed = true; chain.state.roles.mastercopy = ROLES_MASTERCOPY;
+  const w3 = await sr.check('base-sepolia');
+  check('S-A11: a proxy of the deprecated Roles 2.1.0 is refused (doctor warns); no code is refused; an unknown mastercopy spends but doctor warns; the Roles v2 contract passes without a warning', dep.status === 'blocked' && /deprecated/.test(dep.reason) && w1.warnings.some((w) => /deprecated/.test(w)) && none.status === 'blocked' && /no contract is deployed/.test(none.reason) && unknown.status === 'sent' && w2.warnings.some((w) => /not of the Roles v2 contract/.test(w)) && w3.warnings.length === 0 && w3.mastercopy === ROLES_MASTERCOPY, `${dep.reason?.slice(0, 80)} · ${none.reason?.slice(0, 60)} · ${unknown.status} · ${w2.warnings[0]?.slice(0, 80)} · ${w3.warnings.join('; ')}`);
+  check('describe() shows the mastercopy once read (doctor, wallet_info), never a key', sr.describe().roles_mastercopy === ROLES_MASTERCOPY && !JSON.stringify(sr.describe()).includes(agentKey.slice(4, 20)));
+  raws = chain.state.raw.length;
+}
 
 console.log(failed ? `\n${failed} Zodiac Roles signer check(s) failed (${passed} passed)` : `\nall ${passed} Zodiac Roles signer checks passed`);
 process.exit(failed ? 1 : 0);

@@ -14,30 +14,42 @@
 import { getAddress } from 'viem';
 import { CHAINS } from '../data.js';
 import { signerError, sendSequentially } from './common.js';
-import { ZERO, isModuleEnabled, rolesAvatar, rolesTarget, rolesMemberEnabled, execWithRoleData, decodeExecWithRole, rolesDryRun, roleLabel } from './safe.js';
+import { ZERO, isModuleEnabled, rolesAvatar, rolesTarget, rolesMemberEnabled, execWithRoleData, decodeExecWithRole, rolesDryRun, roleLabel, rolesIdentity, ROLES_MASTERCOPY, ROLES_DEPRECATED } from './safe.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
 const TRANSFER = /^0xa9059cbb0{24}([0-9a-f]{40})([0-9a-f]{64})$/;
+const TRANSFER_FROM = /^0x23b872dd0{24}([0-9a-f]{40})0{24}([0-9a-f]{40})([0-9a-f]{64})$/;
+/** A planned call is sendable for this long after its dry run passed (the gate, an approval round trip and the send fit). */
+export const PLAN_TTL_MS = 10 * 60_000;
 
 export function safeRolesSigner(cfg, key, d) {
   const safe = getAddress(cfg.address);
   const modifier = getAddress(cfg.modifier);
   const roleKey = lc(cfg.roleKey);
   const label = roleLabel(roleKey);
-  let verified = null; // the chain whose wiring (avatar, target, modules) was last read and passed
-  const planned = new Set(); // the exact modifier calldata plan() built and not yet sent (bounded)
+  const now = () => (typeof d.now === 'function' ? d.now() : Date.now());
+  // the exact modifier calldata whose dry run passed and that was not sent yet: calldata -> planned at (ms); bounded, expiring
+  const planned = new Map();
+  let mastercopy = undefined; // the modifier's minimal-proxy target, read once (undefined: not read yet; null: not a proxy)
+  const addPlan = (data) => { for (const [k, at] of planned) if (now() - at > PLAN_TTL_MS) planned.delete(k); if (planned.size >= 64) planned.delete(planned.keys().next().value); planned.set(lc(data), now()); };
+  const sendable = (data) => { const at = planned.get(lc(data)); return at !== undefined && now() - at <= PLAN_TTL_MS; };
 
-  /** The modifier is wired to this Safe and the member is a module of the modifier; { refused } otherwise. */
+  /**
+   * The modifier is what it must be, read from the chain every time: deployed, not a deprecated Roles contract, with this
+   * Safe as avatar and target, enabled on the Safe, and the member a module of it; { refused } otherwise. Never cached.
+   */
   async function wiring(rpc, chain, member) {
-    let avatar, target, onSafe, onModifier;
+    let avatar, target, onSafe, onModifier, identity;
     try {
-      [avatar, target, onSafe, onModifier] = await Promise.all([rolesAvatar(rpc, chain, modifier), rolesTarget(rpc, chain, modifier), isModuleEnabled(rpc, chain, safe, modifier), rolesMemberEnabled(rpc, chain, modifier, member)]);
+      [avatar, target, onSafe, onModifier, identity] = await Promise.all([rolesAvatar(rpc, chain, modifier), rolesTarget(rpc, chain, modifier), isModuleEnabled(rpc, chain, safe, modifier), rolesMemberEnabled(rpc, chain, modifier, member), rolesIdentity(rpc, chain, modifier)]);
     } catch (e) { return { refused: `could not read the Zodiac Roles modifier ${modifier} on ${chain} (${String(e?.message ?? e).slice(0, 120)}): nothing was signed` }; }
+    if (!identity.code) return { refused: `no contract is deployed at ${modifier} on ${chain}: LEEWAY_SAFE_ROLES_MODIFIER must be the Roles modifier enabled on the Safe` };
+    mastercopy = identity.mastercopy;
+    if (mastercopy && ROLES_DEPRECATED[mastercopy]) return { refused: `the Roles modifier ${modifier} is a proxy of ${ROLES_DEPRECATED[mastercopy]} (${mastercopy}): the Safe owners deploy a current Roles modifier first. Nothing was signed` };
     if (lc(avatar) !== lc(safe)) return { refused: `the Roles modifier ${modifier} has avatar ${avatar}, not the configured Safe ${safe}: nothing was signed` };
     if (lc(target) !== lc(safe)) return { refused: `the Roles modifier ${modifier} has target ${target}, not the configured Safe ${safe} (Leeway drives the Safe directly, never another module): nothing was signed` };
     if (onSafe !== true) return { refused: `the Roles modifier ${modifier} is not enabled as a module on Safe ${safe}: the Safe owners enable it and assign the role to the agent key first` };
     if (onModifier !== true) return { refused: `the agent key ${member} is not a member (module) of the Roles modifier ${modifier}: the Safe owners assign it a role first (assignRoles)` };
-    verified = chain;
     return null;
   }
 
@@ -45,9 +57,22 @@ export function safeRolesSigner(cfg, key, d) {
     name: 'safe-roles',
     capabilities: { sendTransaction: true, signTransaction: false, signTypedData: false, batch: 'sequential', swaps: false, x402: false, mpp: false, transfersOnly: false, proposes: false },
     chains: [cfg.chain],
-    describe: () => ({ signer: 'safe-roles', preview: true, safe, chain: cfg.chain, roles_modifier: modifier, role: label, member_key: key.name }),
+    describe: () => ({ signer: 'safe-roles', preview: true, safe, chain: cfg.chain, roles_modifier: modifier, role: label, member_key: key.name, ...(mastercopy !== undefined && { roles_mastercopy: mastercopy ?? 'not a minimal proxy' }) }),
     getAddress: async () => safe,
     sender: (chain) => key.getAddress(chain),
+    /** Warnings for `doctor`: the modifier's identity against the Roles v2 contract the README names (read from the chain). */
+    async check(chain, rpc = d.rpc) {
+      const warnings = [];
+      let id;
+      try { id = await rolesIdentity(rpc, chain, modifier); } catch (e) { return { warnings: [`the Roles modifier ${modifier} could not be read (${String(e?.message ?? e).slice(0, 80)})`] }; }
+      if (id.code) mastercopy = id.mastercopy;
+      if (!id.code) warnings.push(`no contract is deployed at ${modifier} on ${chain}`);
+      else if (id.mastercopy && ROLES_DEPRECATED[id.mastercopy]) warnings.push(`${modifier} is a proxy of ${ROLES_DEPRECATED[id.mastercopy]} (${id.mastercopy}): every spend will be refused`);
+      else if (id.mastercopy !== ROLES_MASTERCOPY) warnings.push(`${modifier} is ${id.mastercopy ? `a proxy of ${id.mastercopy}` : 'not a minimal proxy'}, not of the Roles v2 contract ${ROLES_MASTERCOPY} the Zodiac README names: check it is the modifier the Roles app deployed for your Safe`);
+      return { warnings, mastercopy: id.mastercopy };
+    },
+    /** Forgets a plan that did not lead to a send (the executor calls it on every other outcome). */
+    discard(plan) { if (plan?.data) planned.delete(lc(plan.data)); },
     /** Addresses send_transaction never calls with data: the Safe, the modifier, the member key. */
     async accountTargets(chain) {
       const member = await key.getAddress(chain).catch(() => null);
@@ -68,21 +93,31 @@ export function safeRolesSigner(cfg, key, d) {
       const rpc = ctx?.rpc ?? d.rpc;
       const member = getAddress(await key.getAddress(chain));
       if (lc(inner.to) === lc(member) && d0 !== '0x') return { refused: 'the call targets the role member key with calldata: refused' };
-      const w = await wiring(rpc, chain, member);
-      if (w) return w;
-      const outer = execWithRoleData({ to: inner.to, value: inner.value, data: d0, roleKey });
-      planned.add(lc(outer));
-      if (planned.size > 64) planned.delete(planned.values().next().value);
-      // dry run of the exact call from the member: a Roles refusal is decoded and nothing is signed
-      const dry = await rolesDryRun(rpc, chain, { from: member, to: modifier, data: outer });
-      if (!dry.ok) return { refused: `the Zodiac Roles modifier refuses this call for role ${label}: ${dry.reason}. Nothing was signed; the Safe owners scope the role` };
       // transfer-shaped inner calls are judged like direct transfers (token, recipient, amount); other calls as the Safe's contract call
       let shape = {};
       if (d0 === '0x' && inner.value > 0n) shape = { token: ZERO, recipient: inner.to, amount: inner.value };
-      else { const m = TRANSFER.exec(d0); if (m && inner.value === 0n) shape = { token: inner.to, recipient: getAddress('0x' + m[1]), amount: BigInt('0x' + m[2]) }; }
+      else if (inner.value === 0n) {
+        const m = TRANSFER.exec(d0), mf = TRANSFER_FROM.exec(d0);
+        if (m) shape = { token: inner.to, recipient: getAddress('0x' + m[1]), amount: BigInt('0x' + m[2]) };
+        else if (mf) shape = { token: inner.to, recipient: getAddress('0x' + mf[2]), amount: BigInt('0x' + mf[3]) };
+      }
+      // the Safe never pays the agent's own key or the accounts around it: a token transfer to the member key, the Safe or the
+      // modifier is refused; a plain native top-up of the member key (gas) is the one exception, and a human decides it
+      let needsHuman = null;
+      if (shape.recipient && [lc(member), lc(safe), lc(modifier)].includes(lc(shape.recipient))) {
+        if (shape.token === ZERO && lc(shape.recipient) === lc(member)) needsHuman = `native transfer from the Safe to the agent's own member key ${member} (a gas top-up): the owner decides`;
+        else return { refused: `the transfer pays ${lc(shape.recipient) === lc(member) ? 'the agent\'s own member key' : lc(shape.recipient) === lc(safe) ? 'the Safe itself' : 'the Roles modifier'} (${shape.recipient}): the Safe never pays the agent through a role. Nothing was signed` };
+      }
+      const w = await wiring(rpc, chain, member);
+      if (w) return w;
+      const outer = execWithRoleData({ to: inner.to, value: inner.value, data: d0, roleKey });
+      // dry run of the exact call from the member: a Roles refusal is decoded and nothing is signed; only a call that passed is planned
+      const dry = await rolesDryRun(rpc, chain, { from: member, to: modifier, data: outer });
+      if (!dry.ok) return { refused: `the Zodiac Roles modifier refuses this call for role ${label}: ${dry.reason}. Nothing was signed; the Safe owners scope the role` };
+      addPlan(outer);
       const what = d0 === '0x' ? 'native transfer' : shape.token ? 'transfer' : `call ${d0.slice(0, 10)}`;
       return {
-        from: member, to: modifier, data: outer, valueWei: 0n,
+        from: member, to: modifier, data: outer, valueWei: 0n, ...(needsHuman && { needsHuman }),
         safe, module: modifier, modifier, member, roleKey, role: label, inner: { to: inner.to, data: d0, value: inner.value.toString() }, ...shape,
         summary: `${what} → ${shape.recipient ?? inner.to} on ${chain}, from Safe ${safe} through the Zodiac Roles modifier (role ${label})`,
         result: { sender: member, safe, roles_modifier: modifier, role: label },
@@ -90,13 +125,16 @@ export function safeRolesSigner(cfg, key, d) {
       };
     },
     async sendTransaction(chain, call) {
-      // only the exact modifier calls plan() built (byte for byte): this modifier, this role, a Call, shouldRevert, no value, no self-target
+      // only the exact modifier calls plan() built (byte for byte, dry run passed, not expired, not discarded): this modifier,
+      // this role, a Call, shouldRevert, no value, no self-target; and the wiring is read again right before signing
       const x = decodeExecWithRole(call?.data);
-      const member = await key.getAddress(chain);
-      if (!x || lc(call.to) !== lc(modifier) || lc(x.roleKey) !== roleKey || x.operation !== 0 || x.shouldRevert !== true || BigInt(call.valueWei ?? 0n) !== 0n
-        || [lc(safe), lc(modifier)].includes(lc(x.to)) || (lc(x.to) === lc(member) && lc(x.data) !== '0x') || verified !== chain || !planned.has(lc(call.data))) {
-        throw signerError('the safe-roles signer only sends the Roles modifier calls it planned for the configured Safe, modifier and role', 'not_sent');
+      const member = getAddress(await key.getAddress(chain));
+      if (!x || chain !== cfg.chain || lc(call.to) !== lc(modifier) || lc(x.roleKey) !== roleKey || x.operation !== 0 || x.shouldRevert !== true || BigInt(call.valueWei ?? 0n) !== 0n
+        || [lc(safe), lc(modifier)].includes(lc(x.to)) || (lc(x.to) === lc(member) && lc(x.data) !== '0x') || !sendable(call.data)) {
+        throw signerError('the safe-roles signer only sends the Roles modifier calls it planned (and whose dry run passed) for the configured Safe, modifier and role, within ten minutes', 'not_sent');
       }
+      const w = await wiring(d.rpc, chain, member);
+      if (w) { planned.delete(lc(call.data)); throw signerError(`refused right before signing: ${w.refused}`, 'not_sent'); }
       planned.delete(lc(call.data));
       const sent = await key.sendTransaction(chain, call);
       return { ...sent, account: 'safe-roles', safe, roles_modifier: modifier, role: label };

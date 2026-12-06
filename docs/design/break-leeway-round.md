@@ -71,6 +71,7 @@ A reporter who disagrees with a rating can ask once for a second look by a maint
 - **One wallet per reporter, one reporter per wallet.** A handle maps to exactly one wallet in a round; a wallet that appears under two handles makes the builder refuse. Two first-valid reports by the same reporter are two `awards` under one recipient (the payout schema needs unique addresses).
 - **The wallet comes from the private report**, never from a public comment, DM or Telegram message. A wallet change before payment is a new message in the same private advisory thread.
 - **Duplicates by the same person count once.** A duplicate report from a handle that already holds the first valid report for the same advisory earns nothing extra.
+- **Anonymous reporters are checked by triage, not by the tooling.** The one-wallet-per-reporter and maintainer rules are handle-based, so a reporter who chooses `"anonymous"` (or a fresh handle per report) is not caught by them. The maintainers decide, in triage, whether two reports come from the same person (the private advisory thread, the reporter's wallet history and the writing are what they have); the tooling cannot replace that judgement, and this document says so plainly.
 - **Self-reports are refused.** `community/bounty/config.json` `maintainers` lists the GitHub handles of everyone with commit access; the builder refuses an award to any of them, and the excluded-wallet set (section 4, rule 7) is applied to every recipient. A maintainer who finds a bug gets a CHANGELOG line ("internal review"), not a payment.
 - **No amount without a committed source.** Amounts come only from `program.json` at build time; the manifest snapshots the tiers it used (`meta.tiers`) and the SHA-256 of the canonical `program.json` (`meta.programManifest`), so a later edit of `program.json` is visible, and the payout runner re-derives every amount from `program.json` and refuses on any difference.
 - **No payment twice.** The runner's journal (`community/rewards/payouts/security-round-<id>.jsonl`), lock and on-chain scan from `meta.awardedBlock` apply as to every other payout kind.
@@ -106,29 +107,30 @@ One JSON per round, in the shared payout schema the runner already accepts (`kin
 - `awardedBlock` is the Robinhood Chain block at build time: the runner scans the payout wallet's transfers from there.
 - `prevManifest` is 64 zeros for Round 1, and the previous round's manifest for any later round. The published files therefore form a hash chain, like the holder-rewards epochs and the contest draws.
 
-**Signing.** The owner signs the manifest hash with the owner key (the Ed25519 key `leeway-mcp owner-key init` creates, the same key that signs approvals and Leeway Verified statements). `round.mjs sign` unlocks the owner key file with a passphrase typed on a terminal (never from an argument or the environment) and writes `round-1.json.sig` next to the manifest: `{ alg: "ed25519", publicKey, manifest, signedAt, sig }`, where `sig` is the signature over the canonical JSON of `{ kind, id, manifest }`. The private key never leaves the owner's machine; CI only verifies.
+**Signing.** The owner signs the manifest hash with the owner key (the Ed25519 key `leeway-mcp owner-key init` creates, the same key that signs approvals and Leeway Verified statements). Its public key is **pinned** in `community/bounty/config.json` (`ownerPublicKey`, base64 SPKI as `leeway-mcp owner-key show` prints it; `null` until the owner sets it): verify, sign, publish, the payout runner and the site claims check refuse every round until it is set, and accept a signature from no other key. `round.mjs build` writes the unsigned manifest into the gitignored `community/bounty/data/`; `round.mjs sign` re-verifies it, unlocks the owner key file with a passphrase typed on a terminal (never from an argument or the environment), refuses a key that is not the pinned one, and moves the manifest and `round-1.json.sig` (`{ alg: "ed25519", publicKey, manifest, signedAt, sig }`, `sig` over the canonical JSON of `{ kind, id, manifest }`) into `rounds/`, the only committed place. Nothing unsigned ever lands in `rounds/`. The private key never leaves the owner's machine; CI only verifies.
 
 **Verification**, by anyone:
 
 ```bash
 cd community && npm install
-node bounty/round.mjs verify bounty/rounds/round-1.json --owner-pubkey <base64 SPKI, as leeway-mcp owner-key show prints it>
+node bounty/round.mjs verify bounty/rounds/round-1.json                 # against the owner key pinned in config.json
+node bounty/round.mjs verify bounty/rounds/round-1.json --owner-pubkey <base64 SPKI>   # against a key you pin yourself
 node rewards/verify.mjs bounty/rounds/round-1.json      # the generic check: schema, manifest, recipients sum to total
 ```
 
-`round.mjs verify` checks the schema, the manifest, the hash chain to genesis, that every award's amount equals the tier in `program.json`, that the tier snapshot and `programManifest` match the committed `program.json`, that no recipient is excluded or a maintainer, that advisories are unique, and the owner signature when `--owner-pubkey` is given (without it the result says UNSIGNED CHECK, exit code 2, like `team log verify` without `--owner-key`). `rewards/verify.mjs` is the generic "contest mode" check (no recompute): schema, manifest, sum.
+`round.mjs verify` checks the schema, the manifest, the hash chain to genesis, that every award's amount equals the tier in `program.json`, that the tier snapshot and `programManifest` match the committed `program.json`, that no recipient is excluded or a maintainer, that handles and credit notes are plain text, that advisories are unique, and the owner signature against the pinned key (or `--owner-pubkey`); without a pinned key it refuses. `rewards/verify.mjs` is the generic "contest mode" check (no recompute): schema, manifest, sum.
 
 **Payment**, owner only, with the existing runner:
 
 ```bash
-node rewards/pay.mjs bounty/rounds/round-1.json --owner-pubkey <key>                       # dry run: every check, nothing sent
-node rewards/pay.mjs bounty/rounds/round-1.json --owner-pubkey <key> --send --expect-manifest <manifest> --key-file ~/.leeway/treasury.key --max-recipients 1
-node rewards/pay.mjs bounty/rounds/round-1.json --owner-pubkey <key> --send --expect-manifest <manifest> --key-file ~/.leeway/treasury.key
+node rewards/pay.mjs bounty/rounds/round-1.json                       # dry run: every check (owner signature included), nothing sent
+node rewards/pay.mjs bounty/rounds/round-1.json --send --expect-manifest <manifest> --key-file ~/.leeway/treasury.key --max-recipients 1
+node rewards/pay.mjs bounty/rounds/round-1.json --send --expect-manifest <manifest> --key-file ~/.leeway/treasury.key
 ```
 
-For `kind: "security-round"` the runner adds to its usual checks: `program.json` is launched and its `payoutWallet` is the treasury the runner signs with; every award's amount is the current tier amount in `program.json`; recipients are not excluded and not maintainers; `--send` needs a valid `round-1.json.sig` for `--owner-pubkey`. Then the journal, lock, nonce discipline and on-chain scan apply as to every payout.
+For `kind: "security-round"` the runner adds to its usual checks: `program.json` is launched and its `payoutWallet` is the treasury the runner signs with; every award's amount is the current tier amount in `program.json`; recipients are not excluded and not maintainers; the manifest's `round-1.json.sig` must verify against the owner key pinned in `config.json` (or `--owner-pubkey`), dry run and send alike; without a pinned key the runner refuses. Then the journal, lock, nonce discipline and on-chain scan apply as to every payout.
 
-**Publication.** `round.mjs publish` writes `site/break-leeway/rounds.json` (every committed round: id, window, scope, manifest, prevManifest, award count, total, and the payment transactions from the journal once paid). The manifest, its `.sig`, the journal and the site file are committed together. The page links to them. The hash chain, the signature and the on-chain transfers let anyone check that what was paid is what was announced.
+**Publication.** `round.mjs publish` verifies every round in `rounds/` against the pinned owner key and the treasury (schema, amounts from `program.json`, handles and notes, hash chain, signature) and refuses to write anything when one fails; then it writes `site/break-leeway/rounds.json` (every verified round: id, window, scope, manifest, prevManifest, award count, total, and the payment transactions from the journal once paid; `signed` means the signature verified). The manifest, its `.sig`, the journal and the site file are committed together. The page links to them. The hash chain, the signature and the on-chain transfers let anyone check that what was paid is what was announced.
 
 ## 8. Public and private
 
@@ -148,7 +150,8 @@ A reporter can ask to be `"anonymous"` in the manifest; the wallet still appears
 - [ ] The payout wallet (`program.json` `payoutWallet`), equal to `community/rewards/config.json` `treasury`.
 - [ ] `ROUND_START` and `ROUND_END`.
 - [ ] Whether Leeway Crew Pass is live at `start` (it decides the scope line).
-- [ ] The `maintainers` list in `community/bounty/config.json` (everyone with commit access).
+- [ ] The `maintainers` list in `community/bounty/config.json` (everyone with commit access, not only the organisation handle).
+- [ ] The owner public key to pin in `community/bounty/config.json` (`ownerPublicKey`, from `leeway-mcp owner-key show`).
 - [ ] Private vulnerability reporting enabled on GitHub (in progress) and security@leeway.icu restored (in progress).
 - [ ] Whether a second look (section 5) is offered, and by whom.
 
@@ -157,8 +160,9 @@ A reporter can ask to be `"anonymous"` in the manifest; the wallet still appears
 `server/scripts/check-site-claims.mjs` fails when `site/break-leeway.html`:
 
 - shows any `$LEEWAY` or USDC amount that is not in `program.json`, or any amount while `payoutWallet` is unset (existing rule);
-- shows a date (`YYYY-MM-DD`) that is not the `start` or `end` of a committed `community/bounty/rounds/round-*.json`;
-- has a Round section (`data-round="N"`) whose window slot (`data-round-window`) carries digits while no `round-N.json` is committed, or dates that differ from the committed one; without a committed manifest the slot must say "announced at launch";
-- states that a round is live, open or paid while no manifest is committed.
+- shows a date (`YYYY-MM-DD`) that is not the `start` or `end` of a committed, complete and owner-signed `community/bounty/rounds/round-*.json` (the check verifies the kind, the schema, the manifest hash and the `.sig` against the key pinned in `config.json`; an unsigned or hand-written file licenses nothing);
+- shows a date in any other format (month names, `MM/DD/YYYY`, `DD.MM.YYYY`), or a spelled-out amount next to `$LEEWAY` or USDC;
+- has a Round section (`data-round="N"`) whose window slot (`data-round-window`) carries digits while no signed `round-N.json` is committed, or dates that differ from the committed one; without one the slot must say "announced at launch";
+- says that a round is live, running, ongoing, accepting reports, guaranteed, open, opens or closes on a date, or paid, while no signed manifest is committed.
 
-Until the owner commits and signs `round-1.json`, the page can only say that Round 1 is coming and that amounts and dates are announced at launch.
+Until the owner pins the key, commits and signs `round-1.json`, the page can only say that Round 1 is coming and that amounts and dates are announced at launch.

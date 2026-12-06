@@ -50,3 +50,21 @@ jobs:
         run: node test/boot.js
       - name: Extension package validates
         run: node extension/scripts/pack.mjs
+  community:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: community/package-lock.json
+      - name: Install
+        working-directory: community
+        run: npm ci
+      - name: Payout tooling tests (offline: rewards, contest, bounties, Break Leeway rounds)
+        working-directory: community
+        run: |
+          npm test
+          npm run test:contest
+          npm run test:bounties

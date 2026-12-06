@@ -354,6 +354,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       else {
         try { ok('signer', `${signer.name} · account ${await within(signer.getAddress(chain), 8000)} · ${ids}`); }
         catch (e) { warn('signer', `${signer.name} · ${ids} · account unresolved (${e.message})`, 'check the provider credentials and that its API is reachable'); }
+        // a signer's own checks (safe-roles: the Roles modifier's code is a proxy of the Roles v2 contract, not a deprecated one)
+        if (typeof signer.check === 'function') {
+          try { for (const w of (await within(signer.check(chain), 8000))?.warnings ?? []) warn('signer', w, 'docs/SIGNERS.md, section safe-roles'); }
+          catch (e) { warn('signer', `${signer.name}: its own check did not run (${e.message})`, 'retry when the RPC is reachable'); }
+        }
       }
       if (signer.chains && !signer.chains.every((c) => execution.chains.includes(c))) warn('signer chain', `${signer.chains.join(', ')} is not in LEEWAY_EXECUTION_CHAINS (${execution.chains.join(', ') || 'none'})`, `add ${signer.chains.join(',')} to LEEWAY_EXECUTION_CHAINS, or nothing can be signed`);
       if (signer.capabilities.proposes) ok('safe proposals', `${signer.open().length} open (proposed, not spent until executed)`);

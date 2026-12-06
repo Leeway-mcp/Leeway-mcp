@@ -54,8 +54,11 @@ export const TX_SERVICE_SHORT_NAMES = Object.freeze({
 export const SAFE_HOSTED_SERVICE = 'https://api.safe.global/tx-service';
 
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
-// a Zodiac Roles role key: bytes32 hex, or a label of at most 32 ASCII characters (right-padded, as the Roles SDK encodes it)
-const ROLE_KEY = /^(0x[0-9a-fA-F]{64}|[A-Za-z0-9_.:-]{1,32})$/;
+// a Zodiac Roles role key: bytes32 hex, or a label of at most 31 ASCII characters (right-padded, as the Roles SDK encodes it);
+// a label never starts with 0x, so a short hex string is a configuration error, never a mis-sized key (same rules as
+// signers/safe.js roleKeyOf, kept here so this module stays free of viem)
+const ROLE_HEX = /^0x[0-9a-fA-F]{64}$/;
+const ROLE_LABEL = /^(?!0x)[A-Za-z0-9_.:-]{1,31}$/;
 const str = (v) => String(v ?? '').trim();
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
@@ -127,9 +130,9 @@ function safeConfig(env, name, errors) {
     if (!ADDR.test(c.modifier)) errors.push('LEEWAY_SAFE_ROLES_MODIFIER is required for the safe-roles signer: the 0x address of the Zodiac Roles modifier enabled on the Safe');
     else if (c.address && c.modifier.toLowerCase() === c.address.toLowerCase()) errors.push('LEEWAY_SAFE_ROLES_MODIFIER must be the Roles modifier, not the Safe itself');
     const k = str(env.LEEWAY_SAFE_ROLE_KEY);
-    if (!ROLE_KEY.test(k)) errors.push('LEEWAY_SAFE_ROLE_KEY is required for the safe-roles signer: the role key as bytes32 (0x + 64 hex) or its label (at most 32 characters, as shown in the Roles app)');
+    if (!ROLE_HEX.test(k) && !ROLE_LABEL.test(k)) errors.push(`LEEWAY_SAFE_ROLE_KEY is required for the safe-roles signer: the role key as bytes32 (0x + 64 hex) or its label (1 to 31 characters, letters, digits, _ . : -, not starting with 0x, as shown in the Roles app)${/^0x/i.test(k) && k ? '; a value starting with 0x must be the full 32-byte key' : ''}`);
     else if (/^0x0{64}$/.test(k)) errors.push('LEEWAY_SAFE_ROLE_KEY must not be the zero key (the Roles modifier refuses it)');
-    else c.roleKey = /^0x/.test(k) ? k.toLowerCase() : '0x' + Buffer.from(k, 'utf8').toString('hex').padEnd(64, '0');
+    else c.roleKey = ROLE_HEX.test(k) ? k.toLowerCase() : '0x' + Buffer.from(k, 'utf8').toString('hex').padEnd(64, '0');
   }
   if (name === 'safe-allowance') {
     const m = str(env.LEEWAY_SAFE_ALLOWANCE_MODULE);

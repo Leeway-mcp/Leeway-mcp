@@ -52,7 +52,7 @@ import {
   HERE, TRANSFER_TOPIC, manifestOf, validatePayout, parseArgs, isMain, lc, fmtUnits, isAddr, loadConfig,
   findEpoch, toUnits, rejectList, acquireLock,
 } from './lib.mjs';
-import { checkRound, loadRoundConfig, readSig, verifyRoundSignature } from '../bounty/lib.mjs';
+import { checkRound, loadRoundConfig, readSig, verifyRoundSignature, NOT_PINNED } from '../bounty/lib.mjs';
 import { loadProgram } from '../bounties/security.mjs';
 import { spawnSync } from 'node:child_process';
 
@@ -210,10 +210,10 @@ export function staticChecks(doc, config, { send = false, expectManifest, maxTot
     try {
       const ctx = roundContext === undefined ? loadRoundContext() : roundContext;
       errs.push(...checkRound(doc, { prog: ctx.prog, cfg: ctx.cfg, treasury: isAddr(config.treasury) ? lc(config.treasury) : null }));
-      if (send) {
-        if (!ownerPubkey) errs.push('--send on a security-round needs --owner-pubkey <base64 SPKI> (the owner key that signed the manifest)');
-        else { const v = verifyRoundSignature(doc, ctx.sig ?? null, ownerPubkey); if (!v.ok) errs.push(`owner signature: ${v.why}`); }
-      }
+      // the owner key: pinned in bounty/config.json, or --owner-pubkey; a round is never checked, let alone paid, without one
+      const key = ownerPubkey || ctx.cfg?.ownerPublicKey || null;
+      if (!key) errs.push(NOT_PINNED);
+      else { const v = verifyRoundSignature(doc, ctx.sig ?? null, key); if (!v.ok) errs.push(`owner signature: ${v.why}${send ? '' : ' (a dry run needs the signed manifest too)'}`); }
     } catch (e) { errs.push(e.message); }
   }
   if (maxTotal !== undefined && maxTotal !== null) {
@@ -369,7 +369,7 @@ async function runPayUnlocked({
     for (const l of recipientLines) say(l);
   }
   if (doc.kind === 'security-round') {
-    say(`  round ${doc.meta.round.id}: ${doc.meta.round.start} -> ${doc.meta.round.end}${send ? ', owner signature verified' : rctx?.sig ? ', .sig present (verified on --send)' : ', no .sig yet'}`);
+    say(`  round ${doc.meta.round.id}: ${doc.meta.round.start} -> ${doc.meta.round.end}, owner signature verified for the ${ownerPubkey ? 'given' : 'pinned'} owner key`);
     for (const r of doc.recipients) say(`  -> ${r.handle.padEnd(20)} ${r.address}  ${fmtUnits(BigInt(r.amount), DEC)} LEEWAY  ${r.awards.map((a) => `${a.severity} ${a.advisory}`).join(', ')}`);
   }
 

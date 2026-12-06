@@ -64,7 +64,8 @@ Finally `leeway-mcp ledger verify` and `leeway-mcp ledger export --format csv`: 
 - Nothing ever reached the chain from a `blocked` or `pending_approval` answer (check the agent key's nonce on the explorer).
 - The counterparty in the ledger is the **merchant**, not the modifier and not the token.
 - A Roles refusal arrives before any signature and names the `Status`.
-- `doctor` and `wallet_info` show identifiers only, never the agent key.
+- `doctor` and `wallet_info` show identifiers only, never the agent key; `doctor` names the modifier's mastercopy and warns when it is not the Roles v2 contract.
+- A modifier call that reverts on chain (for example the role allowance was consumed between Leeway's dry run and the send) comes back as `sent` with `onchain_status: reverted`, and it **still counts in `spending_report`**, like every reverted transaction: check the explorer before retrying, and expect the daily budget to be lower by that amount until the day rolls over.
 
 ## B. Safe AllowanceModule (`safe-allowance`) on Sepolia
 

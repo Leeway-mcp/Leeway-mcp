@@ -12,6 +12,7 @@
 // Pure functions, no network. Returns [{ name, ok, extra }].
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 
 export const TIERS = ['critical', 'high', 'medium', 'low'];
 export const SLOTS = [...TIERS, 'pool'];
@@ -46,8 +47,13 @@ const programAmount = (program, slot, cur) => (slot === 'pool' ? program?.pool?.
 /** Dates a committed round manifest states (its window), YYYY-MM-DD. */
 const roundDates = (r) => [r?.meta?.round?.start, r?.meta?.round?.end].filter((d) => typeof d === 'string').map((d) => d.slice(0, 10));
 const ISO_DATE = /\b(\d{4}-\d{2}-\d{2})\b/g;
-// wording that would announce a round as running or settled; allowed only with a committed manifest
-const LIVE_WORDS = /\b(live now|open now|now open|is open|has started|started on|paid out|has been paid|was paid)\b/i;
+// any other way of writing a date: never allowed on the page (only ISO dates from a committed manifest are)
+const MONTHS = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const OTHER_DATES = new RegExp(`\\b(?:${MONTHS}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTHS}\\.?(?:,?\\s+\\d{4})?|\\d{1,2}/\\d{1,2}/\\d{2,4}|\\d{1,2}\\.\\d{1,2}\\.\\d{4})\\b`, 'gi');
+// wording that would announce a round as running, scheduled or settled; allowed only with a committed manifest
+const LIVE_WORDS = /\b(live|running|ongoing|accepting|guaranteed|open now|now open|is open|has started|started on|paid out|has been paid|was paid|(?:opens|closes|starts|ends|opened|closed|started|ended)\s+(?:on|at)\b)\b/i;
+// a spelled-out amount next to a currency ("half a million $LEEWAY", "two thousand USDC"): never allowed
+const WORD_AMOUNT = /\b(?:half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|dozen|hundred|thousand|million|billion)\b(?:\s+(?:a|an|of|and)\b)?(?:\s+(?:hundred|thousand|million|billion|dozen|k|m))?\s+\$?(LEEWAY|USDC)\b/i;
 
 export function checkBreakLeeway(html, program, changelog = null, rounds = []) {
   const out = [];
@@ -127,17 +133,61 @@ export function checkBreakLeeway(html, program, changelog = null, rounds = []) {
     }
     if (!manifest) check(`break-leeway: ${id} is not announced as live, open or paid before a manifest is committed`, !LIVE_WORDS.test(sec), sec.match(LIVE_WORDS)?.[0] ?? '');
   }
-  const stray = [...text(html).matchAll(ISO_DATE)].map((m) => m[1]).filter((d) => !allDates.has(d));
+  const page = text(html);
+  const stray = [...page.matchAll(ISO_DATE)].map((m) => m[1]).filter((d) => !allDates.has(d));
   check('break-leeway: every date on the page is the start or end of a committed round manifest', stray.length === 0, stray.join(', '));
+  const other = [...page.matchAll(OTHER_DATES)].map((m) => m[0]);
+  check('break-leeway: no date in another format (month names, MM/DD/YYYY, DD.MM.YYYY): only ISO dates from a committed manifest', other.length === 0, other.join(', '));
+  const words = page.match(WORD_AMOUNT);
+  check('break-leeway: no spelled-out amount next to $LEEWAY or USDC', !words, words?.[0] ?? '');
   return out;
 }
 
-/** Committed round manifests (community/bounty/rounds/round-*.json) with a self-consistent id, in file order. */
+/* ---------- committed round manifests: accepted only when complete, consistent and signed by the pinned owner key ---------- */
+const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}` : Array.isArray(v) ? `[${v.map(canonical).join(',')}]` : JSON.stringify(v));
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const ownerKeyOf = (b64) => {
+  const s = String(b64 ?? '').trim();
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s) || Buffer.from(s, 'base64').toString('base64') !== s) return null;
+  try { const k = crypto.createPublicKey({ key: Buffer.from(s, 'base64'), format: 'der', type: 'spki' }); return k.asymmetricKeyType === 'ed25519' ? k : null; } catch { return null; }
+};
+/** Why a round file is not a committed, signed manifest, or null when it is. `pub` is the pinned owner public key (base64 SPKI). */
+export function roundProblem(r, sig, pub, expectedId) {
+  if (!r || typeof r !== 'object') return 'not an object';
+  if (r.kind !== 'security-round') return 'kind is not security-round';
+  if (r.id !== expectedId) return `id ${r.id} does not match the file name`;
+  for (const k of ['token', 'chainId', 'decimals', 'total', 'recipients', 'meta', 'prevManifest', 'manifest']) if (r[k] === undefined) return `missing ${k}`;
+  if (!Array.isArray(r.recipients) || !r.recipients.length) return 'no recipients';
+  let sum = 0n;
+  for (const x of r.recipients) { if (!isAddr(x?.address) || !/^\d+$/.test(String(x?.amount))) return 'bad recipient'; sum += BigInt(x.amount); }
+  if (!/^\d+$/.test(String(r.total)) || sum !== BigInt(r.total)) return 'recipients do not sum to total';
+  if (typeof r.meta?.round?.start !== 'string' || typeof r.meta?.round?.end !== 'string') return 'no window';
+  const { manifest, ...rest } = r;
+  if (!/^[0-9a-f]{64}$/.test(String(manifest)) || sha256(canonical(rest)) !== manifest) return 'manifest does not match the content';
+  const key = ownerKeyOf(pub);
+  if (!key) return 'owner public key not pinned (community/bounty/config.json ownerPublicKey)';
+  if (!sig || sig.alg !== 'ed25519' || sig.manifest !== manifest || typeof sig.sig !== 'string') return 'no .sig for this manifest';
+  if (String(sig.publicKey).trim() !== key.export({ format: 'der', type: 'spki' }).toString('base64')) return 'the .sig names another key than the pinned owner key';
+  try { if (!crypto.verify(null, Buffer.from(canonical({ kind: r.kind, id: r.id, manifest })), key, Buffer.from(sig.sig, 'base64'))) return 'the owner signature does not verify'; } catch { return 'the owner signature is malformed'; }
+  return null;
+}
+
+/**
+ * Committed round manifests (community/bounty/rounds/round-*.json) that are complete, self-consistent (kind, schema,
+ * manifest hash) and signed by the owner public key pinned in community/bounty/config.json, in file order. Anything else
+ * (an unsigned build output, a hand-written file, a .sig from another key) licenses nothing on the page.
+ */
 export function readRounds(root) {
   const dir = path.join(root, 'community', 'bounty', 'rounds');
   if (!fs.existsSync(dir)) return [];
+  let pub = null;
+  try { pub = JSON.parse(fs.readFileSync(path.join(root, 'community', 'bounty', 'config.json'), 'utf8')).ownerPublicKey ?? null; } catch { pub = null; }
   return fs.readdirSync(dir).filter((f) => /^round-\d+\.json$/.test(f)).sort().map((f) => {
-    try { const r = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); return r?.id === f.replace(/\.json$/, '') ? r : null; } catch { return null; }
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+      let sig = null; try { sig = JSON.parse(fs.readFileSync(path.join(dir, `${f}.sig`), 'utf8')); } catch { sig = null; }
+      return roundProblem(r, sig, pub, f.replace(/\.json$/, '')) ? null : r;
+    } catch { return null; }
   }).filter(Boolean);
 }
 
