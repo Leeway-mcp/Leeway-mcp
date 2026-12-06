@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { checkBreakLeeway, checkBreakLeewayFiles, readRounds, redTeamCount } from '../scripts/break-leeway-claims.mjs';
+import { checkBreakLeeway, checkBreakLeewayFiles, checkRoundFiles, readRoundFiles, readRounds, redTeamCount, STATUS_SOON } from '../scripts/break-leeway-claims.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let failed = 0;
@@ -82,35 +82,99 @@ check('with a committed manifest, the window must show exactly its start and end
   && fails(checkBreakLeeway(html.replace(WINDOW_RE, '$12027-02-01 to 2027-02-28, 3 weeks'), program, changelog, [round1]), /window shows exactly/)
   && fails(checkBreakLeeway(html, program, changelog, [round1]), /window shows exactly/));
 check('a committed manifest for round 2 does not license dates for round 1', fails(checkBreakLeeway(html.replace(WINDOW_RE, '$12027-02-01 to 2027-02-28'), program, changelog, [{ ...round1, id: 'round-2' }]), /round-1 has no committed manifest/));
-check('"live now" / "paid out" in the round section without a manifest fails', fails(checkBreakLeeway(html.replace('Coming · dates announced at launch', 'Live now'), program, changelog), /not announced as live/)
+check('"live now" / "paid out" in the round section without a manifest fails', fails(checkBreakLeeway(html.replace('<h3>The round</h3>', '<h3>The round</h3><p>Live now.</p>'), program, changelog), /not announced as live/)
   && fails(checkBreakLeeway(html.replace('<h3>The round</h3>', '<h3>The round</h3><p>Rewards were paid out.</p>'), program, changelog), /not announced as live/));
 check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sdata-round="1"/, ''), program, changelog), /round section/));
-/* ---------- S-B2: readRounds accepts only complete, self-consistent manifests signed by the pinned owner key ---------- */
+/* ---------- the ranked contest: signed program, signed scoreboard, signed winners; nothing unsigned licenses anything ---------- */
 {
   const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}` : Array.isArray(v) ? `[${v.map(canonical).join(',')}]` : JSON.stringify(v));
   const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
   const spki = (k) => k.export({ format: 'der', type: 'spki' }).toString('base64');
   const owner = crypto.generateKeyPairSync('ed25519'), mallory = crypto.generateKeyPairSync('ed25519');
-  const mk = (id) => { const r = { kind: 'security-round', id, token: '0x5be29ba60b02e87e50c50b7a75b28cba204ab986', chainId: 4663, decimals: 18, total: '5', recipients: [{ address: '0x00000000000000000000000000000000000A11cE', amount: '5', handle: '@a', awards: [] }], meta: { program: 'break-leeway', round: { id, start: '2027-02-01T00:00:00Z', end: '2027-02-28T00:00:00Z' }, credits: [] }, prevManifest: '0'.repeat(64) }; r.manifest = sha(canonical(r)); return r; };
+  const seal = (r) => { const { manifest, ...rest } = r; return { ...rest, manifest: sha(canonical(rest)) }; };
   const sign = (r, key) => ({ alg: 'ed25519', publicKey: spki(key.publicKey), manifest: r.manifest, sig: crypto.sign(null, Buffer.from(canonical({ kind: r.kind, id: r.id, manifest: r.manifest })), key.privateKey).toString('base64') });
-  const setup = (files, pinned = spki(owner.publicKey)) => {
+  const prog1 = seal({ kind: 'security-round-program', id: 'round-1', start: '2027-02-01T00:00:00Z', end: '2027-02-28T00:00:00Z', points: { critical: 100, high: 40, medium: 15, low: 5 }, qualityBonusPct: 20, prizes: { first: '500000', second: '250000', third: '100000' }, scope: ['x'], token: '0x5be29ba60b02e87e50c50b7a75b28cba204ab986', chainId: 4663, decimals: 18 });
+  const row = (rank, handle, points, extra = {}) => ({ rank, handle, points, counts: { critical: 1, high: 0, medium: 0, low: 0 }, fixed: 0, pending: 1, advisories: [], ...extra });
+  const board = (patch = {}) => seal({ kind: 'security-round-scoreboard', id: 'round-1', seq: 1, updatedAt: '2027-03-01T00:00:00Z', final: true, programManifest: prog1.manifest, rows: [row(1, '@bob', 120), row(2, '@alice', 100)], prevManifest: '0'.repeat(64), ...patch });
+  const b1 = board();
+  const W = ['0x00000000000000000000000000000000000B0b00', '0x00000000000000000000000000000000000A11cE'];
+  const win = seal({ kind: 'security-round', id: 'round-1', token: prog1.token, chainId: 4663, decimals: 18, total: (750000n * 10n ** 18n).toString(), recipients: [{ address: W[0], amount: (500000n * 10n ** 18n).toString(), handle: '@bob', rank: 1, points: 120 }, { address: W[1], amount: (250000n * 10n ** 18n).toString(), handle: '@alice', rank: 2, points: 100 }], meta: { programManifest: prog1.manifest, scoreboardManifest: b1.manifest }, prevManifest: '0'.repeat(64) });
+  const repo = (files, { pinned = spki(owner.publicKey), site = null } = {}) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-rounds-'));
     fs.mkdirSync(path.join(dir, 'community', 'bounty', 'rounds'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'community', 'bounty', 'config.json'), JSON.stringify({ ownerPublicKey: pinned }));
-    for (const [name, content] of files) fs.writeFileSync(path.join(dir, 'community', 'bounty', 'rounds', name), JSON.stringify(content));
-    const r = readRounds(dir); fs.rmSync(dir, { recursive: true, force: true }); return r;
+    for (const [name, doc, key] of files) { fs.writeFileSync(path.join(dir, 'community', 'bounty', 'rounds', name), JSON.stringify(doc)); if (key) fs.writeFileSync(path.join(dir, 'community', 'bounty', 'rounds', `${name}.sig`), JSON.stringify(sign(doc, key))); }
+    if (site) { fs.mkdirSync(path.join(dir, 'site', 'break-leeway'), { recursive: true }); fs.writeFileSync(path.join(dir, 'site', 'break-leeway', 'round-1.json'), JSON.stringify(site)); }
+    const out = { files: readRoundFiles(dir), rounds: readRounds(dir), checks: checkRoundFiles(dir) };
+    fs.rmSync(dir, { recursive: true, force: true }); return out;
   };
-  const r1 = mk('round-1'), r2 = mk('round-2');
-  const tampered = { ...r1, total: '6', recipients: [{ ...r1.recipients[0], amount: '6' }] };
-  check('S-B2: a complete manifest signed by the pinned owner key is accepted', setup([['round-1.json', r1], ['round-1.json.sig', sign(r1, owner)]]).length === 1);
-  check('S-B2: an unsigned manifest (a build output committed before sign) licenses nothing', setup([['round-1.json', r1]]).length === 0);
-  check('S-B2: a .sig from another key, a schema-less {id, meta} file, an id that does not match the file, a tampered amount, a manifest for another round, and no pinned key are all rejected',
-    setup([['round-1.json', r1], ['round-1.json.sig', sign(r1, mallory)]]).length === 0
-    && setup([['round-1.json', { id: 'round-1', meta: { round: { start: '2027-02-01T00:00:00Z', end: '2027-02-28T00:00:00Z' } } }]]).length === 0
-    && setup([['round-1.json', r2], ['round-1.json.sig', sign(r2, owner)]]).length === 0
-    && setup([['round-1.json', tampered], ['round-1.json.sig', sign(r1, owner)]]).length === 0
-    && setup([['round-1.json', r1], ['round-1.json.sig', sign(r1, owner)]], null).length === 0
-    && setup([['round-1.json', r1], ['round-1.json.sig', sign(r1, owner)]], 'not-a-key').length === 0);
+  const P = ['round-1-program.json', prog1, owner], B = ['round-1-scoreboard.json', b1, owner], Wn = ['round-1.json', win, owner];
+
+  const good = repo([P, B, Wn]);
+  check('a program, a scoreboard and a top-3 manifest signed by the pinned owner key are all accepted', good.files.problems.length === 0 && good.files.programs.size === 1 && good.files.scoreboards.size === 1 && good.files.winners.size === 1 && allOk(good.checks), good.files.problems.join('; '));
+  check('only a signed program licenses dates and prizes on the page', good.rounds.length === 1 && good.rounds[0].meta.round.start === prog1.start && good.rounds[0].prizes.first === '500000' && repo([B, Wn]).rounds.length === 0);
+  check('S-B2: an unsigned program licenses nothing and fails the check; so does one signed by another key, an edited one, one with no pinned key', [repo([['round-1-program.json', prog1, null]]), repo([['round-1-program.json', prog1, mallory]]), repo([['round-1-program.json', { ...prog1, prizes: { first: '900000', second: '1', third: '1' } }, null], ['round-1-program.json.sig', {}, null]]), repo([P], { pinned: null }), repo([P], { pinned: 'not-a-key' })].every((r) => r.rounds.length === 0 && !allOk(r.checks)));
+  check('S-B2: a hand-written {id, meta} file named round-1.json, or a program for another round under this name, fails', !allOk(repo([['round-1.json', { id: 'round-1', meta: { round: { start: '2027-02-01T00:00:00Z', end: '2027-02-28T00:00:00Z' } } }, null]]).checks) && repo([['round-1-program.json', seal({ ...prog1, id: 'round-2' }), owner]]).rounds.length === 0);
+  check('an unsigned scoreboard, one signed by another key, and one for another program are refused', [repo([P, ['round-1-scoreboard.json', b1, null]]), repo([P, ['round-1-scoreboard.json', b1, mallory]]), repo([P, ['round-1-scoreboard.json', board({ programManifest: 'f'.repeat(64) }), owner]]), repo([B])].every((r) => r.files.scoreboards.size === 0 && fails(r.checks, /every round file/)));
+  check('redaction: a signed scoreboard whose row carries a title, a component, a detail or a non-GHSA "advisory" is refused', [{ title: 'Approval bypass in HTTP mode' }, { component: 'firewall' }, { details: 'x' }, { advisories: ['the x402 redirect bug'] }, { advisories: ['GHSA-2222-3333-4444'] }].every((extra) => fails(repo([P, ['round-1-scoreboard.json', board({ rows: [row(1, '@bob', 120, extra)] }), owner]]).checks, /every round file/))
+    && allOk(repo([P, ['round-1-scoreboard.json', board({ rows: [row(1, '@bob', 120, { fixed: 1, pending: 0, advisories: ['GHSA-2222-3333-4444'] })] }), owner]]).checks)
+    && fails(repo([P, ['round-1-scoreboard.json', seal({ ...b1, note: 'hello' }), owner]]).checks, /every round file/) && fails(repo([P, ['round-1-scoreboard.json', board({ rows: [row(1, 'bob <b>', 120)] }), owner]]).checks, /every round file/));
+  check('a winners manifest that is not exactly the top 3 with the signed prizes, or built on a scoreboard that is not final, is refused', fails(repo([P, B, ['round-1.json', seal({ ...win, recipients: [{ ...win.recipients[0], amount: (900000n * 10n ** 18n).toString() }, win.recipients[1]] }), owner]]).checks, /every round file/)
+    && fails(repo([P, B, ['round-1.json', seal({ ...win, recipients: [win.recipients[0]] }), owner]]).checks, /every round file/) && fails(repo([P, B, ['round-1.json', seal({ ...win, recipients: [{ ...win.recipients[0], handle: '@eve' }, win.recipients[1]] }), owner]]).checks, /every round file/)
+    && (() => { const nb = board({ final: false }); return fails(repo([P, ['round-1-scoreboard.json', nb, owner], ['round-1.json', seal({ ...win, meta: { ...win.meta, scoreboardManifest: nb.manifest } }), owner]]).checks, /every round file/); })());
+  const site = { id: 'round-1', ownerPublicKey: spki(owner.publicKey), program: prog1, scoreboard: b1, winners: { manifest: win.manifest, winners: win.recipients.map((r, i) => ({ rank: r.rank, handle: r.handle, points: r.points, prize: ['500000', '250000'][i], wallet: r.address })), paid: [] } };
+  check('the published site file must show exactly the signed files: equal passes; other prizes, another handle on the board, winners without a signed manifest, a board without a signed one all fail', allOk(repo([P, B, Wn], { site }).checks)
+    && fails(repo([P, B, Wn], { site: { ...site, program: { ...prog1, prizes: { first: '900000', second: '250000', third: '100000' } } } }).checks, /shows exactly the signed/)
+    && fails(repo([P, B, Wn], { site: { ...site, scoreboard: { ...b1, rows: [row(1, '@eve', 120), b1.rows[1]] } } }).checks, /shows exactly the signed/)
+    && fails(repo([P, B], { site }).checks, /shows exactly the signed/) && fails(repo([P], { site: { ...site, winners: null } }).checks, /shows exactly the signed/) && fails(repo([], { site: { ...site, winners: null, scoreboard: null } }).checks, /shows exactly the signed/)
+    && allOk(repo([P], { site: { ...site, winners: null, scoreboard: null } }).checks));
+
+  /* the page: prizes, points and the status label */
+  const signedRound = good.rounds;
+  const contest = JSON.parse(fs.readFileSync(path.join(root, 'community', 'bounty', 'program.json'), 'utf8'));
+  const setPrize = (h, k, v) => h.replace(new RegExp(`(data-prize="${k}">)[^<]*`), `$1${v}`);
+  const withWindow = html.replace(WINDOW_RE, '$12027-02-01 to 2027-02-28');
+  const launchedPage = setPrize(setPrize(setPrize(withWindow, 'first', '500,000 $LEEWAY'), 'second', '250,000 $LEEWAY'), 'third', '100,000 $LEEWAY');
+  check('the committed draft has the owner prizes but no dates and nothing is signed; the page shows three "Announced at launch" prize slots and the "top 3 in $LEEWAY, amounts announced at launch" line', contest.start === null && contest.prizes.first === 2600000 && ['first', 'second', 'third'].every((k) => new RegExp(`data-prize="${k}">Announced at launch<`).test(html))
+    && html.includes('Prizes: top 3 in $LEEWAY, amounts announced at launch') && !/2,?600,?000|1,?600,?000|1,?050,?000/.test(html));
+  check('the draft prizes alone license nothing: the amounts on the page without a signed program fail', fails(checkBreakLeeway(setPrize(setPrize(setPrize(html, 'first', '2,600,000 $LEEWAY'), 'second', '1,600,000 $LEEWAY'), 'third', '1,050,000 $LEEWAY'), program, changelog, [], contest), /prize has no numbers/));
+  {
+    // the owner signs the prizes before the dates: the prizes are licensed, the dates and "open" wording are not
+    const undated = [{ id: 'round-1', meta: { round: { start: null, end: null } }, prizes: { first: '2600000', second: '1600000', third: '1050000' } }];
+    const prized = setPrize(setPrize(setPrize(html, 'first', '2,600,000 $LEEWAY'), 'second', '1,600,000 $LEEWAY'), 'third', '1,050,000 $LEEWAY');
+    check('a signed program without dates: the page must show exactly its prizes and keep the window placeholder and the "Coming soon" label', allOk(checkBreakLeeway(prized, program, changelog, undated, contest)), bad(checkBreakLeeway(prized, program, changelog, undated, contest)));
+    check('a signed program without dates licenses no date and no "live / open" wording; other prizes fail', fails(checkBreakLeeway(prized.replace(WINDOW_RE, '$12027-02-01 to 2027-02-15'), program, changelog, undated, contest), /no committed manifest/)
+      && fails(checkBreakLeeway(prized.replace('<h3>The round</h3>', '<h3>The round</h3><p>Round 1 is live.</p>'), program, changelog, undated, contest), /not announced as live/)
+      && fails(checkBreakLeeway(setPrize(prized, 'third', '1,500,000 $LEEWAY'), program, changelog, undated, contest), /third prize shows exactly/));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-undated-'));
+    fs.mkdirSync(path.join(dir, 'community', 'bounty', 'rounds'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'community', 'bounty', 'config.json'), JSON.stringify({ ownerPublicKey: spki(owner.publicKey) }));
+    const pu = seal({ ...prog1, start: null, end: null, prizes: undated[0].prizes });
+    fs.writeFileSync(path.join(dir, 'community', 'bounty', 'rounds', 'round-1-program.json'), JSON.stringify(pu));
+    fs.writeFileSync(path.join(dir, 'community', 'bounty', 'rounds', 'round-1-program.json.sig'), JSON.stringify(sign(pu, owner)));
+    const okUndated = readRoundFiles(dir).problems.length === 0 && readRounds(dir)[0]?.prizes.first === '2600000' && readRounds(dir)[0]?.meta.round.start === null;
+    const pb = seal({ ...b1, programManifest: pu.manifest });
+    fs.writeFileSync(path.join(dir, 'community', 'bounty', 'rounds', 'round-1-scoreboard.json'), JSON.stringify(pb));
+    fs.writeFileSync(path.join(dir, 'community', 'bounty', 'rounds', 'round-1-scoreboard.json.sig'), JSON.stringify(sign(pb, owner)));
+    const noBoard = /no dates/.test(readRoundFiles(dir).problems.join(' '));
+    fs.rmSync(dir, { recursive: true, force: true });
+    check('a signed undated program is accepted as a file (prizes only); a scoreboard for it is refused', okUndated && noBoard);
+  }
+  check('no USD value anywhere on the page ($5,000, 5,000 USD, US$ 5k, 10 dollars)', ['<p>Worth $5,000.</p>', '<p>About 5,000 USD.</p>', '<p>US$ 5k</p>', '<p>Roughly 10 dollars</p>'].every((x) => fails(checkBreakLeeway(html.replace('</main>', `${x}</main>`), program, changelog, [], contest), /no USD value/)) && allOk(checkBreakLeeway(html, program, changelog, [], contest)));
+  check('the page carries the beta line', html.includes('Beta: Leeway is in active development; bugs are expected — that is the point. Test on testnets only.'));
+  check('a prize on the page without a signed program fails (as a number in the slot, and as an amount)', fails(checkBreakLeeway(setPrize(html, 'first', '500,000 $LEEWAY'), program, changelog, [], contest), /first prize has no numbers/) && fails(checkBreakLeeway(html.replace('</main>', '<p>First prize 500,000 $LEEWAY</p></main>'), program, changelog, [], contest), /outside the reward slots/));
+  check('with a signed program the page must show exactly its window and its three prizes', allOk(checkBreakLeeway(launchedPage, program, changelog, signedRound, contest), bad(checkBreakLeeway(launchedPage, program, changelog, signedRound, contest)))
+    && fails(checkBreakLeeway(setPrize(launchedPage, 'second', '300,000 $LEEWAY'), program, changelog, signedRound, contest), /second prize shows exactly/) && fails(checkBreakLeeway(setPrize(launchedPage, 'third', '100K $LEEWAY'), program, changelog, signedRound, contest), /third prize shows exactly/)
+    && fails(checkBreakLeeway(html, program, changelog, signedRound, contest), /prize shows exactly/) && fails(checkBreakLeeway(html.replace('data-prize="third"', 'data-x="third"'), program, changelog, [], contest), /prize slot "third" present/));
+  check('points on the page equal program.json (100 / 40 / 15 / 5, bonus 20); another number fails', allOk(checkBreakLeeway(html, program, changelog, [], contest)) && fails(checkBreakLeeway(html.replace('data-points="critical">100<', 'data-points="critical">250<'), program, changelog, [], contest), /points slot "critical"/)
+    && fails(checkBreakLeeway(html, program, changelog, [], { ...contest, points: { ...contest.points, low: 10 } }), /points slot "low"/) && fails(checkBreakLeeway(html.replace('data-points="bonus">20<', 'data-points="bonus">50<'), program, changelog, [], contest), /points slot "bonus"/));
+  check('the static status label is always the pre-launch one ("Open", "Winners" come only from the published signed files, through the page script)', html.includes(`data-round-status>${STATUS_SOON}<`) && fails(checkBreakLeeway(html.replace(`data-round-status>${STATUS_SOON}`, 'data-round-status>Open'), program, changelog, [], contest), /static status/)
+    && fails(checkBreakLeeway(html.replace(`data-round-status>${STATUS_SOON}`, 'data-round-status>Winners'), program, changelog, signedRound, contest), /static status/) && fails(checkBreakLeeway(html.replace(' data-round-status', ''), program, changelog, [], contest), /status slot/));
+  check('the page has the take-part rules and a leaderboard section with no standings in the HTML', ['id="take-part"', 'id="leaderboard"', 'data-board-rows></tbody>', 'private vulnerability reporting form', 'at least 30 days old', 'One account per person', 'Sockpuppets', 'only if you finish in the top 3', '72 hours', '90 days'].every((s) => html.includes(s)));
+  const js = fs.readFileSync(path.join(root, 'site', 'js', 'break-leeway.js'), 'utf8');
+  check('the page script writes text only (no innerHTML, insertAdjacentHTML, document.write or eval), reads only break-leeway/round-1.json, and has the five status labels', !/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/.test(js) && [...js.matchAll(/fetch\('([^']+)'/g)].map((m) => m[1]).join() === 'break-leeway/round-1.json'
+    && [STATUS_SOON, '`Upcoming · ${span}`', '`Open · ${span}`', "'Closed · triage'", "'Winners'"].every((s) => js.includes(s)) && !/<script(?![^>]*\ssrc=)[^>]*>[^<]/.test(html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, '')));
+  check('the committed repo: no round file, no published site file, and the file-level checks pass', readRoundFiles(root).problems.length === 0 && readRoundFiles(root).programs.size === 0 && !fs.existsSync(path.join(root, 'site', 'break-leeway')) && allOk(checkRoundFiles(root)));
 }
 
 /* ---------- S-B3: wording and date formats that must fail without a committed manifest ---------- */
@@ -131,7 +195,7 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
     'ten million LEEWAY': html.replace('</main>', '<p>A pool of ten million LEEWAY.</p></main>'),
   };
   for (const [k, h] of Object.entries(variants)) check(`S-B3: "${k}" fails without a committed manifest`, !allOk(checkBreakLeeway(h, program, changelog)));
-  check('S-B3: ordinary wording still passes (pays $LEEWAY, paid in $LEEWAY or USDC, once it ships, Leeway ©2026)', allOk(checkBreakLeeway(html, program, changelog)) && /once it ships/.test(html) && /pays \$LEEWAY/.test(html));
+  check('S-B3: ordinary wording still passes (pays $LEEWAY, paid in $LEEWAY or USDC, once it ships, Leeway ©2026)', allOk(checkBreakLeeway(html, program, changelog)) && /once it ships/.test(html) && /prizes in \$LEEWAY/.test(html));
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall break-leeway claim checks passed');

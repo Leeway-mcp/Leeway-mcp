@@ -29,10 +29,10 @@
 //   * kind "bounty": the dry run and the confirmation list every recipient (bounty, issue, address, GitHub login + id);
 //     bounties.json and awards.json must have no uncommitted changes, so the expected manifest can be rebuilt from git;
 //     earlier (replaced) winners must not have received the bounty amount since the first award.
-//   * kind "security-round" (a Break Leeway round, community/bounty/): every award's amount is re-derived from the tier
-//     in community/bounties/program.json (never the file's), program.json must be launched with payoutWallet equal to
-//     the treasury, recipients must not be excluded or maintainers, and --send needs --owner-pubkey and a valid
-//     <file>.sig (the owner key's signature over the manifest). Scan from meta.awardedBlock.
+//   * kind "security-round" (Break Leeway Round 1, a ranked contest, community/bounty/): the manifest must be exactly the
+//     top 3 of the final scoreboard, each paid the prize of its rank from the round program; the manifest, the program
+//     and the scoreboard must all be signed by the owner key pinned in community/bounty/config.json (or --owner-pubkey),
+//     on a dry run as on --send; recipients must not be excluded or maintainers. Scan from meta.awardedBlock.
 // - Each tx is signed locally, its hash + nonce journaled BEFORE broadcast. A pending tx is looked up by
 //   hash on restart; if it vanished it is re-sent with the SAME nonce, so at most one can be mined.
 // - The key comes from --key-file, a hidden prompt (--key-prompt) or env LEEWAY_TREASURY_KEY. It is
@@ -205,15 +205,15 @@ export function staticChecks(doc, config, { send = false, expectManifest, maxTot
       errs.push(...checkBountyPayout(doc, ctx || {}));
     } catch (e) { errs.push(e.message); }
   } else if (doc.kind === 'security-round') {
-    // A Break Leeway round (community/bounty/lib.mjs): amounts from program.json tiers, the payout wallet is the treasury,
-    // and a --send needs the owner's signature over the manifest for the pinned owner key.
+    // Break Leeway Round 1 (community/bounty/lib.mjs): the top 3 of the final signed scoreboard, the signed prizes.
     try {
       const ctx = roundContext === undefined ? loadRoundContext() : roundContext;
-      errs.push(...checkRound(doc, { prog: ctx.prog, cfg: ctx.cfg, treasury: isAddr(config.treasury) ? lc(config.treasury) : null }));
-      // the owner key: pinned in bounty/config.json, or --owner-pubkey; a round is never checked, let alone paid, without one
+      // the owner key: pinned in bounty/config.json, or --owner-pubkey; a round is never checked, let alone paid, without one.
+      // The manifest must be exactly the top 3 of the final scoreboard, with the prizes of the program, both signed by that key.
       const key = ownerPubkey || ctx.cfg?.ownerPublicKey || null;
       if (!key) errs.push(NOT_PINNED);
-      else { const v = verifyRoundSignature(doc, ctx.sig ?? null, key); if (!v.ok) errs.push(`owner signature: ${v.why}${send ? '' : ' (a dry run needs the signed manifest too)'}`); }
+      else errs.push(...checkRound(doc, { prog: ctx.prog, cfg: ctx.cfg, ownerPubkey: key }));
+      if (key) { const v = verifyRoundSignature(doc, ctx.sig ?? null, key); if (!v.ok) errs.push(`owner signature: ${v.why}${send ? '' : ' (a dry run needs the signed manifest too)'}`); }
     } catch (e) { errs.push(e.message); }
   }
   if (maxTotal !== undefined && maxTotal !== null) {
@@ -370,7 +370,7 @@ async function runPayUnlocked({
   }
   if (doc.kind === 'security-round') {
     say(`  round ${doc.meta.round.id}: ${doc.meta.round.start} -> ${doc.meta.round.end}, owner signature verified for the ${ownerPubkey ? 'given' : 'pinned'} owner key`);
-    for (const r of doc.recipients) say(`  -> ${r.handle.padEnd(20)} ${r.address}  ${fmtUnits(BigInt(r.amount), DEC)} LEEWAY  ${r.awards.map((a) => `${a.severity} ${a.advisory}`).join(', ')}`);
+    for (const r of doc.recipients) say(`  -> #${r.rank} ${String(r.handle).padEnd(20)} ${r.points} pts  ${r.address}  ${fmtUnits(BigInt(r.amount), DEC)} LEEWAY`);
   }
 
   const jfile = journalPath(doc, journalDir);

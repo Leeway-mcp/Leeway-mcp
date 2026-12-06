@@ -1,16 +1,16 @@
-// Break Leeway rounds: the manifest builder (rules: program launched, tier amounts, one wallet per reporter and the
-// reverse, no maintainers, no excluded wallets, unique advisories), the static checks pay.mjs runs, the hash chain between
-// rounds, the owner signature (owner key file format of server/src/owner.js) and the site listing. Offline, temp dirs.
+// Break Leeway Round 1 as a ranked contest: the owner draft and the signed program, scoring (points per severity, quality
+// bonus, first valid report only, window, disqualification), ties, the redacted scoreboard (nothing about a finding leaks),
+// the top-3 payout manifest and what pay.mjs checks, the pinned owner key, status transitions and publication. Offline.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { GENESIS, lc, manifestOf, stableJson, validatePayout } from '../../rewards/lib.mjs';
+import { lc, manifestOf, stableJson, validatePayout, loadConfig as loadRewardsConfig } from '../../rewards/lib.mjs';
 import { staticChecks, payoutStartBlock, loadRoundContext } from '../../rewards/pay.mjs';
-import { loadConfig as loadRewardsConfig } from '../../rewards/lib.mjs';
 import { loadProgram, SHERE } from '../../bounties/security.mjs';
 import {
-  BHERE, KIND, buildRound, checkRound, loadRoundConfig, verifyRoundFile, verifyRoundChain, signRound, verifyRoundSignature, unlockOwnerKeyFile, sigFileOf, buildRoundsListing, publicKeyB64,
+  KIND, KIND_BOARD, KIND_PROGRAM, boardFileOf, buildProgram, buildScoreboard, buildSiteRound, buildWinners, checkProgram, checkRound, checkScoreboard, loadContest, loadRoundConfig, normalizeFindings,
+  pointsFor, programFileOf, programReplaceProblem, publicKeyB64, STATUS_SOON, readSigned, roundStatus, scoreFindings, sigFileOf, signDoc, unlockOwnerKeyFile, verifyRoundFile, verifyRoundSignature, winnersFileOf,
 } from '../lib.mjs';
 
 let failed = 0;
@@ -18,153 +18,173 @@ const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'}
 const throws = (fn, re) => { try { fn(); return false; } catch (e) { return re.test(e.message) || (console.log(`    (threw: ${e.message})`), false); } };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-round-'));
 const addr = (n) => '0x' + n.toString(16).padStart(40, '0');
-const TREASURY = addr(0xbeef01), R1 = addr(0xa11ce), R2 = addr(0xb0b), R3 = addr(0xca501);
 const T = 10n ** 18n;
 const owner = crypto.generateKeyPairSync('ed25519');
 const pub = publicKeyB64(owner.publicKey);
+const prog = loadProgram();
 
-/* ---------- the committed state: no round exists, program pre-launch ---------- */
+/* ---------- the committed state: a draft with no dates, no prizes, no pinned key, no signed file ---------- */
 const realCfg = loadRoundConfig();
-const realProg = loadProgram();
-check('config.json loads: maintainers listed, default scope names the 1.0 package, Firewall and Crew Pass', realCfg.maintainers.length > 0 && realCfg.scope.some((s) => /1\.0/.test(s)) && realCfg.scope.some((s) => /Firewall/.test(s)) && realCfg.scope.some((s) => /Crew Pass/.test(s)));
-check('no round manifest is committed (rounds/ holds only the README)', !fs.readdirSync(realCfg.roundsDir).some((f) => /^round-\d+\.json/.test(f)));
-check('no owner public key is pinned yet (owner decision): verify, publish and pay refuse every round until it is', realCfg.ownerPublicKey === null && throws(() => buildRoundsListing(realCfg.roundsDir, { generatedAt: 'x', prog: realProg, cfg: realCfg }), /owner public key not pinned/));
-check('pre-launch program.json: a round cannot be built', throws(() => buildRound({ input: { round: { id: 'round-1', start: '2027-01-01T00:00:00Z', end: '2027-01-31T00:00:00Z' }, awards: [{ advisory: 'GHSA-2222-3333-4444', severity: 'high', handle: '@a', wallet: R1 }] }, prog: realProg, cfg: realCfg, awardedBlock: 1 }), /pre-launch/));
+const realContest = loadContest(realCfg.contestFile);
+check('program.json (the owner draft): Critical 100, High 40, Medium 15, Low 5, +20% quality bonus', realContest.points.critical === 100 && realContest.points.high === 40 && realContest.points.medium === 15 && realContest.points.low === 5 && realContest.qualityBonusPct === 20);
+check('program.json: the owner prizes 2,600,000 / 1,600,000 / 1,050,000 $LEEWAY, no dates yet: signable (prizes first), not announced', realContest.start === null && realContest.end === null && realContest.prizes.first === '2600000' && realContest.prizes.second === '1600000' && realContest.prizes.third === '1050000' && realContest.signable && !realContest.announced);
+check('the committed draft builds an undated program (window null, the three prizes as whole-token strings)', (() => { const p = buildProgram({ contest: realContest, cfg: realCfg, prog }); return p.start === null && p.end === null && p.prizes.first === '2600000' && checkProgram(p).length === 0; })());
+check('the scope names the 1.0.x package, the Firewall, Guard and Crew Pass', ['1.0', 'Firewall', 'Guard', 'Crew Pass'].every((w) => realContest.scope.some((s) => s.includes(w))));
+check('no owner key is pinned and nothing signed is committed: status is "Coming soon"', realCfg.ownerPublicKey === null && !fs.readdirSync(realCfg.roundsDir).some((f) => f.endsWith('.json')) && roundStatus({}).label === 'Coming soon · dates announced at launch' && STATUS_SOON === roundStatus({}).label);
+check('without a pinned key, publication and the pay check refuse', throws(() => buildSiteRound('round-1', { prog, cfg: realCfg }), /owner public key not pinned/) && checkRound({ kind: KIND, id: 'round-1', token: addr(1), chainId: 1, decimals: 18, total: '1', recipients: [{ address: addr(2), amount: '1' }], meta: {}, prevManifest: '0'.repeat(64), manifest: '0'.repeat(64) }, { prog, cfg: realCfg }).some((e) => /not pinned/.test(e)));
 
-/* ---------- a launched copy of program.json in a temp dir ---------- */
-const launchedProgram = (patch = {}) => {
-  const raw = JSON.parse(fs.readFileSync(path.join(SHERE, 'program.json'), 'utf8'));
-  raw.payoutWallet = TREASURY;
-  raw.tiers = { critical: { LEEWAY: '500000', USDC: null }, high: { LEEWAY: '200000', USDC: null }, medium: { LEEWAY: '50000', USDC: null }, low: { LEEWAY: '10000', USDC: null } };
-  raw.pool = { LEEWAY: '2000000', USDC: null };
-  raw.exclusionsFile = path.relative(tmp, path.join(SHERE, '..', 'rewards', 'config.json')).split(path.sep).join('/');
-  Object.assign(raw, patch);
-  const f = path.join(tmp, 'program.json');
-  fs.writeFileSync(f, stableJson(raw));
-  return loadProgram(f);
-};
-const prog = launchedProgram();
-const roundsDir = path.join(tmp, 'rounds');
-fs.mkdirSync(roundsDir, { recursive: true });
-const cfgFile = path.join(tmp, 'config.json');
-const cfgRaw = { program: 'break-leeway', roundsDir: 'rounds', programFile: 'program.json', rewardsConfig: path.relative(tmp, path.join(SHERE, '..', 'rewards', 'config.json')).split(path.sep).join('/'), maintainers: ['@maintainer'], scope: ['leeway-mcp 1.0.x', 'Leeway Firewall'], ownerPublicKey: pub };
-fs.writeFileSync(cfgFile, JSON.stringify(cfgRaw));
-const cfg = loadRoundConfig(cfgFile);
-const cfgNoKey = { ...cfg, ownerPublicKey: null };
-check('config.json pins the owner public key (base64 SPKI Ed25519); garbage or an RSA key is refused', cfg.ownerPublicKey === pub && cfg.dataDir === path.join(tmp, 'data')
-  && throws(() => { fs.writeFileSync(path.join(tmp, 'bad.json'), JSON.stringify({ ...cfgRaw, ownerPublicKey: 'nope' })); loadRoundConfig(path.join(tmp, 'bad.json')); }, /ownerPublicKey/)
-  && throws(() => { fs.writeFileSync(path.join(tmp, 'bad.json'), JSON.stringify({ ...cfgRaw, ownerPublicKey: publicKeyB64(crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey) })); loadRoundConfig(path.join(tmp, 'bad.json')); }, /ownerPublicKey/));
-const input = (awards, credits = [], round = {}) => ({ round: { id: 'round-1', start: '2027-01-01T00:00:00Z', end: '2027-01-31T00:00:00Z', ...round }, awards, credits });
-const A1 = { advisory: 'GHSA-2222-3333-4444', severity: 'high', handle: '@alice', wallet: R1 };
-const A2 = { advisory: 'GHSA-5555-6666-7777', severity: 'low', handle: 'alice', wallet: R1 };
-const A3 = { advisory: 'GHSA-8888-9999-cccc', severity: 'critical', handle: null, wallet: R2 };
+/* ---------- a temp repo: config with the pinned key, a draft with dates and prizes ---------- */
+const roundsDir = path.join(tmp, 'rounds'); fs.mkdirSync(roundsDir);
+const rel = (p) => path.relative(tmp, p).split(path.sep).join('/');
+fs.writeFileSync(path.join(tmp, 'config.json'), JSON.stringify({ program: 'break-leeway', roundsDir: 'rounds', dataDir: 'data', contestFile: 'program.json', programFile: rel(path.join(SHERE, 'program.json')), rewardsConfig: rel(path.join(SHERE, '..', 'rewards', 'config.json')), maintainers: ['@maintainer'], ownerPublicKey: pub }));
+const cfg = loadRoundConfig(path.join(tmp, 'config.json'));
+const draft = (patch = {}) => { fs.writeFileSync(path.join(tmp, 'program.json'), JSON.stringify({ round: 'round-1', start: '2027-02-01T00:00:00Z', end: '2027-02-15T00:00:00Z', points: { critical: 100, high: 40, medium: 15, low: 5 }, qualityBonusPct: 20, prizes: { first: 2600000, second: 1600000, third: 1050000 }, scope: ['leeway-mcp 1.0.x'], ...patch })); return loadContest(path.join(tmp, 'program.json')); };
+check('draft validation: half-set dates, two of three prizes, increasing prizes, a numeric prize, points out of order, bonus over 100', throws(() => draft({ end: null }), /set together/) && throws(() => draft({ prizes: { first: '1', second: '1', third: null } }), /all three ranks or for none/)
+  && throws(() => draft({ prizes: { first: '1', second: '2', third: '1' } }), /must not increase/) && throws(() => draft({ prizes: { first: 5.5, second: '2', third: '1' } }), /positive whole number/) && throws(() => draft({ prizes: { first: '3', second: '2', third: -1 } }), /positive whole number/)
+  && throws(() => draft({ prizes: { first: null, second: null, third: null } }) && buildProgram({ contest: draft({ prizes: { first: null, second: null, third: null } }), cfg, prog }), /no prizes yet/)
+  && throws(() => draft({ points: { critical: 10, high: 40, medium: 15, low: 5 } }), /must not increase/) && throws(() => draft({ qualityBonusPct: 150 }), /qualityBonusPct/) && throws(() => draft({ end: '2027-01-01T00:00:00Z' }), /after start/));
+const program = buildProgram({ contest: draft(), cfg, prog });
+// the owner may sign the prizes before the dates: an undated program shows the prizes, scores nothing, allows no scoreboard,
+// and can be replaced once by the same program with dates (nothing else may change)
+const undated = buildProgram({ contest: draft({ start: null, end: null }), cfg, prog });
+check('an undated program: valid, prizes set, window null; it scores nothing and refuses a scoreboard', undated.start === null && undated.end === null && checkProgram(undated).length === 0 && undated.prizes.second === '1600000'
+  && pointsFor(normalizeFindings({ findings: [{ id: 'a', advisory: 'ref-a', handle: '@a', severity: 'critical', status: 'valid', final: true, reportedAt: '2027-02-03T10:00:00Z' }] }).findings[0], undated) === 0
+  && throws(() => buildScoreboard({ findingsDoc: { findings: [], disqualified: [] }, program: undated, updatedAt: '2027-02-08T00:00:00Z' }), /no dates yet/));
+check('replacing a signed program: undated by the same program with dates is allowed; any other change, or replacing a dated program, is refused', programReplaceProblem(undated, program) === null && programReplaceProblem(program, program) === null
+  && /never replaced/.test(programReplaceProblem(program, buildProgram({ contest: draft({ end: '2027-02-20T00:00:00Z' }), cfg, prog })))
+  && /changes more than the dates/.test(programReplaceProblem(undated, buildProgram({ contest: draft({ prizes: { first: 3000000, second: 1600000, third: 1050000 } }), cfg, prog })))
+  && /changes more than the dates/.test(programReplaceProblem(undated, buildProgram({ contest: draft({ points: { critical: 200, high: 40, medium: 15, low: 5 } }), cfg, prog })))
+  && /no dates either/.test(programReplaceProblem(undated, buildProgram({ contest: draft({ start: null, end: null, qualityBonusPct: 10 }), cfg, prog }))));
+check('the signed-program document: kind, window, points, bonus, three prizes, token constants, a manifest', program.kind === KIND_PROGRAM && program.id === 'round-1' && program.prizes.third === '1050000' && program.prizes.first === '2600000' && program.points.high === 40 && lc(program.token) === '0x5be29ba60b02e87e50c50b7a75b28cba204ab986' && program.chainId === 4663 && checkProgram(program).length === 0, checkProgram(program).join('; '));
+const put = (file, doc, key = owner.privateKey) => { fs.writeFileSync(file, stableJson(doc)); fs.writeFileSync(sigFileOf(file), stableJson(signDoc(doc, key))); };
+put(programFileOf(roundsDir, 'round-1'), program);
+check('readSigned: the pinned key verifies; another key, an edited file, another kind or no key refuse', readSigned(programFileOf(roundsDir, 'round-1'), { kind: KIND_PROGRAM, id: 'round-1', ownerPubkey: pub }).manifest === program.manifest
+  && throws(() => readSigned(programFileOf(roundsDir, 'round-1'), { kind: KIND_PROGRAM, id: 'round-1', ownerPubkey: publicKeyB64(crypto.generateKeyPairSync('ed25519').publicKey) }), /another public key/)
+  && throws(() => readSigned(programFileOf(roundsDir, 'round-1'), { kind: KIND_BOARD, id: 'round-1', ownerPubkey: pub }), /is not the/)
+  && throws(() => readSigned(programFileOf(roundsDir, 'round-1'), { kind: KIND_PROGRAM, id: 'round-1', ownerPubkey: null }), /not pinned/)
+  && readSigned(path.join(roundsDir, 'nope.json'), { kind: KIND_PROGRAM, id: 'round-1', ownerPubkey: pub }) === null);
 
-/* ---------- build ---------- */
-const doc = buildRound({ input: input([A1, A2, A3], [{ advisory: 'GHSA-2222-3333-4444', handle: '@bob' }]), prog, cfg, awardedBlock: 130000000 });
-check('builds a security-round manifest in the shared payout schema', doc.kind === KIND && validatePayout(doc).length === 0 && manifestOf(doc) === doc.manifest, validatePayout(doc).join('; '));
-check('two awards of one reporter become one recipient with the sum of the tier amounts', doc.recipients.length === 2 && doc.recipients.find((r) => lc(r.address) === R1).amount === (210000n * T).toString() && doc.recipients.find((r) => lc(r.address) === R1).awards.length === 2);
-check('an anonymous reporter is "anonymous"; amounts are the tier amounts from program.json; total is the sum', doc.recipients.find((r) => lc(r.address) === R2).handle === 'anonymous' && doc.total === (710000n * T).toString() && doc.meta.tiers.critical === '500000');
-check('the manifest snapshots program.json (tiers + its sha256), the window, the scope, the block, the credits', doc.meta.programManifest.length === 64 && doc.meta.round.end === '2027-01-31T00:00:00Z' && doc.meta.round.scope.join() === cfg.scope.join() && doc.meta.awardedBlock === 130000000 && doc.meta.credits[0].handle === '@bob' && doc.meta.credits[0].note === 'duplicate');
-check('round 1 chains to genesis', doc.prevManifest === GENESIS);
-check('the same input builds byte-identical output', stableJson(buildRound({ input: input([A1, A2, A3], [{ advisory: 'GHSA-2222-3333-4444', handle: '@bob' }]), prog, cfg, awardedBlock: 130000000 })) === stableJson(doc));
+/* ---------- scoring ---------- */
+const F = (id, handle, severity, patch = {}) => ({ id, advisory: `ref-${id}`, handle, severity, status: 'valid', final: true, qualityBonus: false, reportedAt: '2027-02-03T10:00:00Z', fixed: false, ...patch });
+const one = (f) => pointsFor(normalizeFindings({ findings: [f] }).findings[0], program);
+check('points: Critical 100, High 40, Medium 15, Low 5; Info 0', one(F('a', '@a', 'critical')) === 100 && one(F('a', '@a', 'high')) === 40 && one(F('a', '@a', 'medium')) === 15 && one(F('a', '@a', 'low')) === 5 && one(F('a', '@a', 'info')) === 0);
+check('quality bonus +20%: 120, 48, 18, 6', one(F('a', '@a', 'critical', { qualityBonus: true })) === 120 && one(F('a', '@a', 'high', { qualityBonus: true })) === 48 && one(F('a', '@a', 'medium', { qualityBonus: true })) === 18 && one(F('a', '@a', 'low', { qualityBonus: true })) === 6);
+check('no points before triage says valid and the severity is final; none for duplicates, out of scope, invalid', ['pending', 'duplicate', 'out_of_scope', 'invalid'].every((s) => one(F('a', '@a', 'critical', { status: s })) === 0) && one(F('a', '@a', 'critical', { final: false })) === 0);
+check('no points for a report outside the window (before the start, at or after the end)', one(F('a', '@a', 'critical', { reportedAt: '2027-01-31T23:59:59Z' })) === 0 && one(F('a', '@a', 'critical', { reportedAt: '2027-02-15T00:00:00Z' })) === 0 && one(F('a', '@a', 'critical', { reportedAt: '2027-02-14T23:59:59Z' })) === 100);
+check('a report fixed later keeps its points', one(F('a', '@a', 'high', { fixed: true })) === 40);
+check('only the first report of an issue scores: a second valid finding for the same advisory is refused', throws(() => normalizeFindings({ findings: [F('a', '@a', 'high', { advisory: 'GHSA-2222-3333-4444' }), F('b', '@b', 'high', { advisory: 'GHSA-2222-3333-4444' })] }), /only the first report/)
+  && normalizeFindings({ findings: [F('a', '@a', 'high', { advisory: 'GHSA-2222-3333-4444' }), F('b', '@b', 'high', { advisory: 'GHSA-2222-3333-4444', status: 'duplicate', duplicateOf: 'a' })] }).findings.length === 2);
+check('findings validation: a handle is required, a maintainer cannot take part, bad severity / status / time / id are refused', throws(() => normalizeFindings({ findings: [F('a', '', 'high')] }), /public handle is required/) && throws(() => normalizeFindings({ findings: [F('a', '@Maintainer', 'high')] }, { maintainers: cfg.maintainers }), /maintainer/)
+  && throws(() => normalizeFindings({ findings: [F('a', '@a', 'blocker')] }), /severity/) && throws(() => normalizeFindings({ findings: [F('a', '@a', 'high', { status: 'ok' })] }), /status/) && throws(() => normalizeFindings({ findings: [F('a', '@a', 'high', { reportedAt: 'yesterday' })] }), /ISO UTC/)
+  && throws(() => normalizeFindings({ findings: [F('A B', '@a', 'high')] }), /finding id/) && throws(() => normalizeFindings({ findings: [F('a', '@a', 'high'), F('a', '@b', 'low')] }), /listed twice/));
 
-/* ---------- builder refusals ---------- */
-const build = (awards, credits, round) => () => buildRound({ input: input(awards, credits, round), prog, cfg, awardedBlock: 130000000 });
-check('a maintainer can never be paid (self-report)', throws(build([{ ...A1, handle: '@maintainer' }]), /maintainer/));
-check('an excluded wallet (the payout wallet) is refused', throws(build([{ ...A1, wallet: TREASURY }]), /excluded/));
-check('the burn address is refused', throws(build([{ ...A1, wallet: '0x000000000000000000000000000000000000dEaD' }]), /excluded/));
-check('one reporter, two wallets: refused', throws(build([A1, { ...A2, wallet: R2 }]), /one wallet per reporter/));
-check('one wallet, two reporters: refused', throws(build([A1, { ...A3, handle: '@carol', wallet: R1 }]), /one reporter per wallet/));
-check('the same advisory twice: refused (first valid report wins, the other is a credit)', throws(build([A1, { ...A1, handle: '@dup', wallet: R2 }]), /listed twice/));
-check('a duplicate credit by the reporter who holds the award counts once', throws(build([A1], [{ advisory: A1.advisory, handle: '@alice' }]), /counts once/));
-check('an unknown severity is refused', throws(build([{ ...A1, severity: 'blocker' }]), /severity/));
-check('a malformed advisory id is refused', throws(build([{ ...A1, advisory: 'G!' }]), /advisory/));
-check('a window that ends before it starts is refused', throws(build([A1], [], { end: '2026-12-31T00:00:00Z' }), /after/));
-check('a window with fractional seconds or without Z is refused', throws(build([A1], [], { start: '2027-01-01T00:00:00.5Z' }), /whole seconds/) && throws(build([A1], [], { start: '2027-01-01T00:00:00' }), /ISO UTC/));
-check('a bad round id is refused', throws(build([A1], [], { id: 'round-01' }), /round\.id/) && throws(build([A1], [], { id: 'r1' }), /round\.id/));
-check('no awards: refused', throws(build([]), /at least one award/));
-check('a tier without an amount is refused', throws(() => buildRound({ input: input([A1]), prog: launchedProgram({ tiers: { critical: { LEEWAY: '1', USDC: null }, high: { LEEWAY: null, USDC: null }, medium: { LEEWAY: '1', USDC: null }, low: { LEEWAY: '1', USDC: null } } }), cfg, awardedBlock: 1 }), /no \$LEEWAY amount for the high tier/));
-launchedProgram();
-check('round 2 without round 1 committed: refused (rounds are built in order)', throws(build([A1], [], { id: 'round-2' }), /previous round file/));
-check('a missing block is refused', throws(() => buildRound({ input: input([A1]), prog, cfg, awardedBlock: 0 }), /awardedBlock/));
-check('S-B4: a credit note with markup, control characters or over 80 characters is refused; plain text passes', throws(build([A1], [{ advisory: 'GHSA-5555-6666-7777', handle: '@bob', note: '<img src=x onerror=alert(1)>' }]), /note must be plain text/)
-  && throws(build([A1], [{ advisory: 'GHSA-5555-6666-7777', handle: '@bob', note: 'x\u001b[31m' }]), /note must be plain text/)
-  && throws(build([A1], [{ advisory: 'GHSA-5555-6666-7777', handle: '@bob', note: 'a'.repeat(81) }]), /note must be plain text/)
-  && build([A1], [{ advisory: 'GHSA-5555-6666-7777', handle: '@bob', note: 'duplicate of the first report (same root cause), credited' }])().meta.credits[0].note.startsWith('duplicate of'));
+// a round: alice 100 + 15 = 115; bob 120 (critical + bonus); carol 40 + 40 + 40 = 120 but her first report came later than bob's;
+// dave 48; erin 5; frank only a duplicate; mallory disqualified
+const raw = { findings: [
+  F('a1', '@alice', 'critical', { advisory: 'GHSA-2222-2222-2222', fixed: true, reportedAt: '2027-02-02T09:00:00Z' }), F('a2', '@alice', 'medium', { reportedAt: '2027-02-05T09:00:00Z' }),
+  F('b1', '@bob', 'critical', { qualityBonus: true, reportedAt: '2027-02-04T08:00:00Z' }),
+  F('c1', '@carol', 'high', { reportedAt: '2027-02-04T08:00:01Z' }), F('c2', '@carol', 'high', { reportedAt: '2027-02-06T08:00:00Z', fixed: true, advisory: 'GHSA-cccc-cccc-cccc' }), F('c3', '@carol', 'high', { reportedAt: '2027-02-07T08:00:00Z', fixed: true, advisory: 'private-ref-7' }),
+  F('d1', '@dave', 'high', { qualityBonus: true }), F('e1', '@erin', 'low'), F('f1', '@frank', 'critical', { status: 'duplicate', duplicateOf: 'b1' }),
+  F('m1', '@mallory', 'critical', { reportedAt: '2027-02-01T00:00:00Z' }), F('p1', '@erin', 'critical', { status: 'pending', final: false }),
+], disqualified: ['@Mallory'] };
+const fd = normalizeFindings(raw, { maintainers: cfg.maintainers });
+const rows = scoreFindings(fd, program);
+check('ranking by points: bob 120, carol 120, alice 115, dave 48, erin 5', rows.map((r) => `${r.handle}:${r.points}`).join() === '@bob:120,@carol:120,@alice:115,@dave:48,@erin:5', rows.map((r) => `${r.handle}:${r.points}`).join());
+check('tie at 120: the hunter whose first valid report came in earlier ranks higher (bob, one second before carol)', rows[0].handle === '@bob' && rows[1].handle === '@carol' && rows[0].rank === 1 && rows[1].rank === 2);
+check('swap the two timestamps and carol leads', (() => { const r2 = structuredClone(raw); r2.findings.find((f) => f.id === 'b1').reportedAt = '2027-02-04T08:00:02Z'; return scoreFindings(normalizeFindings(r2), program)[0].handle === '@carol'; })());
+check('a full tie (points and time) falls back to the handle, so the order never depends on input order', (() => { const a = [F('x', '@zed', 'low'), F('y', '@amy', 'low')]; return scoreFindings(normalizeFindings({ findings: a }), program)[0].handle === '@amy' && scoreFindings(normalizeFindings({ findings: [...a].reverse() }), program)[0].handle === '@amy'; })());
+check('a disqualified hunter, a duplicate-only hunter and a pending report do not appear or count', !rows.some((r) => /mallory|frank/.test(r.handle)) && rows.find((r) => r.handle === '@erin').points === 5);
 
-/* ---------- static checks (what pay.mjs runs) ---------- */
+/* ---------- the redacted scoreboard ---------- */
+const board1 = buildScoreboard({ findingsDoc: fd, program, updatedAt: '2027-02-08T00:00:00Z' });
+check('scoreboard: kind, seq 1, not final, bound to the signed program; rows have rank, handle, points, counts, fixed, pending, advisories', board1.kind === KIND_BOARD && board1.seq === 1 && board1.final === false && board1.programManifest === program.manifest && checkScoreboard(board1, program).length === 0
+  && Object.keys(board1.rows[0]).sort().join() === 'advisories,counts,fixed,handle,pending,points,rank' && JSON.stringify(board1.rows[1]) === JSON.stringify({ rank: 2, handle: '@carol', points: 120, counts: { critical: 0, high: 3, medium: 0, low: 0 }, fixed: 2, pending: 1, advisories: ['GHSA-cccc-cccc-cccc'] }), checkScoreboard(board1, program).join('; '));
+const pubText = JSON.stringify(board1);
+check('redaction: no finding id, no private reference, no unfixed advisory id, no timestamp of a report, no wallet, no title or component', !/ref-|private-ref|"a1"|"b1"|reportedAt|firstAt|0x[0-9a-f]{40}|title|component|detail/i.test(pubText) && !pubText.includes('2027-02-04') && pubText.includes('GHSA-2222-2222-2222') && !/mallory|frank/.test(pubText));
+check('an advisory id appears only once its finding is fixed, and only when it is a GHSA id', board1.rows.find((r) => r.handle === '@alice').advisories.join() === 'GHSA-2222-2222-2222' && board1.rows.find((r) => r.handle === '@bob').advisories.length === 0);
+const editedBoard = (fn) => { const d = structuredClone(board1); fn(d); const { manifest, ...rest } = d; return { ...rest, manifest: manifestOf(d) }; };
+check('checkScoreboard refuses: an extra field in a row (a title), an extra top-level field, points that do not fit the counts, a wrong order, a non-GHSA advisory, more advisories than fixed', checkScoreboard(editedBoard((d) => { d.rows[0].title = 'Approval bypass in HTTP mode'; }), program).some((e) => /exactly the fields/.test(e))
+  && checkScoreboard(editedBoard((d) => { d.notes = 'x'; }), program).some((e) => /exactly the fields/.test(e)) && checkScoreboard(editedBoard((d) => { d.rows[0].points = 500; }), program).some((e) => /do not fit/.test(e))
+  && checkScoreboard(editedBoard((d) => { d.rows[4].points = 6; d.rows[3].points = 5; d.rows[3].counts = { critical: 0, high: 0, medium: 0, low: 1 }; }), program).some((e) => /more points than the row above/.test(e))
+  && checkScoreboard(editedBoard((d) => { d.rows[1].advisories = ['the approval bypass']; }), program).some((e) => /GHSA ids of fixed/.test(e)) && checkScoreboard(editedBoard((d) => { d.rows[0].advisories = ['GHSA-2222-2222-2222']; }), program).some((e) => /GHSA ids of fixed/.test(e)));
+check('a scoreboard cannot be final before the end, or while a report from the window is still in triage', throws(() => buildScoreboard({ findingsDoc: fd, program, updatedAt: '2027-02-14T00:00:00Z', final: true }), /only after the round has ended/) && throws(() => buildScoreboard({ findingsDoc: fd, program, updatedAt: '2027-02-20T00:00:00Z', final: true }), /still in triage \(p1\)/));
+put(boardFileOf(roundsDir, 'round-1'), board1);
+const raw2 = structuredClone(raw); raw2.findings.find((f) => f.id === 'p1').status = 'invalid';
+const fd2 = normalizeFindings(raw2, { maintainers: cfg.maintainers });
+const board2 = buildScoreboard({ findingsDoc: fd2, program, updatedAt: '2027-02-20T00:00:00Z', final: true, prev: board1 });
+check('the final scoreboard: seq 2, chained to the previous one, final; a final scoreboard is never updated', board2.seq === 2 && board2.prevManifest === board1.manifest && board2.final && checkScoreboard(board2, program).length === 0 && throws(() => buildScoreboard({ findingsDoc: fd2, program, updatedAt: '2027-02-21T00:00:00Z', prev: board2 }), /not updated any more/));
+
+/* ---------- the top-3 payout manifest ---------- */
+const wallets = { '@bob': addr(0xb0b), 'carol': addr(0xca501), '@alice': addr(0xa11ce), '@erin': addr(0xe) };
+check('no payout manifest from a scoreboard that is not final', throws(() => buildWinners({ program, board: board1, wallets, prog, cfg, awardedBlock: 1 }), /not final/));
+put(boardFileOf(roundsDir, 'round-1'), board2);
+const win = buildWinners({ program, board: board2, wallets, prog, cfg, awardedBlock: 130000000 });
+check('the manifest is exactly the top 3, in rank order, each paid the prize of its rank; dave and erin get nothing', win.kind === KIND && validatePayout(win).length === 0 && win.recipients.length === 3 && win.recipients.map((r) => `${r.rank}${r.handle}`).join() === '1@bob,2@carol,3@alice'
+  && win.recipients[0].amount === (2600000n * T).toString() && win.recipients[1].amount === (1600000n * T).toString() && win.recipients[2].amount === (1050000n * T).toString() && win.total === (5250000n * T).toString() && !JSON.stringify(win).includes(addr(0xe)), validatePayout(win).join('; '));
+check('the manifest names the signed program and the signed final scoreboard it was built from, and the scan block', win.meta.programManifest === program.manifest && win.meta.scoreboardManifest === board2.manifest && win.meta.awardedBlock === 130000000 && payoutStartBlock(win) === 130000000 && win.prevManifest === '0'.repeat(64));
+check('fewer than three hunters scored: fewer prizes (one hunter, one recipient, the first prize)', (() => { const f1 = normalizeFindings({ findings: [F('x', '@solo', 'low')] }); const b = buildScoreboard({ findingsDoc: f1, program, updatedAt: '2027-02-20T00:00:00Z', final: true }); const w = buildWinners({ program, board: b, wallets: { '@solo': addr(0x5010) }, prog, cfg, awardedBlock: 5, prevManifest: '0'.repeat(64) }); return w.recipients.length === 1 && w.total === (2600000n * T).toString(); })()
+  && throws(() => buildWinners({ program, board: buildScoreboard({ findingsDoc: normalizeFindings({ findings: [] }), program, updatedAt: '2027-02-20T00:00:00Z', final: true }), wallets, prog, cfg, awardedBlock: 5 }), /nobody scored/));
+check('builder refusals: a missing wallet, an excluded wallet (burn), two winners with one wallet, a maintainer in the top 3', throws(() => buildWinners({ program, board: board2, wallets: { '@bob': addr(0xb0b) }, prog, cfg, awardedBlock: 1 }), /no wallet for @carol/)
+  && throws(() => buildWinners({ program, board: board2, wallets: { ...wallets, '@bob': '0x000000000000000000000000000000000000dEaD' }, prog, cfg, awardedBlock: 1 }), /excluded/)
+  && throws(() => buildWinners({ program, board: board2, wallets: { ...wallets, carol: addr(0xb0b) }, prog, cfg, awardedBlock: 1 }), /two winners/)
+  && throws(() => buildWinners({ program, board: board2, wallets, prog, cfg: { ...cfg, maintainers: ['@bob'] }, awardedBlock: 1 }), /maintainer/));
+
+/* ---------- what pay.mjs checks ---------- */
 const rewardsCfg = loadRewardsConfig();
-const edited = (fn) => { const d = structuredClone(doc); fn(d); return { ...d, manifest: manifestOf(d) }; };
-check('the built manifest passes the static checks', checkRound(doc, { prog, cfg }).length === 0, checkRound(doc, { prog, cfg }).join('; '));
-check('an amount edited in the file (total kept consistent) is caught: tier amounts come from program.json', checkRound(edited((d) => { const r = d.recipients[1]; d.total = (BigInt(d.total) - BigInt(r.amount) + 500001n * T).toString(); r.amount = (500001n * T).toString(); }), { prog, cfg }).some((e) => /sum of its awards/.test(e)));
-check('an amount edited without fixing the total is caught by the schema check', checkRound(edited((d) => { d.recipients[1].amount = (500001n * T).toString(); }), { prog, cfg }).some((e) => /recipients sum/.test(e)));
-check('a tokens figure edited in an award is caught', checkRound(edited((d) => { d.recipients[1].awards[0].tokens = '500001'; }), { prog, cfg }).some((e) => /records 500001 but program\.json says/.test(e)));
-check('program.json changed after the build (tiers) is caught', checkRound(doc, { prog: launchedProgram({ tiers: { ...JSON.parse(fs.readFileSync(path.join(tmp, 'program.json'), 'utf8')).tiers, low: { LEEWAY: '20000', USDC: null } } }), cfg }).some((e) => /program\.json changed/.test(e)));
-launchedProgram();
-check('a recipient swapped for a maintainer or an excluded wallet is caught', checkRound(edited((d) => { d.recipients[0].handle = '@maintainer'; }), { prog, cfg }).some((e) => /maintainer/.test(e)) && checkRound(edited((d) => { d.recipients[0].address = '0x000000000000000000000000000000000000dEaD'; }), { prog, cfg }).some((e) => /excluded/.test(e)));
-check('a non-checksummed address is caught', checkRound(edited((d) => { d.recipients[0].address = lc(d.recipients[0].address); }), { prog, cfg }).some((e) => /checksummed/.test(e)));
-check('the payout wallet must be the treasury pay.mjs signs with', checkRound(doc, { prog, cfg, treasury: addr(0x1234) }).some((e) => /not the treasury/.test(e)) && checkRound(doc, { prog, cfg, treasury: TREASURY }).length === 0);
-check('S-B6: pay.mjs refuses a round while no owner key is pinned (dry run too); scans from meta.awardedBlock', staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { roundContext: { prog, cfg: cfgNoKey, sig: null } }).some((e) => /owner public key not pinned/.test(e)) && staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { send: true, expectManifest: doc.manifest, roundContext: { prog, cfg: cfgNoKey, sig: null } }).some((e) => /owner public key not pinned/.test(e)) && payoutStartBlock(doc) === 130000000);
-check('pay.mjs with the pinned key but no .sig refuses (dry run too)', staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { roundContext: { prog, cfg, sig: null } }).some((e) => /owner signature: no signature file/.test(e)));
-check('S-B4: an edited credit note in the file is caught', checkRound(edited((d) => { d.meta.credits[0].note = '<script>'; }), { prog, cfg }).some((e) => /note must be plain text/.test(e)));
-check('pay.mjs with the real (pre-launch) program.json refuses a round', staticChecks(doc, rewardsCfg, { roundContext: loadRoundContext() }).some((e) => /pre-launch|changed since|not pinned/.test(e)));
-check('pay.mjs loads the round context from the repo by default (no key pinned yet)', (() => { const c = loadRoundContext(); return c.cfg.maintainers.length > 0 && c.prog.program === 'break-leeway' && c.sig === null && c.cfg.ownerPublicKey === null; })());
+const editedWin = (fn) => { const d = structuredClone(win); fn(d); return { ...d, manifest: manifestOf(d) }; };
+check('checkRound: the built manifest passes against the signed program and the signed final scoreboard', checkRound(win, { prog, cfg }).length === 0, checkRound(win, { prog, cfg }).join('; '));
+check('checkRound refuses: a fourth recipient, a swapped rank, a bigger prize, another handle, a dropped winner', checkRound(editedWin((d) => { d.recipients.push({ address: '0x000000000000000000000000000000000000000E', amount: '1', handle: '@erin', rank: 4, points: 5 }); d.total = (BigInt(d.total) + 1n).toString(); }), { prog, cfg }).some((e) => /exactly the top 3/.test(e))
+  && checkRound(editedWin((d) => { [d.recipients[0].address, d.recipients[1].address] = [d.recipients[1].address, d.recipients[0].address]; [d.recipients[0].handle, d.recipients[1].handle] = [d.recipients[1].handle, d.recipients[0].handle]; }), { prog, cfg }).some((e) => /the scoreboard says/.test(e))
+  && checkRound(editedWin((d) => { d.recipients[2].amount = (1600000n * T).toString(); d.total = (5800000n * T).toString(); }), { prog, cfg }).some((e) => /is not the third prize/.test(e))
+  && checkRound(editedWin((d) => { d.recipients[2].handle = '@dave'; }), { prog, cfg }).some((e) => /the scoreboard says @alice/.test(e))
+  && checkRound(editedWin((d) => { const r = d.recipients.pop(); d.total = (BigInt(d.total) - BigInt(r.amount)).toString(); }), { prog, cfg }).some((e) => /exactly the top 3/.test(e)));
+check('checkRound refuses a manifest when the committed scoreboard is not final, is unsigned, or was signed by another key', (() => {
+  const f = boardFileOf(roundsDir, 'round-1'); const out = [];
+  put(f, board1); out.push(checkRound(win, { prog, cfg }).some((e) => /not final|not the signed final/.test(e)));
+  put(f, board2, crypto.generateKeyPairSync('ed25519').privateKey); out.push(checkRound(win, { prog, cfg }).some((e) => /another public key/.test(e)));
+  fs.rmSync(sigFileOf(f)); out.push(checkRound(win, { prog, cfg }).some((e) => /no signature file/.test(e)));
+  put(f, board2); return out.every(Boolean);
+})());
+const wf = winnersFileOf(roundsDir, 'round-1');
+const pay = (opts = {}) => staticChecks(win, rewardsCfg, { roundContext: { prog, cfg, sig: signDoc(win, owner.privateKey) }, ...opts });
+check('pay.mjs: dry run and --send pass with the signed manifest and the pinned key', pay().length === 0 && pay({ send: true, expectManifest: win.manifest }).length === 0, pay().join('; '));
+check('pay.mjs refuses: no .sig, a .sig from another key, no pinned key, the real repo (nothing signed)', staticChecks(win, rewardsCfg, { roundContext: { prog, cfg, sig: null } }).some((e) => /owner signature: no signature file/.test(e))
+  && staticChecks(win, rewardsCfg, { roundContext: { prog, cfg, sig: signDoc(win, crypto.generateKeyPairSync('ed25519').privateKey) } }).some((e) => /owner signature/.test(e))
+  && staticChecks(win, rewardsCfg, { roundContext: { prog, cfg: { ...cfg, ownerPublicKey: null }, sig: null } }).some((e) => /not pinned/.test(e)) && staticChecks(win, rewardsCfg, { roundContext: loadRoundContext() }).some((e) => /not pinned/.test(e)));
 
-/* ---------- owner signature: key file in the owner-key format ---------- */
-const { publicKey, privateKey } = owner;
-const keyFile = path.join(tmp, 'owner-key.json');
+/* ---------- verify, status transitions, publication ---------- */
+check('verify: program, scoreboard and (once signed) the manifest each pass; an edited scoreboard or one signed by another key fails', verifyRoundFile(programFileOf(roundsDir, 'round-1'), { prog, cfg }).ok && verifyRoundFile(boardFileOf(roundsDir, 'round-1'), { prog, cfg }).ok && (() => { put(wf, win); const ok = verifyRoundFile(wf, { prog, cfg }).ok; fs.rmSync(wf); fs.rmSync(sigFileOf(wf)); return ok; })()
+  && (() => { const f = boardFileOf(roundsDir, 'round-1'); const bad = editedBoard((d) => { d.rows[0].title = 'x'; }); put(f, bad); const a = !verifyRoundFile(f, { prog, cfg }).ok; put(f, board2, crypto.generateKeyPairSync('ed25519').privateKey); const b = !verifyRoundFile(f, { prog, cfg }).ok; put(f, board2); return a && b; })()
+  && !verifyRoundFile(programFileOf(roundsDir, 'round-1'), { prog, cfg: { ...cfg, ownerPublicKey: null } }).ok);
+const at = (iso) => Date.parse(iso);
+check('status: Coming soon (no signed program, or one without dates) → Upcoming · dates → Open · dates → Closed · triage → Winners (signed top-3 manifest)', roundStatus({ now: at('2027-02-05T00:00:00Z') }).label === 'Coming soon · dates announced at launch'
+  && roundStatus({ program: undated, now: at('2027-02-05T00:00:00Z') }).label === 'Coming soon · dates announced at launch' && roundStatus({ program: undated, winners: win, now: at('2027-02-05T00:00:00Z') }).key === 'soon'
+  && roundStatus({ program, now: at('2027-01-20T00:00:00Z') }).label === 'Upcoming · 2027-02-01 – 2027-02-15'
+  && roundStatus({ program, now: at('2027-02-01T00:00:00Z') }).label === 'Open · 2027-02-01 – 2027-02-15' && roundStatus({ program, now: at('2027-02-14T23:59:59Z') }).key === 'open' && roundStatus({ program, now: at('2027-02-15T00:00:00Z') }).label === 'Closed · triage' && roundStatus({ program, winners: win, now: at('2027-02-16T00:00:00Z') }).label === 'Winners');
+const site1 = buildSiteRound('round-1', { prog, cfg });
+check('publish before the winners are signed: the signed program and scoreboard, no winners', site1.program.manifest === program.manifest && site1.scoreboard.manifest === board2.manifest && site1.winners === null && site1.ownerPublicKey === pub);
+put(wf, win);
+const site2 = buildSiteRound('round-1', { prog, cfg, journals: () => [{ address: win.recipients[0].address, amount: win.recipients[0].amount, txHash: '0x' + 'ab'.repeat(32) }] });
+check('publish with the signed manifest: three winners with rank, handle, points, prize and wallet; payments from the journal', site2.winners.winners.length === 3 && site2.winners.winners[0].handle === '@bob' && site2.winners.winners[0].prize === '2600000' && site2.winners.manifest === win.manifest && site2.winners.paid.length === 1);
+check('publication is deterministic (no clock) and holds nothing private', stableJson(buildSiteRound('round-1', { prog, cfg })) === stableJson(buildSiteRound('round-1', { prog, cfg })) && !/ref-|private-ref|reportedAt|"findings"|email|telegram/i.test(JSON.stringify(site2)));
+check('publish refuses when any committed file is unsigned, edited, or signed by another key: nothing is published', (() => {
+  const f = boardFileOf(roundsDir, 'round-1'); const out = [];
+  fs.rmSync(sigFileOf(f)); out.push(throws(() => buildSiteRound('round-1', { prog, cfg }), /no signature file/));
+  put(f, editedBoard((d) => { d.rows[0].points = 121; }), owner.privateKey); out.push(throws(() => buildSiteRound('round-1', { prog, cfg }), /nothing published|do not fit|more points/));
+  put(f, board2); fs.writeFileSync(wf, stableJson(editedWin((d) => { d.recipients[0].handle = '@eve'; }))); out.push(throws(() => buildSiteRound('round-1', { prog, cfg }), /signature is for manifest/));
+  put(wf, win); return out.every(Boolean) && buildSiteRound('round-1', { prog, cfg }).winners !== null;
+})());
+
+/* ---------- the owner key file format ---------- */
 {
+  const keyFile = path.join(tmp, 'owner-key.json');
   const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
-  const k = crypto.scryptSync('correct horse battery'.normalize('NFKC'), salt, 32, { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+  const k = crypto.scryptSync('correct horse battery', salt, 32, { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
   const cipher = crypto.createCipheriv('aes-256-gcm', k, iv);
-  const ct = Buffer.concat([cipher.update(privateKey.export({ format: 'der', type: 'pkcs8' })), cipher.final()]);
-  fs.writeFileSync(keyFile, JSON.stringify({ v: 1, alg: 'ed25519', publicKey: publicKeyB64(publicKey), kdf: { name: 'scrypt', N: 2 ** 15, r: 8, p: 1, salt: salt.toString('base64') }, cipher: { name: 'aes-256-gcm', iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: ct.toString('base64') } }));
-}
-check('the owner key file (leeway-mcp owner-key init format) unlocks with the passphrase and refuses a wrong one', publicKeyB64(unlockOwnerKeyFile(keyFile, 'correct horse battery')) === pub && throws(() => unlockOwnerKeyFile(keyFile, 'nope nope nope'), /wrong passphrase/));
-const roundFile = path.join(roundsDir, 'round-1.json');
-fs.writeFileSync(roundFile, stableJson(doc));
-const sig = signRound(doc, unlockOwnerKeyFile(keyFile, 'correct horse battery'), { now: () => 1800000000000 });
-fs.writeFileSync(sigFileOf(roundFile), stableJson(sig));
-check('the signature verifies for the owner public key', sig.alg === 'ed25519' && sig.manifest === doc.manifest && verifyRoundSignature(doc, sig, pub).ok);
-check('another key, an edited manifest, or a signature over another manifest fail', !verifyRoundSignature(doc, sig, publicKeyB64(crypto.generateKeyPairSync('ed25519').publicKey)).ok && !verifyRoundSignature(edited((d) => { d.meta.round.end = '2027-02-28T00:00:00Z'; }), sig, pub).ok && !verifyRoundSignature(doc, { ...sig, sig: Buffer.from('00'.repeat(64), 'hex').toString('base64') }, pub).ok);
-check('an RSA key or garbage is not accepted as the owner key', !verifyRoundSignature(doc, sig, 'not-a-key').ok && !verifyRoundSignature(doc, sig, publicKeyB64(crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey)).ok);
-check('signing a manifest whose hash does not match its content is refused', throws(() => signRound({ ...doc, manifest: 'a'.repeat(64) }, privateKey), /rebuild/));
-check('pay.mjs --send with the owner key (pinned in config, or --owner-pubkey) and the .sig passes; a wrong key fails', staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { send: true, expectManifest: doc.manifest, roundContext: { prog, cfg, sig } }).length === 0 && staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { roundContext: { prog, cfg, sig } }).length === 0 && staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { send: true, expectManifest: doc.manifest, ownerPubkey: pub, roundContext: { prog, cfg: cfgNoKey, sig } }).length === 0 && staticChecks(doc, { ...rewardsCfg, treasury: TREASURY }, { send: true, expectManifest: doc.manifest, ownerPubkey: publicKeyB64(crypto.generateKeyPairSync('ed25519').publicKey), roundContext: { prog, cfg, sig } }).some((e) => /owner signature/.test(e)));
-
-/* ---------- verify a committed file, hash chain across rounds ---------- */
-const v1 = verifyRoundFile(roundFile, { prog, cfg, ownerPubkey: pub, treasury: TREASURY });
-check('verify: schema, amounts, chain to genesis and the owner signature all pass', v1.ok && v1.signed === true && v1.checks.every((c) => c.ok === true), v1.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`).join('; '));
-const v1u = verifyRoundFile(roundFile, { prog, cfg: cfgNoKey });
-check('S-B6: verify without a pinned owner key fails (never an "unsigned ok")', !v1u.ok && v1u.signed === false && v1u.checks.some((c) => c.ok === false && /owner public key not pinned/.test(c.detail)));
-check('verify uses the key pinned in config.json by default', verifyRoundFile(roundFile, { prog, cfg }).signed === true);
-const doc2 = buildRound({ input: { round: { id: 'round-2', start: '2027-03-01T00:00:00Z', end: '2027-03-31T00:00:00Z' }, awards: [{ advisory: 'GHSA-aaaa-bbbb-cccc', severity: 'medium', handle: '@dave', wallet: R3 }] }, prog, cfg, awardedBlock: 130500000 });
-const round2 = path.join(roundsDir, 'round-2.json');
-fs.writeFileSync(round2, stableJson(doc2));
-const listingOpts = { generatedAt: '2027-04-01T00:00:00.000Z', journals: (id) => (id === 'round-1' ? [{ address: R1, amount: '1', txHash: '0x' + 'ab'.repeat(32), at: 'x' }] : []), prog, cfg, treasury: TREASURY };
-check('S-B1: publish refuses while a committed round is unsigned', throws(() => buildRoundsListing(roundsDir, listingOpts), /round-2\.json does not verify/));
-fs.writeFileSync(sigFileOf(round2), stableJson(signRound(doc2, privateKey)));
-check('round 2 chains to round 1', doc2.prevManifest === doc.manifest && verifyRoundChain(round2).every((c) => c.ok));
-fs.writeFileSync(roundFile, stableJson(edited((d) => { d.recipients[0].handle = '@mallory'; })));
-check('editing round 1 after round 2 breaks the chain', verifyRoundChain(round2).some((c) => c.ok === false) && !verifyRoundFile(roundFile, { prog, cfg, ownerPubkey: pub }).ok);
-fs.writeFileSync(roundFile, stableJson(doc));
-check('a tampered .sig is reported by verify', (() => { fs.writeFileSync(sigFileOf(roundFile), stableJson({ ...sig, manifest: 'b'.repeat(64) })); const r = verifyRoundFile(roundFile, { prog, cfg, ownerPubkey: pub }); fs.writeFileSync(sigFileOf(roundFile), stableJson(sig)); return !r.ok && r.signed === false; })());
-
-/* ---------- site listing ---------- */
-const listing = buildRoundsListing(roundsDir, listingOpts);
-check('the public listing has every verified round in order with window, manifest chain, awards (handle, tier, advisory), signer and payments', listing.rounds.length === 2 && listing.rounds[0].id === 'round-1' && listing.rounds[1].prevManifest === doc.manifest && listing.rounds[0].signed === true && listing.rounds[0].signer === pub && listing.rounds[1].signed === true && listing.rounds[0].awards.length === 3 && listing.rounds[0].awards.every((a) => a.handle && a.severity && a.advisory && a.tokens) && listing.rounds[0].paid.length === 1 && listing.rounds[0].totalTokens === '710000');
-check('the listing names no private field (no email, no report text)', !/email|report\b|telegram/i.test(JSON.stringify(listing)));
-// S-B1: a tampered manifest with a .sig from another key, a handle edited after the build, an unpinned key: nothing published
-{
-  const mallory = crypto.generateKeyPairSync('ed25519');
-  const t = structuredClone(doc); t.recipients[1].awards[0].tokens = '900000'; t.recipients[1].amount = (710000n * T).toString(); t.total = (BigInt(t.total) - 210000n * T + 710000n * T).toString();
-  const t2 = { ...t, manifest: manifestOf(t) };
-  fs.writeFileSync(roundFile, stableJson(t2)); fs.writeFileSync(sigFileOf(roundFile), stableJson(signRound(t2, mallory.privateKey)));
-  const tampered = throws(() => buildRoundsListing(roundsDir, listingOpts), /round-1\.json does not verify/);
-  const h = structuredClone(doc); h.recipients[0].handle = '@alice](https://phish.example) <script>'; const h2 = { ...h, manifest: manifestOf(h) };
-  fs.writeFileSync(roundFile, stableJson(h2)); fs.writeFileSync(sigFileOf(roundFile), stableJson(signRound(h2, privateKey)));
-  const handle = throws(() => buildRoundsListing(roundsDir, listingOpts), /round-1\.json does not verify/);
-  fs.writeFileSync(roundFile, stableJson(doc)); fs.writeFileSync(sigFileOf(roundFile), stableJson(sig));
-  check('S-B1: publish verifies every round against the pinned owner key: a tampered amount signed by another key, and a handle edited after signing, publish nothing', tampered && handle && throws(() => buildRoundsListing(roundsDir, { ...listingOpts, cfg: cfgNoKey }), /owner public key not pinned/) && buildRoundsListing(roundsDir, listingOpts).rounds.length === 2);
+  const ct = Buffer.concat([cipher.update(owner.privateKey.export({ format: 'der', type: 'pkcs8' })), cipher.final()]);
+  fs.writeFileSync(keyFile, JSON.stringify({ v: 1, alg: 'ed25519', publicKey: pub, kdf: { name: 'scrypt', N: 2 ** 15, r: 8, p: 1, salt: salt.toString('base64') }, cipher: { name: 'aes-256-gcm', iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: ct.toString('base64') } }));
+  const sig = signDoc(board2, unlockOwnerKeyFile(keyFile, 'correct horse battery'));
+  check('the owner key file (leeway-mcp owner-key init format) unlocks with the passphrase, signs a scoreboard, and refuses a wrong passphrase', verifyRoundSignature(board2, sig, pub).ok && throws(() => unlockOwnerKeyFile(keyFile, 'nope nope nope'), /wrong passphrase/) && throws(() => signDoc({ ...board2, manifest: 'a'.repeat(64) }, owner.privateKey), /rebuild/));
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

@@ -1,5 +1,9 @@
-# Round manifests
+# Signed round files
 
-One signed JSON per Break Leeway round: `round-<n>.json` and `round-<n>.json.sig`, written here only by `community/bounty/round.mjs sign` after the manifest verified and was signed with the owner key pinned in `../config.json` (see `../README.md` and `docs/design/break-leeway-round.md`). An unsigned file, or one signed by another key, licenses nothing: the site claims check ignores it.
+Break Leeway Round 1 (a ranked contest) publishes three files here, each with a `.sig` from the owner key pinned in `../config.json`, and each written only by `community/bounty/round.mjs sign`:
 
-No round is committed yet. Until `round-1.json` is here, the site may only say that Round 1 is coming and that amounts and dates are announced at launch; `server/scripts/check-site-claims.mjs` checks every date on the page against the files in this folder.
+- `round-1-program.json`: the window (or `null` while the dates are open: the prizes may be signed first, and that program is replaced once by the same one with dates), the points per severity and the three prizes
+- `round-1-scoreboard.json`: the redacted standings (rank, handle, points, counts; never a title, a component or a detail)
+- `round-1.json`: the payout manifest, exactly the top 3 of the final scoreboard
+
+None is committed yet. An unsigned file, or one signed by another key, licenses nothing and fails `server/scripts/check-site-claims.mjs`. See `../README.md` and `docs/design/break-leeway-round.md`.

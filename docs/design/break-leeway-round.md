@@ -1,168 +1,125 @@
-# Break Leeway, Round 1: a one-time, time-boxed bug bounty round
+# Break Leeway Round 1: a one-time ranked contest
 
-Status: design, pre-launch. Nothing in this document is announced. Every amount, date and wallet is a placeholder until the owner publishes a signed round manifest (section 7). The site says "announced at launch" until then, and CI enforces it (section 10).
+Status: design and tooling, pre-launch. Nothing is announced. Owner decisions of 2026-12-06: a ranked contest; prizes 1st 2,600,000, 2nd 1,600,000, 3rd 1,050,000 $LEEWAY (one-time promotion, no USD values anywhere), entered in the draft `community/bounty/program.json`; dates not decided (proposal: a two-week window, results within 7 days after the close). The owner public key is unset, nothing is signed, so the page still says "amounts announced at launch". The public rules are in [BREAK_LEEWAY.md](../BREAK_LEEWAY.md); this document is how the round is run and verified.
 
-Owner decisions already taken: no holder rewards, no staking, nothing hold-to-earn. Allowed: this one-time round paying $LEEWAY to people who find bugs or vulnerabilities, and contest prize payouts. $LEEWAY is never required to use Leeway.
+Owner direction: hunters earn points for verified findings during a fixed window, a public leaderboard shows the standings, and the top 3 by points receive $LEEWAY prizes from the owner after the round closes. A one-time promotion: no holder rewards, no staking, nothing hold-to-earn, and no per-bug payout. Private reporting, signed files, the pinned owner key and the site claims lint all stay.
 
-## 1. What a round is
+## 1. Three signed files
 
-A round is a window `[start, end)` (UTC, whole seconds) during which private vulnerability reports against the scope below are eligible for a $LEEWAY award. After the window closes, the maintainers finish triage, the owner builds **one payout manifest for the whole round**, signs it with the owner key, pays it with the existing payout runner, and publishes the manifest and the payment transactions. Round 1 is the only round planned; a second round would need a new owner decision and a new manifest (`prevManifest` chains it to Round 1).
+Everything public about the round is one of three files in `community/bounty/rounds/`, each signed with the owner key (Ed25519, `leeway-mcp owner-key init`) whose public key is pinned in `community/bounty/config.json` (`ownerPublicKey`, `null` until the owner sets it). Without a pinned key every tool refuses.
 
-| | Placeholder (announced at launch) |
-|---|---|
-| Start | `ROUND_START` |
-| End | `ROUND_END` (14 to 30 days after start are the options under discussion) |
-| Pool | `community/bounties/program.json` `pool.LEEWAY` |
-| Tier amounts | `program.json` `tiers.<tier>.LEEWAY` |
-| Payout wallet | `program.json` `payoutWallet`, which must equal `community/rewards/config.json` `treasury` for the runner to sign |
+| File | Kind | Says | Signed when |
+|---|---|---|---|
+| `round-1-program.json` | `security-round-program` | window (`start`, `end`, or both `null`), points per severity, quality bonus, prizes `first` / `second` / `third`, scope, token constants | before the window; an undated program may be replaced once by the same program with dates |
+| `round-1-scoreboard.json` | `security-round-scoreboard` | the redacted standings; `seq`, `prevManifest` (chain of updates), `final` | at every update |
+| `round-1.json` | `security-round` | the payout manifest: exactly the top 3 of the final scoreboard, shared payout schema | once, after the final scoreboard |
 
-Reports that arrive before `start` are handled under SECURITY.md as today (credit, discretionary reward); reports after `end` go back to that regime.
+Each has a `manifest` (SHA-256 of its canonical JSON) and a sidecar `.sig` over `{ kind, id, manifest }`. Unsigned work (the draft, the findings, the wallets, every build output) lives in the gitignored `community/bounty/data/`; only `round.mjs sign` writes into `rounds/`, after re-checking the file and refusing a key other than the pinned one.
 
-## 2. Scope
+## 2. Scoring
 
-In scope for Round 1:
+The owner-editable draft is `community/bounty/program.json`: `points` (Critical 100, High 40, Medium 15, Low 5), `qualityBonusPct` (20), `prizes` (whole tokens, numbers or strings; normalized to strings when signed) and `start` / `end` (`null` until decided). Signing the program freezes the scoring for the round: scoreboards are computed from the signed program, never from the draft.
 
-- the **1.0.0 package**: `leeway-mcp` 1.0.x on npm (`server/`), every tool profile, HTTP mode, the Firewall proxy (`leeway-mcp firewall`), the signers in preview, Leeway Verified, the team version, the Claude Code plugin and the MCP Apps approval card as shipped in 1.0.x
-- **Leeway Firewall** as a component (the policy gate in front of any wallet)
-- **Leeway Crew Pass**, once it is live (the hosted Telegram holder features). Until it is live it is out of scope; the manifest's `meta.round.scope` lists what was in scope on the start date
+The prizes can be signed before the dates: `program build` accepts a draft with prizes and no window, and the page may then show the three prizes (still "Coming soon · dates announced at launch"). Such a program scores nothing and allows no scoreboard. `sign` lets it be replaced exactly once, by a program that adds `start` / `end` and keeps every other field (`programReplaceProblem`); a program with dates is never replaced.
 
-The per-component examples and the out-of-scope list of [SECURITY.md](../../SECURITY.md#scope) apply unchanged. The $LEEWAY token contract and the Pons launchpad stay out of scope.
+- A finding scores when triage marked it `valid`, its severity is `final`, its severity is one of the four tiers, and it was reported inside `[start, end)`.
+- Only the first report of a unique issue scores: two valid findings for one advisory are refused; the later one is entered as `duplicate` (0 points, a credit line in the Hall of Fame).
+- `info`, `duplicate`, `out_of_scope`, `invalid` and `pending` score 0.
+- Quality bonus: `floor(points × (100 + bonus) / 100)` when triage set `quality_bonus` (a working PoC and a suggested fix).
+- A finding fixed later keeps its points (`fixed` only moves it from the pending to the fixed count).
+- Ranking: points, then the earlier time of the hunter's first scoring report, then the handle (so the order never depends on input order).
+- A disqualified handle is left out of the standings with all its points.
 
-## 3. Severity ladder and reward tiers
+## 3. The leaderboard and its redaction
 
-The four tiers are the ones already on the page and in SECURITY.md; the round adds nothing to their definitions. Amounts are tier amounts, not ranges, so a payout is reproducible from the manifest and `program.json` alone.
+A scoreboard row has exactly: `rank`, `handle`, `points`, `counts` per severity, `fixed`, `pending`, `advisories`. `advisories` lists the GHSA ids of findings that are **fixed**; nothing else about a finding is ever in the file: no title, no component, no private reference, no report time, no wallet. The builder emits only these fields, `checkScoreboard` and the site claims check refuse any other field, and the points must fit the counts (between the base sum and the sum with the bonus).
 
-| Tier | Definition (unchanged) | Reward (placeholder) |
+A scoreboard can be marked `final` only at or after `end` and only when no report from the window is still in triage. A final scoreboard is never replaced.
+
+The page renders the leaderboard from `site/break-leeway/round-1.json`, which `round.mjs publish` writes from the three signed files after verifying each (a file that fails stops the publication). The page script writes text only (`textContent`), fetches only that file, and computes the status label:
+
+| Signed files | Clock | Label |
 |---|---|---|
-| Critical | an agent spends past its limits, or gets around owner approval, without the owner key being compromised | `tiers.critical.LEEWAY` |
-| High | a deny list or simulation bypass that leads to a loss | `tiers.high.LEEWAY` |
-| Medium | a defense-in-depth gap: one layer fails, another still stops the loss | `tiers.medium.LEEWAY` |
-| Low | an information leak or a UX problem with a security angle | `tiers.low.LEEWAY` |
+| no program, or a program without dates | any | Coming soon · dates announced at launch |
+| program with dates | before `start` | Upcoming · `start` – `end` (YYYY-MM-DD) |
+| program with dates | `start` ≤ now < `end` | Open · `start` – `end` |
+| program with dates | now ≥ `end` | Closed · triage |
+| program + winners manifest | any | Winners |
 
-The maintainers rate on demonstrated impact on a default setup of the latest release. A report can be re-rated during triage; the manifest carries the final tier. Round 1 pays in $LEEWAY only (the payout runner pays one token); a USDC award, if the owner ever decides one, goes through `community/bounties/security.mjs` outside the manifest.
+The static HTML always carries the first label; nothing in the HTML changes without a signed file. Prizes: the three slots say "Announced at launch" and the round panel says "Prizes: top 3 in $LEEWAY, amounts announced at launch" until a signed program names the prizes; then the slots must show exactly those amounts (the claims check), and the page script hides the "announced at launch" line. The claims check also refuses any USD value on the page.
 
-## 4. Rules
+## 4. Prizes and payout
 
-1. **Private reporting only.** GitHub private vulnerability reporting (the repository's Security tab) or security@leeway.icu. A public issue, pull request, post or Telegram message about the bug disqualifies the report.
-2. **Testnets and your own wallets only.** No mainnet theft, no touching other people's funds, servers or accounts.
-3. **First valid report wins.** Validity is decided by the maintainers' triage, ordered by the time the private report was opened. Duplicates get **credit only**: a Hall of Fame line and a `credits` entry in the manifest, no payment.
-4. **One root cause, one report.** Several bugs, several reports. A report that bundles unrelated issues is split by the maintainers and each part is ordered by the original report time.
-5. **90-day disclosure.** Details stay private for 90 days after the report, or until the fix is published on npm, whichever comes first, or a date agreed with the reporter. The advisory is published after the fix.
-6. **Safe harbour** as in [SECURITY.md](../../SECURITY.md#safe-harbour), unchanged.
-7. **Not eligible:** maintainers, anyone with commit access, their household, and anyone who worked on the reported code under contract; wallets excluded by `program.json` and `community/rewards/config.json` (team, treasury, payout wallet, the token, the Pons pool, zero and dEaD). Rewards are not available where prohibited by law; the reporter is responsible for taxes.
-8. **Payment for work, not an investment.** No yield, no promise of future rounds, no token price implied.
+The payout manifest is built from the final signed scoreboard: its first three rows (fewer if fewer hunters scored), each paid the prize of its rank from the signed program, to the wallet the hunter gave privately (`data/round-1.wallets.json`, asked for only after the final scoreboard). It refuses a missing wallet, an excluded wallet (team, treasury, payout wallet, token, burn, pool), one wallet for two winners, and a maintainer.
 
-## 5. Triage SLA (targets, not guarantees)
-
-| Step | Target |
-|---|---|
-| Acknowledge | 72 hours |
-| First assessment (valid or not, tier, duplicate or first) | 7 days |
-| Fix for a Critical | as fast as possible, aiming for 14 days |
-| Fix for High / Medium / Low | a following release, 30 to 90 days |
-| Round manifest built | within 14 days after `end`, once every in-window report has a first assessment |
-| Payment | after the manifest is signed; the reporter is told the transaction hash |
-| Advisory | after the fix is on npm, at the agreed date |
-
-A reporter who disagrees with a rating can ask once for a second look by a maintainer who did not do the first triage.
-
-## 6. Anti-sybil and anti-self-report
-
-- **One wallet per reporter, one reporter per wallet.** A handle maps to exactly one wallet in a round; a wallet that appears under two handles makes the builder refuse. Two first-valid reports by the same reporter are two `awards` under one recipient (the payout schema needs unique addresses).
-- **The wallet comes from the private report**, never from a public comment, DM or Telegram message. A wallet change before payment is a new message in the same private advisory thread.
-- **Duplicates by the same person count once.** A duplicate report from a handle that already holds the first valid report for the same advisory earns nothing extra.
-- **Anonymous reporters are checked by triage, not by the tooling.** The one-wallet-per-reporter and maintainer rules are handle-based, so a reporter who chooses `"anonymous"` (or a fresh handle per report) is not caught by them. The maintainers decide, in triage, whether two reports come from the same person (the private advisory thread, the reporter's wallet history and the writing are what they have); the tooling cannot replace that judgement, and this document says so plainly.
-- **Self-reports are refused.** `community/bounty/config.json` `maintainers` lists the GitHub handles of everyone with commit access; the builder refuses an award to any of them, and the excluded-wallet set (section 4, rule 7) is applied to every recipient. A maintainer who finds a bug gets a CHANGELOG line ("internal review"), not a payment.
-- **No amount without a committed source.** Amounts come only from `program.json` at build time; the manifest snapshots the tiers it used (`meta.tiers`) and the SHA-256 of the canonical `program.json` (`meta.programManifest`), so a later edit of `program.json` is visible, and the payout runner re-derives every amount from `program.json` and refuses on any difference.
-- **No payment twice.** The runner's journal (`community/rewards/payouts/security-round-<id>.jsonl`), lock and on-chain scan from `meta.awardedBlock` apply as to every other payout kind.
-
-## 7. The payout manifest
-
-One JSON per round, in the shared payout schema the runner already accepts (`kind: "security-round"`), built by `community/bounty/round.mjs` from a private input file and `program.json`:
-
-```json
-{
-  "kind": "security-round", "id": "round-1",
-  "token": "0x5be29ba60b02e87e50c50b7a75b28cba204ab986", "chainId": 4663, "decimals": 18,
-  "total": "<wei>",
-  "recipients": [
-    { "address": "0x…", "amount": "<wei>", "handle": "@name",
-      "awards": [ { "advisory": "GHSA-xxxx-xxxx-xxxx", "severity": "high", "tokens": "<whole tokens>" } ] }
-  ],
-  "meta": {
-    "program": "break-leeway",
-    "round": { "id": "round-1", "start": "<ISO UTC>", "end": "<ISO UTC>", "scope": ["leeway-mcp 1.0.x", "Leeway Firewall", "Leeway Crew Pass (when live)"] },
-    "tiers": { "critical": "<tokens>", "high": "<tokens>", "medium": "<tokens>", "low": "<tokens>" },
-    "programManifest": "<sha256 of canonical program.json>",
-    "awardedBlock": 130000000,
-    "credits": [ { "advisory": "GHSA-…", "handle": "@other", "note": "duplicate" } ]
-  },
-  "prevManifest": "000…000", "manifest": "<sha256 of the canonical file without manifest>"
-}
-```
-
-- `handle` is the public name the reporter chose, or `"anonymous"`. The wallet is in the file because the payment is public on chain anyway and the runner needs it.
-- `advisory` is the GitHub advisory id (`GHSA-…`) or, for an email report, a short private reference the maintainers assign (`REPORT_REF` in `community/bounties/security.mjs`).
-- `credits` lists duplicates and valid-but-out-of-window reports that earn a Hall of Fame line and no payment.
-- `awardedBlock` is the Robinhood Chain block at build time: the runner scans the payout wallet's transfers from there.
-- `prevManifest` is 64 zeros for Round 1, and the previous round's manifest for any later round. The published files therefore form a hash chain, like the holder-rewards epochs and the contest draws.
-
-**Signing.** The owner signs the manifest hash with the owner key (the Ed25519 key `leeway-mcp owner-key init` creates, the same key that signs approvals and Leeway Verified statements). Its public key is **pinned** in `community/bounty/config.json` (`ownerPublicKey`, base64 SPKI as `leeway-mcp owner-key show` prints it; `null` until the owner sets it): verify, sign, publish, the payout runner and the site claims check refuse every round until it is set, and accept a signature from no other key. `round.mjs build` writes the unsigned manifest into the gitignored `community/bounty/data/`; `round.mjs sign` re-verifies it, unlocks the owner key file with a passphrase typed on a terminal (never from an argument or the environment), refuses a key that is not the pinned one, and moves the manifest and `round-1.json.sig` (`{ alg: "ed25519", publicKey, manifest, signedAt, sig }`, `sig` over the canonical JSON of `{ kind, id, manifest }`) into `rounds/`, the only committed place. Nothing unsigned ever lands in `rounds/`. The private key never leaves the owner's machine; CI only verifies.
-
-**Verification**, by anyone:
+Payment uses the existing runner, dry run first:
 
 ```bash
-cd community && npm install
-node bounty/round.mjs verify bounty/rounds/round-1.json                 # against the owner key pinned in config.json
-node bounty/round.mjs verify bounty/rounds/round-1.json --owner-pubkey <base64 SPKI>   # against a key you pin yourself
-node rewards/verify.mjs bounty/rounds/round-1.json      # the generic check: schema, manifest, recipients sum to total
-```
-
-`round.mjs verify` checks the schema, the manifest, the hash chain to genesis, that every award's amount equals the tier in `program.json`, that the tier snapshot and `programManifest` match the committed `program.json`, that no recipient is excluded or a maintainer, that handles and credit notes are plain text, that advisories are unique, and the owner signature against the pinned key (or `--owner-pubkey`); without a pinned key it refuses. `rewards/verify.mjs` is the generic "contest mode" check (no recompute): schema, manifest, sum.
-
-**Payment**, owner only, with the existing runner:
-
-```bash
-node rewards/pay.mjs bounty/rounds/round-1.json                       # dry run: every check (owner signature included), nothing sent
+node rewards/pay.mjs bounty/rounds/round-1.json
 node rewards/pay.mjs bounty/rounds/round-1.json --send --expect-manifest <manifest> --key-file ~/.leeway/treasury.key --max-recipients 1
 node rewards/pay.mjs bounty/rounds/round-1.json --send --expect-manifest <manifest> --key-file ~/.leeway/treasury.key
 ```
 
-For `kind: "security-round"` the runner adds to its usual checks: `program.json` is launched and its `payoutWallet` is the treasury the runner signs with; every award's amount is the current tier amount in `program.json`; recipients are not excluded and not maintainers; the manifest's `round-1.json.sig` must verify against the owner key pinned in `config.json` (or `--owner-pubkey`), dry run and send alike; without a pinned key the runner refuses. Then the journal, lock, nonce discipline and on-chain scan apply as to every payout.
+For `kind: "security-round"` the runner checks, before any network call and on a dry run as on `--send`: the manifest's `.sig`, the signed program and the signed final scoreboard all verify against the pinned key; the recipients are exactly the scoreboard's top 3 in rank order with the same handles and points; each amount is the prize of its rank; recipients are not excluded and not maintainers. Then the usual journal, lock, nonce discipline and on-chain scan from `meta.awardedBlock`. The signer is the treasury of `community/rewards/config.json`.
 
-**Publication.** `round.mjs publish` verifies every round in `rounds/` against the pinned owner key and the treasury (schema, amounts from `program.json`, handles and notes, hash chain, signature) and refuses to write anything when one fails; then it writes `site/break-leeway/rounds.json` (every verified round: id, window, scope, manifest, prevManifest, award count, total, and the payment transactions from the journal once paid; `signed` means the signature verified). The manifest, its `.sig`, the journal and the site file are committed together. The page links to them. The hash chain, the signature and the on-chain transfers let anyone check that what was paid is what was announced.
+## 5. Eligibility, sybils and self-reports
 
-## 8. Public and private
+- GitHub account at least 30 days old at `start`; one account per person; maintainers and anyone with commit access excluded (`config.json` `maintainers`: a finding or a winner with such a handle is refused by the tooling).
+- A public handle is required for the leaderboard; there are no anonymous rows.
+- **Account age and one-person-one-account are triage decisions, not tooling.** The tooling cannot tell two accounts of one person apart; the maintainers decide from the private advisory threads, and `round.mjs score disqualify @handle` removes every account involved (splitting one finding across accounts, or duplicating one's own report from another account). The reason stays in the private triage notes.
+- The prize wallet is asked for privately and only from the top 3; two winners giving the same wallet is refused.
 
-| Public (committed) | Private (never committed) |
+## 6. Public and private
+
+| Public (committed, signed) | Private (gitignored `data/`, never committed) |
 |---|---|
-| the manifest: handles (or "anonymous"), tiers, advisory ids, amounts, wallets, window, scope | report contents before the advisory is published |
-| `round-1.json.sig` and the owner public key | reporters' emails, Telegram ids, real names |
-| the payout journal (tx hashes) and `site/break-leeway/rounds.json` | the builder's input file `community/bounty/data/<round>.awards.json` (it is the manifest plus nothing, but it exists before signing and may hold a wallet that changed) |
-| the Hall of Fame line, in the CHANGELOG wording | triage notes, who did the second look |
-| `program.json` amounts, once set | the mapping from an email report reference to the reporter |
+| the program: window, points, prizes, scope | the draft before it is signed |
+| the scoreboard: rank, handle, points, counts, fixed / pending, GHSA ids of fixed findings | the findings: advisory references, severities per report, report times, duplicates, triage status |
+| the payout manifest: the top 3 with handle, points, prize, wallet | wallets before the manifest is signed; disqualification reasons; emails |
+| the payout journal (transaction hashes) | report contents until the advisory is published |
 
-A reporter can ask to be `"anonymous"` in the manifest; the wallet still appears, since the chain shows it.
+Counts per severity do tell readers that, say, a Critical exists and is pending. The owner accepted that: it is what makes a leaderboard a leaderboard, and it names no component.
 
-## 9. Owner decisions needed before launch
+## 7. Owner runbook
 
-- [ ] Tier amounts and the pool (`program.json` `tiers.<tier>.LEEWAY`, `pool.LEEWAY`).
-- [ ] The payout wallet (`program.json` `payoutWallet`), equal to `community/rewards/config.json` `treasury`.
-- [ ] `ROUND_START` and `ROUND_END`.
-- [ ] Whether Leeway Crew Pass is live at `start` (it decides the scope line).
-- [ ] The `maintainers` list in `community/bounty/config.json` (everyone with commit access, not only the organisation handle).
-- [ ] The owner public key to pin in `community/bounty/config.json` (`ownerPublicKey`, from `leeway-mcp owner-key show`).
-- [ ] Private vulnerability reporting enabled on GitHub (in progress) and security@leeway.icu restored (in progress).
-- [ ] Whether a second look (section 5) is offered, and by whom.
+```bash
+cd community
+# before launch (one commit): config.json ownerPublicKey; program.json start, end (the prizes are already in the draft)
+node bounty/round.mjs program build && node bounty/round.mjs sign bounty/data/round-1-program.json --owner-key-file ~/.leeway-mcp/owner-key.json
+node bounty/round.mjs publish                      # the page shows the window and the prizes; put the same values in the HTML slots
+#   (optional: sign with start/end null first to show the prizes; then set the dates, build and sign again: replaced once)
+# during the round, after each triage decision
+node bounty/round.mjs score add f-001 --advisory GHSA-xxxx-xxxx-xxxx --handle @name --severity high --reported-at 2027-01-01T00:00:00Z --status valid --final [--quality-bonus]
+node bounty/round.mjs score add f-001 --update --fixed            # later, when the fix ships
+node bounty/round.mjs score board && node bounty/round.mjs score sign bounty/data/round-1-scoreboard.json --owner-key-file …
+node bounty/round.mjs score publish                # commit rounds/ and site/break-leeway/round-1.json
+# after the end, with triage finished
+node bounty/round.mjs score board --final && node bounty/round.mjs score sign bounty/data/round-1-scoreboard.json --owner-key-file …
+#   ask the top 3 privately for a wallet -> bounty/data/round-1.wallets.json  { "@name": "0x…" }
+node bounty/round.mjs build && node bounty/round.mjs sign bounty/data/round-1.json --owner-key-file …
+node rewards/pay.mjs bounty/rounds/round-1.json    # dry run, then --send; commit the journal
+node bounty/round.mjs publish                      # status: Winners
+```
 
-## 10. What CI enforces on the site
+The date in the example is the shape of the argument, not a decision.
 
-`server/scripts/check-site-claims.mjs` fails when `site/break-leeway.html`:
+## 8. What CI enforces
 
-- shows any `$LEEWAY` or USDC amount that is not in `program.json`, or any amount while `payoutWallet` is unset (existing rule);
-- shows a date (`YYYY-MM-DD`) that is not the `start` or `end` of a committed, complete and owner-signed `community/bounty/rounds/round-*.json` (the check verifies the kind, the schema, the manifest hash and the `.sig` against the key pinned in `config.json`; an unsigned or hand-written file licenses nothing);
-- shows a date in any other format (month names, `MM/DD/YYYY`, `DD.MM.YYYY`), or a spelled-out amount next to `$LEEWAY` or USDC;
-- has a Round section (`data-round="N"`) whose window slot (`data-round-window`) carries digits while no signed `round-N.json` is committed, or dates that differ from the committed one; without one the slot must say "announced at launch";
-- says that a round is live, running, ongoing, accepting reports, guaranteed, open, opens or closes on a date, or paid, while no signed manifest is committed.
+`server/scripts/check-site-claims.mjs` (with `break-leeway-claims.mjs`) fails when:
 
-Until the owner pins the key, commits and signs `round-1.json`, the page can only say that Round 1 is coming and that amounts and dates are announced at launch.
+- any file in `rounds/` named like a program, scoreboard or manifest is unsigned, signed by another key, edited, malformed, or (a scoreboard) carries a field beyond the redacted row;
+- `site/break-leeway/round-N.json` differs from the signed files;
+- the page shows a date that is not the window of a signed program, a date in another format, a prize that is not a signed prize (or any prize without a signed program), a spelled-out amount, points that differ from `program.json`, a USD value, a static status other than "Coming soon · dates announced at launch", or wording that announces the round as live, running, accepting reports, guaranteed, open or paid before a signed program with dates exists.
+
+The community tests (scoring, ties, the top-3 cut, redaction, status transitions, the pay checks) run in the CI `community` job.
+
+## 9. Owner decisions needed to launch
+
+- [ ] `ownerPublicKey` in `community/bounty/config.json` (from `leeway-mcp owner-key show`).
+- [ ] `start` and `end` in `community/bounty/program.json` (proposal: two weeks; results within 7 days after the close).
+- [x] `prizes.first`, `prizes.second`, `prizes.third`: 2,600,000 / 1,600,000 / 1,050,000 $LEEWAY (decided 2026-12-06, in the draft; shown only once signed).
+- [ ] The payout wallet: `treasury` in `community/rewards/config.json`, funded with the three prizes plus gas.
+- [ ] `maintainers` in `community/bounty/config.json`: every handle with commit access.
+- [ ] Private vulnerability reporting enabled on GitHub; security@leeway.icu restored.
+- [ ] Whether Crew Pass has shipped by `start` (it decides the scope line of the signed program).
+- [ ] Whether the pre-existing per-tier "How rewards work" section of the page (the standing program of `community/bounties/program.json`, all amounts unset) stays next to a contest that pays by rank.

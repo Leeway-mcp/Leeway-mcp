@@ -59,6 +59,12 @@
 .bl-panel .bl-status { margin: 4px 0 14px; }
 .bl-panel .bl-status dd { font-size: 13px; }
 .bl-status dd .bl-a { color: var(--gold-1); }
+/* beta notice under the hero lead */
+.bl-beta { margin: -12px 0 22px; max-width: 540px; padding: 10px 14px; border: 1px solid var(--line); border-left: 2px solid var(--gold-1); border-radius: 8px; font-size: 13.5px; color: #c9c9d3; }
+/* leaderboard (rows are built by js/break-leeway.js with textContent only) */
+.bl-board__empty, .bl-board__meta { margin: 0; padding: 18px 20px; font-size: 13.5px; color: var(--dim); }
+.bl-board__meta { border-top: 1px solid var(--line); font-family: var(--f-mono); font-size: 11px; overflow-wrap: anywhere; }
+.lb-board .bl-win td { color: var(--gold-1); }
 
 /* submit */
 .bl-submit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }

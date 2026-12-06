@@ -159,7 +159,7 @@ git add bounties/security-awards.json && git commit -m "Break Leeway award sec-2
 
 Tests: `npm run test:security-bounty` (also part of `npm run test:bounties`; offline, fake RPC).
 
-**Rounds.** A time-boxed round (Break Leeway Round 1) is paid from one owner-signed manifest for the whole round instead of per-award transfers: see [`../bounty/README.md`](../bounty/README.md) and [docs/design/break-leeway-round.md](../../docs/design/break-leeway-round.md). `program.json` stays the only source of amounts for both paths.
+**Round 1 is a ranked contest**, separate from the per-report awards above: points for verified findings, a public leaderboard, and prizes for the top 3 by points, paid from one owner-signed manifest. See [`../bounty/README.md`](../bounty/README.md) and [docs/BREAK_LEEWAY.md](../../docs/BREAK_LEEWAY.md). Its prizes live in `../bounty/program.json`, not in this folder's `program.json`.
 
 ---
 

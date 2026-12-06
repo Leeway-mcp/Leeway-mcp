@@ -1,6 +1,8 @@
 // Leeway · Break Leeway page (no dependencies). Static content: reward amounts live in the HTML and are checked
-// against community/bounties/program.json by server/scripts/check-site-claims.mjs. This file only runs the nav,
-// the reveal animation, copy buttons and the footer form.
+// against community/bounties/program.json by server/scripts/check-site-claims.mjs. This file runs the nav, the reveal
+// animation, copy buttons, the footer form, and the Round 1 status and leaderboard: both are read from
+// break-leeway/round-1.json, which `community/bounty/round.mjs publish` writes from owner-signed, verified files only (the
+// claims check compares it with them). Everything from that file is written with textContent; nothing is parsed as HTML.
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -38,3 +40,51 @@ document.addEventListener('click', async (e) => {
   clearTimeout(b._t); b._t = setTimeout(() => { b.textContent = b.dataset.label; b.classList.remove('is-done'); }, 1600);
 });
 $('#subscribe')?.addEventListener('submit', (e) => { e.preventDefault(); e.target.querySelector('.subscribe__ok').hidden = false; e.target.reset(); });
+
+/* ---------- Round 1: status, window, prizes and the leaderboard, from the published signed files ---------- */
+const STATUS_SOON = 'Coming soon · dates announced at launch';
+const day = (iso) => String(iso).slice(0, 10);
+/** Same rule and labels as community/bounty/lib.mjs roundStatus: Coming soon, Upcoming · dates, Open · dates, Closed · triage, Winners. */
+export function roundStatus({ program = null, winners = null, now = Date.now() } = {}) {
+  const start = Date.parse(program?.start), end = Date.parse(program?.end);
+  if (!program || !Number.isFinite(start) || !Number.isFinite(end)) return STATUS_SOON;
+  if (winners) return 'Winners';
+  const span = `${day(program.start)} – ${day(program.end)}`;
+  return now < start ? `Upcoming · ${span}` : now < end ? `Open · ${span}` : 'Closed · triage';
+}
+const set = (sel, value) => { const el = $(sel); if (el) el.textContent = value; };
+const tokens = (v) => `${String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} $LEEWAY`;
+function cell(tr, value, cls) { const td = document.createElement('td'); if (cls) td.className = cls; td.textContent = String(value); tr.appendChild(td); return td; }
+function renderRound(r) {
+  if (!r || typeof r !== 'object' || !r.program) return;
+  const p = r.program;
+  set('[data-round-status]', roundStatus({ program: p, winners: r.winners }));
+  if (/^\d{4}-\d{2}-\d{2}T/.test(p.start) && /^\d{4}-\d{2}-\d{2}T/.test(p.end)) set('[data-round-window]', `${p.start.slice(0, 10)} to ${p.end.slice(0, 10)} (UTC)`);
+  const prized = ['first', 'second', 'third'].filter((k) => /^[1-9]\d*$/.test(String(p.prizes?.[k])));
+  for (const k of prized) set(`[data-prize="${k}"]`, tokens(p.prizes[k]));
+  if (prized.length === 3) { const note = $('[data-prizes-note]'); if (note) note.hidden = true; }
+  const b = r.scoreboard;
+  if (!b || !Array.isArray(b.rows)) return;
+  const body = $('[data-board-rows]'), table = $('[data-board-table]'), empty = $('[data-board-empty]'), meta = $('[data-board-meta]');
+  if (!body || !table) return;
+  body.textContent = '';
+  for (const row of b.rows.slice(0, 200)) {
+    const tr = document.createElement('tr');
+    if (b.final && row.rank <= 3) tr.className = 'bl-win';
+    cell(tr, `#${Number(row.rank)}`); cell(tr, row.handle); cell(tr, Number(row.points), 'lb-num');
+    for (const k of ['critical', 'high', 'medium', 'low']) cell(tr, Number(row.counts?.[k] ?? 0), 'lb-num');
+    cell(tr, Number(row.fixed), 'lb-num'); cell(tr, Number(row.pending), 'lb-num');
+    const adv = cell(tr, '');
+    for (const id of (Array.isArray(row.advisories) ? row.advisories : []).filter((x) => /^GHSA(-[0-9a-z]{4}){3}$/.test(x))) {
+      const a = document.createElement('a');
+      a.className = 'bl-a'; a.rel = 'noopener'; a.target = '_blank'; a.href = `https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/${id}`; a.textContent = id;
+      adv.appendChild(a); adv.appendChild(document.createTextNode(' '));
+    }
+    body.appendChild(tr);
+  }
+  if (b.rows.length) { table.hidden = false; if (empty) empty.hidden = true; } else if (empty) empty.textContent = 'Nobody has scored yet.';
+  if (meta) { meta.hidden = false; meta.textContent = `${b.final ? 'Final standings' : 'Standings'} · update ${Number(b.seq)} · ${String(b.updatedAt)} · signed scoreboard ${String(b.manifest).slice(0, 16)}…`; }
+}
+if (typeof fetch === 'function' && typeof document !== 'undefined') {
+  fetch('break-leeway/round-1.json', { cache: 'no-store' }).then((res) => (res.ok ? res.json() : null)).then(renderRound).catch(() => { /* nothing published yet: the page keeps its "announced at launch" text */ });
+}
