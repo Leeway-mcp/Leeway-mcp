@@ -43,7 +43,7 @@ const LIMITS = ['dailyLimitUsd', 'perTxLimitUsd', 'hardCapUsd', 'maxTxPerHour', 
 const KNOWN = new Set(['id', 'name', 'tokenHash', 'profile', 'tools', ...LIMITS, 'allowlist', 'chains', 'disabled', 'createdAt', 'updatedAt', 'proof']);
 export const TOKEN_BYTES = 32;
 // fields that would give one agent its own signer (refused with their own message; every agent signs through the server's one signer)
-const SIGNER_FIELD = /signer|wallet|privy|turnkey|safe/i;
+const SIGNER_FIELD = /signer|wallet|privy|turnkey|safe|cdp/i;
 
 /** SHA-256 (hex) of an agent token: the only form the registry stores. */
 export const hashToken = (t) => crypto.createHash('sha256').update(String(t ?? '')).digest('hex');
