@@ -291,8 +291,10 @@ A public page per agent at `leeway.icu/agent/<name>`, built only from a Leeway V
    replaced after the review is never published by it: replacing a statement under review sends the owner a new
    review, and an approval naming the old id is refused.
 4. On approval the service re-checks the statement and writes, atomically, `<CREW_PROFILES_DIR>/<name>.json`
-   (`{type: "leeway.agent.profile", version: 1, slug, name, issuer_fingerprint, published_at, updated_at, statement}`)
-   and `<CREW_PROFILES_DIR>/badge/<name>.svg`. The member gets the page URL and the README snippet:
+   (`{type: "leeway.agent.profile", version: 1, slug, name, issuer_fingerprint, published_at, updated_at, reviewed_at,
+   statement}`) and `<CREW_PROFILES_DIR>/badge/<name>.svg`. That file is the public contract
+   ([docs/specs/agent-profile-v1.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/specs/agent-profile-v1.md)) the profile page and Leeway Guard's badge
+   check both read; `test/profile-contract.test.mjs` runs the shared vectors against this module. The member gets the page URL and the README snippet:
 
    ```markdown
    [![Guarded by Leeway · verified](https://leeway.icu/agent/badge/<name>.svg)](https://leeway.icu/agent/<name>)

@@ -37,7 +37,8 @@ export async function profileProblem(name, text) {
   if (!SLUG_RE.test(slug)) return 'the file name is not a profile name';
   let doc;
   try { doc = JSON.parse(text); } catch { return 'not JSON'; }
-  if (!doc || doc.type !== 'leeway.agent.profile' || doc.version !== 1 || doc.slug !== slug || typeof doc.name !== 'string' || typeof doc.issuer_fingerprint !== 'string' || !doc.statement) return 'not a leeway.agent.profile v1 for this name';
+  // the profile check of docs/specs/agent-profile-v1.md section 5 (the same as site/agent/agent.js and Leeway Guard)
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc) || doc.type !== 'leeway.agent.profile' || doc.version !== 1 || doc.slug !== slug || typeof doc.name !== 'string' || !doc.name || doc.name.length > 80 || typeof doc.issuer_fingerprint !== 'string' || !doc.issuer_fingerprint || !doc.statement || typeof doc.statement !== 'object' || Array.isArray(doc.statement)) return 'not a leeway.agent.profile v1 for this name';
   const r = await verifyStatement(doc.statement, { ...nodeAdapters, pinnedKey: doc.issuer_fingerprint, now: Date.now() });
   const bad = r.checks.filter((c) => c.status === 'fail' && c.id !== 'time');
   return bad.length ? bad.map((c) => `${c.id}: ${String(c.detail).slice(0, 120)}`).join('; ') : null;

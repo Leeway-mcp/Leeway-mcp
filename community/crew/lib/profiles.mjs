@@ -11,6 +11,8 @@
 //      was approved with, the statement without wallet salts) and <dir>/badge/<slug>.svg. <dir> is served as
 //      leeway.icu/agent/ (CREW_PROFILES_DIR; docs/OPS-DEPLOY.md). site/agent/index.html loads the JSON and verifies the
 //      statement again in the visitor's browser (site/js/verified-core.js). Expired shows as expired, never as valid.
+//      The public contract of these files (shared with Leeway Guard's badge check) is docs/specs/agent-profile-v1.md;
+//      test/profile-contract.test.mjs runs its vectors against this module.
 //   5. Renewals: /profile update <slug> with a newer statement from the same key and agent go live at once when every
 //      free-text field is unchanged; otherwise the update waits for the owner while the old statement stays up.
 //

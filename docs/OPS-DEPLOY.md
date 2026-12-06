@@ -571,7 +571,9 @@ The crew container writes approved profiles to `/var/lib/leeway-crew-public/agen
 `CREW_PROFILES_DIR=/public/agent`). They are served under `leeway.icu/agent/`, next to the page in git
 (`site/agent/index.html`), by a **separate minimal container** (`agent-files`, image `caddy:2.11-alpine`, read-only,
 user 65534, 32 MB) that mounts only that directory read-only. The site container never mounts it, and the crew service
-refuses to keep links there.
+refuses to keep links there. The public contract of these files (URLs, the JSON shape, headers, what a badge
+verifies) is `docs/specs/agent-profile-v1.md`: the profile page and Leeway Guard 0.4 both read `/agent/<name>.json`
+(there is no `/agent/<name>/statement.json`).
 
 **[server]**: compare the live files with the versioned ones first, then copy over what is missing (do not retype it):
 
@@ -604,11 +606,13 @@ cd /opt/leeway
 sudo docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 sudo docker compose up -d agent-files && sudo docker compose up -d --force-recreate web
 curl -sI https://leeway.icu/agent/badge/none-yet.svg | head -1    # 404 (nothing published yet), not the site's 200 page
+curl -sI https://leeway.icu/agent/none-yet.json | head -1          # 404 as well: the profile document Guard reads
 ```
 
 The page `leeway.icu/agent/<name>` itself only exists after C8 (it is in git); the files exist after the first
 `/approve`. A published badge answers with `Cache-Control: public, max-age=300`, so a README badge turns "expired"
-within minutes of the hourly refresh.
+within minutes of the hourly refresh. After the first `/approve`, `curl -sI https://leeway.icu/agent/<name>.json` shows `200`,
+`Content-Type: application/json` and that cache header.
 
 ### C7. Check before the site goes live
 

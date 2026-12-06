@@ -2,7 +2,7 @@
 // the owner approves a profile, community/crew/lib/profiles.mjs) and verifies its Leeway Verified statement in this
 // browser with the same code the CLI runs (verified-core.js, generated from server/src/verified-core.js). The owner key
 // is pinned to the fingerprint the profile was approved with. Expired shows as expired, never as valid. Everything the
-// file holds is untrusted: it is shown with textContent only, never parsed as HTML.
+// file holds is untrusted: it is shown with textContent only, never parsed as HTML. Contract: docs/specs/agent-profile-v1.md.
 import { verifyStatement, webCryptoAdapters, SP_CHAIN_IDS, formatUnits } from '/js/verified-core.js';
 
 const SLUG_RE = /^(?!.*--)[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
@@ -137,7 +137,7 @@ async function main() {
   if (text.length > MAX_BYTES) return showState('This profile cannot be shown', 'The profile file is too large.', true);
   let doc;
   try { doc = JSON.parse(text); } catch { return showState('This profile cannot be shown', 'The profile file is not valid JSON.', true); }
-  if (!doc || typeof doc !== 'object' || doc.type !== 'leeway.agent.profile' || doc.version !== 1 || doc.slug !== slug || typeof doc.name !== 'string' || !doc.name || doc.name.length > 80 || typeof doc.issuer_fingerprint !== 'string' || !doc.statement || typeof doc.statement !== 'object') {
+  if (!doc || typeof doc !== 'object' || doc.type !== 'leeway.agent.profile' || doc.version !== 1 || doc.slug !== slug || typeof doc.name !== 'string' || !doc.name || doc.name.length > 80 || typeof doc.issuer_fingerprint !== 'string' || !doc.issuer_fingerprint || !doc.statement || typeof doc.statement !== 'object' || Array.isArray(doc.statement)) {
     return showState('This profile cannot be shown', 'The profile file is malformed, or belongs to another name.', true);
   }
   let adapters;
