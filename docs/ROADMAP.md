@@ -14,7 +14,7 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 
 | Area | State |
 |---|---|
-| Leeway MCP | 1.0.1 live on npm (`npx -y leeway-mcp`): idempotency keys on every signing path (MCP tools and the Firewall), used by the adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples (OpenAI Agents SDK, LangChain); 1.0.0's framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image workflow (no image published yet: build it from the checkout), 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (pending a live run), pluggable signers (the Zodiac Roles signer since 1.0.1, tested against a mocked modifier only); 0.8 on-chain limits as an opt-in, end-to-end run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
+| Leeway MCP | 1.0.1 live on npm (`npx -y leeway-mcp`): idempotency keys on every signing path (MCP tools and the Firewall), used by the adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples (OpenAI Agents SDK, LangChain); 1.0.0's framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image workflow (no image published yet: build it from the checkout), 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (pending a live run), pluggable signers (the Zodiac Roles signer since 1.0.1, tested against a mocked modifier only); 0.8 on-chain limits as an opt-in, e2e on a Base Sepolia fork done, live testnet run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
 | Leeway Guard | 0.4.0 in the code (sanctions screening with the server's list, the "Guarded by Leeway" badge check), packages built; 0.3.2 in review at the Chrome and Firefox stores, which serve older versions until an update is approved ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot. No external audit yet |
@@ -195,9 +195,9 @@ Released as `leeway-mcp@1.0.0`. Release notes: [v1.0.0](releases/v1.0.0.md). Pre
 | Leeway Verified 1.0 | Out of preview: per-payment attestations (`verified_attest`), issuer keys with rotation and revocation, the v1 spec with test vectors and the free verifier ([VERIFIED.md](VERIFIED.md)) | ✅ 1.0.0 |
 | MPP preview | `LEEWAY_MPP=preview` (off by default): MPP `charge` challenges paid through the same gate as x402; pending a live run ([MPP.md](MPP.md), [E2E-MPP.md](E2E-MPP.md)) | ✅ 1.0.0 (preview, pending a live run) |
 
-### 0.8 · On-chain limits via Coinbase Spend Permissions: opt-in, end-to-end run pending 🔨
+### 0.8 · On-chain limits via Coinbase Spend Permissions: opt-in, e2e on fork done, live testnet run pending 🔨
 
-By default the server enforces its limits on itself ([threat model](THREAT_MODEL.md), limitation L1). 0.8 moves the most important limit, "at most X per period", onto the chain, so it holds even if the server or the agent key is compromised. The code shipped inside 0.9.0, behind `LEEWAY_ONCHAIN_LIMITS` and off by default; it is not called released on its own until the end-to-end run below is done ([ONCHAIN_LIMITS.md](ONCHAIN_LIMITS.md)).
+By default the server enforces its limits on itself ([threat model](THREAT_MODEL.md), limitation L1). 0.8 moves the most important limit, "at most X per period", onto the chain, so it holds even if the server or the agent key is compromised. The code shipped inside 0.9.0, behind `LEEWAY_ONCHAIN_LIMITS` and off by default; it is not called released on its own until the live testnet run below is done ([ONCHAIN_LIMITS.md](ONCHAIN_LIMITS.md)).
 
 | Area | What | Status |
 |---|---|---|
@@ -205,7 +205,7 @@ By default the server enforces its limits on itself ([threat model](THREAT_MODEL
 | Owner signs once | The owner's wallet signs one readable EIP-712 permission: token, allowance, period, start, end. The agent key is only the spender | ✅ in the package, opt-in |
 | Enforced by the contract | The contract refuses anything above the allowance in a period, outside the time window, or after the owner revokes. All off-chain policy keeps running on top | ✅ in the package, opt-in |
 | Safe rollout | Behind a flag, off by default. With the flag on and no valid permission, spends are refused, never routed around it | ✅ |
-| End-to-end test | A full run on a test network, from the owner's signature to a refused over-limit spend ([E2E-0.8.md](E2E-0.8.md)) | 🧭 pending |
+| End-to-end test | From the owner's signature to a refused over-limit spend, a new period and a revoke ([E2E-ONCHAIN.md](E2E-ONCHAIN.md)). On a local fork of Base Sepolia against the deployed SpendPermissionManager code (`npm run test:onchain-e2e`): every step passed on 2026-12-06. On Base Sepolia itself, with faucet funds and a public bundler ([E2E-0.8.md](E2E-0.8.md)): the owner's step | ✅ e2e on fork: done · 🧭 live testnet run: owner step |
 
 ### Distribution: be where agents and developers already look 🔨
 
@@ -292,7 +292,7 @@ Leeway decides and records; the wallet you already trust signs. Policy, simulati
 
 | Signer | Plan |
 |---|---|
-| Coinbase Spend Permissions | 0.8, in the package since 0.9.0 as an opt-in; end-to-end run pending (above) |
+| Coinbase Spend Permissions | 0.8, in the package since 0.9.0 as an opt-in; e2e on a fork done, live testnet run pending (above) |
 | Any wallet, through Leeway Firewall | ✅ shipped in 0.9 (above) |
 | Safe | Preview in 0.9: the AllowanceModule (`safe-allowance`) and proposals the owners sign (`safe-propose`). Preview in 1.0.1, tested against a mocked modifier only: a Zodiac Roles modifier (`safe-roles`): the agent key is a member of one role the owners scoped, Leeway calls `execTransactionWithRole` behind the same gate, fails closed on any role, wiring or permission mismatch, and records the role in the ledger ([design/signers-zodiac.md](design/signers-zodiac.md)); live run pending ([E2E-SIGNERS.md](E2E-SIGNERS.md)). Next: a write path to the Safe Queue Service once Safe announces a sunset for the Transaction Service endpoints |
 | Privy, Turnkey | Preview in 0.9: their server wallets as signers, with Leeway's checks running before the signing request and the signed transaction checked before broadcast. E2E harness and live-run checklist ready ([design/signers-e2e.md](design/signers-e2e.md), [E2E-SIGNERS.md](E2E-SIGNERS.md)) |
