@@ -55,6 +55,19 @@ Notes: the GitHub API is read anonymously (60 requests per hour per IP; the gate
 
 `deploy/setup.sh` (for a dedicated server, not the shared VPS) installs the same ungated pull; anyone using it should apply the same change.
 
-## Installed version (2026-12-06)
+## Installed version (2026-12-06, updated 2026-12-07)
 
-The gate that runs on leeway.icu is [`deploy/leeway-web/pull-if-green.py`](../deploy/leeway-web/pull-if-green.py) (Python 3, no `jq`), installed as `/opt/leeway/bin/pull-if-green.py` and run from `/etc/cron.d/leeway-site` as the repo owner every 10 minutes, logging to `/opt/leeway/pull.log`. Besides green CI it lets through commits that only touch the files the scheduled bots push (`site/api/supply*`, `site/metrics/*.json`), because GitHub runs no CI on those pushes; it fast-forwards only and never resets.
+The gate that runs on leeway.icu is [`deploy/leeway-web/pull-if-green.py`](../deploy/leeway-web/pull-if-green.py) (Python 3, no `jq`), installed as `/opt/leeway/bin/pull-if-green.py` and run from `/etc/cron.d/leeway-site` as the repo owner every 10 minutes, logging to `/opt/leeway/pull.log`. It fast-forwards only and never resets.
+
+- **Green means the CI workflow run itself.** For a commit it asks `GET /repos/Leeway-mcp/Leeway-mcp/actions/workflows/ci.yml/runs?head_sha=<sha>&event=push&branch=main` and takes the newest run (by run number and attempt). Only `completed` + `success` deploys; a queued or in-progress run, a failure, a cancellation or no run at all means wait. Check runs from other apps or workflows are not consulted. The tip of `main` is checked first, so the usual case costs one request.
+- **Bot commits.** GitHub runs no CI on the pushes of the scheduled supply and metrics workflows, so a commit is also let through when its parent is already deployed and every file it changes is one of exactly `site/api/supply.json`, `site/api/supply/{total,circulating}.{txt,json}`, `site/metrics/latest.json`, `site/metrics/history.json`, each a regular file (mode `100644`, never a symlink), the JSON files parse and the `.txt` files hold a plain decimal number. Anything else waits for green CI.
+- **No overlap.** The script holds an exclusive `flock` on `/opt/leeway/repo/.git/leeway-pull-if-green.lock`; a cron run that starts while the previous one is still working exits at once.
+- **Optional token.** Anonymous reads are limited to 60 per hour per IP. To read authenticated, give the cron line a `GITHUB_TOKEN` (a fine-grained token with read-only access to this public repository's Actions is enough), for example through an `EnvironmentFile` or a root-only file sourced by the cron line. The script never prints it.
+
+To update the installed copy (owner, on the server): `install -m 755 /opt/leeway/repo/deploy/leeway-web/pull-if-green.py /opt/leeway/bin/pull-if-green.py` after the change has been deployed and reviewed.
+
+CI also refuses any symlink under `site/` (`git ls-files -s site`, mode `120000`), so the web container only ever serves regular files from the repository.
+
+### Recommended: keep private mounts outside the served site root (owner step)
+
+The `web` container serves `/srv` (the repository's `site/`) and also mounts the Caddyfile at `/etc/caddy/Caddyfile` and the private GoAccess report at `/stats` (served only under `/_stats/` with basic auth). Keep it that way: never mount `/stats`, the Caddyfile or any other private file inside `/srv` or another directory that `file_server` serves without authentication, so that nothing in a commit can expose them. This is a recommendation for the server configuration; nothing in this repository changes it.
