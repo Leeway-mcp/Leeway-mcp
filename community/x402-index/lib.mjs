@@ -140,30 +140,45 @@ function guardedLookup(lookup = dns.lookup) {
 /**
  * GET through the address guard: https only, no redirects followed, the body capped at `maxBytes` (then the
  * connection is closed and `truncated` is set), one total deadline. Resolves to { status, headers (lower-case keys),
- * body, ms (time to the response headers), truncated }; rejects with an error whose `code` names what failed.
- * This is the default `fetchImpl` of probe.mjs; tests pass their own with the same shape.
+ * body, ms (time to the response headers), truncated, incomplete? }; rejects with an error whose `code` names what
+ * failed. Once the status line and headers have arrived the endpoint has answered: a body that then stalls past the
+ * deadline, or a connection reset in the middle of the body, resolves with what was read and `incomplete: true`
+ * (the caller must not parse that body), never as "no answer". Response headers may take up to `maxHeaderBytes`
+ * (64 KB: an x402 v2 PAYMENT-REQUIRED header with several options can pass Node's 16 KB default); past that the
+ * parser error rejects (code HPE_HEADER_OVERFLOW). `accept-encoding: identity` asks for an uncompressed body.
+ * This is the default `fetchImpl` of probe.mjs; tests pass their own with the same shape, or a fake `request`.
  */
-export function guardedGet(raw, { headers = {}, timeoutMs = 10_000, maxBytes = 65_536, lookup, method = 'GET' } = {}) {
+export function guardedGet(raw, { headers = {}, timeoutMs = 10_000, maxBytes = 65_536, maxHeaderBytes = 65_536, lookup, method = 'GET', request = https.request } = {}) {
   return new Promise((resolve, reject) => {
     const why = urlProblem(raw);
     if (why) return reject(Object.assign(new Error(`refused: ${why}`), { code: 'EREFUSED_URL' }));
     const u = new URL(String(raw));
     const t0 = Date.now();
-    let settled = false, res0 = null;
+    let settled = false, res0 = null, answered = null;
     const settle = (fn, v) => { if (settled) return; settled = true; clearTimeout(deadline); fn(v); };
-    const deadline = setTimeout(() => { const e = Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }); settle(reject, e); res0?.destroy(); req.destroy(e); }, timeoutMs);
-    const req = https.request(u, { method, headers: { 'user-agent': UA, accept: 'application/json', ...headers }, lookup: guardedLookup(lookup), agent: false, timeout: timeoutMs }, (res) => {
+    const deadline = setTimeout(() => {
+      if (answered) { answered(true); res0?.destroy(); req.destroy(); return; } // headers came in time: an answer with an incomplete body
+      const e = Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }); settle(reject, e); req.destroy(e);
+    }, timeoutMs);
+    const req = request(u, { method, headers: { 'user-agent': UA, accept: 'application/json', 'accept-encoding': 'identity', ...headers }, lookup: guardedLookup(lookup), agent: false, timeout: timeoutMs, maxHeaderSize: maxHeaderBytes }, (res) => {
       res0 = res;
       const ms = Date.now() - t0;
       const chunks = []; let n = 0, truncated = false;
-      const done = () => settle(resolve, { status: res.statusCode, headers: Object.fromEntries(Object.entries(res.headers).map(([k, v]) => [k.toLowerCase(), Array.isArray(v) ? v.join(', ') : String(v)])), body: Buffer.concat(chunks).toString('utf8'), ms, truncated });
-      res.on('data', (c) => { n += c.length; if (n <= maxBytes) chunks.push(c); else { truncated = true; res.destroy(); done(); } });
-      res.on('end', done);
-      res.on('close', done);
-      res.on('error', (e) => (truncated ? done() : settle(reject, e)));
+      const done = (incomplete = false) => settle(resolve, { status: res.statusCode, headers: Object.fromEntries(Object.entries(res.headers ?? {}).map(([k, v]) => [k.toLowerCase(), Array.isArray(v) ? v.join(', ') : String(v)])), body: Buffer.concat(chunks).toString('utf8'), ms, truncated, ...(incomplete && !truncated && { incomplete: true }) });
+      answered = done;
+      res.on('data', (c) => {
+        if (settled) return;
+        const room = maxBytes - n;
+        if (c.length <= room) { chunks.push(c); n += c.length; return; }
+        if (room > 0) chunks.push(c.subarray(0, room)); // keep exactly maxBytes
+        n = maxBytes; truncated = true; done(); res.destroy();
+      });
+      res.on('end', () => done(false));
+      res.on('close', () => done(res.complete === false));
+      res.on('error', () => done(true));
     });
     req.on('timeout', () => req.destroy(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })));
-    req.on('error', (e) => settle(reject, e));
+    req.on('error', (e) => (answered ? answered(true) : settle(reject, e)));
     req.end();
   });
 }
@@ -311,18 +326,28 @@ export function patternFlags(fields) {
 }
 
 /* ---------- x402 payment requirements ---------- */
-const unb64 = (s) => { try { return JSON.parse(Buffer.from(String(s).trim(), 'base64').toString('utf8')); } catch { return null; } };
+const BOM = String.fromCharCode(0xfeff);
+const parseJson = (s) => { try { return JSON.parse(String(s).replace(new RegExp(`^${BOM}`), '').trim()); } catch { return null; } };
+const unb64 = (s) => { const t = String(s).trim(); return /^[A-Za-z0-9+/_-]+={0,2}$/.test(t) ? parseJson(Buffer.from(t, 'base64').toString('utf8')) : null; };
+const hasAccepts = (o) => Boolean(o && typeof o === 'object' && !Array.isArray(o) && Array.isArray(o.accepts));
+// the version the answer states (a number or a numeric string), else the default of the place it came from
+const versionOf = (o, dflt) => { const v = Number(o.x402Version); return Number.isInteger(v) && v >= 1 && v <= 99 ? v : dflt; };
 /**
- * The payment requirements of a 402 answer: x402 v2 in the PAYMENT-REQUIRED header (base64 JSON), x402 v1 as the JSON
- * body. Returns null when neither parses to an object with an `accepts` list.
+ * The payment requirements of a 402 answer: x402 v2 in the PAYMENT-REQUIRED header (base64 or base64url JSON; raw
+ * JSON is also read), x402 v1 as the JSON body (a leading byte order mark is ignored). A header the client joined from
+ * repeated PAYMENT-REQUIRED lines ("a, b") is read part by part. When the header does not parse, the body is tried.
+ * Returns null when neither parses to an object with an `accepts` list: nothing is guessed from an unreadable answer.
  */
 export function paymentRequired(headers, body) {
   const h = headers?.['payment-required'];
-  const fromHeader = h ? unb64(h) : null;
-  if (fromHeader && typeof fromHeader === 'object' && Array.isArray(fromHeader.accepts)) return { ...fromHeader, x402Version: fromHeader.x402Version ?? 2 };
-  let b = null;
-  try { b = JSON.parse(body); } catch { b = null; }
-  if (b && typeof b === 'object' && Array.isArray(b.accepts)) return { ...b, x402Version: b.x402Version ?? 1 };
+  if (typeof h === 'string' && h.trim()) {
+    const t = h.trim();
+    const candidates = t.startsWith('{') ? [parseJson(t)] : t.split(',').map(unb64);
+    const fromHeader = candidates.find(hasAccepts);
+    if (fromHeader) return { ...fromHeader, x402Version: versionOf(fromHeader, 2) };
+  }
+  const b = typeof body === 'string' && body ? parseJson(body) : null;
+  if (hasAccepts(b)) return { ...b, x402Version: versionOf(b, 1) };
   return null;
 }
 // probe-time validation: what the index keeps is an address or a short token, never free text
