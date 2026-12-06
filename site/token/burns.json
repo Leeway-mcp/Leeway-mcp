@@ -3,12 +3,12 @@
   "chainId": 4663,
   "chain": "Robinhood Chain",
   "deadAddress": "0x000000000000000000000000000000000000dEaD",
-  "headBlock": 129881375,
+  "headBlock": 131197304,
   "totalSupply": "1000000000000000000000000000",
-  "burned": "42132361401681284354959124",
-  "burnedBps": 421,
-  "count": 10,
-  "updatedAt": "2026-12-04T14:10:56.153Z",
+  "burned": "53460757093407728755580374",
+  "burnedBps": 534,
+  "count": 14,
+  "updatedAt": "2026-12-06T04:43:20.923Z",
   "burns": [
     {
       "n": 1,
@@ -88,6 +88,38 @@
       "time": "2026-12-04T10:40:19.000Z",
       "amount": "3278926795307063975269120",
       "tx": "0xb280d77365661f8d20de745705e265111e2b5bd42540ab8e4e222020afbd313f",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 11,
+      "block": 130011623,
+      "time": "2026-12-04T17:49:47.000Z",
+      "amount": "3295963872137215477701887",
+      "tx": "0x2cdb0dbc830cde832789ca302e722e0ebdeaa5df14e0616044ddeffa637f79c2",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 12,
+      "block": 130279460,
+      "time": "2026-12-05T01:23:39.000Z",
+      "amount": "3621286115107188475716069",
+      "tx": "0xbaeec9734ac2fc74001d3a32c76bf4207aa96803e525f2a398875ef7b76514a7",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 13,
+      "block": 130657206,
+      "time": "2026-12-05T12:41:41.000Z",
+      "amount": "2503181884386596405156600",
+      "tx": "0xdb7b5d9b93aecbf61b852802986eae9d5054d829e6691bd9ffc1f0ced5e6f31f",
+      "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
+    },
+    {
+      "n": 14,
+      "block": 131032873,
+      "time": "2026-12-05T23:39:25.000Z",
+      "amount": "1907963820095444042046694",
+      "tx": "0x5d70576d6dc5bf6ac98b3146ae1786f26381cd89f5000136bdba438aa3b6da68",
       "from": "0xeffb0d7e9c0bea93de231bbfdd3a76111ace2ad3"
     }
   ]
