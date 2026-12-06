@@ -1,0 +1,153 @@
+{
+ "version": 1,
+ "recorded_at": "2026-12-06T21:36:15.228Z",
+ "provider": "cdp",
+ "scenario": "cdp-typed-data",
+ "mode": "mock",
+ "chain": "base-sepolia",
+ "chain_id": 84532,
+ "leeway_version": "1.0.1",
+ "commit": "ef4a74d1a1ec25ad204e1ad715183ade6fda46bc",
+ "source": "synthetic from docs, not recorded live: the mock CDP API of test/fixtures/signer-mocks.mjs, built from CDP's API reference and OpenAPI spec read 2026-12-06 (docs/design/signers-e2e.md 1.4). Replaced by fixtures/live/ once the owner records against CDP (docs/E2E-SIGNERS.md)",
+ "http": [
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:53252/platform/v2/evm/accounts/0x7056628e59d074feACB7e1B053b03C0f9870fdcC",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/platform/v2/evm/accounts/0x7056628e59d074feACB7e1B053b03C0f9870fdcC",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 200,
+   "response": {
+    "address": "0x7056628e59d074feACB7e1B053b03C0f9870fdcC",
+    "name": "leeway-agent",
+    "policies": [
+     "1f0e8d7c-0000-4000-8000-00000000a001",
+     "2a1b3c4d-0000-4000-8000-00000000a002"
+    ],
+    "createdAt": "2026-12-06T00:00:00Z",
+    "updatedAt": "2026-12-06T00:00:00Z"
+   },
+   "ms": 4
+  },
+  {
+   "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:53252/platform/v2/evm/accounts/0x7056628e59d074feACB7e1B053b03C0f9870fdcC/sign/typed-data",
+    "header_names": [
+     "accept",
+     "authorization",
+     "content-type",
+     "x-idempotency-key",
+     "x-wallet-auth"
+    ],
+    "body": {
+     "domain": {
+      "chainId": 84532,
+      "name": "USDC",
+      "verifyingContract": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+      "version": "2"
+     },
+     "message": {
+      "from": "0x7056628e59d074feACB7e1B053b03C0f9870fdcC",
+      "nonce": "0x4444444444444444444444444444444444444444444444444444444444444444",
+      "to": "0x2222222222222222222222222222222222222222",
+      "validAfter": "0",
+      "validBefore": "1",
+      "value": "1"
+     },
+     "primaryType": "TransferWithAuthorization",
+     "types": {
+      "EIP712Domain": [
+       {
+        "name": "name",
+        "type": "string"
+       },
+       {
+        "name": "version",
+        "type": "string"
+       },
+       {
+        "name": "chainId",
+        "type": "uint256"
+       },
+       {
+        "name": "verifyingContract",
+        "type": "address"
+       }
+      ],
+      "TransferWithAuthorization": [
+       {
+        "name": "from",
+        "type": "address"
+       },
+       {
+        "name": "to",
+        "type": "address"
+       },
+       {
+        "name": "value",
+        "type": "uint256"
+       },
+       {
+        "name": "validAfter",
+        "type": "uint256"
+       },
+       {
+        "name": "validBefore",
+        "type": "uint256"
+       },
+       {
+        "name": "nonce",
+        "type": "bytes32"
+       }
+      ]
+     }
+    },
+    "shape": {
+     "method": "POST",
+     "path": "/platform/v2/evm/accounts/0x7056628e59d074feACB7e1B053b03C0f9870fdcC/sign/typed-data",
+     "keys": [
+      "domain",
+      "domain.chainId",
+      "domain.name",
+      "domain.verifyingContract",
+      "domain.version",
+      "message",
+      "message.from",
+      "message.nonce",
+      "message.to",
+      "message.validAfter",
+      "message.validBefore",
+      "message.value",
+      "primaryType",
+      "types",
+      "types.EIP712Domain",
+      "types.TransferWithAuthorization"
+     ],
+     "fields": {
+      "primaryType": "TransferWithAuthorization"
+     }
+    }
+   },
+   "status": 200,
+   "response": {
+    "signature": "0xa1dd2e40b3580eca26128a622eddf3171b19f36efa5013693351c82df087feff15f6cdf84c76ddf3c28199216d9be90ebb6e5d2e010009d44c576fa5ca73149d1c"
+   },
+   "ms": 7
+  }
+ ],
+ "rpc": [],
+ "ids": {
+  "account": "0x7056628e59d074feACB7e1B053b03C0f9870fdcC"
+ }
+}

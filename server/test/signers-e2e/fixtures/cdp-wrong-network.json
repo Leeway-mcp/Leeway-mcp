@@ -1,0 +1,180 @@
+{
+ "version": 1,
+ "recorded_at": "2026-12-06T21:36:15.976Z",
+ "provider": "cdp",
+ "scenario": "cdp-wrong-network",
+ "mode": "mock",
+ "chain": "base-sepolia",
+ "chain_id": 84532,
+ "leeway_version": "1.0.1",
+ "commit": "ef4a74d1a1ec25ad204e1ad715183ade6fda46bc",
+ "source": "synthetic from docs, not recorded live: the mock CDP API of test/fixtures/signer-mocks.mjs, built from CDP's API reference and OpenAPI spec read 2026-12-06 (docs/design/signers-e2e.md 1.4). Replaced by fixtures/live/ once the owner records against CDP (docs/E2E-SIGNERS.md)",
+ "http": [
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:57633/platform/v2/evm/accounts/0x973808f000A0d321D1c15966E5dD5F621C96f80C",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/platform/v2/evm/accounts/0x973808f000A0d321D1c15966E5dD5F621C96f80C",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 200,
+   "response": {
+    "address": "0x973808f000A0d321D1c15966E5dD5F621C96f80C",
+    "name": "leeway-agent",
+    "policies": [
+     "1f0e8d7c-0000-4000-8000-00000000a001",
+     "2a1b3c4d-0000-4000-8000-00000000a002"
+    ],
+    "createdAt": "2026-12-06T00:00:00Z",
+    "updatedAt": "2026-12-06T00:00:00Z"
+   },
+   "ms": 3
+  }
+ ],
+ "rpc": [
+  {
+   "chain": "polygon-amoy",
+   "method": "eth_simulateV1",
+   "params": [
+    {
+     "blockStateCalls": [
+      {
+       "stateOverrides": {
+        "0x1ee700000000000000000000000000000000ba1a": {
+         "code": "0x6000353160005260206000f3"
+        }
+       },
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x000000000000000000000000973808f000a0d321d1c15966e5dd5f621c96f80c",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x41e94eb019c0762f9bfcf9fb1e58725bfb0e7582",
+         "data": "0x70a08231000000000000000000000000973808f000a0d321d1c15966e5dd5f621c96f80c",
+         "gas": "0x13880"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0x973808f000a0d321d1c15966e5dd5f621c96f80c",
+         "to": "0x2222222222222222222222222222222222222222",
+         "data": "0x",
+         "value": "0x38d7ea4c68000"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x000000000000000000000000973808f000a0d321d1c15966e5dd5f621c96f80c",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x41e94eb019c0762f9bfcf9fb1e58725bfb0e7582",
+         "data": "0x70a08231000000000000000000000000973808f000a0d321d1c15966e5dd5f621c96f80c",
+         "gas": "0x13880"
+        }
+       ]
+      }
+     ],
+     "traceTransfers": true,
+     "validation": false
+    },
+    "latest"
+   ],
+   "result": [
+    {
+     "number": "0x10",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      }
+     ]
+    },
+    {
+     "number": "0x11",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xc350",
+       "returnData": "0x0000000000000000000000000000000000000000000000000000000000000001",
+       "logs": [
+        {
+         "address": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+         "topics": [
+          "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+          "0x000000000000000000000000973808f000a0d321d1c15966e5dd5f621c96f80c",
+          "0x0000000000000000000000002222222222222222222222222222222222222222"
+         ],
+         "data": "0x00000000000000000000000000000000000000000000000000038d7ea4c68000"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "number": "0x12",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04671606b9b398000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "chain": "polygon-amoy",
+   "method": "eth_getCode",
+   "params": [
+    "0x2222222222222222222222222222222222222222",
+    "latest"
+   ],
+   "result": "0x"
+  },
+  {
+   "chain": "polygon-amoy",
+   "method": "eth_gasPrice",
+   "params": [],
+   "result": "0x1"
+  }
+ ],
+ "ids": {
+  "account": "0x973808f000A0d321D1c15966E5dD5F621C96f80C"
+ }
+}

@@ -1,0 +1,654 @@
+{
+ "version": 1,
+ "recorded_at": "2026-12-06T21:36:15.315Z",
+ "provider": "cdp",
+ "scenario": "cdp-idempotent",
+ "mode": "mock",
+ "chain": "base-sepolia",
+ "chain_id": 84532,
+ "leeway_version": "1.0.1",
+ "commit": "ef4a74d1a1ec25ad204e1ad715183ade6fda46bc",
+ "source": "synthetic from docs, not recorded live: the mock CDP API of test/fixtures/signer-mocks.mjs, built from CDP's API reference and OpenAPI spec read 2026-12-06 (docs/design/signers-e2e.md 1.4). Replaced by fixtures/live/ once the owner records against CDP (docs/E2E-SIGNERS.md)",
+ "http": [
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:53255/platform/v2/evm/accounts/0xcb953238C7af7C6448A64b5375Ea786FE9b3e19e",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/platform/v2/evm/accounts/0xcb953238C7af7C6448A64b5375Ea786FE9b3e19e",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 200,
+   "response": {
+    "address": "0xcb953238C7af7C6448A64b5375Ea786FE9b3e19e",
+    "name": "leeway-agent",
+    "policies": [
+     "1f0e8d7c-0000-4000-8000-00000000a001",
+     "2a1b3c4d-0000-4000-8000-00000000a002"
+    ],
+    "createdAt": "2026-12-06T00:00:00Z",
+    "updatedAt": "2026-12-06T00:00:00Z"
+   },
+   "ms": 3
+  },
+  {
+   "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:53255/platform/v2/evm/accounts/0xcb953238C7af7C6448A64b5375Ea786FE9b3e19e/send/transaction",
+    "header_names": [
+     "accept",
+     "authorization",
+     "content-type",
+     "x-idempotency-key",
+     "x-wallet-auth"
+    ],
+    "body": {
+     "network": "base-sepolia",
+     "transaction": "0x02f86583014a348080808094036cbd53842c5426634e7929541ec2318f3dcf7e80b844a9059cbb000000000000000000000000222222222222222222222222222222222222222200000000000000000000000000000000000000000000000000000000004c4b40c0"
+    },
+    "shape": {
+     "method": "POST",
+     "path": "/platform/v2/evm/accounts/0xcb953238C7af7C6448A64b5375Ea786FE9b3e19e/send/transaction",
+     "keys": [
+      "network",
+      "transaction"
+     ],
+     "fields": {
+      "network": "base-sepolia"
+     }
+    }
+   },
+   "status": 200,
+   "response": {
+    "transactionHash": "0x6cfc0fce976efa9783a45c790b77ca24d2ac59adc4183b016840087a9c2109b7"
+   },
+   "ms": 4
+  },
+  {
+   "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:53255/platform/v2/evm/accounts/0xcb953238C7af7C6448A64b5375Ea786FE9b3e19e/send/transaction",
+    "header_names": [
+     "accept",
+     "authorization",
+     "content-type",
+     "x-idempotency-key",
+     "x-wallet-auth"
+    ],
+    "body": {
+     "network": "base-sepolia",
+     "transaction": "0x02f86583014a348080808094036cbd53842c5426634e7929541ec2318f3dcf7e80b844a9059cbb000000000000000000000000222222222222222222222222222222222222222200000000000000000000000000000000000000000000000000000000004c4b40c0"
+    },
+    "shape": {
+     "method": "POST",
+     "path": "/platform/v2/evm/accounts/0xcb953238C7af7C6448A64b5375Ea786FE9b3e19e/send/transaction",
+     "keys": [
+      "network",
+      "transaction"
+     ],
+     "fields": {
+      "network": "base-sepolia"
+     }
+    }
+   },
+   "status": 200,
+   "response": {
+    "transactionHash": "0x6cfc0fce976efa9783a45c790b77ca24d2ac59adc4183b016840087a9c2109b7"
+   },
+   "ms": 2
+  },
+  {
+   "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:53255/platform/v2/evm/accounts/0xcb953238C7af7C6448A64b5375Ea786FE9b3e19e/send/transaction",
+    "header_names": [
+     "accept",
+     "authorization",
+     "content-type",
+     "x-idempotency-key",
+     "x-wallet-auth"
+    ],
+    "body": {
+     "network": "base-sepolia",
+     "transaction": "0x02f86583014a348080808094036cbd53842c5426634e7929541ec2318f3dcf7e80b844a9059cbb000000000000000000000000222222222222222222222222222222222222222200000000000000000000000000000000000000000000000000000000004c4b40c0"
+    },
+    "shape": {
+     "method": "POST",
+     "path": "/platform/v2/evm/accounts/0xcb953238C7af7C6448A64b5375Ea786FE9b3e19e/send/transaction",
+     "keys": [
+      "network",
+      "transaction"
+     ],
+     "fields": {
+      "network": "base-sepolia"
+     }
+    }
+   },
+   "status": 200,
+   "response": {
+    "transactionHash": "0x9c3d7e02e4fcf5e3b5e0f01625a36d5bb6c44c63d91981bc948f090580a451ac"
+   },
+   "ms": 4
+  }
+ ],
+ "rpc": [
+  {
+   "chain": "base-sepolia",
+   "method": "eth_simulateV1",
+   "params": [
+    {
+     "blockStateCalls": [
+      {
+       "stateOverrides": {
+        "0x1ee700000000000000000000000000000000ba1a": {
+         "code": "0x6000353160005260206000f3"
+        }
+       },
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0x70a08231000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "gas": "0x13880"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0xcb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0xa9059cbb000000000000000000000000222222222222222222222222222222222222222200000000000000000000000000000000000000000000000000000000004c4b40",
+         "value": "0x0"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0x70a08231000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "gas": "0x13880"
+        }
+       ]
+      }
+     ],
+     "traceTransfers": true,
+     "validation": false
+    },
+    "latest"
+   ],
+   "result": [
+    {
+     "number": "0x10",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      }
+     ]
+    },
+    {
+     "number": "0x11",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xc350",
+       "returnData": "0x0000000000000000000000000000000000000000000000000000000000000001",
+       "logs": [
+        {
+         "address": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "topics": [
+          "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+          "0x000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+          "0x0000000000000000000000002222222222222222222222222222222222222222"
+         ],
+         "data": "0x00000000000000000000000000000000000000000000000000000000004c4b40"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "number": "0x12",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea3fb3b4c0",
+       "logs": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getCode",
+   "params": [
+    "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+    "latest"
+   ],
+   "result": "0x6080"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_gasPrice",
+   "params": [],
+   "result": "0x1"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+     "data": "0x95d89b41"
+    },
+    "latest"
+   ],
+   "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000045553444300000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+     "data": "0x313ce567"
+    },
+    "latest"
+   ],
+   "result": "0x0000000000000000000000000000000000000000000000000000000000000006"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0x6cfc0fce976efa9783a45c790b77ca24d2ac59adc4183b016840087a9c2109b7"
+   ],
+   "result": {
+    "status": "0x1",
+    "blockNumber": "0x11",
+    "gasUsed": "0x7000",
+    "logs": []
+   }
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_simulateV1",
+   "params": [
+    {
+     "blockStateCalls": [
+      {
+       "stateOverrides": {
+        "0x1ee700000000000000000000000000000000ba1a": {
+         "code": "0x6000353160005260206000f3"
+        }
+       },
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0x70a08231000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "gas": "0x13880"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0xcb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0xa9059cbb000000000000000000000000222222222222222222222222222222222222222200000000000000000000000000000000000000000000000000000000004c4b40",
+         "value": "0x0"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0x70a08231000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "gas": "0x13880"
+        }
+       ]
+      }
+     ],
+     "traceTransfers": true,
+     "validation": false
+    },
+    "latest"
+   ],
+   "result": [
+    {
+     "number": "0x10",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      }
+     ]
+    },
+    {
+     "number": "0x11",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xc350",
+       "returnData": "0x0000000000000000000000000000000000000000000000000000000000000001",
+       "logs": [
+        {
+         "address": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "topics": [
+          "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+          "0x000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+          "0x0000000000000000000000002222222222222222222222222222222222222222"
+         ],
+         "data": "0x00000000000000000000000000000000000000000000000000000000004c4b40"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "number": "0x12",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea3fb3b4c0",
+       "logs": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getCode",
+   "params": [
+    "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+    "latest"
+   ],
+   "result": "0x6080"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_gasPrice",
+   "params": [],
+   "result": "0x1"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+     "data": "0x95d89b41"
+    },
+    "latest"
+   ],
+   "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000045553444300000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+     "data": "0x313ce567"
+    },
+    "latest"
+   ],
+   "result": "0x0000000000000000000000000000000000000000000000000000000000000006"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0x6cfc0fce976efa9783a45c790b77ca24d2ac59adc4183b016840087a9c2109b7"
+   ],
+   "result": {
+    "status": "0x1",
+    "blockNumber": "0x11",
+    "gasUsed": "0x7000",
+    "logs": []
+   }
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_simulateV1",
+   "params": [
+    {
+     "blockStateCalls": [
+      {
+       "stateOverrides": {
+        "0x1ee700000000000000000000000000000000ba1a": {
+         "code": "0x6000353160005260206000f3"
+        }
+       },
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0x70a08231000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "gas": "0x13880"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0xcb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0xa9059cbb000000000000000000000000222222222222222222222222222222222222222200000000000000000000000000000000000000000000000000000000004c4b40",
+         "value": "0x0"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0x70a08231000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+         "gas": "0x13880"
+        }
+       ]
+      }
+     ],
+     "traceTransfers": true,
+     "validation": false
+    },
+    "latest"
+   ],
+   "result": [
+    {
+     "number": "0x10",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      }
+     ]
+    },
+    {
+     "number": "0x11",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xc350",
+       "returnData": "0x0000000000000000000000000000000000000000000000000000000000000001",
+       "logs": [
+        {
+         "address": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "topics": [
+          "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+          "0x000000000000000000000000cb953238c7af7c6448a64b5375ea786fe9b3e19e",
+          "0x0000000000000000000000002222222222222222222222222222222222222222"
+         ],
+         "data": "0x00000000000000000000000000000000000000000000000000000000004c4b40"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "number": "0x12",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea3fb3b4c0",
+       "logs": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getCode",
+   "params": [
+    "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+    "latest"
+   ],
+   "result": "0x6080"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_gasPrice",
+   "params": [],
+   "result": "0x1"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+     "data": "0x95d89b41"
+    },
+    "latest"
+   ],
+   "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000045553444300000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+     "data": "0x313ce567"
+    },
+    "latest"
+   ],
+   "result": "0x0000000000000000000000000000000000000000000000000000000000000006"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0x9c3d7e02e4fcf5e3b5e0f01625a36d5bb6c44c63d91981bc948f090580a451ac"
+   ],
+   "result": {
+    "status": "0x1",
+    "blockNumber": "0x11",
+    "gasUsed": "0x7000",
+    "logs": []
+   }
+  }
+ ],
+ "ids": {
+  "account": "0xcb953238C7af7C6448A64b5375Ea786FE9b3e19e"
+ }
+}
