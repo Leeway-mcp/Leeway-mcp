@@ -83,7 +83,10 @@ export function parseChangelog(md, version) {
 
 const truncate = (s, n) => {
   if (s.length <= n) return s;
-  const cut = s.slice(0, n - 1);
+  let cut = s.slice(0, n - 1);
+  // never split a surrogate pair (an emoji or other astral character): drop a dangling high surrogate
+  const last = cut.charCodeAt(cut.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
   const sp = cut.lastIndexOf(' ');
   return (sp > n * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s,;:.(-]+$/, '') + '…';
 };

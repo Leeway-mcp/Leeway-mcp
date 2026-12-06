@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { burnSummary } from '../../burns/snapshot.mjs';
 import {
-  CAPTION_LIMIT, EXIT, INSTALL, MESSAGE_LIMIT, ROOT, buildPost, loadBurnLine, main, parseChangelog, pickBullets, readState, redact,
+  CAPTION_LIMIT, EXIT, INSTALL, MESSAGE_LIMIT, ROOT, buildPost, leadOf, loadBurnLine, main, parseChangelog, pickBullets, readState, redact,
 } from '../lib.mjs';
 
 let failed = 0, passed = 0;
@@ -98,6 +98,14 @@ check('no image: sendMessage with the 4096 limit (the same post fits), and a lon
   && (() => { try { buildPost({ version: '4.0.0', changelog: longTitle(260), root: path.join(tmp, 'root') }); return false; } catch (e) { return /allows 4096/.test(e.message); } })());
 check('image checks: missing file and a non-photo type refused', (() => { try { buildPost({ version: '1.0.1', image: path.join(tmp, 'nope.png') }); return false; } catch (e) { return /not found/.test(e.message); } })()
   && (() => { try { buildPost({ version: '1.0.1', image: bfile }); return false; } catch (e) { return /\.png, \.jpg or \.webp/.test(e.message); } })());
+
+{
+  // a cut never splits a surrogate pair: an emoji right at the cut is dropped whole, never half of it
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  const leads = [107, 108, 109, 110].map((k) => leadOf('A'.repeat(k) + '\u{1F680}\u{1F680} tail end of the bullet').text);
+  const bold = leadOf('**' + 'B'.repeat(108) + '\u{1F680} lead** body').text;
+  check('lead cut: no lone surrogate when an emoji straddles the cut (plain and bold leads)', leads.concat(bold).every((t) => !lone.test(t) && t.endsWith('…') && t.length <= 110), JSON.stringify(leads.concat(bold).map((t) => t.slice(-4))));
+}
 
 /* ---------- CLI: dry run, npm gate, idempotency ---------- */
 let r = await cli(['1.0.1'], { env: { TELEGRAM_BOT_TOKEN: TOKEN } });
