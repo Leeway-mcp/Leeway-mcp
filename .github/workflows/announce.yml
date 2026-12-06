@@ -1,0 +1,130 @@
+name: Announce release on Telegram
+# Posts the release announcement for leeway-mcp <version> to the Telegram channel (@leewaymcp by default) with
+# community/announce/announce.mjs. The post is built from the repository itself: the CHANGELOG heading and bullets of
+# that version, the install line, docs/releases/v<version>.md, leeway.icu (see community/announce/README.md).
+#
+# Runs when a tag v<version> is pushed, or by hand (Actions -> Announce release on Telegram -> Run workflow, with the
+# version). It never announces a version that npm does not serve as `latest`: it waits up to 30 minutes for
+# registry.npmjs.org to show leeway-mcp latest == <version>, and refuses otherwise. Pre-release versions are skipped.
+#
+# No repository secret TELEGRAM_BOT_TOKEN: the job prints a notice and succeeds (nothing posted).
+# Optional secret TELEGRAM_CHAT (a @channel or a numeric chat id) overrides the channel.
+#
+# Double posts: this workflow writes nothing to the repository (contents: read). After a post it uploads an artifact
+# "telegram-announced-v<version>" (kept 90 days), and a later run for the same version finds it and posts nothing.
+# The announcer also refuses any version listed in community/announce/announced.json (a manual --send records there).
+#
+# Every action is pinned to a commit SHA (the same pins as the other workflows; the tag is in the comment).
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to announce, e.g. 1.0.1 (must be npm latest)'
+        required: true
+        type: string
+      burns:
+        description: 'Add the burn line from site/token/burns.json'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-announce
+  cancel-in-progress: false
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read # list this repository's artifacts: the marker an earlier run left after posting
+    steps:
+      - name: "Version and token check"
+        id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          HAS_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN != '' }}
+        run: |
+          if [ "$EVENT" = "push" ]; then V="${REF_NAME#v}"; else V="${INPUT_VERSION#v}"; fi
+          if ! printf '%s' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::not a version (expected 1.2.3 or v1.2.3)"
+            exit 1
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          case "$V" in
+            *-*)
+              echo "::notice title=Telegram announcement skipped::$V is a pre-release; only versions that become npm latest are announced."
+              echo "go=false" >> "$GITHUB_OUTPUT"
+              exit 0 ;;
+          esac
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::notice title=Telegram announcement skipped::The repository secret TELEGRAM_BOT_TOKEN is not set, so nothing was posted for $V. Add it under Settings > Secrets and variables > Actions (see community/announce/README.md)."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.v.outputs.go == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.v.outputs.go == 'true'
+        with:
+          node-version: 22
+      - name: "Already announced by an earlier run?"
+        id: seen
+        if: steps.v.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          N=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=telegram-announced-v$V&per_page=100" --jq '[.artifacts[] | select(.expired == false)] | length')
+          if [ "$N" != "0" ]; then
+            echo "::notice title=Telegram announcement skipped::$V was already posted by an earlier run (artifact telegram-announced-v$V)."
+            echo "seen=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "seen=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: "Post to Telegram (waits up to 30 min for npm latest)"
+        id: post
+        if: steps.v.outputs.go == 'true' && steps.seen.outputs.seen == 'false'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT }}
+          V: ${{ steps.v.outputs.version }}
+          BURNS: ${{ inputs.burns }}
+        run: |
+          set -- "$V" --send --wait 30 --no-record
+          [ "$BURNS" = "true" ] && set -- "$@" --burns
+          for ext in png jpg; do
+            if [ -f "docs/releases/v$V.$ext" ]; then set -- "$@" --image "docs/releases/v$V.$ext"; break; fi
+          done
+          code=0
+          node community/announce/announce.mjs "$@" || code=$?
+          case "$code" in
+            0) echo "posted=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "::notice title=Telegram announcement skipped::$V is listed in community/announce/announced.json; nothing posted." ;;
+            *) exit "$code" ;;
+          esac
+      - name: "Marker for later runs"
+        if: steps.post.outputs.posted == 'true'
+        env:
+          V: ${{ steps.v.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p marker
+          printf '{"version":"%s","run":"%s"}\n' "$V" "$RUN_URL" > marker/announced.json
+          echo "Posted leeway-mcp $V to Telegram." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.post.outputs.posted == 'true'
+        with:
+          name: telegram-announced-v${{ steps.v.outputs.version }}
+          path: marker/announced.json
+          retention-days: 90

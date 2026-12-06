@@ -22,6 +22,8 @@
     "radar-bot": "node radar-bot/bot.mjs",
     "test:supply": "node supply/test/supply.test.mjs",
     "test:x402-index": "node x402-index/test/x402-index.test.mjs",
+    "test:announce": "node announce/test/announce.test.mjs",
+    "announce": "node announce/announce.mjs",
     "x402-index": "node x402-index/crawl.mjs && node x402-index/probe.mjs && node x402-index/chain.mjs && node x402-index/build.mjs"
   },
   "dependencies": {
