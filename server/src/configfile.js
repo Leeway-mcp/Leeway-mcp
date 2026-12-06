@@ -104,6 +104,8 @@ export const ENV_ONLY = {
   LEEWAY_SANCTIONS_FILE: 'the custom sanctions list path is env-only: set it in the MCP client config env',
   // the team server an approver's CLI votes on (teamhttp.js): a writable file must not point a vote at another server
   LEEWAY_TEAM_SERVER: 'the team server is env-only: set it with `leeway-mcp team join --server` or in the environment',
+  // distributed-team grants (teamgrants.js, preview): a new way to create grants is turned on by the owner, never by a file
+  LEEWAY_TEAM_GRANTS: 'distributed-team grants (a preview) are turned on in the server environment only',
   ...Object.fromEntries(SIGNER_ENV_KEYS.filter((k) => k !== 'LEEWAY_SIGNER').map((k) => [k, SIGNER_ENV_ONLY])),
 };
 export const KEY_GROUPS = [
@@ -217,7 +219,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SP_CHAIN', 'LEEWAY_SP_DAYS', 'LEEWAY_SP_FALLBACK', 'LEEWAY_SP_FILE', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_PERMIT_URL',
   'LEEWAY_SP_RENEW_HOURS', 'LEEWAY_SP_RPC', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_TOKEN', 'LEEWAY_STRICT_CONTRACT_CALLS',
   'LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_TELEGRAM_SESSION_HOURS', 'LEEWAY_TELEGRAM_SESSION_USD', 'LEEWAY_TOOLS',
-  'LEEWAY_VERIFIED_DIR', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_QUORUM_DENY_VETO', 'LEEWAY_MCP_APPS', 'LEEWAY_X402_INDEX', 'LEEWAY_X402_INDEX_PUBKEY', 'LEEWAY_TEAM_SERVER', 'LEEWAY_VERIFIED_ISSUER_KEY_FILE',
+  'LEEWAY_VERIFIED_DIR', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_QUORUM_DENY_VETO', 'LEEWAY_MCP_APPS', 'LEEWAY_X402_INDEX', 'LEEWAY_X402_INDEX_PUBKEY', 'LEEWAY_TEAM_SERVER', 'LEEWAY_TEAM_GRANTS', 'LEEWAY_VERIFIED_ISSUER_KEY_FILE',
   // approval channels and decision links (notify.js, decisions.js, outbound.js): env-only (CHANNEL_ENV_ONLY), the link lifetime only lowers
   'LEEWAY_SLACK_WEBHOOK_URL', 'LEEWAY_SLACK_BOT_TOKEN', 'LEEWAY_SLACK_CHANNEL', 'LEEWAY_SLACK_API_URL', 'LEEWAY_DISCORD_WEBHOOK_URL',
   'LEEWAY_SMTP_HOST', 'LEEWAY_SMTP_PORT', 'LEEWAY_SMTP_SECURITY', 'LEEWAY_SMTP_USER', 'LEEWAY_SMTP_PASS', 'LEEWAY_EMAIL_FROM', 'LEEWAY_EMAIL_TO',
