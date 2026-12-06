@@ -106,7 +106,7 @@ const SIWE_HEAD = /^(?:(?<scheme>[a-zA-Z][a-zA-Z0-9+.-]*):\/\/)?(?<domain>[^\s/]
 
 function decodeMessage(msg) {
   const s = String(msg ?? '');
-  if (!/^0x([0-9a-fA-F]{2})*$/.test(s)) return { text: s, bytes: null };
+  if (!/^0x[0-9a-fA-F]*$/.test(s) || s.length % 2) return { text: s, bytes: null }; // no repeated group: megabytes never overflow the regex stack
   const bytes = new Uint8Array(s.slice(2).match(/../g)?.map((b) => parseInt(b, 16)) ?? []);
   try {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);

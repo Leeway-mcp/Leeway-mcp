@@ -4,7 +4,7 @@ import { simulateTx } from './lib/onchain.js';
 import { ctx, chainName } from './lib/chains.js';
 import { analyzeTypedData, analyzeMessage, scanAddress, signatureTargets } from './lib/analyze.js';
 import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, worstCheck } from './lib/poison.js';
-import { decodeCall, callFacts, assessCall, rejudge, worst, RANK } from './lib/calls.js';
+import { decodeCall, callFacts, assessCall, rejudge, worst, RANK, PERMIT2 } from './lib/calls.js';
 import { innerCalls, MAX_INNER } from './lib/wrappers.js';
 import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isSanctioned } from './lib/screen.js';
 import { SLUG_RE, fetchProfile, verifyBadge, NO_PROFILE } from './lib/badge.js';
@@ -34,6 +34,7 @@ const lc = (s) => String(s ?? '').toLowerCase();
 const short = (a) => (a && a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a || '?');
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const INCOMPLETE = 'Could not decode all inner calls · review carefully';
+const UNCONFIRMED = 'could not confirm your allowance changes';
 const step = (tx) => ({ to: lc(tx.to), data: tx.data || tx.input || '0x', valueWei: BigInt(tx.value || 0) });
 
 /**
@@ -96,6 +97,24 @@ async function analyzeCalls(p, chain, list, batch) {
   // show (an intermediary paying a listed address: the policy stub screens what the simulation traced)
   if (detail?.deferrable && revokesConfirmed(detail, r)) hits = [];
   for (const h of r.policy?.sanctioned || []) if (!hits.some((x) => x.address === h.address)) hits.push(h);
+  // revokes: a revoke-shaped call is only a candidate. The calm "Revoke: sets allowance to 0" row needs the simulation's
+  // own allowances_revoked (logs taking the allowance to zero) for the account the call runs as: the sender for a
+  // top-level call, the Safe for a call the Safe makes. An inner call of Multicall3 runs as Multicall3 (never confirmed
+  // unless a Safe delegatecalled the Multicall3 code); a Permit2 revoke needs the event from the canonical Permit2.
+  const confirms = (x, runsAs) => Boolean(runsAs && !x.unconfirmable && r.status !== 'reverted' && (r.allowances_revoked || []).some((y) =>
+    lc(y.owner) === runsAs && lc(y.token) === lc(x.token) && lc(y.spender) === lc(x.spender) && (x.via ? y.via === 'permit2' && lc(y.permit2) === PERMIT2 : y.via == null)));
+  const confirmed = [], unconfirmed = [];
+  for (const c of calls) {
+    if (!c.revokes?.length) continue;
+    const runsAs = c.inner ? c.inner.runsAs ?? null : from;
+    const sure = c.revokes.map((x) => confirms(x, runsAs));
+    c.revokes.forEach((x, i) => (sure[i] ? confirmed : unconfirmed).push({ ...x, ...(sure[i] && runsAs !== from && { account: runsAs }) }));
+    if (sure.every(Boolean)) continue;
+    c.verdict = worst(c.verdict, 'REVIEW');
+    c.note = UNCONFIRMED;
+    if (c.d.to !== PERMIT2 && /^Permit2-shaped/.test(c.label)) continue; // already says what it is
+    c.label = `revoke-shaped call on ${short(c.d.to)}`;
+  }
   // NFT approvals in Guard's own words: a contract operator is Review, a plain wallet Do not sign
   if (r.status && calls.some((c) => c.d.kind === 'setApprovalForAll')) {
     r.warnings = r.warnings.filter((w) => !/^setApprovalForAll gives /.test(w.message));
@@ -123,11 +142,17 @@ async function analyzeCalls(p, chain, list, batch) {
     else if (problems.length && r.verdict === 'REVIEW') r.summary = `${INCOMPLETE}.`;
     else r.summary ||= `${wraps[0].name} with ${plural(wraps[0].count, 'inner call')}, each checked on its own. The verdict is the worst of them.`;
   }
-  // revokes in Guard's words (calm rows), instead of the simulation's zero-amount approval rows for the same spender
-  const revokes = [...new Map(calls.flatMap((c) => c.revokes ?? []).map((x) => [`${x.via ?? ''}:${x.token}:${x.spender}`, x])).values()];
-  if (revokes.length) {
-    r.revokes = revokes;
-    r.approvals = (r.approvals || []).filter((a) => !(a.amount != null && a.amount !== 'unlimited' && Number(a.amount) === 0 && revokes.some((x) => lc(x.spender) === lc(a.spender) && lc(x.token) === lc(a.token))));
+  // confirmed revokes in Guard's words (calm rows), unconfirmed ones as neutral rows that never make the card "Looks
+  // safe" on their own; either replaces the simulation's zero-amount approval rows for the same spender
+  const dedupe = (list) => [...new Map(list.map((x) => [`${x.via ?? ''}:${x.account ?? ''}:${x.token}:${x.spender}`, x])).values()];
+  const revokes = dedupe(confirmed), unsure = dedupe(unconfirmed.filter((x) => !confirmed.some((y) => y.token === x.token && y.spender === x.spender && (y.via ?? null) === (x.via ?? null))));
+  if (revokes.length) r.revokes = revokes;
+  if (unsure.length) {
+    r.revokes_unconfirmed = unsure;
+    if (r.verdict === 'REVIEW' && !wrapped && !batch) r.summary ||= `A revoke-shaped call: the simulation ${UNCONFIRMED}. Review carefully.`;
+  }
+  if (revokes.length || unsure.length) {
+    r.approvals = (r.approvals || []).filter((a) => !(a.amount != null && a.amount !== 'unlimited' && Number(a.amount) === 0 && [...revokes, ...unsure].some((x) => lc(x.spender) === lc(a.spender) && lc(x.token) === lc(a.token))));
   }
   for (const c of calls) r = withRecipientCheck(r, c.check);
   r = withScreening(r, hits);
@@ -142,8 +167,9 @@ async function analyzeCalls(p, chain, list, batch) {
     // the popup history shows the method: name the wrapper and how many inner calls it runs
     r = { ...r, method: `${wraps[0].name} · ${plural(wraps[0].count, 'inner call')}${problems.length ? ' · not fully decoded' : ''}`, calls: calls.filter((c) => c.inner).map(row) };
   }
-  // remembered only once you continue, and never a flagged look-alike or a sanctioned address
-  const keep = [...new Set(calls.filter((c) => c.cp && c.cp.address !== from && c.check?.level !== 'lookalike' && !isSanctioned(c.cp.address)).map((c) => c.cp.address))];
+  // remembered only once you continue, and never a flagged look-alike or a sanctioned address; an inner call counts
+  // only when it runs as you or your Safe (a Multicall3 inner call runs as Multicall3: not a counterparty you used)
+  const keep = [...new Set(calls.filter((c) => (!c.inner || c.inner.runsAs) && c.cp && c.cp.address !== from && c.check?.level !== 'lookalike' && !isSanctioned(c.cp.address)).map((c) => c.cp.address))];
   return keep.length ? { ...r, counterparties: keep } : r;
 }
 

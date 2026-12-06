@@ -11,6 +11,7 @@
 
 export const MAX_DEPTH = 3;   // inner calls up to three wrappers deep (a Safe inside a Multicall3 inside a Multicall3)
 export const MAX_INNER = 25;  // inner calls per request, over every wrapper (the same bound as a wallet_sendCalls batch)
+export const MAX_CALLDATA_BYTES = 1_000_000; // wrapper calldata larger than this (no node relays it) is not decoded
 
 /** Wrapper selectors -> [name, layout]. */
 export const WRAPPERS = {
@@ -26,11 +27,18 @@ export const WRAPPERS = {
 // Safe MultiSendCallOnly deployments (the same set as MULTISEND_CALL_ONLY in lib/onchain.js): a delegatecall into one of
 // them is how a Safe batches plain calls. A delegatecall anywhere else runs foreign code with the Safe's own storage.
 export const MULTISEND_CALL_ONLY = new Set(['0x40a2accbd92bca938b02010e17a5b8929b49130d', '0xa1dabef33b3b82c7814b6d82a79e50f4ac44102b', '0x9641d764fc13c8b624c04430c7356c1c7c8102e2', '0xa83c336b20401af773b6219ba5027174338d1836']);
+// Safe 1.5.0 MultiSendCallOnly: the only deployment that runs an entry with to = 0x0 against address(this) (the Safe
+// that delegatecalled it). Every other deployment sends such an entry to address(0).
+export const MULTISEND_150 = '0xa83c336b20401af773b6219ba5027174338d1836';
+// Multicall3 is deployed at this address on every chain. The same selectors on any other contract are only shaped like
+// Multicall3: they are labelled "aggregate3-shaped call on 0x…", never "Multicall3".
+export const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11';
 
 const lc = (s) => String(s ?? '').toLowerCase();
 const short = (a) => (a && a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a || '?');
 const ZERO = '0x' + '0'.repeat(40);
-const HEX = /^0x([0-9a-f]{2})*$/;
+// a plain character class (no repeated group, so no recursion on megabytes of calldata) plus an even-length check
+const isHex = (s) => /^0x[0-9a-f]*$/i.test(s) && s.length % 2 === 0;
 const big = (v) => { try { return BigInt(v ?? 0); } catch { return 0n; } };
 
 class Malformed extends Error {}
@@ -91,7 +99,7 @@ function multiSendEntries(payload, room) {
 }
 
 /** The direct inner calls of one wrapper call: { calls: [{ to, data, value, op }], more }. Throws Malformed. */
-function decode(layout, args, room, self) {
+function decode(layout, args, room, self) { // self: what to = 0x0 means in a multiSend entry (null: address(0))
   const r = reader(args);
   switch (layout) {
     case 'aggregate3': return tupleArray(r, 0, room, (x, at) => ({ to: x.addr(at), allowFailure: x.bool(at + 32), data: x.bytes(at, at + 64), value: 0n, op: 0 }));
@@ -108,25 +116,31 @@ function decode(layout, args, room, self) {
     }
     case 'multiSend': {
       const m = multiSendEntries(r.bytes(0, 0), room);
-      // Safe 1.5.0 MultiSendCallOnly runs an entry with to = 0x0 against the account itself
-      return { calls: m.calls.map((c) => (c.to === ZERO ? { ...c, to: self } : c)), more: m.more };
+      // Safe 1.5.0 MultiSendCallOnly runs an entry with to = 0x0 against address(this); other deployments call address(0)
+      return { calls: self ? m.calls.map((c) => (c.to === ZERO ? { ...c, to: self } : c)) : m.calls, more: m.more };
     }
     default: return bad('unknown layout');
   }
 }
 
-/** The wrapper name of a call's selector, or null. */
-export function wrapperName(data) {
-  const d = lc(data);
-  return WRAPPERS[d.slice(0, 10)]?.[0] ?? null;
+const MULTICALL3_LAYOUTS = new Set(['aggregate3', 'aggregate3Value', 'aggregate', 'tryAggregate']);
+/** The name of a wrapper on `to`: "Multicall3 aggregate3" on Multicall3's own address, "aggregate3-shaped call" elsewhere. */
+const nameOn = ([name, layout], to) => (MULTICALL3_LAYOUTS.has(layout) && lc(to) !== MULTICALL3 ? `${name.replace(/^Multicall3 /, '')}-shaped call` : name);
+
+/** The wrapper name of a call's selector (on `to`, when given: see nameOn), or null. */
+export function wrapperName(data, to = MULTICALL3) {
+  const spec = WRAPPERS[lc(data).slice(0, 10)];
+  return spec ? nameOn(spec, to) : null;
 }
 
 /**
  * The inner calls of a wrapper call, flattened in order (a nested wrapper first, then its own inner calls):
  * null when `tx` is not a wrapper, else { name, count, calls, problems }. Each call: { to, data, value, ref ('2' or
  * '2.1' for nested), depth (1 = directly inside), parent (the ref of the wrapper it sits in, '' for the top one),
- * delegate (a delegatecall from a Safe), self (a call from a Safe to the Safe itself), multisendCallOnly, wrapper
- * (its own wrapper name, when it is one), count (its direct inner calls, when it is one) }. `problems` lists why some
+ * delegate (a delegatecall from a Safe), self (a call from a Safe to the Safe itself), multisendCallOnly, runsAs (the
+ * Safe the call runs as, msg.sender = that Safe: set only then; an inner call of Multicall3 runs as Multicall3 and has
+ * none unless the Multicall3 code was reached by delegatecall from the Safe), wrapper (its own wrapper name, when it is
+ * one), count (its direct inner calls, when it is one) }. `problems` lists why some
  * inner calls could not be decoded (malformed calldata, nested deeper than MAX_DEPTH, more than MAX_INNER calls);
  * empty when every inner call was decoded. `budget.left` is shared by every wrapper of one request.
  */
@@ -137,35 +151,45 @@ export function innerCalls(tx = {}, budget = { left: MAX_INNER }) {
   if (!spec) return null;
   const problems = [];
   const calls = [];
-  const walk = (wto, wdata, [name, layout], depth, prefix, safe) => {
-    if (!HEX.test(wdata)) { problems.push(`${name} on ${short(wto)}: calldata that is not hex`); return null; }
+  // `self`: the address whose code context runs the wrapper (address(this)): the wrapper itself, or the Safe that
+  // delegatecalled it. The wrapper's inner calls are sent with msg.sender = self. `inherited`: the Safe whose context a
+  // delegatecalled wrapper runs in (null for a wrapper reached by a plain call).
+  const walk = (wto, wdata, spec, depth, prefix, self, inherited) => {
+    const [, layout] = spec;
+    const name = nameOn(spec, wto);
+    if (wdata.length > 2 + MAX_CALLDATA_BYTES * 2) { problems.push(`${name} on ${short(wto)}: calldata larger than ${MAX_CALLDATA_BYTES / 1e6} MB`); return null; }
+    if (!isHex(wdata)) { problems.push(`${name} on ${short(wto)}: calldata that is not hex`); return null; }
     if (depth > MAX_DEPTH) { problems.push(`${name} on ${short(wto)}: wrapped calls nested deeper than ${MAX_DEPTH} levels`); return null; }
+    // the Safe the inner calls run as: execTransaction's own context, or a wrapper delegatecalled from a Safe
+    const account = layout === 'safe' ? self : inherited;
     let got;
-    try { got = decode(layout, wdata.slice(10), budget.left, safe ?? wto); }
+    try { got = decode(layout, wdata.slice(10), budget.left, layout === 'multiSend' && wto === MULTISEND_150 ? self : null); }
     catch (e) { if (!(e instanceof Malformed)) throw e; problems.push(`${name} on ${short(wto)}: ${e.message}`); return null; }
     budget.left -= got.calls.length;
     if (got.more) problems.push(`${name} on ${short(wto)}: more than ${MAX_INNER} inner calls in this request, ${got.more} not checked`);
     got.calls.forEach((c, i) => {
       const ref = prefix ? `${prefix}.${i + 1}` : String(i + 1);
       const ctoLc = lc(c.to);
-      // the Safe the call runs as: execTransaction's own address; a multiSend delegatecalled from it keeps that Safe
-      const account = layout === 'safe' ? wto : safe;
       const entry = {
         to: ctoLc, data: lc(c.data), value: big(c.value), ref, depth, parent: prefix,
         ...(account && c.op === 1 && { delegate: true, multisendCallOnly: MULTISEND_CALL_ONLY.has(ctoLc) }),
         ...(account && c.op !== 1 && ctoLc === account && lc(c.data) !== '0x' && { self: true }),
+        // a plain call from the Safe's context runs as the Safe; a delegatecall runs the target's code in the Safe's
+        // storage (an approve there changes no token allowance), and a Multicall3 inner call runs as Multicall3
+        ...(account && c.op !== 1 && { runsAs: account }),
       };
       calls.push(entry);
       const inner = WRAPPERS[entry.data.slice(0, 10)];
       if (inner) {
-        entry.wrapper = inner[0];
-        // a multiSend reached by delegatecall from a Safe runs its entries as that Safe
-        const n = walk(entry.to, entry.data, inner, depth + 1, ref, inner[1] === 'multiSend' && entry.delegate ? account : null);
+        entry.wrapper = nameOn(inner, entry.to);
+        // a wrapper reached by delegatecall runs in the caller's context (a multiSend from a Safe runs its entries as
+        // that Safe); one reached by a plain call runs as itself
+        const n = walk(entry.to, entry.data, inner, depth + 1, ref, c.op === 1 ? self : entry.to, c.op === 1 ? account : null);
         entry.count = n ?? 0;
       }
     });
     return got.calls.length;
   };
-  const count = walk(to, data, spec, 1, '', null) ?? 0;
-  return { name: spec[0], count, calls, problems };
+  const count = walk(to, data, spec, 1, '', to, null) ?? 0;
+  return { name: nameOn(spec, to), count, calls, problems };
 }

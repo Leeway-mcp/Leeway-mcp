@@ -158,9 +158,14 @@
     for (const c of r.asset_changes || []) {
       rows.push(h('div', { class: `row ${c.direction}` }, h('i', null, c.direction === 'out' ? '−' : '+'), h('b', null, `${num(c.amount)} ${c.symbol}`), h('span', null, money(c.value_usd))));
     }
-    // revokes Guard decoded (approve(x, 0), Permit2 approve(…, 0), Permit2 lockdown): calm rows, never the red spender warning
+    // revokes the simulation confirmed for your account or your Safe (approve(x, 0), Permit2 approve(…, 0), Permit2
+    // lockdown): calm rows, never the red spender warning
     for (const x of r.revokes || []) {
-      rows.push(h('div', { class: 'row rev' }, h('i', null, '↺'), h('b', null, 'Revoke: sets allowance to 0'), h('span', null, `${x.symbol || 'token'}${x.via ? ` via ${x.via}` : ''} · spender `, h('code', null, short(x.spender)))));
+      rows.push(h('div', { class: 'row rev' }, h('i', null, '↺'), h('b', null, 'Revoke: sets allowance to 0'), h('span', null, `${x.symbol || 'token'}${x.via ? ` via ${x.via}` : ''}${x.account ? ` · account ${short(x.account)}` : ''} · spender `, h('code', null, short(x.spender)))));
+    }
+    // revoke-shaped calls the simulation did not confirm: a neutral row (the card is at least "Review carefully")
+    for (const x of r.revokes_unconfirmed || []) {
+      rows.push(h('div', { class: 'row unc' }, h('i', null, '?'), h('b', null, 'Revoke-shaped call · could not confirm your allowance changes'), h('span', null, `${x.symbol || 'token'} · spender `, h('code', null, short(x.spender)))));
     }
     for (const a of r.approvals || []) {
       // approve(x, 0): a revoke. An info row, never the red spender warning (the allowance goes away)
@@ -281,6 +286,7 @@
     .row.appr { border-color: rgba(255, 176, 32, .3); background: repeating-linear-gradient(-45deg, rgba(255, 176, 32, .04) 0 8px, transparent 8px 16px), #0c0c13; } .row.appr i { color: #ffb020; }
     .t-bad .row.appr { border-color: rgba(255, 69, 69, .4); background: repeating-linear-gradient(-45deg, rgba(255, 59, 59, .06) 0 8px, transparent 8px 16px), #0c0c13; } .t-bad .row.appr i, .t-bad .row.appr b { color: #ff8a8a; }
     .row.rev { border-left: 2px solid rgba(120, 160, 255, .6); } .row.rev i { color: #8fb0ff; }
+    .row.unc { border-left: 2px solid rgba(160, 160, 175, .6); } .row.unc i { color: #a0a0af; }
     .row.call b { font-size: 13px; } .row.call i { font-size: 12px; color: #8a8a99; }
     .row.inner { margin-left: 12px; } .row.inner.d2 { margin-left: 24px; } .row.inner.d3 { margin-left: 36px; } .row.inner i { font-size: 10.5px; }
     .row.c-good { border-left: 2px solid rgba(33, 211, 107, .7); } .row.c-warn { border-left: 2px solid rgba(255, 176, 32, .8); }

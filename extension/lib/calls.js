@@ -12,6 +12,8 @@ const ZERO = /^0x0{40}$/;
 const UNLIMITED = 2n ** 255n;
 const PERMIT2_UNLIMITED = 2n ** 159n; // Permit2 amounts are uint160: type(uint160).max is its "unlimited"
 const ERC721_ID = '0x80ac58cd';
+/** The canonical Permit2 contract (every chain). Permit2 calldata sent anywhere else is only Permit2-shaped. */
+export const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 
 /** Worst first: a look-alike or drainer beats a revert, which beats a review. */
 export const RANK = { SAFE_TO_SIGN: 0, REVIEW: 1, WILL_REVERT: 2, DO_NOT_SIGN: 3 };
@@ -111,8 +113,11 @@ export async function callFacts(ctx, chain, d) {
  * The rules for one call. Returns a short label for the batch list ("approve unlimited USDC to
  * 0x…"), the call's own verdict, a one-line note for that row, and the warnings Guard adds on top
  * of the simulation (NFT approvals; ERC-20 approvals are already judged by the simulation).
- * A revoke (approve(x, 0), Permit2 approve(token, x, 0, …), Permit2 lockdown) also returns
- * `revokes`: [{ token, symbol, spender, via }], shown as calm "Revoke: sets allowance to 0" rows.
+ * A revoke-shaped call (approve(x, 0), Permit2 approve(token, x, 0, …), Permit2 lockdown) also returns `revokes`:
+ * [{ token, symbol, spender, via?, unconfirmable? }]. These are candidates from calldata alone: background.js shows a
+ * calm "Revoke: sets allowance to 0" row only when the simulation confirms the allowance change for the account the
+ * call runs as. "via Permit2" is said only for the canonical Permit2 address; Permit2 calldata sent to any other
+ * contract is a "Permit2-shaped call" whose revokes can never be confirmed (unconfirmable).
  */
 export function assessCall(d, f = {}) {
   const warnings = [];
@@ -146,6 +151,12 @@ export function assessCall(d, f = {}) {
     label = `lower the ${f.symbol ?? short(d.to)} allowance of ${who} by ${amount(d.amount)}`;
   } else if (d.kind === 'approve' && d.delta === 'increase' && d.amount === 0n) {
     label = `leave the ${f.symbol ?? short(d.to)} allowance of ${who} unchanged (increase by 0)`;
+  } else if ((d.kind === 'permit2Approve' || d.kind === 'permit2Lockdown') && d.to !== PERMIT2) {
+    // Permit2's selectors on a contract that is not Permit2: whatever it does, it is not a Permit2 allowance change
+    label = `Permit2-shaped call on ${short(d.to)} (not the Permit2 contract)`;
+    verdict = 'REVIEW'; note = 'not the Permit2 contract';
+    const pairs = d.kind === 'permit2Lockdown' ? d.pairs : d.amount === 0n ? [{ token: d.token, spender: d.target }] : [];
+    if (pairs.length) revokes = pairs.map((p, i) => ({ token: p.token, symbol: (d.kind === 'permit2Lockdown' ? f.symbols?.[i] : f.symbol) ?? null, spender: p.spender, unconfirmable: true }));
   } else if (d.kind === 'approve' || d.kind === 'permit2Approve') {
     const sym = f.symbol ?? short(d.kind === 'permit2Approve' ? d.token : d.to);
     const via = d.kind === 'permit2Approve' ? 'Permit2' : null;

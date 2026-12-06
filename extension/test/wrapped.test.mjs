@@ -8,7 +8,7 @@
 //      anything that cannot be decoded within the bounds is never "Looks safe", the popup history names the wrapper
 // Usage: node test/wrapped.test.mjs
 import fs from 'node:fs';
-import { innerCalls, wrapperName, WRAPPERS, MULTISEND_CALL_ONLY, MAX_DEPTH, MAX_INNER } from '../lib/wrappers.js';
+import { innerCalls, wrapperName, WRAPPERS, MULTISEND_CALL_ONLY, MULTISEND_150, MULTICALL3, MAX_DEPTH, MAX_INNER } from '../lib/wrappers.js';
 import { decodeCall, assessCall } from '../lib/calls.js';
 import { SANCTIONS } from '../lib/sanctions-list.js';
 
@@ -103,8 +103,11 @@ check('aggregate, tryAggregate, aggregate3Value decode the same calls (aggregate
 })());
 u = innerCalls({ to: SAFE, data: execTransaction({ to: USDC, data: approve(ROUTER, MAX) }) });
 check('Safe execTransaction: one inner call (an unlimited approve), a plain call, not a delegatecall', u?.name === 'Safe execTransaction' && u.count === 1 && u.calls[0].to === USDC && u.calls[0].data === approve(ROUTER, MAX) && !u.calls[0].delegate && u.problems.length === 0);
-u = innerCalls({ to: SAFE, data: execTransaction({ to: MSCO, op: 1, data: multiSend([{ to: USDC, data: transfer(CLEAN) }, { to: ZERO, data: '0x0d582f13' + pad(CLEAN) + num(1) }]) }) });
-check('Safe execTransaction → delegatecall into MultiSendCallOnly → its entries (refs 1.1, 1.2); a 0x0 entry is the Safe itself', u.calls.length === 3 && u.calls[0].delegate && u.calls[0].multisendCallOnly && u.calls[0].wrapper === 'Safe multiSend' && u.calls[0].count === 2 && u.calls[1].ref === '1.1' && u.calls[1].to === USDC && u.calls[2].to === SAFE && u.calls[2].self === true && u.problems.length === 0, JSON.stringify(u.calls.map((c) => [c.ref, c.to.slice(0, 6), c.self, c.delegate])));
+u = innerCalls({ to: SAFE, data: execTransaction({ to: MULTISEND_150, op: 1, data: multiSend([{ to: USDC, data: transfer(CLEAN) }, { to: ZERO, data: '0x0d582f13' + pad(CLEAN) + num(1) }]) }) });
+check('Safe execTransaction → delegatecall into MultiSendCallOnly 1.5.0 → its entries (refs 1.1, 1.2); a 0x0 entry is the Safe itself', u.calls.length === 3 && u.calls[0].delegate && u.calls[0].multisendCallOnly && u.calls[0].wrapper === 'Safe multiSend' && u.calls[0].count === 2 && u.calls[1].ref === '1.1' && u.calls[1].to === USDC && u.calls[2].to === SAFE && u.calls[2].self === true && u.problems.length === 0, JSON.stringify(u.calls.map((c) => [c.ref, c.to.slice(0, 6), c.self, c.delegate])));
+// I2: only the 1.5.0 deployment maps to = 0x0 to the Safe; 1.3.0 / 1.4.1 send that entry to address(0)
+u = innerCalls({ to: SAFE, data: execTransaction({ to: MSCO, op: 1, data: multiSend([{ to: ZERO, data: '0x0d582f13' + pad(CLEAN) + num(1) }]) }) });
+check('I2: a 0x0 multiSend entry through MultiSendCallOnly 1.3.0 is address(0), not the Safe (no self flag)', MSCO !== MULTISEND_150 && u.calls[1].to === ZERO && !u.calls[1].self && u.calls[1].runsAs === SAFE, `${u.calls[1].to} self=${u.calls[1].self}`);
 u = innerCalls({ to: SAFE, data: execTransaction({ to: CLEAN, op: 1, data: transfer(EOA) }) });
 check('Safe execTransaction delegatecall to another contract is flagged (delegate, not MultiSendCallOnly)', u.calls[0].delegate === true && u.calls[0].multisendCallOnly === false);
 const nested = aggregate3([{ to: USDC, data: transfer(CLEAN) }, { to: MC3, data: aggregate3([{ to: USDC, data: transfer(LISTED) }]) }]);
@@ -184,6 +187,9 @@ check('decreaseAllowance(plain wallet, 1 USDC) → "lower the USDC allowance of 
 
 /* ---------- 3. background.js with a mocked RPC ---------- */
 const T_APPROVAL = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
+const T_PERMIT2_APPROVAL = '0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b';
+// per-test hook: `logsFor(call)` replaces the mock's logs for a call
+let logsFor = null;
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const ok = (result) => json({ jsonrpc: '2.0', id: 1, result });
 let rpcDown = false;
@@ -196,7 +202,9 @@ globalThis.fetch = async (url, init = {}) => {
     // every call succeeds; an ERC-20 approve emits its Approval event (amount included), so a revoke shows amount 0
     return ok(params[0].blockStateCalls.map((b, i) => ({ number: '0x' + (16 + i).toString(16), calls: b.calls.map((c) => {
       const d = String(c.input || c.data || '0x');
-      const logs = d.startsWith('0x095ea7b3') ? [{ address: c.to, topics: [T_APPROVAL, '0x' + pad(c.from || FROM), '0x' + d.slice(10, 74)], data: '0x' + d.slice(74, 138), logIndex: '0x0' }] : [];
+      // a Permit2 approve emits Permit2's Approval(owner, token, spender, amount, expiration) from whatever was called
+      const logs = logsFor ? logsFor(c) : d.startsWith('0x095ea7b3') ? [{ address: c.to, topics: [T_APPROVAL, '0x' + pad(c.from || FROM), '0x' + d.slice(10, 74)], data: '0x' + d.slice(74, 138), logIndex: '0x0' }]
+        : d.startsWith('0x87517c45') ? [{ address: c.to, topics: [T_PERMIT2_APPROVAL, '0x' + pad(c.from || FROM), '0x' + d.slice(10, 74), '0x' + d.slice(74, 138)], data: '0x' + d.slice(138, 202) + d.slice(202, 266), logIndex: '0x0' }] : [];
       return { status: '0x1', gasUsed: '0x5208', logs, returnData: '0x' + '0'.repeat(64) };
     }) })));
   }
@@ -265,9 +273,68 @@ check('malformed calldata that still names a sanctioned address → Do not sign 
 r = await send({ type: 'analyze', payload: { kind: 'batch', chainId: '0x2105', origin: 'https://dapp.example', from: FROM, calls: [{ to: USDC, data: transfer(CLEAN) }, { to: SAFE, data: execTransaction({ to: USDC, data: approve(EOA, MAX) }) }] } });
 check('wallet_sendCalls: a Safe call in a batch shows its inner call 2.1, which drives the batch to Do not sign', r.verdict === 'DO_NOT_SIGN' && r.calls?.length === 3 && r.calls[2].ref === '2.1' && r.calls[2].inner && r.calls[2].verdict === 'DO_NOT_SIGN' && r.method === 'wallet_sendCalls · 2 calls', `${r.verdict} · ${r.method} · ${JSON.stringify(r.calls?.map((c) => [c.ref, c.verdict]))}`);
 
+/* ---------- 3b. revokes are confirmed by the simulation, for the account the call runs as (red team W, M1) ---------- */
+{
+  const FAKE = '0x' + 'ee'.repeat(20);
+  const approvalLog = (owner, spender, token = USDC) => ({ address: token, topics: [T_APPROVAL, '0x' + pad(owner), '0x' + pad(spender)], data: '0x' + num(0), logIndex: '0x0' });
+  const calmFor = (res, spender) => (res.revokes || []).some((x) => x.spender === spender);
+  const neutralFor = (res, spender) => (res.revokes_unconfirmed || []).some((x) => x.spender === spender);
+  const input = (c) => String(c.input || c.data || '0x');
+  // the real thing: an approve inside Multicall3 runs as Multicall3, so its Approval owner is Multicall3
+  logsFor = (c) => (input(c).startsWith('0x82ad56cb') ? [approvalLog(MC3, ROUTER)] : []);
+  r = await tx(MC3, aggregate3([{ to: USDC, data: approve(ROUTER, 0) }]));
+  check('M1: Multicall3 aggregate3 [USDC.approve(spender, 0)] → not Looks safe, no calm revoke row, a neutral "could not confirm" row; inner call 1 is a "revoke-shaped call"', r.verdict === 'REVIEW' && !calmFor(r, ROUTER) && neutralFor(r, ROUTER) && r.calls?.[0]?.label === 'revoke-shaped call on 0x8335…2913' && r.calls[0].note === 'could not confirm your allowance changes' && r.calls[0].verdict === 'REVIEW', `${r.verdict} · ${JSON.stringify(r.revokes)} · ${JSON.stringify(r.calls?.map((c) => [c.label, c.note]))}`);
+  // even a log that names the sender: inner calls of Multicall3 never produce a calm revoke row
+  logsFor = (c) => (input(c).startsWith('0x82ad56cb') ? [approvalLog(FROM, ROUTER)] : []);
+  r = await tx(MC3, aggregate3([{ to: USDC, data: approve(ROUTER, 0) }]));
+  check('M1: revokes are never taken from Multicall3 inner calls (they run as Multicall3), whatever the logs say', r.verdict === 'REVIEW' && !calmFor(r, ROUTER) && neutralFor(r, ROUTER) && !(r.approvals || []).some((a) => a.spender === ROUTER), r.verdict);
+  // a top-level approve(x, 0) whose simulation shows no allowance change for the sender
+  logsFor = () => [];
+  r = await tx(USDC, approve(ROUTER, 0));
+  check('M1: approve(spender, 0) the simulation does not confirm (no Approval(you, spender, 0)) → Review carefully, neutral row only', r.verdict === 'REVIEW' && !calmFor(r, ROUTER) && neutralFor(r, ROUTER) && /could not confirm your allowance changes/.test(r.summary || ''), `${r.verdict} · ${r.summary}`);
+  logsFor = () => [approvalLog(CLEAN, ROUTER)];
+  r = await tx(USDC, approve(ROUTER, 0));
+  check('M1: an Approval(…, 0) for some other owner does not confirm your revoke', r.verdict === 'REVIEW' && !calmFor(r, ROUTER), r.verdict);
+  // Safe execTransaction: the inner approve runs as the Safe; confirmed by an Approval with the Safe as owner
+  logsFor = (c) => (input(c).startsWith('0x6a761202') ? [approvalLog(SAFE, ROUTER)] : []);
+  r = await tx(SAFE, execTransaction({ to: USDC, data: approve(ROUTER, 0) }));
+  check('M1: Safe execTransaction [approve(spender, 0)] confirmed for the Safe → Looks safe, a calm revoke row naming the Safe', r.verdict === 'SAFE_TO_SIGN' && calmFor(r, ROUTER) && r.revokes[0].account === SAFE && !neutralFor(r, ROUTER), `${r.verdict} · ${JSON.stringify(r.revokes)} · ${JSON.stringify(r.warnings)}`);
+  logsFor = () => [];
+  r = await tx(SAFE, execTransaction({ to: USDC, data: approve(ROUTER, 0) }));
+  check('M1: … and unconfirmed for the Safe → Review carefully', r.verdict === 'REVIEW' && neutralFor(r, ROUTER) && !calmFor(r, ROUTER), r.verdict);
+  logsFor = null;
+  // a delegatecall into USDC.approve runs USDC's code in the Safe's storage: never a revoke
+  r = await tx(SAFE, execTransaction({ to: USDC, op: 1, data: approve(ROUTER, 0) }));
+  check('M1: a Safe delegatecall to approve(spender, 0) is not a revoke', r.verdict === 'REVIEW' && !calmFor(r, ROUTER), r.verdict);
+  // Permit2: canonical address only
+  r = await tx(FAKE, p2(ROUTER, 0).data);
+  check('M1: Permit2 approve(…, 0) sent to a contract that is not Permit2 (which emits a Permit2-style event) → Review carefully, "Permit2-shaped call", never "via Permit2"', r.verdict === 'REVIEW' && !calmFor(r, ROUTER) && neutralFor(r, ROUTER) && !(r.revokes_unconfirmed || []).some((x) => x.via) && !JSON.stringify(r).includes('via Permit2'), `${r.verdict} · ${JSON.stringify(r.revokes_unconfirmed)}`);
+  r = await tx(PERMIT2, p2(ROUTER, 0).data);
+  check('M1: the same call to the canonical Permit2, confirmed by its event → Looks safe, a calm revoke row via Permit2', r.verdict === 'SAFE_TO_SIGN' && r.revokes?.[0]?.via === 'Permit2' && calmFor(r, ROUTER), r.verdict);
+  // wrappers on addresses that are not Multicall3 are only shaped like it
+  r = await tx(FAKE, aggregate3([{ to: USDC, data: transfer(CLEAN) }]));
+  check('M1: aggregate3 calldata to a contract that is not Multicall3 → method "aggregate3-shaped call · 1 inner call", never "Multicall3"', r.method === 'aggregate3-shaped call · 1 inner call' && !/Multicall3/.test(JSON.stringify(r)), `${r.method} · ${r.summary}`);
+  check('M1: wrapperName names the wrapper by its address', wrapperName(aggregate3([]), MC3) === 'Multicall3 aggregate3' && wrapperName(aggregate3([]), FAKE) === 'aggregate3-shaped call' && innerCalls({ to: FAKE, data: aggregate3([{ to: FAKE, data: aggregate([]) }]) }).calls[0].wrapper === 'aggregate-shaped call');
+  // I3: counterparties of Multicall3 inner calls (they run as Multicall3) are not remembered; the Safe's are
+  r = await tx(MC3, aggregate3([{ to: USDC, data: transfer(CLEAN) }]));
+  check('I3: a recipient inside Multicall3 is not offered as a counterparty to remember', !(r.counterparties || []).includes(CLEAN), JSON.stringify(r.counterparties));
+  r = await tx(SAFE, execTransaction({ to: USDC, data: transfer(CLEAN) }));
+  check('I3: a recipient of a call the Safe makes is', (r.counterparties || []).includes(CLEAN), JSON.stringify(r.counterparties));
+  // I1: huge calldata is reported, never a RangeError
+  const huge = aggregate3([{ to: USDC, data: '0x' + 'ab'.repeat(5_000_000) }]);
+  let threw = null, w = null;
+  try { w = innerCalls({ to: MC3, data: huge }); } catch (e) { threw = e; }
+  check('I1: a 5 MB aggregate3 does not throw; it is a decoding problem', !threw && w.problems.length === 1 && /larger than/.test(w.problems[0]), threw ? `${threw.constructor.name}: ${threw.message}` : w?.problems?.[0]);
+  r = await tx(MC3, huge);
+  check('I1: … and the card says Review carefully, not Could not check', r.verdict === 'REVIEW', `${r.verdict} ${r.error ?? ''}`);
+  w = innerCalls({ to: MC3, data: aggregate3([{ to: USDC, data: transfer(CLEAN) }]) + 'a' });
+  check('I1: odd-length calldata is "not hex"', /calldata that is not hex/.test(w.problems[0] || ''), w.problems[0]);
+}
+
 /* ---------- 4. the overlay renders them ---------- */
 {
   const content = fs.readFileSync(new URL('../content.js', import.meta.url), 'utf8');
+  check('content.js: unconfirmed revokes render as a neutral row "Revoke-shaped call · could not confirm your allowance changes"', /for \(const x of r\.revokes_unconfirmed \|\| \[\]\)[\s\S]{0,200}'Revoke-shaped call · could not confirm your allowance changes'/.test(content));
   check('content.js: inner rows "Inner call <ref>: <label>", batch rows "Call i of N", revoke rows "Revoke: sets allowance to 0" from r.revokes', content.includes('`Inner call ${c.ref}: ${c.label}`') && content.includes('`Call ${c.index} of ${tops}: ${c.label}`') && /for \(const x of r\.revokes \|\| \[\]\)[\s\S]{0,200}'Revoke: sets allowance to 0'/.test(content));
 }
 
