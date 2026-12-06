@@ -1,0 +1,135 @@
+/* =========================================================
+   Leeway · developer pages: developers.html ("Build with Leeway")
+   and compare.html ("Agent payments, side by side").
+   All selectors are prefixed dv- or scoped to .dv-body.
+   Same system as token.css (tu-) and metrics.css (mx-).
+   ========================================================= */
+.dv-body { --dv-ok: #7ff0b0; --dv-warn: #ff8a6b; --dv-info: #7ee2ff; }
+.dv-body [id] { scroll-margin-top: 92px; }
+.dv-skip { position: fixed; left: 12px; top: -60px; z-index: 200; padding: 10px 14px; background: var(--gold); color: #1a1205; font-weight: 600; font-size: 13px; border-radius: 2px; transition: top 0.2s; }
+.dv-skip:focus { top: 12px; }
+.dv-gold { background: var(--gold); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.dv-body a:focus-visible, .dv-body button:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 3px; border-radius: 2px; }
+.dv-body main a:not(.btn):not(.link-arrow):not(.dv-plain) { color: var(--gold-1); border-bottom: 1px solid rgba(231, 185, 79, 0.4); }
+.dv-body main a:not(.btn):not(.link-arrow):not(.dv-plain):hover { border-color: var(--gold-1); }
+.dv-body code { font-family: var(--f-mono); font-size: 0.88em; color: #e9e2c8; overflow-wrap: anywhere; }
+
+/* same nav as the other content pages: tighten the gaps so the bar still fits */
+@media (max-width: 1500px) { .dv-body .nav__links { gap: 22px; } }
+@media (max-width: 1280px) { .dv-body .nav__links { gap: 16px; } }
+@media (max-width: 1100px) { .dv-body .nav__links { gap: 12px; } }
+@media (max-width: 1000px) { .dv-body .nav__links { gap: 10px; font-size: 12.5px; } }
+
+/* ---------- hero ---------- */
+.dv-hero { position: relative; padding-top: 76px; }
+.dv-hero__frame { position: relative; margin: 0 6px; border: 1px solid var(--line); border-top: 0; overflow: hidden; background: radial-gradient(120% 90% at 100% 0%, #1d1a2c 0%, transparent 55%), radial-gradient(90% 80% at 0% 0%, #2a1a12 0%, transparent 55%), #050508; }
+.dv-hero__inner { position: relative; z-index: 2; padding-top: 88px; padding-bottom: 72px; }
+.dv-hero__title { font-family: var(--f-head); font-weight: 500; font-size: clamp(36px, 5vw, 64px); line-height: 1.04; letter-spacing: -0.035em; margin: 0 0 22px; }
+.dv-hero__lead { color: #c9c9d3; font-size: 16px; max-width: 720px; margin: 0 0 24px; }
+.dv-hero__actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.dv-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 22px 0 0; font-family: var(--f-mono); font-size: 11.5px; color: var(--muted); }
+.dv-meta b { color: #d6d6de; font-weight: 500; }
+
+/* ---------- jump list ---------- */
+.dv-toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.dv-toc a { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--line-2); font-family: var(--f-mono); font-size: 11px; letter-spacing: 0.04em; color: #d6d6de; background: rgba(10, 10, 15, 0.5); transition: border-color 0.2s, color 0.2s; }
+.dv-body main .dv-toc a { border-bottom: 1px solid var(--line-2); color: #d6d6de; }
+.dv-body main .dv-toc a:hover { border-color: var(--gold-2); color: var(--gold-1); }
+
+/* ---------- sections ---------- */
+.dv-sec { padding-top: 72px; padding-bottom: 24px; }
+.dv-sec:last-of-type { padding-bottom: 96px; }
+.dv-h2 { font-family: var(--f-head); font-weight: 500; font-size: clamp(26px, 3vw, 36px); letter-spacing: -0.02em; line-height: 1.15; margin: 6px 0 10px; }
+.dv-sub { color: var(--muted); font-size: 15px; max-width: 760px; margin: 0 0 26px; }
+.dv-note { margin: 16px 0 0; padding: 14px 18px; border-left: 2px solid var(--gold-2); background: rgba(231, 185, 79, 0.05); color: #d6d6de; font-size: 14px; line-height: 1.65; max-width: 900px; }
+.dv-note--warn { border-left-color: var(--dv-warn); background: rgba(255, 138, 107, 0.06); }
+
+/* ---------- comparison tables (cards on phones) ---------- */
+.dv-twrap { border: 1px solid var(--line); background: var(--card); overflow-x: auto; }
+.dv-t { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.55; }
+.dv-t caption { text-align: left; padding: 14px 16px; font-family: var(--f-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); border-bottom: 1px solid var(--line); }
+.dv-t th, .dv-t td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; }
+.dv-t thead th { position: sticky; top: 0; background: #0f0f18; font-family: var(--f-mono); font-weight: 500; font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--gold-1); white-space: nowrap; }
+.dv-t tbody th { font-family: var(--f-head); font-weight: 600; font-size: 14px; color: #fff; min-width: 150px; }
+.dv-t tbody th small { display: block; margin-top: 4px; font-family: var(--f-mono); font-weight: 400; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); }
+.dv-t td { color: #c9c9d3; min-width: 140px; }
+.dv-t tbody tr:last-child th, .dv-t tbody tr:last-child td { border-bottom: 0; }
+.dv-t tbody tr.dv-us { background: rgba(231, 185, 79, 0.045); }
+.dv-t tbody tr.dv-us th { color: var(--gold-1); }
+.dv-t td.dv-src { min-width: 104px; width: 112px; font-family: var(--f-mono); font-size: 11px; }
+.dv-t td.dv-src a { display: inline-block; margin: 0 6px 4px 0; }
+.dv-t td.dv-src time { display: block; white-space: nowrap; color: var(--dim); font-size: 10px; letter-spacing: 0.04em; }
+.dv-t--wide { min-width: 1120px; }
+.dv-t--mid { min-width: 900px; }
+
+@media (max-width: 860px) {
+  .dv-twrap { border: 0; background: none; overflow: visible; }
+  .dv-t, .dv-t--wide, .dv-t--mid { min-width: 0; }
+  .dv-t thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .dv-t caption { display: block; padding: 0 0 12px; border: 0; }
+  .dv-t, .dv-t tbody, .dv-t tr, .dv-t th, .dv-t td { display: block; width: 100%; }
+  .dv-t tr { margin: 0 0 14px; border: 1px solid var(--line); background: var(--card); }
+  .dv-t tbody tr.dv-us { background: #110f0c; border-color: rgba(231, 185, 79, 0.35); }
+  .dv-t tbody th { padding: 14px 16px 12px; border-bottom: 1px solid var(--line); font-size: 16px; }
+  .dv-t td { padding: 10px 16px; min-width: 0; }
+  .dv-t td::before { content: attr(data-label); display: block; margin: 0 0 3px; font-family: var(--f-mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold-2); }
+  .dv-t tbody tr:last-child th { border-bottom: 1px solid var(--line); }
+  .dv-t tbody tr td:last-child { border-bottom: 0; }
+}
+
+/* ---------- cards ---------- */
+.dv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; padding: 1px; background: var(--line); }
+.dv-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dv-card { background: var(--card); padding: 26px 26px 22px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.dv-card__top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.dv-card h3 { margin: 0; font-family: var(--f-head); font-weight: 500; font-size: 20px; letter-spacing: -0.01em; color: #fff; }
+.dv-card p { margin: 0; font-size: 14px; line-height: 1.65; color: var(--muted); }
+.dv-card ul { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.6; color: var(--muted); }
+.dv-card ul li + li { margin-top: 4px; }
+.dv-card .code-card { margin: 4px 0 0; box-shadow: none; }
+.dv-card .code-card pre { padding: 16px 18px 18px; font-size: 12px; line-height: 1.7; }
+.dv-card__links { margin-top: auto; padding-top: 6px; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; }
+.st--preview { color: var(--dv-info); border-color: rgba(126, 226, 255, 0.5); background: rgba(126, 226, 255, 0.08); }
+.code-card pre .c { color: #7e7e8d; }
+
+/* ---------- install row ---------- */
+.dv-install { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 1px; padding: 1px; background: var(--line); }
+.dv-install > div { background: var(--card); padding: 26px; min-width: 0; }
+.dv-cmd { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; padding: 12px 14px; border: 1px solid var(--line-2); background: #08080d; font-family: var(--f-mono); font-size: 13px; color: #ececf1; }
+.dv-cmd code { flex: 1; min-width: 0; color: inherit; font-size: 12.5px; }
+.dv-cmd .copy { flex: none; }
+.dv-oneclick { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 0; }
+.dv-oneclick a.btn { height: 40px; }
+
+/* ---------- vocabulary / adds lists ---------- */
+.dv-adds { list-style: none; margin: 0; padding: 1px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--line); }
+.dv-adds li { background: var(--card); padding: 20px 22px; min-width: 0; font-size: 14px; line-height: 1.65; color: #c9c9d3; }
+.dv-adds b { display: block; margin: 0 0 4px; font-family: var(--f-head); font-weight: 600; font-size: 15.5px; color: #fff; }
+
+/* ---------- sources ---------- */
+.dv-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 36px; }
+.dv-sources h3 { margin: 0 0 8px; font-family: var(--f-mono); font-weight: 500; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--gold-2); }
+.dv-sources ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.dv-sources li { font-size: 13px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }
+.dv-sources li b { font-family: var(--f-mono); font-weight: 500; color: #d6d6de; margin-right: 6px; }
+.dv-sources li:target { outline: 1px solid var(--gold-2); outline-offset: 4px; }
+
+@media (max-width: 1000px) {
+  .dv-grid--3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .dv-hero__inner { padding-top: 56px; padding-bottom: 52px; }
+  .dv-grid, .dv-grid--3, .dv-install, .dv-adds, .dv-sources { grid-template-columns: minmax(0, 1fr); }
+  .dv-card, .dv-install > div { padding: 22px 18px 20px; }
+  .dv-sec { padding-top: 56px; }
+}
+
+/* ---------- developers page bits ---------- */
+.dv-h3 { margin: 18px 0 8px; font-family: var(--f-head); font-weight: 500; font-size: 17px; letter-spacing: -0.005em; color: #fff; display: flex; align-items: center; gap: 10px; }
+.dv-install > div > .dv-h3:first-child { margin-top: 0; }
+.dv-small { margin: 10px 0 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.dv-p { margin: 0 0 14px; font-size: 14.5px; line-height: 1.7; color: #c9c9d3; }
+.dv-guard { margin: 0 0 18px; }
+.dv-guard pre, .dv-install .code-card pre { padding: 16px 18px 18px; font-size: 12.5px; line-height: 1.7; }
+.dv-hero .dv-toc { margin-top: 30px; }
+@media (max-width: 860px) { .dv-t td.dv-src { width: 100%; min-width: 0; } }

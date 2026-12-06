@@ -887,6 +887,9 @@ body:not(.docs-body) .nav__inner { max-width: 1320px; }
 .no-webgl #globe { display: none; }
 .no-webgl .hero__visual::after { content: ""; position: absolute; left: 50%; top: 50%; width: 380px; height: 380px; margin: -190px 0 0 -190px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #1a2250, #05060f 60%); box-shadow: 0 0 80px rgba(91, 124, 255, 0.5), inset 0 0 40px rgba(159, 180, 255, 0.6); }
 
+/* the Developers link joins the desktop nav only where the bar has room for it (it is always in the mobile menu and the footer) */
+@media (max-width: 1680px) { .nav__links .nav-dev { display: none; } }
+
 /* ---------- reveal ---------- */
 .reveal { opacity: 0; transform: translateY(28px); filter: blur(6px); transition: opacity 1s var(--ease), transform 1s var(--ease), filter 1s var(--ease); transition-delay: var(--d, 0s); }
 .reveal.is-in { opacity: 1; transform: none; filter: none; }

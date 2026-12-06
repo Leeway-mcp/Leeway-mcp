@@ -1,0 +1,30 @@
+# Leeway
+
+> Leeway is open-source (MIT) guardrails for AI agents that touch money: an MCP server and a JSON-RPC firewall. Every spend is simulated first, checked by limits enforced in code, and sent to a human (Telegram, other owner channels or the CLI) when it matters. The model never sees a private key. Install: `npx -y leeway-mcp`.
+
+Facts on these pages come from the repository (README, docs/, CHANGELOG). Preview features are labelled preview and are off by default.
+
+## Developers
+
+- [Build with Leeway](https://leeway.icu/developers.html): install (npx, one-click, Claude Code plugin), framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain.js, Coinbase AgentKit), the Firewall, policy as code, ledger export, Leeway Verified, the team version, Docker, previews
+- [Agent payments, side by side](https://leeway.icu/compare.html): Leeway budget sessions and intent mandates next to x402 exact/upto, MPP charge/session, Coinbase Spend Permissions, AP2 mandates, Visa Trusted Agent Protocol and Mastercard Agent Pay; every row sourced
+- [Documentation](https://leeway.icu/docs.html): quick start, tool reference, configuration, policy engine, x402, security model
+- [Verify a Leeway Verified document](https://leeway.icu/verify.html): browser verifier for statements and attestations
+
+## Source and guides
+
+- [GitHub repository](https://github.com/Leeway-mcp/Leeway-mcp)
+- [README](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/README.md)
+- [Framework adapters](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md)
+- [Leeway Firewall](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/FIREWALL.md)
+- [Policy as code](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md)
+- [Threat model](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/THREAT_MODEL.md)
+- [Changelog](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md)
+- [npm package](https://www.npmjs.com/package/leeway-mcp)
+
+## Optional
+
+- [Leeway Guard browser extension](https://leeway.icu/index.html#guard)
+- [Public metrics](https://leeway.icu/metrics.html)
+- [Break Leeway bug bounty](https://leeway.icu/break-leeway.html)
+- [Privacy policy](https://leeway.icu/privacy.html)
