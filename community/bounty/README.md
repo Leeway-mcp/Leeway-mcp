@@ -10,13 +10,14 @@ community/bounty/
   program.json     owner draft: start, end, points per severity, quality bonus, prizes first / second / third
   lib.mjs          program, scoring, redacted scoreboard, top-3 manifest, checks shared with rewards/pay.mjs, status, site file
   round.mjs        owner CLI: status | program build | score add|disqualify|list|board|sign|publish | build | sign | verify | publish
+  launch.mjs       the owner launch in one command (npm run round1:launch): checks, program build, sign, publish
   rounds/          committed, owner-signed: round-1-program.json, round-1-scoreboard.json, round-1.json (+ .sig each); none yet
   data/            gitignored: findings, wallets, and every unsigned build output
   test/round.test.mjs
 site/break-leeway/round-1.json   what the page shows, written by publish from verified signed files only
 ```
 
-Tests: `cd community && npm install && npm run test:bounty-round` (offline). The commands, in order, are in section 7 of the design document.
+Tests: `cd community && npm install && npm run test:bounty-round` (offline). The commands, in order, are in section 7 of the design document; the owner launch kit for Windows is [docs/ops/ROUND1-LAUNCH.md](../../docs/ops/ROUND1-LAUNCH.md). `publish` also writes the signed prizes, the window and the pinned key into the page slots of `site/break-leeway.html`.
 
 What is public: the signed program, the signed scoreboard (rank, handle, points, counts per severity, fixed / pending counts, GHSA ids of fixed findings) and the signed payout manifest. What never leaves `data/`: finding titles, components, details, private references, report times, wallets before the manifest is signed.
 

@@ -247,6 +247,15 @@ check('V-M5: no winners manifest without the current disqualified list, and none
     && throws(() => ownerKeyFileProblem(path.join(tmp, 'config.json'), pub), /not an owner key file/)
     && throws(() => ownerKeyFileProblem(keyFile, publicKeyB64(crypto.generateKeyPairSync('ed25519').publicKey)), /pins .*use the matching key file/)
     && (() => { try { ownerKeyFileProblem(keyFile, pub); return true; } catch { return false; } })());
+  const { launchProblem } = await import('../launch.mjs');
+  const dated = { ...draft(), start: '2027-02-01T00:00:00Z', end: '2027-02-15T00:00:00Z', signable: true, announced: true };
+  const before = Date.parse('2027-01-20T00:00:00Z');
+  check('launch.mjs stops before any prompt, in one sentence: no key file, key not pinned (prints the public key to send), another key, no dates, a start in the past', /no owner key file/.test(launchProblem({ cfg, contest: dated, keyFile: path.join(tmp, 'nope.json'), now: before }))
+    && (() => { const m = launchProblem({ cfg: { ...cfg, ownerPublicKey: null }, contest: dated, keyFile, now: before }); return /not pinned/.test(m) && m.includes(pub); })()
+    && /use the matching key file/.test(launchProblem({ cfg: { ...cfg, ownerPublicKey: publicKeyB64(crypto.generateKeyPairSync('ed25519').publicKey) }, contest: dated, keyFile, now: before }))
+    && /no dates yet/.test(launchProblem({ cfg, contest: { ...dated, start: null, end: null, announced: false }, keyFile, now: before }))
+    && /not in the future/.test(launchProblem({ cfg, contest: dated, keyFile, now: Date.parse('2027-02-02T00:00:00Z') }))
+    && launchProblem({ cfg, contest: dated, keyFile, now: before }) === null);
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
