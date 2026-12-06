@@ -87,11 +87,13 @@ Counts per severity do tell readers that, say, a Critical exists and is pending.
 
 ## 7. Owner runbook
 
+The owner's step-by-step kit for Windows (PowerShell, no local install, what each command prints, what to send back) is [docs/ops/ROUND1-LAUNCH.md](../ops/ROUND1-LAUNCH.md). `npm run round1:launch` (`bounty/launch.mjs`) runs the three launch commands below after checking the key file, the pin and the dates before any prompt.
+
 ```bash
 cd community
 # before launch (one commit): config.json ownerPublicKey; program.json start, end (the prizes are already in the draft)
 node bounty/round.mjs program build && node bounty/round.mjs sign bounty/data/round-1-program.json --owner-key-file ~/.leeway-mcp/owner-key.json
-node bounty/round.mjs publish                      # the page shows the window and the prizes; put the same values in the HTML slots
+node bounty/round.mjs publish                      # site/break-leeway/round-1.json, and the page slots (prizes, window, pinned key) from the signed program
 #   (optional: sign with start/end null first to show the prizes; then set the dates, build and sign again: replaced once)
 # during the round, after each triage decision
 node bounty/round.mjs score add f-001 --advisory GHSA-xxxx-xxxx-xxxx --handle @name --severity high --reported-at 2027-01-01T00:00:00Z --status valid --final [--quality-bonus]
@@ -115,7 +117,7 @@ The date in the example is the shape of the argument, not a decision.
 
 ## 8. What CI enforces
 
-`server/scripts/break-leeway-history.mjs` (run by `check-site-claims.mjs --base <rev>`; CI passes the pull request's target branch or the previous head of a push, with full history) compares `rounds/` with the base revision: a program goes absent → present or undated → dated with nothing else changed, and a dated program never changes; a scoreboard starts at seq 1 and then moves exactly one seq forward from the base manifest (no replay, no skip), and after a final only a superseding final with a reason follows, never once a winners manifest exists; a winners manifest is frozen except a reissue naming the base manifest while no transfer is confirmed (at the base or now); nothing is deleted.
+`server/scripts/break-leeway-history.mjs` (run by `check-site-claims.mjs --base <rev>`; CI passes the pull request's target branch or the previous head of a push, with full history) compares `rounds/` with the base revision: a program goes absent → present or undated → dated with nothing else changed, and a dated program never changes; a scoreboard starts at seq 1 and then moves exactly one seq forward from the base manifest (no replay, no skip), and after a final only a superseding final with a reason follows, never once a winners manifest exists; a winners manifest is frozen except a reissue naming the base manifest while no transfer is confirmed (at the base or now); nothing is deleted. So each signed scoreboard update goes out in its own push or pull request (two updates in one push are a skip of seq, and fail).
 
 
 `server/scripts/check-site-claims.mjs` (with `break-leeway-claims.mjs`) fails when:
@@ -126,7 +128,7 @@ The date in the example is the shape of the argument, not a decision.
 - the page's pinned owner key differs from `config.json`, or its CSP lacks `script-src 'self'`;
 - the scoreboard and winners rules of `lib.mjs` fail on a committed file (final before the end, points that do not fit the counts, tie-break times, token constants and decimals of the signed program, maintainers, excluded or repeated wallets), or the site file adds, drops or changes anything (including the payout list, which must equal the confirmed journal entries).
 
-The community tests (scoring, ties, the top-3 cut, redaction, status transitions, the pay checks) run in the CI `community` job.
+The community tests (scoring, ties, the top-3 cut, redaction, status transitions, the pay checks) run in the CI `community` job. The claims test and the round test follow the committed state (before the pin everything refuses; after it every committed file verifies), and the page variants run on the page's pre-launch view, so the launch commit keeps CI green (found in the 2026-12-06 rehearsal).
 
 ## 9. Owner decisions needed to launch
 
@@ -138,4 +140,4 @@ The community tests (scoring, ties, the top-3 cut, redaction, status transitions
 - [ ] Private vulnerability reporting enabled on GitHub; security@leeway.icu restored.
 - [ ] The leeway.icu auto-pull gated on green CI ([OPS-DEPLOY.md](../OPS-DEPLOY.md)), and the owner key in the page's `<meta name="leeway-owner-key">`.
 - [ ] Whether Crew Pass has shipped by `start` (it decides the scope line of the signed program).
-- [ ] Whether the pre-existing per-tier "How rewards work" section of the page (the standing program of `community/bounties/program.json`, all amounts unset) stays next to a contest that pays by rank.
+- [x] The pre-existing per-tier "How rewards work" section of the page (the standing program of `community/bounties/program.json`, all amounts unset) is removed while Round 1 runs; one line says per-report awards and pledges are not active (reasoning: [ROUND1-LAUNCH.md](../ops/ROUND1-LAUNCH.md#why-the-old-how-rewards-work-section-was-removed)). Its claims rules stay, with the slots optional.
