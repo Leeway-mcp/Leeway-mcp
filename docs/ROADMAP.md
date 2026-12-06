@@ -264,7 +264,7 @@ Budget sessions shipped for x402 in 0.7.5. Next on the payments side:
 
 | Area | What | Status |
 |---|---|---|
-| Docs in market language | A side-by-side of how budget sessions relate to sessions and mandates in other payment protocols | 🧭 |
+| Docs in market language | A side-by-side of how budget sessions relate to sessions and mandates in other payment protocols: [MARKET.md](MARKET.md) (plain-English mapping, honest gaps, site follow-up proposal) | 🔨 drafted, pending review |
 | More protocols | MPP (Machine Payments Protocol) `charge` payments under the same policy as x402, as a preview behind `LEEWAY_MPP=preview` ([MPP.md](MPP.md)); Tempo and Stripe methods stay refused until reviewed | ✅ 1.0.0 (preview, pending a live run) |
 
 ### Robinhood stocks as a niche demo 🧭
