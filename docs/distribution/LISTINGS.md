@@ -1,10 +1,10 @@
-# Leeway 1.0.1: ready-to-paste directory entries
+# Leeway 1.0.x: ready-to-paste directory entries
 
-Checked on **2026-12-06** against `leeway-mcp@1.0.1` (this repository at the release commit; re-check `npm view leeway-mcp version` after publishing): `server/package.json`, `server/server.json`, `server/src/tools.js` and `server/src/profiles.js`. Owner steps per directory are in [README.md](README.md).
+Checked on **2026-12-06** against `leeway-mcp@1.0.1`, the npm `latest` (this repository at the release commit). When 1.0.2 is on npm, replace `1.0.1` with `1.0.2` in the version fields below; nothing else here changes with it: `server/package.json`, `server/server.json`, `server/src/tools.js` and `server/src/profiles.js`. Owner steps per directory are in [README.md](README.md).
 
 **Ground rules**
-- Version **1.0.1** (`npm view leeway-mcp version`). Claim only what that package does.
-- Developer listings never mention the project's token.
+- Version **1.0.1** today (`npm view leeway-mcp version`). Claim only what the published package does.
+- Developer listings never mention the project's token. Neither the MCP server nor Leeway Guard requires it, and no listing may suggest otherwise. No prices, no yield, earn or APY language, never "audited".
 - Write "limits enforced in the server's code". Never write "on-chain limits": the 0.8 Coinbase Spend Permission support is opt-in (`LEEWAY_ONCHAIN_LIMITS`), and its end-to-end run is still pending (docs/ROADMAP.md).
 - Signers (Privy, Turnkey, Safe), team approvals and Leeway Verified are **previews**. Say so, or leave them out.
 - Never call our own red-team rounds or reviews "independent". Where it matters, say "internal red-team rounds and hands-on reviews".
@@ -63,7 +63,7 @@ Leeway (npm: leeway-mcp) is an open-source MCP server that puts spending guardra
 3. Human: anything that needs approval goes to the owner in Telegram, Slack, Discord, email or the CLI. Approvals are bound to the exact parameters and single use.
 4. Sign and record: only then does the agent wallet sign, and the spend lands in a hash-chained ledger.
 
-Limits live in the server's code, not in the prompt, and no tool returns key material. If a risk data source is down, Leeway fails closed. Since 0.9, the Leeway Firewall (a local JSON-RPC proxy) puts the same checks in front of a wallet the agent already uses, with intent mandates, multi-agent budgets and spend radar alerts. 34 tools, 8 mainnets plus testnets, no API keys. Signing is testnet-only until the owner opts in. MIT.
+Limits live in the server's code, not in the prompt, and no tool returns key material. If a risk data source is down, Leeway fails closed. Since 0.9, the Leeway Firewall (a local JSON-RPC proxy) puts the same checks in front of a wallet the agent already uses, with intent mandates, multi-agent budgets and spend radar alerts. 36 tools (26 in the read-only profile, where none can sign), 8 mainnets plus testnets, no API keys. Signing is testnet-only until the owner opts in. MIT.
 ```
 
 ### Medium description (Markdown)
@@ -71,7 +71,7 @@ Limits live in the server's code, not in the prompt, and no tool returns key mat
 ```markdown
 **Leeway** (`npx -y leeway-mcp`) puts spending guardrails between AI agents and a wallet. Agents can scan tokens, simulate transactions, swap and pay x402 resources, but every spend is **simulated first**, checked against **limits enforced in code** (per-tx, daily, hard cap, per-counterparty, velocity, allow and deny lists, policy file) and sent to **a human** (Telegram, Slack, Discord, email or CLI) when it needs approval. Unknown contract calls and control changes always need a human. No tool returns key material.
 
-- 36 tools: market data, risk, simulation, policy, swaps, x402, tokenized-stock parity checks, spend radar, ledger export, Leeway Verified, wallet and approvals. Start with the `readonly` profile (26 tools, none can sign)
+- 36 tools: market data, risk, simulation, policy, swaps, x402, tokenized-stock parity checks, spend radar, ledger export, Leeway Verified (preview), wallet and approvals. Start with the `readonly` profile (26 tools, none can sign)
 - Leeway Firewall (0.9): the same checks in front of the wallet your agent already uses, as a local JSON-RPC proxy
 - Signing is testnet-only until you opt in; fails closed when risk data is unavailable
 - Hash-chained spend ledger, `doctor` setup check, no API keys, MIT
@@ -80,9 +80,10 @@ Limits live in the server's code, not in the prompt, and no tool returns key mat
 ### Tool list
 
 ```
-Read-only (20): get_price, trending_tokens, get_gas, get_balance, scan_token, check_address, swap_quote, simulate_tx, policy_check, policy_explain, x402_quote, spending_report, my_budget, list_sessions, list_intents, intent_status, verify_ledger, spend_report, radar_alerts, verified_statement (preview)
+Read-only (22): get_price, trending_tokens, get_gas, get_balance, scan_token, check_address, swap_quote, simulate_tx, policy_check, policy_explain, x402_quote, spending_report, my_budget, list_sessions, list_intents, intent_status, verify_ledger, ledger_export, spend_report, radar_alerts, verified_statement (preview), verified_attest (preview)
 Equity Rails (4): get_equity_quote, parity_check, market_hours, equity_policy_check
-Execution and approvals (10): wallet_info, send_transaction, execute_swap, x402_pay, list_allowances, revoke_allowance, approval_status, list_approvals, list_grants, propose_intent
+Execution and approvals (10): wallet_info, send_transaction, execute_swap, x402_pay, list_allowances, revoke_allowance, approval_status, list_approvals, list_grants, propose_intent (asks the owner for an intent mandate; signs nothing)
+Profiles: readonly (26) = Read-only + Equity Rails; payments (32) adds x402_pay, wallet_info, approval_status, list_approvals, list_grants, propose_intent; full (36) is everything
 ```
 
 ### Tags and categories
@@ -128,15 +129,17 @@ Caveats: `agent-chat.jpg` has an old "9 tools" label in its sidebar, and `policy
 
 ## 1. Official MCP Registry
 
-No form: everything comes from `server/server.json` (name `io.github.Leeway-mcp/leeway-mcp`, title as above, description L100, version 1.0.1, icons, `repository.subfolder: server`). Steps: [README.md § Official MCP Registry](README.md#1-official-mcp-registry).
+**Owner step** (CLI). No form: everything comes from `server/server.json` (name `io.github.Leeway-mcp/leeway-mcp`, title as above, description L100, version 1.0.1, icons, `repository.subfolder: server`, 24 documented environment variables). Steps: [docs/REGISTRY.md § 1](../REGISTRY.md#1-official-mcp-registry-registrymodelcontextprotocolio).
 
-## 2. Glama (glama.ai/mcp/servers → **Add Server**)
+## 2. Glama (glama.ai/mcp/servers → **Add MCP Server**)
+
+**Owner step.** Glama imports hosted Streamable HTTP connectors from the official registry, but servers that run from source are added from GitHub (https://glama.ai/mcp/faq, checked 2026-12-06), so the registry publish does not list us here. The form asks for the repository URL, a display name and a short description; Glama then runs automated checks (license detection, security scan, health test).
 
 - **Repository URL:** `https://github.com/Leeway-mcp/Leeway-mcp`
-- **Name:** `Leeway: spending guardrails for AI agents` (short field: `Leeway Wallet (leeway-mcp)`)
-- **Description:** L160 · **About (if asked):** the medium description
+- **Display name:** `Leeway: spending guardrails for AI agents` (short field: `Leeway Wallet (leeway-mcp)`)
+- **Short description:** L160 · **About (if asked):** the medium description
 - **Category:** Finance (second: Security)
-- **Claim** after indexing: commit `glama.json` at the repository root, then run Glama's claim flow:
+- **Claim** after indexing (the repository belongs to an organization, so the FAQ asks for `glama.json`): commit it at the repository root, then run the claim flow on the listing's `/admin` page:
 
 ```json
 {
@@ -145,6 +148,7 @@ No form: everything comes from `server/server.json` (name `io.github.Leeway-mcp/
 }
 ```
 
+- **Optional, for ranking:** a Glama release (Admin → Dockerfile, then Admin → Releases; not the same as a GitHub release). `server/Dockerfile` is the starting point.
 - **README badge** (awesome-mcp-servers requires a Glama backlink). Use the slug Glama assigns; if it differs, replace both paths:
 
 ```markdown
@@ -153,7 +157,7 @@ No form: everything comes from `server/server.json` (name `io.github.Leeway-mcp/
 
 ## 3. PulseMCP (pulsemcp.com/submit)
 
-Submissions are **paused**. The page says "We are not accepting new MCP server or client submissions right now", recommends publishing to the official MCP Registry, and says it will "pick it up automatically once we are back" (checked 2026-12-05). So step 1 covers PulseMCP. If the form reopens:
+**Automatic from the official registry, once PulseMCP reopens.** Submissions are **paused**. The page says "We are not accepting new MCP server or client submissions right now", recommends publishing to the official MCP Registry, and says it will "pick it up automatically once we are back" (checked 2026-12-06). So step 1 covers PulseMCP. If the form reopens:
 
 - **Name:** `Leeway: spending guardrails for AI agents`
 - **URL:** `https://github.com/Leeway-mcp/Leeway-mcp`
@@ -162,7 +166,7 @@ Submissions are **paused**. The page says "We are not accepting new MCP server o
 
 ## 4. mcp.so (mcp.so/submit)
 
-The form asks for a **Type**, a **Repository URL** (required) and a **Name**. Free review, or a $39 paid instant listing, which is not needed.
+**Owner step.** The form asks for a **Type** (MCP Server, Remote Server, MCP Client, AI Product), a **Repository URL** (required) and a **Name**. Free review, or a paid instant listing, which is not needed (checked 2026-12-06).
 
 - **Type:** `MCP Server`
 - **Repository URL:** `https://github.com/Leeway-mcp/Leeway-mcp`
@@ -171,7 +175,7 @@ The form asks for a **Type**, a **Repository URL** (required) and a **Name**. Fr
 
 ## 5. Smithery (smithery.ai)
 
-There is **no submission path** today. Smithery is part of Arcade.dev. Its connection management, accounts, API, CLI and SDKs shut down on 2026-10-31, and smithery.ai stays online as a public, non-proxied directory with a curated set of verified servers (https://smithery.ai/future, checked 2026-12-05). The `smithery mcp publish` steps in older docs no longer work. To ask for inclusion, email the address on that page (ani [at] smithery [dot] ai):
+**Neither automatic nor a form:** there is **no submission path** today. Smithery is part of Arcade.dev. Its connection management, accounts, API, CLI and SDKs shut down on 2026-10-31, and smithery.ai stays online as a public, non-proxied directory with a curated set of verified servers (https://smithery.ai/future, checked 2026-12-06). The page does not describe how servers get into that set. The `smithery mcp publish` steps in older docs no longer work. The only address on the page (ani [at] smithery [dot] ai) is offered for setup and migration questions, not listings; an optional email:
 
 ```
 Subject: Listing request: Leeway (npm leeway-mcp, io.github.Leeway-mcp/leeway-mcp)
@@ -188,9 +192,9 @@ Leeway maintainers · support@leeway.icu
 
 ## 6. awesome-mcp-servers (punkpeye/awesome-mcp-servers, pull request)
 
-Checked against `README.md` and `CONTRIBUTING.md` on `main` at commit `807032c` (2026-12-03), fetched 2026-12-05.
+**Owner step** (pull request). Checked against `README.md` and `CONTRIBUTING.md` on `main` at commit `807032c` (2026-12-03), re-fetched 2026-12-06 (still the head of `main`).
 
-- **Rules:** public GitHub repository; alphabetical order within the category; follow the README's format; **"PRs must include a backlink to your https://glama.ai/mcp/servers MCP server listing"** (a README badge counts), checked before merge. So do this after Glama (step 2) and after the badge is in our README.
+- **Rules:** public GitHub repository, something you install and run yourself (remote-only servers go to awesome-remote-mcp-servers); alphabetical order within the category; follow the README's format; **"PRs must include a backlink to your https://glama.ai/mcp/servers MCP server listing"** (a README badge counts), checked before merge. So do this after Glama (step 2) and after the badge is in our README.
 - **Category:** `### 💰 <a name="finance--fintech"></a>Finance & Fintech`
 - **Position:** case-insensitive alphabetical. Insert directly after `- [laukikk/alpaca-mcp](...)` and before `- [lightningfaucet/lightning-wallet-mcp](...)` (README lines 2797 and 2798 at that commit).
 - **Legend:** 📇 TypeScript/JavaScript · ☁️ talks to remote APIs (RPC, GoPlus, prices, KyberSwap) · 🏠 local service (wallet and ledger on your machine) · 🍎 🪟 🐧. Not 🎖️ (that marks an official implementation of a third-party service).
