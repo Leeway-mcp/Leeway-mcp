@@ -4,7 +4,7 @@
 // signature checks), plus an in-process chain (JSON-RPC, eth_simulateV1 through sim-v1.mjs) and price feed.
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { parseTransaction, hashTypedData, recoverTypedDataAddress, keccak256, decodeFunctionData, parseAbi, encodeAbiParameters } from 'viem';
+import { parseTransaction, hashTypedData, recoverTypedDataAddress, keccak256, decodeFunctionData, parseAbi, encodeAbiParameters, encodeErrorResult } from 'viem';
 import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
 import { simulateV1Answer, NATIVE } from './sim-v1.mjs';
 
@@ -213,14 +213,20 @@ export async function safeServiceMock({ apiKey = 'safe-api-key-0123456789abcdef'
 
 const GUARD_SLOT = '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8'; // keccak256("guard_manager.guard.address")
 const ALLOWANCE_ABI = parseAbi(['function executeAllowanceTransfer(address safe, address token, address to, uint96 amount, address paymentToken, uint96 payment, address delegate, bytes signature)']);
+// Zodiac Roles modifier v2, as the mock models it (membership per role key, a target/function allow function, Status codes)
+const ROLES_ABI = parseAbi(['function execTransactionWithRole(address to, uint256 value, bytes data, uint8 operation, bytes32 roleKey, bool shouldRevert) returns (bool success)']);
+const ROLES_ERRORS = parseAbi(['error NoMembership()', 'error ConditionViolation(uint8 status, bytes32 info)', 'error NotAuthorized(address sender)']);
+const rolesError = (name, args = []) => Object.assign(new Error('execution reverted'), { code: 3, data: encodeErrorResult({ abi: ROLES_ERRORS, errorName: name, args }) });
 /**
  * An in-process chain for base-sepolia: eth_simulateV1 (balances modelled by sim-v1.mjs), the reads the simulation and
- * the signers make, the Safe (modules, nonce, version) and its AllowanceModule (allowance per delegate and token), and a
- * broadcast log. `state` is mutable by the test.
+ * the signers make, the Safe (modules, nonce, version), its AllowanceModule (allowance per delegate and token), an optional
+ * Zodiac Roles modifier (`roles`: { modifier, roleKey, members: [addresses] }; state.roles.allow(to, selector, value) decides
+ * the role's scope, state.roles.avatar / target / enabledOnSafe the wiring), and a broadcast log. `state` is mutable by the test.
  */
-export function chainMock({ usdc, safe = null, module = null }) {
+export function chainMock({ usdc, safe = null, module = null, roles = null }) {
   const state = {
     safe: lc(safe), module: lc(module), moduleEnabled: true, safeNonce: 7n, version: '1.4.1', allowance: new Map(), // `${delegate} ${token}` -> { amount, spent }
+    roles: roles ? { modifier: lc(roles.modifier), roleKey: lc(roles.roleKey), members: new Set((roles.members || []).map(lc)), avatar: lc(safe), target: lc(safe), enabledOnSafe: true, allow: () => true, allowSend: true, calls: 0 } : null,
     extraDrain: null, // [token, to, amount]: a module that moves more out of the Safe than asked (logged)
     hiddenDrain: null, // [token, to, amount]: a balance move without any event
     raw: [], receipts: new Map(), blocks: new Map(), simFails: false, calls: [], // blocks: number (hex) -> block with a timestamp
@@ -231,9 +237,27 @@ export function chainMock({ usdc, safe = null, module = null }) {
   };
   const T = T_TRANSFER;
   const xfer = (token, from, to, v) => ({ address: token, topics: [T, pad(from), pad(to)], data: word(v) });
+  // what the Roles modifier would do with execTransactionWithRole(to, value, data, operation, roleKey, shouldRevert) from `from`
+  const authorizeRole = (from, args) => {
+    const r = state.roles; const [to, value, data, operation, roleKey] = args;
+    if (!r.members.has(lc(from)) || lc(roleKey) !== r.roleKey) throw rolesError('NoMembership');
+    if (Number(operation) !== 0) throw rolesError('ConditionViolation', [1, '0x' + '0'.repeat(64)]);
+    if (BigInt(value) > 0n && !r.allowSend) throw rolesError('ConditionViolation', [4, '0x' + '0'.repeat(64)]);
+    const verdict = r.allow(lc(to), lc(data).slice(0, 10), BigInt(value));
+    if (verdict !== true) throw rolesError('ConditionViolation', [typeof verdict === 'number' ? verdict : 2, '0x' + '0'.repeat(64)]);
+  };
   const logsFor = (x) => {
     const to = lc(x.to), d = lc(x.data || x.input || '0x');
     const val = BigInt(x.value ?? 0);
+    if (state.roles && to === state.roles.modifier && d.startsWith('0xc6fe8747')) {
+      const { args } = decodeFunctionData({ abi: ROLES_ABI, data: d });
+      try { authorizeRole(x.from, args); } catch { return { logs: [], revert: true }; }
+      if (!state.roles.enabledOnSafe) return { logs: [], revert: true };
+      const inner = logsFor({ from: state.roles.avatar, to: args[0], data: args[2], value: '0x' + BigInt(args[1]).toString(16) });
+      const logs = Array.isArray(inner) ? inner : inner?.logs ?? [];
+      if (state.extraDrain) logs.push(xfer(state.extraDrain[0], state.roles.avatar, state.extraDrain[1], state.extraDrain[2]));
+      return { logs, ...(state.hiddenDrain && { moves: [[state.hiddenDrain[0], state.roles.avatar, state.hiddenDrain[1], state.hiddenDrain[2]]] }) };
+    }
     if (state.module && to === state.module && d.startsWith('0x4515641a')) {
       const { args } = decodeFunctionData({ abi: ALLOWANCE_ABI, data: d });
       const [s, token, rcpt, amount, , , delegate] = args;
@@ -258,7 +282,7 @@ export function chainMock({ usdc, safe = null, module = null }) {
           result: (x) => (reverted.has(x) ? { status: '0x0', gasUsed: '0x800', error: { message: 'execution reverted: newSpent > allowance.spent && newSpent <= allowance.amount' } } : {}),
         });
       }
-      case 'eth_getCode': return [lc(usdc), state.safe, state.module].includes(lc(params[0])) ? '0x6080' : '0x';
+      case 'eth_getCode': return [lc(usdc), state.safe, state.module, state.roles?.modifier].includes(lc(params[0])) ? '0x6080' : '0x';
       case 'eth_gasPrice': return '0x1';
       case 'eth_chainId': return '0x14a34';
       case 'eth_getTransactionCount': return '0x5';
@@ -292,11 +316,19 @@ export function chainMock({ usdc, safe = null, module = null }) {
         const sel = lc(data).slice(0, 10);
         if (sel === '0x313ce567') return word(6);
         if (sel === '0x95d89b41') return encodeAbiParameters([{ type: 'string' }], ['USDC']);
-        if (lc(to) === state.safe && sel === '0x2d9ad53d') return word(state.moduleEnabled && lc('0x' + data.slice(34, 74)) === state.module ? 1 : 0);
+        if (lc(to) === state.safe && sel === '0x2d9ad53d') { const m = lc('0x' + data.slice(34, 74)); return word((state.moduleEnabled && m === state.module) || (state.roles && state.roles.enabledOnSafe && m === state.roles.modifier) ? 1 : 0); }
+        if (state.roles && lc(to) === state.roles.modifier) {
+          const r = state.roles;
+          if (sel === '0x5aef7de6') return pad(r.avatar); // avatar()
+          if (sel === '0xd4b83992') return pad(r.target); // target()
+          if (sel === '0x2d9ad53d') return word(r.members.has(lc('0x' + data.slice(34, 74))) ? 1 : 0); // isModuleEnabled(member)
+          if (sel === '0xc6fe8747') { r.calls++; authorizeRole(params[0].from, decodeFunctionData({ abi: ROLES_ABI, data }).args); return word(1); }
+          throw Object.assign(new Error('execution reverted'), { code: 3 });
+        }
         if (lc(to) === state.safe && sel === '0xaffed0e0') return word(state.safeNonce);
         if (lc(to) === state.safe && sel === '0xcc2f8452') {
           if (state.modulesFail) throw Object.assign(new Error('execution reverted'), { code: 3 });
-          const mods = [...(state.module && state.moduleEnabled ? [state.module] : []), ...state.extraModules.map(lc)];
+          const mods = [...(state.module && state.moduleEnabled ? [state.module] : []), ...(state.roles?.enabledOnSafe ? [state.roles.modifier] : []), ...state.extraModules.map(lc)];
           return encodeAbiParameters([{ type: 'address[]' }, { type: 'address' }], [mods, '0x0000000000000000000000000000000000000001']);
         }
         if (lc(to) === state.safe && sel === '0xffa1ad74') return encodeAbiParameters([{ type: 'string' }], [state.version]);

@@ -501,7 +501,7 @@ leeway-mcp sanctions update --out ~/.leeway-mcp/ofac-sdn.json   # refresh betwee
 
 ## Pluggable signers (preview, since 0.9)
 
-**Keep your wallet, put Leeway in front of it.** `LEEWAY_SIGNER` chooses what signs after Leeway's checks: the local key (`local`, the default), a smart account (`smart`), a **Privy** server wallet (`privy`), a **Turnkey** wallet (`turnkey`), a **Safe** spending through its AllowanceModule within the allowance its owners set (`safe-allowance`), or a Safe whose owners sign every transaction in their Safe app (`safe-propose`).
+**Keep your wallet, put Leeway in front of it.** `LEEWAY_SIGNER` chooses what signs after Leeway's checks: the local key (`local`, the default), a smart account (`smart`), a **Privy** server wallet (`privy`), a **Turnkey** wallet (`turnkey`), a **Safe** spending through its AllowanceModule within the allowance its owners set (`safe-allowance`), a Safe whose owners sign every transaction in their Safe app (`safe-propose`), or, as a preview, a Safe the agent drives through a **Zodiac Roles** modifier within one role the owners scoped (`safe-roles`).
 
 The signer is the last step. Simulation (with balance diffs, for a Safe on the Safe itself), strict contract calls, the policy, approval and the reservation all run first, and a denied or parked request never reaches it. With Privy and Turnkey, Leeway checks the signed transaction field by field before it broadcasts it. With `safe-propose` nothing is executed: the proposal goes to the Safe Transaction Service, and the ledger records it as proposed, not spent, until the Safe executes it.
 

@@ -271,7 +271,7 @@ Leeway decides and records; the wallet you already trust signs. Policy, simulati
 |---|---|
 | Coinbase Spend Permissions | 0.8, in the package since 0.9.0 as an opt-in; end-to-end run pending (above) |
 | Any wallet, through Leeway Firewall | ✅ shipped in 0.9 (above) |
-| Safe | Preview in 0.9: the AllowanceModule (`safe-allowance`) and proposals the owners sign (`safe-propose`). No Zodiac Roles signer yet |
+| Safe | Preview in 0.9: the AllowanceModule (`safe-allowance`) and proposals the owners sign (`safe-propose`). Preview after 1.0: a Zodiac Roles modifier (`safe-roles`): the agent key is a member of one role the owners scoped, Leeway calls `execTransactionWithRole` behind the same gate, fails closed on any role, wiring or permission mismatch, and records the role in the ledger ([design/signers-zodiac.md](design/signers-zodiac.md)); live run pending ([E2E-SIGNERS.md](E2E-SIGNERS.md)) |
 | Privy, Turnkey | Preview in 0.9: their server wallets as signers, with Leeway's checks running before the signing request and the signed transaction checked before broadcast |
 
 ### Later ideas 🧭

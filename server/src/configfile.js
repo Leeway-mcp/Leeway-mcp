@@ -227,7 +227,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SIGNER', 'LEEWAY_PRIVY_APP_ID', 'LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_WALLET_ID', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_PRIVY_API_URL',
   'LEEWAY_PRIVY_BROADCAST', 'LEEWAY_TURNKEY_ORGANIZATION_ID', 'LEEWAY_TURNKEY_API_PUBLIC_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_TURNKEY_SIGN_WITH',
   'LEEWAY_TURNKEY_API_URL', 'LEEWAY_SAFE_ADDRESS', 'LEEWAY_SAFE_CHAIN', 'LEEWAY_SAFE_ALLOWANCE_MODULE', 'LEEWAY_SAFE_TX_SERVICE_URL', 'LEEWAY_SAFE_API_KEY',
-  'LEEWAY_SAFE_KEY_SIGNER',
+  'LEEWAY_SAFE_KEY_SIGNER', 'LEEWAY_SAFE_ROLES_MODIFIER', 'LEEWAY_SAFE_ROLE_KEY',
   // recipient screening (sanctions.js): on-only in a config file; the custom list path is env-only
   'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE',
 ]);
@@ -316,9 +316,9 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       // env-only, trusted file or not, except one tightening move: a Safe spending through its AllowanceModule becomes a
       // Safe whose owners sign every spend (proposals). Anything else would change whose key or wallet signs.
       const fv = String(values[k]).trim().toLowerCase(), ev = String(env[k] ?? '').trim().toLowerCase();
-      if (fv === 'safe-propose' && ev === 'safe-allowance') set(k, 'safe-propose', 'tightened');
+      if (fv === 'safe-propose' && (ev === 'safe-allowance' || ev === 'safe-roles')) set(k, 'safe-propose', 'tightened');
       else if (fv === ev) st.overridden.push(k);
-      else ignore(k, 'the signer is env-only: a config file can only move LEEWAY_SIGNER from safe-allowance to safe-propose (the Safe owners then sign every spend)');
+      else ignore(k, 'the signer is env-only: a config file can only move LEEWAY_SIGNER from safe-allowance or safe-roles to safe-propose (the Safe owners then sign every spend)');
       continue;
     }
     if (ENV_ONLY[k]) { ignore(k, ENV_ONLY[k]); continue; }

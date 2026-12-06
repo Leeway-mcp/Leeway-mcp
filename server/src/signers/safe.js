@@ -2,7 +2,7 @@
 // the SafeTx EIP-712 hash (Safe >= 1.3.0) and the Safe Transaction Service client (REST, as @safe-global/api-kit 5.0.4
 // calls it: POST {service}/v2/safes/{safe}/multisig-transactions/, GET {service}/v2/multisig-transactions/{safeTxHash}/,
 // GET {service}/v2/safes/{safe}/multisig-transactions/?executed=false&nonce__gte=<n>; Authorization: Bearer <API key>).
-import { encodeFunctionData, decodeFunctionResult, decodeFunctionData, parseAbi, hashTypedData, getAddress, toEventSelector } from 'viem';
+import { encodeFunctionData, decodeFunctionResult, decodeFunctionData, decodeErrorResult, parseAbi, hashTypedData, getAddress, toEventSelector, stringToHex, hexToString } from 'viem';
 import { CHAINS } from '../data.js';
 import { providerRequest, signerError, registerSecret } from './common.js';
 
@@ -19,6 +19,35 @@ export const ALLOWANCE_ABI = parseAbi([
   'function executeAllowanceTransfer(address safe, address token, address to, uint96 amount, address paymentToken, uint96 payment, address delegate, bytes signature)',
   'function getTokenAllowance(address safe, address delegate, address token) view returns (uint256[5])',
 ]);
+// Zodiac Roles modifier v2 (zodiaceco/zodiac-modifier-roles-v2, packages/evm/contracts/Roles.sol, LGPL-3.0-only; read
+// 2026-12-06): execTransactionWithRole(address to, uint256 value, bytes data, Enum.Operation operation, bytes32 roleKey,
+// bool shouldRevert) public returns (bool success) (selector 0xc6fe8747, the one onchain.js decodes), the Modifier base
+// (avatar(), target(), isModuleEnabled(address): role members are the modifier's modules, enabled by assignRoles), and the
+// errors of PermissionChecker.sol (NoMembership, ConditionViolation(Status, bytes32)), zodiac-core Modifier
+// (NotAuthorized(address)) and the unreleased v3 (core/Authorization.sol, core/Membership.sol) for forward compatibility.
+export const ROLES_ABI = parseAbi([
+  'function execTransactionWithRole(address to, uint256 value, bytes data, uint8 operation, bytes32 roleKey, bool shouldRevert) returns (bool success)',
+  'function avatar() view returns (address)',
+  'function target() view returns (address)',
+  'function isModuleEnabled(address module) view returns (bool)',
+  'function defaultRoles(address module) view returns (bytes32)',
+]);
+export const ROLES_ERRORS_ABI = parseAbi([
+  'error NoMembership()',
+  'error ConditionViolation(uint8 status, bytes32 info)',
+  'error NotAuthorized(address sender)',
+  'error MembershipNotYetValid()',
+  'error MembershipExpired()',
+  'error TransactionNotAllowed(address to, bytes4 selector)',
+  'error SendNotAllowed(address to)',
+  'error DelegateCallNotAllowed(address to)',
+  'error FunctionSignatureTooShort()',
+  'error MalformedMultiEntrypoint()',
+  'error Error(string reason)',
+  'error Panic(uint256 code)',
+]);
+// PermissionChecker.sol enum Status (v2), in declaration order
+export const ROLES_STATUS = ['Ok', 'DelegateCallNotAllowed', 'TargetAddressNotAllowed', 'FunctionNotAllowed', 'SendNotAllowed', 'OrViolation', 'NorViolation', 'ParameterNotAllowed', 'ParameterLessThanAllowed', 'ParameterGreaterThanAllowed', 'ParameterNotAMatch', 'NotEveryArrayElementPasses', 'NoArrayElementPasses', 'ParameterNotSubsetOfAllowed', 'BitmaskOverflow', 'BitmaskNotAllowed', 'CustomConditionViolation', 'AllowanceExceeded', 'CallAllowanceExceeded', 'EtherAllowanceExceeded'];
 export const SAFE_TX_TYPES = {
   SafeTx: [
     { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }, { name: 'operation', type: 'uint8' },
@@ -72,6 +101,54 @@ export async function safeControllers(rpc, chain, safe) {
 export async function tokenAllowance(rpc, chain, module, safe, delegate, token) {
   const [amount, spent, resetTimeMin, lastResetMin, nonce] = await read(rpc, chain, module, 'getTokenAllowance', [safe, delegate, token], ALLOWANCE_ABI);
   return { amount, spent, resetTimeMin, lastResetMin, nonce };
+}
+export const rolesAvatar = (rpc, chain, modifier) => read(rpc, chain, modifier, 'avatar', [], ROLES_ABI);
+export const rolesTarget = (rpc, chain, modifier) => read(rpc, chain, modifier, 'target', [], ROLES_ABI);
+export const rolesMemberEnabled = (rpc, chain, modifier, member) => read(rpc, chain, modifier, 'isModuleEnabled', [member], ROLES_ABI);
+/** A role key: 0x + 64 hex, or a label of at most 32 bytes right-padded with zeros (the Roles SDK's encodeKey). Null if invalid. */
+export function roleKeyOf(v) {
+  const s = String(v ?? '').trim();
+  if (/^0x[0-9a-fA-F]{64}$/.test(s)) return lc(s);
+  if (/^[A-Za-z0-9_.:-]{1,32}$/.test(s)) return lc(stringToHex(s, { size: 32 }));
+  return null;
+}
+/** Human form of a role key: its label when it is a right-padded ASCII label, else the hex. */
+export function roleLabel(key) {
+  try { const t = hexToString(key, { size: 32 }); if (/^[A-Za-z0-9_.:-]{1,32}$/.test(t)) return t; } catch { /* not a label */ }
+  return lc(key);
+}
+export const execWithRoleData = ({ to, value, data, roleKey, operation = 0, shouldRevert = true }) => encodeFunctionData({ abi: ROLES_ABI, functionName: 'execTransactionWithRole', args: [getAddress(to), BigInt(value), data, operation, roleKey, shouldRevert] });
+export function decodeExecWithRole(data) {
+  try {
+    const { functionName, args } = decodeFunctionData({ abi: ROLES_ABI, data });
+    if (functionName !== 'execTransactionWithRole') return null;
+    const [to, value, inner, operation, roleKey, shouldRevert] = args;
+    return { to, value, data: inner, operation: Number(operation), roleKey, shouldRevert };
+  } catch { return null; }
+}
+/** Decodes the revert data of a Roles refusal into a short reason; the raw selector when unknown. */
+export function rolesRefusal(data) {
+  const hex = typeof data === 'string' ? data : typeof data?.data === 'string' ? data.data : null;
+  if (!hex || !/^0x[0-9a-fA-F]{8}/.test(hex)) return 'reverted without a reason';
+  try {
+    const e = decodeErrorResult({ abi: ROLES_ERRORS_ABI, data: hex });
+    if (e.errorName === 'ConditionViolation') { const st = Number(e.args[0]); return `ConditionViolation(${ROLES_STATUS[st] ?? st})`; }
+    if (e.errorName === 'NoMembership') return 'NoMembership (the key is not a member of this role)';
+    if (e.errorName === 'NotAuthorized') return 'NotAuthorized (the key is not a module of the modifier)';
+    if (e.errorName === 'Error') return `Error(${String(e.args[0]).slice(0, 80)})`;
+    return `${e.errorName}${e.args?.length ? `(${e.args.map((a) => String(a)).join(', ')})` : ''}`;
+  } catch { return `reverted (${hex.slice(0, 10)})`; }
+}
+/** eth_call of the exact modifier call from the member: { ok } or { ok: false, reason } (an unreadable answer is not ok). */
+export async function rolesDryRun(rpc, chain, { from, to, data }) {
+  try {
+    const r = await rpc(chain, 'eth_call', [{ from, to, data }, 'latest']);
+    if (typeof r !== 'string' || !/^0x([0-9a-fA-F]{64})$/.test(r)) return { ok: false, reason: 'the dry run returned no success flag' };
+    return BigInt(r) === 1n ? { ok: true } : { ok: false, reason: 'the inner call failed (success = false)' };
+  } catch (e) {
+    const reason = typeof e?.code === 'number' ? rolesRefusal(e.data) : `the dry run could not be made (${String(e?.message ?? e).slice(0, 100)})`;
+    return { ok: false, reason };
+  }
 }
 export const allowanceTransferData = ({ safe, token, to, amount, delegate }) => encodeFunctionData({ abi: ALLOWANCE_ABI, functionName: 'executeAllowanceTransfer', args: [safe, token, to, amount, ZERO, 0n, delegate, '0x'] });
 export function decodeAllowanceTransfer(data) {

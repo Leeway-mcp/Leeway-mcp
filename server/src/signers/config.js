@@ -8,6 +8,9 @@
 //                                 Safe owners set; the delegate key is LEEWAY_SAFE_KEY_SIGNER (local, privy or turnkey)
 //   LEEWAY_SIGNER=safe-propose    nothing is executed: Leeway proposes a Safe transaction to the Safe Transaction Service
 //                                 and the Safe owners sign it in their Safe app (the proposer key is LEEWAY_SAFE_KEY_SIGNER)
+//   LEEWAY_SIGNER=safe-roles      (preview) the agent key is a member of one role on a Zodiac Roles modifier enabled on the
+//                                 Safe; Leeway calls execTransactionWithRole and the Safe runs the call within that role
+//                                 (LEEWAY_SAFE_ROLES_MODIFIER, LEEWAY_SAFE_ROLE_KEY; the member key is LEEWAY_SAFE_KEY_SIGNER)
 //
 // Every setting here is environment-only (configfile.js: a config file cannot pick the signer, point it at another
 // wallet or service, or set a credential; the one exception is moving safe-allowance to safe-propose, which only
@@ -15,7 +18,7 @@
 import crypto from 'node:crypto';
 import { CHAINS } from '../data.js';
 
-export const SIGNERS = ['local', 'smart', 'privy', 'turnkey', 'safe-allowance', 'safe-propose'];
+export const SIGNERS = ['local', 'smart', 'privy', 'turnkey', 'safe-allowance', 'safe-propose', 'safe-roles'];
 /** Signers that hold a key and can act as the Safe delegate (safe-allowance) or proposer (safe-propose). */
 export const KEY_SIGNERS = ['local', 'privy', 'turnkey'];
 /** Credentials: never logged, never returned, scrubbed from every provider error (signers/http.js). */
@@ -26,6 +29,7 @@ export const SIGNER_ENV_KEYS = [
   'LEEWAY_PRIVY_APP_ID', 'LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_WALLET_ID', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_PRIVY_API_URL', 'LEEWAY_PRIVY_BROADCAST',
   'LEEWAY_TURNKEY_ORGANIZATION_ID', 'LEEWAY_TURNKEY_API_PUBLIC_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_TURNKEY_SIGN_WITH', 'LEEWAY_TURNKEY_API_URL',
   'LEEWAY_SAFE_ADDRESS', 'LEEWAY_SAFE_CHAIN', 'LEEWAY_SAFE_ALLOWANCE_MODULE', 'LEEWAY_SAFE_TX_SERVICE_URL', 'LEEWAY_SAFE_API_KEY', 'LEEWAY_SAFE_KEY_SIGNER',
+  'LEEWAY_SAFE_ROLES_MODIFIER', 'LEEWAY_SAFE_ROLE_KEY',
 ];
 
 // Safe AllowanceModule deployments per Leeway chain, from safe-global/safe-modules-deployments
@@ -50,6 +54,8 @@ export const TX_SERVICE_SHORT_NAMES = Object.freeze({
 export const SAFE_HOSTED_SERVICE = 'https://api.safe.global/tx-service';
 
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
+// a Zodiac Roles role key: bytes32 hex, or a label of at most 32 ASCII characters (right-padded, as the Roles SDK encodes it)
+const ROLE_KEY = /^(0x[0-9a-fA-F]{64}|[A-Za-z0-9_.:-]{1,32})$/;
 const str = (v) => String(v ?? '').trim();
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
@@ -115,7 +121,16 @@ function safeConfig(env, name, errors) {
   if (!ADDR.test(c.address)) errors.push(`LEEWAY_SAFE_ADDRESS is required for the ${name} signer (the 0x address of the Safe)`);
   if (!CHAINS[c.chain]) errors.push(`LEEWAY_SAFE_CHAIN is required for the ${name} signer: the chain the Safe lives on (one of ${Object.keys(CHAINS).join(', ')})`);
   c.keySigner = str(env.LEEWAY_SAFE_KEY_SIGNER).toLowerCase() || 'local';
-  if (!KEY_SIGNERS.includes(c.keySigner)) errors.push(`LEEWAY_SAFE_KEY_SIGNER="${env.LEEWAY_SAFE_KEY_SIGNER}" is invalid: expected ${KEY_SIGNERS.join(', ')} (the key that acts as the Safe ${name === 'safe-allowance' ? 'delegate' : 'proposer'})`);
+  if (!KEY_SIGNERS.includes(c.keySigner)) errors.push(`LEEWAY_SAFE_KEY_SIGNER="${env.LEEWAY_SAFE_KEY_SIGNER}" is invalid: expected ${KEY_SIGNERS.join(', ')} (the key that acts as the Safe ${name === 'safe-allowance' ? 'delegate' : name === 'safe-roles' ? 'role member' : 'proposer'})`);
+  if (name === 'safe-roles') {
+    c.modifier = str(env.LEEWAY_SAFE_ROLES_MODIFIER);
+    if (!ADDR.test(c.modifier)) errors.push('LEEWAY_SAFE_ROLES_MODIFIER is required for the safe-roles signer: the 0x address of the Zodiac Roles modifier enabled on the Safe');
+    else if (c.address && c.modifier.toLowerCase() === c.address.toLowerCase()) errors.push('LEEWAY_SAFE_ROLES_MODIFIER must be the Roles modifier, not the Safe itself');
+    const k = str(env.LEEWAY_SAFE_ROLE_KEY);
+    if (!ROLE_KEY.test(k)) errors.push('LEEWAY_SAFE_ROLE_KEY is required for the safe-roles signer: the role key as bytes32 (0x + 64 hex) or its label (at most 32 characters, as shown in the Roles app)');
+    else if (/^0x0{64}$/.test(k)) errors.push('LEEWAY_SAFE_ROLE_KEY must not be the zero key (the Roles modifier refuses it)');
+    else c.roleKey = /^0x/.test(k) ? k.toLowerCase() : '0x' + Buffer.from(k, 'utf8').toString('hex').padEnd(64, '0');
+  }
   if (name === 'safe-allowance') {
     const m = str(env.LEEWAY_SAFE_ALLOWANCE_MODULE);
     if (m && !ADDR.test(m)) errors.push('LEEWAY_SAFE_ALLOWANCE_MODULE must be a 0x address');
@@ -146,7 +161,7 @@ export function signerConfig(env = process.env) {
   const cfg = { name, errors };
   if (name === 'privy') cfg.privy = privyConfig(env, errors);
   if (name === 'turnkey') cfg.turnkey = turnkeyConfig(env, errors);
-  if (name === 'safe-allowance' || name === 'safe-propose') {
+  if (name === 'safe-allowance' || name === 'safe-propose' || name === 'safe-roles') {
     cfg.safe = safeConfig(env, name, errors);
     if (cfg.safe.keySigner === 'privy') cfg.privy = privyConfig(env, errors);
     if (cfg.safe.keySigner === 'turnkey') cfg.turnkey = turnkeyConfig(env, errors);

@@ -74,6 +74,9 @@ export function safeAllowanceSigner(cfg, key, d) {
         from: delegate, to: module, data: allowanceTransferData({ safe, token, to: recipient, amount, delegate }), valueWei: 0n,
         safe, module, delegate, token, recipient, amount, inner: { to: getAddress(to), data: d0 },
         allowance: { amount: a.amount.toString(), spent: a.spent.toString(), remaining: remaining.toString(), reset_minutes: Number(a.resetTimeMin) },
+        summary: `${d0 === '0x' ? 'native transfer' : 'transfer'} → ${recipient} on ${chain}, from Safe ${safe} via the AllowanceModule (${remaining} of ${a.amount} base units left)`,
+        result: { sender: delegate, safe, allowance_module: module },
+        ledger: { signer: 'safe-allowance', modifier: lc(module) },
       };
     },
     async sendTransaction(chain, call) {

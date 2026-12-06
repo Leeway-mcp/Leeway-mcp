@@ -1,6 +1,6 @@
 # Pluggable signers (preview)
 
-**Guard the wallet you already have.** `LEEWAY_SIGNER` chooses what signs once Leeway's checks have passed: the local agent key, a smart account, a Privy server wallet, a Turnkey wallet, a Safe that spends through its AllowanceModule, or a Safe whose owners sign every transaction in their Safe app.
+**Guard the wallet you already have.** `LEEWAY_SIGNER` chooses what signs once Leeway's checks have passed: the local agent key, a smart account, a Privy server wallet, a Turnkey wallet, a Safe that spends through its AllowanceModule, a Safe whose owners sign every transaction in their Safe app, or (preview) a Safe the agent drives through a Zodiac Roles modifier within one role.
 
 The signer is always the **last** step. Every request first goes through the same gate as before:
 
@@ -35,8 +35,9 @@ Only then does the request reach the signer. Afterwards the spend is recorded in
 | `turnkey` | a Turnkey wallet account, over Turnkey's API | the Turnkey account | one transaction per call | yes | yes |
 | `safe-allowance` | the delegate key (`LEEWAY_SAFE_KEY_SIGNER`: local, privy or turnkey) calls the Safe AllowanceModule | the Safe | transfers only, within the allowance the Safe owners set | no | no |
 | `safe-propose` | nothing is executed: the proposer key signs a proposal for the Safe Transaction Service, and the Safe owners sign the transaction | the Safe | a proposal per call | no (propose the swap call with `send_transaction`) | no |
+| `safe-roles` (preview) | the member key (`LEEWAY_SAFE_KEY_SIGNER`) calls `execTransactionWithRole` on the Zodiac Roles modifier of the Safe; the Safe runs the call within the role the owners scoped | the Safe | one modifier call per request (any call the role allows) | no | no |
 
-Every signer setting is **environment only**. A `config.env` cannot pick the signer, point it at another wallet, Safe, module or service, or hold a credential, even when the file is trusted. The one exception is a move that only tightens: a config file may change `LEEWAY_SIGNER=safe-allowance` to `safe-propose`, so the same Safe stops spending through its allowance and the owners sign every spend instead. `doctor` lists anything it ignored.
+Every signer setting is **environment only**. A `config.env` cannot pick the signer, point it at another wallet, Safe, module or service, or hold a credential, even when the file is trusted. The one exception is a move that only tightens: a config file may change `LEEWAY_SIGNER=safe-allowance` or `safe-roles` to `safe-propose`, so the same Safe stops spending through its module and the owners sign every spend instead. `doctor` lists anything it ignored.
 
 The 0.8 on-chain limits (`LEEWAY_ONCHAIN_LIMITS`) work with `local` and `smart` only. Any other combination is a configuration error.
 
@@ -242,9 +243,34 @@ Requests: `POST https://api.safe.global/tx-service/<short name>/api/v2/safes/<sa
 
 `leeway-mcp safe-proposals [--json]` settles what executed and lists what is still open.
 
-## Zodiac Roles
+## Safe: spending through a Zodiac Roles modifier (`safe-roles`, preview)
 
-There is no Roles signer yet. Leeway's simulation already decodes the Roles modifier's `execTransactionWithRole(address,uint256,bytes,uint8,bytes32,bool)` and measures the Safe behind it (`avatar()` / `target()`). With the modifier in `LEEWAY_CONTRACT_ALLOWLIST` as `#account`, an agent key that is a role member can route calls through it with the `local` signer. The relayed variant `execTransactionWithSignature` is not decoded, so it needs a human.
+The agent key is a **member of one role** on a [Zodiac Roles](https://github.com/zodiaceco/zodiac-modifier-roles-v2) modifier (v2) enabled on the Safe. The Safe owners scope the role in the Roles app: which targets, functions, parameter values and allowances per period the role may use. A request that passes Leeway's checks becomes
+
+```
+member -> RolesModifier.execTransactionWithRole(to, value, data, Call, roleKey, shouldRevert = true)
+```
+
+and the Safe (the modifier's avatar) runs the inner call. That exact outer call is what Leeway simulates (the Safe is a measured account: every outflow counts) and the member key signs; the strict contract rule and the policy judge the **inner** call as the Safe makes it (a plain transfer is a transfer to its recipient, any other call is a contract call to its target; allowance grants need a human). The ledger entry carries `signer: safe-roles`, the `modifier` and the `role` key. Design, interface and sources: [design/signers-zodiac.md](design/signers-zodiac.md).
+
+Before anything is signed, and fail closed: the modifier's `avatar()` and `target()` must both be the configured Safe; the modifier must be enabled on the Safe; the member key must be enabled on the modifier (the readable half of membership in v2); and a **dry run** of the exact call (`eth_call` from the member) must not revert. A Roles refusal is decoded and returned as the reason (`NoMembership`, `ConditionViolation(TargetAddressNotAllowed)`, `ConditionViolation(AllowanceExceeded)`, ...), and nothing is signed. Calldata to the Safe, the modifier or the member key is refused as account management. The signer sends only the exact calldata it planned, once. Swaps and x402 payments are not available (a swap is two role-scoped calls; a Safe cannot sign an EIP-3009 or Permit2 authorization); `LEEWAY_ONCHAIN_LIMITS` does not combine with it. Leeway never administers roles: `assignRoles`, `scopeTarget`, `scopeFunction`, `setAllowance` and the other admin functions are authority changes the agent never signs.
+
+Setup:
+
+1. In the Roles app (roles.gnosisguild.org), connect the Safe, deploy a Roles modifier for it (enabled as a module on the Safe), create a role, scope it (for payments: the stablecoin's `transfer(address,uint256)` with an allowance per period at or below Leeway's daily limit; native sends if needed; no delegatecall), and assign it to the agent key.
+2. Fund the agent key with a little native coin for gas. The spent funds stay in the Safe.
+3. Set:
+
+```bash
+LEEWAY_SIGNER=safe-roles
+LEEWAY_SAFE_ADDRESS=0x<Safe>
+LEEWAY_SAFE_CHAIN=base                      # the Safe's chain; must also be in LEEWAY_EXECUTION_CHAINS
+LEEWAY_SAFE_ROLES_MODIFIER=0x<the Roles modifier enabled on the Safe>
+LEEWAY_SAFE_ROLE_KEY=agent-payments         # the role label as the Roles app shows it, or the bytes32 key
+# LEEWAY_SAFE_KEY_SIGNER=local              # the member key: local (default), privy or turnkey
+```
+
+Leeway pins no Roles deployment: the owner names the modifier instance, and the signer verifies its wiring on chain on every request. Roles v2 is deployed on Ethereum, Base, Arbitrum One, Optimism, Polygon, Avalanche, BSC, Sepolia and Base Sepolia among others (not on Robinhood Chain); the testnet runbook is [E2E-SIGNERS.md](E2E-SIGNERS.md). The relayed variant `execTransactionWithSignature` is not used and not decoded, so it needs a human.
 
 ## Security model
 
@@ -283,7 +309,7 @@ Other limits:
 
 | Variable | Signer | Meaning |
 |---|---|---|
-| `LEEWAY_SIGNER` | all | `local` (default), `smart`, `privy`, `turnkey`, `safe-allowance`, `safe-propose` |
+| `LEEWAY_SIGNER` | all | `local` (default), `smart`, `privy`, `turnkey`, `safe-allowance`, `safe-propose`, `safe-roles` (preview) |
 | `LEEWAY_PRIVY_APP_ID`, `LEEWAY_PRIVY_APP_SECRET`, `LEEWAY_PRIVY_WALLET_ID` | privy | app id, app secret (credential), wallet id |
 | `LEEWAY_PRIVY_AUTHORIZATION_KEY` | privy | `wallet-auth:<base64 PKCS#8 P-256>` (credential), when the wallet has an owner |
 | `LEEWAY_PRIVY_BROADCAST` | privy | `leeway` (default: Privy signs, Leeway checks and broadcasts) or `privy` |
@@ -296,6 +322,8 @@ Other limits:
 | `LEEWAY_SAFE_ALLOWANCE_MODULE` | safe-allowance | module address, where no official deployment is pinned |
 | `LEEWAY_SAFE_API_KEY` | safe-propose | Safe API key (credential), required for `api.safe.global` |
 | `LEEWAY_SAFE_TX_SERVICE_URL` | safe-propose | your own Transaction Service, ending in `/api` |
+| `LEEWAY_SAFE_ROLES_MODIFIER` | safe-roles | the Zodiac Roles modifier enabled on the Safe |
+| `LEEWAY_SAFE_ROLE_KEY` | safe-roles | the role: its label (at most 32 characters, encoded as the Roles SDK does) or the bytes32 key |
 
 ## Sources
 
@@ -304,6 +332,6 @@ Read on 2026-12-04:
 - Privy API reference: `eth_signTransaction`, `eth_sendTransaction`, `eth_signTypedData_v4` (docs.privy.io/api-reference/wallets/ethereum/…), create wallet and create policy (`/v1/wallets`, `/v1/policies`), authorization signatures (docs.privy.io/controls/authorization-keys/using-owners/sign/direct-implementation), policies overview and Ethereum examples (docs.privy.io/controls/policies/…). SDK: `@privy-io/node` 0.42.0 (`@privy-io/server-auth` is deprecated).
 - Turnkey API reference: `sign_transaction`, `sign_raw_payload`, `get_activity` (docs.turnkey.com/api-reference/…), stamps (docs.turnkey.com/developer-reference/api-overview/stamps), policy language and Ethereum examples (docs.turnkey.com/features/policies/language, docs.turnkey.com/concepts/policies/examples/ethereum). `@turnkey/api-key-stamper` source (`X-Stamp`, SHA-256, hex DER), `@turnkey/viem` source (EIP-712 payload, unsigned transaction without 0x). SDKs: `@turnkey/sdk-server` 8.11.0, `@turnkey/http` 6.9.0, `@turnkey/api-key-stamper` 0.6.20, `@turnkey/viem` 0.14.52.
 - Safe: `AllowanceModule.sol` at tags `v0.1.0` and `allowance/v0.1.1` of safe-global/safe-modules (`executeAllowanceTransfer`, empty signature means `msg.sender`, `getTokenAllowance`); deployments from safe-global/safe-modules-deployments (`allowance-module/v0.1.0`, `v0.1.1`); `@safe-global/api-kit` 5.0.4 (hosted service URL and short names, Bearer API key, `proposeTransaction`, `getTransaction`, `getPendingTransactions`); `@safe-global/protocol-kit` 8.0.13 (SafeTx EIP-712 types and domain); help.safe.global (proposers); docs.safe.global/core-api/how-to-use-api-keys.
-- Zodiac Roles: `Roles.sol` on the main branch of gnosisguild/zodiac-modifier-roles (`execTransactionWithRole`, `execTransactionWithSignature`). SDK: `zodiac-roles-sdk` 4.2.0.
+- Zodiac Roles (read on 2026-12-06): Roles v2 in `zodiaceco/zodiac-modifier-roles-v2` (`Roles.sol`: `execTransactionWithRole`, `assignRoles`, `setDefaultRole`, `defaultRoles`; `Core.sol`: `roles` internal, `allowances` public; `PermissionChecker.sol`: `NoMembership`, `ConditionViolation(Status, bytes32)`; README deployments and the deprecated 2.1.0 mastercopy), Roles v3 (unreleased) in `gnosisguild/zodiac-modifier-roles` (`isMember`, `execTransactionWithSignature`), `zodiac-roles-sdk` 4.2.0. Details and versions: [design/signers-zodiac.md](design/signers-zodiac.md).
 
 Leeway uses none of these SDKs: the requests are built with Node's crypto and viem (already a dependency), so the server's runtime dependencies stay at three.
