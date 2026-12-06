@@ -1,57 +1,53 @@
 # Registry and one-click install: owner steps
 
-Everything below is prepared in the repo; nothing has been submitted. These are the steps only the owner can run. The 1.0.1 directory kit (Glama, PulseMCP, mcp.so, Smithery, awesome-mcp-servers, the Claude Code plugin) and the registry checklist are in [docs/distribution/README.md](distribution/README.md), with paste-ready texts in [docs/distribution/LISTINGS.md](distribution/LISTINGS.md).
+Everything below is prepared in the repo; nothing has been submitted. These are the steps only the owner can run. The directory kit (Glama, PulseMCP, mcp.so, Smithery, awesome-mcp-servers, the Claude Code plugin), with what is automatic and what is an owner step, is in [docs/distribution/README.md](distribution/README.md), with paste-ready texts in [docs/distribution/LISTINGS.md](distribution/LISTINGS.md). Registry facts below were re-checked on **2026-12-06**.
 
 | Channel | What is ready | Owner action |
 |---|---|---|
 | Cursor | Deeplink button on the site, `https://cursor.com/install-mcp` link in the README | none |
 | VS Code / Insiders | `vscode:` / `vscode-insiders:` links on the site, `vscode.dev/redirect` links in the README | none |
 | Claude Code (MCP) | `claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp` | none |
-| Claude Code (plugin) | `claude-plugin/` and the repo-root `.claude-plugin/marketplace.json` ([design notes](design/claude-plugin.md)) | merge to `main`; nothing to submit |
+| Claude Code (plugin) | `claude-plugin/` and the repo-root `.claude-plugin/marketplace.json` ([design notes](design/claude-plugin.md)) | none (on `main` since 1.0.0); nothing to submit |
 | Claude Desktop | `server/mcpb/manifest.json`, `server/scripts/build-mcpb.mjs`, `mcpb` job in `.github/workflows/npm-publish.yml` | attach the bundle to a server release, then switch the site button on (section 3) |
-| Official MCP Registry | `server/server.json` (validated against the `2025-12-11` schema); npm 1.0.1 carries the matching `mcpName` (in `package.json`, as since 0.9.1) | section 1 |
+| Official MCP Registry | `server/server.json`, valid against the `2025-12-11` schema (ajv, 2026-12-06); npm `leeway-mcp@1.0.1` (the current `latest`) carries `mcpName: io.github.Leeway-mcp/leeway-mcp` | section 1 (not listed yet) |
 | Smithery | nothing: no submission path since 2026-10-31 | section 2 |
 
-## 0. Release first
+## 0. What the registry checks, and when to publish
 
-The MCP Registry checks that the npm package it points at exists and carries the same `mcpName`. Checked for 0.9.1 on 2026-12-05 (`npm view leeway-mcp@0.9.1 mcpName` printed `io.github.Leeway-mcp/leeway-mcp`); repeat for 1.0.0 after publishing: `npm view leeway-mcp@1.0.0 mcpName`, and `server/server.json` says `1.0.0`.
+- **The npm package must exist and name the server.** For npm packages the registry reads `mcpName` from the published package's `package.json` and refuses the publish when it differs from `name` in `server.json` ("Registry validation failed for package"). `server/package.json` has carried `"mcpName": "io.github.Leeway-mcp/leeway-mcp"` since 0.9.1, so **no package change is needed for 1.0.2**: keep the field. Checked on 2026-12-06: `npm view leeway-mcp@1.0.1 mcpName` prints `io.github.Leeway-mcp/leeway-mcp`.
+- **`server.json` is read from your folder, not from npm.** Edits to `server.json` (title, description, environment variables) need no npm release, only a new registry publish. A published registry version is not edited afterwards: the next change goes out with the next version.
+- **When.** The registry has no Leeway entry today (`/v0.1/servers?search=io.github.Leeway-mcp/leeway-mcp` returns `count: 0` on 2026-12-06). Either publish **1.0.1 now** from `main` once this branch is merged (`server.json` says 1.0.1, matching npm `latest`), or publish **1.0.2** right after `npm view leeway-mcp@1.0.2 mcpName` prints the name and the release branch has flipped `version` and `packages[0].version` to `1.0.2`. Publishing 1.0.1 now and 1.0.2 later is fine: each is its own registry version.
 
 ## 1. Official MCP Registry (`registry.modelcontextprotocol.io`)
 
-Docs: https://modelcontextprotocol.io/registry/quickstart and https://modelcontextprotocol.io/registry/authentication
+Docs (fetched 2026-12-06; the registry is still in preview): https://modelcontextprotocol.io/registry/quickstart and https://modelcontextprotocol.io/registry/authentication
 
-**Install `mcp-publisher`** (pre-built binary from the registry's GitHub releases):
+**Name and namespace.** `io.github.Leeway-mcp/leeway-mcp` is in the GitHub **organization** namespace `io.github.Leeway-mcp/*` (schema pattern `^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$`, at most 200 characters). The registry grants an organization namespace only to an **Owner** of that organization; ordinary membership is not enough. The plain device flow (`mcp-publisher login github`) **cannot** publish to an organization namespace today: "GitHub App user tokens cannot read organization memberships", so the registry grants only your personal namespace (tracking issue modelcontextprotocol/registry#1468). Log in with a personal access token that can read your org role:
 
-```bash
-# macOS / Linux
-curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher && sudo mv mcp-publisher /usr/local/bin/
-# or
-brew install mcp-publisher
-```
+- a **classic PAT** with the `read:org` scope, or
+- a **fine-grained PAT** created for the `Leeway-mcp` organization with **Organization permissions → Members → Read-only**.
+
+No repository scopes are needed. Create it at https://github.com/settings/tokens, use it once, then delete it. A token without org access still logs in, but only for your personal namespace, and the publish then fails with "You do not have permission to publish this server". DNS authentication (a TXT record on the apex of leeway.icu) would put the server under `icu.leeway/*`, a different name than the `mcpName` already on npm, so it is not used.
+
+**Steps on Windows (PowerShell),** in the repository on `main` after this branch is merged:
 
 ```powershell
-# Windows
+# 1. Install mcp-publisher: the official binary from the registry's GitHub releases (v1.8.23 was the latest on 2026-12-06)
 $arch = if ([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -eq "Arm64") { "arm64" } else { "amd64" }; Invoke-WebRequest -Uri "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_windows_$arch.tar.gz" -OutFile "mcp-publisher.tar.gz"; tar xf mcp-publisher.tar.gz mcp-publisher.exe; rm mcp-publisher.tar.gz
-```
+.\mcp-publisher.exe --help        # lists init, login, logout, publish, status, validate
 
-**Validate, log in, publish** (from `server/`, where `server.json` lives):
-
-```bash
+# 2. Validate, from the folder where server.json lives
 cd server
-mcp-publisher validate
+..\mcp-publisher.exe validate
 
-# The name is in the ORGANIZATION namespace io.github.Leeway-mcp/*.
-# The plain device flow (`mcp-publisher login github`) currently grants only your personal
-# namespace (GitHub App tokens cannot read org roles: modelcontextprotocol/registry#1468).
-# You must be an Owner of the Leeway-mcp org and log in with a token that can read your org role:
-#   classic PAT with the read:org scope, or a fine-grained PAT for the Leeway-mcp org with
-#   Organization permissions > Members > Read-only. No repository scopes are needed.
-mcp-publisher login github --token <PAT>
+# 3. Log in with the PAT (you must be an Owner of the Leeway-mcp organization)
+..\mcp-publisher.exe login github --token <PAT>
 
-mcp-publisher publish
+# 4. Publish
+..\mcp-publisher.exe publish
 ```
 
-If issue #1468 is fixed by the time you run this, `mcp-publisher login github` (device code at https://github.com/login/device) works too. A third option is publishing from GitHub Actions with `mcp-publisher login github-oidc` (see https://modelcontextprotocol.io/registry/github-actions); that needs a new workflow with `id-token: write` and is not set up here.
+Or move `mcp-publisher.exe` to a folder on your `PATH`, as the quickstart suggests, and drop the `..\`. macOS and Linux: the `curl ... | tar xz` line in the quickstart, or `brew install mcp-publisher`.
 
 **Verify:**
 
@@ -59,9 +55,20 @@ If issue #1468 is fixed by the time you run this, `mcp-publisher login github` (
 curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Leeway-mcp/leeway-mcp"
 ```
 
-**Every later release:** bump `version` and `packages[0].version` in `server/server.json` together with `server/package.json` (the publish workflow already refuses a tag that does not match all three) and `claude-plugin/.claude-plugin/plugin.json` (`test/claude-plugin.js` refuses a mismatch). Release, then run `mcp-publisher publish` again.
+The answer should list `io.github.Leeway-mcp/leeway-mcp` with the version you published, titled `Leeway: spending guardrails for AI agents`.
 
-`server.json` validates against `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`, still the schema the registry quickstart uses on 2026-12-05. Its description is 92 characters (limit 100), and its title is now "Leeway: spending guardrails for AI agents". The full checklist is in [docs/distribution/README.md § 1](distribution/README.md#1-official-mcp-registry).
+**If it fails.** "Registry validation failed for package": the npm version named in `server.json` has no matching `mcpName` (check `npm view leeway-mcp@<version> mcpName`). "You do not have permission to publish this server": the token cannot read your org role (see above). "Invalid or expired Registry JWT token": log in again.
+
+**Alternative without a PAT:** publish from GitHub Actions with `mcp-publisher login github-oidc` (https://modelcontextprotocol.io/registry/github-actions); OIDC is not affected by #1468. That needs a new workflow with `id-token: write`, which is not set up.
+
+**What was checked on 2026-12-06:**
+- `server/server.json` passes ajv (draft-07, all errors reported) against `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`. That is still the newest released schema: the registry's schema changelog (`docs/reference/server-json/CHANGELOG.md` on `main`) lists only a draft after `2025-12-11`, and the quickstart's examples use it.
+- `description` is 92 characters (the registry limit is 100) and `title` is 41. `name` equals `mcpName` in `server/package.json` and in the published npm 1.0.1.
+- `packages[0]`: `registryType: npm`, `identifier: leeway-mcp`, `version` equal to the top-level `version` and to `server/package.json`, `transport: { "type": "stdio" }`. Icons: an SVG and a 512×512 PNG over https.
+- 24 documented environment variables, none required (the server starts with none). Secrets are marked `isSecret: true`: the agent key, the Telegram bot token, the Slack and Discord webhook URLs, the approval-webhook secret and the bundler URL (it can carry an API key). `LEEWAY_PROFILE` states the counts from `server/src/profiles.js`: readonly 26, payments 32, full 36. Added on this branch: `LEEWAY_TOOLS`, `LEEWAY_POLICY_FILE`, `LEEWAY_SANCTIONS` and the Slack and Discord webhook URLs.
+- `server/test/claude-plugin.js` keeps the schema URL, the name, the versions, the description length and the profile counts in sync on every `npm test`. `mcp-publisher validate` itself was **not** run here: run it in step 2.
+
+**Every later release:** bump `version` and `packages[0].version` in `server/server.json` together with `server/package.json` (the publish workflow refuses a tag that does not match all three) and `claude-plugin/.claude-plugin/plugin.json` (`test/claude-plugin.js` refuses a mismatch). Release to npm, check `npm view leeway-mcp@<version> mcpName`, then run `mcp-publisher publish` again.
 
 ## 2. Smithery
 
@@ -69,12 +76,12 @@ Smithery is part of Arcade.dev. Its accounts, API, CLI and SDKs shut down on 202
 
 ## 3. Claude Desktop button on the site
 
-The site shows "Leeway.mcpb · coming with the next release" and links nowhere, because no release has the asset yet. Once `v0.7.1` has `leeway-0.7.1.mcpb` attached:
+The site shows "Leeway.mcpb · coming with the next release" and links nowhere, because no release has the asset yet. Once a server release (for example `v1.0.2`) has its `leeway-<version>.mcpb` attached:
 
 1. In `site/index.html` and `site/docs.html`, replace the
    `<span class="ib__btn ib__btn--soon" data-install-link="mcpb" ...>` with
    ```html
-   <a class="ib__btn ib__btn--gold" data-install-link="mcpb" href="https://github.com/Leeway-mcp/Leeway-mcp/releases/download/v0.7.1/leeway-0.7.1.mcpb" download>Download Leeway.mcpb <i>↓</i></a>
+   <a class="ib__btn ib__btn--gold" data-install-link="mcpb" href="https://github.com/Leeway-mcp/Leeway-mcp/releases/download/v1.0.2/leeway-1.0.2.mcpb" download>Download Leeway.mcpb <i>↓</i></a>
    ```
    and change the note under it to "Double-click the file, or drag it into Claude Desktop's Settings → Extensions".
 2. Use a **tag-pinned** URL, not `/releases/latest/download/...`. GitHub's "latest" release is currently `guard-v0.1.2` (Leeway Guard), and every Guard release takes it again, so a `/latest/` link to a server asset would break.
@@ -92,4 +99,4 @@ cd server && npm install && cd ..
 node server/scripts/build-mcpb.mjs
 ```
 
-The script stages the server with only production dependencies, boots it to write the real 25-tool list into the manifest, runs `mcpb validate` and `mcpb pack` (official CLI `@anthropic-ai/mcpb@2.1.2`, manifest spec `0.3`), and prints `mcpb info`. Defaults inside the bundle: signing off, Base Sepolia only, $50/day, $25/tx, $500 hard cap. The Telegram bot token and chat id are stored as sensitive fields.
+The script stages the server with only production dependencies, boots it to write the real tool list into the manifest, runs `mcpb validate` and `mcpb pack` (official CLI `@anthropic-ai/mcpb@2.1.2`, manifest spec `0.3`), and prints `mcpb info`. Defaults inside the bundle: signing off, Base Sepolia only, $50/day, $25/tx, $500 hard cap. The Telegram bot token and chat id are stored as sensitive fields.
