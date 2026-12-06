@@ -5,6 +5,7 @@
 import { encodeFunctionData, decodeFunctionResult, decodeFunctionData, decodeErrorResult, parseAbi, hashTypedData, getAddress, toEventSelector, stringToHex, hexToString } from 'viem';
 import { CHAINS } from '../data.js';
 import { providerRequest, signerError, registerSecret } from './common.js';
+import { isHexBytes } from '../hex.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
 export const ZERO = '0x0000000000000000000000000000000000000000';
@@ -137,7 +138,7 @@ export function minimalProxyTarget(code) {
  */
 export async function rolesIdentity(rpc, chain, modifier) {
   const code = await rpc(chain, 'eth_getCode', [modifier, 'latest']);
-  if (typeof code !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(code)) throw new Error('eth_getCode answered no bytecode');
+  if (!isHexBytes(code)) throw new Error('eth_getCode answered no bytecode');
   if (code === '0x') return { code: false, mastercopy: null };
   return { code: true, mastercopy: minimalProxyTarget(code) };
 }

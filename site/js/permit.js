@@ -85,7 +85,7 @@
     var errs = [];
     var get = function (key, re) { var v = (q.get(key) || '').trim(); if (!re.test(v)) errs.push(key); return v; };
     var p = { account: get('account', ADDR), spender: get('spender', ADDR), token: get('token', ADDR), allowance: get('allowance', UINT), period: get('period', UINT), start: get('start', UINT), end: get('end', UINT), salt: get('salt', UINT), extraData: (q.get('extraData') || '0x').trim() };
-    if (!/^0x([0-9a-fA-F]{2})*$/.test(p.extraData)) errs.push('extraData');
+    if (p.extraData.length % 2 || !/^0x[0-9a-fA-F]*$/.test(p.extraData)) errs.push('extraData'); // no repeated group: linear on any input
     var chainId = Number(q.get('chainId'));
     if (!CHAINS[chainId]) errs.push('chainId');
     if (errs.length) return { error: 'The link is damaged or incomplete (' + errs.join(', ') + '). Copy it again from the terminal.' };

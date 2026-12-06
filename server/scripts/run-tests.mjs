@@ -61,6 +61,7 @@ export const STEPS = [
   "node test/multi-agent.js",
   "node test/multi-agent-09.js",
   "node test/firewall.js",
+  "node test/hex-bounds.js",
   "node test/x402-v2.js",
   "node test/x402-v2-integration.js",
   "node test/balance-diff-09.js",

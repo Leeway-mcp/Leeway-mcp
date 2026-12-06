@@ -111,6 +111,8 @@ const isInt = (x) => Number.isSafeInteger(x) && x >= 0;
 export const MAX_DECIMALS = 36;
 const isHex = (s, n) => typeof s === 'string' && new RegExp(`^0x[0-9a-fA-F]{${n}}$`).test(s);
 const isAddr = (s) => isHex(s, 40);
+// 0x and whole bytes, any length: a character class plus an even length (a repeated byte group overflows the regex stack)
+const isHexBytes = (s) => typeof s === 'string' && s.length % 2 === 0 && /^0x[0-9a-fA-F]*$/.test(s);
 const isDec = (s) => typeof s === 'string' && /^(0|[1-9]\d{0,77})$/.test(s);
 const isHex64 = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
 const isShort = (s, n = 64) => typeof s === 'string' && s.length > 0 && s.length <= n && !/[\u0000-\u001f]/.test(s);
@@ -210,7 +212,7 @@ function onchainShapeErrors(o) {
   if (typeof o.disclosed !== 'boolean') e.push('onchain.disclosed must be true or false');
   if (o.disclosed) {
     const q = o.permission;
-    if (!isObj(q) || !isAddr(q.account) || !isAddr(q.spender) || !isAddr(q.token) || !isDec(q.allowance) || !isInt(q.period) || !isInt(q.start) || !isInt(q.end) || !isDec(q.salt) || typeof q.extraData !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(q.extraData)) e.push('onchain.permission (disclosed) must be the full SpendPermission struct');
+    if (!isObj(q) || !isAddr(q.account) || !isAddr(q.spender) || !isAddr(q.token) || !isDec(q.allowance) || !isInt(q.period) || !isInt(q.start) || !isInt(q.end) || !isDec(q.salt) || !isHexBytes(q.extraData)) e.push('onchain.permission (disclosed) must be the full SpendPermission struct');
   } else if (o.permission != null) e.push('onchain.permission is present but onchain.disclosed is false');
   return e;
 }

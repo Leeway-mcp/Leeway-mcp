@@ -33,10 +33,10 @@ import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
 import { configErrors } from './config.js';
 import { screenCallsDetail, screenPayloadDetail } from './sanctions.js';
+import { isHexBytes } from './hex.js';
 import { CanonError, parseRpcJson, isPlainObject, strictAddress, txObject, quantity, canonicalTypedData, canonicalTypedDataV1 } from './canonical.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
-const HEX = /^0x([0-9a-fA-F]{2})*$/;
 export const PROXY_CODES = { NEEDS_APPROVAL: -32040, BLOCKED: -32041, METHOD_REFUSED: -32042, UPSTREAM: -32050, UNAUTHORIZED: -32001 };
 const MODES = ['refuse', 'approve']; // strictest first
 const MAX_BODY = 1024 * 1024, MAX_BATCH = 100, MAX_CALLS = 32;
@@ -414,7 +414,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
     },
     async eth_sendRawTransaction(req, x) {
       const raw = Array.isArray(req.params) && req.params.length === 1 ? req.params[0] : null;
-      if (typeof raw !== 'string' || !/^0x([0-9a-fA-F]{2})+$/.test(raw)) throw bad('params must be [signed transaction as 0x hex]');
+      if (!isHexBytes(raw, { min: 1 })) throw bad('params must be [signed transaction as 0x hex]');
       let tx;
       try { tx = parseTransaction(raw); } catch (e) { throw bad(`the signed transaction could not be decoded (${String(e?.shortMessage ?? e?.message).split('\n')[0]})`); }
       if (tx.type === 'eip7702' || tx.authorizationList) throw refuse('EIP-7702 authorizations (delegating the account\'s code) hand the account to the delegate: never forwarded');
@@ -531,9 +531,9 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       const [msg, from] = isAddr(b) ? [a, b] : isAddr(a) ? [b, a] : [null, null];
       if (!from || typeof msg !== 'string') throw bad('params must be [message, address]');
       if (s.personalSign === 'refuse') throw refuse('personal_sign is refused by this proxy (LEEWAY_PROXY_PERSONAL_SIGN=refuse)');
-      const text = HEX.test(msg) ? Buffer.from(msg.slice(2), 'hex').toString('utf8') : msg;
+      const text = isHexBytes(msg) ? Buffer.from(msg.slice(2), 'hex').toString('utf8') : msg;
       // recipient screening: the message as text and, for a hex message, its raw bytes (a binary or ABI-encoded message)
-      const listed = screenPayloadDetail(text) ?? (HEX.test(msg) ? screenPayloadDetail(msg) : null);
+      const listed = screenPayloadDetail(text) ?? (isHexBytes(msg) ? screenPayloadDetail(msg) : null);
       if (listed) throw refuseListed(listed);
       const shown = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 160);
       const siwe = /wants you to sign in with your Ethereum account/.test(text);

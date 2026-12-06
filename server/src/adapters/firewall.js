@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { custom, parseEther, parseTransaction, recoverTransactionAddress, toHex, isAddress, getAddress } from 'viem';
 import { SERVER_ENTRY, refused, UNKNOWN_STATES, unknownIdempotency } from './index.js';
+import { isHexBytes, MAX_HEX_DATA } from '../hex.js';
 
 export const FIREWALL_CODES = Object.freeze({ NEEDS_APPROVAL: -32040, BLOCKED: -32041, METHOD_REFUSED: -32042, UPSTREAM: -32050, UNAUTHORIZED: -32001 });
 /** The port `leeway-mcp proxy` listens on by default. The adapters never fall back to it: the URL is always explicit. */
@@ -165,7 +166,7 @@ export async function firewallHealth(url, { timeoutMs = 3000 } = {}) {
 }
 
 const decimal = /^\d+(\.\d+)?$/;
-const hexData = /^0x([0-9a-fA-F]{2})*$/;
+const hexData = (s) => isHexBytes(s, { max: MAX_HEX_DATA });
 
 /**
  * A guard action: send a transaction through the Leeway Firewall.
@@ -191,7 +192,7 @@ export function firewallSend({ url, token = process.env.LEEWAY_PROXY_TOKEN, acco
       properties: {
         to: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$', description: 'Recipient wallet or contract (0x address)' },
         value: { type: 'string', pattern: '^\\d+(\\.\\d+)?$', description: 'Native token amount in whole units, e.g. "0.01"' },
-        data: { type: 'string', pattern: '^0x([0-9a-fA-F]{2})*$', description: 'Calldata, "0x" for a plain transfer' },
+        data: { type: 'string', pattern: '^0x[0-9a-fA-F]*$', maxLength: MAX_HEX_DATA, description: 'Calldata, "0x" for a plain transfer' },
       },
       required: ['to', 'value'],
       additionalProperties: false,
@@ -202,7 +203,7 @@ export function firewallSend({ url, token = process.env.LEEWAY_PROXY_TOKEN, acco
       const to = String(args?.to ?? ''), value = String(args?.value ?? '0'), data = String(args?.data ?? '0x') || '0x';
       if (!isAddress(to, { strict: false })) return refused(name, `"to" is not an address: ${cut(to, 60)}`);
       if (!decimal.test(value)) return refused(name, `"value" must be a decimal amount: ${cut(value, 60)}`);
-      if (!hexData.test(data)) return refused(name, '"data" must be 0x-prefixed hex');
+      if (!hexData(data)) return refused(name, '"data" must be 0x-prefixed hex');
       const wei = parseEther(value);
       if (account && !(Number.isSafeInteger(expectedChain) && expectedChain > 0)) return refused(name, 'firewallSend({ account }) needs `chainId` (or `chain`): the chain this key may sign for. Nothing was signed');
       let j;
