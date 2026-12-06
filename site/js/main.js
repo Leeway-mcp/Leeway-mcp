@@ -108,7 +108,7 @@ fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${COINS.map((c) => c.id
   .catch(() => {});
 
 /* ---------- tools catalog ---------- */
-// Exactly the 36 tools registered in server/src/tools.js (v1.0.1; the default `full` profile, on-chain limits off). Nothing listed here is hypothetical.
+// Exactly the 36 tools registered in server/src/tools.js (v1.0.2; the default `full` profile, on-chain limits off). Nothing listed here is hypothetical.
 const TOOLS = {
   market: [
     ['get_price', 'USD price, 24h change, market cap and volume for one or more tokens.', 'read'],
