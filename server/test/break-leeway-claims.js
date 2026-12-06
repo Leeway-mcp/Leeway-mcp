@@ -257,5 +257,32 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
   check('V-M1: the OG and twitter descriptions describe the contest, not a per-report payout', !/get paid for the work/i.test((html.match(/<meta (?:property|name)="(?:og|twitter):description" content="[^"]*"/g) || []).join(' ')) && (html.match(/(?:og|twitter):description" content="Break Leeway Round 1: a ranked bug bounty contest/g) || []).length === 2);
 }
 
+/* ---------- the page script requests round-1.json only when there can be one (no 404 on every visit before launch) ---------- */
+{
+  // Runs site/js/break-leeway.js against a minimal DOM stub and counts fetch calls. round.mjs publish needs the pinned
+  // owner key, so with the page's meta key empty nothing can be published and the script must not ask for the file.
+  const pageKey = (html.match(/<meta name="leeway-owner-key" content="([^"]*)"/) ?? [null, null])[1];
+  const el = () => ({ classList: { toggle() {}, contains: () => false, add() {}, remove() {} }, style: { setProperty() {} }, dataset: {}, addEventListener() {}, setAttribute() {}, appendChild() {}, querySelector: () => null, hidden: true, textContent: '' });
+  const saved = Object.fromEntries(['document', 'window', 'addEventListener', 'scrollY', 'fetch'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  const runPage = async (key, n) => {
+    const calls = [];
+    const doc = { querySelector: (s) => (s === 'meta[name="leeway-owner-key"]' ? { getAttribute: () => key } : el()), querySelectorAll: () => [], addEventListener() {}, getElementById: () => null, createElement: () => el(), createTextNode: () => ({}) };
+    const set = (k, value) => Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+    set('document', doc); set('window', {}); set('addEventListener', () => {}); set('scrollY', 0);
+    set('fetch', (url) => { calls.push(url); return Promise.resolve({ ok: false, json: async () => null }); });
+    try {
+      await import(`${new URL('../../site/js/break-leeway.js', import.meta.url).href}?run=${n}`);
+      await new Promise((r) => setTimeout(r, 20));
+    } finally {
+      for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+    }
+    return calls;
+  };
+  let none = null, one = null, err = '';
+  try { none = await runPage(pageKey ?? '', 1); one = await runPage('MCowBQYDK2VwAyEAtestkeytestkeytestkeytestkeytestkeytest=', 2); } catch (e) { err = String(e?.stack ?? e); }
+  check('the committed page pins no owner key yet, and its script then makes no request for break-leeway/round-1.json', pageKey === '' && Array.isArray(none) && none.length === 0, err || JSON.stringify({ pageKey, none }));
+  check('with an owner key pinned, the script fetches break-leeway/round-1.json once (a missing file is handled without an error)', Array.isArray(one) && one.length === 1 && one[0] === 'break-leeway/round-1.json', err || JSON.stringify(one));
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall break-leeway claim checks passed');
 process.exit(failed ? 1 : 0);
