@@ -154,7 +154,7 @@ without an owner key has no such anchor, and the log says so.
 
 ## 7. Grants and sessions for a distributed team (preview, off by default)
 
-_Unreleased preview. Design and threat model: [design/team-grants.md](design/team-grants.md)._ Without it, a team grant
+_Preview since 1.0.2, off by default. Design and threat model: [design/team-grants.md](design/team-grants.md)._ Without it, a team grant
 or budget session is created on one machine with every approver's key present (`grant … --as alice,bob`). With
 `LEEWAY_TEAM_GRANTS=preview` in the team server's environment (environment only: a config file cannot turn it on;
 approvers need no flag on their own machines for the subcommands they run against the team server), the approvers vote

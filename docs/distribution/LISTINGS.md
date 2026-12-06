@@ -1,9 +1,9 @@
-# Leeway 1.0.1: ready-to-paste directory entries
+# Leeway 1.0.2: ready-to-paste directory entries
 
-Checked on **2026-12-06** against `leeway-mcp@1.0.1` (this repository at the release commit; re-check `npm view leeway-mcp version` after publishing): `server/package.json`, `server/server.json`, `server/src/tools.js` and `server/src/profiles.js`. Owner steps per directory are in [README.md](README.md).
+Checked on **2026-12-06** against `leeway-mcp@1.0.2` (this repository at the release commit; re-check `npm view leeway-mcp version` after publishing): `server/package.json`, `server/server.json`, `server/src/tools.js` and `server/src/profiles.js`. Owner steps per directory are in [README.md](README.md).
 
 **Ground rules**
-- Version **1.0.1** (`npm view leeway-mcp version`). Claim only what that package does.
+- Version **1.0.2** (`npm view leeway-mcp version`). Claim only what that package does.
 - Developer listings never mention the project's token.
 - Write "limits enforced in the server's code". Never write "on-chain limits": the 0.8 Coinbase Spend Permission support is opt-in (`LEEWAY_ONCHAIN_LIMITS`), and its end-to-end run is still pending (docs/ROADMAP.md).
 - Signers (Privy, Turnkey, Safe), team approvals and Leeway Verified are **previews**. Say so, or leave them out.
@@ -24,7 +24,7 @@ Checked on **2026-12-06** against `leeway-mcp@1.0.1` (this repository at the rel
 | Title | `Leeway: spending guardrails for AI agents` |
 | Short name | `Leeway Wallet (leeway-mcp)` |
 | Registry name | `io.github.Leeway-mcp/leeway-mcp` (the `mcpName` in the npm package) |
-| npm | `leeway-mcp` 1.0.1 · https://www.npmjs.com/package/leeway-mcp |
+| npm | `leeway-mcp` 1.0.2 · https://www.npmjs.com/package/leeway-mcp |
 | Install | `npx -y leeway-mcp` |
 | Claude Code (MCP) | `claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp` |
 | Claude Code (plugin) | `/plugin marketplace add Leeway-mcp/Leeway-mcp` then `/plugin install leeway@leeway-mcp` (since 1.0.0 on `main`) |
@@ -128,7 +128,7 @@ Caveats: `agent-chat.jpg` has an old "9 tools" label in its sidebar, and `policy
 
 ## 1. Official MCP Registry
 
-No form: everything comes from `server/server.json` (name `io.github.Leeway-mcp/leeway-mcp`, title as above, description L100, version 1.0.1, icons, `repository.subfolder: server`). Steps: [README.md § Official MCP Registry](README.md#1-official-mcp-registry).
+No form: everything comes from `server/server.json` (name `io.github.Leeway-mcp/leeway-mcp`, title as above, description L100, version 1.0.2, icons, `repository.subfolder: server`). Steps: [README.md § Official MCP Registry](README.md#1-official-mcp-registry).
 
 ## 2. Glama (glama.ai/mcp/servers → **Add Server**)
 
@@ -178,7 +178,7 @@ Subject: Listing request: Leeway (npm leeway-mcp, io.github.Leeway-mcp/leeway-mc
 
 Hi,
 
-Leeway: spending guardrails for AI agents (npm: leeway-mcp 1.0.1, MIT, https://github.com/Leeway-mcp/Leeway-mcp). Local stdio server, run with npx -y leeway-mcp, no API keys. Risk scans, pre-sign simulation, guarded swaps and x402 payments under limits enforced in code, with human approval in Telegram, Slack, Discord or email. Official MCP Registry name: io.github.Leeway-mcp/leeway-mcp.
+Leeway: spending guardrails for AI agents (npm: leeway-mcp 1.0.2, MIT, https://github.com/Leeway-mcp/Leeway-mcp). Local stdio server, run with npx -y leeway-mcp, no API keys. Risk scans, pre-sign simulation, guarded swaps and x402 payments under limits enforced in code, with human approval in Telegram, Slack, Discord or email. Official MCP Registry name: io.github.Leeway-mcp/leeway-mcp.
 
 Could it be considered for the Smithery directory?
 
@@ -210,7 +210,7 @@ Adds [Leeway](https://github.com/Leeway-mcp/Leeway-mcp) (npm: leeway-mcp) to Fin
 
 Leeway is an open-source (MIT, JavaScript) MCP server that puts spending guardrails between agents and a wallet: token and address risk scans, pre-sign transaction simulation, guarded swaps, x402 payments and tokenized-stock parity checks. Every spend is simulated, checked against limits enforced in the server's code (per-tx, daily, hard cap, per-counterparty, velocity) and sent to the owner when it needs approval; calls to contracts that are not allowlisted always need a human. Signing is testnet-only until the owner opts in.
 
-- npm: `npx -y leeway-mcp` (1.0.1)
+- npm: `npx -y leeway-mcp` (1.0.2)
 - Official MCP Registry: `io.github.Leeway-mcp/leeway-mcp`
 - Glama listing backlink: badge in the project README: <link to the README line with the badge>
 ```

@@ -1,6 +1,6 @@
 # Design note: grants and budget sessions for a distributed team (preview)
 
-_Status: preview in code, off by default (`LEEWAY_TEAM_GRANTS=preview`). Roadmap: "1.0 follow-ups", Team version,
+_Status: preview since 1.0.2, off by default (`LEEWAY_TEAM_GRANTS=preview`). Roadmap: "1.0 follow-ups", Team version,
 "Still a preview: grants and sessions for a distributed team". Builds on [TEAM.md](../TEAM.md) and
 [TEAM_APPROVALS.md](../TEAM_APPROVALS.md)._
 
