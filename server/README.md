@@ -38,7 +38,7 @@ Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain
 
 **Pluggable signers (preview).** `LEEWAY_SIGNER=privy|turnkey|safe-allowance|safe-propose|safe-roles` keeps your wallet and puts Leeway in front of it: a Privy or Turnkey wallet signs after Leeway's checks (the signed transaction is checked field by field before broadcast), a Safe spends through its AllowanceModule within the owners' allowance, or Leeway proposes Safe transactions the owners sign. Credentials are environment only. If the agent can read them it can bypass Leeway, so isolate it or mirror the limits in the provider's policies. See [docs/SIGNERS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SIGNERS.md).
 
-**Profiles.** `LEEWAY_PROFILE=readonly` (25 read-only tools, nothing can sign: start here), `payments` (31: adds `x402_pay`, approval / grant status and `propose_intent`) or `full` (all 35, the default); `LEEWAY_TOOLS=a,b,c` for an explicit list. An unknown name stops the server.
+**Profiles.** `LEEWAY_PROFILE=readonly` (26 read-only tools, nothing can sign: start here), `payments` (32: adds `x402_pay`, `wallet_info`, approval / grant status and `propose_intent`) or `full` (all 36, the default); `LEEWAY_TOOLS=a,b,c` for an explicit list. An unknown name stops the server.
 
 ```bash
 npx leeway-mcp init            # setup wizard: tighten-only ~/.leeway-mcp/config.env + client config snippets
