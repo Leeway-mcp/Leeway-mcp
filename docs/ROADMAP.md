@@ -16,7 +16,7 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 |---|---|
 | Leeway MCP | 1.0.0 live on npm (`npx -y leeway-mcp`): framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image on GHCR, 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (pending a live run), pluggable signers; 0.8 on-chain limits as an opt-in, end-to-end run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
-| Leeway Guard | 0.3.2 in the code, rolling out to the Chrome and Firefox stores; the stores serve older versions until the update is approved |
+| Leeway Guard | 0.4.0 in the code (sanctions screening with the server's list, the "Guarded by Leeway" badge check), packages built; 0.3.2 in review at the Chrome and Firefox stores, which serve older versions until an update is approved ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot. No external audit yet |
 | $LEEWAY community tools | Live burn ledger, holder rewards engine and page, hardened payout runner, provably fair contest draw. Kept separate from the developer product: MCP and Guard never require the token |
 
@@ -111,6 +111,15 @@ Faster to set up, cheaper to run for small payments, and harder to misuse. Secur
 ### Leeway Guard 0.3.2 ✅ in code · rolling out to the stores
 
 Look-alike check on Permit / Permit2 spenders and typed-data recipients; EIP-5792 `wallet_sendCalls` batches decoded, simulated and judged call by call; NFT `setApprovalForAll` verdicts with the collection name. Offline unit tests run in CI.
+
+### Leeway Guard 0.4.0 ✅ in code · packages built, store upload pending
+
+| Area | What | Status |
+|---|---|---|
+| Sanctions screening | Recipients, spenders, operators, batch calldata, typed-data fields and message text screened against the OFAC SDN list bundled from the server (`sync-core.mjs`, drift-checked); a hit is Do not sign even without a simulation; the popup shows the list's age and a stale list warns | ✅ |
+| Guarded by Leeway badge | A page linking `leeway.icu/agent/<slug>` gets the profile's signed statement verified offline with the server's verifier: VALID / EXPIRED / INVALID, with the issuer fingerprint to compare. The site's `/agent/<slug>` profiles with `statement.json` are the next step (Crew Pass) | ✅ extension · 🧭 site route |
+| Permissions | One new host permission (`leeway.icu`, the statement file only); justification written for the reviewers ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) | ✅ |
+| Stores | `dist/leeway-guard-0.4.0-{chrome,edge,firefox}.zip` built; upload after 0.3.2 is approved | 🔨 owner step |
 
 ### Trust and security baseline ✅
 

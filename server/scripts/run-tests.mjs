@@ -14,6 +14,8 @@ export const STEPS = [
   "node ../extension/scripts/sync-core.mjs --check",
   "node ../extension/test/poison.test.mjs",
   "node ../extension/test/coverage.test.mjs",
+  "node ../extension/test/screening.test.mjs",
+  "node ../extension/test/badge.test.mjs",
   "node test/smoke.js",
   "node test/policy.js",
   "node test/equities.js",

@@ -1,6 +1,6 @@
 # Leeway Guard
 
-**See what you sign.** A browser extension (v0.3.2) that checks every transaction, permit and message signature before your wallet opens, using the same simulation engine as the Leeway MCP server.
+**See what you sign.** A browser extension (v0.4.0) that checks every transaction, permit and message signature before your wallet opens, using the same simulation engine, the same sanctions list and the same verifier as the Leeway MCP server.
 
 Works with any wallet that injects an EIP-1193 provider (MetaMask, Rabby, Coinbase Wallet, Phantom EVM, Rainbow…) on any dApp. Open source, local, no account.
 
@@ -14,8 +14,10 @@ Works with any wallet that injects an EIP-1193 provider (MetaMask, Rabby, Coinba
 | **Signature firewall** | `eth_signTypedData_v3/v4` requests are decoded. EIP-2612 `Permit`, DAI-style permits and Uniswap Permit2 (`PermitSingle`, `PermitBatch`, `PermitTransferFrom`) are turned into plain facts: token, amount, spender, how long it stays valid. Unlimited amounts, plain-wallet spenders, flagged spenders and long deadlines are called out. Unknown signature types are shown as "Review carefully". |
 | **Message signatures** | `personal_sign` messages are decoded and shown in full. Sign-In with Ethereum (EIP-4361) is recognised: a sign-in for another domain than the site you are on is flagged as phishing ("Do not sign"); a matching one is shown as a safe sign-in. Binary messages are "Review carefully". `eth_sign` (blind signing of a raw hash, which can authorise anything) is always "Do not sign". |
 | **Look-alike addresses** | Defends against address poisoning (dust or zero-value transfers from vanity addresses that imitate one you use, so you copy the fake one from history). When you continue a native transfer, an ERC-20 `transfer` / `transferFrom` / `approve`, an NFT `setApprovalForAll`, or a permit signature (its spender), Guard remembers the counterparty locally (the 200 most recent, with last use and count). A new target with the same first 4 and last 4 hex characters as a remembered address but a different address is **Do not sign** (`Look-alike address: 0x1a2b…cccccc…9f0e looks like 0x1a2b…333333…9f0e you used before, but it is a different address`); the same last 4 only, never used before, is **Review carefully**; a known address gets an info line naming it and how many times you used it (`You have used 0x1a2b…9f0e 3 times before`). The same check runs on every call of a batch, on permit spenders (EIP-2612, DAI-style, Permit2 `PermitSingle` / `PermitBatch` / `PermitTransferFrom`) and on address fields named `to` / `recipient` / `receiver` in any typed data. The check is local, so it still applies when the simulation cannot run. |
-| **Scan with Leeway** | Select any `0x…` address on a page, right-click → *Scan with Leeway*: token risk score (honeypot, mint, taxes, blacklist, holders, LP lock) or, for a wallet, its phishing/drainer/sanctions reputation. |
-| **Popup** | Protection on/off, pause on the current site, counters (checked, warned, rejected), the last five checks (including checks that could not run, with their own *Could not check: N* counter), and *Remembered addresses: N · Clear*. |
+| **Sanctions screening** | The recipient of a transfer, the spender of an approval or permit, the operator of an NFT approval, every address a batch call or a typed-data message names, and any address a plain message spells out are screened against the U.S. Treasury OFAC SDN list of digital currency addresses, bundled with the extension (`lib/sanctions-list.js`, the same pinned list Leeway MCP ships, copied by `scripts/sync-core.mjs`). A hit is **Do not sign** whatever the simulation shows (`Sanctioned address: 0x1234…abcd is on the OFAC SDN list (dated 2026-12-02)…`), also when the simulation could not run, and the address is never remembered as a counterparty. Revokes (`approve(x, 0)`, `setApprovalForAll(x, false)`) are not screened, as on the server. The popup shows the list's date and age; when the bundled list is older than 30 days every verdict carries an information line asking to update Guard. *Scan with Leeway* flags a listed address too. The check runs locally: no address is sent anywhere for it. Screening is a convenience, not legal compliance advice. |
+| **Guarded by Leeway badge** | When a page links a Leeway agent profile (`https://leeway.icu/agent/<slug>`), Guard fetches the agent's signed Leeway Verified statement from that profile (`statement.json` next to it) and verifies it locally with the same verifier as the server and leeway.icu/verify.html (`lib/verified-core.js`): Ed25519 signature over the canonical payload, issuer fingerprint, validity window, internal consistency, and that the statement names the agent of the profile. A small toast says **VALID** (with the one-line policy summary, the expiry and the issuer key fingerprint to compare with the one the owner publishes), **EXPIRED**, **INVALID** (with the reason: treat the badge as decoration) or **not checked** (no statement, no answer). No key is pinned, so VALID means "signed and current", not "certified". One check per page load, cached per profile for ten minutes. |
+| **Scan with Leeway** | Select any `0x…` address on a page, right-click → *Scan with Leeway*: token risk score (honeypot, mint, taxes, blacklist, holders, LP lock) or, for a wallet, its phishing/drainer/sanctions reputation, plus the bundled sanctions list. |
+| **Popup** | Protection on/off, pause on the current site, counters (checked, warned, rejected), the last five checks (including checks that could not run, with their own *Could not check: N* counter), *Remembered addresses: N · Clear*, and the sanctions list's name, date, size and age. |
 
 Verdicts: **Looks safe**, **Review carefully**, **Do not sign**, **Will fail** (the node ran the transaction and it reverted), **Could not check** (network error, timeout or RPC rate limit: never reported as *Will fail* or as safe; you decide, and it is kept in the popup history). You always make the final call: *Reject* returns the standard EIP-1193 `4001 User rejected` error to the site; *Continue to wallet* (labelled *Sign anyway* on a red *Do not sign* / *Will fail* card) hands the request to your wallet unchanged.
 
@@ -24,7 +26,7 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Base 
 ## Privacy
 
 - Everything runs in your browser. No servers of ours, no analytics, no account, no telemetry.
-- To check a request, the extension sends only what is needed to public, keyless services: the transaction or token/spender addresses to PublicNode RPC (simulation), GoPlus Security (token and address risk), DefiLlama and CoinGecko (USD prices).
+- To check a request, the extension sends only what is needed to public, keyless services: the transaction or token/spender addresses to PublicNode RPC (simulation), GoPlus Security (token and address risk), DefiLlama and CoinGecko (USD prices). Sanctions screening is local (the list is bundled). The badge check fetches one public file from leeway.icu (`/agent/<slug>/statement.json`) when a page links such a profile; the request carries no cookies and nothing about you or the page beyond the profile slug.
 - Counters, the last five checks, the remembered addresses and the version on which you dismissed the survey card (look-alike check) are stored in `storage.local` on your device and never leave it: no network request carries them, and content scripts never receive the list. *Clear* in the popup deletes them.
 
 ## Permissions
@@ -35,11 +37,12 @@ Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Base 
 | `storage` | On/off switch, paused sites, counters, last five checks, remembered addresses. |
 | `contextMenus` | The *Scan with Leeway* right-click item. |
 | `activeTab` | Lets the popup read the current site's host for *Pause on this site*. |
-| Host access to `*.publicnode.com`, `api.gopluslabs.io`, `coins.llama.fi`, `api.coingecko.com` | The only network endpoints the extension talks to. |
+| Host access to `*.publicnode.com`, `api.gopluslabs.io`, `coins.llama.fi`, `api.coingecko.com` | The network endpoints the checks talk to (RPC, risk data, prices). |
+| Host access to `leeway.icu` (new in 0.4.0) | Reads the signed statement behind a *Guarded by Leeway* profile a page links (`/agent/<slug>/statement.json`), nothing else. No other permission was added. |
 
 ## Install
 
-From the official listings: [Chrome Web Store](https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon) (Chrome, Brave, other Chromium browsers) or [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/). The stores currently serve **0.1.3**; 0.3.2 is in review. To run this version (batches, NFT approvals, look-alike check) before the store update, install from source:
+From the official listings: [Chrome Web Store](https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon) (Chrome, Brave, other Chromium browsers) or [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/). The stores currently serve **0.1.3**; 0.3.2 is in review and the 0.4.0 packages are built but not uploaded yet ([docs/distribution/GUARD-STORES.md](../docs/distribution/GUARD-STORES.md)). To run this version (sanctions screening, the badge check, batches, NFT approvals, look-alike check) before the store update, install from source:
 
 
 **Chrome, Edge, Brave:** open `chrome://extensions` (or `edge://extensions`), enable *Developer mode*, click *Load unpacked*, select this `extension/` folder.
@@ -49,28 +52,30 @@ From the official listings: [Chrome Web Store](https://chromewebstore.google.com
 ## Development
 
 ```bash
-node scripts/sync-core.mjs          # copy server/src/onchain.js → lib/onchain.js (same engine as the MCP server)
-node scripts/sync-core.mjs --check  # fail if the copy drifted
+node scripts/sync-core.mjs          # copy server/src/onchain.js, verified-core.js and the sanctions list → lib/ (same engine, verifier and list as the MCP server)
+node scripts/sync-core.mjs --check  # fail if a copy drifted
 node scripts/pack.mjs               # validate and build dist/leeway-guard-<v>-chrome.zip, -edge.zip, -firefox.zip
 node scripts/store-assets.mjs <pw-dir> <chromium-exe>   # store screenshots + promo tiles into ../store/assets
 node scripts/icons.mjs <pw-dir>     # re-render icons from site/assets/favicon.svg (needs Playwright)
 node test/poison.test.mjs           # offline unit tests for the look-alike address check (also run by `npm test` in server/)
 node test/coverage.test.mjs         # offline unit tests for permit look-alikes, batch call decoding, NFT approvals (also run by `npm test`)
 node test/simulation-errors.test.mjs   # offline: fetch failure / 429 / rate limit → Could not check, JSON-RPC revert → Will fail (also run by `npm test`)
+node test/screening.test.mjs        # offline: sanctions screening of transfers, approvals, batches, permits, messages and scans; the stale-list line (also run by `npm test`)
+node test/badge.test.mjs            # offline: the Guarded by Leeway badge: signed statements → VALID / EXPIRED / INVALID, the fetch rules, the cache (also run by `npm test`)
 node test/guard.test.mjs <pw-dir> [chromium-exe]   # end-to-end test with a mock dApp and wallet
 ```
 
-How it works: `inject.js` runs in the page at `document_start` and patches every wallet provider in place (`window.ethereum`, including wallets injected later, and EIP-6963 announcements). Watched requests travel over a private `MessageChannel` to `content.js` (if a browser cannot hand the port to the extension world within 500 ms, a token-tagged `window.postMessage` channel is used instead; first acknowledged channel wins), which asks the background worker to run the check, then shows the verdict in a closed shadow root the page cannot read or restyle. `background.js` runs the shared core (`lib/onchain.js`, generated from the server) plus the signature analyzer (`lib/analyze.js`), the per-call rules for batches and NFT approvals (`lib/calls.js`) and the look-alike address check (`lib/poison.js`, pure; the background keeps the remembered list in `storage.local`).
+How it works: `inject.js` runs in the page at `document_start` and patches every wallet provider in place (`window.ethereum`, including wallets injected later, and EIP-6963 announcements). Watched requests travel over a private `MessageChannel` to `content.js` (if a browser cannot hand the port to the extension world within 500 ms, a token-tagged `window.postMessage` channel is used instead; first acknowledged channel wins), which asks the background worker to run the check, then shows the verdict in a closed shadow root the page cannot read or restyle. `background.js` runs the shared core (`lib/onchain.js`, generated from the server) plus the signature analyzer (`lib/analyze.js`), the per-call rules for batches and NFT approvals (`lib/calls.js`), the look-alike address check (`lib/poison.js`, pure; the background keeps the remembered list in `storage.local`), the sanctions screening (`lib/screen.js` over `lib/sanctions-list.js`, generated from the server's list) and the badge check (`lib/badge.js` over `lib/verified-core.js`, generated from the server's verifier). `content.js` looks for a profile link once the page has loaded and shows the badge verdict as a toast.
 
 ## Store status
 
 | Store | Status |
 |---|---|
-| Chrome Web Store | **Live** since December 1, 2026 ([listing](https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon)). Store version 0.1.3; 0.3.2 package: `dist/leeway-guard-0.3.2-chrome.zip` |
-| Firefox Add-ons (AMO) | **Live** since December 2, 2026 ([listing](https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/)). Store version 0.1.3; 0.3.2 package: `dist/leeway-guard-0.3.2-firefox.zip` |
-| Microsoft Edge Add-ons | package ready: `dist/leeway-guard-<v>-edge.zip` (not submitted yet) |
+| Chrome Web Store | **Live** since December 1, 2026 ([listing](https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon)). Store version 0.1.3; 0.3.2 in review; 0.4.0 package built, not uploaded: `dist/leeway-guard-0.4.0-chrome.zip` |
+| Firefox Add-ons (AMO) | **Live** since December 2, 2026 ([listing](https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/)). Store version 0.1.3; 0.3.2 in review; 0.4.0 package built, not uploaded: `dist/leeway-guard-0.4.0-firefox.zip` |
+| Microsoft Edge Add-ons | package ready: `dist/leeway-guard-0.4.0-edge.zip` (not submitted yet) |
 
-Listing text and screenshots: `store/listing.md`, `store/assets/`.
+Listing text and screenshots: `store/listing.md`, `store/assets/`; the 0.4.0 store update (what's new, the new host permission's justification, upload steps): `docs/distribution/GUARD-STORES.md`.
 
 ## Limits
 

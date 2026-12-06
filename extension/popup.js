@@ -10,6 +10,7 @@ const LABEL = { SAFE_TO_SIGN: ['good', 'Looks safe'], REVIEW: ['warn', 'Review c
 // "What's new" on the survey card, keyed by manifest version: a version without an entry shows no line
 const WHATS_NEW = {
   '0.3.2': 'What’s new in 0.3.2: a network error or rate limit now shows "Could not check" instead of "Will fail", and is kept in Last checks.',
+  '0.4.0': 'What’s new in 0.4.0: recipients, spenders and signature targets are screened against the OFAC sanctions list (the same list as Leeway MCP), and a page that links a leeway.icu/agent profile gets its "Guarded by Leeway" statement verified locally.',
 };
 const ago = (t) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
 function h(tag, attrs, ...kids) {
@@ -40,6 +41,8 @@ async function render() {
   const mem = await api.runtime.sendMessage({ type: 'recipients' }).catch(() => ({ count: 0 }));
   $('memText').textContent = `Remembered addresses: ${(mem?.count ?? 0).toLocaleString('en-US')}`;
   $('memClear').disabled = !mem?.count;
+  const sl = await api.runtime.sendMessage({ type: 'sanctions' }).catch(() => null);
+  if (sl?.list) $('sanctionsText').textContent = `Sanctions list: ${sl.list} dated ${sl.list_date} · ${(sl.count ?? 0).toLocaleString('en-US')} addresses · ${sl.ageDays} days old${sl.stale ? ' · stale: update Guard' : ''}`;
   $('history').replaceChildren(...(items.length ? items : [h('li', { class: 'empty' }, 'Nothing checked yet. Open a dApp and press Swap or Sign.')]));
 }
 

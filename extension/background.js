@@ -5,6 +5,8 @@ import { ctx, chainName } from './lib/chains.js';
 import { analyzeTypedData, analyzeMessage, scanAddress, signatureTargets } from './lib/analyze.js';
 import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, worstCheck } from './lib/poison.js';
 import { decodeCall, callFacts, assessCall, rejudge, worst } from './lib/calls.js';
+import { listStatus, addressesOf, screenAddresses, withScreening, isSanctioned } from './lib/screen.js';
+import { fetchStatement, verifyBadge } from './lib/badge.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const DEFAULTS = { enabled: true, paused: [], stats: { checked: 0, warned: 0, blocked: 0, failed: 0 }, history: [] };
@@ -38,6 +40,8 @@ const step = (tx) => ({ to: lc(tx.to), data: tx.data || tx.input || '0x', valueW
 async function analyzeCalls(p, chain, list, batch) {
   const from = lc(list[0]?.from || p.from);
   const mem = await recipients();
+  // recipient screening: every address a call names (target, calldata words), against the bundled OFAC SDN list
+  const hits = screenAddresses(list.flatMap((tx) => addressesOf(tx)));
   const calls = await Promise.all(list.map(async (tx) => {
     const d = decodeCall(tx);
     const cp = counterparty(tx);
@@ -61,7 +65,7 @@ async function analyzeCalls(p, chain, list, batch) {
       r.verdict = rejudge(r);
     }
   } catch (e) { // the local checks still stand when the simulation cannot run
-    if (!calls.some((c) => c.check?.level === 'lookalike' || c.verdict === 'DO_NOT_SIGN')) throw e;
+    if (!hits.length && !calls.some((c) => c.check?.level === 'lookalike' || c.verdict === 'DO_NOT_SIGN')) throw e;
     r = { verdict: 'DO_NOT_SIGN', method: calls[0].label.split(' ')[0], asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e.message}` }] };
   }
   r = { ...r, kind: 'tx', verdict: r.verdict === 'NEEDS_APPROVAL' ? 'REVIEW' : r.verdict };
@@ -75,12 +79,14 @@ async function analyzeCalls(p, chain, list, batch) {
   r.warnings = [...own.filter((w) => w.severity !== 'info'), ...r.warnings, ...own.filter((w) => w.severity === 'info')];
   calls.forEach((c, i) => {
     if (r.steps?.[i] ? r.steps[i].status === 'reverted' : r.status === 'reverted') c.verdict = worst(c.verdict, 'WILL_REVERT');
-    if (c.check?.level === 'lookalike') { c.verdict = 'DO_NOT_SIGN'; c.note = 'look-alike of an address you used before'; }
+    if (addressesOf(list[i]).some((a) => isSanctioned(a))) { c.verdict = 'DO_NOT_SIGN'; c.note = 'names a sanctioned address'; }
+    else if (c.check?.level === 'lookalike') { c.verdict = 'DO_NOT_SIGN'; c.note = 'look-alike of an address you used before'; }
     else if (c.check?.level === 'suffix') c.verdict = worst(c.verdict, 'REVIEW');
   });
   r.verdict = worst(r.verdict, calls.map((c) => c.verdict));
   r.summary = calls.find((c) => c.summary)?.summary ?? r.summary;
   for (const c of calls) r = withRecipientCheck(r, c.check);
+  r = withScreening(r, hits);
   r.warnings = r.warnings.filter((w, i, all) => all.findIndex((x) => x.message === w.message) === i);
   if (batch) {
     const atomic = p.atomic === true;
@@ -88,9 +94,53 @@ async function analyzeCalls(p, chain, list, batch) {
       calls: calls.map((c, i) => ({ index: i + 1, label: c.label, verdict: c.verdict, note: c.note })),
       summary: r.summary || `A batch of ${calls.length} call${calls.length === 1 ? '' : 's'}${atomic ? ' that run together or not at all' : ''}, simulated in order. The verdict is the worst of the calls.` };
   }
-  // remembered only once you continue, and never a flagged look-alike
-  const keep = [...new Set(calls.filter((c) => c.cp && c.cp.address !== from && c.check?.level !== 'lookalike').map((c) => c.cp.address))];
+  // remembered only once you continue, and never a flagged look-alike or a sanctioned address
+  const keep = [...new Set(calls.filter((c) => c.cp && c.cp.address !== from && c.check?.level !== 'lookalike' && !isSanctioned(c.cp.address)).map((c) => c.cp.address))];
   return keep.length ? { ...r, counterparties: keep } : r;
+}
+
+/** Every 0x address a typed-data message names (up to three levels deep), plus its verifying contract. */
+function typedAddresses(typed) {
+  const out = new Set();
+  if (/^0x[0-9a-fA-F]{40}$/.test(String(typed?.domain?.verifyingContract ?? ''))) out.add(lc(typed.domain.verifyingContract));
+  const scan = (o, depth) => {
+    if (!o || typeof o !== 'object' || depth > 3) return;
+    for (const v of Object.values(o)) {
+      if (typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v)) out.add(lc(v));
+      else if (v && typeof v === 'object') scan(v, depth + 1);
+    }
+  };
+  scan(typed?.message, 0);
+  return [...out];
+}
+
+/** "Scan with Leeway": the GoPlus result, plus the bundled sanctions list (a listed address is flagged whatever GoPlus says). */
+async function scan(text) {
+  const r = await scanAddress(ctx, text);
+  if (r?.address && isSanctioned(r.address)) {
+    const st = listStatus();
+    const flag = `on the ${st.list} sanctions list (dated ${st.list_date})`;
+    return { ...r, flagged: true, flags: [flag, ...(r.flags || [])], ...(r.type === 'token' && { risk_score: 100, verdict: 'Sanctioned contract' }) };
+  }
+  return r;
+}
+
+// "Guarded by Leeway" badge: the signed statement behind a leeway.icu/agent/<slug> profile, verified locally and
+// cached for a while per slug (one fetch per profile, not per page)
+const badges = new Map();
+const BADGE_TTL_MS = 10 * 60_000;
+async function badge(slug) {
+  const s = String(slug ?? '');
+  if (!/^[a-z0-9][a-z0-9_.-]{0,31}$/i.test(s)) return { status: 'INVALID', slug: s, reason: 'not a profile slug' };
+  const key = s.toLowerCase();
+  const hit = badges.get(key);
+  if (hit && Date.now() - hit.at < BADGE_TTL_MS) return hit.result;
+  let result;
+  try { const { checks, ...rest } = await verifyBadge(await fetchStatement(s), s); result = rest; }
+  catch (e) { result = { status: 'UNAVAILABLE', slug: s, reason: e?.message || String(e) }; }
+  if (badges.size >= 50) badges.delete(badges.keys().next().value);
+  badges.set(key, { at: Date.now(), result });
+  return result;
 }
 
 async function analyze(p) {
@@ -112,10 +162,17 @@ async function analyze(p) {
     const mem = await recipients();
     const targets = signatureTargets(typed).filter((t) => t.address !== lc(p.from)).map((t) => ({ ...t, check: checkRecipient(mem, t.address) }));
     r = withRecipientCheck(r, worstCheck(targets.map((t) => t.check)));
-    const keep = targets.filter((t) => t.role === 'spender' && t.check?.level !== 'lookalike').map((t) => t.address);
+    // screening: spenders, recipients and every address the message names (a listed spender or recipient is a hard no)
+    r = withScreening(r, screenAddresses([...targets.map((t) => t.address), ...typedAddresses(typed)].filter((a) => a !== lc(p.from))));
+    const keep = targets.filter((t) => t.role === 'spender' && t.check?.level !== 'lookalike' && !isSanctioned(t.address)).map((t) => t.address);
     return keep.length ? { ...r, counterparties: keep } : r;
   }
-  if (p.kind === 'message') return { ...analyzeMessage({ method: p.method, message: p.message, from: p.from, origin: p.origin }), chain };
+  if (p.kind === 'message') {
+    const r = { ...analyzeMessage({ method: p.method, message: p.message, from: p.from, origin: p.origin }), chain };
+    // a message that names a listed address (as text): screened like the Firewall screens personal_sign
+    const named = (String(r.message ?? '').match(/0x[0-9a-fA-F]{40}/g) || []).map(lc).filter((a) => a !== lc(p.from));
+    return withScreening(r, screenAddresses(named));
+  }
   throw new Error('unknown request');
 }
 
@@ -144,7 +201,9 @@ api.runtime.onMessage.addListener((msg, sender, reply) => {
     }
     if (msg?.type === 'recipients') return { count: (await recipients()).length };
     if (msg?.type === 'forget-recipients') { await api.storage.local.remove('recipients'); return { count: 0 }; }
-    if (msg?.type === 'scan') return scanAddress(ctx, msg.text); // also used as a test hook
+    if (msg?.type === 'sanctions') return listStatus();
+    if (msg?.type === 'badge') return badge(msg.slug);
+    if (msg?.type === 'scan') return scan(msg.text); // also used as a test hook
     if (msg?.type === 'set') { await api.storage.local.set(msg.values); return state(); }
     return { error: 'unknown message' };
   })().then(reply, (e) => reply({ error: e?.message || String(e) }));
@@ -160,6 +219,6 @@ api.runtime.onStartup?.addListener(menus);
 api.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== 'leeway-scan' || !tab?.id) return;
   api.tabs.sendMessage(tab.id, { type: 'leeway-toast', pending: true }).catch(() => {});
-  const result = await scanAddress(ctx, info.selectionText).catch((e) => ({ error: e.message }));
+  const result = await scan(info.selectionText).catch((e) => ({ error: e.message }));
   api.tabs.sendMessage(tab.id, { type: 'leeway-toast', result }).catch(() => {});
 });

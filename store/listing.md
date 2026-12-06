@@ -1,6 +1,6 @@
 # Leeway Guard · store listing kit
 
-Copy-paste material for the Chrome Web Store and Firefox Add-ons (both live: Chrome since December 1, 2026, Firefox since December 2, 2026; store version 0.1.3) and Microsoft Edge Add-ons (not submitted yet).
+Copy-paste material for the Chrome Web Store and Firefox Add-ons (both live: Chrome since December 1, 2026, Firefox since December 2, 2026; store version 0.1.3; 0.3.2 in review) and Microsoft Edge Add-ons (not submitted yet). The 0.4.0 update (sanctions screening, the Guarded by Leeway badge, one new host permission) and its upload steps: [docs/distribution/GUARD-STORES.md](../docs/distribution/GUARD-STORES.md).
 Packages: `node extension/scripts/pack.mjs` → `extension/dist/leeway-guard-<version>-chrome.zip`, `-edge.zip` and `-firefox.zip` (one per browser, manifest at the zip root). Upload the `-chrome` zip to the Chrome Web Store, `-firefox` to AMO, `-edge` to Edge Add-ons.
 
 ---
@@ -32,6 +32,8 @@ When a website asks your wallet to send a transaction or sign a message, Leeway 
 • Whether the address you are sending to, or the spender of a permit, only looks like one you used before (address poisoning). The addresses you used are remembered on your device only and never leave it.
 • What each step of a batched request does, with one verdict for the whole batch
 • Whether an approval would give someone control of all your NFTs in a collection
+• Whether the recipient, spender or signer target is on the public U.S. sanctions list of digital currency addresses: the list ships inside the extension, so the check is local, and a hit is always "Do not sign"
+• Whether a "Guarded by Leeway" badge on a page is backed by a signed, current statement: the extension verifies the signature locally and shows VALID, EXPIRED or INVALID
 
 You get a clear verdict (Looks safe, Review carefully, Do not sign, Will fail, or Could not check when the network is unavailable) and choose to continue to your wallet or reject.
 
@@ -65,8 +67,9 @@ Homepage: https://leeway.icu/ · Source: https://github.com/Leeway-mcp/Leeway-mc
 | Host access: `*.publicnode.com` | Public Ethereum RPC used to simulate the transaction (`eth_simulateV1`) and read contract code. |
 | Host access: `api.gopluslabs.io` | Token risk and address reputation lookups. |
 | Host access: `coins.llama.fi`, `api.coingecko.com` | USD prices for the assets in a transaction. |
+| Host access: `leeway.icu` (new in 0.4.0) | When a page links a Leeway agent profile (`https://leeway.icu/agent/<name>`), the extension downloads that profile's signed statement (`/agent/<name>/statement.json`) and verifies the signature locally, to show whether the "Guarded by Leeway" badge is backed by a valid statement. One public file, no cookies, no identifiers. Nothing else is read from or sent to leeway.icu. |
 
-Data sent: the transaction or signature request being checked (addresses, calldata, amounts) to the RPC; addresses to GoPlus; token addresses to the price APIs. No browsing history, no identifiers, no analytics.
+Data sent: the transaction or signature request being checked (addresses, calldata, amounts) to the RPC; addresses to GoPlus; token addresses to the price APIs; the profile name of a linked Leeway agent profile to leeway.icu (0.4.0). The sanctions list check is local (the list is bundled). No browsing history, no identifiers, no analytics.
 
 ## Notes for the reviewer
 - No remote code: all scripts ship in the package; there is no `eval` and no remotely hosted code.

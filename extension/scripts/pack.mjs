@@ -23,7 +23,7 @@ const refs = [
 ].filter(Boolean);
 for (const r of new Set(refs)) if (!fs.existsSync(path.join(ext, r))) fail(`manifest references a missing file: ${r}`);
 if ((manifest.host_permissions || []).some((h) => h === '<all_urls>' || h === '*://*/*')) fail('host_permissions must not grant access to every site');
-const runtimeJs = ['background.js', 'popup.js', 'content.js', 'inject.js', ...fs.readdirSync(path.join(ext, 'lib')).map((f) => `lib/${f}`)];
+const runtimeJs = ['background.js', 'popup.js', 'content.js', 'inject.js', ...fs.readdirSync(path.join(ext, 'lib')).filter((f) => f.endsWith('.js')).map((f) => `lib/${f}`)];
 for (const f of runtimeJs) {
   const src = fs.readFileSync(path.join(ext, f), 'utf8');
   for (const [, spec] of src.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) {
