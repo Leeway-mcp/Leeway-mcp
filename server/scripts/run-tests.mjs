@@ -30,6 +30,7 @@ export const STEPS = [
   "node test/sessions.js",
   "node test/robinhood.js",
   "node test/robinhood-stocks.js",
+  "node test/robinhood-sim-reads.js",
   "node test/parity-guard-demo.js",
   "node test/console.js",
   "node test/channels.js",
