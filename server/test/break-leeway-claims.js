@@ -190,7 +190,7 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
     check('a signed undated program is accepted as a file (prizes only); a scoreboard for it is refused', okUndated && noBoard);
   }
   check('no USD value anywhere on the page ($5,000, 5,000 USD, US$ 5k, 10 dollars)', ['<p>Worth $5,000.</p>', '<p>About 5,000 USD.</p>', '<p>US$ 5k</p>', '<p>Roughly 10 dollars</p>'].every((x) => fails(checkBreakLeeway(html.replace('</main>', `${x}</main>`), program, changelog, [], contest), /no USD value/)) && allOk(checkBreakLeeway(html, program, changelog, [], contest)));
-  check('the page carries the beta line', html.includes('Beta: Leeway is in active development; bugs are expected — that is the point. Test on testnets only.'));
+  check('the page carries the beta line (beta testing, small bugs count, testnets only; the Low points come from the points slot)', /Leeway is in beta testing\. Small bugs count too: a Low finding still scores <span data-points="low">\d+<\/span> points\. Test on testnets only\./.test(html));
   check('a prize on the page without a signed program fails (as a number in the slot, and as an amount)', fails(checkBreakLeeway(setPrize(html, 'first', '500,000 $LEEWAY'), program, changelog, [], contest), /first prize has no numbers/) && fails(checkBreakLeeway(html.replace('</main>', '<p>First prize 500,000 $LEEWAY</p></main>'), program, changelog, [], contest), /outside the reward slots/));
   check('with a signed program the page must show exactly its window and its three prizes', allOk(checkBreakLeeway(launchedPage, program, changelog, signedRound, contest), bad(checkBreakLeeway(launchedPage, program, changelog, signedRound, contest)))
     && fails(checkBreakLeeway(setPrize(launchedPage, 'second', '300,000 $LEEWAY'), program, changelog, signedRound, contest), /second prize shows exactly/) && fails(checkBreakLeeway(setPrize(launchedPage, 'third', '100K $LEEWAY'), program, changelog, signedRound, contest), /third prize shows exactly/)
@@ -241,7 +241,7 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
     'live wording outside the round': [HERO, `${HERO}Round 1 is live now, prizes guaranteed. `],
     '"Open for reports" in the round': [ROUND, `Open for reports. ${ROUND}`],
     '"Winners announced" in the round': [ROUND, `Winners announced. ${ROUND}`],
-    'meta description with amount, date and live': ['content="Break Leeway: the bug bounty', 'content="Round 1 live now: 5,250,000 $LEEWAY, 2027-01-15. Break Leeway: the bug bounty'],
+    'meta description with amount, date and live': ['content="Break Leeway Round 1: a ranked bug bounty contest for the Leeway MCP server', 'content="Round 1 live now: 5,250,000 $LEEWAY, 2027-01-15. Break Leeway Round 1: a ranked bug bounty contest for the Leeway MCP server'],
     'USD 5,000': [HERO, `${HERO}Worth over USD 5,000. `],
     '5 million dollars': [HERO, `${HERO}Worth 5 million dollars. `],
     'a euro sign': [HERO, `${HERO}Worth €5,000. `],

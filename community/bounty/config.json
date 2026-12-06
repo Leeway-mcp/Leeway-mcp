@@ -8,7 +8,7 @@
   "programFile": "../bounties/program.json",
   "rewardsConfig": "../rewards/config.json",
   "maintainers": ["Leeway-mcp"],
-  "scope": ["leeway-mcp 1.0.x (server, Firewall proxy, signers preview, Verified, team version, plugin, approval card)", "Leeway Firewall", "Leeway Crew Pass (when live)"],
+  "scope": ["leeway-mcp 1.0.x on npm", "Leeway Firewall", "Leeway Guard", "Leeway Crew Pass (once it ships)"],
   "disclosureDays": 90,
   "sla": { "acknowledgeHours": 72, "assessDays": 7, "manifestDaysAfterEnd": 14 }
 }
