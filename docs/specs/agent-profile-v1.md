@@ -120,17 +120,18 @@ Given the slug from the link and the fetched body, a consumer:
    - **invalid**: anything else (a statement issued in the future is invalid, not expired). The payload's values are
      then claims nobody signed and MUST NOT be presented as facts; no summary is shown.
 
-Leeway Guard shows `VALID`, `EXPIRED`, `INVALID` for these, or "not checked" when the file cannot be read (404,
-timeout, too large, a redirect). The page shows `VERIFIED`, `EXPIRED`, `INVALID`. Both show the statement's
+Leeway Guard shows `VALID`, `EXPIRED`, `INVALID` for these, "no profile found" (a warn tone, since 0.4.1) when
+leeway.icu answers `404`, or "not checked" when the file cannot be read for any other reason (no answer, a timeout,
+another status, too large, a redirect). The page shows `VERIFIED`, `EXPIRED`, `INVALID`. Both show the statement's
 `subject.agent_id` as the agent and the reviewed `name` as the profile's name; neither compares the agent id with the
 slug (section 1).
 
-**Open question (decision note, 2026-12-06; decide before Crew profiles launch).** Today a profile that does not exist
-(a `404` from leeway.icu) and a file that cannot be read for other reasons (timeout, a redirect, too large) both show
-the neutral grey "not checked". That is deliberate while the `/agent/` route is not live: every link would otherwise
-warn. Once Crew publishes profiles, a link to a profile that leeway.icu says does not exist is a claim nobody backs,
-and a warn tone ("no such profile") may serve visitors better than grey. Leeway Guard 0.4.0 keeps "not checked" for
-every case; the choice, and whether it needs a new `version` (section 8), is left to the Crew profile launch.
+**Decision (Leeway Guard 0.4.1, 2026-12-06; 1.0.1 review P3-5).** A `404` from leeway.icu means no profile is
+published under that name (section 3), so a page that links one makes a claim nobody backs: Guard shows a warn-toned
+toast "Guarded by Leeway · no profile found" with the single line "No Leeway profile found for this agent." and claims
+nothing more. Every other failure to read the file (no answer, a timeout, another status, a redirect, too large) stays
+the neutral grey "not checked". Until the `/agent/` route is live, leeway.icu answers `404` for every profile, so every
+link shows "no profile found". The document format is unchanged; no new `version` is needed.
 
 Network checks of Leeway Verified (the on-chain lookup, a key document, a ledger export) are not part of a badge
 verdict; the profile page tells the visitor how to run them (`leeway-mcp verified verify <file> --key

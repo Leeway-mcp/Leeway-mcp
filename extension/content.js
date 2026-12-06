@@ -147,12 +147,20 @@
   const CALL_TONE = { SAFE_TO_SIGN: 'good', REVIEW: 'warn', WILL_REVERT: 'bad', DO_NOT_SIGN: 'bad' };
   function section(r) {
     const rows = [];
+    const tops = (r.calls || []).filter((c) => !c.inner).length;
     for (const c of r.calls || []) {
-      rows.push(h('div', { class: `row call c-${CALL_TONE[c.verdict] || 'warn'}` }, h('i', null, String(c.index)), h('b', null, `Call ${c.index} of ${r.calls.length}: ${c.label}`),
-        c.note ? h('span', null, c.note) : null));
+      // a batch call: "Call 2 of 3: …"; an inner call of a Multicall3 / Safe wrapper: "Inner call 2.1: …", indented by depth
+      const tone = CALL_TONE[c.verdict] || 'warn';
+      rows.push(c.inner
+        ? h('div', { class: `row call inner d${Math.min(Number(c.depth) || 1, 3)} c-${tone}` }, h('i', null, String(c.ref)), h('b', null, `Inner call ${c.ref}: ${c.label}`), c.note ? h('span', null, c.note) : null)
+        : h('div', { class: `row call c-${tone}` }, h('i', null, String(c.index)), h('b', null, `Call ${c.index} of ${tops}: ${c.label}`), c.note ? h('span', null, c.note) : null));
     }
     for (const c of r.asset_changes || []) {
       rows.push(h('div', { class: `row ${c.direction}` }, h('i', null, c.direction === 'out' ? '−' : '+'), h('b', null, `${num(c.amount)} ${c.symbol}`), h('span', null, money(c.value_usd))));
+    }
+    // revokes Guard decoded (approve(x, 0), Permit2 approve(…, 0), Permit2 lockdown): calm rows, never the red spender warning
+    for (const x of r.revokes || []) {
+      rows.push(h('div', { class: 'row rev' }, h('i', null, '↺'), h('b', null, 'Revoke: sets allowance to 0'), h('span', null, `${x.symbol || 'token'}${x.via ? ` via ${x.via}` : ''} · spender `, h('code', null, short(x.spender)))));
     }
     for (const a of r.approvals || []) {
       // approve(x, 0): a revoke. An info row, never the red spender warning (the allowance goes away)
@@ -211,7 +219,10 @@
      pinned (lib/badge.js, docs/specs/agent-profile-v1.md); this shows the verdict once per page load. The pattern is
      the same as PROFILE_RE in lib/badge.js (content scripts cannot import; test/badge.test.mjs checks they match). */
   const PROFILE_RE = /^https:\/\/leeway\.icu\/agent\/((?![a-z0-9-]*--)[a-z0-9][a-z0-9-]{1,30}[a-z0-9])\/?(?:[?#].*)?$/;
-  const BADGE_TONE = { VALID: 'good', EXPIRED: 'warn', INVALID: 'bad', UNAVAILABLE: 'neutral' };
+  // NOT_FOUND: leeway.icu answered that no profile is published under this name (a claim nobody backs); UNAVAILABLE:
+  // no answer or an unreadable file ("not checked")
+  const BADGE_TONE = { VALID: 'good', EXPIRED: 'warn', INVALID: 'bad', NOT_FOUND: 'warn', UNAVAILABLE: 'neutral' };
+  const BADGE_TITLE = { UNAVAILABLE: 'not checked', NOT_FOUND: 'no profile found' };
   const fp = (f) => { const x = String(f || '').replace(/:/g, ''); return x.length > 16 ? `${x.slice(0, 8)}…${x.slice(-8)}` : x || '?'; };
   let badgeDone = false;
   async function badgeCheck() {
@@ -226,14 +237,15 @@
     let r;
     try { r = await api.runtime.sendMessage({ type: 'badge', slug }); } catch (e) { r = { status: 'UNAVAILABLE', reason: e.message }; }
     const status = r?.status in BADGE_TONE ? r.status : 'UNAVAILABLE';
-    toast({ tone: BADGE_TONE[status], title: `Guarded by Leeway · ${status === 'UNAVAILABLE' ? 'not checked' : status}`, body: [
+    toast({ tone: BADGE_TONE[status], title: `Guarded by Leeway · ${BADGE_TITLE[status] ?? status}`, body: [
       h('p', { class: 'sub' }, 'Profile ', h('code', null, `leeway.icu/agent/${slug}`), r?.name ? [' · ', String(r.name).slice(0, 80)] : null, r?.agent ? [' · agent ', h('code', null, String(r.agent).slice(0, 32))] : null),
       (status === 'VALID' || status === 'EXPIRED') && r.summary ? h('p', null, String(r.summary).slice(0, 240)) : null,
       status === 'VALID' ? h('p', { class: 'sub' }, `Signed statement, valid until ${String(r.expires_at).slice(0, 10)}, by owner key ${fp(r.fingerprint)}: the key Leeway reviewed for this profile.`) : null,
       status === 'EXPIRED' ? h('p', { class: 'sub' }, `The statement expired on ${String(r.expires_at).slice(0, 10)}: the badge is not current.`) : null,
       status === 'INVALID' ? h('p', null, `The profile does not verify (${r.reason || 'unknown reason'}): treat the badge as decoration.`) : null,
       status === 'UNAVAILABLE' ? h('p', null, `Could not check the badge: ${r?.reason || 'no answer'}.`) : null,
-      h('p', { class: 'sub' }, 'Checked locally with the Leeway Verified verifier. Not a certification.'),
+      status === 'NOT_FOUND' ? h('p', null, 'No Leeway profile found for this agent.') : null,
+      status === 'NOT_FOUND' ? null : h('p', { class: 'sub' }, 'Checked locally with the Leeway Verified verifier. Not a certification.'),
     ] });
   }
   const scheduleBadge = () => { badgeCheck().catch(() => {}); setTimeout(() => badgeCheck().catch(() => {}), 3000); }; // once more for links rendered by scripts
@@ -270,6 +282,7 @@
     .t-bad .row.appr { border-color: rgba(255, 69, 69, .4); background: repeating-linear-gradient(-45deg, rgba(255, 59, 59, .06) 0 8px, transparent 8px 16px), #0c0c13; } .t-bad .row.appr i, .t-bad .row.appr b { color: #ff8a8a; }
     .row.rev { border-left: 2px solid rgba(120, 160, 255, .6); } .row.rev i { color: #8fb0ff; }
     .row.call b { font-size: 13px; } .row.call i { font-size: 12px; color: #8a8a99; }
+    .row.inner { margin-left: 12px; } .row.inner.d2 { margin-left: 24px; } .row.inner.d3 { margin-left: 36px; } .row.inner i { font-size: 10.5px; }
     .row.c-good { border-left: 2px solid rgba(33, 211, 107, .7); } .row.c-warn { border-left: 2px solid rgba(255, 176, 32, .8); }
     .row.c-bad { border-left: 2px solid rgba(255, 69, 69, .8); background: rgba(255, 59, 59, .05); } .row.c-bad i, .row.c-bad span { color: #ff8a8a; }
     .row.det, .row.msg { grid-template-columns: 1fr; } .row.det code { font-size: 11.5px; color: #c9c9d4; }

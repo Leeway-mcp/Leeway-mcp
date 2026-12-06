@@ -11,6 +11,7 @@ const LABEL = { SAFE_TO_SIGN: ['good', 'Looks safe'], REVIEW: ['warn', 'Review c
 const WHATS_NEW = {
   '0.3.2': 'What’s new in 0.3.2: a network error or rate limit now shows "Could not check" instead of "Will fail", and is kept in Last checks.',
   '0.4.0': 'What’s new in 0.4.0: recipients, spenders and signature targets are screened against the OFAC sanctions list (the same list as Leeway MCP), and a page that links a leeway.icu/agent profile gets its "Guarded by Leeway" statement verified locally.',
+  '0.4.1': 'What’s new in 0.4.1: Multicall3 and Safe transactions list their inner calls, each checked like a call of its own; a revoke reads "Revoke: sets allowance to 0"; a link to a profile leeway.icu does not know shows "no profile found".',
 };
 const ago = (t) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
 function h(tag, attrs, ...kids) {

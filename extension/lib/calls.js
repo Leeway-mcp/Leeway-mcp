@@ -10,6 +10,7 @@ const big = (v) => { try { return BigInt(v ?? 0); } catch { return 0n; } };
 const ADDR = /^0x[0-9a-f]{40}$/;
 const ZERO = /^0x0{40}$/;
 const UNLIMITED = 2n ** 255n;
+const PERMIT2_UNLIMITED = 2n ** 159n; // Permit2 amounts are uint160: type(uint160).max is its "unlimited"
 const ERC721_ID = '0x80ac58cd';
 
 /** Worst first: a look-alike or drainer beats a revert, which beats a review. */
@@ -32,6 +33,21 @@ export function decodeCall(tx = {}) {
     case '0xa9059cbb': if (words >= 2) return { ...base, kind: 'transfer', target: addr(0), amount: uint(1) }; break;
     case '0x23b872dd': if (words >= 3) return { ...base, kind: 'transfer', target: addr(1), amount: uint(2) }; break;
     case '0xa22cb465': if (words >= 2) return { ...base, kind: 'setApprovalForAll', target: addr(0), approved: uint(1) !== 0n }; break;
+    // ERC-20 increaseAllowance / decreaseAllowance(spender, delta): judged like approve, labelled as a change
+    case '0x39509351': if (words >= 2) return { ...base, kind: 'approve', delta: 'increase', target: addr(0), amount: uint(1) }; break;
+    case '0xa457c2d7': if (words >= 2) return { ...base, kind: 'approve', delta: 'decrease', target: addr(0), amount: uint(1) }; break;
+    // Permit2 approve(token, spender, uint160 amount, uint48 expiration) and lockdown((token, spender)[]): allowance
+    // changes on Permit2's own books; amount 0 and lockdown are revokes
+    case '0x87517c45': if (words >= 4) return { ...base, kind: 'permit2Approve', token: addr(0), target: addr(1), amount: uint(2), expiration: uint(3) }; break;
+    case '0xcc53287f': {
+      const head = words >= 2 ? uint(0) : -1n;
+      const at = head >= 0n && head % 32n === 0n && head / 32n < BigInt(words) ? Number(head / 32n) : -1;
+      const n = at >= 0 ? uint(at) : -1n;
+      if (n >= 0n && n <= 64n && at + 1 + Number(n) * 2 <= words) {
+        return { ...base, kind: 'permit2Lockdown', pairs: Array.from({ length: Number(n) }, (_, i) => ({ token: addr(at + 1 + 2 * i), spender: addr(at + 2 + 2 * i) })) };
+      }
+      break;
+    }
     default:
   }
   return { ...base, kind: 'call' };
@@ -59,9 +75,19 @@ export async function callFacts(ctx, chain, d) {
   const call = (data) => rpc('eth_call', [{ to: d.to, data }, 'latest']);
   const facts = {};
   if (d.kind === 'native') return { symbol: ctx.CHAINS?.[chain]?.symbol };
-  if (d.kind === 'transfer' || d.kind === 'approve') {
-    const meta = await tokenMeta(ctx, chain, d.to).catch(() => null);
+  if (d.kind === 'transfer' || d.kind === 'approve' || d.kind === 'permit2Approve') {
+    const meta = await tokenMeta(ctx, chain, d.kind === 'permit2Approve' ? d.token : d.to).catch(() => null);
     if (meta) Object.assign(facts, { symbol: meta.symbol, decimals: meta.decimals });
+  }
+  if (d.kind === 'permit2Approve') {
+    const code = d.amount > 0n && d.target && !ZERO.test(d.target) ? await rpc('eth_getCode', [d.target, 'latest']) : null;
+    facts.isContract = code == null ? null : code !== '0x';
+    return facts;
+  }
+  if (d.kind === 'permit2Lockdown') {
+    const metas = await Promise.all(d.pairs.slice(0, 8).map((p) => tokenMeta(ctx, chain, p.token).catch(() => null)));
+    facts.symbols = metas.map((m) => m?.symbol ?? null);
+    return facts;
   }
   if (d.kind === 'approve' || d.kind === 'setApprovalForAll') {
     const target = d.target && !ZERO.test(d.target) ? d.target : null;
@@ -85,6 +111,8 @@ export async function callFacts(ctx, chain, d) {
  * The rules for one call. Returns a short label for the batch list ("approve unlimited USDC to
  * 0x…"), the call's own verdict, a one-line note for that row, and the warnings Guard adds on top
  * of the simulation (NFT approvals; ERC-20 approvals are already judged by the simulation).
+ * A revoke (approve(x, 0), Permit2 approve(token, x, 0, …), Permit2 lockdown) also returns
+ * `revokes`: [{ token, symbol, spender, via }], shown as calm "Revoke: sets allowance to 0" rows.
  */
 export function assessCall(d, f = {}) {
   const warnings = [];
@@ -92,7 +120,7 @@ export function assessCall(d, f = {}) {
   const who = short(d.target);
   const coll = f.collection || short(d.to);
   const amount = (v) => (v >= UNLIMITED ? 'unlimited' : f.decimals != null ? formatUnits(v, f.decimals) : v.toString());
-  let label, verdict = 'SAFE_TO_SIGN', note = null, summary = null;
+  let label, verdict = 'SAFE_TO_SIGN', note = null, summary = null, revokes = null;
   if (d.kind === 'native') label = `send ${formatUnits(d.value, 18)} ${f.symbol || 'ETH'} to ${who}`;
   else if (d.kind === 'transfer') label = `transfer ${amount(d.amount)} ${f.symbol ?? 'tokens'} to ${who}`;
   else if (d.kind === 'setApprovalForAll' && !d.approved) {
@@ -105,7 +133,7 @@ export function assessCall(d, f = {}) {
     else if (f.isContract === false) { warn('high', `${gives}: ${who} is a plain wallet, not a contract`); note = 'operator is a plain wallet'; }
     else { warn('medium', `${gives}: only continue if you trust this contract, for example a marketplace you use`); note = 'operator is a contract'; }
     if (warnings[0].severity === 'high') summary = 'One approval would hand over every NFT in the collection: a common drainer pattern.';
-  } else if (d.kind === 'approve' && f.nft) {
+  } else if (d.kind === 'approve' && f.nft && !d.delta) {
     const id = d.amount.toString();
     if (ZERO.test(d.target)) { label = `clear the approval of ${coll} #${id}`; warn('info', `Clears the approval of your ${coll} NFT #${id}`); }
     else {
@@ -113,18 +141,30 @@ export function assessCall(d, f = {}) {
       if (f.isContract === false) { warn('medium', `Lets ${who} take your ${coll} NFT #${id}: ${who} is a plain wallet, not a contract`); note = 'a plain wallet'; }
       else warn('info', `Lets ${who} transfer your ${coll} NFT #${id}`);
     }
-  } else if (d.kind === 'approve') {
-    const sym = f.symbol ?? short(d.to);
-    if (d.amount === 0n) label = `revoke the ${sym} allowance of ${who}`;
-    else {
-      label = `approve ${amount(d.amount)} ${sym} to ${who}`;
+  } else if (d.kind === 'approve' && d.delta === 'decrease') {
+    // lowers an allowance: never a grant (when it ends at zero the simulation shows the revoke row)
+    label = `lower the ${f.symbol ?? short(d.to)} allowance of ${who} by ${amount(d.amount)}`;
+  } else if (d.kind === 'approve' && d.delta === 'increase' && d.amount === 0n) {
+    label = `leave the ${f.symbol ?? short(d.to)} allowance of ${who} unchanged (increase by 0)`;
+  } else if (d.kind === 'approve' || d.kind === 'permit2Approve') {
+    const sym = f.symbol ?? short(d.kind === 'permit2Approve' ? d.token : d.to);
+    const via = d.kind === 'permit2Approve' ? 'Permit2' : null;
+    const unlimited = via ? d.amount >= PERMIT2_UNLIMITED : d.amount >= UNLIMITED;
+    if (d.amount === 0n && !d.delta) {
+      label = `revoke the ${via ? 'Permit2 ' : ''}${sym} allowance of ${who}`;
+      revokes = [{ token: via ? d.token : d.to, symbol: f.symbol ?? null, spender: d.target, ...(via && { via }) }];
+    } else {
+      label = `${d.delta === 'increase' ? `raise the ${sym} allowance of ${who} by` : 'approve'} ${unlimited ? 'unlimited' : amount(d.amount)}${d.delta ? '' : ` ${sym}${via ? ' via Permit2' : ''} to ${who}`}`;
       if (f.isContract === false) { verdict = 'DO_NOT_SIGN'; note = 'a plain wallet, not a contract: a classic drainer pattern'; }
-      else if (d.amount >= UNLIMITED) { verdict = 'REVIEW'; note = 'unlimited allowance'; }
+      else if (unlimited) { verdict = 'REVIEW'; note = 'unlimited allowance'; }
     }
+  } else if (d.kind === 'permit2Lockdown') {
+    label = `revoke ${d.pairs.length} Permit2 allowance${d.pairs.length === 1 ? '' : 's'} (lockdown)`;
+    revokes = d.pairs.map((p, i) => ({ token: p.token, symbol: f.symbols?.[i] ?? null, spender: p.spender, via: 'Permit2' }));
   } else label = `call ${d.selector ?? '?'} on ${short(d.to)}`;
   const high = warnings.some((w) => w.severity === 'high');
   const medium = warnings.some((w) => w.severity === 'medium');
-  return { label, verdict: worst(verdict, high ? 'DO_NOT_SIGN' : medium ? 'REVIEW' : null), note, warnings, ...(summary && { summary }) };
+  return { label, verdict: worst(verdict, high ? 'DO_NOT_SIGN' : medium ? 'REVIEW' : null), note, warnings, ...(summary && { summary }), ...(revokes && { revokes }) };
 }
 
 /** Recomputes a simulation verdict after its warnings changed (same ladder as the core). */
