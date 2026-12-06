@@ -2,7 +2,7 @@
 
 Hunters earn points for verified findings during a fixed window; a public, redacted leaderboard shows the standings; the top 3 by points receive $LEEWAY prizes from the owner. Public rules: [docs/BREAK_LEEWAY.md](../../docs/BREAK_LEEWAY.md). Design and runbook: [docs/design/break-leeway-round.md](../../docs/design/break-leeway-round.md). Page: [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html).
 
-Nothing here is announced until it is signed. `program.json` is the owner's draft (the prizes the owner decided, 2,600,000 / 1,600,000 / 1,050,000 $LEEWAY for ranks 1 to 3; dates `null` until decided), and `config.json` pins the owner public key (`null` until the owner sets it): until the key is pinned and the program is signed, every command that would publish or pay refuses and the page says "amounts announced at launch". The prizes may be signed before the dates; nothing scores until a program with dates is signed.
+Nothing here is announced until it is signed. `program.json` is the owner's draft (the prizes the owner decided, 1,750,000 / 1,050,000 / 700,000 $LEEWAY for ranks 1 to 3; dates `null` until decided), and `config.json` pins the owner public key (`null` until the owner sets it): until the key is pinned and the program is signed, every command that would publish or pay refuses and the page says "amounts announced at launch". The prizes may be signed before the dates; nothing scores until a program with dates is signed.
 
 ```
 community/bounty/

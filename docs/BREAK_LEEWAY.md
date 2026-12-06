@@ -6,7 +6,7 @@ It is a one-time promotion. It pays by rank, not per report, and it is not a hol
 
 > **Leeway is in beta testing; bugs are expected, that is the point. Small bugs count too: a Low finding still scores 5 points. Test on testnets only.**
 
-> **Status: coming soon · dates announced at launch.** Prizes: top 3 in $LEEWAY (1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000), paid by the owner after the round; the signed program is published here at launch. The dates and prizes count once the owner has signed the round's program file ([`community/bounty/rounds/`](../community/bounty/rounds/)); [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html) shows amounts and dates only from that signed file, and CI enforces that.
+> **Status: coming soon · dates announced at launch.** Prizes: top 3 in $LEEWAY (1st 1,750,000 · 2nd 1,050,000 · 3rd 700,000), paid by the owner after the round; the signed program is published here at launch. The dates and prizes count once the owner has signed the round's program file ([`community/bounty/rounds/`](../community/bounty/rounds/)); [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html) shows amounts and dates only from that signed file, and CI enforces that.
 
 ## Take part in 5 steps
 
@@ -79,7 +79,7 @@ The point values live in [`community/bounty/program.json`](../community/bounty/p
 
 The top 3 by points on the final scoreboard receive the first, second and third prize. If fewer than 3 hunters score, fewer prizes are awarded. Target: the final scoreboard and the payout file are signed within 14 days after the close (triage of the last reports comes first), and the prizes are paid right after. Prizes are paid in $LEEWAY on Robinhood Chain, as a plain token transfer from the owner's payout wallet to the wallet you give privately. You never sign anything, connect a wallet or pay anything to receive a prize.
 
-Amounts: **1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000 $LEEWAY**, decided by the owner for this one-time promotion and paid by the owner after the round. They are final once the owner signs the program (the page shows them from that signed file); the owner may sign the prizes before the dates, and nothing scores until a program with dates is signed.
+Amounts: **1st 1,750,000 · 2nd 1,050,000 · 3rd 700,000 $LEEWAY**, decided by the owner for this one-time promotion and paid by the owner after the round. They are final once the owner signs the program (the page shows them from that signed file); the owner may sign the prizes before the dates, and nothing scores until a program with dates is signed.
 
 The payout file names each winner's handle, rank, points and wallet, so **a top-3 handle and its wallet become public** when the file is signed. If a wallet turns out to be wrong before anything is paid, the owner voids the file and signs a corrected one that names the voided one and the reason; once any transfer is confirmed on chain, the file can no longer be voided.
 

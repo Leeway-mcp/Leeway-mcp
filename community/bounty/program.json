@@ -5,7 +5,7 @@
   "end": null,
   "points": { "critical": 100, "high": 40, "medium": 15, "low": 5 },
   "qualityBonusPct": 20,
-  "prizes": { "first": 2600000, "second": 1600000, "third": 1050000 },
+  "prizes": { "first": 1750000, "second": 1050000, "third": 700000 },
   "eligibility": { "minAccountAgeDays": 30 },
   "scope": ["leeway-mcp 1.0.x on npm", "Leeway Firewall", "Leeway Guard", "Leeway Crew Pass (once it ships)"]
 }

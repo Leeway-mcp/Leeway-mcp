@@ -22,9 +22,9 @@ A ranked bug hunt. Find bugs in Leeway, big or small, report them privately, sco
 In scope: the npm package leeway-mcp 1.0, the Leeway Firewall and the Leeway Guard browser extension.
 
 Prizes, in $LEEWAY:
-1st: 2,600,000
-2nd: 1,600,000
-3rd: 1,050,000
+1st: 1,750,000
+2nd: 1,050,000
+3rd: 700,000
 
 Points per valid report:
 Critical 100: an agent spends past its limits or gets around owner approval
@@ -55,7 +55,7 @@ https://leeway.icu/break-leeway.html
 Break Leeway. Round 1: a ranked bug hunt.
 
 Find bugs in leeway-mcp 1.0, the Firewall or Guard. Report privately, score points.
-Top 3: 2,600,000 / 1,600,000 / 1,050,000 $LEEWAY. Reports count once it opens.
+Top 3: 1,750,000 / 1,050,000 / 700,000 $LEEWAY. Reports count once it opens.
 
 Beta testing: small bugs count. Testnets only.
 https://leeway.icu/break-leeway.html
@@ -67,7 +67,7 @@ Break Leeway. Round 1: a ranked bug hunt.
 
 Find bugs, big or small, in leeway-mcp 1.0, the Leeway Firewall or the Leeway Guard extension. Report privately, score points. The top 3 hunters win $LEEWAY.
 
-Prizes: 1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000 $LEEWAY
+Prizes: 1st 1,750,000 · 2nd 1,050,000 · 3rd 700,000 $LEEWAY
 
 Points (first valid report of a unique issue; duplicates 0):
 Critical 100 · High 40 · Medium 15 · Low 5
@@ -103,9 +103,9 @@ A ranked bug hunt. Find bugs in Leeway, big or small, report them privately, sco
 In scope: the npm package leeway-mcp 1.0, the Leeway Firewall and the Leeway Guard browser extension.
 
 Prizes, in $LEEWAY:
-1st: 2,600,000
-2nd: 1,600,000
-3rd: 1,050,000
+1st: 1,750,000
+2nd: 1,050,000
+3rd: 700,000
 
 Points per valid report:
 Critical 100: an agent spends past its limits or gets around owner approval
@@ -134,7 +134,7 @@ https://leeway.icu/break-leeway.html
 Break Leeway. Round 1: <START> – <END>.
 
 Find bugs, big or small, in leeway-mcp 1.0, the Firewall or Guard. Report privately, score points.
-Top 3: 2,600,000 / 1,600,000 / 1,050,000 $LEEWAY.
+Top 3: 1,750,000 / 1,050,000 / 700,000 $LEEWAY.
 
 Beta testing: small bugs count too. Testnets only.
 https://leeway.icu/break-leeway.html
@@ -146,7 +146,7 @@ Break Leeway. Round 1 is open: <START> – <END>.
 
 Find bugs, big or small, in leeway-mcp 1.0, the Leeway Firewall or the Leeway Guard extension. Report privately, score points. The top 3 hunters win $LEEWAY.
 
-Prizes: 1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000 $LEEWAY
+Prizes: 1st 1,750,000 · 2nd 1,050,000 · 3rd 700,000 $LEEWAY
 
 Points (first valid report of a unique issue; duplicates 0):
 Critical 100 · High 40 · Medium 15 · Low 5

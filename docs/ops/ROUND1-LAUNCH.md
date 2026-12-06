@@ -65,7 +65,7 @@ The last two lines are about running a Leeway server with an AI agent; for the r
    When it works: `owner key MCowBQYDK2VwAyEA...= (C:\Users\<you>\.leeway-mcp\owner-key.json)` and a `fingerprint` line.
 3. **Send the maintainer** (all public):
    - the whole `owner key MCowBQ...=` value and the `fingerprint` line (read the fingerprint to the maintainer on a call too, so a swapped message would be noticed);
-   - the **payout wallet address** (`0x...`) that will send the prizes: a wallet you control that holds the three prizes (2,600,000 + 1,600,000 + 1,050,000 $LEEWAY) plus a little ETH on Robinhood Chain for gas. Only the address; never its private key or seed phrase;
+   - the **payout wallet address** (`0x...`) that will send the prizes: a wallet you control that holds the three prizes (1,750,000 + 1,050,000 + 700,000 $LEEWAY) plus a little ETH on Robinhood Chain for gas. Only the address; never its private key or seed phrase;
    - the **start and end** of the round as dates and times in UTC (for example "start 2027-01-11 00:00 UTC, end 2027-01-25 00:00 UTC"). The start must still be in the future on the day you sign (step 6).
 
 The maintainer then prepares a copy of the project with your public key and the dates filled in, and tells you its **branch name** (below: `<BRANCH>`, for example `round1-launch`).
@@ -105,7 +105,7 @@ Then it shows what you are about to sign. **Read it**:
 Break Leeway round-1: launch
   owner key   C:\Users\<you>\.leeway-mcp\owner-key.json (matches the pinned key)
   window      2027-01-11T00:00:00Z → 2027-01-25T00:00:00Z (UTC)
-  prizes      1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000 $LEEWAY
+  prizes      1st 1,750,000 · 2nd 1,050,000 · 3rd 700,000 $LEEWAY
 ...
 Sign exactly this? Type "yes":
 ```
@@ -117,7 +117,7 @@ When it works, it ends with:
 ```
 ✓ signed security-round-program of round-1 with the pinned owner key → ...\community\bounty\rounds\round-1-program.json + .sig
 ...
-✓ page slots set from the signed files → ...\site\break-leeway.html (prizes 2,600,000 / 1,600,000 / 1,050,000, 2027-01-11 to 2027-01-25)
+✓ page slots set from the signed files → ...\site\break-leeway.html (prizes 1,750,000 / 1,050,000 / 700,000, 2027-01-11 to 2027-01-25)
 ✓ Done. Send these four files to the maintainer (all public, safe to share):
   bounty\rounds\round-1-program.json
   bounty\rounds\round-1-program.json.sig
@@ -153,7 +153,7 @@ It shows every row it signs (rank, handle, points), asks for `yes` and your pass
 ## After the round: final standings, top 3, prizes
 
 1. **Final standings.** Same as a leaderboard update; the summary says `FINAL`.
-2. **The top-3 file.** The maintainer collects each top-3 hunter's wallet in that hunter's own private advisory thread and sends you `round-1.json`. Put it in `community\bounty\data\` of a fresh copy and run `node bounty/round.mjs sign bounty/data/round-1.json --owner-key-file "$HOME\.leeway-mcp\owner-key.json"`. Check every line: `#1 @handle ... -> 0x... 2,600,000 $LEEWAY`, and the same for #2 and #3. This file makes each top-3 handle and wallet public.
+2. **The top-3 file.** The maintainer collects each top-3 hunter's wallet in that hunter's own private advisory thread and sends you `round-1.json`. Put it in `community\bounty\data\` of a fresh copy and run `node bounty/round.mjs sign bounty/data/round-1.json --owner-key-file "$HOME\.leeway-mcp\owner-key.json"`. Check every line: `#1 @handle ... -> 0x... 1,750,000 $LEEWAY`, and the same for #2 and #3. This file makes each top-3 handle and wallet public.
 3. **Pay.** First a dry run, which sends nothing: `node rewards/pay.mjs bounty/rounds/round-1.json`. It ends with `dry run: nothing sent`. The real payment uses the payout wallet's private key on your machine; do it together with the maintainer on a call, one recipient first (`--max-recipients 1`). The maintainer has the exact command.
 
 ## Your inputs still needed
@@ -177,7 +177,7 @@ The whole runbook was rehearsed on a scratch copy with a throwaway owner key and
 - **CI would have failed on the launch commit**: the claims test and the round test asserted the pre-launch state. They now follow the committed state.
 - **The page needed hand edits** (prize slots and window) for CI to pass; `publish` now writes them.
 - **`pay.mjs` ended a successful dry run with a crash message on Windows** (`Assertion failed ... UV_HANDLE_CLOSING`, exit 127). Fixed.
-- `sign` asked for `yes` and the passphrase before noticing a wrong key file path (then printed a raw `ENOENT`); it now checks first. Amounts read as `2,600,000 $LEEWAY`, not only in wei. `score board --final` asked for the review before saying a report was still in triage. A `--reported-at` in the future was accepted.
+- `sign` asked for `yes` and the passphrase before noticing a wrong key file path (then printed a raw `ENOENT`); it now checks first. Amounts read as `1,750,000 $LEEWAY`, not only in wei. `score board --final` asked for the review before saying a report was still in triage. A `--reported-at` in the future was accepted.
 - The page kept "coming soon" texts next to an Open or Winners status, showed an empty prize row, was unreadable at phone width in the standings, and did not show the signed top 3. Fixed.
 
 ### Why the old "How rewards work" section was removed

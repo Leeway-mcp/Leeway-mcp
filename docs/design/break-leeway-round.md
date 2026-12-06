@@ -1,6 +1,6 @@
 # Break Leeway Round 1: a one-time ranked contest
 
-Status: design and tooling, pre-launch. Nothing is announced. Owner decisions of 2026-12-06: a ranked contest; prizes 1st 2,600,000, 2nd 1,600,000, 3rd 1,050,000 $LEEWAY (one-time promotion, no USD values anywhere), entered in the draft `community/bounty/program.json`; dates not decided (proposal: a two-week window, results within 7 days after the close). The owner public key is unset, nothing is signed, so the page still says "amounts announced at launch". The public rules are in [BREAK_LEEWAY.md](../BREAK_LEEWAY.md); this document is how the round is run and verified.
+Status: design and tooling, pre-launch. Nothing is announced. Owner decisions of 2026-12-06: a ranked contest; prizes 1st 1,750,000, 2nd 1,050,000, 3rd 700,000 $LEEWAY (one-time promotion, no USD values anywhere), entered in the draft `community/bounty/program.json`; dates not decided (proposal: a two-week window, results within 7 days after the close). The owner public key is unset, nothing is signed, so the page still says "amounts announced at launch". The public rules are in [BREAK_LEEWAY.md](../BREAK_LEEWAY.md); this document is how the round is run and verified.
 
 Owner direction: hunters earn points for verified findings during a fixed window, a public leaderboard shows the standings, and the top 3 by points receive $LEEWAY prizes from the owner after the round closes. A one-time promotion: no holder rewards, no staking, nothing hold-to-earn, and no per-bug payout. Private reporting, signed files, the pinned owner key and the site claims lint all stay.
 
@@ -134,7 +134,7 @@ The community tests (scoring, ties, the top-3 cut, redaction, status transitions
 
 - [ ] `ownerPublicKey` in `community/bounty/config.json` (from `leeway-mcp owner-key show`).
 - [ ] `start` and `end` in `community/bounty/program.json` (proposal: two weeks; results within 7 days after the close).
-- [x] `prizes.first`, `prizes.second`, `prizes.third`: 2,600,000 / 1,600,000 / 1,050,000 $LEEWAY (decided 2026-12-06, in the draft; shown only once signed).
+- [x] `prizes.first`, `prizes.second`, `prizes.third`: 1,750,000 / 1,050,000 / 700,000 $LEEWAY (decided 2026-12-06, in the draft; shown only once signed).
 - [ ] The payout wallet: `treasury` in `community/rewards/config.json`, funded with the three prizes plus gas.
 - [ ] `maintainers` in `community/bounty/config.json`: every handle with commit access.
 - [ ] Private vulnerability reporting enabled on GitHub; security@leeway.icu restored.

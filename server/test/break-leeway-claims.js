@@ -157,8 +157,8 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
   const setPrize = (h, k, v) => h.replace(new RegExp(`(data-prize="${k}">)[^<]*`), `$1${v}`);
   const withWindow = html.replace(WINDOW_RE, '$12027-02-01 to 2027-02-28');
   const launchedPage = setPrize(setPrize(setPrize(withWindow, 'first', '500,000 $LEEWAY'), 'second', '250,000 $LEEWAY'), 'third', '100,000 $LEEWAY');
-  check('the owner draft has the prizes; before anything is signed the page shows three placeholder prize slots, the launch note, and no prize value anywhere', contest.prizes.first === 2600000 && ['first', 'second', 'third'].every((k) => html.includes(`data-prize="${k}">${PRIZE_PLACEHOLDER}<`))
-    && /data-launch-note>[^<]*Top 3 in \$LEEWAY/i.test(html) && !/2,?600,?000|1,?600,?000|1,?050,?000/.test(html));
+  check('the owner draft has the prizes; before anything is signed the page shows three placeholder prize slots, the launch note, and no prize value anywhere', contest.prizes.first === 1750000 && ['first', 'second', 'third'].every((k) => html.includes(`data-prize="${k}">${PRIZE_PLACEHOLDER}<`))
+    && /data-launch-note>[^<]*Top 3 in \$LEEWAY/i.test(html) && !/1,?750,?000|1,?050,?000|700,?000/.test(html));
   check('publish keeps the page and the signed program in step: setRoundSlots states the signed prizes and window (and the pinned key), and resets them without a program', (() => {
     const signedP = { prizes: { first: '500000', second: '250000', third: '100000' }, start: '2027-02-01T00:00:00Z', end: '2027-02-28T00:00:00Z' };
     const page = setRoundSlots(html, { program: signedP, ownerPublicKey: 'MCowBQYDK2VwAyEA' + 'B'.repeat(43) + '=' });
@@ -254,7 +254,7 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
     '"paid out"': [ROUND, `Prizes were paid out. ${ROUND}`],
     'img alt with amount, date and live': [HERO, `${HERO}<img alt="5,250,000 $LEEWAY live now 2027-01-15" src="x.png"> `],
     'title / aria-label attribute amounts': [HERO, `${HERO}<span title="Win 2,600,000 $LEEWAY" aria-label="1st prize 2,600,000">x</span> `],
-    'a draft prize value as a bare number (M6: only in signed slots)': [HERO, `${HERO}First prize: 2,600,000. `],
+    'a draft prize value as a bare number (M6: only in signed slots)': [HERO, `${HERO}First prize: 1,750,000. `],
     'a prize value without commas': [HERO, `${HERO}Up to 1050000 for third. `],
   };
   for (const [name, [from, to]] of Object.entries(cases)) {
