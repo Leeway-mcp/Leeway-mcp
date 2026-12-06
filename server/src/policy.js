@@ -13,6 +13,7 @@ import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank
 import { screenReasons, screenReasonsDetail } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
+import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
@@ -176,7 +177,7 @@ function withLock(fn, lock = logFile + '.lock') {
 // write seen is that recent ("unsettled"), the bytes already ingested are compared with their running digest.
 const SETTLE_MS = 2000;
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -186,6 +187,8 @@ const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDi
 let mark = null, rewoundHere = null;
 // session ids this process has seen ended: a running server never revives one, whatever the files say later
 const endedSeen = new Set();
+// grant ids this process has seen revoked in the ledger (grant_revoked, distributed-team grants): never active again here
+const grantsRevokedSeen = new Set();
 // intent mandate ids this process has seen ended (mandate_ended in the ledger): never active again in this process
 const mandateEndedSeen = new Set();
 function ingest(c, line) {
@@ -204,7 +207,12 @@ function ingest(c, line) {
   // a started budget session (see createSession): not a spend
   if (e?.kind === 'session_started' && typeof e.session === 'string') { c.valid++; c.last = e; return; }
   // a created spend grant (see createGrant): not a spend
-  if (e?.kind === 'grant_created' && typeof e.grant === 'string') { c.valid++; c.last = e; return; }
+  if (e?.kind === 'grant_created' && typeof e.grant === 'string') { c.grantsCreated.add(e.grant); c.valid++; c.last = e; return; }
+  // distributed-team grants (teamgrants.js, preview): a proposal (the record's payload hash, its expiry, the quorum it
+  // needs and the roster it was made under; the first record of an id stands) and a revoked grant; not spends. A
+  // grant_revoked entry is honoured whatever grants.json says, also with the preview off (it only takes permission away)
+  if (e?.kind === 'team_grant_proposed' && typeof e.target === 'string') { if (!c.teamGrantProposals.has(e.target)) c.teamGrantProposals.set(e.target, { subject: String(e.subject), bound: String(e.bound), useBy: String(e.useBy), need: Array.isArray(e.need) ? e.need : [], rosterHash: String(e.rosterHash ?? ''), seq: e.seq }); c.valid++; c.last = e; return; }
+  if (e?.kind === 'grant_revoked' && typeof e.grant === 'string') { c.grantsRevoked.add(e.grant); grantsRevokedSeen.add(e.grant); c.valid++; c.last = e; return; }
   // an owner approval decided (see recordApprovalDecision): not a spend; spend radar reads its decision too
   if (e?.kind === 'approval_decided' && typeof e.approval === 'string') { c.decided.add(e.approval); c.valid++; c.last = e; return; }
   // team approvals (team.js): one approver's signed vote (on an approval, a grant, a session or a mandate), the quorum a
@@ -347,7 +355,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_grant_proposed|grant_revoked)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -1324,7 +1332,7 @@ function dropClaim(pred) {
 
 // What the owner signs when creating a grant (owner key mode): every field that decides what it covers.
 // The agent a grant is bound to (multi-agent mode) is signed too, only when set, so grants made before keep verifying.
-const grantPayload = (g) => ({ t: 'leeway-grant', v: 1, id: g.id, counterparty: g.counterparty, maxUsdTotal: g.maxUsdTotal, maxUsdPerTx: g.maxUsdPerTx ?? null, expiresAt: g.expiresAt, createdAt: g.createdAt, ...(g.agentId != null && { agentId: g.agentId }) });
+// (grantPayload and sessionPayload live in grantpayload.js: an approver's CLI recomputes them before signing a vote)
 // with an owner key, a grant without a valid owner signature or Telegram attestation covers nothing
 // team mode (team.js): the owner signature is replaced by the quorum of approver votes, recorded in the ledger
 const grantCtx = (g) => ({ kind: 'grant', valueUsd: g.maxUsdTotal, agentId: g.agentId ?? null });
@@ -1336,7 +1344,8 @@ function grantView(g, c, now, claims = readClaims()) {
   const remainingUsd = Math.max(0, round(g.maxUsdTotal - spentUsd - claims.filter((x) => x.grant === g.id).reduce((a, x) => a + x.usd, 0)));
   const scope = scopeOf(g.counterparty);
   // !(t < expiry): an unparseable or missing expiry counts as expired, never as forever
-  const status = g.revokedAt ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g, c) ? 'unsigned' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
+  if (c.grantsRevoked.has(g.id)) grantsRevokedSeen.add(g.id);
+  const status = g.revokedAt || grantsRevokedSeen.has(g.id) ? 'revoked' : !(t < Date.parse(g.expiresAt)) ? 'expired' : unsigned(g, c) ? 'unsigned' : scope.kind === 'unscoped_swap' ? 'unscoped' : remainingUsd <= 0 ? 'used_up' : 'active';
   const { proof, quorum, ...rest } = g;
   return { ...rest, maxUsdPerTx: g.maxUsdPerTx ?? null, scope, spentUsd, remainingUsd, status, ...(proof && { signed_via: proof.via }), ...(Array.isArray(quorum) && { approved_by: quorum.map((v) => v?.approver).filter(Boolean) }) };
 }
@@ -1407,6 +1416,21 @@ export function releaseClaim(claim) {
  * Limits: hours <= LEEWAY_GRANT_MAX_HOURS, maxUsdTotal <= LEEWAY_GRANT_MAX_USD (and the hard cap).
  */
 export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, agent = null, createdVia = 'owner', signer = null, approvers = null, now = Date.now() }) {
+  const t = new Date(now).getTime();
+  const g = newGrantRecord({ counterparty, maxUsdTotal, maxUsdPerTx, hours, agent, createdVia }, t);
+  const team = teamEnabled() ? teamCreate('grant', g.id, grantPayload(g), g.expiresAt, approvers, grantCtx(g)) : null;
+  if (team) g.quorum = team.votes;
+  else {
+    const proof = proofFor(signer, grantPayload(g));
+    if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: grants must be signed with it (run `leeway-mcp grant ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+    if (proof) g.proof = proof;
+  }
+  if (team) for (const v of team.votes) recordVote({ subject: 'grant', id: g.id, hash: team.ref.hash, useBy: team.ref.useBy, vote: v, agentId: g.agentId ?? null }, t);
+  storeGrantRecord(g, t);
+  return grantView(g, readLog(), now);
+}
+// The validated terms of a grant (every check createGrant makes, in its order) as a new record with a fresh id and window.
+function newGrantRecord({ counterparty, maxUsdTotal, maxUsdPerTx, hours, agent = null, createdVia = 'owner' }, t) {
   const who = normCounterparty(counterparty);
   const total = Number(maxUsdTotal), perTx = maxUsdPerTx == null ? null : Number(maxUsdPerTx), h = Number(hours);
   const maxUsd = Math.min(policy.grantMaxUsd, policy.hardCapUsd);
@@ -1424,16 +1448,9 @@ export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, age
   if (!(h > 0)) throw new Error('grant duration must be a positive number of hours');
   if (h > policy.grantMaxHours) throw new Error(`grant duration ${h}h is above LEEWAY_GRANT_MAX_HOURS (${policy.grantMaxHours}h)`);
   const agentId = checkGrantAgent(agent);
-  const t = new Date(now).getTime();
-  const g = { id: 'G' + randomBytes(8).toString('hex').toUpperCase(), counterparty: who, maxUsdTotal: round(total), ...(perTx != null && { maxUsdPerTx: round(perTx) }), expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia), ...(agentId && { agentId }) };
-  const team = teamEnabled() ? teamCreate('grant', g.id, grantPayload(g), g.expiresAt, approvers, grantCtx(g)) : null;
-  if (team) g.quorum = team.votes;
-  else {
-    const proof = proofFor(signer, grantPayload(g));
-    if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: grants must be signed with it (run `leeway-mcp grant ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
-    if (proof) g.proof = proof;
-  }
-  if (team) for (const v of team.votes) recordVote({ subject: 'grant', id: g.id, hash: team.ref.hash, useBy: team.ref.useBy, vote: v, agentId: g.agentId ?? null }, t);
+  return { id: 'G' + randomBytes(8).toString('hex').toUpperCase(), counterparty: who, maxUsdTotal: round(total), ...(perTx != null && { maxUsdPerTx: round(perTx) }), expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia), ...(agentId && { agentId }) };
+}
+function storeGrantRecord(g, t) {
   // recorded in the ledger first (kind grant_created, not a spend), like a session start: a ledger with live grants
   // always has entries and a head marker, so emptying it and removing the marker is seen as a rewind (ledgerRewind)
   withLock(() => {
@@ -1442,7 +1459,6 @@ export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, age
     appendEntry({ at, day: dayOf(at), kind: 'grant_created', grant: g.id, ...agentTag(g.agentId) });
   });
   withLock(() => writeGrants([...readGrants().filter((x) => t - Date.parse(x.expiresAt) < 7 * 24 * HOUR_MS), g]), grantsFile + '.lock');
-  return grantView(g, readLog(), now);
 }
 
 /** Owner-only: revoke a grant. Spends already recorded under it stay in the ledger. */
@@ -1535,8 +1551,8 @@ function writeSessions(sessions) {
   fs.writeFileSync(tmp, JSON.stringify({ sessions }, null, 2));
   fs.renameSync(tmp, sessionsFile);
 }
-// What the owner signs when starting a session (owner key mode): every field that decides what it covers.
-const sessionPayload = (s) => ({ t: 'leeway-session', v: 1, id: s.id, scope: 'x402', merchants: s.merchants, maxUsdTotal: s.maxUsdTotal, maxUsdPerPayment: s.maxUsdPerPayment, maxPayments: s.maxPayments ?? null, expiresAt: s.expiresAt, createdAt: s.createdAt, ...(s.agentId != null && { agentId: s.agentId }) });
+// What the owner signs when starting a session (owner key mode): every field that decides what it covers (sessionPayload,
+// grantpayload.js).
 const sessionCtx = (s) => ({ kind: 'session', valueUsd: s.maxUsdTotal, agentId: s.agentId ?? null });
 // a stored session that is not well formed covers nothing (a hand-edited file, a future format)
 const wellFormed = (s) => /^S[0-9A-F]{16}$/.test(s.id) && Date.parse(s.expiresAt) - Date.parse(s.createdAt) <= policy.sessionMaxHours * HOUR_MS + 1000 && Array.isArray(s.merchants) && s.merchants.length > 0 && s.merchants.length <= SESSION_MAX_MERCHANTS && s.merchants.every((m) => { try { return normSessionMerchant(m) === m; } catch { return false; } })
@@ -1574,6 +1590,21 @@ function matchSession(c, key, valueUsd, now, agentId = null) {
  * 'telegram') is required.
  */
 export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxPayments, template, agent = null, createdVia = 'owner', signer = null, approvers = null, now = Date.now() } = {}) {
+  const t = new Date(now).getTime();
+  const s = newSessionRecord({ merchants, budgetUsd, perPaymentUsd, hours, maxPayments, template, agent, createdVia }, t);
+  const team = teamEnabled() ? teamCreate('session', s.id, sessionPayload(s), s.expiresAt, approvers, sessionCtx(s)) : null;
+  if (team) s.quorum = team.votes;
+  else {
+    const proof = proofFor(signer, sessionPayload(s));
+    if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: sessions must be signed with it (run `leeway-mcp session start ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
+    if (proof) s.proof = proof;
+  }
+  if (team) for (const v of team.votes) recordVote({ subject: 'session', id: s.id, hash: team.ref.hash, useBy: team.ref.useBy, vote: v, agentId: s.agentId ?? null }, t);
+  storeSessionRecord(s, t);
+  return sessionView(s, readLog(), now);
+}
+// The validated terms of a session (every check createSession makes, in its order) as a new record with a fresh id and window.
+function newSessionRecord({ merchants, budgetUsd, perPaymentUsd, hours, maxPayments, template, agent = null, createdVia = 'owner' }, t) {
   let tpl = null;
   if (template != null && template !== '') {
     tpl = sessionTemplatesAll[String(template).trim().toLowerCase()];
@@ -1595,16 +1626,9 @@ export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxP
   if (h > policy.sessionMaxHours) throw new Error(`session duration ${h}h is above LEEWAY_SESSION_MAX_HOURS (${policy.sessionMaxHours}h)`);
   if (n != null && !(Number.isInteger(n) && n >= 1 && n <= SESSION_MAX_PAYMENTS)) throw new Error(`max payments must be a whole number from 1 to ${SESSION_MAX_PAYMENTS}`);
   const agentId = checkGrantAgent(agent);
-  const t = new Date(now).getTime();
-  const s = { id: 'S' + randomBytes(8).toString('hex').toUpperCase(), scope: 'x402', merchants: pats, maxUsdTotal: round(total), maxUsdPerPayment: round(per), maxPayments: n, expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia), ...(tpl && { template: String(template).trim().toLowerCase() }), ...(agentId && { agentId }) };
-  const team = teamEnabled() ? teamCreate('session', s.id, sessionPayload(s), s.expiresAt, approvers, sessionCtx(s)) : null;
-  if (team) s.quorum = team.votes;
-  else {
-    const proof = proofFor(signer, sessionPayload(s));
-    if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: sessions must be signed with it (run `leeway-mcp session start ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
-    if (proof) s.proof = proof;
-  }
-  if (team) for (const v of team.votes) recordVote({ subject: 'session', id: s.id, hash: team.ref.hash, useBy: team.ref.useBy, vote: v, agentId: s.agentId ?? null }, t);
+  return { id: 'S' + randomBytes(8).toString('hex').toUpperCase(), scope: 'x402', merchants: pats, maxUsdTotal: round(total), maxUsdPerPayment: round(per), maxPayments: n, expiresAt: new Date(t + h * HOUR_MS).toISOString(), createdAt: new Date(t).toISOString(), createdVia: String(createdVia), ...(tpl && { template: String(template).trim().toLowerCase() }), ...(agentId && { agentId }) };
+}
+function storeSessionRecord(s, t) {
   // recorded in the ledger first (kind session_started, not a spend): a ledger that has sessions always has entries
   // and a head marker, so emptying it and removing the marker is seen as a rewind too (ledgerRewind)
   withLock(() => {
@@ -1613,7 +1637,6 @@ export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxP
     appendEntry({ at, day: dayOf(at), kind: 'session_started', session: s.id, ...agentTag(s.agentId) });
   });
   withLock(() => writeSessions([...readSessions().filter((x) => !(t - Date.parse(x.expiresAt) >= 7 * 24 * HOUR_MS)), s]), sessionsFile + '.lock');
-  return sessionView(s, readLog(), now);
 }
 
 /**
@@ -1640,6 +1663,116 @@ export function endSession(id, by = 'owner', now = Date.now()) {
   });
   return sessionView(v, readLog(), now);
 }
+
+/* ---------------- distributed-team grants and sessions (teamgrants.js, preview: LEEWAY_TEAM_GRANTS=preview) ---------------- */
+// teamgrants.js owns the proposals and the votes; the records, their checks and the ledger entries stay here. A proposal
+// fixes the whole record (id, window, terms) when it is made, so the approvers' votes are exactly the votes `grant --as`
+// casts (subject grant / session over the payload hash and expiry), and the stored grant is checked on every match by
+// the code above (teamQuorum): nothing about matching changes.
+const TEAM_SUBJECTS = new Set(['grant', 'session']);
+const subjectOk = (subject) => { if (!TEAM_SUBJECTS.has(subject)) throw new Error(`a team grant is a grant or a session, not ${subject}`); };
+/** A new grant or session record from the terms an approver proposes: the checks of `grant` / `session start`. */
+export function newTeamGrantRecord(subject, terms = {}, now = Date.now()) {
+  subjectOk(subject);
+  const t = new Date(now).getTime();
+  return subject === 'grant'
+    ? newGrantRecord({ counterparty: terms.counterparty, maxUsdTotal: terms.maxUsdTotal, maxUsdPerTx: terms.maxUsdPerTx ?? null, hours: terms.hours, agent: terms.agent ?? null, createdVia: 'team-proposal' }, t)
+    : newSessionRecord({ merchants: terms.merchants, budgetUsd: terms.budgetUsd, perPaymentUsd: terms.perPaymentUsd, hours: terms.hours, maxPayments: terms.maxPayments, template: terms.template, agent: terms.agent ?? null, createdVia: 'team-proposal' }, t);
+}
+/** What a team grant's votes are bound to: the payload hash and the expiry (the use-by time of every vote). */
+export const teamGrantRef = (subject, r) => ({ subject, id: r.id, hash: payloadHash(teamGrantPayload(subject, r)), useBy: r.expiresAt });
+/** The quorum context of a grant or session (kind, amount for over: rules, bound agent). */
+export const teamGrantCtx = (subject, r) => (subject === 'session' ? sessionCtx(r) : grantCtx(r));
+// a stored record must be what today's checks would build from its own terms (limits may have been tightened since the
+// proposal, an agent disabled, a counterparty listed): the same functions, the same messages
+function recheckRecord(subject, r) {
+  const hours = (Date.parse(r.expiresAt) - Date.parse(r.createdAt)) / HOUR_MS;
+  const again = subject === 'grant'
+    ? newGrantRecord({ counterparty: r.counterparty, maxUsdTotal: r.maxUsdTotal, maxUsdPerTx: r.maxUsdPerTx ?? null, hours, agent: r.agentId ?? null }, Date.parse(r.createdAt))
+    : newSessionRecord({ merchants: r.merchants, budgetUsd: r.maxUsdTotal, perPaymentUsd: r.maxUsdPerPayment, hours, maxPayments: r.maxPayments ?? null, agent: r.agentId ?? null }, Date.parse(r.createdAt));
+  const { id: _a, createdVia: _b, template: _c, ...want } = again, { id: _d, createdVia: _e, template: _f, quorum: _g, proof: _h, ...have } = r;
+  if (canonicalJson(want) !== canonicalJson(have)) throw new Error(`${subject} ${r.id} is not in canonical form (its record was changed): nothing was created`);
+}
+const canonicalJson = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(',')}}` : Array.isArray(v) ? `[${v.map(canonicalJson).join(',')}]` : JSON.stringify(v ?? null));
+/**
+ * Records a proposal in the ledger (kind team_grant_proposed): the record's payload hash and expiry, the quorum it needs
+ * and the roster it was made under. Written before the proposal is stored; throws when the ledger fails verification,
+ * went backwards or already holds a proposal with this id.
+ */
+export function recordTeamGrantProposal({ subject, id, hash, useBy, need, rosterVersion, rosterHash, by, agentId = null }, now = Date.now()) {
+  subjectOk(subject);
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    if (!sync().chainOk) throw new Error('the ledger fails verification: no team grant can be proposed until the owner checks it');
+    const rw = ledgerRewind();
+    if (rw.rewound) throw new Error(rewindRefusal(rw));
+    if (sync().teamGrantProposals.has(String(id))) throw new Error(`a proposal ${id} is already recorded in the ledger`);
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: 'team_grant_proposed', subject, target: String(id), bound: String(hash), useBy: String(useBy), need: need.map((r) => ({ key: String(r.key), n: Number(r.n), role: r.role ?? null, ...(r.via === 'key' && { via: 'key' }) })), rosterVersion: rosterVersion ?? null, rosterHash: String(rosterHash ?? ''), by: String(by ?? '').replace(CTRL_RE, ' ').slice(0, 64), ...agentTag(agentId) });
+  });
+}
+/** The ledger's record of proposal `id` ({subject, bound, useBy, need, rosterHash, seq}), or null. */
+export const ledgerTeamGrantProposal = (id) => readLog().teamGrantProposals.get(String(id)) ?? null;
+/**
+ * Stores a team grant or session whose proposal met its quorum: the record is checked again against today's limits,
+ * the votes (each already recorded in the ledger as approval_vote) must meet today's quorum for it, an id is created
+ * once, then grant_created / session_started goes to the ledger and the record to grants.json / sessions.json.
+ */
+export function storeTeamGrant(subject, record, votes, now = Date.now()) {
+  subjectOk(subject);
+  const t = new Date(now).getTime();
+  const r = { ...record };
+  if (!(t < Date.parse(r.expiresAt))) throw new Error(`${subject} ${r.id} expired at ${r.expiresAt}: nothing was created`);
+  recheckRecord(subject, r);
+  const c = readLog();
+  if (c.grantsCreated.has(r.id) || (subject === 'session' && readSessions().some((x) => x.id === r.id)) || (subject === 'grant' && readGrants().some((x) => x.id === r.id))) throw new Error(`${subject} ${r.id} was already created`);
+  const ref = teamGrantRef(subject, r);
+  const q = teamQuorum(c, subject, r.id, teamGrantPayload(subject, r), r.expiresAt, votes, teamGrantCtx(subject, r));
+  if (!q.met) throw new Error(`team approvals: this ${subject} needs its quorum (${progressText(q)})`);
+  r.quorum = votes.filter((v) => v?.decision === 'approve');
+  if (subject === 'grant') { storeGrantRecord(r, t); return { ref, view: grantView(r, readLog(), now) }; }
+  storeSessionRecord(r, t);
+  return { ref, view: sessionView(r, readLog(), now) };
+}
+/** The stored grant or session with this id (as written, with its votes), or null. */
+export function teamGrantStored(subject, id) {
+  subjectOk(subject);
+  const key = String(id ?? '').trim().toUpperCase();
+  const all = (subject === 'grant' ? readGrants() : readSessions()).filter((x) => x?.id === key);
+  return all.length === 1 ? all[0] : null;
+}
+/** The current view (status, spent, left) of a stored grant or session, or null. */
+export function teamGrantView(subject, id, now = Date.now()) {
+  const r = teamGrantStored(subject, id);
+  return r ? (subject === 'grant' ? grantView(r, readLog(), now) : sessionView(r, readLog(), now)) : null;
+}
+/**
+ * One approver revoked a grant or ended a session (their signed deny is already in the ledger): grant_revoked goes to
+ * the ledger first, then revokedAt to grants.json (a session: endSession, session_ended). Restoring the file does not
+ * bring it back: the ledger entry stands.
+ */
+export function revokeTeamGrantStored(subject, id, by, now = Date.now()) {
+  subjectOk(subject);
+  if (subject === 'session') return endSession(id, by, now);
+  const key = String(id).trim().toUpperCase();
+  const g0 = teamGrantStored('grant', key);
+  if (!g0) throw new Error(`no grant with id ${id}`);
+  if (g0.revokedAt || readLog().grantsRevoked.has(key) || grantsRevokedSeen.has(key)) throw new Error(`grant ${key} is already revoked`);
+  withLock(() => {
+    if (!sync().lines) importLegacy();
+    const at = new Date(now).toISOString();
+    appendEntry({ at, day: dayOf(at), kind: 'grant_revoked', grant: key, by: String(by).replace(CTRL_RE, ' ').slice(0, 64), ...agentTag(g0.agentId) });
+  });
+  grantsRevokedSeen.add(key);
+  return withLock(() => {
+    const all = readGrants();
+    const g = all.find((x) => x.id === key);
+    if (g && !g.revokedAt) { Object.assign(g, { revokedAt: new Date(now).toISOString(), revokedBy: String(by) }); writeGrants(all); }
+    return grantView(g ?? g0, readLog(), now);
+  }, grantsFile + '.lock');
+}
+/** Where proposals are kept: next to grants.json (teamgrants.js). */
+export const teamGrantProposalsFile = path.join(path.dirname(grantsFile), 'team-grant-proposals.json');
 
 /** Active sessions plus those that ended, expired or ran out in the last `sinceHours` hours. Newest first. */
 export function listSessions({ now = Date.now(), sinceHours = 24, agent } = {}) {
