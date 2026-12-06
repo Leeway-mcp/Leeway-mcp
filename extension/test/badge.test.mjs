@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SLUG_RE, PROFILE_RE, PROFILE_TYPE, MAX_SLUGS, MAX_PROFILE_BYTES, profileSlugs, profileUrl, fetchProfile, verifyBadge } from '../lib/badge.js';
+import { SLUG_RE, PROFILE_RE, PROFILE_TYPE, MAX_SLUGS, MAX_PROFILE_BYTES, profileSlugs, profileUrl, fetchProfile, verifyBadge, NO_PROFILE } from '../lib/badge.js';
 import { signingBytes, fingerprintFromHex, STATEMENT_TYPE } from '../lib/verified-core.js';
 
 let failed = 0;
@@ -85,12 +85,12 @@ check('an expiry edited after signing is INVALID, not EXPIRED (the signature fai
 
 /* ---------- 3. fetching the profile ---------- */
 const json = (body, status = 200, headers = {}) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
-const got = (impl) => fetchProfile('demo-agent', { fetchImpl: impl, timeoutMs: 500 }).then((t) => ({ ok: true, text: t }), (e) => ({ ok: false, reason: e.message }));
+const got = (impl) => fetchProfile('demo-agent', { fetchImpl: impl, timeoutMs: 500 }).then((t) => ({ ok: true, text: t }), (e) => ({ ok: false, reason: e.message, code: e.code ?? null }));
 let seen = null;
 let f = await got(async (url, init) => { seen = { url, init }; return json(profile(good)); });
 check('fetch: /agent/<slug>.json, no redirects, no credentials, no referrer, no cache, a timeout', f.ok && seen.url === 'https://leeway.icu/agent/demo-agent.json' && seen.init.redirect === 'error' && seen.init.credentials === 'omit' && seen.init.referrerPolicy === 'no-referrer' && seen.init.cache === 'no-store' && seen.init.signal instanceof AbortSignal);
 f = await got(async () => json({ detail: 'Not found.' }, 404));
-check('fetch: 404 → "publishes no profile"', !f.ok && /publishes no profile/.test(f.reason), f.reason);
+check('fetch: 404 → "publishes no profile", with the NO_PROFILE code', !f.ok && /publishes no profile/.test(f.reason) && f.code === NO_PROFILE, f.reason);
 f = await got(async () => { throw new TypeError('fetch failed: unexpected redirect'); });
 check('fetch: a redirect is refused', !f.ok && /redirect/.test(f.reason), f.reason);
 f = await got(async () => json({}, 200, { 'content-length': String(MAX_PROFILE_BYTES + 1) }));
@@ -98,7 +98,9 @@ check('fetch: too large by content-length', !f.ok && /too large/.test(f.reason))
 f = await got(async () => json('x'.repeat(MAX_PROFILE_BYTES + 1)));
 check('fetch: too large by body', !f.ok && /too large/.test(f.reason));
 f = await got(async () => json({}, 503));
-check('fetch: another status is named', !f.ok && /503/.test(f.reason));
+check('fetch: another status is named, without the NO_PROFILE code', !f.ok && /503/.test(f.reason) && f.code === null);
+f = await got(async () => { throw new TypeError('fetch failed'); });
+check('fetch: leeway.icu unreachable → no NO_PROFILE code', !f.ok && /could not reach/.test(f.reason) && f.code === null, f.reason);
 
 /* ---------- 4. background: the badge message, cached per slug ---------- */
 const store = {};
@@ -118,10 +120,21 @@ b = await send({ type: 'badge', slug: 'demo-agent' });
 check('background: the second check of the same profile is served from the cache (one fetch)', b.status === 'VALID' && fetches === 1);
 answer = () => json({ detail: 'Not found.' }, 404);
 b = await send({ type: 'badge', slug: 'nobody-here' });
-check('background: no profile → UNAVAILABLE with the reason', b.status === 'UNAVAILABLE' && /publishes no profile/.test(b.reason), b.reason);
+check('background: leeway.icu answers 404 (no such profile) → NOT_FOUND with the reason (0.4.1, review P3-5)', b.status === 'NOT_FOUND' && /publishes no profile/.test(b.reason), `${b.status} ${b.reason}`);
+answer = () => json({}, 503);
+b = await send({ type: 'badge', slug: 'route-down' });
+check('background: another status → UNAVAILABLE ("not checked"), not NOT_FOUND', b.status === 'UNAVAILABLE' && /503/.test(b.reason), `${b.status} ${b.reason}`);
+answer = () => { throw new TypeError('Failed to fetch'); };
+b = await send({ type: 'badge', slug: 'unreachable' });
+check('background: leeway.icu unreachable → UNAVAILABLE ("not checked")', b.status === 'UNAVAILABLE' && /could not reach/.test(b.reason), `${b.status} ${b.reason}`);
+{
+  const src = fs.readFileSync(path.join(ext, 'content.js'), 'utf8');
+  check('content.js: NOT_FOUND is a warn toast "Guarded by Leeway · no profile found" saying only "No Leeway profile found for this agent."; UNAVAILABLE stays grey "not checked"',
+    src.includes("NOT_FOUND: 'warn'") && src.includes("UNAVAILABLE: 'neutral'") && src.includes("NOT_FOUND: 'no profile found'") && src.includes("UNAVAILABLE: 'not checked'") && src.includes("'No Leeway profile found for this agent.'"));
+}
 const refused = [];
 for (const bad of ['../etc', 'Demo-Agent', 'demo_agent', 'ab']) refused.push((await send({ type: 'badge', slug: bad })).status);
-check('background: a slug the site cannot serve is refused without a fetch', refused.every((s) => s === 'INVALID') && fetches === 2, refused.join());
+check('background: a slug the site cannot serve is refused without a fetch', refused.every((s) => s === 'INVALID') && fetches === 4, refused.join());
 
 /* ---------- 5. the shared contract vectors (docs/specs/vectors/agent-profile-v1.json) ---------- */
 {

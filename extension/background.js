@@ -7,7 +7,7 @@ import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, wors
 import { decodeCall, callFacts, assessCall, rejudge, worst, RANK } from './lib/calls.js';
 import { innerCalls, MAX_INNER } from './lib/wrappers.js';
 import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isSanctioned } from './lib/screen.js';
-import { SLUG_RE, fetchProfile, verifyBadge } from './lib/badge.js';
+import { SLUG_RE, fetchProfile, verifyBadge, NO_PROFILE } from './lib/badge.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const DEFAULTS = { enabled: true, paused: [], stats: { checked: 0, warned: 0, blocked: 0, failed: 0 }, history: [] };
@@ -170,7 +170,8 @@ async function badge(slug) {
   if (hit && Date.now() - hit.at < BADGE_TTL_MS) return hit.result;
   let result;
   try { const { checks, ...rest } = await verifyBadge(await fetchProfile(s), s); result = rest; }
-  catch (e) { result = { status: 'UNAVAILABLE', slug: s, reason: e?.message || String(e) }; }
+  // leeway.icu answered "no such profile" (404): NOT_FOUND, a warn tone; no answer or an unreadable file: UNAVAILABLE
+  catch (e) { result = { status: e?.code === NO_PROFILE ? 'NOT_FOUND' : 'UNAVAILABLE', slug: s, reason: e?.message || String(e) }; }
   if (badges.size >= 50) badges.delete(badges.keys().next().value);
   badges.set(s, { at: Date.now(), result });
   return result;

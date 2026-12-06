@@ -219,7 +219,10 @@
      pinned (lib/badge.js, docs/specs/agent-profile-v1.md); this shows the verdict once per page load. The pattern is
      the same as PROFILE_RE in lib/badge.js (content scripts cannot import; test/badge.test.mjs checks they match). */
   const PROFILE_RE = /^https:\/\/leeway\.icu\/agent\/((?![a-z0-9-]*--)[a-z0-9][a-z0-9-]{1,30}[a-z0-9])\/?(?:[?#].*)?$/;
-  const BADGE_TONE = { VALID: 'good', EXPIRED: 'warn', INVALID: 'bad', UNAVAILABLE: 'neutral' };
+  // NOT_FOUND: leeway.icu answered that no profile is published under this name (a claim nobody backs); UNAVAILABLE:
+  // no answer or an unreadable file ("not checked")
+  const BADGE_TONE = { VALID: 'good', EXPIRED: 'warn', INVALID: 'bad', NOT_FOUND: 'warn', UNAVAILABLE: 'neutral' };
+  const BADGE_TITLE = { UNAVAILABLE: 'not checked', NOT_FOUND: 'no profile found' };
   const fp = (f) => { const x = String(f || '').replace(/:/g, ''); return x.length > 16 ? `${x.slice(0, 8)}…${x.slice(-8)}` : x || '?'; };
   let badgeDone = false;
   async function badgeCheck() {
@@ -234,14 +237,15 @@
     let r;
     try { r = await api.runtime.sendMessage({ type: 'badge', slug }); } catch (e) { r = { status: 'UNAVAILABLE', reason: e.message }; }
     const status = r?.status in BADGE_TONE ? r.status : 'UNAVAILABLE';
-    toast({ tone: BADGE_TONE[status], title: `Guarded by Leeway · ${status === 'UNAVAILABLE' ? 'not checked' : status}`, body: [
+    toast({ tone: BADGE_TONE[status], title: `Guarded by Leeway · ${BADGE_TITLE[status] ?? status}`, body: [
       h('p', { class: 'sub' }, 'Profile ', h('code', null, `leeway.icu/agent/${slug}`), r?.name ? [' · ', String(r.name).slice(0, 80)] : null, r?.agent ? [' · agent ', h('code', null, String(r.agent).slice(0, 32))] : null),
       (status === 'VALID' || status === 'EXPIRED') && r.summary ? h('p', null, String(r.summary).slice(0, 240)) : null,
       status === 'VALID' ? h('p', { class: 'sub' }, `Signed statement, valid until ${String(r.expires_at).slice(0, 10)}, by owner key ${fp(r.fingerprint)}: the key Leeway reviewed for this profile.`) : null,
       status === 'EXPIRED' ? h('p', { class: 'sub' }, `The statement expired on ${String(r.expires_at).slice(0, 10)}: the badge is not current.`) : null,
       status === 'INVALID' ? h('p', null, `The profile does not verify (${r.reason || 'unknown reason'}): treat the badge as decoration.`) : null,
       status === 'UNAVAILABLE' ? h('p', null, `Could not check the badge: ${r?.reason || 'no answer'}.`) : null,
-      h('p', { class: 'sub' }, 'Checked locally with the Leeway Verified verifier. Not a certification.'),
+      status === 'NOT_FOUND' ? h('p', null, 'No Leeway profile found for this agent.') : null,
+      status === 'NOT_FOUND' ? null : h('p', { class: 'sub' }, 'Checked locally with the Leeway Verified verifier. Not a certification.'),
     ] });
   }
   const scheduleBadge = () => { badgeCheck().catch(() => {}); setTimeout(() => badgeCheck().catch(() => {}), 3000); }; // once more for links rendered by scripts

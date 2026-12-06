@@ -30,16 +30,20 @@ export function profileSlugs(hrefs) {
 /** The published profile document of a slug (spec section 3). */
 export const profileUrl = (slug) => `https://leeway.icu/agent/${encodeURIComponent(slug)}.json`;
 
+/** Error code of fetchProfile when leeway.icu answers 404: no profile is published under this name (spec section 3). */
+export const NO_PROFILE = 'NO_PROFILE';
+
 /**
  * Reads the profile document: https only, no redirects, no cookies, a size cap, a timeout. Returns the text, or throws
- * with a short reason.
+ * with a short reason. A 404 (leeway.icu publishes no profile under this name) throws with `code: NO_PROFILE`; anything
+ * else that keeps the file from being read (no answer, a timeout, a redirect, another status, too large) has no code.
  */
 export async function fetchProfile(slug, { fetchImpl = globalThis.fetch, timeoutMs = 8000, maxBytes = MAX_PROFILE_BYTES } = {}) {
   const url = profileUrl(slug);
   let res;
   try { res = await fetchImpl(url, { redirect: 'error', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(timeoutMs) }); }
   catch (e) { throw new Error(e?.name === 'TimeoutError' ? 'leeway.icu did not answer in time' : /redirect/i.test(String(e?.message)) ? 'the profile redirected; redirects are not followed' : `could not reach leeway.icu (${e?.message ?? e})`); }
-  if (res.status === 404) throw new Error('leeway.icu publishes no profile under this name');
+  if (res.status === 404) throw Object.assign(new Error('leeway.icu publishes no profile under this name'), { code: NO_PROFILE });
   if (!res.ok) throw new Error(`leeway.icu answered ${res.status}`);
   const len = Number(res.headers.get('content-length'));
   if (Number.isFinite(len) && len > maxBytes) throw new Error('the profile is too large');
