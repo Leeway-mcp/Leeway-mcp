@@ -49,8 +49,11 @@ sessions do not. Revoking a team grant is owner-only (`revoke-grant`) and leaves
   deny; it never covers tokenized-stock buys or token allowances, never waives a velocity limit or unknown reputation;
   spends under it go through the same claim / record path and the idempotency keys of the signing tools (a replayed key
   never charges the grant twice). No MCP tool proposes, votes on or revokes anything: tools/list is unchanged.
-- **Flag.** `LEEWAY_TEAM_GRANTS=preview`, environment only (a config file cannot turn it on). Off: no new route, CLI
-  subcommand or ledger kind is reachable; the `/team/grants` paths answer like any unknown team route.
+- **Flag.** `LEEWAY_TEAM_GRANTS=preview`, environment only (a config file cannot turn it on), set on the team server.
+  Off there: no new route or ledger kind is reachable; the `/team/grants` paths and `GET /team/server-key` answer like
+  any unknown team route (404, no team key is created). The approver CLI's `--server` subcommands need no flag on the
+  approver's machine (the server enforces it); without a team server the subcommands need the flag on that machine and
+  otherwise refuse and write nothing.
 
 ## Threat model
 

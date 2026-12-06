@@ -156,8 +156,9 @@ without an owner key has no such anchor, and the log says so.
 
 _Unreleased preview. Design and threat model: [design/team-grants.md](design/team-grants.md)._ Without it, a team grant
 or budget session is created on one machine with every approver's key present (`grant … --as alice,bob`). With
-`LEEWAY_TEAM_GRANTS=preview` in the server's environment (environment only: a config file cannot turn it on), the
-approvers vote on it from their own machines, like on an approval:
+`LEEWAY_TEAM_GRANTS=preview` in the team server's environment (environment only: a config file cannot turn it on;
+approvers need no flag on their own machines for the subcommands they run against the team server), the approvers vote
+on it from their own machines, like on an approval:
 
 ```bash
 # alice proposes (on her machine; her key signs her approval there)
@@ -198,10 +199,15 @@ leeway-mcp grant revoke G3F2A9C41D07B6E58 --as carol      # any ONE approver rev
 - **Routes** (each request signed with the version 2 header: method, path, host, body hash, one-time nonce, time):
   `GET /team/grants`, `GET /team/grants/<id>`, `POST /team/grants`, `POST /team/grants/<id>/vote`,
   `POST /team/grants/<id>/withdraw`, `POST /team/grants/<id>/revoke`, and `GET /team/server-key` (unsigned: the
-  public team key). With the preview off they answer 404 like any unknown team route, and the CLI subcommands
-  (`grant|session propose|approve|deny|withdraw|revoke|proposals`) refuse with "distributed-team grants are off
-  (LEEWAY_TEAM_GRANTS=preview)" and write nothing. A reverse proxy in front of the server must pass the `Host` header
-  through (the signature covers it).
+  public team key). With the preview off on the server they answer 404 like any unknown team route
+  (`GET /team/server-key` too, and no team key is created).
+- **Where the flag is needed.** The subcommands (`grant|session propose|approve|deny|withdraw|revoke|proposals`) that
+  go to a team server (`--server <url>`, `LEEWAY_TEAM_SERVER` or the server saved by `team join`) run without the flag
+  on the approver's machine: the server enforces it, and with the preview off there the CLI prints "distributed-team
+  grants are off on that server" and exits 1. Without a team server they act on this machine's own store and need
+  `LEEWAY_TEAM_GRANTS=preview` here: otherwise they refuse with "distributed-team grants are off on this machine
+  (LEEWAY_TEAM_GRANTS=preview)" and write nothing. `leeway-mcp --help` and `grant --help` list them only with the flag
+  set. A reverse proxy in front of the server must pass the `Host` header through (the signature covers it).
 - **Preview limits.** No notification is sent for a proposal (approvers list them with `grant proposals`), no
   Telegram button (key-signed votes only, by design); at most 5 proposals an hour and 3 pending per approver, 10 pending
   in all.
