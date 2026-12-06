@@ -17,7 +17,7 @@ import { linkCanApprove } from './team.js';
 import { record, recordEvent, reserveSpend, releaseClaim, normCounterparty, sessionHostOf, urlKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
 import { x402IndexFacts, factsLine } from './x402index.js';
-import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, knownToken } from './contracts.js';
+import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, touchedOnlyTokenList, knownToken } from './contracts.js';
 import { screenCallsDetail, revokesConfirmed, confirmRevoke } from './sanctions.js';
 import { coverByMandate, txFact } from './intents.js';
 import { randomBytes } from 'node:crypto';
@@ -63,7 +63,7 @@ function settle(results, calls, pulls) {
 }
 // The simulation measures the balances of every address this host treats as account-like (#account entries, detected
 // account targets) and of every known token, whatever context the caller passed: enforced here, like contractCallCheck.
-const measuring = (ctx) => ({ ...ctx, accountTargets: hostAccountTargets, knownTokens: knownTokenList });
+const measuring = (ctx) => ({ ...ctx, accountTargets: hostAccountTargets, knownTokens: knownTokenList, touchedOnlyTokens: touchedOnlyTokenList });
 // safe-allowance: the simulated call is the AllowanceModule call Leeway built, so the strict contract rule applies to the
 // transfer the Safe makes (as if the Safe called the token itself), and the Safe is measured whatever the walk finds
 const plannedCtx = (ctx, plan) => ({
