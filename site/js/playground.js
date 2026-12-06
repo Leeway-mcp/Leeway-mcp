@@ -145,7 +145,8 @@ const TOOLS = [
     run: async ({ chain, from, to, data, value }) => {
       if (!ADDR.test(from.trim())) throw new ValidationError('from: must be a 0x-prefixed 20-byte hex address');
       if (!ADDR.test(to.trim())) throw new ValidationError('to: must be a 0x-prefixed 20-byte hex address');
-      if (!/^0x([0-9a-fA-F]{2})*$/.test(data.trim() || '0x')) throw new ValidationError('data: must be 0x-prefixed hex calldata');
+      const hex = data.trim() || '0x'; // a character class plus an even length: a repeated byte group overflows the regex stack on megabytes
+      if (hex.length % 2 || !/^0x[0-9a-fA-F]*$/.test(hex)) throw new ValidationError('data: must be 0x-prefixed hex calldata');
       if (!/^\d+(\.\d+)?$/.test(value.trim() || '0')) throw new ValidationError('value: must be a decimal number');
       return simulateTx(CTX, { chain, from: from.trim(), to: to.trim(), data: data.trim() || '0x', valueWei: parseUnits(value.trim() || '0', 18) });
     } },

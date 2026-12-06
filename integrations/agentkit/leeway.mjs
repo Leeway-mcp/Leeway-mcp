@@ -77,7 +77,7 @@ export function leewayActionProvider(client) {
       schema: z.object({
         to: Address.describe('Destination contract or wallet'),
         value: z.string().regex(/^\d+(\.\d+)?$/).default('0').describe('Native token value in whole units, e.g. "0.01"'),
-        data: z.string().regex(/^0x([0-9a-fA-F]{2})*$/).default('0x').describe('Calldata, "0x" for a plain transfer'),
+        data: z.string().max(1024 * 1024).regex(/^0x[0-9a-fA-F]*$/).refine((s) => s.length % 2 === 0, 'calldata must be whole bytes').default('0x').describe('Calldata, "0x" for a plain transfer'),
       }),
       invoke: async (walletProvider, args) => JSON.stringify(await callLeeway(client, 'simulate_tx', {
         chain: leewayChain(walletProvider), from: walletProvider.getAddress(), ...args,
