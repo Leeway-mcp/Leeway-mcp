@@ -162,8 +162,8 @@ try {
     const OLD = `http://127.0.0.1:${old.address().port}`;
     try {
       const okOld = await H.remotePending(OLD, signed('alice')).then((x) => Array.isArray(x.pending), () => false);
-      const grantsOld = await rejects(() => H.remoteGrantProposals(OLD, signed('alice')), /signature required/);
-      check('L1 compatibility: against a pre-1.0.2 team server the approval routes retry once with version 1; /team/grants never does', okOld && grantsOld && seen.join() === '/team/approvals:2,/team/approvals:1,/team/grants:2', seen.join());
+      const grantsOld = await rejects(() => H.remoteGrantProposals(OLD, signed('alice')), /distributed-team grants are off on that server \(it runs a version before 1\.0\.2\)/);
+      check('L1 compatibility: against a pre-1.0.2 team server the approval routes retry once with version 1; /team/grants never does (the CLI says grants are off on that server)', okOld && grantsOld && seen.join() === '/team/approvals:2,/team/approvals:1,/team/grants:2', seen.join());
     } finally { old.close(); }
   }
 
@@ -372,7 +372,7 @@ try {
     for (const a of cmds) outs.push(await run(a, off));
     // the ledger's start-up marker (l.head.json, seq 0) is written by any first start; nothing else may appear
     const wrote = fs.readdirSync(cliDir).filter((f) => f !== 'home' && !(f === 'l.head.json' && JSON.parse(fs.readFileSync(path.join(cliDir, f), 'utf8')).seq === 0));
-    check('L3: with LEEWAY_TEAM_GRANTS off, `grant|session propose|approve|deny|revoke|proposals|withdraw` refuse ("distributed-team grants are off (LEEWAY_TEAM_GRANTS=preview)", exit 1) and write nothing', outs.every((r) => r.code === 1 && r.o.includes('distributed-team grants are off (LEEWAY_TEAM_GRANTS=preview)')) && wrote.length === 0, `${outs.map((r) => r.code).join(',')} wrote=${wrote.join(',')} · ${outs[0].o.trim().slice(0, 200)}`);
+    check('L3: with LEEWAY_TEAM_GRANTS off and no team server, `grant|session propose|approve|deny|revoke|proposals|withdraw` refuse ("distributed-team grants are off on this machine (LEEWAY_TEAM_GRANTS=preview)", exit 1) and write nothing', outs.every((r) => r.code === 1 && r.o.includes('distributed-team grants are off on this machine (LEEWAY_TEAM_GRANTS=preview)')) && wrote.length === 0, `${outs.map((r) => r.code).join(',')} wrote=${wrote.join(',')} · ${outs[0].o.trim().slice(0, 200)}`);
     const keyFile = path.join(home, 'erin-key.json');
     fs.writeFileSync(keyFile, JSON.stringify({ publicKey: spki(K.erin) }));
     const on = cliEnv({ LEEWAY_TEAM_GRANTS: 'preview' });

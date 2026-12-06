@@ -105,7 +105,7 @@ export const ENV_ONLY = {
   // the team server an approver's CLI votes on (teamhttp.js): a writable file must not point a vote at another server
   LEEWAY_TEAM_SERVER: 'the team server is env-only: set it with `leeway-mcp team join --server` or in the environment',
   // distributed-team grants (teamgrants.js, preview): a new way to create grants is turned on by the owner, never by a file
-  LEEWAY_TEAM_GRANTS: 'distributed-team grants (a preview) are turned on in the server environment only',
+  LEEWAY_TEAM_GRANTS: "distributed-team grants (a preview) are turned on in the team server's environment only; approvers' --server subcommands need no flag",
   ...Object.fromEntries(SIGNER_ENV_KEYS.filter((k) => k !== 'LEEWAY_SIGNER').map((k) => [k, SIGNER_ENV_ONLY])),
 };
 export const KEY_GROUPS = [

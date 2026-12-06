@@ -90,7 +90,15 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
+// distributed-team grants (preview): their subcommands are listed only with LEEWAY_TEAM_GRANTS=preview
+const TEAM_GRANT_USAGE = {
+  grant: 'grant propose <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>] | grant approve|deny|withdraw|revoke <id> --as <approver> [--server <url>] | grant proposals [--as <approver> --server <url>]',
+  session: 'session propose --budget <usd> --per-payment <usd> --merchant <host> --hours <h> [--max-payments <n>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>] | session approve|deny|withdraw|revoke <id> --as <approver> [--server <url>] | session proposals [--as <approver> --server <url>]',
+};
+const USAGE = teamGrantsEnabled() ? USAGE_BASE
+  .replace(' | revoke-grant <id> |', ` | ${TEAM_GRANT_USAGE.grant} | revoke-grant <id> |`)
+  .replace(' | intent list|', ` | ${TEAM_GRANT_USAGE.session} | intent list|`) : USAGE_BASE;
 // USAGE as one alternative per line, and the lines of one command
 const USAGE_LINES = USAGE.replace(/^usage: leeway-mcp \[/, '').replace(/\]$/, '').split(' | ');
 const usageFor = (c) => { const m = USAGE_LINES.filter((a) => a.split(/[ |]/)[0] === (c === 'firewall' ? 'proxy' : c === 'sessions' ? 'session' : c === 'intents' ? 'intent' : c)); return m.length ? m.map((a) => `usage: leeway-mcp ${a}`).join('\n') : null; };
@@ -141,11 +149,12 @@ const needAs = (what) => { throw new Error(`team approvals are on: ${what} needs
 // Voting from an approver's own machine (docs/TEAM.md): --server <url>, LEEWAY_TEAM_SERVER or the server saved by `team join`.
 // The vote is signed here with the approver's key and sent to the server's /team API; --local forces the local store.
 // A saved plain-http server (team join, LEEWAY_TEAM_SERVER) is refused: only --server on the command line may name one.
-const remoteServer = () => {
+const teamServerArg = () => {
   if (argv.includes('--local')) return null;
   if (opt('server')) return opt('server');
-  try { return defaultTeamServer(); } catch (e) { console.error(e.message); process.exit(1); }
+  return defaultTeamServer();
 };
+const remoteServer = () => { try { return teamServerArg(); } catch (e) { console.error(e.message); process.exit(1); } };
 const remoteSigner = async () => {
   const signers = await approverSigners();
   if (!signers.length) throw new Error(`voting on ${remoteServer()} needs --as <approver> (your approver id; your key stays on this machine)`);
@@ -164,9 +173,19 @@ const showTeamGrant = (p) => console.error(`${p.id}  ${p.status}  (proposed by $
 const doneLine = (p) => `${p.id} ${p.status}: ${teamGrantLine(p.subject, p.record)}  · quorum ${p.quorum.progress}${p.reason ? ` (${p.reason})` : ''}`;
 const voteHint = (id) => `Other approvers vote with \`leeway-mcp grant approve ${id} --as <approver>\` (add --server <url> from their own machines)`;
 export const TEAM_GRANT_SUBS = ['propose', 'approve', 'deny', 'withdraw', 'revoke', 'proposals'];
-const TEAM_GRANTS_OFF = 'distributed-team grants are off (LEEWAY_TEAM_GRANTS=preview)';
-async function teamGrantCli(subject, sub) {
-  const server = remoteServer();
+const TEAM_GRANTS_OFF = 'distributed-team grants are off on this machine (LEEWAY_TEAM_GRANTS=preview); to use a team server, add --server <url>';
+// `grant|session propose|approve|deny|withdraw|revoke|proposals`. On a team server (--server, LEEWAY_TEAM_SERVER or the
+// server saved by `team join`) they run without the local flag: that server enforces the preview (404 when off). Here,
+// without a server, they need LEEWAY_TEAM_GRANTS=preview on this machine and otherwise refuse and write nothing. Exit
+// codes go through process.exitCode, never process.exit() after network or crypto work (on Windows that can abort in
+// libuv while handles close, instead of exiting with the documented code).
+async function runTeamGrantCli(subject, sub) {
+  let server;
+  try { server = teamServerArg(); } catch (e) { console.error(e.message); process.exitCode = 1; return; }
+  if (!server && !teamGrantsEnabled()) { console.error(TEAM_GRANTS_OFF); process.exitCode = 1; return; }
+  try { await teamGrantCli(subject, sub, server); } catch (e) { console.error(e.message); process.exitCode = 1; }
+}
+async function teamGrantCli(subject, sub, server) {
   const signers = sub === 'proposals' && !server ? [] : await approverSigners();
   if (sub !== 'proposals' && !signers.length) needAs(`a team ${subject} ${sub}`);
   if (sub === 'proposals') {
@@ -204,7 +223,8 @@ async function teamGrantCli(subject, sub) {
     const rep = revokeReport(await remoteGrantRevoke(server, me, id, { serverKey: opt('server-key') ?? null }), id, server);
     if (rep.ok) { console.log(rep.text); return; }
     console.error(rep.text);
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   if (sub === 'withdraw') {
     // one approver is enough: a withdrawal only ends a proposal
@@ -299,12 +319,9 @@ switch (cmd) {
     break;
   }
   case 'grant': {
-    // the team subcommands: with the preview off they refuse and write nothing (never fall through to an owner grant)
-    if (TEAM_GRANT_SUBS.includes(argv[1])) {
-      if (!teamGrantsEnabled()) { console.error(TEAM_GRANTS_OFF); process.exit(1); }
-      try { await teamGrantCli('grant', argv[1]); } catch (e) { console.error(e.message); process.exit(1); }
-      break;
-    }
+    // the team subcommands: with the preview off on this machine and no team server they refuse and write nothing
+    // (never fall through to an owner grant)
+    if (TEAM_GRANT_SUBS.includes(argv[1])) { await runTeamGrantCli('grant', argv[1]); break; }
     // owner-only: the agent has no tool that creates or extends a grant
     const [who, usd, hours] = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && !['--per-tx', '--agent', '--as', '--key-file'].includes(all[i - 1]));
     if (!who || !usd || !hours) { console.error(`usage: leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>]   (counterparty: merchant host, 0x address or kyberswap:<chain>:<sellTokenAddress>; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h)`); process.exit(1); }
@@ -328,11 +345,7 @@ switch (cmd) {
   case 'session': {
     // owner-only: the agent has no tool that starts, extends or ends a session
     const sub = cmd === 'sessions' ? 'list' : argv[1] || 'list';
-    if (TEAM_GRANT_SUBS.includes(sub)) {
-      if (!teamGrantsEnabled()) { console.error(TEAM_GRANTS_OFF); process.exit(1); }
-      try { await teamGrantCli('session', sub); } catch (e) { console.error(e.message); process.exit(1); }
-      break;
-    }
+    if (TEAM_GRANT_SUBS.includes(sub)) { await runTeamGrantCli('session', sub); break; }
     const when = (iso) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
     const line = (s) => `${s.id}  ${s.status.padEnd(8)} ${s.merchants.join(', ')}  $${s.remainingUsd} of $${s.maxUsdTotal} left  (max $${s.maxUsdPerPayment}/payment${s.maxPayments != null ? `, ${s.paymentsLeft} of ${s.maxPayments} payments left` : `, ${s.payments} payments`})  ${s.status === 'ended' ? `ended ${when(s.endedAt ?? s.expiresAt)}` : `expires ${when(s.expiresAt)}`}${s.template ? `  [${s.template}]` : ''}`;
     const usage = () => `usage: leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> [--merchant <host>...] --hours <h> [--max-payments <n>]\n       leeway-mcp session start --template <name> --merchant <host>   (templates: ${sessionTemplates().map((t) => t.name).join(', ')})\n       leeway-mcp session list | end <id> | templates\nmerchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.sessionMaxHours}h`;

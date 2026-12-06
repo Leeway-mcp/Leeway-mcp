@@ -180,10 +180,14 @@ const VOTE_SIG = /^[A-Za-z0-9+/]{86}==$/;
  */
 export async function handleTeamHttp(req, res, url, { send }) {
   if (!url.pathname.startsWith('/team/') && url.pathname !== '/team') return false;
-  if (!teamEnabled()) { send(res, 404, { error: 'team approvals are off on this server' }); return true; }
+  if (!teamEnabled()) { send(res, 404, { error: TEAM_OFF_ERROR }); return true; }
   const path = url.pathname.replace(/\/+$/, '');
   // the server's public team key: no signature needed (`team join` fetches it before the approver is on the roster)
-  if (req.method === 'GET' && path === '/team/server-key') { const k = teamServerKey(); send(res, 200, { public_key: k.publicKey, fingerprint: k.fingerprint }); return true; }
+  // only with the grants preview on (it signs revocation receipts): off, the route is 404 and no key file is created
+  if (req.method === 'GET' && path === '/team/server-key') {
+    if (!teamGrantsEnabled()) { send(res, 404, { error: 'distributed-team grants are off on this server' }); return true; }
+    const k = teamServerKey(); send(res, 200, { public_key: k.publicKey, fingerprint: k.fingerprint }); return true;
+  }
   // the raw body is read here, once: version 2 signatures cover its sha256
   let raw;
   try { raw = await rawBody(req); } catch (e) { send(res, 413, { error: e.message }); return true; }
@@ -347,6 +351,7 @@ export async function fetchServerKey(server) {
   return { public_key: d.public_key, fingerprint: fingerprint(d.public_key) };
 }
 // what a team server before 1.0.2 answers to a header it does not know (it accepts version 1 only)
+const TEAM_OFF_ERROR = 'team approvals are off on this server';
 export const V1_ONLY_ERROR = 'approver signature required (Authorization: Leeway-Approver <id>:<ts>:<sig>)';
 async function call(server, signer, method, path, payload, { nonce } = {}) {
   const why = serverUrlError(server);
@@ -360,6 +365,11 @@ async function call(server, signer, method, path, payload, { nonce } = {}) {
   let d = await read(r);
   // a team server before 1.0.2 knows version 1 only: the team approval routes (never /team/grants) retry once with it
   if (r.status === 401 && d?.error === V1_ONLY_ERROR && !path.startsWith('/team/grants')) { r = await send(signAuth(signer, method, path)); d = await read(r); }
+  // the grant routes on a server with the preview off answer like any unknown route (404): the CLI runs them without
+  // its own flag, so it says what that means (a server before 1.0.2 has no grant routes and refuses the version 2 header)
+  if (path.startsWith('/team/grants') && ((r.status === 404 && (d?.error === 'not found' || d?.error === TEAM_OFF_ERROR)) || (r.status === 401 && d?.error === V1_ONLY_ERROR))) {
+    throw new Error(`${base}: distributed-team grants are off on that server${r.status === 401 ? ' (it runs a version before 1.0.2)' : ' (its owner turns them on with LEEWAY_TEAM_GRANTS=preview in the server environment)'}`);
+  }
   if (!r.ok) throw new Error(`${base}${path}: ${d?.error ?? `HTTP ${r.status}`}`);
   if (!d || typeof d !== 'object') throw new Error(`${base}${path}: not a JSON answer`);
   return d;
