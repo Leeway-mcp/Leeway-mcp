@@ -17,13 +17,19 @@ Safety rules built in:
 
 - **Dry run by default.** Without `--send` it prints the exact post and sends nothing.
 - **npm first.** `--send` refuses unless `latest` on registry.npmjs.org is that version. An unpublished version is never announced.
-- **No double posts.** `--send` refuses a version listed in `announced.json` and records the version there after posting. The GitHub workflow also leaves a marker so a re-run posts nothing.
+- **No double posts.** `--send` refuses a version listed in `announced.json` and records the version there after posting. The GitHub workflow also leaves a marker so a re-run posts nothing; only markers uploaded by a run of `.github/workflows/announce.yml` in this repository count (not a fork's run, not another workflow's).
+- **Lost answers.** If the connection breaks after the request went out (or Telegram's answer cannot be read), the post may or may not be in the channel. The announcer then exits with code 4 and says so (`OUTCOME UNKNOWN`), records the version as `maybe_sent` (or, in the workflow, uploads a `telegram-maybe-sent-v<version>` marker and fails the run), and a later `--send` refuses that version until it is given `--force`. Check the channel first. A confirmed post is never sent again, `--force` or not.
+- **Main only.** The workflow announces only a commit that is on `main` (the tag must point at a commit that `main` contains).
 - **Token from the environment only**: `TELEGRAM_BOT_TOKEN`, or `BT`. It is never written to a file and never printed, not even in error messages.
 
 ## One-time owner setup
 
 1. **Bot in the channel.** In Telegram, open the channel @leewaymcp > Administrators > Add administrator, pick the bot, and leave it only **Post messages** (nothing else is needed).
-2. **Repository secret.** On GitHub: Leeway-mcp/Leeway-mcp > Settings > Secrets and variables > Actions > New repository secret. Name `TELEGRAM_BOT_TOKEN`, value the bot token from @BotFather. Optional: a secret `TELEGRAM_CHAT` to post somewhere other than `@leewaymcp` (a `@channel` name or a numeric chat id).
+2. **Environment and secret.** The workflow job runs in the GitHub environment `telegram`. On GitHub: Leeway-mcp/Leeway-mcp > Settings > Environments > `telegram` (it is created on the first run; create it by hand to set it up first):
+   - under **Deployment branches and tags**, choose "Selected branches and tags" and add the tag rule `v*` (add the branch `main` too if you want to start the workflow by hand), so no other ref can use the environment;
+   - under **Environment secrets**, add `TELEGRAM_BOT_TOKEN` with the bot token from @BotFather. Optional: `TELEGRAM_CHAT` to post somewhere other than `@leewaymcp` (a `@channel` name or a numeric chat id).
+
+   Then delete any repository-level `TELEGRAM_BOT_TOKEN` (Settings > Secrets and variables > Actions), so the token is only available to jobs the environment admits. A repository secret still works, without that restriction.
 
 Without the secret the workflow prints a notice ("TELEGRAM_BOT_TOKEN is not set") and succeeds, so nothing fails.
 
@@ -35,7 +41,7 @@ Without the secret the workflow prints a notice ("TELEGRAM_BOT_TOKEN is not set"
 
 To add a picture, commit `docs/releases/v<version>.png` (or `.jpg`) before pushing the tag: the workflow attaches it and the text becomes the caption.
 
-To post again by hand from GitHub: Actions > Announce release on Telegram > Run workflow, type the version (it must be npm `latest`), and tick "Add the burn line" if wanted. A version an earlier run already posted is skipped (the run's artifact `telegram-announced-v<version>`, kept 90 days); to post it once more on purpose, delete that artifact first.
+To post again by hand from GitHub: Actions > Announce release on Telegram > Run workflow, type the version (it must be npm `latest`), and tick "Add the burn line" if wanted. A version an earlier run already posted is skipped (the run's artifact `telegram-announced-v<version>`, kept 90 days); to post it once more on purpose, delete that artifact first. A version whose earlier send had an unknown outcome (artifact `telegram-maybe-sent-v<version>`, a failed run with "Telegram outcome unknown") is skipped too; after checking that the post is not in the channel, run the workflow by hand with **force** ticked.
 
 ## Running it by hand
 
@@ -55,7 +61,10 @@ workflow (which also reads this file) posts the same version again.
 
 Options: `--image <file>` (.png, .jpg or .webp, 10 MB at most), `--burns`, `--chat @channel` (else env `TELEGRAM_CHAT`,
 else `@leewaymcp`), `--wait <minutes>` (with `--send`: keep checking npm up to that long), `--no-record` (do not write
-`announced.json`). Exit codes: 0 done, 1 error, 2 npm `latest` is not that version, 3 already announced.
+`announced.json`), `--force` (post a version recorded as `maybe_sent`; never a confirmed one). Exit codes: 0 done, 1 error (nothing
+was sent), 2 npm `latest` is not that version, 3 already announced (or maybe sent, without `--force`), 4 outcome unknown
+(the post may be in the channel). `seen <version>` is used by the workflow: it prints `seen=posted`, `seen=maybe` or
+`seen=none` from this repository's announce.yml markers (needs `GH_TOKEN`, `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_ID`).
 
 ### Any other post
 

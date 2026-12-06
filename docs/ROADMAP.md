@@ -289,10 +289,11 @@ The stock-token support was built in 0.7.3 and is on npm since 0.7.4. We present
 
 ## After 🧭
 
-### External audit, right after 0.8 🧭
+### External audit, right after 0.8 🔨
 
 | Area | What |
 |---|---|
+| Status | 🔨 scope package drafted ([docs/audit/](audit/SCOPE.md): scope, invariants, request-for-quote text), firm not chosen |
 | Scope | The policy engine, the execution gate, the approval paths (all channels and the owner key) and the 0.8 on-chain integration. So far reviewed internally, including by the project's own red-team agent runs; not by an external auditor (threat model L13) |
 | Output | The report published in the repository; findings and fixes listed in the changelog |
 | Bug bounty | Break Leeway, paid in $LEEWAY, is next on the [token track](#leeway-token-track); rules and scope are on [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html), amounts are announced at launch. Until then, rewards stay discretionary as described in [SECURITY.md](../SECURITY.md) |

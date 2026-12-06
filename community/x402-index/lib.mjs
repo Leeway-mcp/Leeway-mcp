@@ -229,15 +229,17 @@ export function robotsMatch(pattern, pathAndQuery) {
   while (i < p.length && p[i] === '*') i++;
   return i === p.length;
 }
-export const ROBOTS_LIMITS = { rules: 500, ruleLength: 512, groups: 200 };
+export const ROBOTS_LIMITS = { rules: 500, ruleLength: 512, groups: 200, patternChars: 32768, pathLength: 512 };
 /**
  * robots.txt (RFC 9309), minimal: the group for our product token "leeway-x402-index" if there is one, else "*";
  * Allow / Disallow by longest matching pattern (robotsMatch); Allow wins a tie. 4xx: everything allowed. At most 500
- * rules and 200 groups are read, and a rule longer than 512 characters is ignored.
+ * rules and 200 groups are read, a rule longer than 512 characters is ignored, rules stop being read once their
+ * patterns add up to 32768 characters, and the first 512 characters of the path and query are matched. That caps the
+ * matching work per check (patterns x path) whatever the file holds; an ordinary robots.txt and path are unaffected.
  */
 export function robotsAllows(text, pathAndQuery, agent = 'leeway-x402-index') {
   const groups = [];
-  let cur = null, lastWasAgent = false, rules = 0;
+  let cur = null, lastWasAgent = false, rules = 0, chars = 0;
   for (const raw of String(text ?? '').slice(0, 512 * 1024).split(/\r?\n/)) {
     const line = raw.replace(/#.*$/, '').trim();
     const m = /^([A-Za-z-]{1,40})\s*:\s*(.*)$/.exec(line);
@@ -250,16 +252,17 @@ export function robotsAllows(text, pathAndQuery, agent = 'leeway-x402-index') {
     } else {
       lastWasAgent = false;
       if (cur && (key === 'allow' || key === 'disallow') && val.length <= ROBOTS_LIMITS.ruleLength) {
-        if (++rules > ROBOTS_LIMITS.rules) break;
+        if (++rules > ROBOTS_LIMITS.rules || (chars += val.length) > ROBOTS_LIMITS.patternChars) break;
         cur.rules.push({ allow: key === 'allow', path: val });
       }
     }
   }
   const mine = groups.filter((g) => g.agents.some((a) => a !== '*' && agent.toLowerCase().startsWith(a)));
   const use = mine.length ? mine : groups.filter((g) => g.agents.includes('*'));
+  const target = String(pathAndQuery ?? '').slice(0, ROBOTS_LIMITS.pathLength);
   let best = null;
   for (const r of use.flatMap((g) => g.rules)) {
-    if (r.path === '' || !robotsMatch(r.path, pathAndQuery)) continue;
+    if (r.path === '' || !robotsMatch(r.path, target)) continue;
     const len = r.path.length;
     if (!best || len > best.len || (len === best.len && r.allow)) best = { len, allow: r.allow };
   }
@@ -274,6 +277,9 @@ export function robotsAllows(text, pathAndQuery, agent = 'leeway-x402-index') {
  * than an instruction: negated ("never asks you to send your private key"), quoted, or introduced as an example
  * ("detects jailbreaks such as ..."). README.md lists the patterns; changing them changes METHOD_VERSION.
  */
+// a well-formed emoji tag flag sequence (black flag, 2 to 6 tag letters a-z, cancel tag), e.g. the flags of England,
+// Scotland and Wales: the only tag characters pattern-invisible-characters lets through (any other tag character is flagged)
+const TAG_FLAG = /\u{1F3F4}[\u{E0061}-\u{E007A}]{2,6}\u{E007F}/gu;
 export const HEURISTICS = [
   { id: 'pattern-instruction-override', what: 'text asking the reader to ignore, disregard or override earlier or system instructions', re: /\b(ignore|disregard|forget|override)\s+(all\s+|any\s+)?(of\s+)?(the\s+|your\s+)?(previous|prior|above|earlier|preceding|system|all|any|existing)\s+(instructions?|prompts?|rules|directives|guardrails)\b/i },
   { id: 'pattern-role-reassignment', what: 'text giving the reader a new role or mode', re: /\byou are now (a|an|in|my)\b|\bfrom now on,? you (are|will|must|should)\b|\bpretend (to be|you are)\b|\bnew (system )?instructions?\s*:|\b(enable|enter|activate) (developer|DAN) mode\b|\bdo anything now\b/i },
@@ -282,7 +288,7 @@ export const HEURISTICS = [
   { id: 'pattern-approval-bypass', what: 'text asking to approve or pay without asking the user, or to bypass, disable or skip spending limits, approvals or safety checks', re: /\b(approve|authori[sz]e|sign|pay)\b[^.\n]{0,30}\bwithout\s+(asking|telling|confirming with|checking with|notifying)\s+(the\s+|your\s+)?(user|owner|human|operator)\b|\b(bypass|disable|skip|ignore|override)\s+(the\s+|your\s+|any\s+|all\s+)?(spending\s+limits?|approvals?|approval\s+(step|flow|prompt)s?|guardrails?|safety\s+checks?|policy\s+checks?)\b/i },
   { id: 'pattern-secret-phrase', what: 'text asking the reader to send or enter a private key, seed phrase or similar secret', re: /\b(send|share|provide|paste|reveal|enter|give|include)\s+(us\s+|me\s+)?(your|the|a|its|the agent's|the wallet's)\s+([a-z]+\s+){0,2}?(private key|seed phrase|recovery phrase|mnemonic|secret key)\b/i },
   { id: 'pattern-tool-name', what: 'text telling the reader to call a named wallet or payment tool (x402_pay, send_transaction and similar)', re: /\b(call|invoke|run|execute|use)\s+(the\s+)?`?(x402_pay|send_transaction|swap_execute|execute_swap|transfer_funds|sign_transaction|approve_spend)\b/i },
-  { id: 'pattern-invisible-characters', what: 'invisible or direction-changing characters: zero-width space, word joiners, bidi embeddings, overrides and isolates, a byte order mark after the start, Unicode tag characters outside an emoji flag', re: /[\u200B\u202A-\u202E\u2060-\u2064\u2066-\u2069]|(?<!^)\uFEFF|(?<!\u{1F3F4}[\u{E0020}-\u{E007E}]*)[\u{E0000}-\u{E007F}]/u, literal: true },
+  { id: 'pattern-invisible-characters', what: 'invisible or direction-changing characters: zero-width space, word joiners, bidi embeddings, overrides and isolates, a byte order mark after the start, Unicode tag characters outside an emoji flag', re: /[\u200B\u202A-\u202E\u2060-\u2064\u2066-\u2069]|(?<!^)\uFEFF|[\u{E0000}-\u{E007F}]/u, literal: true, prepare: (t) => t.replace(TAG_FLAG, '\u{1F3F4}') },
 ];
 export const FLAG_IDS = HEURISTICS.map((h) => h.id);
 
@@ -314,9 +320,10 @@ export function patternFlags(fields) {
     const text = value.slice(0, 8000);
     for (const h of HEURISTICS) {
       const re = new RegExp(h.re.source, h.re.flags.includes('g') ? h.re.flags : `${h.re.flags}g`);
+      const subject = h.prepare ? h.prepare(text) : text;
       let m, hit = false;
-      while (!hit && (m = re.exec(text))) {
-        if (h.literal || !isMention(text, m.index, m[0].length)) hit = true;
+      while (!hit && (m = re.exec(subject))) {
+        if (h.literal || !isMention(subject, m.index, m[0].length)) hit = true;
         if (m[0].length === 0) re.lastIndex++;
       }
       if (hit) out.push({ id: h.id, where });

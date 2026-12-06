@@ -22,7 +22,11 @@ export const CAPTION_LIMIT = 1024; // sendPhoto caption
 export const MESSAGE_LIMIT = 4096; // sendMessage text
 export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 export const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-export const EXIT = Object.freeze({ OK: 0, ERROR: 1, NOT_LATEST: 2, ALREADY: 3 });
+export const EXIT = Object.freeze({ OK: 0, ERROR: 1, NOT_LATEST: 2, ALREADY: 3, UNKNOWN: 4 });
+export const GITHUB_API = 'https://api.github.com';
+export const ANNOUNCE_WORKFLOW = '.github/workflows/announce.yml';
+/** Artifact names the workflow leaves after a post (posted) or after a send whose answer was lost (maybe). */
+export const markerNames = (version) => ({ posted: `telegram-announced-v${version}`, maybe: `telegram-maybe-sent-v${version}` });
 
 export const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 /** Telegram counts UTF-16 code units; the raw HTML (tags included) is an upper bound of what it counts. */
@@ -83,7 +87,10 @@ export function parseChangelog(md, version) {
 
 const truncate = (s, n) => {
   if (s.length <= n) return s;
-  const cut = s.slice(0, n - 1);
+  let cut = s.slice(0, n - 1);
+  // never split a surrogate pair (an emoji or other astral character): drop a dangling high surrogate
+  const last = cut.charCodeAt(cut.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
   const sp = cut.lastIndexOf(' ');
   return (sp > n * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s,;:.(-]+$/, '') + '…';
 };
@@ -251,15 +258,64 @@ export async function sendTelegram({ token, chat, text, image, parseMode = 'HTML
   } else {
     init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text, ...(parseMode && { parse_mode: parseMode }), link_preview_options: { is_disabled: true } }) };
   }
-  let res, body;
+  const fail = (msg, outcome) => Object.assign(new Error(redact(msg, token)), { outcome });
+  let res, body = null;
   try {
     res = await fetchImpl(`${TELEGRAM_API}/bot${token}/${method}`, init);
-    body = await res.json().catch(() => ({}));
   } catch (e) {
-    throw new Error(redact(`Telegram ${method} failed: ${e.message}${e.cause ? ` (${e.cause.message || e.cause})` : ''}`, token));
+    // a failure to connect means nothing reached Telegram; any other network error may come after the request was sent
+    throw fail(`Telegram ${method} failed: ${e.message}${e.cause ? ` (${e.cause.message || e.cause})` : ''}`, connectFailure(e) ? 'not_sent' : 'unknown');
   }
-  if (!res.ok || !body || !body.ok) throw new Error(redact(`Telegram refused ${method}: HTTP ${res.status} ${String(body && body.description || '').slice(0, 200)}`, token));
+  try { body = await res.json(); } catch { body = null; }
+  if (res.ok && !(body && typeof body === 'object')) throw fail(`Telegram ${method}: HTTP ${res.status} with an answer that could not be read`, 'unknown');
+  if (!res.ok || !body || !body.ok) throw fail(`Telegram refused ${method}: HTTP ${res.status} ${String(body && body.description || '').slice(0, 200)}`, 'not_sent');
   return body.result && body.result.message_id;
+}
+const CONNECT_CODES = /\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT|ERR_TLS_CERT_ALTNAME_INVALID|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT)\b/;
+/** True when a fetch error shows the connection was never made (DNS, refused, unreachable, connect timeout, TLS). */
+export function connectFailure(e) {
+  const parts = [e && e.code, e && e.message, e && e.cause && e.cause.code, e && e.cause && e.cause.message];
+  return parts.some((p) => typeof p === 'string' && CONNECT_CODES.test(p));
+}
+
+/* ---------- markers left by earlier workflow runs ---------- */
+
+/**
+ * Whether an earlier run of .github/workflows/announce.yml in this repository already posted `version` ({ state:
+ * 'posted' }) or sent it with a lost answer ({ state: 'maybe' }); else { state: 'none' }. Only artifacts uploaded by a
+ * run of that workflow file, in this repository, for a head in this repository (no fork, no other workflow), and not
+ * expired, count. Throws when the GitHub API cannot be read (the caller fails closed: nothing is posted).
+ */
+export async function priorMarker({ version, repo, repoId, token, api = GITHUB_API, fetchImpl = globalThis.fetch }) {
+  if (!VERSION_RE.test(String(version))) throw new Error(`not a version: ${version}`);
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(repo))) throw new Error('GITHUB_REPOSITORY must be owner/name');
+  const id = Number(repoId);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error('GITHUB_REPOSITORY_ID must be the numeric repository id');
+  if (!token) throw new Error('no GitHub token: set GH_TOKEN (or GITHUB_TOKEN)');
+  const get = async (p) => {
+    const r = await fetchImpl(`${api}${p}`, { headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'leeway-announce' } });
+    if (!r.ok) throw new Error(`GitHub API ${p.split('?')[0]} answered HTTP ${r.status}`);
+    return r.json();
+  };
+  const runs = new Map();
+  const fromThisWorkflow = async (a) => {
+    const w = a && a.workflow_run;
+    if (!a || a.expired !== false || !w || w.repository_id !== id || w.head_repository_id !== id || !Number.isSafeInteger(w.id)) return false;
+    if (!runs.has(w.id)) {
+      const run = await get(`/repos/${repo}/actions/runs/${w.id}`);
+      const p = String(run && run.path || '');
+      runs.set(w.id, (p === ANNOUNCE_WORKFLOW || p.startsWith(`${ANNOUNCE_WORKFLOW}@`)) && run.repository?.id === id && run.head_repository?.id === id && ['push', 'workflow_dispatch'].includes(run.event));
+    }
+    return runs.get(w.id);
+  };
+  const names = markerNames(version);
+  for (const state of ['posted', 'maybe']) {
+    const j = await get(`/repos/${repo}/actions/artifacts?name=${encodeURIComponent(names[state])}&per_page=100`);
+    for (const a of Array.isArray(j && j.artifacts) ? j.artifacts : []) {
+      if (a && a.name === names[state] && await fromThisWorkflow(a)) return { state, run: a.workflow_run.id };
+    }
+  }
+  return { state: 'none' };
 }
 
 /* ---------- CLI ---------- */
@@ -267,7 +323,9 @@ export async function sendTelegram({ token, chat, text, image, parseMode = 'HTML
 const USAGE = `Usage:
   node community/announce/announce.mjs <version> [--image file] [--burns] [--chat @channel] [--wait minutes] [--send]
   node community/announce/announce.mjs post <image|-> <caption-file> [--html] [--chat @channel] [--send]
-Dry run by default: prints the exact post and sends nothing. --send posts with the bot.
+  node community/announce/announce.mjs seen <version>   (workflow: did an earlier announce.yml run post it? prints seen=posted|maybe|none)
+Dry run by default: prints the exact post and sends nothing. --send posts with the bot. --force posts a version whose
+earlier --send had an unknown outcome (check the channel first); a confirmed post is always refused.
 Token from env TELEGRAM_BOT_TOKEN (or BT); chat from --chat, env TELEGRAM_CHAT, default ${DEFAULT_CHAT}.`;
 
 /**
@@ -297,9 +355,16 @@ async function run(argv, io) {
       send: { type: 'boolean', default: false }, image: { type: 'string' }, burns: { type: 'boolean', default: false },
       chat: { type: 'string' }, wait: { type: 'string', default: '0' }, html: { type: 'boolean', default: false },
       'no-record': { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h', default: false },
+      force: { type: 'boolean', default: false },
     },
   });
   if (o.help || !pos.length) { out(USAGE); return o.help ? EXIT.OK : EXIT.ERROR; }
+  if (pos[0] === 'seen') {
+    if (pos.length !== 2) throw new Error('seen takes <version>');
+    const m = await priorMarker({ version: pos[1].replace(/^v/, ''), repo: env.GITHUB_REPOSITORY, repoId: env.GITHUB_REPOSITORY_ID, token: env.GH_TOKEN || env.GITHUB_TOKEN, api: env.GITHUB_API_URL || GITHUB_API, fetchImpl });
+    out(`seen=${m.state}`);
+    return EXIT.OK;
+  }
   const chat = o.chat || resolveChat(env);
   if (!/^(@[A-Za-z][A-Za-z0-9_]{3,}|-?\d{5,})$/.test(chat)) throw new Error(`not a Telegram chat: ${chat}`);
   if (o.send && !token) throw new Error('no bot token: set TELEGRAM_BOT_TOKEN (or BT) in the environment; nothing was sent');
@@ -314,23 +379,39 @@ async function run(argv, io) {
   const stateFile = io.stateFile || env.LEEWAY_ANNOUNCE_STATE || DEFAULT_STATE;
 
   const p = buildPost({ root, version, image: o.image || null, burns: o.burns });
-  const already = isAnnounced(readState(stateFile), version);
+  const st = readState(stateFile);
+  const already = isAnnounced(st, version);
+  const maybe = already && st.announced[version] && st.announced[version].maybe_sent === true;
   const latest = await waitForLatest({ version, fetchImpl, minutes: o.send ? wait : 0, intervalMs: io.intervalMs ?? 60_000, sleep: io.sleep, now: io.now, log: err });
   const npmLine = latest === version ? `npm latest: ${latest} (matches)` : `npm latest: ${latest ?? 'unknown (registry not reachable)'} (does NOT match ${version})`;
 
   if (!o.send) {
     out(`DRY RUN, nothing sent. ${p.method} to ${chat}, ${tgLength(p.text)}/${p.limit} characters, parse_mode HTML${p.image ? `, image ${p.image.path}` : ''}`);
     out(npmLine);
-    if (already) out(`note: ${version} is already in ${path.basename(stateFile)}; --send would refuse`);
+    if (maybe) out(`note: ${version} may already be posted (an earlier --send had an unknown outcome, ${path.basename(stateFile)}); --send would refuse without --force`);
+    else if (already) out(`note: ${version} is already in ${path.basename(stateFile)}; --send would refuse`);
     if (latest !== version) out(`note: --send would refuse until npm latest is ${version}`);
     out('----- post -----');
     out(p.text);
     out('----- end -----');
     return EXIT.OK;
   }
-  if (already) { err(`refused: ${version} was already announced (${path.basename(stateFile)}); nothing sent`); return EXIT.ALREADY; }
+  if (maybe && !o.force) { err(`refused: ${version} may already have been posted (an earlier --send had an unknown outcome, ${path.basename(stateFile)}). Check ${chat}; if it is not there, run again with --force. Nothing sent`); return EXIT.ALREADY; }
+  if (already && !maybe) { err(`refused: ${version} was already announced (${path.basename(stateFile)}); nothing sent`); return EXIT.ALREADY; }
   if (latest !== version) { err(`refused: ${npmLine}; never announcing a version npm does not serve as latest. Nothing sent`); return EXIT.NOT_LATEST; }
-  const id = await sendTelegram({ token, chat, text: p.text, image: p.image, fetchImpl });
+  let id;
+  try {
+    id = await sendTelegram({ token, chat, text: p.text, image: p.image, fetchImpl });
+  } catch (e) {
+    if (e.outcome !== 'unknown') throw e;
+    err(`error: ${e.message}`);
+    err(`OUTCOME UNKNOWN: the request may have reached Telegram, so ${version} may already be posted to ${chat}. Check the channel before posting again; a re-run refuses ${version} unless --force is given.`);
+    if (!o['no-record']) {
+      recordAnnounced(stateFile, version, { at: new Date(io.now ? io.now() : Date.now()).toISOString(), chat, message_id: null, maybe_sent: true });
+      err(`recorded ${version} as maybe sent in ${path.relative(root, stateFile) || stateFile}`);
+    }
+    return EXIT.UNKNOWN;
+  }
   out(`posted ${version} to ${chat}: message ${id}`);
   if (!o['no-record']) {
     recordAnnounced(stateFile, version, { at: new Date(io.now ? io.now() : Date.now()).toISOString(), chat, message_id: id ?? null });
