@@ -13,7 +13,7 @@
 //   leeway-mcp revoke-grant <id>
 //   leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> --hours <h> [--max-payments <n>] [--template <name>]
 //   leeway-mcp session list | end <id> | templates     x402 budget sessions
-//   leeway-mcp grant propose <counterparty> <usd> <hours> | session propose ... | grant approve|deny|revoke <id> | grant proposals
+//   leeway-mcp grant propose <counterparty> <usd> <hours> | session propose ... | grant approve|deny|withdraw|revoke <id> | grant proposals
 //                                    --as <approver> [--server <url>]   distributed-team grants (LEEWAY_TEAM_GRANTS=preview)
 //   leeway-mcp radar [--days 7] [--json]   spend radar: analytics and anomaly alerts from the verified ledger
 //   leeway-mcp intent list | show <id> | approve <id> [--as <approver>] | deny <id> [--as <approver>] | end <id>     intent mandates (agent proposes, owner decides)
@@ -34,7 +34,8 @@
 //   leeway-mcp approve <id> --as <approver> --server https://leeway.example.com   vote from your own machine: the vote is
 //                                    signed here and sent over HTTPS; the key never leaves (docs/TEAM.md)
 //   leeway-mcp team init [--quorum "default=2"] [--approver <id>=<public key>]...   the first roster, anchored in the ledger
-//   leeway-mcp team join <id> [--server <url>]   an approver's own key on their machine, and the server they vote on
+//   leeway-mcp team join <id> [--server <url> [--server-key <key>]]   an approver's own key on their machine, the server they
+//                                    vote on and that server's team key (pinned: it signs revocation receipts)
 //   leeway-mcp team add <id> --public-key K [--name N] [--telegram <user id>] [--roles a,b] [--as <approver>] [--ttl <min>]
 //   leeway-mcp team remove <id> [--as <approver>] | quorum "<rules>" [--as <approver>]   roster changes: requests of kind
 //                                    roster that the current roster approves (key-signed votes, every rule in force)
@@ -71,10 +72,10 @@ import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyIntera
 import { linkCanApprove } from './team.js';
 import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster } from './team.js';
 import { recordApproverEvent, ledgerSnapshot } from './policy.js';
-import { handleTeamHttp, proposeRoster, defaultTeamServer, saveTeamServer, remotePending, remoteVote, remoteRoster, remotePropose } from './teamhttp.js';
+import { handleTeamHttp, proposeRoster, defaultTeamServer, saveTeamServer, fetchServerKey, teamServerKey, remotePending, remoteVote, remoteRoster, remotePropose } from './teamhttp.js';
 import { readTeamLog, formatTeamLog, parseLedger, exitCodeOf } from './teamlog.js';
-import { teamGrantsEnabled, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, listTeamGrantProposals, teamGrantInfo, termsProblem, TEAM_GRANT_ID_RE } from './teamgrants.js';
-import { remoteGrantVote, remoteGrantPropose, remoteGrantRevoke, remoteGrantProposals } from './teamhttp.js';
+import { teamGrantsEnabled, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, listTeamGrantProposals, teamGrantInfo, termsProblem, normalizedTerms, TEAM_GRANT_ID_RE } from './teamgrants.js';
+import { remoteGrantVote, remoteGrantPropose, remoteGrantRevoke, remoteGrantWithdraw, remoteGrantProposals, revokeReport } from './teamhttp.js';
 import { configErrors } from './config.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
@@ -139,7 +140,12 @@ const approverSigners = async () => {
 const needAs = (what) => { throw new Error(`team approvals are on: ${what} needs the approvers' signatures: add --as <approver> (repeat it, or a comma list, for each approver; each one types their own passphrase)`); };
 // Voting from an approver's own machine (docs/TEAM.md): --server <url>, LEEWAY_TEAM_SERVER or the server saved by `team join`.
 // The vote is signed here with the approver's key and sent to the server's /team API; --local forces the local store.
-const remoteServer = () => (argv.includes('--local') ? null : opt('server') || defaultTeamServer());
+// A saved plain-http server (team join, LEEWAY_TEAM_SERVER) is refused: only --server on the command line may name one.
+const remoteServer = () => {
+  if (argv.includes('--local')) return null;
+  if (opt('server')) return opt('server');
+  try { return defaultTeamServer(); } catch (e) { console.error(e.message); process.exit(1); }
+};
 const remoteSigner = async () => {
   const signers = await approverSigners();
   if (!signers.length) throw new Error(`voting on ${remoteServer()} needs --as <approver> (your approver id; your key stays on this machine)`);
@@ -157,6 +163,8 @@ const teamGrantLine = (subject, r) => (subject === 'grant'
 const showTeamGrant = (p) => console.error(`${p.id}  ${p.status}  (proposed by ${p.proposed_by}, roster v${p.roster_version}, payload hash ${p.ref.hash.slice(0, 16)}…)\n  ${teamGrantLine(p.subject, p.record)}\n  quorum: ${p.quorum.progress}\n  never waived: deny lists, hard cap, velocity limits, unknown reputation; never covers tokenized-stock buys or token allowances`);
 const doneLine = (p) => `${p.id} ${p.status}: ${teamGrantLine(p.subject, p.record)}  · quorum ${p.quorum.progress}${p.reason ? ` (${p.reason})` : ''}`;
 const voteHint = (id) => `Other approvers vote with \`leeway-mcp grant approve ${id} --as <approver>\` (add --server <url> from their own machines)`;
+export const TEAM_GRANT_SUBS = ['propose', 'approve', 'deny', 'withdraw', 'revoke', 'proposals'];
+const TEAM_GRANTS_OFF = 'distributed-team grants are off (LEEWAY_TEAM_GRANTS=preview)';
 async function teamGrantCli(subject, sub) {
   const server = remoteServer();
   const signers = sub === 'proposals' && !server ? [] : await approverSigners();
@@ -177,8 +185,10 @@ async function teamGrantCli(subject, sub) {
     if (subject === 'grant' ? !pos[0] || !pos[1] || !pos[2] : !terms.merchants.length || !terms.budgetUsd || !terms.perPaymentUsd || !terms.hours) throw new Error(subject === 'grant' ? 'usage: leeway-mcp grant propose <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>]' : 'usage: leeway-mcp session propose --budget <usd> --per-payment <usd> --merchant <host> --hours <h> [--max-payments <n>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>]');
     const [me] = signers;
     if (server) { const p = await remoteGrantPropose(server, me, subject, terms, { ttlMin: opt('ttl') }); console.log(`${doneLine(p)}\n${voteHint(p.id)}`); return; }
-    const p = proposeTeamGrant(subject, terms, { proposer: me.id, by: `cli:${me.id}`, ttlMin: opt('ttl') ?? null });
-    const why = termsProblem(subject, terms, p.record);
+    // the same check as on an approver's machine: normalised terms, checked against the stored record before voting
+    const asked = normalizedTerms(subject, terms);
+    const p = proposeTeamGrant(subject, asked, { proposer: me.id, by: `cli:${me.id}`, ttlMin: opt('ttl') ?? null });
+    const why = termsProblem(subject, asked, p.record);
     if (why) throw new Error(why);
     const v = voteTeamGrant(p.id, 'approve', { approver: me.id, signer: me.key, by: `cli:${me.id}` });
     console.log(`${doneLine(v)}\n${voteHint(p.id)}`);
@@ -189,8 +199,23 @@ async function teamGrantCli(subject, sub) {
   if (sub === 'revoke') {
     // one approver is enough: revoking only takes permission away
     const [me] = signers;
-    const g = server ? await remoteGrantRevoke(server, me, id) : revokeTeamGrant(id, { approver: me.id, signer: me.key, by: `cli:${me.id}` });
-    console.log(`${g.id} ${g.status}: $${g.spentUsd} of $${g.maxUsdTotal} was used`);
+    if (!server) { const g = revokeTeamGrant(id, { approver: me.id, signer: me.key, by: `cli:${me.id}` }); console.log(`${g.id} ${g.status}: $${g.spentUsd} of $${g.maxUsdTotal} was used`); return; }
+    // on a server: "revoked" is printed only with a receipt signed by the team key pinned at `team join`
+    const rep = revokeReport(await remoteGrantRevoke(server, me, id, { serverKey: opt('server-key') ?? null }), id, server);
+    if (rep.ok) { console.log(rep.text); return; }
+    console.error(rep.text);
+    process.exit(2);
+  }
+  if (sub === 'withdraw') {
+    // one approver is enough: a withdrawal only ends a proposal
+    const [me] = signers;
+    if (!server) {
+      const info = teamGrantInfo(id);
+      if (!info?.proposal) throw new Error(`no team grant proposal ${id}`);
+      showTeamGrant(info.proposal);
+    }
+    const p = server ? await remoteGrantWithdraw(server, me, id, { show: showTeamGrant }) : voteTeamGrant(id, 'deny', { approver: me.id, signer: me.key, by: `cli:${me.id}`, withdraw: true });
+    console.log(doneLine(p));
     return;
   }
   if (!server) {
@@ -274,7 +299,12 @@ switch (cmd) {
     break;
   }
   case 'grant': {
-    if (teamGrantsEnabled() && ['propose', 'approve', 'deny', 'revoke', 'proposals'].includes(argv[1])) { try { await teamGrantCli('grant', argv[1]); } catch (e) { console.error(e.message); process.exit(1); } break; }
+    // the team subcommands: with the preview off they refuse and write nothing (never fall through to an owner grant)
+    if (TEAM_GRANT_SUBS.includes(argv[1])) {
+      if (!teamGrantsEnabled()) { console.error(TEAM_GRANTS_OFF); process.exit(1); }
+      try { await teamGrantCli('grant', argv[1]); } catch (e) { console.error(e.message); process.exit(1); }
+      break;
+    }
     // owner-only: the agent has no tool that creates or extends a grant
     const [who, usd, hours] = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && !['--per-tx', '--agent', '--as', '--key-file'].includes(all[i - 1]));
     if (!who || !usd || !hours) { console.error(`usage: leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>]   (counterparty: merchant host, 0x address or kyberswap:<chain>:<sellTokenAddress>; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h)`); process.exit(1); }
@@ -298,7 +328,11 @@ switch (cmd) {
   case 'session': {
     // owner-only: the agent has no tool that starts, extends or ends a session
     const sub = cmd === 'sessions' ? 'list' : argv[1] || 'list';
-    if (teamGrantsEnabled() && sub === 'propose') { try { await teamGrantCli('session', 'propose'); } catch (e) { console.error(e.message); process.exit(1); } break; }
+    if (TEAM_GRANT_SUBS.includes(sub)) {
+      if (!teamGrantsEnabled()) { console.error(TEAM_GRANTS_OFF); process.exit(1); }
+      try { await teamGrantCli('session', sub); } catch (e) { console.error(e.message); process.exit(1); }
+      break;
+    }
     const when = (iso) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
     const line = (s) => `${s.id}  ${s.status.padEnd(8)} ${s.merchants.join(', ')}  $${s.remainingUsd} of $${s.maxUsdTotal} left  (max $${s.maxUsdPerPayment}/payment${s.maxPayments != null ? `, ${s.paymentsLeft} of ${s.maxPayments} payments left` : `, ${s.payments} payments`})  ${s.status === 'ended' ? `ended ${when(s.endedAt ?? s.expiresAt)}` : `expires ${when(s.expiresAt)}`}${s.template ? `  [${s.template}]` : ''}`;
     const usage = () => `usage: leeway-mcp session start --budget <usd> --per-payment <usd> --merchant <host> [--merchant <host>...] --hours <h> [--max-payments <n>]\n       leeway-mcp session start --template <name> --merchant <host>   (templates: ${sessionTemplates().map((t) => t.name).join(', ')})\n       leeway-mcp session list | end <id> | templates\nmerchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.sessionMaxHours}h`;
@@ -709,13 +743,15 @@ switch (cmd) {
         if (remoteServer() && !teamEnabled()) { const [me] = await remoteSigner(); printRoster(await remoteRoster(remoteServer(), me)); break; }
         if (!teamEnabled()) { console.log(`Team approvals are off (single owner). Create the roster with \`leeway-mcp team init --quorum "default=2" --approver <id>=<public key>\`, then set LEEWAY_APPROVERS_FILE=${DEFAULT_APPROVERS_FILE} in the server env.`); break; }
         printRoster(rosterState());
+        // the team key approvers pin at `team join --server` (it signs revocation receipts; created on first use)
+        if (teamGrantsEnabled()) { try { console.log(`team key: ${teamServerKey().fingerprint}  (approvers compare it with what \`team join --server\` prints)`); } catch (e) { console.error(`team key: ${e.message}`); } }
       } else if (sub === 'init') {
         const r = initRoster({ approvers: approverArgs(), quorum: opt('quorum'), signer: await ownerSigner(), by: 'cli' });
         console.log(`Roster v1 created: ${r.file}\n  hash ${r.hash}\n  quorum ${r.quorum}\n  approvers ${r.approvers.map((a) => a.id).join(', ')}\n  ledger entry ${r.seq}${r.signed ? ' (owner-signed)' : ' (no owner key: not signed)'}`);
         if (!approverSource().kind) console.log(`Turn team approvals on: set LEEWAY_APPROVERS_FILE=${r.file} in the server env (env only, never config.env). Changes from now on: leeway-mcp team add | remove | quorum ... --as <approver>.`);
       } else if (sub === 'join') {
         const id = argv[2];
-        if (!id || !APPROVER_ID_RE.test(id)) throw new Error('usage: leeway-mcp team join <your approver id> [--server https://leeway.example.com] [--key-file <path>]');
+        if (!id || !APPROVER_ID_RE.test(id)) throw new Error('usage: leeway-mcp team join <your approver id> [--server https://leeway.example.com [--server-key <base64 key>]] [--key-file <path>]');
         const file = opt('key-file') || approverKeyFile(id);
         let pub;
         if (fs.existsSync(file)) { pub = JSON.parse(fs.readFileSync(file, 'utf8')).publicKey; console.log(`Approver key for ${id} already exists: ${file}`); } else {
@@ -726,7 +762,21 @@ switch (cmd) {
           console.log(`Approver key for ${id} created: ${k.file} (it never leaves this machine)`);
         }
         console.log(`  public key  ${pub}\n  fingerprint ${approverFingerprint(pub)}`);
-        if (opt('server')) console.log(`  team server ${opt('server')} saved to ${saveTeamServer(opt('server'))}: \`leeway-mcp approve <id> --as ${id}\` votes there`);
+        if (opt('server')) {
+          // pin the server's team key (it signs revocation receipts): fetched now, or given with --server-key (then it must match)
+          let key = null;
+          try {
+            const k = await fetchServerKey(opt('server'));
+            if (opt('server-key') && opt('server-key') !== k.public_key) throw new Error(`the server announces team key ${k.fingerprint}, not the --server-key you gave: nothing saved`);
+            key = k;
+          } catch (e) {
+            if (/nothing saved/.test(e.message)) throw e;
+            if (opt('server-key')) key = { public_key: opt('server-key'), fingerprint: approverFingerprint(opt('server-key')) };
+            else console.error(`  could not read the server's team key (${e.message}): revocations cannot be confirmed until you run \`team join\` again`);
+          }
+          console.log(`  team server ${opt('server')} saved to ${saveTeamServer(opt('server'), key?.public_key ?? null)}: \`leeway-mcp approve <id> --as ${id}\` votes there${/^http:/i.test(opt('server')) ? ' (plain http: give --server on every command)' : ''}`);
+          if (key) console.log(`  team key    ${key.fingerprint} (pinned; compare it with the server owner's \`leeway-mcp team show\`)`);
+        }
         console.log(`Give the public key to your team. First roster: \`leeway-mcp team init --approver ${id}=${pub} ...\`; an existing roster: \`leeway-mcp team add ${id} --public-key ${pub} --as <approver>\`, which the current approvers vote on.`);
       } else if (['add', 'remove', 'quorum'].includes(sub)) {
         const change = sub === 'add' ? { op: 'add', id: argv[2], publicKey: opt('public-key'), name: opt('name'), telegram: opt('telegram'), roles: opt('roles') }

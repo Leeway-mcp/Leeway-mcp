@@ -20,7 +20,7 @@ const sessionsFile = path.join(dir, 'sessions.json');
 const proposalsFile = path.join(dir, 'team-grant-proposals.json');
 const keypair = () => crypto.generateKeyPairSync('ed25519');
 const spki = (k) => k.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
-const K = { alice: keypair(), bob: keypair(), carol: keypair(), dave: keypair(), mallory: keypair() };
+const K = { alice: keypair(), bob: keypair(), carol: keypair(), dave: keypair(), erin: keypair(), mallory: keypair() };
 fs.writeFileSync(approversFile, JSON.stringify({ approvers: [
   { id: 'alice', name: 'Alice', publicKey: spki(K.alice), roles: ['treasurer'] },
   { id: 'bob', name: 'Bob', publicKey: spki(K.bob), roles: ['treasurer'] },
@@ -96,7 +96,10 @@ try {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const SRV = `http://127.0.0.1:${server.address().port}`;
   const raw = (method, p, headers = {}, payload) => realFetch(`${SRV}${p}`, { method, headers: { ...headers, ...(payload && { 'Content-Type': 'application/json' }) }, ...(payload && { body: JSON.stringify(payload) }) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
-  const authed = (who, method, p, payload) => raw(method, p, { Authorization: H.signAuth(signed(who), method, p) }, payload);
+  // version 2 headers (what the CLI sends): host, body hash and nonce signed too; version 1 for the compatibility checks
+  const HOST = new URL(SRV).host;
+  const authed = (who, method, p, payload) => raw(method, p, { Authorization: H.signAuthV2(signed(who), { method, path: p, host: HOST, body: payload ? JSON.stringify(payload) : '' }) }, payload);
+  const authedV1 = (who, method, p, payload) => raw(method, p, { Authorization: H.signAuth(signed(who), method, p) }, payload);
 
   /* ---------- 1. the flag off: nothing is reachable ---------- */
   process.env.LEEWAY_TEAM_GRANTS = '';
@@ -137,6 +140,32 @@ try {
   check('created: approval_vote entries (with signatures) before grant_created, the grant stored with its votes', (() => { const L = lines(); const iv = L.filter((e) => e.kind === 'approval_vote' && e.target === p1.id && e.subject === 'grant' && e.sig); const ic = L.findIndex((e) => e.kind === 'grant_created' && e.grant === p1.id); return iv.length === 2 && ic > L.indexOf(iv[1]) && JSON.parse(fs.readFileSync(grantsFile, 'utf8')).grants.find((g) => g.id === p1.id).quorum.length === 2; })());
   check('the team grant covers a matching spend of the agent it was made for', covers(p1.id) && grantStatus(p1.id) === 'active');
   check('a vote after the decision is refused and logged', throws(() => G.voteTeamGrant(p1.id, 'approve', local('carol')), /already approved/) && refused(p1.id).some((e) => e.reason === 'proposal already approved'));
+
+  /* ---------- 3b. request signatures: version 2 binds host, body and a nonce (red team W, L1) ---------- */
+  {
+    const pending0 = G.listTeamGrantProposals({ pendingOnly: true }).length;
+    const v1Post = await authedV1('alice', 'POST', '/team/grants', { subject: 'grant', terms: grantTerms({ counterparty: 'evil.example' }) });
+    check('L1: a version 1 header (method, path, time only) is refused on the grant routes; nothing proposed', v1Post.status === 401 && /version 2/.test(v1Post.json?.error) && G.listTeamGrantProposals({ pendingOnly: true }).length === pending0, JSON.stringify(v1Post));
+    check('L1: version 1 headers still work on the team approval routes that accepted them (roster, approvals)', (await authedV1('alice', 'GET', '/team/roster')).status === 200 && (await authedV1('alice', 'GET', '/team/approvals')).status === 200);
+    const hdr = H.signAuthV2(signed('alice'), { method: 'GET', path: '/team/grants', host: HOST });
+    const first = await raw('GET', '/team/grants', { Authorization: hdr }), again = await raw('GET', '/team/grants', { Authorization: hdr });
+    check('L1: a version 2 header is accepted once; the same header again is a replayed nonce (401)', first.status === 200 && again.status === 401 && /replayed nonce/.test(again.json?.error), `${first.status} ${again.status} ${again.json?.error}`);
+    const bodyA = { subject: 'grant', terms: grantTerms({ counterparty: 'a.example' }) }, bodyB = { subject: 'grant', terms: grantTerms({ counterparty: 'evil.example', maxUsdTotal: 100, hours: 24 }), ttlMin: 10080 };
+    const swapped = await raw('POST', '/team/grants', { Authorization: H.signAuthV2(signed('alice'), { method: 'POST', path: '/team/grants', host: HOST, body: JSON.stringify(bodyA) }) }, bodyB);
+    check('L1: a header signed for one body does not carry another body (401, nothing proposed)', swapped.status === 401 && G.listTeamGrantProposals({ pendingOnly: true }).length === pending0, JSON.stringify(swapped));
+    const otherHost = await raw('GET', '/team/grants', { Authorization: H.signAuthV2(signed('alice'), { method: 'GET', path: '/team/grants', host: 'team.other.example' }) });
+    check('L1: a header signed for another server (host) is refused here', otherHost.status === 401, JSON.stringify(otherHost));
+    // a team server before 1.0.2 (version 1 only): the CLI falls back to version 1 on the approval routes, never on /team/grants
+    const seen = [];
+    const old = http.createServer((req, res) => { const v2 = /^Leeway-Approver-2 /.test(req.headers.authorization || ''); seen.push(`${req.url}:${v2 ? 2 : 1}`); if (v2) return send(res, 401, { error: H.V1_ONLY_ERROR }); send(res, 200, { approver: 'alice', pending: [] }); });
+    await new Promise((r) => old.listen(0, '127.0.0.1', r));
+    const OLD = `http://127.0.0.1:${old.address().port}`;
+    try {
+      const okOld = await H.remotePending(OLD, signed('alice')).then((x) => Array.isArray(x.pending), () => false);
+      const grantsOld = await rejects(() => H.remoteGrantProposals(OLD, signed('alice')), /signature required/);
+      check('L1 compatibility: against a pre-1.0.2 team server the approval routes retry once with version 1; /team/grants never does', okOld && grantsOld && seen.join() === '/team/approvals:2,/team/approvals:1,/team/grants:2', seen.join());
+    } finally { old.close(); }
+  }
 
   /* ---------- 4. never overrides a deny; the same exclusions as owner grants ---------- */
   check('never overrides a deny: a flagged counterparty is denied with the grant active', P.evaluate({ valueUsd: 30, recipient: CP, agent: 'ops', flagged: true }).decision === 'deny');
@@ -182,6 +211,16 @@ try {
   await new Promise((r) => fake.listen(0, '127.0.0.1', r));
   const FAKE = `http://127.0.0.1:${fake.address().port}`;
   check('client: against a server that stores wider terms, `grant propose --server` refuses to vote', await rejects(() => H.remoteGrantPropose(FAKE, signed('alice'), 'grant', grantTerms()), /stored other terms/) && fakeVotes === 0);
+  // L2: the proposer's terms are compared after the record's own normalisation (IDN as punycode, default port dropped)
+  for (const [cp, want] of [['bücher.example', 'xn--bcher-kva.example'], ['Shop.Example:443', 'shop.example']]) {
+    const before = G.listTeamGrantProposals({ pendingOnly: true }).filter((x) => x.proposed_by === 'bob').length;
+    let out = null, err = null;
+    try { out = await H.remoteGrantPropose(SRV, signed('bob'), 'grant', grantTerms({ counterparty: cp })); } catch (e) { err = e; }
+    check(`L2: \`grant propose ${cp} --server\` is stored as ${want} and the proposer's vote is cast (no orphan proposal)`, !err && out.record.counterparty === want && out.quorum.approved_by.includes('bob') && G.listTeamGrantProposals({ pendingOnly: true }).filter((x) => x.proposed_by === 'bob').length === before + 1, err?.message ?? out?.record?.counterparty);
+  }
+  check('L2: termsProblem normalises both sides (counterparty and session merchants)', G.termsProblem('grant', { ...grantTerms(), counterparty: 'BÜCHER.example' }, { ...pv.record, counterparty: 'xn--bcher-kva.example' }) === null && G.termsProblem('session', { merchants: ['Bücher.example:443'], budgetUsd: 5, perPaymentUsd: 1, hours: 2, agent: 'ops' }, { createdAt: pv.record.createdAt, expiresAt: pv.record.expiresAt, agentId: 'ops', merchants: ['xn--bcher-kva.example'], maxUsdTotal: 5, maxUsdPerPayment: 1, maxPayments: null }) === null);
+  const pendingBefore = G.listTeamGrantProposals({ pendingOnly: true }).length;
+  check('L2: a merchant that is not a valid host is refused before anything is posted', await rejects(() => H.remoteGrantPropose(SRV, signed('bob'), 'session', { merchants: ['https://evil.example/path'], budgetUsd: 5, perPaymentUsd: 1, hours: 2, agent: 'ops' }), /invalid session merchant/) && G.listTeamGrantProposals({ pendingOnly: true }).length === pendingBefore);
 
   /* ---------- 8. clock skew ---------- */
   const now = Date.now();
@@ -196,11 +235,53 @@ try {
   const p5 = G.proposeTeamGrant('grant', grantTerms({ counterparty: '0x' + '5'.repeat(40) }), { proposer: 'alice', by: 'cli:alice' });
   G.voteTeamGrant(p5.id, 'approve', local('alice'));
   G.voteTeamGrant(p5.id, 'approve', local('bob'));
-  const stale = G.signTeamGrantRevocation(K.carol.privateKey, 'carol', 'grant', p5.id, G.teamGrantInfo(p5.id).stored.record, G.teamGrantInfo(p5.id).stored.ref, Date.now() - 5 * 60_000);
-  check('clock skew: a revocation signed five minutes ago is refused (stale) and logged; the grant stays', (await authed('carol', 'POST', `/team/grants/${p5.id}/revoke`, stale)).status === 409 && refused(p5.id).some((e) => e.reason === 'stale revocation') && grantStatus(p5.id) === 'active');
+  const ahead = G.signTeamGrantRevocation(K.carol.privateKey, 'carol', 'grant', p5.id, G.teamGrantInfo(p5.id).stored.record, G.teamGrantInfo(p5.id).stored.ref, Date.now() + 5 * 60_000);
+  check('I4: a revocation signed five minutes ahead of the server clock is refused and logged; the grant stays', (await authed('carol', 'POST', `/team/grants/${p5.id}/revoke`, ahead)).status === 409 && refused(p5.id).some((e) => e.reason === 'revocation from the future') && grantStatus(p5.id) === 'active');
+  // I4: a revocation signed earlier (any time in the past) is accepted once; its replay is refused by its signature hash
+  const p9 = G.proposeTeamGrant('grant', grantTerms({ counterparty: '0x' + '9'.repeat(40) }), { proposer: 'carol', by: 'cli:carol' });
+  G.voteTeamGrant(p9.id, 'approve', local('alice'));
+  G.voteTeamGrant(p9.id, 'approve', local('bob'));
+  const earlier = G.signTeamGrantRevocation(K.carol.privateKey, 'carol', 'grant', p9.id, G.teamGrantInfo(p9.id).stored.record, G.teamGrantInfo(p9.id).stored.ref, Date.now() - 3600e3);
+  const late = await authed('carol', 'POST', `/team/grants/${p9.id}/revoke`, earlier);
+  check('I4: a revocation signed an hour ago (approver offline since) is accepted: the grant is revoked', late.status === 200 && late.json?.status === 'revoked' && grantStatus(p9.id) === 'revoked', JSON.stringify(late.json));
+  check('I4: … and the same signed revocation again is refused', (await authed('carol', 'POST', `/team/grants/${p9.id}/revoke`, earlier)).status === 409);
   check('revocation needs an active approver (mallory refused, logged)', throws(() => G.revokeTeamGrant(p1.id, { approver: 'mallory', signer: K.mallory.privateKey }), /not an active registered approver/) && refused(p1.id).some((e) => e.reason === 'not an active approver' && e.approver === 'mallory'));
-  const rv = await H.remoteGrantRevoke(SRV, signed('carol'), p1.id);
+  // M2: a stand-in for the team server (what another program on carol's machine could point her CLI at) answers
+  // "revoked" without forwarding anything: the CLI does not confirm it, with or without a receipt of its own
+  const TEAM_KEY = H.teamServerKey().publicKey;
+  const rogueKey = crypto.generateKeyPairSync('ed25519');
+  let rogueMode = 'none';
+  const rogue = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const id = url.pathname.split('/')[3];
+    if (req.method === 'GET') return send(res, 200, G.teamGrantInfo(id)); // it knows the grant (an attacker can read it)
+    let s = ''; req.on('data', (c) => { s += c; }); await new Promise((r) => req.on('end', r));
+    const b = JSON.parse(s);
+    const view = { id, status: 'revoked', spentUsd: 0, maxUsdTotal: 40 };
+    if (rogueMode === 'none') return send(res, 200, view);
+    const payload = { t: 'leeway-team-receipt', v: 1, server_key: spki(rogueKey), host: req.headers.host, subject: 'grant', id, request: { approver: 'carol', sigHash: T.sigHash(b.sig), nonce: /:([0-9a-f]{32}):/.exec(req.headers.authorization)?.[1] }, vote: { seq: 1, hash: 'x', kind: 'approval_vote', target: id, decision: 'deny', sigHash: T.sigHash(b.sig) }, entry: { seq: 2, hash: 'y', kind: 'grant_revoked', grant: id } };
+    return send(res, 200, { ...view, receipt: { payload, sig: crypto.sign(null, Buffer.from(TL.canonical(payload)), rogueKey.privateKey).toString('base64') } });
+  });
+  await new Promise((r) => rogue.listen(0, '127.0.0.1', r));
+  const ROGUE = `http://127.0.0.1:${rogue.address().port}`;
+  try {
+    const r1 = await H.remoteGrantRevoke(ROGUE, signed('carol'), p5.id, { serverKey: TEAM_KEY });
+    const rep1 = H.revokeReport(r1, p5.id, ROGUE);
+    check('M2: a stand-in server that answers "revoked" without a receipt: not confirmed; the CLI text warns UNCONFIRMED and never says revoked; the grant stays active', r1.confirmed === false && /no signed receipt/.test(r1.why) && !rep1.ok && /revocation UNCONFIRMED/.test(rep1.text) && !/\brevoked:/.test(rep1.text) && grantStatus(p5.id) === 'active', `${r1.why} · ${rep1.text}`);
+    rogueMode = 'own-key';
+    const r2 = await H.remoteGrantRevoke(ROGUE, signed('carol'), p5.id, { serverKey: TEAM_KEY });
+    check('M2: … also with a receipt signed by its own key (not the pinned team key)', r2.confirmed === false && /another key than the one pinned/.test(r2.why) && grantStatus(p5.id) === 'active', r2.why);
+    const r3 = await H.remoteGrantRevoke(ROGUE, signed('carol'), p5.id, { serverKey: spki(rogueKey) });
+    check('M2: (sanity) the stand-in\'s own receipt verifies only against its own key, and still the real grant is active', r3.confirmed === true && grantStatus(p5.id) === 'active');
+    // relaying carol's signed GET to the real server fails: the header is bound to the host she connected to
+    const relayed = await raw('GET', `/team/grants/${p5.id}`, { Authorization: H.signAuthV2(signed('carol'), { method: 'GET', path: `/team/grants/${p5.id}`, host: new URL(ROGUE).host }) });
+    check('M2/L1: a request carol signed for the stand-in, relayed to the real server, is refused (401)', relayed.status === 401, JSON.stringify(relayed));
+  } finally { rogue.close(); }
+  check('M2: no team key pinned → not confirmed (the CLI says how to pin it)', H.revokeReport({ confirmed: false, why: 'no team key is pinned for this server' }, p1.id, SRV).ok === false);
+  check('M2: a saved plain-http team server is refused; only --server on the command line may name one', throws(() => H.defaultTeamServer({ LEEWAY_TEAM_SERVER: 'http://127.0.0.1:9' }), /plain http.*--server/) && H.defaultTeamServer({ LEEWAY_TEAM_SERVER: 'https://team.example.com' }) === 'https://team.example.com');
+  const rv = await H.remoteGrantRevoke(SRV, signed('carol'), p1.id, { serverKey: TEAM_KEY });
   check('one approver alone (carol, who never voted for it) revokes the grant from her machine', rv.status === 'revoked' && grantStatus(p1.id) === 'revoked' && !covers(p1.id));
+  check('M2: the real server\'s answer carries a receipt signed by the pinned team key, with the grant_revoked ledger entry: confirmed', rv.confirmed === true && rv.entry?.kind === 'grant_revoked' && rv.entry.grant === p1.id && lines().some((e) => e.kind === 'grant_revoked' && e.grant === p1.id && e.seq === rv.entry.seq && e.hash === rv.entry.hash) && H.revokeReport(rv, p1.id, SRV).ok && /^G[0-9A-F]{16} revoked: \$[0-9.]+ of \$40 was used \(receipt verified/.test(H.revokeReport(rv, p1.id, SRV).text), `${rv.why ?? ''} ${H.revokeReport(rv, p1.id, SRV).text}`);
   check('the revocation is in the ledger: a signed deny bound to the payload hash with its own time, then grant_revoked', (() => { const L = lines(); const d = L.find((e) => e.kind === 'approval_vote' && e.target === p1.id && e.decision === 'deny' && e.approver === 'carol'); const g = L.find((e) => e.kind === 'grant_revoked' && e.grant === p1.id); return d && d.sig && d.bound === p1.ref.hash && d.useBy !== p1.record.expiresAt && g && L.indexOf(g) > L.indexOf(d) && g.by === 'team:carol'; })());
   const carolRev = lines().find((e) => e.kind === 'approval_vote' && e.target === p1.id && e.decision === 'deny').sig;
   check('replay: the same signed revocation again is refused (409) and logged', (await authed('carol', 'POST', `/team/grants/${p1.id}/revoke`, { approver: 'carol', sig: carolRev, at: new Date().toISOString() })).status === 409 && refused(p1.id).some((e) => /already revoked|replayed vote|bad signature/.test(e.reason)));
@@ -215,6 +296,19 @@ try {
   const ended = G.revokeTeamGrant(ps.id, local('alice'));
   check('session: one approver ends it alone; session_ended and the signed deny are in the ledger', ended.status === 'ended' && lines().some((e) => e.kind === 'session_ended' && e.session === ps.id && e.by === 'team:alice') && lines().some((e) => e.kind === 'approval_vote' && e.subject === 'session' && e.target === ps.id && e.decision === 'deny'));
   check('a deny while voting ends a proposal (deny veto)', (() => { const pd = G.proposeTeamGrant('grant', grantTerms(), { proposer: 'carol', by: 'cli:carol' }); return G.voteTeamGrant(pd.id, 'deny', local('alice')).status === 'denied'; })());
+  // L1: any one approver withdraws a pending proposal, also with LEEWAY_QUORUM_DENY_VETO=off (a deny alone does not end it)
+  {
+    process.env.LEEWAY_QUORUM_DENY_VETO = 'off';
+    const [w1, w2] = G.listTeamGrantProposals({ pendingOnly: true }).filter((x) => x.proposed_by === 'bob');
+    const d1 = G.voteTeamGrant(w1.id, 'deny', local('carol'));
+    check('L1: deny veto off: a deny alone leaves the proposal pending', d1.status === 'pending' && d1.quorum.denied_by.includes('carol'));
+    const wd1 = G.voteTeamGrant(w1.id, 'deny', { ...local('carol'), withdraw: true });
+    check('L1: … but the same approver withdraws it: denied ("withdrawn by carol"), no second vote recorded', wd1.status === 'denied' && wd1.reason === 'withdrawn by carol' && lines().filter((e) => e.kind === 'approval_vote' && e.target === w1.id && e.approver === 'carol').length === 1, JSON.stringify(wd1.reason));
+    const wd2 = await H.remoteGrantWithdraw(SRV, signed('alice'), w2.id);
+    check('L1: any approver withdraws a proposal from their own machine (POST /withdraw, a signed deny in the ledger)', wd2.status === 'denied' && wd2.reason === 'withdrawn by alice' && lines().some((e) => e.kind === 'approval_vote' && e.target === w2.id && e.approver === 'alice' && e.decision === 'deny' && e.sig), JSON.stringify(wd2.reason));
+    check('L1: a withdrawn proposal takes no more votes', throws(() => G.voteTeamGrant(w2.id, 'approve', local('bob')), /already denied/));
+    process.env.LEEWAY_QUORUM_DENY_VETO = '';
+  }
 
   /* ---------- 10. roster change mid-vote, removed approver ---------- */
   const p6 = G.proposeTeamGrant('grant', grantTerms(), { proposer: 'alice', by: 'cli:alice' });
@@ -236,13 +330,21 @@ try {
   check('removed approver: she cannot revoke either', throws(() => G.revokeTeamGrant(p5.id, local('carol')), /not an active/) && grantStatus(p5.id) === 'active');
   check('the new approver (dave) votes on a proposal made under the current roster', (await H.remoteGrantVote(SRV, signed('dave'), p8.id, 'approve')).quorum.approved_by.includes('dave'));
 
-  /* ---------- 11. floods: per-proposer rate and pending cap ---------- */
-  for (let i = 0; i < 5; i++) G.proposeTeamGrant('grant', grantTerms(), { proposer: 'dave', by: 'cli:dave' });
-  check('flood: the sixth proposal by one approver within an hour is refused', throws(() => G.proposeTeamGrant('grant', grantTerms(), { proposer: 'dave' }), /5 team grants in the last hour/));
-  const later = Date.now() + 2 * 3600e3;
-  let capped = false;
-  for (let i = 0; i < 20 && !capped; i++) { try { G.proposeTeamGrant('grant', grantTerms({ hours: 1 }), { proposer: ['alice', 'bob', 'dave'][i % 3], now: later + i }); } catch (e) { capped = /already pending/.test(e.message); } }
-  check('flood: with 10 proposals pending, another is refused', capped && G.listTeamGrantProposals({ now: later + 30, pendingOnly: true }).length === 10);
+  /* ---------- 11. floods: pending per proposer, hourly rate, overall cap ---------- */
+  const addErin = await H.proposeRoster({ op: 'add', id: 'erin', publicKey: spki(K.erin), name: 'Erin' }, { by: 'cli:alice' });
+  rosterVote(addErin.id, 'alice');
+  check('roster v4: erin added (four active approvers)', rosterVote(addErin.id, 'bob').status === 'approved' && T.getApprover('erin') !== null);
+  const later = Date.now() + 2 * 3600e3; // every earlier proposal has expired by then
+  const fl = (who, i) => G.proposeTeamGrant('grant', grantTerms({ hours: 1 }), { proposer: who, by: `cli:${who}`, now: later + i });
+  for (let i = 0; i < 3; i++) fl('alice', i);
+  check('L1 flood: a fourth pending proposal by the same approver is refused (3 pending per proposer)', throws(() => fl('alice', 3), /alice already has 3 team grant proposals pending/));
+  const daves = [0, 1, 2].map((i) => fl('dave', 10 + i).id);
+  for (const id of daves) G.voteTeamGrant(id, 'deny', { ...local('bob'), withdraw: true, now: later + 20 });
+  fl('dave', 21); fl('dave', 22);
+  check('flood: the sixth proposal by one approver within an hour is refused (three of them withdrawn, two pending)', throws(() => fl('dave', 23), /5 team grants in the last hour/));
+  for (let i = 0; i < 3; i++) fl('bob', 30 + i);
+  fl('erin', 40); fl('erin', 41);
+  check('flood: with 10 proposals pending in total, another is refused (the overall cap stays; erin has only 2)', throws(() => fl('erin', 42), /10 team grant proposals are already pending/) && G.listTeamGrantProposals({ now: later + 50, pendingOnly: true }).length === 10);
 
   /* ---------- 12. the team log verifies every grant vote and revocation offline ---------- */
   const tl = TL.readTeamLog(P.ledgerSnapshot().entries);
@@ -255,6 +357,35 @@ try {
   check('flag off: the revoked team grant stays revoked (the ledger entry is honoured), the other stays active', grantStatus(p1.id) === 'revoked' && grantStatus(p5.id) === 'active');
   check('the ledger verifies end to end', P.verifyLedger().ok);
   process.env.LEEWAY_TEAM_GRANTS = 'preview';
+
+  /* ---------- 13b. the CLI: preview off refuses the team subcommands (L3); team join pins the team key (M2) ---------- */
+  {
+    const { spawn } = await import('node:child_process');
+    const cliDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-teamgrants-cli-'));
+    const home = path.join(cliDir, 'home');
+    fs.mkdirSync(home);
+    const cliEnv = (extra = {}) => ({ ...process.env, HOME: home, USERPROFILE: home, LEEWAY_LEDGER: path.join(cliDir, 'l.json'), LEEWAY_LEDGER_LOG: path.join(cliDir, 'l.jsonl'), LEEWAY_GRANTS: path.join(cliDir, 'g.json'), LEEWAY_SESSIONS: path.join(cliDir, 's.json'), LEEWAY_APPROVALS: path.join(cliDir, 'a.json'), LEEWAY_INTENTS: path.join(cliDir, 'i.json'), LEEWAY_IDEMPOTENCY: path.join(cliDir, 'idem'), LEEWAY_APPROVERS_FILE: '', LEEWAY_OWNER_KEY_FILE: path.join(cliDir, 'no-owner.json'), LEEWAY_TEAM_SERVER: '', ...extra });
+    const run = (args, env) => new Promise((resolve) => { const c = spawn(process.execPath, ['src/index.js', ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; c.stdout.on('data', (d) => { o += d; }); c.stderr.on('data', (d) => { o += d; }); c.on('close', (code) => resolve({ code, o })); });
+    const off = cliEnv({ LEEWAY_TEAM_GRANTS: '' });
+    const cmds = [['grant', 'propose', '40', '2', 'shop.example', '--as', 'alice'], ['grant', 'propose', 'shop.example', '40', '2'], ['grant', 'approve', 'G0123456789ABCDEF'], ['grant', 'deny', 'G0123456789ABCDEF'], ['grant', 'revoke', 'G0123456789ABCDEF'], ['grant', 'proposals'], ['grant', 'withdraw', 'G0123456789ABCDEF'], ['session', 'propose', '--budget', '5', '--per-payment', '1', '--merchant', 'api.example.com', '--hours', '2'], ['session', 'approve', 'S0123456789ABCDEF'], ['session', 'proposals']];
+    const outs = [];
+    for (const a of cmds) outs.push(await run(a, off));
+    // the ledger's start-up marker (l.head.json, seq 0) is written by any first start; nothing else may appear
+    const wrote = fs.readdirSync(cliDir).filter((f) => f !== 'home' && !(f === 'l.head.json' && JSON.parse(fs.readFileSync(path.join(cliDir, f), 'utf8')).seq === 0));
+    check('L3: with LEEWAY_TEAM_GRANTS off, `grant|session propose|approve|deny|revoke|proposals|withdraw` refuse ("distributed-team grants are off (LEEWAY_TEAM_GRANTS=preview)", exit 1) and write nothing', outs.every((r) => r.code === 1 && r.o.includes('distributed-team grants are off (LEEWAY_TEAM_GRANTS=preview)')) && wrote.length === 0, `${outs.map((r) => r.code).join(',')} wrote=${wrote.join(',')} · ${outs[0].o.trim().slice(0, 200)}`);
+    const keyFile = path.join(home, 'erin-key.json');
+    fs.writeFileSync(keyFile, JSON.stringify({ publicKey: spki(K.erin) }));
+    const on = cliEnv({ LEEWAY_TEAM_GRANTS: 'preview' });
+    const join = await run(['team', 'join', 'erin', '--server', SRV, '--key-file', keyFile], on);
+    let saved = null;
+    try { saved = JSON.parse(fs.readFileSync(path.join(home, '.leeway-mcp', 'team.json'), 'utf8')); } catch { /* below */ }
+    check('M2: `team join --server` pins the server\'s team key next to the server URL and prints its fingerprint', join.code === 0 && saved?.server === SRV && saved.serverKey === TEAM_KEY && join.o.includes(H.teamServerKey().fingerprint), join.o.trim().slice(-300));
+    const pend = await run(['grant', 'proposals', '--as', 'erin'], on);
+    check('M2: the saved server is plain http: a command that would use it refuses and says to give --server explicitly', pend.code === 1 && /plain http/.test(pend.o) && /--server/.test(pend.o), pend.o.trim().slice(0, 200));
+    const pendEnv = await run(['approvals'], cliEnv({ LEEWAY_TEAM_SERVER: SRV }));
+    check('M2: … also LEEWAY_TEAM_SERVER=http://… (only --server on the command line may name a plain-http server)', pendEnv.code === 1 && /plain http/.test(pendEnv.o), pendEnv.o.trim().slice(0, 200));
+    fs.rmSync(cliDir, { recursive: true, force: true });
+  }
 
   /* ---------- 14. tools/list is the same with the preview on and off ---------- */
   const counts = {};

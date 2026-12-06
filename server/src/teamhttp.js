@@ -1,8 +1,12 @@
 // Team HTTP API: how an approver on their own machine votes on a self-hosted Leeway without moving a private key.
 //
 // Server side (`leeway-mcp http`, routes under /team/): every request is authenticated by the approver's Ed25519
-// signature over {t: 'leeway-team-auth', v: 1, approver, method, path, ts} (Authorization: Leeway-Approver <id>:<ts>:<sig>,
-// ts within two minutes), checked against the roster as it is now. There is no shared token: an approver who is removed
+// signature, checked against the roster as it is now. Version 2 (what this CLI sends): Authorization: Leeway-Approver-2
+// <id>:<ts>:<nonce>:<sig> over {t: 'leeway-team-auth', v: 2, approver, method, path, host, body: sha256 of the request
+// body, nonce, ts}: ts within two minutes, the host the client connected to must be this server's Host header, and a
+// nonce is accepted once (remembered for the replay window). Version 1 (Leeway-Approver <id>:<ts>:<sig> over {t, v: 1,
+// approver, method, path, ts}) is still accepted on the team approval routes that accepted it before 1.0.2 (roster,
+// approvals, intents); the distributed-team grant routes (/team/grants) require version 2. There is no shared token: an approver who is removed
 // from the roster is refused at once. A vote is the same object the CLI stores (team.js castVote, via 'key'), signed on
 // the approver's machine over (subject, id, hash, useBy, decision, approver), and approvals.js / intents.js verify it
 // against the roster before it is counted and written to the ledger. A replayed vote (same signature again) is refused
@@ -21,39 +25,149 @@
 //   GET  /team/grants/<id>               a proposal and / or the stored grant or session (with the ref a revocation binds)
 //   POST /team/grants                    {subject: grant|session, terms, ttlMin?}: proposes one (the proposer votes next)
 //   POST /team/grants/<id>/vote          {approver, decision, sig}
-//   POST /team/grants/<id>/revoke        {approver, sig, at}: one approver revokes a grant or ends a session
+//   POST /team/grants/<id>/revoke        {approver, sig, at}: one approver revokes a grant or ends a session; the answer
+//                                        carries a receipt: the ledger entries signed with this server's team key
+//   POST /team/grants/<id>/withdraw      {approver, sig}: one approver withdraws a pending proposal (a signed deny that
+//                                        ends it, whatever LEEWAY_QUORUM_DENY_VETO says)
+//   GET  /team/server-key                the server's team key (public half, no signature needed): `team join` pins it
 //
 // Client side (`leeway-mcp approve <id> --as alice --server https://leeway.example.com`, `team join --server`): the
 // server URL must be https, or http on a loopback address (the request text travels in the clear otherwise, and the vote
-// binds a hash the client cannot check against what it was shown). Responses are capped at 1 MB.
+// binds a hash the client cannot check against what it was shown). A saved server (team join, LEEWAY_TEAM_SERVER) that is
+// plain http is refused: only --server on the command line may name one. Responses are capped at 1 MB.
 import fs from 'node:fs';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import { getApprover, signVote, listApprovers, rosterState, proposeRosterChange, teamEnabled, teamClientFile, APPROVER_ID_RE } from './team.js';
-import { canonical } from './teamlog.js';
+import { canonical, sigHash, fingerprint } from './teamlog.js';
 import { listApprovals, getApproval, voteRef, decide, createApproval, pendingRosterChanges, APPROVAL_ID_RE } from './approvals.js';
 import { listIntents, getIntent, intentVoteRef, decideIntent } from './intents.js';
 import { notifyApproval } from './notify.js';
-import { teamGrantsEnabled, listTeamGrantProposals, teamGrantInfo, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, signTeamGrantVote, signTeamGrantRevocation, termsProblem, TEAM_GRANT_ID_RE } from './teamgrants.js';
+import { teamGrantsEnabled, listTeamGrantProposals, teamGrantInfo, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, signTeamGrantVote, signTeamGrantRevocation, termsProblem, normalizedTerms, TEAM_GRANT_ID_RE } from './teamgrants.js';
+import { teamGrantProposalsFile } from './policy.js';
 
 const AUTH_SKEW_MS = 2 * 60_000;
+const MAX_BODY = 1_000_000;
 const authPayload = ({ approver, method, path, ts }) => ({ t: 'leeway-team-auth', v: 1, approver: String(approver), method: String(method).toUpperCase(), path: String(path), ts: Number(ts) });
+const authPayloadV2 = ({ approver, method, path, host, body, nonce, ts }) => ({ t: 'leeway-team-auth', v: 2, approver: String(approver), method: String(method).toUpperCase(), path: String(path), host: String(host).toLowerCase(), body: String(body), nonce: String(nonce), ts: Number(ts) });
+const sha256hex = (b) => crypto.createHash('sha256').update(b ?? '').digest('hex');
+const spkiOf = (key) => crypto.createPublicKey(key).export({ format: 'der', type: 'spki' }).toString('base64');
+const hostOf = (req) => String(req.headers?.host ?? '').trim().toLowerCase();
 
-/** The Authorization header value for one request, signed with the approver's unlocked key. */
+/**
+ * The version 1 Authorization header (method, path and time only). Accepted only on the team approval routes that
+ * accepted it before 1.0.2; this CLI sends version 2 (signAuthV2).
+ */
 export function signAuth({ id, key }, method, path, now = Date.now()) {
   const sig = crypto.sign(null, Buffer.from(canonical(authPayload({ approver: id, method, path, ts: now }))), key).toString('base64');
   return `Leeway-Approver ${id}:${now}:${sig}`;
 }
-/** The active approver a request authenticates as ({ok, approver} or {ok: false, error}). */
-export function checkAuth(req, path, now = Date.now()) {
-  const m = /^Leeway-Approver\s+([a-z0-9][a-z0-9_-]{0,31}):(\d{1,16}):([A-Za-z0-9+/]{86}==)$/.exec(String(req.headers?.authorization || ''));
-  if (!m) return { ok: false, error: 'approver signature required (Authorization: Leeway-Approver <id>:<ts>:<sig>)' };
-  const [, id, ts, sig] = m;
+/**
+ * The version 2 Authorization header for one request, signed with the approver's unlocked key: binds the method, the
+ * path, the host the client connects to, the sha256 of the body (the exact bytes sent; '' for none), a one-time nonce
+ * and the time.
+ */
+export function signAuthV2({ id, key }, { method, path, host, body = '', now = Date.now(), nonce = crypto.randomBytes(16).toString('hex') }) {
+  const sig = crypto.sign(null, Buffer.from(canonical(authPayloadV2({ approver: id, method, path, host, body: sha256hex(body), nonce, ts: now }))), key).toString('base64');
+  return `Leeway-Approver-2 ${id}:${now}:${nonce}:${sig}`;
+}
+
+// nonces of accepted version 2 requests, kept until their timestamp has left the replay window (the time check refuses
+// them after that anyway). Bounded: past the bound new requests are refused until old nonces expire (fail closed).
+const seenNonces = new Map(); // nonce -> forget after (ms)
+const MAX_NONCES = 100_000;
+function nonceProblem(nonce, ts, now) {
+  if (seenNonces.size > 1000) for (const [n, until] of seenNonces) if (until < now) seenNonces.delete(n);
+  if (seenNonces.has(nonce)) return 'this signed request was already used (replayed nonce): sign a new one';
+  if (seenNonces.size >= MAX_NONCES) return 'too many signed requests in the last few minutes: retry shortly';
+  seenNonces.set(nonce, Math.max(ts, now) + AUTH_SKEW_MS + 1000);
+  return null;
+}
+
+/**
+ * The active approver a request authenticates as ({ok, approver, version, nonce} or {ok: false, error}). `body`: the raw
+ * request body (version 2 binds its sha256). `legacy`: whether this route still accepts version 1 headers.
+ */
+export function checkAuth(req, path, now = Date.now(), { body = Buffer.alloc(0), legacy = true } = {}) {
+  const h = String(req.headers?.authorization || '');
+  const m2 = /^Leeway-Approver-2\s+([a-z0-9][a-z0-9_-]{0,31}):(\d{1,16}):([0-9a-f]{32}):([A-Za-z0-9+/]{86}==)$/.exec(h);
+  const m1 = m2 ? null : /^Leeway-Approver\s+([a-z0-9][a-z0-9_-]{0,31}):(\d{1,16}):([A-Za-z0-9+/]{86}==)$/.exec(h);
+  if (!m2 && !(m1 && legacy)) return { ok: false, error: m1 ? 'this route needs a version 2 approver signature (Authorization: Leeway-Approver-2 <id>:<ts>:<nonce>:<sig>): update leeway-mcp on your machine' : 'approver signature required (Authorization: Leeway-Approver-2 <id>:<ts>:<nonce>:<sig>)' };
+  const id = (m2 ?? m1)[1], ts = (m2 ?? m1)[2];
   if (Math.abs(now - Number(ts)) > AUTH_SKEW_MS) return { ok: false, error: 'the request signature is too old or too far ahead: check the clocks' };
   const ap = getApprover(id);
   if (!ap) return { ok: false, error: `${id} is not an active registered approver` };
+  const payload = m2 ? authPayloadV2({ approver: id, method: req.method, path, host: hostOf(req), body: sha256hex(body), nonce: m2[3], ts }) : authPayload({ approver: id, method: req.method, path, ts });
   let good = false;
-  try { good = crypto.verify(null, Buffer.from(canonical(authPayload({ approver: id, method: req.method, path, ts }))), ap.key, Buffer.from(sig, 'base64')); } catch { good = false; }
-  return good ? { ok: true, approver: ap } : { ok: false, error: 'the request signature does not verify for this approver' };
+  try { good = crypto.verify(null, Buffer.from(canonical(payload)), ap.key, Buffer.from(m2 ? m2[4] : m1[3], 'base64')); } catch { good = false; }
+  if (!good) return { ok: false, error: `the request signature does not verify for this approver${m2 ? ' (signed for another server, path or body?)' : ''}` };
+  if (m2) { const why = nonceProblem(m2[3], Number(ts), now); if (why) return { ok: false, error: why }; }
+  return { ok: true, approver: ap, version: m2 ? 2 : 1, nonce: m2?.[3] ?? null };
+}
+/** The request body as bytes (at most 1 MB). */
+function rawBody(req) {
+  return new Promise((ok, bad) => {
+    const parts = [];
+    let n = 0;
+    req.on('data', (c) => { n += c.length; if (n > MAX_BODY) { bad(new Error('body too large')); req.destroy(); } else parts.push(Buffer.from(c)); });
+    req.on('end', () => ok(Buffer.concat(parts)));
+    req.on('error', bad);
+  });
+}
+
+/* ---------------- the server's team key: signs revocation receipts ---------------- */
+// An Ed25519 key the server process holds (created on first use, 0600, next to grants.json). An approver's CLI pins its
+// public half at `team join --server` and accepts "revoked" only with a receipt signed by it: a stand-in server (a proxy
+// another program on the approver's machine points the CLI at) cannot forge one without this key.
+export const teamServerKeyFile = () => path.join(path.dirname(teamGrantProposalsFile), 'team-server-key.json');
+let serverKeyCache = null;
+/** This server's team key: {file, publicKey (base64 SPKI), fingerprint, privateKey}. Created on first use. */
+export function teamServerKey() {
+  const file = teamServerKeyFile();
+  if (serverKeyCache?.file === file) return serverKeyCache;
+  let d = null;
+  try { d = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw new Error(`the team server key ${file} cannot be read: ${e.message}`); }
+  if (!d) {
+    const { privateKey } = crypto.generateKeyPairSync('ed25519');
+    d = { v: 1, alg: 'ed25519', role: 'team-server', publicKey: spkiOf(privateKey), privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'), createdAt: new Date().toISOString() };
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    try { fs.writeFileSync(file, JSON.stringify(d, null, 2) + '\n', { mode: 0o600, flag: 'wx' }); } catch (e) { if (e.code !== 'EEXIST') throw e; d = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  }
+  let privateKey = null;
+  try { privateKey = crypto.createPrivateKey({ key: Buffer.from(String(d.privateKey), 'base64'), format: 'der', type: 'pkcs8' }); } catch { /* below */ }
+  if (d.alg !== 'ed25519' || privateKey?.asymmetricKeyType !== 'ed25519' || spkiOf(privateKey) !== d.publicKey) throw new Error(`the team server key ${file} is corrupt`);
+  serverKeyCache = { file, publicKey: d.publicKey, fingerprint: fingerprint(d.publicKey), privateKey };
+  return serverKeyCache;
+}
+const RECEIPT_T = 'leeway-team-receipt';
+const entryView = (e) => (e && typeof e === 'object' ? Object.fromEntries(['seq', 'hash', 'kind', 'at', 'grant', 'session', 'target', 'subject', 'approver', 'decision', 'sigHash', 'by'].filter((k) => e[k] != null).map((k) => [k, e[k]])) : null);
+/** The signed receipt of a revocation: the approval_vote and grant_revoked / session_ended ledger entries it wrote. */
+function revokeReceipt({ subject, id, approver, sig, nonce, host, out }) {
+  const k = teamServerKey();
+  const payload = { t: RECEIPT_T, v: 1, server_key: k.publicKey, host, subject, id: String(id).toUpperCase(), request: { approver, sigHash: sigHash(sig), nonce }, vote: entryView(out.vote), entry: entryView(out.entry) };
+  return { payload, sig: crypto.sign(null, Buffer.from(canonical(payload)), k.privateKey).toString('base64') };
+}
+/**
+ * The approver's check of a revocation receipt: signed by the pinned team key (`pin`, base64 SPKI), for this server
+ * host, this grant or session, this approver's signed revocation (its signature hash) and this request's nonce, with the
+ * ledger entries of the revocation. {confirmed: true, entry, fingerprint} or {confirmed: false, why}.
+ */
+export function verifyRevokeReceipt(receipt, { pin, host, subject, id, approver, sig, nonce }) {
+  const no = (why) => ({ confirmed: false, why });
+  if (!pin) return no('no team key is pinned for this server (run `leeway-mcp team join <your id> --server <url>` to pin it, or pass --server-key)');
+  const p = receipt?.payload;
+  if (!p || typeof p !== 'object' || typeof receipt.sig !== 'string') return no('the server sent no signed receipt');
+  if (p.t !== RECEIPT_T || p.v !== 1) return no('the receipt is not a Leeway team receipt');
+  if (p.server_key !== pin) return no('the receipt is signed by another key than the one pinned for this server');
+  let good = false;
+  try { good = crypto.verify(null, Buffer.from(canonical(p)), crypto.createPublicKey({ key: Buffer.from(pin, 'base64'), format: 'der', type: 'spki' }), Buffer.from(receipt.sig, 'base64')); } catch { good = false; }
+  if (!good) return no('the receipt signature does not verify with the pinned team key');
+  if ((host && p.host !== String(host).toLowerCase()) || p.subject !== subject || p.id !== id) return no('the receipt is for another server, grant or session');
+  if (p.request?.approver !== approver || p.request?.sigHash !== sigHash(sig) || p.request?.nonce !== nonce) return no('the receipt is for another request');
+  const kind = subject === 'session' ? 'session_ended' : 'grant_revoked';
+  if (p.entry?.kind !== kind || p.entry[subject] !== id || !Number.isInteger(p.entry.seq) || typeof p.entry.hash !== 'string') return no(`the receipt holds no ${kind} ledger entry for ${id}`);
+  if (p.vote?.kind !== 'approval_vote' || p.vote.sigHash !== sigHash(sig) || p.vote.decision !== 'deny' || p.vote.target !== id) return no('the receipt holds no ledger entry of your signed revocation');
+  return { confirmed: true, entry: p.entry, fingerprint: fingerprint(pin) };
 }
 
 const pendingApprovals = () => listApprovals().filter((a) => a.status === 'pending').map((a) => ({ ...a, ref: refOf(voteRef(a.id)) }));
@@ -64,13 +178,21 @@ const VOTE_SIG = /^[A-Za-z0-9+/]{86}==$/;
  * Serves /team/*. Returns false when the path is not a team route. `send(res, code, obj)` and `body(req)` are the HTTP
  * transport's helpers (index.js). Outside team mode every team route is 404.
  */
-export async function handleTeamHttp(req, res, url, { send, body }) {
+export async function handleTeamHttp(req, res, url, { send }) {
   if (!url.pathname.startsWith('/team/') && url.pathname !== '/team') return false;
   if (!teamEnabled()) { send(res, 404, { error: 'team approvals are off on this server' }); return true; }
-  const auth = checkAuth(req, url.pathname);
+  const path = url.pathname.replace(/\/+$/, '');
+  // the server's public team key: no signature needed (`team join` fetches it before the approver is on the roster)
+  if (req.method === 'GET' && path === '/team/server-key') { const k = teamServerKey(); send(res, 200, { public_key: k.publicKey, fingerprint: k.fingerprint }); return true; }
+  // the raw body is read here, once: version 2 signatures cover its sha256
+  let raw;
+  try { raw = await rawBody(req); } catch (e) { send(res, 413, { error: e.message }); return true; }
+  const grantsRoute = path === '/team/grants' || path.startsWith('/team/grants/');
+  // version 1 headers stay valid where they were before 1.0.2; the grant routes (preview on) need version 2
+  const auth = checkAuth(req, url.pathname, Date.now(), { body: raw, legacy: !(grantsRoute && teamGrantsEnabled()) });
   if (!auth.ok) { send(res, 401, { error: auth.error }); return true; }
   const me = auth.approver;
-  const path = url.pathname.replace(/\/+$/, '');
+  const body = async () => { if (!raw.length) return undefined; return JSON.parse(raw.toString('utf8')); };
   try {
     if (req.method === 'GET' && path === '/team/roster') return send(res, 200, publicRoster()), true;
     if (req.method === 'GET' && path === '/team/approvals') return send(res, 200, { approver: me.id, pending: pendingApprovals() }), true;
@@ -95,26 +217,33 @@ export async function handleTeamHttp(req, res, url, { send, body }) {
       return send(res, 200, decideIntent(i.id, v.decision, `http:${me.id}`, { approver: me.id, vote: { approver: me.id, decision: v.decision, via: 'key', sig: v.sig } })), true;
     }
     // distributed-team grants (preview): only with LEEWAY_TEAM_GRANTS=preview; off, these paths fall through to 404 as before
-    if (teamGrantsEnabled() && (path === '/team/grants' || path.startsWith('/team/grants/'))) {
+    if (teamGrantsEnabled() && grantsRoute) {
       if (req.method === 'GET' && path === '/team/grants') return send(res, 200, { approver: me.id, pending: listTeamGrantProposals({ pendingOnly: true }) }), true;
       if (req.method === 'POST' && path === '/team/grants') {
         const b = await body(req);
         if (!b || typeof b !== 'object' || !b.terms || typeof b.terms !== 'object') throw new Error('a proposal is {subject: grant|session, terms: {...}, ttlMin?}');
         return send(res, 200, proposeTeamGrant(String(b.subject), b.terms, { proposer: me.id, by: `http:${me.id}`, ttlMin: b.ttlMin ?? null })), true;
       }
-      const g = /^\/team\/grants\/([GS][0-9A-Fa-f]{16})(\/vote|\/revoke)?$/.exec(path);
+      const g = /^\/team\/grants\/([GS][0-9A-Fa-f]{16})(\/vote|\/revoke|\/withdraw)?$/.exec(path);
       if (g) {
         const id = g[1].toUpperCase();
-        if (!g[2]) { const info = req.method === 'GET' ? teamGrantInfo(id) : null; return send(res, info ? 200 : req.method === 'GET' ? 404 : 405, info ?? { error: req.method === 'GET' ? `no grant, session or proposal ${id}` : 'GET it, or POST /vote or /revoke' }), true; }
+        if (!g[2]) { const info = req.method === 'GET' ? teamGrantInfo(id) : null; return send(res, info ? 200 : req.method === 'GET' ? 404 : 405, info ?? { error: req.method === 'GET' ? `no grant, session or proposal ${id}` : 'GET it, or POST /vote, /withdraw or /revoke' }), true; }
         if (req.method !== 'POST') return send(res, 405, { error: 'POST it' }), true;
         if (g[2] === '/vote') {
           const v = await readVote(req, body, me);
           return send(res, 200, voteTeamGrant(id, v.decision, { approver: me.id, vote: { approver: me.id, decision: v.decision, via: 'key', sig: v.sig }, by: `http:${me.id}` })), true;
         }
+        if (g[2] === '/withdraw') {
+          const b = await body(req);
+          if (!b || typeof b !== 'object' || b.approver !== me.id || typeof b.sig !== 'string' || !VOTE_SIG.test(b.sig)) throw new Error(`a withdrawal is {approver, sig}: a deny signed by the approver who signs the request (${me.id})`);
+          return send(res, 200, voteTeamGrant(id, 'deny', { approver: me.id, vote: { approver: me.id, decision: 'deny', via: 'key', sig: b.sig }, by: `http:${me.id}`, withdraw: true })), true;
+        }
         const b = await body(req);
         if (!b || typeof b !== 'object' || b.approver !== me.id) throw new Error(`a revocation is {approver, sig, at}, signed by the approver who signs the request (${me.id})`);
         if (typeof b.sig !== 'string' || !VOTE_SIG.test(b.sig) || typeof b.at !== 'string') throw new Error('sig must be the approver\'s Ed25519 signature (base64) and at the time it was signed');
-        return send(res, 200, revokeTeamGrant(id, { approver: me.id, vote: { approver: me.id, sig: b.sig, at: b.at }, by: `http:${me.id}` })), true;
+        const out = {};
+        const view = revokeTeamGrant(id, { approver: me.id, vote: { approver: me.id, sig: b.sig, at: b.at }, by: `http:${me.id}`, out });
+        return send(res, 200, { ...view, receipt: revokeReceipt({ subject: subjectOfId(id), id, approver: me.id, sig: b.sig, nonce: auth.nonce, host: hostOf(req), out }) }), true;
       }
     }
     if (req.method === 'POST' && path === '/team/roster') {
@@ -128,6 +257,7 @@ export async function handleTeamHttp(req, res, url, { send, body }) {
   }
   return true;
 }
+const subjectOfId = (id) => (String(id).toUpperCase().startsWith('S') ? 'session' : 'grant');
 async function readVote(req, body, me) {
   const b = await body(req);
   if (!b || typeof b !== 'object') throw new Error('a vote is {approver, decision, sig}');
@@ -170,33 +300,71 @@ export function serverUrlError(u) {
   if (x.protocol === 'http:' && (h === '::1' || /^127(\.\d{1,3}){3}$/.test(h))) return null;
   return `the team server must be https (or http on a loopback address literal, 127.0.0.1 or [::1], not a name): ${u}`;
 }
-/** The default team server saved by `leeway-mcp team join --server`, or LEEWAY_TEAM_SERVER, or null. */
+const trimSlash = (u) => String(u ?? '').trim().replace(/\/+$/, '');
+/** What `team join --server` saved on this machine: {server, serverKey} (serverKey: the pinned team key, or null), or null. */
+export function savedTeamClient() {
+  try {
+    const d = JSON.parse(fs.readFileSync(teamClientFile, 'utf8'));
+    return typeof d?.server === 'string' ? { server: d.server, serverKey: typeof d.serverKey === 'string' ? d.serverKey : null } : null;
+  } catch { return null; }
+}
+/**
+ * The default team server: LEEWAY_TEAM_SERVER, or the one saved by `leeway-mcp team join --server`, or null. A saved
+ * server that is plain http (loopback included) is refused (throws): another program running as you could have written
+ * it, to read and answer your requests. Only --server on the command line may name a plain-http server.
+ */
 export function defaultTeamServer(e = process.env) {
   const env = String(e.LEEWAY_TEAM_SERVER ?? '').trim();
-  if (env) return env;
-  try { const d = JSON.parse(fs.readFileSync(teamClientFile, 'utf8')); return typeof d?.server === 'string' ? d.server : null; } catch { return null; }
+  const u = env || savedTeamClient()?.server || null;
+  if (u && /^\s*http:/i.test(u)) throw new Error(`the saved team server ${u} (${env ? 'LEEWAY_TEAM_SERVER' : teamClientFile}) is plain http: a saved http server is refused, since another program running as you could have written it. Give --server ${u} on the command line to use it`);
+  return u;
 }
-/** Saves the default team server for this machine (never a key). */
-export function saveTeamServer(server) {
+/** The team key pinned for `server` (saved by `team join` for that same server URL), or null. */
+export function pinnedServerKey(server) {
+  const c = savedTeamClient();
+  return c?.serverKey && trimSlash(c.server) === trimSlash(server) ? c.serverKey : null;
+}
+/** Saves the default team server for this machine and, when given, its team key (the public half, pinned). Never a private key. */
+export function saveTeamServer(server, serverKey = null) {
   const why = serverUrlError(server);
   if (why) throw new Error(why);
   fs.mkdirSync(teamClientFile.replace(/[\\/][^\\/]+$/, ''), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(teamClientFile, JSON.stringify({ server: String(server).replace(/\/+$/, '') }, null, 2) + '\n', { mode: 0o600 });
+  fs.writeFileSync(teamClientFile, JSON.stringify({ server: trimSlash(server), ...(serverKey && { serverKey, serverKeyFingerprint: fingerprint(serverKey) }) }, null, 2) + '\n', { mode: 0o600 });
   return teamClientFile;
 }
-async function call(server, signer, method, path, payload) {
+/** The team key a server announces (GET /team/server-key): {public_key, fingerprint}. Compare the fingerprint out of band. */
+export async function fetchServerKey(server) {
   const why = serverUrlError(server);
   if (why) throw new Error(why);
-  const base = String(server).replace(/\/+$/, '');
-  const headers = { Authorization: signAuth(signer, method, path), Accept: 'application/json', ...(payload && { 'Content-Type': 'application/json' }) };
-  const r = await fetch(`${base}${path}`, { method, headers, ...(payload && { body: JSON.stringify(payload) }), redirect: 'error', signal: AbortSignal.timeout(15_000) });
-  const text = (await r.text()).slice(0, 1_000_000);
+  const base = trimSlash(server);
+  const r = await fetch(`${base}/team/server-key`, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15_000) });
   let d = null;
-  try { d = JSON.parse(text); } catch { /* below */ }
+  try { d = JSON.parse((await r.text()).slice(0, 100_000)); } catch { /* below */ }
+  if (!r.ok || typeof d?.public_key !== 'string') throw new Error(`${base}/team/server-key: ${d?.error ?? `HTTP ${r.status}`}`);
+  let ok = false;
+  try { ok = crypto.createPublicKey({ key: Buffer.from(d.public_key, 'base64'), format: 'der', type: 'spki' }).asymmetricKeyType === 'ed25519'; } catch { ok = false; }
+  if (!ok) throw new Error(`${base}/team/server-key: not an Ed25519 public key`);
+  return { public_key: d.public_key, fingerprint: fingerprint(d.public_key) };
+}
+// what a team server before 1.0.2 answers to a header it does not know (it accepts version 1 only)
+export const V1_ONLY_ERROR = 'approver signature required (Authorization: Leeway-Approver <id>:<ts>:<sig>)';
+async function call(server, signer, method, path, payload, { nonce } = {}) {
+  const why = serverUrlError(server);
+  if (why) throw new Error(why);
+  const base = trimSlash(server);
+  const text = payload ? JSON.stringify(payload) : '';
+  // version 2: the signature binds this server's host, the exact body sent and a one-time nonce
+  const send = (auth) => fetch(`${base}${path}`, { method, headers: { Authorization: auth, Accept: 'application/json', ...(payload && { 'Content-Type': 'application/json' }) }, ...(payload && { body: text }), redirect: 'error', signal: AbortSignal.timeout(15_000) });
+  const read = async (r) => { const res = (await r.text()).slice(0, 1_000_000); try { return JSON.parse(res); } catch { return null; } };
+  let r = await send(signAuthV2(signer, { method, path, host: new URL(base).host, body: text, ...(nonce && { nonce }) }));
+  let d = await read(r);
+  // a team server before 1.0.2 knows version 1 only: the team approval routes (never /team/grants) retry once with it
+  if (r.status === 401 && d?.error === V1_ONLY_ERROR && !path.startsWith('/team/grants')) { r = await send(signAuth(signer, method, path)); d = await read(r); }
   if (!r.ok) throw new Error(`${base}${path}: ${d?.error ?? `HTTP ${r.status}`}`);
   if (!d || typeof d !== 'object') throw new Error(`${base}${path}: not a JSON answer`);
   return d;
 }
+
 /** Pending requests on the team server, as the signed-in approver sees them. */
 export const remotePending = (server, signer, kind = 'approvals') => call(server, signer, 'GET', `/team/${kind === 'intents' ? 'intents' : 'approvals'}`);
 export const remoteRoster = (server, signer) => call(server, signer, 'GET', '/team/roster');
@@ -234,19 +402,54 @@ export async function remoteGrantVote(server, signer, id, decision, { show = () 
   const v = signTeamGrantVote(signer.key, signer.id, p.subject, String(id), p.record, p.ref, decision, now());
   return call(server, signer, 'POST', `${grantPath(id)}/vote`, { approver: signer.id, decision, sig: v.sig });
 }
-/** Proposes on the server, checks the stored record is what was asked, then casts the proposer's approval. */
+/**
+ * Proposes on the server, checks the stored record is what was asked, then casts the proposer's approval. The terms are
+ * normalised here first, as the server stores them (counterparty and merchants in canonical form: punycode, no default
+ * port), so a host that is not valid is refused before anything is posted and the check compares like with like.
+ */
 export async function remoteGrantPropose(server, signer, subject, terms, { ttlMin = null, now = Date.now } = {}) {
-  const p = await call(server, signer, 'POST', '/team/grants', { subject, terms, ...(ttlMin && { ttlMin }) });
-  const why = termsProblem(subject, terms, p?.record ?? {}, now());
+  const asked = normalizedTerms(subject, terms);
+  const p = await call(server, signer, 'POST', '/team/grants', { subject, terms: asked, ...(ttlMin && { ttlMin }) });
+  const why = termsProblem(subject, asked, p?.record ?? {}, now());
   if (why) throw new Error(`${why}: not voting on proposal ${p?.id}`);
   const v = signTeamGrantVote(signer.key, signer.id, subject, p.id, p.record, p.ref, 'approve', now());
   return call(server, signer, 'POST', `${grantPath(p.id)}/vote`, { approver: signer.id, decision: 'approve', sig: v.sig });
 }
-/** Revokes a stored grant or ends a session alone: a signed deny bound to its payload hash and this moment. */
-export async function remoteGrantRevoke(server, signer, id, { show = () => {}, now = Date.now } = {}) {
+/** Withdraws a pending proposal alone: a signed deny that ends it (any one approver, whatever LEEWAY_QUORUM_DENY_VETO says). */
+export async function remoteGrantWithdraw(server, signer, id, { show = () => {}, now = Date.now } = {}) {
+  if (!TEAM_GRANT_ID_RE.test(String(id))) throw new Error(`not a grant or session id: ${id}`);
   const info = await remoteGrantInfo(server, signer, id);
-  if (!info?.stored) throw new Error(`${id} is not a stored grant or session on ${server}`);
+  const p = info?.proposal;
+  if (!p) throw new Error(`${id} has no proposal on ${server}`);
+  if (p.status !== 'pending') throw new Error(`proposal ${id} is already ${p.status}`);
+  await show(p);
+  const v = signTeamGrantVote(signer.key, signer.id, p.subject, String(id), p.record, p.ref, 'deny', now());
+  return call(server, signer, 'POST', `${grantPath(id)}/withdraw`, { approver: signer.id, sig: v.sig });
+}
+/**
+ * Revokes a stored grant or ends a session alone: a signed deny bound to its payload hash and this moment. The server's
+ * answer counts only with a receipt signed by the team key pinned for this server (`team join --server`, or `serverKey`):
+ * the result is the server's view plus {confirmed: true, entry, fingerprint}, or {confirmed: false, why}. Never trust
+ * `status` alone: an unconfirmed answer may come from something that is not your team server.
+ */
+export async function remoteGrantRevoke(server, signer, id, { show = () => {}, now = Date.now, serverKey = null } = {}) {
+  const key = String(id).toUpperCase();
+  if (!TEAM_GRANT_ID_RE.test(key)) throw new Error(`not a grant or session id: ${id}`);
+  const info = await remoteGrantInfo(server, signer, key);
+  if (!info?.stored) throw new Error(`${key} is not a stored grant or session on ${server}`);
   await show(info);
-  const r = signTeamGrantRevocation(signer.key, signer.id, info.subject, String(id).toUpperCase(), info.stored.record, info.stored.ref, now());
-  return call(server, signer, 'POST', `${grantPath(id)}/revoke`, r);
+  const subject = key.startsWith('S') ? 'session' : 'grant';
+  const r = signTeamGrantRevocation(signer.key, signer.id, subject, key, info.stored.record, info.stored.ref, now());
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const { receipt, ...view } = await call(server, signer, 'POST', `${grantPath(key)}/revoke`, r, { nonce });
+  return { ...view, ...verifyRevokeReceipt(receipt, { pin: serverKey ?? pinnedServerKey(server), host: new URL(trimSlash(server)).host, subject, id: key, approver: signer.id, sig: r.sig, nonce }) };
+}
+/**
+ * What the CLI prints after `grant revoke <id> --server`: {ok: true, text} only for a confirmed revocation (a receipt
+ * signed by the pinned team key), else {ok: false, text}: a warning that never says the grant was revoked.
+ */
+export function revokeReport(g, id, server) {
+  const key = String(id).toUpperCase();
+  if (g?.confirmed) return { ok: true, text: `${key} ${key.startsWith('S') ? 'ended' : 'revoked'}: $${g.spentUsd} of $${g.maxUsdTotal} was used (receipt verified: ledger entry #${g.entry.seq}, team key ${g.fingerprint})` };
+  return { ok: false, text: `WARNING: ${key}: revocation UNCONFIRMED. ${server} answered, but its answer could not be verified: ${g?.why ?? 'no receipt'}.\nTreat ${key} as still active until the server's owner or the team log confirms it (\`leeway-mcp grants\` on the server, \`leeway-mcp team log\`).` };
 }
