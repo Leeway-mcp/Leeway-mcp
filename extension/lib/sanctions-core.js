@@ -128,16 +128,17 @@ export function screenCallsDetail(calls = [], { extra = [], erc20 = () => false,
 
 /**
  * Whether the simulation confirmed every deferred revoke of a screenCallsDetail result: `revoked` (the simulation's
- * allowances_revoked, [{token, spender, via?}]) must take each listed spender's allowance on the call's token to zero,
+ * allowances_revoked, [{token, spender, via?, permit2?}]) must take each listed spender's allowance on the call's token to
+ * zero (a Permit2 event counts only when the contract the call went to emitted it),
  * and the simulation must have run with traced logs and not reverted. True: the calls may proceed.
  */
 export function revokesConfirmed(detail, sim) {
   if (!detail || !detail.deferrable || !detail.deferred.length) return false;
   if (!sim || sim.status !== 'success' || !sim.traced || !Array.isArray(sim.allowances_revoked)) return false;
-  const revoked = sim.allowances_revoked.map((r) => ({ token: lc(r.token), spender: lc(r.spender), via: r.via ?? null }));
+  const revoked = sim.allowances_revoked.map((r) => ({ token: lc(r.token), spender: lc(r.spender), via: r.via ?? null, permit2: r.permit2 == null ? null : lc(r.permit2) }));
   return detail.deferred.every(({ shape, hits }) => hits.every((spender) => {
     const tokens = shape.kind === 'lockdown' ? shape.pairs.filter((p) => p.spender === spender).map((p) => p.token) : [shape.token];
-    return tokens.length > 0 && tokens.every((token) => revoked.some((r) => r.spender === spender && r.token === token && (shape.permit2 ? r.via === 'permit2' : r.via == null)));
+    return tokens.length > 0 && tokens.every((token) => revoked.some((r) => r.spender === spender && r.token === token && (shape.permit2 ? r.via === 'permit2' && (r.permit2 == null || r.permit2 === shape.permit2) : r.via == null)));
   }));
 }
 
