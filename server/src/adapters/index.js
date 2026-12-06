@@ -173,7 +173,7 @@ export function refused(tool, reason, data = null) {
 }
 
 /** Idempotency states under which the first call may have run: an answer the adapter never reads as "nothing was sent". */
-export const UNKNOWN_STATES = new Set(['in_flight', 'conflict', 'store_unreadable', 'store_full']);
+export const UNKNOWN_STATES = new Set(['in_flight', 'unknown', 'conflict', 'store_unreadable', 'store_full']);
 /** An idempotency refusal as the adapter reports it: failed, outcome unknown, check first. */
 export function unknownIdempotency(tool, reason, data = null) {
   const state = data?.idempotency?.state ?? 'unknown';

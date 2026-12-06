@@ -190,7 +190,7 @@ def parse_result(result: Any) -> dict[str, Any]:
     return data if isinstance(data, dict) else {"value": data}
 
 
-UNKNOWN_STATES = ("in_flight", "conflict", "store_unreadable", "store_full")
+UNKNOWN_STATES = ("in_flight", "unknown", "conflict", "store_unreadable", "store_full")
 
 
 def unknown(tool: str, reason: str) -> dict[str, Any]:

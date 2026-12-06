@@ -3,11 +3,13 @@
 // parked with the same approval id, the approved retry once, a process that died between sending and recording
 // (the key stays "running": refused, never run again), key validation, expiry and scopes. Red team T regressions: a
 // damaged store fails closed, atomic writes with .bak, compact outcomes, running records never expire, no purge on a
-// clock jump, the short approval id, an outcome committed before a later failure, caps, the lock. Offline.
+// clock jump, the short approval id, an outcome committed before a later failure, caps, the lock; the retest (N1-N5):
+// no live record moved away, firewall results kept whole, nothing un-expired evicted, the lock heartbeat, a failed
+// commit keeps the key refused. Offline.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -86,7 +88,7 @@ const A1 = 'ABCDEF0123456789';
   // the process died between sending and recording: the key is still "running"
   I.markRunningForTest({ key: 'u-3', scope, tool: 't', params });
   const crashed = await I.withIdempotency({ key: 'u-3', scope, tool: 't', params }, fn({ status: 'sent' }));
-  check('a key left running by a crash is refused as outcome unknown; nothing runs again', crashed.status === 'blocked' && crashed.idempotency.state === 'in_flight' && /outcome unknown/.test(crashed.reason) && runs === 9, crashed.reason);
+  check('a key left running by a crash (its process gone) is refused as outcome unknown (state "unknown"); nothing runs again', crashed.status === 'blocked' && crashed.idempotency.state === 'unknown' && /outcome unknown/i.test(crashed.reason) && /process is gone/.test(crashed.reason) && runs === 9, crashed.reason);
   check('a running key with other arguments is a conflict, not a run', (await I.withIdempotency({ key: 'u-3', scope, tool: 't', params: { ...params, value: '9' } }, fn({ status: 'sent' }))).idempotency.state === 'conflict' && runs === 9);
 
   // concurrency in one process: the second identical call sees the first running
@@ -171,7 +173,7 @@ const A1 = 'ABCDEF0123456789';
   fs.writeFileSync(I.metaFileForTest(), JSON.stringify({ ...meta, op: 10 * I.KEY_TTL_MS, lastAt: T - 1000, inserts: 0 }));
   I.maintainForTest(scope, T);
   check('maintenance: a finished record older than 24 h (by the wall clock and the operation clock) is purged', !fs.existsSync(f4));
-  check('maintenance: a running record is never purged, however old', fs.existsSync(f3) && (await I.withIdempotency({ key: 'rt-3', scope, tool: 't', params }, fn({ status: 'sent' }))).idempotency?.state === 'in_flight' && runs === 2);
+  check('maintenance: a running record is never purged, however old (refused as unknown, never re-run)', fs.existsSync(f3) && (await I.withIdempotency({ key: 'rt-3', scope, tool: 't', params }, fn({ status: 'sent' }))).idempotency?.state === 'unknown' && runs === 2);
   check('maintenance: a finished record with a transaction hash stays 7 days', fs.existsSync(f5));
   // a clock jump: 30 days forward on the wall clock, but the operation clock advanced by at most an hour
   fs.writeFileSync(I.metaFileForTest(), JSON.stringify({ op: 0, lastAt: T, inserts: 0 }));
@@ -220,30 +222,154 @@ const A1 = 'ABCDEF0123456789';
   const replayedErr = await I.withIdempotency({ ...fwOpts, key: 'fw-3' }, legacy);
   check('an executor that throws after forwarding without a commit still never forwards twice: the error is kept under the key and replayed as unknown', /EISDIR/.test(eL?.message) && replayedErr.error?.code === -32050 && replayedErr.idem.state === 'replayed' && legacyForwards === 1, JSON.stringify(replayedErr).slice(0, 160));
 
-  // the lock: taken over from a dead holder, never from a live one on a fresh lock
+  // red team T N1: a write never moves the live record away; a key with a .tmp / .bak but no live file fails closed
+  {
+    const k = 'n1-a';
+    await I.withIdempotency({ key: k, scope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0x' + '1'.repeat(64) }));
+    const fa = I.recordFileForTest(scope, k);
+    const before = fs.statSync(fa, { bigint: true }).ino;
+    const rA = await I.withIdempotency({ key: 'n1-b', scope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0x' + '2'.repeat(64) }));
+    const fb = I.recordFileForTest(scope, 'n1-b');
+    const liveIno = fs.statSync(fb, { bigint: true }).ino, bakIno = fs.statSync(`${fb}.bak`, { bigint: true }).ino;
+    I.markRunningForTest({ key: k, scope, tool: 't', params: { other: 1 } }); // a second write of an existing record
+    const bakA = fs.statSync(`${fa}.bak`, { bigint: true }).ino;
+    check('N1: the .bak is a COPY of the live record (the live file is never renamed away), the live file is replaced by one rename', rA.tx_hash && bakA !== before && liveIno !== bakIno && JSON.parse(fs.readFileSync(`${fa}.bak`, 'utf8')).state === 'done' && !fs.existsSync(`${fa}.tmp`), `${before} ${bakA}`);
+    // the crash the red team staged: the live file gone, its .bak and a .tmp left behind
+    I.markRunningForTest({ key: 'n1-c', scope, tool: 't', params });
+    const fc = I.recordFileForTest(scope, 'n1-c');
+    fs.renameSync(fc, `${fc}.bak`); fs.writeFileSync(`${fc}.tmp`, '{}');
+    const r0 = runs;
+    const rc = await I.withIdempotency({ key: 'n1-c', scope, tool: 't', params }, fn({ status: 'sent' }));
+    check('N1: a key with a .bak and a .tmp but no live record is store_unreadable (fail closed), never a new key', rc.status === 'blocked' && rc.idempotency.state === 'store_unreadable' && /interrupted write/.test(rc.reason) && runs === r0, rc.reason);
+    fs.rmSync(`${fc}.bak`);
+    const rc2 = await I.withIdempotency({ key: 'n1-c', scope, tool: 't', params }, fn({ status: 'sent' }));
+    check('N1: a .tmp alone (a first write cut short) refuses the key too', rc2.idempotency?.state === 'store_unreadable' && runs === r0);
+    check('N1: doctor names the leftover of an interrupted write', I.idempotencyHealth().corrupt.includes(`${fc}.tmp`) && I.idempotencyLookup(scope, 'n1-c')?.state === 'store_unreadable');
+    fs.rmSync(`${fc}.tmp`);
+    check('N1: once the owner moved the leftovers away, the key is new again', (await I.withIdempotency({ key: 'n1-c', scope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0xc' }))).tx_hash === '0xc' && runs === r0 + 1);
+  }
+
+  // red team T N3: firewall results are kept whole (a signed transaction, a call bundle id), bounded
+  {
+    const signed = '0x02' + 'f'.repeat(400);
+    const c1 = I.compactOutcome({ jsonrpc: '2.0', id: 1, result: signed });
+    const c2 = I.compactOutcome({ jsonrpc: '2.0', id: 1, result: { id: '0xbatchid', capabilities: { x: 1 } } });
+    const c3 = I.compactOutcome({ jsonrpc: '2.0', id: 1, result: '0x' + 'e'.repeat(I.RESULT_MAX_CHARS) });
+    check('N3: an eth_signTransaction result is kept whole (never cut at 200 characters)', c1.result === signed);
+    check('N3: a wallet_sendCalls object result keeps its bundle id', c2.result?.id === '0xbatchid' && c2.result.capabilities?.x === 1);
+    check('N3: a result above the bound is not kept: result_omitted with its digest, no result', !('result' in c3) && c3.result_omitted === true && /^[0-9a-f]{64}$/.test(c3.result_sha256));
+    const fwScope3 = I.firewallScope(null, 'n3');
+    const ttl = (k) => { const rec = I.idempotencyRecord(fwScope3, k); return { rec, gone: I.expired({ ...rec, finishedAt: new Date(Date.now() - 2 * I.KEY_TTL_MS).toISOString(), op: 0 }, Date.now(), 10 * I.KEY_TTL_MS) }; };
+    await I.withIdempotency({ key: 'n3-sign', scope: fwScope3, tool: 'eth_signTransaction', params }, async () => ({ jsonrpc: '2.0', id: 1, result: signed }));
+    check('N3: a kept firewall answer (a signed transaction) gets the 7-day window, not 24 hours', ttl('n3-sign').gone === false && ttl('n3-sign').rec.outcome.result === signed);
+  }
+
+  // red team T N5: a commit that throws after the forward leaves the key running (refused), the caller still answers
+  {
+    const k = 'n5-1';
+    let commitErr = null, r0 = runs;
+    const res = await I.withIdempotency({ key: k, scope, tool: 't', params, releaseOn: () => true }, async (ctx) => {
+      runs++;
+      const f = I.recordFileForTest(scope, k);
+      const saved = fs.readFileSync(f, 'utf8');
+      fs.rmSync(f); fs.mkdirSync(f); // the store cannot take the record now
+      try { ctx.commit({ status: 'sent', tx_hash: '0x55' }); } catch (e) { commitErr = e; } finally { fs.rmSync(f, { recursive: true, force: true }); fs.writeFileSync(f, saved); }
+      return { status: 'sent', tx_hash: '0x55' };
+    });
+    const rec = I.idempotencyRecord(scope, k);
+    const again = await I.withIdempotency({ key: k, scope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0xdup' }));
+    check('N5: a failed commit is reported to the executor, which still returns its answer to the caller', commitErr && res.tx_hash === '0x55' && runs === r0 + 1);
+    check('N5: the key stays running (never completed later, never released) and is refused: nothing runs again', rec?.state === 'running' && again.status === 'blocked' && again.idempotency.state === 'in_flight' && runs === r0 + 1, JSON.stringify(rec).slice(0, 120));
+    check('N5: idempotency_commit_failed is in the ledger', ledger().some((e) => e.kind === 'idempotency_commit_failed' && e.target === k));
+    // an executor that throws after a failed commit, with a releaseOn that would vouch: still not released
+    const k2 = 'n5-2';
+    let thrown = null;
+    try {
+      await I.withIdempotency({ key: k2, scope, tool: 't', params, releaseOn: () => true }, async (ctx) => {
+        const f = I.recordFileForTest(scope, k2); const saved = fs.readFileSync(f, 'utf8');
+        fs.rmSync(f); fs.mkdirSync(f);
+        try { ctx.commit({ status: 'sent', tx_hash: '0x56' }); } catch { /* reported */ } finally { fs.rmSync(f, { recursive: true, force: true }); fs.writeFileSync(f, saved); }
+        throw new Error('settle failed');
+      });
+    } catch (e) { thrown = e; }
+    check('N5: a throw after a failed commit never releases the key, whatever releaseOn says', /settle failed/.test(thrown?.message) && I.idempotencyRecord(scope, k2)?.state === 'running');
+  }
+
+  // red team T N4: running records: in flight while their process lives and within RUN_MAX_HOLD_MS, else unknown
+  {
+    const f = I.recordFileForTest(scope, 'n4-old');
+    const old = new Date(Date.now() - I.RUN_MAX_HOLD_MS - 60_000).toISOString();
+    fs.writeFileSync(f, JSON.stringify({ v: 1, key: 'n4-old', scope, tool: 't', hash: (await import('../src/approvals.js')).hashParams({ tool: 't', params }), state: 'running', startedAt: old, attemptAt: old, pid: process.pid }));
+    const r0 = runs;
+    const r = await I.withIdempotency({ key: 'n4-old', scope, tool: 't', params }, fn({ status: 'sent' }));
+    check('N4: a running record older than RUN_MAX_HOLD_MS (its process alive) is refused as unknown, never re-run', r.idempotency?.state === 'unknown' && runs === r0, r.reason);
+  }
+
+  // red team T N4: the lock. Heartbeat; takeover only when the heartbeat is stale AND (the holder is gone OR the lock is
+  // older than LOCK_MAX_HOLD_MS); the max hold is well below the waiters' timeout
+  check('N4: the lock\'s max hold is well below a waiter\'s timeout', I.LOCK_MAX_HOLD_MS * 2 <= I.LOCK_WAIT_MS);
   const lock = path.join(I.idempotencyDir, '.lock');
-  fs.writeFileSync(lock, JSON.stringify({ pid: 999999, at: Date.now() }));
+  fs.writeFileSync(lock, JSON.stringify({ pid: 999999, nonce: 'x', at: Date.now() - 60_000, hb: Date.now() - 60_000 }));
   const t0 = Date.now();
   await I.withIdempotency({ key: 'rt-7', scope, tool: 't', params }, fn({ status: 'sent' }));
-  check('a lock held by a dead process is taken over at once', Date.now() - t0 < 2000 && !fs.existsSync(lock));
-  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now() }));
+  check('N4: a lock of a dead process with a stale heartbeat is taken over at once', Date.now() - t0 < 2000 && !fs.existsSync(lock), `${Date.now() - t0} ms`);
+  fs.writeFileSync(lock, JSON.stringify({ pid: 999999, nonce: 'x', at: Date.now(), hb: Date.now() }));
+  const t0b = Date.now();
+  await I.withIdempotency({ key: 'rt-7b', scope, tool: 't', params }, fn({ status: 'sent' }));
+  check('N4: a dead holder with a fresh heartbeat is waited for until the heartbeat is stale, then taken over', Date.now() - t0b >= 2500 && Date.now() - t0b < 10_000 && !fs.existsSync(lock), `${Date.now() - t0b} ms`);
+  // a live pid (pid reuse after a crash, or a hung holder) that stopped beating: taken over after the max hold, long
+  // before the waiter's own timeout (the red team's waiter threw after 24 s)
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.ppid, nonce: 'x', at: Date.now(), hb: Date.now() }));
   const t1 = Date.now();
   let lockErr = null;
-  try { await I.withIdempotency({ key: 'rt-8', scope, tool: 't', params }, fn({ status: 'sent' })); } catch (e) { lockErr = e; }
-  check('a fresh lock held by a live process is not taken over (the waiter gives up after its wait, nothing runs)', /store is locked/.test(lockErr?.message) && Date.now() - t1 >= 10_000 && I.idempotencyRecord(scope, 'rt-8') === null, `${Date.now() - t1} ms`);
+  try { await I.withIdempotency({ key: 'rt-8', scope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0x88' })); } catch (e) { lockErr = e; }
+  const w1 = Date.now() - t1;
+  check('N4: a live pid whose heartbeat is stale is not taken over before the max hold, and is taken over after it (inside the waiter\'s timeout)', !lockErr && w1 >= I.LOCK_MAX_HOLD_MS - 500 && w1 < I.LOCK_WAIT_MS && I.idempotencyRecord(scope, 'rt-8')?.outcome?.tx_hash === '0x88', `${w1} ms ${lockErr?.message ?? ''}`);
+  // a live holder that keeps beating is never taken over, however old its lock (a child process holds it for 2 s)
+  const holder = spawn(process.execPath, ['-e', `const fs=require('fs');const f=${JSON.stringify(lock)};const at=Date.now()-60000;const w=()=>fs.writeFileSync(f,JSON.stringify({pid:process.pid,nonce:'child',at,hb:Date.now()}));w();const t=setInterval(w,200);setTimeout(()=>{clearInterval(t);process.exit(0)},2000);`], { stdio: 'ignore' });
+  for (let i = 0; i < 200 && !fs.existsSync(lock); i++) await new Promise((r) => setTimeout(r, 10));
+  const t2 = Date.now();
+  let lockErr2 = null;
+  try { await I.withIdempotency({ key: 'rt-9', scope, tool: 't', params }, fn({ status: 'sent' })); } catch (e) { lockErr2 = e; }
+  const w2 = Date.now() - t2;
+  await new Promise((r) => (holder.exitCode != null ? r() : holder.on('exit', r)));
+  check('N4: a holder with a fresh heartbeat is never taken over, even with a lock older than the max hold (the waiter got it after the holder stopped)', !lockErr2 && w2 >= 1800, `${w2} ms ${lockErr2?.message ?? ''}`);
   fs.rmSync(lock, { force: true });
 
-  // caps: 1 000 records per scope, the oldest finished evicted, running ones never
+  // red team T N2: nothing un-expired is evicted for room. A scope at its quota gets store_full; other scopes are untouched
   const capScope = I.toolScope('cap');
+  const victim = await I.withIdempotency({ key: 'cap-victim', scope: capScope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0x' + 'a'.repeat(64) }));
   I.markRunningForTest({ key: 'cap-running', scope: capScope, tool: 't', params });
   const tCap = Date.now();
-  for (let i = 0; i < I.MAX_PER_SCOPE + 20; i++) await I.withIdempotency({ key: `cap-${i}`, scope: capScope, tool: 't', params: { i } }, fn({ status: 'blocked', reason: 'cheap refusal' }));
-  const names = fs.readdirSync(I.idempotencyDir).filter((n) => /\.json$/.test(n));
+  const capR0 = runs;
+  let refusedFull = 0;
+  for (let i = 0; i < I.MAX_PER_SCOPE + 5; i++) { const r = await I.withIdempotency({ key: `cap-${i}`, scope: capScope, tool: 't', params: { i } }, fn({ status: 'blocked', reason: 'cheap refusal' })); if (r.idempotency?.state === 'store_full') refusedFull++; }
   const capPrefix = path.basename(I.recordFileForTest(capScope, 'x')).slice(0, 17);
-  const inCap = names.filter((n) => n.startsWith(capPrefix)).length;
-  check(`per-scope cap: ${I.MAX_PER_SCOPE + 21} inserts leave at most ${I.MAX_PER_SCOPE} records for the scope, the oldest finished evicted`, inCap <= I.MAX_PER_SCOPE && !fs.existsSync(I.recordFileForTest(capScope, 'cap-0')) && fs.existsSync(I.recordFileForTest(capScope, `cap-${I.MAX_PER_SCOPE + 19}`)), `${inCap} records, ${Date.now() - tCap} ms`);
-  check('the running record survived the eviction', fs.existsSync(I.recordFileForTest(capScope, 'cap-running')) && (await I.withIdempotency({ key: 'cap-running', scope: capScope, tool: 't', params }, fn({ status: 'sent' }))).idempotency?.state === 'in_flight');
-  check('other scopes were not evicted', fs.existsSync(f2) && fs.existsSync(f5));
+  const inCap = fs.readdirSync(I.idempotencyDir).filter((n) => /\.json$/.test(n) && n.startsWith(capPrefix)).length;
+  const victimAgain = await I.withIdempotency({ key: 'cap-victim', scope: capScope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0xdup' }));
+  check(`N2: ${I.MAX_PER_SCOPE + 5} cheap keyed calls in one scope never evict its live "sent" record: the retry replays it`, victim.tx_hash && victimAgain.idempotency?.state === 'replayed' && victimAgain.tx_hash === victim.tx_hash, `${inCap} records, ${Date.now() - tCap} ms`);
+  check('N2: the scope holds its quota and the keys past it are refused with store_full (nothing ran for them)', inCap === I.MAX_PER_SCOPE && refusedFull === 7 && runs === capR0 + I.MAX_PER_SCOPE - 2 && fs.existsSync(I.recordFileForTest(capScope, 'cap-0')), `${inCap} records, ${refusedFull} refused`);
+  check('N2: the running record is kept and still refused as unknown', (await I.withIdempotency({ key: 'cap-running', scope: capScope, tool: 't', params }, fn({ status: 'sent' }))).idempotency?.state === 'unknown');
+  const full = I.idempotencyHealth();
+  check('N2: store_full is in the ledger and doctor warns (a scope at its quota, the last refusal)', ledger().some((e) => e.kind === 'idempotency_refused' && e.by === 'store_full') && full.fullScopes >= 1 && /quota/.test(full.lastFull?.reason ?? ''), JSON.stringify(full.lastFull));
+  check('N2: other scopes were not touched', fs.existsSync(f2) && fs.existsSync(f5) && (await I.withIdempotency({ key: 'n2-other', scope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0xo' }))).tx_hash === '0xo');
+  // the global cap: other scopes filling the store never evict agent A's record; a scope over its share is refused, a
+  // scope under it still gets keys
+  const aScope = I.toolScope('agent-a');
+  const aSent = await I.withIdempotency({ key: 'a-victim', scope: aScope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0x' + 'c'.repeat(64) }));
+  const fillers = [];
+  const now = new Date().toISOString();
+  for (const s of ['b', 'c', 'd', 'e', 'f', 'g']) {
+    const sc = I.toolScope(`agent-${s}`);
+    for (let i = 0; i < 900; i++) { const ff = I.recordFileForTest(sc, `x${i}`); fs.writeFileSync(ff, JSON.stringify({ v: 1, key: `x${i}`, scope: sc, tool: 't', hash: 'h', state: 'done', startedAt: now, finishedAt: now, op: I.operationClock(), outcome: { status: 'blocked' } })); fillers.push(ff); }
+  }
+  const total = fs.readdirSync(I.idempotencyDir).filter((n) => /^[0-9a-f]{16}-[0-9a-f]{32}\.json$/.test(n)).length;
+  const aAgain = await I.withIdempotency({ key: 'a-victim', scope: aScope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0xdup' }));
+  const bNew = await I.withIdempotency({ key: 'b-new', scope: I.toolScope('agent-b'), tool: 't', params }, fn({ status: 'sent' }));
+  const aNew = await I.withIdempotency({ key: 'a-new', scope: aScope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0xa2' }));
+  check('N2: other agents filling the store never evict agent A\'s sent record (the retry replays it)', total >= I.MAX_RECORDS && aSent.tx_hash && aAgain.idempotency?.state === 'replayed' && aAgain.tx_hash === aSent.tx_hash, `${total} records`);
+  check('N2: at the global cap a scope over its share is refused (store_full), a scope under it still gets a new key', bNew.idempotency?.state === 'store_full' && /share/.test(bNew.reason) && aNew.tx_hash === '0xa2', bNew.reason);
+  for (const ff of fillers) fs.rmSync(ff, { force: true });
 }
 
 /* ---------------- 2. the MCP server (chain stub, execution on, a throwaway key) ---------------- */
@@ -295,8 +421,8 @@ try {
   // the process died between sending and recording (simulated: the record is left "running")
   I.markRunningForTest({ key: 'k3', scope: I.toolScope(null), tool: 'send_transaction', params: { chain: 'base-sepolia', to: RECIP, value: '0.001', data: '0x' } });
   const c1 = await call('send_transaction', tx('0.001', { idempotency_key: 'k3' }));
-  check('crash between send and record: the key is refused as outcome unknown, nothing is signed', c1.status === 'blocked' && c1.idempotency?.state === 'in_flight' && /outcome unknown/.test(c1.reason) && sends() === 3, c1.reason);
-  check('the refusals are in the ledger with the key', ledger().some((e) => e.kind === 'idempotency_refused' && /k3/.test(e.reason ?? '') && e.by === 'in_flight'));
+  check('crash between send and record: the key is refused as outcome unknown, nothing is signed', c1.status === 'blocked' && c1.idempotency?.state === 'unknown' && /outcome unknown/i.test(c1.reason) && sends() === 3, c1.reason);
+  check('the refusals are in the ledger with the key', ledger().some((e) => e.kind === 'idempotency_refused' && /k3/.test(e.reason ?? '') && e.by === 'unknown'));
   // a damaged record on the server side: refused, not a new key
   const f = I.recordFileForTest(I.toolScope(null), 'k1');
   fs.writeFileSync(f, fs.readFileSync(f, 'utf8').slice(0, 20));

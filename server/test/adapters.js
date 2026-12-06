@@ -381,12 +381,14 @@ const wei = (usd) => BigInt(Math.round(usd * 1e6)) * 10n ** 12n / 3000n; // ETH 
 const eth = (usd) => { const w = wei(usd); const s = (w / 10n ** 18n).toString() + '.' + (w % 10n ** 18n).toString().padStart(18, '0'); return s.replace(/\.?0+$/, ''); };
 
 const seen = [];
+let upHook = null; // runs once before the upstream answers (red team T N5: the store is broken mid-forward)
 const up = http.createServer((req, res) => {
   let b = '';
   req.on('data', (c) => { b += c; });
   req.on('end', () => {
     const j = JSON.parse(b);
     seen.push(j);
+    if (upHook && upHook(j)) upHook = null;
     const r = (() => {
       switch (j.method) {
         case 'eth_chainId': return { result: '0x14a34' };
@@ -399,6 +401,9 @@ const up = http.createServer((req, res) => {
         case 'eth_call': return { result: '0x' };
         case 'eth_sendTransaction': return { result: '0x' + 'aa'.repeat(32) };
         case 'eth_sendRawTransaction': return { result: keccak256(j.params[0]) };
+        // a signed transaction longer than 200 characters; value 0x3 asks for one above the store's bound
+        case 'eth_signTransaction': return { result: j.params[0]?.value === '0x3' ? '0x02' + 'e'.repeat(300_000) : '0x02' + 'f'.repeat(400) };
+        case 'wallet_sendCalls': return { result: { id: `0xbundle${seen.length}` } };
         default: return { error: { code: -32601, message: `upstream: ${j.method} not found` } };
       }
     })();
@@ -514,6 +519,43 @@ try {
   const replayedErr = classifyToolResult('x402_pay', { isError: true, content: [{ type: 'text', text: 'Error: merchant gone (idempotency key "x": the recorded outcome, replayed; nothing was run again. Use a new key for a new attempt)' }] });
   const conflictFw = rpcErrorOutcome('w', { code: -32041, message: 'Leeway Firewall: refused (idempotency key "x" was already used for a different call)', data: { leeway: 'blocked', reason: 'different call', idempotency: { key: 'x', state: 'conflict' } } });
   check('an in-flight / conflicting / replayed-error idempotency answer is "failed, outcome unknown" for the model, never "nothing was signed or sent"', inflight.status === 'failed' && inflight.unknown && /outcome unknown/.test(inflight.reason) && inflightModel.status === 'failed' && !/Nothing was signed or sent/.test(JSON.stringify(inflightModel)) && replayedErr.status === 'failed' && replayedErr.unknown && conflictFw.status === 'failed' && conflictFw.unknown, inflight.reason);
+  // red team T N3: firewall replays return the recorded result whole (a signed transaction, a call bundle id); a result
+  // above the store's bound is answered -32050 "outcome retained only as a hash", never a success with altered data
+  n = seen.length;
+  const signReq = (value) => [{ from: UPSTREAM_KEY_ACCOUNT.toLowerCase(), to: RECIP.toLowerCase(), value }];
+  const sg1 = await firewallRpc('eth_signTransaction', signReq('0x2'), { url: fw.url, idempotencyKey: 'n3-sign-1' });
+  const sg2 = await firewallRpc('eth_signTransaction', signReq('0x2'), { url: fw.url, idempotencyKey: 'n3-sign-1' });
+  check('N3 (firewall): an eth_signTransaction replay returns the full signed transaction (never cut at 200 characters), nothing forwarded again', sg1.result?.length === 404 && sg2.result === sg1.result && sentUp('eth_signTransaction', n).length === 1, `${sg1.result?.length} / ${sg2.result?.length ?? JSON.stringify(sg2.error)}`);
+  const calls = [{ version: '2.0.0', chainId: '0x14a34', from: UPSTREAM_KEY_ACCOUNT.toLowerCase(), atomicRequired: true, calls: [{ to: RECIP.toLowerCase(), value: '0x2' }] }];
+  const bc1 = await firewallRpc('wallet_sendCalls', calls, { url: fw.url, idempotencyKey: 'n3-calls-1' });
+  const bc2 = await firewallRpc('wallet_sendCalls', calls, { url: fw.url, idempotencyKey: 'n3-calls-1' });
+  check('N3 (firewall): a wallet_sendCalls replay returns the call bundle id (never null), nothing forwarded again', typeof bc1.result?.id === 'string' && bc2.result?.id === bc1.result.id && sentUp('wallet_sendCalls', n).length === 1, JSON.stringify([bc1, bc2]).slice(0, 200));
+  const big1 = await firewallRpc('eth_signTransaction', signReq('0x3'), { url: fw.url, idempotencyKey: 'n3-sign-big' });
+  const big2 = await firewallRpc('eth_signTransaction', signReq('0x3'), { url: fw.url, idempotencyKey: 'n3-sign-big' });
+  check('N3 (firewall): a result above the bound reaches the first caller whole; its replay is -32050 "outcome retained only as a hash", never a success', big1.result?.length === 300_004 && big2.error?.code === -32050 && /retained only as a hash/.test(big2.error.message) && big2.result === undefined && sentUp('eth_signTransaction', n).length === 2, JSON.stringify(big2.error ?? big2.result?.length).slice(0, 200));
+  // red team T N5: the store breaks between the forward and the commit: the client still gets the answer, the ledger
+  // entry is written, idempotency_commit_failed is recorded, and the key stays refused (never forwarded again)
+  n = seen.length;
+  const idemDir = path.join(STATE, 'idempotency');
+  const ledgerNow = () => fs.readFileSync(ENV.LEEWAY_LEDGER_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const sendsBefore = ledgerNow().filter((e) => /firewall eth_sendTransaction/.test(e.memo ?? '')).length;
+  let swapped = null;
+  upHook = (j) => {
+    if (j.method !== 'eth_sendTransaction') return false;
+    for (const name of fs.readdirSync(idemDir)) {
+      if (!/^[0-9a-f]{16}-[0-9a-f]{32}\.json$/.test(name)) continue;
+      const f = path.join(idemDir, name);
+      try { const text = fs.readFileSync(f, 'utf8'); const r = JSON.parse(text); if (r.key === 'n5-commit' && r.state === 'running') { swapped = { f, text }; fs.rmSync(f); fs.mkdirSync(f); } } catch { /* another record */ }
+    }
+    return true;
+  };
+  const n5tx = [{ from: UPSTREAM_KEY_ACCOUNT.toLowerCase(), to: RECIP.toLowerCase(), value: '0x5' }];
+  const cf1 = await firewallRpc('eth_sendTransaction', n5tx, { url: fw.url, idempotencyKey: 'n5-commit' });
+  if (swapped) { fs.rmSync(swapped.f, { recursive: true, force: true }); fs.writeFileSync(swapped.f, swapped.text); }
+  const cf2 = await firewallRpc('eth_sendTransaction', n5tx, { url: fw.url, idempotencyKey: 'n5-commit' });
+  const led = ledgerNow();
+  check('N5 (firewall): a commit that fails after the forward still answers the client and writes the ledger entry (settle runs)', swapped && typeof cf1.result === 'string' && led.filter((e) => /firewall eth_sendTransaction/.test(e.memo ?? '')).length === sendsBefore + 1, JSON.stringify(cf1).slice(0, 160));
+  check('N5 (firewall): idempotency_commit_failed is in the ledger and the key stays refused (in flight), nothing forwarded again', led.some((e) => e.kind === 'idempotency_commit_failed' && e.target === 'n5-commit') && cf2.error?.code === -32041 && cf2.error.data?.idempotency?.state === 'in_flight' && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(cf2.error).slice(0, 200));
   // firewallSend({ account }): a fresh guard asks the firewall what it recorded under the key before signing anything
   n = seen.length;
   const rawArgs = { to: RECIP, value: eth(2.2) };

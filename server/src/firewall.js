@@ -319,8 +319,13 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       refuse: (reason, idem) => { log(`${client ?? 'local'} ${method} ${from}: idempotency refused (${idem.state})`); return rpcErr(req.id, PROXY_CODES.BLOCKED, `Leeway Firewall: refused (${reason})`, { leeway: 'blocked', reason, idempotency: idem }); },
       replay: (outcome, idem) => {
         log(`${client ?? 'local'} ${method} ${from}: replayed the recorded answer (idempotency key), nothing forwarded`);
-        // the compact record as a JSON-RPC answer with this request's id; marked for the X-Leeway-Idempotency header
-        const resp = outcome?.error ? rpcErr(req.id, outcome.error.code, outcome.error.message, { ...(outcome.error.data ?? {}), idempotency: idem }) : { jsonrpc: '2.0', id: req.id, result: outcome?.result ?? null };
+        // the compact record as a JSON-RPC answer with this request's id; marked for the X-Leeway-Idempotency header.
+        // The result comes back exactly as the first answer had it (a hash, a signed transaction, a bundle id); a result
+        // too large to keep, or a record without one, is answered -32050, never a success with other data (red team T N3)
+        const kept = outcome && typeof outcome === 'object' && Object.hasOwn(outcome, 'result') && !outcome.result_omitted;
+        const resp = outcome?.error ? rpcErr(req.id, outcome.error.code, outcome.error.message, { ...(outcome.error.data ?? {}), idempotency: idem })
+          : kept ? { jsonrpc: '2.0', id: req.id, result: outcome.result }
+            : rpcErr(req.id, PROXY_CODES.UPSTREAM, `Leeway Firewall: the first request under this idempotency key was forwarded and answered, but its result was too large to keep: outcome retained only as a hash (result_sha256 ${String(outcome?.result_sha256 ?? '').slice(0, 64)}); nothing was forwarded again. Check the chain or the ledger, then use a new key`, { leeway: 'idempotency', reason: 'outcome retained only as a hash', ...(outcome?.result_sha256 && { result_sha256: outcome.result_sha256 }), idempotency: idem });
         return Object.defineProperty(resp, 'leewayReplayed', { value: idem, enumerable: false });
       },
     }, (idem) => guardTxOnce({ req, fwd, method, from, calls, params, approvalId, client, agent, fee, cx, idem }));
@@ -344,16 +349,23 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
     if (!r.ok) { log(`${client ?? 'local'} ${method} ${from} → ${main.to}: ${r.out.status === 'pending_approval' ? `parked ${r.out.approval_id}` : `refused (${r.out.reason})`}`); return toError(req.id, r.out); }
     const { sim, policy, g } = r;
     const f = await forward(fwd);
-    // the upstream answered: the outcome is recorded under the key now, before the ledger write (red team T #2)
-    idem?.commit(f.resp);
+    // the upstream answered: the outcome is recorded under the key now, before the ledger write (red team T #2). A
+    // commit that fails (the store locked or unwritable) leaves the key running, so it is refused and never forwarded
+    // again (idempotency_commit_failed in the ledger); the ledger entry is written all the same (red team T N5)
     try {
-      settle(f, g, { valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(main.to), memo: `firewall ${method} ${tag(f)} on ${chain} from ${lc(from)}${who(client)}`, policy }, { sends: method !== 'eth_signTransaction' });
+      idem?.commit(f.resp);
     } catch (e) {
-      // the transaction is out and the ledger could not be written: the key keeps the answer (flagged), the client gets
-      // the hash, doctor shows the gap. Never thrown: a thrown error here would read as "nothing was forwarded"
-      const detail = String(e?.message ?? e).split('\n')[0].slice(0, 200);
-      idem?.flag('ledger_write_failed', detail);
-      log(`${client ?? 'local'} ${method} ${from} → ${main.to}: FORWARDED BUT NOT RECORDED in the ledger (${detail}); fix the ledger (leeway-mcp doctor) and reconcile ${tag(f) || 'the transaction'}`);
+      log(`${client ?? 'local'} ${method} ${from} → ${main.to}: forwarded, but the idempotency record could not be completed (${String(e?.message ?? e).split('\n')[0].slice(0, 200)}); the key stays refused (outcome unknown)`);
+    } finally {
+      try {
+        settle(f, g, { valueUsd: sim.value_out_usd || 0, counterparty: policy?.counterparty || lc(main.to), memo: `firewall ${method} ${tag(f)} on ${chain} from ${lc(from)}${who(client)}`, policy }, { sends: method !== 'eth_signTransaction' });
+      } catch (e) {
+        // the transaction is out and the ledger could not be written: the key keeps the answer (flagged), the client gets
+        // the hash, doctor shows the gap. Never thrown: a thrown error here would read as "nothing was forwarded"
+        const detail = String(e?.message ?? e).split('\n')[0].slice(0, 200);
+        idem?.flag('ledger_write_failed', detail);
+        log(`${client ?? 'local'} ${method} ${from} → ${main.to}: FORWARDED BUT NOT RECORDED in the ledger (${detail}); fix the ledger (leeway-mcp doctor) and reconcile ${tag(f) || 'the transaction'}`);
+      }
     }
     log(`${client ?? 'local'} ${method} ${from} → ${main.to} $${sim.value_out_usd || 0}: ${f.ok ? `forwarded (${g.approvedBy ?? 'policy'})` : f.answered ? 'forwarded, the upstream refused it' : 'forwarded, no answer'}`);
     return f.resp;
