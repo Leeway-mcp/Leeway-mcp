@@ -11,7 +11,8 @@ per day", is enforced by a contract on chain: Coinbase's audited
 *spender* of a permission you sign once a week. Every off-chain rule (policy, simulation, approvals,
 grants, deny lists, velocity) still runs first; the contract is the backstop under it.
 
-Status: unreleased (0.8.0), integrated on top of the 0.7.5 candidate (local branch `next/0.8`). Off by default.
+Status: opt-in, in the `leeway-mcp` package since 0.9.0 (and in 1.0.0; the 0.8 line was never released on its own). Off by default:
+`LEEWAY_ONCHAIN_LIMITS=spend-permissions` turns it on.
 Flag off means exactly the behaviour without 0.8 (same 36 tools).
 
 ## What you get, what you do not

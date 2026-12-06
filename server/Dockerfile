@@ -27,9 +27,6 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
  && npm cache clean --force
 COPY src ./src
 COPY README.md server.json ./
-# the state directory: empty, mode 700, owned by the runtime user after COPY --chown;
-# a new named volume mounted on /data inherits its owner and mode
-RUN mkdir -p /out/data && chmod 0700 /out/data
 
 # ---- runtime ----
 FROM node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
@@ -45,15 +42,19 @@ LABEL org.opencontainers.image.title="leeway-mcp" \
       org.opencontainers.image.licenses="MIT" \
       io.modelcontextprotocol.server.name="io.github.Leeway-mcp/leeway-mcp"
 
-# node only: no package managers in the runtime image, and a dedicated user and group 65532 (no shell, no home)
+# node only: no package managers in the runtime image, and a dedicated user and group 65532 (no shell, no home).
+# The state directory /data is made here, empty, mode 700, owned by 65532: not with COPY, which does not reliably
+# keep a copied directory's own mode (BuildKit can create the missing destination with 755). A new named volume mounted on /data inherits this
+# owner and mode (deploy/docker/smoke-test.sh and server/scripts/container-smoke.mjs check both).
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
  && addgroup -S -g 65532 leeway \
- && adduser -S -D -H -h /data -s /sbin/nologin -u 65532 -G leeway leeway
+ && adduser -S -D -H -h /data -s /sbin/nologin -u 65532 -G leeway leeway \
+ && mkdir -m 0700 /data \
+ && chown 65532:65532 /data
 
 WORKDIR /app
 COPY --from=build --chown=0:0 /app /app
-COPY --from=build --chown=65532:65532 /out/data /data
 
 # Every state file in the one volume. The owner key is NOT here: the server only needs the public key
 # (LEEWAY_OWNER_PUBKEY); the encrypted private key stays with the owner (docs/ISOLATION.md).

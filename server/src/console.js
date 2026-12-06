@@ -163,6 +163,23 @@ function channelChecks(env, { ok, warn, bad }) {
 }
 
 /**
+ * Whether "/" is mounted read-only, from the text of /proc/self/mountinfo: true, false, or null when the table has no
+ * entry for "/". The last entry for "/" is the one in effect (a later mount on the same point hides the earlier
+ * ones); "ro" in its mount options or in the superblock options means read-only. Exported for tests.
+ */
+export function rootMountReadOnly(mountinfo) {
+  let ro = null;
+  for (const line of String(mountinfo ?? '').split('\n')) {
+    const f = line.trim().split(' ');
+    const sep = f.indexOf('-');
+    if (sep < 6 || f[4] !== '/') continue;
+    const opts = (f[5] || '').split(','), superOpts = (f[sep + 3] || '').split(',');
+    ro = opts.includes('ro') || superOpts.includes('ro');
+  }
+  return ro;
+}
+
+/**
  * What this process can tell about its own isolation. Signals only, never a guarantee: a container
  * protects nothing if the agent can reach the Docker daemon, and doctor cannot see which user the
  * agent runs as. Used by doctor; exported for tests.
@@ -176,10 +193,18 @@ export function isolationSignals({ env = process.env, exists = fs.existsSync, re
   else {
     try { const m = read('/proc/1/cgroup').match(/docker|kubepods|containerd|libpod|lxc/); if (m) container = `${m[0]} (/proc/1/cgroup)`; } catch { /* not Linux */ }
   }
-  // EROFS is checked before permissions, so it proves a read-only root even for a non-root user
+  // The mount table first: `docker run --read-only` (compose read_only) bind-remounts "/" read-only, so the overlay
+  // superblock stays read-write and access(2) checks permissions BEFORE the read-only mount. A non-root user (the
+  // image runs as 65532) then gets EACCES, not EROFS, on "/" owned by root: only /proc/self/mountinfo tells a
+  // read-only root from one this user merely cannot write. access(2) is the fallback where there is no mount table.
   let rootFs = 'unknown';
   if (container) {
-    try { access('/', fs.constants.W_OK); rootFs = 'writable'; } catch (e) { rootFs = e.code === 'EROFS' ? 'read-only' : e.code === 'EACCES' || e.code === 'EPERM' ? 'not writable by this user' : 'unknown'; }
+    let ro = null;
+    try { ro = rootMountReadOnly(read('/proc/self/mountinfo')); } catch { /* no mount table: not Linux, or no /proc */ }
+    if (ro === true) rootFs = 'read-only';
+    else {
+      try { access('/', fs.constants.W_OK); rootFs = 'writable'; } catch (e) { rootFs = e.code === 'EROFS' ? 'read-only' : e.code === 'EACCES' || e.code === 'EPERM' ? 'not writable by this user' : 'unknown'; }
+    }
   }
   const sudoUid = /^\d+$/.test(env.SUDO_UID ?? '') ? Number(env.SUDO_UID) : null;
   const separateUser = uid != null && sudoUid != null && sudoUid !== uid ? { uid, user: env.USER || env.LOGNAME || null, from: sudoUid, fromUser: env.SUDO_USER || null } : null;
