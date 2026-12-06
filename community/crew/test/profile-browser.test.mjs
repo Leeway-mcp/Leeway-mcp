@@ -2,8 +2,11 @@
 // written by the real profiles module (lib/profiles.mjs writeFiles) and verifies their Leeway Verified statements in
 // the page with site/js/verified-core.js. Checks: a valid statement shows VERIFIED with the signed summary and
 // details; an expired one EXPIRED (never valid); a tampered one INVALID with "Claimed, NOT verified" and no summary; a
-// statement re-signed by another key INVALID (the approved key is pinned); hostile text in the file is shown as text
-// (no script runs); a file for another name, a missing profile and a bad name are refused; the pretty URL
+// statement re-signed by another key INVALID with the 1.0 verifier's wording (the approved key is pinned); a hostile
+// agent id is refused by the format check (the 1.0 agent id rule) and never rendered as a fact; hostile HTML, script
+// and bidi text in fields that stay free text and ARE rendered (display name, approval channels, policy summary lines,
+// all accepted by the verifier and the producer within their bounds) renders literally as text: no element is
+// created and no script runs; a file for another name, a missing profile and a bad name are refused; the pretty URL
 // /agent/<name> and ?name= both work; the badge loads; no page errors, no CSP violations, no request leaves the site;
 // it fits a 390 px phone.
 //
@@ -16,8 +19,8 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { normalizeCrewConfig, HERE } from '../lib/config.mjs';
 import { openStore } from '../lib/store.mjs';
-import { createProfiles } from '../lib/profiles.mjs';
-import { makeChecker, makeOwnerKey, statement, tmpRoot } from './m45-world.mjs';
+import { checkStatement, createProfiles } from '../lib/profiles.mjs';
+import { makeChecker, makeOwnerKey, payloadFor, sign, statement, tmpRoot } from './m45-world.mjs';
 
 const SITE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../site');
 const pupDir = process.argv[2] || process.env.LEEWAY_PUPPETEER_DIR;
@@ -53,9 +56,27 @@ const xd = JSON.parse(fs.readFileSync(xf, 'utf8'));
 xd.name = '<img src=x onerror="window.__xss=1"><script>window.__xss=3</script>'; // a compromised file: the page must still show text
 fs.writeFileSync(xf, JSON.stringify(xd));
 await publish('wrongslug-agent', 'Wrong Slug', statement(keyA, NOW, { agent: 'w' }));
+// hostile content the 1.0 verifier still accepts, in fields the page renders: approval channels (at most 64
+// characters each) and policy summary lines (at most 160 for the producer), signed; plus a display name with HTML,
+// script and a right-to-left override, as a compromised file would hold it (the producer's name rule refuses it)
+const HOSTILE = {
+  channels: ['<img src=x onerror="window.__xss=4">', '<script>window.__xss=5</script>'],
+  summary: ['"><svg onload="window.__xss=6"></svg>', '</li><li><iframe src="javascript:window.__xss=7"></iframe>', '<a href="javascript:window.__xss=8">click</a> &amp; &lt;b&gt;'],
+  name: '<img src=x onerror="window.__xss=9"><script>window.__xss=10</script>\u202Egnp.exe',
+};
+const hostilePayload = payloadFor(keyA, { agent: 'hostile-text', issuedAt: NOW - 3600_000, expiresAt: NOW + 7 * 86400_000, channels: HOSTILE.channels });
+hostilePayload.policy_file = { sha256: 'ab'.repeat(32), rules: HOSTILE.summary.length, mode: 'restrict-only', summary: HOSTILE.summary };
+const hostileSt = sign(hostilePayload, keyA);
+const hostileCheck = await checkStatement(JSON.stringify(hostileSt), { now: NOW });
+const xssRefused = await checkStatement(JSON.stringify(statement(keyA, NOW, { agent: '<img src=x onerror="window.__xss=2">' })), { now: NOW });
+await publish('hostile-agent', 'Hostile Agent', hostileSt);
+const hf = path.join(dir, 'hostile-agent.json');
+fs.writeFileSync(hf, JSON.stringify({ ...JSON.parse(fs.readFileSync(hf, 'utf8')), name: HOSTILE.name }));
 const wf = path.join(dir, 'wrongslug-agent.json');
 fs.writeFileSync(wf, JSON.stringify({ ...JSON.parse(fs.readFileSync(wf, 'utf8')), slug: 'someone-else' }));
 check('setup: the module wrote verified and expired badges for the valid and expired profiles', statusValid === 'verified' && statusExpired === 'expired');
+check('setup: the producer accepts the hostile channels and summary lines (within their bounds), so they reach a published page', hostileCheck.ok, hostileCheck.error);
+check('setup: the producer refuses the old hostile agent id (the 1.0 agent id rule: at most 32 letters, digits, _ . -)', !xssRefused.ok && /agent id must be 1 to 32 characters/.test(xssRefused.error), xssRefused.error);
 
 /* ---------- a static server shaped like leeway.icu (deploy/leeway-web/Caddyfile) ---------- */
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
@@ -138,14 +159,32 @@ try {
   // signed by another key than the approved one
   {
     const { view, close } = await open('/agent/rekeyed-agent');
-    check('statement signed by another key than the one the profile was approved with: INVALID (issuer check)', view.verdict === 'INVALID' && view.checks.some((c) => /^✗issuer.*not by the expected owner key/.test(c)));
+    check('statement signed by another key than the one the profile was approved with: INVALID, the issuer check names the signing key and says it is not the expected one', view.verdict === 'INVALID' && /ag-badge--invalid/.test(view.verdictCls) && view.checks.includes(`✗issuersigned by ${keyB.fingerprint}, not by the expected key`) && view.checks.some((c) => /^✓signature/.test(c)) && /Do not rely on this profile/.test(view.verdictText) && view.summary === null, JSON.stringify(view.checks));
     await close();
   }
   // hostile text
   {
-    const { view, errors, close } = await open('/agent/xss-agent');
-    check('hostile text in the file (name) and in the signed agent id is shown as text: no element injected, no script ran', view.name.startsWith('<img src=x onerror=') && view.facts.includes('<img src=x onerror="window.__xss=2">') && view.xss === undefined && view.imgs === 0 && view.csp.length === 0, JSON.stringify({ xss: view.xss, imgs: view.imgs, csp: view.csp }));
-    check('hostile text: no page errors', errors.length === 0, errors.join(' | '));
+    const { page, view, errors, close } = await open('/agent/xss-agent');
+    const cardHidden = await page.evaluate(() => document.getElementById('facts').closest('.ag-card').hidden && document.getElementById('facts').children.length === 0);
+    check('a hostile agent id (outside the 1.0 rule) fails the format check in the browser: INVALID, no fact is rendered from it', view.verdict === 'INVALID' && view.checks.some((c) => /^✗format.*agent_id/.test(c)) && cardHidden && !view.facts.includes('onerror') && view.summary === null, JSON.stringify(view.checks).slice(0, 200));
+    check('hostile name in that file is shown as text: no element injected, no script ran', view.name === '<img src=x onerror="window.__xss=1"><script>window.__xss=3</script>' && view.xss === undefined && view.imgs === 0 && view.csp.length === 0, JSON.stringify({ name: view.name, xss: view.xss, imgs: view.imgs, csp: view.csp }));
+    check('hostile agent id: no page errors', errors.length === 0, errors.join(' | '));
+    await close();
+  }
+  {
+    const { page, view, errors, close } = await open('/agent/hostile-agent');
+    const dom = await page.evaluate(() => ({
+      nameKids: document.getElementById('name').children.length,
+      rules: [...document.querySelectorAll('#facts ul li')].map((li) => ({ text: li.textContent, kids: li.children.length })),
+      injected: document.querySelectorAll('main script, main iframe, main img:not(#badgeImg), #facts svg, #name svg, #facts a, #name a').length,
+      verdictKids: document.getElementById('verdictText').children.length,
+    }));
+    check('hostile but accepted statement reaches the render path: VERIFIED, the facts card is shown', view.profile && view.verdict === 'VERIFIED' && view.factsTitle === 'What the owner signed', `${view.verdict} ${JSON.stringify(view.checks).slice(0, 200)}`);
+    check('hostile display name (HTML, script, right-to-left override) renders literally via textContent: exact text, no child element', view.name === HOSTILE.name && dom.nameKids === 0 && view.title === `${HOSTILE.name} · Guarded by Leeway`, JSON.stringify(view.name));
+    check('hostile approval channels render literally in the facts', HOSTILE.channels.every((c) => view.facts.includes(c)) && /\(the owner's own words, not reviewed by Leeway\)/.test(view.facts), view.facts.slice(0, 300));
+    check('hostile policy summary lines render one literal list item each, with no child element', dom.rules.length === HOSTILE.summary.length && dom.rules.every((r, i) => r.text === HOSTILE.summary[i] && r.kids === 0), JSON.stringify(dom.rules));
+    check('hostile text: no element was created from it (no script, iframe, img, svg or link) and no script ran', dom.injected === 0 && view.xss === undefined && view.imgs === 0, JSON.stringify({ injected: dom.injected, xss: view.xss, imgs: view.imgs }));
+    check('hostile text: no CSP violation and no page error (nothing even tried to run)', view.csp.length === 0 && errors.length === 0, `${view.csp.join(' | ')} ${errors.join(' | ')}`);
     await close();
   }
   // a file for another name, a missing profile, a bad name, the bare index
