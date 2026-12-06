@@ -71,14 +71,17 @@ const plannedCtx = (ctx, plan) => ({
   ...(typeof ctx.contractCallCheck === 'function' && { contractCallCheck: (c, t, d, o) => (lc(t) === lc(plan.to) && lc(d) === lc(plan.data) ? ctx.contractCallCheck(c, plan.inner.to, plan.inner.data, { ...o, from: plan.safe }) : ctx.contractCallCheck(c, t, d, o)) }),
   accountTargets: async (c, steps, o) => new Set([...(await ctx.accountTargets(c, steps, o)), lc(plan.safe)]),
 });
-// safe-allowance: the policy file, reserveSpend, the ledger and replay see the transfer the agent asked for (the token
-// contract and transfer method, or a native transfer), never the AllowanceModule call that carries it. The counterparty is
-// the recipient for a native transfer or a curated / known token (as simulateTx does for a direct transfer), else the token.
+// safe-allowance / safe-roles: the policy file, reserveSpend, the ledger and replay see the call the agent asked for (the
+// token contract and transfer method, a native transfer, or the inner contract call), never the module call that carries
+// it. The counterparty of a transfer is the recipient for a native transfer or a curated / known token (as simulateTx does
+// for a direct transfer), else the token; of any other inner call, the contract it targets.
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
-const plannedAction = (chain, plan) => (lc(plan.token) === ZERO_ADDRESS
-  ? { type: 'transfer', chain, contract: null, method: null, assets: ['native', CHAINS[chain]?.symbol].filter(Boolean) }
-  : { type: 'transfer', chain, contract: lc(plan.token), method: '0xa9059cbb', assets: [lc(plan.token)] });
-const plannedPayee = (chain, plan) => (lc(plan.token) === ZERO_ADDRESS || knownToken(chain, plan.token) ? lc(plan.recipient) : lc(plan.token));
+const plannedAction = (chain, plan) => (!plan.token
+  ? { type: 'contract_call', chain, contract: lc(plan.inner.to), method: lc(plan.inner.data).slice(0, 10) }
+  : lc(plan.token) === ZERO_ADDRESS
+    ? { type: 'transfer', chain, contract: null, method: null, assets: ['native', CHAINS[chain]?.symbol].filter(Boolean) }
+    : { type: 'transfer', chain, contract: lc(plan.token), method: '0xa9059cbb', assets: [lc(plan.token)] });
+const plannedPayee = (chain, plan) => (!plan.token ? lc(plan.inner.to) : lc(plan.token) === ZERO_ADDRESS || knownToken(chain, plan.token) ? lc(plan.recipient) : lc(plan.token));
 /** Who approves: the owner, or in team mode the approvers (their quorum). */
 export const approverWord = () => (linkCanApprove() ? 'the owner' : 'the approvers');
 export const howToApprove = (id) => (!linkCanApprove() ? [
@@ -350,10 +353,12 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   // the agent's own account and the contracts that manage it: refused, never parked (only plain value to itself passes)
   const refusal = await accountRefusal(ctx, chain, from, to, params.data, signer);
   if (refusal) return { status: 'blocked', reason: refusal, account_mode: accountMode, signer: signer.name };
-  // safe-allowance: the request (a transfer from the Safe) becomes the AllowanceModule call the delegate key sends. That
-  // call is what is simulated (the Safe is a measured account: its balance diff is the spend), checked and sent.
+  // safe-allowance / safe-roles: the request (a call from the Safe) becomes the module call the delegate or member key
+  // sends. That call is what is simulated (the Safe is a measured account: its balance diff is the spend), checked and sent.
   const plan = signer.plan ? await signer.plan(ctx, chain, { to, data: params.data, valueWei }) : null;
   if (plan?.refused) return { status: 'blocked', reason: plan.refused, signer: signer.name, account: from };
+  // every outcome but a send forgets the plan: the signer then refuses that calldata until it is planned (and dry-run) again
+  const bail = (out) => { if (plan && typeof signer.discard === 'function') { try { signer.discard(plan); } catch { /* best effort */ } } return out; };
   // on-chain limits: a plain USDC transfer on the permission's chain is funded by the owner's permission
   // ([approveWithSignature?, spend, transfer], simulated together) or goes to owner approval; anything else: unchanged
   const ol = plan ? null : await onchain(ctx);
@@ -367,28 +372,31 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
     ? await simulateTx(plannedCtx(measuring(ctx), plan), { chain, from: plan.from, to: plan.to, data: plan.data, valueWei: 0n, merchant: plannedPayee(chain, plan), action: plannedAction(chain, plan) })
     : await simulateTx(measuring(ctx), { chain, from, to, data, valueWei, ...(funded && { preCalls: f.calls, funding: ol.simFunding(f) }) });
   // fail closed: a transaction that could not be simulated is never signed
-  if (sim.status === 'unavailable') return { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim, ...view };
+  if (sim.status === 'unavailable') return bail({ status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim, ...view });
   // not covered on chain and the agent wallet cannot pay it yet: still ask the owner (approving never signs a call
   // that reverts: the approved retry is simulated again and blocked if it would still revert)
   const askAnyway = f?.route === 'approval' && sim.verdict === 'WILL_REVERT' && !approvalId;
   const denyMeta = { tool: 'tx', chain, ...(params.data.length >= 10 && { method: params.data.slice(0, 10), to: params.to }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
-  if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict) && !askAnyway) return { status: 'blocked', reason: verdictReason(sim, denyMeta, sim.value_out_usd), simulation: sim, ...view };
+  if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict) && !askAnyway) return bail({ status: 'blocked', reason: verdictReason(sim, denyMeta, sim.value_out_usd), simulation: sim, ...view });
   // recipient screening of the call itself (target, calldata) before the owner is asked: refused here, never parked
   const listed = screenBeforeGate([{ to, data: params.data }], sim, denyMeta, { erc20: (a) => knownToken(chain, a) });
-  if (listed) return { ...listed, ...view };
+  if (listed) return bail({ ...listed, ...view });
   // strict contract calls: calldata to a contract that is not allowlisted needs a human whatever its USD value
   // (enforced here as well, whatever the simulation context did); no spend grant covers it
   const strict = plan ? await contractCallCheck(chain, plan.inner.to, plan.inner.data, { from: plan.safe, rpc: ctx.rpc }) : await contractCallCheck(chain, to, data, { from, rpc: ctx.rpc });
   let policy = sim.policy, valueUsd = sim.value_out_usd;
   if (f?.route === 'approval') ({ policy, valueUsd } = ol.fallbackPolicy(ctx, f, { policy, valueUsd, recipient: lc(to), parties: [t.recipient], reverted: sim.status === 'reverted' }));
-  if (strict && policy.decision !== 'deny') {
+  // a module plan can ask for a human too (safe-roles: a native top-up of the agent's own member key)
+  const human = strict || plan?.needsHuman || null;
+  if (human && policy.decision !== 'deny') {
     const { grant, coveredReasons, ...rest } = policy;
-    policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== strict), strict] };
+    policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== human), human] };
   }
-  const summary = (plan ? `${params.data === '0x' ? 'native transfer' : 'transfer'} → ${plan.recipient} on ${chain}, from Safe ${plan.safe} via the AllowanceModule (${plan.allowance.remaining} of ${plan.allowance.amount} base units left)` : `${sim.method} → ${to} on ${chain}`) + (valueUsd ? `, sends $${valueUsd}` : '') + (funded ? ', from your wallet via the on-chain permission' : '');
+  const summary = (plan ? plan.summary : `${sim.method} → ${to} on ${chain}`) + (valueUsd ? `, sends $${valueUsd}` : '') + (funded ? ', from your wallet via the on-chain permission' : '');
   const outChange = (sim.asset_changes || []).find((x) => x.direction === 'out');
   const outAsset = outChange?.symbol;
-  const meta = { tool: 'tx', chain, asset: outAsset || (valueWei > 0n ? CHAINS[chain]?.symbol : undefined), ...(outChange?.amount != null && { amount: String(outChange.amount) }), ...(params.data.length >= 10 && { method: params.data.slice(0, 10), to: params.to }) };
+  // a module plan records which signer path carried the spend (and the Roles modifier and role) in the ledger entry
+  const meta = { tool: 'tx', chain, asset: outAsset || (valueWei > 0n ? CHAINS[chain]?.symbol : undefined), ...(outChange?.amount != null && { amount: String(outChange.amount) }), ...(params.data.length >= 10 && { method: params.data.slice(0, 10), to: params.to }), ...(plan?.ledger || {}) };
   // with an approval: what the node would refuse before signing (no funds for gas, a failing estimate) is checked
   // before the approval is used, so that failure leaves it usable for a retry. The approval is checked with the agent
   // binding gate() adds to the parameters. Not for a spend the on-chain permission funds: its pull comes first in the
@@ -398,33 +406,33 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const bindId = ctx.agent?.bindId ?? null;
   if (approvalId && !funded && !plan && (ol?.send ?? signer.sendCalls?.unscreened ?? signer.sendCalls) === sendCalls && policy.decision !== 'deny' && !checkApproval(approvalId, bindId ? { ...params, agent: bindId } : params, bindId)) {
     try { await preflightTransaction(chain, { to, data, valueWei }); } catch (e) {
-      return { status: 'failed', reason: broadcastReason(e), broadcast: 'not_sent', approval_used: false, note: `nothing was signed or broadcast, and approval ${approvalId} was not used: fix the cause (for example fund ${from} for gas), then call again with the same approval_id before it expires`, ...view };
+      return bail({ status: 'failed', reason: broadcastReason(e), broadcast: 'not_sent', approval_used: false, note: `nothing was signed or broadcast, and approval ${approvalId} was not used: fix the cause (for example fund ${from} for gas), then call again with the same approval_id before it expires`, ...view });
     }
   }
   // a grant from this approval would cover any call to `to`; only plain transfers name the real recipient
   const g = await gate({ kind: 'tx', params, summary, valueUsd, policy, verdict: sim.verdict, approvalId, details: { ...simDetails(sim), ...(f && { onchain: ol.note(f) }) }, grantable: params.data === '0x' && !f, meta, agent: ctx.agent, intent: f ? null : txFact({ chain, to, data: params.data, sim, strict }) });
-  if (!g.ok) return { ...g.out, simulation: sim, ...view };
+  if (!g.ok) return bail({ ...g.out, simulation: sim, ...view });
   let calls = plan ? [{ to: plan.to, data: plan.data, valueWei: 0n }] : [{ to, data, valueWei }], pulls = 0;
   if (funded) {
     // plan again right before sending: the allowance may have changed since the gate
     const again = await ol.recheck(f, from);
-    if (!again.ok) { releaseClaim(g.claim); return { status: 'blocked', reason: `on-chain allowance changed before sending: ${again.reason}`, ...view, next: 'Nothing was sent. Call again without approval_id: the spend will be routed to the owner.' }; }
+    if (!again.ok) { releaseClaim(g.claim); return bail({ status: 'blocked', reason: `on-chain allowance changed before sending: ${again.reason}`, ...view, next: 'Nothing was sent. Call again without approval_id: the spend will be routed to the owner.' }); }
     calls = [...again.plan.calls, ...calls];
     pulls = again.plan.calls.length;
   }
   const memo = (h) => `tx ${h} on ${chain}${funded ? ' (spend permission)' : ''}`;
   const funding = funded ? { funding: ol.ledgerMeta(f) } : {};
   let results;
-  try { results = await (ol?.send ?? ((c, xs) => signer.sendCalls(c, xs)))(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: valueUsd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx on ${chain}: broadcast outcome unknown (${broadcastReason(e)})`, ...funding, policy, meta }); return failed(e, { approved_by: g.approvedBy ?? 'policy', signer: signer.name, ...view }, { approvalId }); }
+  try { results = await (ol?.send ?? ((c, xs) => signer.sendCalls(c, xs)))(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: valueUsd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx on ${chain}: broadcast outcome unknown (${broadcastReason(e)})`, ...funding, policy, meta }); return bail(failed(e, { approved_by: g.approvedBy ?? 'policy', signer: signer.name, ...view }, { approvalId })); }
   let sent = results.at(-1);
   if (funded) {
     const done = settle(results, calls, pulls);
-    if (!done.ok) { releaseClaim(g.claim); return { status: 'failed', ...done.out, ...view }; }
+    if (!done.ok) { releaseClaim(g.claim); return bail({ status: 'failed', ...done.out, ...view }); }
     sent = done.last;
   }
   // every executed transaction is recorded, $0 calls included (velocity), whoever approved it
   record({ valueUsd: valueUsd || 0, counterparty: policy?.counterparty || lc(to), memo: memo(sent.hash || sent.user_op_hash), grant: g.grant, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim, ...funding, policy, meta });
-  return { status: 'sent', ...sent, from, ...(plan && { sender: plan.from, safe: plan.safe, allowance_module: plan.module }), account_mode: accountMode, signer: signer.name, asset_changes: sim.asset_changes, value_usd: valueUsd, approved_by: g.approvedBy ?? 'policy', ...view, ...(results.length > 1 && { steps: results }) };
+  return { status: 'sent', ...sent, from, ...(plan && (plan.result ?? { sender: plan.from, safe: plan.safe })), account_mode: accountMode, signer: signer.name, asset_changes: sim.asset_changes, value_usd: valueUsd, approved_by: g.approvedBy ?? 'policy', ...view, ...(results.length > 1 && { steps: results }) };
 }
 
 // The origin a proposal carries (Safe{Wallet} shows it next to the transaction): who proposed it and the policy outcome.
@@ -506,9 +514,9 @@ async function proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId })
  */
 export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps = 50, approvalId }) {
   const signer = signerFor(ctx);
-  if (signer.capabilities.proposes || signer.capabilities.transfersOnly) return { status: 'blocked', reason: `swaps are not available with LEEWAY_SIGNER=${signer.name}: ${signer.capabilities.proposes ? 'propose the swap transaction with send_transaction instead (the Safe owners sign it)' : 'the Safe AllowanceModule only moves funds as transfers'}. Nothing was signed`, signer: signer.name };
+  // a signer that cannot route swaps: a plain refusal with the way out, never an exception (safe-propose, safe-allowance, safe-roles)
+  if (!signer.capabilities.swaps) return { status: 'blocked', reason: `swaps are not available with LEEWAY_SIGNER=${signer.name}: ${signer.capabilities.proposes ? 'propose the swap transaction with send_transaction instead (the Safe owners sign it)' : signer.capabilities.transfersOnly ? 'the Safe AllowanceModule only moves funds as transfers' : 'a swap is an approve and a swap call; send each with send_transaction if the role allows them, or use LEEWAY_SIGNER=safe-propose'}. Nothing was signed`, signer: signer.name };
   assertSignerReady(signer, chain);
-  if (!signer.capabilities.swaps) throw new Error(`the ${signer.name} signer cannot send swaps`);
   assertAgentChain(ctx, chain);
   const sender = await signer.getAddress(chain);
   const params = { kind: 'swap', chain, sell: lc(sell), buy: lc(buy), amount: String(amount), slippageBps };
@@ -824,9 +832,8 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const chain = x402Chain(option.network);
   const pin = X402_USDC[chain];
   const signer = signerFor(ctx);
-  if (signer.capabilities.proposes || signer.capabilities.transfersOnly) return { status: 'blocked', reason: `x402 payments are not available with LEEWAY_SIGNER=${signer.name}: a Safe cannot sign the payment authorization (EIP-3009 / Permit2) without its owners. Nothing was signed`, signer: signer.name };
+  if (!signer.capabilities.x402) return { status: 'blocked', reason: `x402 payments are not available with LEEWAY_SIGNER=${signer.name}: a Safe cannot sign the payment authorization (EIP-3009 / Permit2) without its owners. Nothing was signed`, signer: signer.name };
   assertSignerReady(signer, chain);
-  if (!signer.capabilities.x402) throw new Error(`the ${signer.name} signer cannot sign x402 payments`);
   assertAgentChain(ctx, chain);
   // the payer: the local key (local and smart signers, as in 0.7) or the remote wallet (privy, turnkey)
   const account = await payerFor(signer, chain);

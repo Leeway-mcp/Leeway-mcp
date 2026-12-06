@@ -554,6 +554,10 @@ function cleanMeta(m) {
   if (typeof m.urlKey === 'string' && /^[0-9a-f]{16}$/.test(m.urlKey)) out.urlKey = m.urlKey;
   // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export
   if (typeof m.amount === 'string' && /^\d{1,40}(\.\d{1,36})?$/.test(m.amount)) out.amount = m.amount;
+  // a module signer path (safe-allowance, safe-roles): which signer, the module or Roles modifier, and the role key
+  if (typeof m.signer === 'string' && /^[a-z][a-z0-9-]{1,23}$/.test(m.signer)) out.signer = m.signer;
+  if (typeof m.modifier === 'string' && /^0x[0-9a-f]{40}$/.test(m.modifier)) out.modifier = m.modifier;
+  if (typeof m.role === 'string' && /^0x[0-9a-f]{64}$/.test(m.role)) out.role = m.role;
   return out;
 }
 /** Ledger key of a paid URL: the first 16 hex of SHA-256 over the URL without its fragment. Never the URL itself. */

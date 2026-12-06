@@ -22,7 +22,7 @@ const env = process.env;
 const list = (v) => (v ? v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []);
 export const keyFile = env.LEEWAY_AGENT_KEY_FILE || path.join(os.homedir(), '.leeway-mcp', 'agent-key.json');
 // Pluggable signers (signers/): LEEWAY_SIGNER picks who signs after Leeway's checks. local and smart are this module's
-// two account modes; privy, turnkey, safe-allowance and safe-propose live in signers/. A signer setting that is not valid
+// two account modes; privy, turnkey, safe-allowance, safe-propose and safe-roles live in signers/. A signer setting that is not valid
 // is a configuration error (the server refuses to start).
 export const signerSettings = signerConfig(env);
 configErrors.push(...signerSettings.errors);

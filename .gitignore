@@ -22,6 +22,8 @@ community/contest/data/
 community/quests/data/
 # bounties: private state (winner GitHub ids + wallets), events log, local payout files
 community/bounties/data/
+# Break Leeway rounds: the private input of a build (wallets before signing); the signed manifests in rounds/ are committed
+community/bounty/data/
 # holders chat: Telegram ids, wallets, invite links: private, never commit
 community/holders/data/
 # radar bot data (Telegram ids, payment codes, subscription ledger, queued alert text): private, never commit

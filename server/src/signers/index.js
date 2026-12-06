@@ -9,6 +9,7 @@
 //   signTypedData(chain, typedData) -> signature
 //   plan?(ctx, chain, call)                        safe-allowance: the module call that is simulated and sent instead
 //   propose?(ctx, chain, call), reconcile?(ctx)     safe-propose: the proposal instead of execution, and its settlement
+//   (safe-roles: plan() builds the Zodiac Roles execTransactionWithRole call the member key sends; preview)
 // Errors carry `broadcast` ('not_sent' | 'maybe') so the executor releases a reservation only when nothing can have
 // reached the network.
 import * as data from '../data.js';
@@ -19,6 +20,7 @@ import { privySigner } from './privy.js';
 import { turnkeySigner } from './turnkey.js';
 import { safeAllowanceSigner } from './safe-allowance.js';
 import { safeProposeSigner } from './safe-propose.js';
+import { safeRolesSigner } from './safe-roles.js';
 import { signerError } from './common.js';
 import { screenCalls, screenPayload } from '../sanctions.js';
 
@@ -48,6 +50,7 @@ export function createSigner(cfg = signerConfig(process.env), deps = {}) {
     case 'turnkey': s = turnkeySigner(cfg.turnkey, d); break;
     case 'safe-allowance': s = safeAllowanceSigner(cfg.safe, keySigner(cfg.safe.keySigner), d); break;
     case 'safe-propose': s = safeProposeSigner(cfg.safe, keySigner(cfg.safe.keySigner), d); break;
+    case 'safe-roles': s = safeRolesSigner(cfg.safe, keySigner(cfg.safe.keySigner), d); break;
     default: s = refusing(cfg);
   }
   return screened(Object.assign(s, { cfg }));

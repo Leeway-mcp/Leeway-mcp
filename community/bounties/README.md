@@ -159,6 +159,8 @@ git add bounties/security-awards.json && git commit -m "Break Leeway award sec-2
 
 Tests: `npm run test:security-bounty` (also part of `npm run test:bounties`; offline, fake RPC).
 
+**Round 1 is a ranked contest**, separate from the per-report awards above: points for verified findings, a public leaderboard, and prizes for the top 3 by points, paid from one owner-signed manifest. See [`../bounty/README.md`](../bounty/README.md) and [docs/BREAK_LEEWAY.md](../../docs/BREAK_LEEWAY.md). Its prizes live in `../bounty/program.json`, not in this folder's `program.json`.
+
 ---
 
 ## Owner decisions

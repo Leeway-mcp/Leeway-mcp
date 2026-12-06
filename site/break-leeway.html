@@ -4,8 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Break Leeway: Bug Bounty | Leeway</title>
-  <meta name="description" content="Break Leeway: the public bug bounty for the Leeway MCP server, Leeway Guard, leeway.icu and the community bots. Scope, severity tiers, rules, safe harbor, private reporting and the Hall of Fame." />
+  <meta name="description" content="Break Leeway: the bug bounty for the Leeway MCP server, Leeway Firewall and Leeway Guard, and Round 1, a ranked contest. Scope, severity tiers, rules, safe harbor and private reporting." />
   <meta name="theme-color" content="#06060a" />
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self'; object-src 'none'; base-uri 'self'" />
+  <!-- the owner key that signs Round 1 files (community/bounty/config.json ownerPublicKey, empty until pinned); the page
+       script verifies every published file against it and shows "unverified" otherwise -->
+  <meta name="leeway-owner-key" content="" />
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -15,7 +19,7 @@
   <link rel="stylesheet" href="break-leeway.css" />
   <link rel="canonical" href="https://leeway.icu/break-leeway.html" />
   <meta property="og:title" content="Break Leeway: Bug Bounty | Leeway" />
-  <meta property="og:description" content="Make an agent spend past its limits without the owner key, and get paid for the work. Scope, severity tiers, rules, safe harbor and private reporting for Leeway." />
+  <meta property="og:description" content="Break Leeway Round 1: a ranked bug bounty contest for Leeway. Points for verified findings, a public leaderboard, and $LEEWAY prizes for the top 3." />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Leeway" />
   <meta property="og:url" content="https://leeway.icu/break-leeway.html" />
@@ -25,7 +29,7 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:site" content="@Leewayicu" />
   <meta name="twitter:title" content="Break Leeway: Bug Bounty | Leeway" />
-  <meta name="twitter:description" content="Make an agent spend past its limits without the owner key, and get paid for the work. Scope, severity tiers, rules, safe harbor and private reporting for Leeway." />
+  <meta name="twitter:description" content="Break Leeway Round 1: a ranked bug bounty contest for Leeway. Points for verified findings, a public leaderboard, and $LEEWAY prizes for the top 3." />
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
   <script type="application/ld+json">
   {"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Leeway","item":"https://leeway.icu/"},{"@type":"ListItem","position":2,"name":"Break Leeway bug bounty","item":"https://leeway.icu/break-leeway.html"}]}
@@ -84,7 +88,8 @@
           <div class="lb-hero__copy">
             <p class="label reveal">[ Bug bounty ]</p>
             <h1 class="lb-hero__title reveal">Break Leeway.<br /><span class="lb-gold">Get paid for the work.</span></h1>
-            <p class="lb-hero__lead reveal">Leeway promises that an AI agent cannot spend more than its owner allows. If you can make an agent overspend without the owner's key, we want to hear from you first. Valid reports are paid in $LEEWAY or USDC, as the owner decides, and credited in public.</p>
+            <p class="lb-hero__lead reveal">Leeway promises that an AI agent cannot spend more than its owner allows. If you can make an agent overspend without the owner's key, we want to hear from you first. Round 1 is a ranked contest: verified findings earn points on a public leaderboard, and the top 3 hunters by points receive prizes in $LEEWAY from the owner. Every valid report is credited in public.</p>
+            <p class="bl-beta reveal">Beta: Leeway is in active development; bugs are expected — that is the point. Test on testnets only.</p>
             <div class="lb-meta reveal">
               <span class="lb-badge is-soon"><i aria-hidden="true"></i><b>Reporting open · rewards at launch</b></span>
             </div>
@@ -101,9 +106,10 @@
             </div>
             <div class="lb-prizes__body">
               <dl class="bl-status">
-                <div><dt>Reporting</dt><dd class="is-gold">Open now, privately</dd></div>
-                <div><dt>Rewards</dt><dd>Announced at launch</dd></div>
-                <div><dt>Paid in</dt><dd>$LEEWAY or USDC, owner's choice</dd></div>
+                <div><dt>Reporting</dt><dd class="is-gold">Private, through GitHub</dd></div>
+                <div><dt>Round 1</dt><dd><a class="bl-a" href="#round-1">Ranked contest, coming soon</a></dd></div>
+                <div><dt>Round 1 prizes</dt><dd data-launch-note>Top 3 in $LEEWAY, paid by the owner after the round (amounts in the <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/BREAK_LEEWAY.md#6-prizes" target="_blank" rel="noopener">announcement</a>)</dd></div>
+                <div><dt>Per-report awards</dt><dd>Announced at launch</dd></div>
                 <div><dt>Disclosure</dt><dd>90 days, or once the fix is on npm</dd></div>
                 <div><dt>Holder pledges</dt><dd>Coming at launch</dd></div>
               </dl>
@@ -114,13 +120,124 @@
       </div>
     </section>
 
+    <!-- ============ ROUND 1 ============ -->
+    <!-- A one-time ranked contest. Dates and prizes appear here only once community/bounty/rounds/round-1-program.json is
+         committed and signed with the pinned owner key; until then every slot says "announced at launch". The status label
+         and the leaderboard are filled by js/break-leeway.js from site/break-leeway/round-1.json, which `round.mjs publish`
+         writes from verified signed files only (server/scripts/break-leeway-claims.mjs checks all of it). -->
+    <section class="section bl-sec" id="round-1" data-round="1">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ Round 1 ]</p>
+          <h2 class="title">A ranked contest, <span class="fade">top 3 by points</span></h2>
+          <p class="sec-sub">For a fixed window, hunters earn points for verified findings against Leeway. A public leaderboard shows the standings, and after the window ends the top 3 by points receive prizes in $LEEWAY from the owner. It is a one-time promotion that pays by rank, not per report, and not a holder reward. Dates are announced at launch.</p>
+        </header>
+        <div class="bl-two">
+          <div class="bl-panel card corners reveal">
+            <span class="bl-soon"><i aria-hidden="true"></i><span data-round-status>Coming soon · dates announced at launch</span></span>
+            <h3>The round</h3>
+            <dl class="bl-status">
+              <div><dt>Window</dt><dd data-round-window>Start and end announced at launch</dd></div>
+              <div><dt>Prize, rank one</dt><dd data-prize="first">Announced at launch</dd></div>
+              <div><dt>Prize, rank two</dt><dd data-prize="second">Announced at launch</dd></div>
+              <div><dt>Prize, rank three</dt><dd data-prize="third">Announced at launch</dd></div>
+              <div><dt>Scope</dt><dd>The leeway-mcp 1.0.x npm package, Leeway Firewall, Leeway Guard; Crew Pass once it ships</dd></div>
+              <div><dt>Out of scope</dt><dd>leeway.icu and its server (including denial of service), social engineering, third-party services, other people's mainnet funds, the known limitations in the <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/THREAT_MODEL.md#5-known-limitations" target="_blank" rel="noopener">threat model</a></dd></div>
+              <div><dt>Payout</dt><dd>One owner-signed file naming the top 3, paid after the close</dd></div>
+            </dl>
+            <p><span data-launch-note>Prizes: top 3 in $LEEWAY, paid by the owner after the round; the amounts are in the <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/BREAK_LEEWAY.md#6-prizes" target="_blank" rel="noopener">announcement</a>, and the signed program is published here at launch. </span>Nothing here is a number until the owner signs it: the window, the points and the prizes come from one signed program file, the standings from a signed scoreboard, and the top 3 from a signed payout file. There are no holder rewards, no staking and nothing to hold to earn.</p>
+          </div>
+          <div class="bl-panel card reveal">
+            <h3>Scoring</h3>
+            <dl class="bl-status">
+              <div><dt>Critical</dt><dd><span data-points="critical">100</span> points</dd></div>
+              <div><dt>High</dt><dd><span data-points="high">40</span> points</dd></div>
+              <div><dt>Medium</dt><dd><span data-points="medium">15</span> points</dd></div>
+              <div><dt>Low</dt><dd><span data-points="low">5</span> points</dd></div>
+              <div><dt>Info, duplicate, out of scope</dt><dd>No points; duplicates get a credit line</dd></div>
+              <div><dt>Quality bonus</dt><dd>+<span data-points="bonus">20</span>% with a working proof of concept and a suggested fix</dd></div>
+            </dl>
+            <ul class="bl-list">
+              <li>Points go to the <b>first valid report</b> of each unique issue, once triage has confirmed it and the severity is final.</li>
+              <li>A report that is fixed later keeps its points.</li>
+              <li><b>Ties</b> go to the hunter whose first scoring report (the first one that earned points) came in earlier; the leaderboard shows that time for tied rows.</li>
+              <li>Only the top 3 by points receive a prize. If fewer than 3 hunters score, fewer prizes are given.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ HOW TO TAKE PART ============ -->
+    <section class="section bl-sec" id="take-part">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ Take part ]</p>
+          <h2 class="title">How hunters <span class="fade">take part</span></h2>
+          <p class="sec-sub">The full rules are in <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/BREAK_LEEWAY.md" target="_blank" rel="noopener">docs/BREAK_LEEWAY.md</a>. The short version:</p>
+        </header>
+        <div class="lb-join bl-include card reveal">
+          <ol class="lb-steps">
+            <li><b>Read the scope.</b> The 1.0.x npm package, Leeway Firewall and Leeway Guard; Crew Pass once it ships. The <a class="bl-a" href="#round-1">out-of-scope list</a> applies.</li>
+            <li><b>Test locally and on testnets only,</b> with your own wallets and throwaway keys. Never other people's funds, never leeway.icu or its server.</li>
+            <li><b>Report privately</b> through GitHub's <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new" target="_blank" rel="noopener">private vulnerability reporting form</a>: one issue per report, with steps, impact, a proof of concept, and the public handle you want on the leaderboard. No wallet in the report.</li>
+            <li><b>Triage:</b> acknowledgement within 72 hours, a decision (valid, duplicate, severity) within 7 days. Points appear once the report is valid and its severity final.</li>
+            <li><b>After the close,</b> we ask for a wallet privately in your own advisory thread, and only if you finish in the top 3. Prizes are paid in $LEEWAY from one owner-signed file, which makes each top-3 handle and wallet public.</li>
+          </ol>
+        </div>
+        <div class="bl-two" style="margin-top:16px">
+          <div class="bl-panel card reveal">
+            <h3>Who can take part</h3>
+            <ul class="bl-list">
+              <li>A GitHub account at least 30 days old when the window starts.</li>
+              <li><b>One account per person.</b> Several accounts of one person count as one hunter.</li>
+              <li>Maintainers and anyone with commit access are excluded.</li>
+              <li>Not available where prohibited by law; you are responsible for any taxes.</li>
+            </ul>
+          </div>
+          <div class="bl-panel card reveal">
+            <h3>What disqualifies</h3>
+            <ul class="bl-list">
+              <li>Social engineering of the owner, the maintainers or users.</li>
+              <li>Denial of service, or any testing against leeway.icu or the server behind it.</li>
+              <li>Touching mainnet funds that are not yours.</li>
+              <li>Public details before the fix is on npm or 90 days have passed, or reporting in public.</li>
+              <li><b>Sockpuppets:</b> splitting one finding across accounts, or reporting duplicates of your own report from another account, removes every account involved from the leaderboard.</li>
+              <li>A disqualified hunter leaves the leaderboard, and everyone below moves up a rank.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ LEADERBOARD ============ -->
+    <section class="section bl-sec" id="leaderboard">
+      <div class="container">
+        <header class="sec-head reveal">
+          <p class="label">[ Leaderboard ]</p>
+          <h2 class="title">Standings, <span class="fade">signed by the owner</span></h2>
+          <p class="sec-sub">Rank, handle, points and counts per severity. While a finding is not fixed, nothing about it is shown: no title, no component, no detail. Once a fix ships, its advisory can be linked.</p>
+        </header>
+        <div class="lb-board card corners reveal" data-board>
+          <p class="bl-board__empty" data-board-empty>No standings yet. The leaderboard appears here once the round has a signed scoreboard.</p>
+          <div class="lb-table" data-board-table hidden>
+            <table>
+              <thead><tr><th>Rank</th><th>Hunter</th><th class="lb-num">Points</th><th class="lb-num">Critical</th><th class="lb-num">High</th><th class="lb-num">Medium</th><th class="lb-num">Low</th><th class="lb-num">Fixed</th><th class="lb-num">Pending</th><th>Tie-break (UTC)</th><th>Advisories</th></tr></thead>
+              <tbody data-board-rows></tbody>
+            </table>
+          </div>
+          <p class="bl-board__meta" data-board-meta hidden></p>
+        </div>
+      </div>
+    </section>
+
     <!-- ============ SCOPE ============ -->
     <section class="section bl-sec" id="scope">
       <div class="container">
         <header class="sec-head reveal">
           <p class="label">[ Scope ]</p>
           <h2 class="title">What you can <span class="fade">break</span></h2>
-          <p class="sec-sub">Everything we wrote and run. The longer list, with examples per component, is in <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/SECURITY.md#scope" target="_blank" rel="noopener">SECURITY.md</a>.</p>
+          <p class="sec-sub">Everything we wrote and run, for the standing program. Round 1 points count only for the <a class="bl-a" href="#round-1">Round 1 scope</a>. The longer list, with examples per component, is in <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/SECURITY.md#scope" target="_blank" rel="noopener">SECURITY.md</a>.</p>
         </header>
         <div class="bl-scope">
           <div class="bl-panel card corners reveal">
@@ -140,6 +257,7 @@
               <li><b>Denial of service</b> and volume attacks, including rate limits of free public APIs.</li>
               <li><b>Spam</b>, and scanner output with no demonstrated impact.</li>
               <li>The $LEEWAY token contract and the Pons launchpad (we did not write them), and losses from limits you set yourself.</li>
+              <li><b>Known issues</b>: the known limitations listed in <a class="bl-a" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/THREAT_MODEL.md#5-known-limitations" target="_blank" rel="noopener">docs/THREAT_MODEL.md</a>.</li>
             </ul>
           </div>
         </div>
@@ -290,7 +408,7 @@
             <li><b>The component and version</b>: <code>npm ls leeway-mcp</code> or the log line <code>vX.Y.Z ready</code>, the extension version, or the commit.</li>
             <li><b>Steps to reproduce</b>, or a proof of concept on a testnet.</li>
             <li><b>The impact you think it has</b>, and the tier you would give it.</li>
-            <li><b>A wallet for the reward</b>, and the name you want in the Hall of Fame (or "anonymous").</li>
+            <li><b>The public handle</b> you want on the leaderboard and in the Hall of Fame. No wallet: the Round 1 top 3 send one privately after the close.</li>
           </ol>
         </div>
       </div>

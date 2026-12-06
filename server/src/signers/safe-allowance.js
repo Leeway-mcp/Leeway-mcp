@@ -85,6 +85,8 @@ export function safeAllowanceSigner(cfg, key, d) {
       if ([lc(safe), ...cfg.modules.map(lc)].includes(lc(token))) return { refused: 'the token address is the Safe or the AllowanceModule: refused' };
       const rpc = ctx?.rpc ?? d.rpc;
       const delegate = getAddress(await key.getAddress(chain));
+      // the Safe never pays the agent's own delegate key (or itself, or the module) through its allowance
+      if ([lc(delegate), lc(safe), ...cfg.modules.map(lc)].includes(lc(recipient))) return { refused: `the transfer pays ${lc(recipient) === lc(delegate) ? 'the agent\'s own delegate key' : lc(recipient) === lc(safe) ? 'the Safe itself' : 'the AllowanceModule'} (${recipient}): the Safe never pays the agent through its allowance. Nothing was signed` };
       const module = await moduleFor(rpc, chain);
       if (module.refused) return module;
       let a;
@@ -98,6 +100,9 @@ export function safeAllowanceSigner(cfg, key, d) {
         from: delegate, to: module, data: allowanceTransferData({ safe, token, to: recipient, amount, delegate }), valueWei: 0n,
         safe, module, delegate, token, recipient, amount, inner: { to: getAddress(to), data: d0 },
         allowance: { amount: a.amount.toString(), spent: a.spent.toString(), remaining: remaining.toString(), reset_minutes: Number(a.resetTimeMin) },
+        summary: `${d0 === '0x' ? 'native transfer' : 'transfer'} → ${recipient} on ${chain}, from Safe ${safe} via the AllowanceModule (${remaining} of ${a.amount} base units left)`,
+        result: { sender: delegate, safe, allowance_module: module },
+        ledger: { signer: 'safe-allowance', modifier: lc(module) },
       };
     },
     async sendTransaction(chain, call) {

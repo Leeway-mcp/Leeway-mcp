@@ -96,6 +96,9 @@ const over = await executeTx(ctxFor(sa), { chain: 'base-sepolia', to: USDC, data
 check('above the Safe allowance (15 of 20 USDC left): refused before simulation, nothing sent', over.status === 'blocked' && /above the Safe allowance/.test(over.reason) && chain.state.raw.length === raws, over.reason?.slice(0, 90));
 const approve = await executeTx(ctxFor(sa), { chain: 'base-sepolia', to: USDC, data: '0x095ea7b3' + lc(MERCHANT).slice(2).padStart(64, '0') + 'f'.repeat(64) });
 check('not a transfer (an approve): refused, the module only moves funds as transfers', approve.status === 'blocked' && /only moves funds as AllowanceModule transfers/.test(approve.reason) && chain.state.raw.length === raws);
+const selfPay = await executeTx(ctxFor(sa), { chain: 'base-sepolia', to: USDC, data: transferData(delegate, u(1)) });
+const selfPayNative = await executeTx(ctxFor(sa), { chain: 'base-sepolia', to: delegate, valueWei: 10n ** 15n });
+check('S-A2: a transfer from the Safe to the agent\'s own delegate key (USDC or native) is refused before the module is read', selfPay.status === 'blocked' && /own delegate key/.test(selfPay.reason) && selfPayNative.status === 'blocked' && /own delegate key/.test(selfPayNative.reason) && chain.state.raw.length === raws, selfPay.reason?.slice(0, 100));
 const toSafe = await executeTx(ctxFor(sa), { chain: 'base-sepolia', to: SAFE, data: '0x0d582f13' + lc(ATTACKER).slice(2).padStart(64, '0') + '1'.padStart(64, '0') });
 check('calldata to the Safe itself (addOwnerWithThreshold): refused as account management', toSafe.status === 'blocked' && /Account management/.test(toSafe.reason) && chain.state.raw.length === raws, toSafe.reason?.slice(0, 80));
 const denied = await executeTx(ctxFor(sa), { chain: 'base-sepolia', to: USDC, data: transferData(BAD, u(2)) });
