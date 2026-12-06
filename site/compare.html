@@ -103,14 +103,14 @@
       <div class="container">
         <p class="label">[ 1 · Vocabulary ]</p>
         <h2 class="dv-h2">The word "session" means four different things</h2>
-        <p class="dv-sub">Two of them are escrow channels, one is a signed pre-approval checked off chain, and one is a product unit. Reading one as another is the most common mix-up.</p>
+        <p class="dv-sub">Two of them are escrow channels, one is a signed pre-approval checked off chain, and one is a product unit. Reading one as another is a common mix-up.</p>
         <div class="dv-twrap">
           <table class="dv-t dv-t--mid">
             <caption>Who says "session", and what it is</caption>
             <thead><tr><th scope="col">Who says "session"</th><th scope="col">What it is</th><th scope="col">What it is not</th><th scope="col">Sources</th></tr></thead>
             <tbody>
               <tr class="dv-us"><th scope="row">Leeway "budget session"<small>x402 only</small></th><td data-label="What it is">An owner-signed pre-approval: up to $B in total, at most $P per payment, to these merchant hosts, until T, optionally at most N payments. The Leeway server checks it before it signs each x402 payment.</td><td data-label="What it is not">Not an on-chain object, not a payment channel, not money set aside.</td><td data-label="Sources" class="dv-src"><a href="#src-l1">L1</a><time datetime="2026-12-06">repo v1.0.0</time></td></tr>
-              <tr><th scope="row">MPP <code>session</code> intent<small>Tempo method</small></th><td data-label="What it is">A payment channel: the buyer deposits stablecoins into an escrow and signs cumulative vouchers per request; the seller settles on chain, and closing returns the unspent deposit.</td><td data-label="What it is not">Not a spending policy: the deposit is the only on-chain bound (plus client SDK options).</td><td data-label="Sources" class="dv-src"><a href="#src-m5">M5</a><a href="#src-m6">M6</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
+              <tr><th scope="row">MPP <code>session</code> intent<small>Tempo method</small></th><td data-label="What it is">A payment channel: the buyer deposits stablecoins into an escrow and signs cumulative vouchers per request; the seller settles on chain, and closing returns the unspent deposit.</td><td data-label="What it is not">On chain, the deposit caps what the payee can take; client SDK options add local limits.</td><td data-label="Sources" class="dv-src"><a href="#src-m5">M5</a><a href="#src-m6">M6</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">x402 <code>batch-settlement</code> scheme<small>EVM</small></th><td data-label="What it is">Also a deposit into on-chain channels with off-chain cumulative vouchers per request, claimed in batches. Leeway refuses it.</td><td data-label="What it is not">Same as above.</td><td data-label="Sources" class="dv-src"><a href="#src-x3">X3</a><a href="#src-l1">L1</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">Browser and API merchants</th><td data-label="What it is">A product unit, such as paying "per session" of a hosted browser.</td><td data-label="What it is not">Unrelated to the rows above.</td><td data-label="Sources" class="dv-src"><span>naming only</span></td></tr>
             </tbody>
@@ -167,26 +167,26 @@
                 <td data-label="Count or other scope">One nonce, settled once.</td>
                 <td data-label="Sources" class="dv-src"><a href="https://github.com/x402-foundation/x402/blob/main/specs/schemes/upto/scheme_upto_evm.md" target="_blank" rel="noopener">X2</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">x402 facilitator</th>
-                <td data-label="Who signs or approves">Does not sign for the buyer's funds: a service the merchant chooses that runs <code>/verify</code> and <code>/settle</code>.</td>
+                <td data-label="Who signs or approves">Does not sign for the buyer's funds: a service the resource server delegates to (or runs itself) that runs <code>/verify</code> and <code>/settle</code>.</td>
                 <td data-label="Amount">–</td>
                 <td data-label="Time">–</td>
                 <td data-label="Merchant or recipient">–</td>
                 <td data-label="Count or other scope">Lists the scheme and network pairs it supports (<code>/supported</code>).</td>
                 <td data-label="Sources" class="dv-src"><a href="https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" target="_blank" rel="noopener">X1</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">MPP <code>charge</code></th>
-                <td data-label="Who signs or approves">The buyer signs a method-specific proof: a Tempo transfer with a challenge-bound memo, an EIP-3009 authorization with a challenge-bound nonce (<code>usdc</code>), a Permit2 permit (<code>evm</code>), or presents a Stripe Shared Payment Token.</td>
+                <td data-label="Who signs or approves">The buyer signs a method-specific proof: a Tempo transfer with a challenge-bound memo, an EIP-3009 authorization with a challenge-bound nonce (<code>usdc</code>), a Permit2 permit or another <code>evm</code> credential type, or presents a Stripe Shared Payment Token.</td>
                 <td data-label="Amount">Exactly the requested amount (base units).</td>
                 <td data-label="Time">Challenge <code>expires</code>: servers SHOULD include it; clients must not pay an expired challenge.</td>
                 <td data-label="Merchant or recipient">The request's recipient; <code>realm</code> names the protection space.</td>
                 <td data-label="Count or other scope">Servers MUST bind the challenge id to its parameters (HMAC-SHA256 recommended); "A payment proof MUST be usable exactly once".</td>
-                <td data-label="Sources" class="dv-src"><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/core/draft-httpauth-payment-01.md" target="_blank" rel="noopener">M1</a><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/usdc/draft-usdc-charge-00.md" target="_blank" rel="noopener">M2</a><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/tempo/draft-tempo-charge-00.md" target="_blank" rel="noopener">M3</a><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/stripe/draft-stripe-charge-00.md" target="_blank" rel="noopener">M4</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
+                <td data-label="Sources" class="dv-src"><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/core/draft-httpauth-payment-01.md" target="_blank" rel="noopener">M1</a><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/usdc/draft-usdc-charge-00.md" target="_blank" rel="noopener">M2</a><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/tempo/draft-tempo-charge-00.md" target="_blank" rel="noopener">M3</a><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/stripe/draft-stripe-charge-00.md" target="_blank" rel="noopener">M4</a><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/evm/draft-evm-charge-00.md" target="_blank" rel="noopener">M8</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">MPP <code>session</code><small>Tempo</small></th>
                 <td data-label="Who signs or approves">The buyer opens a channel with a deposit, then signs EIP-712 vouchers <code>Voucher(bytes32 channelId, uint… cumulativeAmount)</code>; an <code>authorizedSigner</code> can be delegated.</td>
                 <td data-label="Amount">The deposit is the ceiling (<code>cumulativeAmount &lt;= deposit</code>); the challenge amount is a price per unit, not a total. Client SDK options: <code>maxDeposit</code>, <code>maxAmount</code>, <code>currencies</code>, <code>expectedRecipients</code>.</td>
-                <td data-label="Time">None on chain: "Channels have no expiry"; they remain open until closed. The payer can request a close and withdraw after a grace period (at least 15 minutes; mpp.dev: 900 seconds).</td>
+                <td data-label="Time">None on chain: "Channels have no expiry"; they remain open until closed. The payer can request a close and withdraw after a grace period (at least 15 minutes; mpp.dev Tempo session page [M9]: 900 seconds).</td>
                 <td data-label="Merchant or recipient">The channel payee and the escrow contract.</td>
                 <td data-label="Count or other scope">Cumulative vouchers; optional <code>minVoucherDelta</code>.</td>
-                <td data-label="Sources" class="dv-src"><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/tempo/draft-tempo-session-00.md" target="_blank" rel="noopener">M5</a><a href="https://mpp.dev/guides/pay-for-sessions" target="_blank" rel="noopener">M6</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
+                <td data-label="Sources" class="dv-src"><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/tempo/draft-tempo-session-00.md" target="_blank" rel="noopener">M5</a><a href="https://mpp.dev/guides/pay-for-sessions" target="_blank" rel="noopener">M6</a><a href="https://mpp.dev/payment-methods/tempo/session" target="_blank" rel="noopener">M9</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">MPP Stripe Shared Payment Token</th>
                 <td data-label="Who signs or approves">The buyer's Stripe or Link account issues a single-use <code>spt_</code> token with <code>usage_limits</code> for the seller's <code>networkId</code>; the seller charges a PaymentIntent with it.</td>
                 <td data-label="Amount"><code>max_amount</code> in <code>currency</code>; Stripe's minimum for card payments through SPTs is 0.50 USD.</td>
@@ -210,14 +210,14 @@
                 <td data-label="Sources" class="dv-src"><a href="https://ap2-protocol.org/ap2/specification/" target="_blank" rel="noopener">A1</a><a href="https://github.com/google-agentic-commerce/AP2/blob/v0.1.0/src/ap2/types/mandate.py" target="_blank" rel="noopener">A2</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">Visa Trusted Agent Protocol</th>
                 <td data-label="Who signs or approves">The agent signs each HTTP request (RFC 9421 message signatures) with a key from an agent registry; the merchant verifies.</td>
-                <td data-label="Amount">No amount bound in the public material.</td>
+                <td data-label="Amount">None in the cited sources.</td>
                 <td data-label="Time">Signatures carry timestamps; each is "valid only for a single use".</td>
                 <td data-label="Merchant or recipient">The merchant that receives the signed request.</td>
-                <td data-label="Count or other scope">Agent recognition, the action (browsing or payment), consumer recognition, optional payment data. "Does the agent carry valid instructions from the user" is asked but not specified.</td>
+                <td data-label="Count or other scope">Agent recognition, the action (browsing or payment), consumer recognition, optional payment data.</td>
                 <td data-label="Sources" class="dv-src"><a href="https://usa.visa.com/about-visa/newsroom/press-releases.releaseId.21716.html" target="_blank" rel="noopener">V1</a><a href="https://github.com/visa/trusted-agent-protocol" target="_blank" rel="noopener">V2</a><a href="https://developer.visa.com/capabilities/trusted-agent-protocol/overview" target="_blank" rel="noopener">V3</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">Mastercard Agent Pay</th>
-                <td data-label="Who signs or approves">Registered and verified agents transact with Mastercard Agentic Tokens, built on its tokenization.</td>
-                <td data-label="Amount">No public field set. The announcement states "Consumers will have complete control over what the agent is allowed to purchase on their behalf"; the mechanism is not published there.</td>
+                <td data-label="Who signs or approves">The announcement says registered and verified agents will transact with Mastercard Agentic Tokens, built on its tokenization.</td>
+                <td data-label="Amount">No field set in the cited announcement. It states "Consumers will have complete control over what the agent is allowed to purchase on their behalf"; the mechanism is not published there.</td>
                 <td data-label="Time">Not in the public material.</td>
                 <td data-label="Merchant or recipient">The merchant at checkout.</td>
                 <td data-label="Count or other scope">Not in the public material.</td>
@@ -251,12 +251,12 @@
                 <td data-label="Sources" class="dv-src"><a href="#src-l2">L2</a><a href="#src-l4">L4</a><time datetime="2026-12-06">repo v1.0.0</time></td></tr>
               <tr><th scope="row">x402 <code>exact</code> / <code>upto</code></th>
                 <td data-label="Where enforced">On chain by the token (EIP-3009 nonce, <code>validBefore</code>) or Permit2 (nonce, deadline, witness); settled by the facilitator.</td>
-                <td data-label="Revocation">None after signing; the authorization expires.</td>
+                <td data-label="Revocation">Before settlement the payer can cancel an EIP-3009 authorization (tokens with <code>cancelAuthorization</code>) or revoke the Permit2 allowance; otherwise it expires at <code>validBefore</code> / <code>deadline</code>.</td>
                 <td data-label="What Leeway adds on top">Policy, sessions, grants, mandates, reputation of <code>payTo</code>, Circle USDC pinned per chain, no redirects, a 300 s window, a random nonce, <code>upto</code> charged at its maximum everywhere, a signed-but-failed payment still counted; <code>batch-settlement</code> refused.</td>
                 <td data-label="Sources" class="dv-src"><a href="https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md" target="_blank" rel="noopener">X1</a><a href="https://github.com/x402-foundation/x402/blob/main/specs/schemes/upto/scheme_upto_evm.md" target="_blank" rel="noopener">X2</a><a href="#src-l1">L1</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">MPP <code>charge</code></th>
                 <td data-label="Where enforced">Challenge binding and replay checks by the merchant's server; settlement by the token contract (EIP-3009 nonce), the Tempo chain (memo, accepted-transfer record) or Stripe (single-use token).</td>
-                <td data-label="Revocation">None after signing; the challenge expires.</td>
+                <td data-label="Revocation">Not defined in the core draft; the challenge carries an expiry.</td>
                 <td data-label="What Leeway adds on top"><span class="st st--preview">Preview</span> Since 1.0, with <code>LEEWAY_MPP=preview</code> (off by default): <code>usdc</code> and <code>evm</code> charges in Circle USDC pass the same gate as x402 (limits, sessions, grants, mandates, the policy file, approvals, the ledger). Tempo and Stripe methods and <code>session</code> intents are refused. No payment to a live merchant has been made yet.</td>
                 <td data-label="Sources" class="dv-src"><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/core/draft-httpauth-payment-01.md" target="_blank" rel="noopener">M1</a><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/tempo/draft-tempo-charge-00.md" target="_blank" rel="noopener">M3</a><a href="#src-l6">L6</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">MPP <code>session</code></th>
@@ -271,17 +271,17 @@
                 <td data-label="Sources" class="dv-src"><a href="https://github.com/coinbase/spend-permissions" target="_blank" rel="noopener">C1</a><a href="https://docs.cdp.coinbase.com/wallet-api/v2/evm-features/spend-permissions" target="_blank" rel="noopener">C2</a><a href="#src-l5">L5</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">Google AP2</th>
                 <td data-label="Where enforced">By the merchant (Checkout Mandate, <code>checkout_hash</code>), the credential provider and network (Payment Mandate), and the merchant's payment processor; verifiers always receive closed mandates.</td>
-                <td data-label="Revocation">Not covered in the v0.2 page; open mandates expire.</td>
+                <td data-label="Revocation">Not covered in the v0.2 page; an <code>exp</code> claim on open mandates is RECOMMENDED.</td>
                 <td data-label="What Leeway adds on top">Nothing yet. INTENTS.md maps a Leeway mandate to the user-signed open mandate (the constraints), with the Leeway server as the verifier of each transaction.</td>
                 <td data-label="Sources" class="dv-src"><a href="https://ap2-protocol.org/ap2/specification/" target="_blank" rel="noopener">A1</a><a href="#src-l2">L2</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">Visa Trusted Agent Protocol</th>
                 <td data-label="Where enforced">By the merchant (or its CDN) verifying the RFC 9421 signature against the registry key.</td>
-                <td data-label="Revocation">Not published.</td>
+                <td data-label="Revocation">Not in the cited sources.</td>
                 <td data-label="What Leeway adds on top">Nothing: Leeway has no card rail and no agent registry. The two answer different questions (who the agent is, versus limits on what it spends).</td>
                 <td data-label="Sources" class="dv-src"><a href="https://github.com/visa/trusted-agent-protocol" target="_blank" rel="noopener">V2</a><a href="https://developer.visa.com/capabilities/trusted-agent-protocol/overview" target="_blank" rel="noopener">V3</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">Mastercard Agent Pay</th>
-                <td data-label="Where enforced">By the Mastercard network (agent registration, Agentic Tokens). Merchant-side verification details are not in the material re-read for this page.</td>
-                <td data-label="Revocation">Not published.</td>
+                <td data-label="Where enforced">Per the announcement, agent registration and Agentic Tokens on the Mastercard network. Merchant-side verification details are not in the material re-read for this page.</td>
+                <td data-label="Revocation">Not in the cited sources.</td>
                 <td data-label="What Leeway adds on top">Nothing, as above.</td>
                 <td data-label="Sources" class="dv-src"><a href="https://newsroom.mastercard.com/news/press/2025/april/mastercard-unveils-agent-pay-pioneering-agentic-payments-technology-to-power-commerce-in-the-age-of-ai" target="_blank" rel="noopener">MC1</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
             </tbody>
@@ -302,7 +302,7 @@
           <li><b>A human when it matters</b>Anything outside a grant, session or mandate is parked for the owner (Telegram, Slack, Discord, email, the CLI, or an M-of-N team quorum), bound to the exact parameters and single use.</li>
           <li><b>Variable prices counted at the maximum</b><code>upto</code> is charged at its maximum everywhere; escrow-shaped schemes (<code>batch-settlement</code>, MPP <code>session</code>) are refused.</li>
           <li><b>A ledger you can verify and hand over</b>Every spend in a hash-chained ledger, exportable as CSV, JSON or PDF only after the chain verifies, with signed per-payment attestations (Leeway Verified, not a certification).</li>
-          <li><b>Optional on-chain backstop</b>With on-chain limits (opt-in), a Coinbase Spend Permission caps what the agent key can take per day even if the server is compromised.</li>
+          <li><b>Optional on-chain backstop</b>With on-chain limits (opt-in), a Coinbase Spend Permission caps what the agent key can take per day even if the server is compromised (USDC on Base; end-to-end testnet run still pending).</li>
         </ul>
         <p class="dv-note">How to wire it in: <a href="developers.html">Build with Leeway</a>. Full reference: <a href="docs.html#x402">docs: x402 payments</a>, <a href="docs.html#intents">intent mandates</a>, <a href="docs.html#mpp">MPP (preview)</a>, <a href="docs.html#onchain-limits">on-chain limits</a>.</p>
       </div>
@@ -314,10 +314,10 @@
         <p class="label">[ 5 · Reading the tables ]</p>
         <h2 class="dv-h2">Reading the tables honestly</h2>
         <ul class="dv-adds">
-          <li><b>Enforcement location is the main difference.</b>Leeway's sessions and mandates are enforced by the server process, so they hold only as long as the agent cannot bypass the server (threat model L1, L2). Spend Permissions and MPP channels are enforced by a contract and hold even if the server is compromised, but they bound less: a Spend Permission caps how much per period goes to one spender, and nothing about where the spender sends it; a channel caps how much one seller can take, and nothing about which sellers get channels.</li>
-          <li><b>Narrower in scope, broader in conditions.</b>Leeway covers one agent wallet (or, through the Firewall, one wallet's RPC traffic) and only crypto rails: x402 today, MPP charges in preview. Inside that scope it conditions on things the other designs do not: a USD budget across tokens, a transaction count, exact hosts and contract methods, slippage, allowance pins, counterparty reputation, velocity and a simulation.</li>
+          <li><b>Enforcement location is the main difference.</b>Leeway's sessions and mandates are enforced by the server process, so they hold only as long as the agent cannot bypass the server (threat model L1, L2). Spend Permissions and MPP channels are enforced by a contract and hold even if the server is compromised, and bound different things: a Spend Permission, how much of one token per period one spender can take; a channel, how much one payee can take from one deposit.</li>
+          <li><b>Narrower in scope, broader in conditions.</b>Leeway covers one agent wallet (or, through the Firewall, one wallet's RPC traffic) and only crypto rails: x402 today, MPP charges in preview. Inside that scope it can condition on: a USD budget across tokens, a transaction count, exact hosts and contract methods, slippage, allowance pins, counterparty reputation, velocity and a simulation.</li>
           <li><b>MPP sessions and x402 <code>batch-settlement</code> are the same shape.</b>An escrow sized by the seller plus off-chain vouchers. Leeway refuses that shape because the deposit leaves the wallet before any per-request check can run.</li>
-          <li><b>AP2, Visa and Mastercard are checkout protocols.</b>They are about who the agent is and whether the user authorized a purchase, not per-request HTTP payments. The public Visa and Mastercard material names consumer control but publishes no field set for it; this page does not guess one.</li>
+          <li><b>AP2, Visa and Mastercard are checkout protocols.</b>They are about who the agent is and whether the user authorized a purchase, not per-request HTTP payments. The public Visa and Mastercard material cited here publish no field set for spending limits; this page does not guess one.</li>
         </ul>
         <p class="dv-note">Nothing here says which design is better. It says who signs, what is bounded, where the check runs and how it ends. Found a row that is out of date? <a href="https://github.com/Leeway-mcp/Leeway-mcp/issues" target="_blank" rel="noopener">Open an issue</a> with the source.</p>
       </div>
@@ -357,7 +357,9 @@
               <li id="src-m3"><b>M3</b><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/tempo/draft-tempo-charge-00.md" target="_blank" rel="noopener">tempo charge draft</a>: attribution memo, accepted-transfer record.</li>
               <li id="src-m4"><b>M4</b><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/stripe/draft-stripe-charge-00.md" target="_blank" rel="noopener">stripe charge draft</a>: single-use SPT, <code>usage_limits</code>.</li>
               <li id="src-m5"><b>M5</b><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/tempo/draft-tempo-session-00.md" target="_blank" rel="noopener">tempo session draft</a>: vouchers, escrow, grace period.</li>
-              <li id="src-m6"><b>M6</b>mpp.dev: <a href="https://mpp.dev/guides/pay-for-sessions" target="_blank" rel="noopener">Pay for sessions</a> (<code>maxDeposit</code>, <code>maxAmount</code>, <code>currencies</code>, <code>expectedRecipients</code>, 900-second grace period) and <a href="https://mpp.dev/payment-methods/tempo/session" target="_blank" rel="noopener">Tempo session</a> (channels do not expire, per-unit price).</li>
+              <li id="src-m6"><b>M6</b>mpp.dev: <a href="https://mpp.dev/guides/pay-for-sessions" target="_blank" rel="noopener">Pay for sessions</a> (<code>maxDeposit</code>, <code>maxAmount</code>, <code>currencies</code>, <code>expectedRecipients</code>).</li>
+              <li id="src-m9"><b>M9</b>mpp.dev: <a href="https://mpp.dev/payment-methods/tempo/session" target="_blank" rel="noopener">Tempo session</a> (channels do not expire, per-unit price, 900-second grace period).</li>
+              <li id="src-m8"><b>M8</b><a href="https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/evm/draft-evm-charge-00.md" target="_blank" rel="noopener">evm charge draft</a>: Permit2 (recommended) and the other credential types; checked 2026-12-06.</li>
               <li id="src-m7"><b>M7</b><a href="https://docs.stripe.com/payments/machine/mpp" target="_blank" rel="noopener">Stripe docs, MPP</a> (0.50 USD card minimum, API version 2026-07-29.preview) and the <a href="https://stripe.com/blog/machine-payments-protocol" target="_blank" rel="noopener">Stripe blog</a> (2026-03-18).</li>
             </ol>
           </div>

@@ -111,7 +111,7 @@
       <div class="container">
         <p class="label">[ 1 · Install ]</p>
         <h2 class="dv-h2">Start read-only, widen later</h2>
-        <p class="dv-sub">The server has 36 MCP tools (26 read-only) in its default profile. Every one-click option below starts the <code>readonly</code> profile with signing off, so nothing can move money until you turn it on.</p>
+        <p class="dv-sub">The server has 36 MCP tools in the default profile; the <code>readonly</code> profile has 26. Every one-click option below starts the <code>readonly</code> profile with signing off, so nothing can move money until you turn it on.</p>
         <div class="dv-install">
           <div>
             <h3 class="dv-h3">From npm</h3>
@@ -146,7 +146,7 @@
       <div class="container">
         <p class="label">[ 2 · Framework adapters ]</p>
         <h2 class="dv-h2">Leeway inside your agent framework</h2>
-        <p class="dv-sub">Subpath exports of the <code>leeway-mcp</code> package (no framework becomes a dependency). A spend Leeway parks becomes the framework's own approval flow, and approving in the app never approves the spend: the adapter retries only after the owner approved it in Leeway. Unreachable Leeway means refused. Every framework can also use the MCP server directly, with no adapter.</p>
+        <p class="dv-sub">Subpath exports of the <code>leeway-mcp</code> package (no framework becomes a dependency). A spend Leeway parks becomes the framework's own approval flow (AgentKit has none: its actions return <code>pending_owner_approval</code>), and approving in the app never approves the spend: the adapter retries only after the owner approved it in Leeway. Unreachable Leeway means refused. Every framework can also use the MCP server directly, with no adapter.</p>
         <div class="code-card dv-guard"><div class="code-card__bar"><span></span><span></span><span></span><em>one guard, shared by every adapter</em></div>
 <pre><code>import { connectLeeway, createLeewayGuard } from 'leeway-mcp/adapters';
 const guard = createLeewayGuard({ client: await connectLeeway() });   <span class="c">// stdio, or { url, token } for leeway-mcp http</span></code></pre></div>
@@ -231,14 +231,14 @@ const actions = leewayAgentKitActions((await AgentKit.from({ walletProvider, act
             <div class="dv-card__top"><h3>Policy as code</h3><span class="st st--live">0.9</span></div>
             <p>A <code>leeway.policy.json</code> of named rules (chain, action, asset, counterparty or host, contract method, USD range, hours, slippage) that a team reviews like code. It runs after every other check and can only restrict.</p>
             <div class="code-card"><div class="code-card__bar"><span></span><span></span><span></span><em>terminal</em></div>
-<pre><code>npx leeway-mcp policy check                <span class="c"># canonical rules + sha256</span>
-npx leeway-mcp policy test ./cases         <span class="c"># fixture cases, exit 1 for CI</span>
+<pre><code>npx leeway-mcp policy check --policy leeway.policy.json          <span class="c"># canonical rules + sha256</span>
+npx leeway-mcp policy test ./cases --policy leeway.policy.json   <span class="c"># fixture cases, exit 1 for CI</span>
 npx leeway-mcp policy replay --since 30d --policy candidate.json</code></pre></div>
             <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md" target="_blank" rel="noopener">docs/POLICY.md</a><a href="docs.html#policy-file">docs: policy as code</a></div>
           </article>
           <article class="dv-card" id="ledger">
             <div class="dv-card__top"><h3>Ledger export</h3><span class="st st--new">1.0</span></div>
-            <p>CSV, JSON or PDF from a hash-chained ledger that verifies first; a tampered or truncated ledger is refused, never exported in part. The read-only tool <code>ledger_export</code> does the same for an agent.</p>
+            <p>CSV, JSON or PDF from a hash-chained ledger that verifies first; a tampered or truncated ledger is refused, never exported in part. The read-only tool <code>ledger_export</code> gives an agent the same rows as CSV or JSON (500 per call).</p>
             <div class="code-card"><div class="code-card__bar"><span></span><span></span><span></span><em>terminal</em></div>
 <pre><code>npx leeway-mcp ledger verify
 npx leeway-mcp ledger export --format pdf --since 7d --out spend.pdf
@@ -272,10 +272,11 @@ npx leeway-mcp team log verify ledger.jsonl   <span class="c"># every vote, offl
           </article>
           <article class="dv-card" id="docker">
             <div class="dv-card__top"><h3>Docker</h3><span class="st st--new">1.0</span></div>
-            <p>Run Leeway isolated from the agent: non-root, read-only root filesystem, all state in the <code>/data</code> volume, no secret in the image. From 1.0.0 a tag-triggered workflow is set up to publish <code>ghcr.io/leeway-mcp/leeway-mcp</code> (amd64 and arm64, provenance, SBOM); you can always build the same image from the checkout.</p>
+            <p>Run Leeway isolated from the agent: non-root, read-only root filesystem, all state in the <code>/data</code> volume, no secret in the image. The image is not on GHCR yet (the v1.0.0 publish run failed). Build it from the checkout:</p>
             <div class="code-card"><div class="code-card__bar"><span></span><span></span><span></span><em>deploy/docker</em></div>
 <pre><code>cp leeway.env.example leeway.env &amp;&amp; chmod 600 leeway.env
 docker compose build &amp;&amp; docker compose up -d leeway   <span class="c"># 127.0.0.1:3333</span>
+cp firewall.env.example firewall.env &amp;&amp; chmod 600 firewall.env
 docker compose --profile firewall up -d firewall      <span class="c"># optional, :8545</span></code></pre></div>
             <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ISOLATION.md" target="_blank" rel="noopener">docs/ISOLATION.md</a><a href="docs.html#isolation">docs: isolation</a></div>
           </article>

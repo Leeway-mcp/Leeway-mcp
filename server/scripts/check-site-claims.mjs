@@ -68,7 +68,7 @@ const shown = home.match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*lates
   const listed = [...block.matchAll(/^\s+\['([a-z0-9_]+)',/gm)].map((m) => m[1]);
   const missing = prof.full.filter((t) => !listed.includes(t)), extra = listed.filter((t) => !prof.full.includes(t));
   check(`js/main.js catalog lists exactly the ${n.full} tools of the full profile`, listed.length === n.full && !missing.length && !extra.length, `listed ${listed.length}${missing.length ? ` · missing ${missing.join(', ')}` : ''}${extra.length ? ` · extra ${extra.join(', ')}` : ''}`);
-  expectAll('developers.html "N MCP tools (M read-only)"', all(pages[2][1], /(\d+) MCP tools \((\d+) read-only\)/g), [n.full, n.readonly]);
+  expectAll('developers.html "N MCP tools in the default profile; the readonly profile has M"', all(pages[2][1], /(\d+) MCP tools in the default profile; the <code>readonly<\/code> profile has (\d+)/g), [n.full, n.readonly]);
   expectAll('js/main.js catalog comment', all(mainJs, /Exactly the (\d+) tools registered/g), [n.full]);
 }
 
