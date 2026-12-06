@@ -95,7 +95,7 @@ Open points (marked in `cdp.js`, SIGNERS.md and here; the owner's live run settl
 - `signers/index.js`: `providerTimeoutMs` dep (the harness injects short timeouts).
 - `console.js`: `doctor` prints the probe as `signer check` rows; never with `--health` (I2-1 stays fixed: a health check contacts no provider).
 - Tests: `test/signers-10.js` (28 checks), `test/signers-e2e/run.mjs` (89 replay checks over 20 cassettes).
-- Later, unreleased: `signers/cdp.js` (section 1.4), `test/signers-cdp.js` (41 checks), 13 cdp scenarios in the harness (132 replay checks over 30 cassettes in all).
+- Later, unreleased: `signers/cdp.js` (section 1.4), `test/signers-cdp.js` (42 checks), 13 cdp scenarios in the harness (132 replay checks over 30 cassettes in all).
 
 ## 2. The E2E harness (`server/test/signers-e2e/`)
 
