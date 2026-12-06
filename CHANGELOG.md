@@ -2,7 +2,7 @@
 
 ## Server
 
-### 1.0.1 · Idempotency, Guard 0.4, Zodiac Roles (preview) (2026-12-XX)
+### 1.0.1 · Idempotency, Guard 0.4, Zodiac Roles (preview) (2026-12-06)
 A lost answer no longer leaves an agent guessing: idempotency keys on every signing path (MCP tools and the Leeway Firewall), used by the framework adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples for the OpenAI Agents SDK and LangChain; a Zodiac Roles signer (preview, tested against a mocked modifier only); the Docker smoke-test fix that kept the 1.0.0 image from being published; and Leeway Guard 0.4.0 (screening with the server's code, the badge check), built, not uploaded. Release notes: [docs/releases/v1.0.1.md](docs/releases/v1.0.1.md).
 
 Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36); with `LEEWAY_ONCHAIN_LIMITS` on, 38 (`readonly` 27, `payments` 34). No tool was added or removed; `send_transaction`, `execute_swap`, `x402_pay` and `revoke_allowance` take a new optional `idempotency_key` argument.
