@@ -11,11 +11,13 @@
 //   7. every tool count the site states (index.html, docs.html, js/main.js) is the count of src/profiles.js, and the
 //      homepage catalog lists exactly the tools of the default `full` profile (offline check).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
-// Usage: node server/scripts/check-site-claims.mjs   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
+//   8. community/bounty/rounds/ only moves forward since --base <rev> (default origin/main; break-leeway-history.mjs).
+// Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
+import { checkRoundHistory } from './break-leeway-history.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
 import { catalogue } from '../src/profiles.js';
 
@@ -70,6 +72,8 @@ const shown = home.match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*lates
 
 // Bug bounty page: amounts only from community/bounties/program.json, never invented.
 for (const c of checkBreakLeewayFiles(root)) check(c.name, c.ok, c.ok ? '' : c.extra);
+// the signed round files may only move forward relative to the base revision (CI passes the target branch; default origin/main)
+{ const i = process.argv.indexOf('--base'); for (const c of checkRoundHistory(root, i > 0 ? process.argv[i + 1] : 'origin/main')) check(c.name, c.ok, c.ok ? '' : c.extra); }
 
 // Treasury: numbers only once the public config has an address, and the published ledger must verify.
 for (const [name, ok, extra] of checkTreasury(readTreasuryFiles(root))) check(name, ok, extra);

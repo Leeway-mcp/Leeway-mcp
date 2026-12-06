@@ -60,7 +60,7 @@
     "test:robinhood": "node test/robinhood.js",
     "test:robinhood-stocks": "node test/robinhood-stocks.js",
     "test:parity-demo": "node test/parity-guard-demo.js",
-    "test:break-leeway": "node test/break-leeway-claims.js",
+    "test:break-leeway": "node test/break-leeway-claims.js && node test/break-leeway-history.js",
     "robinhood-stocks": "node scripts/robinhood-stocks.mjs",
     "test:security-074": "node test/security-074.js",
     "test:security-074-ext": "node test/security-074-ext.js",

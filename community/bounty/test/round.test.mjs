@@ -10,7 +10,7 @@ import { staticChecks, payoutStartBlock, loadRoundContext } from '../../rewards/
 import { loadProgram, SHERE } from '../../bounties/security.mjs';
 import {
   KIND, KIND_BOARD, KIND_PROGRAM, boardFileOf, buildProgram, buildScoreboard, buildSiteRound, buildWinners, checkProgram, checkRound, checkScoreboard, loadContest, loadRoundConfig, normalizeFindings,
-  pointsFor, programFileOf, programReplaceProblem, publicKeyB64, STATUS_SOON, readSigned, roundStatus, scoreFindings, sigFileOf, signDoc, unlockOwnerKeyFile, verifyRoundFile, verifyRoundSignature, winnersFileOf,
+  pointsFor, programFileOf, programReplaceProblem, publicKeyB64, STATUS_SOON, findingsDigest, walletsFromIntake, programSignProblem, describeDoc, readSigned, roundStatus, scoreFindings, sigFileOf, signDoc, unlockOwnerKeyFile, verifyRoundFile, verifyRoundSignature, winnersFileOf,
 } from '../lib.mjs';
 
 let failed = 0;
@@ -81,10 +81,10 @@ check('findings validation: a handle is required, a maintainer cannot take part,
 // a round: alice 100 + 15 = 115; bob 120 (critical + bonus); carol 40 + 40 + 40 = 120 but her first report came later than bob's;
 // dave 48; erin 5; frank only a duplicate; mallory disqualified
 const raw = { findings: [
-  F('a1', '@alice', 'critical', { advisory: 'GHSA-2222-2222-2222', fixed: true, reportedAt: '2027-02-02T09:00:00Z' }), F('a2', '@alice', 'medium', { reportedAt: '2027-02-05T09:00:00Z' }),
+  F('a1', '@alice', 'critical', { advisory: 'GHSA-2222-2222-2222', fixed: true, published: true, reportedAt: '2027-02-02T09:00:00Z' }), F('a2', '@alice', 'medium', { reportedAt: '2027-02-05T09:00:00Z' }),
   F('b1', '@bob', 'critical', { qualityBonus: true, reportedAt: '2027-02-04T08:00:00Z' }),
   F('c1', '@carol', 'high', { reportedAt: '2027-02-04T08:00:01Z' }), F('c2', '@carol', 'high', { reportedAt: '2027-02-06T08:00:00Z', fixed: true, advisory: 'GHSA-cccc-cccc-cccc' }), F('c3', '@carol', 'high', { reportedAt: '2027-02-07T08:00:00Z', fixed: true, advisory: 'private-ref-7' }),
-  F('d1', '@dave', 'high', { qualityBonus: true }), F('e1', '@erin', 'low'), F('f1', '@frank', 'critical', { status: 'duplicate', duplicateOf: 'b1' }),
+  F('d1', '@dave', 'high', { qualityBonus: true }), F('e1', '@erin', 'low'), F('f1', '@frank', 'critical', { status: 'duplicate', duplicateOf: 'b1', reportedAt: '2027-02-05T00:00:00Z' }),
   F('m1', '@mallory', 'critical', { reportedAt: '2027-02-01T00:00:00Z' }), F('p1', '@erin', 'critical', { status: 'pending', final: false }),
 ], disqualified: ['@Mallory'] };
 const fd = normalizeFindings(raw, { maintainers: cfg.maintainers });
@@ -96,12 +96,16 @@ check('a full tie (points and time) falls back to the handle, so the order never
 check('a disqualified hunter, a duplicate-only hunter and a pending report do not appear or count', !rows.some((r) => /mallory|frank/.test(r.handle)) && rows.find((r) => r.handle === '@erin').points === 5);
 
 /* ---------- the redacted scoreboard ---------- */
+const editedBoardOf = (b, fn) => { const d = structuredClone(b); fn(d); const { manifest, ...rest } = d; return { ...rest, manifest: manifestOf(d) }; };
 const board1 = buildScoreboard({ findingsDoc: fd, program, updatedAt: '2027-02-08T00:00:00Z' });
 check('scoreboard: kind, seq 1, not final, bound to the signed program; rows have rank, handle, points, counts, fixed, pending, advisories', board1.kind === KIND_BOARD && board1.seq === 1 && board1.final === false && board1.programManifest === program.manifest && checkScoreboard(board1, program).length === 0
-  && Object.keys(board1.rows[0]).sort().join() === 'advisories,counts,fixed,handle,pending,points,rank' && JSON.stringify(board1.rows[1]) === JSON.stringify({ rank: 2, handle: '@carol', points: 120, counts: { critical: 0, high: 3, medium: 0, low: 0 }, fixed: 2, pending: 1, advisories: ['GHSA-cccc-cccc-cccc'] }), checkScoreboard(board1, program).join('; '));
+  && Object.keys(board1.rows[0]).sort().join() === 'advisories,counts,fixed,handle,pending,points,rank,tiebreakAt' && JSON.stringify(board1.rows[1]) === JSON.stringify({ rank: 2, handle: '@carol', points: 120, counts: { critical: 0, high: 3, medium: 0, low: 0 }, fixed: 2, pending: 1, advisories: [], tiebreakAt: '2027-02-04T08:00:01Z' }), checkScoreboard(board1, program).join('; '));
+check('V-L3: the tie-break time (first scoring report) is public for tied rows only, and the earlier one ranks higher', board1.rows[0].tiebreakAt === '2027-02-04T08:00:00Z' && board1.rows[2].tiebreakAt === null && board1.rows[3].tiebreakAt === null
+  && checkScoreboard(editedBoardOf(board1, (d) => { d.rows[2].tiebreakAt = '2027-02-02T09:00:00Z'; }), program).some((e) => /tiebreakAt/.test(e)) && checkScoreboard(editedBoardOf(board1, (d) => { [d.rows[0].tiebreakAt, d.rows[1].tiebreakAt] = [d.rows[1].tiebreakAt, d.rows[0].tiebreakAt]; }), program).some((e) => /earlier tie-break/.test(e)));
 const pubText = JSON.stringify(board1);
-check('redaction: no finding id, no private reference, no unfixed advisory id, no timestamp of a report, no wallet, no title or component', !/ref-|private-ref|"a1"|"b1"|reportedAt|firstAt|0x[0-9a-f]{40}|title|component|detail/i.test(pubText) && !pubText.includes('2027-02-04') && pubText.includes('GHSA-2222-2222-2222') && !/mallory|frank/.test(pubText));
-check('an advisory id appears only once its finding is fixed, and only when it is a GHSA id', board1.rows.find((r) => r.handle === '@alice').advisories.join() === 'GHSA-2222-2222-2222' && board1.rows.find((r) => r.handle === '@bob').advisories.length === 0);
+check('redaction: no finding id, no private reference, no unfixed advisory id, no timestamp of a report, no wallet, no title or component', !/ref-|private-ref|"a1"|"b1"|reportedAt|firstAt|0x[0-9a-f]{40}|title|component|detail/i.test(pubText) && !pubText.includes('2027-02-05') && !pubText.includes('2027-02-02') && pubText.includes('GHSA-2222-2222-2222') && !/mallory|frank/.test(pubText));
+check('V-L12: an advisory id appears only once its finding is fixed AND published, and only when it is a GHSA id', board1.rows.find((r) => r.handle === '@alice').advisories.join() === 'GHSA-2222-2222-2222' && board1.rows.find((r) => r.handle === '@bob').advisories.length === 0 && board1.rows.find((r) => r.handle === '@carol').advisories.length === 0
+  && throws(() => normalizeFindings({ findings: [F('a', '@a', 'high', { published: true })] }), /not fixed/));
 const editedBoard = (fn) => { const d = structuredClone(board1); fn(d); const { manifest, ...rest } = d; return { ...rest, manifest: manifestOf(d) }; };
 check('checkScoreboard refuses: an extra field in a row (a title), an extra top-level field, points that do not fit the counts, a wrong order, a non-GHSA advisory, more advisories than fixed', checkScoreboard(editedBoard((d) => { d.rows[0].title = 'Approval bypass in HTTP mode'; }), program).some((e) => /exactly the fields/.test(e))
   && checkScoreboard(editedBoard((d) => { d.notes = 'x'; }), program).some((e) => /exactly the fields/.test(e)) && checkScoreboard(editedBoard((d) => { d.rows[0].points = 500; }), program).some((e) => /do not fit/.test(e))
@@ -116,18 +120,18 @@ check('the final scoreboard: seq 2, chained to the previous one, final; a final 
 
 /* ---------- the top-3 payout manifest ---------- */
 const wallets = { '@bob': addr(0xb0b), 'carol': addr(0xca501), '@alice': addr(0xa11ce), '@erin': addr(0xe) };
-check('no payout manifest from a scoreboard that is not final', throws(() => buildWinners({ program, board: board1, wallets, prog, cfg, awardedBlock: 1 }), /not final/));
+check('no payout manifest from a scoreboard that is not final', throws(() => buildWinners({ disqualified: [], program, board: board1, wallets, prog, cfg, awardedBlock: 1 }), /not final/));
 put(boardFileOf(roundsDir, 'round-1'), board2);
-const win = buildWinners({ program, board: board2, wallets, prog, cfg, awardedBlock: 130000000 });
+const win = buildWinners({ disqualified: [], program, board: board2, wallets, prog, cfg, awardedBlock: 130000000 });
 check('the manifest is exactly the top 3, in rank order, each paid the prize of its rank; dave and erin get nothing', win.kind === KIND && validatePayout(win).length === 0 && win.recipients.length === 3 && win.recipients.map((r) => `${r.rank}${r.handle}`).join() === '1@bob,2@carol,3@alice'
   && win.recipients[0].amount === (2600000n * T).toString() && win.recipients[1].amount === (1600000n * T).toString() && win.recipients[2].amount === (1050000n * T).toString() && win.total === (5250000n * T).toString() && !JSON.stringify(win).includes(addr(0xe)), validatePayout(win).join('; '));
 check('the manifest names the signed program and the signed final scoreboard it was built from, and the scan block', win.meta.programManifest === program.manifest && win.meta.scoreboardManifest === board2.manifest && win.meta.awardedBlock === 130000000 && payoutStartBlock(win) === 130000000 && win.prevManifest === '0'.repeat(64));
-check('fewer than three hunters scored: fewer prizes (one hunter, one recipient, the first prize)', (() => { const f1 = normalizeFindings({ findings: [F('x', '@solo', 'low')] }); const b = buildScoreboard({ findingsDoc: f1, program, updatedAt: '2027-02-20T00:00:00Z', final: true }); const w = buildWinners({ program, board: b, wallets: { '@solo': addr(0x5010) }, prog, cfg, awardedBlock: 5, prevManifest: '0'.repeat(64) }); return w.recipients.length === 1 && w.total === (2600000n * T).toString(); })()
-  && throws(() => buildWinners({ program, board: buildScoreboard({ findingsDoc: normalizeFindings({ findings: [] }), program, updatedAt: '2027-02-20T00:00:00Z', final: true }), wallets, prog, cfg, awardedBlock: 5 }), /nobody scored/));
-check('builder refusals: a missing wallet, an excluded wallet (burn), two winners with one wallet, a maintainer in the top 3', throws(() => buildWinners({ program, board: board2, wallets: { '@bob': addr(0xb0b) }, prog, cfg, awardedBlock: 1 }), /no wallet for @carol/)
-  && throws(() => buildWinners({ program, board: board2, wallets: { ...wallets, '@bob': '0x000000000000000000000000000000000000dEaD' }, prog, cfg, awardedBlock: 1 }), /excluded/)
-  && throws(() => buildWinners({ program, board: board2, wallets: { ...wallets, carol: addr(0xb0b) }, prog, cfg, awardedBlock: 1 }), /two winners/)
-  && throws(() => buildWinners({ program, board: board2, wallets, prog, cfg: { ...cfg, maintainers: ['@bob'] }, awardedBlock: 1 }), /maintainer/));
+check('fewer than three hunters scored: fewer prizes (one hunter, one recipient, the first prize)', (() => { const f1 = normalizeFindings({ findings: [F('x', '@solo', 'low')] }); const b = buildScoreboard({ findingsDoc: f1, program, updatedAt: '2027-02-20T00:00:00Z', final: true }); const w = buildWinners({ disqualified: [], program, board: b, wallets: { '@solo': addr(0x5010) }, prog, cfg, awardedBlock: 5, prevManifest: '0'.repeat(64) }); return w.recipients.length === 1 && w.total === (2600000n * T).toString(); })()
+  && throws(() => buildWinners({ disqualified: [], program, board: buildScoreboard({ findingsDoc: normalizeFindings({ findings: [] }), program, updatedAt: '2027-02-20T00:00:00Z', final: true }), wallets, prog, cfg, awardedBlock: 5 }), /nobody scored/));
+check('builder refusals: a missing wallet, an excluded wallet (burn), two winners with one wallet, a maintainer in the top 3', throws(() => buildWinners({ disqualified: [], program, board: board2, wallets: { '@bob': addr(0xb0b) }, prog, cfg, awardedBlock: 1 }), /no wallet for @carol/)
+  && throws(() => buildWinners({ disqualified: [], program, board: board2, wallets: { ...wallets, '@bob': '0x000000000000000000000000000000000000dEaD' }, prog, cfg, awardedBlock: 1 }), /excluded/)
+  && throws(() => buildWinners({ disqualified: [], program, board: board2, wallets: { ...wallets, carol: addr(0xb0b) }, prog, cfg, awardedBlock: 1 }), /two winners/)
+  && throws(() => buildWinners({ disqualified: [], program, board: board2, wallets, prog, cfg: { ...cfg, maintainers: ['@bob'] }, awardedBlock: 1 }), /maintainer/));
 
 /* ---------- what pay.mjs checks ---------- */
 const rewardsCfg = loadRewardsConfig();
@@ -174,6 +178,42 @@ check('publish refuses when any committed file is unsigned, edited, or signed by
   put(f, board2); fs.writeFileSync(wf, stableJson(editedWin((d) => { d.recipients[0].handle = '@eve'; }))); out.push(throws(() => buildSiteRound('round-1', { prog, cfg }), /signature is for manifest/));
   put(wf, win); return out.every(Boolean) && buildSiteRound('round-1', { prog, cfg }).winners !== null;
 })());
+
+/* ---------- red team V regressions ---------- */
+// V-L9: one issue = same advisory, or linked by sameAs / duplicateOf; the valid report is the earliest; duplicateOf points earlier
+check('V-L9: a later report cannot be the valid one while an earlier report of the same issue exists (same advisory, or linked by sameAs)', throws(() => normalizeFindings({ findings: [F('a', '@a', 'high', { advisory: 'GHSA-2222-3333-4444', reportedAt: '2027-02-05T00:00:00Z' }), F('b', '@b', 'high', { advisory: 'GHSA-2222-3333-4444', status: 'duplicate', reportedAt: '2027-02-04T00:00:00Z' })] }), /earliest report is the valid one/)
+  && throws(() => normalizeFindings({ findings: [F('a', '@a', 'high', { advisory: 'GHSA-2222-3333-4444' }), F('b', '@b', 'high', { advisory: 'GHSA-3333-4444-5555', sameAs: 'a' })] }), /already valid for the same issue/)
+  && throws(() => normalizeFindings({ findings: [F('a', '@a', 'high', { reportedAt: '2027-02-05T00:00:00Z' }), F('b', '@b', 'high', { status: 'duplicate', duplicateOf: 'a', reportedAt: '2027-02-04T00:00:00Z' })] }), /reported later|earliest report/)
+  && throws(() => normalizeFindings({ findings: [F('a', '@a', 'high', { duplicateOf: 'a' })] }), /does not exist/) && throws(() => normalizeFindings({ findings: [F('a', '@a', 'high'), F('b', '@b', 'high', { duplicateOf: 'a' })] }), /status is valid/)
+  && normalizeFindings({ findings: [F('a', '@a', 'high', { advisory: 'GHSA-2222-3333-4444' }), F('b', '@b', 'high', { advisory: 'GHSA-3333-4444-5555', sameAs: 'a', status: 'duplicate', reportedAt: '2027-02-04T00:00:00Z' })] }).findings[1].sameAs === 'a');
+
+// V-M5: a disqualification after the final: a superseding final, chained, with a reason, only before a winners manifest
+const fdDq = normalizeFindings({ ...raw2, disqualified: [...raw2.disqualified, '@bob'] }, { maintainers: cfg.maintainers });
+const board3 = buildScoreboard({ findingsDoc: fdDq, program, updatedAt: '2027-02-21T00:00:00Z', final: true, prev: board2, supersede: 'disqualified @bob: two accounts of one person' });
+check('V-M5: a superseding final drops the disqualified hunter, ranks shift up, and it is chained with a public reason', board3.final && board3.seq === 3 && board3.prevManifest === board2.manifest && board3.reason.startsWith('disqualified') && board3.rows[0].handle === '@carol' && board3.rows[0].rank === 1 && board3.rows[2].handle === '@dave' && checkScoreboard(board3, program).length === 0
+  && throws(() => buildScoreboard({ findingsDoc: fdDq, program, updatedAt: '2027-02-21T00:00:00Z', final: true, prev: board2 }), /not updated any more/) && throws(() => buildScoreboard({ findingsDoc: fdDq, program, updatedAt: '2027-02-21T00:00:00Z', final: false, prev: board2, supersede: 'x' }), /final too/)
+  && throws(() => buildScoreboard({ findingsDoc: fdDq, program, updatedAt: '2027-02-21T00:00:00Z', final: true, prev: board2, supersede: ' ' }), /public reason/) && throws(() => buildScoreboard({ findingsDoc: fd2, program, updatedAt: '2027-02-21T00:00:00Z', final: true, prev: board1, supersede: 'x' }), /FINAL scoreboard only/)
+  && checkScoreboard(editedBoardOf(buildScoreboard({ findingsDoc: fd2, program, updatedAt: '2027-02-20T00:00:00Z', final: true }), (d) => { d.reason = 'sneaky'; }), program).some((e) => /reason/.test(e)) && checkScoreboard(editedBoardOf(board1, (d) => { d.reason = 'x'; }), program).some((e) => /reason/.test(e)));
+check('V-M5: the disqualification review covers the exact triage state (a later disqualification changes the digest)', findingsDigest(fd2) === findingsDigest(normalizeFindings(structuredClone(raw2), { maintainers: cfg.maintainers })) && findingsDigest(fdDq) !== findingsDigest(fd2));
+
+// V-M8 / V-L10: wallets only from the winner's own advisory thread, confirmed there; case duplicates refused
+const intake = { '@bob': { address: addr(0xb0b), thread: 'ref-b1', confirmed: true }, '@carol': { address: addr(0xca501), thread: 'ref-c1', confirmed: true } };
+check('V-M8: the wallet intake takes only a wallet given and confirmed in the hunter\'s own private advisory thread', walletsFromIntake(intake, fd)['@bob'] === addr(0xb0b)
+  && throws(() => walletsFromIntake({ '@bob': { address: addr(1), thread: 'ref-c1', confirmed: true } }, fd), /not the private advisory of one of @bob/) && throws(() => walletsFromIntake({ '@bob': { address: addr(1), thread: 'ref-b1' } }, fd), /not confirmed/)
+  && throws(() => walletsFromIntake({ '@bob': addr(1) }, fd), /given and confirmed/) && throws(() => walletsFromIntake({ ...intake, '@Bob': { address: addr(1), thread: 'ref-b1', confirmed: true } }, fd), /twice/));
+check('V-L10: the manifest builder refuses a wallets file with @Alice and @alice', throws(() => buildWinners({ disqualified: [], program, board: board2, wallets: { ...wallets, '@Alice': addr(0xa11ce) }, prog, cfg, awardedBlock: 1 }), /twice/));
+const reissued = buildWinners({ disqualified: [], program, board: board2, wallets: { ...wallets, '@bob': addr(0xb0b2) }, prog, cfg, awardedBlock: 130000001, voids: { manifest: win.manifest, reason: 'wallet corrected in the advisory thread' } });
+check('V-M8: void-and-reissue: the new manifest names the voided one and a reason and passes the pay checks; a reissue without a reason is refused', reissued.meta.voids === win.manifest && checkRound(reissued, { prog, cfg }).length === 0 && throws(() => buildWinners({ disqualified: [], program, board: board2, wallets, prog, cfg, awardedBlock: 1, voids: { manifest: win.manifest, reason: '' } }), /reason/), checkRound(reissued, { prog, cfg }).join('; '));
+
+// V-L8: no signing a program whose window has started; V-L11: zero scorers close as "no valid findings"; V-L6: sign shows what it signs
+check('V-L8: a dated program whose start is not in the future cannot be signed; an undated one can', /not in the future/.test(programSignProblem(program, Date.parse('2027-02-01T00:00:00Z'))) && programSignProblem(program, Date.parse('2027-01-01T00:00:00Z')) === null && programSignProblem(undated, Date.parse('2030-01-01T00:00:00Z')) === null);
+check('V-L11: a final scoreboard with nobody scored reads "Closed · no valid findings"', roundStatus({ program, scoreboard: buildScoreboard({ findingsDoc: normalizeFindings({ findings: [] }), program, updatedAt: '2027-02-20T00:00:00Z', final: true }), now: at('2027-02-21T00:00:00Z') }).label === 'Closed · no valid findings');
+check('V-L6: the signing preview lists the prizes and window, every row, and every recipient with amount', describeDoc(program).join('\n').includes('1st 2600000') && describeDoc(program).join('\n').includes('2027-02-01T00:00:00Z') && describeDoc(board2).filter((l) => /^ {2}#/.test(l)).length === board2.rows.length && describeDoc(win).filter((l) => / -> 0x/.test(l)).length === 3);
+check('V-M7: the published site file carries the owner signatures of the program, the scoreboard and the winners manifest (and the full manifest) for in-browser verification', (() => { const st = buildSiteRound('round-1', { prog, cfg }); return st.sigs.program.manifest === program.manifest && st.sigs.scoreboard.manifest === st.scoreboard.manifest && st.sigs.winners.manifest === win.manifest && st.winners.doc.manifest === win.manifest && verifyRoundSignature(st.program, { ...st.sigs.program }, pub).ok; })());
+
+check('V-L7: pay.mjs refuses an --owner-pubkey that is not the pinned key (a payout is never checked against a key of the caller choice)', (() => { const other = crypto.generateKeyPairSync('ed25519'); const sg = signDoc(win, other.privateKey); return staticChecks(win, rewardsCfg, { roundContext: { prog, cfg, sig: sg }, ownerPubkey: publicKeyB64(other.publicKey) }).some((e) => /must equal the owner key pinned/.test(e)) && staticChecks(win, rewardsCfg, { roundContext: { prog, cfg, sig: signDoc(win, owner.privateKey) }, ownerPubkey: pub }).length === 0; })());
+
+check('V-M5: no winners manifest without the current disqualified list, and none that pays a hunter disqualified after the final', throws(() => buildWinners({ program, board: board2, wallets, prog, cfg, awardedBlock: 1 }), /disqualified handles/) && throws(() => buildWinners({ disqualified: ['@Alice'], program, board: board2, wallets, prog, cfg, awardedBlock: 1 }), /@alice \(rank 3\) is disqualified/));
 
 /* ---------- the owner key file format ---------- */
 {

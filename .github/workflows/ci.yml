@@ -13,6 +13,8 @@ jobs:
         node: [18, 22]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # the Break Leeway history check compares community/bounty/rounds/ with the base revision
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
@@ -36,9 +38,15 @@ jobs:
           node server/scripts/sync-site.mjs --check
           node extension/scripts/sync-core.mjs --check
       - name: Site claims match npm (install command and latest release exist)
-        run: node server/scripts/check-site-claims.mjs
+        # base: the target branch of a pull request, the previous head of a push (all zeros for a new branch = no base);
+        # passed through env, never interpolated into the script
+        env:
+          ROUNDS_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: node server/scripts/check-site-claims.mjs --base "$ROUNDS_BASE"
       - name: Bug bounty page claims test (offline)
-        run: node server/test/break-leeway-claims.js
+        run: |
+          node server/test/break-leeway-claims.js
+          node server/test/break-leeway-history.js
       - name: Extension unit tests (offline)
         run: |
           node extension/test/poison.test.mjs

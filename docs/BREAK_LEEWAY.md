@@ -6,7 +6,7 @@ It is a one-time promotion. It pays by rank, not per report, and it is not a hol
 
 > **Beta: Leeway is in active development; bugs are expected — that is the point. Test on testnets only.**
 
-> **Status: coming soon · dates announced at launch.** Prizes: top 3 in $LEEWAY, amounts announced at launch. Dates and amounts count only once the owner has signed the round's program file ([`community/bounty/rounds/`](../community/bounty/rounds/)); until then [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html) states no date and no amount, and CI enforces that.
+> **Status: coming soon · dates announced at launch.** Prizes: top 3 in $LEEWAY (1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000), paid by the owner after the round; the signed program is published here at launch. The dates and prizes count once the owner has signed the round's program file ([`community/bounty/rounds/`](../community/bounty/rounds/)); [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html) shows amounts and dates only from that signed file, and CI enforces that.
 
 ## Take part in 5 steps
 
@@ -14,7 +14,7 @@ It is a one-time promotion. It pays by rank, not per report, and it is not a hol
 2. **Test locally and on testnets only**, with your own wallets and throwaway keys.
 3. **Report privately** through GitHub private vulnerability reporting, one issue per report, with steps to reproduce, the impact, a proof of concept, and the public handle you want on the leaderboard.
 4. **Triage:** we acknowledge within 72 hours and decide (valid or not, first or duplicate, severity) within 7 days. Your points appear on the leaderboard once the report is valid and its severity final.
-5. **After the close**, the top 3 by points send a wallet privately and receive their prize in $LEEWAY.
+5. **After the close**, the top 3 by points give a wallet in their own private advisory thread, confirm it there, and receive their prize in $LEEWAY.
 
 ## 1. Scope
 
@@ -39,7 +39,7 @@ Report **privately** through GitHub private vulnerability reporting: <https://gi
 
 - **One issue per report.** Several bugs, several reports; one root cause, one report.
 - Include: the component and version, steps to reproduce, the impact, a proof of concept if you can, a suggested fix if you have one, and the **public handle** you want on the leaderboard (your GitHub handle).
-- **Do not put a wallet in the report.** We ask for a wallet privately, and only if you finish in the top 3.
+- **Do not put a wallet in the report.** We ask for a wallet only if you finish in the top 3, in the private advisory thread of one of your own reports, and you confirm it there before the payout file is signed. A wallet sent anywhere else (email, DM, another hunter's thread) is not accepted.
 - Never send a real private key or seed phrase. We never ask for one, and we never DM first.
 
 ## 4. What happens next
@@ -69,7 +69,7 @@ Severity follows the ladder in [SECURITY.md](../SECURITY.md) and on the page, ra
 - **Quality bonus: +20%** for a report with a working proof of concept and a suggested fix.
 - Points are awarded only after triage has marked the report valid and the severity is final. A report that is fixed later keeps its points.
 - Only reports opened inside the window score.
-- **Ties** are broken by the earlier time of the tying hunters' first valid report.
+- **Ties** are broken by the earlier time of each tying hunter's first scoring report (the first of their reports that earned points). The leaderboard shows that time for tied rows.
 
 The point values live in [`community/bounty/program.json`](../community/bounty/program.json) and are frozen for the round when the owner signs the program.
 
@@ -77,7 +77,9 @@ The point values live in [`community/bounty/program.json`](../community/bounty/p
 
 The top 3 by points on the final scoreboard receive the first, second and third prize. If fewer than 3 hunters score, fewer prizes are awarded. Prizes are paid in $LEEWAY on Robinhood Chain, as a plain token transfer from the owner's payout wallet to the wallet you give privately. You never sign anything, connect a wallet or pay anything to receive a prize.
 
-Amounts: **announced at launch**, once the owner has signed them. The owner may sign the prizes before the dates; nothing scores until a program with dates is signed.
+Amounts: **1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000 $LEEWAY**, decided by the owner for this one-time promotion and paid by the owner after the round. They are final once the owner signs the program (the page shows them from that signed file); the owner may sign the prizes before the dates, and nothing scores until a program with dates is signed.
+
+The payout file names each winner's handle, rank, points and wallet, so **a top-3 handle and its wallet become public** when the file is signed. If a wallet turns out to be wrong before anything is paid, the owner voids the file and signs a corrected one that names the voided one and the reason; once any transfer is confirmed on chain, the file can no longer be voided.
 
 ## 7. The leaderboard
 
@@ -104,6 +106,7 @@ node bounty/round.mjs verify bounty/rounds/round-1-scoreboard.json
 - social engineering; denial of service; testing against leeway.icu or its server; touching mainnet funds of others
 - public disclosure before the fix, or reporting through a public issue, pull request, post or chat
 - **sockpuppets:** splitting one finding across several accounts, or reporting a duplicate of your own report from another account, removes every account involved from the leaderboard, with all their points
+- a disqualified hunter leaves the leaderboard and **everyone below moves up a rank**. Before the final scoreboard is signed, every scoring handle goes through a disqualification review; a disqualification found after the final scoreboard but before the payout file is signed produces a new, signed final scoreboard that names the reason
 - extortion, or a report that needed breaking these rules to be found
 
 Triage decides validity, duplicates, severity and disqualification. You can ask once for a second look at a rating. The owner's decision on the final standings is final.

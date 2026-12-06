@@ -94,8 +94,8 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
   const seal = (r) => { const { manifest, ...rest } = r; return { ...rest, manifest: sha(canonical(rest)) }; };
   const sign = (r, key) => ({ alg: 'ed25519', publicKey: spki(key.publicKey), manifest: r.manifest, sig: crypto.sign(null, Buffer.from(canonical({ kind: r.kind, id: r.id, manifest: r.manifest })), key.privateKey).toString('base64') });
   const prog1 = seal({ kind: 'security-round-program', id: 'round-1', start: '2027-02-01T00:00:00Z', end: '2027-02-28T00:00:00Z', points: { critical: 100, high: 40, medium: 15, low: 5 }, qualityBonusPct: 20, prizes: { first: '500000', second: '250000', third: '100000' }, scope: ['x'], token: '0x5be29ba60b02e87e50c50b7a75b28cba204ab986', chainId: 4663, decimals: 18 });
-  const row = (rank, handle, points, extra = {}) => ({ rank, handle, points, counts: { critical: 1, high: 0, medium: 0, low: 0 }, fixed: 0, pending: 1, advisories: [], ...extra });
-  const board = (patch = {}) => seal({ kind: 'security-round-scoreboard', id: 'round-1', seq: 1, updatedAt: '2027-03-01T00:00:00Z', final: true, programManifest: prog1.manifest, rows: [row(1, '@bob', 120), row(2, '@alice', 100)], prevManifest: '0'.repeat(64), ...patch });
+  const row = (rank, handle, points, extra = {}) => ({ rank, handle, points, counts: { critical: 1, high: 0, medium: 0, low: 0 }, fixed: 0, pending: 1, advisories: [], tiebreakAt: null, ...extra });
+  const board = (patch = {}) => seal({ kind: 'security-round-scoreboard', id: 'round-1', seq: 1, updatedAt: '2027-03-01T00:00:00Z', final: true, reason: null, programManifest: prog1.manifest, rows: [row(1, '@bob', 120), row(2, '@alice', 100)], prevManifest: '0'.repeat(64), ...patch });
   const b1 = board();
   const W = ['0x00000000000000000000000000000000000B0b00', '0x00000000000000000000000000000000000A11cE'];
   const win = seal({ kind: 'security-round', id: 'round-1', token: prog1.token, chainId: 4663, decimals: 18, total: (750000n * 10n ** 18n).toString(), recipients: [{ address: W[0], amount: (500000n * 10n ** 18n).toString(), handle: '@bob', rank: 1, points: 120 }, { address: W[1], amount: (250000n * 10n ** 18n).toString(), handle: '@alice', rank: 2, points: 100 }], meta: { programManifest: prog1.manifest, scoreboardManifest: b1.manifest }, prevManifest: '0'.repeat(64) });
@@ -122,12 +122,23 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
   check('a winners manifest that is not exactly the top 3 with the signed prizes, or built on a scoreboard that is not final, is refused', fails(repo([P, B, ['round-1.json', seal({ ...win, recipients: [{ ...win.recipients[0], amount: (900000n * 10n ** 18n).toString() }, win.recipients[1]] }), owner]]).checks, /every round file/)
     && fails(repo([P, B, ['round-1.json', seal({ ...win, recipients: [win.recipients[0]] }), owner]]).checks, /every round file/) && fails(repo([P, B, ['round-1.json', seal({ ...win, recipients: [{ ...win.recipients[0], handle: '@eve' }, win.recipients[1]] }), owner]]).checks, /every round file/)
     && (() => { const nb = board({ final: false }); return fails(repo([P, ['round-1-scoreboard.json', nb, owner], ['round-1.json', seal({ ...win, meta: { ...win.meta, scoreboardManifest: nb.manifest } }), owner]]).checks, /every round file/); })());
-  const site = { id: 'round-1', ownerPublicKey: spki(owner.publicKey), program: prog1, scoreboard: b1, winners: { manifest: win.manifest, winners: win.recipients.map((r, i) => ({ rank: r.rank, handle: r.handle, points: r.points, prize: ['500000', '250000'][i], wallet: r.address })), paid: [] } };
+  check('V-L1: CI applies the tool rules: a final dated before the end, points that do not fit the counts, a tie order, other decimals in the winners file are all refused', [
+    repo([P, ['round-1-scoreboard.json', board({ updatedAt: '2027-02-20T00:00:00Z' }), owner]]),
+    repo([P, ['round-1-scoreboard.json', board({ rows: [row(1, '@bob', 99999), row(2, '@alice', 100)] }), owner]]),
+    repo([P, ['round-1-scoreboard.json', board({ rows: [row(1, '@bob', 100), row(2, '@alice', 100)] }), owner]]),
+    repo([P, B, ['round-1.json', seal({ ...win, decimals: 6 }), owner]]),
+    repo([P, B, ['round-1.json', seal({ ...win, recipients: [win.recipients[0], { ...win.recipients[1], address: W[0] }] }), owner]]),
+  ].every((r) => fails(r.checks, /every round file/)));
+  const site = { id: 'round-1', ownerPublicKey: spki(owner.publicKey), program: prog1, scoreboard: b1, winners: { manifest: win.manifest, scoreboardManifest: b1.manifest, winners: win.recipients.map((r, i) => ({ rank: r.rank, handle: r.handle, points: r.points, prize: ['500000', '250000'][i], wallet: r.address })), paid: [], doc: win }, sigs: { program: sign(prog1, owner), scoreboard: sign(b1, owner), winners: sign(win, owner) } };
   check('the published site file must show exactly the signed files: equal passes; other prizes, another handle on the board, winners without a signed manifest, a board without a signed one all fail', allOk(repo([P, B, Wn], { site }).checks)
     && fails(repo([P, B, Wn], { site: { ...site, program: { ...prog1, prizes: { first: '900000', second: '250000', third: '100000' } } } }).checks, /shows exactly the signed/)
     && fails(repo([P, B, Wn], { site: { ...site, scoreboard: { ...b1, rows: [row(1, '@eve', 120), b1.rows[1]] } } }).checks, /shows exactly the signed/)
     && fails(repo([P, B], { site }).checks, /shows exactly the signed/) && fails(repo([P], { site: { ...site, winners: null } }).checks, /shows exactly the signed/) && fails(repo([], { site: { ...site, winners: null, scoreboard: null } }).checks, /shows exactly the signed/)
-    && allOk(repo([P], { site: { ...site, winners: null, scoreboard: null } }).checks));
+    && allOk(repo([P], { site: { ...site, winners: null, scoreboard: null, sigs: { ...site.sigs, scoreboard: null, winners: null } } }).checks)
+    && fails(repo([P, B, Wn], { site: { ...site, winners: { ...site.winners, paid: [{ address: W[0], amount: '1', txHash: '0xdead' }] } } }).checks, /shows exactly the signed/)
+    && fails(repo([P, B, Wn], { site: { ...site, winners: { ...site.winners, winners: [{ ...site.winners.winners[0], points: 1 }, site.winners.winners[1]] } } }).checks, /shows exactly the signed/)
+    && fails(repo([P, B, Wn], { site: { ...site, notice: 'anything' } }).checks, /shows exactly the signed/)
+    && fails(repo([P, B, Wn], { site: { ...site, sigs: { ...site.sigs, scoreboard: sign(b1, mallory) } } }).checks, /shows exactly the signed/));
 
   /* the page: prizes, points and the status label */
   const signedRound = good.rounds;
@@ -136,7 +147,7 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
   const withWindow = html.replace(WINDOW_RE, '$12027-02-01 to 2027-02-28');
   const launchedPage = setPrize(setPrize(setPrize(withWindow, 'first', '500,000 $LEEWAY'), 'second', '250,000 $LEEWAY'), 'third', '100,000 $LEEWAY');
   check('the committed draft has the owner prizes but no dates and nothing is signed; the page shows three "Announced at launch" prize slots and the "top 3 in $LEEWAY, amounts announced at launch" line', contest.start === null && contest.prizes.first === 2600000 && ['first', 'second', 'third'].every((k) => new RegExp(`data-prize="${k}">Announced at launch<`).test(html))
-    && html.includes('Prizes: top 3 in $LEEWAY, amounts announced at launch') && !/2,?600,?000|1,?600,?000|1,?050,?000/.test(html));
+    && html.includes('Prizes: top 3 in $LEEWAY, paid by the owner after the round; the amounts are in the') && html.includes('the signed program is published here at launch') && !/2,?600,?000|1,?600,?000|1,?050,?000/.test(html));
   check('the draft prizes alone license nothing: the amounts on the page without a signed program fail', fails(checkBreakLeeway(setPrize(setPrize(setPrize(html, 'first', '2,600,000 $LEEWAY'), 'second', '1,600,000 $LEEWAY'), 'third', '1,050,000 $LEEWAY'), program, changelog, [], contest), /prize has no numbers/));
   {
     // the owner signs the prizes before the dates: the prizes are licensed, the dates and "open" wording are not
@@ -196,6 +207,54 @@ check('a missing round section fails', fails(checkBreakLeeway(html.replace(/\sda
   };
   for (const [k, h] of Object.entries(variants)) check(`S-B3: "${k}" fails without a committed manifest`, !allOk(checkBreakLeeway(h, program, changelog)));
   check('S-B3: ordinary wording still passes (pays $LEEWAY, paid in $LEEWAY or USDC, once it ships, Leeway ©2026)', allOk(checkBreakLeeway(html, program, changelog)) && /once it ships/.test(html) && /prizes in \$LEEWAY/.test(html));
+}
+
+/* ---------- red team V: page-lint bypasses (each must fail with nothing signed) ---------- */
+{
+  const contest = JSON.parse(fs.readFileSync(path.join(root, 'community', 'bounty', 'program.json'), 'utf8'));
+  const HERO = '<p class="lb-hero__lead reveal">';
+  const ROUND = '<span data-launch-note>';
+  const base = checkBreakLeeway(html, program, changelog, [], contest, { ownerPublicKey: null });
+  check('V: the committed page passes with the pinned-key and CSP checks on', allOk(base), bad(base));
+  const cases = {
+    'data-prize="bonus" outside the round': [HERO, `${HERO}<span data-prize="bonus">5,000,000 $LEEWAY</span> `],
+    'a data-prize-x attribute prefix': [HERO, `${HERO}<b data-prizepool>5,250,000 $LEEWAY prize pool</b> `],
+    'a second data-prize="first" in the round': [ROUND, `<b data-prize="first">9,999,999 $LEEWAY</b>${ROUND}`],
+    'live wording outside the round': [HERO, `${HERO}Round 1 is live now, prizes guaranteed. `],
+    '"Open for reports" in the round': [ROUND, `Open for reports. ${ROUND}`],
+    '"Winners announced" in the round': [ROUND, `Winners announced. ${ROUND}`],
+    'meta description with amount, date and live': ['content="Break Leeway: the bug bounty', 'content="Round 1 live now: 5,250,000 $LEEWAY, 2027-01-15. Break Leeway: the bug bounty'],
+    'USD 5,000': [HERO, `${HERO}Worth over USD 5,000. `],
+    '5 million dollars': [HERO, `${HERO}Worth 5 million dollars. `],
+    'a euro sign': [HERO, `${HERO}Worth €5,000. `],
+    '$LEEWAY before the number': [HERO, `${HERO}Prize pool: $LEEWAY 5,250,000. `],
+    '5.25M tokens': [HERO, `${HERO}5.25M tokens to win. `],
+    '5M+ $LEEWAY': [HERO, `${HERO}5M+ $LEEWAY to win. `],
+    'January 2027 / Q1 2027': [ROUND, `Starts January 2027 (Q1 2027). ${ROUND}`],
+    'a weekday': [ROUND, `Starts on a Monday. ${ROUND}`],
+    '"already sent" to the winners': [ROUND, `Prizes already sent to the winners. ${ROUND}`],
+    '"paid out"': [ROUND, `Prizes were paid out. ${ROUND}`],
+    'img alt with amount, date and live': [HERO, `${HERO}<img alt="5,250,000 $LEEWAY live now 2027-01-15" src="x.png"> `],
+    'title / aria-label attribute amounts': [HERO, `${HERO}<span title="Win 2,600,000 $LEEWAY" aria-label="1st prize 2,600,000">x</span> `],
+    'a draft prize value as a bare number (M6: only in signed slots)': [HERO, `${HERO}First prize: 2,600,000. `],
+    'a prize value without commas': [HERO, `${HERO}Up to 1050000 for third. `],
+  };
+  for (const [name, [from, to]] of Object.entries(cases)) {
+    if (!html.includes(from)) { check(`V regression anchor present for ${name}`, false); continue; }
+    check(`V regression: ${name} fails`, !allOk(checkBreakLeeway(html.replace(from, to), program, changelog, [], contest, { ownerPublicKey: null })));
+  }
+  const dated = [{ id: 'round-1', meta: { round: { start: '2027-02-01T00:00:00Z', end: '2027-02-15T00:00:00Z' } }, prizes: { first: '2600000', second: '1600000', third: '1050000' }, points: contest.points, qualityBonusPct: contest.qualityBonusPct, winners: false, paid: false }];
+  const datedPage = ['first', 'second', 'third'].reduce((h, k, i) => h.replace(new RegExp(`(data-prize="${k}">)[^<]*`), `$1${['2,600,000', '1,600,000', '1,050,000'][i]} $LEEWAY`), html.replace(/(data-round-window>)[^<]*/, '$12027-02-01 to 2027-02-15'));
+  check('V-M2: with a dated signed program the page passes, but live wording, "winners" and "paid out" still fail without a signed winners manifest (and a confirmed transfer for "paid")', allOk(checkBreakLeeway(datedPage, program, changelog, dated, contest))
+    && !allOk(checkBreakLeeway(datedPage.replace(ROUND, `Round 1 is live. ${ROUND}`), program, changelog, dated, contest)) && !allOk(checkBreakLeeway(datedPage.replace(ROUND, `The winners: ${ROUND}`), program, changelog, dated, contest))
+    && allOk(checkBreakLeeway(datedPage.replace(ROUND, `The winners: ${ROUND}`), program, changelog, [{ ...dated[0], winners: true }], contest))
+    && !allOk(checkBreakLeeway(datedPage.replace(ROUND, `Prizes were paid out. ${ROUND}`), program, changelog, [{ ...dated[0], winners: true }], contest))
+    && allOk(checkBreakLeeway(datedPage.replace(ROUND, `Prizes were paid out. ${ROUND}`), program, changelog, [{ ...dated[0], winners: true, paid: true }], contest)), bad(checkBreakLeeway(datedPage, program, changelog, dated, contest)));
+  check('V-L4: with a signed program, the points on the page are checked against it, not the draft', fails(checkBreakLeeway(datedPage, program, changelog, [{ ...dated[0], points: { ...contest.points, low: 7 } }], contest), /points slot "low".*signed program/));
+  check('V-M7: the pinned owner key in the page must equal config.json, and the CSP must allow scripts from self only', fails(checkBreakLeeway(html, program, changelog, [], contest, { ownerPublicKey: 'MCowBQYDK2VwAyEA' + 'A'.repeat(43) + '=' }), /pins the owner key/)
+    && fails(checkBreakLeeway(html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, ''), program, changelog, [], contest, { ownerPublicKey: null }), /Content-Security-Policy/)
+    && html.includes(`content="script-src 'self'`));
+  check('V-M1: the OG and twitter descriptions describe the contest, not a per-report payout', !/get paid for the work/i.test((html.match(/<meta (?:property|name)="(?:og|twitter):description" content="[^"]*"/g) || []).join(' ')) && (html.match(/(?:og|twitter):description" content="Break Leeway Round 1: a ranked bug bounty contest/g) || []).length === 2);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall break-leeway claim checks passed');

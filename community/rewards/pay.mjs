@@ -31,7 +31,7 @@
 //     earlier (replaced) winners must not have received the bounty amount since the first award.
 //   * kind "security-round" (Break Leeway Round 1, a ranked contest, community/bounty/): the manifest must be exactly the
 //     top 3 of the final scoreboard, each paid the prize of its rank from the round program; the manifest, the program
-//     and the scoreboard must all be signed by the owner key pinned in community/bounty/config.json (or --owner-pubkey),
+//     and the scoreboard must all be signed by the owner key pinned in community/bounty/config.json (--owner-pubkey may only restate it),
 //     on a dry run as on --send; recipients must not be excluded or maintainers. Scan from meta.awardedBlock.
 // - Each tx is signed locally, its hash + nonce journaled BEFORE broadcast. A pending tx is looked up by
 //   hash on restart; if it vanished it is re-sent with the SAME nonce, so at most one can be mined.
@@ -210,7 +210,9 @@ export function staticChecks(doc, config, { send = false, expectManifest, maxTot
       const ctx = roundContext === undefined ? loadRoundContext() : roundContext;
       // the owner key: pinned in bounty/config.json, or --owner-pubkey; a round is never checked, let alone paid, without one.
       // The manifest must be exactly the top 3 of the final scoreboard, with the prizes of the program, both signed by that key.
-      const key = ownerPubkey || ctx.cfg?.ownerPublicKey || null;
+      // --owner-pubkey may only restate the pinned key: a payout is never checked against a key of the caller's choice
+      if (ownerPubkey && String(ownerPubkey).trim() !== ctx.cfg?.ownerPublicKey) errs.push('--owner-pubkey must equal the owner key pinned in community/bounty/config.json');
+      const key = ctx.cfg?.ownerPublicKey || null;
       if (!key) errs.push(NOT_PINNED);
       else errs.push(...checkRound(doc, { prog: ctx.prog, cfg: ctx.cfg, ownerPubkey: key }));
       if (key) { const v = verifyRoundSignature(doc, ctx.sig ?? null, key); if (!v.ok) errs.push(`owner signature: ${v.why}${send ? '' : ' (a dry run needs the signed manifest too)'}`); }

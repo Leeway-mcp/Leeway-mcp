@@ -46,6 +46,7 @@ export const STEPS = [
   "node ../extension/test/simulation-errors.test.mjs",
   "node test/simulation-errors.js",
   "node test/break-leeway-claims.js",
+  "node test/break-leeway-history.js",
   "node test/site-claims-treasury.js",
   "node test/onchainLimits.js",
   "node test/onchainExec.js",

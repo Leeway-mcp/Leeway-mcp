@@ -27,16 +27,18 @@ The prizes can be signed before the dates: `program build` accepts a draft with 
 - `info`, `duplicate`, `out_of_scope`, `invalid` and `pending` score 0.
 - Quality bonus: `floor(points × (100 + bonus) / 100)` when triage set `quality_bonus` (a working PoC and a suggested fix).
 - A finding fixed later keeps its points (`fixed` only moves it from the pending to the fixed count).
-- Ranking: points, then the earlier time of the hunter's first scoring report, then the handle (so the order never depends on input order).
+- Ranking: points, then the earlier time of the hunter's first scoring report, then the handle (so the order never depends on input order). The tie-break time is published as `tiebreakAt` on tied rows only (`null` otherwise).
+- One issue: findings that share an advisory id, plus findings linked by `sameAs` (triage's manual "same issue" link across advisory ids) or `duplicateOf`. In an issue at most one finding is valid, and it is the earliest report; `duplicateOf` points to an earlier report.
+- An advisory id appears on the board only when its finding is `fixed` and `published` (the advisory is public).
 - A disqualified handle is left out of the standings with all its points.
 
 ## 3. The leaderboard and its redaction
 
-A scoreboard row has exactly: `rank`, `handle`, `points`, `counts` per severity, `fixed`, `pending`, `advisories`. `advisories` lists the GHSA ids of findings that are **fixed**; nothing else about a finding is ever in the file: no title, no component, no private reference, no report time, no wallet. The builder emits only these fields, `checkScoreboard` and the site claims check refuse any other field, and the points must fit the counts (between the base sum and the sum with the bonus).
+A scoreboard row has exactly: `rank`, `handle`, `points`, `counts` per severity, `fixed`, `pending`, `advisories`, `tiebreakAt`; the board adds `reason` (`null`, or the public reason of a superseding final). `advisories` lists the GHSA ids of findings that are **fixed**; nothing else about a finding is ever in the file: no title, no component, no private reference, no report time, no wallet. The builder emits only these fields, `checkScoreboard` and the site claims check refuse any other field, and the points must fit the counts (between the base sum and the sum with the bonus).
 
-A scoreboard can be marked `final` only at or after `end` and only when no report from the window is still in triage. A final scoreboard is never replaced.
+A scoreboard can be marked `final` only at or after `end`, only when no report from the window is still in triage, and only after `score review` recorded the disqualification review for the exact current triage state (any later change needs a new review). `--at` cannot be in the future. A final scoreboard is replaced only by a **superseding final** (`score board --final --supersede --reason "..."`): chained to it, with a public reason, and only while no winners manifest exists; a disqualified hunter drops out and everyone below moves up.
 
-The page renders the leaderboard from `site/break-leeway/round-1.json`, which `round.mjs publish` writes from the three signed files after verifying each (a file that fails stops the publication). The page script writes text only (`textContent`), fetches only that file, and computes the status label:
+The page renders the leaderboard from `site/break-leeway/round-1.json`, which `round.mjs publish` writes from the three signed files after verifying each (a file that fails stops the publication); it carries the `.sig` of each file and the full winners manifest. The page script verifies every signature in the browser (WebCrypto Ed25519) against the owner key pinned in the page's `<meta name="leeway-owner-key">` (the claims check keeps it equal to `config.json`) and shows "Unverified" instead of anything that fails; the page has `Content-Security-Policy: script-src 'self'`. It writes text only (`textContent`), fetches only that file, and computes the status label:
 
 | Signed files | Clock | Label |
 |---|---|---|
@@ -44,13 +46,16 @@ The page renders the leaderboard from `site/break-leeway/round-1.json`, which `r
 | program with dates | before `start` | Upcoming · `start` – `end` (YYYY-MM-DD) |
 | program with dates | `start` ≤ now < `end` | Open · `start` – `end` |
 | program with dates | now ≥ `end` | Closed · triage |
+| program with dates + final scoreboard with no rows | any | Closed · no valid findings |
 | program + winners manifest | any | Winners |
 
 The static HTML always carries the first label; nothing in the HTML changes without a signed file. Prizes: the three slots say "Announced at launch" and the round panel says "Prizes: top 3 in $LEEWAY, amounts announced at launch" until a signed program names the prizes; then the slots must show exactly those amounts (the claims check), and the page script hides the "announced at launch" line. The claims check also refuses any USD value on the page.
 
 ## 4. Prizes and payout
 
-The payout manifest is built from the final signed scoreboard: its first three rows (fewer if fewer hunters scored), each paid the prize of its rank from the signed program, to the wallet the hunter gave privately (`data/round-1.wallets.json`, asked for only after the final scoreboard). It refuses a missing wallet, an excluded wallet (team, treasury, payout wallet, token, burn, pool), one wallet for two winners, and a maintainer.
+The payout manifest is built from the final signed scoreboard: its first three rows (fewer if fewer hunters scored), each paid the prize of its rank from the signed program, to the wallet the hunter gave privately. Wallet intake (`data/round-1.wallets.json`, asked for only after the final scoreboard) is `{ "@handle": { "address", "thread", "confirmed": true } }`: `thread` must be the private advisory of one of that handle's own findings, and the hunter confirms the address there before signing; a bare address, another hunter's thread, an unconfirmed entry or two entries for one handle in different case are refused. It also refuses a missing wallet, an excluded wallet (team, treasury, payout wallet, token, burn, pool), one wallet for two winners, and a maintainer. The manifest makes each winner's handle and wallet public.
+
+**Void and reissue.** A signed manifest is frozen. While the payout journal has no confirmed transfer, `build --reissue --reason "..."` builds a replacement with `meta.voids` (the voided manifest) and `meta.voidReason`; `sign` and the CI history check accept it only then.
 
 Payment uses the existing runner, dry run first:
 
@@ -94,9 +99,14 @@ node bounty/round.mjs score add f-001 --update --fixed            # later, when 
 node bounty/round.mjs score board && node bounty/round.mjs score sign bounty/data/round-1-scoreboard.json --owner-key-file …
 node bounty/round.mjs score publish                # commit rounds/ and site/break-leeway/round-1.json
 # after the end, with triage finished
+node bounty/round.mjs score review                 # disqualification review of every scoring handle (typed "yes")
 node bounty/round.mjs score board --final && node bounty/round.mjs score sign bounty/data/round-1-scoreboard.json --owner-key-file …
-#   ask the top 3 privately for a wallet -> bounty/data/round-1.wallets.json  { "@name": "0x…" }
-node bounty/round.mjs build && node bounty/round.mjs sign bounty/data/round-1.json --owner-key-file …
+#   a disqualification found now, before any winners manifest: score disqualify @h; score review;
+#   score board --final --supersede --reason "disqualified @h: <public reason>"; score sign …
+#   ask each of the top 3 in their own private advisory thread for a wallet; they confirm it there ->
+#   bounty/data/round-1.wallets.json  { "@name": { "address": "0x…", "thread": "GHSA-…", "confirmed": true } }
+node bounty/round.mjs build && node bounty/round.mjs sign bounty/data/round-1.json --owner-key-file …   # sign prints what it signs; type "yes"
+#   wrong wallet, nothing paid yet: build --reissue --reason "…" && sign … (refused once the journal has a confirmed transfer)
 node rewards/pay.mjs bounty/rounds/round-1.json    # dry run, then --send; commit the journal
 node bounty/round.mjs publish                      # status: Winners
 ```
@@ -105,11 +115,16 @@ The date in the example is the shape of the argument, not a decision.
 
 ## 8. What CI enforces
 
+`server/scripts/break-leeway-history.mjs` (run by `check-site-claims.mjs --base <rev>`; CI passes the pull request's target branch or the previous head of a push, with full history) compares `rounds/` with the base revision: a program goes absent → present or undated → dated with nothing else changed, and a dated program never changes; a scoreboard starts at seq 1 and then moves exactly one seq forward from the base manifest (no replay, no skip), and after a final only a superseding final with a reason follows, never once a winners manifest exists; a winners manifest is frozen except a reissue naming the base manifest while no transfer is confirmed (at the base or now); nothing is deleted.
+
+
 `server/scripts/check-site-claims.mjs` (with `break-leeway-claims.mjs`) fails when:
 
 - any file in `rounds/` named like a program, scoreboard or manifest is unsigned, signed by another key, edited, malformed, or (a scoreboard) carries a field beyond the redacted row;
 - `site/break-leeway/round-N.json` differs from the signed files;
-- the page shows a date that is not the window of a signed program, a date in another format, a prize that is not a signed prize (or any prize without a signed program), a spelled-out amount, points that differ from `program.json`, a USD value, a static status other than "Coming soon · dates announced at launch", or wording that announces the round as live, running, accepting reports, guaranteed, open or paid before a signed program with dates exists.
+- the page (its text and its attribute values: meta, OG and twitter descriptions, alt, title, aria-label) shows a date that is not the window of a signed program, a date in any other format (month names, month and year, quarters, weekdays, numeric), a prize that is not a signed prize, any prize slot other than exactly one `data-prize="first|second|third"` per rank inside the round section (any other `data-prize*` attribute fails), a prize value as a bare number outside those slots, an amount in any form ("N $LEEWAY", "$LEEWAY N", "N tokens", "5M+", spelled out), a fiat or other-currency value, points that differ from the signed program (the draft before one), a static status other than "Coming soon · dates announced at launch", live / open / running wording at all, "winners" / "awarded" without a signed winners manifest, or "paid out" / "sent" without one and a confirmed transfer;
+- the page's pinned owner key differs from `config.json`, or its CSP lacks `script-src 'self'`;
+- the scoreboard and winners rules of `lib.mjs` fail on a committed file (final before the end, points that do not fit the counts, tie-break times, token constants and decimals of the signed program, maintainers, excluded or repeated wallets), or the site file adds, drops or changes anything (including the payout list, which must equal the confirmed journal entries).
 
 The community tests (scoring, ties, the top-3 cut, redaction, status transitions, the pay checks) run in the CI `community` job.
 
@@ -121,5 +136,6 @@ The community tests (scoring, ties, the top-3 cut, redaction, status transitions
 - [ ] The payout wallet: `treasury` in `community/rewards/config.json`, funded with the three prizes plus gas.
 - [ ] `maintainers` in `community/bounty/config.json`: every handle with commit access.
 - [ ] Private vulnerability reporting enabled on GitHub; security@leeway.icu restored.
+- [ ] The leeway.icu auto-pull gated on green CI ([OPS-DEPLOY.md](../OPS-DEPLOY.md)), and the owner key in the page's `<meta name="leeway-owner-key">`.
 - [ ] Whether Crew Pass has shipped by `start` (it decides the scope line of the signed program).
 - [ ] Whether the pre-existing per-tier "How rewards work" section of the page (the standing program of `community/bounties/program.json`, all amounts unset) stays next to a contest that pays by rank.

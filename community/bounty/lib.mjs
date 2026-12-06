@@ -185,6 +185,13 @@ export function programReplaceProblem(cur, next) {
   return null;
 }
 
+/** Refuses to sign a dated program whose window has already started (or is not in whole seconds). */
+export function programSignProblem(doc, now = Date.now()) {
+  if (!hasWindow(doc)) return null;
+  if (isoToSec(doc.start) * 1000 <= now) return `the window starts ${doc.start}, which is not in the future: a program is signed before its window`;
+  return null;
+}
+
 /* ---------- file names and signed reads ---------- */
 
 export const programFileOf = (dir, id) => path.join(dir, `${id}-program.json`);
@@ -211,10 +218,15 @@ export function readSigned(file, { kind, id, ownerPubkey }) {
 
 /* ---------- findings (private, data/) and scoring ---------- */
 
-/** Validates the private findings file { findings: [...], disqualified: [handles] }. Throws with the first problem. */
+/**
+ * Validates the private findings file { findings: [...], disqualified: [handles] }. Throws with the first problem.
+ * One issue = the findings that share an advisory id, plus any linked by `sameAs` (triage's manual "same issue" link
+ * across advisory ids). In an issue, at most one finding is valid and it is the EARLIEST report of the issue (valid or
+ * duplicate); `duplicateOf` points to an earlier (or same-time) report of the same issue.
+ */
 export function normalizeFindings(raw, { maintainers = [] } = {}) {
   const list = Array.isArray(raw?.findings) ? raw.findings : [];
-  const ids = new Set(); const validAdvisory = new Map();
+  const ids = new Set();
   const findings = list.map((f) => {
     const who = `finding ${f?.id}`;
     if (!FINDING_ID.test(String(f?.id || ''))) throw new Error(`finding id "${f?.id}" must match ${FINDING_ID}`);
@@ -227,15 +239,30 @@ export function normalizeFindings(raw, { maintainers = [] } = {}) {
     if (!SEVERITIES.includes(f.severity)) throw new Error(`${who}: severity must be one of ${SEVERITIES.join(', ')}`);
     if (!STATUSES.includes(f.status)) throw new Error(`${who}: status must be one of ${STATUSES.join(', ')}`);
     isoToSec(f.reportedAt);
-    const out = { id: f.id, advisory: String(f.advisory), handle, severity: f.severity, status: f.status, final: f.final === true, qualityBonus: f.qualityBonus === true, reportedAt: f.reportedAt, fixed: f.fixed === true, ...(f.duplicateOf && { duplicateOf: String(f.duplicateOf) }) };
-    if (out.status === 'valid') {
-      const k = lc(out.advisory);
-      if (validAdvisory.has(k)) throw new Error(`${who}: advisory ${out.advisory} is already valid as ${validAdvisory.get(k)}; only the first report of an issue scores, mark the other one duplicate`);
-      validAdvisory.set(k, out.id);
-    }
+    const out = { id: f.id, advisory: String(f.advisory), handle, severity: f.severity, status: f.status, final: f.final === true, qualityBonus: f.qualityBonus === true, reportedAt: f.reportedAt, fixed: f.fixed === true, published: f.published === true, ...(f.duplicateOf && { duplicateOf: String(f.duplicateOf) }), ...(f.sameAs && { sameAs: String(f.sameAs) }) };
+    if (out.published && !out.fixed) throw new Error(`${who}: published is set but the finding is not fixed`);
     return out;
   });
-  for (const f of findings) if (f.duplicateOf && !ids.has(f.duplicateOf)) throw new Error(`finding ${f.id}: duplicateOf ${f.duplicateOf} does not exist`);
+  const byId = new Map(findings.map((f) => [f.id, f]));
+  for (const f of findings) {
+    for (const k of ['duplicateOf', 'sameAs']) if (f[k] && (!byId.has(f[k]) || f[k] === f.id)) throw new Error(`finding ${f.id}: ${k} ${f[k]} does not exist`);
+    if (f.duplicateOf && f.status !== 'duplicate') throw new Error(`finding ${f.id}: duplicateOf is set but the status is ${f.status}`);
+  }
+  // issues: union of advisory ids, sameAs and duplicateOf links
+  const parent = new Map(findings.map((f) => [f.id, f.id]));
+  const root = (x) => { while (parent.get(x) !== x) x = parent.get(x); return x; };
+  const join = (a, b) => { const ra = root(a), rb = root(b); if (ra !== rb) parent.set(ra, rb); };
+  const firstOfAdvisory = new Map();
+  for (const f of findings) { const k = lc(f.advisory); if (firstOfAdvisory.has(k)) join(f.id, firstOfAdvisory.get(k)); else firstOfAdvisory.set(k, f.id); if (f.sameAs) join(f.id, f.sameAs); if (f.duplicateOf) join(f.id, f.duplicateOf); }
+  const issues = new Map();
+  for (const f of findings) { const r = root(f.id); issues.set(r, [...(issues.get(r) || []), f]); }
+  for (const group of issues.values()) {
+    const valid = group.filter((f) => f.status === 'valid');
+    if (valid.length > 1) throw new Error(`finding ${valid[1].id}: ${valid[0].id} is already valid for the same issue; only the first report of an issue scores, mark the other one duplicate`);
+    const reports = group.filter((f) => f.status === 'valid' || f.status === 'duplicate');
+    if (valid.length) { const earlier = reports.find((f) => isoToSec(f.reportedAt) < isoToSec(valid[0].reportedAt)); if (earlier) throw new Error(`finding ${valid[0].id}: ${earlier.id} reported the same issue earlier; the earliest report is the valid one`); }
+  }
+  for (const f of findings) if (f.duplicateOf && isoToSec(byId.get(f.duplicateOf).reportedAt) > isoToSec(f.reportedAt)) throw new Error(`finding ${f.id}: duplicateOf ${f.duplicateOf} was reported later; a duplicate points to an earlier report`);
   const disqualified = (Array.isArray(raw?.disqualified) ? raw.disqualified : []).map((h) => lc(normHandle(h)));
   return { findings, disqualified };
 }
@@ -262,23 +289,31 @@ export function scoreFindings({ findings, disqualified = [] }, program) {
     const k = lc(f.handle);
     const r = by.get(k) || { handle: f.handle, points: 0, counts: Object.fromEntries(TIERS.map((t) => [t, 0])), fixed: 0, pending: 0, advisories: [], firstAt: Infinity };
     r.points += pts; r.counts[f.severity]++;
-    if (f.fixed) { r.fixed++; if (GHSA.test(f.advisory)) r.advisories.push(f.advisory); } else r.pending++;
+    if (f.fixed) { r.fixed++; if (f.published && GHSA.test(f.advisory)) r.advisories.push(f.advisory); } else r.pending++;
     r.firstAt = Math.min(r.firstAt, isoToSec(f.reportedAt));
     by.set(k, r);
   }
   const rows = [...by.values()].sort((a, b) => b.points - a.points || a.firstAt - b.firstAt || (lc(a.handle) < lc(b.handle) ? -1 : 1));
-  rows.forEach((r, i) => { r.rank = i + 1; r.advisories.sort(); });
+  rows.forEach((r, i) => {
+    r.rank = i + 1; r.advisories.sort();
+    // the tie-break time is public for tied rows only: the time of the hunter's first scoring report
+    r.tiebreakAt = rows.some((o) => o !== r && o.points === r.points) ? new Date(r.firstAt * 1000).toISOString().replace('.000Z', 'Z') : null;
+  });
   return rows;
 }
 
-const ROW_KEYS = ['advisories', 'counts', 'fixed', 'handle', 'pending', 'points', 'rank'];
-const BOARD_KEYS = ['final', 'id', 'kind', 'manifest', 'prevManifest', 'programManifest', 'rows', 'seq', 'updatedAt'];
+/** A digest of the triage state (findings and disqualifications) that the disqualification review before --final covers. */
+export const findingsDigest = (fd) => crypto.createHash('sha256').update(canonical({ findings: fd.findings, disqualified: [...fd.disqualified].sort() })).digest('hex');
+
+const ROW_KEYS = ['advisories', 'counts', 'fixed', 'handle', 'pending', 'points', 'rank', 'tiebreakAt'];
+const BOARD_KEYS = ['final', 'id', 'kind', 'manifest', 'prevManifest', 'programManifest', 'reason', 'rows', 'seq', 'updatedAt'];
+const ISO_SEC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 /**
  * The public scoreboard: redacted rows only (rank, handle, points, counts per severity, fixed / pending counts, and the
  * advisory ids of FIXED findings). `final` closes the round: allowed only at or after the end, with nothing left in triage.
  */
-export function buildScoreboard({ findingsDoc, program, updatedAt, final = false, prev = null }) {
+export function buildScoreboard({ findingsDoc, program, updatedAt, final = false, prev = null, supersede = null }) {
   if (!hasWindow(program)) throw new Error('the signed program has no dates yet: sign a program with start and end before any scoreboard');
   const now = isoToSec(updatedAt);
   if (final) {
@@ -286,9 +321,17 @@ export function buildScoreboard({ findingsDoc, program, updatedAt, final = false
     const open = findingsDoc.findings.filter((f) => { const t = isoToSec(f.reportedAt); return t >= isoToSec(program.start) && t < isoToSec(program.end) && (f.status === 'pending' || (f.status === 'valid' && !f.final)); });
     if (open.length) throw new Error(`the scoreboard cannot be final: ${open.length} report(s) from the window are still in triage (${open.map((f) => f.id).join(', ')})`);
   }
-  if (prev && prev.final) throw new Error('the committed scoreboard is final: it is not updated any more');
-  const rows = scoreFindings(findingsDoc, program).map((r) => ({ rank: r.rank, handle: r.handle, points: r.points, counts: r.counts, fixed: r.fixed, pending: r.pending, advisories: r.advisories }));
-  return withManifest({ kind: KIND_BOARD, id: program.id, seq: (prev?.seq ?? 0) + 1, updatedAt, final: final === true, programManifest: program.manifest, rows, prevManifest: prev?.manifest ?? GENESIS });
+  // a final scoreboard is updated only by a superseding final (a disqualification found after the final, before any
+  // winners manifest): chained to it, final again, with a public reason
+  let reason = null;
+  if (prev && prev.final) {
+    if (supersede === null) throw new Error('the committed scoreboard is final: it is not updated any more (a disqualification before the winners manifest: --supersede --reason "...")');
+    if (!final) throw new Error('a superseding scoreboard is final too');
+    reason = String(supersede).trim();
+    if (!reason || reason.length > 300 || /[<>]/.test(reason)) throw new Error('a superseding final needs a short public reason (up to 300 characters, no finding details)');
+  } else if (supersede !== null) throw new Error('--supersede replaces a FINAL scoreboard only');
+  const rows = scoreFindings(findingsDoc, program).map((r) => ({ rank: r.rank, handle: r.handle, points: r.points, counts: r.counts, fixed: r.fixed, pending: r.pending, advisories: r.advisories, tiebreakAt: r.tiebreakAt }));
+  return withManifest({ kind: KIND_BOARD, id: program.id, seq: (prev?.seq ?? 0) + 1, updatedAt, final: final === true, reason, programManifest: program.manifest, rows, prevManifest: prev?.manifest ?? GENESIS });
 }
 
 /** Static checks of a scoreboard against its signed program: shape, redaction (no other fields), ranks, order, point bounds. */
@@ -300,6 +343,7 @@ export function checkScoreboard(doc, program) {
   if (!hasWindow(program)) return [...errs, `the signed program of ${doc.id} has no dates: no scoreboard before the window is signed`];
   if (doc.id !== program.id || doc.programManifest !== program.manifest) errs.push('the scoreboard is not for the signed program of this round');
   if (!isInt(doc.seq, 1, 1e9) || typeof doc.final !== 'boolean' || !/^[0-9a-f]{64}$/.test(String(doc.prevManifest))) errs.push('seq, final or prevManifest malformed');
+  if (doc.reason !== null && (!doc.final || doc.prevManifest === GENESIS || typeof doc.reason !== 'string' || !doc.reason.trim() || doc.reason.length > 300 || /[<>]/.test(doc.reason))) errs.push('reason is set only on a superseding final (final, chained, up to 300 characters)');
   try { const t = isoToSec(doc.updatedAt); if (doc.final && t < isoToSec(program.end)) errs.push('final before the round ended'); } catch (e) { errs.push(`updatedAt: ${e.message}`); }
   if (!Array.isArray(doc.rows)) return [...errs, 'rows must be an array'];
   const seen = new Set();
@@ -318,6 +362,9 @@ export function checkScoreboard(doc, program) {
     if (!isInt(r.fixed, 0, n) || !isInt(r.pending, 0, n) || r.fixed + r.pending !== n) errs.push(`${who}: fixed + pending must equal the number of scored reports`);
     if (!Array.isArray(r.advisories) || r.advisories.length > r.fixed || r.advisories.some((a) => typeof a !== 'string' || !GHSA.test(a))) errs.push(`${who}: advisories may list only GHSA ids of fixed findings`);
     if (i > 0 && doc.rows[i - 1].points < r.points) errs.push(`${who}: more points than the row above`);
+    const tied = doc.rows.some((o, j) => j !== i && o.points === r.points);
+    if (tied ? !(typeof r.tiebreakAt === 'string' && ISO_SEC.test(r.tiebreakAt)) : r.tiebreakAt !== null) errs.push(`${who}: tiebreakAt is the ISO time of a tied row only`);
+    else if (tied && i > 0 && doc.rows[i - 1].points === r.points && doc.rows[i - 1].tiebreakAt > r.tiebreakAt) errs.push(`${who}: a tied row with an earlier tie-break time ranks higher`);
   });
   return errs;
 }
@@ -341,7 +388,11 @@ export const topThree = (board) => board.rows.slice(0, 3);
  * The payout manifest of a round: exactly the top 3 of the FINAL signed scoreboard, each paid the prize of its rank from
  * the signed program, to the wallet the hunter gave privately (`wallets`: { "@handle": "0x…" }). Throws on any violation.
  */
-export function buildWinners({ program, board, wallets, prog, cfg, awardedBlock, prevManifest }) {
+export function buildWinners({ program, board, wallets, prog, cfg, awardedBlock, prevManifest, voids = null, disqualified }) {
+  // the current disqualification list is a required input: a hunter disqualified after the final is never paid
+  if (!Array.isArray(disqualified)) throw new Error('pass the current disqualified handles (the private findings file): a winners manifest is never built without them');
+  const dq = board.rows.slice(0, 3).find((r) => disqualified.map((h) => lc(normHandle(h))).includes(lc(r.handle)));
+  if (dq) throw new Error(`${dq.handle} (rank ${dq.rank}) is disqualified: sign a superseding final scoreboard first (score board --final --supersede --reason ...)`);
   if (!board.final) throw new Error('the scoreboard is not final: build the final scoreboard (after the end, with triage finished) and sign it first');
   const errs = checkScoreboard(board, program);
   if (errs.length) throw new Error(`scoreboard: ${errs.join('; ')}`);
@@ -349,7 +400,9 @@ export function buildWinners({ program, board, wallets, prog, cfg, awardedBlock,
   const top = topThree(board);
   if (!top.length) throw new Error('nobody scored in this round: there is no payout manifest (publish the final scoreboard only)');
   const excluded = securityExcluded(prog);
-  const w = new Map(Object.entries(wallets || {}).map(([h, a]) => [lc(normHandle(h)), a]));
+  const w = new Map();
+  for (const [h, a] of Object.entries(wallets || {})) { const k = lc(normHandle(h)); if (w.has(k)) throw new Error(`the wallets file lists ${normHandle(h)} twice (handles are case-insensitive): keep one entry`); w.set(k, a); }
+  if (voids !== null && !(voids.manifest && /^[0-9a-f]{64}$/.test(voids.manifest) && String(voids.reason || '').trim())) throw new Error('a reissue names the voided manifest and a reason');
   const seen = new Set();
   const recipients = top.map((r, i) => {
     if (cfg.maintainers.includes(lc(r.handle))) throw new Error(`${r.handle} is a maintainer and can never be paid`);
@@ -364,7 +417,7 @@ export function buildWinners({ program, board, wallets, prog, cfg, awardedBlock,
   const total = recipients.reduce((s, x) => s + BigInt(x.amount), 0n);
   return withManifest({
     kind: KIND, id: program.id, token: program.token, chainId: program.chainId, decimals: program.decimals, total: total.toString(), recipients,
-    meta: { program: cfg.program, round: { id: program.id, start: program.start, end: program.end, scope: program.scope }, prizes: program.prizes, programManifest: program.manifest, scoreboardManifest: board.manifest, awardedBlock },
+    meta: { program: cfg.program, round: { id: program.id, start: program.start, end: program.end, scope: program.scope }, prizes: program.prizes, programManifest: program.manifest, scoreboardManifest: board.manifest, awardedBlock, ...(voids && { voids: voids.manifest, voidReason: String(voids.reason).trim() }) },
     prevManifest: prevManifest ?? readPrevManifest(cfg.roundsDir, program.id),
   });
 }
@@ -395,6 +448,7 @@ export function checkRound(doc, { prog, cfg, ownerPubkey = cfg?.ownerPublicKey ?
   if (m.round?.id !== doc.id || m.round?.start !== program.start || m.round?.end !== program.end) errs.push('meta.round does not match the signed program');
   if (canonical(m.prizes ?? null) !== canonical(program.prizes)) errs.push('meta.prizes do not match the signed program');
   if (!Number.isSafeInteger(m.awardedBlock) || m.awardedBlock <= 0) errs.push('meta.awardedBlock must be a positive block number');
+  if ((m.voids !== undefined || m.voidReason !== undefined) && !(/^[0-9a-f]{64}$/.test(String(m.voids)) && typeof m.voidReason === 'string' && m.voidReason.trim())) errs.push('meta.voids / meta.voidReason malformed');
   const top = topThree(board);
   if (doc.recipients.length !== top.length) errs.push(`${doc.recipients.length} recipients, but the final scoreboard has ${top.length} winner(s): the manifest is exactly the top 3`);
   const excluded = securityExcluded(prog);
@@ -409,6 +463,45 @@ export function checkRound(doc, { prog, cfg, ownerPubkey = cfg?.ownerPublicKey ?
     if (cfg?.maintainers?.includes(lc(r.handle))) errs.push(`${who}: ${r.handle} is a maintainer`);
   });
   return errs;
+}
+
+/**
+ * Wallet intake (data/round-N.wallets.json): { "@handle": { "address": "0x…", "thread": "<advisory>", "confirmed": true } }.
+ * A wallet counts only when it was given in the winner's OWN private advisory thread (the advisory of one of that handle's
+ * findings) and the winner confirmed it there before the manifest is signed. Returns { "@handle": address }; throws on a
+ * bare address, another hunter's thread, an unconfirmed entry or a case-duplicate handle.
+ */
+export function walletsFromIntake(intake, findingsDoc) {
+  const out = {}; const seen = new Set();
+  for (const [h, e] of Object.entries(intake || {})) {
+    if (h.startsWith('_')) continue;
+    const handle = normHandle(h); const k = lc(handle);
+    if (seen.has(k)) throw new Error(`the wallets file lists ${handle} twice (handles are case-insensitive): keep one entry`);
+    seen.add(k);
+    if (!e || typeof e !== 'object') throw new Error(`${handle}: a wallet entry is { address, thread, confirmed }, given and confirmed in the winner's own private advisory thread`);
+    const own = findingsDoc.findings.some((f) => lc(f.handle) === k && lc(f.advisory) === lc(String(e.thread || '')));
+    if (!own) throw new Error(`${handle}: thread ${e.thread} is not the private advisory of one of ${handle}'s own findings`);
+    if (e.confirmed !== true) throw new Error(`${handle}: the wallet is not confirmed in the advisory thread yet`);
+    out[handle] = e.address;
+  }
+  return out;
+}
+
+/** What `sign` shows before asking for the passphrase: the amounts, dates, rows or recipients the signature will cover. */
+export function describeDoc(doc) {
+  const L = [`${doc.kind} of ${doc.id}, manifest ${doc.manifest}`];
+  if (doc.kind === KIND_PROGRAM) {
+    L.push(`  window   ${hasWindow(doc) ? `${doc.start} → ${doc.end}` : 'no dates (prizes only)'}`, `  prizes   1st ${doc.prizes.first} · 2nd ${doc.prizes.second} · 3rd ${doc.prizes.third} $LEEWAY`);
+    L.push(`  points   ${TIERS.map((t) => `${t} ${doc.points[t]}`).join(', ')}, bonus +${doc.qualityBonusPct}%`, `  scope    ${doc.scope.join('; ')}`);
+  } else if (doc.kind === KIND_BOARD) {
+    L.push(`  seq ${doc.seq}${doc.final ? ' FINAL' : ''}, updated ${doc.updatedAt}${doc.reason ? `, supersedes the final: ${doc.reason}` : ''}`);
+    for (const r of doc.rows) L.push(`  #${r.rank} ${r.handle} ${r.points} pts (c${r.counts.critical} h${r.counts.high} m${r.counts.medium} l${r.counts.low}, fixed ${r.fixed}, pending ${r.pending})${r.tiebreakAt ? ` tie-break ${r.tiebreakAt}` : ''}`);
+    if (!doc.rows.length) L.push('  no hunter scored');
+  } else {
+    L.push(`  total ${doc.total} wei, awardedBlock ${doc.meta?.awardedBlock}${doc.meta?.voids ? `, VOIDS ${doc.meta.voids}: ${doc.meta.voidReason}` : ''}`);
+    for (const r of doc.recipients) L.push(`  #${r.rank} ${r.handle} ${r.points} pts -> ${r.address} ${r.amount} wei`);
+  }
+  return L;
 }
 
 /* ---------- verification of any committed file ---------- */
@@ -443,9 +536,10 @@ export const STATUS_SOON = 'Coming soon · dates announced at launch';
  * no signed program with dates: "Coming soon · dates announced at launch"; before the start: "Upcoming · <start> – <end>";
  * inside the window: "Open · <start> – <end>"; after it: "Closed · triage"; a signed top-3 manifest: "Winners".
  */
-export function roundStatus({ program = null, winners = null, now = Date.now() } = {}) {
+export function roundStatus({ program = null, winners = null, scoreboard = null, now = Date.now() } = {}) {
   if (winners && hasWindow(program)) return { key: 'winners', label: 'Winners' };
   if (!hasWindow(program)) return { key: 'soon', label: STATUS_SOON };
+  if (scoreboard?.final && scoreboard.rows?.length === 0) return { key: 'none', label: 'Closed · no valid findings' };
   const t = Math.floor(now / 1000);
   const span = `${day(program.start)} – ${day(program.end)}`;
   if (t < isoToSec(program.start)) return { key: 'upcoming', label: `Upcoming · ${span}` };
@@ -459,6 +553,7 @@ export function roundStatus({ program = null, winners = null, now = Date.now() }
  * Deterministic (no clock), so the claims check can compare it with the signed files byte for byte.
  */
 export function buildSiteRound(id, { prog, cfg, ownerPubkey = cfg?.ownerPublicKey ?? null, journals = () => [] } = {}) {
+  const sigOf = (f) => { const s = readSig(f); return s ? { alg: s.alg, publicKey: s.publicKey, manifest: s.manifest, sig: s.sig } : null; };
   if (!ownerPubkey) throw new Error(NOT_PINNED);
   const program = readSigned(programFileOf(cfg.roundsDir, id), { kind: KIND_PROGRAM, id, ownerPubkey });
   if (program) { const e = checkProgram(program); if (e.length) throw new Error(`${id}-program.json: ${e.join('; ')}; nothing published`); }
@@ -469,9 +564,11 @@ export function buildSiteRound(id, { prog, cfg, ownerPubkey = cfg?.ownerPublicKe
   if (manifest) {
     const e = checkRound(manifest, { prog, cfg, ownerPubkey });
     if (e.length) throw new Error(`${id}.json: ${e.join('; ')}; nothing published`);
-    winners = { manifest: manifest.manifest, scoreboardManifest: manifest.meta.scoreboardManifest, winners: manifest.recipients.map((r) => ({ rank: r.rank, handle: r.handle, points: r.points, prize: program.prizes[PRIZE_RANKS[r.rank - 1]], wallet: r.address })), paid: journals(id) };
+    winners = { manifest: manifest.manifest, scoreboardManifest: manifest.meta.scoreboardManifest, winners: manifest.recipients.map((r) => ({ rank: r.rank, handle: r.handle, points: r.points, prize: program.prizes[PRIZE_RANKS[r.rank - 1]], wallet: r.address })), paid: journals(id), doc: manifest };
   }
-  return { id, ownerPublicKey: ownerPubkey, program, scoreboard, winners };
+  // the signatures travel with the files so the page can verify them in the browser against the key pinned in its HTML
+  const sigs = { program: program ? sigOf(programFileOf(cfg.roundsDir, id)) : null, scoreboard: scoreboard ? sigOf(boardFileOf(cfg.roundsDir, id)) : null, winners: manifest ? sigOf(winnersFileOf(cfg.roundsDir, id)) : null };
+  return { id, ownerPublicKey: ownerPubkey, program, scoreboard, winners, sigs };
 }
 
 export { stableJson, writeFileAtomic, loadProgram, GENESIS, TIERS, manifestOf };
