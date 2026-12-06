@@ -2,6 +2,17 @@
 
 ## Server
 
+### Unreleased
+
+Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36), with the preview below on or off.
+
+#### Added
+- **Grants and budget sessions for a distributed team (preview, off by default): `LEEWAY_TEAM_GRANTS=preview`.** In team mode an approver proposes a grant or session (`leeway-mcp grant propose …` / `session propose …`, locally or with `--server`; `POST /team/grants`); the other approvers vote from their own machines (`grant approve <id> --as bob`) with the team-approvals vote format, signed over the grant's payload hash and expiry, and the grant is created when the quorum recorded in the ledger is met. Any one approver revokes a grant or ends a session alone (`grant revoke <id> --as carol`), with a signed deny written to the ledger (`grant_revoked` / `session_ended`), so restoring `grants.json` does not bring it back. A proposal is pinned to the roster it was made under (a roster change makes it stale), key-signed votes only, rate-limited (5 an hour per approver, 10 pending). The voting CLI recomputes the hash from the terms it shows and checks the window against its own clock before signing. A team grant is an ordinary grant once stored: it never overrides a deny and never covers tokenized-stock buys or token allowances. The flag is environment only; with it off, no route, subcommand or ledger kind is reachable and behaviour is unchanged. Not tested with a live team yet. Docs: [docs/TEAM.md](docs/TEAM.md) section 7, design and threat model [docs/design/team-grants.md](docs/design/team-grants.md).
+- Tests: `test/team-grants.js` (67 checks, in `npm test`), with adversarial checks for an agent on an approver's machine, replayed votes and revocations, a roster change mid-vote, a removed approver voting, clock skew and a grant stored with wider terms than voted.
+
+#### Changed
+- `grantPayload` / `sessionPayload` moved to `src/grantpayload.js` (unchanged), and `createGrant` / `createSession` split into term checks and storage (same checks, order and messages). `LEEWAY_TEAM_GRANTS` is a known, environment-only setting: a config file that sets it is reported as ignored.
+
 ### 1.0.1 · Idempotency, Guard 0.4, Zodiac Roles (preview) (2026-12-06)
 A lost answer no longer leaves an agent guessing: idempotency keys on every signing path (MCP tools and the Leeway Firewall), used by the framework adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples for the OpenAI Agents SDK and LangChain; a Zodiac Roles signer (preview, tested against a mocked modifier only); the Docker smoke-test fix that kept the 1.0.0 image from being published; and Leeway Guard 0.4.0 (screening with the server's code, the badge check), built, not uploaded. Release notes: [docs/releases/v1.0.1.md](docs/releases/v1.0.1.md).
 
