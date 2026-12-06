@@ -156,7 +156,7 @@ Runnable examples for the **Vercel AI SDK**, **OpenAI Agents SDK** (JS and Pytho
 
 - a spend Leeway parks for the owner becomes the framework's own approval flow: an AI SDK tool approval request, an Agents SDK interruption, a LangChain human-in-the-loop interrupt. Approving in the app never approves the spend: the adapter retries it only after the owner approved it in Leeway;
 - a wallet the agent already has (a viem account, Coinbase AgentKit's `ViemWalletProvider`) sends through the [Leeway Firewall](docs/FIREWALL.md);
-- fail closed: no Leeway, no spend.
+- fail closed: no Leeway, no spend. Every signing call carries an idempotency key derived from the framework's tool call id (1.0.1): a lost answer never costs a second spend, also after a restart.
 
 ```js
 import * as ai from 'ai';
@@ -168,7 +168,7 @@ const { tools, toolApproval } = await leewayAiTools(guard, { ai });
 await ai.generateText({ model, tools, toolApproval, prompt });
 ```
 
-Guide and known limits: [docs/ADAPTERS.md](docs/ADAPTERS.md). Examples that run with no keys (a refused over-limit spend and a parked approval on Base Sepolia): [`examples/adapters/`](examples/adapters/).
+Guide and known limits: [docs/ADAPTERS.md](docs/ADAPTERS.md). Examples that run with no keys (a refused over-limit spend and a parked approval on Base Sepolia): [`examples/adapters/`](examples/adapters/). Python (OpenAI Agents SDK, LangChain) over MCP only, with the same approval mapping and no package to install: [`examples/adapters/python/`](examples/adapters/python/).
 
 ## Quick start (from source)
 
@@ -581,6 +581,7 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_DECISION_PORT` / `LEEWAY_DECISION_HOST` / `LEEWAY_DECISION_LINK_TTL_MIN` | (empty) / `127.0.0.1` / `15` | Serve `/decide` from the stdio server (or run `leeway-mcp decisions`); link lifetime, at most 60, a config file can only lower it |
 | `LEEWAY_WEBHOOK_ALLOW_LOOPBACK` | off | Allow webhook URLs on this machine (and plain http to them): tests and local relays only. Env only |
 | `LEEWAY_APPROVALS` / `LEEWAY_APPROVAL_TTL_MIN` / `LEEWAY_APPROVAL_USE_MIN` | `~/.leeway-mcp/approvals.json` / `15` / `15` | Approval store, lifetime of an undecided request (at most 1440), and how long an approved one stays usable (at most 60) |
+| `LEEWAY_IDEMPOTENCY` | `idempotency.json` next to the approvals store | Recorded outcomes of signing calls made with an `idempotency_key` (or `X-Leeway-Idempotency-Key` at the firewall), 24 hours, per agent: the same key again replays the outcome instead of running twice (since 1.0.1) |
 | `LEEWAY_OWNER_KEY_FILE` / `LEEWAY_OWNER_PUBKEY` | `~/.leeway-mcp/owner-key.json` / (empty) | Owner approval key (`leeway-mcp owner-key init`); the public key env var pins it |
 | `LEEWAY_LEDGER_LOG` | `~/.leeway-mcp/ledger.jsonl` | Append-only, hash-chained spend ledger (one JSON line per spend) |
 | `LEEWAY_LEDGER` | `~/.leeway-mcp/ledger.json` | Pre-0.6 daily ledger: today's entries are imported once into an empty log. If set, the log defaults to the same folder |

@@ -91,7 +91,9 @@
     "test:ledger-export": "node test/ledger-export.js",
     "test:screening": "node test/screening.js",
     "test:claude-plugin": "node test/claude-plugin.js",
+    "test:idempotency": "node test/idempotency.js",
     "test:adapters": "node test/adapters.js",
+    "test:python-examples": "node test/python-examples.js",
     "test:adapters-frameworks": "node test/adapters-frameworks.js",
     "test:mpp": "node test/mpp.js"
   },

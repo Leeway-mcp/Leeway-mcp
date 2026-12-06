@@ -15,9 +15,13 @@ Runnable examples, with no keys and nothing that can sign: [`examples/adapters/`
 
 - **They only route.** Every decision (policy, simulation, approval, the ledger) is made by the Leeway server or the Leeway Firewall. An adapter sends the call there and reads the answer.
 - **A framework's approval never approves a spend.** When the app approves an interruption (or a framework approves automatically, `alwaysApprove`, an AI SDK `'approved'` status), the adapter asks Leeway again. It sends the same call with its approval id only when Leeway says the **owner** approved it (`approval_status`, read-only). Otherwise the model is told the spend is still waiting. Approvals stay bound to the exact parameters and single use, in Leeway. Rejecting in the app drops the call, but the parked request stays open in Leeway until its TTL (`LEEWAY_APPROVAL_TTL_MIN`, 15 minutes): the owner can still approve it there, and an identical call within that time picks the approval up. Nothing on the framework side can use it.
-- **Fail closed.** If Leeway or the firewall cannot be reached, or answers something the adapter cannot read, the outcome is `refused` and nothing was sent. If a signing call was sent and then timed out (or the connection broke), the outcome is `failed` with "outcome unknown": Leeway may have run it, so check `spending_report`, `list_approvals` or the explorer before retrying. An identical call within 10 minutes gets the same answer instead of running again; this memory lives in the adapter's process, so after a restart an identical call is sent again: check `spending_report` first. An unreadable approval status is never an approval.
-- **One tool call never runs twice.** The adapter remembers each call by the framework's tool call id. The approval hook and the tool share the result, and a call that ran is never sent again under the same id. Identical calls made in parallel wait for each other, so the owner gets one request.
-- **The model cannot attach approval ids.** `approval_id` and any `leeway` member are removed from the model's arguments, and the schemas it sees allow no extra properties. Only the adapter attaches an approval id: the one Leeway gave it for that exact call.
+- **Fail closed.** If Leeway or the firewall cannot be reached, or answers something the adapter cannot read, the outcome is `refused` and nothing was sent. If a signing call was sent and then timed out (or the connection broke), the outcome is `failed` with "outcome unknown": Leeway may have run it. Two things make a retry safe:
+  - **Leeway's idempotency key.** Every signing call the adapter sends carries `idempotency_key` (MCP) or `X-Leeway-Idempotency-Key` (firewall), derived from the tool, its canonical arguments and the framework's tool call id. Leeway records the outcome under that key for 24 hours, in its own state (next to `approvals.json`), so the **same tool call asked again gets the recorded outcome** (the transaction hash, the failure, or the parked call with the same approval id) and is never run twice, also after the adapter's process restarted. The same key with other arguments is refused by Leeway and written to its ledger. Servers before 1.0.1 have no key: the adapter sends none to them.
+  - **The adapter's own memory.** An identical call within 10 minutes gets the "outcome unknown" answer instead of running again. Parked calls, this memory and the firewall transport's parked bytes live in the guard's `store` (a Map by default; pass `fileStore(path)` from `leeway-mcp/adapters` to keep them across a restart).
+
+  An unreadable approval status is never an approval. A new tool call (a new call id) for the same spend is a new spend, with or without the key: that is the model asking again, which Leeway decides afresh.
+- **One tool call never runs twice.** The adapter remembers each call by the framework's tool call id, and Leeway remembers it by the derived idempotency key. The approval hook and the tool share the result, and a call that ran is never sent again under the same id. Identical calls made in parallel wait for each other, so the owner gets one request.
+- **The model cannot attach approval ids or keys.** `approval_id`, `idempotency_key` and any `leeway` member are removed from the model's arguments, and the schemas it sees allow no extra properties. Only the adapter attaches an approval id (the one Leeway gave it for that exact call) and an idempotency key (derived from the framework's call id, never chosen by the model).
 - **No framework is a dependency.** `leeway-mcp` does not depend on any framework library. You pass your framework's module in (`{ ai }`, `{ agents }`, `{ tools }`), or the adapter imports it from your app.
 
 ## The core: a guard
@@ -52,7 +56,7 @@ Each call ends as one of four outcomes:
 | `refused` | refused by Leeway, or Leeway unreachable (fail closed) | `{"status": "refused_by_leeway", "reason": …}` |
 | `failed` | let through, then failed (the node refused it, a payment failed), or sent and then no answer (`unknown: true`, "outcome unknown") | `{"status": "failed", "reason": …}` |
 
-`guard.run(name, args, { key })` routes one call; `guard.status(id)` and `guard.waitForApproval(id)` read the owner's decision; `waitForOwnerMs` makes a resumed call wait for the owner before it reports "still waiting". A new call identical to a parked one waits on that same approval instead of asking the owner again.
+`guard.run(name, args, { key })` routes one call; `guard.status(id)` and `guard.waitForApproval(id)` read the owner's decision; `waitForOwnerMs` makes a resumed call wait for the owner before it reports "still waiting". A new call identical to a parked one waits on that same approval instead of asking the owner again. With a `key`, the call carries Leeway's idempotency key (`idempotencyKeyFor(tool, canonicalArgs, key)`; `idempotency: false` turns it off); `store` keeps parked calls and the "outcome unknown" memory (`fileStore('/path/leeway-guard.json')` makes them survive a restart).
 
 ## Vercel AI SDK
 
@@ -86,7 +90,7 @@ result = await agents.run(agent, result.state);
 
 - **Guarded:** every Leeway tool and guard action, as function tools (`strict: false`, Leeway's JSON schemas without `approval_id`).
 - **Approval mapping:** a signing tool's `needsApproval` sends the call to Leeway and is `true` only when Leeway parked it, and from then on for that call (the SDK evaluates it again after state restoration). `state.reject(item)` drops the call.
-- **Known limits:** the Agents SDK's local MCP servers (`MCPServerStdio`, `MCPServerStreamableHttp`) have no approval hook, so path 1 cannot map approvals; use these function tools for that. Parked calls are remembered in memory: a run restored in another process asks Leeway again (a second request to the owner, never a second spend). Pass a persistent, Map-compatible `store` to `createLeewayGuard` to avoid that. Tested with `@openai/agents` 0.23.1.
+- **Known limits:** the Agents SDK's local MCP servers (`MCPServerStdio`, `MCPServerStreamableHttp`) have no approval hook, so path 1 cannot map approvals; use these function tools for that. Parked calls are remembered in the guard's `store` (memory by default): a run restored in another process without that store asks Leeway again, and Leeway's idempotency key answers it with the same parked call (the same approval id, no second request and never a second spend). Pass `fileStore(path)` as `store` to keep the adapter's own memory too. Tested with `@openai/agents` 0.23.1.
 
 ## LangChain.js
 
@@ -130,16 +134,28 @@ const actions = leewayAgentKitActions(agentKit.getActions());
 | Helper | What it does |
 |---|---|
 | `firewallSend({ url, account, chainId \| from, token })` | A guard action `{ to, value, data }`. With a viem local `account` (and the chain it may sign for) it prepares the transaction through the firewall, checks the chain and the values, signs locally and sends the raw bytes (kept for the approved retry); with `from` it sends `eth_sendTransaction` for an upstream that holds the key |
-| `firewallTransport({ url, token })` | A viem transport: identity check, bearer token, no automatic retries, parked raw bytes kept for the approved retry |
+| `firewallTransport({ url, token, store })` | A viem transport: identity check, bearer token, no automatic retries, parked raw bytes kept for the approved retry (in `store`, a Map or `fileStore(path)`) |
 | `firewallOutcome(error)` | Reads a firewall answer out of a viem, ethers or AgentKit error (`parked`, `refused`, `failed`, or null) |
 | `firewallHealth(url)` | `GET /health`: throws when no Leeway Firewall answers, so an agent can refuse to start |
 | `startFirewall({ upstream })` | Runs this package's `leeway-mcp proxy` as a child process (examples, tests) |
 
 The firewall URL is `url` or `LEEWAY_FIREWALL_URL` (no default); the token defaults to `LEEWAY_PROXY_TOKEN`. In multi-agent mode ([MULTI_AGENT.md](MULTI_AGENT.md)) every firewall client is one registered agent: give each agent's adapters its own agent token (`token`), never a shared one, so its requests, approvals and ledger entries are its own.
 
-**Follow-up.** Leeway has no idempotency key on `send_transaction` / `x402_pay` yet: after an "outcome unknown", only the ledger (`spending_report`), the approvals (`list_approvals`) or the chain say whether the call ran.
+## Idempotency keys (Leeway side)
+
+Since 1.0.1 the signing tools (`send_transaction`, `execute_swap`, `x402_pay`, `revoke_allowance`) take an optional `idempotency_key`, and the firewall's sends (`eth_sendTransaction`, `eth_signTransaction`, `eth_sendRawTransaction`, `wallet_sendCalls`) take the header `X-Leeway-Idempotency-Key` or `"leeway": {"idempotency_key": "…"}`. The adapters use it for every signing call; any MCP client can:
+
+- **One key, one call.** 1 to 128 characters (letters, digits, `_ . : -`), chosen by the client, one per intended action. Leeway records the outcome under the key, bound to the exact arguments, for 24 hours, in `idempotency.json` next to `approvals.json` (`LEEWAY_IDEMPOTENCY`), shared by the stdio server, the HTTP server and the firewall, so it survives restarts. In multi-agent mode keys are scoped to the agent (at the firewall also to the client name).
+- **The same key again** returns the recorded outcome with `idempotency: {state: "replayed"}`: a sent transaction's hash, a failure, a refusal, or a parked call with the **same approval id** (no second request to the owner). Presenting that approval id with the same key runs the approved retry once; asked again, it is replayed, and the approval is never used twice.
+- **Refused, fail closed:** the same key with other arguments (`state: "conflict"`), and a key whose call is still running or whose process stopped between sending and recording (`state: "in_flight"`: "outcome unknown", check `spending_report`, `list_approvals` or the explorer, then use a new key). Both are written to the ledger as `idempotency_refused`. An error the executor threw is recorded and replayed too (an executor can throw after it sent).
+- **What it is not.** The key never widens anything: the approval, the reservation and single use work exactly as without it, and the key is not part of the approved parameters or the ledger entry. A new attempt (after fixing a cause) is a new key.
+
+## Python (MCP only, no package)
+
+[`examples/adapters/python/`](../examples/adapters/python/): the same mapping for the **OpenAI Agents SDK (Python)** (`needs_approval` → `result.interruptions` → `state.approve`) and **LangChain (Python)** (`interrupt()` inside the tool → `__interrupt__` → `Command(resume=…)`), written against Leeway's MCP server with no adapter package: a small guard in each example routes the framework's tool calls, keeps the approval id of a parked call and sends every signing call with an idempotency key derived from the tool call id. Read-only by default; `--spend` shows a refused and a parked x402 payment with a throwaway key and a local merchant.
 
 ## Tests
 
-- `npm test` runs `test/adapters.js` offline: the outcomes, the guard, every binding against fakes of the framework interfaces, and a real Leeway MCP server plus a real firewall (chain stub, fake upstream) end to end.
+- `npm test` runs `test/adapters.js` offline: the outcomes, the guard, every binding against fakes of the framework interfaces, and a real Leeway MCP server plus a real firewall (chain stub, fake upstream) end to end, including the idempotency key through the firewall from a "restarted" guard and a persistent store; `test/idempotency.js` covers the key on the server (replay, conflict, parked, the approved retry once, a crash between send and record, expiry, scopes).
 - `npm run test:adapters-frameworks` runs the bindings inside the real frameworks with scripted models (no API key, no network). It needs the libraries installed in a separate folder, see the header of `test/adapters-frameworks.js`; it skips when `LEEWAY_ADAPTER_FRAMEWORKS` is not set.
+- `test/python-examples.js` (in `npm test`) checks offline that the Python examples name only real tools and parameters; with `LEEWAY_PYTHON_EXAMPLES=<python of a venv with the pinned requirements>` it also runs them (read-only offline, `--spend` with network).

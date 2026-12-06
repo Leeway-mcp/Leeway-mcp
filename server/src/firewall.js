@@ -248,7 +248,7 @@ function readTx(raw, chainId, what = 'transaction', allowed) {
  */
 export async function startProxy(s, { version = '', log = (...a) => console.error('[leeway-firewall]', ...a), ctx: ctxOverride } = {}) {
   if (s.errors?.length) throw new Error(s.errors.join('; '));
-  const [{ ctx: toolsCtx }, X, P, A, { telegramEnabled }, AG] = await Promise.all([import('./tools.js'), import('./execute.js'), import('./policy.js'), import('./approvals.js'), import('./telegram.js'), import('./agents.js')]);
+  const [{ ctx: toolsCtx }, X, P, A, { telegramEnabled }, AG, I] = await Promise.all([import('./tools.js'), import('./execute.js'), import('./policy.js'), import('./approvals.js'), import('./telegram.js'), import('./agents.js'), import('./idempotency.js')]);
   const ctx = ctxOverride ?? toolsCtx;
   // The agent a request runs as: in multi-agent mode the agent its token authenticates (its limits, grants and sessions;
   // approvals bound to it), otherwise LEEWAY_AGENT_ID as a ledger label (agents.js singleAgent).
@@ -294,7 +294,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
   // transactions and batches: guardCalls (simulate, strict contract calls, policy, approval), then forward `fwd` (the
   // rebuilt request, never the client's). In token mode the client's name is part of the approved parameters, so an
   // approval is only matched or usable for the client that asked.
-  async function guardTx({ req, fwd, method, from, calls, params, approvalId, client, agent = null, fee = null }) {
+  async function guardTx({ req, fwd, method, from, calls, params, approvalId, idempotencyKey = null, client, agent = null, fee = null }) {
     const cx = ctxFor(agent);
     // recipient screening (sanctions.js) before anything else: a listed target, or a listed address anywhere in the
     // calldata of any call (a plain revoke excepted), is refused outright (-32041); the simulation screens recipients too.
@@ -303,6 +303,25 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
     if (listed && !listed.deferrable) throw refuseListed(listed);
     if (client) params = { ...params, client };
     for (const c of calls) { const why = await X.foreignAccountRefusal(cx, chain, from, c.to, c.data); if (why) throw refuse(why.replace(/^refused: /, '')); }
+    // idempotency key (X-Leeway-Idempotency-Key, or leeway.idempotency_key): the decision and the forward run once per
+    // key, scoped to the agent and the client; the same request again gets the recorded answer (parked: the same
+    // approval id), other parameters under the key are refused (idempotency.js). Exceptions here happen before any
+    // forward, so they release the key.
+    return I.withIdempotency({
+      key: idempotencyKey, scope: I.firewallScope(agent?.bindId ?? null, client), tool: method, params, approvalId, agentId: agent?.id ?? null, recordErrors: false,
+      outcomeOf: rpcOutcome,
+      refuse: (reason, idem) => { log(`${client ?? 'local'} ${method} ${from}: idempotency refused (${idem.state})`); return rpcErr(req.id, PROXY_CODES.BLOCKED, `Leeway Firewall: refused (${reason})`, { leeway: 'blocked', reason, idempotency: idem }); },
+      replay: (resp, idem) => { log(`${client ?? 'local'} ${method} ${from}: replayed the recorded answer (idempotency key), nothing forwarded`); return { ...resp, id: req.id, ...(resp?.error && { error: { ...resp.error, data: { ...(resp.error.data && typeof resp.error.data === 'object' ? resp.error.data : {}), idempotency: idem } } }) }; },
+    }, () => guardTxOnce({ req, fwd, method, from, calls, params, approvalId, client, agent, fee, cx }));
+  }
+  // how a firewall answer reads for the idempotency store: parked (-32040 with the firewall marker), still pending (an
+  // id presented before the owner decided: the parked request stays resumable), or final
+  const rpcOutcome = (resp) => {
+    const e = resp?.error;
+    if (e?.code === PROXY_CODES.NEEDS_APPROVAL && e.data?.leeway === 'needs_approval' && A.APPROVAL_ID_RE.test(String(e.data.approval_id ?? ''))) return { parked: true, resumable: false, approvalId: String(e.data.approval_id).toUpperCase() };
+    return { parked: false, resumable: e?.code === PROXY_CODES.BLOCKED && /\bapproval [0-9A-Fa-f]{6,16} (is pending|does not have its quorum)/.test(String(e.data?.reason ?? e.message ?? '')), approvalId: null };
+  };
+  async function guardTxOnce({ req, fwd, method, from, calls, params, approvalId, client, agent, fee, cx }) {
     const main = calls[calls.length - 1];
     const r = await X.guardCalls(cx, {
       chain, from, calls, approvalId: approvalId ?? A.approvedFor(bound(params, agent)), kind: 'proxy_tx', params, next, agent, fee, client,
@@ -506,15 +525,17 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
     if (el.params !== undefined && !Array.isArray(el.params) && !isPlainObject(el.params)) return fail('invalid request: "params" must be a list or an object');
     if (el.method.length > 128) return fail('invalid request: method name too long');
     const leeway = el.leeway;
-    if (leeway !== undefined && (!isPlainObject(leeway) || Object.keys(leeway).some((k) => k !== 'approval_id'))) return fail('invalid request: "leeway" must be { "approval_id": "<id>" }');
+    if (leeway !== undefined && (!isPlainObject(leeway) || Object.keys(leeway).some((k) => k !== 'approval_id' && k !== 'idempotency_key'))) return fail('invalid request: "leeway" must be { "approval_id": "<id>", "idempotency_key": "<key>" } (both optional)');
     const method = el.method;
     const build = (params) => ({ jsonrpc: '2.0', ...(!notification && { id: rid }), method, ...(params !== undefined && { params }) });
     const req = { id: rid, method, params: el.params, build };
     const approvalId = leeway?.approval_id ?? rq.headerApproval ?? null;
+    const idempotencyKey = leeway?.idempotency_key ?? rq.headerIdempotency ?? null;
     let r;
     try {
       if (approvalId != null && !A.APPROVAL_ID_RE.test(String(approvalId))) throw bad('the approval id must be 16 hex characters');
-      if (Object.hasOwn(INTERCEPT, method)) r = await INTERCEPT[method](req, { approvalId: approvalId == null ? null : String(approvalId).toUpperCase(), client: rq.client, agent: rq.agent ?? null });
+      if (idempotencyKey != null && (typeof idempotencyKey !== 'string' || !I.KEY_RE.test(idempotencyKey))) throw bad(I.KEY_RULE);
+      if (Object.hasOwn(INTERCEPT, method)) r = await INTERCEPT[method](req, { approvalId: approvalId == null ? null : String(approvalId).toUpperCase(), idempotencyKey, client: rq.client, agent: rq.agent ?? null });
       else {
         const p = passThrough(method);
         r = p.ok ? (await forward(build(el.params))).resp : rpcErr(rid, PROXY_CODES.METHOD_REFUSED, `Leeway Firewall: ${method} is not allowed through the firewall: ${p.why}`, { leeway: 'method_refused', reason: p.why });
@@ -600,9 +621,10 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
     if (batch && (!body.length || body.length > MAX_BATCH)) return send(200, rpcErr(null, -32600, `Leeway Firewall: a batch must hold 1 to ${MAX_BATCH} requests`));
     // the header carries one approval: single requests only (in a batch, use the "leeway" member per request)
     const headerApproval = batch ? null : req.headers['x-leeway-approval'] ?? null;
+    const headerIdempotency = batch ? null : req.headers['x-leeway-idempotency-key'] ?? null;
     const out = [];
     // sequential: requests in one batch are decided in order, so a batch cannot race itself
-    for (const el of batch ? body : [body]) { const r = await one(el, { client, agent, headerApproval }); if (r) out.push(r); }
+    for (const el of batch ? body : [body]) { const r = await one(el, { client, agent, headerApproval, headerIdempotency }); if (r) out.push(r); }
     if (!out.length) return send(204);
     return send(200, batch ? out : out[0]);
   }

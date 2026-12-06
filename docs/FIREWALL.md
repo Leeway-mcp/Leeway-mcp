@@ -90,6 +90,14 @@ An approval covers one exact request, once, within its use window (`LEEWAY_APPRO
 
 A deny (deny list, flagged counterparty, hard cap, allow list) holds even with an approval.
 
+### Idempotency keys
+
+A client that loses the answer to a send (a timeout, a dropped connection, its own crash) cannot know whether the firewall forwarded it. Since 1.0.1 a send (`eth_sendTransaction`, `eth_signTransaction`, `eth_sendRawTransaction`, `wallet_sendCalls`) may carry a key: the header `X-Leeway-Idempotency-Key: <key>` (single requests), or `"leeway": {"idempotency_key": "<key>"}` in the request object (batches too; `approval_id` may sit next to it). 1 to 128 characters, letters, digits, `_ . : -`, one key per intended send.
+
+- The decision and the forward run **once per key** (scoped to the agent in multi-agent mode and to the client token's name). The same request with the same key again gets the recorded answer (the transaction hash, the upstream's error, or the `-32040` with the **same approval id**) with `data.idempotency: {state: "replayed"}`; nothing is forwarded again. Presenting the approval id with the same key forwards the approved request once; asked again, it is replayed.
+- The same key with other parameters is refused (`-32041`, `data.idempotency.state: "conflict"`); a key whose first request is still running, or whose process stopped between forwarding and recording, is refused as `"in_flight"` ("outcome unknown": check the ledger or the chain, then use a new key). Both are recorded in the ledger (`idempotency_refused`). A re-signed raw transaction is other parameters (the key is bound to the signed bytes, like the approval).
+- Keys live 24 hours in `idempotency.json` next to `approvals.json`, shared with the MCP server. Signature requests ignore the key. The adapters (`leeway-mcp/adapters/firewall`) send one with every `firewallSend`, derived from the framework's tool call id.
+
 ### Error codes
 
 | Code | Meaning |

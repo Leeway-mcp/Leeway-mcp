@@ -65,10 +65,12 @@ let rpcId = 1;
  * Throws when nothing usable answered; `error.sent` says whether the request may have reached the server. An answer
  * without the firewall's header is refused: it did not come from a Leeway Firewall.
  */
-export async function firewallRpc(method, params, { url, token, approvalId, timeoutMs = 120_000 } = {}) {
+export async function firewallRpc(method, params, { url, token, approvalId, idempotencyKey, timeoutMs = 120_000 } = {}) {
   const target = firewallUrl(url);
   try { await ensureFirewall(target); } catch (e) { throw fwError(`${e.message} (nothing was sent)`, false); }
-  const headers = { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }), ...(approvalId && { 'x-leeway-approval': approvalId }) };
+  // X-Leeway-Idempotency-Key: the firewall decides and forwards once per key (the same request again gets the recorded
+  // answer; a parked one keeps its approval id), so a lost answer never costs a second spend
+  const headers = { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }), ...(approvalId && { 'x-leeway-approval': approvalId }), ...(idempotencyKey && { 'x-leeway-idempotency-key': idempotencyKey }) };
   let r, text;
   try {
     r = await fetch(target, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: rpcId++, method, params }), signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
@@ -192,7 +194,7 @@ export function firewallSend({ url, token = process.env.LEEWAY_PROXY_TOKEN, acco
       required: ['to', 'value'],
       additionalProperties: false,
     },
-    async run(args, { approvalId = null, memo = {} } = {}) {
+    async run(args, { approvalId = null, memo = {}, idempotencyKey = null } = {}) {
       const to = String(args?.to ?? ''), value = String(args?.value ?? '0'), data = String(args?.data ?? '0x') || '0x';
       if (!isAddress(to, { strict: false })) return refused(name, `"to" is not an address: ${cut(to, 60)}`);
       if (!decimal.test(value)) return refused(name, `"value" must be a decimal amount: ${cut(value, 60)}`);
@@ -206,15 +208,15 @@ export function firewallSend({ url, token = process.env.LEEWAY_PROXY_TOKEN, acco
           if (!approvalId || !memo.raw) {
             try { memo.raw = await signThroughFirewall(account, { to: getAddress(to.toLowerCase()), value: wei, data, chainId: expectedChain }, opts); } catch (e) { return refused(name, `${cut(e?.message ?? e, 300)}. Nothing was signed or sent`); }
           }
-          j = await firewallRpc('eth_sendRawTransaction', [memo.raw], { ...opts, approvalId });
+          j = await firewallRpc('eth_sendRawTransaction', [memo.raw], { ...opts, approvalId, idempotencyKey });
         } else {
           const tx = { from: sender.toLowerCase(), to: to.toLowerCase(), value: toHex(wei), ...(data !== '0x' && { data: data.toLowerCase() }) };
-          j = await firewallRpc('eth_sendTransaction', [tx], { ...opts, approvalId });
+          j = await firewallRpc('eth_sendTransaction', [tx], { ...opts, approvalId, idempotencyKey });
         }
       } catch (e) {
         if (e?.sent === false) return refused(name, `${cut(e?.message ?? e, 300)}`);
         // the request may have reached the firewall and been forwarded: never "nothing was sent"
-        return { status: 'failed', tool: name, unknown: true, reason: `outcome unknown: ${cut(e?.message ?? e, 200)}. The transaction may have been sent; check list_approvals, spending_report or the explorer before retrying`, data: { from: sender, to, value } };
+        return { status: 'failed', tool: name, unknown: true, reason: `outcome unknown: ${cut(e?.message ?? e, 200)}. The transaction may have been sent; check list_approvals, spending_report or the explorer before retrying${idempotencyKey ? '. The request carried an idempotency key: the same tool call asked again gets the firewall\'s recorded answer, never a second send' : ''}`, data: { from: sender, to, value } };
       }
       if ('error' in j) return rpcErrorOutcome(name, j.error) ?? refused(name, 'unreadable firewall error');
       if (typeof j.result !== 'string') return { status: 'failed', tool: name, reason: 'the upstream answered without a transaction hash', data: j.result };
@@ -262,8 +264,11 @@ async function signThroughFirewall(account, { to, value, data, chainId: expected
  *   owner approved, and answers "still pending" otherwise (no new request). Denied, expired or stale bytes are dropped
  *   and the new transaction goes through the firewall as a new request.
  */
-export function firewallTransport({ url, token = process.env.LEEWAY_PROXY_TOKEN, timeoutMs = 120_000, keepParked = true } = {}) {
-  const parked = new Map(); // intent -> { raw, approvalId, at }
+export function firewallTransport({ url, token = process.env.LEEWAY_PROXY_TOKEN, timeoutMs = 120_000, keepParked = true, store = new Map() } = {}) {
+  // parked signed bytes, by intent (chain, sender, recipient, value, calldata): in `store` (Map-compatible; pass
+  // fileStore() from leeway-mcp/adapters to keep them across a restart), under keys that cannot meet a guard's
+  const PARKED = 'fw-parked\n';
+  const parked = { get: (i) => store.get(PARKED + i), set: (i, v) => store.set(PARKED + i, v), delete: (i) => store.delete(PARKED + i) };
   const opts = { url: firewallUrl(url), token, timeoutMs }; // no URL: throws here, before any wallet is built
   const fail = (err) => Object.assign(new Error(String(err?.message ?? 'Leeway Firewall error')), { code: err?.code, data: err?.data });
   const intentOf = async (raw) => {
