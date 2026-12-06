@@ -1,0 +1,90 @@
+# Recipient screening (OFAC SDN)
+
+_Since 1.0.0, on by default._ Leeway refuses any spend whose counterparty, or any recipient the simulation sees, is on a sanctions list. The list it ships is the **U.S. Treasury OFAC Specially Designated Nationals (SDN) list's digital currency addresses in 0x form** (ETH and the EVM entries listed under USDT, USDC, ETC, ARB, BSC …).
+
+> **Screening is a convenience, not legal compliance advice.** It checks addresses against one public list at the date the list was published. It does not make you compliant with any law, does not screen people, entities, jurisdictions or indirect exposure (an address that received funds from a listed one), and does not cover addresses the list does not name or names in another form. Lists change: refresh regularly, and ask a lawyer what your obligations are.
+
+## What happens
+
+A listed address is a **hard deny**. Nothing can cover it: not an owner approval, not a spend grant, not a budget session, not an intent mandate, not the micro-allowance. The agent and every channel see:
+
+```
+DO_NOT_SIGN: policy denied: sanctioned address (OFAC SDN, list dated 2026-12-02): 0x… is on the list; hard deny: no approval, grant, session or mandate covers it
+```
+
+Screened, each on its own:
+
+| Layer | What is screened |
+|---|---|
+| Policy (`send_transaction`, `execute_swap`, `x402_pay`, `revoke_allowance`, `policy_check`, `simulate_tx`, swaps, the firewall's simulation) | The counterparty (the recipient, for a token transfer the decoded recipient); **every `from` and `to` of every transfer the simulation traces** (ERC-20 `Transfer`, ERC-721 `Transfer`, ERC-1155 `TransferSingle` / `TransferBatch`, ERC-6909 `Transfer` and the node's native-transfer logs), whoever moved the value, so a router, bridge or forwarder contract that pays a listed address in the same transaction is caught; every spender an allowance is granted to; the x402 pay-to; every permit spender and EIP-3009 recipient |
+| Executors, before the approval gate | `send_transaction`, the firewall gate and `x402_pay` screen the target, the calldata and the pay-to themselves right after the simulation and before an approval is requested: a listed address only in the calldata (one that receives nothing in the simulation) is a policy deny with a `policy_denied` entry, never a request the owner is asked to approve and no signer would sign |
+| Leeway Firewall | Before simulation: the target of every call and every listed address anywhere in the calldata of `eth_sendTransaction`, `eth_signTransaction`, `eth_sendRawTransaction` and every call of a `wallet_sendCalls` batch; any listed address in an `eth_signTypedData*` payload (address fields, strings with or without `0x`, the low 160 bits of every uint field) or a `personal_sign` message (as text, and as the raw hex bytes). Refused with `-32041` |
+| Every signer | Right before signing (local key, smart account, Privy, Turnkey, Safe AllowanceModule, Safe proposals, x402 authorizations, and the local key's own sender used by on-chain limits): the target and any listed address in the calldata or typed data. Refused, `not_sent`, nothing signed |
+| Grants and intents | A grant for a listed address and an intent naming one are refused when they are created (one created before the list named the address still covers nothing) |
+
+**Revokes.** `setApprovalForAll(operator, false)` is never screened: it takes rights away and moves nothing. `approve(spender, 0)` is a plain revoke only on a **known ERC-20** (the curated token list and the pinned USDC contracts), because on an ERC-721 the same calldata *grants* token id 0. On any other contract it, and Permit2 `approve(token, spender, 0, 0)`, Permit2 `lockdown([(token, spender)…])`, `decreaseAllowance(spender, n)` and any of those wrapped once in a smart wallet's `execute(target, 0, data)`, go through only when the simulation shows that spender's allowance on that token going to zero (an ERC-20 `Approval` with value 0, a Permit2 `Approval` / `Permit` with amount 0 or a Permit2 `Lockdown` event, from an account of the transaction); the executor then clears that exact call for the signer. Without that evidence (no `eth_simulateV1`, a revert, no such event) the call is refused. Everything else that names a listed address is refused.
+
+Every refusal is a `policy_denied` ledger entry with the reason and a structured `sanctioned: [{address, list, list_date}]` field. The spend radar reads that field (never the reason text) and raises a **high** alert, rule `sanctioned_address`, once per agent and address: the first refusal is sent at once, repeats are folded into its evidence count and into the daily digest (`Sanctioned addresses refused: N action(s) · M agent/address pair(s)`). Add the rule to `LEEWAY_RADAR_PAUSE_ON` to pause everything after a hit. Refusals also count in `denial_burst`.
+
+## Settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `LEEWAY_SANCTIONS` | on | `on` or `off`. **A config file can only turn it on**, trusted or not; `off` belongs in the MCP client config env. An unknown value is a configuration error and screening stays on |
+| `LEEWAY_SANCTIONS_FILE` | unset | A list of your own in the same format (below). **Environment only.** Its addresses are added to the bundled list; it never removes one |
+
+**Fail closed.** A bundled list that is missing is a configuration error, not a silent off: only `LEEWAY_SANCTIONS=off` in the environment turns screening off. A list that is unreadable or malformed (bad JSON, wrong format tag, an invalid date or address, a `count` or `addresses_sha256` that does not match the addresses) is a configuration error too. The bundled list must carry `count`, `addresses_sha256` and `sha256`, and its `list_date`, `count`, `sha256` and `addresses_sha256` must equal the values pinned in `server/src/sanctions.js` (`BUNDLED_PIN`, rewritten together with the file by `npm run update-sanctions`): an edited, truncated or swapped bundled file fails even when its own fields were recomputed consistently. In every such case the MCP server, the firewall and the other commands refuse to start and say why (`doctor` and `leeway-mcp sanctions` still run, to show and fix it). A process that loaded a broken list anyway denies every spend.
+
+## Checking the list
+
+```bash
+leeway-mcp sanctions status          # on/off, each list with its date, address count, file and source SHA-256
+leeway-mcp sanctions check 0x…       # LISTED (exit 3) with the list, date, ticker and SDN entry, or not listed
+leeway-mcp doctor                    # "recipient screening: on · OFAC SDN list dated 2026-12-02 (127 addresses) · 3 days old"
+```
+
+`doctor` warns when **any** list is **older than 30 days** (staleness is per list: a fresh list of your own never hides a stale OFAC list; the warning names the stale ones), and fails (✗) when screening is on but a list cannot be used.
+
+## Refreshing
+
+The bundled list is pinned in the package (`server/src/sanctions-ofac-sdn.json`) and refreshed by maintainers before each release. Between releases:
+
+```bash
+leeway-mcp sanctions update --out ~/.leeway-mcp/ofac-sdn.json      # download, check, extract, write
+# then, in the MCP client config env:  LEEWAY_SANCTIONS_FILE=/home/you/.leeway-mcp/ofac-sdn.json   (restart the server)
+```
+
+Maintainers: `npm run update-sanctions` (in `server/`) rewrites the bundled file and the `BUNDLED_PIN` block of `src/sanctions.js` together; commit both and review the diff before committing (an address that disappears was delisted, one that appears was designated). `--from <SDN.XML>` uses a file you downloaded yourself; `--allow-older` accepts a list dated before the one being replaced.
+
+**Source.** OFAC's Sanctions List Service publishes the SDN list in several formats on its download page, <https://sanctionslist.ofac.treas.gov/Home/static/sdn.html>. Leeway reads the base XML edition, `SDN.XML`:
+
+- URL: `https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML`. The service answers with a redirect to a short-lived signed URL on its AWS GovCloud bucket, `wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com` (the one bucket observed); the refresh follows https redirects to those two exact hosts only. A `HEAD` on the export URL returns a `Digest: sha-256…` header; when present, the download must hash to it. The body is streamed with a running size cap (200 MB): a larger body is cut off, not read whole.
+- Format: namespace `https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/XML`, schema `XML.xsd` next to it. `<publshInformation>` (sic) holds `Publish_Date` (MM/DD/YYYY) and `Record_Count`; each `<sdnEntry>` has an `<idList>` whose `<id>` elements carry `idType` "Digital Currency Address - ETH" (or USDT, XBT, TRX, …) and `idNumber`. Entries and ids are found with a linear scan (`indexOf`), so a damaged or hostile file cannot make the refresh quadratic.
+- Kept: every id of type "Digital Currency Address - …" whose number is a 0x address (40 hex characters), lower-cased, with its tickers, the SDN entry uid and the entry's name. TRON, Bitcoin and other non-EVM addresses are not used (Leeway pays on EVM chains).
+- Checks before anything is written: the root element, a valid publish date, `Record_Count` equal to the number of entries (a truncated download fails), at least one address, and, against the list being replaced, no older publish date (unless `--allow-older`) and at least 60% of its address count (a format change that loses most addresses fails); the written file parses back.
+
+The pinned file records the source URL, the list's publish date (`list_date`), when it was fetched, the SHA-256 and size of the `SDN.XML` it came from, the number of SDN entries, the address count and `addresses_sha256` (SHA-256 of the sorted addresses, one per line).
+
+## List format (for `LEEWAY_SANCTIONS_FILE`)
+
+```json
+{
+  "format": "leeway-sanctions/v1",
+  "list": "OFAC SDN",
+  "list_date": "2026-12-02",
+  "url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML",
+  "count": 2,
+  "addresses_sha256": "<sha256 of the sorted lower-case addresses joined by \\n>",
+  "addresses": ["0x…", { "address": "0x…", "types": ["ETH"], "sdn_uid": 12345, "name": "…" }]
+}
+```
+
+`format`, `list`, `list_date` (the list's own date, not in the future) and a non-empty `addresses` are required; `count` and `addresses_sha256` are checked when present (for the bundled list they, and `sha256`, are required and pinned). The deny reason names `list` and `list_date`, so an internal list can be called what it is (`"list": "ACME blocklist"`). At most 8 MB.
+
+## Limits
+
+- Only what the list names, as of its date, in 0x form. Designations between refreshes are not screened until you refresh.
+- Only what the node traces. Within the simulated transaction every `from` and `to` of every traced transfer log is screened, so a contract that forwards value to a listed address in the same transaction is caught. Not seen: a node without `eth_simulateV1`, or one that returns no logs for a call (the transaction is then untraced and goes to the owner, with its forwarded recipients unknown to screening: approve only what you can account for); native value moved without `traceTransfers` logs; value moved by a contract that emits no standard transfer event; a recipient reached in a later transaction (a contract that forwards funds afterwards); funds an agent moves with a key outside Leeway (threat model L1, L18).
+- Encodings. In calldata and typed data an address is found at any byte offset, with or without `0x`, and as the low 160 bits of a uint field (decimal strings included); a `personal_sign` message is screened as text and as its raw hex bytes. Not found: an address nibble-shifted (odd hex offset in calldata), XOR-ed or otherwise encoded, split across fields, compressed, or given in a non-EVM form (base58, bech32, …). The simulation still screens where the value really goes.
+- A listed address can still send to the agent wallet: screening stops outgoing value and grants, not incoming transfers.
+- `check_address` (GoPlus reputation, which has its own sanctions flag) is separate and can be unavailable; the bundled list works offline.

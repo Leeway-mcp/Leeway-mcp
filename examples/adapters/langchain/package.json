@@ -1,0 +1,15 @@
+{
+  "name": "leeway-adapter-langchain-example",
+  "private": true,
+  "type": "module",
+  "description": "Leeway adapter for LangChain.js: spends through the Leeway Firewall, parked spends as human-in-the-loop interrupts",
+  "engines": { "node": ">=20" },
+  "scripts": { "agent": "node agent.mjs" },
+  "dependencies": {
+    "@langchain/core": "1.5.2",
+    "@langchain/langgraph": "1.7.7",
+    "@langchain/openai": "1.8.6",
+    "langchain": "1.6.10",
+    "leeway-mcp": "file:../../../server"
+  }
+}

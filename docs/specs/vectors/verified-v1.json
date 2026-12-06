@@ -1,0 +1,3037 @@
+{
+  "spec": "docs/specs/leeway-verified-v1.md",
+  "generated_by": "server/scripts/verified-vectors.mjs",
+  "now": "2026-12-05T12:00:00.000Z",
+  "note": "Throwaway keys from fixed seeds (PKCS#8 = 302e020100300506032b657004220420 + seed). Verify every vector with its options at the file's `now` (or the vector's own options.now); `keys`, `ledger` and `statement` options name a fixture below. signing_bytes_sha256 is SHA-256 over the exact bytes signed (context line + canonical JSON of the payload). Nothing here is certified by anyone.",
+  "keys": {
+    "owner": {
+      "seed": "1111111111111111111111111111111111111111111111111111111111111111",
+      "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+      "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74"
+    },
+    "issuer": {
+      "seed": "2222222222222222222222222222222222222222222222222222222222222222",
+      "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+      "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA"
+    },
+    "issuer_old": {
+      "seed": "3333333333333333333333333333333333333333333333333333333333333333",
+      "public_key": "MCowBQYDK2VwAyEAF8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+      "fingerprint": "35:32:FB:2B:13:44:88:A2:A1:8F:2A:07:CD:6D:B8:5B:4C:1B:80:8D:DB:10:97:2F:0A:D5:52:68:56:17:7B:D4"
+    },
+    "issuer_revoked": {
+      "seed": "4444444444444444444444444444444444444444444444444444444444444444",
+      "public_key": "MCowBQYDK2VwAyEA11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=",
+      "fingerprint": "F9:8D:04:C0:78:51:5F:D8:4C:17:1F:D3:BB:49:A6:76:CF:37:31:D9:90:AC:A9:99:17:6B:4F:87:96:BA:C3:A4"
+    },
+    "stranger": {
+      "seed": "5555555555555555555555555555555555555555555555555555555555555555",
+      "public_key": "MCowBQYDK2VwAyEAxoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+      "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE"
+    }
+  },
+  "fixtures": {
+    "KEYS": {
+      "payload": {
+        "type": "leeway.verified.keys",
+        "version": 1,
+        "id": "lk_0123456789abcdef",
+        "issued_at": "2026-12-05T11:00:00.000Z",
+        "owner": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+          "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74"
+        },
+        "keys": [
+          {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+            "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+            "role": "owner",
+            "valid_from": "2026-09-06T12:00:00.000Z",
+            "valid_until": null,
+            "label": "owner key"
+          },
+          {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "valid_from": "2026-11-25T12:00:00.000Z",
+            "valid_until": null,
+            "label": "issuer key"
+          },
+          {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAF8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+            "fingerprint": "35:32:FB:2B:13:44:88:A2:A1:8F:2A:07:CD:6D:B8:5B:4C:1B:80:8D:DB:10:97:2F:0A:D5:52:68:56:17:7B:D4",
+            "role": "issuer",
+            "valid_from": "2026-10-06T12:00:00.000Z",
+            "valid_until": "2026-12-05T02:00:00.000Z",
+            "label": "issuer key, rotated out"
+          },
+          {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEA11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=",
+            "fingerprint": "F9:8D:04:C0:78:51:5F:D8:4C:17:1F:D3:BB:49:A6:76:CF:37:31:D9:90:AC:A9:99:17:6B:4F:87:96:BA:C3:A4",
+            "role": "issuer",
+            "valid_from": "2026-10-26T12:00:00.000Z",
+            "valid_until": null,
+            "label": "issuer key, revoked"
+          }
+        ],
+        "revoked": [
+          {
+            "fingerprint": "F9:8D:04:C0:78:51:5F:D8:4C:17:1F:D3:BB:49:A6:76:CF:37:31:D9:90:AC:A9:99:17:6B:4F:87:96:BA:C3:A4",
+            "revoked_at": "2026-11-30T12:00:00.000Z",
+            "reason": "host rebuilt after a suspected compromise"
+          }
+        ],
+        "publish": "https://owner.example/.well-known/leeway-verified.json"
+      },
+      "signature": {
+        "alg": "Ed25519",
+        "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+        "value": "yBSjLAABnWiIeUinzAu61buQLZgojXGzDTvjYyr3KJCLyDWQ2+74jUJGWF/kLlNQnP7G8s3bfNmoRs93OF9UAg=="
+      }
+    },
+    "STATEMENT": {
+      "payload": {
+        "type": "leeway.verified.statement",
+        "version": 1,
+        "id": "lv_0123456789abcdef",
+        "issued_at": "2026-12-03T12:00:00.000Z",
+        "expires_at": "2026-12-10T12:00:00.000Z",
+        "issuer": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+          "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+          "role": "owner",
+          "keys": "https://owner.example/.well-known/leeway-verified.json"
+        },
+        "subject": {
+          "agent_id": "research",
+          "mode": "single-agent",
+          "wallet_commitments": [
+            "sha256:ff3b3cc8c9e244369f712e7c3f29afe5a4d64f7539c9cf908d840a281a141540"
+          ]
+        },
+        "limits": {
+          "currency": "USD",
+          "per_tx_usd": 25,
+          "daily_usd": 50,
+          "hard_cap_usd": 500,
+          "micro_allowance_usd": 1,
+          "velocity": {
+            "max_tx_per_hour": 20,
+            "max_micro_per_hour": 10
+          }
+        },
+        "approval": {
+          "mode": "above-micro-allowance",
+          "required_above_usd": 1,
+          "denied_above_usd": 500,
+          "velocity_exceeded": "needs-approval",
+          "owner_signature_required": true,
+          "channels": [
+            "owner-key-cli",
+            "telegram"
+          ],
+          "pre_approvals": {
+            "grants": {
+              "active": 0,
+              "remaining_usd": 0
+            },
+            "sessions": {
+              "active": 0,
+              "remaining_usd": 0
+            },
+            "mandates": {
+              "active": 0,
+              "remaining_usd": 0
+            }
+          },
+          "caps": {
+            "grant_max_usd": 50,
+            "grant_max_hours": 24,
+            "session_daily_cap_usd": 50,
+            "intent_daily_cap_usd": 50
+          }
+        },
+        "lists": {
+          "allowlist_count": 0,
+          "denylist_count": 0,
+          "counterparty_budgets_count": 0
+        },
+        "policy_file": {
+          "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+          "rules": 3,
+          "mode": "restrict-only"
+        },
+        "ledger": {
+          "seq": 1,
+          "head": "502f2a05254842e40c3f1fa40dc0f7ba11c7d370c800650d2f3cdf92cfadcce6"
+        },
+        "onchain": null,
+        "disclosed": []
+      },
+      "signature": {
+        "alg": "Ed25519",
+        "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+        "value": "KQa8YRfhjHB9uKMZn3xdJZc3N+aYOLrplZRp6eid8o0/u5dmAYE+n1cyLyflamVsMAuRl/3ZA5WOuDvyvxAgAw=="
+      }
+    },
+    "S_STRANGER_SHORT": {
+      "payload": {
+        "type": "leeway.verified.statement",
+        "version": 1,
+        "id": "lv_0000000000000bad",
+        "issued_at": "2026-12-02T12:00:00.000Z",
+        "expires_at": "2026-12-03T12:00:00.000Z",
+        "issuer": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAxoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+          "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+          "role": "owner"
+        },
+        "subject": {
+          "agent_id": "research",
+          "mode": "single-agent",
+          "wallet_commitments": [
+            "sha256:ff3b3cc8c9e244369f712e7c3f29afe5a4d64f7539c9cf908d840a281a141540"
+          ]
+        },
+        "limits": {
+          "currency": "USD",
+          "per_tx_usd": 25,
+          "daily_usd": 50,
+          "hard_cap_usd": 500,
+          "micro_allowance_usd": 1,
+          "velocity": {
+            "max_tx_per_hour": 20,
+            "max_micro_per_hour": 10
+          }
+        },
+        "approval": {
+          "mode": "above-micro-allowance",
+          "required_above_usd": 1,
+          "denied_above_usd": 500,
+          "velocity_exceeded": "needs-approval",
+          "owner_signature_required": true,
+          "channels": [
+            "owner-key-cli",
+            "telegram"
+          ],
+          "pre_approvals": {
+            "grants": {
+              "active": 0,
+              "remaining_usd": 0
+            },
+            "sessions": {
+              "active": 0,
+              "remaining_usd": 0
+            },
+            "mandates": {
+              "active": 0,
+              "remaining_usd": 0
+            }
+          },
+          "caps": {
+            "grant_max_usd": 50,
+            "grant_max_hours": 24,
+            "session_daily_cap_usd": 50,
+            "intent_daily_cap_usd": 50
+          }
+        },
+        "lists": {
+          "allowlist_count": 0,
+          "denylist_count": 0,
+          "counterparty_budgets_count": 0
+        },
+        "policy_file": {
+          "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+          "rules": 3,
+          "mode": "restrict-only"
+        },
+        "ledger": {
+          "seq": 1,
+          "head": "502f2a05254842e40c3f1fa40dc0f7ba11c7d370c800650d2f3cdf92cfadcce6"
+        },
+        "onchain": null,
+        "disclosed": []
+      },
+      "signature": {
+        "alg": "Ed25519",
+        "public_key": "MCowBQYDK2VwAyEAxoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+        "value": "agj3Fpy5cr8t0Tm2ODlLnxIKH3XkfBFim5JodVibXrZusMxH6B4Di4JRsPQY20hpiDQ3XXrwqq5co7CtcvsBBw=="
+      }
+    },
+    "LEDGER": "{\"seq\":1,\"at\":\"2026-12-02T12:00:00.000Z\",\"day\":\"2026-12-02\",\"valueUsd\":0.5,\"counterparty\":\"api.example.com\",\"memo\":\"one\",\"prev\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"hash\":\"502f2a05254842e40c3f1fa40dc0f7ba11c7d370c800650d2f3cdf92cfadcce6\"}\n{\"seq\":2,\"at\":\"2026-12-03T12:00:00.000Z\",\"day\":\"2026-12-03\",\"kind\":\"verified_issued\",\"statement\":\"lv_0123456789abcdef\",\"statementHash\":\"70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041\",\"expiresAt\":\"2026-12-10T12:00:00.000Z\",\"issuer\":\"50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74\",\"attestedSeq\":1,\"prev\":\"502f2a05254842e40c3f1fa40dc0f7ba11c7d370c800650d2f3cdf92cfadcce6\",\"hash\":\"48fa9c396c022f5880fc7364a03dfce7fc01bf4a1270ff71e6a82efe8c4708a5\"}\n{\"seq\":3,\"at\":\"2026-12-04T12:00:00.000Z\",\"day\":\"2026-12-04\",\"kind\":\"approval_quorum\",\"approval\":\"A1B2C3D4E5F60718\",\"paramsHash\":\"a20b52fae57cc7a99c9651f1b573950fd211823e3ace3bb9c273c06430f24cd3\",\"need\":[{\"key\":\"default\",\"n\":2,\"role\":null}],\"prev\":\"48fa9c396c022f5880fc7364a03dfce7fc01bf4a1270ff71e6a82efe8c4708a5\",\"hash\":\"353f1bcc14abbb31c02f5860a410b7daa3ec0ba6c48935475651e9d79214655a\"}\n{\"seq\":4,\"at\":\"2026-12-04T12:01:00.000Z\",\"day\":\"2026-12-04\",\"kind\":\"approval_vote\",\"subject\":\"approval\",\"target\":\"A1B2C3D4E5F60718\",\"approver\":\"alice\",\"decision\":\"approve\",\"via\":\"key\",\"sigHash\":\"aaaaaaaaaaaaaaaa\",\"prev\":\"353f1bcc14abbb31c02f5860a410b7daa3ec0ba6c48935475651e9d79214655a\",\"hash\":\"a6053abd17436d800581327d2ec6ef026738869f2f898332aedab2786472cdde\"}\n{\"seq\":5,\"at\":\"2026-12-04T12:02:00.000Z\",\"day\":\"2026-12-04\",\"kind\":\"approval_vote\",\"subject\":\"approval\",\"target\":\"A1B2C3D4E5F60718\",\"approver\":\"bob\",\"decision\":\"approve\",\"via\":\"telegram\",\"sigHash\":\"bbbbbbbbbbbbbbbb\",\"prev\":\"a6053abd17436d800581327d2ec6ef026738869f2f898332aedab2786472cdde\",\"hash\":\"b9c79b28fb1c2ddcc548ec8a231d6d6a63a0fd464175e0b2bf72c3925bfc34d1\"}\n{\"seq\":6,\"at\":\"2026-12-04T12:02:00.000Z\",\"day\":\"2026-12-04\",\"kind\":\"approval_decided\",\"approval\":\"A1B2C3D4E5F60718\",\"paramsHash\":\"a20b52fae57cc7a99c9651f1b573950fd211823e3ace3bb9c273c06430f24cd3\",\"decision\":\"approve\",\"by\":\"telegram:bob\",\"prev\":\"b9c79b28fb1c2ddcc548ec8a231d6d6a63a0fd464175e0b2bf72c3925bfc34d1\",\"hash\":\"99444bbbe71c5ebdb9716c4ced21a6bb210e406cfda88430532167332fbaacee\"}\n{\"seq\":7,\"at\":\"2026-12-04T12:03:00.000Z\",\"day\":\"2026-12-04\",\"kind\":\"approval_used\",\"approval\":\"A1B2C3D4E5F60718\",\"paramsHash\":\"a20b52fae57cc7a99c9651f1b573950fd211823e3ace3bb9c273c06430f24cd3\",\"prev\":\"99444bbbe71c5ebdb9716c4ced21a6bb210e406cfda88430532167332fbaacee\",\"hash\":\"9bef60f9bccff2dba950a122a2ddfde402b23ffcbf985b968b08f725e5cb7075\"}\n{\"seq\":8,\"at\":\"2026-12-04T12:03:10.000Z\",\"day\":\"2026-12-04\",\"valueUsd\":12,\"counterparty\":\"api.example.com\",\"memo\":\"tx on base: 0xabc\",\"rules\":{\"sha256\":\"a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52\",\"matched\":[\"cap-api\"]},\"approval\":\"A1B2C3D4E5F60718\",\"sim\":{\"sha256\":\"5c1e175805236d9d60215a820e84cd16f66ee4b7ed04933d82dceeb208e659a3\",\"verdict\":\"OK\"},\"envDigest\":\"986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06\",\"tool\":\"tx\",\"chain\":\"base\",\"prev\":\"9bef60f9bccff2dba950a122a2ddfde402b23ffcbf985b968b08f725e5cb7075\",\"hash\":\"06d3e65dee8d0f56eaa3d8c88ae0b61bea8dc85703220eb8133cf285bd996dd4\"}\n{\"seq\":9,\"at\":\"2026-12-05T00:00:00.000Z\",\"day\":\"2026-12-05\",\"valueUsd\":0.25,\"counterparty\":\"api.example.com\",\"memo\":\"x402 api.example.com\",\"rules\":{\"sha256\":\"a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52\",\"matched\":[]},\"sim\":{\"sha256\":\"67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e\",\"verdict\":\"OK\"},\"envDigest\":\"986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06\",\"tool\":\"x402\",\"prev\":\"06d3e65dee8d0f56eaa3d8c88ae0b61bea8dc85703220eb8133cf285bd996dd4\",\"hash\":\"43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a\"}\n",
+    "policy_digest_input": {
+      "currency": "USD",
+      "daily_usd": 50,
+      "per_tx_usd": 25,
+      "hard_cap_usd": 500,
+      "micro_allowance_usd": 1,
+      "max_tx_per_hour": 20,
+      "max_micro_per_hour": 10,
+      "require_approval": true
+    },
+    "policy_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06"
+  },
+  "vectors": [
+    {
+      "name": "keys: the owner key document verifies against the pinned owner fingerprint",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.keys",
+          "version": 1,
+          "id": "lk_0123456789abcdef",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "owner": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+            "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74"
+          },
+          "keys": [
+            {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+              "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+              "role": "owner",
+              "valid_from": "2026-09-06T12:00:00.000Z",
+              "valid_until": null,
+              "label": "owner key"
+            },
+            {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+              "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+              "role": "issuer",
+              "valid_from": "2026-11-25T12:00:00.000Z",
+              "valid_until": null,
+              "label": "issuer key"
+            },
+            {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEAF8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+              "fingerprint": "35:32:FB:2B:13:44:88:A2:A1:8F:2A:07:CD:6D:B8:5B:4C:1B:80:8D:DB:10:97:2F:0A:D5:52:68:56:17:7B:D4",
+              "role": "issuer",
+              "valid_from": "2026-10-06T12:00:00.000Z",
+              "valid_until": "2026-12-05T02:00:00.000Z",
+              "label": "issuer key, rotated out"
+            },
+            {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEA11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=",
+              "fingerprint": "F9:8D:04:C0:78:51:5F:D8:4C:17:1F:D3:BB:49:A6:76:CF:37:31:D9:90:AC:A9:99:17:6B:4F:87:96:BA:C3:A4",
+              "role": "issuer",
+              "valid_from": "2026-10-26T12:00:00.000Z",
+              "valid_until": null,
+              "label": "issuer key, revoked"
+            }
+          ],
+          "revoked": [
+            {
+              "fingerprint": "F9:8D:04:C0:78:51:5F:D8:4C:17:1F:D3:BB:49:A6:76:CF:37:31:D9:90:AC:A9:99:17:6B:4F:87:96:BA:C3:A4",
+              "revoked_at": "2026-11-30T12:00:00.000Z",
+              "reason": "host rebuilt after a suspected compromise"
+            }
+          ],
+          "publish": "https://owner.example/.well-known/leeway-verified.json"
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+          "value": "yBSjLAABnWiIeUinzAu61buQLZgojXGzDTvjYyr3KJCLyDWQ2+74jUJGWF/kLlNQnP7G8s3bfNmoRs93OF9UAg=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74"
+      },
+      "expect": {
+        "verdict": "valid",
+        "checks": {
+          "format": "pass",
+          "signature": "pass",
+          "issuer": "pass",
+          "consistency": "pass"
+        }
+      },
+      "signing_bytes_sha256": "9b7272297b7b683a8ed4820c428cd79370fd92221ee36715e70a9af6b32bafa2"
+    },
+    {
+      "name": "keys: without a pin the document is never a clean pass",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.keys",
+          "version": 1,
+          "id": "lk_0123456789abcdef",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "owner": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+            "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74"
+          },
+          "keys": [
+            {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+              "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+              "role": "owner",
+              "valid_from": "2026-09-06T12:00:00.000Z",
+              "valid_until": null,
+              "label": "owner key"
+            },
+            {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+              "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+              "role": "issuer",
+              "valid_from": "2026-11-25T12:00:00.000Z",
+              "valid_until": null,
+              "label": "issuer key"
+            },
+            {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEAF8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+              "fingerprint": "35:32:FB:2B:13:44:88:A2:A1:8F:2A:07:CD:6D:B8:5B:4C:1B:80:8D:DB:10:97:2F:0A:D5:52:68:56:17:7B:D4",
+              "role": "issuer",
+              "valid_from": "2026-10-06T12:00:00.000Z",
+              "valid_until": "2026-12-05T02:00:00.000Z",
+              "label": "issuer key, rotated out"
+            },
+            {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEA11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=",
+              "fingerprint": "F9:8D:04:C0:78:51:5F:D8:4C:17:1F:D3:BB:49:A6:76:CF:37:31:D9:90:AC:A9:99:17:6B:4F:87:96:BA:C3:A4",
+              "role": "issuer",
+              "valid_from": "2026-10-26T12:00:00.000Z",
+              "valid_until": null,
+              "label": "issuer key, revoked"
+            }
+          ],
+          "revoked": [
+            {
+              "fingerprint": "F9:8D:04:C0:78:51:5F:D8:4C:17:1F:D3:BB:49:A6:76:CF:37:31:D9:90:AC:A9:99:17:6B:4F:87:96:BA:C3:A4",
+              "revoked_at": "2026-11-30T12:00:00.000Z",
+              "reason": "host rebuilt after a suspected compromise"
+            }
+          ],
+          "publish": "https://owner.example/.well-known/leeway-verified.json"
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+          "value": "yBSjLAABnWiIeUinzAu61buQLZgojXGzDTvjYyr3KJCLyDWQ2+74jUJGWF/kLlNQnP7G8s3bfNmoRs93OF9UAg=="
+        }
+      },
+      "options": {},
+      "expect": {
+        "verdict": "valid-with-warnings",
+        "checks": {
+          "issuer": "warn"
+        }
+      },
+      "signing_bytes_sha256": "9b7272297b7b683a8ed4820c428cd79370fd92221ee36715e70a9af6b32bafa2"
+    },
+    {
+      "name": "keys: a key document signed by another key is not the expected owner's",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.keys",
+          "version": 1,
+          "id": "lk_0123456789abcdef",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "owner": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAxoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+            "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE"
+          },
+          "keys": [
+            {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEAxoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+              "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+              "role": "owner",
+              "valid_from": "2026-12-04T12:00:00.000Z",
+              "valid_until": null
+            },
+            {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+              "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+              "role": "issuer",
+              "valid_from": "2026-11-25T12:00:00.000Z",
+              "valid_until": null,
+              "label": "issuer key"
+            },
+            {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEAF8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+              "fingerprint": "35:32:FB:2B:13:44:88:A2:A1:8F:2A:07:CD:6D:B8:5B:4C:1B:80:8D:DB:10:97:2F:0A:D5:52:68:56:17:7B:D4",
+              "role": "issuer",
+              "valid_from": "2026-10-06T12:00:00.000Z",
+              "valid_until": "2026-12-05T02:00:00.000Z",
+              "label": "issuer key, rotated out"
+            },
+            {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEA11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=",
+              "fingerprint": "F9:8D:04:C0:78:51:5F:D8:4C:17:1F:D3:BB:49:A6:76:CF:37:31:D9:90:AC:A9:99:17:6B:4F:87:96:BA:C3:A4",
+              "role": "issuer",
+              "valid_from": "2026-10-26T12:00:00.000Z",
+              "valid_until": null,
+              "label": "issuer key, revoked"
+            }
+          ],
+          "revoked": [
+            {
+              "fingerprint": "F9:8D:04:C0:78:51:5F:D8:4C:17:1F:D3:BB:49:A6:76:CF:37:31:D9:90:AC:A9:99:17:6B:4F:87:96:BA:C3:A4",
+              "revoked_at": "2026-11-30T12:00:00.000Z",
+              "reason": "host rebuilt after a suspected compromise"
+            }
+          ],
+          "publish": "https://owner.example/.well-known/leeway-verified.json"
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAxoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+          "value": "ZW6OWhuiGh0MHiKVM5q0vfCpkVRi3C7HcdhjsFnqxFq6o790hd9kyq6zB2uXDtGbpJ4+AIm0UjRgisGtNh6BAQ=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "signature": "pass",
+          "issuer": "fail"
+        }
+      },
+      "signing_bytes_sha256": "bb0961091bca6777e13b4f2d3880a407d96774fd2ab87ca9eef464d95da91744"
+    },
+    {
+      "name": "statement v1: valid against the pinned owner key and the key document",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.statement",
+          "version": 1,
+          "id": "lv_0123456789abcdef",
+          "issued_at": "2026-12-03T12:00:00.000Z",
+          "expires_at": "2026-12-10T12:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+            "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+            "role": "owner",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent",
+            "wallet_commitments": [
+              "sha256:ff3b3cc8c9e244369f712e7c3f29afe5a4d64f7539c9cf908d840a281a141540"
+            ]
+          },
+          "limits": {
+            "currency": "USD",
+            "per_tx_usd": 25,
+            "daily_usd": 50,
+            "hard_cap_usd": 500,
+            "micro_allowance_usd": 1,
+            "velocity": {
+              "max_tx_per_hour": 20,
+              "max_micro_per_hour": 10
+            }
+          },
+          "approval": {
+            "mode": "above-micro-allowance",
+            "required_above_usd": 1,
+            "denied_above_usd": 500,
+            "velocity_exceeded": "needs-approval",
+            "owner_signature_required": true,
+            "channels": [
+              "owner-key-cli",
+              "telegram"
+            ],
+            "pre_approvals": {
+              "grants": {
+                "active": 0,
+                "remaining_usd": 0
+              },
+              "sessions": {
+                "active": 0,
+                "remaining_usd": 0
+              },
+              "mandates": {
+                "active": 0,
+                "remaining_usd": 0
+              }
+            },
+            "caps": {
+              "grant_max_usd": 50,
+              "grant_max_hours": 24,
+              "session_daily_cap_usd": 50,
+              "intent_daily_cap_usd": 50
+            }
+          },
+          "lists": {
+            "allowlist_count": 0,
+            "denylist_count": 0,
+            "counterparty_budgets_count": 0
+          },
+          "policy_file": {
+            "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+            "rules": 3,
+            "mode": "restrict-only"
+          },
+          "ledger": {
+            "seq": 1,
+            "head": "502f2a05254842e40c3f1fa40dc0f7ba11c7d370c800650d2f3cdf92cfadcce6"
+          },
+          "onchain": null,
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+          "value": "KQa8YRfhjHB9uKMZn3xdJZc3N+aYOLrplZRp6eid8o0/u5dmAYE+n1cyLyflamVsMAuRl/3ZA5WOuDvyvxAgAw=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS"
+      },
+      "expect": {
+        "verdict": "valid",
+        "checks": {
+          "format": "pass",
+          "signature": "pass",
+          "keys": "pass",
+          "issuer": "pass",
+          "time": "pass",
+          "consistency": "pass",
+          "ledger": "skip"
+        }
+      },
+      "signing_bytes_sha256": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041"
+    },
+    {
+      "name": "statement v1: with the ledger export, the head and the verified_issued record check out",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.statement",
+          "version": 1,
+          "id": "lv_0123456789abcdef",
+          "issued_at": "2026-12-03T12:00:00.000Z",
+          "expires_at": "2026-12-10T12:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+            "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+            "role": "owner",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent",
+            "wallet_commitments": [
+              "sha256:ff3b3cc8c9e244369f712e7c3f29afe5a4d64f7539c9cf908d840a281a141540"
+            ]
+          },
+          "limits": {
+            "currency": "USD",
+            "per_tx_usd": 25,
+            "daily_usd": 50,
+            "hard_cap_usd": 500,
+            "micro_allowance_usd": 1,
+            "velocity": {
+              "max_tx_per_hour": 20,
+              "max_micro_per_hour": 10
+            }
+          },
+          "approval": {
+            "mode": "above-micro-allowance",
+            "required_above_usd": 1,
+            "denied_above_usd": 500,
+            "velocity_exceeded": "needs-approval",
+            "owner_signature_required": true,
+            "channels": [
+              "owner-key-cli",
+              "telegram"
+            ],
+            "pre_approvals": {
+              "grants": {
+                "active": 0,
+                "remaining_usd": 0
+              },
+              "sessions": {
+                "active": 0,
+                "remaining_usd": 0
+              },
+              "mandates": {
+                "active": 0,
+                "remaining_usd": 0
+              }
+            },
+            "caps": {
+              "grant_max_usd": 50,
+              "grant_max_hours": 24,
+              "session_daily_cap_usd": 50,
+              "intent_daily_cap_usd": 50
+            }
+          },
+          "lists": {
+            "allowlist_count": 0,
+            "denylist_count": 0,
+            "counterparty_budgets_count": 0
+          },
+          "policy_file": {
+            "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+            "rules": 3,
+            "mode": "restrict-only"
+          },
+          "ledger": {
+            "seq": 1,
+            "head": "502f2a05254842e40c3f1fa40dc0f7ba11c7d370c800650d2f3cdf92cfadcce6"
+          },
+          "onchain": null,
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+          "value": "KQa8YRfhjHB9uKMZn3xdJZc3N+aYOLrplZRp6eid8o0/u5dmAYE+n1cyLyflamVsMAuRl/3ZA5WOuDvyvxAgAw=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "ledger": "LEDGER"
+      },
+      "expect": {
+        "verdict": "valid",
+        "checks": {
+          "ledger": "pass"
+        }
+      },
+      "signing_bytes_sha256": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041"
+    },
+    {
+      "name": "statement v0 (0.9 preview format) still verifies",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.statement",
+          "version": 0,
+          "id": "lv_0000000000000000",
+          "issued_at": "2026-12-04T12:00:00.000Z",
+          "expires_at": "2026-12-11T12:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+            "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent",
+            "wallet_commitments": [
+              "sha256:ff3b3cc8c9e244369f712e7c3f29afe5a4d64f7539c9cf908d840a281a141540"
+            ]
+          },
+          "limits": {
+            "currency": "USD",
+            "per_tx_usd": 25,
+            "daily_usd": 50,
+            "hard_cap_usd": 500,
+            "micro_allowance_usd": 1,
+            "velocity": {
+              "max_tx_per_hour": 20,
+              "max_micro_per_hour": 10
+            }
+          },
+          "approval": {
+            "mode": "above-micro-allowance",
+            "required_above_usd": 1,
+            "denied_above_usd": 500,
+            "velocity_exceeded": "needs-approval",
+            "owner_signature_required": true,
+            "channels": [
+              "owner-key-cli",
+              "telegram"
+            ],
+            "pre_approvals": {
+              "grants": {
+                "active": 0,
+                "remaining_usd": 0
+              },
+              "sessions": {
+                "active": 0,
+                "remaining_usd": 0
+              },
+              "mandates": {
+                "active": 0,
+                "remaining_usd": 0
+              }
+            },
+            "caps": {
+              "grant_max_usd": 50,
+              "grant_max_hours": 24,
+              "session_daily_cap_usd": 50,
+              "intent_daily_cap_usd": 50
+            }
+          },
+          "lists": {
+            "allowlist_count": 0,
+            "denylist_count": 0,
+            "counterparty_budgets_count": 0
+          },
+          "policy_file": {
+            "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+            "rules": 3,
+            "mode": "restrict-only"
+          },
+          "ledger": {
+            "seq": 1,
+            "head": "502f2a05254842e40c3f1fa40dc0f7ba11c7d370c800650d2f3cdf92cfadcce6"
+          },
+          "onchain": null,
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+          "value": "rgw9jg2NJ6jBm4zIbgJKQUProxni6uASr9oyvzzCNh1QUx1X8Ce4NFFqU3pELn/6cOk23dH6jsO+B50rXXkVCw=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74"
+      },
+      "expect": {
+        "verdict": "valid",
+        "checks": {
+          "format": "pass",
+          "signature": "pass",
+          "issuer": "pass"
+        }
+      },
+      "signing_bytes_sha256": "17281bd276407eee0c1ef6563e220a964f5bc172cafc693de8af0adf246a8ee8"
+    },
+    {
+      "name": "statement: a changed limit breaks the signature; values are claimed, not verified",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.statement",
+          "version": 1,
+          "id": "lv_0123456789abcdef",
+          "issued_at": "2026-12-03T12:00:00.000Z",
+          "expires_at": "2026-12-10T12:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+            "fingerprint": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+            "role": "owner",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent",
+            "wallet_commitments": [
+              "sha256:ff3b3cc8c9e244369f712e7c3f29afe5a4d64f7539c9cf908d840a281a141540"
+            ]
+          },
+          "limits": {
+            "currency": "USD",
+            "per_tx_usd": 25,
+            "daily_usd": 10000,
+            "hard_cap_usd": 500,
+            "micro_allowance_usd": 1,
+            "velocity": {
+              "max_tx_per_hour": 20,
+              "max_micro_per_hour": 10
+            }
+          },
+          "approval": {
+            "mode": "above-micro-allowance",
+            "required_above_usd": 1,
+            "denied_above_usd": 500,
+            "velocity_exceeded": "needs-approval",
+            "owner_signature_required": true,
+            "channels": [
+              "owner-key-cli",
+              "telegram"
+            ],
+            "pre_approvals": {
+              "grants": {
+                "active": 0,
+                "remaining_usd": 0
+              },
+              "sessions": {
+                "active": 0,
+                "remaining_usd": 0
+              },
+              "mandates": {
+                "active": 0,
+                "remaining_usd": 0
+              }
+            },
+            "caps": {
+              "grant_max_usd": 50,
+              "grant_max_hours": 24,
+              "session_daily_cap_usd": 50,
+              "intent_daily_cap_usd": 50
+            }
+          },
+          "lists": {
+            "allowlist_count": 0,
+            "denylist_count": 0,
+            "counterparty_budgets_count": 0
+          },
+          "policy_file": {
+            "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+            "rules": 3,
+            "mode": "restrict-only"
+          },
+          "ledger": {
+            "seq": 1,
+            "head": "502f2a05254842e40c3f1fa40dc0f7ba11c7d370c800650d2f3cdf92cfadcce6"
+          },
+          "onchain": null,
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+          "value": "KQa8YRfhjHB9uKMZn3xdJZc3N+aYOLrplZRp6eid8o0/u5dmAYE+n1cyLyflamVsMAuRl/3ZA5WOuDvyvxAgAw=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "signature": "fail",
+          "issuer": "fail"
+        },
+        "summary": null
+      },
+      "signing_bytes_sha256": "d55b8bc68939e27e1fc90452635e7bfc01ba8ad9bbae2f804db08a97ada11028"
+    },
+    {
+      "name": "statement: signed by a stranger with the owner pinned",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.statement",
+          "version": 1,
+          "id": "lv_fedcba9876543210",
+          "issued_at": "2026-12-04T12:00:00.000Z",
+          "expires_at": "2026-12-11T12:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAxoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+            "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+            "role": "owner"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent",
+            "wallet_commitments": [
+              "sha256:ff3b3cc8c9e244369f712e7c3f29afe5a4d64f7539c9cf908d840a281a141540"
+            ]
+          },
+          "limits": {
+            "currency": "USD",
+            "per_tx_usd": 25,
+            "daily_usd": 50,
+            "hard_cap_usd": 500,
+            "micro_allowance_usd": 1,
+            "velocity": {
+              "max_tx_per_hour": 20,
+              "max_micro_per_hour": 10
+            }
+          },
+          "approval": {
+            "mode": "above-micro-allowance",
+            "required_above_usd": 1,
+            "denied_above_usd": 500,
+            "velocity_exceeded": "needs-approval",
+            "owner_signature_required": true,
+            "channels": [
+              "owner-key-cli",
+              "telegram"
+            ],
+            "pre_approvals": {
+              "grants": {
+                "active": 0,
+                "remaining_usd": 0
+              },
+              "sessions": {
+                "active": 0,
+                "remaining_usd": 0
+              },
+              "mandates": {
+                "active": 0,
+                "remaining_usd": 0
+              }
+            },
+            "caps": {
+              "grant_max_usd": 50,
+              "grant_max_hours": 24,
+              "session_daily_cap_usd": 50,
+              "intent_daily_cap_usd": 50
+            }
+          },
+          "lists": {
+            "allowlist_count": 0,
+            "denylist_count": 0,
+            "counterparty_budgets_count": 0
+          },
+          "policy_file": {
+            "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+            "rules": 3,
+            "mode": "restrict-only"
+          },
+          "ledger": {
+            "seq": 1,
+            "head": "502f2a05254842e40c3f1fa40dc0f7ba11c7d370c800650d2f3cdf92cfadcce6"
+          },
+          "onchain": null,
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAxoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+          "value": "HetgrC7HCwpMa+cWKoxWoaQQ3htYeB4w4t5563meVSaKQ19C0y7rgo0+hJUsKJ1tZ0ATfb5jdtTjqhWUssqnDA=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "signature": "pass",
+          "issuer": "fail"
+        }
+      },
+      "signing_bytes_sha256": "befa57ee7d7c18148d9752fdb365abd0262c305209f4a2802b7c4d4903536ce4"
+    },
+    {
+      "name": "statement: signed by a stranger, key document given: the key is not listed",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.statement",
+          "version": 1,
+          "id": "lv_fedcba9876543210",
+          "issued_at": "2026-12-04T12:00:00.000Z",
+          "expires_at": "2026-12-11T12:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAxoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+            "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+            "role": "owner"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent",
+            "wallet_commitments": [
+              "sha256:ff3b3cc8c9e244369f712e7c3f29afe5a4d64f7539c9cf908d840a281a141540"
+            ]
+          },
+          "limits": {
+            "currency": "USD",
+            "per_tx_usd": 25,
+            "daily_usd": 50,
+            "hard_cap_usd": 500,
+            "micro_allowance_usd": 1,
+            "velocity": {
+              "max_tx_per_hour": 20,
+              "max_micro_per_hour": 10
+            }
+          },
+          "approval": {
+            "mode": "above-micro-allowance",
+            "required_above_usd": 1,
+            "denied_above_usd": 500,
+            "velocity_exceeded": "needs-approval",
+            "owner_signature_required": true,
+            "channels": [
+              "owner-key-cli",
+              "telegram"
+            ],
+            "pre_approvals": {
+              "grants": {
+                "active": 0,
+                "remaining_usd": 0
+              },
+              "sessions": {
+                "active": 0,
+                "remaining_usd": 0
+              },
+              "mandates": {
+                "active": 0,
+                "remaining_usd": 0
+              }
+            },
+            "caps": {
+              "grant_max_usd": 50,
+              "grant_max_hours": 24,
+              "session_daily_cap_usd": 50,
+              "intent_daily_cap_usd": 50
+            }
+          },
+          "lists": {
+            "allowlist_count": 0,
+            "denylist_count": 0,
+            "counterparty_budgets_count": 0
+          },
+          "policy_file": {
+            "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+            "rules": 3,
+            "mode": "restrict-only"
+          },
+          "ledger": {
+            "seq": 1,
+            "head": "502f2a05254842e40c3f1fa40dc0f7ba11c7d370c800650d2f3cdf92cfadcce6"
+          },
+          "onchain": null,
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAxoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+          "value": "HetgrC7HCwpMa+cWKoxWoaQQ3htYeB4w4t5563meVSaKQ19C0y7rgo0+hJUsKJ1tZ0ATfb5jdtTjqhWUssqnDA=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "keys": "pass",
+          "issuer": "fail"
+        }
+      },
+      "signing_bytes_sha256": "befa57ee7d7c18148d9752fdb365abd0262c305209f4a2802b7c4d4903536ce4"
+    },
+    {
+      "name": "attestation: team-approved spend, valid against the key document",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000001",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 8,
+            "hash": "06d3e65dee8d0f56eaa3d8c88ae0b61bea8dc85703220eb8133cf285bd996dd4",
+            "at": "2026-12-04T12:03:10.000Z",
+            "kind": "spend",
+            "value_usd": 12,
+            "format": 1,
+            "tool": "tx",
+            "chain": "base"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": [
+                "cap-api"
+              ]
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "approval",
+            "approval": {
+              "id": "A1B2C3D4E5F60718",
+              "channel": "telegram",
+              "decided_at": "2026-12-04T12:02:00.000Z",
+              "team": {
+                "quorum": [
+                  "default=2"
+                ],
+                "required": 2,
+                "approved": 2,
+                "votes": [
+                  {
+                    "approver": "alice",
+                    "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+                    "via": "key",
+                    "decision": "approve"
+                  },
+                  {
+                    "approver": "bob",
+                    "fingerprint": null,
+                    "via": "telegram",
+                    "decision": "approve"
+                  }
+                ]
+              }
+            }
+          },
+          "simulation": {
+            "sha256": "5c1e175805236d9d60215a820e84cd16f66ee4b7ed04933d82dceeb208e659a3",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "XEkUNXK21aOh4Z09tqvslksH4mCahI5EoBGJpljN63EcLMXqdbk5mCq+pRg1v72Rul8CsclE9ubvI6Zn6WBCDA=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS"
+      },
+      "expect": {
+        "verdict": "valid",
+        "checks": {
+          "format": "pass",
+          "signature": "pass",
+          "keys": "pass",
+          "issuer": "pass",
+          "time": "pass",
+          "consistency": "pass",
+          "ledger": "skip",
+          "statement": "skip"
+        }
+      },
+      "signing_bytes_sha256": "e9334418aca2f4c5d17509293e86c74809c2c34acfe41dab3aeec448e90f8df4"
+    },
+    {
+      "name": "attestation: with the ledger export and the statement in force, everything agrees",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000001",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 8,
+            "hash": "06d3e65dee8d0f56eaa3d8c88ae0b61bea8dc85703220eb8133cf285bd996dd4",
+            "at": "2026-12-04T12:03:10.000Z",
+            "kind": "spend",
+            "value_usd": 12,
+            "format": 1,
+            "tool": "tx",
+            "chain": "base"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": [
+                "cap-api"
+              ]
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "approval",
+            "approval": {
+              "id": "A1B2C3D4E5F60718",
+              "channel": "telegram",
+              "decided_at": "2026-12-04T12:02:00.000Z",
+              "team": {
+                "quorum": [
+                  "default=2"
+                ],
+                "required": 2,
+                "approved": 2,
+                "votes": [
+                  {
+                    "approver": "alice",
+                    "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+                    "via": "key",
+                    "decision": "approve"
+                  },
+                  {
+                    "approver": "bob",
+                    "fingerprint": null,
+                    "via": "telegram",
+                    "decision": "approve"
+                  }
+                ]
+              }
+            }
+          },
+          "simulation": {
+            "sha256": "5c1e175805236d9d60215a820e84cd16f66ee4b7ed04933d82dceeb208e659a3",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "XEkUNXK21aOh4Z09tqvslksH4mCahI5EoBGJpljN63EcLMXqdbk5mCq+pRg1v72Rul8CsclE9ubvI6Zn6WBCDA=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS",
+        "ledger": "LEDGER",
+        "statement": "STATEMENT"
+      },
+      "expect": {
+        "verdict": "valid",
+        "checks": {
+          "ledger": "pass",
+          "statement": "pass"
+        }
+      },
+      "signing_bytes_sha256": "e9334418aca2f4c5d17509293e86c74809c2c34acfe41dab3aeec448e90f8df4"
+    },
+    {
+      "name": "attestation: policy path (no human involved), valid",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000002",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "ZjjiNju7NAGFMh//GcO/Ty/b+HkoFU6kjIfmOGXQP9eTTxVQ13YmQyo1ZRU8xfEa8wbueGbj7Vbcyl6BoBLECw=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS",
+        "ledger": "LEDGER"
+      },
+      "expect": {
+        "verdict": "valid",
+        "checks": {
+          "consistency": "pass",
+          "ledger": "pass"
+        }
+      },
+      "signing_bytes_sha256": "98c591ee3e930db40dfa82fefe3aecd04a1c14c2f9675cf6c80233a4d186c772"
+    },
+    {
+      "name": "attestation: without a key document, the issuer key itself must be pinned",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000002",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "ZjjiNju7NAGFMh//GcO/Ty/b+HkoFU6kjIfmOGXQP9eTTxVQ13YmQyo1ZRU8xfEa8wbueGbj7Vbcyl6BoBLECw=="
+        }
+      },
+      "options": {
+        "key": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA"
+      },
+      "expect": {
+        "verdict": "valid",
+        "checks": {
+          "keys": "skip",
+          "issuer": "pass"
+        }
+      },
+      "signing_bytes_sha256": "98c591ee3e930db40dfa82fefe3aecd04a1c14c2f9675cf6c80233a4d186c772"
+    },
+    {
+      "name": "attestation: without a key document and the owner key pinned, the issuer key does not match",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000002",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "ZjjiNju7NAGFMh//GcO/Ty/b+HkoFU6kjIfmOGXQP9eTTxVQ13YmQyo1ZRU8xfEa8wbueGbj7Vbcyl6BoBLECw=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "issuer": "fail"
+        }
+      },
+      "signing_bytes_sha256": "98c591ee3e930db40dfa82fefe3aecd04a1c14c2f9675cf6c80233a4d186c772"
+    },
+    {
+      "name": "attestation: no pin and no key document is never a clean pass",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000002",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "ZjjiNju7NAGFMh//GcO/Ty/b+HkoFU6kjIfmOGXQP9eTTxVQ13YmQyo1ZRU8xfEa8wbueGbj7Vbcyl6BoBLECw=="
+        }
+      },
+      "options": {},
+      "expect": {
+        "verdict": "valid-with-warnings",
+        "checks": {
+          "issuer": "warn"
+        }
+      },
+      "signing_bytes_sha256": "98c591ee3e930db40dfa82fefe3aecd04a1c14c2f9675cf6c80233a4d186c772"
+    },
+    {
+      "name": "rotation: dated inside the rotated-out key's window, checked within 7 days of the rotation: valid (a key document cannot prove when it was really signed)",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000003",
+          "issued_at": "2026-12-05T01:00:00.000Z",
+          "expires_at": "2027-01-04T01:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAF8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+            "fingerprint": "35:32:FB:2B:13:44:88:A2:A1:8F:2A:07:CD:6D:B8:5B:4C:1B:80:8D:DB:10:97:2F:0A:D5:52:68:56:17:7B:D4",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAF8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+          "value": "AY5ofn95Ml541WetHEIH7X6RQj8TG11t5eU79AMP5PjXyDtab9LS3aqPFsFYqo6WYd0ENhfg4NxrUP0MYkzuBg=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS"
+      },
+      "expect": {
+        "verdict": "valid",
+        "checks": {
+          "issuer": "pass",
+          "time": "pass"
+        }
+      },
+      "signing_bytes_sha256": "769f45d1ec39f41e7deba217da5459296afa084208c6ae9c839f297df8c406a7"
+    },
+    {
+      "name": "rotation: the same document checked more than 7 days after the rotation is only a warning (a leaked key could have backdated it)",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000003",
+          "issued_at": "2026-12-05T01:00:00.000Z",
+          "expires_at": "2027-01-04T01:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAF8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+            "fingerprint": "35:32:FB:2B:13:44:88:A2:A1:8F:2A:07:CD:6D:B8:5B:4C:1B:80:8D:DB:10:97:2F:0A:D5:52:68:56:17:7B:D4",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAF8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+          "value": "AY5ofn95Ml541WetHEIH7X6RQj8TG11t5eU79AMP5PjXyDtab9LS3aqPFsFYqo6WYd0ENhfg4NxrUP0MYkzuBg=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS",
+        "now": "2026-12-13T12:00:00.000Z"
+      },
+      "expect": {
+        "verdict": "valid-with-warnings",
+        "checks": {
+          "issuer": "warn",
+          "time": "pass"
+        }
+      },
+      "signing_bytes_sha256": "769f45d1ec39f41e7deba217da5459296afa084208c6ae9c839f297df8c406a7"
+    },
+    {
+      "name": "rotation: dated after the rotation is refused",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000004",
+          "issued_at": "2026-12-05T10:00:00.000Z",
+          "expires_at": "2027-01-04T10:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAF8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+            "fingerprint": "35:32:FB:2B:13:44:88:A2:A1:8F:2A:07:CD:6D:B8:5B:4C:1B:80:8D:DB:10:97:2F:0A:D5:52:68:56:17:7B:D4",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAF8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+          "value": "ujZzud224ZsE5hwLn06vbtYDy8LF1dzkUpEs06UTem+mZrTs3VzEi21O9ZFlvn6UVBOUP5iqa9OKnTDYncUlBg=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "signature": "pass",
+          "issuer": "fail"
+        }
+      },
+      "signing_bytes_sha256": "63a7851bf55f4f0f4f97246bd44f3e7e977b95876d553d48ca87d2634f78fdbc"
+    },
+    {
+      "name": "keys without a pin: the issuer is listed but the document is unpinned, so the issuer step warns",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000002",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "ZjjiNju7NAGFMh//GcO/Ty/b+HkoFU6kjIfmOGXQP9eTTxVQ13YmQyo1ZRU8xfEa8wbueGbj7Vbcyl6BoBLECw=="
+        }
+      },
+      "options": {
+        "keys": "KEYS"
+      },
+      "expect": {
+        "verdict": "valid-with-warnings",
+        "checks": {
+          "keys": "warn",
+          "issuer": "warn"
+        }
+      },
+      "signing_bytes_sha256": "98c591ee3e930db40dfa82fefe3aecd04a1c14c2f9675cf6c80233a4d186c772"
+    },
+    {
+      "name": "forgery: a pre-1.0 entry re-attested as format 1 / path policy fails the export check (the entry carries no evidence)",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_000000000000000b",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 1,
+            "hash": "502f2a05254842e40c3f1fa40dc0f7ba11c7d370c800650d2f3cdf92cfadcce6",
+            "at": "2026-12-02T12:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.5,
+            "format": 1
+          },
+          "policy": {
+            "file": null,
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": null
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": null,
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "EKebX4oWlNbF+OIyTkWN7oUVjZWhCEmqycxVR7QkbrAq/A1Kr74CUVhjwBU55TQ3Enz3tvz+KyIRrwAiy1idDg=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS",
+        "ledger": "LEDGER"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "signature": "pass",
+          "ledger": "fail"
+        }
+      },
+      "signing_bytes_sha256": "45b6532b19b500146847e7b02c038bf843a18b955e70209dede5e7480fe7866e"
+    },
+    {
+      "name": "the honest attestation of that pre-1.0 entry (format 0, unrecorded) passes the export check",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_000000000000000c",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 1,
+            "hash": "502f2a05254842e40c3f1fa40dc0f7ba11c7d370c800650d2f3cdf92cfadcce6",
+            "at": "2026-12-02T12:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.5,
+            "format": 0
+          },
+          "policy": {
+            "file": null,
+            "env_digest": null,
+            "statement": null
+          },
+          "decision": {
+            "path": "unrecorded"
+          },
+          "simulation": null,
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "zZ3GQ4HmFnhNPxFPjTO0vxvgacBJjTluB2awtU4Ut/5OJUhtSSxEdhePwGUwa8PjNAmcEwzJSHrfATAJnFeMBA=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS",
+        "ledger": "LEDGER"
+      },
+      "expect": {
+        "verdict": "valid",
+        "checks": {
+          "ledger": "pass"
+        }
+      },
+      "signing_bytes_sha256": "7baee8d9d1572f9e3b653157256bb82a683305007e0466604caead6df9bcc337"
+    },
+    {
+      "name": "forgery: the approval channel changed fails against the approval_decided record",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_000000000000000d",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 8,
+            "hash": "06d3e65dee8d0f56eaa3d8c88ae0b61bea8dc85703220eb8133cf285bd996dd4",
+            "at": "2026-12-04T12:03:10.000Z",
+            "kind": "spend",
+            "value_usd": 12,
+            "format": 1,
+            "tool": "tx",
+            "chain": "base"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": [
+                "cap-api"
+              ]
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "approval",
+            "approval": {
+              "id": "A1B2C3D4E5F60718",
+              "channel": "owner-cli",
+              "decided_at": "2026-12-04T12:02:00.000Z",
+              "team": {
+                "quorum": [
+                  "default=2"
+                ],
+                "required": 2,
+                "approved": 2,
+                "votes": [
+                  {
+                    "approver": "alice",
+                    "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+                    "via": "key",
+                    "decision": "approve"
+                  },
+                  {
+                    "approver": "bob",
+                    "fingerprint": null,
+                    "via": "telegram",
+                    "decision": "approve"
+                  }
+                ]
+              }
+            }
+          },
+          "simulation": {
+            "sha256": "5c1e175805236d9d60215a820e84cd16f66ee4b7ed04933d82dceeb208e659a3",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "7fGZWBo7jh2zjipoTt5m88Ce1zxiycoE2yKlKLoskJBzgVcICu74jco844oRJrTe0H5sanK66NUr8A/XFtrnBA=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS",
+        "ledger": "LEDGER"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "ledger": "fail"
+        }
+      },
+      "signing_bytes_sha256": "5f7907bc86d14a81f10d03336eccdf29dca600827168b23c4c6b40811ffee4e7"
+    },
+    {
+      "name": "forgery: invented voters and quorum fail against the approval_quorum and approval_vote records",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_000000000000000e",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 8,
+            "hash": "06d3e65dee8d0f56eaa3d8c88ae0b61bea8dc85703220eb8133cf285bd996dd4",
+            "at": "2026-12-04T12:03:10.000Z",
+            "kind": "spend",
+            "value_usd": 12,
+            "format": 1,
+            "tool": "tx",
+            "chain": "base"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": [
+                "cap-api"
+              ]
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "approval",
+            "approval": {
+              "id": "A1B2C3D4E5F60718",
+              "channel": "telegram",
+              "decided_at": "2026-12-04T12:02:00.000Z",
+              "team": {
+                "quorum": [
+                  "default=3 via:key"
+                ],
+                "required": 3,
+                "approved": 3,
+                "votes": [
+                  {
+                    "approver": "ceo",
+                    "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+                    "via": "key",
+                    "decision": "approve"
+                  },
+                  {
+                    "approver": "cfo",
+                    "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+                    "via": "key",
+                    "decision": "approve"
+                  },
+                  {
+                    "approver": "auditor",
+                    "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+                    "via": "key",
+                    "decision": "approve"
+                  }
+                ]
+              }
+            }
+          },
+          "simulation": {
+            "sha256": "5c1e175805236d9d60215a820e84cd16f66ee4b7ed04933d82dceeb208e659a3",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "GtyACT6DEHpDoN+CYIZqvhlQzeeP/qnsQ4QY1yLUyyMbn2BZVVHh7Tv+kD1notVOVSk3ftORACfuXA9WVBAvBQ=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS",
+        "ledger": "LEDGER"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "consistency": "pass",
+          "ledger": "fail"
+        }
+      },
+      "signing_bytes_sha256": "012d0f8bc022b0a4270e2c6edc08ad46909e603c005d42bc3920bef7a77f2986"
+    },
+    {
+      "name": "forgery: team votes hidden and tool / chain changed fail against the export",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_000000000000000f",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 8,
+            "hash": "06d3e65dee8d0f56eaa3d8c88ae0b61bea8dc85703220eb8133cf285bd996dd4",
+            "at": "2026-12-04T12:03:10.000Z",
+            "kind": "spend",
+            "value_usd": 12,
+            "format": 1,
+            "tool": "x402",
+            "chain": "ethereum"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": [
+                "cap-api"
+              ]
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "approval",
+            "approval": {
+              "id": "A1B2C3D4E5F60718",
+              "channel": "telegram",
+              "decided_at": "2026-12-04T12:02:00.000Z"
+            }
+          },
+          "simulation": {
+            "sha256": "5c1e175805236d9d60215a820e84cd16f66ee4b7ed04933d82dceeb208e659a3",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "S9w21tPS5oreJAH9PhJl4ulMNDwB13yL8u/T9+ivVyq9U9uqjqugwtishgM4rWy01VQxzXDoTLHWqPqUbLlPAw=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS",
+        "ledger": "LEDGER"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "ledger": "fail"
+        }
+      },
+      "signing_bytes_sha256": "bd548a595278b63eebd79819d981d8aa691445e838a25a1299f0c3c5118f2cee"
+    },
+    {
+      "name": "bounds: a 3000-character agent id is malformed",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000010",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "sYCPiMLaNHnvqNX9haJuGu3VH21Zx5dwAxAgazXwjMTNNAvKP9Nk2CWMXQR0M1JK6wLnvh/GR/3Kvy/214iQCw=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "format": "fail"
+        }
+      },
+      "signing_bytes_sha256": "9f607e87749000d4a29fa6be61ded350ab65b35ddaa1f5c173aadd89133a4efc"
+    },
+    {
+      "name": "statement check: a stranger-signed statement that had expired at the entry fails, whatever the attestation names",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000011",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0000000000000bad",
+              "hash": "1d9cd1263f73ff5d671da635a04c0de59600f6fdd04f7f030fd4e13a8a31d2d4",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "GNfJFpjFRKP7ZfkilK5/s/dC5kHUKwM7XjNkh49Lp/6NBpFgVMPikRPyP9CbBsPTlWw9gqT1AsQR05j/nTVZAw=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS",
+        "statement": "S_STRANGER_SHORT"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "statement": "fail"
+        }
+      },
+      "signing_bytes_sha256": "b52bab3b58df902748db2b1af2e15e6ded0d0d3f50cd283468aa645063c430dc"
+    },
+    {
+      "name": "revocation: a revoked key's attestation is refused even if signed while the key was valid",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000005",
+          "issued_at": "2026-11-05T12:00:00.000Z",
+          "expires_at": "2027-01-04T12:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEA11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=",
+            "fingerprint": "F9:8D:04:C0:78:51:5F:D8:4C:17:1F:D3:BB:49:A6:76:CF:37:31:D9:90:AC:A9:99:17:6B:4F:87:96:BA:C3:A4",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEA11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=",
+          "value": "7cKgGO3/IRwmvBeC1w9OGFGynyRfjM3iERc/JjoS8oJV5CMB9JgA4e4x/lsDrEpO0HpgIRr3BAkWfLk7t4s1AA=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "signature": "pass",
+          "issuer": "fail"
+        }
+      },
+      "signing_bytes_sha256": "a8ba0703e36bf34a53162ede5d888d461e4420c5c8f612bd6a4190337db2e8f8"
+    },
+    {
+      "name": "attestation: a key the key document does not list",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000006",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAxoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+            "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAxoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+          "value": "ljAfHvxwq7Fa7DdFhSeEZC3jHHObcQvYj63TKWADLuz+GYVcZ9wP4UJX2ai2hioGxkoQf+LnHZ2UwYapkQ8kCQ=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "issuer": "fail"
+        }
+      },
+      "signing_bytes_sha256": "38abe40de09caff37787d4ef128f16798c1ab3c7c62ae074631170a62ddbff15"
+    },
+    {
+      "name": "attestation: expired",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000007",
+          "issued_at": "2026-10-26T12:00:00.000Z",
+          "expires_at": "2026-11-25T12:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "uVe13SDfN++5aPcc7hicTFa07XXKULPL17q6IuwAGgWNFECZExjkerd2z7iEGBY/be0Np+MTDQK34b/bcYKxDA=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "time": "fail"
+        }
+      },
+      "signing_bytes_sha256": "ffd420496f281e1ce534ce11292b28603471ee0658275ef8133d6577fe97b0f0"
+    },
+    {
+      "name": "attestation: a changed amount breaks the signature; no summary",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000001",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 8,
+            "hash": "06d3e65dee8d0f56eaa3d8c88ae0b61bea8dc85703220eb8133cf285bd996dd4",
+            "at": "2026-12-04T12:03:10.000Z",
+            "kind": "spend",
+            "value_usd": 1200,
+            "format": 1,
+            "tool": "tx",
+            "chain": "base"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": [
+                "cap-api"
+              ]
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "approval",
+            "approval": {
+              "id": "A1B2C3D4E5F60718",
+              "channel": "telegram",
+              "decided_at": "2026-12-04T12:02:00.000Z",
+              "team": {
+                "quorum": [
+                  "default=2"
+                ],
+                "required": 2,
+                "approved": 2,
+                "votes": [
+                  {
+                    "approver": "alice",
+                    "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+                    "via": "key",
+                    "decision": "approve"
+                  },
+                  {
+                    "approver": "bob",
+                    "fingerprint": null,
+                    "via": "telegram",
+                    "decision": "approve"
+                  }
+                ]
+              }
+            }
+          },
+          "simulation": {
+            "sha256": "5c1e175805236d9d60215a820e84cd16f66ee4b7ed04933d82dceeb208e659a3",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "XEkUNXK21aOh4Z09tqvslksH4mCahI5EoBGJpljN63EcLMXqdbk5mCq+pRg1v72Rul8CsclE9ubvI6Zn6WBCDA=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "signature": "fail",
+          "issuer": "fail"
+        },
+        "summary": null
+      },
+      "signing_bytes_sha256": "2c61de7a4e315add2d7575a78cc50cdc4eec7c6c44ec2ad92107b0b749f183de"
+    },
+    {
+      "name": "attestation: a team quorum that is not met is inconsistent",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000008",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 8,
+            "hash": "06d3e65dee8d0f56eaa3d8c88ae0b61bea8dc85703220eb8133cf285bd996dd4",
+            "at": "2026-12-04T12:03:10.000Z",
+            "kind": "spend",
+            "value_usd": 12,
+            "format": 1,
+            "tool": "tx",
+            "chain": "base"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": [
+                "cap-api"
+              ]
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "approval",
+            "approval": {
+              "id": "A1B2C3D4E5F60718",
+              "channel": "telegram",
+              "decided_at": "2026-12-04T12:02:00.000Z",
+              "team": {
+                "quorum": [
+                  "default=2"
+                ],
+                "required": 2,
+                "approved": 1,
+                "votes": [
+                  {
+                    "approver": "alice",
+                    "fingerprint": "66:B0:07:0D:8B:D7:56:23:D8:EF:34:E0:77:47:2B:05:A4:AD:70:A5:61:78:8B:BD:1C:0A:BC:20:42:3E:65:DE",
+                    "via": "key",
+                    "decision": "approve"
+                  }
+                ]
+              }
+            }
+          },
+          "simulation": {
+            "sha256": "5c1e175805236d9d60215a820e84cd16f66ee4b7ed04933d82dceeb208e659a3",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "HSZMHs1jr4DDxQki5K0l6dG2Re2+RR3/i6/oFles3/IUA45BKt0Ic5acUnPjJJp6Rmw1dJZlyVQlElu2ChcUAQ=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "consistency": "fail"
+        }
+      },
+      "signing_bytes_sha256": "e54996003e9fce17bec13f592f0c741dc16170222819172883735ced15561838"
+    },
+    {
+      "name": "attestation: the ledger export shows another hash for the entry",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_0000000000000009",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": []
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "QPS1Y7khmBkVAJxJtwRx3REdx1ROd9AJqPRZ5JiUxRfUnq2w26p0lbMyM6nY6xaH9aRNOuceADe7aWSxIMvNBg=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS",
+        "ledger": "LEDGER"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "checks": {
+          "ledger": "fail"
+        }
+      },
+      "signing_bytes_sha256": "b5ffaf75f63e11ca1fd0643666ca06da89b6ce94f3daa9c426ea11991ab520ca"
+    },
+    {
+      "name": "attestation: a disclosed counterparty is checked against the export",
+      "document": {
+        "payload": {
+          "type": "leeway.verified.attestation",
+          "version": 1,
+          "id": "la_000000000000000a",
+          "issued_at": "2026-12-05T11:00:00.000Z",
+          "expires_at": "2027-01-04T11:00:00.000Z",
+          "issuer": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+            "fingerprint": "74:4F:36:CC:A6:7E:B1:91:2C:B2:82:E0:8E:86:BD:2F:E0:D0:90:04:A2:8C:F6:E7:C6:BD:56:CD:D6:BF:65:AA",
+            "role": "issuer",
+            "keys": "https://owner.example/.well-known/leeway-verified.json"
+          },
+          "subject": {
+            "agent_id": "research",
+            "mode": "single-agent"
+          },
+          "entry": {
+            "seq": 9,
+            "hash": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a",
+            "at": "2026-12-05T00:00:00.000Z",
+            "kind": "spend",
+            "value_usd": 0.25,
+            "format": 1,
+            "tool": "x402",
+            "counterparty": "api.example.com"
+          },
+          "policy": {
+            "file": {
+              "sha256": "a0692831455ffa6b03caf3ccd75747017cbc17a19750cc924f5daef90ed35b52",
+              "matched": []
+            },
+            "env_digest": "986a0e06ec7879ad7b5965859310552e5df961c70ede6fa936da55a1e9c1ec06",
+            "statement": {
+              "id": "lv_0123456789abcdef",
+              "hash": "70d9f53c7cc00bc041ddb333f0a338f318c75746c8b954d140a41f67c5c0b041",
+              "seq": 2
+            }
+          },
+          "decision": {
+            "path": "policy"
+          },
+          "simulation": {
+            "sha256": "67ea61db75ab6a5a271ac9df0d886f4d4d6c2172074b338c2655981bca76af5e",
+            "verdict": "OK"
+          },
+          "ledger": {
+            "seq": 9,
+            "head": "43e02aa2afac275d117b37d63a0aa544eec872a7f64183f5a4e6e8e1bd599a9a"
+          },
+          "disclosed": [
+            "counterparty"
+          ]
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "public_key": "MCowBQYDK2VwAyEAoJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+          "value": "ywOvJ+GWipqrHOnd0r69YhWmY3JQW/5itxUYH+7vbFjjQbIl+61WJlZrvJs4PwDvB4gzhMCatIVbFzcg9lfXDQ=="
+        }
+      },
+      "options": {
+        "key": "50:3D:8E:E4:6D:58:1C:64:99:66:56:9A:E0:95:E2:70:41:DE:83:32:2E:8E:04:80:E5:53:9E:00:D2:D5:D8:74",
+        "keys": "KEYS",
+        "ledger": "LEDGER"
+      },
+      "expect": {
+        "verdict": "valid",
+        "checks": {
+          "ledger": "pass"
+        }
+      },
+      "signing_bytes_sha256": "ef8256c195cd09777d224cbad7399a6fd8d11c1122cbfcda0291ff5e1e0d83d2"
+    }
+  ]
+}

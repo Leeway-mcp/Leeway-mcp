@@ -26,7 +26,7 @@ const ignored = (st, k) => st.ignored.some((x) => x.key === k);
 /* ---------- B-M1: related keys follow the environment as a group ---------- */
 console.log('— key groups');
 let r = merge({ LEEWAY_PROFILE: 'readonly' }, 'LEEWAY_TOOLS=send_transaction,x402_pay,execute_swap\n');
-check('env LEEWAY_PROFILE=readonly: a file LEEWAY_TOOLS cannot widen it', !r.env.LEEWAY_TOOLS && r.st.overridden.includes('LEEWAY_TOOLS') && resolveTools(r.env).tools.length === 24);
+check('env LEEWAY_PROFILE=readonly: a file LEEWAY_TOOLS cannot widen it', !r.env.LEEWAY_TOOLS && r.st.overridden.includes('LEEWAY_TOOLS') && resolveTools(r.env).tools.length === 26);
 r = merge({ LEEWAY_TOOLS: 'get_price' }, 'LEEWAY_PROFILE=full\n', true);
 check('group rule holds for a trusted file too (env LEEWAY_TOOLS, file LEEWAY_PROFILE)', !r.env.LEEWAY_PROFILE && r.st.overridden.includes('LEEWAY_PROFILE'));
 r = merge({ LEEWAY_LEDGER: '/home/u/.leeway-mcp/ledger.json' }, 'LEEWAY_LEDGER_LOG=/tmp/fresh.jsonl\nLEEWAY_GRANTS=/tmp/g.json\n', true);
@@ -221,7 +221,9 @@ console.log('— known settings');
 {
   const srcDir = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'src');
   // prefixes used to match a family of keys (doctor), and the typo the configfile.js comment uses as an example
-  const notKeys = new Set(['LEEWAY_PROXY_', 'LEEWAY_RADAR_', 'LEEWAY_SP_', 'LEEWAY_DAILY_LIMT_USD']);
+  // LEEWAY_MCP_URL and LEEWAY_FIREWALL_URL are read by the framework adapters (src/adapters) in the app's own process
+  // to find Leeway; the server never reads them, so they are not config keys
+  const notKeys = new Set(['LEEWAY_PROXY_', 'LEEWAY_RADAR_', 'LEEWAY_SP_', 'LEEWAY_DAILY_LIMT_USD', 'LEEWAY_MCP_URL', 'LEEWAY_FIREWALL_URL']);
   // every .js file under src/, subfolders included (src/signers/)
   const jsFiles = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? jsFiles(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
   const files = jsFiles(srcDir);

@@ -5,6 +5,14 @@ import { domainToASCII } from 'node:url';
 // An empty string counts as unset (MCP Bundle forms send "" for untouched fields).
 export const configErrors = [];
 
+/** LEEWAY_MCP_APPS (card.js): on | off, default off. Anything else is a configuration error (the server refuses to start) and reads as off. */
+export function mcpAppsSetting(env = process.env) {
+  const v = String(env.LEEWAY_MCP_APPS ?? '').trim().toLowerCase();
+  if (['on', 'true', '1', 'yes'].includes(v)) return { on: true, error: null };
+  if (['', 'off', 'false', '0', 'no'].includes(v)) return { on: false, error: null };
+  return { on: false, error: `LEEWAY_MCP_APPS="${env.LEEWAY_MCP_APPS}" is invalid: expected on or off` };
+}
+
 /**
  * @param {string} name   environment variable
  * @param {number} def    default when unset

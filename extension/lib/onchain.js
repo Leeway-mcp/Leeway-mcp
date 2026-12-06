@@ -63,6 +63,7 @@ const T_APPROVAL = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7
 const T_APPROVAL_ALL = '0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31';
 const T_PERMIT2_APPROVAL = '0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b'; // Permit2 Approval(owner, token, spender, amount, expiration)
 const T_PERMIT2_PERMIT = '0xc6a377bfc4eb120024a8ac08eef205be16b817020812c73223e81d1bdb9708ec'; // Permit2 Permit(owner, token, spender, amount, expiration, nonce)
+const T_PERMIT2_LOCKDOWN = '0x89b1add15eff56b3dfe299ad94e01f2b52fbcb80ae1a3baea6ae8c04cb2b98a4'; // Permit2 Lockdown(address indexed owner, address token, address spender)
 const UNLIMITED = 2n ** 255n;
 const ZERO_WORD = '0'.repeat(64);
 
@@ -1063,9 +1064,21 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const isFundingIn = (a, b, token) => Boolean(funding && b === from && a === lc(funding.from) && token === lc(funding.token));
   const ownerOf = (t) => (measured.has(topicAddr(t)) ? topicAddr(t) : null);
   const byOther = (o) => (o && o !== from ? { owner: o } : {});
+  // recipient screening (sanctions.js): every from and to of every traced transfer (ERC-20, ERC-721, ERC-1155, ERC-6909,
+  // native), whoever moved it: value an intermediary forwards in the same transaction reaches the policy's `screen` too.
+  // `revoked`: allowances the logs take to zero (ERC-20 Approval(0), Permit2 Approval/Permit with amount 0, Permit2
+  // Lockdown), so the executor can confirm a revoke-shaped call to a listed spender (allowances_revoked)
+  const parties = new Set(), revoked = [];
+  const party = (t) => { if (typeof t === 'string' && t.length === 66) parties.add(topicAddr(t)); };
   for (const l of logs) {
     const t0 = l.topics?.[0];
     const token = lc(l.address);
+    if (t0 === T_TRANSFER && (l.topics.length === 3 || l.topics.length === 4)) { party(l.topics[1]); party(l.topics[2]); }
+    else if ((t0 === T_1155_SINGLE || t0 === T_1155_BATCH) && l.topics.length === 4) { party(l.topics[2]); party(l.topics[3]); }
+    else if (t0 === T_6909_TRANSFER && l.topics.length === 4) { party(l.topics[1]); party(l.topics[2]); }
+    if (t0 === T_APPROVAL && l.topics.length === 3 && ownerOf(l.topics[1]) && BigInt(l.data === '0x' ? 0 : l.data) === 0n) revoked.push({ token, spender: topicAddr(l.topics[2]) });
+    else if ((t0 === T_PERMIT2_APPROVAL || t0 === T_PERMIT2_PERMIT) && l.topics.length === 4 && ownerOf(l.topics[1]) && BigInt('0x' + (String(l.data).slice(2, 66) || '0')) === 0n) revoked.push({ token: topicAddr(l.topics[2]), spender: topicAddr(l.topics[3]), via: 'permit2' });
+    else if (t0 === T_PERMIT2_LOCKDOWN && l.topics.length === 2 && ownerOf(l.topics[1]) && /^0x[0-9a-f]{128}$/i.test(String(l.data))) revoked.push({ token: '0x' + lc(l.data).slice(26, 66), spender: '0x' + lc(l.data).slice(90, 130), via: 'permit2' });
     if (t0 === T_TRANSFER && l.topics.length === 3) {
       const a = topicAddr(l.topics[1]), b = topicAddr(l.topics[2]), amt = firstWord(l.data);
       if (a !== b && measured.has(a)) { bump(logOut, `${a} ${token}`, amt); if (b !== from) recipients.add(b); }
@@ -1285,7 +1298,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // else, for a plain ERC-20 transfer / transferFrom of a curated or host-known token, the decoded recipient (tokenPayee),
   // else the called address
   const payee = !merchant && !pre.length && (curatedToken(chain, to) || hostTokens.some((t) => lc(t) === to)) ? tokenPayee(data) : null;
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], action: txAction({ action, chain, to, data, changes, symbol: c.symbol }) });
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], action: txAction({ action, chain, to, data, changes, symbol: c.symbol }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {
@@ -1328,6 +1341,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     chain, block, from, to, method: data === '0x' ? 'native transfer' : SELECTORS[selector] ?? `unknown (${selector})`,
     ...(steps && { steps }),
     asset_changes: changes, approvals: approvalsOut, ...(approving && { granted_allowances: grantedAllowances }), ...(nfts.length && { nfts_out: nfts }), ...(maxFee && { max_fee: maxFee }),
+    ...(revoked.length && { allowances_revoked: revoked }),
     value_out_usd: round(outUsd), value_in_usd: round(inUsd),
     gas: { used: Number(gasUsed), cost_usd: gasUsd },
     warnings, policy, reputation: reputationUnavailable ? 'unavailable' : 'checked', traced: method === 'eth_simulateV1' && !untracedValue && !unmeasuredBlocks,

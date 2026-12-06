@@ -450,7 +450,7 @@ export async function equityGuard({ ticker, token, valueUsd, chain, owner, rpc, 
   const after = Math.round((held + valueUsd) * 100) / 100;
   const unread = chain && !entry.chains[chain] ? `; holdings not read: ${entry.token} has no verified contract on ${chain}` : '';
   add('position_cap', after > maxPosition ? 'fail' : 'pass', `${t} position after trade $${after} (held $${Math.round(held * 100) / 100}) vs cap $${maxPosition}${unread}`);
-  add('leverage', 'pass', rh ? `${entry.token} is an unleveraged tokenized share (Robinhood; one token = uiMultiplier ${mult ?? '?'} shares); leveraged products are not on the registry` : `${entry.token} is a 1:1 tokenized share (${entry.issuer}); leveraged products are not on the registry`);
+  add('leverage', 'pass', rh ? `${entry.token} is an unleveraged tokenized share (Robinhood; ${mult ? `one token = uiMultiplier ${mult} shares` : 'uiMultiplier not read: no usable feed'}); leveraged products are not on the registry` : `${entry.token} is a 1:1 tokenized share (${entry.issuer}); leveraged products are not on the registry`);
 
   const decision = checks.some((c) => c.status === 'fail') ? 'deny' : checks.some((c) => c.status === 'warn') ? 'needs_approval' : 'allow';
   return { ticker: t, token: entry.token, issuer: entry.issuer, ...(rh && { chain: 'robinhood', contract: entry.chains.robinhood }), sector: SECTORS[t] ?? 'Unknown', value_usd: valueUsd, decision, checks, ...(holdings && { holdings }), ...(rh && { caveats: ROBINHOOD_CAVEATS }) };

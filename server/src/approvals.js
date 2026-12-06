@@ -20,14 +20,18 @@
 // verified again when the approval is used. useBy is fixed when the request is created (its expiry plus
 // LEEWAY_APPROVAL_USE_MIN), so every approver signs the same window. A decision link (Slack, Discord, email) is never a
 // vote: with any team setting present (LEEWAY_APPROVERS, LEEWAY_APPROVERS_FILE, LEEWAY_QUORUM) it can only deny.
+// A vote may arrive pre-signed (`vote`: an approver signed it on their own machine and sent it over HTTPS, teamhttp.js);
+// it is checked against the roster like a stored one. A vote on an expired or decided request, a repeated vote, a vote
+// from an unknown approver or with a bad signature is refused and written to the ledger (vote_refused). Roster changes
+// (team.js) are requests of kind `roster`: key-signed votes only, applied under this lock when their quorum is met.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { numEnv } from './config.js';
-import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed } from './policy.js';
-import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER } from './team.js';
+import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent } from './policy.js';
+import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement } from './team.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 /** Why a decision link cannot approve in team mode (decisions.js shows the same text). */
 export const LINK_TEAM_REFUSAL = 'team approvals are on: a decision link from Slack, Discord or email can only deny. Approve with your own key (`leeway-mcp approve <id> --as <approver>` in a terminal) or your own button in the Telegram group';
@@ -39,6 +43,8 @@ export const approvalsFile = file;
 // module gets 0, so no approval could be created or used. The use window no longer inherits the TTL.
 const TTL_MIN = numEnv('LEEWAY_APPROVAL_TTL_MIN', 15, { min: 0, max: 1440, minExclusive: true, failClosed: 0 });
 const USE_MIN = numEnv('LEEWAY_APPROVAL_USE_MIN', 15, { min: 0, max: 60, minExclusive: true, failClosed: 0 });
+// a roster change waits for approvers on several machines: a day by default (`team ... --ttl <min>`, at most 7 days)
+const ROSTER_TTL_MIN = 1440;
 
 const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { items: [] }; } };
 const write = (db) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(db, null, 2)); };
@@ -76,7 +82,7 @@ const quorumOf = (a) => {
   const t = teamTally(a);
   return { required: needCount(t.need), rules: t.need, approved_by: t.approvers, denied_by: t.denials, met: t.met, progress: progressText(t) };
 };
-const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
+const pub = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), ...(a.kind === 'roster' && a.roster && { roster: a.roster }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), kind: a.kind, summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null });
 // what the owner signs when approving: this request, these exact parameters, until this time
 const decisionPayload = (id, paramsHash, useBy) => ({ t: 'leeway-approval', v: 1, id, paramsHash, decision: 'approve', useBy });
 
@@ -103,15 +109,27 @@ function boundedDetails(d) {
   if (!d || typeof d !== 'object') return null;
   const assets = (xs) => (Array.isArray(xs) ? xs.slice(0, 8).map((x) => ({ amount: cutText(x?.amount, 40), symbol: cutText(x?.symbol, 48), value_usd: Number.isFinite(Number(x?.value_usd)) && x?.value_usd != null ? Number(x.value_usd) : null })) : []);
   const texts = (xs, k, n) => (Array.isArray(xs) ? xs.slice(0, k).map((x) => cutText(x, n)) : []);
-  const out = { out: assets(d.out), in: assets(d.in), approvals: texts(d.approvals, 10, 160), warnings: texts(d.warnings, 3, 160), ...(d.risk != null && { risk: cutText(d.risk, 250) }), ...(d.onchain != null && { onchain: cutText(d.onchain, 300) }) };
+  // the riskiest allowances first (unlimited, every NFT, to a wallet), so a cut never hides them; warnings arrive
+  // sorted by severity (execute.js simDetails). What is cut is counted: *_total is the full number (the lines say "+N more")
+  const risky = (s) => (/unlimited|all NFTs|operator|wallet/i.test(String(s)) ? 0 : 1);
+  const approvals = Array.isArray(d.approvals) ? [...d.approvals].sort((x, y) => risky(x) - risky(y)) : [];
+  const total = (xs, k) => (Array.isArray(xs) && xs.length > k ? xs.length : null);
+  const totals = Object.fromEntries([['out_total', total(d.out, 8)], ['in_total', total(d.in, 8)], ['approvals_total', total(d.approvals, 10)], ['warnings_total', total(d.warnings, 3)]].filter(([, v]) => v != null));
+  const out = { out: assets(d.out), in: assets(d.in), approvals: texts(approvals, 10, 160), warnings: texts(d.warnings, 3, 160), ...totals, ...(d.risk != null && { risk: cutText(d.risk, 250) }), ...(d.onchain != null && { onchain: cutText(d.onchain, 300) }) };
   return out.out.length || out.in.length || out.approvals.length || out.warnings.length || out.risk || out.onchain ? out : null;
 }
 
-export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false, details = null, agentLabel = null }) {
+export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false, details = null, agentLabel = null, ttlMin = null }) {
   const now = Date.now();
+  // roster changes (team.js proposeRosterChange): a team request of kind `roster` that needs every rule in force, by key;
+  // it keeps the change with it (checked against paramsHash when applied) and lives longer, so a distributed team can vote
+  const roster = kind === 'roster' ? { roster: params, authority: true } : null;
+  const ttl = roster ? Math.min(Math.max(Number(ttlMin) || ROSTER_TTL_MIN, 1), 7 * 1440) : TTL_MIN;
   // team mode: the quorum this request needs, from its kind, value, agent and whether it changes authority
-  const team = teamEnabled() ? { team: true, need: requirementFor({ kind, valueUsd, agentId: agentId || null, authority }), authority: Boolean(authority), votes: [], useBy: new Date(now + (TTL_MIN + USE_MIN) * 60_000).toISOString() } : null;
-  const a = { ...team, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MIN * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }) };
+  const need = teamEnabled() ? (roster ? mergeNeeds(rosterRequirement(), requirementFor({ kind, valueUsd: null, agentId: null, authority: true }).map((r) => ({ ...r, via: 'key' }))) : requirementFor({ kind, valueUsd, agentId: agentId || null, authority })) : null;
+  const team = teamEnabled() ? { team: true, need, authority: Boolean(authority || roster), votes: [], useBy: new Date(now + (ttl + USE_MIN) * 60_000).toISOString() } : null;
+  if (roster && !team) throw new Error('a roster change needs team approvals (a registry)');
+  const a = { ...team, ...roster, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttl * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }) };
   locked(() => {
     const db = read();
     const taken = new Set(db.items.map((x) => String(x?.id).toUpperCase()));
@@ -162,6 +180,8 @@ export function getApprovalRecord(id) {
   return a ? { ...refresh(a) } : null;
 }
 
+/** Pending roster changes (team.js), over the whole store: the cap on proposals (teamhttp.js). */
+export const pendingRosterChanges = () => read().items.filter((a) => a?.kind === 'roster' && refresh(a).status === 'pending').length;
 /** The 20 most recent approval requests (`agent`: only that agent's). */
 export function listApprovals({ agent } = {}) {
   return read().items.filter((a) => mineOnly(a, agent)).map(refresh).slice(-20).reverse().map((a) => pub(a, approvalUsedInLedger(a.id)));
@@ -174,7 +194,7 @@ export function listApprovals({ agent } = {}) {
  * `guard(record)` (decision links): re-checks, under the store lock, that the stored request is still the one the
  * link was issued for; a returned string refuses the decision with that message.
  */
-export function decide(id, decision, by = 'owner', { signer = null, tag = null, approver = null, guard = null } = {}) {
+export function decide(id, decision, by = 'owner', { signer = null, tag = null, approver = null, guard = null, vote = null } = {}) {
   return locked(() => {
     const db = read();
     const { a, error } = only(db.items, id);
@@ -184,11 +204,15 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     if (tag && tagOf(a, tag.op, tag.extra) !== tag.value) throw new Error(`this button does not match approval ${a.id} any more: nothing was decided`);
     if (guard) { const why = guard({ ...a }); if (why) throw new Error(why); }
     refresh(a);
-    if (a.status !== 'pending') throw new Error(`approval ${a.id} is already ${a.status}`);
+    if (a.status !== 'pending') {
+      // team mode: a vote on an expired or already decided request is refused and written to the ledger (vote_refused)
+      if (teamEnabled()) refused(a, by, approver, a.status === 'expired' ? 'request expired' : `request already ${a.status}`);
+      throw new Error(`approval ${a.id} is already ${a.status}`);
+    }
     // a decision link (Slack, Discord, email) carries no approver identity: with any team setting present it can only
     // deny, whatever signer or approver comes with it (team.js linkCanApprove). Checked here as well as on the page.
     if (by === LINK_DECIDER && decision === 'approve' && !linkCanApprove()) throw new Error(LINK_TEAM_REFUSAL);
-    if (teamEnabled()) return teamDecide(db, a, decision, by, { signer, approver });
+    if (teamEnabled()) return teamDecide(db, a, decision, by, { signer, approver, vote });
     // a pre-0.7.5 id carries no approval_decided history and is left out of the rewind check (policy.js
     // readDecidedApprovals): approving one now would make that exception cover a 0.7.5 decision
     if (decision === 'approve' && LEGACY_ID.test(a.id)) throw new Error(`approval ${a.id} was requested before 0.7.5 and can no longer be approved: deny it, and ask the agent to request it again (the new request gets a new id)`);
@@ -218,14 +242,25 @@ function teamNeed(a) {
   const rec = ledgerQuorumNeed(a.id);
   // the use-by time every approver signs is the one recorded at creation: editing it in the file voids the request
   if (!rec || rec.paramsHash !== a.paramsHash || rec.useBy !== (a.useBy ?? null)) return null;
-  return mergeNeeds(rec.need, requirementFor({ kind: a.kind, valueUsd: a.valueUsd, agentId: a.agentId ?? null, authority: a.authority }));
+  const today = requirementFor({ kind: a.kind, valueUsd: a.valueUsd, agentId: a.agentId ?? null, authority: a.authority });
+  // a roster change counts key-signed votes only, so today's rules are read as via:key for it
+  return mergeNeeds(rec.need, a.kind === 'roster' ? today.map((r) => ({ ...r, via: 'key' })) : today);
 }
 function teamTally(a) {
   const need = teamNeed(a) ?? [{ key: 'unrecorded', n: Infinity, role: null }];
-  return tally(teamRef(a), a.votes, need, { ledger: ledgerVotes('approval', a.id) });
+  // roster changes count key-signed votes only (a Telegram press never changes who may approve)
+  return tally(teamRef(a), a.votes, need, { ledger: ledgerVotes('approval', a.id), keyOnly: a.kind === 'roster' });
 }
-function teamDecide(db, a, decision, by, { signer, approver }) {
+// a refused vote goes to the ledger (best effort, rate-limited like every radar event): the team log shows who tried what
+const refused = (a, by, approver, reason) => recordEvent('vote_refused', { approval: a.id, by, ...(approver && { approver: String(approver) }), reason, agentId: a.agentId ?? null });
+/** What an approver signs for this request ({subject, id, hash, useBy}), for a vote made on another machine (teamhttp.js). */
+export function voteRef(id) {
+  const { a } = only(read().items, id);
+  return a ? { ...teamRef(a), kind: a.kind, status: refresh(a).status } : null;
+}
+function teamDecide(db, a, decision, by, { signer, approver, vote = null }) {
   const now = Date.now();
+  const refuse = (reason, message) => { refused(a, by, approver, reason); throw new Error(message); };
   const settle = (status) => {
     a.status = status;
     a.decidedBy = by;
@@ -240,30 +275,45 @@ function teamDecide(db, a, decision, by, { signer, approver }) {
     approver = null;
   }
   if (!approver) {
-    if (decision === 'approve') throw new Error('team approvals are on: approve as a registered approver (`leeway-mcp approve <id> --as <approver>` with that approver\'s passphrase, or your own button in the Telegram group)');
+    if (decision === 'approve') refuse('no approver identity', 'team approvals are on: approve as a registered approver (`leeway-mcp approve <id> --as <approver>` with that approver\'s passphrase, or your own button in the Telegram group)');
+    if (a.kind === 'roster') refuse('no approver identity', `roster change ${a.id} is decided by the approvers only: deny it with \`leeway-mcp deny ${a.id} --as <approver>\``);
     settle('denied');
     write(db);
     return pub(a);
   }
   if (!a.team || !teamNeed(a)) {
     if (decision !== 'approve') { settle('denied'); write(db); return pub(a); }
-    throw new Error(`approval ${a.id} has no quorum recorded in the ledger (it was requested before team approvals were set up, or edited): deny it and ask the agent to request it again`);
+    refuse('no quorum recorded', `approval ${a.id} has no quorum recorded in the ledger (it was requested before team approvals were set up, or edited): deny it and ask the agent to request it again`);
   }
   const ap = getApprover(approver);
-  if (!ap) throw new Error(`${approver} is not an active registered approver`);
+  if (!ap) refuse('not an active approver', `${approver} is not an active registered approver`);
+  const want = decision === 'approve' ? 'approve' : 'deny';
+  // a vote signed elsewhere (teamhttp.js): a key signature by this approver over exactly this request, decision and window
+  if (vote) {
+    if (vote.via !== 'key' || vote.approver !== ap.id || vote.decision !== want || !verifyVote(teamRef(a), vote)) refuse('bad signature', `the signed vote does not verify for approver ${ap.id} on approval ${a.id} (wrong key, decision, request or use-by window)`);
+    signer = ap.key; // for repeatVoteRefusal: a key-signed vote
+  }
   // each approver decides once; an approver whose Telegram approval does not count for a via:key rule may add the same
-  // approval signed with their key (team.js repeatVoteRefusal)
+  // approval signed with their key (team.js repeatVoteRefusal). A vote sent twice is a replay: refused and logged.
   const prior = [...(a.votes ?? []).filter((v) => v?.approver === ap.id), ...ledgerVotes('approval', a.id).filter((v) => v.approver === ap.id)];
-  const again = repeatVoteRefusal(prior, { decision: decision === 'approve' ? 'approve' : 'deny', signer, need: teamNeed(a) ?? [] });
-  if (again) throw new Error(`approver ${ap.id} has already decided on approval ${a.id}: ${again}`);
-  if (past(a.useBy)) throw new Error(`approval ${a.id} expired`);
-  const vote = castVote({ ...teamRef(a), decision: decision === 'approve' ? 'approve' : 'deny', approver: ap.id, signer, now });
+  const again = repeatVoteRefusal(prior, { decision: want, signer, need: teamNeed(a) ?? [] });
+  if (again) refuse(vote && prior.some((v) => v?.sig === vote.sig) ? 'replayed vote' : 'already voted', `approver ${ap.id} has already decided on approval ${a.id}: ${again}`);
+  if (past(a.useBy)) refuse('request expired', `approval ${a.id} expired`);
+  const cast = vote ? { approver: ap.id, decision: want, via: 'key', sig: vote.sig, at: new Date(now).toISOString() } : castVote({ ...teamRef(a), decision: want, approver: ap.id, signer, now });
   // the vote goes to the ledger first: one approval_vote entry per approver and decision
-  recordVote({ subject: 'approval', id: a.id, hash: a.paramsHash, vote, agentId: a.agentId ?? null }, now);
-  a.votes = [...(a.votes ?? []), vote];
+  recordVote({ subject: 'approval', id: a.id, hash: a.paramsHash, useBy: a.useBy ?? null, vote: cast, agentId: a.agentId ?? null }, now);
+  a.votes = [...(a.votes ?? []), cast];
   const t = teamTally(a);
   if (t.denied) settle('denied');
-  else if (t.met) settle('approved');
+  else if (t.met) {
+    if (a.kind === 'roster') {
+      // the change travels with the request; it must still hash to what the approvers signed, and the roster must still be
+      // the one it was proposed for. A stale change (the roster moved on) is settled as denied: propose it again
+      if (hashParams(a.roster) !== a.paramsHash) { settle('denied'); write(db); throw new Error(`roster change ${a.id} was edited after it was proposed (its change no longer matches its hash): denied`); }
+      try { a.applied = applyRosterChange(a.roster, { approval: a.id, by: `quorum:${t.approvers.join(',')}`, now }); } catch (e) { settle('denied'); write(db); throw new Error(`roster change ${a.id} could not be applied: ${e.message}`); }
+    }
+    settle('approved');
+  }
   write(db);
   return pub(a);
 }
@@ -274,6 +324,7 @@ const usedHere = new Set();
 // Why approval `a` (refreshed) may not be used for these params by this agent, or null.
 // `agentId`: the agent using it (multi-agent mode); an approval another agent requested is refused.
 function unusable(a, hash, agentId = null) {
+  if (a.kind === 'roster') return `approval ${a.id} is a roster change: it is applied when its quorum is met, never used by an agent`;
   if (a.used || usedHere.has(a.id)) return `approval ${a.id} was already used`;
   if (a.status === 'expired' && a.decidedAt) return `approval ${a.id} expired: it had to be used by ${a.useBy ?? a.expiresAt}. Ask the owner for a new approval`;
   if (a.status !== 'approved') return `approval ${a.id} is ${a.status}`;

@@ -15,6 +15,7 @@ import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
 import { createBundlerClient, createPaymasterClient, toCoinbaseSmartAccount } from 'viem/account-abstraction';
 import { CHAINS } from './data.js';
 import { configErrors } from './config.js';
+import { screenCalls } from './sanctions.js';
 import { signerConfig, usesLocalKey } from './signers/config.js';
 
 const env = process.env;
@@ -121,6 +122,7 @@ function bundlerFor(name, account) {
  */
 export async function sendCalls(name, calls) {
   assertCanExecute(name);
+  screenOrThrow(calls);
   if (accountMode === 'smart') {
     const account = await smartAccount(name);
     const bundler = bundlerFor(name, account);
@@ -182,6 +184,12 @@ const rpcRejected = (e) => {
   return false;
 };
 const tag = (e, broadcast) => Object.assign(e instanceof Error ? e : new Error(String(e)), { broadcast });
+// recipient screening (sanctions.js) for everything the local key sends, the on-chain limits path included: a listed
+// target or a listed address in the calldata is refused before anything is signed
+function screenOrThrow(calls) {
+  const why = screenCalls(calls);
+  if (why) throw tag(Object.assign(new Error(`refused before signing: ${why}`), { kind: 'sanctioned' }), 'not_sent');
+}
 
 /**
  * Signs and broadcasts one plain transaction from the EOA, then waits briefly for the receipt. A thrown error
@@ -190,6 +198,7 @@ const tag = (e, broadcast) => Object.assign(e instanceof Error ? e : new Error(S
  */
 export async function sendTransaction(name, { to, data = '0x', valueWei = 0n }) {
   const account = assertCanExecute(name);
+  screenOrThrow([{ to, data }]);
   const wallet = createWalletClient({ account, chain: viemChain(name), transport: http(CHAINS[name].rpc) });
   let serializedTransaction;
   try {

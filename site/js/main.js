@@ -108,7 +108,7 @@ fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${COINS.map((c) => c.id
   .catch(() => {});
 
 /* ---------- tools catalog ---------- */
-// Exactly the 34 tools registered in server/src/tools.js (v0.9.1; the default `full` profile, on-chain limits off). Nothing listed here is hypothetical.
+// Exactly the 36 tools registered in server/src/tools.js (v1.0.0; the default `full` profile, on-chain limits off). Nothing listed here is hypothetical.
 const TOOLS = {
   market: [
     ['get_price', 'USD price, 24h change, market cap and volume for one or more tokens.', 'read'],
@@ -133,7 +133,8 @@ const TOOLS = {
     ['simulate_tx', 'Dry-run any transaction on live state: assets in/out, approvals, reverts, gas, verdict.', 'read'],
     ['policy_check', 'Ask the policy engine: allow, needs approval or deny, with reasons.', 'read'],
     ['policy_explain', 'Dry-run an action through the limits and the policy file: the decision, the decision without the file, and the rule trace.', 'read'],
-    ['verified_statement', "Preview: the owner-signed Leeway Verified statement of this agent's spending policy, to show a merchant or auditor. Only the owner issues one.", 'read'],
+    ['verified_statement', "The owner-signed Leeway Verified statement of this agent's spending policy, to show a merchant or auditor. Only the owner issues one.", 'read'],
+    ['verified_attest', 'A signed Leeway Verified attestation that one ledger entry was guarded by a specific policy, built from the ledger alone.', 'read'],
   ],
   trade: [
     ['swap_quote', 'Best DEX route with price impact, gas share, token risk and policy checks built in.', 'read'],
@@ -146,6 +147,7 @@ const TOOLS = {
     ['spending_report', "Today's spend, remaining budget, per-counterparty totals and up to 30 days of history.", 'read'],
     ['list_sessions', 'Owner-started x402 budget sessions: budget used and left, payments, merchants, expiry. The agent cannot start one.', 'read'],
     ['verify_ledger', 'Recompute the hash-chained spend ledger and report the first edited entry.', 'read'],
+    ['ledger_export', 'CSV or JSON of the ledger for a range, only from a hash chain that verifies; an agent sees its own entries.', 'read'],
     ['my_budget', "What this agent may still spend: its own limits plus the shared treasury budget it counts against (multi-agent mode).", 'read'],
     ['spend_report', 'Spend radar analytics from the verified ledger, by day, merchant, chain, tool, asset or hour. Computes nothing from a broken ledger.', 'read'],
     ['radar_alerts', 'Spend radar alerts with their rule, threshold and ledger evidence, and any radar pause in force.', 'read'],

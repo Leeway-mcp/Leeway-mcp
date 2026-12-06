@@ -12,11 +12,11 @@
 // CLI with --as for each approver).
 import { decide, getApproval, setMeta, callbackTag, LEGACY_ID } from './approvals.js';
 import { createHash } from 'node:crypto';
-import { createGrant, createSession, normSessionMerchant, policy } from './policy.js';
-import { numEnv } from './config.js';
+import { createGrant, createSession, normSessionMerchant, policy, recordEvent } from './policy.js';
+import { numEnv, mcpAppsSetting } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 import { teamEnabled, approverByTelegram } from './team.js';
-import { agentLine, quorumLine, formats } from './content.js';
+import { agentLine, quorumLine, formats, defang } from './content.js';
 
 const token = process.env.LEEWAY_TELEGRAM_BOT_TOKEN;
 const chatId = process.env.LEEWAY_TELEGRAM_CHAT_ID;
@@ -24,6 +24,14 @@ export const telegramEnabled = Boolean(token && chatId);
 const api = (method, body) => fetch(`https://api.telegram.org/bot${token}/${method}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(35_000),
 }).then((r) => r.json());
+// The bot's public @username, read with getMe when polling starts, only with the MCP Apps card on (LEEWAY_MCP_APPS), and
+// tried once more a minute later if that fails. Only the card (card.js) uses it: its "Open Telegram" button links to
+// https://t.me/<username> (no token, nothing that decides). Null until known.
+const BOT_USERNAME_RE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
+let botUsername = null;
+export const telegramBotUsername = () => botUsername;
+/** True when the owner chat is a private chat with the bot (a positive chat id), not a group. */
+export const telegramChatIsPrivate = () => /^\d+$/.test(String(chatId ?? '').trim());
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
 export const GRANT_HOURS = 1;
@@ -75,9 +83,16 @@ export async function onchainReminder({ summary = olSummary, send = (text) => ap
 /** Message text: request, the agent that asked (multi-agent mode), value and counterparty, then the simulation summary, policy reasons and expiry. */
 // Telegram refuses messages above 4096 characters: every part that can carry text from a request (summaries name
 // typed-data types and app names, reasons, allowances, token symbols) is cut to a bounded length before it is escaped
-const cut = (v, n) => { const t = String(v ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-// escaped text of at most n characters (an entity is never split)
+// Request text is also defanged as Slack, Discord and email already do (content.js): bidi, zero-width and soft-hyphen
+// characters removed, URLs broken with a zero-width space so Telegram does not auto-link merchant or agent text
+// (an MPP realm, a URL query the agent wrote) and the only links in a card are the ones the server adds
+const UNSAFE_CHARS = /[\p{Cf}\p{Zl}\p{Zp}]|[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu; // format (bidi, zero-width, soft hyphen, BOM), line separators, controls except tab and newline
+const sanitize = (v) => defang(String(v ?? '').replace(UNSAFE_CHARS, ''));
+// (ids, the canonical counterparty host and values are server-made: cut and escaped only)
+const cut = (v, n) => { const t = sanitize(v); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+// escaped text of at most n characters (an entity is never split); rcut: the same for request-carried text, sanitised first
 const ecut = (v, n) => { const e = esc(v); if (e.length <= n) return e; return e.slice(0, n - 1).replace(/&[a-z#0-9]*$/i, '') + '…'; };
+const rcut = (v, n) => ecut(sanitize(v), n);
 const cutList = (xs, each, k = 10) => (xs ?? []).slice(0, k).map((x) => cut(x, each)).join('; ') + ((xs?.length ?? 0) > k ? `; +${xs.length - k} more` : '');
 export function approvalText(a) {
   const d = a.details || {};
@@ -86,14 +101,14 @@ export function approvalText(a) {
     `<b>Leeway · approval needed</b>  <code>${ecut(a.id, 32)}</code>`,
     // the agent that asked (multi-agent mode, or the single-agent LEEWAY_AGENT_ID label): the line every channel shows
     agentLine(a, formats.telegram),
-    ecut(a.summary, 400),
+    rcut(a.summary, 400),
     '',
     `Value: <b>$${ecut(a.value_usd ?? '?', 24)}</b>${a.counterparty ? `  ·  to <code>${ecut(a.counterparty, 100)}</code>` : ''}`,
     d.out?.length ? `Out: ${asset(d.out, 300)}` : null,
     d.in?.length ? `In: ${asset(d.in, 300)}` : null,
     d.approvals?.length ? `Allowances: ${ecut(cutList(d.approvals, 160), 500)}` : null,
-    d.onchain ? `On-chain: ${ecut(d.onchain, 300)}` : null,
-    d.risk ? `Risk: ${ecut(d.risk, 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings, 160, 3), 250)}` : ''}` : null,
+    d.onchain ? `On-chain: ${rcut(d.onchain, 300)}` : null,
+    d.risk ? `Risk: ${rcut(d.risk, 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings, 160, 3), 250)}` : ''}` : null,
     a.reasons?.length ? `Why: ${ecut(cutList(a.reasons, 300), 800)}` : null,
     // team mode: the same quorum line as Slack, Discord, email and the webhook (content.js)
     quorumLine(a, formats.telegram),
@@ -200,7 +215,10 @@ export function handleCallback(q) {
  */
 function handleTeamCallback(q, op, id, tag) {
   const ap = approverByTelegram(q.from?.id);
-  if (!ap) return 'Not authorised: you are not a registered approver';
+  // a press by someone who is not an approver is refused and written to the ledger (the team log shows it)
+  if (!ap) { recordEvent('vote_refused', { ...(/^[0-9A-F]{6,16}$/i.test(id) ? { approval: id } : { target: id }), by: `telegram:${q.from?.id ?? '?'}`, reason: 'not a registered approver' }); return 'Not authorised: you are not a registered approver'; }
+  // roster changes (team.js) are decided with key-signed votes only
+  if (op === 'ap' && getApproval(id)?.kind === 'roster') return `Roster changes need key-signed votes: run leeway-mcp approve ${id} --as ${ap.id} on your machine (or deny here)`;
   const by = `telegram:${ap.id}`;
   const signer = { telegram: String(q.from.id) };
   try {
@@ -238,6 +256,7 @@ export function intentText(i) {
     s.buy_assets ? `Buy: ${assetLine(s.buy_assets)}` : null,
     s.max_slippage_bps != null ? `Max slippage: ${s.max_slippage_bps} bps` : null,
     s.schemes ? `x402 schemes: ${s.schemes.map((x) => `<code>${esc(x)}</code>`).join(', ')}${s.schemes.includes('upto') ? ' (upto is charged at its maximum)' : ''}` : null,
+    s.protocols ? `Protocols: ${s.protocols.map((x) => `<code>${esc(x)}</code>`).join(', ')}` : s.action === 'x402' ? 'Protocols: x402 and MPP charges to these merchants' : null,
     s.counterparties ? `${s.action === 'x402' ? 'Merchants' : 'Recipients'}: ${s.counterparties.map((c) => `<code>${short(c)}</code>`).join(', ')}` : null,
     s.contract ? `Contract: <code>${esc(s.contract)}</code> · methods ${s.methods.map((m) => `<code>${esc(m)}</code>`).join(', ')}` : null,
     s.allowances ? `Allowances it may grant (exact): ${s.allowances.map((x) => `<code>${esc(x.amount_atomic)}</code> of <code>${esc(x.token)}</code> to <code>${esc(x.spender)}</code>`).join('; ')}` : (s.action === 'contract-call' ? 'Allowances it may grant: none' : null),
@@ -275,6 +294,11 @@ let polling = false;
 export function startTelegramPolling() {
   if (!telegramEnabled || polling) return;
   polling = true;
+  if (mcpAppsSetting().on) {
+    const getMe = (retry) => api('getMe', {}).then((r) => { const u = r?.ok ? r.result?.username : null; if (BOT_USERNAME_RE.test(String(u ?? ''))) botUsername = String(u); else throw new Error('no username'); })
+      .catch(() => { if (retry) setTimeout(() => getMe(false), 60_000).unref?.(); });
+    getMe(true);
+  }
   let offset = 0;
   const tick = async () => {
     try {

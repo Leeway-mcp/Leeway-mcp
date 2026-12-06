@@ -33,13 +33,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent, recordVote, ledgerVotes } from './policy.js';
-import { teamEnabled, requirementFor, tally, castVote, getApprover, progressText, needCount, repeatVoteRefusal } from './team.js';
+import { policy, intentsFile, recordMandateCreated, recordMandateEnded, mandateUsage, mandateLedgerOk, claimMandate, normSessionMerchant, checkGrantAgent, recordVote, ledgerVotes, recordEvent } from './policy.js';
+import { teamEnabled, requirementFor, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal } from './team.js';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { readNumEnv } from './config.js';
 import { CHAINS, X402_USDC as X402_PINS } from './data.js';
 import { TOKENS } from './onchain.js';
 import { ACCOUNT_CALL } from './contracts.js';
+import { screenPayload } from './sanctions.js';
 
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 const HOUR_MS = 3600_000;
@@ -53,6 +54,8 @@ const X402_USDC = Object.fromEntries(Object.entries(X402_PINS).map(([c, p]) => [
 // x402 schemes a mandate may name: exact (one EIP-3009 authorization for the price) and upto (Permit2, charged at the
 // maximum). A mandate covers only the schemes it names; without any, exact only.
 export const X402_SCHEMES = ['exact', 'upto'];
+// wire protocols an x402 mandate may name (MPP preview, docs/MPP.md): without any, it covers both
+export const X402_PROTOCOLS = ['x402', 'mpp'];
 const MAX_PENDING = 10, MAX_LIST = 20, MAX_TX = 1000, MAX_UNLIMITED = 2n ** 255n;
 // a pending request expires like an approval request (LEEWAY_APPROVAL_TTL_MIN, validated in approvals.js)
 const ttlMin = () => readNumEnv('LEEWAY_APPROVAL_TTL_MIN', 15, { min: 0, max: 1440, minExclusive: true, failClosed: 0 }).value;
@@ -139,7 +142,7 @@ export function canonScope(input = {}) {
   const must = (cond, msg) => { if (!cond) throw new Error(msg); };
   const forbid = (names) => { for (const n of names) must(none(input[n]), `${n} does not apply to ${action} mandates`); };
   const list = (v, name, max) => { must(Array.isArray(v) && v.length >= 1 && v.length <= max, `${name} must list 1 to ${max} entries`); return v; };
-  if (action !== 'x402') forbid(['schemes']);
+  if (action !== 'x402') forbid(['schemes', 'protocols']);
   if (action === 'swap') {
     forbid(['counterparties', 'contract', 'methods', 'allowances']);
     scope.assets = set(list(input.assets, 'assets (the tokens that may be sold)', 10).map((a) => asset(chain, a)));
@@ -158,6 +161,13 @@ export function canonScope(input = {}) {
     const schemes = none(input.schemes) ? ['exact'] : list(input.schemes, 'schemes', 2).map((x) => String(x).trim().toLowerCase());
     for (const x of schemes) must(X402_SCHEMES.includes(x), `x402 schemes must be exact or upto ("${x}")`);
     scope.schemes = set(schemes);
+    // protocols (MPP preview): the wire protocols the mandate covers. Absent: both (an x402 mandate for a host covers an MPP
+    // charge to the same host, bounded identically); named: only those. Not stored when absent, so older mandates keep their hash
+    if (!none(input.protocols)) {
+      const protocols = list(input.protocols, 'protocols', 2).map((x) => String(x).trim().toLowerCase());
+      for (const x of protocols) must(X402_PROTOCOLS.includes(x), `x402 protocols must be x402 or mpp ("${x}")`);
+      scope.protocols = set(protocols);
+    }
     scope.counterparties = set(list(input.counterparties, 'counterparties (merchant hosts)', 20).map((x) => {
       must(!String(x).trim().startsWith('*'), `x402 mandates name exact merchant hosts, not wildcards ("${x}")`);
       const h = normSessionMerchant(x);
@@ -225,6 +235,7 @@ const pubScope = (s) => ({
   ...(s.allowances && { allowances: s.allowances.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })) }),
   ...(s.maxSlippageBps != null && { max_slippage_bps: s.maxSlippageBps }),
   ...(s.schemes && { schemes: s.schemes }),
+  ...(s.protocols && { protocols: s.protocols }),
   max_total_usd: s.maxTotalUsd, max_per_tx_usd: s.maxPerTxUsd, hours: s.hours, max_transactions: s.maxTx, purpose: s.purpose,
   ...(s.agent && { agent: s.agent }),
 });
@@ -251,6 +262,9 @@ function view(i, now = Date.now(), u = null) {
 /** propose_intent: stores a pending request for the owner. Never approves anything. */
 export function proposeIntent(input, now = Date.now()) {
   const scope = canonScope(input);
+  // recipient screening: a mandate naming a listed address could never cover a spend to it (the policy denies it)
+  const listed = screenPayload(scope);
+  if (listed) throw new Error(`no intent: ${listed}`);
   const scopeHash = scopeHashOf(scope);
   return locked(() => {
     const all = read();
@@ -285,16 +299,18 @@ export function intentCallbackTag(id) { const i = only(read(), id); return i ? t
  * terminal, or 'telegram' for a press in the owner chat); a Telegram press must carry the tag of the scope its message
  * showed (`tag`). The validity window starts now. The approval is written to the ledger first (mandate_created).
  */
-export function decideIntent(id, decision, by = 'owner', { signer = null, tag = null, approver = null, now = Date.now() } = {}) {
+export function decideIntent(id, decision, by = 'owner', { signer = null, tag = null, approver = null, vote = null, now = Date.now() } = {}) {
   return locked(() => {
     const all = read();
     const i = only(all, id);
     if (!i) throw new Error(`no intent with id ${id}`);
+    // team mode: a refused vote (expired or decided mandate, replay, unknown approver, bad signature) is written to the ledger
+    const refuse = (reason, message) => { if (teamEnabled()) recordEvent('vote_refused', { target: i.id, subject: 'mandate', by, ...(approver && { approver: String(approver) }), reason, agentId: i.scope?.agent ?? null }, now); throw new Error(message); };
     let hash = null;
     try { hash = scopeHashOf(i.scope); } catch { /* below */ }
     if (tag != null && (!hash || tagOf(i.id, hash) !== String(tag))) throw new Error(`this button does not match intent ${i.id} any more: nothing was decided`);
-    if (i.status !== 'pending') throw new Error(`intent ${i.id} is already ${i.status}`);
-    if (past(i.expiresAt, now)) throw new Error(`intent ${i.id} expired at ${i.expiresAt}: the agent must propose it again`);
+    if (i.status !== 'pending') refuse(`mandate already ${i.status}`, `intent ${i.id} is already ${i.status}`);
+    if (past(i.expiresAt, now)) refuse('mandate expired', `intent ${i.id} expired at ${i.expiresAt}: the agent must propose it again`);
     if (!hash || hash !== i.scopeHash) throw new Error(`intent ${i.id} was changed after it was proposed (its scope no longer matches its hash): nothing was decided; check ${intentsFile}`);
     if (decision !== 'approve' && decision !== 'deny') throw new Error('decision must be approve or deny');
     // team mode: one approver's signed vote; the mandate is approved when its quorum is met, denied on a veto
@@ -303,14 +319,19 @@ export function decideIntent(id, decision, by = 'owner', { signer = null, tag = 
       if (!approver && decision === 'approve') throw new Error('team approvals are on: approve the mandate as a registered approver (`leeway-mcp intent approve <id> --as <approver>`, or your own button in the Telegram group)');
       if (approver) {
         const ap = getApprover(approver);
-        if (!ap) throw new Error(`${approver} is not an active registered approver`);
+        if (!ap) refuse('not an active approver', `${approver} is not an active registered approver`);
+        // a vote signed on the approver's own machine (teamhttp.js): checked against the roster like a stored one
+        if (vote) {
+          if (vote.via !== 'key' || vote.approver !== ap.id || vote.decision !== decision || !verifyVote(mandateRef(i), vote)) refuse('bad signature', `the signed vote does not verify for approver ${ap.id} on intent ${i.id}`);
+          signer = ap.key;
+        }
         const prior = [...(i.votes ?? []).filter((v) => v?.approver === ap.id), ...ledgerVotes('mandate', i.id).filter((v) => v.approver === ap.id)];
         const again = repeatVoteRefusal(prior, { decision, signer, need: mandateTally(i).need });
-        if (again) throw new Error(`approver ${ap.id} has already decided on intent ${i.id}: ${again}`);
+        if (again) refuse(vote && prior.some((v) => v?.sig === vote.sig) ? 'replayed vote' : 'already voted', `approver ${ap.id} has already decided on intent ${i.id}: ${again}`);
         if (decision === 'approve' && !mandateLedgerOk()) throw new Error('the ledger fails verification or went backwards: no mandate can be approved until the owner checks it');
-        const vote = castVote({ ...mandateRef(i), decision, approver: ap.id, signer, now });
-        recordVote({ subject: 'mandate', id: i.id, hash: i.scopeHash, vote, agentId: i.scope.agent ?? null }, now);
-        i.votes = [...(i.votes ?? []), vote];
+        const cast = vote ? { approver: ap.id, decision, via: 'key', sig: vote.sig, at: new Date(now).toISOString() } : castVote({ ...mandateRef(i), decision, approver: ap.id, signer, now });
+        recordVote({ subject: 'mandate', id: i.id, hash: i.scopeHash, useBy: i.expiresAt ?? null, vote: cast, agentId: i.scope.agent ?? null }, now);
+        i.votes = [...(i.votes ?? []), cast];
         const t = mandateTally(i);
         teamVotes = t;
         if (!t.met && !t.denied) { write(all); return view(i, now); }
@@ -319,7 +340,7 @@ export function decideIntent(id, decision, by = 'owner', { signer = null, tag = 
     }
     if (decision === 'approve') {
       // the scope must still pass today's rules (limits may have been tightened since the proposal)
-      const again = canonScope({ action: i.scope.action, chain: i.scope.chain, assets: i.scope.assets, buy_assets: i.scope.buyAssets, counterparties: i.scope.counterparties, contract: i.scope.contract, methods: i.scope.methods, allowances: i.scope.allowances?.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })), max_slippage_bps: i.scope.maxSlippageBps, max_total_usd: i.scope.maxTotalUsd, max_per_tx_usd: i.scope.maxPerTxUsd, hours: i.scope.hours, max_transactions: i.scope.maxTx, purpose: i.scope.purpose, agent: i.scope.agent ?? null, ...(i.scope.schemes && { schemes: i.scope.schemes }) });
+      const again = canonScope({ action: i.scope.action, chain: i.scope.chain, assets: i.scope.assets, buy_assets: i.scope.buyAssets, counterparties: i.scope.counterparties, contract: i.scope.contract, methods: i.scope.methods, allowances: i.scope.allowances?.map((x) => ({ token: x.token, spender: x.spender, amount_atomic: x.amount })), max_slippage_bps: i.scope.maxSlippageBps, max_total_usd: i.scope.maxTotalUsd, max_per_tx_usd: i.scope.maxPerTxUsd, hours: i.scope.hours, max_transactions: i.scope.maxTx, purpose: i.scope.purpose, agent: i.scope.agent ?? null, ...(i.scope.schemes && { schemes: i.scope.schemes }), ...(i.scope.protocols && { protocols: i.scope.protocols }) });
       if (scopeHashOf(again) !== hash) throw new Error(`intent ${i.id} is not in canonical form: nothing was decided`);
       if (!mandateLedgerOk()) throw new Error('the ledger fails verification or went backwards: no mandate can be approved until the owner checks it');
       const validFrom = new Date(now).toISOString(), validUntil = new Date(now + i.scope.hours * HOUR_MS).toISOString();
@@ -381,6 +402,9 @@ export function scopeMismatch(s, fact) {
     if (lc(fact.asset) !== s.assets[0]) return 'the payment asset is not USDC';
     const schemes = s.schemes ?? ['exact'];
     if (!schemes.includes(String(fact.scheme ?? 'exact'))) return `scheme ${fact.scheme} is not one the mandate names (${schemes.join(', ')})`;
+    // an MPP charge is an EIP-3009 authorization for the exact price (the shape of x402 exact); covered unless the mandate names protocols
+    const protocol = String(fact.protocol ?? 'x402');
+    if (s.protocols && !s.protocols.includes(protocol)) return `protocol ${protocol} is not one the mandate names (${s.protocols.join(', ')})`;
     return null;
   }
   if (fact.action !== 'tx') return `this is not a transaction (${fact.action})`;
@@ -475,4 +499,10 @@ export function txFact({ chain, to, data, sim, strict }) {
     ...(strict && String(strict).startsWith(ACCOUNT_CALL) && { strictOther: strict }),
     allowances,
   };
+}
+
+/** What an approver signs for this mandate ({subject, id, hash, useBy}), for a vote made on another machine (teamhttp.js). */
+export function intentVoteRef(id) {
+  const i = only(read(), id);
+  return i ? { ...mandateRef(i), status: i.status } : null;
 }

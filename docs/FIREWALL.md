@@ -1,6 +1,6 @@
 # Leeway Firewall
 
-**The independent guardrail layer over any wallet.** Leeway Firewall is a local JSON-RPC proxy. You point a wallet's or an agent framework's RPC URL at it, and every request that moves value or signs runs through Leeway's policy engine before it reaches the real node. viem and ethers agents, Coinbase AgentKit wallets that broadcast through an RPC URL, a MetaMask custom network and server wallets with an RPC endpoint all work the same way. None of them has to be Leeway's own wallet.
+**A guardrail layer that sits in front of any wallet, separate from it.** Leeway Firewall is a local JSON-RPC proxy. You point a wallet's or an agent framework's RPC URL at it, and every request that moves value or signs runs through Leeway's policy engine before it reaches the real node. viem and ethers agents, Coinbase AgentKit wallets that broadcast through an RPC URL, a MetaMask custom network and server wallets with an RPC endpoint all work the same way. None of them has to be Leeway's own wallet.
 
 ```bash
 npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com
@@ -111,6 +111,7 @@ An error the upstream returns (a revert, insufficient funds, a nonce problem) is
 - **Browsers.** Requests that carry an `Origin` header are refused unless that origin is listed in `LEEWAY_PROXY_ALLOWED_ORIGINS`. `Content-Type` must be `application/json`, so a web page cannot send a "simple" cross-site POST. On a loopback bind the `Host` header must name a loopback address, which blocks DNS rebinding. To use the proxy as a MetaMask custom network, list the extension's origin, for example `LEEWAY_PROXY_ALLOWED_ORIGINS=chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn`.
 - **No loops.** At start, an upstream that resolves to this machine on the proxy's own port is refused. Every forwarded request carries a random per-process hop marker. If the upstream sends a request back to the proxy (through another hop), the proxy refuses to start.
 - **The upstream must match.** At start the proxy asks the upstream for `eth_chainId`. The answer must match `--chain` when one is given, and must be a chain Leeway supports. Otherwise the proxy refuses to start.
+- **It says what it is.** Every answer, JSON-RPC and `GET /health`, carries an `x-leeway-firewall: <version>` header. The adapters (`leeway-mcp/adapters/firewall`, [ADAPTERS.md](ADAPTERS.md)) refuse any answer without it, so a plain node at the configured URL is never mistaken for the firewall.
 - **No secrets in logs.** The log line, `doctor` and errors show the upstream as scheme and host only, because API keys live in the path, query or userinfo. Tokens are never printed, and `doctor` masks them.
 
 ## Multi-agent mode

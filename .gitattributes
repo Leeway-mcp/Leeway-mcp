@@ -8,3 +8,4 @@ Dockerfile text eol=lf
 *.service text eol=lf
 *.env.example text eol=lf
 deploy/systemd/leeway-owner text eol=lf
+docs/specs/vectors/*.json text eol=lf

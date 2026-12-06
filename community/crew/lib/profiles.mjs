@@ -119,7 +119,7 @@ export async function checkStatement(raw, { now = Date.now(), pinnedKey } = {}) 
   const result = await verifyStatement(bare, { ...nodeAdapters, now, ...(pinnedKey ? { pinnedKey } : {}) });
   const fail = (id) => result.checks.find((c) => c.id === id && c.status === 'fail');
   const cut = (s) => String(s).slice(0, 300);
-  if (fail('format')) return { ok: false, error: `Not a Leeway Verified v0 statement: ${cut(fail('format').detail)}` };
+  if (fail('format')) { const why = typeof bare?.payload?.subject?.agent_id === 'string' ? agentIdProblem(bare.payload) : null; return { ok: false, error: why ? `Refused: ${why}` : `Not a Leeway Verified v0 statement: ${cut(fail('format').detail)}` }; }
   if (fail('signature')) return { ok: false, error: 'Refused: the signature does not verify. A field was changed after signing, or another key signed it. Send the statement exactly as `leeway-mcp verified issue` wrote it.' };
   if (fail('issuer')) return { ok: false, error: pinnedKey ? `Refused: this statement is signed by another key than the one this profile was approved with (${cut(fail('issuer').detail)}). Delete the profile and submit a new one for a new key.` : `Refused: ${cut(fail('issuer').detail)}` };
   if (fail('time')) return { ok: false, error: /^expired at/.test(fail('time').detail) ? `Refused: this statement ${cut(fail('time').detail)}. Issue a fresh one (leeway-mcp verified issue) and send it again.` : `Refused: ${cut(fail('time').detail)}` };
@@ -134,15 +134,18 @@ export async function checkStatement(raw, { now = Date.now(), pinnedKey } = {}) 
 
 /** Invisible or direction-changing characters (bidi overrides and isolates, zero-width, BOM, soft hyphen) and controls. */
 export const INVISIBLE_RE = /[\u0000-\u001f\u007f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
-export const TEXT_LIMITS = Object.freeze({ agentId: 64, summaryLines: 20, summaryChars: 160, token: 16 });
+export const TEXT_LIMITS = Object.freeze({ agentId: 32, summaryLines: 20, summaryChars: 160, token: 16 });
+/** The agent id rule of Leeway Verified 1.0 (verified-core isAgentId), repeated here so the refusal names it in plain words. -> null or the reason */
+export const agentIdProblem = (p) => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(String(p?.subject?.agent_id ?? '')) ? null : `the agent id must be 1 to ${TEXT_LIMITS.agentId} characters: letters, digits, _ . - (no spaces).`;
 /**
  * Limits on the owner's own words a profile page shows (on top of verified-core's format check): the agent id at most
- * 64 characters of letters, digits, _ . - and spaces; a policy summary of at most 20 lines of 160 characters; a token
+ * 32 characters of letters, digits, _ . - (no spaces, as Leeway Verified 1.0 requires); a policy summary of at most 20 lines of 160 characters; a token
  * symbol of at most 16 characters of A-Z a-z 0-9 . $ -; and no invisible or direction-changing character anywhere.
  * -> null or the reason
  */
 export function textProblem(p) {
-  if (!/^[\w.\- ]{1,64}$/.test(String(p?.subject?.agent_id ?? ''))) return `the agent id must be 1 to ${TEXT_LIMITS.agentId} characters: letters, digits, _ . - and spaces.`;
+  const agentId = agentIdProblem(p);
+  if (agentId) return agentId;
   const sum = p.policy_file?.summary;
   if (sum != null && (!Array.isArray(sum) || sum.length > TEXT_LIMITS.summaryLines || sum.some((l) => typeof l !== 'string' || l.length > TEXT_LIMITS.summaryChars))) return `the policy summary must be at most ${TEXT_LIMITS.summaryLines} lines of ${TEXT_LIMITS.summaryChars} characters.`;
   if (p.onchain && !/^[A-Za-z0-9.$-]{1,16}$/.test(String(p.onchain.token ?? ''))) return `the token symbol must be 1 to ${TEXT_LIMITS.token} characters: A-Z a-z 0-9 . $ -.`;

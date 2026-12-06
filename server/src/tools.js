@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, verifyLedger, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget } from './policy.js';
+import { evaluate, report, verifyLedger, verifyLedgerFull, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget } from './policy.js';
 import { ACTIONS, methodSelector } from './policyfile.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
@@ -18,7 +18,11 @@ import { equityQuote, parityCheck, marketStatus, TICKER_RE, equityGuard } from '
 import { activeTools, onchainLimitsOn } from './profiles.js';
 import { spendReport, radarAlerts, snapshotFor } from './radar.js';
 import { getAgent } from './agents.js';
-import { currentStatement } from './verified.js';
+import { currentStatement, attestForTool } from './verified.js';
+import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, registerCardResource } from './card.js';
+import { x402IndexFacts } from './x402index.js';
+import { ledgerExportTool } from './ledgerexport.js';
+import { mppOn } from './mpp.js';
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -53,7 +57,7 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  *   `agent` (agents.js): the agent this server answers for; every tool then works for that agent only.
  */
 export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools } = {}) {
-  const server = new McpServer({ name: 'leeway-mcp', version: '0.9.1' });
+  const server = new McpServer({ name: 'leeway-mcp', version: '1.0.0' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
   const ctx = contextFor(agent);
@@ -62,7 +66,13 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   // that the agent is still active, so disabling it or rotating its token stops a long-lived stdio session too
   const mine = bind ? { agent: bind } : {};
   const alive = (cb) => (bind ? async (...args) => (getAgent(bind) ? cb(...args) : fail(`agent ${bind} is no longer active (disabled, token rotated, or the registry or ledger needs the owner's attention)`)) : cb);
-  server.registerTool = (name, config, cb) => (visible.has(name) ? register(name, config, alive(cb)) : undefined);
+  // MCP Apps approval card (preview, card.js): only with LEEWAY_MCP_APPS=on. Card tools link ui://leeway/approval-card
+  // and add the card data to their result `_meta` (the `content` text is unchanged); every tool that is not read-only
+  // is model-only (`_meta.ui.visibility` ["model"]), so no app view can call it. No tool is added.
+  const apps = mcpAppsSetting().on;
+  const card = (name, cb) => (apps && CARD_TOOLS.includes(name) ? async (...args) => withCard(name, await cb(...args), { mine, visible }) : cb);
+  server.registerTool = (name, config, cb) => (visible.has(name) ? register(name, apps ? { ...config, _meta: uiToolMeta(name, config) } : config, alive(card(name, cb))) : undefined);
+  if (apps) registerCardResource(server);
   /* ---------------- market ---------------- */
   server.registerTool('get_price', {
     title: 'Get token prices',
@@ -226,13 +236,15 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
       parties: z.array(Address).max(16).optional().describe('Other addresses that receive value (pay-to, token recipients, spenders)'),
     },
     annotations: { readOnlyHint: true },
-  }, safe(({ action, value_usd, chain, counterparty, url, asset, contract, method, slippage_bps, parties = [] }) => {
+  }, safe(async ({ action, value_usd, chain, counterparty, url, asset, contract, method, slippage_bps, parties = [] }) => {
     let sel;
     if (method != null) { sel = methodSelector(method); if (!sel) throw new Error(`method "${method}" is not a 4-byte selector or a function signature`); }
     let who = counterparty ?? (action === 'swap' ? 'kyberswap' : '');
     if (url) { if (action !== 'x402') throw new Error('url is for action x402 only'); who = normCounterparty(new URL(url).host); }
     const addr = /^0x[0-9a-fA-F]{40}$/.test(String(who));
-    const act = { type: action, chain, assets: typeof asset === 'string' ? [asset] : asset, contract, method: sel, slippageBps: slippage_bps };
+    // x402 Endpoint Facts (LEEWAY_X402_INDEX): the facts for this URL (and the first party as the pay-to, on chain base)
+    const ix = action === 'x402' && url ? await x402IndexFacts({ url, payTo: parties[0] ?? null, network: chain === 'base' ? 'base' : chain ?? null }) : null;
+    const act = { type: action, chain, assets: typeof asset === 'string' ? [asset] : asset, contract, method: sel, slippageBps: slippage_bps, ...(ix && { x402Index: ix.policy }), ...(action === 'x402' && { protocol: 'x402' }) };
     const args = { valueUsd: value_usd, ...(addr ? { recipient: who } : { merchant: who }), parties, action: act, ...(action === 'x402' && { x402: true }), trace: true };
     const full = ctx.evaluate(args);
     const env = ctx.evaluate({ ...args, policyDoc: null });
@@ -245,13 +257,19 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
         ? { file: pf.file, version: pf.doc.version, ...(pf.doc.description && { description: pf.doc.description }), sha256: pf.doc.sha256, rules: pf.doc.rules.length, matched: info?.matched ?? [], tightened: env.decision !== full.decision }
         : { file: null, note: 'no policy file (LEEWAY_POLICY_FILE is unset): only the environment limits apply' },
       rule_trace: info?.trace ?? [],
+      ...(ix && { x402_index: ix.display }),
       note: 'Dry run: reputation is not checked and nothing is simulated, signed or recorded; for x402, budget sessions are not considered (x402_quote shows whether one covers a price). Execution runs the same policy on the simulated action.',
     };
   }));
 
+  // LEEWAY_MPP=preview: the same two tools also read MPP challenges (WWW-Authenticate: Payment) and x402_pay takes a
+  // `protocol` argument. With the flag off (the default) the tool list is byte-identical to 0.9.1: no MPP word, no argument.
+  const mpp = mppOn();
   server.registerTool('x402_quote', {
     title: 'Quote an x402 paywalled resource',
-    description: 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.',
+    description: mpp
+      ? 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header, or MPP WWW-Authenticate: Payment challenges), returns each payment option with its protocol (x402: scheme, price, asset, network, pay-to; mpp: method, intent, challenge id, price, asset, network, recipient), whether x402_pay can settle it and why not, plus the policy decision for the option x402_pay would settle (x402 first, then MPP). With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Endpoint Facts index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.'
+      : 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Endpoint Facts index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.',
     inputSchema: { url: z.string().url() },
     annotations: READ,
   }, safe(({ url }) => quoteX402(ctx, { url })));
@@ -307,19 +325,43 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
 
   server.registerTool('verify_ledger', {
     title: 'Verify the spend ledger',
-    description: 'Recomputes the hash chain of the append-only spend ledger. ok is false if any entry was edited, removed, reordered or inserted, with firstBadSeq pointing at the first broken entry. head is the hash of the last valid entry.',
+    description: 'Recomputes the hash chain of the append-only spend ledger and checks it against the head marker (ledger.head.json). ok is false if any entry was edited, removed, reordered or inserted (firstBadSeq points at the first broken entry), or if the ledger went backwards: it is shorter than, or different at, the entry the head marker recorded (rewind says what was seen). head is the hash of the last valid entry.',
     inputSchema: {},
     annotations: { readOnlyHint: true },
-  }, safe(() => verifyLedger()));
+  }, safe(() => verifyLedgerFull()));
 
-  // Leeway Verified (preview, verified.js): the owner-signed policy statement this agent can show a merchant, partner
-  // or auditor. Read-only and offline: only the owner issues a statement (CLI, owner key, terminal).
+  // ledger export (ledgerexport.js): the verified ledger as CSV or JSON rows for accounting and audit, size-capped and
+  // paged. Read-only. In multi-agent mode an agent exports only its own entries.
+  server.registerTool('ledger_export', {
+    title: 'Export the spend ledger (CSV or JSON)',
+    description: 'Exports ledger entries for a time range as CSV or JSON, for accounting and audit, from a VERIFIED hash chain only (a ledger that fails verification, or that went backwards against its head marker, is refused with ok: false). At most 6 calls per minute per agent. Columns: time (UTC), seq, kind, agent, chain, action, counterparty, asset, amount, USD value, tx hash, approved by (policy, grant, session, mandate, owner approval id, team votes), policy rules matched, entry hash. The export carries a header (ledger head entry and hash, range, filter), per-day / counterparty / agent totals of the spends, and a footer saying how to re-verify. At most max_rows rows and about 200 KB: when truncated, call again with from_seq = next_from_seq. Contains counterparties and amounts. Read-only; the owner exports PDF with the CLI (leeway-mcp ledger export --format pdf).',
+    inputSchema: {
+      format: z.enum(['csv', 'json']).default('csv'),
+      since: z.string().max(40).optional().describe('Start of the range: 7d, 24h, YYYY-MM-DD (UTC day start) or an ISO timestamp (UTC when it has no offset). Default: the start of the ledger'),
+      until: z.string().max(40).optional().describe('End of the range: YYYY-MM-DD (inclusive, UTC) or an ISO timestamp (UTC when it has no offset). Default: now'),
+      spends_only: z.boolean().default(false).describe('Only spend entries (no approvals, denials or bookkeeping entries)'),
+      from_seq: z.number().int().min(1).optional().describe('Continue a truncated export: the next_from_seq of the previous call'),
+      max_rows: z.number().int().min(1).max(500).default(500),
+    },
+    annotations: { readOnlyHint: true },
+  }, safe(({ format, since, until, spends_only, from_seq, max_rows }) => ledgerExportTool({ format, since, until, spendsOnly: spends_only, fromSeq: from_seq, maxRows: max_rows, agent: bind ?? null })));
+
+  // Leeway Verified (verified.js): the owner-signed policy statement this agent can show a merchant, partner or
+  // auditor. Read-only and offline: only the owner issues a statement (CLI, owner key, terminal).
   server.registerTool('verified_statement', {
-    title: 'Leeway Verified statement (preview)',
-    description: 'Returns the current Leeway Verified statement for this agent: a JSON document the owner signed with the owner key (Ed25519) stating the spending policy (per-transaction, daily and hard caps, velocity, when a human must approve, the policy-file sha256, the ledger head at issue time, and the on-chain Coinbase Spend Permission if the owner disclosed it), with its expiry. Also returns a local check (signature, owner key, expiry) and how far the ledger moved since. Hand "statement" to a merchant, partner or auditor as is: they verify it with `npx leeway-mcp verified verify` or https://leeway.icu/verify.html. It proves what the owner configured and signed; it does not prove the agent has no other wallet or how it will behave. Read-only: only the owner can issue a statement.',
+    title: 'Leeway Verified statement',
+    description: 'Returns the current Leeway Verified statement for this agent: a JSON document the owner signed with the owner key (Ed25519) stating the spending policy (per-transaction, daily and hard caps, velocity, when a human must approve, the policy-file sha256, the ledger head at issue time, and the on-chain Coinbase Spend Permission if the owner disclosed it), with its expiry. Also returns a local check (signature, owner key, expiry) and how far the ledger moved since. Hand "statement" to a merchant, partner or auditor as is: they verify it with `npx leeway-mcp verified verify` or https://leeway.icu/verify.html. It proves what the owner configured and signed; it does not prove the agent has no other wallet or how it will behave. Not a certification. Read-only: only the owner can issue a statement.',
     inputSchema: {},
     annotations: { readOnlyHint: true },
   }, safe(() => currentStatement({ agent: bind })));
+  // A per-payment attestation: built from the ledger alone (never from request data), signed with the server's issuer
+  // key, nothing written. In multi-agent mode an agent can attest only its own entries.
+  server.registerTool('verified_attest', {
+    title: 'Leeway Verified attestation for one payment',
+    description: 'Returns a signed Leeway Verified attestation that one ledger entry (a spend, by its entry number) was guarded by a specific policy: the entry hash and number, the policy-file sha256 and the digest of the limits in force, the decision path (allowed by the policy, covered by a grant / session / mandate, or approved by the owner via which channel, or by a team quorum with the voters\' key fingerprints), the simulation summary hash, the statement that was in force, timestamps and the issuer key. Built from the hash-chained ledger only, nothing from this request; signed with the issuer key the owner lists in their published key document. Hand "attestation" over as is: anyone verifies it with `npx leeway-mcp verified verify` or https://leeway.icu/verify.html, offline. It proves what this server\'s ledger recorded about that payment; it is not a certification. Read-only: nothing is written. In multi-agent mode only this agent\'s own entries can be attested.',
+    inputSchema: { seq: z.number().int().min(1).describe('The ledger entry number (seq) of the spend to attest, as spending_report / verify_ledger show it') },
+    annotations: { readOnlyHint: true },
+  }, safe(({ seq }) => attestForTool({ seq, agent: bind })));
 
   /* ---------------- spend radar (radar.js): read-only analytics and anomaly alerts ---------------- */
   server.registerTool('spend_report', {
@@ -451,6 +493,7 @@ async function remoteWalletInfo(signer) {
 }
 
 function registerExecutionTools(server, ctx, mine = {}) {
+  const mpp = mppOn(); // LEEWAY_MPP=preview: x402_pay takes `protocol`, propose_intent takes `protocols`; off: byte-identical to 0.9.1
   server.registerTool('wallet_info', {
     title: 'Agent wallet',
     description: 'The agent wallet address, where it is allowed to execute, its native balance there, and whether Telegram approvals are configured. Never returns key material.',
@@ -502,14 +545,17 @@ function registerExecutionTools(server, ctx, mine = {}) {
 
   server.registerTool('x402_pay', {
     title: 'Pay for an x402 resource',
-    description: 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS) with scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).',
+    description: mpp
+      ? 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2, or an MPP challenge: WWW-Authenticate: Payment, preview), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS) with x402 scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), or an MPP "charge" (methods usdc and evm, EIP-3009 authorization bound to the challenge; session and subscription intents are refused), within policy, and returns the paid content and settlement receipt with the protocol used. A 402 offering both protocols is paid over x402 first, never twice. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).'
+      : 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS) with scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).',
     inputSchema: {
       url: z.string().url(),
       max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price (for upto: the maximum) is above this'),
       approval_id: ApprovalId,
+      ...(mpp && { protocol: z.enum(['auto', 'x402', 'mpp']).optional().describe('Which protocol to pay when the 402 offers several: auto (default) pays x402 first, then MPP; x402 or mpp pays that protocol only. Never both in one call') }),
     },
     annotations: WRITE,
-  }, safe(({ url, max_usd, approval_id }) => payX402(ctx, { url, maxUsd: max_usd, approvalId: approval_id })));
+  }, safe(({ url, max_usd, approval_id, protocol }) => payX402(ctx, { url, maxUsd: max_usd, approvalId: approval_id, ...(mpp && protocol && { protocol }) })));
 
   server.registerTool('list_allowances', {
     title: 'List token allowances',
@@ -545,6 +591,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
       action: z.enum(INTENT_ACTIONS).describe('swap, transfer, x402 or contract-call'),
       chain: z.enum(data.CHAIN_NAMES).describe('Chain the transactions run on (x402: a network x402_pay settles on, e.g. base, base-sepolia, polygon, polygon-amoy)'),
       schemes: z.array(z.enum(['exact', 'upto'])).min(1).max(2).optional().describe('x402 only: the payment schemes covered (default exact; upto is charged at its maximum)'),
+      ...(mpp && { protocols: z.array(z.enum(['x402', 'mpp'])).min(1).max(2).optional().describe('x402 only: the payment protocols covered (default both: an x402 mandate for a host also covers MPP charges to that host, bounded identically)') }),
       assets: z.array(z.string().min(1)).max(10).optional().describe('Tokens that may leave the wallet: native, a curated symbol (USDC) or a 0x address'),
       buy_assets: z.array(z.string().min(1)).max(10).optional().describe('Swaps only: tokens that may be bought'),
       max_slippage_bps: z.number().int().min(1).max(300).optional().describe('Swaps only: highest slippage allowed, in basis points'),

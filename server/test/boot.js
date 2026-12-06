@@ -10,14 +10,14 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-boot-'));
 const client = new Client({ name: 'leeway-boot', version: '0.0.1' });
 await client.connect(new StdioClientTransport({
   command: process.execPath, args: ['src/index.js'],
-  env: { ...process.env, LEEWAY_LEDGER: path.join(dir, 'l.json'), LEEWAY_APPROVALS: path.join(dir, 'a.json'), LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json') },
+  env: { ...process.env, LEEWAY_CONFIG: process.env.LEEWAY_CONFIG ?? 'none', LEEWAY_LEDGER: path.join(dir, 'l.json'), LEEWAY_APPROVALS: path.join(dir, 'a.json'), LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json') },
 }));
 let failed = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!ok) failed++; };
 const call = async (name, args) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
 
 const { tools } = await client.listTools();
-check('34 tools registered', tools.length === 34, String(tools.length));
+check('36 tools registered', tools.length === 36, String(tools.length));
 check('every tool has a description and input schema', tools.every((t) => t.description?.length > 20 && t.inputSchema));
 const micro = await call('policy_check', { value_usd: 0.5, merchant: 'api.example.com' });
 check('policy: micro-payment allowed', micro.decision === 'allow');

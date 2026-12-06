@@ -366,7 +366,7 @@ globalThis.fetch = realFetch; // the MCP HTTP client below talks to a real local
   check('HTTP: beta cannot call a signing tool outside its profile', bt.send.isError === true);
   check('HTTP: my_budget answers for the calling agent', bt.budget.agent?.id === 'beta');
   const at = await as(T.alpha, async (cl) => ({ names: (await cl.listTools()).tools.map((x) => x.name), budget: JSON.parse((await cl.callTool({ name: 'my_budget', arguments: {} })).content[0].text), apps: JSON.parse((await cl.callTool({ name: 'list_approvals', arguments: {} })).content[0].text) }));
-  check('HTTP: alpha\'s token sees the full profile (34 tools)', at.names.length === 34 && same(at.names, PROFILES.full));
+  check('HTTP: alpha\'s token sees the full profile (36 tools)', at.names.length === 36 && same(at.names, PROFILES.full));
   check('HTTP: alpha\'s my_budget shows its own spend today', at.budget.agent?.id === 'alpha' && at.budget.spentTodayUsd === 12 && at.budget.dailyLimitUsd === 20, JSON.stringify(at.budget).slice(0, 200));
   check('HTTP: list_approvals shows an agent only its own requests', at.apps.length >= 1 && at.apps.every((a) => a.agent_id === 'alpha'));
   const dash = await fetch(`${url}/dashboard/data`, { headers: { Authorization: `Bearer ${admin}` } }).then((x) => x.json());

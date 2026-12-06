@@ -282,8 +282,8 @@ A public page per agent at `leeway.icu/agent/<name>`, built only from a Leeway V
    (after lower-casing, dropping separators and undoing digit-for-letter swaps), impersonation words (official,
    support, verified, admin, airdrop, …), look-alike spellings (I for l, vv for w, rn for m, cl for d, z for s, 6 for
    b, 2 for z), risky words even inside other words (official, support, admin, verified, team, airdrop, claim, refund,
-   recovery) and reserved paths. The statement's own words are bounded too: an agent id of at most 64 characters of
-   letters, digits, `_ . -` and spaces, a policy summary of at most 20 lines of 160 characters, a token symbol of at
+   recovery) and reserved paths. The statement's own words are bounded too: an agent id of at most 32 characters of
+   letters, digits and `_ . -` (no spaces, the Leeway Verified 1.0 rule), a policy summary of at most 20 lines of 160 characters, a token symbol of at
    most 16 characters, and no invisible or direction-changing character anywhere. Then **the owner reviews every new
    profile** by hand: the review notice shows the names, the key, the statement id and every text the page will show
    (in as many messages as it takes); `/queue`, `/approve <name> <statement id>`, `/reject <name> [reason]`

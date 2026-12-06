@@ -203,8 +203,12 @@ check('B2 data.addressSecurity throws on GoPlus code 4029 (never returns "no dat
 const tokErr = await attempt(data.tokenSecurity('base', USDC_BASE));
 check('B2 data.tokenSecurity throws on GoPlus code 4029', /unavailable/.test(tokErr?.error ?? ''), tokErr?.error ?? JSON.stringify(tokErr));
 const down = { ...sctx, addressSecurity: data.addressSecurity };
+// an address no list names (the Lazarus address below is on the bundled OFAC SDN list: recipient screening denies it outright)
+const UNLISTED = '0x0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b';
+const unknownRep = await sim(down, { to: UNLISTED, data: '0x', valueWei: 10n ** 13n });
+check('B2 simulate with GoPlus rate-limited: not SAFE_TO_SIGN, needs approval, reputation unavailable', unknownRep.verdict !== 'SAFE_TO_SIGN' && unknownRep.policy.decision === 'needs_approval' && unknownRep.reputation === 'unavailable', `${unknownRep.verdict} · ${unknownRep.policy.decision}`);
 const lazarus = await sim(down, { to: '0x098B716B8Aaf21512996dC57EB0615e2383E2f96', data: '0x', valueWei: 10n ** 13n });
-check('B2 simulate with GoPlus rate-limited: not SAFE_TO_SIGN, needs approval, reputation unavailable', lazarus.verdict !== 'SAFE_TO_SIGN' && lazarus.policy.decision === 'needs_approval' && lazarus.reputation === 'unavailable', `${lazarus.verdict} · ${lazarus.policy.decision}`);
+check('B2 simulate with GoPlus rate-limited: the OFAC-listed Lazarus address is still a hard deny (recipient screening works offline)', lazarus.verdict === 'DO_NOT_SIGN' && lazarus.policy.decision === 'deny' && lazarus.policy.reasons.some((r) => r.startsWith('sanctioned address (OFAC SDN')), `${lazarus.verdict} · ${lazarus.policy.decision}`);
 const nullRep = await sim({ ...sctx, addressSecurity: async () => null }, { to: SPENDER, data: '0x', valueWei: 10n ** 13n });
 check('B2 simulate: a reputation answer of null is unavailable, not clean', nullRep.reputation === 'unavailable' && nullRep.policy.decision === 'needs_approval', nullRep.verdict);
 createGrant({ counterparty: 'grant.example', maxUsdTotal: 5, hours: 1 });
@@ -219,8 +223,10 @@ const mcp = new Client({ name: 'sec074', version: '1' }); await mcp.connect(tb);
 const tool = async (name, args) => { const r = await mcp.callTool({ name, arguments: args }); return r.isError ? { error: r.content[0].text } : JSON.parse(r.content[0].text); };
 const chk = await tool('check_address', { address: '0x098B716B8Aaf21512996dC57EB0615e2383E2f96' });
 check('B2 check_address with GoPlus rate-limited: flagged null, reputation unavailable', chk.flagged === null && chk.reputation === 'unavailable', JSON.stringify(chk).slice(0, 120));
-const pol = await tool('policy_check', { value_usd: 0.5, recipient: '0x098B716B8Aaf21512996dC57EB0615e2383E2f96' });
+const pol = await tool('policy_check', { value_usd: 0.5, recipient: UNLISTED });
 check('B2 policy_check with GoPlus rate-limited: needs_approval, not allow', pol.decision === 'needs_approval' && pol.reputation === 'unavailable', pol.decision);
+const polListed = await tool('policy_check', { value_usd: 0.5, recipient: '0x098B716B8Aaf21512996dC57EB0615e2383E2f96' });
+check('B2 policy_check with GoPlus rate-limited: the OFAC-listed address is denied', polListed.decision === 'deny', polListed.decision);
 const scan = await tool('scan_token', { address: USDC, chain: 'base-sepolia' });
 check('B2 scan_token with GoPlus rate-limited: limited result, no risk score', scan.limited === true && scan.risk_score === null && scan.reputation === 'unavailable', scan.verdict);
 await mcp.close();

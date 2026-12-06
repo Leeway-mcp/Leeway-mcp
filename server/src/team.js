@@ -3,8 +3,8 @@
 // the approver who made it.
 //
 //   LEEWAY_APPROVERS='{"approvers":[...]}'      the approver registry inline, in the MCP client / service env
-//   LEEWAY_APPROVERS_FILE=/path/approvers.json  the registry in a JSON file (written by `leeway-mcp approvers add`)
-//   LEEWAY_QUORUM="default=1;over:500=2;authority=2;agent:treasury=2"
+//   LEEWAY_APPROVERS_FILE=/path/approvers.json  the roster file (written by `leeway-mcp team init` and applied changes)
+//   LEEWAY_QUORUM="default=1;over:500=2;authority=2;agent:treasury=2"   rules added on top of the roster's quorum
 //   LEEWAY_QUORUM_DENY_VETO=on                  one deny from any approver denies the request (default on)
 //
 // Both registry settings are env-only: the config file (configfile.js) can neither set them nor point at another
@@ -13,9 +13,18 @@
 // before: nothing in this module is consulted.
 //
 // An approver: { id, name, publicKey (Ed25519, base64 SPKI), telegram (Telegram user id, optional), roles: [] }.
-// With an owner key (owner.js), each entry must carry the owner's signature over all its fields (`approvers add` signs
-// it after the owner passphrase prompt): an entry added or edited without the key counts as no approver. Disabling an
-// approver is written to the hash-chained ledger, so restoring an older copy of the file does not bring it back.
+//
+// The roster (1.0). The registry file is the team's roster: its approvers AND its quorum rules, with a version and a
+// hash: {version, quorum, hash, approvers}. `leeway-mcp team init` writes the first roster (owner-signed with an owner
+// key) and records it in the ledger (roster_changed: version, hash, approvers with their public keys, quorum). Every
+// later change (add or remove an approver, change the quorum) is a request of kind `roster` that the CURRENT roster
+// approves like any other request, with key-signed votes only, against every rule in force (and at least two approvers
+// when the team has two): no single owner or approver can widen the roster. When its quorum is met the change is applied
+// under the approvals lock: the new roster is recorded in the ledger first, then written to the file. A file that does not
+// hash to the roster the ledger records counts as no roster (fail closed), so an edited or restored file cannot add an
+// approver, bring one back or lower the quorum. The environment (LEEWAY_QUORUM) and a config file can only add rules or
+// raise N over the roster's quorum, never lower it. A 0.9 registry ({approvers} only, owner-signed entries) keeps working
+// until `team init` adopts it; `approvers add / disable` then refuse (changes go through `team add / remove --as`).
 //
 // Quorum rules: `key=N` or `key=N@role`, optionally followed by the flag `via:key`, separated by ";". A request must
 // satisfy EVERY rule that matches it: N distinct approvers (holding `role`, when given) approved it; with `via:key`, only
@@ -24,21 +33,22 @@
 //   over:<usd>      the request moves more than <usd> (an unpriced value counts as over every threshold)
 //   authority       the action changes who controls a contract or account (ownership, admin, roles, upgrades, modules)
 //   agent:<id>      the request comes from that agent (multi-agent mode), or a grant / session / mandate for it
-//   kind:<kind>     tx, swap, x402, proxy_tx, proxy_sign, ... and grant, session, mandate for those creations
+//   kind:<kind>     tx, swap, x402, proxy_tx, proxy_sign, ... and grant, session, mandate, roster for those requests
 // Rules are combined with AND, so a rule can only raise what a request needs; the default rule is always there. A rule
 // with `via:key` is a rule of its own next to the same rule without it (`authority=2;authority=2 via:key` needs two
 // approvers, both by key). An untrusted config file can only add rules or raise N (configfile.js mergeQuorum), and can
-// only turn the deny veto on. Grants and sessions count key-signed votes only, whatever the rules say: in team mode they
-// are created from the CLI only.
+// only turn the deny veto on. Grants, sessions and roster changes count key-signed votes only, whatever the rules say.
 //
-// What is signed (votePayload): the subject (approval, grant, session, mandate), its id, the hash it is bound to (the
-// approval's parameter hash, the grant / session payload hash, the mandate's scope hash), its use-by time, the decision
-// and the approver. A CLI vote is the approver's Ed25519 signature (their key, unlocked with their own passphrase on a
-// terminal). A Telegram vote is the server's attestation (keyed by the bot token, like owner.js attestTelegram) over the
+// What is signed (votePayload, teamlog.js): the subject (approval, grant, session, mandate, roster), its id, the hash it
+// is bound to (the approval's parameter hash, the grant / session payload hash, the mandate's scope hash), its use-by
+// time, the decision and the approver. A CLI vote is the approver's Ed25519 signature (their key, unlocked with their own
+// passphrase on a terminal, on their own machine: a signed vote may travel to the server over HTTPS, teamhttp.js, the key
+// never does). A Telegram vote is the server's attestation (keyed by the bot token, like owner.js attestTelegram) over the
 // same payload plus the Telegram user id that pressed the button, which must be the approver's registered user id.
 // Votes are counted only when their signature verifies against the registry as it is when the request is used, and
 // only when the ledger holds the matching approval_vote entry (policy.js recordVote), so votes added to a JSON file
-// count for nothing and a deny cannot be edited out of one.
+// count for nothing and a deny cannot be edited out of one. Key-signed votes are written to the ledger with their
+// signature, so `leeway-mcp team log` (and anyone with a ledger export) can verify who voted on what offline.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,6 +56,8 @@ import crypto from 'node:crypto';
 import { configErrors } from './config.js';
 import { readConfigFile, writeConfigFile, MAX_CONFIG_BYTES, QUORUM_RULE_RE } from './configfile.js';
 import { ownerKeyConfigured, proofFor, verifyProof, attestTelegram } from './owner.js';
+import { canonical, votePayload, sigHash, rosterHash, rosterPayload, rosterEntryView, fingerprint } from './teamlog.js';
+export { votePayload, sigHash, fingerprint, rosterHash };
 
 const env = process.env;
 export const DEFAULT_APPROVERS_FILE = path.join(os.homedir(), '.leeway-mcp', 'approvers.json');
@@ -54,11 +66,10 @@ export const APPROVER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const ROLE_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const CTRL = /[\u0000-\u001f\u007f\u2028\u2029]/;
 const KNOWN = new Set(['id', 'name', 'publicKey', 'telegram', 'roles', 'disabled', 'createdAt', 'updatedAt', 'proof']);
+// the roster file (format 2): {version, quorum, hash, approvers}; {approvers} alone is the 0.9 form
+const KNOWN_TOP = new Set(['approvers', 'version', 'quorum', 'hash']);
 export const MAX_QUORUM = 20;
 
-const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v)
-  ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`
-  : JSON.stringify(v ?? null));
 /** SHA-256 hex of the canonical JSON of `v`: what a grant / session vote is bound to. */
 export const payloadHash = (v) => crypto.createHash('sha256').update(canonical(v)).digest('hex');
 
@@ -98,20 +109,35 @@ export const linkCanApprove = (e = env) => !teamRequested(e);
 export const LINK_DECIDER = 'decision-link';
 
 const approverPayload = (e) => { const { proof, ...rest } = e; return { t: 'leeway-approver', v: 1, ...rest }; };
-const signedOk = (e) => !ownerKeyConfigured() || (e.proof?.via === 'owner' && verifyProof(approverPayload(e), e.proof));
+// a 0.9 registry (no roster anchored in the ledger): with an owner key, every entry needs the owner's signature. An
+// anchored roster is signed as a whole (its hash is in the ledger, approved by the team), so entries need no proof.
+const signedOk = (e, anchored) => anchored || !ownerKeyConfigured() || (e.proof?.via === 'owner' && verifyProof(approverPayload(e), e.proof));
 
 /**
- * Parses and validates registry JSON ({"approvers":[...]} or a bare array). Strict: an unknown field, a bad id, a
- * duplicate id, public key or Telegram user id, a public key that is not Ed25519, a bad role is an error.
- * @returns {{approvers: object[], errors: string[]}}
+ * Parses and validates registry JSON ({"approvers":[...]}, a roster {version, quorum, hash, approvers}, or a bare
+ * array). Strict: an unknown field, a bad id, a duplicate id, public key or Telegram user id, a public key that is not
+ * Ed25519, a bad role, a bad version or an invalid quorum is an error.
+ * @returns {{approvers: object[], errors: string[], version: number|null, quorum: string|null, hash: string|null}}
  */
 export function parseRegistry(text, where = 'LEEWAY_APPROVERS') {
   const errors = [];
-  if (Buffer.byteLength(String(text ?? '')) > MAX_CONFIG_BYTES) return { approvers: [], errors: [`${where} is larger than 64 KB`] };
+  const none = { approvers: [], version: null, quorum: null, hash: null };
+  if (Buffer.byteLength(String(text ?? '')) > MAX_CONFIG_BYTES) return { ...none, errors: [`${where} is larger than 64 KB`] };
   let d;
-  try { d = JSON.parse(String(text).replace(/^﻿/, '')); } catch (e) { return { approvers: [], errors: [`${where} is not valid JSON (${e.message})`] }; }
+  try { d = JSON.parse(String(text).replace(/^\uFEFF/, '')); } catch (e) { return { ...none, errors: [`${where} is not valid JSON (${e.message})`] }; }
   const list = Array.isArray(d) ? d : d && typeof d === 'object' && Array.isArray(d.approvers) ? d.approvers : null;
-  if (!list) return { approvers: [], errors: [`${where} must be {"approvers": [...]} or a JSON array`] };
+  if (!list) return { ...none, errors: [`${where} must be {"approvers": [...]} or a JSON array`] };
+  let version = null, quorum = null, hash = null;
+  if (!Array.isArray(d)) {
+    for (const k of Object.keys(d)) if (!KNOWN_TOP.has(k)) errors.push(`${where}: unknown field "${k}"`);
+    if (d.version != null) { if (Number.isInteger(d.version) && d.version >= 1) version = d.version; else errors.push(`${where}: version must be a positive integer`); }
+    if (d.quorum != null) {
+      const q = typeof d.quorum === 'string' ? parseQuorum(d.quorum, `${where} quorum`) : { errors: [`${where}: quorum must be a string of rules`] };
+      if (q.errors.length) errors.push(...q.errors); else quorum = formatQuorum(q.rules);
+    }
+    if (d.hash != null) { if (typeof d.hash === 'string' && /^[0-9a-f]{64}$/.test(d.hash)) hash = d.hash; else errors.push(`${where}: hash must be 64 hex characters`); }
+    if ((version != null) !== (quorum != null)) errors.push(`${where}: a roster carries both version and quorum`);
+  }
   const ids = new Set(), keys = new Set(), tgs = new Set(), approvers = [];
   list.forEach((a, i) => {
     const at = `${where} approver #${i + 1}${a && typeof a.id === 'string' ? ` (${a.id})` : ''}`;
@@ -134,35 +160,62 @@ export function parseRegistry(text, where = 'LEEWAY_APPROVERS') {
     if (a.proof != null && (typeof a.proof !== 'object' || typeof a.proof.sig !== 'string')) bad('proof must be {via, sig}');
     if (errors.length === n0) approvers.push(a);
   });
-  return { approvers, errors };
+  // a roster's hash covers its approvers and quorum: a file whose hash does not match was edited
+  if (!errors.length && version != null && hash != null && rosterHash({ version, quorum, approvers }) !== hash) errors.push(`${where}: the roster hash does not match its contents (the file was edited): restore it, or apply a roster change with \`leeway-mcp team ...\``);
+  return { approvers, errors, version, quorum, hash };
 }
+
+/* ---------------- the roster anchor in the ledger (policy.js wires it: this module never imports policy.js) ---------------- */
+let rosterLedger = { latest: () => null, record: () => { throw new Error('the ledger is not available'); } };
+/** policy.js: `latest()` is the last roster_changed entry ({version, hash, seq}) or null; `record(entry, now)` appends one. */
+export function setRosterLedger(fns) { rosterLedger = { ...rosterLedger, ...fns }; }
 
 /* ---------------- loading (cached; a file is re-read when it changes) ---------------- */
 let cache = null;
 function load() {
   const src = registrySource();
-  if (!src.kind) return { enabled: false, approvers: [], errors: src.error ? [src.error] : [], source: src, signed: new Map() };
+  if (!src.kind) return { enabled: false, approvers: [], errors: src.error ? [src.error] : [], source: src, signed: new Map(), version: null, quorum: null, anchor: null };
+  const anchor = rosterLedger.latest();
+  const anchorKey = anchor ? `${anchor.version}:${anchor.hash}` : 'none';
+  const finish = (key, r, errors) => {
+    // the roster the ledger records is the one the team approved: a file that hashes differently is not it (fail closed)
+    if (!errors.length && anchor) {
+      const h = r.version != null ? rosterHash({ version: r.version, quorum: r.quorum, approvers: r.approvers }) : null;
+      if (r.version == null) errors.push(`the ledger records roster v${anchor.version} (${anchor.hash.slice(0, 16)}…) but the registry carries no roster version: it is a 0.9 registry or was replaced; restore the roster file written by \`leeway-mcp team\``);
+      else if (h !== anchor.hash) errors.push(`the registry (roster v${r.version}, ${h.slice(0, 16)}…) is not the roster the ledger records (v${anchor.version}, ${anchor.hash.slice(0, 16)}…): it was edited or restored from another copy; no vote counts until the roster file matches the ledger`);
+    } else if (!errors.length && !anchor && r.version != null) errors.push(`the registry carries roster v${r.version} but the ledger records no roster: the ledger was emptied or replaced; restore it from a backup`);
+    const approvers = errors.length ? [] : r.approvers;
+    return (cache = { key, enabled: true, approvers, errors, source: src, signed: new Map(approvers.map((a) => [a.id, signedOk(a, Boolean(anchor))])), version: errors.length ? null : r.version, quorum: errors.length ? null : r.quorum, anchor });
+  };
   if (src.kind === 'inline') {
-    const key = `inline:${src.text}:${ownerKeyConfigured()}`;
+    const key = `inline:${src.text}:${ownerKeyConfigured()}:${anchorKey}`;
     if (cache?.key === key) return cache;
     const r = parseRegistry(src.text, 'LEEWAY_APPROVERS');
-    return (cache = { key, enabled: true, approvers: r.errors.length ? [] : r.approvers, errors: r.errors, source: src, signed: new Map(r.approvers.map((a) => [a.id, signedOk(a)])) });
+    return finish(key, r, [...r.errors]);
   }
   let st = null;
   try { st = fs.lstatSync(src.file); } catch { /* reported below */ }
-  const key = st ? `file:${src.file}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.mode}:${ownerKeyConfigured()}` : `file:${src.file}:missing`;
+  const key = st ? `file:${src.file}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.mode}:${ownerKeyConfigured()}:${anchorKey}` : `file:${src.file}:missing:${anchorKey}`;
   if (cache?.key === key) return cache;
   const f = readConfigFile(src.file, { what: 'approver registry' });
   const errors = [...f.errors];
-  if (!f.exists) errors.push(`${src.file} (LEEWAY_APPROVERS_FILE) does not exist: run \`leeway-mcp approvers add <id> --public-key <key>\``);
-  const r = !errors.length && f.text != null ? parseRegistry(f.text, src.file) : { approvers: [], errors: [] };
+  if (!f.exists) errors.push(`${src.file} (LEEWAY_APPROVERS_FILE) does not exist: run \`leeway-mcp team init\` (or \`leeway-mcp approvers add <id> --public-key <key>\`)`);
+  const r = !errors.length && f.text != null ? parseRegistry(f.text, src.file) : { approvers: [], errors: [], version: null, quorum: null };
   errors.push(...r.errors);
   // a registry with any error is not used at all: no vote counts (fail closed, never a partial team)
-  const approvers = errors.length ? [] : r.approvers;
-  return (cache = { key, enabled: true, approvers, errors, source: src, signed: new Map(approvers.map((a) => [a.id, signedOk(a)])) });
+  return finish(key, r, errors);
 }
 /** Registry errors right now (a file can change while the server runs). */
 export const teamErrors = () => load().errors;
+/** The roster version the registry file carries (no anchor check): a rewind signal for policy.js when the ledger is empty. */
+export function rosterFileVersion() {
+  const src = registrySource();
+  try {
+    const text = src.kind === 'inline' ? src.text : src.kind === 'file' ? fs.readFileSync(src.file, 'utf8') : null;
+    const v = text == null ? null : JSON.parse(text.replace(/^\uFEFF/, ''))?.version;
+    return Number.isInteger(v) && v >= 1 ? v : 0;
+  } catch { return 0; }
+}
 
 // approver ids disabled in the ledger (policy.js approverRevocations); injected so this module does not import policy.js
 let revoked = () => new Set();
@@ -194,10 +247,9 @@ export function approverByTelegram(userId) {
 /** Every registered approver with its status (owner views: CLI list, doctor). */
 export function listApprovers() {
   const reg = load(), rv = revoked();
-  return reg.approvers.map((a) => ({ ...view(a, statusOf(a, reg, rv)), signed: Boolean(a.proof), fingerprint: fingerprint(a.publicKey) }));
+  return reg.approvers.map((a) => ({ ...view(a, statusOf(a, reg, rv)), signed: Boolean(a.proof) || Boolean(reg.anchor), fingerprint: fingerprint(a.publicKey), publicKey: a.publicKey }));
 }
 const activeApprovers = () => listApprovers().filter((a) => a.status === 'active');
-export const fingerprint = (b64) => crypto.createHash('sha256').update(Buffer.from(String(b64).trim(), 'base64')).digest('hex').toUpperCase().slice(0, 16).match(/../g).join(':');
 
 /* ---------------- quorum rules ---------------- */
 /** One rule as LEEWAY_QUORUM text: key=N[@role][ via:key]. */
@@ -227,15 +279,21 @@ export function parseQuorum(text, where = 'LEEWAY_QUORUM') {
 export const formatQuorum = (rules) => rules.map(formatRule).join(';');
 
 let quorumCache = null;
-/** The configured rules, with the default rule always present (at least 1). */
+/**
+ * The configured rules: the roster's quorum (the registry file) with the environment's LEEWAY_QUORUM added on top (the
+ * higher N per rule: the environment and a config file can only raise what the roster set), the default rule always
+ * present (at least 1).
+ */
 export function quorumRules() {
+  const reg = registrySource().kind ? load() : null;
   const text = String(env.LEEWAY_QUORUM ?? '');
-  if (quorumCache?.text === text) return quorumCache.rules;
+  const key = `${reg?.quorum ?? ''}|${reg?.errors.length ? 'err' : ''}|${text}`;
+  if (quorumCache?.key === key) return quorumCache.rules;
   const r = parseQuorum(text);
   // an invalid rule set fails closed: it is a configuration error at start-up, and at run time nothing reaches quorum
-  const rules = r.errors.length ? [{ key: 'default', n: MAX_QUORUM + 1, role: null, via: null, invalid: true }] : r.rules;
+  const rules = r.errors.length ? [{ key: 'default', n: MAX_QUORUM + 1, role: null, via: null, invalid: true }] : mergeNeeds(reg?.quorum ? parseQuorum(reg.quorum).rules : [], r.rules);
   if (!rules.some((x) => x.key === 'default' && !x.role && !x.via)) rules.unshift({ key: 'default', n: 1, role: null, via: null });
-  quorumCache = { text, rules };
+  quorumCache = { key, rules };
   return rules;
 }
 /** Whether a deny from one approver denies the request (LEEWAY_QUORUM_DENY_VETO, on unless set to off). */
@@ -285,11 +343,6 @@ export const needCount = (need) => need.reduce((a, r) => Math.max(a, r.n), 0);
 
 /* ---------------- votes ---------------- */
 export const SUBJECTS = ['approval', 'grant', 'session', 'mandate'];
-/** What an approver signs for one decision. */
-export function votePayload({ subject, id, hash, useBy, decision, approver, via, tg = null }) {
-  return { t: 'leeway-team-vote', v: 1, subject: String(subject), id: String(id), hash: String(hash), useBy: useBy == null ? null : String(useBy), decision: decision === 'approve' ? 'approve' : 'deny', approver: String(approver), via: String(via), ...(tg != null && { tg: String(tg) }) };
-}
-export const sigHash = (sig) => crypto.createHash('sha256').update(String(sig)).digest('hex').slice(0, 16);
 
 /**
  * One approver's signed decision. `signer`: the approver's unlocked private key (CLI), or { telegram: <user id> }
@@ -307,11 +360,15 @@ export function castVote({ subject, id, hash, useBy, decision, approver, signer,
     if (!sig) throw new Error('Telegram votes need LEEWAY_TELEGRAM_BOT_TOKEN');
     return { approver: ap.id, decision, via: 'telegram', tg: ap.telegram, sig, at };
   }
-  if (!signer || typeof signer !== 'object' || signer.asymmetricKeyType !== 'ed25519') throw new Error(`approver ${ap.id} must sign this decision with their key (run the command in a terminal with --as ${ap.id} and enter that approver's passphrase)`);
+  if (!byKey(signer)) throw new Error(`approver ${ap.id} must sign this decision with their key (run the command in a terminal with --as ${ap.id} and enter that approver's passphrase)`);
   if (crypto.createPublicKey(signer).export({ format: 'der', type: 'spki' }).toString('base64') !== ap.publicKey) throw new Error(`this key is not approver ${ap.id}'s registered key`);
-  const sig = crypto.sign(null, Buffer.from(canonical(votePayload({ subject, id, hash, useBy, decision, approver: ap.id, via: 'key' }))), signer).toString('base64');
-  return { approver: ap.id, decision, via: 'key', sig, at };
+  return { approver: ap.id, decision, via: 'key', sig: signVote(signer, { subject, id, hash, useBy, decision, approver: ap.id }), at };
 }
+/**
+ * The approver's Ed25519 signature over a vote, made wherever the key is (an approver's own machine: teamhttp.js carries
+ * the signed vote to the server). The server checks it with verifyVote against the roster.
+ */
+export const signVote = (privateKey, { subject, id, hash, useBy, decision, approver }) => crypto.sign(null, Buffer.from(canonical(votePayload({ subject, id, hash, useBy, decision, approver, via: 'key' }))), privateKey).toString('base64');
 
 /** True when `vote` is a valid signature of its approver (as registered now) over this subject. */
 export function verifyVote(subjectRef, vote) {
@@ -334,7 +391,7 @@ export function verifyVote(subjectRef, vote) {
  * over the same approver's Telegram one), and, when `ledger` is given (the approval_vote entries for this subject), only
  * votes the ledger records with the same approver, decision and signature hash. A deny the ledger records counts even if
  * it was removed from the file. A `via:key` rule counts only approvers whose approval is signed with their key;
- * `keyOnly` (grants and sessions, created from the CLI only) ignores Telegram votes altogether.
+ * `keyOnly` (grants, sessions and roster changes) ignores Telegram votes altogether.
  * @returns {{approvers: string[], byKey: string[], denials: string[], invalid: number, need, met: boolean, denied: boolean, short: {key, n, role, via, have}[]}}
  */
 export function tally(subjectRef, votes = [], need = requirementFor({}), { ledger = null, keyOnly = false } = {}) {
@@ -369,7 +426,7 @@ export function progressText(t) {
 /* ---------------- approver keys (each approver's own Ed25519 key, encrypted with their passphrase) ---------------- */
 export const approverKeyFile = (id) => path.join(APPROVER_KEY_DIR, `${id}.json`);
 
-/* ---------------- owner CLI: leeway-mcp approvers add | list | disable ---------------- */
+/* ---------------- the roster: team init, roster changes (requests of kind `roster`), apply ---------------- */
 function writableFile() {
   const src = registrySource();
   if (src.error) throw new Error(src.error);
@@ -379,59 +436,194 @@ function writableFile() {
 function readForWrite(file) {
   const f = readConfigFile(file, { what: 'approver registry' });
   if (f.errors.length) throw new Error(f.errors.join('; '));
-  if (!f.exists || f.text == null) return [];
+  if (!f.exists || f.text == null) return { approvers: [], version: null, quorum: null };
   const r = parseRegistry(f.text, file);
   if (r.errors.length) throw new Error(`the approver registry has errors, fix them first:\n  ${r.errors.join('\n  ')}`);
-  return r.approvers;
+  return r;
 }
-function save(file, approvers) {
-  const text = JSON.stringify({ approvers }, null, 2) + '\n';
+function save(file, doc) {
+  const text = JSON.stringify(doc, null, 2) + '\n';
   if (Buffer.byteLength(text) > MAX_CONFIG_BYTES) throw new Error('the approver registry would be larger than 64 KB');
   writeConfigFile(file, text);
-  cache = null;
+  cache = null; quorumCache = null;
 }
-function sign(a, signer) {
-  const { proof, ...rest } = a;
-  const p = proofFor(signer && typeof signer === 'object' ? signer : null, approverPayload(rest));
-  if (ownerKeyConfigured() && !p) throw new Error('an owner key is configured: approver changes must be signed with it (run `leeway-mcp approvers ...` in a terminal and enter the owner passphrase)');
-  return p ? { ...rest, proof: p } : rest;
-}
-/** Owner-only: register an approver (their public key comes from `leeway-mcp approver-key init <id>`). */
-export function addApprover(id, { name, publicKey, telegram, roles } = {}, { signer = null, now = Date.now(), disabledIds = new Set() } = {}) {
-  const file = writableFile();
-  const list = readForWrite(file);
+const nowIso = (now) => new Date(now).toISOString();
+/** A new approver entry from CLI options, validated against the list it joins. */
+function newEntry(list, id, { name, publicKey, telegram, roles } = {}, now) {
   const key = String(id ?? '').trim();
   if (!APPROVER_ID_RE.test(key)) throw new Error('approver id must be 1-32 characters: a-z, 0-9, "-" or "_", starting with a letter or digit');
   if (list.some((a) => a.id === key)) throw new Error(`approver ${key} already exists`);
-  if (disabledIds.has(key) || revoked().has(key)) throw new Error(`approver id ${key} was disabled before: pick another id`);
-  const at = new Date(now).toISOString();
+  if (revoked().has(key)) throw new Error(`approver id ${key} was disabled before: pick another id`);
+  const at = nowIso(now);
   const entry = Object.fromEntries(Object.entries({
     id: key, name: name ? String(name).trim() : key, publicKey: String(publicKey ?? '').trim(),
     telegram: telegram != null && telegram !== '' ? String(telegram).trim() : undefined,
-    roles: roles ? String(roles).split(',').map((r) => r.trim().toLowerCase()).filter(Boolean) : undefined,
+    roles: roles ? (Array.isArray(roles) ? roles : String(roles).split(',')).map((r) => String(r).trim().toLowerCase()).filter(Boolean) : undefined,
     createdAt: at, updatedAt: at,
   }).filter(([, v]) => v !== undefined));
   const check = parseRegistry(JSON.stringify({ approvers: [...list, entry] }), 'new approver');
   if (check.errors.length) throw new Error(check.errors.join('\n'));
+  return entry;
+}
+/** The roster as it stands: version, hash, quorum, approvers, whether the ledger anchors it. */
+export function rosterState() {
+  const reg = load();
+  const anchor = rosterLedger.latest();
+  const hash = reg.version != null ? rosterHash({ version: reg.version, quorum: reg.quorum, approvers: reg.approvers }) : null;
+  return { enabled: reg.enabled, errors: reg.errors, anchored: Boolean(anchor), version: reg.version, hash, quorum: reg.quorum, rules: reg.enabled && !reg.errors.length ? formatQuorum(quorumRules()) : null, approvers: listApprovers(), ledger: anchor, file: reg.source.kind === 'file' ? reg.source.file : null };
+}
+// a rule the team cannot meet would park every matching request for good
+function unmeetable(rules, approvers) {
+  const act = approvers.filter((a) => !a.disabled);
+  return rules.filter((r) => act.filter((a) => !r.role || (a.roles ?? []).includes(r.role)).length < r.n).map((r) => `rule ${formatRule(r)} needs ${r.n} approver(s)${r.role ? ` with role ${r.role}` : ''}, but the roster has ${act.filter((a) => !r.role || (a.roles ?? []).includes(r.role)).length} active`);
+}
+/**
+ * `leeway-mcp team init`: the first roster (version 1), from the approvers given and / or the 0.9 registry file, with
+ * its quorum. Recorded in the ledger (roster_changed, owner-signed when an owner key is configured) before the file is
+ * written. Refused once a roster is anchored: later changes go through proposeRosterChange.
+ */
+export function initRoster({ approvers = [], quorum, signer = null, by = 'cli', now = Date.now() } = {}) {
+  if (rosterLedger.latest()) throw new Error(`a roster is already recorded in the ledger (v${rosterLedger.latest().version}): change it with \`leeway-mcp team add | remove | quorum ... --as <approver>\``);
+  const file = writableFile();
+  const cur = readForWrite(file);
+  if (cur.version != null) throw new Error(`${file} already carries roster v${cur.version} but the ledger records none: restore the ledger, or remove the file to start over`);
+  let list = cur.approvers.map(({ proof, ...a }) => a);
+  for (const a of approvers) list = [...list, newEntry(list, a.id, a, now)];
+  if (!list.filter((a) => !a.disabled).length) throw new Error('a roster needs at least one approver: add --approver <id>=<public key> (each approver prints theirs with `leeway-mcp team join <id>`)');
+  const q = parseQuorum(quorum ?? env.LEEWAY_QUORUM ?? 'default=1', 'quorum');
+  if (q.errors.length) throw new Error(q.errors.join('\n'));
+  if (!q.rules.some((x) => x.key === 'default' && !x.role && !x.via)) q.rules.unshift({ key: 'default', n: 1, role: null, via: null });
+  const bad = unmeetable(q.rules, list);
+  if (bad.length) throw new Error(bad.join('\n'));
+  const roster = { version: 1, quorum: formatQuorum(q.rules), approvers: list };
+  const hash = rosterHash(roster);
+  const proof = proofFor(signer && typeof signer === 'object' ? signer : null, rosterPayload({ ...roster, hash, prevRoster: null }));
+  if (ownerKeyConfigured() && !p(proof)) throw new Error('an owner key is configured: the first roster must be signed with it (run `leeway-mcp team init` in a terminal and enter the owner passphrase)');
+  const entry = rosterLedger.record({ kind: 'roster_changed', version: 1, rosterHash: hash, prevRoster: null, quorum: roster.quorum, approvers: list.map(rosterEntryView), change: { op: 'init' }, ...(proof && { proof }), by: String(by) }, now);
+  save(file, { version: 1, quorum: roster.quorum, hash, approvers: list });
+  return { version: 1, hash, quorum: roster.quorum, approvers: list.map((a) => view(a, a.disabled ? 'disabled' : 'active')), file, seq: entry?.seq ?? null, signed: Boolean(proof) };
+}
+const p = (x) => Boolean(x);
+/**
+ * The quorum a roster change needs: every rule in force, counted with key-signed votes only, and at least two approvers
+ * when the team has two or more (a `kind:roster` rule can raise it further through requirementFor). A roster change could
+ * change what any rule protects, so it needs what the strictest of them needs.
+ */
+export function rosterRequirement() {
+  const active = activeApprovers().length;
+  const all = quorumRules().map((r) => ({ key: r.key, n: r.n, role: r.role, via: 'key' }));
+  return mergeNeeds(all, [{ key: 'default', n: Math.min(2, Math.max(1, active)), role: null, via: 'key' }]);
+}
+/** The next roster after `change` is applied to roster `cur` ({version, quorum, approvers}); throws when it cannot be. */
+function nextRoster(cur, change, now) {
+  const list = cur.approvers.map(({ proof, ...a }) => ({ ...a }));
+  const op = change?.op;
+  if (op === 'add') {
+    const e = newEntry(list, change.id, change, now);
+    return { version: cur.version + 1, quorum: cur.quorum, approvers: [...list, e] };
+  }
+  if (op === 'remove') {
+    const i = list.findIndex((a) => a.id === String(change.id));
+    if (i < 0) throw new Error(`no approver ${change.id}`);
+    if (list[i].disabled) throw new Error(`approver ${change.id} is already disabled`);
+    list[i] = { ...list[i], disabled: true, updatedAt: nowIso(now) };
+    const next = { version: cur.version + 1, quorum: cur.quorum, approvers: list };
+    const bad = unmeetable(parseQuorum(cur.quorum).rules, list);
+    if (bad.length) throw new Error(`removing ${change.id} would leave a quorum the team cannot meet: ${bad.join('; ')}`);
+    return next;
+  }
+  if (op === 'quorum') {
+    const q = parseQuorum(String(change.quorum ?? ''), 'quorum');
+    if (q.errors.length) throw new Error(q.errors.join('\n'));
+    if (!q.rules.some((x) => x.key === 'default' && !x.role && !x.via)) q.rules.unshift({ key: 'default', n: 1, role: null, via: null });
+    const bad = unmeetable(q.rules, list);
+    if (bad.length) throw new Error(bad.join('\n'));
+    return { version: cur.version + 1, quorum: formatQuorum(q.rules), approvers: list };
+  }
+  throw new Error('a roster change is add, remove or quorum');
+}
+/**
+ * A roster change as the parameters of a request of kind `roster` (approvals.js createApproval): the change, the roster
+ * it applies to (version and hash) and the roster it produces. Approvers vote on the request; when its quorum is met,
+ * applyRosterChange checks the roster is still the one the votes were cast for and applies it.
+ */
+export function proposeRosterChange(change, { now = Date.now() } = {}) {
+  const reg = load();
+  if (!reg.enabled) throw new Error('team approvals are off: no registry is configured');
+  if (reg.errors.length) throw new Error(`the roster has errors: ${reg.errors[0]}`);
+  if (reg.version == null || !reg.anchor) throw new Error('the roster is not anchored in the ledger yet: run `leeway-mcp team init` first');
+  const cur = { version: reg.version, quorum: reg.quorum, approvers: reg.approvers };
+  const prev = rosterHash(cur);
+  const next = nextRoster(cur, change, now);
+  const nextHash = rosterHash(next);
+  const c = change.op === 'add' ? { op: 'add', ...rosterEntryView(next.approvers.at(-1)) } : change.op === 'remove' ? { op: 'remove', id: String(change.id) } : { op: 'quorum', quorum: next.quorum };
+  delete c.disabled;
+  const summary = change.op === 'add' ? `Roster change: add approver ${c.id}${c.name !== c.id ? ` ("${c.name}")` : ''}${c.roles.length ? ` with roles ${c.roles.join(', ')}` : ''}${c.telegram ? `, Telegram ${c.telegram}` : ''}, key ${fingerprint(c.publicKey)} (roster v${cur.version} -> v${next.version})`
+    : change.op === 'remove' ? `Roster change: remove approver ${c.id} (roster v${cur.version} -> v${next.version})`
+    : `Roster change: quorum ${cur.quorum} -> ${next.quorum} (roster v${cur.version} -> v${next.version})`;
+  return { params: { kind: 'roster', version: next.version, prevRoster: prev, nextRoster: nextHash, change: c }, summary, next };
+}
+/**
+ * Applies an approved roster change (approvals.js, under the approvals lock, once the quorum is met): the roster must
+ * still be the one the change was proposed for, the change must produce the roster hash the approvers signed, the ledger
+ * gets the roster_changed entry first, then the file is written. Throws when the change is stale (the roster moved on).
+ */
+export function applyRosterChange(params, { approval = null, by = 'quorum', now = Date.now() } = {}) {
+  const reg = load();
+  if (reg.errors.length) throw new Error(`the roster has errors: ${reg.errors[0]}`);
+  const cur = { version: reg.version, quorum: reg.quorum, approvers: reg.approvers };
+  if (reg.version == null || rosterHash(cur) !== params?.prevRoster) throw new Error(`roster change is stale: it was proposed for roster ${String(params?.prevRoster ?? '').slice(0, 16)}… but the roster is now v${reg.version ?? '?'}; propose it again`);
+  const next = nextRoster(cur, params.change, now);
+  const hash = rosterHash(next);
+  if (hash !== params.nextRoster || next.version !== params.version) throw new Error('roster change does not produce the roster the approvers signed: nothing was applied');
+  const file = writableFile();
+  const entry = rosterLedger.record({ kind: 'roster_changed', version: next.version, rosterHash: hash, prevRoster: params.prevRoster, quorum: next.quorum, approvers: next.approvers.map(rosterEntryView), change: params.change, ...(approval && { approval: String(approval) }), by: String(by) }, now);
+  save(file, { version: next.version, quorum: next.quorum, hash, approvers: next.approvers });
+  return { version: next.version, hash, quorum: next.quorum, seq: entry?.seq ?? null };
+}
+/** `leeway-mcp team join <id>`: where the owner's machine keeps its default team server (never a key). */
+export const teamClientFile = path.join(os.homedir(), '.leeway-mcp', 'team.json');
+
+/* ---------------- 0.9 owner CLI: leeway-mcp approvers add | disable (until the roster is anchored) ---------------- */
+const anchoredRefusal = (what) => `the roster is anchored in the ledger (v${rosterLedger.latest()?.version}): ${what} is a roster change that needs the team's quorum. Run \`leeway-mcp team ${what === 'adding an approver' ? 'add <id> --public-key <key>' : 'remove <id>'} --as <approver>\` and have the other approvers vote on it`;
+function sign(a, signer) {
+  const { proof, ...rest } = a;
+  const pr = proofFor(signer && typeof signer === 'object' ? signer : null, approverPayload(rest));
+  if (ownerKeyConfigured() && !pr) throw new Error('an owner key is configured: approver changes must be signed with it (run `leeway-mcp approvers ...` in a terminal and enter the owner passphrase)');
+  return pr ? { ...rest, proof: pr } : rest;
+}
+/** Owner-only, 0.9 registries (no anchored roster): register an approver. */
+export function addApprover(id, opts = {}, { signer = null, now = Date.now(), disabledIds = new Set() } = {}) {
+  if (rosterLedger.latest()) throw new Error(anchoredRefusal('adding an approver'));
+  const file = writableFile();
+  const cur = readForWrite(file);
+  if (cur.version != null) throw new Error(`${file} is a roster (v${cur.version}): change it with \`leeway-mcp team add ... --as <approver>\``);
+  const key = String(id ?? '').trim();
+  if (disabledIds.has(key)) throw new Error(`approver id ${key} was disabled before: pick another id`);
+  const entry = newEntry(cur.approvers, key, opts, now);
   const signed = sign(entry, signer);
-  save(file, [...list, signed]);
+  save(file, { approvers: [...cur.approvers, signed] });
   return { approver: view(signed, 'active'), file };
 }
-/** Owner-only: disable an approver for good. `record` writes the ledger entry (policy.js recordApproverEvent). */
+/** Owner-only, 0.9 registries: disable an approver for good. `record` writes the ledger entry (policy.js recordApproverEvent). */
 export function disableApprover(id, { signer = null, now = Date.now(), record = () => {} } = {}) {
+  if (rosterLedger.latest()) throw new Error(anchoredRefusal('removing an approver'));
   const file = writableFile();
-  const list = readForWrite(file);
+  const cur = readForWrite(file);
+  if (cur.version != null) throw new Error(`${file} is a roster (v${cur.version}): change it with \`leeway-mcp team remove <id> --as <approver>\``);
+  const list = cur.approvers;
   const i = list.findIndex((a) => a.id === String(id));
   if (i < 0) throw new Error(`no approver ${id}`);
-  const next = sign({ ...list[i], disabled: true, updatedAt: new Date(now).toISOString() }, signer);
+  const next = sign({ ...list[i], disabled: true, updatedAt: nowIso(now) }, signer);
   record(list[i].id);
   list[i] = next;
-  save(file, list);
+  save(file, { approvers: list });
   return { approver: view(next, 'disabled'), file };
 }
 
-// Start-up validation: an invalid registry or quorum rule set refuses to start the server (index.js).
-{
+// Start-up validation: an invalid registry or quorum rule set refuses to start the server (index.js). The roster anchor
+// is checked once policy.js has wired the ledger in (checkTeamStartup, called from policy.js).
+export function checkTeamStartup() {
   const src = registrySource();
   if (src.error) configErrors.push(src.error);
   if (src.kind) for (const e of load().errors) configErrors.push(e);
@@ -442,7 +634,7 @@ export function disableApprover(id, { signer = null, now = Date.now(), record = 
   // a rule no registered team can ever meet would park every matching request for good: say so at start-up
   if (src.kind && !load().errors.length && !q.errors.length) {
     const act = activeApprovers();
-    for (const r of q.rules) {
+    for (const r of quorumRules()) {
       const have = act.filter((a) => !r.role || a.roles.includes(r.role)).length;
       if (have < r.n) configErrors.push(`LEEWAY_QUORUM rule ${formatRule(r)} needs ${r.n} approver(s)${r.role ? ` with role ${r.role}` : ''}, but the registry has ${have} active`);
     }

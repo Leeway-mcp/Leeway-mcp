@@ -1,0 +1,13 @@
+{
+  "name": "leeway-adapter-vercel-ai-example",
+  "private": true,
+  "type": "module",
+  "description": "Leeway adapter for the Vercel AI SDK: spends through the Leeway Firewall, parked spends as AI SDK tool approvals",
+  "engines": { "node": ">=22" },
+  "scripts": { "agent": "node agent.mjs" },
+  "dependencies": {
+    "@ai-sdk/openai": "4.0.130",
+    "ai": "7.1.1",
+    "leeway-mcp": "file:../../../server"
+  }
+}

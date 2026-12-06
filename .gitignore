@@ -13,6 +13,8 @@ docs/twitter/video-ad-v2/
 
 # holder rewards engine: RPC cache (rebuildable from chain data)
 community/rewards/cache/
+# x402 Endpoint Facts: intermediate files of a run (crawl, probe, chain); the published index is site/x402-index/
+community/x402-index/work/
 # community tools: deps and local contest data (Telegram ids live there, never commit)
 community/node_modules/
 community/contest/data/

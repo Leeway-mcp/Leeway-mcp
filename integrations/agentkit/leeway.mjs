@@ -9,7 +9,7 @@ import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotoc
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { z } from 'zod';
 
-export const LEEWAY_PACKAGE = 'leeway-mcp@0.7.5';
+export const LEEWAY_PACKAGE = 'leeway-mcp@latest';
 
 const executionOn = () => ['on', 'true', '1', 'yes'].includes(String(process.env.LEEWAY_EXECUTION ?? 'off').toLowerCase());
 
@@ -24,7 +24,7 @@ function leewayEnv() {
   return env;
 }
 
-// stdio by default; Streamable HTTP when LEEWAY_MCP_URL is set (server: `npx leeway-mcp@0.7.5 http`).
+// stdio by default; Streamable HTTP when LEEWAY_MCP_URL is set (server: `npx leeway-mcp@latest http`).
 export async function connectLeeway() {
   const client = new Client({ name: 'leeway-agentkit', version: '1.0.0' });
   const transport = process.env.LEEWAY_MCP_URL

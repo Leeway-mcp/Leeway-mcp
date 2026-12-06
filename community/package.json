@@ -27,7 +27,9 @@
     "test:crew-m45": "node crew/test/alerts.test.mjs && node crew/test/profiles.test.mjs",
     "test:crew-browser": "node crew/test/join-browser.test.mjs",
     "test:crew-profile-browser": "node crew/test/profile-browser.test.mjs",
-    "crew": "node crew/server.mjs"
+    "crew": "node crew/server.mjs",
+    "test:x402-index": "node x402-index/test/x402-index.test.mjs",
+    "x402-index": "node x402-index/crawl.mjs && node x402-index/probe.mjs && node x402-index/chain.mjs && node x402-index/build.mjs"
   },
   "dependencies": {
     "viem": "2.57.17"

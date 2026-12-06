@@ -41,7 +41,7 @@ export function privySigner(cfg, d) {
 
   const signer = {
     name: 'privy',
-    capabilities: { sendTransaction: true, signTransaction: true, signTypedData: true, batch: 'sequential', swaps: true, x402: true, transfersOnly: false, proposes: false },
+    capabilities: { sendTransaction: true, signTransaction: true, signTypedData: true, batch: 'sequential', swaps: true, x402: true, mpp: true, transfersOnly: false, proposes: false },
     describe: () => ({ signer: 'privy', wallet_id: cfg.walletId, app_id: cfg.appId, authorization_key: Boolean(authKey), broadcast: cfg.broadcast === 'privy' ? 'privy (eth_sendTransaction)' : 'leeway (eth_signTransaction, checked, then broadcast)', api: new URL(cfg.apiUrl).host }),
     async getAddress() {
       if (address) return address;

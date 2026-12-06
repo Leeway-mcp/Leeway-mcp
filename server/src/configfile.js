@@ -12,7 +12,7 @@
 //     EQ_MARKET_HOURS_ONLY can only be turned on, EXECUTION only off; execution chains and the contract
 //     allowlist are intersected with the environment (or default), the denylist is a union, counterparty
 //     budgets take the lower value per name; a profile or merchant allowlist (narrowing by nature) fills in
-//   - LEEWAY_POLICY_FILE is environment-only (ignored here, trusted file or not): see ENV_ONLY
+//   - LEEWAY_POLICY_FILE, LEEWAY_X402_INDEX and LEEWAY_X402_INDEX_PUBKEY are environment-only (ignored here, trusted file or not): see ENV_ONLY
 //   - team approvals (team.js): the approver registry (LEEWAY_APPROVERS, LEEWAY_APPROVERS_FILE) is env-only;
 //     LEEWAY_QUORUM is tighten-only (the file's rules are added, the higher N wins per rule, so it can only raise what
 //     a request needs; a "via:key" rule is a rule of its own) and LEEWAY_QUORUM_DENY_VETO can only be turned on
@@ -27,6 +27,8 @@
 //   - pluggable signers (signers/config.js): LEEWAY_SIGNER, the Privy / Turnkey wallet and credentials, the Safe, its
 //     module and Transaction Service and the Safe API key are env-only (even in a trusted file). The one move a file may
 //     make is LEEWAY_SIGNER safe-allowance -> safe-propose (same Safe, the owners then sign every spend): it only tightens
+//   - recipient screening (sanctions.js): LEEWAY_SANCTIONS can only be turned on by any config file (trusted or not);
+//     LEEWAY_SANCTIONS_FILE (a custom list) is env-only
 //   - everything else (Telegram, tokens, bind host, state and key paths, bundler URLs, unknown keys) is ignored and
 //     reported by `doctor`
 // A TRUSTED file may also widen and set those keys (env still wins). Trusted means, on POSIX only: owned
@@ -87,9 +89,21 @@ export const ENV_ONLY = {
   // Leeway Verified (verified.js): where issued statements are kept. A writable file pointing it at another folder could
   // make the agent present an older (looser) statement the owner signed earlier
   LEEWAY_VERIFIED_DIR: 'the Leeway Verified statement folder is env-only: set it in the MCP client config env',
+  // x402 Endpoint Facts (x402index.js): the policy file's x402_index conditions read what it says, so a writable file
+  // pointing it at a forged index could keep those rules from firing (an unset index makes them fail closed)
+  LEEWAY_X402_INDEX: 'the x402 index source is env-only: set it in the MCP client config env',
+  // the key that must have signed the index: a writable file could swap it for its own key
+  LEEWAY_X402_INDEX_PUBKEY: 'the x402 index signing key is a trust anchor: set it in the MCP client config env',
+  LEEWAY_VERIFIED_ISSUER_KEY_FILE: 'the Leeway Verified issuer key file is env-only: set it in the MCP client config env',
   // team approvals (team.js): who may approve is a trust anchor, like the agent registry
   LEEWAY_APPROVERS: 'the approver registry is env-only: a config file cannot add approvers',
   LEEWAY_APPROVERS_FILE: 'the approver registry path is env-only: a config file cannot point at another registry',
+  // MCP Apps approval card (card.js, preview): what the chat host renders next to a parked request is the owner's call
+  LEEWAY_MCP_APPS: 'the MCP Apps approval card is turned on or off in the MCP client config env',
+  // recipient screening (sanctions.js): which extra list is screened against is the owner's call
+  LEEWAY_SANCTIONS_FILE: 'the custom sanctions list path is env-only: set it in the MCP client config env',
+  // the team server an approver's CLI votes on (teamhttp.js): a writable file must not point a vote at another server
+  LEEWAY_TEAM_SERVER: 'the team server is env-only: set it with `leeway-mcp team join --server` or in the environment',
   ...Object.fromEntries(SIGNER_ENV_KEYS.filter((k) => k !== 'LEEWAY_SIGNER').map((k) => [k, SIGNER_ENV_ONLY])),
 };
 export const KEY_GROUPS = [
@@ -193,7 +207,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_MAX_MICRO_PER_HOUR', 'LEEWAY_MAX_TX_PER_HOUR', 'LEEWAY_MICRO_ALLOWANCE_USD', 'LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_OWNER_KEY_FILE',
   'LEEWAY_OWNER_PUBKEY', 'LEEWAY_PAYMASTER_URL', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_POLICY_FILE', 'LEEWAY_PROFILE',
   'LEEWAY_PROXY_ALLOWED_ORIGINS', 'LEEWAY_PROXY_CHAIN', 'LEEWAY_PROXY_CLIENT_TOKENS', 'LEEWAY_PROXY_HOST', 'LEEWAY_PROXY_PERSONAL_SIGN',
-  'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_TOKEN', 'LEEWAY_PROXY_TYPED_DATA', 'LEEWAY_PROXY_UPSTREAM', 'LEEWAY_RADAR', 'LEEWAY_RADAR_DEDUP_MIN',
+  'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_TOKEN', 'LEEWAY_PROXY_TYPED_DATA', 'LEEWAY_PROXY_UPSTREAM', 'LEEWAY_RADAR', 'LEEWAY_RADAR_DEDUP_MIN', 'LEEWAY_MPP',
   'LEEWAY_RADAR_DENIAL_BURST', 'LEEWAY_RADAR_DENIAL_WINDOW_MIN', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_RADAR_EXPIRED_APPROVALS',
   'LEEWAY_RADAR_LOOKBACK_HOURS', 'LEEWAY_RADAR_MAX_ALERTS_PER_HOUR', 'LEEWAY_RADAR_NEAR_LIMIT_COUNT', 'LEEWAY_RADAR_NEAR_LIMIT_PCT',
   'LEEWAY_RADAR_NEW_COUNTERPARTY_MIN_USD', 'LEEWAY_RADAR_NEW_METHOD_MIN_USD', 'LEEWAY_RADAR_PAUSE_MIN', 'LEEWAY_RADAR_PAUSE_ON',
@@ -203,7 +217,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SP_CHAIN', 'LEEWAY_SP_DAYS', 'LEEWAY_SP_FALLBACK', 'LEEWAY_SP_FILE', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_PERMIT_URL',
   'LEEWAY_SP_RENEW_HOURS', 'LEEWAY_SP_RPC', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_TOKEN', 'LEEWAY_STRICT_CONTRACT_CALLS',
   'LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_TELEGRAM_SESSION_HOURS', 'LEEWAY_TELEGRAM_SESSION_USD', 'LEEWAY_TOOLS',
-  'LEEWAY_VERIFIED_DIR', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_QUORUM_DENY_VETO',
+  'LEEWAY_VERIFIED_DIR', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_QUORUM_DENY_VETO', 'LEEWAY_MCP_APPS', 'LEEWAY_X402_INDEX', 'LEEWAY_X402_INDEX_PUBKEY', 'LEEWAY_TEAM_SERVER', 'LEEWAY_VERIFIED_ISSUER_KEY_FILE',
   // approval channels and decision links (notify.js, decisions.js, outbound.js): env-only (CHANNEL_ENV_ONLY), the link lifetime only lowers
   'LEEWAY_SLACK_WEBHOOK_URL', 'LEEWAY_SLACK_BOT_TOKEN', 'LEEWAY_SLACK_CHANNEL', 'LEEWAY_SLACK_API_URL', 'LEEWAY_DISCORD_WEBHOOK_URL',
   'LEEWAY_SMTP_HOST', 'LEEWAY_SMTP_PORT', 'LEEWAY_SMTP_SECURITY', 'LEEWAY_SMTP_USER', 'LEEWAY_SMTP_PASS', 'LEEWAY_EMAIL_FROM', 'LEEWAY_EMAIL_TO',
@@ -214,6 +228,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_PRIVY_BROADCAST', 'LEEWAY_TURNKEY_ORGANIZATION_ID', 'LEEWAY_TURNKEY_API_PUBLIC_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_TURNKEY_SIGN_WITH',
   'LEEWAY_TURNKEY_API_URL', 'LEEWAY_SAFE_ADDRESS', 'LEEWAY_SAFE_CHAIN', 'LEEWAY_SAFE_ALLOWANCE_MODULE', 'LEEWAY_SAFE_TX_SERVICE_URL', 'LEEWAY_SAFE_API_KEY',
   'LEEWAY_SAFE_KEY_SIGNER',
+  // recipient screening (sanctions.js): on-only in a config file; the custom list path is env-only
+  'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE',
 ]);
 // Levenshtein distance, for "did you mean" on an unknown key
 function distance(a, b) {
@@ -308,6 +324,18 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
     if (ENV_ONLY[k]) { ignore(k, ENV_ONLY[k]); continue; }
     const fv = String(values[k]).trim();
     const how = isSet(env, k) ? 'tightened' : 'applied';
+    // recipient screening: any config file, trusted or not, can only turn it on (an unknown word turns it on too)
+    if (k === 'LEEWAY_SANCTIONS') {
+      if (OFF_WORDS.includes(fv.toLowerCase())) ignore(k, 'a config file can only turn recipient screening on (LEEWAY_SANCTIONS=off belongs in the MCP client config env)');
+      else set(k, 'on', how);
+      continue;
+    }
+    if (k === 'LEEWAY_MPP') {
+      // the MPP preview is enabled from the client's environment only (THREAT_MODEL S38); a file, trusted or not, can only turn it off
+      if (fv.toLowerCase() === 'off') set(k, 'off', how);
+      else ignore(k, 'the MPP preview is enabled from the client config env only: a config file can only set LEEWAY_MPP=off');
+      continue;
+    }
     if (trusted) { if (isSet(env, k)) st.overridden.push(k); else set(k, fv); continue; }
     if (k in NUM) {
       if (!NUM_RE.test(fv)) { st.errors.push(`${k}="${values[k]}" in the config file is not a valid number`); continue; }
@@ -407,7 +435,9 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
 }
 
 /** Reads the config file with the checks above. @returns {{exists, text, trusted, mode, errors, warnings}} */
-export function readConfigFile(file, { platform = process.platform, home = os.homedir(), what = 'config file' } = {}) {
+export function readConfigFile(file, { platform = process.platform, home = os.homedir(), what = 'config file', maxBytes = MAX_CONFIG_BYTES } = {}) {
+  // maxBytes: the x402 index (x402index.js) is read with these checks and a larger cap
+  const big = `${file} is larger than ${maxBytes === MAX_CONFIG_BYTES ? '64 KB' : `${Math.round(maxBytes / 1048576)} MB`}`;
   const r = { exists: false, text: null, trusted: false, mode: null, errors: [], warnings: [] };
   if (platform === 'win32') {
     let lst;
@@ -416,11 +446,11 @@ export function readConfigFile(file, { platform = process.platform, home = os.ho
     r.mode = lst.mode & 0o777;
     if (lst.isSymbolicLink()) r.errors.push(`${file} is a symlink: refusing to follow it`);
     else if (!lst.isFile()) r.errors.push(`${file} is not a regular file`);
-    else if (lst.size > MAX_CONFIG_BYTES) r.errors.push(`${file} is larger than 64 KB`);
+    else if (lst.size > maxBytes) r.errors.push(big);
     if (r.errors.length) return r;
     if (!insideProfile(file, home, platform)) r.warnings.push(`${file} is outside your user profile: other accounts may be able to edit it (an untrusted file can only tighten settings)`);
     const buf = fs.readFileSync(file);
-    if (buf.length > MAX_CONFIG_BYTES) { r.errors.push(`${file} is larger than 64 KB`); return r; }
+    if (buf.length > maxBytes) { r.errors.push(big); return r; }
     r.text = buf.toString('utf8');
     return r; // never trusted on Windows
   }
@@ -440,14 +470,14 @@ export function readConfigFile(file, { platform = process.platform, home = os.ho
     if (!st.isFile()) r.errors.push(`${file} is not a regular file`);
     else if (st.uid !== me && st.uid !== 0) r.errors.push(`${file} is owned by another user (uid ${st.uid})`);
     else if (st.mode & 0o022) r.errors.push(`${file} is writable by other users (mode ${r.mode.toString(8)}): run chmod 600 ${file}`);
-    else if (st.size > MAX_CONFIG_BYTES) r.errors.push(`${file} is larger than 64 KB`);
+    else if (st.size > maxBytes) r.errors.push(big);
     if (r.errors.length) return r;
     const dir = path.dirname(path.resolve(file));
     if (fs.statSync(dir).mode & 0o022) { r.errors.push(`${dir}: the directory holding the ${what} is writable by other users: run chmod 700 on it`); return r; }
     r.trusted = st.uid === 0 && me !== 0 && parentsTrusted(dir);
-    const buf = Buffer.alloc(Math.min(st.size, MAX_CONFIG_BYTES) + 1);
+    const buf = Buffer.alloc(Math.min(st.size, maxBytes) + 1);
     const n = fs.readSync(fd, buf, 0, buf.length, 0);
-    if (n > MAX_CONFIG_BYTES) { r.errors.push(`${file} is larger than 64 KB`); return r; }
+    if (n > maxBytes) { r.errors.push(big); return r; }
     r.text = buf.subarray(0, n).toString('utf8');
     return r;
   } finally { fs.closeSync(fd); }

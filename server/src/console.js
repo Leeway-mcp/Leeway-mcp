@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import * as ledger from './policy.js';
 import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
 import { describeRule } from './policyfile.js';
+import { indexSetting, indexPubkey, loadIndex, STALE_MS } from './x402index.js';
 import { listApprovals, approvalsFile } from './approvals.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { activeSigner, signerProblem } from './signers/index.js';
@@ -16,15 +17,16 @@ import { CHAINS, CHAIN_NAMES, rpc } from './data.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint } from './owner.js';
 import { configErrors } from './config.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
-import { loaded as configLoaded } from './configfile.js';
+import { loaded as configLoaded, readConfigFile } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource } from './agents.js';
-import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, denyVeto, linkCanApprove } from './team.js';
+import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, denyVeto, linkCanApprove, rosterState } from './team.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
 import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
 import { listIntents } from './intents.js';
+import { sanctionsStatus, sanctionsConfigErrors } from './sanctions.js';
 
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]', '::1'];
 
@@ -244,7 +246,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else {
       const all = listApprovers(), act = all.filter((a) => a.status === 'active');
       (act.length ? ok : bad)('approvers', `team approvals · ${act.length} active${act.length ? `: ${act.map((a) => `${a.id}${a.telegram ? ' (telegram)' : ''}${a.roles.length ? ` [${a.roles.join(',')}]` : ''}`).join(', ')}` : ''}${all.length > act.length ? ` · not active: ${all.filter((a) => a.status !== 'active').map((a) => `${a.id} (${a.status})`).join(', ')}` : ''} · quorum ${formatQuorum(quorumRules())} · deny veto ${denyVeto() ? 'on' : 'off'}`, act.length ? undefined : 'register approvers with `leeway-mcp approvers add`');
-      if (!ownerKeyConfigured()) warn('approvers', 'approver entries are not signed (no owner key): any process running as this OS user that can write the registry file can add an approver', 'run `leeway-mcp owner-key init`, re-add the approvers, or keep the registry inline in LEEWAY_APPROVERS');
+      // the roster (1.0): anchored in the ledger, changes need the team's quorum; a 0.9 registry is still owner-managed
+      const rs = rosterState();
+      if (rs.anchored) ok('roster', `v${rs.version} ${String(rs.hash).slice(0, 16)}… anchored in the ledger (entry ${rs.ledger?.seq}) · changes need the quorum (\`leeway-mcp team add | remove | quorum --as\`) · \`leeway-mcp team log\` shows every vote`);
+      else warn('roster', 'the approver registry is a 0.9 registry: not anchored in the ledger, changed by the owner alone', 'run `leeway-mcp team init` (owner) so that every roster change needs the team quorum and is recorded in the ledger');
+      if (!ownerKeyConfigured() && !rs.anchored) warn('approvers', 'approver entries are not signed (no owner key): any process running as this OS user that can write the registry file can add an approver', 'run `leeway-mcp owner-key init`, re-add the approvers, or keep the registry inline in LEEWAY_APPROVERS');
     }
   }
 
@@ -252,7 +258,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const limits = { LEEWAY_DAILY_LIMIT_USD: p.dailyLimitUsd, LEEWAY_PER_TX_LIMIT_USD: p.perTxLimitUsd, LEEWAY_HARD_CAP_USD: p.hardCapUsd, LEEWAY_MICRO_ALLOWANCE_USD: p.microAllowanceUsd, LEEWAY_MAX_TX_PER_HOUR: p.maxTxPerHour, LEEWAY_MAX_MICRO_PER_HOUR: p.maxMicroPerHour };
   // invalid numeric settings (config.js): the server refuses to start with them
   const broken = [...new Set([...Object.keys(limits).filter((k) => !(limits[k] >= 0)), ...configErrors.map((e) => e.split('=')[0]).filter((k) => k in limits)])];
-  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits) && !tp.errors.includes(x) && !(cf?.errors || []).includes(x) && !activePolicyFile().errors.includes(x) && !ownerKeyError(x))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
+  for (const e of configErrors.filter((x) => !(x.split('=')[0] in limits) && !tp.errors.includes(x) && !(cf?.errors || []).includes(x) && !activePolicyFile().errors.includes(x) && !sanctionsConfigErrors.includes(x) && !ownerKeyError(x))) bad('settings', e, 'fix or unset it: the server refuses to start until then');
   if (broken.length) bad('policy limits', `not a valid non-negative number: ${broken.join(', ')} (the server refuses to start)`, `set ${broken[0]} to a number, or unset it for the default`);
   else {
     ok('policy limits', `daily ${usd(p.dailyLimitUsd)} · per-tx ${usd(p.perTxLimitUsd)} · hard cap ${usd(p.hardCapUsd)} · micro ${usd(p.microAllowanceUsd)}`);
@@ -264,6 +270,16 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (ignored > 0) warn('counterparty budgets', `${ignored} malformed entr${ignored > 1 ? 'ies' : 'y'} ignored`, 'use name=usd pairs: LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"');
   ok('counterparty budgets', budgets.length ? budgets.map(([k, v]) => `${k} ${usd(v)}`).join(' · ') : 'none (LEEWAY_COUNTERPARTY_LIMITS)');
   ok('allow / deny lists', `${p.allowlist.length} allowed · ${p.denylist.length} denied`);
+  // recipient screening (sanctions.js): each list's date, and a warning once ANY list is older than 30 days (a fresh
+  // custom list never hides a stale OFAC list)
+  const sx = sanctionsStatus();
+  if (!sx.enabled) warn('recipient screening', `off (${sx.why})`, 'unset LEEWAY_SANCTIONS to screen recipients against the bundled OFAC SDN list (docs/SCREENING.md)');
+  else if (sx.broken) bad('recipient screening', `on, but the list cannot be used: ${sx.errors[0]} (every spend is refused and the server refuses to start)`, 'reinstall or update leeway-mcp, fix LEEWAY_SANCTIONS_FILE, or refresh it with `leeway-mcp sanctions update --out <file>`; LEEWAY_SANCTIONS=off turns screening off');
+  else {
+    const lists = sx.lists.map((l) => `${l.list} list dated ${l.list_date} (${l.count} addresses, ${l.ageDays} day${l.ageDays === 1 ? '' : 's'} old)`).join(' + ');
+    if (sx.stale) warn('recipient screening', `on · ${lists} · stale: ${sx.staleLists.join(', ')}`, `a list older than ${sx.staleDays} days: lists change, so update leeway-mcp (the bundled OFAC SDN list), or run \`leeway-mcp sanctions update --out <file>\` and set LEEWAY_SANCTIONS_FILE (screening is a convenience, not legal compliance advice)`);
+    else ok('recipient screening', `on · ${lists} · a listed counterparty or recipient is a hard deny`);
+  }
   const contracts = contractAllowlistText();
   if (strictContractCalls) ok('contract calls', `strict: calldata to a contract not on the allowlist asks you first · allowlist: ${contracts.length ? contracts.join(', ') : 'empty (LEEWAY_CONTRACT_ALLOWLIST)'}`);
   else warn('contract calls', `strict mode OFF (LEEWAY_STRICT_CONTRACT_CALLS=${env.LEEWAY_STRICT_CONTRACT_CALLS}): any $0 contract call passes as a micro-payment${contracts.length ? ` · allowlist: ${contracts.join(', ')}` : ''}`, 'unset LEEWAY_STRICT_CONTRACT_CALLS and list the contracts your agent needs in LEEWAY_CONTRACT_ALLOWLIST');
@@ -283,6 +299,28 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (d.rules.length > 5) ok('  rules', `… ${d.rules.length - 5} more: \`leeway-mcp policy check\``);
     for (const w of pf.warnings) warn('policy file', w, 'see docs/POLICY.md');
   }
+  // x402 Endpoint Facts (LEEWAY_X402_INDEX): facts for policy-file rules (read on use, not here). Whoever serves it decides
+  // whether those rules fire, so doctor names the source, the pinned key and a file other accounts may edit
+  const ixs = indexSetting(env);
+  const ixk = indexPubkey(env);
+  if (!ixs) ok('x402 index', 'off (LEEWAY_X402_INDEX): x402_quote and x402_pay show no index facts; a policy-file rule on x402_index treats every fact as unknown (fail closed)');
+  else if (ixs.error) warn('x402 index', `LEEWAY_X402_INDEX: ${ixs.error}: every fact is unknown (fail closed)`, 'use a local file or an https URL (docs/POLICY.md)');
+  else {
+    const signed = ixk?.key ? 'signature required (LEEWAY_X402_INDEX_PUBKEY)' : 'unsigned';
+    if (ixk?.error) warn('x402 index', `${ixk.error}: every fact is unknown until it is fixed`, 'set the base64 SPKI Ed25519 key printed by community/x402-index/sign.mjs --keygen');
+    else if (ixk?.key) ok('x402 index', `${ixs.kind} ${ixs.where} · ${signed} · facts for policy-file rules; an unavailable, stale or unsigned index means unknown facts`);
+    else warn('x402 index', `${ixs.kind} ${ixs.where} · ${signed}: whoever serves this index can make your x402_index rules not fire`, 'point it only at a source you trust, and pin LEEWAY_X402_INDEX_PUBKEY so only a file the key holder signed counts');
+    if (ixs.kind === 'file') { try { for (const w of readConfigFile(ixs.where, { what: 'x402 index', maxBytes: 16 * 1024 * 1024 }).warnings) warn('x402 index', w.replace('an untrusted file can only tighten settings', 'whoever can edit it decides what your x402_index rules see'), 'keep the index file inside your profile, writable only by you'); } catch { /* reported on use */ } }
+    // the index itself, read as x402_quote reads it: a stale or unsigned index means every fact is unknown (fail closed)
+    const li = await loadIndex({ env }).catch((e) => ({ status: 'unavailable', error: String(e?.message ?? e).slice(0, 120) }));
+    const sigName = ixs.kind === 'file' ? `${path.basename(ixs.where)}.sig` : `${ixs.where}.sig`;
+    const ageDays = li.status === 'ok' ? Math.floor((Date.now() - Date.parse(li.generated_at)) / 86_400_000) : 0;
+    if (li.status === 'ok' && Date.now() - Date.parse(li.generated_at) > STALE_MS) warn('x402 index', `stale: generated_at ${li.generated_at} (${ageDays} days ago, limit ${STALE_MS / 86_400_000}): every fact is unknown`, 'rebuild or refresh the index (community/x402-index) and sign it again if a key is pinned');
+    else if (li.status === 'unverified' && /^no signature/.test(li.error ?? '')) warn('x402 index', `signature required (LEEWAY_X402_INDEX_PUBKEY) but ${sigName} is missing: every fact is unknown`, 'sign the index with community/x402-index/sign.mjs and publish the .sig next to it');
+    else if (li.status !== 'ok') warn('x402 index', `${li.status}: ${li.error ?? 'cannot be read'}: every fact is unknown`, 'fix the source, or unset LEEWAY_X402_INDEX if no policy rule uses x402_index');
+    else ok('x402 index', `read: ${li.count} endpoints, generated_at ${li.generated_at} (${ageDays} days ago)${li.signed ? ', signature verified' : ''}`);
+  }
+  for (const r of activePolicyFile().doc?.rules ?? []) if (r.when?.x402_index && r.effect === 'allow') warn('policy file', `rule "${r.name}": an allow rule on x402_index changes nothing`, 'use needs_approval or deny for rules on index facts');
 
   // execution
   const unknown = list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').filter((c) => !CHAINS[c]);
@@ -383,7 +421,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else {
     const head = typeof ledger.ledgerHead === 'function' ? ledger.ledgerHead() : null;
     const legacy = head?.seq === 0 ? [head.legacyGrants && `${head.legacyGrants} grant(s)`, head.legacyApprovals && `${head.legacyApprovals} approved request(s)`].filter(Boolean) : [];
-    if (head?.seq === 0) ok('ledger head', `first 0.7.5 start recorded on an empty ledger (${head.at?.slice(0, 16).replace('T', ' ')} UTC)${legacy.length ? ` · ${legacy.join(' and ')} from before 0.7.5 carry no ledger entry and stay usable until they expire` : ''}`);
+    if (head?.seq === 0) ok('ledger head', `head marker created on first start (empty ledger) (${head.at?.slice(0, 16).replace('T', ' ')} UTC)${legacy.length ? ` · ${legacy.join(' and ')} from before 0.7.5 carry no ledger entry and stay usable until they expire` : ''}`);
     else if (head) ok('ledger head', `entry ${head.seq} · matches the ledger${head.acknowledged ? ' · reset by `ledger acknowledge-rewind`' : ''}`);
   }
   // the end of a session is recorded twice (sessions.json endedAt, ledger session_ended): they must agree

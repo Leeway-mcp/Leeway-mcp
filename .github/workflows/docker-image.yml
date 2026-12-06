@@ -1,0 +1,127 @@
+name: Publish Docker image
+# Builds the server image from server/Dockerfile for linux/amd64 and linux/arm64 and pushes it to
+# ghcr.io/leeway-mcp/leeway-mcp:<version> (plus :latest when the version has no pre-release suffix) with BuildKit
+# SLSA provenance (mode=max) and an SBOM attached to the image, then signs a GitHub build attestation for the
+# pushed digest (Sigstore, OIDC).
+#
+# Runs ONLY when a tag v<version> is pushed (GitHub creates the tag when a release is published) or by hand
+# (Actions -> Publish Docker image -> Run workflow). Pull requests and ordinary pushes never reach this file; their
+# build-and-smoke-test is docker.yml. A manual run pushes :<version> only, unless "latest" is ticked.
+#
+# Every action is pinned to a commit SHA (looked up on 2026-12-05; the tag it belongs to is in the comment).
+# Dependabot (github-actions ecosystem) proposes updates. One-time owner steps: docs/MAINTAINERS.md section 2b.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      latest:
+        description: 'Also move :latest to this build (a tag push does this by itself for a non-pre-release version)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/leeway-mcp/leeway-mcp
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Lint the Dockerfile (hadolint)
+        run: docker run --rm -i hadolint/hadolint:v2.12.0@sha256:30a8fd2e785ab6176eed53f74769e04f125afb2f74a6c52aef7d463583b6d45e hadolint --failure-threshold warning - < server/Dockerfile
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build for the runner (local, not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: server
+          load: true
+          push: false
+          tags: leeway-mcp:test
+          build-args: |
+            REVISION=${{ github.sha }}
+      - name: Smoke test (non-root, read-only root, stdio + HTTP, compose config)
+        run: bash deploy/docker/smoke-test.sh leeway-mcp:test
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: ghcr
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io/leeway-mcp/leeway-mcp (and the attestation next to it)
+      id-token: write # Sigstore signing of the build attestation over OIDC
+      attestations: write # store the attestation on GitHub (actions/attest-build-provenance)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Version from server/package.json; tags to push
+        id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          WANT_LATEST: ${{ inputs.latest }}
+        run: |
+          V=$(node -p "require('./server/package.json').version")
+          grep -q "^ARG VERSION=$V\$" server/Dockerfile || { echo "ARG VERSION in server/Dockerfile does not match server/package.json ($V)"; exit 1; }
+          if [ "$EVENT" = "push" ]; then
+            [ "v$V" = "$REF_NAME" ] || { echo "tag $REF_NAME does not match server/package.json version $V"; exit 1; }
+            case "$V" in *-*) LATEST=false ;; *) LATEST=true ;; esac
+          else
+            LATEST="${WANT_LATEST:-false}"
+          fi
+          TAGS="$IMAGE:$V"
+          [ "$LATEST" = "true" ] && TAGS="$TAGS,$IMAGE:latest"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
+          echo "building $TAGS from $GITHUB_SHA"
+      # the runtime stage runs a few shell commands on arm64 (adduser, rm): emulated with QEMU
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push (linux/amd64 + linux/arm64) with provenance and SBOM
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: server
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.v.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.v.outputs.version }}
+            REVISION=${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+      - name: GitHub build attestation for the pushed digest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/leeway-mcp/leeway-mcp
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - name: How to verify this image
+        env:
+          V: ${{ steps.v.outputs.version }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          echo "pushed $IMAGE:$V @ $DIGEST"
+          echo "provenance: docker buildx imagetools inspect $IMAGE:$V --format '{{json .Provenance}}'"
+          echo "SBOM:       docker buildx imagetools inspect $IMAGE:$V --format '{{json .SBOM}}'"
+          echo "GitHub:     gh attestation verify oci://$IMAGE:$V --owner Leeway-mcp"

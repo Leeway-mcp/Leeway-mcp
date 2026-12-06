@@ -86,6 +86,8 @@ severity, the threshold it crossed and the ledger seq numbers of its evidence. B
 | `approvals_expired` | N approval requests in the window ran out without being used (never decided, or approved and not used by its use-by time) | `LEEWAY_RADAR_EXPIRED_APPROVALS` (3) | info |
 | `ledger_unverified` | the ledger fails verification (no other rule runs) | none | high |
 | `link_guessing` | 5 wrong passphrases or codes on decision links within an hour (ledger `link_auth_failed`): someone who can open the links is guessing. After 10 in an hour, link approvals lock for 15 minutes | none | high |
+| `sanctioned_address` | an action was refused because its counterparty or a recipient is on a sanctions list ([recipient screening](SCREENING.md)): one alert per refusal, naming the address and the list date. The deny already holds; the alert tells you the agent tried | none | high |
+| `re_signed_nonce` | the same MPP challenge (chain and EIP-3009 nonce) was signed more than once (MPP preview, [MPP.md](MPP.md)): only one authorization can settle, each one was charged; `x402_pay` refuses a re-signing while the earlier authorization is unsettled and valid, so this names a merchant that withholds settlement past that window | none | warn |
 
 "Actions" are spends, parked requests and policy denials: what the agent started, not owner decisions.
 
@@ -111,7 +113,7 @@ Nothing was blocked: radar only reports.
   for a day) is sent again only with newer evidence and after `LEEWAY_RADAR_DEDUP_MIN` (60).
 - **Order.** Alerts go out highest severity first (`high`, then `warn`, then `info`).
 - **Rate limit.** At most `LEEWAY_RADAR_MAX_ALERTS_PER_HOUR` (10, up to 120) per hour. `ledger_unverified`,
-  `denial_burst`, `spend_spike` and `link_guessing` are never held back. Any other alert above the limit is queued (not marked as sent)
+  `denial_burst`, `spend_spike`, `link_guessing` and `sanctioned_address` are never held back. Any other alert above the limit is queued (not marked as sent)
   and delivered on a later pass, in the same order, as the limit allows; each message says how many are still queued.
   The queue is kept in `radar.json`. Queued alerts are visible in `radar_alerts`, the CLI and the dashboard meanwhile.
 - **When it runs.** After every ledger entry the server writes (coalesced) and every minute.

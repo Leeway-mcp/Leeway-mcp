@@ -1,0 +1,44 @@
+/* =========================================================
+   Leeway · x402 Endpoint Facts (x402-index.html)
+   Builds on metrics.css (mx- hero, notes, method card); the table is ix-.
+   ========================================================= */
+.ix-body { --ix-flag: #ffb27a; }
+.ix-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.ix-disclaimer b { color: var(--text); font-weight: 600; }
+
+.ix-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; margin: 0 0 14px; font-family: var(--f-mono); font-size: 11.5px; color: var(--muted); }
+.ix-search { display: flex; align-items: center; gap: 10px; }
+.ix-search span { letter-spacing: 0.14em; text-transform: uppercase; font-size: 10.5px; }
+.ix-search input { width: min(320px, 70vw); padding: 8px 12px; background: var(--card); border: 1px solid var(--line-2); border-radius: 2px; color: var(--text); font: inherit; font-size: 12.5px; }
+.ix-search input:focus { outline: 2px solid var(--gold-2); outline-offset: 1px; }
+.ix-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.ix-check input { accent-color: var(--gold-2); }
+.ix-shown { margin-left: auto; color: var(--dim); }
+
+.ix-wrap { overflow-x: auto; }
+.ix-wrap:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 2px; }
+.ix-table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ix-table th { position: sticky; top: 0; z-index: 1; background: var(--card-2); border-bottom: 1px solid var(--line-2); padding: 0; text-align: left; white-space: nowrap; }
+.ix-table th button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 11px 12px; font-family: var(--f-mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); cursor: pointer; }
+.ix-table th button:hover { color: var(--gold-1); }
+.ix-table th button:focus-visible { outline: 2px solid var(--gold-2); outline-offset: -2px; }
+.ix-table th[aria-sort] button { color: var(--gold-1); }
+.ix-table th[aria-sort="ascending"] button::after { content: " ↑"; }
+.ix-table th[aria-sort="descending"] button::after { content: " ↓"; }
+.ix-table td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; color: #d6d6de; white-space: nowrap; }
+.ix-table tbody tr:hover td { background: rgba(255, 255, 255, 0.02); }
+.ix-table td.ix-url { white-space: normal; min-width: 260px; max-width: 420px; overflow-wrap: anywhere; }
+.ix-url b { display: block; color: var(--text); font-weight: 500; }
+.ix-url span { display: block; font-family: var(--f-mono); font-size: 11px; color: var(--muted); }
+.ix-url small { display: block; margin-top: 3px; font-family: var(--f-mono); font-size: 10px; color: var(--dim); }
+.ix-dim { color: var(--dim); }
+.ix-down { color: var(--mx-warn); }
+.ix-flag { display: inline-block; margin: 0 4px 4px 0; padding: 2px 7px; border: 1px solid rgba(255, 178, 122, 0.5); border-radius: 999px; font-family: var(--f-mono); font-size: 10px; color: var(--ix-flag); cursor: help; }
+.ix-empty { text-align: center; color: var(--dim); padding: 28px 12px !important; }
+.ix-legend { margin: 12px 0 0; font-size: 12px; color: var(--dim); max-width: 900px; }
+.mx-why code, .mx-note code { font-family: var(--f-mono); font-size: 12px; }
+
+@media (max-width: 560px) {
+  .ix-shown { margin-left: 0; width: 100%; }
+  .ix-table { font-size: 12px; }
+}

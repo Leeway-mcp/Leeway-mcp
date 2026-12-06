@@ -1,0 +1,12 @@
+{
+  "_comment": "Exchange reference prices. `recorded` is the real Yahoo Finance quote the server's referenceQuote() returned (same endpoint the equity tools use, no key). `gap_down` is SYNTHETIC: the same share 3.14 % lower, the situation Parity Guard exists for (the stock moved, the token's feed has not caught up yet, so the token now costs more than the share). It is labelled as such wherever the demo prints it.",
+  "recorded_at": "2026-12-05T16:41:50Z",
+  "recorded": {
+    "AAPL": { "ticker": "AAPL", "name": "Apple Inc.", "exchange": "NasdaqGS", "currency": "USD", "price": 345.87, "previous_close": 358.54, "as_of": "2026-12-04T21:00:01Z", "source": "Yahoo Finance" },
+    "TSLA": { "ticker": "TSLA", "name": "Tesla, Inc.", "exchange": "NasdaqGS", "currency": "USD", "price": 410.65, "previous_close": 400, "as_of": "2026-12-04T21:00:01Z", "source": "Yahoo Finance" },
+    "MSFT": { "ticker": "MSFT", "name": "Microsoft Corporation", "exchange": "NasdaqGS", "currency": "USD", "price": 450, "previous_close": 492.85, "as_of": "2026-12-04T21:00:01Z", "source": "Yahoo Finance" }
+  },
+  "gap_down": {
+    "AAPL": { "ticker": "AAPL", "name": "Apple Inc.", "exchange": "NasdaqGS", "currency": "USD", "price": 335.0, "as_of": "2026-12-04T20:30:00Z", "source": "synthetic: recorded quote minus 3.14 %", "synthetic": true }
+  }
+}

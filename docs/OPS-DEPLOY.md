@@ -341,10 +341,17 @@ tiny separate container, C6b), the hourly pass re-check and a one-minute due swe
   `/var/lib` starts with `sudo`, as written; nothing here needs a root shell.
 - **[Telegram]**: your own Telegram account, talking to @LeewayProBot.
 
-**What `main` is today.** `main` is the released 0.9.0 (`70f8546` or later, for example 0.9.1). It does **not**
-contain wave 2 (`community/ops`): wave 2 was deployed from the temporary checkout `/opt/leeway/ops-src` (steps 2-7) and
-step 8 ("main moves to release/wave2") never happened. `release/crew` contains wave 2, Crew Pass and a merge of
-`main` (0.9.0), so in C8 `main` moves straight to `release/crew` and Ops comes along.
+**What `main` is today.** `main` is the released 1.0.0 (`2f5137c`, 2026-12-06). It does **not** contain wave 2
+(`community/ops`): wave 2 was deployed from the temporary checkout `/opt/leeway/ops-src` (steps 2-7) and step 8 ("main
+moves to release/wave2") never happened. `release/crew` contains wave 2, Crew Pass and a merge of `main` at 1.0.0, so in
+C8 `main` moves to `release/crew` without losing anything released in 1.0.0, and Ops comes along.
+
+**1.0.0 notes for this deploy.** The site part of 1.0.0 is static and ships with C8: `site/x402-index.html` plus the
+dataset under `site/x402-index/` (refreshed by `.github/workflows/x402-index.yml`, which opens a branch, not a push to
+`main`), the 1.0 homepage and docs. `check-site-claims` now also asserts every tool count on the site against
+`server/src/profiles.js` (36 tools), so a release that changes the tool list must update the site in the same commit.
+Nothing in 1.0.0 changes the Ops or Crew containers, their env files or the Caddy blocks below; the published Docker
+image `ghcr.io/leeway-mcp/leeway-mcp:1.0.0` is the MCP server for users, not something this VPS runs.
 
 **Owner inputs** (have them ready before C3): a fresh @LeewayProBot token from BotFather; your numeric Telegram id
 (C3 says how to get it); three random values made on the server with `openssl` (C3: `CREW_PROXY_SECRET`,
@@ -367,7 +374,7 @@ when to flip the launch switch (C11).
 
 ```sh
 curl -s https://leeway.icu/api/health                          # Ops is up: {"ok":true,"version":"1.0.0"}
-sudo git -C /opt/leeway/repo log -1 --oneline                  # main as the site serves it (0.9.0 or later)
+sudo git -C /opt/leeway/repo log -1 --oneline                  # main as the site serves it (1.0.0, 2f5137c, or later)
 sudo git -C /opt/leeway/ops-src log -1 --oneline               # the checkout Ops runs from (release/wave2)
 sudo cat /etc/cron.d/leeway-site                               # the auto-pull: fetch + reset --hard origin/main
 sudo docker exec edge-caddy-1 caddy version                    # 2.8+ for log_skip (2.5-2.7: write skip_log)

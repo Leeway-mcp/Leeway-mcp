@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Verify a Leeway statement | Leeway</title>
-  <meta name="description" content="Check a Leeway Verified statement in your browser: the owner's Ed25519 signature, the expiry, the ledger head and the on-chain spend limit. Static page, nothing is uploaded." />
+  <title>Verify a Leeway statement or attestation | Leeway</title>
+  <meta name="description" content="Check a Leeway Verified statement, a per-payment attestation or a key document in your browser: Ed25519 signatures, expiry, key rotation and revocation, the ledger entry and the on-chain spend limit. Static page, nothing is uploaded. Not a certification." />
   <meta name="robots" content="noindex" />
   <meta name="referrer" content="no-referrer" />
   <meta name="theme-color" content="#06060a" />
@@ -63,30 +63,37 @@
         <span>LEEWAY</span>
       </a>
       <div class="nav__cta">
-        <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/spec/leeway-verified-v0.md" class="legal-back" target="_blank" rel="noopener">Read the spec →</a>
+        <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/specs/leeway-verified-v1.md" class="legal-back" target="_blank" rel="noopener">Read the spec →</a>
       </div>
     </div>
   </header>
 
   <main class="vf container">
-    <h1>Verify a Leeway statement <span class="vf-tag">preview</span></h1>
-    <p class="vf-sub">A Leeway Verified statement says how an AI agent's spending is limited, signed by its owner. Paste one below. Everything is checked in this browser: nothing is uploaded, and the only network request is the optional read-only on-chain check.</p>
+    <h1>Verify a Leeway statement or attestation <span class="vf-tag">v1</span></h1>
+    <p class="vf-sub">A Leeway Verified <b>statement</b> says how an AI agent's spending is limited, signed by its owner. An <b>attestation</b> says which policy guarded one recorded payment, signed by the server's issuer key. A <b>key document</b> is the owner's signed list of keys, rotations and revocations. Paste any of them below. Everything is checked in this browser: nothing is uploaded; the only network requests are the optional read-only on-chain check and, if you ask for it, one fetch of the owner's key document.</p>
 
     <div class="vf-card">
-      <h2>Statement</h2>
-      <textarea id="stmt" spellcheck="false" placeholder='{"payload": {"type": "leeway.verified.statement", ...}, "signature": {...}}' aria-label="Statement JSON"></textarea>
-      <div class="vf-row"><input type="file" id="stmtFile" accept=".json,application/json" aria-label="Open a statement file" /></div>
+      <h2>Document</h2>
+      <textarea id="stmt" spellcheck="false" placeholder='{"payload": {"type": "leeway.verified.statement" | "leeway.verified.attestation" | "leeway.verified.keys", ...}, "signature": {...}}' aria-label="Document JSON"></textarea>
+      <div class="vf-row"><input type="file" id="stmtFile" accept=".json,application/json" aria-label="Open a statement, attestation or key document file" /></div>
 
-      <label for="pin">Owner key you expect (fingerprint or base64 public key, optional but recommended)</label>
-      <input type="text" id="pin" spellcheck="false" autocomplete="off" placeholder="AB:CD:EF:… as printed by leeway-mcp owner-key show" />
+      <label for="pin">Key you expect (fingerprint or base64 public key, optional but recommended: the owner key for a statement or key document, the issuer key for an attestation without a key document)</label>
+      <input type="text" id="pin" spellcheck="false" autocomplete="off" placeholder="AB:CD:EF:… as the owner published it" />
 
-      <label for="wallet">Paying wallet address (optional: checks the statement belongs to this agent)</label>
+      <label for="keys">Owner's key document (optional: checks the signing key's role, rotation and revocation; paste it, open a file, or fetch it from the owner's site over https)</label>
+      <textarea id="keys" spellcheck="false" style="min-height:70px" placeholder='{"payload": {"type": "leeway.verified.keys", ...}, "signature": {...}}' aria-label="Key document JSON"></textarea>
+      <div class="vf-row"><input type="file" id="keysFile" accept=".json,application/json" aria-label="Open a key document file" /><input type="text" id="keysUrl" spellcheck="false" autocomplete="off" placeholder="https://owner.example/.well-known/leeway-verified.json (or leave empty to use the URL the document names)" style="flex:1 1 260px" /><button class="btn vf-btn" id="fetchKeys" type="button">Fetch</button></div>
+
+      <label for="wallet">Paying wallet address (statements only, optional: checks the statement belongs to this agent)</label>
       <input type="text" id="wallet" spellcheck="false" autocomplete="off" placeholder="0x…" />
 
-      <label for="ledgerFile">Ledger export (optional: ledger.jsonl from the owner)</label>
+      <label for="ledgerFile">Ledger export (optional: ledger.jsonl from the owner; for an attestation it must hold the attested entry)</label>
       <div class="vf-row" style="margin-top:0"><input type="file" id="ledgerFile" accept=".jsonl,.json,.txt" /></div>
 
-      <label class="vf-check"><input type="checkbox" id="chain" checked /> <span>Check the on-chain spend limit through a public RPC (read-only, only when the owner disclosed it)</span></label>
+      <label for="statementFile">Statement in force (attestations only, optional: the statement the attestation names, to compare its limits)</label>
+      <div class="vf-row" style="margin-top:0"><input type="file" id="statementFile" accept=".json,application/json" /></div>
+
+      <label class="vf-check"><input type="checkbox" id="chain" checked /> <span>Check a statement's on-chain spend limit through a public RPC (read-only, only when the owner disclosed it)</span></label>
       <div class="vf-row"><button class="btn btn--primary vf-btn" id="go" type="button">Verify</button></div>
       <p class="vf-status" id="status" role="status"></p>
     </div>
@@ -100,11 +107,16 @@
         <li>The agent's hash-chained ledger had this head when it was signed (check it against a ledger export).</li>
         <li>If an on-chain limit is disclosed: the Coinbase SpendPermissionManager enforces it, whatever the agent's software does.</li>
       </ul>
-      <h2>What it does not prove</h2>
+      <h2>What a valid attestation proves</h2>
       <ul class="vf-facts">
-        <li>That the agent has no other wallet or key outside Leeway.</li>
-        <li>How the agent behaves later, or that a compromised machine still enforces the off-chain limits.</li>
-        <li>Who the owner is. Compare the key fingerprint with one the owner published. This is not a certification or an audit.</li>
+        <li>The server holding the issuer key (listed in the owner's key document) states that its ledger holds this entry, with this hash, and that this decision path let it through: a policy rule, a grant, a session, a mandate, an owner approval via a named channel, or a team quorum with the voters' keys.</li>
+        <li>With a ledger export: the entry is really there, with the same evidence. With the statement it names: the limits in force then digest to the same value.</li>
+      </ul>
+      <h2>What neither proves</h2>
+      <ul class="vf-facts">
+        <li>That the agent has no other wallet or key outside Leeway, or that the payment was a good idea.</li>
+        <li>How the agent behaves later, or that a compromised machine still enforces the off-chain limits or keeps an honest ledger.</li>
+        <li>Who the owner is. Compare the key fingerprint with one the owner published. This is not a certification or an audit: the verdict is valid, valid with warnings or invalid, nothing stronger.</li>
       </ul>
     </div>
   </main>

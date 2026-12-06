@@ -81,7 +81,7 @@ try {
   const v1 = A.decide(r1.a.id, 'approve', 'cli:alice', as('alice'));
   check('quorum unmet: one of two approvals leaves it pending', v1.status === 'pending' && v1.quorum.approved_by.join() === 'alice' && !v1.quorum.met, v1.quorum.progress);
   check('quorum unmet: it cannot be used', /is pending/.test(A.consume(r1.a.id, r1.p, 'ops') ?? ''));
-  check('the vote is a ledger entry (approval_vote, signature hash, no signature)', lines().some((e) => e.kind === 'approval_vote' && e.subject === 'approval' && e.target === r1.a.id && e.approver === 'alice' && e.decision === 'approve' && /^[0-9a-f]{16}$/.test(e.sigHash) && !('sig' in e)));
+  check('the vote is a ledger entry (approval_vote, signature hash; a key vote carries its signature and use-by for offline checks)', lines().some((e) => e.kind === 'approval_vote' && e.subject === 'approval' && e.target === r1.a.id && e.approver === 'alice' && e.decision === 'approve' && /^[0-9a-f]{16}$/.test(e.sigHash) && typeof e.sig === 'string' && sha(e.sig).slice(0, 16) === e.sigHash && e.useBy === readItems().find((x) => x.id === r1.a.id).useBy));
   check('no approval_decided entry before the quorum is met', !lines().some((e) => e.kind === 'approval_decided' && e.approval === r1.a.id));
   /* same approver twice */
   check('the same approver twice is refused (counts once)', throws(() => A.decide(r1.a.id, 'approve', 'cli:alice', as('alice')), /already decided/));

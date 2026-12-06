@@ -258,16 +258,16 @@ ${JSON.stringify(again)}`);
   check('a pending update replaced after review: the old approval is refused too', /changed after the review/.test(out) && read('swap-agent').statement.payload.id === renewed.payload.id);
 
   // every string the page renders reaches the owner
-  const p = payloadFor(keyA, { agent: 'shop agent 7', issuedAt: w.now() - 3600_000, expiresAt: w.now() + 5 * DAY, channels: ['ops desk on call', 'owner-key-cli'] });
+  const p = payloadFor(keyA, { agent: 'shop-agent-7', issuedAt: w.now() - 3600_000, expiresAt: w.now() + 5 * DAY, channels: ['ops desk on call', 'owner-key-cli'] });
   p.policy_file = { sha256: 'cd'.repeat(32), rules: 2, summary: ['spend only on cloud invoices', 'never pay new merchants'] };
   await w.say(R, `/profile new text-agent Text Agent\n${JSON.stringify(sign(p, keyA))}`);
   const seen = w.tg.to(OWNER).slice(-2).map((m) => m.text).join('\n');
-  check('the review shows every text the page renders: full agent id, approval channels, policy summary lines', seen.includes('shop agent 7') && seen.includes('ops desk on call') && seen.includes('spend only on cloud invoices') && seen.includes('never pay new merchants'));
+  check('the review shows every text the page renders: full agent id, approval channels, policy summary lines', seen.includes('shop-agent-7') && seen.includes('ops desk on call') && seen.includes('spend only on cloud invoices') && seen.includes('never pay new merchants'));
 
   // limits on the owner's own words
   const refuse = async (mut) => { const q = payloadFor(keyA, { issuedAt: NOW - 3600_000, expiresAt: NOW + DAY }); mut(q); return (await checkStatement(sign(q, keyA), { now: NOW })).error || ''; };
-  check('agent id over 64 characters is refused', /agent id must be/.test(await refuse((q) => { q.subject.agent_id = 'a'.repeat(65); })));
-  check('agent id with other characters (markup, links) is refused', /agent id must be/.test(await refuse((q) => { q.subject.agent_id = 'bot <b>x</b>'; })) && /agent id must be/.test(await refuse((q) => { q.subject.agent_id = 'see t.me/x?y'; })));
+  check('agent id over 32 characters is refused (the Leeway Verified 1.0 limit)', /agent id must be/.test(await refuse((q) => { q.subject.agent_id = 'a'.repeat(33); })));
+  check('agent id with other characters (markup, links, spaces) is refused', /agent id must be/.test(await refuse((q) => { q.subject.agent_id = 'bot <b>x</b>'; })) && /agent id must be/.test(await refuse((q) => { q.subject.agent_id = 'see t.me/x?y'; })) && /agent id must be/.test(await refuse((q) => { q.subject.agent_id = 'shop agent 7'; })));
   check('a policy summary over 20 lines or with a line over 160 characters is refused', /policy summary/.test(await refuse((q) => { q.policy_file = { sha256: 'ab'.repeat(32), rules: 21, summary: Array(21).fill('x') }; })) && /policy summary/.test(await refuse((q) => { q.policy_file = { sha256: 'ab'.repeat(32), rules: 1, summary: ['y'.repeat(161)] }; })));
   check('bidi overrides and zero-width characters anywhere are refused', /invisible/.test(await refuse((q) => { q.approval.channels = ['tele‮gram']; })) && /invisible/.test(await refuse((q) => { q.policy_file = { sha256: 'ab'.repeat(32), rules: 1, summary: ['ok​ok'] }; })));
   const { textProblem } = await import('../lib/profiles.mjs');

@@ -27,11 +27,27 @@
 //   leeway-mcp agents list | rotate <id> | disable <id>     multi-agent mode (docs/MULTI_AGENT.md)
 //   leeway-mcp approver-key init <id> | show <id>          an approver's own Ed25519 key (team approvals)
 //   leeway-mcp approvers list | add <id> --public-key K [--name N] [--telegram <user id>] [--roles a,b] | disable <id>
+//                                    0.9 registries only: once `team init` anchored the roster, changes go through `team`
 //   leeway-mcp approve <id> --as <approver>   team approvals: one signed vote per approver (docs/TEAM_APPROVALS.md)
+//   leeway-mcp approve <id> --as <approver> --server https://leeway.example.com   vote from your own machine: the vote is
+//                                    signed here and sent over HTTPS; the key never leaves (docs/TEAM.md)
+//   leeway-mcp team init [--quorum "default=2"] [--approver <id>=<public key>]...   the first roster, anchored in the ledger
+//   leeway-mcp team join <id> [--server <url>]   an approver's own key on their machine, and the server they vote on
+//   leeway-mcp team add <id> --public-key K [--name N] [--telegram <user id>] [--roles a,b] [--as <approver>] [--ttl <min>]
+//   leeway-mcp team remove <id> [--as <approver>] | quorum "<rules>" [--as <approver>]   roster changes: requests of kind
+//                                    roster that the current roster approves (key-signed votes, every rule in force)
+//   leeway-mcp team show | log [--json] [--limit N] | log verify <ledger.jsonl> [--owner-key K]   who may approve, who voted
 //   leeway-mcp verified issue [--expires 7d] [--disclose onchain,policy,lists,wallet] [--agent <id>]
-//   leeway-mcp verified show [--agent <id>] [--json] | verify <file|url> [--key K] [--ledger F] [--wallet 0x..] [--offline]
-//                                    Leeway Verified (preview): signed policy statement (docs/VERIFIED.md)
+//   leeway-mcp verified show [--agent <id>] [--json] | verify <file|url> [--key K] [--keys F] [--ledger F] [--statement F] [--wallet 0x..] [--offline]
+//   leeway-mcp verified attest <seq> [--expires 30d] [--disclose counterparty] [--agent <id>] [--json]
+//   leeway-mcp verified issuer init|rotate|revoke <fingerprint>|show | keys [--json] | keys sign
+//                                    Leeway Verified: signed policy statement, per-payment attestations, key document (docs/VERIFIED.md)
 //   leeway-mcp ledger acknowledge-rewind   owner, on a terminal: accept a ledger that went backwards (README)
+//   leeway-mcp ledger verify [--json]      recompute the hash chain and check the head marker (same as the MCP tool verify_ledger)
+//   leeway-mcp ledger export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound]
+//                                    ledger export for accounting and audit, from a verified ledger only (docs/LEDGER_EXPORT.md)
+//   leeway-mcp sanctions status | check <address> | update --out <file> [--from <SDN.XML>] [--allow-older]
+//                                    recipient screening (OFAC SDN digital currency addresses, docs/SCREENING.md)
 //   leeway-mcp safe-proposals [--json]   LEEWAY_SIGNER=safe-propose: settle executed proposals, list the open ones
 //   leeway-mcp --version
 //
@@ -46,13 +62,15 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile, signerSettings } from './wallet.js';
 import { decide, listApprovals, getApproval } from './approvals.js';
-import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind } from './policy.js';
+import { createGrant, revokeGrant, listGrants, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull } from './policy.js';
 import { startTelegramPolling } from './telegram.js';
 import { doctor, serveDashboard, ownerAuthGate } from './console.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase } from './owner.js';
 import { linkCanApprove } from './team.js';
-import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE } from './team.js';
-import { recordApproverEvent } from './policy.js';
+import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, denyVeto, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster } from './team.js';
+import { recordApproverEvent, ledgerSnapshot } from './policy.js';
+import { handleTeamHttp, proposeRoster, defaultTeamServer, saveTeamServer, remotePending, remoteVote, remoteRoster, remotePropose } from './teamhttp.js';
+import { readTeamLog, formatTeamLog, parseLedger, exitCodeOf } from './teamlog.js';
 import { configErrors } from './config.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
@@ -62,16 +80,16 @@ import { handleDecision, startDecisionServer, initDecisionSecret, decisionSecret
 import { enabledChannels, refusedChannels } from './notify.js';
 import { approvalLines, formats } from './content.js';
 
-const VERSION = '0.9.1';
+const VERSION = '1.0.0';
 const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | verified issue|show|verify (preview) | ledger acknowledge-rewind | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | --version]';
+const USAGE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
 // USAGE as one alternative per line, and the lines of one command
 const USAGE_LINES = USAGE.replace(/^usage: leeway-mcp \[/, '').replace(/\]$/, '').split(' | ');
 const usageFor = (c) => { const m = USAGE_LINES.filter((a) => a.split(/[ |]/)[0] === (c === 'firewall' ? 'proxy' : c === 'sessions' ? 'session' : c === 'intents' ? 'intent' : c)); return m.length ? m.map((a) => `usage: leeway-mcp ${a}`).join('\n') : null; };
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'decision-secret', 'decisions', 'policy', 'verified', 'ledger', 'doctor', 'onchain-limits', 'safe-proposals', 'help', 'version'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'init', 'init-wallet', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'owner-key', 'decision-secret', 'decisions', 'policy', 'verified', 'ledger', 'sanctions', 'doctor', 'onchain-limits', 'safe-proposals', 'help', 'version', 'team'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(1);
@@ -86,13 +104,13 @@ const log = (...a) => console.error('[leeway-mcp]', ...a);
 // `verified verify` checks someone else's statement and needs no local configuration at all
 const verifyOnly = cmd === 'verified' && argv[1] === 'verify';
 // `approvers` and `approver-key` manage the team registry itself: they run while it is missing or cannot meet the quorum yet
-if (configErrors.length && !verifyOnly && !['doctor', 'init', 'help', 'version', 'policy', 'approvers', 'approver-key'].includes(cmd)) { // doctor, help and version still run (doctor lists them); init can rewrite the file
+if (configErrors.length && !verifyOnly && !['doctor', 'init', 'help', 'version', 'policy', 'approvers', 'approver-key', 'sanctions', 'team'].includes(cmd)) { // doctor, help and version still run (doctor lists them); init can rewrite the file; `sanctions` shows and refreshes a broken list
   console.error(`[leeway-mcp] refusing to start: invalid configuration\n  ${configErrors.join('\n  ')}`);
   process.exit(1);
 }
 // The lines every channel shows for a request (content.js approvalLines: agent, value, Out / In, allowances, risk, why),
 // for the CLI: the same facts as the notifications and the decision page.
-const requestLines = (a) => approvalLines(a, formats.plain).slice(1).filter((l) => l !== '');
+const requestLines = (a) => approvalLines(a, formats.cli).slice(1).filter((l) => l !== '');
 // Before a passphrase is typed (owner or approver), the request being signed is shown; only a pending one can be decided.
 const showRequest = (id) => {
   const a = getApproval(id);
@@ -115,6 +133,16 @@ const approverSigners = async () => {
   return out;
 };
 const needAs = (what) => { throw new Error(`team approvals are on: ${what} needs the approvers' signatures: add --as <approver> (repeat it, or a comma list, for each approver; each one types their own passphrase)`); };
+// Voting from an approver's own machine (docs/TEAM.md): --server <url>, LEEWAY_TEAM_SERVER or the server saved by `team join`.
+// The vote is signed here with the approver's key and sent to the server's /team API; --local forces the local store.
+const remoteServer = () => (argv.includes('--local') ? null : opt('server') || defaultTeamServer());
+const remoteSigner = async () => {
+  const signers = await approverSigners();
+  if (!signers.length) throw new Error(`voting on ${remoteServer()} needs --as <approver> (your approver id; your key stays on this machine)`);
+  return signers;
+};
+// the request as the server shows it, before the passphrase is typed and the vote signed
+const showRemote = (r) => { console.error(`${r.id}  ${r.status}\n  ${requestLines(r).join('\n  ')}${r.quorum ? `\n  quorum: ${r.quorum.progress}` : ''}`); if (r.status !== 'pending') throw new Error(`approval ${r.id} is already ${r.status}`); };
 
 switch (cmd) {
   case 'init-wallet': {
@@ -127,6 +155,15 @@ switch (cmd) {
     break;
   }
   case 'approvals': {
+    if (remoteServer()) {
+      try {
+        const [me] = await remoteSigner();
+        const r = await remotePending(remoteServer(), me);
+        if (!r.pending.length) console.log(`No pending approval requests on ${remoteServer()}.`);
+        for (const a of r.pending) { console.log(`${a.id}  ${a.status.padEnd(9)} $${String(a.value_usd ?? '?').padEnd(8)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : ''}${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}`); for (const l of requestLines(a).slice(a.agent_id || a.agent_label ? 2 : 1)) console.log(`    ${l}`); }
+      } catch (e) { console.error(e.message); process.exit(1); }
+      break;
+    }
     const items = listApprovals();
     if (!items.length) console.log('No approval requests.');
     for (const a of items) {
@@ -140,6 +177,13 @@ switch (cmd) {
   case 'deny': {
     if (!argv[1] || argv[1].startsWith('--')) { console.error(`usage: leeway-mcp ${cmd} <id>${teamEnabled() ? ' --as <approver>' : ''}`); process.exit(1); }
     try {
+      if (remoteServer()) {
+        // one signed vote per --as approver, each signed on this machine and sent to the team server
+        let a = null;
+        for (const me of await remoteSigner()) a = await remoteVote(remoteServer(), me, 'approvals', argv[1].toUpperCase(), cmd, { show: cmd === 'approve' ? showRemote : () => {} });
+        console.log(`${a.id} ${a.status}: ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}${a.status === 'approved' && a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`);
+        break;
+      }
       if (teamEnabled()) {
         // one signed vote per approver; the request is approved when its quorum is met. There is no owner override:
         // approving needs --as, and the owner key signs nothing here
@@ -249,6 +293,7 @@ switch (cmd) {
       if (s.buy_assets) console.log(`  buy:        ${s.buy_assets.map((a) => `${a.symbol ?? ''} ${a.asset}`.trim()).join(', ')}`);
       if (s.max_slippage_bps != null) console.log(`  slippage:   at most ${s.max_slippage_bps} bps`);
       if (s.schemes) console.log(`  schemes:    ${s.schemes.join(', ')}${s.schemes.includes('upto') ? ' (upto is charged at its maximum)' : ''}`);
+      if (s.protocols) console.log(`  protocols:  ${s.protocols.join(', ')}`);
       if (s.counterparties) console.log(`  ${s.action === 'x402' ? 'merchants: ' : 'recipients:'} ${s.counterparties.join(', ')}`);
       if (s.contract) console.log(`  contract:   ${s.contract}  methods ${s.methods.join(', ')}`);
       if (s.action === 'contract-call') console.log(`  allowances: ${s.allowances ? s.allowances.map((x) => `${x.amount_atomic} of ${x.token} to ${x.spender}`).join('; ') : 'none'}`);
@@ -264,14 +309,18 @@ switch (cmd) {
         for (const i of items) console.log(line(i));
       } else if (['show', 'approve', 'deny', 'end'].includes(sub)) {
         if (!argv[2]) throw new Error(`usage: leeway-mcp intent ${sub} <id>`);
-        const i = getIntent(argv[2]);
+        const i = remoteServer() && ['approve', 'deny'].includes(sub) ? { id: argv[2] } : getIntent(argv[2]);
         if (!i) throw new Error(`no intent with id ${argv[2]}`);
         if (sub === 'show') show(i);
         else if (sub === 'end') { const v = endIntent(argv[2], 'cli'); console.log(`${v.id} ended: $${v.spent_usd} of $${v.scope.max_total_usd} was used in ${v.transactions} transaction(s)`); }
         else {
           // the owner sees the whole scope before deciding (and before typing the passphrase)
-          if (sub === 'approve') show(i);
-          if (teamEnabled()) {
+          if (sub === 'approve' && !remoteServer()) show(i);
+          if (remoteServer()) {
+            let v = null;
+            for (const me of await remoteSigner()) v = await remoteVote(remoteServer(), me, 'intents', argv[2], sub, { show: (r) => { if (sub === 'approve') show(r); } });
+            console.log(`${v.id} ${v.status}${v.valid_until ? `: valid until ${when(v.valid_until)}` : ''}${v.quorum ? `  · quorum ${v.quorum.progress}` : ''}`);
+          } else if (teamEnabled()) {
             const signers = await approverSigners();
             if (!signers.length && sub === 'approve') needAs('approving a mandate');
             let v = signers.length ? null : decideIntent(argv[2], sub, 'cli');
@@ -343,9 +392,41 @@ switch (cmd) {
     break;
   }
   case 'ledger': {
+    if (argv[1] === 'verify') {
+      // the hash chain, recomputed, and the head marker (the MCP tool verify_ledger); exit 1 when either fails: a chain
+      // that verifies but is shorter than ledger.head.json recorded is a truncated ledger, not an OK one
+      const v = verifyLedgerFull();
+      if (argv.includes('--json')) console.log(JSON.stringify(v, null, 2));
+      else if (v.ok) console.log(`ledger OK: ${v.entries} entries, hash chain intact, head ${v.head} (entry ${v.entries}), head marker matches\n  ${v.file}`);
+      else if (!v.chain_ok) console.error(`LEDGER FAILS VERIFICATION at entry ${v.firstBadSeq}: ${v.error}\n  ${v.file}\n  restore it from a backup; never edit it by hand`);
+      else console.error(`LEDGER WENT BACKWARDS: ${v.rewind.detail}\n  ${v.file}\n  the chain of the ${v.entries} entries present verifies (head ${v.head}), but entries are missing or replaced.\n  ${v.rewind.fix ?? 'Restore the newest ledger.jsonl and ledger.head.json from a backup, or run `leeway-mcp ledger acknowledge-rewind` in a terminal'}\n  A truncated tail whose head marker was rewritten too is only detectable against a copy of the head kept elsewhere: compare with the head line you exported (docs/LEDGER_EXPORT.md)`);
+      if (!v.ok) process.exitCode = 1;
+      break;
+    }
+    if (argv[1] === 'export') {
+      // ledger export (ledgerexport.js): CSV / JSON to stdout or --out, PDF to --out (or a pipe); verified ledger only, and a
+      // ledger that went backwards only with --allow-rewound. --out never lands in the state directory, never replaces a
+      // file without --force, never follows a symlink, and is written as a temporary file renamed into place
+      try {
+        const format = String(opt('format', 'csv')).toLowerCase();
+        if (!['csv', 'json', 'pdf'].includes(format)) throw new Error('usage: leeway-mcp ledger export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound]');
+        const out = opt('out');
+        if (format === 'pdf' && !out && process.stdout.isTTY) throw new Error('a PDF is binary: add --out <file.pdf> (or pipe the output to a file)');
+        const { exportLedger, writeExportFile } = await import('./ledgerexport.js');
+        const r = exportLedger({ format, since: opt('since'), until: opt('until'), agent: opt('agent') ?? null, spendsOnly: argv.includes('--spends'), allowRewound: argv.includes('--allow-rewound') });
+        const h = r.export.header;
+        if (h.ledger.warning) console.error(`WARNING: ${h.ledger.warning}`);
+        if (out) {
+          const written = writeExportFile(out, r.data, { force: argv.includes('--force') });
+          console.error(`wrote ${written}: ${h.rows} rows (${r.export.totals.spends} spends, total USD ${r.export.totals.usd.toFixed(2)}), ledger head entry ${h.ledger.head_seq} ${h.ledger.head_hash}`);
+          console.error('the export contains counterparties and amounts: share it like a bank statement');
+        } else process.stdout.write(r.data);
+      } catch (e) { console.error(e.message); process.exit(1); }
+      break;
+    }
     // owner-only recovery after the ledger went backwards: needs a terminal, and the owner passphrase when an owner key is set
     try {
-      if (argv[1] !== 'acknowledge-rewind') throw new Error('usage: leeway-mcp ledger acknowledge-rewind');
+      if (argv[1] !== 'acknowledge-rewind') throw new Error('usage: leeway-mcp ledger acknowledge-rewind | verify [--json] | export --format csv|json|pdf [--since] [--until] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound]');
       if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('acknowledge-rewind is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
       const rw = ledgerRewind();
       if (!rw.rewound) { console.log('The ledger has not gone backwards: nothing to acknowledge.'); break; }
@@ -360,8 +441,41 @@ switch (cmd) {
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
+  case 'sanctions': {
+    // recipient screening (sanctions.js): what is loaded, whether an address is listed, and the refresh
+    const S = await import('./sanctions.js');
+    const sub = argv[1] || 'status';
+    try {
+      if (sub === 'status') {
+        const st = S.sanctionsStatus();
+        if (argv.includes('--json')) { console.log(JSON.stringify(st, null, 2)); break; }
+        console.log(`recipient screening: ${st.enabled ? (st.broken ? 'ON, FAILING CLOSED (every spend is refused)' : 'on') : 'off'} (${st.why})`);
+        for (const l of st.lists) console.log(`  ${l.list}, list dated ${l.list_date}: ${l.count} addresses · ${l.label} ${l.file}${l.sha256 ? ` · source sha256 ${l.sha256.slice(0, 16)}...` : ''}`);
+        for (const e of st.errors) console.log(`  error: ${e}`);
+        if (st.stale) console.log(`  warning: the newest list is ${st.ageDays} days old (more than ${st.staleDays}): refresh it (docs/SCREENING.md)`);
+        console.log('Screening is a convenience, not legal compliance advice. Lists change: refresh regularly.');
+        if (st.broken) process.exitCode = 1;
+      } else if (sub === 'check') {
+        const a = String(argv[2] ?? '').trim();
+        if (!/^0x[0-9a-fA-F]{40}$/.test(a)) throw new Error('usage: leeway-mcp sanctions check <0x address>');
+        if (!S.screeningOn()) { console.log('recipient screening is off (LEEWAY_SANCTIONS=off or no list): nothing checked'); break; }
+        if (S.sanctions.broken) throw new Error(S.brokenReason());
+        const h = S.sanctionedEntry(a);
+        if (h) { console.log(`LISTED: ${h.address} · ${h.list}, list dated ${h.list_date}${h.types?.length ? ` · ${h.types.join(', ')}` : ''}${h.name ? ` · ${h.name}` : ''}${h.sdn_uid ? ` · SDN entry ${h.sdn_uid}` : ''}`); process.exitCode = 3; }
+        else console.log(`not listed: ${a.toLowerCase()} (${S.sanctions.map.size} addresses checked)`);
+      } else if (sub === 'update') {
+        const out = opt('out');
+        if (!out) throw new Error('usage: leeway-mcp sanctions update --out <file> [--from <SDN.XML>] [--allow-older]  (then set LEEWAY_SANCTIONS_FILE=<file> in the MCP client config env; maintainers refresh the bundled list with npm run update-sanctions)');
+        const { updateSanctions } = await import('./sanctions-update.js');
+        const r = await updateSanctions({ out, from: opt('from'), allowOlder: argv.includes('--allow-older') });
+        console.log(`wrote ${r.out}: ${r.count} addresses, OFAC SDN list dated ${r.list_date} (SDN.XML sha256 ${r.sha256}${r.digest_checked ? ', matches the server Digest header' : ''})${r.previous ? ` · replaced the list dated ${r.previous.list_date} (${r.previous.count} addresses)` : ''}`);
+        console.log('Point LEEWAY_SANCTIONS_FILE at it in the MCP client config env and restart: its addresses are added to the bundled list.');
+      } else throw new Error('usage: leeway-mcp sanctions status [--json] | check <address> | update --out <file> [--from <SDN.XML>] [--allow-older]');
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
   case 'verified': {
-    // Leeway Verified (preview): issue is owner-only (owner key, passphrase from a terminal, like approve); show and
+    // Leeway Verified: issue is owner-only (owner key, passphrase from a terminal, like approve); show and
     // verify only read. The agent's MCP tool verified_statement returns the stored statement and cannot issue one.
     const sub = argv[1] || 'show';
     try {
@@ -386,6 +500,59 @@ switch (cmd) {
         console.log(`  owner key fingerprint ${r.envelope.payload.issuer.fingerprint} (publish it where merchants and auditors can compare it)`);
         console.log(`  verify: npx leeway-mcp verified verify ${r.file} --key ${r.envelope.payload.issuer.fingerprint.replace(/:/g, '')}`);
         console.log('  the agent can now present it with the verified_statement tool (it signs nothing and cannot change it)');
+      } else if (sub === 'attest') {
+        // from the ledger only, signed with the issuer key: no passphrase, nothing written (the MCP tool verified_attest does the same)
+        const { attestForTool, parseAttestExpires, parseAttestDisclose } = await import('./verified.js');
+        parseAttestExpires(opt('expires', '30d')); parseAttestDisclose(opt('disclose', ''));
+        const seq = Number(argv[2]);
+        if (!Number.isSafeInteger(seq) || seq < 1) throw new Error('usage: leeway-mcp verified attest <ledger entry seq> [--expires 30d] [--disclose counterparty] [--agent <id>] [--json]');
+        const r = await attestForTool({ seq, agent: opt('agent') ?? null, expires: opt('expires', '30d'), disclose: opt('disclose', '') });
+        if (!r.present) throw new Error(r.error);
+        if (argv.includes('--json')) console.log(JSON.stringify(r.attestation, null, 2));
+        else {
+          console.log(`${r.attestation.payload.id}  ${r.verdict.toUpperCase()}  (entry #${r.seq}, agent ${r.agent_id})`);
+          console.log(`  ${r.summary}`);
+          for (const c of r.checks) console.log(`  ${c.status === 'pass' ? '✓' : c.status === 'fail' ? '✗' : '!'} ${c.id.padEnd(12)} ${c.detail}`);
+          for (const n of r.notes) console.log(`  note: ${n}`);
+          console.log(`  ${r.how_to_verify}`);
+          console.log('  (--json prints the attestation itself)');
+        }
+        process.exitCode = r.verdict === 'invalid' ? 1 : 0;
+      } else if (sub === 'issuer') {
+        // owner only: the issuer key (signs attestations unattended) and the owner-signed key document that lists it
+        const V = await import('./verified.js');
+        const what = argv[2] || 'show';
+        if (what === 'show') {
+          const k = await V.currentKeys();
+          if (argv.includes('--json')) console.log(JSON.stringify(k, null, 2));
+          else {
+            console.log(k.issuer ? `issuer key ${k.issuer.fingerprint}\n  created ${k.issuer.created_at} · ${k.issuer.file}` : `no issuer key${k.issuer_error ? ` (${k.issuer_error})` : ''}: run \`leeway-mcp verified issuer init\` (owner passphrase)`);
+            if (k.keys) { console.log(`key document ${k.keys.verdict.toUpperCase()} · ${k.keys.file}\n  ${k.keys.summary ?? ''}`); for (const c of k.keys.checks) if (c.status !== 'skip') console.log(`  ${c.status === 'pass' ? '✓' : c.status === 'fail' ? '✗' : '!'} ${c.id.padEnd(12)} ${c.detail}`); console.log(`  publish it at ${k.keys.document.payload.publish ?? k.publish_at} (leeway-mcp verified keys --json prints it)`); } else console.log('no key document yet: `leeway-mcp verified issuer init` writes one');
+          }
+        } else if (what === 'init' || what === 'rotate' || what === 'revoke') {
+          if (!ownerKeyConfigured()) throw new Error('Leeway Verified needs an owner key: run `leeway-mcp owner-key init` first (the key document is signed with it)');
+          const fp = argv[3];
+          if (what === 'revoke' && (!fp || fp.startsWith('--'))) throw new Error('usage: leeway-mcp verified issuer revoke <key fingerprint> [--reason "..."]');
+          console.log(what === 'init' ? 'About to create the issuer key and sign the key document that lists it.' : what === 'rotate' ? 'About to create a new issuer key; the current one is rotated out (what it signed before still verifies until it expires).' : `About to revoke ${fp}: nothing it signed counts any more, whenever it was signed.`);
+          const signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs the key document): '));
+          const r = what === 'init' ? V.issuerInit({ signer, publish: opt('publish') }) : what === 'rotate' ? V.issuerRotate({ signer }) : V.issuerRevoke({ signer, fingerprint: fp, reason: opt('reason') });
+          if (r.issuer) console.log(`issuer key ${r.issuer.fingerprint}: ${r.issuer.file}${r.rotatedOut ? `\n  rotated out: ${r.rotatedOut}` : ''}`);
+          if (r.revoked) console.log(`revoked ${r.revoked}${r.removedIssuerKey ? ' (it was the current issuer key: its file was removed; run `verified issuer init` for a new one)' : ''}`);
+          console.log(`key document signed: ${r.keys.file}\n  publish it at ${r.keys.envelope.payload.publish ?? 'https://<your site>/.well-known/leeway-verified.json'} (\`leeway-mcp verified keys --json\` prints it) and give verifiers your owner key fingerprint ${r.keys.envelope.payload.owner.fingerprint}`);
+        } else throw new Error('usage: leeway-mcp verified issuer init [--publish <https url>] | rotate | revoke <fingerprint> [--reason "..."] | show [--json]');
+      } else if (sub === 'keys') {
+        const V = await import('./verified.js');
+        if (argv[2] === 'sign') {
+          if (!ownerKeyConfigured()) throw new Error('Leeway Verified needs an owner key: run `leeway-mcp owner-key init` first');
+          const signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs the key document): '));
+          const r = V.keysSign({ signer, publish: opt('publish') });
+          console.log(`key document signed by owner key ${r.keys.envelope.payload.owner.fingerprint}: ${r.keys.file}`);
+        } else {
+          const k = await V.currentKeys();
+          if (!k.keys) throw new Error('no key document: run `leeway-mcp verified issuer init` (owner passphrase)');
+          if (argv.includes('--json')) console.log(JSON.stringify(k.keys.document, null, 2));
+          else { console.log(`${k.keys.verdict.toUpperCase()} · ${k.keys.summary}`); for (const x of k.keys.document.payload.keys) console.log(`  ${x.role.padEnd(6)} ${x.fingerprint}  from ${x.valid_from}${x.valid_until ? ` until ${x.valid_until}` : ''}`); for (const x of k.keys.document.payload.revoked) console.log(`  REVOKED ${x.fingerprint}  at ${x.revoked_at}${x.reason ? ` (${x.reason})` : ''}`); console.log(`  publish at ${k.keys.document.payload.publish ?? k.publish_at}; --json prints the document`); }
+        }
       } else if (sub === 'show') {
         const { currentStatement } = await import('./verified.js');
         const s = await currentStatement({ agent: opt('agent') });
@@ -398,7 +565,7 @@ switch (cmd) {
           console.log(`  ledger now: entry ${s.ledger_now.seq} (${s.ledger_now.entries_since_issue} since issue)${s.ledger_now.ok ? '' : ' · the ledger does NOT verify'}`);
           process.exitCode = s.verdict === 'invalid' ? 1 : 0;
         }
-      } else throw new Error('usage: leeway-mcp verified issue [--expires 7d] [--disclose onchain,policy,lists,wallet] [--agent <id>] | show [--agent <id>] [--json] | verify <file|url> [--key K] [--ledger F] [--wallet 0x..] [--rpc URL] [--offline] [--json]');
+      } else throw new Error('usage: leeway-mcp verified issue [--expires 7d] [--disclose onchain,policy,lists,wallet] [--agent <id>] | show [--agent <id>] [--json] | attest <seq> [--expires 30d] [--disclose counterparty] [--agent <id>] [--json] | issuer init|rotate|revoke <fp>|show | keys [--json] | keys sign | verify <file|url> [--key K] [--keys F] [--ledger F] [--statement F] [--wallet 0x..] [--rpc URL] [--offline] [--json]');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
@@ -434,14 +601,92 @@ switch (cmd) {
       } else if (sub === 'add') {
         const id = argv[2] && !argv[2].startsWith('--') ? argv[2] : null;
         if (!id || !opt('public-key')) throw new Error('usage: leeway-mcp approvers add <id> --public-key <base64 SPKI> [--name "Alice"] [--telegram <user id>] [--roles treasurer,ops]');
+        if (rosterState().anchored) throw new Error(`the roster is anchored in the ledger (v${rosterState().version}): adding an approver needs the team's quorum. Run \`leeway-mcp team add ${id} --public-key <key> --as <approver>\` and have the other approvers vote on it`);
         const r = addApprover(id, { name: opt('name'), publicKey: opt('public-key'), telegram: opt('telegram'), roles: opt('roles') }, { signer: await ownerSigner() });
         console.log(`Approver ${r.approver.id} added to ${r.file}.`);
         if (!approverSource().kind) console.log(`Turn team approvals on: set LEEWAY_APPROVERS_FILE=${r.file} in the server env (env only, never config.env), and LEEWAY_QUORUM (for example default=2).`);
       } else if (sub === 'disable') {
         if (!argv[2]) throw new Error('usage: leeway-mcp approvers disable <id>');
+        if (rosterState().anchored) throw new Error(`the roster is anchored in the ledger (v${rosterState().version}): removing an approver needs the team's quorum. Run \`leeway-mcp team remove ${argv[2]} --as <approver>\` and have the other approvers vote on it`);
         const r = disableApprover(argv[2], { signer: await ownerSigner(), record: (approverId) => recordApproverEvent('approver_disabled', { approverId }) });
         console.log(`Approver ${r.approver.id} disabled: their votes no longer count (recorded in the ledger).`);
       } else throw new Error('usage: leeway-mcp approvers list | add <id> --public-key <key> [options] | disable <id>');
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
+  case 'team': {
+    // the roster and the team log (docs/TEAM.md). init is owner-only (the first roster); add, remove and quorum propose a
+    // roster change the approvers vote on; join runs on an approver's own machine; log reads the ledger
+    const sub = argv[1] || 'show';
+    const approverArgs = () => opts('approver').map((x) => { const i = x.indexOf('='); if (i <= 0) throw new Error(`--approver ${x}: expected <id>=<public key>`); return { id: x.slice(0, i), publicKey: x.slice(i + 1) }; });
+    const printRoster = (r) => {
+      if (r.errors?.length) for (const e of r.errors) console.error(`roster error: ${e}`);
+      console.log(`roster ${r.version != null ? `v${r.version}` : '(0.9 registry, not anchored)'}${r.hash ? `  ${r.hash.slice(0, 16)}…` : ''}${r.anchored ? `  anchored in the ledger (entry ${r.ledger?.seq})` : '  NOT anchored: run `leeway-mcp team init`'}`);
+      console.log(`quorum: ${r.rules ?? r.quorum ?? '?'}${r.quorum && r.rules && r.quorum !== r.rules ? `  (roster: ${r.quorum}; the environment adds the rest)` : ''}  · deny veto ${denyVeto() ? 'on' : 'off'}`);
+      for (const a of r.approvers ?? []) console.log(`  ${a.id.padEnd(16)} ${a.status.padEnd(9)} ${a.name !== a.id ? `"${a.name}" ` : ''}key ${a.fingerprint}${a.telegram ? `  telegram ${a.telegram}` : ''}${a.roles.length ? `  roles ${a.roles.join(',')}` : ''}`);
+    };
+    const proposeLocally = async (change) => {
+      const signers = await approverSigners();
+      const r = await proposeRoster(change, { by: signers.length ? `cli:${signers.map((x) => x.id).join(',')}` : 'cli', ttlMin: opt('ttl') });
+      console.log(`Roster change ${r.id} proposed: ${r.summary}\n  needs: ${r.quorum?.progress ?? '?'}\n  notified: ${r.notified_via.join(', ')} · expires ${r.expires_at.slice(0, 16).replace('T', ' ')} UTC`);
+      let a = r;
+      for (const sg of signers) a = decide(r.id, 'approve', `cli:${sg.id}`, { signer: sg.key, approver: sg.id });
+      if (a.status === 'approved') console.log(`Applied: roster v${a.roster?.version ?? '?'} (quorum ${a.quorum.progress})`);
+      else console.log(`${a.status}: ${a.quorum?.progress ?? ''}. Other approvers vote with \`leeway-mcp approve ${a.id} --as <approver>\` (add --server <url> from their own machines)`);
+    };
+    const proposeRemotely = async (change) => {
+      const [me, ...rest] = await remoteSigner();
+      const r = await remotePropose(remoteServer(), me, change, opt('ttl'));
+      console.log(`Roster change ${r.id} proposed on ${remoteServer()}: ${r.summary}\n  needs: ${r.quorum?.progress ?? '?'}`);
+      let a = r;
+      for (const sg of [me, ...rest]) a = await remoteVote(remoteServer(), sg, 'approvals', r.id, 'approve');
+      console.log(a.status === 'approved' ? `Applied: roster v${a.roster?.version ?? '?'}` : `${a.status}: ${a.quorum?.progress ?? ''}. Other approvers vote with \`leeway-mcp approve ${a.id} --as <approver> --server ${remoteServer()}\``);
+    };
+    try {
+      if (sub === 'show') {
+        if (remoteServer() && !teamEnabled()) { const [me] = await remoteSigner(); printRoster(await remoteRoster(remoteServer(), me)); break; }
+        if (!teamEnabled()) { console.log(`Team approvals are off (single owner). Create the roster with \`leeway-mcp team init --quorum "default=2" --approver <id>=<public key>\`, then set LEEWAY_APPROVERS_FILE=${DEFAULT_APPROVERS_FILE} in the server env.`); break; }
+        printRoster(rosterState());
+      } else if (sub === 'init') {
+        const r = initRoster({ approvers: approverArgs(), quorum: opt('quorum'), signer: await ownerSigner(), by: 'cli' });
+        console.log(`Roster v1 created: ${r.file}\n  hash ${r.hash}\n  quorum ${r.quorum}\n  approvers ${r.approvers.map((a) => a.id).join(', ')}\n  ledger entry ${r.seq}${r.signed ? ' (owner-signed)' : ' (no owner key: not signed)'}`);
+        if (!approverSource().kind) console.log(`Turn team approvals on: set LEEWAY_APPROVERS_FILE=${r.file} in the server env (env only, never config.env). Changes from now on: leeway-mcp team add | remove | quorum ... --as <approver>.`);
+      } else if (sub === 'join') {
+        const id = argv[2];
+        if (!id || !APPROVER_ID_RE.test(id)) throw new Error('usage: leeway-mcp team join <your approver id> [--server https://leeway.example.com] [--key-file <path>]');
+        const file = opt('key-file') || approverKeyFile(id);
+        let pub;
+        if (fs.existsSync(file)) { pub = JSON.parse(fs.readFileSync(file, 'utf8')).publicKey; console.log(`Approver key for ${id} already exists: ${file}`); } else {
+          const pass = await promptPassphrase(`New passphrase for approver ${id} (10+ chars): `);
+          if (pass !== await promptPassphrase('Repeat it: ')) throw new Error('the passphrases differ');
+          const k = initOwnerKey(pass, file);
+          pub = k.publicKey;
+          console.log(`Approver key for ${id} created: ${k.file} (it never leaves this machine)`);
+        }
+        console.log(`  public key  ${pub}\n  fingerprint ${approverFingerprint(pub)}`);
+        if (opt('server')) console.log(`  team server ${opt('server')} saved to ${saveTeamServer(opt('server'))}: \`leeway-mcp approve <id> --as ${id}\` votes there`);
+        console.log(`Give the public key to your team. First roster: \`leeway-mcp team init --approver ${id}=${pub} ...\`; an existing roster: \`leeway-mcp team add ${id} --public-key ${pub} --as <approver>\`, which the current approvers vote on.`);
+      } else if (['add', 'remove', 'quorum'].includes(sub)) {
+        const change = sub === 'add' ? { op: 'add', id: argv[2], publicKey: opt('public-key'), name: opt('name'), telegram: opt('telegram'), roles: opt('roles') }
+          : sub === 'remove' ? { op: 'remove', id: argv[2] } : { op: 'quorum', quorum: argv[2] };
+        if (!argv[2] || argv[2].startsWith('--') || (sub === 'add' && !opt('public-key'))) throw new Error(sub === 'add' ? 'usage: leeway-mcp team add <id> --public-key <base64 SPKI> [--name "Alice"] [--telegram <user id>] [--roles treasurer,ops] [--as <approver>] [--ttl <minutes>]' : sub === 'remove' ? 'usage: leeway-mcp team remove <id> [--as <approver>]' : 'usage: leeway-mcp team quorum "default=2;over:500=3" [--as <approver>]');
+        if (remoteServer() && !teamEnabled()) await proposeRemotely(change); else await proposeLocally(change);
+      } else if (sub === 'log') {
+        if (argv[2] === 'verify') {
+          if (!argv[3]) throw new Error('usage: leeway-mcp team log verify <ledger.jsonl> [--owner-key <base64 SPKI>] [--json]');
+          const log = readTeamLog(parseLedger(fs.readFileSync(argv[3], 'utf8')), { ownerKey: opt('owner-key') || null });
+          console.log(argv.includes('--json') ? JSON.stringify(log, null, 2) : formatTeamLog(log, { limit: Number(opt('limit', 200)) || 200 }).join('\n'));
+          process.exitCode = exitCodeOf(log); // 2: consistent but the genesis owner signature was not checked (no --owner-key)
+          break;
+        }
+        const snap = ledgerSnapshot();
+        if (!snap.ok) throw new Error(`the ledger fails verification at entry ${snap.firstBadSeq}: ${snap.error}`);
+        const log = readTeamLog(snap.entries, { ownerKey: opt('owner-key') || ownerPublicKeyB64() });
+        console.log(argv.includes('--json') ? JSON.stringify(log, null, 2) : formatTeamLog(log, { limit: Number(opt('limit', 200)) || 200 }).join('\n'));
+        if (snap.rewind?.rewound) console.error(`warning: the ledger went backwards (${snap.rewind.detail})`);
+        // the server pins its own owner key; without one, an owner-signed genesis stays unverified (exit 2)
+        process.exitCode = exitCodeOf(log);
+      } else throw new Error('usage: leeway-mcp team show | init [--quorum <rules>] [--approver <id>=<key>]... | join <id> [--server <url>] | add <id> --public-key <key> [options] | remove <id> | quorum <rules> | log [--json] | log verify <ledger.jsonl>');
     } catch (e) { console.error(e.message); process.exit(1); }
     break;
   }
@@ -603,6 +848,9 @@ async function serveHttp() {
       // decision links (Slack, Discord, email): authorised by the one-time link token alone, never by a
       // bearer token; GET only shows a confirmation page, POST decides (decisions.js)
       if (url.pathname === '/decide') return await handleDecision(req, res, url);
+
+      // team approvals: approvers vote from their own machines with their own keys (teamhttp.js); no bearer token
+      if (await handleTeamHttp(req, res, url, { send, body })) return;
 
       // owner-only: approve / deny. Uses a separate token the agent never sees.
       if (url.pathname.startsWith('/approvals')) {

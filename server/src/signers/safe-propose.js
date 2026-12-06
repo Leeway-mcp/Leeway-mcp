@@ -47,7 +47,7 @@ export function safeProposeSigner(cfg, key, d) {
 
   const s = {
     name: 'safe-propose',
-    capabilities: { sendTransaction: false, signTransaction: false, signTypedData: false, batch: false, swaps: false, x402: false, transfersOnly: false, proposes: true },
+    capabilities: { sendTransaction: false, signTransaction: false, signTypedData: false, batch: false, swaps: false, x402: false, mpp: false, transfersOnly: false, proposes: true },
     chains: [cfg.chain],
     describe: () => ({ signer: 'safe-propose', safe, chain: cfg.chain, tx_service: new URL(cfg.txServiceUrl).host, proposer_key: key.name, ...(queueUrl && { queue: queueUrl }) }),
     getAddress: async () => safe,

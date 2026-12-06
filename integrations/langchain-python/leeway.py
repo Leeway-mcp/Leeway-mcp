@@ -8,7 +8,7 @@ from langchain_core._api import LangChainBetaWarning
 warnings.filterwarnings("ignore", category=LangChainBetaWarning)  # langchain.mcp is marked beta
 from langchain.mcp import MCPAdapter  # noqa: E402
 
-LEEWAY_PACKAGE = "leeway-mcp@0.7.5"
+LEEWAY_PACKAGE = "leeway-mcp@latest"
 
 # Tools that can sign or move funds: only handed to the agent when LEEWAY_EXECUTION=on.
 # Even then the server simulates, checks policy and parks the action for the owner's approval.
@@ -27,7 +27,7 @@ def leeway_env() -> dict[str, str]:
 
 
 def leeway_adapter() -> MCPAdapter:
-    """stdio by default; Streamable HTTP when LEEWAY_MCP_URL is set (server: `npx leeway-mcp@0.7.5 http`)."""
+    """stdio by default; Streamable HTTP when LEEWAY_MCP_URL is set (server: `npx leeway-mcp@latest http`)."""
     if os.environ.get("LEEWAY_MCP_URL"):
         server = {
             "transport": "http",

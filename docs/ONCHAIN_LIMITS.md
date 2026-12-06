@@ -12,7 +12,7 @@ per day", is enforced by a contract on chain: Coinbase's audited
 grants, deny lists, velocity) still runs first; the contract is the backstop under it.
 
 Status: unreleased (0.8.0), integrated on top of the 0.7.5 candidate (local branch `next/0.8`). Off by default.
-Flag off means exactly the behaviour without 0.8 (same 34 tools).
+Flag off means exactly the behaviour without 0.8 (same 36 tools).
 
 ## What you get, what you do not
 

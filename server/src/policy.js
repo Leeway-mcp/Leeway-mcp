@@ -10,7 +10,9 @@ import { numEnv, configErrors, normCounterparty, counterpartyEntryError } from '
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
 import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank } from './policyfile.js';
-import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, sigHash, progressText, SUBJECTS } from './team.js';
+import { screenReasons, screenReasonsDetail } from './sanctions.js';
+import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
+import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
@@ -137,6 +139,16 @@ const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`
   : JSON.stringify(v));
 const hashOf = ({ hash, ...rest }) => createHash('sha256').update(canonical(rest)).digest('hex');
+// A ledger line must be exactly what JSON.stringify wrote (the entry's own key order, no whitespace): a line with
+// duplicate keys, or reformatted, is not the entry that was hashed, whatever a lenient parser makes of it. A trailing
+// CR (a file converted to CRLF) and blank lines are tolerated: readLines drops blank lines, and the CR is trimmed here.
+const canonicalLine = (e, line) => JSON.stringify(e) === line.trim();
+const lineProblem = (e, line, seq, prev) => (!e || typeof e !== 'object' ? 'line is not valid JSON'
+  : e.seq !== seq ? `expected seq ${seq}, found ${e.seq}`
+  : e.prev !== prev ? 'prev does not match the hash of the previous entry'
+  : e.hash !== hashOf(e) ? 'hash does not match the entry'
+  : !canonicalLine(e, line) ? 'line is not the canonical JSON of the entry (duplicate keys or reformatted)'
+  : null);
 
 function readLines() {
   try { return fs.readFileSync(logFile, 'utf8').split('\n').filter((s) => s.trim()); } catch { return []; }
@@ -164,7 +176,7 @@ function withLock(fn, lock = logFile + '.lock') {
 // write seen is that recent ("unsettled"), the bytes already ingested are compared with their running digest.
 const SETTLE_MS = 2000;
 let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -181,7 +193,7 @@ function ingest(c, line) {
   let e = null;
   try { e = JSON.parse(line); } catch { c.chainOk = false; return; }
   if (c.chainOk) {
-    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e)) c.chainOk = false;
+    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e) || !canonicalLine(e, line)) c.chainOk = false;
     else c.prevHash = e.hash;
   }
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
@@ -205,6 +217,10 @@ function ingest(c, line) {
   }
   if (e?.kind === 'approval_quorum' && typeof e.approval === 'string') { if (!c.quorumNeed.has(e.approval)) c.quorumNeed.set(e.approval, { paramsHash: String(e.paramsHash), useBy: e.useBy == null ? null : String(e.useBy), need: Array.isArray(e.need) ? e.need : [] }); c.valid++; c.last = e; return; }
   if (e?.kind === 'approver_disabled' && typeof e.approver === 'string') { c.approversDisabled.add(e.approver); approversDisabledSeen.add(e.approver); c.valid++; c.last = e; return; }
+  // the team's roster (team.js): the latest roster_changed entry is the roster in force (version, hash); the file must match it
+  if (e?.kind === 'roster_changed' && Number.isInteger(e.version) && typeof e.rosterHash === 'string') { if (!c.roster || e.version > c.roster.version) c.roster = { version: e.version, hash: e.rosterHash, seq: e.seq, at: e.at }; c.valid++; c.last = e; return; }
+  // a refused vote (expired or decided request, replay, unknown approver, bad signature): not a spend; the team log shows it
+  if (e?.kind === 'vote_refused') { c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
   // a wrong passphrase or code on a decision link (decisions.js): not a spend; spend radar reads it (link_guessing)
   if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'link_auth_failed') { c.valid++; c.last = e; return; }
@@ -326,12 +342,12 @@ function stateNeedingEntries(t = Date.now()) {
   const live = readGrants().filter((g) => g && typeof g === 'object' && !g.revokedAt && t < Date.parse(g.expiresAt));
   const legacyGrants = live.filter((g) => LEGACY_GRANT_ID.test(String(g.id ?? ''))).length;
   const mandates = readIntentsRaw().filter((i) => i?.status === 'approved' && !i.endedAt && t < Date.parse(i.validUntil)).length;
-  return { sessions: readSessions().length, grants: live.length - legacyGrants, legacyGrants, approvals: readDecidedApprovals(t), legacyApprovals: readDecidedApprovals(t, true), mandates, statements: liveStatements(t) };
+  return { sessions: readSessions().length, grants: live.length - legacyGrants, legacyGrants, approvals: readDecidedApprovals(t), legacyApprovals: readDecidedApprovals(t, true), mandates, statements: liveStatements(t), roster: rosterFileVersion() };
 }
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|radar_pause|policy_denied|approval_requested|link_auth_failed|safe_proposed|safe_settled)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|approval_requested|link_auth_failed|safe_proposed|safe_settled)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -362,6 +378,8 @@ export function ledgerRewind() {
     if (s.mandates) return rewound('emptied', `intents.json lists ${s.mandates} approved intent mandate(s), but the ledger is empty and ${none}`);
     // every Leeway Verified statement is recorded in the ledger (verified_issued) before it is stored
     if (s.statements) return rewound('emptied', `the statement folder holds ${s.statements} unexpired Leeway Verified statement(s), but the ledger is empty and ${none}`);
+    // every roster is recorded in the ledger (roster_changed) before the roster file is written
+    if (s.roster) return rewound('emptied', `the approver registry carries roster v${s.roster}, but the ledger is empty and ${none}`);
     return { rewound: false };
   }
   if (c.lines < m.seq) return rewound('shorter', `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)`);
@@ -396,7 +414,7 @@ function initHeadMarker() {
       // nothing is created for an install that has no state directory yet (`--version`, `doctor` on a new machine)
       if (!fs.existsSync(path.dirname(headFile))) return;
       const s = stateNeedingEntries();
-      if (s.sessions || s.grants || s.approvals || s.mandates || s.statements) return;
+      if (s.sessions || s.grants || s.approvals || s.mandates || s.statements || s.roster) return;
       withLock(() => {
         if (readMark() || fs.existsSync(headFile) || readLines().length) return;
         fs.writeFileSync(headFile, JSON.stringify({ seq: 0, hash: GENESIS, at: new Date().toISOString(), init: 'first start of 0.7.5 on an empty ledger', ...(s.legacyGrants && { legacyGrants: s.legacyGrants }), ...(s.legacyApprovals && { legacyApprovals: s.legacyApprovals }) }));
@@ -443,8 +461,53 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
 }
 // `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
 // chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
-function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...cleanMeta(meta), ...agentTag(agentId) });
+function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...cleanMeta(meta), ...agentTag(agentId) });
+}
+/**
+ * SHA-256 (hex) of the limits that guard a spend of `agentId` now (the live policy; in multi-agent mode the agent's own
+ * limits, clamped by the global ones), over the canonical object of verified-core.js policyDigestInput. Written to
+ * every spend entry since 1.0; a Leeway Verified statement's limits digest to the same value when they are the ones
+ * in force, which is how an attestation is matched against a statement.
+ */
+export function envPolicyDigest(agentId = null) {
+  const a = agentId ? resolveAgent(agentId) : null;
+  const L = a?.limits ?? {};
+  const pick = (k) => (L[k] == null ? policy[k] : Math.min(Number(L[k]), policy[k]));
+  const input = policyDigestInput({ dailyUsd: pick('dailyLimitUsd'), perTxUsd: pick('perTxLimitUsd'), hardCapUsd: pick('hardCapUsd'), microAllowanceUsd: policy.microAllowanceUsd, maxTxPerHour: pick('maxTxPerHour'), maxMicroPerHour: pick('maxMicroPerHour'), requireApproval: policy.requireApproval });
+  return createHash('sha256').update(verifiedCanonical(input)).digest('hex');
+}
+/** SHA-256 (hex) of a simulation summary (what the owner saw: assets out and in, approvals, warnings, risk) and its verdict. */
+export const simulationDigest = (details, verdict) => createHash('sha256').update(verifiedCanonical(JSON.parse(JSON.stringify({ details: details ?? {}, verdict: String(verdict ?? '') }, (k, v) => (typeof v === 'bigint' ? v.toString() : v))))).digest('hex');
+
+/**
+ * Leeway Verified attestations (verified.js attestEntry): the evidence the ledger holds about spend entry `seq`, read
+ * straight from the file (no lock, no cache, nothing written): the entry, the approval decision and votes it used, the
+ * statement that was in force when it was recorded, and the current head. Null when there is no such spend entry.
+ * Throws when the chain does not verify: an attestation is never built on a broken ledger.
+ */
+export function attestationContext(seq) {
+  const v = verifyLedger();
+  if (!v.ok) throw new Error(`the ledger does not verify (entry ${v.firstBadSeq}: ${v.error}): no attestation is issued on a broken ledger`);
+  const n = Number(seq);
+  if (!Number.isSafeInteger(n) || n < 1 || n > v.entries) return null;
+  const lines = readLines();
+  const parse = (i) => { try { return JSON.parse(lines[i]); } catch { return null; } };
+  const entry = parse(n - 1);
+  if (!entry || typeof entry.valueUsd !== 'number' || (entry.kind && entry.kind !== 'mandate_used')) return null;
+  const before = [];
+  for (let i = 0; i < n - 1; i++) { const e = parse(i); if (e) before.push(e); }
+  const agentOfEntry = entry.agentId ?? null;
+  const approval = entry.approval ? {
+    decided: before.filter((e) => e.kind === 'approval_decided' && e.approval === entry.approval).at(-1) ?? null,
+    used: before.filter((e) => e.kind === 'approval_used' && e.approval === entry.approval).at(-1) ?? null,
+    quorum: before.find((e) => e.kind === 'approval_quorum' && e.approval === entry.approval) ?? null,
+    votes: before.filter((e) => e.kind === 'approval_vote' && e.subject === 'approval' && e.target === entry.approval),
+  } : null;
+  // the statement in force: the last verified_issued for this agent before the entry, unexpired at the entry's time
+  const t = Date.parse(entry.at);
+  const statement = before.filter((e) => e.kind === 'verified_issued' && (e.agentId ?? null) === agentOfEntry && Date.parse(e.expiresAt) > t).at(-1) ?? null;
+  return { entry, approval, statement, head: { seq: v.entries, head: v.head }, file: v.file };
 }
 /** `{ agentId }` for a known agent id, else nothing (single-agent entries stay as they were). */
 export const agentTag = (id) => (id != null && id !== '' ? { agentId: String(id) } : {});
@@ -471,7 +534,7 @@ export function agentRevocations() {
 // which paid URL (as a 16-hex key: a URL can carry an API key, so the ledger never stores it). Every field is
 // optional, checked against a strict shape and dropped otherwise, so nothing free-form reaches the ledger or the
 // owner's alert messages. Entries written before 0.9 have none of them (radar derives tool and chain from the memo).
-const META_TOOLS = new Set(['tx', 'swap', 'x402']);
+const META_TOOLS = new Set(['tx', 'swap', 'x402', 'mpp']);
 function cleanMeta(m) {
   if (!m || typeof m !== 'object') return {};
   const out = {};
@@ -479,8 +542,18 @@ function cleanMeta(m) {
   if (typeof m.chain === 'string' && /^[a-z0-9-]{1,32}$/.test(m.chain)) out.chain = m.chain;
   if (typeof m.asset === 'string' && m.asset) out.asset = /^[A-Za-z0-9._-]{1,16}$/.test(m.asset) ? m.asset : 'other';
   if (typeof m.method === 'string' && /^0x[0-9a-f]{8}$/.test(m.method)) out.method = m.method;
+  // MPP (tool mpp): the payment method (usdc, evm) and the challenge id, bounded; the merchant's realm never reaches here
+  if (out.tool === 'mpp' && typeof m.method === 'string' && /^[a-z]{1,16}$/.test(m.method)) out.method = m.method;
+  if (out.tool === 'mpp' && typeof m.challengeId === 'string' && /^[A-Za-z0-9._~+/=:-]{1,128}$/.test(m.challengeId)) out.challengeId = m.challengeId;
+  // the challenge-bound EIP-3009 nonce, how long its authorization lives and whether the chain showed it settled: the
+  // re-signing guard (execute.js payMPP) and the radar rule re_signed_nonce read them
+  if (out.tool === 'mpp' && typeof m.nonce === 'string' && /^0x[0-9a-f]{64}$/.test(m.nonce)) out.nonce = m.nonce;
+  if (out.tool === 'mpp' && Number.isSafeInteger(m.validUntil) && m.validUntil > 0) out.validUntil = m.validUntil;
+  if (out.tool === 'mpp' && ['confirmed_onchain', 'unconfirmed', 'unknown'].includes(m.settlement)) out.settlement = m.settlement;
   if (typeof m.to === 'string' && /^0x[0-9a-f]{40}$/.test(m.to)) out.to = m.to;
   if (typeof m.urlKey === 'string' && /^[0-9a-f]{16}$/.test(m.urlKey)) out.urlKey = m.urlKey;
+  // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export
+  if (typeof m.amount === 'string' && /^\d{1,40}(\.\d{1,36})?$/.test(m.amount)) out.amount = m.amount;
   return out;
 }
 /** Ledger key of a paid URL: the first 16 hex of SHA-256 over the URL without its fragment. Never the URL itself. */
@@ -504,7 +577,7 @@ export function urlKeyOf(url) {
  * 1 + dropped (an aggregate as dropped alone), so denial_burst sees every denial. At most cap + 60 + 60 entries per
  * kind per hour reach the file.
  */
-const EVENT_KINDS = new Set(['policy_denied', 'approval_requested', 'link_auth_failed']);
+const EVENT_KINDS = new Set(['policy_denied', 'approval_requested', 'link_auth_failed', 'vote_refused']);
 const EVENT_MAX_PER_HOUR = 600, EVENT_AGG_MS = 60_000;
 const eventState = new Map(); // kind -> { times, dropped, lastAgg, timer }
 const evState = (kind) => { if (!eventState.has(kind)) eventState.set(kind, { times: [], dropped: 0, lastAgg: -Infinity, timer: null }); return eventState.get(kind); };
@@ -542,8 +615,16 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     if (typeof body.approval === 'string' && /^[0-9A-F]{6,16}$/i.test(body.approval)) e.approval = body.approval.toUpperCase();
     if (body.decision === 'approve' || body.decision === 'deny') e.decision = body.decision;
     if (body.by) e.by = String(body.by).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64);
+    // team approvals (vote_refused): the approver (or Telegram user) whose vote was refused, the request and why
+    if (typeof body.approver === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(body.approver)) e.approver = body.approver;
+    if (typeof body.target === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(body.target) && e.approval == null) e.target = body.target;
+    if (typeof body.subject === 'string' && SUBJECTS.includes(body.subject)) e.subject = body.subject;
+    if (typeof body.reason === 'string' && body.reason) e.reason = body.reason.replace(/[\u0000-\u001f]/g, ' ').slice(0, 160);
     for (const k of ['expiresAt', 'useBy']) if (body[k] && Number.isFinite(Date.parse(body[k]))) e[k] = new Date(Date.parse(body[k])).toISOString();
     if (Array.isArray(body.reasons)) e.reasons = body.reasons.slice(0, 3).map((r) => String(r).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160));
+    // recipient screening hits, structured (sanctions.js): the radar reads these, never the reason text
+    const listed = Array.isArray(body.sanctioned) ? body.sanctioned.filter((h) => h && /^0x[0-9a-f]{40}$/.test(String(h.address)) && typeof h.list === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(String(h.list_date))).slice(0, 10) : [];
+    if (listed.length) e.sanctioned = listed.map((h) => ({ address: String(h.address), list: String(h.list).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64), list_date: String(h.list_date) }));
     Object.assign(e, cleanMeta(body));
     if (typeof body.agentId === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(body.agentId)) e.agentId = body.agentId;
     return appendEvent(e, st);
@@ -563,11 +644,7 @@ export function ledgerSnapshot() {
   for (let i = 0; i < lines.length; i++) {
     let e = null;
     try { e = JSON.parse(lines[i]); } catch { /* reported below */ }
-    const why = !e || typeof e !== 'object' ? 'line is not valid JSON'
-      : e.seq !== i + 1 ? `expected seq ${i + 1}, found ${e.seq}`
-      : e.prev !== prev ? 'prev does not match the hash of the previous entry'
-      : e.hash !== hashOf(e) ? 'hash does not match the entry'
-      : null;
+    const why = lineProblem(e, lines[i], i + 1, prev);
     if (why) return { ok: false, entries: [], count: lines.length, firstBadSeq: i + 1, error: why, head: prev, file: logFile, rewind: { rewound: false } };
     prev = e.hash;
     out.push(e);
@@ -674,12 +751,17 @@ const CTRL_RE = /[\u0000-\u001f]/g;
  * is stored, never rate-limited, and it throws when the ledger cannot be written (then nothing is decided). A vote
  * counts only while its entry is in the ledger, and a deny recorded here stands whatever the JSON files say.
  */
-export function recordVote({ subject, id, hash, vote, agentId = null }, now = Date.now()) {
+export function recordVote({ subject, id, hash, useBy, vote, agentId = null }, now = Date.now()) {
   if (!SUBJECTS.includes(subject)) throw new Error(`unknown vote subject ${subject}`);
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
-    return appendEntry({ at, day: dayOf(at), kind: 'approval_vote', subject, target: String(id), hash: String(hash), approver: String(vote.approver), decision: vote.decision === 'approve' ? 'approve' : 'deny', via: vote.via === 'telegram' ? 'telegram' : 'key', sigHash: sigHash(vote.sig), ...agentTag(agentId) });
+    // a key-signed vote carries its Ed25519 signature and the use-by time it covers, so the team log (teamlog.js) and
+    // anyone holding a ledger export can verify it offline against the roster the ledger records; a Telegram attestation
+    // (an HMAC keyed by the bot token) is recorded by its hash only
+    const key = vote.via !== 'telegram';
+    // `hash` is overwritten by the chain hash in appendEntry (every entry's `hash` is its own hash): the bound hash is `bound`
+    return appendEntry({ at, day: dayOf(at), kind: 'approval_vote', subject, target: String(id), hash: String(hash), bound: String(hash), ...(useBy !== undefined && { useBy: useBy == null ? null : String(useBy) }), approver: String(vote.approver), decision: vote.decision === 'approve' ? 'approve' : 'deny', via: key ? 'key' : 'telegram', sigHash: sigHash(vote.sig), ...(key && typeof vote.sig === 'string' && { sig: vote.sig }), ...agentTag(agentId) });
   });
 }
 /** The approval_vote entries the ledger holds for one subject: [{approver, decision, sigHash, hash}]. */
@@ -710,6 +792,26 @@ export function recordApproverEvent(kind, { approverId, by = 'cli', now = Date.n
 /** Approver ids disabled in the ledger or seen disabled by this process. */
 export const approverRevocations = () => new Set([...sync().approversDisabled, ...approversDisabledSeen]); // sync(), not readLog(): never takes the lock (called from inside it)
 setApproverRevocations(approverRevocations);
+/**
+ * The team's roster (team.js): records a roster (kind roster_changed: version, hash, approvers with their public keys,
+ * quorum, the change and the request that carried it) before the roster file is written. Throws when the ledger cannot
+ * be written, fails verification or went backwards (then nothing changes).
+ */
+export function recordRosterChange(entry, now = Date.now()) {
+  if (entry?.kind !== 'roster_changed') throw new Error('not a roster entry');
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    if (!sync().chainOk) throw new Error('the ledger fails verification: no roster change until the owner checks it');
+    const rw = ledgerRewind();
+    if (rw.rewound) throw new Error(rewindRefusal(rw));
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), ...entry });
+  });
+}
+/** The roster the ledger records ({version, hash, seq, at}), or null. sync(), not readLog(): called from inside the lock. */
+export const ledgerRoster = () => sync().roster ?? null;
+setRosterLedger({ latest: ledgerRoster, record: recordRosterChange });
+checkTeamStartup();
 
 // A grant or session in team mode counts only with the votes its quorum needs (team.js): signatures over the payload
 // hash and expiry, each recorded in the ledger (approval_vote). Teams create grants and sessions from the CLI only, so
@@ -871,7 +973,7 @@ function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = fal
   return { ...rest, decision, reasons: [...kept, ...res.reasons], policy_file: info };
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateAt(c, now, claims);
@@ -900,6 +1002,12 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   if (who && policy.denylist.includes(who)) deny(`${who} is on the denylist`);
   // whoever really receives the value (x402 pay-to, token transfer recipients, allowance spenders)
   for (const p of new Set(parties.map(normCounterparty))) if (p && p !== who && policy.denylist.includes(p)) deny(`${p} is on the denylist`);
+  // recipient screening (sanctions.js, LEEWAY_SANCTIONS): a listed counterparty or recipient is a hard deny, like the
+  // denylist; deny is sticky, so no owner approval, grant, session or mandate covers it. `screen` (the simulation) lists the
+  // every from and to of every traced transfer and the spenders that receive rights (a plain revoke's spender is left
+  // out); other callers screen every party. The hits are returned as `sanctioned` (ledger policy_denied, radar)
+  const screened = screenReasonsDetail([who, ...(Array.isArray(screen) ? screen : parties)]);
+  for (const r of screened.reasons) deny(r);
   if (valueUsd > policy.hardCapUsd) deny(`exceeds hard cap of $${policy.hardCapUsd}`);
   else if (A && valueUsd > A.hardCapUsd) deny(`exceeds the hard cap of agent ${agentId} ($${A.hardCapUsd})`);
   if (policy.allowlist.length && who && !policy.allowlist.includes(who) && valueUsd > policy.microAllowanceUsd) {
@@ -944,7 +1052,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // or unknown reputation, and must name this exact host (or a wildcard suffix of it).
   const host = typeof x402Host === 'string' ? x402Host : '';
   const isX402 = x402 === true || Boolean(host);
-  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
+  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(screened.sanctioned.length && { sanctioned: screened.sanctioned }), ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
   // to a session. A ledger that fails its chain or went backwards stops every session. A session covers only the
   // agent it was started for (agentId), never another one.
@@ -997,13 +1105,27 @@ function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, repu
  * A spend under a grant passes the `claim` id claimGrant() returned: the entry is appended and the claim
  * released under the same ledger lock, so the grant's room is never counted twice or not at all.
  * `funding` (0.8 on-chain limits only) records what was pulled under which spend permission.
+ * `approvedBy` (the executor's approved_by: an owner approval id, or grant:/session:/mandate:<id>) is written as the
+ * entry's `approvedBy`: "approval:<id>", "grant:<id>", "session:<id>", "mandate:<id>" or "policy" (ledger export).
  */
-export function record({ valueUsd, counterparty = '', memo, grant, session, mandate, claim, funding, policy: decision, meta, agent = null, now = Date.now() }) {
+const APPROVED_BY_RE = /^(?:(grant|session|mandate|approval):)?([A-Za-z0-9_-]{1,40})$/;
+export function approvedByTag({ approvedBy, grant, session, mandate }) {
+  const m = APPROVED_BY_RE.exec(String(approvedBy ?? ''));
+  if (m && approvedBy !== 'policy') return m[1] ? `${m[1]}:${m[2]}` : `approval:${m[2]}`;
+  return grant ? `grant:${grant}` : session ? `session:${session}` : mandate ? `mandate:${mandate}` : 'policy';
+}
+export function record({ valueUsd, counterparty = '', memo, grant, session, mandate, claim, funding, policy: decision, meta, approval = null, sim = null, agent = null, approvedBy = null, now = Date.now() }) {
   // the action context and, with a policy file, the rules that matched (and the file's hash): replay and per-rule
-  // daily budgets read them back
+  // daily budgets read them back. Since 1.0 the full file hash is written (older entries hold its first 16 hex).
   const act = normAction(decision?.action);
   const pf = decision?.policy_file;
-  const tags = { ...(Object.keys(act).length && { action: act }), ...(pf && { rules: { sha256: String(pf.sha256).slice(0, 16), matched: [...(pf.matched ?? [])].map(String) } }) };
+  const tags = { ...(Object.keys(act).length && { action: act }), ...(pf && { rules: { sha256: String(pf.sha256), matched: [...(pf.matched ?? [])].map(String) } }) };
+  // Leeway Verified attestations (verified.js) are built from the ledger alone, so the decision evidence is written
+  // here: the owner approval the spend used (`approval`; a grant, session or mandate is its own field), the SHA-256 of
+  // the execution-time simulation summary (what an approval message shows) and its verdict (`sim`), and the digest of the limits that guarded the spend
+  // (`envDigest`: verified-core.js policyDigestInput over the live policy for this agent).
+  const approvalId = typeof approval === 'string' && /^[0-9A-F]{6,16}$/i.test(approval) ? approval.toUpperCase() : null;
+  const simTag = sim && typeof sim === 'object' && /^[0-9a-f]{64}$/.test(String(sim.sha256)) ? { sha256: String(sim.sha256), verdict: String(sim.verdict ?? 'unknown').replace(CTRL_RE, ' ').slice(0, 32) } : null;
   const at = new Date(now).toISOString();
   // a spend is charged to at most one owner permission: a grant, a session or an intent mandate, never two
   if ([grant, session, mandate].filter(Boolean).length > 1) throw new Error('a spend is charged to one grant, session or mandate, not several');
@@ -1011,7 +1133,7 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, mand
     if (!sync().lines) importLegacy();
     // the agent that spent: given by the executor, or the one its reservation (claim) was made for
     const agentId = agent ?? (claim ? readClaims().find((x) => x.id === claim)?.agent : null) ?? null;
-    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId });
+    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId) });
     if (claim) dropClaim((x) => x.id === claim);
     else if (grant) dropClaim((x) => x.grant === grant && x.pid === process.pid);
     else if (session) dropClaim((x) => x.session === session && x.pid === process.pid);
@@ -1030,15 +1152,36 @@ export function verifyLedger() {
   for (let i = 0; i < lines.length; i++) {
     let e = null;
     try { e = JSON.parse(lines[i]); } catch { /* reported below */ }
-    const why = !e || typeof e !== 'object' ? 'line is not valid JSON'
-      : e.seq !== i + 1 ? `expected seq ${i + 1}, found ${e.seq}`
-      : e.prev !== prev ? 'prev does not match the hash of the previous entry'
-      : e.hash !== hashOf(e) ? 'hash does not match the entry'
-      : null;
+    const why = lineProblem(e, lines[i], i + 1, prev);
     if (why) return { ok: false, entries: lines.length, firstBadSeq: i + 1, error: why, head: prev, file: logFile };
     prev = e.hash;
   }
   return { ok: true, entries: lines.length, head: prev, file: logFile };
+}
+
+/**
+ * `leeway-mcp ledger verify` and the MCP tool verify_ledger: the hash chain (verifyLedger) AND the head marker
+ * (ledgerRewind). A chain that verifies but is shorter than, or different at, the entry ledger.head.json recorded is a
+ * truncated or replaced ledger: ok is false, `rewind` says what was seen. A truncated tail whose marker was rewritten
+ * too is only detectable against a copy of the head kept elsewhere (docs/LEDGER_EXPORT.md).
+ * @returns {{ok: boolean, chain_ok: boolean, entries: number, head: string, file: string, firstBadSeq?: number, error?: string, rewind: {rewound: boolean, kind?: string, detail?: string, fix?: string}}}
+ */
+export function verifyLedgerFull() {
+  const v = verifyLedger();
+  let rewind = { rewound: false };
+  if (v.ok) { try { rewind = ledgerRewind(); } catch (e) { rewind = { rewound: true, kind: 'error', detail: `the head marker could not be checked (${e.message})` }; } }
+  const ok = v.ok && !rewind.rewound;
+  return { ...v, ok, chain_ok: v.ok, ...(v.ok && rewind.rewound && { error: `the ledger went backwards: ${rewind.detail}` }), rewind, head_marker: v.ok ? ledgerHead() : null };
+}
+
+/**
+ * The incremental chain state (the cache evaluate() keeps: parsed once, only appended bytes read since), for callers
+ * that cache a parsed snapshot: when size, mtime and head are unchanged the file was not rewritten.
+ * @returns {{size: number, mtimeMs: number, lines: number, head: string, chainOk: boolean}}
+ */
+export function ledgerChainState() {
+  const c = readLog();
+  return { size: c.size, mtimeMs: c.mtimeMs, lines: c.lines, head: c.prevHash, chainOk: c.chainOk };
 }
 
 /** Spend today (UTC day), per-day totals for the last `days` days (max 30), current hour counts and the active policy. */
@@ -1268,6 +1411,9 @@ export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, age
   if (swap && !CHAINS[swap[1]]) throw new Error(`unknown chain "${swap[1]}" in swap grant scope`);
   if (!swap && !COUNTERPARTY_RE.test(who)) throw new Error(`counterparty must be a merchant host, a 0x address or kyberswap:<chain>:<sellTokenAddress>, got "${counterparty}"`);
   if (policy.denylist.includes(who) || (swap && policy.denylist.includes('kyberswap'))) throw new Error(`${swap ? 'kyberswap' : who} is on the denylist`);
+  // recipient screening: a grant for a listed address could never cover anything (the policy denies it): refused here
+  const listed = screenReasons([who]);
+  if (listed.length) throw new Error(`no grant: ${listed[0]}`);
   if (!(total > 0)) throw new Error('grant amount must be a positive USD value');
   if (total > maxUsd) throw new Error(`grant amount $${total} is above LEEWAY_GRANT_MAX_USD ($${maxUsd})`);
   if (perTx != null && !(perTx > 0 && perTx <= total)) throw new Error('per-transaction cap must be positive and at most the grant amount');
@@ -1283,7 +1429,7 @@ export function createGrant({ counterparty, maxUsdTotal, maxUsdPerTx, hours, age
     if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: grants must be signed with it (run `leeway-mcp grant ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
     if (proof) g.proof = proof;
   }
-  if (team) for (const v of team.votes) recordVote({ subject: 'grant', id: g.id, hash: team.ref.hash, vote: v, agentId: g.agentId ?? null }, t);
+  if (team) for (const v of team.votes) recordVote({ subject: 'grant', id: g.id, hash: team.ref.hash, useBy: team.ref.useBy, vote: v, agentId: g.agentId ?? null }, t);
   // recorded in the ledger first (kind grant_created, not a spend), like a session start: a ledger with live grants
   // always has entries and a head marker, so emptying it and removing the marker is seen as a rewind (ledgerRewind)
   withLock(() => {
@@ -1454,7 +1600,7 @@ export function createSession({ merchants, budgetUsd, perPaymentUsd, hours, maxP
     if (ownerKeyConfigured() && !proof) throw new Error('an owner key is configured: sessions must be signed with it (run `leeway-mcp session start ...` in a terminal and enter the owner passphrase) or come from the Telegram owner chat');
     if (proof) s.proof = proof;
   }
-  if (team) for (const v of team.votes) recordVote({ subject: 'session', id: s.id, hash: team.ref.hash, vote: v, agentId: s.agentId ?? null }, t);
+  if (team) for (const v of team.votes) recordVote({ subject: 'session', id: s.id, hash: team.ref.hash, useBy: team.ref.useBy, vote: v, agentId: s.agentId ?? null }, t);
   // recorded in the ledger first (kind session_started, not a spend): a ledger that has sessions always has entries
   // and a head marker, so emptying it and removing the marker is seen as a rewind too (ledgerRewind)
   withLock(() => {

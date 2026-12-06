@@ -1,7 +1,9 @@
 # Running Leeway isolated from the agent
 
-_Unreleased (0.9 line). No image is published on GHCR yet: build it from this checkout (`docker compose build` in
-`deploy/docker/`, or `docker build -t leeway-mcp server/`)._
+_The image is `ghcr.io/leeway-mcp/leeway-mcp:<version>` (and `:latest`), built for linux/amd64 and linux/arm64 and pushed by
+[`.github/workflows/docker-image.yml`](../.github/workflows/docker-image.yml) when a `v*` tag is pushed. `1.0.0` is the first version
+published this way; for an older version, or to check the build, build it yourself from this checkout:
+`docker compose build` in `deploy/docker/`, or `docker build -t leeway-mcp server/`._
 
 Leeway's limits, approvals and ledger are enforced by the Leeway server process. They hold against anything that talks
 to Leeway **through MCP** (or through the firewall's JSON-RPC port). They do not hold against a program that can act
@@ -59,8 +61,10 @@ The image built from [`server/Dockerfile`](../server/Dockerfile):
 - ports: **3333** (MCP over HTTP, the owner dashboard, the admin endpoint and `/decide` for decision links) and
   **8545** (Leeway Firewall, `proxy`).
 
-When a release publishes it (see [MAINTAINERS.md](MAINTAINERS.md) 2b), the image will be
-`ghcr.io/leeway-mcp/leeway-mcp:<version>` with a SLSA provenance attestation and an SBOM.
+The tag workflow (see [MAINTAINERS.md](MAINTAINERS.md) 2b) publishes it as `ghcr.io/leeway-mcp/leeway-mcp:<version>`
+and `:latest` for linux/amd64 and linux/arm64, with a SLSA provenance attestation and an SBOM attached to the image and
+a GitHub build attestation for its digest (`gh attestation verify oci://ghcr.io/leeway-mcp/leeway-mcp:<version> --owner Leeway-mcp`).
+For a version older than 1.0.0, build it yourself (above).
 
 > **The one rule:** Docker isolates Leeway from the agent only if the agent **cannot use Docker**. Anyone who can run
 > `docker` commands (a member of the `docker` group, or your user on Docker Desktop) can open a shell next to the

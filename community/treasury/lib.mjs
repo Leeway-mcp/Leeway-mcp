@@ -54,7 +54,7 @@ export function parseJsonl(text) {
 // add fields: review them, then add them here).
 const BASE = ['seq', 'prev', 'hash', 'at', 'day'];
 const KINDS = {
-  spend: new Set([...BASE, 'valueUsd', 'counterparty', 'memo', 'grant']),
+  spend: new Set([...BASE, 'valueUsd', 'counterparty', 'memo', 'grant', 'approvedBy', 'amount', 'approval', 'sim', 'envDigest', 'rules']),
   approval_used: new Set([...BASE, 'kind', 'approval', 'paramsHash']),
 };
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
@@ -69,6 +69,14 @@ const FORMAT = {
   approval: (v) => typeof v === 'string' && /^[0-9A-Za-z]{4,16}$/.test(v),
   paramsHash: (v) => typeof v === 'string' && HEX64.test(v),
   memo: (v) => typeof v === 'string' && v.length <= 500 && memoIsSafe(v),
+  // since 1.0 (ledger export): what approved the spend, and the token amount that left (decimal string, token units)
+  approvedBy: (v) => typeof v === 'string' && /^(?:policy|(?:approval|grant|session|mandate):[A-Za-z0-9_-]{1,40})$/.test(v),
+  amount: (v) => typeof v === 'string' && /^\d{1,40}(\.\d{1,36})?$/.test(v),
+  // since 1.0 (Leeway Verified attestations): `approval` (the owner approval a spend used, checked above), the simulation summary digest and
+  // verdict, the digest of the limits in force, and the policy-file rules that matched (hash and rule ids)
+  sim: (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every((k) => k === 'sha256' || k === 'verdict') && HEX64.test(String(v.sha256)) && typeof v.verdict === 'string' && v.verdict.length <= 32 && !looksSecret(v.verdict),
+  envDigest: (v) => typeof v === 'string' && HEX64.test(v),
+  rules: (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every((k) => k === 'sha256' || k === 'matched') && /^[0-9a-f]{16,64}$/.test(String(v.sha256)) && Array.isArray(v.matched) && v.matched.length <= 64 && v.matched.every((m) => typeof m === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(m)),
 };
 
 // Memos leeway-mcp writes itself (server/src/execute.js). They hold transaction hashes, which look exactly

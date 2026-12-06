@@ -1,0 +1,24 @@
+# Leeway adapter examples
+
+One folder per framework. Each runs with **no keys and nothing that can sign**: a scripted model (or your model, with `OPENAI_API_KEY`) asks for two spends from a demo wallet on Base Sepolia, and Leeway decides:
+
+1. **1 test ETH**: above the demo's $50 hard cap, so the Leeway Firewall **refuses** it.
+2. **0.002 test ETH**: above the demo's $0.50 per-transaction limit, so Leeway **parks** it for the owner, and the framework's own approval flow shows it (AI SDK tool approval, Agents SDK interruption, LangChain interrupt). The app approves, and the spend is still held, because only the owner's approval in Leeway lets it out.
+3. With `--wait`, the example waits while you approve it as the owner from another terminal (it prints the command), then resumes. Leeway lets it through; the public RPC holds no key for the demo wallet, so the node refuses it: nothing can move.
+
+| Folder | Framework | Mapping |
+|---|---|---|
+| [`vercel-ai/`](vercel-ai/) | Vercel AI SDK 7 | `toolApproval` → `tool-approval-request` |
+| [`openai-agents/`](openai-agents/) | OpenAI Agents SDK (JS) 0.23 | `needsApproval` → `result.interruptions` |
+| [`langchain/`](langchain/) | LangChain.js 1.6 | `humanInTheLoopMiddleware` → `__interrupt__` |
+| [`agentkit/`](agentkit/) | Coinbase AgentKit 0.10 | the AgentKit wallet sends through the firewall |
+
+What every example does (`leeway-demo.mjs`, the same file in each folder):
+
+- starts this repository's Leeway MCP server read-only (`LEEWAY_EXECUTION=off`) and the Leeway Firewall in front of `https://base-sepolia-rpc.publicnode.com` (override with `LEEWAY_PROXY_UPSTREAM`);
+- keeps all Leeway state in a new temp folder (`LEEWAY_DEMO_STATE` to choose one), never `~/.leeway-mcp`;
+- uses `0x000000000000000000000000000000000000dEaD` as the wallet: it holds test ETH, so the firewall's simulation on live Base Sepolia works, and nobody holds its key.
+
+The examples need network access (Base Sepolia RPC, price feeds) and Node 22 (LangChain: 20). They depend on this repository's `server/` (`"leeway-mcp": "file:../../../server"`); outside the repository, use the released `leeway-mcp` version that ships the adapters. Docs: [docs/ADAPTERS.md](../../docs/ADAPTERS.md).
+
+Install each example with `npm ci` (the lockfiles were generated with npm 11); a plain `npm install` under another npm version may rewrite them.

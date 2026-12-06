@@ -1,7 +1,7 @@
 // Shared helpers: Leeway MCP as an OpenAI Agents SDK MCP server.
 import { MCPServerStdio, MCPServerStreamableHttp, createMCPToolStaticFilter } from '@openai/agents';
 
-export const LEEWAY_PACKAGE = 'leeway-mcp@0.7.5';
+export const LEEWAY_PACKAGE = 'leeway-mcp@latest';
 
 // Tools that can sign or move funds: only exposed to the agent when LEEWAY_EXECUTION=on.
 // Even then the server simulates, checks policy and parks the action for the owner's approval.
@@ -19,7 +19,7 @@ export function leewayEnv() {
   return env;
 }
 
-// stdio by default; Streamable HTTP when LEEWAY_MCP_URL is set (server: `npx leeway-mcp@0.7.5 http`).
+// stdio by default; Streamable HTTP when LEEWAY_MCP_URL is set (server: `npx leeway-mcp@latest http`).
 export function leewayServer() {
   const toolFilter = executionOn() ? undefined : createMCPToolStaticFilter({ blocked: SIGNING_TOOLS });
   if (process.env.LEEWAY_MCP_URL) {
