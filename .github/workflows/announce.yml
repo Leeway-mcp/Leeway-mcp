@@ -6,13 +6,19 @@ name: Announce release on Telegram
 # Runs when a tag v<version> is pushed, or by hand (Actions -> Announce release on Telegram -> Run workflow, with the
 # version). It never announces a version that npm does not serve as `latest`: it waits up to 30 minutes for
 # registry.npmjs.org to show leeway-mcp latest == <version>, and refuses otherwise. Pre-release versions are skipped.
+# It only runs for a commit that is on main (the tagged or selected commit must be an ancestor of origin/main).
 #
-# No repository secret TELEGRAM_BOT_TOKEN: the job prints a notice and succeeds (nothing posted).
+# The job runs in the GitHub environment "telegram": the owner can restrict that environment to v* tags (and main,
+# for manual runs) and keep TELEGRAM_BOT_TOKEN there instead of in the repository secrets (community/announce/README.md).
+# No secret TELEGRAM_BOT_TOKEN: the job prints a notice and succeeds (nothing posted).
 # Optional secret TELEGRAM_CHAT (a @channel or a numeric chat id) overrides the channel.
 #
 # Double posts: this workflow writes nothing to the repository (contents: read). After a post it uploads an artifact
 # "telegram-announced-v<version>" (kept 90 days), and a later run for the same version finds it and posts nothing.
-# The announcer also refuses any version listed in community/announce/announced.json (a manual --send records there).
+# Only artifacts uploaded by a run of this workflow file in this repository count (announce.mjs seen: no fork, no other
+# workflow). If the answer to the send is lost after the request went out, the run uploads
+# "telegram-maybe-sent-v<version>" and fails with a notice; a later run posts again only with the "force" input, after
+# the owner has checked the channel. The announcer also refuses any version listed in community/announce/announced.json.
 #
 # Every action is pinned to a commit SHA (the same pins as the other workflows; the tag is in the comment).
 on:
@@ -28,6 +34,10 @@ on:
         description: 'Add the burn line from site/token/burns.json'
         type: boolean
         default: false
+      force:
+        description: 'Post even though an earlier run may have posted it (outcome unknown): check the channel first'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,9 +50,10 @@ jobs:
   announce:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    environment: telegram
     permissions:
       contents: read
-      actions: read # list this repository's artifacts: the marker an earlier run left after posting
+      actions: read # list this repository's artifacts and runs: the marker an earlier run left after posting
     steps:
       - name: "Version and token check"
         id: v
@@ -65,7 +76,7 @@ jobs:
               exit 0 ;;
           esac
           if [ "$HAS_TOKEN" != "true" ]; then
-            echo "::notice title=Telegram announcement skipped::The repository secret TELEGRAM_BOT_TOKEN is not set, so nothing was posted for $V. Add it under Settings > Secrets and variables > Actions (see community/announce/README.md)."
+            echo "::notice title=Telegram announcement skipped::The secret TELEGRAM_BOT_TOKEN is not set, so nothing was posted for $V. Add it to the \"telegram\" environment (or the repository secrets); see community/announce/README.md."
             echo "go=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -74,6 +85,15 @@ jobs:
         if: steps.v.outputs.go == 'true'
         with:
           persist-credentials: false
+          fetch-depth: 0 # the main check below needs the history of main
+      - name: "The commit is on main"
+        if: steps.v.outputs.go == 'true'
+        run: |
+          git fetch --no-tags --quiet origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error title=Not announced::$GITHUB_SHA is not on main; only a commit that is on main is announced."
+            exit 1
+          fi
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.v.outputs.go == 'true'
         with:
@@ -84,14 +104,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.v.outputs.version }}
+          FORCE: ${{ inputs.force }}
         run: |
-          N=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=telegram-announced-v$V&per_page=100" --jq '[.artifacts[] | select(.expired == false)] | length')
-          if [ "$N" != "0" ]; then
-            echo "::notice title=Telegram announcement skipped::$V was already posted by an earlier run (artifact telegram-announced-v$V)."
-            echo "seen=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "seen=false" >> "$GITHUB_OUTPUT"
-          fi
+          S=$(node community/announce/announce.mjs seen "$V")
+          case "$S" in
+            seen=posted)
+              echo "::notice title=Telegram announcement skipped::$V was already posted by an earlier run of this workflow (artifact telegram-announced-v$V)."
+              echo "seen=true" >> "$GITHUB_OUTPUT" ;;
+            seen=maybe)
+              if [ "$FORCE" = "true" ]; then
+                echo "::warning title=Posting again (force)::An earlier run may have posted $V (outcome unknown); posting because force was set."
+                echo "seen=false" >> "$GITHUB_OUTPUT"
+                echo "force=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "::warning title=Telegram announcement skipped::An earlier run may have posted $V (its answer was lost, artifact telegram-maybe-sent-v$V). Check the channel; to post anyway, run this workflow by hand with force."
+                echo "seen=true" >> "$GITHUB_OUTPUT"
+              fi ;;
+            seen=none)
+              echo "seen=false" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::unexpected answer from announce.mjs seen"
+              exit 1 ;;
+          esac
       - name: "Post to Telegram (waits up to 30 min for npm latest)"
         id: post
         if: steps.v.outputs.go == 'true' && steps.seen.outputs.seen == 'false'
@@ -100,9 +134,11 @@ jobs:
           TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT }}
           V: ${{ steps.v.outputs.version }}
           BURNS: ${{ inputs.burns }}
+          FORCE: ${{ steps.seen.outputs.force }}
         run: |
           set -- "$V" --send --wait 30 --no-record
           [ "$BURNS" = "true" ] && set -- "$@" --burns
+          [ "$FORCE" = "true" ] && set -- "$@" --force
           for ext in png jpg; do
             if [ -f "docs/releases/v$V.$ext" ]; then set -- "$@" --image "docs/releases/v$V.$ext"; break; fi
           done
@@ -111,20 +147,40 @@ jobs:
           case "$code" in
             0) echo "posted=true" >> "$GITHUB_OUTPUT" ;;
             3) echo "::notice title=Telegram announcement skipped::$V is listed in community/announce/announced.json; nothing posted." ;;
+            4) echo "posted=maybe" >> "$GITHUB_OUTPUT" ;;
             *) exit "$code" ;;
           esac
       - name: "Marker for later runs"
-        if: steps.post.outputs.posted == 'true'
+        if: steps.post.outputs.posted == 'true' || steps.post.outputs.posted == 'maybe'
         env:
           V: ${{ steps.v.outputs.version }}
+          POSTED: ${{ steps.post.outputs.posted }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p marker
-          printf '{"version":"%s","run":"%s"}\n' "$V" "$RUN_URL" > marker/announced.json
-          echo "Posted leeway-mcp $V to Telegram." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$POSTED" = "maybe" ]; then M=true; else M=false; fi
+          printf '{"version":"%s","run":"%s","maybe_sent":%s}\n' "$V" "$RUN_URL" "$M" > marker/announced.json
+          if [ "$M" = "true" ]; then
+            echo "The answer to the Telegram send for leeway-mcp $V was lost: it may or may not be posted. Check the channel." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Posted leeway-mcp $V to Telegram." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.post.outputs.posted == 'true'
         with:
           name: telegram-announced-v${{ steps.v.outputs.version }}
           path: marker/announced.json
           retention-days: 90
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.post.outputs.posted == 'maybe'
+        with:
+          name: telegram-maybe-sent-v${{ steps.v.outputs.version }}
+          path: marker/announced.json
+          retention-days: 90
+      - name: "Outcome unknown"
+        if: steps.post.outputs.posted == 'maybe'
+        env:
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          echo "::error title=Telegram outcome unknown::The answer to the send for $V was lost after the request went out, so it may already be posted. Check the channel. A later run skips $V unless it is started by hand with force."
+          exit 1

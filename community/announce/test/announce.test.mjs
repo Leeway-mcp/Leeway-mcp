@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { burnSummary } from '../../burns/snapshot.mjs';
 import {
-  CAPTION_LIMIT, EXIT, INSTALL, MESSAGE_LIMIT, ROOT, buildPost, leadOf, loadBurnLine, main, parseChangelog, pickBullets, readState, redact,
+  CAPTION_LIMIT, EXIT, INSTALL, MESSAGE_LIMIT, ROOT, buildPost, connectFailure, leadOf, loadBurnLine, main, markerNames, parseChangelog, pickBullets, priorMarker, readState, redact,
 } from '../lib.mjs';
 
 let failed = 0, passed = 0;
@@ -168,6 +168,80 @@ const thrower = fakeNet({ tg: (u) => new TypeError(`fetch failed for ${u}`) });
 r = await cli(['post', png, cap, '--send'], { env: { BT: TOKEN }, net: thrower });
 check('token never printed: a network error carrying the URL is redacted', r.code === EXIT.ERROR && /Telegram sendPhoto failed/.test(r.err) && !r.all.includes(TOKEN), r.all);
 check('redact: also the bot<id>:<secret> URL form of any token', redact(`https://api.telegram.org/bot${TOKEN}/x`, '') === 'https://api.telegram.org/bot<redacted>/x');
+
+/* ---------- a send whose answer is lost: maybe sent, a re-run needs --force ---------- */
+{
+  const reset = () => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
+  const refused = () => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED 1.2.3.4:443'), { code: 'ECONNREFUSED' }) });
+  check('connectFailure: refused, DNS and connect timeouts are "not sent"; a reset after connecting is not', connectFailure(refused()) && connectFailure(new Error('getaddrinfo ENOTFOUND api.telegram.org')) && connectFailure({ cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }) && !connectFailure(reset()) && !connectFailure(new TypeError('fetch failed')));
+  const ms = path.join(tmp, 'maybe-state.json');
+  r = await cli(['1.0.1', '--send'], { env: { TELEGRAM_BOT_TOKEN: TOKEN }, net: fakeNet({ tg: reset }), stateFile: ms });
+  const rec = readState(ms).announced['1.0.1'];
+  check('lost answer after sending: exit 4, a clear notice, recorded as maybe sent (no message id)', r.code === EXIT.UNKNOWN && /OUTCOME UNKNOWN/.test(r.err) && /--force/.test(r.err) && rec && rec.maybe_sent === true && rec.message_id === null && !r.all.includes(TOKEN), r.all);
+  const again = fakeNet();
+  r = await cli(['1.0.1', '--send'], { env: { TELEGRAM_BOT_TOKEN: TOKEN }, net: again, stateFile: ms });
+  check('re-run after a lost answer: refused without --force (exit 3), nothing sent', r.code === EXIT.ALREADY && /may already have been posted/.test(r.err) && /--force/.test(r.err) && again.tg.length === 0, r.all);
+  r = await cli(['1.0.1'], { env: {}, net: fakeNet(), stateFile: ms });
+  check('dry run after a lost answer says --send would refuse without --force', r.code === EXIT.OK && /would refuse without --force/.test(r.out));
+  const forced = fakeNet();
+  r = await cli(['1.0.1', '--send', '--force'], { env: { TELEGRAM_BOT_TOKEN: TOKEN }, net: forced, stateFile: ms });
+  const rec2 = readState(ms).announced['1.0.1'];
+  check('--force posts once and records a confirmed post', r.code === EXIT.OK && forced.tg.length === 1 && rec2.message_id === 42 && !rec2.maybe_sent, r.all);
+  const forcedAgain = fakeNet();
+  r = await cli(['1.0.1', '--send', '--force'], { env: { TELEGRAM_BOT_TOKEN: TOKEN }, net: forcedAgain, stateFile: ms });
+  check('--force never re-posts a confirmed post', r.code === EXIT.ALREADY && forcedAgain.tg.length === 0, r.all);
+  const ns = path.join(tmp, 'notsent-state.json');
+  r = await cli(['1.0.1', '--send'], { env: { TELEGRAM_BOT_TOKEN: TOKEN }, net: fakeNet({ tg: refused }), stateFile: ns });
+  check('connection refused: an error (exit 1), nothing recorded (nothing reached Telegram)', r.code === EXIT.ERROR && !/OUTCOME UNKNOWN/.test(r.err) && !fs.existsSync(ns), r.all);
+  const garbled = { ...fakeNet(), fetch: async (u) => (String(u).includes('npmjs') ? new Response(JSON.stringify({ latest: '1.0.1' })) : new Response('<html>gateway', { status: 200 })) };
+  r = await cli(['1.0.1', '--send', '--no-record'], { env: { TELEGRAM_BOT_TOKEN: TOKEN }, net: garbled, stateFile: ns });
+  check('HTTP 200 with an unreadable answer is an unknown outcome too (exit 4); --no-record writes nothing', r.code === EXIT.UNKNOWN && /OUTCOME UNKNOWN/.test(r.err) && !fs.existsSync(ns), r.all);
+}
+
+/* ---------- markers of earlier workflow runs: only this repository's announce.yml counts ---------- */
+{
+  const REPO = 'Leeway-mcp/Leeway-mcp', ID = 1001, FORK = 2002;
+  const run = (id, o = {}) => ({ id, path: '.github/workflows/announce.yml', event: 'push', repository: { id: ID }, head_repository: { id: ID }, ...o });
+  const art = (name, runId, o = {}) => ({ name, expired: false, workflow_run: { id: runId, repository_id: ID, head_repository_id: ID }, ...o });
+  const gh = (artifacts, runs, { status = 200 } = {}) => {
+    const calls = [];
+    const fetchImpl = async (url, init) => {
+      const u = new URL(url);
+      calls.push({ path: u.pathname, auth: init.headers.authorization });
+      if (status !== 200) return new Response('{}', { status });
+      const m = /\/repos\/Leeway-mcp\/Leeway-mcp\/actions\/runs\/(\d+)$/.exec(u.pathname);
+      if (m) return runs[m[1]] ? new Response(JSON.stringify(runs[m[1]])) : new Response('{}', { status: 404 });
+      if (u.pathname === '/repos/Leeway-mcp/Leeway-mcp/actions/artifacts') return new Response(JSON.stringify({ artifacts: artifacts.filter((a) => a.name === u.searchParams.get('name')) }));
+      throw new Error(`unexpected ${url}`);
+    };
+    return { fetchImpl, calls };
+  };
+  const names = markerNames('1.0.1');
+  const ask = (g) => priorMarker({ version: '1.0.1', repo: REPO, repoId: String(ID), token: 'ghs_test', fetchImpl: g.fetchImpl }).then((x) => x.state, (e) => `throw ${e.message}`);
+  check('marker: a posted marker from this repository\'s announce.yml run counts', (await ask(gh([art(names.posted, 5)], { 5: run(5) }))) === 'posted');
+  check('marker: a maybe-sent marker from announce.yml reads as maybe', (await ask(gh([art(names.maybe, 6)], { 6: run(6, { event: 'workflow_dispatch' }) }))) === 'maybe');
+  const spoofs = [
+    [art(names.posted, 7, { workflow_run: { id: 7, repository_id: ID, head_repository_id: FORK } }), { 7: run(7, { head_repository: { id: FORK }, event: 'pull_request' }) }],
+    [art(names.posted, 8), { 8: run(8, { path: '.github/workflows/ci.yml' }) }],
+    [art(names.posted, 9), { 9: run(9, { head_repository: { id: FORK } }) }],
+    [art(names.posted, 10), { 10: run(10, { event: 'pull_request' }) }],
+    [art(names.posted, 11, { expired: true }), { 11: run(11) }],
+    [art(names.posted, 12, { workflow_run: { id: 12, repository_id: FORK, head_repository_id: FORK } }), { 12: run(12) }],
+    [art(names.posted, 13), { 13: run(13, { path: 'evil/.github/workflows/announce.yml' }) }],
+  ];
+  const states = [];
+  for (const [a, runs] of spoofs) states.push(await ask(gh([a], runs)));
+  check('marker: artifacts from forks, other workflows, pull requests, other repositories or expired ones are ignored', states.every((s) => s === 'none'), JSON.stringify(states));
+  check('marker: the run path may carry a ref suffix', (await ask(gh([art(names.posted, 14)], { 14: run(14, { path: '.github/workflows/announce.yml@refs/tags/v1.0.1' }) }))) === 'posted');
+  const g = gh([], {});
+  check('marker: none when no artifact; the token is sent as a bearer token', (await ask(g)) === 'none' && g.calls.length === 2 && g.calls.every((c) => c.auth === 'Bearer ghs_test'));
+  check('marker: an API error throws (the workflow fails closed and posts nothing)', /^throw GitHub API .* HTTP 403/.test(await ask(gh([], {}, { status: 403 }))));
+  check('marker: bad repository id or no token refused', /^throw GITHUB_REPOSITORY_ID/.test(await priorMarker({ version: '1.0.1', repo: REPO, repoId: '', token: 't', fetchImpl: gh([], {}).fetchImpl }).then(() => '', (e) => `throw ${e.message}`))
+    && /^throw no GitHub token/.test(await priorMarker({ version: '1.0.1', repo: REPO, repoId: ID, token: '', fetchImpl: gh([], {}).fetchImpl }).then(() => '', (e) => `throw ${e.message}`)));
+  const lines = [];
+  const code = await main(['seen', 'v1.0.1'], { env: { GH_TOKEN: 'ghs_test', GITHUB_REPOSITORY: REPO, GITHUB_REPOSITORY_ID: String(ID) }, fetchImpl: gh([art(names.maybe, 15)], { 15: run(15) }).fetchImpl, out: (s) => lines.push(s), err: (s) => lines.push(s) });
+  check('seen <version>: prints seen=<state> for the workflow', code === EXIT.OK && lines.join('\n') === 'seen=maybe', lines.join(' | '));
+}
 
 // child process: the real CLI entry point, with a preloaded fake fetch (no network), stdout and stderr captured
 const pre = path.join(tmp, 'fake-fetch.mjs');
