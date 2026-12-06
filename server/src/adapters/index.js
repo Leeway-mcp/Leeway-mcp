@@ -145,11 +145,15 @@ export function classifyToolResult(tool, result, { signing = SIGNING_TOOLS.inclu
   const text = textOf(result);
   // a replayed recorded executor error (idempotency key): the first attempt may have sent before it threw (an x402
   // authorization that left, then the merchant failed): never "nothing was sent"
-  if (result.isError && /recorded outcome, replayed/.test(text)) return { status: 'failed', tool, unknown: true, idempotency: 'replayed', reason: `outcome unknown: ${cut(text.replace(/^Error:\s*/, ''), 400)}. Leeway may have run it; check spending_report / list_approvals / the explorer before retrying with a new tool call`, data: { idempotency: { state: 'replayed' } } };
+  // also an error that names Leeway's idempotency store or a record that could not be written: the call may have run
+  if (result.isError && UNKNOWN_ERROR.test(text)) return { status: 'failed', tool, unknown: true, idempotency: 'replayed', reason: `outcome unknown: ${cut(text.replace(/^Error:\s*/, ''), 400)}. Leeway may have run it; check spending_report / list_approvals / the explorer before retrying with a new tool call`, data: { idempotency: { state: 'replayed' } } };
   if (result.isError) return refused(tool, cut(text.replace(/^Error:\s*/, '')) || 'Leeway answered with an error');
   const data = parse(text);
   if (data === undefined) return signing ? refused(tool, `Leeway answered in a form the adapter cannot read: ${cut(text, 200)}`) : { status: 'done', tool, data: text };
   if (data && typeof data === 'object' && !Array.isArray(data)) {
+    // Leeway ran the call but could not record it under the key (commit_failed): a send stays done (its hash is real);
+    // anything else is outcome unknown, never "nothing was sent"
+    if (data.commit_failed === true && ['pending_approval', 'blocked', 'failed', 'payment_failed'].includes(data.status)) return unknownIdempotency(tool, String(data.reason ?? data.status), { ...data, idempotency: { ...(data.idempotency ?? {}), state: 'commit_failed' } });
     if (data.status === 'pending_approval' && APPROVAL_ID.test(String(data.approval_id ?? ''))) {
       return { status: 'parked', tool, approvalId: String(data.approval_id).toUpperCase(), reason: (data.reasons ?? []).join('; ') || 'needs owner approval', reasons: data.reasons ?? [], expiresAt: data.expires_at ?? null, next: data.next ?? null, data };
     }
@@ -173,11 +177,13 @@ export function refused(tool, reason, data = null) {
 }
 
 /** Idempotency states under which the first call may have run: an answer the adapter never reads as "nothing was sent". */
-export const UNKNOWN_STATES = new Set(['in_flight', 'unknown', 'conflict', 'store_unreadable', 'store_full']);
+export const UNKNOWN_STATES = new Set(['in_flight', 'unknown', 'conflict', 'store_unreadable', 'store_full', 'commit_failed']);
+/** Error texts under which the call may have run: a replayed recorded error, the idempotency store, an unrecorded outcome. */
+const UNKNOWN_ERROR = /recorded outcome, replayed|idempotency store|could not be recorded|outcome unknown/;
 /** An idempotency refusal as the adapter reports it: failed, outcome unknown, check first. */
 export function unknownIdempotency(tool, reason, data = null) {
   const state = data?.idempotency?.state ?? 'unknown';
-  const what = state === 'conflict' ? 'Leeway holds another record under this call\'s idempotency key' : state === 'store_unreadable' ? 'Leeway cannot read the record of this call\'s idempotency key' : state === 'store_full' ? 'Leeway\'s idempotency store refused this call' : 'the first call under this idempotency key is still running or stopped between sending and recording';
+  const what = state === 'conflict' ? 'Leeway holds another record under this call\'s idempotency key' : state === 'store_unreadable' ? 'Leeway cannot read the record of this call\'s idempotency key' : state === 'store_full' ? 'Leeway\'s idempotency store refused this call' : state === 'commit_failed' ? 'Leeway ran this call but could not record its outcome under the idempotency key' : 'the first call under this idempotency key is still running or stopped between sending and recording';
   return { status: 'failed', tool, unknown: true, idempotency: state, reason: `outcome unknown: ${what} (${cut(reason, 300)}). Leeway may have run it; check spending_report / list_approvals / the explorer before retrying with a new tool call`, ...(data != null && { data }) };
 }
 

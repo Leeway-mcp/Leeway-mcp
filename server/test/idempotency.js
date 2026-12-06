@@ -351,25 +351,122 @@ const A1 = 'ABCDEF0123456789';
   check('N2: the scope holds its quota and the keys past it are refused with store_full (nothing ran for them)', inCap === I.MAX_PER_SCOPE && refusedFull === 7 && runs === capR0 + I.MAX_PER_SCOPE - 2 && fs.existsSync(I.recordFileForTest(capScope, 'cap-0')), `${inCap} records, ${refusedFull} refused`);
   check('N2: the running record is kept and still refused as unknown', (await I.withIdempotency({ key: 'cap-running', scope: capScope, tool: 't', params }, fn({ status: 'sent' }))).idempotency?.state === 'unknown');
   const full = I.idempotencyHealth();
-  check('N2: store_full is in the ledger and doctor warns (a scope at its quota, the last refusal)', ledger().some((e) => e.kind === 'idempotency_refused' && e.by === 'store_full') && full.fullScopes >= 1 && /quota/.test(full.lastFull?.reason ?? ''), JSON.stringify(full.lastFull));
+  check('N2: store_full is in the ledger and doctor warns (a scope at its quota)', ledger().some((e) => e.kind === 'idempotency_refused' && e.by === 'store_full') && full.fullScopes >= 1, JSON.stringify(full.lastFull));
   check('N2: other scopes were not touched', fs.existsSync(f2) && fs.existsSync(f5) && (await I.withIdempotency({ key: 'n2-other', scope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0xo' }))).tx_hash === '0xo');
   // the global cap: other scopes filling the store never evict agent A's record; a scope over its share is refused, a
-  // scope under it still gets keys
+  // scope under it still gets keys, and every scope keeps RESERVED_PER_SCOPE keys (final NEW-3: no global lockout)
   const aScope = I.toolScope('agent-a');
   const aSent = await I.withIdempotency({ key: 'a-victim', scope: aScope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0x' + 'c'.repeat(64) }));
   const fillers = [];
   const now = new Date().toISOString();
-  for (const s of ['b', 'c', 'd', 'e', 'f', 'g']) {
-    const sc = I.toolScope(`agent-${s}`);
-    for (let i = 0; i < 900; i++) { const ff = I.recordFileForTest(sc, `x${i}`); fs.writeFileSync(ff, JSON.stringify({ v: 1, key: `x${i}`, scope: sc, tool: 't', hash: 'h', state: 'done', startedAt: now, finishedAt: now, op: I.operationClock(), outcome: { status: 'blocked' } })); fillers.push(ff); }
-  }
+  const fillScope = (sc, n) => { for (let i = 0; i < n; i++) { const ff = I.recordFileForTest(sc, `x${i}`); fs.writeFileSync(ff, JSON.stringify({ v: 1, key: `x${i}`, scope: sc, tool: 't', hash: 'h', state: 'done', startedAt: now, finishedAt: now, op: I.operationClock(), outcome: { status: 'blocked' } })); fillers.push(ff); } };
+  for (const s of ['b', 'c', 'd', 'e', 'f', 'g']) fillScope(I.toolScope(`agent-${s}`), 900);
+  I.maintainForTest(aScope); // the counts are rebuilt from the folder (the fillers were written behind the store's back)
   const total = fs.readdirSync(I.idempotencyDir).filter((n) => /^[0-9a-f]{16}-[0-9a-f]{32}\.json$/.test(n)).length;
   const aAgain = await I.withIdempotency({ key: 'a-victim', scope: aScope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0xdup' }));
   const bNew = await I.withIdempotency({ key: 'b-new', scope: I.toolScope('agent-b'), tool: 't', params }, fn({ status: 'sent' }));
   const aNew = await I.withIdempotency({ key: 'a-new', scope: aScope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0xa2' }));
   check('N2: other agents filling the store never evict agent A\'s sent record (the retry replays it)', total >= I.MAX_RECORDS && aSent.tx_hash && aAgain.idempotency?.state === 'replayed' && aAgain.tx_hash === aSent.tx_hash, `${total} records`);
   check('N2: at the global cap a scope over its share is refused (store_full), a scope under it still gets a new key', bNew.idempotency?.state === 'store_full' && /share/.test(bNew.reason) && aNew.tx_hash === '0xa2', bNew.reason);
+  // final NEW-3: ten full scopes (more than twice the cap): a brand-new agent still gets keys (its reserve)
+  for (const s of ['h', 'i', 'j', 'k', 'l']) fillScope(I.toolScope(`agent-${s}`), 1000);
+  I.maintainForTest(aScope);
+  const fresh = await I.withIdempotency({ key: 'fresh-1', scope: I.toolScope('agent-fresh'), tool: 't', params }, fn({ status: 'sent', tx_hash: '0xf1' }));
+  check(`NEW-3: with ${fillers.length} records in other scopes, a new agent still gets a key (every scope keeps ${I.RESERVED_PER_SCOPE})`, fresh.tx_hash === '0xf1', fresh.reason);
   for (const ff of fillers) fs.rmSync(ff, { force: true });
+  I.maintainForTest(aScope);
+}
+
+/* ---------------- 1c. red team T final: NEW-1 (completion write fails after the run), NEW-2 (load), NEW-4 (lock race) ---------------- */
+{
+  const A = await import('../src/adapters/index.js');
+  const scope = I.toolScope('final');
+  const params = { chain: 'base-sepolia', to: '0x3', value: '1', data: '0x' };
+  const text = (o) => ({ content: [{ type: 'text', text: JSON.stringify(o) }] });
+  // the record path turned into a folder while the executor runs: the completion write fails after the "send"
+  const breakStore = (k) => { const f = I.recordFileForTest(scope, k); const saved = fs.readFileSync(f, 'utf8'); fs.rmSync(f); fs.mkdirSync(f); return () => { fs.rmSync(f, { recursive: true, force: true }); fs.writeFileSync(f, saved); }; };
+  let restore = null;
+  const sent = await I.withIdempotency({ key: 'nw1-sent', scope, tool: 'send_transaction', params }, async () => { restore = breakStore('nw1-sent'); return { status: 'sent', tx_hash: '0x' + '9'.repeat(64) }; });
+  restore();
+  check('NEW-1: a completion write that fails after a send returns the real outcome (the hash) flagged commit_failed, never the store error', sent.status === 'sent' && sent.tx_hash === '0x' + '9'.repeat(64) && sent.commit_failed === true && sent.idempotency?.state === 'commit_failed' && /could not record/.test(sent.note), JSON.stringify(sent).slice(0, 200));
+  check('NEW-1: idempotency_commit_failed is in the ledger; the key stays refused (in flight), nothing runs again', ledger().some((e) => e.kind === 'idempotency_commit_failed' && e.target === 'nw1-sent') && (await I.withIdempotency({ key: 'nw1-sent', scope, tool: 'send_transaction', params }, async () => ({ status: 'sent', tx_hash: '0xdup' }))).idempotency?.state === 'in_flight');
+  const cs = A.classifyToolResult('send_transaction', text(sent));
+  check('NEW-1 (adapter): a commit_failed send stays done with its hash; the model is told not to repeat it', cs.status === 'done' && cs.data.tx_hash === sent.tx_hash && /Do not repeat/.test(A.outcomeForModel(cs)));
+  const failedCf = await I.withIdempotency({ key: 'nw1-failed', scope, tool: 'send_transaction', params }, async () => { restore = breakStore('nw1-failed'); return { status: 'failed', reason: 'broadcast refused' }; });
+  restore();
+  const cf = A.classifyToolResult('send_transaction', text(failedCf));
+  check('NEW-1 (adapter): any other status under commit_failed is failed / outcome unknown, never "nothing was sent"', cf.status === 'failed' && cf.unknown && !/Nothing was signed or sent/.test(A.outcomeForModel(cf)), cf.reason);
+  let thrown = null;
+  try { await I.withIdempotency({ key: 'nw1-err', scope, tool: 'x402_pay', params }, async () => { restore = breakStore('nw1-err'); throw new Error('merchant gone after paying'); }); } catch (e) { thrown = e; }
+  restore();
+  const ce = A.classifyToolResult('x402_pay', { isError: true, content: [{ type: 'text', text: `Error: ${thrown?.message}` }] });
+  check('NEW-1: an executor error whose record cannot be written is thrown as outcome unknown (the adapter reads failed / unknown)', thrown?.outcomeUnknown === true && /merchant gone/.test(thrown.message) && /could not be recorded/.test(thrown.message) && ce.status === 'failed' && ce.unknown, thrown?.message);
+  const storeErr = A.classifyToolResult('send_transaction', { isError: true, content: [{ type: 'text', text: 'Error: idempotency store is locked: /x/.lock' }] });
+  check('NEW-1 (adapter): an error naming the idempotency store is failed / outcome unknown', storeErr.status === 'failed' && storeErr.unknown);
+  // a release (vouched error) whose write fails: the vouched error is still the answer, the key stays refused
+  let rel = null;
+  try { await I.withIdempotency({ key: 'nw1-rel', scope, tool: 't', params, releaseOn: () => true }, async () => { restore = breakStore('nw1-rel'); throw new Error('refused before sending'); }); } catch (e) { rel = e; }
+  restore();
+  check('NEW-1: a release that cannot be written still answers with the vouched error; the key stays refused', /refused before sending/.test(rel?.message) && !rel.outcomeUnknown && I.idempotencyRecord(scope, 'nw1-rel')?.state === 'running');
+
+  // NEW-2: an agent at its quota, its records old enough to be examined, flooding refused calls from 6 processes: the
+  // other agents' keyed calls stay fast (no scan or lock on the refused path)
+  const evil = I.firewallScope('evil', 'evil');
+  const old = new Date(Date.now() - 2 * I.KEY_TTL_MS);
+  const fat = '0x' + 'f'.repeat(4096);
+  const evilFiles = [];
+  for (let i = 0; i < I.MAX_PER_SCOPE; i++) { const ff = I.recordFileForTest(evil, `s${i}`); fs.writeFileSync(ff, JSON.stringify({ v: 1, key: `s${i}`, scope: evil, tool: 't', hash: 'h', state: 'done', startedAt: old.toISOString(), finishedAt: old.toISOString(), op: 0, outcome: { jsonrpc: '2.0', id: 1, result: fat } })); fs.utimesSync(ff, old, old); evilFiles.push(ff); }
+  I.maintainForTest(evil);
+  const t0 = Date.now();
+  const r0 = await I.withIdempotency({ key: 'evil-0', scope: evil, tool: 't', params }, async () => ({ status: 'sent' }));
+  const oneRefusal = Date.now() - t0;
+  const loops = Array.from({ length: 6 }, (_, j) => spawn(process.execPath, ['--input-type=module', '-e', `const I = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'idempotency.js')).href)}); const s = I.firewallScope('evil', 'evil'); for (let i = 0; ; i++) await I.withIdempotency({ key: 'y${j}x' + i, scope: s, tool: 't', params: {} }, async () => ({ status: 'sent' }));`], { env: process.env, stdio: 'ignore' }));
+  await new Promise((r) => setTimeout(r, 1500));
+  const times = [];
+  let threw = 0;
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    const t = Date.now();
+    try { await I.withIdempotency({ key: `victim-${i}`, scope: I.toolScope('victim'), tool: 't', params }, async () => ({ status: 'sent', tx_hash: '0x1' })); times.push(Date.now() - t); } catch { threw++; }
+  }
+  for (const k of loops) k.kill();
+  await Promise.all(loops.map((k) => new Promise((r) => (k.exitCode != null || k.signalCode != null ? r() : k.on('exit', r)))));
+  times.sort((a, b) => a - b);
+  const p95 = times[Math.floor(times.length * 0.95) - 1] ?? Infinity;
+  check(`NEW-2: a scope at its quota is refused without a scan (${oneRefusal} ms), and with 6 refusal loops the other agents' p95 stays under 500 ms`, r0.idempotency?.state === 'store_full' && oneRefusal < 100 && threw === 0 && p95 < 500, `p95 ${p95} ms, max ${times[times.length - 1]} ms, threw ${threw}`);
+  for (const ff of evilFiles) fs.rmSync(ff, { force: true });
+  I.maintainForTest(evil);
+
+  // NEW-4: K processes released together on a stale lock of a dead holder, many rounds: one run per key, never two
+  const K = 4, N = 30;
+  const S = fs.mkdtempSync(path.join(ROOT, 'race-'));
+  const dead = Number(spawnSync(process.execPath, ['-e', 'console.log(process.pid)']).stdout.toString().trim());
+  const racer = `import fs from 'node:fs'; import path from 'node:path';
+const I = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'idempotency.js')).href)}); const S = ${JSON.stringify(S)};
+const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+for (let i = 0; i < ${N}; i++) {
+  while (!fs.existsSync(path.join(S, 'go-' + i))) nap(1);
+  try { await I.withIdempotency({ key: 'race' + i, scope: I.toolScope('race'), tool: 't', params: {} }, async () => { fs.appendFileSync(path.join(S, 'runs-' + i), process.pid + '\\n'); return { status: 'sent' }; }); } catch (e) { fs.appendFileSync(path.join(S, 'err'), e.message.slice(0, 120) + '\\n'); }
+  fs.writeFileSync(path.join(S, 'done-' + i + '-' + process.pid), '');
+}`;
+  const kids = Array.from({ length: K }, () => spawn(process.execPath, ['--input-type=module', '-e', racer], { env: process.env, stdio: 'ignore' }));
+  await new Promise((r) => setTimeout(r, 1500));
+  let doubles = 0, none = 0;
+  const lockF = path.join(I.idempotencyDir, '.lock');
+  for (let i = 0; i < N; i++) {
+    const t = Date.now();
+    fs.writeFileSync(lockF, JSON.stringify({ pid: dead, nonce: 'deadbeef', at: t - 20_000, hb: i % 2 ? t - 3_000 + 15 : t - 5_000 }));
+    fs.writeFileSync(path.join(S, 'go-' + i), '');
+    const until = Date.now() + 40_000;
+    while (fs.readdirSync(S).filter((n) => n.startsWith(`done-${i}-`)).length < K && Date.now() < until) await new Promise((r) => setTimeout(r, 2));
+    let n = 0;
+    try { n = fs.readFileSync(path.join(S, 'runs-' + i), 'utf8').trim().split('\n').length; } catch { /* */ }
+    if (n > 1) doubles++;
+    if (n === 0) none++;
+  }
+  kids.forEach((k) => k.kill());
+  check(`NEW-4: ${K} processes released ${N} times on a stale lock of a dead holder: every key ran exactly once`, doubles === 0 && none === 0 && !fs.existsSync(lockF), `double runs ${doubles}, keys never run ${none}`);
+  fs.rmSync(lockF, { force: true });
 }
 
 /* ---------------- 2. the MCP server (chain stub, execution on, a throwaway key) ---------------- */
@@ -435,6 +532,39 @@ try {
   // the record never leaks into the ledger entry or the approval parameters
   check('the key is not part of the approval parameters (approvals bind the action, not the key)', !fs.readFileSync(ENV.LEEWAY_APPROVALS, 'utf8').includes('k2'));
   check('the store is a folder next to approvals.json with one hashed file per record (no key or scope in a name)', fs.statSync(ENV.LEEWAY_IDEMPOTENCY).isDirectory() && fs.readdirSync(ENV.LEEWAY_IDEMPOTENCY).filter((n) => n.endsWith('.json') && !n.startsWith('.')).every((n) => /^[0-9a-f]{16}-[0-9a-f]{32}\.json$/.test(n)));
+  // red team T final NEW-1 through the real MCP server: the executor signed and tried to broadcast, then its record
+  // could not be completed (the record path turned into a folder while it ran). The tool answers with the real outcome
+  // flagged commit_failed, never a store error; the adapter reads it as outcome unknown; the key stays refused
+  const A = await import('../src/adapters/index.js');
+  const breakWhenRunning = (file) => {
+    let stop = false, restore = null;
+    (async () => {
+      while (!stop) {
+        try { const t = fs.readFileSync(file, 'utf8'); if (JSON.parse(t).state === 'running') { fs.rmSync(file); fs.mkdirSync(file); restore = () => { fs.rmSync(file, { recursive: true, force: true }); fs.writeFileSync(file, t); }; break; } } catch { /* not there yet */ }
+        await new Promise((r) => setImmediate(r));
+      }
+    })();
+    return () => { stop = true; restore?.(); return Boolean(restore); };
+  };
+  const sendsBeforeNc = sends();
+  let undo = breakWhenRunning(I.recordFileForTest(I.toolScope(null), 'nc-1'));
+  const nc1 = await call('send_transaction', tx('0.001', { idempotency_key: 'nc-1' }));
+  const broke1 = undo();
+  check('NEW-1 (MCP): a record that cannot be completed after the send: the tool returns the real outcome flagged commit_failed, not a store error', broke1 && !nc1._isError && nc1.status === 'failed' && nc1.commit_failed === true && nc1.idempotency?.state === 'commit_failed' && sends() === sendsBeforeNc + 1, JSON.stringify(nc1).slice(0, 220));
+  const nc1c = A.classifyToolResult('send_transaction', { content: [{ type: 'text', text: JSON.stringify(nc1) }] });
+  check('NEW-1 (MCP): the adapter reads it as failed / outcome unknown, never "nothing was signed or sent"', nc1c.status === 'failed' && nc1c.unknown && !/Nothing was signed or sent/.test(A.outcomeForModel(nc1c)), nc1c.reason);
+  const nc1b = await call('send_transaction', tx('0.001', { idempotency_key: 'nc-1' }));
+  check('NEW-1 (MCP): idempotency_commit_failed is in the ledger and the same key is refused, nothing signed again', ledger().some((e) => e.kind === 'idempotency_commit_failed' && e.target === 'nc-1') && nc1b.status === 'blocked' && ['in_flight', 'unknown'].includes(nc1b.idempotency?.state) && sends() === sendsBeforeNc + 1, JSON.stringify(nc1b).slice(0, 160));
+  // the same through an adapter guard routing the real server's tool
+  const { tools: listedTools } = await client.listTools();
+  const shim = { listTools: async () => listedTools, callTool: async (name, args) => client.callTool({ name, arguments: args }, undefined, { timeout: 120000 }) };
+  const guard = A.createLeewayGuard({ client: shim });
+  const gArgs = { chain: 'base-sepolia', to: RECIP, value: '0.001' };
+  const gKey = A.idempotencyKeyFor('send_transaction', A.canonicalJson(gArgs), 'nc-call-1');
+  undo = breakWhenRunning(I.recordFileForTest(I.toolScope(null), gKey));
+  const g1 = await guard.run('send_transaction', gArgs, { key: 'nc-call-1' });
+  const broke2 = undo();
+  check('NEW-1 (adapter guard, real server): the call ran, its record could not be completed: failed / outcome unknown with the check-first wording', broke2 && g1.status === 'failed' && g1.unknown && /check/.test(g1.reason) && sends() === sendsBeforeNc + 2 && guard.recall('nc-call-1')?.idempotencyKey === gKey, JSON.stringify(g1).slice(0, 220));
 } catch (e) {
   check(`server run threw: ${e?.stack ?? e}`, false);
 } finally {

@@ -190,7 +190,9 @@ def parse_result(result: Any) -> dict[str, Any]:
     return data if isinstance(data, dict) else {"value": data}
 
 
-UNKNOWN_STATES = ("in_flight", "unknown", "conflict", "store_unreadable", "store_full")
+UNKNOWN_STATES = ("in_flight", "unknown", "conflict", "store_unreadable", "store_full", "commit_failed")
+# error texts under which the call may have run: a replayed recorded error, the idempotency store, an unrecorded outcome
+UNKNOWN_ERRORS = ("recorded outcome, replayed", "idempotency store", "could not be recorded", "outcome unknown")
 
 
 def unknown(tool: str, reason: str) -> dict[str, Any]:
@@ -202,10 +204,13 @@ def unknown(tool: str, reason: str) -> dict[str, Any]:
 def outcome(tool: str, data: dict[str, Any]) -> dict[str, Any]:
     """What the framework sees: parked (approval id), refused, failed or done, plus the JSON the model gets."""
     if "error" in data:
-        if "recorded outcome, replayed" in str(data["error"]):
-            return unknown(tool, str(data["error"]))  # a replayed executor error: the first attempt may have sent
+        if any(s in str(data["error"]) for s in UNKNOWN_ERRORS):
+            return unknown(tool, str(data["error"]))  # a replayed executor error or a store failure: the call may have run
         return {"status": "refused", "tool": tool, "reason": data["error"], "model": json.dumps({"status": "refused_by_leeway", "tool": tool, "reason": data["error"], "note": "Leeway refused this action. Nothing was signed or sent."})}
     st = data.get("status")
+    # Leeway ran the call but could not record it under the key: a send stays done, anything else is outcome unknown
+    if data.get("commit_failed") is True and st in ("pending_approval", "blocked", "failed", "payment_failed"):
+        return unknown(tool, str(data.get("reason", st)))
     if st == "blocked" and (data.get("idempotency") or {}).get("state") in UNKNOWN_STATES:
         return unknown(tool, str(data.get("reason", "")))
     if st == "pending_approval" and isinstance(data.get("approval_id"), str):

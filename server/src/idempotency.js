@@ -67,7 +67,11 @@ export const LOCK_WAIT_MS = 30_000;
 const LOCK_BEAT_MS = 500, LOCK_BEAT_STALE_MS = 3_000;
 /** A `running` record older than this (or whose process is gone) is refused as `unknown`: the call stopped unrecorded. */
 export const RUN_MAX_HOLD_MS = 15 * 60_000;
-const MAINTENANCE_EVERY = 50; // inserts between two maintenance passes (readdir + stat), also forced near the caps
+/** Every scope keeps this many keys that a full store never takes away (a new agent always gets keys). */
+export const RESERVED_PER_SCOPE = 50;
+/** Expiry passes: at most one per SCAN_EVERY_MS across processes, each holding the lock for SCAN_BUDGET_MS at most. */
+export const SCAN_EVERY_MS = 60_000;
+const SCAN_BUDGET_MS = 150;
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -102,13 +106,19 @@ const RETRY = new Set(['EPERM', 'EBUSY', 'EACCES']); // Windows: a scanner or re
  * MoveFileEx with REPLACE_EXISTING): the live file is never moved away, so a crash leaves the old or the new version.
  * Writes happen under the lock only, so one tmp name per record is enough.
  */
+/** The lock this process holds still carries its nonce: a displaced holder must not write (red team T final NEW-4). */
+function assertHeld() {
+  if (held && readLock(held.lock)?.nonce !== held.nonce) throw new Error('idempotency store lock lost to another process: nothing was written');
+}
 function writeRecord(file, rec) {
   ensureDir();
+  assertHeld();
   const tmp = TMP(file);
   try { fs.rmSync(tmp, { force: true }); } catch { /* opened exclusively below */ }
   const fd = fs.openSync(tmp, 'wx', 0o600); // exclusive: never follows a planted link
   try { fs.writeSync(fd, JSON.stringify(rec)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   try { if (fs.existsSync(file)) fs.copyFileSync(file, BAK(file)); } catch { /* the .bak is best effort */ }
+  try { assertHeld(); } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* */ } throw e; }
   for (let i = 0; ; i++) {
     try { fs.renameSync(tmp, file); break; } catch (e) { if (!RETRY.has(e.code) || i >= 5) throw e; sleepMs(20); }
   }
@@ -121,8 +131,8 @@ const removeRecord = (file) => { for (const f of [TMP(file), BAK(file), file]) t
 // The holder refreshes `hb` (the heartbeat) during long passes. A waiter takes it over only when the heartbeat is stale
 // AND (the holder's pid is gone OR the lock is older than LOCK_MAX_HOLD_MS), so a crashed holder whose pid was reused
 // blocks for LOCK_MAX_HOLD_MS at most, well inside LOCK_WAIT_MS. A takeover renames the lock to a unique name first and
-// puts it back if what it moved is not the lock it judged (two waiters never both remove a fresh lock); a holder
-// removes the lock only while it still carries its own nonce.
+// puts it back, by an exclusive create only, if what it moved is not the lock it judged; a holder writes a record only
+// while the lock still carries its nonce, and removes the lock only then.
 export const pidAlive = (pid) => { if (!Number.isInteger(pid) || pid <= 0) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 let held = null; // { lock, nonce, at, beatAt } while this process holds the lock
 const lockBody = (h, hb) => JSON.stringify({ pid: process.pid, nonce: h.nonce, at: h.at, hb });
@@ -155,8 +165,12 @@ function takeOver(lock, seen) {
   let moved = null;
   try { moved = fs.readFileSync(aside, 'utf8'); } catch { /* */ }
   if (moved !== seen.raw) {
-    // another waiter took over first and this rename moved ITS fresh lock: put it back unless a newer one exists
-    try { fs.linkSync(aside, lock); } catch (e) { if (e.code !== 'EEXIST') { try { if (!fs.existsSync(lock)) fs.renameSync(aside, lock); } catch { /* */ } } }
+    // another waiter took over first and this rename moved ITS fresh lock: put it back, but only by an exclusive
+    // create (link, else open "wx"), never by a rename that could replace a lock a third waiter made meanwhile
+    // (red team T final NEW-4). If a newer lock won, the displaced holder sees its nonce gone and writes nothing
+    let back = false;
+    try { fs.linkSync(aside, lock); back = true; } catch (e) { if (e.code === 'EEXIST') back = true; }
+    if (!back && moved != null) { try { fs.writeFileSync(lock, moved, { flag: 'wx', mode: 0o600 }); } catch { /* a newer lock exists */ } }
   }
   try { fs.rmSync(aside, { force: true }); } catch { /* */ }
 }
@@ -239,6 +253,7 @@ export function toolOutcome(result) {
 const keepsAnswer = (c) => Boolean(c && c.jsonrpc !== undefined && !c.error && (Object.hasOwn(c, 'result') || c.result_omitted));
 const txOf = (c) => c?.tx_hash ?? c?.hash ?? c?.user_op_hash ?? c?.receipt?.transaction ?? (typeof c?.result === 'string' && /^0x[0-9a-fA-F]{64}$/.test(c.result) ? c.result : null);
 
+const fullReason = (full) => `the idempotency store is full (${full}): refused, nothing was run. No record is evicted for room (an evicted key could run again); finished records expire by themselves (24 hours, 7 days with a transaction or an unknown outcome), running ones mean calls whose outcome is unknown.`;
 const refusedEvent = (why, reason, key, agentId) => recordEvent('idempotency_refused', { reason: String(reason).slice(0, 160), by: why, target: key.slice(0, 64), ...(agentId && { agentId }) });
 
 /**
@@ -265,19 +280,25 @@ const refusedEvent = (why, reason, key, agentId) => recordEvent('idempotency_ref
  * @param {number} [o.now]
  * @param {(ctx: {commit: Function, flag: Function}) => Promise<any>} fn
  */
-export async function withIdempotency({ key, scope, tool, params, approvalId = null, outcomeOf = toolOutcome, refuse = defaultRefuse, replay = defaultReplay, onError = defaultError, releaseOn = null, now = Date.now(), agentId = null }, fn) {
+export async function withIdempotency({ key, scope, tool, params, approvalId = null, outcomeOf = toolOutcome, refuse = defaultRefuse, replay = defaultReplay, onError = defaultError, releaseOn = null, onCommitFailed = defaultCommitFailed, now = Date.now(), agentId = null }, fn) {
   if (key == null || key === '') return fn({ commit: () => {}, flag: () => {} });
   if (typeof key !== 'string' || !KEY_RE.test(key)) throw new Error(`idempotency_key is invalid: ${KEY_RULE}. Nothing was run`);
   const hash = hashParams({ tool: String(tool), params });
   const file = fileOf(scope, key);
   const wanted = approvalId ? String(approvalId).toUpperCase() : null;
   const sameApproval = (stored) => Boolean(stored && wanted && (wanted.length === 16 ? stored === wanted : stored.startsWith(wanted)));
+  // a scope already full refuses a new key before the lock (no scan, no wait)
+  const early = fullBeforeLock(file, scope, now);
+  if (early) {
+    refusedEvent('store_full', fullReason(early), key, agentId);
+    return refuse(fullReason(early), info(null, 'store_full', key));
+  }
   // decide under the lock: new key (mark running), replay, resume, or refusal
   const decision = locked(() => {
     const { rec: r, corrupt, error } = readRecord(file);
     if (corrupt) return { refused: 'store_unreadable', r: null, reason: `the idempotency record for key "${key}" cannot be read (${error}): refused, nothing was run. The outcome of an earlier call may be unknown: check spending_report, list_approvals or the explorer; the owner can restore the record from its .bak or move it away (doctor shows the file)` };
     const mark = (previous = null) => {
-      if (!r) { const full = maintain(scope, now); if (full) return { refused: 'store_full', r: null, reason: `the idempotency store is full (${full}): refused, nothing was run. No record is evicted for room (an evicted key could run again); finished records expire by themselves (24 hours, 7 days with a transaction or an unknown outcome), running ones mean calls whose outcome is unknown.` }; }
+      if (!r) { const full = admit(scope, now); if (full) return { refused: 'store_full', r: null, reason: fullReason(full) }; }
       writeRecord(file, { v: 1, key, scope, tool: String(tool), hash, state: 'running', startedAt: r?.startedAt ?? new Date(now).toISOString(), attemptAt: new Date(now).toISOString(), pid: process.pid, ...(previous && { previous }) });
       return { run: true };
     };
@@ -335,9 +356,19 @@ export async function withIdempotency({ key, scope, tool, params, approvalId = n
     },
     flag(name, detail = true) {
       flags[String(name)] = typeof detail === 'string' ? cut(detail, 300) : detail;
-      if (committed) locked(() => { const r = current(); writeRecord(file, { ...r, flags: { ...(r.flags ?? {}), ...flags } }); });
+      // best effort: a flag that cannot be written never turns an answered call into an error
+      if (committed) { try { locked(() => { const r = current(); writeRecord(file, { ...r, flags: { ...(r.flags ?? {}), ...flags } }); }); } catch { /* the record stays done, unflagged */ } }
     },
   };
+  // a completion write that fails AFTER the executor ran (red team T final NEW-1: a lock timeout, a full disk, EPERM):
+  // the key stays running (refused as outcome unknown, never re-run), the ledger gets idempotency_commit_failed, and the
+  // caller gets the executor's real outcome flagged commit_failed, never the store error ("nothing was sent")
+  const completionFailed = (e) => {
+    const why = String(e?.message ?? e).split('\n')[0].slice(0, 300);
+    try { recordEvent('idempotency_commit_failed', { reason: why.slice(0, 160), by: String(tool).slice(0, 64), target: key.slice(0, 64), ...(agentId && { agentId }) }); } catch { /* best effort */ }
+    return why;
+  };
+  const unknownError = (orig, why) => Object.assign(new Error(`${String(orig?.message ?? orig)} (idempotency key "${key}": the outcome could not be recorded (${why}); outcome unknown, Leeway may have run it: check spending_report, list_approvals or the explorer before a new attempt)`), { outcomeUnknown: true, cause: orig });
   let result, error = null, thrown = null;
   try { result = await fn(ctx); } catch (e) { thrown = e; error = String(e?.message ?? e).slice(0, 2000); }
   if (commitFailed) {
@@ -352,18 +383,37 @@ export async function withIdempotency({ key, scope, tool, params, approvalId = n
   }
   const done = new Date().toISOString();
   if (error && releaseOn && releaseOn(thrown)) {
-    // the caller vouches this error sent nothing: the key is released, or goes back to the parked call it was resuming
-    locked(() => { const { rec } = readRecord(file); if (rec?.previous) writeRecord(file, { ...rec.previous, attemptAt: done }); else if (rec?.state === 'running') removeRecord(file); });
+    // the caller vouches this error sent nothing: the key is released, or goes back to the parked call it was resuming.
+    // A release that cannot be written leaves the key running (refused): the vouched error is still the answer
+    try {
+      locked(() => { const { rec } = readRecord(file); if (rec?.previous) writeRecord(file, { ...rec.previous, attemptAt: done }); else if (rec?.state === 'running') { removeRecord(file); countAdjust(scope, -1); } });
+    } catch (e) { completionFailed(e); }
     throw thrown;
   }
   if (error) {
     // an error nobody vouched for: the call may have sent before it threw, so the key keeps it (replayed as unknown)
-    locked(() => { const { previous: _p, outcome: _o, approvalId: _a, ...rest } = current(); writeRecord(file, { ...rest, state: 'done', finishedAt: done, op: operationClock(), error, ...(Object.keys(flags).length && { flags }) }); });
+    try {
+      locked(() => { const { previous: _p, outcome: _o, approvalId: _a, ...rest } = current(); writeRecord(file, { ...rest, state: 'done', finishedAt: done, op: operationClock(), error, ...(Object.keys(flags).length && { flags }) }); });
+    } catch (e) { throw unknownError(thrown, completionFailed(e)); }
     throw thrown;
   }
-  locked(() => writeRecord(file, finalize(current(), result, done)));
+  try {
+    locked(() => writeRecord(file, finalize(current(), result, done)));
+  } catch (e) {
+    return onCommitFailed(result, { key, state: 'commit_failed', reason: completionFailed(e) });
+  }
   return result;
 }
+
+/**
+ * The executor's real outcome when its record could not be written: a tool result keeps its status (a send stays sent,
+ * with its hash) and gains `commit_failed: true`, `idempotency: {state: "commit_failed"}` and a note; the adapters read
+ * any other status under commit_failed as "outcome unknown, check before retrying". JSON-RPC answers (the firewall)
+ * come back unchanged: the firewall commits its forwarded answers itself, so this path only carries its refusals.
+ */
+const defaultCommitFailed = (result, idem) => (result && typeof result === 'object' && !Array.isArray(result) && typeof result.status === 'string'
+  ? { ...result, commit_failed: true, idempotency: idem, note: `${result.note ? `${result.note} ` : ''}Leeway ran this call, but could not record its outcome under the idempotency key (${idem.reason}): the outcome above is what happened. Do not repeat the call; check spending_report before any new attempt.` }
+  : result);
 
 const defaultRefuse = (reason, idem) => ({ status: 'blocked', reason, idempotency: idem });
 const defaultReplay = (outcome, idem) => (outcome && typeof outcome === 'object' && !Array.isArray(outcome) ? { ...outcome, idempotency: idem } : outcome);
@@ -371,8 +421,16 @@ const defaultError = (message, idem) => { throw new Error(`${message} (idempoten
 
 /* ---------------- maintenance: expiry and caps ---------------- */
 
-const readMeta = () => { try { return JSON.parse(fs.readFileSync(metaFile(), 'utf8')); } catch { return { lastAt: 0, inserts: 0 }; } };
-const writeMeta = (m) => { try { fs.writeFileSync(metaFile(), JSON.stringify(m), { mode: 0o600 }); } catch { /* best effort */ } };
+const readMetaOrNull = () => { try { const m = JSON.parse(fs.readFileSync(metaFile(), 'utf8')); return m && typeof m === 'object' ? m : null; } catch { return null; } };
+const readMeta = () => readMetaOrNull() ?? { lastAt: 0, inserts: 0 };
+/** The meta file (operation clock, per-scope counts, the expiry cursor), replaced atomically under the lock. */
+const writeMeta = (m) => {
+  try {
+    const tmp = `${metaFile()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(m), { mode: 0o600 });
+    for (let i = 0; ; i++) { try { fs.renameSync(tmp, metaFile()); break; } catch (e) { if (!RETRY.has(e.code) || i >= 5) throw e; sleepMs(20); } }
+  } catch { /* best effort: the counts are rebuilt by the next pass */ }
+};
 const listRecords = () => { try { return fs.readdirSync(idempotencyDir).filter((n) => RECORD_NAME.test(n)); } catch { return []; } };
 const scopePrefix = (scope) => sha(scope ?? '').slice(0, 16) + '-';
 
@@ -402,43 +460,85 @@ export function expired(rec, now = Date.now(), op = operationClock()) {
 }
 
 /**
- * Under the lock, before a new record is inserted: advance the operation clock and drop EXPIRED records (never a
- * running one, never one younger than its lifetime). Nothing is evicted for room (red team T N2: an eviction let a
- * flood of cheap calls, in the same or another scope, push out a live "sent" record and run its key again). Returns a
- * reason when this scope may not take a new key: it holds MAX_PER_SCOPE records, or the store holds MAX_RECORDS and
- * this scope holds its share (MAX_RECORDS / scopes present) or more; a scope under its share still gets keys (up to
- * 2 x MAX_RECORDS in all), so one busy scope never locks the others out. The refusal is recorded in the store's meta
- * for `doctor`.
+ * Whether a scope may take a new key, from the per-scope counts cached in the meta file (red team T final NEW-2: no
+ * scan on the hot path). Nothing un-expired is ever evicted for room (red team T N2), so a full scope is refused:
+ *  - a scope holding MAX_PER_SCOPE records;
+ *  - with MAX_RECORDS or more in the store, a scope holding its share (MAX_RECORDS / scopes present) or more,
+ * but never a scope under RESERVED_PER_SCOPE: other scopes filling the store never lock a new or quiet agent out
+ * (NEW-3). The store is bounded by about MAX_RECORDS + scopes x RESERVED_PER_SCOPE; scopes are the configured agents
+ * and firewall clients.
  */
-function maintain(scope, now) {
+function quotaFull(meta, prefix16) {
+  const counts = meta?.counts ?? {};
+  const scoped = counts[prefix16] ?? 0, total = meta?.total ?? 0;
+  if (scoped >= MAX_PER_SCOPE) return `${scoped} unexpired records under this agent's keys (quota ${MAX_PER_SCOPE})`;
+  if (scoped < RESERVED_PER_SCOPE || total < MAX_RECORDS) return null;
+  const scopes = Object.values(counts).filter((c) => c > 0).length || 1;
+  const share = Math.max(RESERVED_PER_SCOPE, Math.floor(MAX_RECORDS / scopes));
+  return scoped >= share ? `${total} unexpired records in the store (cap ${MAX_RECORDS}), ${scoped} of them under this agent's keys (share ${share} of ${scopes} scopes)` : null;
+}
+const scanDue = (meta, now) => !meta?.counts || typeof meta.total !== 'number' || !(Math.abs(now - (meta.scanAt ?? 0)) < SCAN_EVERY_MS);
+
+/**
+ * One expiry pass, under the lock: the counts are rebuilt from the folder (readdir), then records are examined in name
+ * order from where the last pass stopped, a stat each, a read only for those whose file is older than KEY_TTL_MS, and
+ * dropped only when EXPIRED (never a running one). The pass stops after SCAN_BUDGET_MS and the next one continues.
+ */
+function scan(meta, now, op, budget = SCAN_BUDGET_MS) {
+  const names = listRecords().sort();
+  const counts = {};
+  for (const n of names) counts[n.slice(0, 16)] = (counts[n.slice(0, 16)] ?? 0) + 1;
+  let total = names.length;
+  const t0 = Date.now();
+  const from = typeof meta?.cursor === 'string' ? names.findIndex((n) => n > meta.cursor) : 0;
+  let cursor = null;
+  for (let k = 0, i = Math.max(from, 0); k < names.length; k++, i = (i + 1) % names.length) {
+    if (Date.now() - t0 > budget) { cursor = names[(i + names.length - 1) % names.length]; break; }
+    beat();
+    const n = names[i], f = path.join(idempotencyDir, n);
+    let mtime;
+    try { mtime = fs.statSync(f).mtimeMs; } catch { continue; }
+    if (now - mtime <= KEY_TTL_MS) continue; // a record finished within a day never expires yet
+    const { rec } = readRecord(f);
+    if (rec && expired(rec, now, op)) { removeRecord(f); counts[n.slice(0, 16)]--; total--; }
+  }
+  return { counts, total, cursor };
+}
+
+/**
+ * Under the lock, before a new record is inserted: advance the operation clock, run an expiry pass when one is due
+ * (at most every SCAN_EVERY_MS), check the quota from the counts, and count the new record. Returns a reason when the
+ * scope may not take a new key (`store_full`), recorded in the meta for `doctor`.
+ */
+function admit(scope, now) {
   const meta = readMeta();
-  const live = new Set(listRecords());
-  const prefix = scopePrefix(scope);
-  const inScope = () => { let n = 0; for (const x of live) if (x.startsWith(prefix)) n++; return n; };
-  const scoped0 = inScope();
-  const due = (meta.inserts ?? 0) % MAINTENANCE_EVERY === 0 || live.size >= MAX_RECORDS - 50 || scoped0 >= MAX_PER_SCOPE - 10;
+  const prefix = scopePrefix(scope).slice(0, 16);
   const step = meta.lastAt ? Math.min(Math.max(now - meta.lastAt, 0), OP_STEP_MAX_MS) : 0;
   const op = (meta.op ?? 0) + step;
-  if (due) {
-    // candidates by file time (a finished record's mtime is its completion), oldest first; read only those old enough
-    const entries = [...live].map((n) => { const f = path.join(idempotencyDir, n); try { return { n, f, mtime: fs.statSync(f).mtimeMs }; } catch { return null; } finally { beat(); } }).filter(Boolean).sort((a, b) => a.mtime - b.mtime);
-    for (const e of entries) {
-      if (now - e.mtime <= KEY_TTL_MS) break;
-      beat();
-      const { rec } = readRecord(e.f);
-      if (rec && expired(rec, now, op)) { removeRecord(e.f); live.delete(e.n); }
-    }
-  }
-  const scoped = inScope();
-  let full = null;
-  if (scoped >= MAX_PER_SCOPE) full = `${scoped} unexpired records under this agent's keys (quota ${MAX_PER_SCOPE})`;
-  else if (live.size >= MAX_RECORDS) {
-    const scopes = new Set([...live].map((n) => n.slice(0, 16))).size || 1;
-    const share = Math.floor(MAX_RECORDS / scopes);
-    if (scoped >= share || live.size >= 2 * MAX_RECORDS) full = `${live.size} unexpired records in the store (cap ${MAX_RECORDS}), ${scoped} of them under this agent's keys (share ${share})`;
-  }
-  writeMeta({ lastAt: now, op, inserts: (meta.inserts ?? 0) + 1, ...(full ? { full: { at: new Date(now).toISOString(), reason: full, scope: prefix.slice(0, 16), count: (meta.full?.count ?? 0) + 1 } } : meta.full && { full: meta.full }) });
+  let { counts, total, cursor = null, scanAt = 0 } = meta;
+  if (scanDue(meta, now)) { ({ counts, total, cursor } = scan(meta, now, op)); scanAt = now; }
+  const full = quotaFull({ counts, total }, prefix);
+  if (!full) { counts = { ...counts, [prefix]: (counts[prefix] ?? 0) + 1 }; total += 1; }
+  writeMeta({ ...meta, lastAt: now, op, inserts: (meta.inserts ?? 0) + 1, counts, total, cursor, scanAt, ...(full && { full: { at: new Date(now).toISOString(), reason: full, scope: prefix, count: (meta.full?.count ?? 0) + 1 } }) });
   return full;
+}
+/** Under the lock: a record removed outside a pass (a released key) leaves the counts. */
+function countAdjust(scope, delta) {
+  const meta = readMetaOrNull();
+  if (!meta?.counts) return;
+  const prefix = scopePrefix(scope).slice(0, 16);
+  writeMeta({ ...meta, counts: { ...meta.counts, [prefix]: Math.max(0, (meta.counts[prefix] ?? 0) + delta) }, total: Math.max(0, (meta.total ?? 0) + delta) });
+}
+/**
+ * Before the lock, for a new key: a scope the cached counts already show as full is refused without taking the lock
+ * or scanning anything (a flood of refused calls never slows other agents). Safe without the lock: a refusal runs
+ * nothing. Falls through to the locked path when the record exists, the meta is unreadable or a pass is due.
+ */
+function fullBeforeLock(file, scope, now) {
+  if (fs.existsSync(file) || leftovers(file).length) return null;
+  const meta = readMetaOrNull();
+  if (!meta || scanDue(meta, now)) return null;
+  return quotaFull(meta, scopePrefix(scope).slice(0, 16));
 }
 
 /* ---------------- lookups ---------------- */
@@ -483,11 +583,12 @@ export function idempotencyHealth() {
 }
 /** For tests: mark a key as running without a call behind it (what a process that died between sending and recording leaves). */
 export function markRunningForTest({ key, scope, tool, params, now = Date.now() }) {
+  locked(() => { if (!fs.existsSync(fileOf(scope, key))) countAdjust(scope, +1); }); // a new record is counted
   locked(() => writeRecord(fileOf(scope, key), { v: 1, key, scope, tool: String(tool), hash: hashParams({ tool: String(tool), params }), state: 'running', startedAt: new Date(now).toISOString(), attemptAt: new Date(now).toISOString(), pid: 0 }));
 }
 /** For tests: the file of a record, and a maintenance pass at a given time. */
 export const recordFileForTest = (scope, key) => fileOf(scope, key);
-export const maintainForTest = (scope, now = Date.now()) => locked(() => maintain(scope, now));
+export const maintainForTest = (scope, now = Date.now()) => locked(() => { const meta = readMeta(); const step = meta.lastAt ? Math.min(Math.max(now - meta.lastAt, 0), OP_STEP_MAX_MS) : 0; const op = (meta.op ?? 0) + step; const r = scan({}, now, op, Infinity); writeMeta({ ...meta, lastAt: now, op, counts: r.counts, total: r.total, cursor: null, scanAt: now }); });
 export const metaFileForTest = () => metaFile();
 /** Strip the key fields a client sends from a tool's arguments: they are never part of the action. */
 export const withoutKeys = (args) => { const { approval_id: _a, idempotency_key: _k, ...rest } = args ?? {}; return rest; };

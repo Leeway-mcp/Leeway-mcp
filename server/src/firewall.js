@@ -593,6 +593,9 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         // a refusal is a denial spend radar sees (denial_burst), with the client and agent that sent it
         if (e.code === PROXY_CODES.BLOCKED) P.recordEvent('policy_denied', { chain, reasons: [`firewall ${method}: ${e.data?.reason ?? e.message}`], ...(Array.isArray(e.sanctioned) && { sanctioned: e.sanctioned }), ...(rq.client && { by: `firewall client ${rq.client}` }), ...(rq.agent?.id && { agentId: rq.agent.id }) });
       }
+      // an error after the request may have been forwarded (its idempotency record could not be written): outcome
+      // unknown (-32050), never "nothing was forwarded"
+      else if (e0?.outcomeUnknown) { log(`${rq.client ?? 'local'} ${method}: outcome unknown ${String(e0.message).split('\n')[0]}`); r = rpcErr(rid, PROXY_CODES.UPSTREAM, `Leeway Firewall: outcome unknown, the request may have been forwarded (${String(e0.message).split('\n')[0].slice(0, 400)}); check the ledger or the chain before sending it again`, { leeway: 'idempotency', reason: 'outcome unknown' }); }
       else { log(`${rq.client ?? 'local'} ${method}: error ${String(e?.message ?? e).split('\n')[0]}`); r = rpcErr(rid, -32603, `Leeway Firewall: internal error, nothing was forwarded (${String(e?.message ?? e).split('\n')[0]})`); }
     }
     return notification ? null : r;
