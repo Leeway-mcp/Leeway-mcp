@@ -1,0 +1,872 @@
+{
+  "spec": "docs/specs/agent-profile-v1.md",
+  "generated_by": "server/scripts/agent-profile-vectors.mjs",
+  "now": "2026-12-06T12:00:00.000Z",
+  "note": "Throwaway keys from fixed seeds (PKCS#8 = 302e020100300506032b657004220420 + seed). Check every vector at the file's `now` (or the vector's own `now`): fetch-free, the `profile` is the parsed body of /agent/<slug>.json for the vector's `slug`. `profile_text` is the exact file the Crew service writes for the first vector. Nothing here is certified by anyone.",
+  "urls": {
+    "profile_page": "https://leeway.icu/agent/research-agent",
+    "profile_json": "https://leeway.icu/agent/research-agent.json",
+    "badge_svg": "https://leeway.icu/agent/badge/research-agent.svg"
+  },
+  "keys": {
+    "owner": {
+      "seed": "6666666666666666666666666666666666666666666666666666666666666666",
+      "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+      "fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D"
+    },
+    "stranger": {
+      "seed": "7777777777777777777777777777777777777777777777777777777777777777",
+      "public_key": "MCowBQYDK2VwAyEAyFOtDwzSthmuqSzuxP1Wok1kmdWEznklfkXP2BObYKc=",
+      "fingerprint": "78:BC:2B:30:BD:39:C1:0A:DB:AF:0F:1C:E6:C6:09:00:02:CF:B5:6E:DF:F7:5D:1D:86:AD:57:03:D3:CE:FF:12"
+    }
+  },
+  "profile_text": "{\n  \"type\": \"leeway.agent.profile\",\n  \"version\": 1,\n  \"slug\": \"research-agent\",\n  \"name\": \"Research Agent\",\n  \"issuer_fingerprint\": \"55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D\",\n  \"published_at\": \"2026-12-03T12:00:00.000Z\",\n  \"updated_at\": \"2026-12-05T12:00:00.000Z\",\n  \"reviewed_at\": \"2026-12-03T12:00:00.000Z\",\n  \"statement\": {\n    \"payload\": {\n      \"type\": \"leeway.verified.statement\",\n      \"version\": 1,\n      \"id\": \"lv_1c69218aa070d992\",\n      \"issued_at\": \"2026-12-05T12:00:00.000Z\",\n      \"expires_at\": \"2026-12-12T12:00:00.000Z\",\n      \"issuer\": {\n        \"alg\": \"Ed25519\",\n        \"public_key\": \"MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\n        \"fingerprint\": \"55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D\",\n        \"role\": \"owner\"\n      },\n      \"subject\": {\n        \"agent_id\": \"research\",\n        \"mode\": \"single-agent\"\n      },\n      \"limits\": {\n        \"currency\": \"USD\",\n        \"per_tx_usd\": 25,\n        \"daily_usd\": 50,\n        \"hard_cap_usd\": 500,\n        \"micro_allowance_usd\": 1,\n        \"velocity\": {\n          \"max_tx_per_hour\": 20,\n          \"max_micro_per_hour\": 10\n        }\n      },\n      \"approval\": {\n        \"mode\": \"above-micro-allowance\",\n        \"required_above_usd\": 1,\n        \"denied_above_usd\": 500,\n        \"owner_signature_required\": true,\n        \"channels\": [\n          \"owner-key-cli\",\n          \"telegram\"\n        ]\n      },\n      \"lists\": null,\n      \"policy_file\": null,\n      \"ledger\": {\n        \"seq\": 12,\n        \"head\": \"abababababababababababababababababababababababababababababababab\"\n      },\n      \"onchain\": null,\n      \"disclosed\": []\n    },\n    \"signature\": {\n      \"alg\": \"Ed25519\",\n      \"public_key\": \"MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\n      \"value\": \"bZ32BLQggmR22XoRcVdxUNjF3B2LRtVflhPnuFE1eABxYeMcNoabhyz+EDpyuOfb//UniDWar/buvca1+0J3BA==\"\n    }\n  }\n}\n",
+  "vectors": [
+    {
+      "name": "a current profile: verified, the agent id is the statement's own (not the slug)",
+      "slug": "research-agent",
+      "profile": {
+        "type": "leeway.agent.profile",
+        "version": 1,
+        "slug": "research-agent",
+        "name": "Research Agent",
+        "issuer_fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+        "published_at": "2026-12-03T12:00:00.000Z",
+        "updated_at": "2026-12-05T12:00:00.000Z",
+        "reviewed_at": "2026-12-03T12:00:00.000Z",
+        "statement": {
+          "payload": {
+            "type": "leeway.verified.statement",
+            "version": 1,
+            "id": "lv_1c69218aa070d992",
+            "issued_at": "2026-12-05T12:00:00.000Z",
+            "expires_at": "2026-12-12T12:00:00.000Z",
+            "issuer": {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+              "fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+              "role": "owner"
+            },
+            "subject": {
+              "agent_id": "research",
+              "mode": "single-agent"
+            },
+            "limits": {
+              "currency": "USD",
+              "per_tx_usd": 25,
+              "daily_usd": 50,
+              "hard_cap_usd": 500,
+              "micro_allowance_usd": 1,
+              "velocity": {
+                "max_tx_per_hour": 20,
+                "max_micro_per_hour": 10
+              }
+            },
+            "approval": {
+              "mode": "above-micro-allowance",
+              "required_above_usd": 1,
+              "denied_above_usd": 500,
+              "owner_signature_required": true,
+              "channels": [
+                "owner-key-cli",
+                "telegram"
+              ]
+            },
+            "lists": null,
+            "policy_file": null,
+            "ledger": {
+              "seq": 12,
+              "head": "abababababababababababababababababababababababababababababababab"
+            },
+            "onchain": null,
+            "disclosed": []
+          },
+          "signature": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+            "value": "bZ32BLQggmR22XoRcVdxUNjF3B2LRtVflhPnuFE1eABxYeMcNoabhyz+EDpyuOfb//UniDWar/buvca1+0J3BA=="
+          }
+        }
+      },
+      "expect": {
+        "verdict": "verified",
+        "stage": "statement",
+        "checks": {
+          "format": "pass",
+          "signature": "pass",
+          "issuer": "pass",
+          "time": "pass",
+          "consistency": "pass"
+        },
+        "agent": "research",
+        "fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+        "expires_at": "2026-12-12T12:00:00.000Z"
+      }
+    },
+    {
+      "name": "the same profile after its statement expired: expired, never verified",
+      "slug": "research-agent",
+      "now": "2026-12-12T13:00:00.000Z",
+      "profile": {
+        "type": "leeway.agent.profile",
+        "version": 1,
+        "slug": "research-agent",
+        "name": "Research Agent",
+        "issuer_fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+        "published_at": "2026-12-03T12:00:00.000Z",
+        "updated_at": "2026-12-05T12:00:00.000Z",
+        "reviewed_at": "2026-12-03T12:00:00.000Z",
+        "statement": {
+          "payload": {
+            "type": "leeway.verified.statement",
+            "version": 1,
+            "id": "lv_1c69218aa070d992",
+            "issued_at": "2026-12-05T12:00:00.000Z",
+            "expires_at": "2026-12-12T12:00:00.000Z",
+            "issuer": {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+              "fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+              "role": "owner"
+            },
+            "subject": {
+              "agent_id": "research",
+              "mode": "single-agent"
+            },
+            "limits": {
+              "currency": "USD",
+              "per_tx_usd": 25,
+              "daily_usd": 50,
+              "hard_cap_usd": 500,
+              "micro_allowance_usd": 1,
+              "velocity": {
+                "max_tx_per_hour": 20,
+                "max_micro_per_hour": 10
+              }
+            },
+            "approval": {
+              "mode": "above-micro-allowance",
+              "required_above_usd": 1,
+              "denied_above_usd": 500,
+              "owner_signature_required": true,
+              "channels": [
+                "owner-key-cli",
+                "telegram"
+              ]
+            },
+            "lists": null,
+            "policy_file": null,
+            "ledger": {
+              "seq": 12,
+              "head": "abababababababababababababababababababababababababababababababab"
+            },
+            "onchain": null,
+            "disclosed": []
+          },
+          "signature": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+            "value": "bZ32BLQggmR22XoRcVdxUNjF3B2LRtVflhPnuFE1eABxYeMcNoabhyz+EDpyuOfb//UniDWar/buvca1+0J3BA=="
+          }
+        }
+      },
+      "expect": {
+        "verdict": "expired",
+        "stage": "statement",
+        "checks": {
+          "signature": "pass",
+          "issuer": "pass",
+          "time": "fail"
+        },
+        "agent": "research",
+        "fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D"
+      }
+    },
+    {
+      "name": "a statement changed after signing: invalid (signature)",
+      "slug": "research-agent",
+      "profile": {
+        "type": "leeway.agent.profile",
+        "version": 1,
+        "slug": "research-agent",
+        "name": "Research Agent",
+        "issuer_fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+        "published_at": "2026-12-03T12:00:00.000Z",
+        "updated_at": "2026-12-05T12:00:00.000Z",
+        "reviewed_at": "2026-12-03T12:00:00.000Z",
+        "statement": {
+          "payload": {
+            "type": "leeway.verified.statement",
+            "version": 1,
+            "id": "lv_1c69218aa070d992",
+            "issued_at": "2026-12-05T12:00:00.000Z",
+            "expires_at": "2026-12-12T12:00:00.000Z",
+            "issuer": {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+              "fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+              "role": "owner"
+            },
+            "subject": {
+              "agent_id": "research",
+              "mode": "single-agent"
+            },
+            "limits": {
+              "currency": "USD",
+              "per_tx_usd": 24,
+              "daily_usd": 50,
+              "hard_cap_usd": 500,
+              "micro_allowance_usd": 1,
+              "velocity": {
+                "max_tx_per_hour": 20,
+                "max_micro_per_hour": 10
+              }
+            },
+            "approval": {
+              "mode": "above-micro-allowance",
+              "required_above_usd": 1,
+              "denied_above_usd": 500,
+              "owner_signature_required": true,
+              "channels": [
+                "owner-key-cli",
+                "telegram"
+              ]
+            },
+            "lists": null,
+            "policy_file": null,
+            "ledger": {
+              "seq": 12,
+              "head": "abababababababababababababababababababababababababababababababab"
+            },
+            "onchain": null,
+            "disclosed": []
+          },
+          "signature": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+            "value": "bZ32BLQggmR22XoRcVdxUNjF3B2LRtVflhPnuFE1eABxYeMcNoabhyz+EDpyuOfb//UniDWar/buvca1+0J3BA=="
+          }
+        }
+      },
+      "expect": {
+        "verdict": "invalid",
+        "stage": "statement",
+        "checks": {
+          "signature": "fail"
+        }
+      }
+    },
+    {
+      "name": "a statement signed by another key than the one the profile was approved with: invalid (pinned issuer)",
+      "slug": "research-agent",
+      "profile": {
+        "type": "leeway.agent.profile",
+        "version": 1,
+        "slug": "research-agent",
+        "name": "Research Agent",
+        "issuer_fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+        "published_at": "2026-12-03T12:00:00.000Z",
+        "updated_at": "2026-12-05T12:00:00.000Z",
+        "reviewed_at": "2026-12-03T12:00:00.000Z",
+        "statement": {
+          "payload": {
+            "type": "leeway.verified.statement",
+            "version": 1,
+            "id": "lv_a4ff7a824e534617",
+            "issued_at": "2026-12-05T12:00:00.000Z",
+            "expires_at": "2026-12-12T12:00:00.000Z",
+            "issuer": {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEAyFOtDwzSthmuqSzuxP1Wok1kmdWEznklfkXP2BObYKc=",
+              "fingerprint": "78:BC:2B:30:BD:39:C1:0A:DB:AF:0F:1C:E6:C6:09:00:02:CF:B5:6E:DF:F7:5D:1D:86:AD:57:03:D3:CE:FF:12",
+              "role": "owner"
+            },
+            "subject": {
+              "agent_id": "research",
+              "mode": "single-agent"
+            },
+            "limits": {
+              "currency": "USD",
+              "per_tx_usd": 25,
+              "daily_usd": 50,
+              "hard_cap_usd": 500,
+              "micro_allowance_usd": 1,
+              "velocity": {
+                "max_tx_per_hour": 20,
+                "max_micro_per_hour": 10
+              }
+            },
+            "approval": {
+              "mode": "above-micro-allowance",
+              "required_above_usd": 1,
+              "denied_above_usd": 500,
+              "owner_signature_required": true,
+              "channels": [
+                "owner-key-cli",
+                "telegram"
+              ]
+            },
+            "lists": null,
+            "policy_file": null,
+            "ledger": {
+              "seq": 12,
+              "head": "abababababababababababababababababababababababababababababababab"
+            },
+            "onchain": null,
+            "disclosed": []
+          },
+          "signature": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEAyFOtDwzSthmuqSzuxP1Wok1kmdWEznklfkXP2BObYKc=",
+            "value": "mB1NCkb6iHDBY4vrPjXjvjbq9NVfFqfHOjQb/+RaaenLcN/kZKwMXFX0jbG7/5xMjhY8qKDoP9GoTDJWtV4zDQ=="
+          }
+        }
+      },
+      "expect": {
+        "verdict": "invalid",
+        "stage": "statement",
+        "checks": {
+          "signature": "pass",
+          "issuer": "fail"
+        }
+      }
+    },
+    {
+      "name": "a statement issued in the future: invalid, not expired",
+      "slug": "research-agent",
+      "profile": {
+        "type": "leeway.agent.profile",
+        "version": 1,
+        "slug": "research-agent",
+        "name": "Research Agent",
+        "issuer_fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+        "published_at": "2026-12-03T12:00:00.000Z",
+        "updated_at": "2026-12-05T12:00:00.000Z",
+        "reviewed_at": "2026-12-03T12:00:00.000Z",
+        "statement": {
+          "payload": {
+            "type": "leeway.verified.statement",
+            "version": 1,
+            "id": "lv_a85735b55edb8e50",
+            "issued_at": "2026-12-08T12:00:00.000Z",
+            "expires_at": "2026-12-15T12:00:00.000Z",
+            "issuer": {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+              "fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+              "role": "owner"
+            },
+            "subject": {
+              "agent_id": "research",
+              "mode": "single-agent"
+            },
+            "limits": {
+              "currency": "USD",
+              "per_tx_usd": 25,
+              "daily_usd": 50,
+              "hard_cap_usd": 500,
+              "micro_allowance_usd": 1,
+              "velocity": {
+                "max_tx_per_hour": 20,
+                "max_micro_per_hour": 10
+              }
+            },
+            "approval": {
+              "mode": "above-micro-allowance",
+              "required_above_usd": 1,
+              "denied_above_usd": 500,
+              "owner_signature_required": true,
+              "channels": [
+                "owner-key-cli",
+                "telegram"
+              ]
+            },
+            "lists": null,
+            "policy_file": null,
+            "ledger": {
+              "seq": 12,
+              "head": "abababababababababababababababababababababababababababababababab"
+            },
+            "onchain": null,
+            "disclosed": []
+          },
+          "signature": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+            "value": "Hhu5rW6+7qcPebi4DtG1i0l0NewOkqWg9OjLEyUqHM4XQoJtSTgc3Gib3Q0VH5rqHMFp26jlFGORK1s3S96QAg=="
+          }
+        }
+      },
+      "expect": {
+        "verdict": "invalid",
+        "stage": "statement",
+        "checks": {
+          "time": "fail"
+        }
+      }
+    },
+    {
+      "name": "a profile fetched for another slug than it names: invalid (profile)",
+      "slug": "other-agent",
+      "profile": {
+        "type": "leeway.agent.profile",
+        "version": 1,
+        "slug": "research-agent",
+        "name": "Research Agent",
+        "issuer_fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+        "published_at": "2026-12-03T12:00:00.000Z",
+        "updated_at": "2026-12-05T12:00:00.000Z",
+        "reviewed_at": "2026-12-03T12:00:00.000Z",
+        "statement": {
+          "payload": {
+            "type": "leeway.verified.statement",
+            "version": 1,
+            "id": "lv_1c69218aa070d992",
+            "issued_at": "2026-12-05T12:00:00.000Z",
+            "expires_at": "2026-12-12T12:00:00.000Z",
+            "issuer": {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+              "fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+              "role": "owner"
+            },
+            "subject": {
+              "agent_id": "research",
+              "mode": "single-agent"
+            },
+            "limits": {
+              "currency": "USD",
+              "per_tx_usd": 25,
+              "daily_usd": 50,
+              "hard_cap_usd": 500,
+              "micro_allowance_usd": 1,
+              "velocity": {
+                "max_tx_per_hour": 20,
+                "max_micro_per_hour": 10
+              }
+            },
+            "approval": {
+              "mode": "above-micro-allowance",
+              "required_above_usd": 1,
+              "denied_above_usd": 500,
+              "owner_signature_required": true,
+              "channels": [
+                "owner-key-cli",
+                "telegram"
+              ]
+            },
+            "lists": null,
+            "policy_file": null,
+            "ledger": {
+              "seq": 12,
+              "head": "abababababababababababababababababababababababababababababababab"
+            },
+            "onchain": null,
+            "disclosed": []
+          },
+          "signature": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+            "value": "bZ32BLQggmR22XoRcVdxUNjF3B2LRtVflhPnuFE1eABxYeMcNoabhyz+EDpyuOfb//UniDWar/buvca1+0J3BA=="
+          }
+        }
+      },
+      "expect": {
+        "verdict": "invalid",
+        "stage": "profile"
+      }
+    },
+    {
+      "name": "another document type: invalid (profile)",
+      "slug": "research-agent",
+      "profile": {
+        "type": "leeway.verified.statement",
+        "version": 1,
+        "slug": "research-agent",
+        "name": "Research Agent",
+        "issuer_fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+        "published_at": "2026-12-03T12:00:00.000Z",
+        "updated_at": "2026-12-05T12:00:00.000Z",
+        "reviewed_at": "2026-12-03T12:00:00.000Z",
+        "statement": {
+          "payload": {
+            "type": "leeway.verified.statement",
+            "version": 1,
+            "id": "lv_1c69218aa070d992",
+            "issued_at": "2026-12-05T12:00:00.000Z",
+            "expires_at": "2026-12-12T12:00:00.000Z",
+            "issuer": {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+              "fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+              "role": "owner"
+            },
+            "subject": {
+              "agent_id": "research",
+              "mode": "single-agent"
+            },
+            "limits": {
+              "currency": "USD",
+              "per_tx_usd": 25,
+              "daily_usd": 50,
+              "hard_cap_usd": 500,
+              "micro_allowance_usd": 1,
+              "velocity": {
+                "max_tx_per_hour": 20,
+                "max_micro_per_hour": 10
+              }
+            },
+            "approval": {
+              "mode": "above-micro-allowance",
+              "required_above_usd": 1,
+              "denied_above_usd": 500,
+              "owner_signature_required": true,
+              "channels": [
+                "owner-key-cli",
+                "telegram"
+              ]
+            },
+            "lists": null,
+            "policy_file": null,
+            "ledger": {
+              "seq": 12,
+              "head": "abababababababababababababababababababababababababababababababab"
+            },
+            "onchain": null,
+            "disclosed": []
+          },
+          "signature": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+            "value": "bZ32BLQggmR22XoRcVdxUNjF3B2LRtVflhPnuFE1eABxYeMcNoabhyz+EDpyuOfb//UniDWar/buvca1+0J3BA=="
+          }
+        }
+      },
+      "expect": {
+        "verdict": "invalid",
+        "stage": "profile"
+      }
+    },
+    {
+      "name": "another profile version: invalid (profile)",
+      "slug": "research-agent",
+      "profile": {
+        "type": "leeway.agent.profile",
+        "version": 2,
+        "slug": "research-agent",
+        "name": "Research Agent",
+        "issuer_fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+        "published_at": "2026-12-03T12:00:00.000Z",
+        "updated_at": "2026-12-05T12:00:00.000Z",
+        "reviewed_at": "2026-12-03T12:00:00.000Z",
+        "statement": {
+          "payload": {
+            "type": "leeway.verified.statement",
+            "version": 1,
+            "id": "lv_1c69218aa070d992",
+            "issued_at": "2026-12-05T12:00:00.000Z",
+            "expires_at": "2026-12-12T12:00:00.000Z",
+            "issuer": {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+              "fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+              "role": "owner"
+            },
+            "subject": {
+              "agent_id": "research",
+              "mode": "single-agent"
+            },
+            "limits": {
+              "currency": "USD",
+              "per_tx_usd": 25,
+              "daily_usd": 50,
+              "hard_cap_usd": 500,
+              "micro_allowance_usd": 1,
+              "velocity": {
+                "max_tx_per_hour": 20,
+                "max_micro_per_hour": 10
+              }
+            },
+            "approval": {
+              "mode": "above-micro-allowance",
+              "required_above_usd": 1,
+              "denied_above_usd": 500,
+              "owner_signature_required": true,
+              "channels": [
+                "owner-key-cli",
+                "telegram"
+              ]
+            },
+            "lists": null,
+            "policy_file": null,
+            "ledger": {
+              "seq": 12,
+              "head": "abababababababababababababababababababababababababababababababab"
+            },
+            "onchain": null,
+            "disclosed": []
+          },
+          "signature": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+            "value": "bZ32BLQggmR22XoRcVdxUNjF3B2LRtVflhPnuFE1eABxYeMcNoabhyz+EDpyuOfb//UniDWar/buvca1+0J3BA=="
+          }
+        }
+      },
+      "expect": {
+        "verdict": "invalid",
+        "stage": "profile"
+      }
+    },
+    {
+      "name": "no issuer_fingerprint (nothing to pin): invalid (profile)",
+      "slug": "research-agent",
+      "profile": {
+        "type": "leeway.agent.profile",
+        "version": 1,
+        "slug": "research-agent",
+        "name": "Research Agent",
+        "published_at": "2026-12-03T12:00:00.000Z",
+        "updated_at": "2026-12-05T12:00:00.000Z",
+        "reviewed_at": "2026-12-03T12:00:00.000Z",
+        "statement": {
+          "payload": {
+            "type": "leeway.verified.statement",
+            "version": 1,
+            "id": "lv_1c69218aa070d992",
+            "issued_at": "2026-12-05T12:00:00.000Z",
+            "expires_at": "2026-12-12T12:00:00.000Z",
+            "issuer": {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+              "fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+              "role": "owner"
+            },
+            "subject": {
+              "agent_id": "research",
+              "mode": "single-agent"
+            },
+            "limits": {
+              "currency": "USD",
+              "per_tx_usd": 25,
+              "daily_usd": 50,
+              "hard_cap_usd": 500,
+              "micro_allowance_usd": 1,
+              "velocity": {
+                "max_tx_per_hour": 20,
+                "max_micro_per_hour": 10
+              }
+            },
+            "approval": {
+              "mode": "above-micro-allowance",
+              "required_above_usd": 1,
+              "denied_above_usd": 500,
+              "owner_signature_required": true,
+              "channels": [
+                "owner-key-cli",
+                "telegram"
+              ]
+            },
+            "lists": null,
+            "policy_file": null,
+            "ledger": {
+              "seq": 12,
+              "head": "abababababababababababababababababababababababababababababababab"
+            },
+            "onchain": null,
+            "disclosed": []
+          },
+          "signature": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+            "value": "bZ32BLQggmR22XoRcVdxUNjF3B2LRtVflhPnuFE1eABxYeMcNoabhyz+EDpyuOfb//UniDWar/buvca1+0J3BA=="
+          }
+        }
+      },
+      "expect": {
+        "verdict": "invalid",
+        "stage": "profile"
+      }
+    },
+    {
+      "name": "no display name: invalid (profile)",
+      "slug": "research-agent",
+      "profile": {
+        "type": "leeway.agent.profile",
+        "version": 1,
+        "slug": "research-agent",
+        "name": "",
+        "issuer_fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+        "published_at": "2026-12-03T12:00:00.000Z",
+        "updated_at": "2026-12-05T12:00:00.000Z",
+        "reviewed_at": "2026-12-03T12:00:00.000Z",
+        "statement": {
+          "payload": {
+            "type": "leeway.verified.statement",
+            "version": 1,
+            "id": "lv_1c69218aa070d992",
+            "issued_at": "2026-12-05T12:00:00.000Z",
+            "expires_at": "2026-12-12T12:00:00.000Z",
+            "issuer": {
+              "alg": "Ed25519",
+              "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+              "fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+              "role": "owner"
+            },
+            "subject": {
+              "agent_id": "research",
+              "mode": "single-agent"
+            },
+            "limits": {
+              "currency": "USD",
+              "per_tx_usd": 25,
+              "daily_usd": 50,
+              "hard_cap_usd": 500,
+              "micro_allowance_usd": 1,
+              "velocity": {
+                "max_tx_per_hour": 20,
+                "max_micro_per_hour": 10
+              }
+            },
+            "approval": {
+              "mode": "above-micro-allowance",
+              "required_above_usd": 1,
+              "denied_above_usd": 500,
+              "owner_signature_required": true,
+              "channels": [
+                "owner-key-cli",
+                "telegram"
+              ]
+            },
+            "lists": null,
+            "policy_file": null,
+            "ledger": {
+              "seq": 12,
+              "head": "abababababababababababababababababababababababababababababababab"
+            },
+            "onchain": null,
+            "disclosed": []
+          },
+          "signature": {
+            "alg": "Ed25519",
+            "public_key": "MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+            "value": "bZ32BLQggmR22XoRcVdxUNjF3B2LRtVflhPnuFE1eABxYeMcNoabhyz+EDpyuOfb//UniDWar/buvca1+0J3BA=="
+          }
+        }
+      },
+      "expect": {
+        "verdict": "invalid",
+        "stage": "profile"
+      }
+    },
+    {
+      "name": "the statement as a string, not an object: invalid (profile)",
+      "slug": "research-agent",
+      "profile": {
+        "type": "leeway.agent.profile",
+        "version": 1,
+        "slug": "research-agent",
+        "name": "Research Agent",
+        "issuer_fingerprint": "55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D",
+        "published_at": "2026-12-03T12:00:00.000Z",
+        "updated_at": "2026-12-05T12:00:00.000Z",
+        "reviewed_at": "2026-12-03T12:00:00.000Z",
+        "statement": "{\"payload\":{\"type\":\"leeway.verified.statement\",\"version\":1,\"id\":\"lv_1c69218aa070d992\",\"issued_at\":\"2026-12-05T12:00:00.000Z\",\"expires_at\":\"2026-12-12T12:00:00.000Z\",\"issuer\":{\"alg\":\"Ed25519\",\"public_key\":\"MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"fingerprint\":\"55:DD:BB:3E:A4:E4:01:12:06:A0:EA:B2:AA:2A:EB:47:10:4D:64:FD:58:B4:81:1B:A9:1A:DC:CA:7E:BA:C2:3D\",\"role\":\"owner\"},\"subject\":{\"agent_id\":\"research\",\"mode\":\"single-agent\"},\"limits\":{\"currency\":\"USD\",\"per_tx_usd\":25,\"daily_usd\":50,\"hard_cap_usd\":500,\"micro_allowance_usd\":1,\"velocity\":{\"max_tx_per_hour\":20,\"max_micro_per_hour\":10}},\"approval\":{\"mode\":\"above-micro-allowance\",\"required_above_usd\":1,\"denied_above_usd\":500,\"owner_signature_required\":true,\"channels\":[\"owner-key-cli\",\"telegram\"]},\"lists\":null,\"policy_file\":null,\"ledger\":{\"seq\":12,\"head\":\"abababababababababababababababababababababababababababababababab\"},\"onchain\":null,\"disclosed\":[]},\"signature\":{\"alg\":\"Ed25519\",\"public_key\":\"MCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"value\":\"bZ32BLQggmR22XoRcVdxUNjF3B2LRtVflhPnuFE1eABxYeMcNoabhyz+EDpyuOfb//UniDWar/buvca1+0J3BA==\"}}"
+      },
+      "expect": {
+        "verdict": "invalid",
+        "stage": "profile"
+      }
+    }
+  ],
+  "links": [
+    {
+      "href": "https://leeway.icu/agent/research-agent",
+      "slug": "research-agent"
+    },
+    {
+      "href": "https://leeway.icu/agent/research-agent/",
+      "slug": "research-agent"
+    },
+    {
+      "href": "https://leeway.icu/agent/research-agent?ref=readme",
+      "slug": "research-agent"
+    },
+    {
+      "href": "https://leeway.icu/agent/research-agent#top",
+      "slug": "research-agent"
+    },
+    {
+      "href": "https://leeway.icu/agent/r2d",
+      "slug": "r2d"
+    },
+    {
+      "href": "https://leeway.icu/agent/aaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb",
+      "slug": "aaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb"
+    },
+    {
+      "href": "https://leeway.icu/agent/ab",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu/agent/aaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbc",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu/agent/Research-Agent",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu/agent/research_agent",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu/agent/research.agent",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu/agent/research--agent",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu/agent/-research",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu/agent/research-",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu/agent/research-agent.json",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu/agent/research-agent/statement.json",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu/agent/badge/research-agent.svg",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu/agent/",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu/agents/research-agent",
+      "slug": null
+    },
+    {
+      "href": "http://leeway.icu/agent/research-agent",
+      "slug": null
+    },
+    {
+      "href": "https://leeway.icu.example/agent/research-agent",
+      "slug": null
+    },
+    {
+      "href": "https://example.com/agent/research-agent",
+      "slug": null
+    }
+  ]
+}

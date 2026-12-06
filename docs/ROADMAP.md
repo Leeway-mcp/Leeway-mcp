@@ -16,7 +16,7 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 |---|---|
 | Leeway MCP | 1.0.0 live on npm (`npx -y leeway-mcp`): framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image on GHCR, 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (pending a live run), pluggable signers; 0.8 on-chain limits as an opt-in, end-to-end run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
-| Leeway Guard | 0.3.2 in the code, rolling out to the Chrome and Firefox stores; the stores serve older versions until the update is approved |
+| Leeway Guard | 0.4.0 in the code (sanctions screening with the server's list, the "Guarded by Leeway" badge check), packages built; 0.3.2 in review at the Chrome and Firefox stores, which serve older versions until an update is approved ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot. No external audit yet |
 | $LEEWAY community tools | Live burn ledger, holder rewards engine and page, hardened payout runner, provably fair contest draw. Kept separate from the developer product: MCP and Guard never require the token |
 
@@ -111,6 +111,15 @@ Faster to set up, cheaper to run for small payments, and harder to misuse. Secur
 ### Leeway Guard 0.3.2 ✅ in code · rolling out to the stores
 
 Look-alike check on Permit / Permit2 spenders and typed-data recipients; EIP-5792 `wallet_sendCalls` batches decoded, simulated and judged call by call; NFT `setApprovalForAll` verdicts with the collection name. Offline unit tests run in CI.
+
+### Leeway Guard 0.4.0 ✅ in code · packages built, store upload pending
+
+| Area | What | Status |
+|---|---|---|
+| Sanctions screening | Recipients, spenders, operators, batch calldata, typed-data fields and message text screened against the OFAC SDN list bundled from the server (`sync-core.mjs`, drift-checked); a hit is Do not sign even without a simulation; the popup shows the list's age and a stale list warns | ✅ |
+| Guarded by Leeway badge | A page linking `leeway.icu/agent/<slug>` gets the profile document (`/agent/<slug>.json`, docs/specs/agent-profile-v1.md) and its signed statement verified offline with the server's verifier, the owner key pinned to the reviewed one: VALID / EXPIRED / INVALID. Profiles are published by Crew Pass (M5) | ✅ extension · 🧭 site route |
+| Permissions | One new host permission (`leeway.icu`, the statement file only); justification written for the reviewers ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) | ✅ |
+| Stores | `dist/leeway-guard-0.4.0-{chrome,edge,firefox}.zip` built; upload after 0.3.2 is approved | 🔨 owner step |
 
 ### Trust and security baseline ✅
 
@@ -233,7 +242,7 @@ Token work (burns, Break Leeway, the treasury) has its own section: [$LEEWAY tok
 | Adapters | Leeway's checks inside the frameworks agents are built with: Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit (`leeway-mcp/adapters`, [ADAPTERS.md](ADAPTERS.md)) | ✅ 1.0.0 |
 | Leeway Verified | Out of preview in 1.0: per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run. Not a certification | ✅ 1.0.0 |
 | Team version | Out of preview in 1.0.0: one policy for several agents and several owners, self-hosted first (multi-agent budgets shipped in 0.9; team approvals were a preview in 0.9): the roster anchored in the ledger and changed only by the team's quorum, votes signed on each owner's machine, `team log` with offline signature checks, [TEAM.md](TEAM.md). Still a preview: grants and sessions for a distributed team | ✅ 1.0.0 · 🧭 distributed-team grants |
-| Pluggable signers | Out of preview once tested live against Privy, Turnkey and Safe | 🧭 preview in 0.9, live tests pending |
+| Pluggable signers | Out of preview once tested live against Privy, Turnkey and Safe. Provider APIs re-checked on 2026-12-06, a record/replay E2E harness runs offline in `npm test`, and `doctor` checks a signer's provider-side setup without signing; the live testnet run is the owner's step ([E2E-SIGNERS.md](E2E-SIGNERS.md)) | 🔨 harness ready · live run pending |
 
 ### More payment protocols 🧭
 
@@ -271,8 +280,8 @@ Leeway decides and records; the wallet you already trust signs. Policy, simulati
 |---|---|
 | Coinbase Spend Permissions | 0.8, in the package since 0.9.0 as an opt-in; end-to-end run pending (above) |
 | Any wallet, through Leeway Firewall | ✅ shipped in 0.9 (above) |
-| Safe | Preview in 0.9: the AllowanceModule (`safe-allowance`) and proposals the owners sign (`safe-propose`). No Zodiac Roles signer yet |
-| Privy, Turnkey | Preview in 0.9: their server wallets as signers, with Leeway's checks running before the signing request and the signed transaction checked before broadcast |
+| Safe | Preview in 0.9: the AllowanceModule (`safe-allowance`) and proposals the owners sign (`safe-propose`). No Zodiac Roles signer yet. Next: a write path to the Safe Queue Service once Safe announces a sunset for the Transaction Service endpoints |
+| Privy, Turnkey | Preview in 0.9: their server wallets as signers, with Leeway's checks running before the signing request and the signed transaction checked before broadcast. E2E harness and live-run checklist ready ([design/signers-e2e.md](design/signers-e2e.md), [E2E-SIGNERS.md](E2E-SIGNERS.md)) |
 
 ### Later ideas 🧭
 

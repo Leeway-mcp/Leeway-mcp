@@ -128,7 +128,7 @@ export async function executionResult(rpc, chain, safe, txHash, hash) {
 export function txService({ txServiceUrl, apiKey }, d) {
   if (apiKey) registerSecret(apiKey);
   const headers = { Accept: 'application/json', ...(apiKey && { Authorization: `Bearer ${apiKey}` }) };
-  const req = (path, opts = {}) => providerRequest(d.fetch, `${txServiceUrl}${path}`, { ...opts, headers: { ...headers, ...(opts.body && { 'Content-Type': 'application/json' }) }, label: 'Safe Transaction Service' });
+  const req = (path, opts = {}) => providerRequest(d.fetch, `${txServiceUrl}${path}`, { ...opts, headers: { ...headers, ...(opts.body && { 'Content-Type': 'application/json' }) }, label: 'Safe Transaction Service', timeoutMs: d.providerTimeoutMs });
   return {
     async propose(safe, body) { return (await req(`/v2/safes/${getAddress(safe)}/multisig-transactions/`, { method: 'POST', body: JSON.stringify(body) })).json; },
     async transaction(hash) { return (await req(`/v2/multisig-transactions/${hash}/`)).json; },
@@ -140,6 +140,13 @@ export function txService({ txServiceUrl, apiKey }, d) {
     async pendingNonces(safe, from) {
       const r = (await req(`/v2/safes/${getAddress(safe)}/multisig-transactions/?executed=false&nonce__gte=${from}`)).json;
       return (Array.isArray(r?.results) ? r.results : []).map((t) => { try { return BigInt(t.nonce); } catch { return null; } }).filter((n) => n != null);
+    },
+    /** The service's view of the Safe (GET /v1/safes/{safe}/: owners, threshold, nonce, version), for doctor. */
+    async safeInfo(safe) { return (await req(`/v1/safes/${getAddress(safe)}/`)).json; },
+    /** Whether `delegate` is a proposer (service delegate) of the Safe (GET /v2/delegates/?safe=&delegate=), for doctor. */
+    async isDelegate(safe, delegate) {
+      const r = (await req(`/v2/delegates/?safe=${getAddress(safe)}&delegate=${getAddress(delegate)}`)).json;
+      return (Array.isArray(r?.results) ? r.results : []).some((x) => lc(x?.delegate) === lc(delegate) && (!x?.safe || lc(x.safe) === lc(safe)));
     },
   };
 }

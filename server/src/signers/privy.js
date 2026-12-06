@@ -1,13 +1,19 @@
-// Privy server wallet as the signer (LEEWAY_SIGNER=privy). REST, per Privy's API reference (read 2026-12-04):
-//   GET  {api}/v1/wallets/{wallet_id}                          the wallet (address, chain_type)
+// Privy server wallet as the signer (LEEWAY_SIGNER=privy). REST, per Privy's API reference (read 2026-12-04, re-checked
+// 2026-12-06, docs/design/signers-e2e.md):
+//   GET  {api}/v1/wallets/{wallet_id}                          the wallet (address, chain_type, owner_id, policy_ids,
+//                                                              authorization_threshold, additional_signers)
 //   POST {api}/v1/wallets/{wallet_id}/rpc                      eth_signTransaction | eth_sendTransaction | eth_signTypedData_v4
 //   Authorization: Basic base64(app_id:app_secret), privy-app-id: <app id>
 //   privy-authorization-signature (when the wallet has an owner / key quorum): base64 DER ECDSA P-256 / SHA-256 over the
 //   RFC 8785 canonical JSON of { version: 1, method, url, body, headers: { privy-app-id, privy-idempotency-key?,
 //   privy-request-expiry? } }, signed with the authorization key ("wallet-auth:" + base64 PKCS#8).
+//   privy-request-expiry is a Unix time in milliseconds; a privy-idempotency-key makes Privy replay a cached 4xx/5xx
+//   answer for the same key (policy violations excepted), so every request here carries a fresh one.
 // Default (LEEWAY_PRIVY_BROADCAST=leeway): Privy signs with eth_signTransaction, Leeway checks the signed transaction
 // field by field and its signer, then broadcasts it. LEEWAY_PRIVY_BROADCAST=privy: eth_sendTransaction, Privy fills
 // nonce and gas and broadcasts. Privy policies attached to the wallet are evaluated by Privy on every request.
+// Transaction `type` 4 (EIP-7702, with an authorization_list) exists in Privy's API; Leeway never asks for it and refuses
+// a signed transaction that carries one (common.js verifySignedTransaction).
 import crypto from 'node:crypto';
 import { getAddress, getTypesForEIP712Domain } from 'viem';
 import { CHAINS } from '../data.js';
@@ -24,7 +30,18 @@ export function privySigner(cfg, d) {
   const basic = Buffer.from(`${cfg.appId}:${cfg.appSecret}`).toString('base64');
   registerSecret(basic); registerSecret(cfg.appSecret); if (cfg.authorizationKey) registerSecret(cfg.authorizationKey.replace(/^wallet-auth:/, ''));
   const authKey = cfg.authorizationKey ? privyAuthKeyObject(cfg.authorizationKey) : null;
-  let address = null;
+  let address = null, wallet = null;
+
+  /** GET the wallet once (address, chain_type, owner, policies); 'not_sent' on any failure. */
+  async function readWallet() {
+    if (wallet) return wallet;
+    const r = await providerRequest(d.fetch, `${cfg.apiUrl}/v1/wallets/${encodeURIComponent(cfg.walletId)}`, { headers: { 'privy-app-id': cfg.appId, Authorization: `Basic ${basic}` }, label: 'Privy', timeoutMs: d.providerTimeoutMs })
+      .catch((e) => { throw signerError(`could not read the Privy wallet: ${e.message}`, 'not_sent', { status: e.status }); });
+    const w = r.json;
+    if (w?.chain_type !== 'ethereum' || !/^0x[0-9a-fA-F]{40}$/.test(String(w?.address))) throw signerError(`Privy wallet ${cfg.walletId} is not an Ethereum wallet`, 'not_sent');
+    wallet = w;
+    return w;
+  }
 
   async function rpcCall(body) {
     const url = `${cfg.apiUrl}/v1/wallets/${encodeURIComponent(cfg.walletId)}/rpc`;
@@ -33,7 +50,7 @@ export function privySigner(cfg, d) {
     const headers = { ...privyHeaders, Authorization: `Basic ${basic}`, 'Content-Type': 'application/json' };
     if (authKey) headers['privy-authorization-signature'] = privyAuthorizationSignature(authKey, { method: 'POST', url, body, headers: privyHeaders });
     // only eth_sendTransaction broadcasts: any other failure leaves nothing on the network (Leeway broadcasts itself)
-    const r = await providerRequest(d.fetch, url, { method: 'POST', headers, body: JSON.stringify(body), label: 'Privy' })
+    const r = await providerRequest(d.fetch, url, { method: 'POST', headers, body: JSON.stringify(body), label: 'Privy', timeoutMs: d.providerTimeoutMs })
       .catch((e) => { if (body.method !== 'eth_sendTransaction') e.broadcast = 'not_sent'; throw e; });
     if (r.json?.method !== body.method || !r.json?.data) throw signerError(`Privy answered ${body.method} without data`, body.method === 'eth_sendTransaction' ? 'maybe' : 'not_sent');
     return r.json.data;
@@ -45,12 +62,31 @@ export function privySigner(cfg, d) {
     describe: () => ({ signer: 'privy', wallet_id: cfg.walletId, app_id: cfg.appId, authorization_key: Boolean(authKey), broadcast: cfg.broadcast === 'privy' ? 'privy (eth_sendTransaction)' : 'leeway (eth_signTransaction, checked, then broadcast)', api: new URL(cfg.apiUrl).host }),
     async getAddress() {
       if (address) return address;
-      const r = await providerRequest(d.fetch, `${cfg.apiUrl}/v1/wallets/${encodeURIComponent(cfg.walletId)}`, { headers: { 'privy-app-id': cfg.appId, Authorization: `Basic ${basic}` }, label: 'Privy' })
-        .catch((e) => { throw signerError(`could not read the Privy wallet: ${e.message}`, 'not_sent'); });
-      const w = r.json;
-      if (w?.chain_type !== 'ethereum' || !/^0x[0-9a-fA-F]{40}$/.test(String(w?.address))) throw signerError(`Privy wallet ${cfg.walletId} is not an Ethereum wallet`, 'not_sent');
-      address = getAddress(w.address);
+      address = getAddress((await readWallet()).address);
       return address;
+    },
+    /**
+     * doctor: the credentials and the wallet's provider-side controls, from the one GET the signer makes anyway. Signs
+     * nothing. Returns [{status: 'ok'|'warn'|'bad', text, fix?}].
+     */
+    async probe() {
+      let w;
+      try { w = await readWallet(); } catch (e) {
+        const auth = e?.status === 401 || e?.status === 403;
+        return [{ status: 'bad', text: `privy: ${e.message}`, fix: auth ? 'LEEWAY_PRIVY_APP_ID / LEEWAY_PRIVY_APP_SECRET were refused: copy them again from the Privy dashboard (app settings)' : e?.status === 404 ? 'LEEWAY_PRIVY_WALLET_ID is not a wallet of this app' : 'check LEEWAY_PRIVY_API_URL and that api.privy.io is reachable' }];
+      }
+      const out = [{ status: 'ok', text: `privy: wallet ${w.id ?? cfg.walletId} is ${w.address} (ethereum), app auth accepted, nothing signed` }];
+      const owned = w.owner_id != null && w.owner_id !== '';
+      if (owned && !authKey) out.push({ status: 'bad', text: 'privy: the wallet has an owner, but LEEWAY_PRIVY_AUTHORIZATION_KEY is not set: every signing request will be refused', fix: 'set LEEWAY_PRIVY_AUTHORIZATION_KEY to the wallet-auth:… key that owns the wallet' });
+      else if (!owned && authKey) out.push({ status: 'warn', text: 'privy: the wallet has no owner, so the authorization key is not required by Privy: anyone with the app secret can sign', fix: 'make the authorization key the wallet owner in the Privy dashboard (docs/SIGNERS.md)' });
+      else if (!owned) out.push({ status: 'warn', text: 'privy: the wallet has no owner: the app secret alone signs', fix: 'create an authorization key, make it the wallet owner and set LEEWAY_PRIVY_AUTHORIZATION_KEY' });
+      else out.push({ status: 'ok', text: 'privy: the wallet has an owner and the authorization key is set (requests are signed with it)' });
+      if (Number(w.authorization_threshold) > 1) out.push({ status: 'warn', text: `privy: the wallet's key quorum needs ${w.authorization_threshold} signatures; Leeway holds one authorization key, so Privy refuses every request`, fix: 'use a quorum with threshold 1 for the agent wallet, or another wallet' });
+      const policies = Array.isArray(w.policy_ids) ? w.policy_ids.length : 0;
+      if (!policies) out.push({ status: 'warn', text: 'privy: no Privy policy is attached to the wallet: Privy enforces nothing provider-side if the credentials leak', fix: 'attach a policy that mirrors the limits (chain, contract, amount per request): docs/SIGNERS.md' });
+      else out.push({ status: 'ok', text: `privy: ${policies} Privy polic${policies === 1 ? 'y' : 'ies'} attached (evaluated by Privy on every request)` });
+      if (Array.isArray(w.additional_signers) && w.additional_signers.length) out.push({ status: 'warn', text: `privy: ${w.additional_signers.length} additional signer(s) can sign with this wallet besides the owner`, fix: 'remove signers you did not add' });
+      return out;
     },
     async signTransaction(chain, call) {
       const from = await signer.getAddress(chain);

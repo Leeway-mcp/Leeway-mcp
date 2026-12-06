@@ -33,10 +33,11 @@ function refusing(cfg) {
 /**
  * Builds the signer `cfg` describes. `deps` (tests, or a host with its own transport): rpc(chain, method, params),
  * fetch, now(), receipt ({ timeoutMs, intervalMs }), turnkeyPolls / turnkeyPollMs, safeReplaceGraceMs (safe-propose:
- * how long after a proposal's nonce was first seen used, with no execution event for it, it is settled as replaced).
+ * how long after a proposal's nonce was first seen used, with no execution event for it, it is settled as replaced),
+ * providerTimeoutMs (one provider HTTP request; default 20 s).
  */
 export function createSigner(cfg = signerConfig(process.env), deps = {}) {
-  const d = { rpc: deps.rpc ?? data.rpc, fetch: deps.fetch ?? ((...a) => globalThis.fetch(...a)), now: deps.now ?? Date.now, receipt: deps.receipt ?? {}, turnkeyPolls: deps.turnkeyPolls, turnkeyPollMs: deps.turnkeyPollMs, safeReplaceGraceMs: deps.safeReplaceGraceMs };
+  const d = { rpc: deps.rpc ?? data.rpc, fetch: deps.fetch ?? ((...a) => globalThis.fetch(...a)), now: deps.now ?? Date.now, receipt: deps.receipt ?? {}, turnkeyPolls: deps.turnkeyPolls, turnkeyPollMs: deps.turnkeyPollMs, safeReplaceGraceMs: deps.safeReplaceGraceMs, providerTimeoutMs: deps.providerTimeoutMs };
   if (cfg.errors.length) return Object.assign(refusing(cfg), { cfg });
   const keySigner = (name) => (name === 'privy' ? privySigner(cfg.privy, d) : name === 'turnkey' ? turnkeySigner(cfg.turnkey, d) : localKeySigner(d));
   let s;

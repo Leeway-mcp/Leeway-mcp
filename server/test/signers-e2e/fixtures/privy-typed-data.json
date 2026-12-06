@@ -1,0 +1,153 @@
+{
+ "version": 1,
+ "recorded_at": "2026-12-06T00:14:51.758Z",
+ "provider": "privy",
+ "scenario": "privy-typed-data",
+ "mode": "mock",
+ "chain": "base-sepolia",
+ "chain_id": 84532,
+ "leeway_version": "1.0.0",
+ "commit": "2f5137c52ce3c409444972b6c3f1fa28fa6a69ef",
+ "http": [
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59320/v1/wallets/wallet0test0001",
+    "header_names": [
+     "authorization",
+     "privy-app-id"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/v1/wallets/wallet0test0001",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 200,
+   "response": {
+    "id": "wallet0test0001",
+    "address": "0xfff126B034807207E7b0B363Da066DABB19bC0eF",
+    "chain_type": "ethereum",
+    "policy_ids": [],
+    "owner_id": "quorumtest0001"
+   },
+   "ms": 3
+  },
+  {
+   "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:59320/v1/wallets/wallet0test0001/rpc",
+    "header_names": [
+     "authorization",
+     "content-type",
+     "privy-app-id",
+     "privy-authorization-signature",
+     "privy-idempotency-key",
+     "privy-request-expiry"
+    ],
+    "body": {
+     "method": "eth_signTypedData_v4",
+     "params": {
+      "typed_data": {
+       "domain": {
+        "name": "USDC",
+        "version": "2",
+        "chainId": 84532,
+        "verifyingContract": "0x036cbd53842c5426634e7929541ec2318f3dcf7e"
+       },
+       "types": {
+        "EIP712Domain": [
+         {
+          "name": "name",
+          "type": "string"
+         },
+         {
+          "name": "version",
+          "type": "string"
+         },
+         {
+          "name": "chainId",
+          "type": "uint256"
+         },
+         {
+          "name": "verifyingContract",
+          "type": "address"
+         }
+        ],
+        "TransferWithAuthorization": [
+         {
+          "name": "from",
+          "type": "address"
+         },
+         {
+          "name": "to",
+          "type": "address"
+         },
+         {
+          "name": "value",
+          "type": "uint256"
+         },
+         {
+          "name": "validAfter",
+          "type": "uint256"
+         },
+         {
+          "name": "validBefore",
+          "type": "uint256"
+         },
+         {
+          "name": "nonce",
+          "type": "bytes32"
+         }
+        ]
+       },
+       "message": {
+        "from": "0xfff126B034807207E7b0B363Da066DABB19bC0eF",
+        "to": "0x2222222222222222222222222222222222222222",
+        "value": "1",
+        "validAfter": "0",
+        "validBefore": "1",
+        "nonce": "0x1111111111111111111111111111111111111111111111111111111111111111"
+       },
+       "primary_type": "TransferWithAuthorization"
+      }
+     }
+    },
+    "shape": {
+     "method": "POST",
+     "path": "/v1/wallets/wallet0test0001/rpc",
+     "keys": [
+      "method",
+      "params",
+      "params.typed_data",
+      "params.typed_data.domain",
+      "params.typed_data.message",
+      "params.typed_data.primary_type",
+      "params.typed_data.types"
+     ],
+     "fields": {
+      "method": "eth_signTypedData_v4",
+      "params.typed_data.primary_type": "TransferWithAuthorization"
+     }
+    }
+   },
+   "status": 200,
+   "response": {
+    "method": "eth_signTypedData_v4",
+    "data": {
+     "signature": "0x570fc3e4f109b5232885df3a3ca7ec824df7fb489b0ee79f3a17b23e4ff032f5799ad07e868adf24bfba869058b196e5173497c8cac84f51c27a15b3fbf131931c",
+     "encoding": "hex"
+    }
+   },
+   "ms": 5
+  }
+ ],
+ "rpc": [],
+ "ids": {
+  "app_id": "app-test-0001",
+  "wallet_id": "wallet0test0001",
+  "authorization_key": true
+ }
+}

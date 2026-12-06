@@ -9,3 +9,9 @@ Dockerfile text eol=lf
 *.env.example text eol=lf
 deploy/systemd/leeway-owner text eol=lf
 docs/specs/vectors/*.json text eol=lf
+# the extension package: every text file LF, so the store zips rebuild byte-identical on every platform
+extension/*.html text eol=lf
+extension/*.css text eol=lf
+extension/*.json text eol=lf
+extension/LICENSE text eol=lf
+extension/icons/* -text

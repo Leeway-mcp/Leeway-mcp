@@ -34,6 +34,7 @@ import { fileURLToPath } from 'node:url';
 import { configErrors } from './config.js';
 import { TOKENS } from './onchain.js';
 import { X402_USDC } from './data.js';
+import * as core from './sanctions-core.js';
 
 export const BUNDLED_FILE = fileURLToPath(new URL('./sanctions-ofac-sdn.json', import.meta.url));
 export const FORMAT = 'leeway-sanctions/v1';
@@ -174,12 +175,14 @@ export function sanctionedEntry(address, s = sanctions) {
   return ADDR.test(a) ? s.map.get(a) ?? null : null;
 }
 
+// The screening logic itself (reasons, calldata at every byte offset, revoke shapes, typed data and messages) lives in
+// sanctions-core.js, isomorphic, so Leeway Guard runs exactly the same code (extension/scripts/sync-core.mjs copies it;
+// extension/test/parity.test.mjs proves the verdicts match). This module binds it to the loaded list, the curated
+// ERC-20 set and the simulation's revoke confirmations.
 /** Why a spend is refused for a listed address: names the list and its date (the text every channel and the agent see). */
-export const sanctionsReason = (h) => `sanctioned address (${h.list}, list dated ${h.list_date}): ${h.address} is on the list; hard deny: no approval, grant, session or mandate covers it`;
+export const sanctionsReason = core.sanctionsReason;
 /** Why everything is refused while the list cannot be used. */
-export const brokenReason = (s = sanctions) => `recipient screening is on but its list cannot be used (${(s.errors[0] ?? 'unknown error').slice(0, 160)}): every spend is refused until the list is fixed or refreshed (fail closed)`;
-/** The structured record of the hits a refusal carries (ledger `sanctioned`, radar): [{address, list, list_date}]. */
-const hitList = (hits, s) => [...hits].map((a) => { const h = s.map.get(a); return { address: a, list: h.list, list_date: h.list_date }; });
+export const brokenReason = (s = sanctions) => core.brokenReason(s);
 
 /**
  * Policy reasons for a set of addresses (the counterparty and every party), with the structured hits: one
@@ -187,13 +190,7 @@ const hitList = (hits, s) => [...hits].map((a) => { const h = s.map.get(a); retu
  * are skipped.
  * @returns {{reasons: string[], sanctioned: {address: string, list: string, list_date: string}[]}}
  */
-export function screenReasonsDetail(addresses, s = sanctions) {
-  if (!s.enabled) return { reasons: [], sanctioned: [] };
-  if (s.broken) return { reasons: [brokenReason(s)], sanctioned: [] };
-  const hits = new Set();
-  for (const a of new Set((addresses || []).map((x) => lc(String(x ?? '').trim())).filter((x) => ADDR.test(x)))) if (s.map.has(a)) hits.add(a);
-  return { reasons: [...hits].map((a) => sanctionsReason(s.map.get(a))), sanctioned: hitList(hits, s) };
-}
+export const screenReasonsDetail = (addresses, s = sanctions) => core.screenReasonsDetail(addresses, s);
 /** The reasons of screenReasonsDetail alone. */
 export const screenReasons = (addresses, s = sanctions) => screenReasonsDetail(addresses, s).reasons;
 
@@ -204,45 +201,8 @@ const KNOWN_ERC20 = new Set([...Object.values(TOKENS).flatMap((t) => Object.valu
 /** True for a curated ERC-20 token contract (any chain). */
 export const knownErc20 = (address) => KNOWN_ERC20.has(lc(address));
 
-const SEL = { approve: '095ea7b3', approvalForAll: 'a22cb465', permit2Approve: '87517c45', lockdown: 'cc53287f', decrease: 'a457c2d7', execute: 'b61d27f6' };
-const ZERO_WORD = '0'.repeat(64);
-const addrWord = (w) => (/^0{24}[0-9a-f]{40}$/.test(w) ? '0x' + w.slice(24) : null);
-/**
- * The revoke a call's calldata has the shape of, or null: approve(spender, 0), setApprovalForAll(operator, false),
- * Permit2 approve(token, spender, 0, 0), Permit2 lockdown([(token, spender)…]), decreaseAllowance(spender, n), or one of
- * those wrapped once in a smart wallet's execute(target, 0, data). Exactly the static arguments, clean address words.
- * @returns {{kind: string, token: string|null, spenders: string[], pairs?: object[], permit2?: string, wrapper?: string}|null}
- */
-export function revokeShape(to, data, depth = 0) {
-  const d = lc(data).replace(/^0x/, '');
-  if (!/^[0-9a-f]*$/.test(d) || d.length % 2 || d.length < 8) return null;
-  const sel = d.slice(0, 8), args = d.slice(8);
-  const w = (i) => args.slice(i * 64, i * 64 + 64);
-  const target = lc(to);
-  if (sel === SEL.approve && args.length === 128) { const sp = addrWord(w(0)); return sp && w(1) === ZERO_WORD ? { kind: 'approve0', token: target, spenders: [sp] } : null; }
-  if (sel === SEL.approvalForAll && args.length === 128) { const op = addrWord(w(0)); return op && w(1) === ZERO_WORD ? { kind: 'approvalForAll', token: target, spenders: [op] } : null; }
-  if (sel === SEL.permit2Approve && args.length === 256) { const tok = addrWord(w(0)), sp = addrWord(w(1)); return tok && sp && w(2) === ZERO_WORD && w(3) === ZERO_WORD ? { kind: 'permit2', token: tok, permit2: target, spenders: [sp] } : null; }
-  if (sel === SEL.decrease && args.length === 128) { const sp = addrWord(w(0)); return sp ? { kind: 'decrease', token: target, spenders: [sp] } : null; }
-  if (sel === SEL.lockdown) {
-    if (w(0) !== '0'.repeat(62) + '20') return null;
-    const n = parseInt(w(1), 16);
-    if (!Number.isSafeInteger(n) || n < 1 || n > 64 || args.length !== (2 + 2 * n) * 64) return null;
-    const pairs = [];
-    for (let i = 0; i < n; i++) { const tok = addrWord(w(2 + 2 * i)), sp = addrWord(w(3 + 2 * i)); if (!tok || !sp) return null; pairs.push({ token: tok, spender: sp }); }
-    return { kind: 'lockdown', token: null, permit2: target, pairs, spenders: [...new Set(pairs.map((p) => p.spender))] };
-  }
-  if (sel === SEL.execute && depth === 0) {
-    const inner = addrWord(w(0));
-    if (!inner || w(1) !== ZERO_WORD || w(2) !== '0'.repeat(62) + '60') return null;
-    const len = parseInt(w(3), 16);
-    if (!Number.isSafeInteger(len) || len < 4) return null;
-    const padded = Math.ceil((len * 2) / 64) * 64;
-    if (args.length !== 4 * 64 + padded) return null;
-    const shape = revokeShape(inner, '0x' + args.slice(4 * 64, 4 * 64 + len * 2), 1);
-    return shape && shape.kind !== 'approvalForAll' ? { ...shape, wrapper: target } : null;
-  }
-  return null;
-}
+/** The revoke a call's calldata has the shape of, or null (sanctions-core.js). */
+export const revokeShape = core.revokeShape;
 
 // calls the simulation confirmed as revokes (execute.js confirmRevoke): the signer lets that exact call through
 const confirmed = new Map(); // `${to}:${data}` -> confirmed at (ms)
@@ -262,104 +222,33 @@ const isConfirmed = (call, now = Date.now()) => { const t = confirmed.get(callKe
  * token id 0 (the simulation decides, see screenCallsDetail).
  */
 export function isRevoke(data, { to = null, erc20 = knownErc20 } = {}) {
-  const shape = revokeShape(to ?? '0x' + '0'.repeat(40), data);
-  if (!shape || shape.wrapper) return false;
-  if (shape.kind === 'approvalForAll') return true;
-  return shape.kind === 'approve0' && to != null && Boolean(erc20(to));
-}
-
-/** Listed addresses a hex blob names anywhere, at any byte offset (ABI words, packed paths, nested calldata). */
-function namedIn(hex, s) {
-  const d = lc(hex).replace(/^0x/, '');
-  const hits = new Set();
-  if (d.length < 40 || !/^[0-9a-f]*$/.test(d)) return hits;
-  for (let i = 0; i + 40 <= d.length; i += 2) {
-    const a = '0x' + d.substr(i, 40);
-    if (s.map.has(a)) hits.add(a);
-  }
-  return hits;
+  return core.isRevoke(data, { to, erc20 });
 }
 
 /**
  * Screens calls before they are signed or forwarded: the target of every call and every listed address the calldata
- * names. A listed address named only as the spender of a revoke-shaped call (revokeShape) is let through when the
+ * names, at any byte offset. A listed address named only as the spender of a revoke-shaped call is let through when the
  * call is a plain revoke (isRevoke) or the simulation confirmed it (confirmRevoke); otherwise it is a hit that the
  * executor may still clear from the simulated logs (`deferrable`, execute.js). `extra`: more addresses to screen
  * (the sender's counterparty, a typed-data payload); `erc20`: more known ERC-20 contracts.
  * @returns {{reason: string, sanctioned: object[], deferrable: boolean, deferred: object[]}|null}
  */
 export function screenCallsDetail(calls = [], { extra = [], erc20 = null } = {}, s = sanctions) {
-  if (!s.enabled) return null;
-  if (s.broken) return { reason: brokenReason(s), sanctioned: [], deferrable: false, deferred: [] };
-  const isErc20 = (a) => knownErc20(a) || Boolean(erc20 && erc20(a));
-  const hard = new Set(), deferred = [];
-  for (const c of calls || []) {
-    const to = lc(c?.to ?? '');
-    if (ADDR.test(to) && s.map.has(to)) hard.add(to);
-    const named = namedIn(c?.data ?? '', s);
-    if (!named.size) continue;
-    const shape = revokeShape(to, c?.data);
-    const onlyAsSpender = shape && [...named].every((a) => shape.spenders.includes(a));
-    if (onlyAsSpender && (isRevoke(c?.data, { to, erc20: isErc20 }) || isConfirmed(c))) continue;
-    if (onlyAsSpender) { deferred.push({ to, data: lc(c?.data), shape, hits: [...named] }); continue; }
-    for (const a of named) hard.add(a);
-  }
-  for (const x of extra) { const a = lc(String(x ?? '').trim()); if (ADDR.test(a) && s.map.has(a)) hard.add(a); }
-  const hits = new Set([...hard, ...deferred.flatMap((d) => d.hits)]);
-  if (!hits.size) return null;
-  return { reason: [...hits].map((a) => sanctionsReason(s.map.get(a))).join('; '), sanctioned: hitList(hits, s), deferrable: hard.size === 0, deferred };
+  return core.screenCallsDetail(calls, { extra, erc20: (a) => knownErc20(a) || Boolean(erc20 && erc20(a)), isConfirmed }, s);
 }
 /** The reason of screenCallsDetail alone (null when nothing is listed). */
 export const screenCalls = (calls = [], opts = {}, s = sanctions) => screenCallsDetail(calls, opts, s)?.reason ?? null;
 
-/**
- * Whether the simulation confirmed every deferred revoke of a screenCallsDetail result: `revoked` (the simulation's
- * allowances_revoked, [{token, spender, via?}]) must take each listed spender's allowance on the call's token to zero,
- * and the simulation must have run with traced logs and not reverted. True: the calls may proceed (confirmRevoke them).
- */
-export function revokesConfirmed(detail, sim) {
-  if (!detail || !detail.deferrable || !detail.deferred.length) return false;
-  if (!sim || sim.status !== 'success' || !sim.traced || !Array.isArray(sim.allowances_revoked)) return false;
-  const revoked = sim.allowances_revoked.map((r) => ({ token: lc(r.token), spender: lc(r.spender), via: r.via ?? null }));
-  return detail.deferred.every(({ shape, hits }) => hits.every((spender) => {
-    const tokens = shape.kind === 'lockdown' ? shape.pairs.filter((p) => p.spender === spender).map((p) => p.token) : [shape.token];
-    return tokens.length > 0 && tokens.every((token) => revoked.some((r) => r.spender === spender && r.token === token && (shape.permit2 ? r.via === 'permit2' : r.via == null)));
-  }));
-}
+/** Whether the simulation confirmed every deferred revoke of a screenCallsDetail result (sanctions-core.js). */
+export const revokesConfirmed = core.revokesConfirmed;
 
 /* ---------------- typed data and messages ---------------- */
-const MASK160 = (1n << 160n) - 1n;
-function payloadHits(v, s, hits, depth = 0) {
-  if (v == null || depth > 48) return;
-  if (typeof v === 'string') {
-    // a 0x address, or one without 0x, anywhere in the string, at any byte offset and either nibble alignment
-    for (const m of lc(v).matchAll(/[0-9a-f]{40,}/g)) { for (const a of namedIn(m[0], s)) hits.add(a); for (const a of namedIn(m[0].slice(1), s)) hits.add(a); }
-    if (/^\d{1,78}$/.test(v)) lowBits(BigInt(v), s, hits);
-    return;
-  }
-  if (typeof v === 'bigint') { lowBits(v, s, hits); return; }
-  if (typeof v === 'number') { if (Number.isSafeInteger(v) && v > 0) lowBits(BigInt(v), s, hits); return; }
-  if (typeof v === 'object') for (const x of Array.isArray(v) ? v : Object.values(v)) payloadHits(x, s, hits, depth + 1);
-}
-// a uint field whose low 160 bits are a listed address (an address passed as a number)
-function lowBits(n, s, hits) {
-  if (n <= 0n) return;
-  const a = '0x' + (n & MASK160).toString(16).padStart(40, '0');
-  if (s.map.has(a)) hits.add(a);
-}
 /**
  * Listed addresses anywhere in a typed-data payload or message: any string that is or holds one (with or without 0x,
  * at any offset), and any uint field whose low 160 bits are one (decimal strings, numbers, bigints).
  * @returns {{reason: string, sanctioned: object[]}|null}
  */
-export function screenPayloadDetail(payload, s = sanctions) {
-  if (!s.enabled) return null;
-  if (s.broken) return { reason: brokenReason(s), sanctioned: [] };
-  const hits = new Set();
-  try { payloadHits(payload, s, hits); } catch { payloadHits(String(payload), s, hits); }
-  if (!hits.size) return null;
-  return { reason: [...hits].map((a) => sanctionsReason(s.map.get(a))).join('; '), sanctioned: hitList(hits, s) };
-}
+export const screenPayloadDetail = (payload, s = sanctions) => core.screenPayloadDetail(payload, s);
 /** The reason of screenPayloadDetail alone (null when nothing is listed). */
 export const screenPayload = (payload, s = sanctions) => screenPayloadDetail(payload, s)?.reason ?? null;
 

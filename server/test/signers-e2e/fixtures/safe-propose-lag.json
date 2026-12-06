@@ -1,0 +1,1463 @@
+{
+ "version": 1,
+ "recorded_at": "2026-12-06T00:14:53.035Z",
+ "provider": "safe-propose",
+ "scenario": "safe-propose-lag",
+ "mode": "mock",
+ "chain": "base-sepolia",
+ "chain_id": 84532,
+ "leeway_version": "1.0.0",
+ "commit": "2f5137c52ce3c409444972b6c3f1fa28fa6a69ef",
+ "http": [
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xf2e1e564e8e8bd85360a46d0d5c8b986fdfe949cdbff99ef01c2f74571581642/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xf2e1e564e8e8bd85360a46d0d5c8b986fdfe949cdbff99ef01c2f74571581642/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 2
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xdff182010e02be1c69188c57c1862f4ec82f1266e0749441557ed8342a6f9dd1/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xdff182010e02be1c69188c57c1862f4ec82f1266e0749441557ed8342a6f9dd1/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0x0c06be14c4e8b2d36f96a5b26965da304cc4477a401a3c6ae6fc633e46b61e84/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0x0c06be14c4e8b2d36f96a5b26965da304cc4477a401a3c6ae6fc633e46b61e84/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xa019f9a4543fd5f20157b23469a09fedc7cdacddd1503f78a1933d1c6dc47fba/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xa019f9a4543fd5f20157b23469a09fedc7cdacddd1503f78a1933d1c6dc47fba/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/safes/0x5AfE00000000000000000000000000000000cAfE/multisig-transactions/?executed=false&nonce__gte=7",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/safes/0x5AfE00000000000000000000000000000000cAfE/multisig-transactions/?executed=false&nonce__gte=7",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 200,
+   "response": {
+    "count": 0,
+    "results": []
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:59364/api/v2/safes/0x5AfE00000000000000000000000000000000cAfE/multisig-transactions/",
+    "header_names": [
+     "accept",
+     "authorization",
+     "content-type"
+    ],
+    "body": {
+     "to": "0x2222222222222222222222222222222222222222",
+     "value": "1000000000000000",
+     "data": "0x",
+     "operation": 0,
+     "safeTxGas": "0",
+     "baseGas": "0",
+     "gasPrice": "0",
+     "gasToken": "0x0000000000000000000000000000000000000000",
+     "refundReceiver": "0x0000000000000000000000000000000000000000",
+     "nonce": 11,
+     "contractTransactionHash": "0xf3a14e51aa846b92f66f69779b4d1380f56b22de625a62894e9939d083d1b565",
+     "sender": "0xd8291E50E2e68fb2c70d77cCDc707D291a89f209",
+     "signature": "0x174381868bf5b1471479e26c789b7a6be48466eec5a79c88f3bbaf2d265d27685a64bdeab7c75f273eec61d7a15b07b1d3787c78e2714f23074624bd304122c41c",
+     "origin": "{\"name\":\"Leeway\",\"url\":\"https://leeway.icu\",\"note\":\"within the agent limits\"}"
+    },
+    "shape": {
+     "method": "POST",
+     "path": "/api/v2/safes/0x5AfE00000000000000000000000000000000cAfE/multisig-transactions/",
+     "keys": [
+      "baseGas",
+      "contractTransactionHash",
+      "data",
+      "gasPrice",
+      "gasToken",
+      "nonce",
+      "operation",
+      "origin",
+      "refundReceiver",
+      "safeTxGas",
+      "sender",
+      "signature",
+      "to",
+      "value"
+     ],
+     "fields": {
+      "to": "0x2222222222222222222222222222222222222222",
+      "value": "1000000000000000",
+      "data": "0x",
+      "operation": 0,
+      "safeTxGas": "0",
+      "baseGas": "0",
+      "gasPrice": "0",
+      "gasToken": "0x0000000000000000000000000000000000000000",
+      "refundReceiver": "0x0000000000000000000000000000000000000000"
+     }
+    }
+   },
+   "status": 201,
+   "response": null,
+   "ms": 4
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xf2e1e564e8e8bd85360a46d0d5c8b986fdfe949cdbff99ef01c2f74571581642/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xf2e1e564e8e8bd85360a46d0d5c8b986fdfe949cdbff99ef01c2f74571581642/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xdff182010e02be1c69188c57c1862f4ec82f1266e0749441557ed8342a6f9dd1/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xdff182010e02be1c69188c57c1862f4ec82f1266e0749441557ed8342a6f9dd1/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0x0c06be14c4e8b2d36f96a5b26965da304cc4477a401a3c6ae6fc633e46b61e84/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0x0c06be14c4e8b2d36f96a5b26965da304cc4477a401a3c6ae6fc633e46b61e84/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xa019f9a4543fd5f20157b23469a09fedc7cdacddd1503f78a1933d1c6dc47fba/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xa019f9a4543fd5f20157b23469a09fedc7cdacddd1503f78a1933d1c6dc47fba/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xf3a14e51aa846b92f66f69779b4d1380f56b22de625a62894e9939d083d1b565/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xf3a14e51aa846b92f66f69779b4d1380f56b22de625a62894e9939d083d1b565/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 200,
+   "response": {
+    "safe": "0x5AfE00000000000000000000000000000000cAfE",
+    "to": "0x2222222222222222222222222222222222222222",
+    "value": "1000000000000000",
+    "data": "0x",
+    "operation": 0,
+    "nonce": "11",
+    "safeTxHash": "0xf3a14e51aa846b92f66f69779b4d1380f56b22de625a62894e9939d083d1b565",
+    "origin": "{\"name\":\"Leeway\",\"url\":\"https://leeway.icu\",\"note\":\"within the agent limits\"}",
+    "isExecuted": false,
+    "isSuccessful": null,
+    "transactionHash": null,
+    "proposer": "0xd8291E50E2e68fb2c70d77cCDc707D291a89f209",
+    "confirmations": []
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xf2e1e564e8e8bd85360a46d0d5c8b986fdfe949cdbff99ef01c2f74571581642/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xf2e1e564e8e8bd85360a46d0d5c8b986fdfe949cdbff99ef01c2f74571581642/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xdff182010e02be1c69188c57c1862f4ec82f1266e0749441557ed8342a6f9dd1/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xdff182010e02be1c69188c57c1862f4ec82f1266e0749441557ed8342a6f9dd1/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0x0c06be14c4e8b2d36f96a5b26965da304cc4477a401a3c6ae6fc633e46b61e84/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0x0c06be14c4e8b2d36f96a5b26965da304cc4477a401a3c6ae6fc633e46b61e84/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xa019f9a4543fd5f20157b23469a09fedc7cdacddd1503f78a1933d1c6dc47fba/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xa019f9a4543fd5f20157b23469a09fedc7cdacddd1503f78a1933d1c6dc47fba/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/safes/0x5AfE00000000000000000000000000000000cAfE/multisig-transactions/?executed=false&nonce__gte=12",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/safes/0x5AfE00000000000000000000000000000000cAfE/multisig-transactions/?executed=false&nonce__gte=12",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 200,
+   "response": {
+    "count": 0,
+    "results": []
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:59364/api/v2/safes/0x5AfE00000000000000000000000000000000cAfE/multisig-transactions/",
+    "header_names": [
+     "accept",
+     "authorization",
+     "content-type"
+    ],
+    "body": {
+     "to": "0x2222222222222222222222222222222222222222",
+     "value": "2000000000000000",
+     "data": "0x",
+     "operation": 0,
+     "safeTxGas": "0",
+     "baseGas": "0",
+     "gasPrice": "0",
+     "gasToken": "0x0000000000000000000000000000000000000000",
+     "refundReceiver": "0x0000000000000000000000000000000000000000",
+     "nonce": 12,
+     "contractTransactionHash": "0x548b26d59da019cdc5d171d29261ca80924bfb8bdb0f89c079f662dd1b9f527d",
+     "sender": "0xd8291E50E2e68fb2c70d77cCDc707D291a89f209",
+     "signature": "0x082fc8a8427fec4c3159243b961ced949704ea84f19d6e68a6a9dbb8f9b44e612f9dc11f4e8cd0e1a018bf536c7926022d698378ec9bfd4910891e9577703c6c1c",
+     "origin": "{\"name\":\"Leeway\",\"url\":\"https://leeway.icu\",\"note\":\"within the agent limits\"}"
+    },
+    "shape": {
+     "method": "POST",
+     "path": "/api/v2/safes/0x5AfE00000000000000000000000000000000cAfE/multisig-transactions/",
+     "keys": [
+      "baseGas",
+      "contractTransactionHash",
+      "data",
+      "gasPrice",
+      "gasToken",
+      "nonce",
+      "operation",
+      "origin",
+      "refundReceiver",
+      "safeTxGas",
+      "sender",
+      "signature",
+      "to",
+      "value"
+     ],
+     "fields": {
+      "to": "0x2222222222222222222222222222222222222222",
+      "value": "2000000000000000",
+      "data": "0x",
+      "operation": 0,
+      "safeTxGas": "0",
+      "baseGas": "0",
+      "gasPrice": "0",
+      "gasToken": "0x0000000000000000000000000000000000000000",
+      "refundReceiver": "0x0000000000000000000000000000000000000000"
+     }
+    }
+   },
+   "status": 201,
+   "response": null,
+   "ms": 4
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xf2e1e564e8e8bd85360a46d0d5c8b986fdfe949cdbff99ef01c2f74571581642/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xf2e1e564e8e8bd85360a46d0d5c8b986fdfe949cdbff99ef01c2f74571581642/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xdff182010e02be1c69188c57c1862f4ec82f1266e0749441557ed8342a6f9dd1/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xdff182010e02be1c69188c57c1862f4ec82f1266e0749441557ed8342a6f9dd1/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0x0c06be14c4e8b2d36f96a5b26965da304cc4477a401a3c6ae6fc633e46b61e84/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0x0c06be14c4e8b2d36f96a5b26965da304cc4477a401a3c6ae6fc633e46b61e84/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xa019f9a4543fd5f20157b23469a09fedc7cdacddd1503f78a1933d1c6dc47fba/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xa019f9a4543fd5f20157b23469a09fedc7cdacddd1503f78a1933d1c6dc47fba/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0x548b26d59da019cdc5d171d29261ca80924bfb8bdb0f89c079f662dd1b9f527d/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0x548b26d59da019cdc5d171d29261ca80924bfb8bdb0f89c079f662dd1b9f527d/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 200,
+   "response": {
+    "safe": "0x5AfE00000000000000000000000000000000cAfE",
+    "to": "0x2222222222222222222222222222222222222222",
+    "value": "2000000000000000",
+    "data": "0x",
+    "operation": 0,
+    "nonce": "12",
+    "safeTxHash": "0x548b26d59da019cdc5d171d29261ca80924bfb8bdb0f89c079f662dd1b9f527d",
+    "origin": "{\"name\":\"Leeway\",\"url\":\"https://leeway.icu\",\"note\":\"within the agent limits\"}",
+    "isExecuted": false,
+    "isSuccessful": null,
+    "transactionHash": null,
+    "proposer": "0xd8291E50E2e68fb2c70d77cCDc707D291a89f209",
+    "confirmations": []
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/safes/0x5AfE00000000000000000000000000000000cAfE/multisig-transactions/?executed=true&nonce=12",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/safes/0x5AfE00000000000000000000000000000000cAfE/multisig-transactions/?executed=true&nonce=12",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 200,
+   "response": {
+    "count": 0,
+    "results": []
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xf2e1e564e8e8bd85360a46d0d5c8b986fdfe949cdbff99ef01c2f74571581642/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xf2e1e564e8e8bd85360a46d0d5c8b986fdfe949cdbff99ef01c2f74571581642/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xdff182010e02be1c69188c57c1862f4ec82f1266e0749441557ed8342a6f9dd1/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xdff182010e02be1c69188c57c1862f4ec82f1266e0749441557ed8342a6f9dd1/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0x0c06be14c4e8b2d36f96a5b26965da304cc4477a401a3c6ae6fc633e46b61e84/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0x0c06be14c4e8b2d36f96a5b26965da304cc4477a401a3c6ae6fc633e46b61e84/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xa019f9a4543fd5f20157b23469a09fedc7cdacddd1503f78a1933d1c6dc47fba/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xa019f9a4543fd5f20157b23469a09fedc7cdacddd1503f78a1933d1c6dc47fba/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0x548b26d59da019cdc5d171d29261ca80924bfb8bdb0f89c079f662dd1b9f527d/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0x548b26d59da019cdc5d171d29261ca80924bfb8bdb0f89c079f662dd1b9f527d/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 200,
+   "response": {
+    "safe": "0x5AfE00000000000000000000000000000000cAfE",
+    "to": "0x2222222222222222222222222222222222222222",
+    "value": "2000000000000000",
+    "data": "0x",
+    "operation": 0,
+    "nonce": "12",
+    "safeTxHash": "0x548b26d59da019cdc5d171d29261ca80924bfb8bdb0f89c079f662dd1b9f527d",
+    "origin": "{\"name\":\"Leeway\",\"url\":\"https://leeway.icu\",\"note\":\"within the agent limits\"}",
+    "isExecuted": false,
+    "isSuccessful": null,
+    "transactionHash": null,
+    "proposer": "0xd8291E50E2e68fb2c70d77cCDc707D291a89f209",
+    "confirmations": []
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/safes/0x5AfE00000000000000000000000000000000cAfE/multisig-transactions/?executed=true&nonce=12",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/safes/0x5AfE00000000000000000000000000000000cAfE/multisig-transactions/?executed=true&nonce=12",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 200,
+   "response": {
+    "count": 0,
+    "results": []
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xf2e1e564e8e8bd85360a46d0d5c8b986fdfe949cdbff99ef01c2f74571581642/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xf2e1e564e8e8bd85360a46d0d5c8b986fdfe949cdbff99ef01c2f74571581642/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 1
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xdff182010e02be1c69188c57c1862f4ec82f1266e0749441557ed8342a6f9dd1/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xdff182010e02be1c69188c57c1862f4ec82f1266e0749441557ed8342a6f9dd1/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0x0c06be14c4e8b2d36f96a5b26965da304cc4477a401a3c6ae6fc633e46b61e84/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0x0c06be14c4e8b2d36f96a5b26965da304cc4477a401a3c6ae6fc633e46b61e84/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 0
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:59364/api/v2/multisig-transactions/0xa019f9a4543fd5f20157b23469a09fedc7cdacddd1503f78a1933d1c6dc47fba/",
+    "header_names": [
+     "accept",
+     "authorization"
+    ],
+    "body": null,
+    "shape": {
+     "method": "GET",
+     "path": "/api/v2/multisig-transactions/0xa019f9a4543fd5f20157b23469a09fedc7cdacddd1503f78a1933d1c6dc47fba/",
+     "keys": [],
+     "fields": {}
+    }
+   },
+   "status": 404,
+   "response": {
+    "detail": "Not found."
+   },
+   "ms": 1
+  }
+ ],
+ "rpc": [
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x5AfE00000000000000000000000000000000cAfE",
+     "data": "0xaffed0e0"
+    },
+    "latest"
+   ],
+   "result": "0x0000000000000000000000000000000000000000000000000000000000000007"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x5AfE00000000000000000000000000000000cAfE",
+     "data": "0xcc2f845200000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000032"
+    },
+    "latest"
+   ],
+   "result": "0x000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getStorageAt",
+   "params": [
+    "0x5AfE00000000000000000000000000000000cAfE",
+    "0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8",
+    "latest"
+   ],
+   "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getStorageAt",
+   "params": [
+    "0x5AfE00000000000000000000000000000000cAfE",
+    "0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947",
+    "latest"
+   ],
+   "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getStorageAt",
+   "params": [
+    "0x5AfE00000000000000000000000000000000cAfE",
+    "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5",
+    "latest"
+   ],
+   "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_simulateV1",
+   "params": [
+    {
+     "blockStateCalls": [
+      {
+       "stateOverrides": {
+        "0x1ee700000000000000000000000000000000ba1a": {
+         "code": "0x6000353160005260206000f3"
+        }
+       },
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x0000000000000000000000005afe00000000000000000000000000000000cafe",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0x70a082310000000000000000000000005afe00000000000000000000000000000000cafe",
+         "gas": "0x13880"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0x5afe00000000000000000000000000000000cafe",
+         "to": "0x2222222222222222222222222222222222222222",
+         "data": "0x",
+         "value": "0x38d7ea4c68000"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x0000000000000000000000005afe00000000000000000000000000000000cafe",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0x70a082310000000000000000000000005afe00000000000000000000000000000000cafe",
+         "gas": "0x13880"
+        }
+       ]
+      }
+     ],
+     "traceTransfers": true,
+     "validation": false
+    },
+    "latest"
+   ],
+   "result": [
+    {
+     "number": "0x10",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      }
+     ]
+    },
+    {
+     "number": "0x11",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xc350",
+       "returnData": "0x0000000000000000000000000000000000000000000000000000000000000001",
+       "logs": [
+        {
+         "address": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+         "topics": [
+          "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+          "0x0000000000000000000000005afe00000000000000000000000000000000cafe",
+          "0x0000000000000000000000002222222222222222222222222222222222222222"
+         ],
+         "data": "0x00000000000000000000000000000000000000000000000000038d7ea4c68000"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "number": "0x12",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04671606b9b398000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getCode",
+   "params": [
+    "0x2222222222222222222222222222222222222222",
+    "latest"
+   ],
+   "result": "0x"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_gasPrice",
+   "params": [],
+   "result": "0x1"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x5AfE00000000000000000000000000000000cAfE",
+     "data": "0xffa1ad74"
+    },
+    "latest"
+   ],
+   "result": "0x00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000005312e342e31000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x5AfE00000000000000000000000000000000cAfE",
+     "data": "0xaffed0e0"
+    },
+    "latest"
+   ],
+   "result": "0x0000000000000000000000000000000000000000000000000000000000000007"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_blockNumber",
+   "params": [],
+   "result": "0x40"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x5AfE00000000000000000000000000000000cAfE",
+     "data": "0xaffed0e0"
+    },
+    "latest"
+   ],
+   "result": "0x000000000000000000000000000000000000000000000000000000000000000c"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_blockNumber",
+   "params": [],
+   "result": "0x42"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getLogs",
+   "params": [
+    {
+     "address": "0x5AfE00000000000000000000000000000000cAfE",
+     "topics": [
+      [
+       "0x442e715f626346e8c54381002da614f62bee8d27386535b2521ec8540898556e",
+       "0x23428b18acfb3ea64b08dc0c1d296ea9c09702c09083ca5272e64d115b687d23"
+      ]
+     ],
+     "fromBlock": "0x40",
+     "toBlock": "0x42"
+    }
+   ],
+   "result": [
+    {
+     "address": "0x5afe00000000000000000000000000000000cafe",
+     "topics": [
+      "0x442e715f626346e8c54381002da614f62bee8d27386535b2521ec8540898556e"
+     ],
+     "data": "0xf3a14e51aa846b92f66f69779b4d1380f56b22de625a62894e9939d083d1b5650000000000000000000000000000000000000000000000000000000000000000",
+     "blockNumber": "0x41",
+     "transactionHash": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+    }
+   ]
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getTransactionReceipt",
+   "params": [
+    "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+   ],
+   "result": {
+    "status": "0x1",
+    "blockNumber": "0x41",
+    "gasUsed": "0x9000",
+    "logs": [
+     {
+      "address": "0x5afe00000000000000000000000000000000cafe",
+      "topics": [
+       "0x442e715f626346e8c54381002da614f62bee8d27386535b2521ec8540898556e"
+      ],
+      "data": "0xf3a14e51aa846b92f66f69779b4d1380f56b22de625a62894e9939d083d1b5650000000000000000000000000000000000000000000000000000000000000000"
+     }
+    ]
+   }
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getBlockByNumber",
+   "params": [
+    "0x41",
+    false
+   ],
+   "result": {
+    "number": "0x41",
+    "timestamp": "0x6b14a8fd",
+    "baseFeePerGas": "0x3b9aca00"
+   }
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x5AfE00000000000000000000000000000000cAfE",
+     "data": "0xaffed0e0"
+    },
+    "latest"
+   ],
+   "result": "0x000000000000000000000000000000000000000000000000000000000000000c"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x5AfE00000000000000000000000000000000cAfE",
+     "data": "0xcc2f845200000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000032"
+    },
+    "latest"
+   ],
+   "result": "0x000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getStorageAt",
+   "params": [
+    "0x5AfE00000000000000000000000000000000cAfE",
+    "0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8",
+    "latest"
+   ],
+   "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getStorageAt",
+   "params": [
+    "0x5AfE00000000000000000000000000000000cAfE",
+    "0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947",
+    "latest"
+   ],
+   "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getStorageAt",
+   "params": [
+    "0x5AfE00000000000000000000000000000000cAfE",
+    "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5",
+    "latest"
+   ],
+   "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_simulateV1",
+   "params": [
+    {
+     "blockStateCalls": [
+      {
+       "stateOverrides": {
+        "0x1ee700000000000000000000000000000000ba1a": {
+         "code": "0x6000353160005260206000f3"
+        }
+       },
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x0000000000000000000000005afe00000000000000000000000000000000cafe",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0x70a082310000000000000000000000005afe00000000000000000000000000000000cafe",
+         "gas": "0x13880"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0x5afe00000000000000000000000000000000cafe",
+         "to": "0x2222222222222222222222222222222222222222",
+         "data": "0x",
+         "value": "0x71afd498d0000"
+        }
+       ]
+      },
+      {
+       "calls": [
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x1ee700000000000000000000000000000000ba1a",
+         "data": "0x0000000000000000000000005afe00000000000000000000000000000000cafe",
+         "gas": "0x13880"
+        },
+        {
+         "from": "0x1ee700000000000000000000000000000000ca11",
+         "to": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+         "data": "0x70a082310000000000000000000000005afe00000000000000000000000000000000cafe",
+         "gas": "0x13880"
+        }
+       ]
+      }
+     ],
+     "traceTransfers": true,
+     "validation": false
+    },
+    "latest"
+   ],
+   "result": [
+    {
+     "number": "0x10",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      }
+     ]
+    },
+    {
+     "number": "0x11",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xc350",
+       "returnData": "0x0000000000000000000000000000000000000000000000000000000000000001",
+       "logs": [
+        {
+         "address": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+         "topics": [
+          "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+          "0x0000000000000000000000005afe00000000000000000000000000000000cafe",
+          "0x0000000000000000000000002222222222222222222222222222222222222222"
+         ],
+         "data": "0x00000000000000000000000000000000000000000000000000071afd498d0000"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "number": "0x12",
+     "calls": [
+      {
+       "status": "0x1",
+       "gasUsed": "0xa28",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd0466dd2ecf6730000",
+       "logs": []
+      },
+      {
+       "status": "0x1",
+       "gasUsed": "0x2710",
+       "returnData": "0x000000000000000000000000000000000000000c9f2c9cd04674edea40000000",
+       "logs": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getCode",
+   "params": [
+    "0x2222222222222222222222222222222222222222",
+    "latest"
+   ],
+   "result": "0x"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_gasPrice",
+   "params": [],
+   "result": "0x1"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x5AfE00000000000000000000000000000000cAfE",
+     "data": "0xffa1ad74"
+    },
+    "latest"
+   ],
+   "result": "0x00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000005312e342e31000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x5AfE00000000000000000000000000000000cAfE",
+     "data": "0xaffed0e0"
+    },
+    "latest"
+   ],
+   "result": "0x000000000000000000000000000000000000000000000000000000000000000c"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_blockNumber",
+   "params": [],
+   "result": "0x42"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x5AfE00000000000000000000000000000000cAfE",
+     "data": "0xaffed0e0"
+    },
+    "latest"
+   ],
+   "result": "0x000000000000000000000000000000000000000000000000000000000000000d"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_blockNumber",
+   "params": [],
+   "result": "0x42"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getLogs",
+   "params": [
+    {
+     "address": "0x5AfE00000000000000000000000000000000cAfE",
+     "topics": [
+      [
+       "0x442e715f626346e8c54381002da614f62bee8d27386535b2521ec8540898556e",
+       "0x23428b18acfb3ea64b08dc0c1d296ea9c09702c09083ca5272e64d115b687d23"
+      ]
+     ],
+     "fromBlock": "0x42",
+     "toBlock": "0x42"
+    }
+   ],
+   "error": {
+    "message": "query returned more than 10000 results",
+    "code": -32005
+   }
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x5AfE00000000000000000000000000000000cAfE",
+     "data": "0xaffed0e0"
+    },
+    "latest"
+   ],
+   "result": "0x000000000000000000000000000000000000000000000000000000000000000d"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_blockNumber",
+   "params": [],
+   "result": "0x42"
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_getLogs",
+   "params": [
+    {
+     "address": "0x5AfE00000000000000000000000000000000cAfE",
+     "topics": [
+      [
+       "0x442e715f626346e8c54381002da614f62bee8d27386535b2521ec8540898556e",
+       "0x23428b18acfb3ea64b08dc0c1d296ea9c09702c09083ca5272e64d115b687d23"
+      ]
+     ],
+     "fromBlock": "0x42",
+     "toBlock": "0x42"
+    }
+   ],
+   "result": []
+  },
+  {
+   "chain": "base-sepolia",
+   "method": "eth_call",
+   "params": [
+    {
+     "to": "0x5AfE00000000000000000000000000000000cAfE",
+     "data": "0xaffed0e0"
+    },
+    "latest"
+   ],
+   "result": "0x000000000000000000000000000000000000000000000000000000000000000d"
+  }
+ ],
+ "ids": {
+  "safe": "0x5afe00000000000000000000000000000000cafe",
+  "module": null,
+  "proposer": "0xd8291E50E2e68fb2c70d77cCDc707D291a89f209"
+ }
+}

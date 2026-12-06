@@ -391,6 +391,13 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       else {
         try { ok('signer', `${signer.name} · account ${await within(signer.getAddress(chain), 8000)} · ${ids}`); }
         catch (e) { warn('signer', `${signer.name} · ${ids} · account unresolved (${e.message})`, 'check the provider credentials and that its API is reachable'); }
+        // the signer check: credentials shape and connectivity, provider-side controls (owner, policies, delegate,
+        // allowance, API key) read without signing anything (signers/*.probe); never with --health
+        if (typeof signer.probe === 'function') {
+          let checks = [];
+          try { checks = await within(signer.probe(chain), 20000); } catch (e) { warn('signer check', `${signer.name}: could not run (${e.message})`, 'check the provider API and the RPC for the signer chain'); }
+          for (const c of checks) (c.status === 'bad' ? bad : c.status === 'warn' ? warn : ok)('signer check', c.text, c.fix);
+        }
       }
       if (signer.chains && !signer.chains.every((c) => execution.chains.includes(c))) warn('signer chain', `${signer.chains.join(', ')} is not in LEEWAY_EXECUTION_CHAINS (${execution.chains.join(', ') || 'none'})`, `add ${signer.chains.join(',')} to LEEWAY_EXECUTION_CHAINS, or nothing can be signed`);
       if (signer.capabilities.proposes) ok('safe proposals', `${signer.open().length} open (proposed, not spent until executed)`);

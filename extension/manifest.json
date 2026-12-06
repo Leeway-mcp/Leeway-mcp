@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Leeway Guard",
   "short_name": "Leeway Guard",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "See what you sign. Simulates transactions and decodes permit signatures before your wallet opens. Local, open source, no account.",
   "homepage_url": "https://github.com/Leeway-mcp/Leeway-mcp/tree/main/extension",
   "icons": {
@@ -36,7 +36,8 @@
     "https://*.publicnode.com/*",
     "https://api.gopluslabs.io/*",
     "https://coins.llama.fi/*",
-    "https://api.coingecko.com/*"
+    "https://api.coingecko.com/*",
+    "https://leeway.icu/*"
   ],
   "content_scripts": [
     {

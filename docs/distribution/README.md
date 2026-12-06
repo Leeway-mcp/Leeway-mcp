@@ -14,6 +14,7 @@ Order matters: the registry first (others read from it), then Glama, then the aw
 | 5 | Smithery | No submission path since 2026-10-31 (curated directory, part of Arcade) | Optional email ([LISTINGS §5](LISTINGS.md#5-smithery-smitheryai)) |
 | 6 | awesome-mcp-servers | Needs the Glama backlink first | Fork, add the line, open the PR ([LISTINGS §6](LISTINGS.md#6-awesome-mcp-servers-punkpeyeawesome-mcp-servers-pull-request)) |
 | 7 | Claude Code plugin | Built and validated, installable from our own marketplace after step 0 | Nothing to submit. Anthropic's directory: do not submit for now ([LISTINGS §7](LISTINGS.md#7-claude-code-plugin)) |
+| 8 | Leeway Guard 0.4.0 (Chrome, Firefox, Edge) | Packages built in `extension/dist/`, not uploaded; the stores serve 0.1.3 with 0.3.2 in review | Upload after 0.3.2 is approved, with the new host permission's justification ([GUARD-STORES.md](GUARD-STORES.md)) |
 
 ## 1. Official MCP Registry
 

@@ -1,0 +1,76 @@
+{
+ "version": 1,
+ "recorded_at": "2026-12-06T00:14:52.155Z",
+ "provider": "turnkey",
+ "scenario": "turnkey-typed-data",
+ "mode": "mock",
+ "chain": "base-sepolia",
+ "chain_id": 84532,
+ "leeway_version": "1.0.0",
+ "commit": "2f5137c52ce3c409444972b6c3f1fa28fa6a69ef",
+ "http": [
+  {
+   "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:59336/public/v1/submit/sign_raw_payload",
+    "header_names": [
+     "accept",
+     "content-type",
+     "x-stamp"
+    ],
+    "body": {
+     "type": "ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2",
+     "timestampMs": "1796516092155",
+     "organizationId": "4a1f3c2e-0000-4000-8000-00000000abcd",
+     "parameters": {
+      "signWith": "0xCD5b28316564bCA22bd569BC7dD361d21FDe4221",
+      "payload": "{\"domain\":{\"name\":\"USDC\",\"version\":\"2\",\"chainId\":84532,\"verifyingContract\":\"0x036cbd53842c5426634e7929541ec2318f3dcf7e\"},\"message\":{\"from\":\"0xcd5b28316564bca22bd569bc7dd361d21fde4221\",\"to\":\"0x2222222222222222222222222222222222222222\",\"value\":\"1\",\"validAfter\":\"0\",\"validBefore\":\"1\",\"nonce\":\"0x2222222222222222222222222222222222222222222222222222222222222222\"},\"primaryType\":\"TransferWithAuthorization\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"TransferWithAuthorization\":[{\"name\":\"from\",\"type\":\"address\"},{\"name\":\"to\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"validAfter\",\"type\":\"uint256\"},{\"name\":\"validBefore\",\"type\":\"uint256\"},{\"name\":\"nonce\",\"type\":\"bytes32\"}]}}",
+      "encoding": "PAYLOAD_ENCODING_EIP712",
+      "hashFunction": "HASH_FUNCTION_NO_OP"
+     }
+    },
+    "shape": {
+     "method": "POST",
+     "path": "/public/v1/submit/sign_raw_payload",
+     "keys": [
+      "organizationId",
+      "parameters",
+      "parameters.encoding",
+      "parameters.hashFunction",
+      "parameters.payload",
+      "parameters.signWith",
+      "timestampMs",
+      "type"
+     ],
+     "fields": {
+      "type": "ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2",
+      "parameters.encoding": "PAYLOAD_ENCODING_EIP712",
+      "parameters.hashFunction": "HASH_FUNCTION_NO_OP"
+     }
+    }
+   },
+   "status": 200,
+   "response": {
+    "activity": {
+     "id": "act-1",
+     "organizationId": "4a1f3c2e-0000-4000-8000-00000000abcd",
+     "status": "ACTIVITY_STATUS_COMPLETED",
+     "type": "ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2",
+     "result": {
+      "signRawPayloadResult": {
+       "r": "d13e30db08ac5d118a72ccd6193e433daeedab48d275003d82a94f0cdf5aabd8",
+       "s": "112e5a1029ce84e07ac5d9574d62f474cb04394ad52957e0329c8419945f54ab",
+       "v": "00"
+      }
+     }
+    }
+   },
+   "ms": 6
+  }
+ ],
+ "rpc": [],
+ "ids": {
+  "organization_id": "4a1f3c2e-0000-4000-8000-00000000abcd",
+  "sign_with": "0xCD5b28316564bCA22bd569BC7dD361d21FDe4221"
+ }
+}
