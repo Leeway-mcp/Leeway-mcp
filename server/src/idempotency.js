@@ -209,7 +209,8 @@ const stable = (v) => { try { return JSON.stringify(v, (_k, x) => (typeof x === 
 
 /**
  * The compact outcome kept in a record: what a client needs to know what happened (status, hashes, approval id, a
- * short reason, the receipt's transaction) and a digest of the full result; never paid content, bodies or simulations.
+ * short reason, the receipt's transaction: x402 `transaction`, MPP `reference` with the challenge and settlement) and
+ * a digest of the full result; never paid content, bodies or simulations.
  * JSON-RPC answers (the firewall) keep `result` WHOLE (a hash, a signed transaction, a call bundle id or object) up to
  * RESULT_MAX_CHARS, never cut: a replay returns exactly what the first answer said. A larger result is kept only as its
  * digest (`result_omitted`), and the firewall answers its replay with -32050 "outcome retained only as a hash", never
@@ -218,10 +219,10 @@ const stable = (v) => { try { return JSON.stringify(v, (_k, x) => (typeof x === 
 export function compactOutcome(result) {
   if (result == null || typeof result !== 'object' || Array.isArray(result)) return { value: typeof result === 'string' ? cut(result, 200) : result ?? null, result_sha256: sha(stable(result)) };
   const o = { result_sha256: sha(stable(result)) };
-  for (const k of ['status', 'tx_hash', 'hash', 'user_op_hash', 'onchain_status', 'approval_id', 'approved_by', 'approval_used', 'broadcast', 'http_status', 'protocol', 'scheme', 'network', 'amount_usd', 'charged_usd', 'value_usd', 'expires_at', 'step', 'jsonrpc', 'id']) if (result[k] !== undefined && (typeof result[k] !== 'object' || result[k] === null)) o[k] = typeof result[k] === 'string' ? cut(result[k], 200) : result[k];
+  for (const k of ['status', 'tx_hash', 'hash', 'user_op_hash', 'onchain_status', 'approval_id', 'approved_by', 'approval_used', 'broadcast', 'http_status', 'protocol', 'scheme', 'network', 'amount_usd', 'charged_usd', 'value_usd', 'expires_at', 'step', 'jsonrpc', 'id', 'method', 'intent', 'challenge_id', 'settlement', 'pay_to', 'valid_until']) if (result[k] !== undefined && (typeof result[k] !== 'object' || result[k] === null)) o[k] = typeof result[k] === 'string' ? cut(result[k], 200) : result[k];
   for (const k of ['reason', 'note', 'next']) if (typeof result[k] === 'string') o[k] = cut(result[k], 500);
   if (Array.isArray(result.reasons)) o.reasons = result.reasons.slice(0, 5).map((r) => cut(r, 200));
-  if (result.receipt && typeof result.receipt === 'object') o.receipt = { ...(result.receipt.success !== undefined && { success: result.receipt.success }), ...(result.receipt.transaction && { transaction: cut(result.receipt.transaction, 200) }), ...(result.receipt.network && { network: cut(result.receipt.network, 80) }) };
+  if (result.receipt && typeof result.receipt === 'object') o.receipt = { ...(result.receipt.success !== undefined && { success: result.receipt.success }), ...(result.receipt.transaction && { transaction: cut(result.receipt.transaction, 200) }), ...(result.receipt.network && { network: cut(result.receipt.network, 80) }), ...(typeof result.receipt.reference === 'string' && { reference: cut(result.receipt.reference, 200) }), ...(typeof result.receipt.status === 'string' && { status: cut(result.receipt.status, 32) }), ...(typeof result.receipt.challenge_id === 'string' && { challenge_id: cut(result.receipt.challenge_id, 80) }) };
   if (result.result !== undefined) {
     const text = typeof result.result === 'string' ? result.result : stable(result.result);
     if (text.length <= RESULT_MAX_CHARS && text !== 'unserializable') o.result = typeof result.result === 'string' ? result.result : JSON.parse(text);
@@ -251,7 +252,7 @@ export function toolOutcome(result) {
 }
 /** A firewall answer whose result was kept (or retained only as a hash): it may name a transaction the client holds. */
 const keepsAnswer = (c) => Boolean(c && c.jsonrpc !== undefined && !c.error && (Object.hasOwn(c, 'result') || c.result_omitted));
-const txOf = (c) => c?.tx_hash ?? c?.hash ?? c?.user_op_hash ?? c?.receipt?.transaction ?? (typeof c?.result === 'string' && /^0x[0-9a-fA-F]{64}$/.test(c.result) ? c.result : null);
+const txOf = (c) => c?.tx_hash ?? c?.hash ?? c?.user_op_hash ?? c?.receipt?.transaction ?? (typeof c?.receipt?.reference === 'string' && /^0x[0-9a-fA-F]{64}$/.test(c.receipt.reference) ? c.receipt.reference : null) ?? (typeof c?.result === 'string' && /^0x[0-9a-fA-F]{64}$/.test(c.result) ? c.result : null);
 
 const fullReason = (full) => `the idempotency store is full (${full}): refused, nothing was run. No record is evicted for room (an evicted key could run again); finished records expire by themselves (24 hours, 7 days with a transaction or an unknown outcome), running ones mean calls whose outcome is unknown.`;
 const refusedEvent = (why, reason, key, agentId) => recordEvent('idempotency_refused', { reason: String(reason).slice(0, 160), by: why, target: key.slice(0, 64), ...(agentId && { agentId }) });

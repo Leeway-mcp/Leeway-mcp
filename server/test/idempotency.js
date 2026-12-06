@@ -151,6 +151,10 @@ const A1 = 'ABCDEF0123456789';
   check('the running version is kept as .bak next to the finished record; no tmp file remains', fs.existsSync(`${f2}.bak`) && JSON.parse(fs.readFileSync(`${f2}.bak`, 'utf8')).state === 'running' && !fs.readdirSync(path.dirname(f2)).some((n) => n.endsWith('.tmp')));
   const rec2 = I.idempotencyRecord(scope, 'rt-2');
   check('records hold a compact outcome (status, hash, receipt tx, digest), never bodies or simulations', rec2.outcome.status === 'paid' && rec2.outcome.tx_hash === '0x22' && rec2.outcome.receipt.transaction === '0xabc' && !('body' in rec2.outcome) && !('simulation' in rec2.outcome) && !('payer' in rec2.outcome.receipt) && /^[0-9a-f]{64}$/.test(rec2.outcome.result_sha256) && fs.statSync(f2).size < 1500, String(fs.statSync(f2).size));
+  // MPP (test/mpp-e2e found it): the receipt carries the settlement as `reference`, and the result names the challenge, method and
+  // settlement; a replay under the key must still say which settlement it was
+  const cm = I.compactOutcome({ status: 'paid', protocol: 'mpp', method: 'usdc', intent: 'charge', challenge_id: 'abc', settlement: 'confirmed_onchain', pay_to: '0x2222222222222222222222222222222222222222', valid_until: '1800000000', amount_usd: 0.05, body: 'paid content', receipt: { status: 'success', method: 'usdc', reference: '0x' + 'cd'.repeat(32), challenge_id: 'abc', network: 'eip155:84532', external_id: 'order-1' } });
+  check('compact outcome of an MPP payment keeps the receipt reference, challenge, method and settlement (never the body)', cm.receipt?.reference === '0x' + 'cd'.repeat(32) && cm.receipt.status === 'success' && cm.receipt.challenge_id === 'abc' && cm.receipt.network === 'eip155:84532' && cm.challenge_id === 'abc' && cm.method === 'usdc' && cm.intent === 'charge' && cm.settlement === 'confirmed_onchain' && cm.pay_to && cm.valid_until === '1800000000' && !('body' in cm) && !('external_id' in cm.receipt), JSON.stringify(cm));
   const rp2 = await I.withIdempotency({ key: 'rt-2', scope, tool: 't', params }, fn({ status: 'sent' }));
   check('a replay returns the compact outcome with the marker', rp2.tx_hash === '0x22' && rp2.idempotency.state === 'replayed' && !('body' in rp2) && runs === 2);
   if (process.platform !== 'win32') check('record files are mode 0600', (fs.statSync(f2).mode & 0o077) === 0, (fs.statSync(f2).mode & 0o777).toString(8));
@@ -169,6 +173,9 @@ const A1 = 'ABCDEF0123456789';
   const threeDays = new Date(T - 3 * I.KEY_TTL_MS);
   fs.writeFileSync(f5, JSON.stringify({ v: 1, key: 'rt-5', scope, tool: 't', hash: 'h', state: 'done', startedAt: threeDays.toISOString(), finishedAt: threeDays.toISOString(), op: 0, outcome: { status: 'sent', tx_hash: '0x55' } }));
   fs.utimesSync(f5, threeDays, threeDays);
+  const fMpp = I.recordFileForTest(scope, 'rt-mpp'); // an MPP payment: the settlement tx is the receipt reference, 3 days old
+  fs.writeFileSync(fMpp, JSON.stringify({ v: 1, key: 'rt-mpp', scope, tool: 'x402_pay', hash: 'h', state: 'done', startedAt: threeDays.toISOString(), finishedAt: threeDays.toISOString(), op: 0, outcome: { status: 'paid', protocol: 'mpp', receipt: { status: 'success', reference: '0x' + 'ab'.repeat(32) } } }));
+  fs.utimesSync(fMpp, threeDays, threeDays);
   // the operation clock: 10 days of observed operation
   const meta = JSON.parse(fs.readFileSync(I.metaFileForTest(), 'utf8'));
   fs.writeFileSync(I.metaFileForTest(), JSON.stringify({ ...meta, op: 10 * I.KEY_TTL_MS, lastAt: T - 1000, inserts: 0 }));
@@ -176,6 +183,7 @@ const A1 = 'ABCDEF0123456789';
   check('maintenance: a finished record older than 24 h (by the wall clock and the operation clock) is purged', !fs.existsSync(f4));
   check('maintenance: a running record is never purged, however old (refused as unknown, never re-run)', fs.existsSync(f3) && (await I.withIdempotency({ key: 'rt-3', scope, tool: 't', params }, fn({ status: 'sent' }))).idempotency?.state === 'unknown' && runs === 2);
   check('maintenance: a finished record with a transaction hash stays 7 days', fs.existsSync(f5));
+  check('maintenance: an MPP payment whose receipt reference is a transaction hash stays 7 days too', fs.existsSync(fMpp));
   // a clock jump: 30 days forward on the wall clock, but the operation clock advanced by at most an hour
   fs.writeFileSync(I.metaFileForTest(), JSON.stringify({ op: 0, lastAt: T, inserts: 0 }));
   I.maintainForTest(scope, T + 30 * I.KEY_TTL_MS);

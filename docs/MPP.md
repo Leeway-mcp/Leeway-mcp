@@ -92,7 +92,8 @@ Every row ends in `blocked` with a reason, nothing signed; `x402_quote` shows th
 
 ## Limits
 
-- Preview: tested offline against a mock merchant that follows the drafts (`server/test/mpp.js`), not yet against a live `mppx` merchant.
+- Preview: tested offline against a mock merchant that follows the drafts (`server/test/mpp.js`) and end to end against a local,
+  test-only reference MPP server (`server/test/mpp-e2e/`, [E2E-MPP.md](E2E-MPP.md) section 1), not yet against a live `mppx` merchant.
   The live run on a testnet (`docs/E2E-MPP.md`, like `E2E-0.8.md`) is the bar before this leaves preview.
 - Receipts are unsigned and optional and carry no amount in the core draft. Leeway proves settlement by its own `authorizationState`
   read; a merchant that submits late shows as `unconfirmed` until it does. The spend is recorded at signing time whatever happens later
@@ -159,3 +160,7 @@ payment; a redirect; no receipt; a reverting static call; dual-protocol 402 with
 budget sessions, spend grants, intent mandates with and without `protocols`, approvals (summary, single use, x402 approval never
 pays MPP), the policy file's `protocol` condition; Safe signers refused; the flag (tools/list byte-identical off, `protocol` argument
 on, quote unpriced, pay never signs), `config.env` tighten-only, an invalid flag value refused at start.
+
+`npm run test:mpp-e2e` (`server/test/mpp-e2e/run.mjs`, in `npm test`): the real MCP server over stdio against a test-only reference
+MPP server and a local chain, scenario by scenario ([E2E-MPP.md](E2E-MPP.md)); `npm run test:mpp-e2e-anvil` runs the same scenarios
+on an anvil fork of Base Sepolia, where the deployed Circle USDC contract executes each authorization.

@@ -99,6 +99,8 @@
     "test:python-examples": "node test/python-examples.js",
     "test:adapters-frameworks": "node test/adapters-frameworks.js",
     "test:mpp": "node test/mpp.js",
+    "test:mpp-e2e": "node test/mpp-e2e/run.mjs",
+    "test:mpp-e2e-anvil": "node test/mpp-e2e/run.mjs --anvil",
     "test:image-claims": "node test/image-claims.js",
     "test:container-smoke": "node scripts/container-smoke.mjs"
   },

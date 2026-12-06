@@ -255,7 +255,9 @@ export function checkChallenge(c, { now = Date.now() } = {}) {
   if (p.expires == null) return no('challenge has no expires: Leeway signs no authorization against an open-ended challenge (stricter than the spec, which says SHOULD; mppx merchants set no expires by default and are refused in this preview)', { priceable });
   if (!RFC3339.test(p.expires) || Number.isNaN(Date.parse(p.expires))) return no(`expires ${shown(p.expires, 40)} is not an RFC 3339 date-time: refused`, { priceable });
   const expiresMs = Date.parse(p.expires);
-  if (expiresMs <= now + 10_000) return no(`challenge expired at ${new Date(expiresMs).toISOString()} (or expires within 10 s): ask the merchant for a fresh challenge`, { priceable, expired: true });
+  if (expiresMs <= now) return no(`challenge expired at ${new Date(expiresMs).toISOString()}: ask the merchant for a fresh challenge`, { priceable, expired: true });
+  // still open, but too close to its end to sign, send and have it settled before the merchant stops accepting it
+  if (expiresMs <= now + 10_000) return no(`challenge expires at ${new Date(expiresMs).toISOString()}, within 10 s: too close to its end to pay; ask the merchant for a fresh challenge`, { priceable, expired: true });
   if (p.digest != null && !sameDigest(p.digest)) return no('digest does not match the request body Leeway sends (none): a payment bound to a body the agent did not write is refused', { priceable });
   if (p.opaque != null) {
     const ob = unb64url(p.opaque);

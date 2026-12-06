@@ -329,8 +329,8 @@ const refused = async (c, re, label) => {
 };
 let before;
 await refused('usdc-noexp', /no expires/, 'a challenge without expires (stricter than the spec)');
-await refused('usdc-expired', /expired at|expires within 10 s/, 'an expired challenge');
-await refused('usdc-soon', /expires within 10 s/, 'a challenge expiring within 10 s');
+await refused('usdc-expired', /^(?!.*within 10 s).*challenge expired at /, 'an expired challenge (said to be expired, not expiring)');
+await refused('usdc-soon', /^(?!.*expired at).*challenge expires at \S+, within 10 s/, 'a challenge expiring within 10 s (not called expired)');
 await refused('usdc-badexp', /not an RFC 3339/, 'a malformed expires');
 await refused('usdc-flat-md', /methodDetails\.chainId \(usdc method\) is not supported|methodDetails\.type/, 'usdc with the flat (evm-draft) methodDetails shape');
 await refused('usdc-solana', /methodDetails\.solana \(usdc method\) is not supported|not "evm"/, 'usdc Solana profile');
