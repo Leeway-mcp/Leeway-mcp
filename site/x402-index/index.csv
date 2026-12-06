@@ -2,7 +2,6 @@ url,sources,listed_now,last_probe_at,reachable,http_status,returned_402,ms,x402_
 https://agent402.tools/api/cagr,dexter,true,2026-12-06T20:37:11.172Z,true,402,true,297,2,exact,eip155:8453,0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913,1000,0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0,1,1,1,0,0,,30,true,10,215
 https://agent402.tools/api/correlation,dexter,true,2026-12-06T20:37:13.129Z,true,402,true,302,2,exact,eip155:8453,0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913,1000,0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0,1,1,1,0,0,,30,true,10,215
 https://agent402.tools/api/geo-distance,dexter,true,2026-12-06T20:37:08.500Z,true,402,true,336,2,exact,eip155:8453,0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913,1000,0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0,1,1,1,0,0,,30,true,10,215
-https://agenthustle.ai/api/tools/execute/unified/getAllBalances,dexter,true,2026-12-06T20:38:18.367Z,true,301,false,106,,,,,,,1,0,1,0,0,,,,,
 https://api.17711.xyz/registry/url-extract-service/v1/url-extract/get_company_profile,payai,true,2026-12-06T20:37:25.243Z,true,404,false,225,,,,,,,1,0,1,0,0,,,,,
 https://api.17711.xyz/registry/url-extract-service/v1/url-extract/get_structured_data,payai,true,2026-12-06T20:37:28.660Z,true,404,false,219,,,,,,,1,0,1,0,0,,,,,
 https://api.17711.xyz/registry/web-scraper/v1/web-scraper/extract_markdown,payai,true,2026-12-06T20:37:18.499Z,true,404,false,217,,,,,,,1,0,1,0,0,,,,,
