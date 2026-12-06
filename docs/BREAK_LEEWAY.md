@@ -8,6 +8,8 @@ It is a one-time promotion. It pays by rank, not per report, and it is not a hol
 
 > **Status: coming soon · dates announced at launch.** Prizes: top 3 in $LEEWAY (1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000), paid by the owner after the round; the signed program is published here at launch. The dates and prizes count once the owner has signed the round's program file ([`community/bounty/rounds/`](../community/bounty/rounds/)); [leeway.icu/break-leeway.html](https://leeway.icu/break-leeway.html) shows amounts and dates only from that signed file, and CI enforces that.
 
+> **Two programs, two folders.** This page is about **Round 1**, the ranked contest: its draft is [`community/bounty/program.json`](../community/bounty/program.json) and its owner-signed files go to [`community/bounty/rounds/`](../community/bounty/rounds/) ([`community/bounty/`](../community/bounty/README.md)). The **standing program** (per-report awards, outside any round) is a separate file: [`community/bounties/program.json`](../community/bounties/program.json), with its rules in [SECURITY.md](../SECURITY.md#bug-bounty-break-leeway) and [`community/bounties/`](../community/bounties/README.md). Note the folder names: `bounty/` (singular) is Round 1, `bounties/` (plural) is the standing program.
+
 ## Take part in 5 steps
 
 1. **Read the scope** (section 1 below), including what is out of scope.
