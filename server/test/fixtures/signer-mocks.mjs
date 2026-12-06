@@ -174,7 +174,7 @@ export async function turnkeyMock({ organizationId = '4a1f3c2e-0000-4000-8000-00
 
 /**
  * Mock CDP Server Wallet v2 API (synthetic from CDP's documentation and OpenAPI spec read 2026-12-06, not a recording of
- * CDP). Base path /platform, as api.cdp.coinbase.com/platform. Checks, independently of Leeway's code: the Bearer JWT
+ * CDP). Base path /platform, as api.cdp.coinbase.com/platform. Checks, with code of its own (not Leeway's): the Bearer JWT
  * (EdDSA over the API key's Ed25519 public key; kid and sub = key id, iss "cdp", uris ["METHOD host/path"], nbf/exp
  * within 120 s), on POST the X-Wallet-Auth JWT (ES256 over the wallet secret's public key, the same uris, reqHash = hex
  * SHA-256 of the body's JSON with keys sorted recursively, iat within a minute, a jti) and X-Idempotency-Key (UUID v4).
@@ -291,7 +291,7 @@ export async function cdpMock({ apiKeyId = '7b3c1a52-0000-4000-8000-00000000cdb1
     posts: () => st.requests.filter((r) => r.method === 'POST').length });
 }
 
-export const SAFE_TX_TYPES ={ SafeTx: [{ name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }, { name: 'operation', type: 'uint8' }, { name: 'safeTxGas', type: 'uint256' }, { name: 'baseGas', type: 'uint256' }, { name: 'gasPrice', type: 'uint256' }, { name: 'gasToken', type: 'address' }, { name: 'refundReceiver', type: 'address' }, { name: 'nonce', type: 'uint256' }] };
+export const SAFE_TX_TYPES = { SafeTx: [{ name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }, { name: 'operation', type: 'uint8' }, { name: 'safeTxGas', type: 'uint256' }, { name: 'baseGas', type: 'uint256' }, { name: 'gasPrice', type: 'uint256' }, { name: 'gasToken', type: 'address' }, { name: 'refundReceiver', type: 'address' }, { name: 'nonce', type: 'uint256' }] };
 
 /**
  * Mock Safe Transaction Service (/api/v2/...). Checks Authorization: Bearer <apiKey>, the proposal body (every SafeTx
