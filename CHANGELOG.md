@@ -2,6 +2,11 @@
 
 ## Server
 
+### Unreleased
+
+#### Security
+- `x402_quote`: the description of an x402 payment option is now cleaned and cut like MPP descriptions (control, bidi, zero-width and tag characters removed, at most 200 characters) and labelled with `merchant_text_note`; the scheme, network, asset and pay-to strings of each option, and the scheme/network pairs quoted in refusal reasons, are cleaned the same way (`test/x402.js`)
+
 ### 1.0.1 · Idempotency, Guard 0.4, Zodiac Roles (preview) (2026-12-06)
 A lost answer no longer leaves an agent guessing: idempotency keys on every signing path (MCP tools and the Leeway Firewall), used by the framework adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples for the OpenAI Agents SDK and LangChain; a Zodiac Roles signer (preview, tested against a mocked modifier only); the Docker smoke-test fix that kept the 1.0.0 image from being published; and Leeway Guard 0.4.0 (screening with the server's code, the badge check), built, not uploaded. Release notes: [docs/releases/v1.0.1.md](docs/releases/v1.0.1.md).
 
