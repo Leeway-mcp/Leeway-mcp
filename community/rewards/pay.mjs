@@ -223,7 +223,7 @@ export function staticChecks(doc, config, { send = false, expectManifest, maxTot
     if (total > cap) errs.push(`total ${fmtUnits(total, DEC)} exceeds --max-total ${fmtUnits(cap, DEC)}`);
   }
   if (send) {
-    if (!expectManifest) errs.push('--send requires --expect-manifest <64 hex> (from verify --recompute or the contest draw verify)');
+    if (!expectManifest) errs.push('--send requires --expect-manifest <64 hex> (from verify --recompute, the contest draw verify, or for Break Leeway the manifest line of node bounty/round.mjs verify bounty/rounds/round-1.json)');
     else if (String(expectManifest).toLowerCase() !== doc.manifest) errs.push(`--expect-manifest ${String(expectManifest).slice(0, 12)}… does not match the file manifest ${doc.manifest.slice(0, 12)}…`);
   }
   return errs;
@@ -604,9 +604,11 @@ if (isMain(import.meta.url)) {
       retryFailed: typeof args['retry-failed'] === 'string' ? args['retry-failed'].split(',') : [],
       ownerPubkey: typeof args['owner-pubkey'] === 'string' ? args['owner-pubkey'] : null,
     });
-    process.exit(r.ok ? 0 : 1);
+    // exitCode, not exit(): a hard exit while the RPC sockets close aborts Node on Windows (libuv assertion, exit 127)
+    process.exitCode = r.ok ? 0 : 1;
   } catch (e) {
-    console.error(`✕ ${String(e.shortMessage || e.message).split('\n')[0]}`);
-    process.exit(1);
+    const msg = String(e.shortMessage || e.message).split('\n')[0];
+    console.error(`✕ ${msg}${/HTTP request failed|fetch failed|ECONNREFUSED|ENOTFOUND/i.test(msg) ? ' (the RPC did not answer: check the internet connection, or pass another --rpc <url>)' : ''}`);
+    process.exitCode = 1;
   }
 }
