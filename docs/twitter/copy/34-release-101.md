@@ -75,3 +75,6 @@ leeway.icu · release notes: github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/rel
 | Leeway Guard 0.4 built, screening with the server's code | CHANGELOG Leeway Guard 0.4.0 "(built, not uploaded to the stores)" |
 | 36 tools | server/src/profiles.js; test/boot.js; `npm pack` smoke (tools/list 26 / 32 / 36) |
 | Hardened by red-team rounds and hands-on reviews | red-team rounds S, T, U, V (private) and the hands-on review D:\leeway-review\release-101; worded without "independent" |
+
+## Burn line (owner request, 2026-12-06)
+Added to all three texts: "53,460,757 $LEEWAY burned so far: 5.35% of the supply, in 14 on-chain burns." Source: `community/burns/snapshot.mjs` read on 2026-12-06 12:39 UTC (14 burns, 53,460,757.093 LEEWAY; percent half-up to 0.01% as on the site). Re-run the snapshot before posting on a later day.
