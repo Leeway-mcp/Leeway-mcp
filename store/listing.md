@@ -67,7 +67,7 @@ Homepage: https://leeway.icu/ · Source: https://github.com/Leeway-mcp/Leeway-mc
 | Host access: `*.publicnode.com` | Public Ethereum RPC used to simulate the transaction (`eth_simulateV1`) and read contract code. |
 | Host access: `api.gopluslabs.io` | Token risk and address reputation lookups. |
 | Host access: `coins.llama.fi`, `api.coingecko.com` | USD prices for the assets in a transaction. |
-| Host access: `leeway.icu` (new in 0.4.0) | When a page links a Leeway agent profile (`https://leeway.icu/agent/<name>`), the extension downloads that profile's signed statement (`/agent/<name>/statement.json`) and verifies the signature locally, to show whether the "Guarded by Leeway" badge is backed by a valid statement. One public file, no cookies, no identifiers. Nothing else is read from or sent to leeway.icu. |
+| Host access: `leeway.icu` (new in 0.4.0) | When a page links a Leeway agent profile (`https://leeway.icu/agent/<name>`), the extension downloads that profile's public document (`/agent/<name>.json`, with the signed statement inside) and verifies the signature locally, to show whether the "Guarded by Leeway" badge is backed by a valid statement. One public file, no cookies, no identifiers. Nothing else is read from or sent to leeway.icu. |
 
 Data sent: the transaction or signature request being checked (addresses, calldata, amounts) to the RPC; addresses to GoPlus; token addresses to the price APIs; the profile name of a linked Leeway agent profile to leeway.icu (0.4.0). The sanctions list check is local (the list is bundled). No browsing history, no identifiers, no analytics.
 

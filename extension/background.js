@@ -6,7 +6,7 @@ import { analyzeTypedData, analyzeMessage, scanAddress, signatureTargets } from 
 import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, worstCheck } from './lib/poison.js';
 import { decodeCall, callFacts, assessCall, rejudge, worst } from './lib/calls.js';
 import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isSanctioned } from './lib/screen.js';
-import { fetchStatement, verifyBadge } from './lib/badge.js';
+import { SLUG_RE, fetchProfile, verifyBadge } from './lib/badge.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const DEFAULTS = { enabled: true, paused: [], stats: { checked: 0, warned: 0, blocked: 0, failed: 0 }, history: [] };
@@ -117,21 +117,21 @@ async function scan(text) {
   return r;
 }
 
-// "Guarded by Leeway" badge: the signed statement behind a leeway.icu/agent/<slug> profile, verified locally and
-// cached for a while per slug (one fetch per profile, not per page)
+// "Guarded by Leeway" badge: the profile document behind a leeway.icu/agent/<slug> link (/agent/<slug>.json, spec
+// docs/specs/agent-profile-v1.md), its statement verified locally with the approved key pinned, cached for a while per
+// slug (one fetch per profile, not per page)
 const badges = new Map();
 const BADGE_TTL_MS = 10 * 60_000;
 async function badge(slug) {
   const s = String(slug ?? '');
-  if (!/^[a-z0-9][a-z0-9_.-]{0,31}$/i.test(s)) return { status: 'INVALID', slug: s, reason: 'not a profile slug' };
-  const key = s.toLowerCase();
-  const hit = badges.get(key);
+  if (!SLUG_RE.test(s)) return { status: 'INVALID', slug: s, reason: 'not a profile name' };
+  const hit = badges.get(s);
   if (hit && Date.now() - hit.at < BADGE_TTL_MS) return hit.result;
   let result;
-  try { const { checks, ...rest } = await verifyBadge(await fetchStatement(s), s); result = rest; }
+  try { const { checks, ...rest } = await verifyBadge(await fetchProfile(s), s); result = rest; }
   catch (e) { result = { status: 'UNAVAILABLE', slug: s, reason: e?.message || String(e) }; }
   if (badges.size >= 50) badges.delete(badges.keys().next().value);
-  badges.set(key, { at: Date.now(), result });
+  badges.set(s, { at: Date.now(), result });
   return result;
 }
 

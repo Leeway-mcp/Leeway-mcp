@@ -27,16 +27,16 @@ Not in scope: a custom list (`LEEWAY_SANCTIONS_FILE` is a server setting).
 
 ## 3. The badge (`lib/badge.js`)
 
-Convention: a page that shows "Guarded by Leeway" links the agent's profile `https://leeway.icu/agent/<slug>` (slug = the agent id of the statement: letters, digits, `_ . -`, at most 32 characters), and the profile publishes the current signed statement at `https://leeway.icu/agent/<slug>/statement.json`. The site route is the Crew Pass follow-up; the extension's side is complete and shows "not checked (this profile publishes no statement)" until then.
+Contract: [docs/specs/agent-profile-v1.md](../specs/agent-profile-v1.md). A page that shows "Guarded by Leeway" links the agent's profile page `https://leeway.icu/agent/<slug>` (slug: 3 to 32 characters, `a-z`, `0-9` and single hyphens, the name Leeway reviewed; not the statement's agent id), and the Crew service publishes the profile document at `https://leeway.icu/agent/<slug>.json`: the reviewed name, the approved owner key fingerprint and the signed statement. Until a profile is published the toast says "not checked (leeway.icu publishes no profile under this name)".
 
-`content.js` looks for the first such link once the DOM is ready (and once more three seconds later, for links scripts render), never on leeway.icu itself and only while protection is on for the site, and asks the background. The background fetches the statement (https, `redirect: 'error'`, `credentials: 'omit'`, `cache: 'no-store'`, 8 s, 256 KB) and runs `verifyStatement` with the WebCrypto adapters, with no pinned key and no ledger, keys or RPC: the shape, the Ed25519 signature over the canonical payload, the issuer fingerprint against the key, the validity window and the internal consistency. The verdict is reduced to three words for the toast:
+`content.js` looks for the first such link once the DOM is ready (and once more three seconds later, for links scripts render), never on leeway.icu itself and only while protection is on for the site, and asks the background. The background fetches the profile document (https, `redirect: 'error'`, `credentials: 'omit'`, no referrer, `cache: 'no-store'`, 8 s, 256 KB), checks that it is a `leeway.agent.profile` v1 for the linked slug, and runs `verifyStatement` on its statement with the WebCrypto adapters, the key **pinned to the profile's `issuer_fingerprint`** and no ledger, keys or RPC: the shape, the Ed25519 signature over the canonical payload, the issuer fingerprint against the key and the pinned key, the validity window and the internal consistency. The shared vectors (`docs/specs/vectors/agent-profile-v1.json`) are run by `test/badge.test.mjs` and by the Crew service's tests. The verdict is reduced to three words for the toast:
 
 | Toast | Meaning |
 |---|---|
-| VALID | every check passed (the "no key pinned" warning of the verifier is expected); the toast shows the one-line summary, the expiry and the issuer fingerprint to compare with the one the owner publishes out of band |
+| VALID | every check passed; the toast shows the reviewed name, the statement's agent id, the one-line summary, the expiry and the owner key fingerprint Leeway reviewed |
 | EXPIRED | everything verifies but the statement's time has passed (an expiry edited after signing is INVALID, since the signature fails) |
-| INVALID | a shape, signature, issuer or consistency failure, or a statement whose agent is not the profile's slug |
-| not checked | no statement at the profile, no answer, too large, a redirect |
+| INVALID | not a profile for the linked slug, or a shape, signature, pinned issuer, time (issued in the future, over 90 days) or consistency failure |
+| not checked | no profile under that name (404), no answer, too large, a redirect |
 
 Results are cached per slug for ten minutes (one fetch per profile, not per page). The toast says "Checked locally with the Leeway Verified verifier. Not a certification."
 

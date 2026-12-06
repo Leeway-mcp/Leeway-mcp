@@ -117,7 +117,7 @@ Look-alike check on Permit / Permit2 spenders and typed-data recipients; EIP-579
 | Area | What | Status |
 |---|---|---|
 | Sanctions screening | Recipients, spenders, operators, batch calldata, typed-data fields and message text screened against the OFAC SDN list bundled from the server (`sync-core.mjs`, drift-checked); a hit is Do not sign even without a simulation; the popup shows the list's age and a stale list warns | ✅ |
-| Guarded by Leeway badge | A page linking `leeway.icu/agent/<slug>` gets the profile's signed statement verified offline with the server's verifier: VALID / EXPIRED / INVALID, with the issuer fingerprint to compare. The site's `/agent/<slug>` profiles with `statement.json` are the next step (Crew Pass) | ✅ extension · 🧭 site route |
+| Guarded by Leeway badge | A page linking `leeway.icu/agent/<slug>` gets the profile document (`/agent/<slug>.json`, docs/specs/agent-profile-v1.md) and its signed statement verified offline with the server's verifier, the owner key pinned to the reviewed one: VALID / EXPIRED / INVALID. Profiles are published by Crew Pass (M5) | ✅ extension · 🧭 site route |
 | Permissions | One new host permission (`leeway.icu`, the statement file only); justification written for the reviewers ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) | ✅ |
 | Stores | `dist/leeway-guard-0.4.0-{chrome,edge,firefox}.zip` built; upload after 0.3.2 is approved | 🔨 owner step |
 
