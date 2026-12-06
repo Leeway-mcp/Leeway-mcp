@@ -209,6 +209,10 @@ MCP tools, only with the flag on: `onchain_limits` (status, read-only; every pro
 - **The contract.** `node scripts/verify-spend-permission-manager.mjs [--recompile]` (in `server/`) reads the
   deployed SpendPermissionManager on Base and Base Sepolia and compares it byte for byte with the verified
   source (Sourcify, the official repo at the deploy commit, optionally your own solc-js build).
+- **The whole flow on a local fork.** `npm run test:onchain-e2e` (in `server/`, needs anvil from Foundry): Leeway against the
+  deployed SpendPermissionManager code on a Base Sepolia fork, from the owner's signature to a refused over-limit spend,
+  a new period and a revoke, with a JSON report of every transaction. What it proves and what it does not:
+  [E2E-ONCHAIN.md](E2E-ONCHAIN.md).
 - **The whole flow on Base Sepolia.** [E2E-0.8.md](E2E-0.8.md): a dry run without keys, then a real run with
   test funds (sign, two covered payments, one over the allowance, revoke, a verification table from the chain).
 - **The signing page's SDK file.** `node scripts/vendor-base-account.mjs` downloads `@base-org/account@2.6.0`

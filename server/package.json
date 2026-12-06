@@ -74,6 +74,7 @@
     "test:permit-page": "node test/permitPage.js",
     "verify:spm": "node scripts/verify-spend-permission-manager.mjs",
     "e2e:onchain": "node scripts/e2e-onchain-limits.mjs",
+    "test:onchain-e2e": "node test/onchain-e2e/run.mjs",
     "vendor:base-account": "node scripts/vendor-base-account.mjs",
     "test:radar": "node test/radar.js",
     "test:team": "node test/team-approvals.js && node test/team-1.0.js && node test/team-grants.js",
