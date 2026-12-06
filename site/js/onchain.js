@@ -235,6 +235,9 @@ const MULTISEND = '0x8d80ff0a'; // multiSend(bytes): packed (operation, to, valu
 // with the account's storage (owners, modules, guard): an authority change, whatever the inner calldata says.
 const MULTISEND_CALL_ONLY = new Set(['0x40a2accbd92bca938b02010e17a5b8929b49130d', '0xa1dabef33b3b82c7814b6d82a79e50f4ac44102b', '0x9641d764fc13c8b624c04430c7356c1c7c8102e2', '0xa83c336b20401af773b6219ba5027174338d1836']);
 const MAX_MULTICALL_DEPTH = 4;
+// 0x-prefixed whole bytes. A plain character class plus a length check: a repeated group (/^0x([0-9a-f]{2})*$/)
+// overflows the regex stack on megabytes of calldata and throws a RangeError instead of answering false.
+function hexBytes(s, anyCase = false) { return typeof s === 'string' && s.length % 2 === 0 && (anyCase ? /^0x[0-9a-fA-F]*$/ : /^0x[0-9a-f]*$/).test(s); }
 const DELEGATECALL = (label, why) => ({ label: `${label}: ${why}`, grant: true, authority: true });
 
 // unsigned word at byte offset `pos` of `args` (hex, no 0x) as a small number, or -1 if it does not fit
@@ -399,7 +402,7 @@ const isContainerSel = (sel) => sel in SINGLE_CALLS || sel in BATCH_CALLS || sel
  */
 export function approvalCalls(data, depth = 0) {
   const d = lc(data || '0x');
-  if (!/^0x([0-9a-f]{2})*$/.test(d) || d.length < 10) return [];
+  if (!hexBytes(d) || d.length < 10) return [];
   const sel = d.slice(0, 10), a = d.slice(10);
   if (sel in SELF_MULTICALLS) {
     const inner = depth < MAX_MULTICALL_DEPTH ? decodeBytesArray(a, SELF_MULTICALLS[sel]) : null;
@@ -466,7 +469,7 @@ export function accountWalk(account, data, { pins = null, assumeAccount = true, 
     if (isAccount) accounts.add(to);
     if (d === '0x') return null;
     const where = to === top ? 'the account' : `account ${to}`;
-    if (!/^0x([0-9a-f]{2})*$/.test(d) || d.length < 10) return accounts.has(to) ? fail(`calldata to ${where} that cannot be decoded`) : null;
+    if (!hexBytes(d) || d.length < 10) return accounts.has(to) ? fail(`calldata to ${where} that cannot be decoded`) : null;
     const sel = d.slice(0, 10), a = d.slice(10), deep = depth >= MAX_MULTICALL_DEPTH;
     const u = containerCalls(sel, a, deep);
     if (!u) {
@@ -525,7 +528,7 @@ export function changesAuthority(data) {
  */
 export function isRevokeCall(data) {
   const d = lc(data || '0x');
-  if (!/^0x([0-9a-f]{2})*$/.test(d) || d.length < 10) return false;
+  if (!hexBytes(d) || d.length < 10) return false;
   const sel = d.slice(0, 10), a = d.slice(10);
   // every address argument must be a real (non-zero) address: approve(0x0, 1) is not a revoke
   const realAddr = (w) => w.startsWith('0'.repeat(24)) && w !== ZERO_WORD;
@@ -562,7 +565,7 @@ function spTuple(hex, at) {
  */
 export function spendPermissionPull(to, data, sender, account) {
   const d = lc(data || '0x'), s = lc(sender || ''), a = lc(account || '');
-  if (lc(to) !== SPEND_PERMISSION_MANAGER || !/^0x([0-9a-f]{2})*$/.test(d) || !/^0x[0-9a-f]{40}$/.test(s) || !/^0x[0-9a-f]{40}$/.test(a) || s === a) return false;
+  if (lc(to) !== SPEND_PERMISSION_MANAGER || !hexBytes(d) || !/^0x[0-9a-f]{40}$/.test(s) || !/^0x[0-9a-f]{40}$/.test(a) || s === a) return false;
   const sel = d.slice(0, 10), args = d.slice(10);
   if (sel !== SP_SPEND && sel !== SP_APPROVE_WITH_SIGNATURE) return false;
   if (args.length < 64 || BigInt('0x' + args.slice(0, 64)) !== 64n) return false; // both take (SpendPermission, x): the tuple starts after two head words
@@ -920,7 +923,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   if (!c) throw new Error(`unsupported chain "${chain}"`);
   from = lc(from); to = lc(to);
   data = data && data !== '' ? data : '0x';
-  if (!/^0x([0-9a-fA-F]{2})*$/.test(data)) throw new Error('data must be 0x-prefixed hex');
+  if (!hexBytes(data, true)) throw new Error('data must be 0x-prefixed hex');
   const call = { from, to, data, value: '0x' + valueWei.toString(16) };
   // optional earlier steps (e.g. an exact approve) run first in the same simulated block, so the
   // main call sees their state changes
@@ -1068,7 +1071,8 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // recipient screening (sanctions.js): every from and to of every traced transfer (ERC-20, ERC-721, ERC-1155, ERC-6909,
   // native), whoever moved it: value an intermediary forwards in the same transaction reaches the policy's `screen` too.
   // `revoked`: allowances the logs take to zero (ERC-20 Approval(0), Permit2 Approval/Permit with amount 0, Permit2
-  // Lockdown), so the executor can confirm a revoke-shaped call to a listed spender (allowances_revoked)
+  // Lockdown), so the executor can confirm a revoke-shaped call to a listed spender (allowances_revoked). Each entry names
+  // the measured account whose allowance it was (owner) and, for Permit2, the contract that emitted the event (permit2)
   const parties = new Set(), revoked = [];
   const party = (t) => { if (typeof t === 'string' && t.length === 66) parties.add(topicAddr(t)); };
   for (const l of logs) {
@@ -1077,9 +1081,9 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     if (t0 === T_TRANSFER && (l.topics.length === 3 || l.topics.length === 4)) { party(l.topics[1]); party(l.topics[2]); }
     else if ((t0 === T_1155_SINGLE || t0 === T_1155_BATCH) && l.topics.length === 4) { party(l.topics[2]); party(l.topics[3]); }
     else if (t0 === T_6909_TRANSFER && l.topics.length === 4) { party(l.topics[1]); party(l.topics[2]); }
-    if (t0 === T_APPROVAL && l.topics.length === 3 && ownerOf(l.topics[1]) && BigInt(l.data === '0x' ? 0 : l.data) === 0n) revoked.push({ token, spender: topicAddr(l.topics[2]) });
-    else if ((t0 === T_PERMIT2_APPROVAL || t0 === T_PERMIT2_PERMIT) && l.topics.length === 4 && ownerOf(l.topics[1]) && BigInt('0x' + (String(l.data).slice(2, 66) || '0')) === 0n) revoked.push({ token: topicAddr(l.topics[2]), spender: topicAddr(l.topics[3]), via: 'permit2' });
-    else if (t0 === T_PERMIT2_LOCKDOWN && l.topics.length === 2 && ownerOf(l.topics[1]) && /^0x[0-9a-f]{128}$/i.test(String(l.data))) revoked.push({ token: '0x' + lc(l.data).slice(26, 66), spender: '0x' + lc(l.data).slice(90, 130), via: 'permit2' });
+    if (t0 === T_APPROVAL && l.topics.length === 3 && ownerOf(l.topics[1]) && BigInt(l.data === '0x' ? 0 : l.data) === 0n) revoked.push({ token, spender: topicAddr(l.topics[2]), owner: ownerOf(l.topics[1]) });
+    else if ((t0 === T_PERMIT2_APPROVAL || t0 === T_PERMIT2_PERMIT) && l.topics.length === 4 && ownerOf(l.topics[1]) && BigInt('0x' + (String(l.data).slice(2, 66) || '0')) === 0n) revoked.push({ token: topicAddr(l.topics[2]), spender: topicAddr(l.topics[3]), via: 'permit2', permit2: token, owner: ownerOf(l.topics[1]) });
+    else if (t0 === T_PERMIT2_LOCKDOWN && l.topics.length === 2 && ownerOf(l.topics[1]) && /^0x[0-9a-f]{128}$/i.test(String(l.data))) revoked.push({ token: '0x' + lc(l.data).slice(26, 66), spender: '0x' + lc(l.data).slice(90, 130), via: 'permit2', permit2: token, owner: ownerOf(l.topics[1]) });
     if (t0 === T_TRANSFER && l.topics.length === 3) {
       const a = topicAddr(l.topics[1]), b = topicAddr(l.topics[2]), amt = firstWord(l.data);
       if (a !== b && measured.has(a)) { bump(logOut, `${a} ${token}`, amt); if (b !== from) recipients.add(b); }
@@ -1097,7 +1101,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       if (src !== dst) {
         const body = String(l.data || '0x').slice(2).toLowerCase();
         let items = null;
-        if (/^([0-9a-f]{2})*$/.test(body)) {
+        if (/^[0-9a-f]*$/.test(body) && body.length % 2 === 0) {
           if (t0 === T_1155_SINGLE) items = body.length >= 128 ? [[BigInt('0x' + body.slice(0, 64)), BigInt('0x' + body.slice(64, 128))]] : null;
           else { const ids = decodeWordArray(body, 0), vals = decodeWordArray(body, 1); items = ids && vals && ids.length === vals.length ? ids.map((x, i) => [BigInt('0x' + x), BigInt('0x' + vals[i])]) : null; }
         }
