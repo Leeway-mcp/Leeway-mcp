@@ -6,12 +6,12 @@ The design and its known limits are written up in [docs/THREAT_MODEL.md](docs/TH
 
 ## Supported versions
 
-Leeway is in its 0.x phase. Only the latest release of each component gets security fixes. Fixes ship as a new release, not as patches to old ones.
+Leeway is in beta testing (`leeway-mcp` 1.0.x). Only the latest release of each component gets security fixes. Fixes ship as a new release, not as patches to old ones.
 
 | Component | Where | Supported |
 |---|---|---|
-| Leeway MCP server | [`leeway-mcp` on npm](https://www.npmjs.com/package/leeway-mcp), [`server/`](server/) | latest release (0.7.x today) |
-| Leeway Guard extension | Chrome Web Store, Firefox Add-ons, [`extension/`](extension/) | latest store version (0.3.x today) |
+| Leeway MCP server | [`leeway-mcp` on npm](https://www.npmjs.com/package/leeway-mcp), [`server/`](server/) | latest release (1.0.x today) |
+| Leeway Guard extension | Chrome Web Store, Firefox Add-ons, [`extension/`](extension/) | latest store version (0.4.x once 0.4.0 is in the stores; 0.3.x until then) |
 | Website | [leeway.icu](https://leeway.icu), [`site/`](site/) | the live site |
 | Community payout tools | [`community/`](community/) (holder rewards, contest draw, payout runner) | `main` |
 
@@ -52,11 +52,10 @@ These are targets for a small team, not guarantees. If we are going to miss one,
 Valid reports are eligible for **[Break Leeway](https://leeway.icu/break-leeway.html)**, our public bug bounty. Everything on this page still applies: report through the private channels above, and the scope and safe harbour below are the program's scope and safe harbour. The program page adds:
 
 - **Severity tiers.** Critical: an agent spends past its limits or gets around owner approval without the owner key being compromised. High: a deny list or simulation bypass that leads to a loss. Medium: a defense-in-depth gap. Low: an information leak or a UX problem with a security angle.
-- **Rules.** Test only on testnets and your own wallets; no mainnet theft; report privately; keep details private for 90 days after your report or until the fix is published on npm, whichever comes first (or a date we agree on); one report per issue; the first valid report wins, and duplicates get credit only.
-- **Rewards.** Paid in $LEEWAY or USDC, as the owner decides per award. Amounts per tier, the pool and the payout wallet are set only in [`community/bounties/program.json`](community/bounties/program.json); until they are set, reward amounts are announced at launch. Payments are sent by the owner from the payout wallet and recorded in [`community/bounties/security-awards.json`](community/bounties/security-awards.json) after an on-chain check ([`security.mjs`](community/bounties/README.md#break-leeway-security-bounties)).
-- **Holder pledges** (holders topping up the reward for a specific target) are coming at launch; no pledge mechanism exists yet, so never send tokens to anyone for a pledge.
-- **Hall of Fame** of credited researchers, matching the CHANGELOG.
-- **Round 1**, a one-time ranked contest: points for verified findings reported privately during a fixed window, a public leaderboard, and $LEEWAY prizes for the top 3 by points. Rules for hunters: [docs/BREAK_LEEWAY.md](docs/BREAK_LEEWAY.md). Leeway is in beta, bugs are expected, and testing is on testnets only. Prizes: top 3 in $LEEWAY (1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000), paid by the owner after the round; its dates are announced at launch; until the owner-signed program is committed, reports are handled exactly as this page describes.
+- **Rules.** Test only on testnets and your own wallets; no mainnet theft; report privately; keep details private for 90 days after your report or until the fix is published (on npm, or in the browser stores for Leeway Guard), whichever comes first (or a date we agree on); one report per issue; the first valid report wins, and duplicates get credit only.
+- **Two programs, one active.** [`community/bounty/`](community/bounty/README.md) holds **Round 1** (below), the ranked contest that runs now: its owner-signed program, scoreboard and payout file. [`community/bounties/`](community/bounties/README.md#break-leeway-security-bounties) holds the **standing per-report program** (amounts per tier in [`program.json`](community/bounties/program.json), all unset): it is **not active during Round 1**, and neither are holder pledges (no pledge mechanism exists, so never send tokens to anyone for a pledge).
+- **Hall of Fame** of credited researchers, matching the CHANGELOG. A report is credited in public once it is fixed or disclosed; until then nothing about it is published.
+- **Round 1**, a one-time ranked contest: points for verified findings reported privately during a fixed window, a public leaderboard, and $LEEWAY prizes for the top 3 by points. Rules for hunters: [docs/BREAK_LEEWAY.md](docs/BREAK_LEEWAY.md); tooling and signed files: [`community/bounty/`](community/bounty/README.md). Leeway is in beta testing, bugs are expected, small bugs count too, and testing is on testnets only. Prizes: top 3 in $LEEWAY (1st 2,600,000 · 2nd 1,600,000 · 3rd 1,050,000), paid by the owner after the round; its dates are announced at launch; until the owner-signed program is committed, reports are handled exactly as this page describes.
 
 Rewards are payment for security work, not an investment, interest or yield, and $LEEWAY is not required to use Leeway. Rewards are not available where prohibited by law.
 
