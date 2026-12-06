@@ -21,7 +21,7 @@ Without `OPENAI_API_KEY` a scripted model asks for the two payments in order (it
 - **A framework's approval never approves a spend.** When the app approves (an Agents SDK `state.approve`, a LangGraph resume), the guard asks `approval_status` (read-only) and sends the same call with `approval_id` only when the **owner** approved it; otherwise the model is told it is still waiting. A new tool call identical to a parked one waits on the same approval instead of asking the owner again.
 - **Idempotency key.** Every signing call carries `idempotency_key`, derived from the tool, its canonical arguments and the framework's tool call id. Leeway records the outcome under it (24 hours, across restarts), so a tool body that runs twice for one call (LangGraph re-executes the tool on resume; the Agents SDK's approval hook and tool are one call) gets the recorded outcome and never a second spend, and a parked call keeps its approval id. Leeway 1.0.1+; an older server has no key field.
 - **The model cannot attach ids.** `approval_id` and `idempotency_key` are removed from the model's arguments and from the schemas it sees (`additionalProperties: false`).
-- **Fail closed.** A Leeway error, an unreadable answer or an unreadable approval status is a refusal, never "done".
+- **Fail closed.** A Leeway error, an unreadable answer or an unreadable approval status is a refusal, never "done". An idempotency refusal (the first call still running or crashed between send and record, a conflicting record, an unreadable record) and a replayed executor error are reported as `failed` / outcome unknown with the check-first wording, never as "nothing was signed or sent". The scripted models use fresh call ids per run, so keys are never reused across runs.
 
 ## Run
 

@@ -57,7 +57,9 @@ export function idempotencyKeyFor(tool, canonicalArgs, callId) {
 export function fileStore(file) {
   let items = new Map();
   try { items = new Map(Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')).items ?? {})); } catch { items = new Map(); }
-  const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify({ items: Object.fromEntries(items) })); };
+  // 0600 and written whole (tmp + rename): the file can hold parked signed transactions (firewallTransport) that anyone
+  // who reads it could broadcast around the firewall
+  const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify({ items: Object.fromEntries(items) }), { mode: 0o600 }); fs.renameSync(tmp, file); };
   return {
     get: (k) => items.get(k), has: (k) => items.has(k), get size() { return items.size; },
     set(k, v) { items.set(k, JSON.parse(JSON.stringify(v, (_key, x) => (typeof x === 'bigint' ? x.toString() : x)))); save(); return this; },
@@ -141,6 +143,9 @@ const cut = (s, n = 500) => { const t = String(s ?? ''); return t.length > n ? `
 export function classifyToolResult(tool, result, { signing = SIGNING_TOOLS.includes(tool) } = {}) {
   if (!result || typeof result !== 'object' || !Array.isArray(result.content)) return refused(tool, 'Leeway gave no readable answer: nothing was assumed to have run');
   const text = textOf(result);
+  // a replayed recorded executor error (idempotency key): the first attempt may have sent before it threw (an x402
+  // authorization that left, then the merchant failed): never "nothing was sent"
+  if (result.isError && /recorded outcome, replayed/.test(text)) return { status: 'failed', tool, unknown: true, idempotency: 'replayed', reason: `outcome unknown: ${cut(text.replace(/^Error:\s*/, ''), 400)}. Leeway may have run it; check spending_report / list_approvals / the explorer before retrying with a new tool call`, data: { idempotency: { state: 'replayed' } } };
   if (result.isError) return refused(tool, cut(text.replace(/^Error:\s*/, '')) || 'Leeway answered with an error');
   const data = parse(text);
   if (data === undefined) return signing ? refused(tool, `Leeway answered in a form the adapter cannot read: ${cut(text, 200)}`) : { status: 'done', tool, data: text };
@@ -151,6 +156,9 @@ export function classifyToolResult(tool, result, { signing = SIGNING_TOOLS.inclu
     if (data.status === 'pending_approval') return refused(tool, 'Leeway parked the call but returned no usable approval id', data);
     if (data.status === 'blocked') {
       const reason = String(data.reason ?? 'blocked by Leeway') + ((data.policy?.reasons ?? []).length && !String(data.reason ?? '').includes(data.policy.reasons[0]) ? `: ${data.policy.reasons.join('; ')}` : '');
+      // an idempotency refusal is not a policy refusal: the first call under the key may have run (in flight, a crash
+      // between send and record, an unreadable store, a key the adapter derived that Leeway holds for another record)
+      if (UNKNOWN_STATES.has(data.idempotency?.state)) return unknownIdempotency(tool, reason, data);
       const m = STILL_PENDING.exec(reason);
       if (m) return { status: 'parked', tool, approvalId: m[1].toUpperCase(), reason: 'the owner has not approved yet', reasons: [], expiresAt: null, next: null, stillPending: true, data };
       return refused(tool, reason, data);
@@ -162,6 +170,15 @@ export function classifyToolResult(tool, result, { signing = SIGNING_TOOLS.inclu
 
 export function refused(tool, reason, data = null) {
   return { status: 'refused', tool, reason: String(reason), ...(data != null && { data }) };
+}
+
+/** Idempotency states under which the first call may have run: an answer the adapter never reads as "nothing was sent". */
+export const UNKNOWN_STATES = new Set(['in_flight', 'conflict', 'store_unreadable', 'store_full']);
+/** An idempotency refusal as the adapter reports it: failed, outcome unknown, check first. */
+export function unknownIdempotency(tool, reason, data = null) {
+  const state = data?.idempotency?.state ?? 'unknown';
+  const what = state === 'conflict' ? 'Leeway holds another record under this call\'s idempotency key' : state === 'store_unreadable' ? 'Leeway cannot read the record of this call\'s idempotency key' : state === 'store_full' ? 'Leeway\'s idempotency store refused this call' : 'the first call under this idempotency key is still running or stopped between sending and recording';
+  return { status: 'failed', tool, unknown: true, idempotency: state, reason: `outcome unknown: ${what} (${cut(reason, 300)}). Leeway may have run it; check spending_report / list_approvals / the explorer before retrying with a new tool call`, ...(data != null && { data }) };
 }
 
 /** What the model sees for an outcome: short JSON that says what happened and what may happen next. */

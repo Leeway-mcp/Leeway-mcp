@@ -22,6 +22,8 @@ import sys
 import time
 from typing import Any
 
+import uuid
+
 from agents import Agent, FunctionTool, ModelResponse, Runner, Usage
 from agents.mcp import MCPServerStdio
 from agents.models.interface import Model
@@ -64,6 +66,7 @@ class ScriptedModel(Model):
 
     def __init__(self, calls: list[tuple[str, dict[str, Any]]]):
         self.calls = calls
+        self.run_id = uuid.uuid4().hex[:8]  # call ids differ per run, so idempotency keys are never reused across runs
 
     async def get_response(self, system_instructions, input, model_settings, tools, output_schema, handoffs, tracing, *, previous_response_id=None, conversation_id=None, prompt=None) -> ModelResponse:  # noqa: ANN001
         items = input if isinstance(input, list) else []
@@ -71,7 +74,7 @@ class ScriptedModel(Model):
         n = len(outputs)
         if n < len(self.calls):
             name, args = self.calls[n]
-            call = ResponseFunctionToolCall(type="function_call", id=f"fc_{n + 1}", call_id=f"call_{n + 1}", name=name, arguments=json.dumps(args), status="completed")
+            call = ResponseFunctionToolCall(type="function_call", id=f"fc_{self.run_id}_{n + 1}", call_id=f"call_{self.run_id}_{n + 1}", name=name, arguments=json.dumps(args), status="completed")
             return ModelResponse(output=[call], usage=Usage(), response_id=None)
         last = str(outputs[-1].get("output", "")) if outputs else ""
         text = f"Done. Leeway's last answer: {last[:300]}"

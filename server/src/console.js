@@ -11,6 +11,7 @@ import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
 import { describeRule } from './policyfile.js';
 import { indexSetting, indexPubkey, loadIndex, STALE_MS } from './x402index.js';
 import { listApprovals, approvalsFile } from './approvals.js';
+import { idempotencyHealth } from './idempotency.js';
 import { loadAccount, agentAddress, accountMode, execution, keyFile } from './wallet.js';
 import { activeSigner, signerProblem } from './signers/index.js';
 import { CHAINS, CHAIN_NAMES, rpc } from './data.js';
@@ -225,6 +226,16 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const writes = tp.tools.filter((t) => ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance'].includes(t));
     ok('tool profile', `${tp.profile} (${tp.source}) · ${tp.tools.length} tools · ${writes.length ? `can sign: ${writes.join(', ')}` : 'read-only: no tool can sign'}`);
     if (tp.source === 'LEEWAY_TOOLS' && String(env.LEEWAY_PROFILE ?? '').trim()) warn('tool profile', `LEEWAY_TOOLS replaces LEEWAY_PROFILE=${String(env.LEEWAY_PROFILE).trim()}: the profile is not applied`, 'unset one of them; LEEWAY_TOOLS wins whenever it is set');
+  }
+  // idempotency store (idempotency.js): a record that cannot be read refuses its key (fail closed); a key flagged
+  // ledger_write_failed names a forwarded transaction the ledger does not hold
+  if (env === process.env) {
+    try {
+      const h = idempotencyHealth();
+      if (h.corrupt.length) bad('idempotency store', `${h.corrupt.length} unreadable record(s) in ${h.dir}: their keys are refused (outcome unknown)`, `restore each from its .bak (same name + .bak) or move it away after checking the ledger and the chain: ${h.corrupt.slice(0, 3).join(', ')}`);
+      else if (h.ledgerGaps.length) warn('idempotency store', `${h.ledgerGaps.length} forwarded transaction(s) missing from the ledger (ledger_write_failed): ${h.ledgerGaps.slice(0, 3).map((g) => `${g.tool} ${g.tx ?? ''} at ${g.finished_at}`).join('; ')}`, 'fix the ledger folder (disk, permissions), then reconcile these against the chain; the keys keep answering with the recorded hash');
+      else ok('idempotency store', `${h.dir} · ${h.records} record(s)${h.running ? ` · ${h.running} running (outcome unknown, oldest ${h.oldestRunning})` : ''}${h.parked ? ` · ${h.parked} parked` : ''}${process.platform !== 'win32' && h.mode != null && (h.mode & 0o077) ? ` · mode ${h.mode.toString(8)}: chmod 700 it` : ''}`);
+    } catch (e) { warn('idempotency store', `could not be read: ${String(e?.message ?? e).split('\n')[0]}`, 'check LEEWAY_IDEMPOTENCY (a folder next to approvals.json)'); }
   }
   // multi-agent mode (agents.js)
   if (env === process.env && agentsEnabled()) {

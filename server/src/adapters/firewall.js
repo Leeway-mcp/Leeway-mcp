@@ -14,7 +14,7 @@ import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { custom, parseEther, parseTransaction, recoverTransactionAddress, toHex, isAddress, getAddress } from 'viem';
-import { SERVER_ENTRY, refused } from './index.js';
+import { SERVER_ENTRY, refused, UNKNOWN_STATES, unknownIdempotency } from './index.js';
 
 export const FIREWALL_CODES = Object.freeze({ NEEDS_APPROVAL: -32040, BLOCKED: -32041, METHOD_REFUSED: -32042, UPSTREAM: -32050, UNAUTHORIZED: -32001 });
 /** The port `leeway-mcp proxy` listens on by default. The adapters never fall back to it: the URL is always explicit. */
@@ -105,6 +105,8 @@ export function rpcErrorOutcome(tool, err) {
   }
   if (err.code === FIREWALL_CODES.BLOCKED) {
     const reason = String(d.reason ?? msg.replace(/^Leeway Firewall: refused \((.*)\)$/s, '$1'));
+    // an idempotency refusal: the first request under the key may have been forwarded (never "nothing was sent")
+    if (UNKNOWN_STATES.has(d.idempotency?.state)) return unknownIdempotency(tool, reason, { code: err.code, ...d });
     const m = STILL_PENDING.exec(reason);
     if (m) return { status: 'parked', tool, approvalId: m[1].toUpperCase(), reason: 'the owner has not approved yet', reasons: [], expiresAt: null, next: null, stillPending: true, data: { code: err.code, ...d } };
     return refused(tool, reason, { code: err.code, ...d });
@@ -204,6 +206,24 @@ export function firewallSend({ url, token = process.env.LEEWAY_PROXY_TOKEN, acco
       let j;
       try {
         if (account) {
+          // with a key and no signed bytes in memory (a restarted guard without a persistent store): ask the firewall
+          // what it recorded under the key before signing anything. A record means the first bytes were decided on
+          if (idempotencyKey && !memo.raw) {
+            const known = await firewallRpc('leeway_idempotency', [idempotencyKey], opts);
+            const rec = known?.result;
+            if (rec && typeof rec === 'object') {
+              if (rec.state === 'running' || rec.state === 'store_unreadable') return unknownIdempotency(name, `the firewall's record of this call is ${rec.state}`, { idempotency: { state: rec.state === 'running' ? 'in_flight' : rec.state } });
+              if (rec.error) return unknownIdempotency(name, rec.error, { idempotency: { state: 'in_flight' } });
+              if (rec.outcome?.error) {
+                const o = rpcErrorOutcome(name, rec.outcome.error) ?? refused(name, 'unreadable recorded firewall error');
+                // a parked record: the approved retry needs the signed bytes, which only the guard's store holds
+                if (o.status === 'parked' && approvalId) return { status: 'failed', tool: name, unknown: true, reason: `the owner approved ${approvalId}, but the signed bytes of that transaction are not in this process (the firewall recorded the call under its idempotency key). Keep the guard store across restarts (fileStore) to resume raw sends; the parked request expires unused otherwise`, data: rec };
+                return o;
+              }
+              if (typeof rec.outcome?.result === 'string') return { status: 'done', tool: name, data: { status: 'sent', tx_hash: rec.outcome.result, from: sender, to, value, ...(approvalId && { approved_by: approvalId }), via: 'leeway-firewall', idempotency: { state: 'replayed' } } };
+              return unknownIdempotency(name, 'the firewall holds a record of this call the adapter cannot read', { idempotency: { state: 'in_flight' } });
+            }
+          }
           // the approved retry sends the bytes the owner approved; a first send prepares and signs a new transaction
           if (!approvalId || !memo.raw) {
             try { memo.raw = await signThroughFirewall(account, { to: getAddress(to.toLowerCase()), value: wei, data, chainId: expectedChain }, opts); } catch (e) { return refused(name, `${cut(e?.message ?? e, 300)}. Nothing was signed or sent`); }

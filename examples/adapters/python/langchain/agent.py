@@ -21,6 +21,7 @@ import json
 import os
 import sys
 import time
+import uuid
 import warnings
 from typing import Annotated, Any
 
@@ -97,7 +98,8 @@ class ScriptedChat(GenericFakeChatModel):
 
 
 def scripted(calls: list[tuple[str, dict[str, Any]]]) -> ScriptedChat:
-    msgs = [AIMessage(content="", tool_calls=[{"name": n, "args": a, "id": f"call_{i + 1}", "type": "tool_call"}]) for i, (n, a) in enumerate(calls)]
+    run_id = uuid.uuid4().hex[:8]  # call ids differ per run, so idempotency keys are never reused across runs
+    msgs = [AIMessage(content="", tool_calls=[{"name": n, "args": a, "id": f"call_{run_id}_{i + 1}", "type": "tool_call"}]) for i, (n, a) in enumerate(calls)]
     msgs.append(AIMessage(content="Done: see Leeway's answers above."))
     return ScriptedChat(messages=iter(msgs))
 

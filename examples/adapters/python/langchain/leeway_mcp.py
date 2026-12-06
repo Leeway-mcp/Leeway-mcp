@@ -190,11 +190,24 @@ def parse_result(result: Any) -> dict[str, Any]:
     return data if isinstance(data, dict) else {"value": data}
 
 
+UNKNOWN_STATES = ("in_flight", "conflict", "store_unreadable", "store_full")
+
+
+def unknown(tool: str, reason: str) -> dict[str, Any]:
+    """The first call under this key may have run: never "nothing was sent"; the model is told to check first."""
+    text = f"outcome unknown: {reason[:300]}. Leeway may have run it; check spending_report, list_approvals or the explorer before trying again with a new call"
+    return {"status": "failed", "tool": tool, "unknown": True, "reason": text, "model": json.dumps({"status": "failed", "tool": tool, "outcome": "unknown", "reason": text})}
+
+
 def outcome(tool: str, data: dict[str, Any]) -> dict[str, Any]:
     """What the framework sees: parked (approval id), refused, failed or done, plus the JSON the model gets."""
     if "error" in data:
+        if "recorded outcome, replayed" in str(data["error"]):
+            return unknown(tool, str(data["error"]))  # a replayed executor error: the first attempt may have sent
         return {"status": "refused", "tool": tool, "reason": data["error"], "model": json.dumps({"status": "refused_by_leeway", "tool": tool, "reason": data["error"], "note": "Leeway refused this action. Nothing was signed or sent."})}
     st = data.get("status")
+    if st == "blocked" and (data.get("idempotency") or {}).get("state") in UNKNOWN_STATES:
+        return unknown(tool, str(data.get("reason", "")))
     if st == "pending_approval" and isinstance(data.get("approval_id"), str):
         aid = data["approval_id"].upper()
         reason = "; ".join(data.get("reasons") or []) or "needs owner approval"
@@ -263,6 +276,10 @@ class LeewayGuard:
             if st in ("pending", "unknown"):
                 return still_waiting(name, rec["approval_id"])
             self.parked.pop((name, canon), None)
+            if st == "used":
+                # the approved retry ran elsewhere (another process, a lost answer): Leeway replays its outcome under the key
+                out = await self.call(name, {**args, "approval_id": rec["approval_id"], "idempotency_key": rec["key"]})
+                return self._finish(name, call_id, outcome(name, out))
             return self._finish(name, call_id, outcome(name, {"status": "blocked", "reason": f"approval {rec['approval_id']} is {st}: the owner did not approve this call"}))
         # only the signing tools take a key (a read runs as often as asked)
         key = derive_key(name, canon, call_id) if call_id and name in SIGNING_TOOLS else None
