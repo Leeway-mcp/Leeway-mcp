@@ -155,6 +155,11 @@
       rows.push(h('div', { class: `row ${c.direction}` }, h('i', null, c.direction === 'out' ? '−' : '+'), h('b', null, `${num(c.amount)} ${c.symbol}`), h('span', null, money(c.value_usd))));
     }
     for (const a of r.approvals || []) {
+      // approve(x, 0): a revoke. An info row, never the red spender warning (the allowance goes away)
+      if (a.type !== 'all_nfts' && !a.operator && a.amount != null && a.amount !== 'unlimited' && Number(a.amount) === 0) {
+        rows.push(h('div', { class: 'row rev' }, h('i', null, '↺'), h('b', null, 'Revoke: sets allowance to 0'), h('span', null, `${a.symbol || 'token'} · spender `, h('code', null, short(a.spender)))));
+        continue;
+      }
       const what = a.type === 'all_nfts' ? `All ${a.collection_name ? `${a.collection_name} ` : ''}NFTs` : `${a.amount === 'unlimited' ? 'Unlimited' : num(a.amount)} ${a.symbol}`;
       rows.push(h('div', { class: 'row appr' }, h('i', null, '!'), h('b', null, what), h('span', null, 'approve → ', spender(a.spender || a.operator, a.spender_is_contract))));
     }
@@ -263,6 +268,7 @@
     .row.in { border-left: 2px solid rgba(33, 211, 107, .7); } .row.in i { color: #21d36b; }
     .row.appr { border-color: rgba(255, 176, 32, .3); background: repeating-linear-gradient(-45deg, rgba(255, 176, 32, .04) 0 8px, transparent 8px 16px), #0c0c13; } .row.appr i { color: #ffb020; }
     .t-bad .row.appr { border-color: rgba(255, 69, 69, .4); background: repeating-linear-gradient(-45deg, rgba(255, 59, 59, .06) 0 8px, transparent 8px 16px), #0c0c13; } .t-bad .row.appr i, .t-bad .row.appr b { color: #ff8a8a; }
+    .row.rev { border-left: 2px solid rgba(120, 160, 255, .6); } .row.rev i { color: #8fb0ff; }
     .row.call b { font-size: 13px; } .row.call i { font-size: 12px; color: #8a8a99; }
     .row.c-good { border-left: 2px solid rgba(33, 211, 107, .7); } .row.c-warn { border-left: 2px solid rgba(255, 176, 32, .8); }
     .row.c-bad { border-left: 2px solid rgba(255, 69, 69, .8); background: rgba(255, 59, 59, .05); } .row.c-bad i, .row.c-bad span { color: #ff8a8a; }

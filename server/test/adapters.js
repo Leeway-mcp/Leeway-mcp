@@ -382,6 +382,7 @@ const eth = (usd) => { const w = wei(usd); const s = (w / 10n ** 18n).toString()
 
 const seen = [];
 let upHook = null; // runs once before the upstream answers (red team T N5: the store is broken mid-forward)
+let upDelayMs = 0; // a slow upstream for sends: the adapter's request times out while the firewall still forwards
 const up = http.createServer((req, res) => {
   let b = '';
   req.on('data', (c) => { b += c; });
@@ -407,8 +408,8 @@ const up = http.createServer((req, res) => {
         default: return { error: { code: -32601, message: `upstream: ${j.method} not found` } };
       }
     })();
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, ...r }));
+    const answer = () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, ...r })); };
+    if (upDelayMs && /^eth_send/.test(j.method)) setTimeout(answer, upDelayMs); else answer();
   });
 });
 await new Promise((ok) => up.listen(0, '127.0.0.1', ok));
@@ -488,7 +489,7 @@ try {
   check('idempotency: the same tool call from a fresh process is answered by the firewall\'s record, not sent again', k2.status === 'done' && k2.data.tx_hash === k1.data.tx_hash && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(k2));
   // the derived key binds tool, arguments and call id: the firewall refuses that key for other parameters
   const k3 = await firewallRpc('eth_sendTransaction', [{ from: UPSTREAM_KEY_ACCOUNT.toLowerCase(), to: RECIP.toLowerCase(), value: '0x1' }], { url: fw.url, idempotencyKey: g.recall('idem-1').idempotencyKey });
-  check('idempotency: the same key with other parameters is refused by the firewall (-32041, conflict), nothing sent', k3.error?.code === -32041 && k3.error.data?.idempotency?.state === 'conflict' && /different call/.test(k3.error.message) && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(k3.error).slice(0, 200));
+  check('idempotency: the same key with other parameters is refused by the firewall (-32041, conflict), nothing sent', k3.error?.code === -32041 && k3.error.data?.idempotency?.state === 'conflict' && /different call/.test(k3.error.message) && /nothing was forwarded/.test(k3.error.message) && !/nothing was run/.test(k3.error.message) && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(k3.error).slice(0, 200));
   const k4 = await firewallRpc('eth_sendTransaction', [{ from: UPSTREAM_KEY_ACCOUNT.toLowerCase(), to: RECIP.toLowerCase(), value: '0x1' }], { url: fw.url, idempotencyKey: g.recall('idem-1').idempotencyKey + 'x' });
   check('idempotency: a different key is a different request', typeof k4.result === 'string' && sentUp('eth_sendTransaction', n).length === 2);
   n = seen.length;
@@ -576,10 +577,65 @@ try {
   const slowClient = { listTools: async () => [{ name: 'send_transaction', inputSchema: { type: 'object', properties: { idempotency_key: {} } } }], callTool: async (name, args, { timeoutMs } = {}) => { if (name !== 'send_transaction') return text({ status: 'pending' }); return new Promise((_, no) => setTimeout(() => no(new Error('MCP error -32001: Request timed out')), timeoutMs)); } };
   const gsf = createLeewayGuard({ client: slowClient, signingTimeoutMs: 30, store: fileStore(storeFile) });
   const u1 = await gsf.run('send_transaction', { to: RECIP, value: '0.5' }, { key: 'u-1' });
-  const gsf2 = createLeewayGuard({ client: { listTools: slowClient.listTools, callTool: async () => { throw new Error('must not be called'); } }, store: fileStore(storeFile) });
-  const u2 = await gsf2.run('send_transaction', { value: '0.5', to: RECIP }, { key: 'u-2' });
-  check('a persistent store keeps the "outcome unknown" memory across guards: the identical call is not sent again', u1.unknown && u2.unknown && /idempotency key/.test(u1.reason) && gsf2.recall('u-1')?.idempotencyKey === idempotencyKeyFor('send_transaction', canonicalJson({ to: RECIP, value: '0.5' }), 'u-1'), u2.reason);
-  check('recall() never returns an unknown-memory record', gsf2.recall(UNKNOWN_PREFIX + 'send_transaction\n' + canonicalJson({ to: RECIP, value: '0.5' }))?.unknown === true && gsf2.recall('nope') === null);
+  const u1Key = idempotencyKeyFor('send_transaction', canonicalJson({ to: RECIP, value: '0.5' }), 'u-1');
+  check('a keyed signing call that times out says the key keeps Leeway from running it twice', u1.unknown && /idempotency key, so Leeway will not run it twice/.test(u1.reason) && /before making a new call/.test(u1.reason), u1.reason);
+  // a restarted guard (same file store) whose Leeway cannot be reached: the remembered unknown stands, nothing is assumed
+  const downClient = { listTools: slowClient.listTools, callTool: async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:1'); } };
+  const ud = await createLeewayGuard({ client: downClient, store: fileStore(storeFile) }).run('send_transaction', { value: '0.5', to: RECIP }, { key: 'u-1' });
+  check('outcome unknown + Leeway unreachable: the remembered unknown stands (never "nothing was sent")', ud.unknown && ud.status === 'failed' && !/nothing was sent/.test(ud.reason), ud.reason);
+  // a restarted guard whose Leeway has the call recorded under the key: it asks again with the same key and gets the hash
+  const asked = [];
+  const replayClient = { listTools: slowClient.listTools, callTool: async (name, args) => { asked.push({ name, args }); return text({ status: 'sent', tx_hash: '0x' + 'cd'.repeat(32), idempotency: { key: args.idempotency_key, state: 'replayed' } }); } };
+  const gsf2 = createLeewayGuard({ client: replayClient, store: fileStore(storeFile) });
+  const u2 = await gsf2.run('send_transaction', { value: '0.5', to: RECIP }, { key: 'u-1' });
+  check('after a restart (file store) the same tool call asks Leeway again under the same key and gets the recorded hash', u2.status === 'done' && u2.data.tx_hash === '0x' + 'cd'.repeat(32) && asked.length === 1 && asked[0].args.idempotency_key === u1Key && !('approval_id' in asked[0].args), JSON.stringify(asked));
+  const u3 = await gsf2.run('send_transaction', { value: '0.5', to: RECIP }, { key: 'u-1' });
+  check('Leeway\'s answer replaces the unknown in the store: asked again, the call is answered from memory', u3.status === 'done' && asked.length === 1 && gsf2.recall('u-1')?.outcome?.status === 'done' && gsf2.recall('u-1')?.idempotencyKey === u1Key && !fileStore(storeFile).has(UNKNOWN_PREFIX + 'send_transaction\n' + canonicalJson({ to: RECIP, value: '0.5' })));
+  // an unkeyed call keeps the cached unknown: there is nothing Leeway could answer it from
+  const unkeyedStore = new Map();
+  const gNoKey = createLeewayGuard({ client: { listTools: async () => [], callTool: slowClient.callTool }, signingTimeoutMs: 30, store: unkeyedStore });
+  const nk1 = await gNoKey.run('send_transaction', { to: RECIP, value: '0.6' }, { key: 'nk-1' });
+  const nk2 = await gNoKey.run('send_transaction', { to: RECIP, value: '0.6' }, { key: 'nk-1' });
+  check('a call sent without a key (a server before 1.0.1) keeps its remembered unknown and is not asked again', nk1.unknown && nk2 === nk1 && !/idempotency key/.test(nk1.reason));
+  // an action whose responder keeps no keys (a firewall before 1.0.1: no idempotency_keys on /health) is never asked again
+  let oldRuns = 0;
+  const gOld = createLeewayGuard({ actions: { old_send: { signing: true, inputSchema: { type: 'object', properties: {} }, run: async () => { oldRuns++; return { status: 'failed', tool: 'old_send', unknown: true, reason: 'outcome unknown: timed out' }; } } } });
+  const ol1 = await gOld.run('old_send', { v: 1 }, { key: 'old-1' });
+  const ol2 = await gOld.run('old_send', { v: 1 }, { key: 'old-1' });
+  check('an action that keeps no keys keeps its remembered unknown: run once, never resent', ol1.unknown && ol2 === ol1 && oldRuns === 1);
+  // after the 10-minute memory the record under the tool call id still carries the key: Leeway is asked again then too
+  const late = [];
+  const lateStore = fileStore(storeFile);
+  lateStore.set('u-9', { name: 'send_transaction', canon: canonicalJson({ to: RECIP, value: '0.7' }), args: { to: RECIP, value: '0.7' }, memo: {}, idempotencyKey: 'lw1-late', outcome: { status: 'failed', tool: 'send_transaction', unknown: true, reason: 'outcome unknown: timed out' }, at: Date.now(), parkedOnce: false, parked: null });
+  const gLate2 = createLeewayGuard({ client: { listTools: slowClient.listTools, callTool: async (name, args) => { late.push(args); return text({ status: 'pending_approval', approval_id: 'ABCDEF0123456789', reasons: ['above per-transaction limit of $5'], idempotency: { state: 'replayed' } }); } }, store: fileStore(storeFile), unknownCooldownMs: 0 });
+  const lp = await gLate2.run('send_transaction', { to: RECIP, value: '0.7' }, { key: 'u-9' });
+  check('a stored unknown past the memory window is asked again under its key: Leeway\'s parked answer (same approval id) becomes resumable', lp.status === 'parked' && lp.approvalId === 'ABCDEF0123456789' && late.length === 1 && late[0].idempotency_key === 'lw1-late' && gLate2.recall('u-9')?.parkedOnce === true && gLate2.recall('u-9')?.parked?.approvalId === 'ABCDEF0123456789', JSON.stringify(late));
+
+  // P1-1 (1.0.1 review): a send whose answer was lost (the adapter timed out while the firewall forwarded) is asked
+  // again under the same key by the same tool call: the firewall's recorded hash comes back, one broadcast in all
+  upDelayMs = 700;
+  n = seen.length;
+  const gLost = createLeewayGuard({ client, actions: { wallet_send: firewallSend({ url: fw.url, from: UPSTREAM_KEY_ACCOUNT, timeoutMs: 200 }) } });
+  const lost1 = await gLost.run('wallet_send', { to: RECIP, value: eth(2) }, { key: 'lost-1' });
+  check('timeout: a firewall send whose answer was lost is "failed, outcome unknown"', lost1.status === 'failed' && lost1.unknown && /idempotency key/.test(lost1.reason), lost1.reason);
+  const lost2 = await gLost.run('wallet_send', { to: RECIP, value: eth(2) }, { key: 'lost-1' });
+  check('asked again while the firewall still forwards: still outcome unknown (in flight), nothing forwarded twice', lost2.status === 'failed' && lost2.unknown && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(lost2).slice(0, 200));
+  await new Promise((ok) => setTimeout(ok, 1200));
+  const lost3 = await gLost.run('wallet_send', { to: RECIP, value: eth(2) }, { key: 'lost-1' });
+  check('timeout, then the same run: done with the transaction hash, 1 broadcast in all', lost3.status === 'done' && /^0xa{64}$/.test(lost3.data.tx_hash) && sentUp('eth_sendTransaction', n).length === 1, JSON.stringify(lost3).slice(0, 200));
+  const lost4 = await gLost.run('wallet_send', { to: RECIP, value: eth(2) }, { key: 'lost-1' });
+  check('after that the call is answered from memory (done), still 1 broadcast', lost4.status === 'done' && lost4.data.tx_hash === lost3.data.tx_hash && sentUp('eth_sendTransaction', n).length === 1);
+  // the same with a file store and a restart of the agent process in between
+  upDelayMs = 700;
+  n = seen.length;
+  const lostFile = path.join(STATE, 'guard-lost.json');
+  const lostA = await createLeewayGuard({ client, actions: { wallet_send: firewallSend({ url: fw.url, from: UPSTREAM_KEY_ACCOUNT, timeoutMs: 200 }) }, store: fileStore(lostFile) }).run('wallet_send', { to: RECIP, value: eth(2.5) }, { key: 'lost-2' });
+  await new Promise((ok) => setTimeout(ok, 1200));
+  upDelayMs = 0;
+  const gAfter = createLeewayGuard({ client, actions: { wallet_send: firewallSend({ url: fw.url, from: UPSTREAM_KEY_ACCOUNT }) }, store: fileStore(lostFile) });
+  const lostB = await gAfter.run('wallet_send', { to: RECIP, value: eth(2.5) }, { key: 'lost-2' });
+  check('timeout, restart (file store), the same run: done with the transaction hash, 1 broadcast in all', lostA.unknown && lostB.status === 'done' && /^0xa{64}$/.test(lostB.data.tx_hash) && sentUp('eth_sendTransaction', n).length === 1 && gAfter.recall('lost-2')?.outcome?.status === 'done', JSON.stringify(lostB).slice(0, 200));
+  upDelayMs = 0;
 
   // a local key: the parked signed bytes are what the approved retry sends
   n = seen.length;

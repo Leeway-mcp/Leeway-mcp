@@ -13,6 +13,8 @@ The guard below is the Python counterpart of `leeway-mcp/adapters` (JS): it rout
 remembers a parked call by its approval id, and retries the SAME call with that id only once Leeway says the owner
 approved it. Every call carries an idempotency key derived from the framework's tool call id, so a tool body that runs
 twice for one call (a LangGraph resume, a retried request) gets Leeway's recorded outcome and never a second spend.
+Leeway 1.0.1+ only: the guard sends the key only to a tool whose inputSchema lists `idempotency_key`; against an older
+server the key would be ignored, so the guard sends none and warns once.
 """
 from __future__ import annotations
 
@@ -30,6 +32,8 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 SIGNING_TOOLS = ("send_transaction", "execute_swap", "x402_pay", "revoke_allowance")
+# said once when a signing tool's schema has no idempotency_key (a server before 1.0.1 ignores the key)
+OLD_SERVER_WARNING = "this Leeway server is older than 1.0.1; idempotency keys are ignored"
 READ_TOOLS = ("policy_check", "my_budget", "check_address", "x402_quote", "approval_status", "list_approvals")
 
 # Circle USDC on Base Sepolia (the only asset x402_pay settles there) and a pay-to nobody holds the key for
@@ -245,13 +249,36 @@ class LeewayGuard:
         and, only when the OWNER approved, sends the same call with that approval id and the original key, once;
       - every call carries an idempotency key derived from the tool call id: asked again (a resumed tool body, a lost
         answer), Leeway returns the recorded outcome (the same approval id for a parked call) instead of running again.
+        Only to tools whose inputSchema lists `idempotency_key` (`schemas`, from the server's own tool list: Leeway
+        1.0.1+); otherwise no key is sent and the guard warns once (OLD_SERVER_WARNING).
     The framework's own "approve" never approves anything: it only lets the guard look again.
     """
 
-    def __init__(self, invoke: Callable[[str, dict[str, Any]], Awaitable[Any]]):
+    def __init__(self, invoke: Callable[[str, dict[str, Any]], Awaitable[Any]], schemas: dict[str, Any] | None = None,
+                 warn: Callable[[str], None] | None = None):
         self.invoke = invoke
-        self.parked: dict[tuple[str, str], dict[str, str]] = {}
+        self.parked: dict[tuple[str, str], dict[str, Any]] = {}
         self.finished: dict[tuple[str, str], dict[str, Any]] = {}  # (tool, call id) -> a final outcome: the approval hook and the tool share it
+        self.keyed: set[str] = set()  # signing tools whose schema takes idempotency_key
+        self.warned = False
+        self.warn = warn or (lambda msg: print(f"warning: {msg}", file=sys.stderr))
+        if schemas is not None:
+            self.use_schemas(schemas)
+
+    def use_schemas(self, schemas: dict[str, Any]) -> None:
+        """The server's tool schemas by name (inputSchema): the guard sends idempotency_key only where it is listed."""
+        self.keyed = {n for n, s in schemas.items() if isinstance(s, dict) and "idempotency_key" in (s.get("properties") or {})}
+
+    def key_for(self, name: str, canon: str, call_id: str | None) -> str | None:
+        """The idempotency key of a signing call, or None: a read, no call id, or a server that takes no key (warned once)."""
+        if not call_id or name not in SIGNING_TOOLS:
+            return None
+        if name not in self.keyed:
+            if not self.warned:
+                self.warned = True
+                self.warn(f"{OLD_SERVER_WARNING} (the {name} schema has no idempotency_key; upgrade with npx -y leeway-mcp@latest)")
+            return None
+        return derive_key(name, canon, call_id)
 
     async def call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         return parse_result(await self.invoke(name, args))
@@ -273,7 +300,7 @@ class LeewayGuard:
         if rec:
             st = await self.status(rec["approval_id"])
             if st == "approved":
-                out = await self.call(name, {**args, "approval_id": rec["approval_id"], "idempotency_key": rec["key"]})
+                out = await self.call(name, with_key({**args, "approval_id": rec["approval_id"]}, rec["key"]))
                 if out.get("status") == "blocked" and "is pending" in str(out.get("reason", "")):
                     return still_waiting(name, rec["approval_id"])
                 self.parked.pop((name, canon), None)
@@ -281,19 +308,19 @@ class LeewayGuard:
             if st in ("pending", "unknown"):
                 return still_waiting(name, rec["approval_id"])
             self.parked.pop((name, canon), None)
-            if st == "used":
+            if st == "used" and rec["key"]:
                 # the approved retry ran elsewhere (another process, a lost answer): Leeway replays its outcome under the key
                 out = await self.call(name, {**args, "approval_id": rec["approval_id"], "idempotency_key": rec["key"]})
                 return self._finish(name, call_id, outcome(name, out))
             return self._finish(name, call_id, outcome(name, {"status": "blocked", "reason": f"approval {rec['approval_id']} is {st}: the owner did not approve this call"}))
-        # only the signing tools take a key (a read runs as often as asked)
-        key = derive_key(name, canon, call_id) if call_id and name in SIGNING_TOOLS else None
-        out = await self.call(name, {**args, "idempotency_key": key} if key else args)
+        # only the signing tools take a key (a read runs as often as asked), and only on a server that lists it
+        key = self.key_for(name, canon, call_id)
+        out = await self.call(name, with_key(args, key))
         o = outcome(name, out)
-        if o["status"] == "parked" and key:
+        if o["status"] == "parked" and call_id and name in SIGNING_TOOLS:
             self.parked[(name, canon)] = {"approval_id": o["approval_id"], "key": key}
             return o
-        return self._finish(name, call_id, o) if key else o
+        return self._finish(name, call_id, o)
 
     def _finish(self, name: str, call_id: str | None, o: dict[str, Any]) -> dict[str, Any]:
         if call_id and name in SIGNING_TOOLS:
@@ -302,6 +329,10 @@ class LeewayGuard:
 
     def parked_ids(self) -> list[str]:
         return [r["approval_id"] for r in self.parked.values()]
+
+
+def with_key(args: dict[str, Any], key: str | None) -> dict[str, Any]:
+    return {**args, "idempotency_key": key} if key else args
 
 
 def model_schema(schema: dict[str, Any] | None) -> dict[str, Any]:

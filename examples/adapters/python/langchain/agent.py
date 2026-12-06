@@ -143,7 +143,8 @@ async def main() -> None:
     async with MCPAdapter({"mcpServers": {"leeway": {"command": cmd[0], "args": cmd[1:], "env": env}}}) as adapter:
         mcp_tools = await adapter.list_tools()
         by_name = {t.name: t for t in mcp_tools}
-        guard = L.LeewayGuard(lambda name, args: by_name[name].ainvoke(args))
+        # the server's own schemas: the guard sends idempotency_key only where a tool lists it (Leeway 1.0.1+)
+        guard = L.LeewayGuard(lambda name, args: by_name[name].ainvoke(args), schemas={t.name: json_schema_of(t) for t in mcp_tools})
         names = L.READ_TOOLS + (L.SIGNING_TOOLS if spend else ())
         tools = leeway_langchain_tools(mcp_tools, guard, names)
         print(f"{len(mcp_tools)} Leeway tools; the agent gets {len(tools)}: {', '.join(t.name for t in tools)}"

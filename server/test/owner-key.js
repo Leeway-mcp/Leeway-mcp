@@ -103,6 +103,7 @@ check('doctor: owner key pinned by LEEWAY_OWNER_PUBKEY is reported ✓', /✓ ow
 const docNo = spawnSync(process.execPath, ['src/index.js', 'doctor'], { env: { ...process.env, LEEWAY_OWNER_KEY_FILE: path.join(dir, 'missing.json') }, encoding: 'utf8', timeout: 60000 });
 check('doctor: no owner key is a loud warning with a fix', /! owner key +NONE/.test(docNo.stdout) && /owner-key init/.test(docNo.stdout));
 check('doctor: state files writable by this user are flagged', /! state files/.test(docNo.stdout) && /separate OS user/.test(docNo.stdout));
+check('doctor: the state files warning names the idempotency/ folder and its records', /! state files[^\n]*idempotency/.test(docNo.stdout) && /idempotency records/.test(docNo.stdout), (docNo.stdout.match(/! state files[^\n]*/) ?? [''])[0].slice(0, 300));
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall owner key checks passed');
 process.exit(failed ? 1 : 0);

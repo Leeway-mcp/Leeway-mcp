@@ -196,6 +196,8 @@ export function firewallSend({ url, token = process.env.LEEWAY_PROXY_TOKEN, acco
       required: ['to', 'value'],
       additionalProperties: false,
     },
+    // the guard asks again under a key only a firewall that keeps keys: from 1.0.1 on, GET /health says idempotency_keys
+    async keepsKeys() { const h = await ensureFirewall(opts.url); return h?.idempotency_keys === true; },
     async run(args, { approvalId = null, memo = {}, idempotencyKey = null } = {}) {
       const to = String(args?.to ?? ''), value = String(args?.value ?? '0'), data = String(args?.data ?? '0x') || '0x';
       if (!isAddress(to, { strict: false })) return refused(name, `"to" is not an address: ${cut(to, 60)}`);
@@ -234,9 +236,9 @@ export function firewallSend({ url, token = process.env.LEEWAY_PROXY_TOKEN, acco
           j = await firewallRpc('eth_sendTransaction', [tx], { ...opts, approvalId, idempotencyKey });
         }
       } catch (e) {
-        if (e?.sent === false) return refused(name, `${cut(e?.message ?? e, 300)}`);
+        if (e?.sent === false) return { ...refused(name, `${cut(e?.message ?? e, 300)}`), unreachable: true };
         // the request may have reached the firewall and been forwarded: never "nothing was sent"
-        return { status: 'failed', tool: name, unknown: true, reason: `outcome unknown: ${cut(e?.message ?? e, 200)}. The transaction may have been sent; check list_approvals, spending_report or the explorer before retrying${idempotencyKey ? '. The request carried an idempotency key: the same tool call asked again gets the firewall\'s recorded answer, never a second send' : ''}`, data: { from: sender, to, value } };
+        return { status: 'failed', tool: name, unknown: true, reason: `outcome unknown: ${cut(e?.message ?? e, 200)}. The transaction may have been sent; check list_approvals, spending_report or the explorer before retrying${idempotencyKey ? '. The request carried an idempotency key: a Leeway Firewall from 1.0.1 on forwards it once, and the same tool call asked again gets the firewall\'s recorded answer' : ''}`, data: { from: sender, to, value } };
       }
       if ('error' in j) return rpcErrorOutcome(name, j.error) ?? refused(name, 'unreadable firewall error');
       if (typeof j.result !== 'string') return { status: 'failed', tool: name, reason: 'the upstream answered without a transaction hash', data: j.result };

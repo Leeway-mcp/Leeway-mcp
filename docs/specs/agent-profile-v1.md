@@ -125,6 +125,13 @@ timeout, too large, a redirect). The page shows `VERIFIED`, `EXPIRED`, `INVALID`
 `subject.agent_id` as the agent and the reviewed `name` as the profile's name; neither compares the agent id with the
 slug (section 1).
 
+**Open question (decision note, 2026-12-06; decide before Crew profiles launch).** Today a profile that does not exist
+(a `404` from leeway.icu) and a file that cannot be read for other reasons (timeout, a redirect, too large) both show
+the neutral grey "not checked". That is deliberate while the `/agent/` route is not live: every link would otherwise
+warn. Once Crew publishes profiles, a link to a profile that leeway.icu says does not exist is a claim nobody backs,
+and a warn tone ("no such profile") may serve visitors better than grey. Leeway Guard 0.4.0 keeps "not checked" for
+every case; the choice, and whether it needs a new `version` (section 8), is left to the Crew profile launch.
+
 Network checks of Leeway Verified (the on-chain lookup, a key document, a ledger export) are not part of a badge
 verdict; the profile page tells the visitor how to run them (`leeway-mcp verified verify <file> --key
 <issuer_fingerprint>`).

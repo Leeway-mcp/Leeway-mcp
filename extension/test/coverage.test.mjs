@@ -106,5 +106,15 @@ check('ERC-721 approve(to, tokenId) to a plain wallet → REVIEW', a721.verdict 
 check('ERC-721 approve to a contract → SAFE with an info line', (() => { const a = assessCall(decodeCall({ to: NFT, data: '0x095ea7b3' + pad(ROUTER) + num(42) }), { ...f721, isContract: true }); return a.verdict === 'SAFE_TO_SIGN' && a.warnings[0].severity === 'info'; })());
 check('NFT operator is a look-alike target (setApprovalForAll true only)', counterparty({ to: NFT, data: '0xa22cb465' + pad(POISON) + num(1) })?.address === POISON && counterparty({ to: NFT, data: '0xa22cb465' + pad(POISON) + num(0) }) === null);
 
+// 1.0.1 review P3-6: a revoke card says what it does; the popup history names Multicall3 and Safe calls
+{
+  const fs = await import('node:fs');
+  const src = (f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+  const content = src('content.js');
+  check('the card shows approve(x, 0) as an info row "Revoke: sets allowance to 0", never the red spender warning', /Number\(a\.amount\) === 0/.test(content) && content.includes("'Revoke: sets allowance to 0'") && content.includes("class: 'row rev'"));
+  const onchain = src('lib/onchain.js');
+  check('history method names: Multicall3 aggregate3 (0x82ad56cb) and Safe execTransaction (0x6a761202) are decoded', onchain.includes("'0x82ad56cb': 'aggregate3((address,bool,bytes)[]) · Multicall3'") && onchain.includes("'0x6a761202': 'execTransaction(...) · Safe'"));
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall coverage checks passed');
 process.exit(failed ? 1 : 0);

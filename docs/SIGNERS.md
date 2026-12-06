@@ -1,6 +1,6 @@
 # Pluggable signers (preview)
 
-**Guard the wallet you already have.** `LEEWAY_SIGNER` chooses what signs once Leeway's checks have passed: the local agent key, a smart account, a Privy server wallet, a Turnkey wallet, a Safe that spends through its AllowanceModule, a Safe whose owners sign every transaction in their Safe app, or (preview) a Safe the agent drives through a Zodiac Roles modifier within one role.
+**Guard the wallet you already have.** `LEEWAY_SIGNER` chooses what signs once Leeway's checks have passed: the local agent key, a smart account, a Privy server wallet, a Turnkey wallet, a Safe that spends through its AllowanceModule, a Safe whose owners sign every transaction in their Safe app, or a Safe the agent drives through a Zodiac Roles modifier within one role (new in 1.0.1). Every one of them is a preview (status below).
 
 The signer is always the **last** step. Every request first goes through the same gate as before:
 
@@ -12,7 +12,7 @@ The signer is always the **last** step. Every request first goes through the sam
 
 Only then does the request reach the signer. Afterwards the spend is recorded in the hash-chained ledger, and spend radar sees it. A request that is denied, parked, would revert or could not be simulated never reaches the signer.
 
-> Status: preview, in the `leeway-mcp` package since 0.9.0 (and in 1.0.0), off by default (`LEEWAY_SIGNER` unset means the local signer). Tested offline against mock servers that follow each provider's documented API, re-checked against the providers' documentation on 2026-12-06 ([design/signers-e2e.md](design/signers-e2e.md)), and covered by a record/replay E2E harness (`server/test/signers-e2e/`). It has not been run against the live Privy, Turnkey or Safe services yet: the owner's live run and its evidence are described in [E2E-SIGNERS.md](E2E-SIGNERS.md), and the signers leave preview once that run is recorded.
+> Status: preview, in the `leeway-mcp` package since 0.9.0 (and in 1.0.0); `safe-roles` since 1.0.1, tested against a mocked Roles modifier only. Off by default (`LEEWAY_SIGNER` unset means the local signer). Tested offline against mock servers that follow each provider's documented API, re-checked against the providers' documentation on 2026-12-06 ([design/signers-e2e.md](design/signers-e2e.md)), and covered by a record/replay E2E harness (`server/test/signers-e2e/`). It has not been run against the live Privy, Turnkey or Safe services yet: the owner's live run and its evidence are described in [E2E-SIGNERS.md](E2E-SIGNERS.md), and the signers leave preview once that run is recorded.
 
 ## One signer per server
 
@@ -20,7 +20,7 @@ Only then does the request reach the signer. Afterwards the spend is recorded in
 
 ## Teams, mandates and the radar
 
-- **Team quorum and intent mandates apply before signing**, whatever the signer. A spend the policy parks reaches `local`, `smart`, `privy`, `turnkey` or `safe-allowance` only with an approval that meets its quorum (votes signed with the approvers' own keys, or presses of identified approvers in the Telegram group; a decision link from Slack, Discord or email can only deny), or an approved intent mandate that covers it exactly.
+- **Team quorum and intent mandates apply before signing**, whatever the signer. A spend the policy parks reaches `local`, `smart`, `privy`, `turnkey`, `safe-allowance` or `safe-roles` only with an approval that meets its quorum (votes signed with the approvers' own keys, or presses of identified approvers in the Telegram group; a decision link from Slack, Discord or email can only deny), or an approved intent mandate that covers it exactly.
 - **`safe-propose` asks nothing extra of Leeway, also in team mode.** The Safe owners' signatures are the approval: a spend the policy would park is proposed without a Leeway approval and without team votes. What the policy denies is never proposed (below). If the team must approve each spend, make the approvers the Safe's owners.
 - **Spend radar sees signer spends.** They are ordinary ledger spends, attributed to the agent that made them (an executed Safe proposal to the agent that proposed it), so analytics, alerts and `spending_report` cover them.
 - **The 0.7.5 pre-flight** (an approved spend the node would refuse, for example for lack of gas, leaves the approval unused) runs for `local` and `smart`. With a remote signer or a Safe module call the approval is used before the provider signs; if the provider then refuses, request a new approval.

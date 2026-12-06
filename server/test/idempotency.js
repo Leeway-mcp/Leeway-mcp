@@ -56,6 +56,7 @@ const A1 = 'ABCDEF0123456789';
   const first = await I.withIdempotency({ key: 'u-1', scope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0xaa' }));
   const again = await I.withIdempotency({ key: 'u-1', scope, tool: 't', params }, fn({ status: 'sent', tx_hash: '0xbb' }));
   check('the same key and arguments replay the recorded outcome; the call does not run again', first.tx_hash === '0xaa' && again.tx_hash === '0xaa' && again.idempotency?.state === 'replayed' && runs === 2);
+  check('a replayed result says so: "Replayed: the recorded outcome of an earlier call with this key; nothing was signed again."', again.note === I.REPLAY_NOTE && /^Replayed: the recorded outcome of an earlier call with this key; nothing was signed again\.$/.test(again.note) && first.note === undefined, again.note);
   check('the recorded outcome carries no idempotency marker the first time', first.idempotency === undefined);
   const other = await I.withIdempotency({ key: 'u-1', scope, tool: 't', params: { ...params, value: '2' } }, fn({ status: 'sent' }));
   check('the same key with other arguments is refused, nothing runs', other.status === 'blocked' && /different call/.test(other.reason) && other.idempotency.state === 'conflict' && runs === 2, other.reason);

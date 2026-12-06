@@ -125,6 +125,9 @@ async function renderRound(raw) {
   if (b.rows.length) { table.hidden = false; if (empty) empty.hidden = true; } else if (empty) empty.textContent = 'Nobody has scored yet.';
   if (meta) { meta.hidden = false; meta.textContent = `${b.final ? 'Final standings' : 'Standings'} · update ${Number(b.seq)} · ${String(b.updatedAt)}${b.reason ? ` · ${String(b.reason)}` : ''} · signature verified · ${String(b.manifest).slice(0, 16)}…`; }
 }
-if (typeof fetch === 'function' && typeof document !== 'undefined') {
+// no pinned owner key, nothing to verify and nothing published (round.mjs publish needs the key): no request at all,
+// so a visit before launch does not log a 404 for round-1.json
+const pinnedKey = typeof document !== 'undefined' ? String(document.querySelector('meta[name="leeway-owner-key"]')?.getAttribute('content') ?? '').trim() : '';
+if (typeof fetch === 'function' && typeof document !== 'undefined' && pinnedKey) {
   fetch('break-leeway/round-1.json', { cache: 'no-store' }).then((res) => (res.ok ? res.json() : null)).then(renderRound).catch(() => { /* nothing published yet: the page keeps its "announced at launch" text */ });
 }

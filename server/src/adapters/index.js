@@ -256,23 +256,53 @@ export function createLeewayGuard({ client = null, actions = {}, store = new Map
     const isSigning = signing(name);
     try {
       if (actions[name]) return await actions[name].run(args, { approvalId, memo, idempotencyKey: isSigning ? idempotencyKey : null });
-      if (!client) return refused(name, `no Leeway client: ${name} cannot be routed`);
+      if (!client) return { ...refused(name, `no Leeway client: ${name} cannot be routed`), unreachable: true };
       if (isSigning && idempotencyKey && !keyed) await tools();
       const sent = { ...args, ...(approvalId && { approval_id: approvalId }), ...(isSigning && idempotencyKey && keyed?.has(name) && { idempotency_key: idempotencyKey }) };
       const res = await client.callTool(name, sent, { timeoutMs: isSigning ? signingTimeoutMs : callTimeoutMs });
       return classifyToolResult(name, res);
     } catch (e) {
       const msg = cut(e?.message ?? e, 300);
-      if (!isSigning || /not connected|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH/i.test(msg)) return refused(name, `Leeway could not be reached (${msg}): nothing was sent`);
+      if (!isSigning || /not connected|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH/i.test(msg)) return { ...refused(name, `Leeway could not be reached (${msg}): nothing was sent`), unreachable: true };
       return unknownOutcome(name, msg, idempotencyKey && (actions[name] || keyed?.has(name)));
     }
   }
 
   function unknownOutcome(name, msg, keyed) {
-    return { status: 'failed', tool: name, unknown: true, reason: `outcome unknown: ${msg}. Leeway may have run it; check spending_report / list_approvals / the explorer before retrying${keyed ? '. The call carried an idempotency key: the same tool call asked again gets Leeway\'s recorded outcome, never a second run' : ''}` };
+    return { status: 'failed', tool: name, unknown: true, reason: keyed
+      ? `outcome unknown: ${msg}. The call carried an idempotency key, so Leeway will not run it twice: the same tool call asked again gets Leeway's recorded outcome (the adapter asks Leeway again under the same key). Check spending_report or the explorer for the result before making a new call`
+      : `outcome unknown: ${msg}. Leeway may have run it; check spending_report / list_approvals / the explorer before retrying` };
   }
   const idemKey = (name, canon, key) => (idempotency && key && signing(name) ? idempotencyKeyFor(name, canon, key) : null);
-  const unknownGet = (callKey) => { const u = store.get(UNKNOWN_PREFIX + callKey); if (u && Date.now() - u.at < unknownCooldownMs) return u.outcome; if (u) store.delete(UNKNOWN_PREFIX + callKey); return null; };
+  const unknownGet = (callKey) => { const u = store.get(UNKNOWN_PREFIX + callKey); if (u && Date.now() - u.at < unknownCooldownMs) return u; if (u) store.delete(UNKNOWN_PREFIX + callKey); return null; };
+
+  /**
+   * Ask Leeway again about a remembered "outcome unknown" whose call carried an idempotency key: the same tool, the
+   * same arguments, the same key (and the approval id, when it was the approved retry that went unanswered). Leeway
+   * answers from its record (the transaction hash, the failure, the parked call with its approval id, or still running);
+   * a call that never reached Leeway runs then, once. Returns null when the remembered unknown has to stand: an unkeyed
+   * call, a server or firewall that keeps no keys (before 1.0.1), or a Leeway that cannot be reached.
+   */
+  async function reask(r) {
+    if (!idempotency || !r?.idempotencyKey || !r.name || !signing(r.name)) return null;
+    if (actions[r.name]) {
+      // an action is asked again only when its responder keeps keys (firewallSend: a Leeway Firewall from 1.0.1 on)
+      const keeps = typeof actions[r.name].keepsKeys === 'function' ? await Promise.resolve().then(() => actions[r.name].keepsKeys()).catch(() => false) : false;
+      if (keeps !== true) return null;
+    } else {
+      if (!client) return null;
+      if (!keyed) { try { await tools(); } catch { return null; } }
+      if (!keyed?.has(r.name)) return null;
+    }
+    // without an approval id the first signed bytes are not resent blind: firewallSend({ account }) then asks the
+    // firewall what it recorded under the key before it signs anything
+    const memo = r.approvalId ? { ...(r.memo ?? {}) } : { ...(r.memo ?? {}), raw: undefined };
+    const o = await invoke(r.name, r.args ?? {}, { approvalId: r.approvalId ?? null, memo, idempotencyKey: r.idempotencyKey });
+    if (o?.unreachable) return null;
+    return { o, memo };
+  }
+  /** A remembered call with Leeway's answer in place of its unknown outcome. */
+  const settled = (r, o, memo) => ({ ...r, ...(memo && { memo }), outcome: o, at: Date.now(), ...(o.status === 'parked' && !o.stillPending && { parkedOnce: true, parked: r.parked ?? o }) });
 
   /**
    * The owner's decision on an approval, read from Leeway (approval_status, read-only):
@@ -336,23 +366,54 @@ export function createLeewayGuard({ client = null, actions = {}, store = new Map
     args = modelArgs(args);
     const canon = canonicalJson(args);
     const callKey = `${name}\n${canon}`;
-    // a recent signing call with the same arguments whose outcome is unknown: report that, never run it again
-    const unk = unknownGet(callKey);
-    if (unk) return unk;
-    const remember = (o) => { if (o?.unknown) store.set(UNKNOWN_PREFIX + callKey, { unknown: true, outcome: o, at: Date.now() }); return o; };
-    if (!key) return remember(await invoke(name, args));
+    // the "outcome unknown" memory: by tool and arguments, with what is needed to ask Leeway again under the same key
+    const remember = (o, ctx = {}) => {
+      if (o?.unknown) store.set(UNKNOWN_PREFIX + callKey, { unknown: true, outcome: o, at: Date.now(), name, canon, args, ...(key && { from: key }), ...ctx });
+      else if (ctx.idempotencyKey && store.get(UNKNOWN_PREFIX + callKey)?.idempotencyKey === ctx.idempotencyKey) store.delete(UNKNOWN_PREFIX + callKey);
+      return o;
+    };
+    // a recent signing call with the same arguments whose outcome is unknown: never run it again. With an idempotency
+    // key Leeway is asked again under that key and its answer replaces the unknown; without one the unknown stands
+    const settleUnknown = async (u) => {
+      const a = await reask(u);
+      if (!a) return u.outcome;
+      const { o, memo } = a;
+      if (o.unknown) store.set(UNKNOWN_PREFIX + callKey, { ...u, outcome: o, memo, at: Date.now() });
+      else store.delete(UNKNOWN_PREFIX + callKey);
+      // the tool call that first ran it, and this one, now hold Leeway's answer (and keep asking under the same key)
+      for (const k of new Set([u.from, key].filter(Boolean))) {
+        const r = store.get(k);
+        if (r && (r.name !== name || r.canon !== canon || r.idempotencyKey !== u.idempotencyKey)) continue;
+        store.set(k, settled(r ?? { name, canon, args, idempotencyKey: u.idempotencyKey, parkedOnce: false, parked: null }, o, memo));
+      }
+      return o;
+    };
+    if (!key) {
+      const unk = unknownGet(callKey);
+      if (unk) return settleUnknown(unk);
+      return remember(await invoke(name, args));
+    }
     if (inflight.has(key)) return inflight.get(key);
     // identical calls under other keys decide after the one before them (one owner request for parallel identical calls)
     const before = inflightCall.get(callKey);
     const job = (async () => {
       if (before) await before.catch(() => {});
-      const again = unknownGet(callKey);
-      if (again) return again;
+      const unk = unknownGet(callKey);
+      if (unk) return settleUnknown(unk);
       purge();
       const rec = store.get(key);
       if (rec && rec.name === name && rec.canon === canon) {
+        if (rec.outcome.unknown) {
+          // outcome unknown, after the 10-minute memory: Leeway is asked again under the call's key (when it had one)
+          const approvalId = rec.parkedOnce ? rec.parked?.approvalId ?? null : null;
+          const a = await reask({ ...rec, approvalId });
+          if (!a) return rec.outcome;
+          store.set(key, settled(rec, a.o, a.memo));
+          return remember(a.o, { idempotencyKey: rec.idempotencyKey, approvalId, memo: a.memo });
+        }
         if (rec.outcome.status !== 'parked') return rec.outcome;
-        const o = remember(await resume(rec, { waitMs, signal, key }));
+        const idk = rec.idempotencyKey ?? idemKey(rec.name, rec.canon, key);
+        const o = remember(await resume(rec, { waitMs, signal, key }), { idempotencyKey: idk, approvalId: rec.outcome.approvalId, memo: rec.memo });
         store.set(key, { ...rec, outcome: o, at: Date.now() });
         return o;
       }
@@ -368,14 +429,14 @@ export function createLeewayGuard({ client = null, actions = {}, store = new Map
         if (twin) {
           const [twinKey, t] = twin;
           store.set(twinKey, { ...t, movedTo: key });
-          const o = remember(await resume(t, { waitMs, signal }));
+          const o = remember(await resume(t, { waitMs, signal }), { idempotencyKey: t.idempotencyKey ?? null, approvalId: t.outcome.approvalId, memo: t.memo });
           store.set(key, { ...t, outcome: o, at: Date.now(), parkedOnce: true, movedTo: undefined });
           return o;
         }
       }
       const memo = {};
       const idempotencyKey = idemKey(name, canon, key);
-      const o = remember(await invoke(name, args, { memo, idempotencyKey }));
+      const o = remember(await invoke(name, args, { memo, idempotencyKey }), { idempotencyKey, memo });
       store.set(key, { name, canon, args, memo, idempotencyKey, outcome: o, at: Date.now(), parkedOnce: o.status === 'parked', parked: o.status === 'parked' ? o : null });
       return o;
     })();

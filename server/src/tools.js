@@ -425,10 +425,10 @@ const WRITE = { readOnlyHint: false, destructiveHint: true, openWorldHint: true 
 const ExecChain = z.enum(data.CHAIN_NAMES).default('base-sepolia');
 const ApprovalId = z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/).optional().describe('Id of an approval the owner granted for exactly these arguments');
 const Decimal = z.string().regex(/^\d+(\.\d+)?$/, 'must be a decimal number');
-// idempotency.js: an optional client key under which the call's outcome is recorded for 24 hours (across restarts, per
-// agent). The same key with the same arguments returns that outcome instead of running again; with other arguments it
+// idempotency.js: an optional client key under which the call's outcome is recorded (at least 24 hours after it finished,
+// 7 days with a transaction hash, open while running or parked; across restarts, per agent). The same key with the same arguments returns that outcome instead of running again; with other arguments it
 // is refused. The key is never part of the action (not hashed into an approval, not written with the spend).
-const IdempotencyKey = z.string().regex(KEY_RE, KEY_RULE).optional().describe('Optional idempotency key (1-128 characters: letters, digits, _ . : -). Repeating a call with the same key and the same arguments returns the recorded outcome (sent, failed, or pending_approval with the same approval_id) for 24 hours instead of running again, also after a restart; the same key with other arguments is refused. Use one key per intended action, and a new key for a new attempt.');
+const IdempotencyKey = z.string().regex(KEY_RE, KEY_RULE).optional().describe('Optional idempotency key (1-128 characters: letters, digits, _ . : -). Repeating a call with the same key and the same arguments returns the recorded outcome (sent, failed, or pending_approval with the same approval_id) instead of running again, also after a restart: records last at least 24 hours after the call finished, 7 days with a transaction hash, and stay open while the call is running or parked; the same key with other arguments is refused. Use one key per intended action, and a new key for a new attempt.');
 /** Run a signing tool's executor once per idempotency key (idempotency.js); without a key, as before. */
 const idempotent = (mine, tool, args, run) => withIdempotency({ key: args.idempotency_key ?? null, scope: toolScope(mine.agent ?? null), tool, params: withoutKeys(args), approvalId: args.approval_id ?? null, agentId: mine.agent ?? null }, run);
 

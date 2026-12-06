@@ -416,7 +416,8 @@ const defaultCommitFailed = (result, idem) => (result && typeof result === 'obje
   : result);
 
 const defaultRefuse = (reason, idem) => ({ status: 'blocked', reason, idempotency: idem });
-const defaultReplay = (outcome, idem) => (outcome && typeof outcome === 'object' && !Array.isArray(outcome) ? { ...outcome, idempotency: idem } : outcome);
+export const REPLAY_NOTE = 'Replayed: the recorded outcome of an earlier call with this key; nothing was signed again.';
+const defaultReplay = (outcome, idem) => (outcome && typeof outcome === 'object' && !Array.isArray(outcome) ? { ...outcome, idempotency: idem, note: `${REPLAY_NOTE}${outcome.note ? ` ${outcome.note}` : ''}` } : outcome);
 const defaultError = (message, idem) => { throw new Error(`${message} (idempotency key "${idem.key}": the recorded outcome, replayed; nothing was run again. Use a new key for a new attempt)`); };
 
 /* ---------------- maintenance: expiry and caps ---------------- */

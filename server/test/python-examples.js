@@ -57,6 +57,39 @@ check('the helper strips approval_id and idempotency_key from the model\'s argum
 check('the helper passes only LEEWAY_* settings and what a child needs, never an LLM key', !/OPENAI_API_KEY/.test(helper) && /LEEWAY_EXECUTION": "on" if execution else "off"/.test(helper));
 check('the examples are read-only unless --spend is given', files.filter((f) => f.endsWith('agent.py')).every((f) => /L\.execution_on\(\)/.test(read(f))) && /"--spend" in sys\.argv/.test(helper));
 
+/* ---------------- the guard's key gate (offline, standard library only: any python 3.10+) ---------------- */
+// P2-4 (1.0.1 review): a server before 1.0.1 ignores idempotency_key, so the guard sends it only to a tool whose
+// inputSchema lists it and otherwise warns once
+const SYS_PY = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'], { encoding: 'utf8', timeout: 20_000 }).status === 0);
+if (!SYS_PY) console.log('(no python 3.10+ on PATH: the guard key-gate checks are skipped)');
+else {
+  const gate = `
+import asyncio, json, sys
+sys.path.insert(0, sys.argv[1])
+import leeway_mcp as L
+async def main():
+    out = {}
+    for label, schema in (("old", {"type": "object", "properties": {"url": {"type": "string"}}}), ("new", {"type": "object", "properties": {"url": {"type": "string"}, "idempotency_key": {"type": "string"}}})):
+        sent, warnings = [], []
+        async def invoke(name, args):
+            sent.append(args)
+            return {"content": [{"type": "text", "text": json.dumps({"status": "paid", "tx": "0x1"})}]}
+        g = L.LeewayGuard(invoke, schemas={"x402_pay": schema}, warn=warnings.append)
+        await g.run("x402_pay", {"url": "https://a.example/1"}, "call-1")
+        await g.run("x402_pay", {"url": "https://a.example/2"}, "call-2")
+        out[label] = {"keys": ["idempotency_key" in a for a in sent], "warnings": warnings}
+    print(json.dumps(out))
+asyncio.run(main())
+`;
+  for (const d of FOLDERS) {
+    const r = spawnSync(SYS_PY, ['-I', '-c', gate, path.join(PY_DIR, d)], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    let res = null;
+    try { res = JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { res = null; }
+    check(`${d}: against a server before 1.0.1 (no idempotency_key in the schema) the guard sends no key and warns once`, res && res.old.keys.every((k) => k === false) && res.old.warnings.length === 1 && res.old.warnings[0].includes('this Leeway server is older than 1.0.1; idempotency keys are ignored'), (r.stderr || r.stdout).slice(-300));
+    check(`${d}: against a 1.0.1 server the guard sends idempotency_key on every signing call, with no warning`, res && res.new.keys.length === 2 && res.new.keys.every(Boolean) && res.new.warnings.length === 0);
+  }
+}
+
 /* ---------------- run them (opt-in: a venv with each folder's requirements) ---------------- */
 const PY = process.env.LEEWAY_PYTHON_EXAMPLES;
 if (!PY) console.log('\n(set LEEWAY_PYTHON_EXAMPLES=<python executable> to run the examples; read-only is offline, --spend needs network)');

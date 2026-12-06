@@ -55,6 +55,7 @@ const SELECTORS = {
   '0xd0e30db0': 'deposit()', '0x2e1a7d4d': 'withdraw(uint256)', '0xac9650d8': 'multicall(bytes[])', '0x5ae401dc': 'multicall(uint256,bytes[])',
   '0x3593564c': 'execute(bytes,bytes[],uint256) · Uniswap Universal Router', '0xe21fd0e9': 'swap(...) · KyberSwap router',
   '0x12aa3caf': 'swap(...) · 1inch router', '0x42842e0e': 'safeTransferFrom(address,address,uint256)', '0x617ba037': 'supply(...) · Aave v3',
+  '0x82ad56cb': 'aggregate3((address,bool,bytes)[]) · Multicall3', '0x6a761202': 'execTransaction(...) · Safe',
 };
 
 const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';

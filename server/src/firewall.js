@@ -316,7 +316,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       releaseOn: (e) => asRefusal(e) instanceof Refusal,
       onError: (message, idem) => { log(`${client ?? 'local'} ${method} ${from}: replayed a recorded error (idempotency key), nothing forwarded`); return Object.defineProperty(rpcErr(req.id, PROXY_CODES.UPSTREAM, `Leeway Firewall: the first request under this idempotency key failed after it may have been forwarded (${message.slice(0, 300)}): outcome unknown, nothing was forwarded again; check the ledger or the chain, then use a new key`, { leeway: 'idempotency', idempotency: idem }), 'leewayReplayed', { value: idem, enumerable: false }); },
       outcomeOf: rpcOutcome,
-      refuse: (reason, idem) => { log(`${client ?? 'local'} ${method} ${from}: idempotency refused (${idem.state})`); return rpcErr(req.id, PROXY_CODES.BLOCKED, `Leeway Firewall: refused (${reason})`, { leeway: 'blocked', reason, idempotency: idem }); },
+      refuse: (why, idem) => { const reason = String(why).replace(/nothing was run( again)?/g, 'nothing was forwarded$1'); log(`${client ?? 'local'} ${method} ${from}: idempotency refused (${idem.state})`); return rpcErr(req.id, PROXY_CODES.BLOCKED, `Leeway Firewall: refused (${reason})`, { leeway: 'blocked', reason, idempotency: idem }); },
       replay: (outcome, idem) => {
         log(`${client ?? 'local'} ${method} ${from}: replayed the recorded answer (idempotency key), nothing forwarded`);
         // the compact record as a JSON-RPC answer with this request's id; marked for the X-Leeway-Idempotency header.
@@ -616,7 +616,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
     // a web page may not drive the proxy (a text/plain POST needs no CORS preflight): Origin only when allowed
     if (req.headers.origin != null && !s.origins.includes(String(req.headers.origin))) return send(403, rpcErr(null, -32600, 'Leeway Firewall: requests from a browser origin are refused (LEEWAY_PROXY_ALLOWED_ORIGINS)'));
     const url = new URL(req.url, 'http://proxy');
-    if (req.method === 'GET' && url.pathname === '/health') return send(200, { ok: ready, name: 'leeway-firewall', version, chain, chain_id: chainId, auth: s.multiAgent ? 'agent-token' : s.tokens.length ? 'token' : 'loopback' });
+    if (req.method === 'GET' && url.pathname === '/health') return send(200, { ok: ready, name: 'leeway-firewall', version, chain, chain_id: chainId, auth: s.multiAgent ? 'agent-token' : s.tokens.length ? 'token' : 'loopback', idempotency_keys: true });
     let client = null, agent = s.multiAgent ? null : AG.singleAgent();
     if (s.multiAgent) {
       // every request is one registered agent (constant-time compare against every token hash, agents.js)

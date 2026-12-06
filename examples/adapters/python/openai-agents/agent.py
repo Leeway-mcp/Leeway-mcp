@@ -108,8 +108,9 @@ async def main() -> None:
     print(f"Leeway demo: state in {state}, server `{' '.join(cmd)}`, execution {env['LEEWAY_EXECUTION']}, limits ${env['LEEWAY_PER_TX_LIMIT_USD']} per tx, ${env['LEEWAY_HARD_CAP_USD']} hard cap"
           + (f", x402 merchant {base}" if base else "") + "\n")
     async with MCPServerStdio(name="leeway", params={"command": cmd[0], "args": cmd[1:], "env": env}, cache_tools_list=True, client_session_timeout_seconds=120) as server:
-        guard = L.LeewayGuard(lambda name, args: server.call_tool(name, args))
         mcp_tools = await server.list_tools()
+        # the server's own schemas: the guard sends idempotency_key only where a tool lists it (Leeway 1.0.1+)
+        guard = L.LeewayGuard(lambda name, args: server.call_tool(name, args), schemas={t.name: getattr(t, "inputSchema", None) or getattr(t, "input_schema", None) for t in mcp_tools})
         names = L.READ_TOOLS + (L.SIGNING_TOOLS if spend else ())
         tools = leeway_function_tools(mcp_tools, guard, names)
         print(f"{len(mcp_tools)} Leeway tools; the agent gets {len(tools)}: {', '.join(t.name for t in tools)}"
