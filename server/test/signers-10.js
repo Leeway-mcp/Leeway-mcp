@@ -128,7 +128,7 @@ check('no probe signed, sent or proposed anything', chain.state.raw.length === r
 
 /* ================= doctor: the signer check rows, never with --health ================= */
 {
-  const BASE = { ...process.env, LEEWAY_EXECUTION: 'off', LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_LEDGER: path.join(dir, 'doc-ledger.json'), LEEWAY_APPROVALS: path.join(dir, 'doc-approvals.json') };
+  const BASE = { ...process.env, LEEWAY_EXECUTION: 'off', LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_LEDGER: path.join(dir, 'doc-ledger.json'), LEEWAY_APPROVALS: path.join(dir, 'doc-approvals.json'), LEEWAY_GRANTS: path.join(dir, 'doc-grants.json'), LEEWAY_SESSIONS: path.join(dir, 'doc-sessions.json') };
   // asynchronous: a synchronous spawn would block this process, and with it the mock providers the child talks to
   const doctor = ({ health, ...env }) => new Promise((done) => {
     const child = spawn(process.execPath, ['src/index.js', 'doctor', ...(health ? ['--health'] : [])], { env: { ...BASE, ...env } });
