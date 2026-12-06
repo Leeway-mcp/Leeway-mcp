@@ -139,6 +139,10 @@ const s = createSigner(signerConfig(ENV), deps);
   }
   check('sign mode: every CDP error is not sent; send mode: 5xx, 408, 409 and 422 are unknown outcomes, 4xx and 429 not sent', !rows.some((r) => r.startsWith('  expected')), rows.join(' '));
   check('an error that echoes the request\'s Authorization header never carries the JWT or a secret', !leaked);
+  // the refusal is read from the errorType field, not from the (length-limited) message: a long message, any status
+  const longPolicy = async (url, init = {}) => ((init.method ?? 'GET') === 'GET' ? new Response(JSON.stringify({ address: cdp.wallet.address }), { status: 200 }) : new Response(JSON.stringify({ errorType: 'policy_violation', errorMessage: 'x'.repeat(600) }), { status: 500 }));
+  const pe = await createSigner(signerConfig({ ...ENV, LEEWAY_CDP_BROADCAST: 'cdp' }), { ...deps, fetch: longPolicy }).sendTransaction('base-sepolia', { to: USDC, data: '0x' }).then(() => null, (x) => x);
+  check('policy_violation with a 600-character message and a 5xx status: still a refusal, not sent', pe?.broadcast === 'not_sent' && pe?.providerCode === 'policy_violation' && /CDP policy refused/.test(pe.message), `${pe?.broadcast} ${pe?.message?.slice(-60)}`);
 }
 
 /* ================= send mode (LEEWAY_CDP_BROADCAST=cdp) and idempotency ================= */

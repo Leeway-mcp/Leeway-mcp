@@ -84,8 +84,11 @@ export async function providerRequest(fetchImpl, url, { method = 'GET', headers 
   try { json = text ? JSON.parse(text) : null; } catch { json = null; }
   if (!res.ok) {
     const why = providerErrorText(json, text);
-    if (res.status === 429) throw signerError(`${label} rate-limited the request (HTTP 429): ${why}. Nothing was signed; retry later with backoff`, 'not_sent', { kind: 'rate_limited', status: 429 });
-    throw signerError(`${label} refused the request (HTTP ${res.status}): ${why}`, res.status >= 500 ? 'maybe' : 'not_sent', { kind: 'rejected', status: res.status });
+    // the provider's machine-readable code, when its envelope has one (CDP errorType, Privy code): read by the signers
+    const code = [json?.errorType, json?.code, json?.error?.code].find((c) => typeof c === 'string' && /^[\w.-]{1,64}$/.test(c));
+    const extra = code ? { providerCode: code } : {};
+    if (res.status === 429) throw signerError(`${label} rate-limited the request (HTTP 429): ${why}. Nothing was signed; retry later with backoff`, 'not_sent', { kind: 'rate_limited', status: 429, ...extra });
+    throw signerError(`${label} refused the request (HTTP ${res.status}): ${why}`, res.status >= 500 ? 'maybe' : 'not_sent', { kind: 'rejected', status: res.status, ...extra });
   }
   return { status: res.status, json };
 }

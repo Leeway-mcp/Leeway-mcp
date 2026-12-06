@@ -95,7 +95,7 @@ export function cdpIdempotencyKey(method, path) {
   return uuidFrom(crypto.createHash('sha256').update(`leeway-cdp-idempotency/v1\n${c.scope}\n${c.tool}\n${c.key}\n${n}\n${method} ${path}`).digest());
 }
 
-const isPolicyViolation = (e) => /code policy_violation\b/.test(String(e?.message ?? ''));
+const isPolicyViolation = (e) => e?.providerCode === 'policy_violation';
 // the per-request JWTs are bearer credentials for two minutes: an error that echoes one back never carries it further
 const JWT_RE = /eyJ[\w-]{6,}(?:\.[\w-]*){0,2}/g; // whole or cut short by the error's length limit
 const scrubTokens = (e) => { if (e && typeof e.message === 'string') e.message = e.message.replace(JWT_RE, '[redacted]'); return e; };
