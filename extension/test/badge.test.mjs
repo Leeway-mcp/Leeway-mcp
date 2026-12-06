@@ -11,6 +11,15 @@ import { fileURLToPath } from 'node:url';
 import { SLUG_RE, PROFILE_RE, PROFILE_TYPE, MAX_SLUGS, MAX_PROFILE_BYTES, profileSlugs, profileUrl, fetchProfile, verifyBadge } from '../lib/badge.js';
 import { signingBytes, fingerprintFromHex, STATEMENT_TYPE } from '../lib/verified-core.js';
 
+// Node 18 has no Ed25519 in WebCrypto (browsers and Node 20+ do): there the same checks run with node:crypto.
+const subtleHasEd25519 = await (async () => { try { await crypto.webcrypto.subtle.importKey('raw', new Uint8Array(32), { name: 'Ed25519' }, false, ['verify']); return true; } catch (e) { return e?.name !== 'NotSupportedError' && !/Unrecognized|not supported/i.test(String(e?.message)); } })();
+const nodeAdapters = {
+  verifyEd25519: async (spki, msg, sig) => { try { return crypto.verify(null, Buffer.from(msg), crypto.createPublicKey({ key: Buffer.from(spki), format: 'der', type: 'spki' }), Buffer.from(sig)); } catch { return false; } },
+  sha256Hex: async (bytes) => crypto.createHash('sha256').update(Buffer.from(bytes)).digest('hex'),
+};
+const vb = (profile, slug, opts = {}) => verifyBadge(profile, slug, subtleHasEd25519 ? opts : { adapters: nodeAdapters, ...opts });
+if (!subtleHasEd25519) console.log('note: this Node has no Ed25519 in WebCrypto; verifying with node:crypto');
+
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
 const ext = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -57,30 +66,30 @@ check('profileUrl: the profile document /agent/<slug>.json (not a statement.json
 
 /* ---------- 2. verification ---------- */
 const good = statement();
-let r = await verifyBadge(profile(good), 'demo-agent', { now: NOW });
+let r = await vb(profile(good), 'demo-agent', { now: NOW });
 check('a current profile → VALID with the reviewed name, the statement\'s agent id, the pinned fingerprint, expiry and summary', r.status === 'VALID' && r.name === 'Demo Agent' && r.agent === 'demo' && r.fingerprint === good.fingerprint && r.expires_at === good.env.payload.expires_at && /^Agent demo is guarded: \$50\/day, per-tx \$25/.test(r.summary) && r.checks.find((c) => c.id === 'issuer').status === 'pass', `${r.status} · ${r.reason ?? ''} · ${r.summary}`);
-check('the profile as JSON text verifies the same', (await verifyBadge(JSON.stringify(profile(good)), 'demo-agent', { now: NOW })).status === 'VALID');
-r = await verifyBadge(profile(statement({ issued: NOW - 10 * DAY, expires: NOW - DAY })), 'demo-agent', { now: NOW });
+check('the profile as JSON text verifies the same', (await vb(JSON.stringify(profile(good)), 'demo-agent', { now: NOW })).status === 'VALID');
+r = await vb(profile(statement({ issued: NOW - 10 * DAY, expires: NOW - DAY })), 'demo-agent', { now: NOW });
 check('a statement whose time has passed → EXPIRED (everything else verified)', r.status === 'EXPIRED' && /expired at/.test(r.reason) && r.fingerprint, `${r.status} · ${r.reason}`);
-r = await verifyBadge(profile(statement({ edit: (e) => { e.payload.limits.daily_usd = 5000; } })), 'demo-agent', { now: NOW });
+r = await vb(profile(statement({ edit: (e) => { e.payload.limits.daily_usd = 5000; } })), 'demo-agent', { now: NOW });
 check('a payload changed after signing → INVALID (signature), no summary', r.status === 'INVALID' && /signature/.test(r.reason) && r.summary === null, r.reason.slice(0, 80));
-r = await verifyBadge(profile(statement(), { fingerprint: newKey().fingerprint }), 'demo-agent', { now: NOW });
+r = await vb(profile(statement(), { fingerprint: newKey().fingerprint }), 'demo-agent', { now: NOW });
 check('a statement signed by another key than the one the profile was approved with → INVALID (issuer, pinned)', r.status === 'INVALID' && /issuer: .*not by the expected key/.test(r.reason) && r.summary === null, r.reason.slice(0, 100));
-r = await verifyBadge(profile(statement({ edit: (e) => { e.payload.issuer.fingerprint = 'AA:' + e.payload.issuer.fingerprint.slice(3); } })), 'demo-agent', { now: NOW });
+r = await vb(profile(statement({ edit: (e) => { e.payload.issuer.fingerprint = 'AA:' + e.payload.issuer.fingerprint.slice(3); } })), 'demo-agent', { now: NOW });
 check('a fingerprint that does not match the key → INVALID (issuer)', r.status === 'INVALID' && /issuer/.test(r.reason), r.reason.slice(0, 80));
-r = await verifyBadge(profile(good, { slug: 'other-agent' }), 'demo-agent', { now: NOW });
+r = await vb(profile(good, { slug: 'other-agent' }), 'demo-agent', { now: NOW });
 check('a profile document for another name than the link → INVALID before any signature check', r.status === 'INVALID' && /another name/.test(r.reason) && r.checks.length === 0, r.reason);
-r = await verifyBadge(good.env, 'demo-agent', { now: NOW });
+r = await vb(good.env, 'demo-agent', { now: NOW });
 check('a bare statement (the old statement.json shape) is not a profile → INVALID', r.status === 'INVALID' && /leeway\.agent\.profile v1/.test(r.reason), r.reason);
-r = await verifyBadge(profile(good, { edit: (d) => { delete d.issuer_fingerprint; } }), 'demo-agent', { now: NOW });
+r = await vb(profile(good, { edit: (d) => { delete d.issuer_fingerprint; } }), 'demo-agent', { now: NOW });
 check('a profile without the approved key (nothing to pin) → INVALID', r.status === 'INVALID' && /issuer key/.test(r.reason), r.reason);
-r = await verifyBadge(profile(statement({ edit: (e) => { e.payload.extra = 1; } })), 'demo-agent', { now: NOW });
+r = await vb(profile(statement({ edit: (e) => { e.payload.extra = 1; } })), 'demo-agent', { now: NOW });
 check('an unknown payload field → INVALID (format)', r.status === 'INVALID' && /format/.test(r.reason));
-r = await verifyBadge('not json', 'demo-agent', { now: NOW });
+r = await vb('not json', 'demo-agent', { now: NOW });
 check('text that is not JSON → INVALID', r.status === 'INVALID' && /not JSON/.test(r.reason));
-r = await verifyBadge({ hello: 'world' }, 'demo-agent', { now: NOW });
+r = await vb({ hello: 'world' }, 'demo-agent', { now: NOW });
 check('an object that is not a profile → INVALID, no agent', r.status === 'INVALID' && r.agent === null);
-r = await verifyBadge(profile(statement({ edit: (e) => { e.payload.expires_at = new Date(NOW - DAY).toISOString(); } })), 'demo-agent', { now: NOW });
+r = await vb(profile(statement({ edit: (e) => { e.payload.expires_at = new Date(NOW - DAY).toISOString(); } })), 'demo-agent', { now: NOW });
 check('an expiry edited after signing is INVALID, not EXPIRED (the signature fails too)', r.status === 'INVALID');
 
 /* ---------- 3. fetching the profile ---------- */
@@ -129,7 +138,7 @@ check('background: a slug the site cannot serve is refused without a fetch', ref
   const WANT = { verified: 'VALID', expired: 'EXPIRED', invalid: 'INVALID' };
   const bad = [];
   for (const v of vec.vectors) {
-    const res = await verifyBadge(v.profile, v.slug, { now: Date.parse(v.now ?? vec.now) });
+    const res = await vb(v.profile, v.slug, { now: Date.parse(v.now ?? vec.now) });
     const e = v.expect;
     const ok = res.status === WANT[e.verdict]
       && (e.stage === 'profile' ? res.checks.length === 0 : res.checks.length > 0)
