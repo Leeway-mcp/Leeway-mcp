@@ -1644,7 +1644,7 @@ function storeSessionRecord(s, t) {
  * is written to sessions.json and, durably, to the hash-chained ledger (kind session_ended), so restoring the
  * file does not bring the session back. Ending needs no signature: it only takes permission away.
  */
-export function endSession(id, by = 'owner', now = Date.now()) {
+export function endSession(id, by = 'owner', now = Date.now(), out = null) {
   const key = String(id).trim().toUpperCase();
   const v = withLock(() => {
     const all = readSessions();
@@ -1659,7 +1659,8 @@ export function endSession(id, by = 'owner', now = Date.now()) {
   withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
-    appendEntry({ at, day: dayOf(at), kind: 'session_ended', session: key, by: String(by), ...agentTag(v?.agentId) });
+    const entry = appendEntry({ at, day: dayOf(at), kind: 'session_ended', session: key, by: String(by), ...agentTag(v?.agentId) });
+    if (out) out.entry = entry;
   });
   return sessionView(v, readLog(), now);
 }
@@ -1751,9 +1752,9 @@ export function teamGrantView(subject, id, now = Date.now()) {
  * the ledger first, then revokedAt to grants.json (a session: endSession, session_ended). Restoring the file does not
  * bring it back: the ledger entry stands.
  */
-export function revokeTeamGrantStored(subject, id, by, now = Date.now()) {
+export function revokeTeamGrantStored(subject, id, by, now = Date.now(), out = null) {
   subjectOk(subject);
-  if (subject === 'session') return endSession(id, by, now);
+  if (subject === 'session') return endSession(id, by, now, out);
   const key = String(id).trim().toUpperCase();
   const g0 = teamGrantStored('grant', key);
   if (!g0) throw new Error(`no grant with id ${id}`);
@@ -1761,7 +1762,8 @@ export function revokeTeamGrantStored(subject, id, by, now = Date.now()) {
   withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
-    appendEntry({ at, day: dayOf(at), kind: 'grant_revoked', grant: key, by: String(by).replace(CTRL_RE, ' ').slice(0, 64), ...agentTag(g0.agentId) });
+    const entry = appendEntry({ at, day: dayOf(at), kind: 'grant_revoked', grant: key, by: String(by).replace(CTRL_RE, ' ').slice(0, 64), ...agentTag(g0.agentId) });
+    if (out) out.entry = entry;
   });
   grantsRevokedSeen.add(key);
   return withLock(() => {

@@ -15,15 +15,18 @@
 //   create    when the quorum is met (the need recorded in the ledger, raised by today's rules), policy.js
 //             storeTeamGrant stores the record with its votes; from then on it is an ordinary team grant, checked on
 //             every match (it never overrides a deny, never covers tokenized-stock buys or token allowances).
+//   withdraw  any ONE active approver withdraws a pending proposal (a signed deny that ends it, whatever
+//             LEEWAY_QUORUM_DENY_VETO says): a flood of proposals is cleared without a quorum.
 //   revoke    any ONE active approver revokes a grant or ends a session (it only takes permission away): a signed deny
-//             in the same vote format, bound to the payload hash, its useBy the moment of revocation (two minutes of
-//             skew), recorded in the ledger (approval_vote, then grant_revoked / session_ended).
+//             in the same vote format, bound to the payload hash, its useBy the moment of revocation (any time in the
+//             past, or up to two minutes ahead of this clock; a signature is accepted once), recorded in the ledger
+//             (approval_vote, then grant_revoked / session_ended).
 //
 // Off (the default) nothing here is reachable: the CLI subcommands and /team/grants routes behave as before.
 import fs from 'node:fs';
 import path from 'node:path';
-import { configErrors } from './config.js';
-import { newTeamGrantRecord, teamGrantRef, teamGrantCtx, recordTeamGrantProposal, ledgerTeamGrantProposal, storeTeamGrant, teamGrantStored, teamGrantView, revokeTeamGrantStored, teamGrantProposalsFile, recordVote, ledgerVotes, recordEvent } from './policy.js';
+import { configErrors, normCounterparty } from './config.js';
+import { normSessionMerchant, newTeamGrantRecord, teamGrantRef, teamGrantCtx, recordTeamGrantProposal, ledgerTeamGrantProposal, storeTeamGrant, teamGrantStored, teamGrantView, revokeTeamGrantStored, teamGrantProposalsFile, recordVote, ledgerVotes, recordEvent } from './policy.js';
 import { teamEnabled, getApprover, requirementFor, mergeNeeds, tally, castVote, verifyVote, progressText, needCount, rosterState, payloadHash, signVote, sigHash as sigHashOf } from './team.js';
 import { teamGrantPayload } from './grantpayload.js';
 
@@ -33,7 +36,7 @@ const HOUR_MS = 3600_000;
 export const TEAM_GRANT_ID_RE = /^[GS][0-9A-F]{16}$/;
 export const REVOKE_SKEW_MS = 2 * 60_000;
 export const CLIENT_SKEW_MS = 5 * 60_000;
-const PROPOSALS_PER_HOUR = 5, MAX_PENDING = 10, DEFAULT_TTL_MIN = 24 * 60, MAX_TTL_MIN = 7 * 24 * 60;
+export const PROPOSALS_PER_HOUR = 5, MAX_PENDING = 10, MAX_PENDING_PER_PROPOSER = 3, DEFAULT_TTL_MIN = 24 * 60, MAX_TTL_MIN = 7 * 24 * 60;
 
 /* ---------------- the flag (environment only) ---------------- */
 const flag = (e = env) => String(e.LEEWAY_TEAM_GRANTS ?? '').trim().toLowerCase();
@@ -115,8 +118,9 @@ export function teamGrantInfo(id, now = Date.now()) {
 /* ---------------- propose ---------------- */
 /**
  * An active approver proposes a grant (`terms`: counterparty, maxUsdTotal, maxUsdPerTx?, hours, agent?) or a session
- * (merchants, budgetUsd, perPaymentUsd, hours, maxPayments?, template?, agent?). Rate-limited per proposer (5 an hour)
- * and capped (10 pending). Returns the proposal view; the proposer then votes like everyone else.
+ * (merchants, budgetUsd, perPaymentUsd, hours, maxPayments?, template?, agent?). Rate-limited per proposer (5 an hour,
+ * 3 pending at a time) and capped (10 pending in total). Returns the proposal view; the proposer then votes like
+ * everyone else.
  */
 export function proposeTeamGrant(subject, terms, { proposer, by = null, ttlMin = null, now = Date.now() } = {}) {
   const roster = requireTeamGrants();
@@ -129,6 +133,8 @@ export function proposeTeamGrant(subject, terms, { proposer, by = null, ttlMin =
     const all = read();
     const recent = all.filter((p) => p.proposedBy === ap.id && now - Date.parse(p.proposedAt) < HOUR_MS).length;
     if (recent >= PROPOSALS_PER_HOUR) throw new Error(`${ap.id} proposed ${PROPOSALS_PER_HOUR} team grants in the last hour: wait before proposing another`);
+    const mine = all.filter((p) => p.proposedBy === ap.id && statusOf(p, now) === 'pending').length;
+    if (mine >= MAX_PENDING_PER_PROPOSER) throw new Error(`${ap.id} already has ${mine} team grant proposals pending: decide, withdraw or let them expire first`);
     const open = all.filter((p) => statusOf(p, now) === 'pending').length;
     if (open >= MAX_PENDING) throw new Error(`${open} team grant proposals are already pending: decide them or let them expire first`);
     const record = newTeamGrantRecord(subject, terms ?? {}, now);
@@ -146,9 +152,10 @@ export function proposeTeamGrant(subject, terms, { proposer, by = null, ttlMin =
 /**
  * One approver's decision on a pending proposal: `vote` (signed on the approver's machine: {approver, decision, via:
  * 'key', sig}) or `signer` (the approver's unlocked key, CLI on the server). Returns the proposal view; when the quorum
- * is met the grant or session is created, on a veto the proposal is denied.
+ * is met the grant or session is created, on a veto the proposal is denied. `withdraw`: a deny that ends the proposal
+ * whatever LEEWAY_QUORUM_DENY_VETO says (any one active approver, also one who voted on it before).
  */
-export function voteTeamGrant(id, decision, { approver, vote = null, signer = null, by = null, now = Date.now() } = {}) {
+export function voteTeamGrant(id, decision, { approver, vote = null, signer = null, by = null, now = Date.now(), withdraw = false } = {}) {
   requireTeamGrants();
   return locked(() => {
     const all = read();
@@ -169,6 +176,7 @@ export function voteTeamGrant(id, decision, { approver, vote = null, signer = nu
     // pinned to the roster it was made under: votes never carry over to another roster
     if (rosterState().hash !== rec.rosterHash) deny('roster changed', `the roster changed since proposal ${p.id} was made: it is denied as stale, propose it again`);
     if (decision !== 'approve' && decision !== 'deny') throw new Error('decision must be approve or deny');
+    if (withdraw && decision !== 'deny') throw new Error('a withdrawal is a deny');
     const ref = teamGrantRef(p.subject, p.record);
     let cast;
     if (vote) {
@@ -178,6 +186,14 @@ export function voteTeamGrant(id, decision, { approver, vote = null, signer = nu
       cast = castVote({ ...ref, decision, approver: ap.id, signer, now });
     } else throw new Error(`team grants are voted with the approver's own key (\`--as ${ap.id}\`, or a vote signed on their machine): no Telegram button, link or owner key votes on one`);
     const prior = [...(p.votes ?? []).filter((v) => v?.approver === ap.id), ...ledgerVotes(p.subject, p.id).filter((v) => v.approver === ap.id)];
+    const sameDeny = (v) => v?.decision === 'deny' && (v?.sig === cast.sig || v?.sigHash === sigHashOf(cast.sig));
+    if (withdraw) {
+      // the approver's own deny is recorded once (a withdrawal after an earlier deny reuses it), then the proposal ends
+      if (!prior.some(sameDeny)) { recordVote({ subject: p.subject, id: p.id, hash: ref.hash, useBy: ref.useBy, vote: cast, agentId: p.record.agentId ?? null }, now); p.votes = [...(p.votes ?? []), cast]; }
+      Object.assign(p, { status: 'denied', reason: `withdrawn by ${ap.id}`, decidedAt: new Date(now).toISOString(), decidedBy: who });
+      write(all);
+      return view(p, now);
+    }
     if (prior.length) refuse(vote && prior.some((v) => v?.sig === vote.sig || v?.sigHash === sigHashOf(vote.sig)) ? 'replayed vote' : 'already voted', `approver ${ap.id} has already voted on proposal ${p.id}: each approver counts once`);
     recordVote({ subject: p.subject, id: p.id, hash: ref.hash, useBy: ref.useBy, vote: cast, agentId: p.record.agentId ?? null }, now);
     p.votes = [...(p.votes ?? []), cast];
@@ -202,9 +218,10 @@ export function voteTeamGrant(id, decision, { approver, vote = null, signer = nu
 /**
  * Any one active approver revokes a stored grant or ends a session. `vote`: {approver, sig, at} signed on the
  * approver's machine over the vote format with decision deny and useBy = `at` (within two minutes of this clock), or
- * `signer` (CLI on the server). Returns the grant or session view.
+ * `signer` (CLI on the server). Returns the grant or session view; `out` receives the ledger entries written (vote,
+ * entry), for the receipt the team API signs.
  */
-export function revokeTeamGrant(id, { approver, vote = null, signer = null, by = null, now = Date.now() } = {}) {
+export function revokeTeamGrant(id, { approver, vote = null, signer = null, by = null, now = Date.now(), out = null } = {}) {
   requireTeamGrants();
   const key = String(id ?? '').trim().toUpperCase();
   if (!TEAM_GRANT_ID_RE.test(key)) throw new Error(`not a grant or session id: ${id}`);
@@ -222,7 +239,8 @@ export function revokeTeamGrant(id, { approver, vote = null, signer = null, by =
   let cast;
   if (vote) {
     const at = Date.parse(vote.at);
-    if (!Number.isFinite(at) || Math.abs(now - at) > REVOKE_SKEW_MS) refuse('stale revocation', 'the revocation is too old or too far ahead (it must be signed within two minutes of the server clock): check the clocks and sign it again');
+    // any time in the past (the signature is accepted once: sigHash below), at most two minutes ahead of this clock
+    if (!Number.isFinite(at) || at - now > REVOKE_SKEW_MS) refuse('revocation from the future', 'the revocation is signed more than two minutes ahead of the server clock: check the clocks and sign it again');
     const ref = { ...base, useBy: new Date(at).toISOString() };
     const v = { approver: ap.id, decision: 'deny', via: 'key', sig: vote.sig };
     if (vote.approver !== ap.id || !verifyVote(ref, v)) refuse('bad signature', `the signed revocation does not verify for approver ${ap.id} on ${subject} ${key}`);
@@ -232,8 +250,11 @@ export function revokeTeamGrant(id, { approver, vote = null, signer = null, by =
     const useBy = new Date(now).toISOString();
     cast = { ...castVote({ ...base, useBy, decision: 'deny', approver: ap.id, signer, now }), useBy };
   } else throw new Error(`revoking a team ${subject} needs the approver's own key (\`--as ${ap.id}\`, or a revocation signed on their machine)`);
-  recordVote({ subject, id: key, hash: base.hash, useBy: cast.useBy, vote: cast, agentId: stored.agentId ?? null }, now);
-  return revokeTeamGrantStored(subject, key, `team:${ap.id}`, now);
+  const voteEntry = recordVote({ subject, id: key, hash: base.hash, useBy: cast.useBy, vote: cast, agentId: stored.agentId ?? null }, now);
+  const sink = {};
+  const v = revokeTeamGrantStored(subject, key, `team:${ap.id}`, now, sink);
+  if (out) Object.assign(out, { vote: voteEntry, entry: sink.entry ?? null });
+  return v;
 }
 
 /* ---------------- client side: what an approver's CLI checks before signing ---------------- */
@@ -259,7 +280,21 @@ export function refProblem(subject, id, record, ref, localNow = Date.now()) {
   if (end - localNow > d + CLIENT_SKEW_MS) return `the window ends ${Math.round((end - localNow - d) / 60_000)} min later than its duration from now (check the server's and this machine's clocks)`;
   return null;
 }
-/** The proposer's check: the stored record is what was asked for (no wider amount, other counterparty, agent or window). */
+/**
+ * The terms as the server will store them: the counterparty (grant) and the merchants (session) in canonical form, the
+ * same normalisation as the record (normCounterparty, normSessionMerchant: punycode, no default port). Throws on a
+ * merchant that is not valid, before anything is posted.
+ */
+export function normalizedTerms(subject, terms = {}) {
+  if (subject === 'grant') return { ...terms, counterparty: normCounterparty(terms.counterparty) };
+  if (subject === 'session') return { ...terms, merchants: (terms.merchants ?? []).map((m) => normSessionMerchant(m)) };
+  throw new Error('a team grant is a grant or a session');
+}
+const normOr = (fn, v) => { try { return fn(v); } catch { return String(v ?? '').trim().toLowerCase(); } };
+/**
+ * The proposer's check: the stored record is what was asked for (no wider amount, other counterparty, agent or window),
+ * both sides compared after the record's own normalisation.
+ */
 export function termsProblem(subject, asked, record, localNow = Date.now()) {
   const num = (v) => (v == null || v === '' ? null : Number(Number(v).toFixed(6)));
   const bad = [];
@@ -268,11 +303,11 @@ export function termsProblem(subject, asked, record, localNow = Date.now()) {
   if (Math.abs(Date.parse(record.createdAt) - localNow) > CLIENT_SKEW_MS) bad.push('the window does not start now');
   if ((record.agentId ?? null) !== (asked.agent ? String(asked.agent) : null)) bad.push(`agent ${record.agentId ?? 'none'}, asked ${asked.agent ?? 'none'}`);
   if (subject === 'grant') {
-    if (String(record.counterparty) !== String(asked.counterparty ?? '').trim().toLowerCase().replace(/\.+$/, '')) bad.push(`counterparty ${record.counterparty}, asked ${asked.counterparty}`);
+    if (String(record.counterparty) !== normOr(normCounterparty, asked.counterparty)) bad.push(`counterparty ${record.counterparty}, asked ${asked.counterparty}`);
     if (num(record.maxUsdTotal) !== num(asked.maxUsdTotal)) bad.push(`amount $${record.maxUsdTotal}, asked $${asked.maxUsdTotal}`);
     if (num(record.maxUsdPerTx) !== num(asked.maxUsdPerTx)) bad.push(`per-transaction cap ${record.maxUsdPerTx ?? 'none'}, asked ${asked.maxUsdPerTx ?? 'none'}`);
   } else {
-    const want = [...new Set((asked.merchants ?? []).map((m) => String(m).trim().toLowerCase()))].sort().join(',');
+    const want = [...new Set((asked.merchants ?? []).map((m) => normOr(normSessionMerchant, m)))].sort().join(',');
     if ([...record.merchants].sort().join(',') !== want) bad.push(`merchants ${record.merchants.join(', ')}, asked ${want}`);
     if (num(record.maxUsdTotal) !== num(asked.budgetUsd)) bad.push(`budget $${record.maxUsdTotal}, asked $${asked.budgetUsd}`);
     if (num(record.maxUsdPerPayment) !== num(asked.perPaymentUsd)) bad.push(`per-payment cap $${record.maxUsdPerPayment}, asked $${asked.perPaymentUsd}`);
