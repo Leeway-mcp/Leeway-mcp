@@ -10,6 +10,7 @@
 //   plan?(ctx, chain, call)                        safe-allowance: the module call that is simulated and sent instead
 //   propose?(ctx, chain, call), reconcile?(ctx)     safe-propose: the proposal instead of execution, and its settlement
 //   (safe-roles: plan() builds the Zodiac Roles execTransactionWithRole call the member key sends; preview)
+//   (cdp: a CDP Server Wallet v2 EVM account signs, or signs and sends with LEEWAY_CDP_BROADCAST=cdp; preview)
 // Errors carry `broadcast` ('not_sent' | 'maybe') so the executor releases a reservation only when nothing can have
 // reached the network.
 import * as data from '../data.js';
@@ -18,6 +19,7 @@ import { signerConfig, usesLocalKey } from './config.js';
 import { localSigner, smartSigner, localKeySigner } from './local.js';
 import { privySigner } from './privy.js';
 import { turnkeySigner } from './turnkey.js';
+import { cdpSigner } from './cdp.js';
 import { safeAllowanceSigner } from './safe-allowance.js';
 import { safeProposeSigner } from './safe-propose.js';
 import { safeRolesSigner } from './safe-roles.js';
@@ -48,6 +50,7 @@ export function createSigner(cfg = signerConfig(process.env), deps = {}) {
     case 'smart': s = smartSigner(d); break;
     case 'privy': s = privySigner(cfg.privy, d); break;
     case 'turnkey': s = turnkeySigner(cfg.turnkey, d); break;
+    case 'cdp': s = cdpSigner(cfg.cdp, d); break;
     case 'safe-allowance': s = safeAllowanceSigner(cfg.safe, keySigner(cfg.safe.keySigner), d); break;
     case 'safe-propose': s = safeProposeSigner(cfg.safe, keySigner(cfg.safe.keySigner), d); break;
     case 'safe-roles': s = safeRolesSigner(cfg.safe, keySigner(cfg.safe.keySigner), d); break;
