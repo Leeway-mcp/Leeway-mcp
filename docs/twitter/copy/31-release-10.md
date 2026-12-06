@@ -81,6 +81,6 @@ Next: Leeway Crew Pass via @LeewayProBot, and a one-time Break Leeway bounty rou
 | MPP preview through the same gate as x402, off by default | CHANGELOG "MPP (Machine Payments Protocol) preview"; docs/MPP.md |
 | x402 endpoint facts as an optional policy input, "facts, not ratings" | CHANGELOG "x402 Endpoint Facts (MVP)"; community/x402-index/README.md |
 | 36 tools | server/src/profiles.js; test/boot.js; `npm pack` smoke (tools/list 36) |
-| Hardened by red-team rounds and hands-on reviews | D:\leeway-redteam\K, M, N, O, P, Q, R (private) and the hands-on review D:\leeway-review-10; worded without "independent" |
+| Hardened by red-team rounds and hands-on reviews | red-team rounds K, M, N, O, P, Q, R (private) and a private hands-on review; worded without "independent" |
 | Crew Pass coming soon, perks, no staking, no lockups | docs/design/crew-pass.md (main); docs/ROADMAP.md token track "⏭ coming soon" |
 | Break Leeway round coming, amounts announced at launch | docs/ROADMAP.md token track; site/break-leeway.html |

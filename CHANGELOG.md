@@ -2,6 +2,12 @@
 
 ## Server
 
+### Unreleased
+Docs corrections from the 1.0.1 hands-on review; no behaviour change.
+- Idempotency lifetime stated the same way everywhere: README, the Python adapter README and the adapters' key comment said a flat 24 hours; records last at least 24 hours after the call finished, 7 days with a transaction hash, and stay open while the call is parked. The same tool call asked again gets the recorded outcome; a new tool call is a new spend.
+- `docs/BREAK_LEEWAY.md` names both programs: Round 1 in `community/bounty/` (draft `program.json`, signed files in `rounds/`) and the standing per-report program in `community/bounties/program.json`.
+- `docs/ROADMAP.md`: "Public weekly metrics" is shipped (the page at leeway.icu/metrics.html and its weekly job, since 829db43; it showed planned) and lists what the snapshot reads (no directory listings or site visitors yet); the npm release row says 1.0.1.
+
 ### 1.0.1 · Idempotency, Guard 0.4, Zodiac Roles (preview) (2026-12-06)
 A lost answer no longer leaves an agent guessing: idempotency keys on every signing path (MCP tools and the Leeway Firewall), used by the framework adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples for the OpenAI Agents SDK and LangChain; a Zodiac Roles signer (preview, tested against a mocked modifier only); the Docker smoke-test fix that kept the 1.0.0 image from being published; and Leeway Guard 0.4.0 (screening with the server's code, the badge check), built, not uploaded. Release notes: [docs/releases/v1.0.1.md](docs/releases/v1.0.1.md).
 

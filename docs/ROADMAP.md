@@ -17,7 +17,7 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 | Leeway MCP | 1.0.1 live on npm (`npx -y leeway-mcp`): idempotency keys on every signing path (MCP tools and the Firewall), used by the adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples (OpenAI Agents SDK, LangChain); 1.0.0's framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image workflow (no image published yet: build it from the checkout), 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (pending a live run), pluggable signers (the Zodiac Roles signer since 1.0.1, tested against a mocked modifier only); 0.8 on-chain limits as an opt-in, end-to-end run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
 | Leeway Guard | 0.4.0 in the code (sanctions screening with the server's list, the "Guarded by Leeway" badge check), packages built; 0.3.2 in review at the Chrome and Firefox stores, which serve older versions until an update is approved ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) |
-| Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot. No external audit yet |
+| Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot, a public weekly metrics page (real numbers from public sources only). No external audit yet |
 | $LEEWAY community tools | Live burn ledger, holder rewards engine and page, hardened payout runner, provably fair contest draw. Kept separate from the developer product: MCP and Guard never require the token |
 
 ## Shipped ✅
@@ -213,7 +213,7 @@ Most people find MCP servers through a registry, a directory or a one-click butt
 
 | Area | What | Status |
 |---|---|---|
-| npm release | 1.0.0 is on npm (needed before any registry listing: the registry checks the npm package) | ✅ |
+| npm release | 1.0.1 is on npm (needed before any registry listing: the registry checks the npm package) | ✅ |
 | Official MCP Registry | Publish `server/server.json` under a clear title, so Leeway is not confused with unrelated servers that use the same word. Other directories and clients read from this registry. Owner steps: [docs/REGISTRY.md](REGISTRY.md) | 🔨 manifest ready |
 | Directories | Glama, PulseMCP (paused, reads the registry), mcp.so, Smithery (curated directory only, no submissions), and a pull request to awesome-mcp-servers. Paste-ready entries and owner steps: [docs/distribution/](distribution/README.md) | 🔨 entries ready |
 | Claude plugin | A Claude Code plugin ([`claude-plugin/`](../claude-plugin/README.md)) that runs the MCP server read-only with a short "check before you pay" skill, plus `/leeway-status` and `/leeway-policy`, installed from our own GitHub marketplace. Anthropic's directory does not generally accept crypto software, so it is not submitted there ([design notes](design/claude-plugin.md)) | ✅ 1.0.0 |
@@ -233,7 +233,7 @@ The owner should approve from the app they already have open, with the same simu
 
 | Area | What | Status |
 |---|---|---|
-| Public weekly metrics | One public page, updated weekly: GitHub stars, npm downloads, listings live, Guard users, external issues and pull requests. Numbers we cannot read are shown as unknown, never estimated | 🧭 |
+| Public weekly metrics | [leeway.icu/metrics.html](https://leeway.icu/metrics.html), fed by [`community/metrics/`](../community/metrics/README.md): GitHub stars, forks, open issues and pull requests, contributors and commits; npm versions and weekly downloads; Guard users where the stores show them; burns and holders. Each value carries its source link and fetch time; a value we cannot read is shown as not available, never estimated. A scheduled job refreshes it every Monday. Directory listings and site visitors are not tracked yet | ✅ page and weekly job (first snapshot 2026-12-04) |
 | Site analytics | Private, privacy-first analytics from the web server's own logs: IPs shortened before writing, 30-day retention, no cookies, no tracking scripts | 🔨 |
 
 The server itself sends no telemetry, and that stays the default. Any opt-in usage signal would be discussed in public first.
