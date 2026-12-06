@@ -59,28 +59,52 @@ const errCode = (e) => {
   if (c === 'ECONNRESET' || c === 'EPIPE') return 'reset';
   if (c === 'EBLOCKEDADDR') return 'blocked-address';
   if (c === 'EREFUSED_URL') return 'refused-url';
+  if (/^HPE_/.test(c)) return 'malformed-http'; // the bytes that came back were not a valid HTTP response (or headers over 64 KB)
   if (/CERT|SSL|TLS|ERR_TLS|UNABLE_TO_VERIFY|DEPTH_ZERO|SELF_SIGNED/i.test(c + ' ' + (e?.message ?? ''))) return 'tls';
   return c ? c.toLowerCase().slice(0, 30) : 'error';
 };
 
-/** robots.txt per host, fetched once per run. @returns {(u: URL) => Promise<{allowed: boolean, why?: string, hostDown?: string}>} */
-export function robotsChecker({ fetchImpl = guardedGet, pace, timeoutMs = 5000 } = {}) {
+/**
+ * robots.txt per host, fetched once per run. Redirects are followed (RFC 9309 2.3.1.2: at least five, even to another
+ * host), each hop through the same address guard and pacing, and the rules of the file at the end apply: a host
+ * whose /robots.txt redirects to another host's file that disallows the path is not probed. A redirect that cannot be
+ * followed (more than `maxRedirects` hops, a bad Location, a URL the probe never requests such as plain http, or a
+ * target that does not answer) skips the host for this run rather than assuming there are no rules. Only a failure of
+ * the host's own /robots.txt request counts as "no answer" for its endpoints.
+ * @returns {(u: URL) => Promise<{allowed: boolean, why?: string, hostDown?: string, disallowed?: boolean}>}
+ */
+export function robotsChecker({ fetchImpl = guardedGet, pace, timeoutMs = 5000, maxRedirects = 5 } = {}) {
   const cache = new Map();
-  return async (u) => {
-    if (!cache.has(u.host)) {
-      cache.set(u.host, (async () => {
-        await pace?.(u.host);
-        try {
-          const r = await fetchImpl(`${u.protocol}//${u.host}/robots.txt`, { timeoutMs, maxBytes: 65_536, headers: { accept: 'text/plain' } });
-          if (r.status >= 200 && r.status < 300) return { text: r.body };
-          if (r.status >= 300 && r.status < 500) return { text: '' }; // RFC 9309: unavailable (incl. redirects we do not follow) = no restrictions
-          return { serverError: r.status };
-        } catch (e) { return { down: errCode(e) }; }
-      })());
+  const read = async (u) => {
+    let url = `${u.protocol}//${u.host}/robots.txt`;
+    for (let hop = 0; ; hop++) {
+      const host = new URL(url).host;
+      await pace?.(host);
+      let r;
+      try { r = await fetchImpl(url, { timeoutMs, maxBytes: 65_536, headers: { accept: 'text/plain' } }); } catch (e) {
+        return hop ? { unreadable: `robots.txt redirect target ${host} gave no answer (${errCode(e)})` } : { down: errCode(e) };
+      }
+      const status = Number(r.status);
+      if (status >= 200 && status < 300) return { text: r.incomplete ? '' : r.body, ...(r.incomplete && { unreadable: 'robots.txt body did not arrive in full' }) };
+      if (status >= 300 && status < 400 && r.headers?.location) {
+        if (hop >= maxRedirects) return { unreadable: `robots.txt redirects more than ${maxRedirects} times` };
+        let next;
+        try { next = new URL(r.headers.location, url).href; } catch { return { unreadable: 'robots.txt redirects to an invalid Location' }; }
+        const why = urlProblem(next);
+        if (why) return { unreadable: `robots.txt redirects to a URL the probe does not request (${why})` };
+        url = next;
+        continue;
+      }
+      if (status >= 300 && status < 500) return { text: '' }; // RFC 9309: unavailable (4xx, or a 3xx without Location) = no restrictions
+      return { serverError: status, ...(hop && { at: host }) };
     }
+  };
+  return async (u) => {
+    if (!cache.has(u.host)) cache.set(u.host, read(u));
     const r = await cache.get(u.host);
     if (r.down) return { allowed: false, hostDown: r.down };
-    if (r.serverError) return { allowed: false, why: `robots.txt answered HTTP ${r.serverError} (RFC 9309: treated as disallow)` };
+    if (r.unreadable) return { allowed: false, why: r.unreadable };
+    if (r.serverError) return { allowed: false, why: `robots.txt answered HTTP ${r.serverError}${r.at ? ` at ${r.at}` : ''} (RFC 9309: treated as disallow)` };
     return robotsAllows(r.text, u.pathname + u.search) ? { allowed: true } : { allowed: false, disallowed: true, why: 'disallowed by robots.txt' };
   };
 }
@@ -101,10 +125,12 @@ export async function probeOne(t, { fetchImpl = guardedGet, robots, pace, timeou
     return { ...base, reachable: false, up: false, http_status: null, returned_402: false, ms: null, error: errCode(e), flags: [] };
   }
   const status = Number(r.status);
-  const req = status === 402 ? paymentRequired(r.headers ?? {}, r.truncated ? '' : r.body) : null;
+  // a body cut at the size cap or not received in full is never parsed (a v2 header is still read): no partial guess
+  const req = status === 402 ? paymentRequired(r.headers ?? {}, r.truncated || r.incomplete ? '' : r.body) : null;
   return {
     ...base, reachable: true, up: status < 500, http_status: status, returned_402: status === 402, readable_402: Boolean(req), ms: Number.isFinite(r.ms) ? r.ms : null,
     ...(r.headers?.location && status >= 300 && status < 400 && { redirect: 'not followed' }),
+    ...(r.truncated && { body: 'truncated' }), ...(r.incomplete && { body: 'incomplete' }),
     ...(req && { x402_version: req.x402Version === 2 ? 2 : req.x402Version === 1 ? 1 : null, accepts: normOptions(req.accepts) }),
     error: null,
     // only what the endpoint itself served: never a listing's words about it

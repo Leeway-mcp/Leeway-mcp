@@ -51,12 +51,12 @@
   <main class="legal container">
     <p class="label">[ Privacy ]</p>
     <h1>Privacy</h1>
-    <p class="legal-meta">Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot · Last updated 3 December 2026</p>
+    <p class="legal-meta">Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot · Last updated 6 December 2026</p>
 
     <div class="legal-sum corners">
       <b>In short</b>
       <ul>
-        <li>The extension and the MCP server collect nothing. No accounts, no analytics, no telemetry, no backend of ours behind them.</li>
+        <li>The extension and the MCP server collect nothing. No accounts, no analytics, no telemetry. The one request Leeway Guard (0.4 and later) makes to leeway.icu is a public profile file when a page links a Leeway agent profile; it carries no identifiers (section 1).</li>
         <li>Both products run on your device. To do their job they query a few public APIs directly from your device, listed below.</li>
         <li>Neither product can read, store or use your private keys, seed phrase or wallet password.</li>
         <li>The website keeps standard server access logs with shortened IP addresses for up to 30 days, only to see overall traffic. No cookies and no trackers. Some pages load data straight from public services in your browser (fonts, prices, the burn ledger, the playground), listed in section 3.</li>
@@ -66,10 +66,10 @@
 
     <h2>1. Leeway Guard (browser extension)</h2>
     <h3>What it does</h3>
-    <p>Leeway Guard reads transaction and signature requests that a website sends to your wallet (for example <code>eth_sendTransaction</code> or a Permit signature), simulates them and shows you what would happen before your wallet opens. It also lets you right-click an address on a page to check it.</p>
+    <p>Leeway Guard reads transaction and signature requests that a website sends to your wallet (for example <code>eth_sendTransaction</code> or a Permit signature), simulates them and shows you what would happen before your wallet opens. It also lets you right-click an address on a page to check it, and (from version 0.4) checks whether a "Guarded by Leeway" badge on a page is backed by a signed, current statement.</p>
 
     <h3>What we collect</h3>
-    <p>Nothing. The extension has no account, no sign-in, no analytics or crash reporting, and no backend operated by us. We never receive your browsing history, your wallet address or your transactions.</p>
+    <p>Nothing. The extension has no account, no sign-in, no analytics or crash reporting. We never receive your browsing history, your wallet address or your transactions. The only request it makes to a server of ours is the public profile file described below, which tells our web server nothing beyond the profile name it asks for.</p>
 
     <h3>What leaves your browser, and why</h3>
     <p>To analyse a request, the extension sends the minimum data needed directly from your browser to these public services. Each provider handles requests under its own privacy policy.</p>
@@ -80,11 +80,13 @@
           <tr><td>PublicNode RPC<br><small>*.publicnode.com</small></td><td>The transaction you are about to sign (from, to, value, calldata) and the chain</td><td>Simulate it on current chain state to show asset changes, approvals and reverts</td></tr>
           <tr><td>GoPlus Security<br><small>api.gopluslabs.io</small></td><td>Token and counterparty addresses involved in the request, or the address you chose to scan</td><td>Risk score and phishing / drainer / sanctions reputation</td></tr>
           <tr><td>DefiLlama · CoinGecko<br><small>coins.llama.fi · api.coingecko.com</small></td><td>Token contract addresses and the chain</td><td>USD prices for the amounts shown</td></tr>
+          <tr><td>Leeway<br><small>leeway.icu</small> (version 0.4 and later)</td><td>Only the profile name from a link on the page you are viewing to <code>https://leeway.icu/agent/&lt;name&gt;</code>, as part of the address of that profile&#39;s public file (<code>/agent/&lt;name&gt;.json</code>). No cookies, no referrer, no identifiers; redirects are not followed</td><td>Download the profile&#39;s signed statement and verify it in your browser, to show whether the page&#39;s "Guarded by Leeway" badge is VALID, EXPIRED, INVALID or has no profile behind it</td></tr>
         </tbody>
       </table>
     </div>
-    <p>Because requests go directly from your browser, these services can see your IP address, as with any website you visit. Nothing is sent when you are just browsing: only when a site asks your wallet to sign something, or when you use <em>Scan with Leeway</em>.</p>
-    <p><b>Firefox data-collection label.</b> Firefox asks add-ons to declare what kind of data they transmit. Leeway Guard declares <code>financialAndPaymentInfo</code> because the transaction or signature being checked (addresses, amounts, calldata) is sent to the RPC and API endpoints listed in the table above so it can be checked. Nothing is sent to Leeway servers: we run none for the extension.</p>
+    <p>Because requests go directly from your browser, these services can see your IP address, as with any website you visit. Nothing is sent to the services above when you are just browsing: only when a site asks your wallet to sign something, or when you use <em>Scan with Leeway</em>. The one exception is the badge check: when a page you open links a Leeway agent profile, the extension requests that one public file from leeway.icu, at most once per page load, and caches the answer for ten minutes. It does this only on sites where protection is on, never on leeway.icu itself. leeway.icu handles that request like any other page request (section 3: shortened IP address, kept up to 30 days, aggregate traffic only); the request carries no referrer, so it does not say which page linked the profile. Sanctions screening sends nothing: the list ships inside the extension and the check runs locally.</p>
+    <p><b>Firefox data-collection label.</b> Firefox asks add-ons to declare what kind of data they transmit. Leeway Guard declares <code>financialAndPaymentInfo</code> because the transaction or signature being checked (addresses, amounts, calldata) is sent to the RPC and API endpoints listed in the table above so it can be checked. From version 0.4 the extension also fetches the public profile file from leeway.icu described above; it sends only the profile name in the file&#39;s address.</p>
+    <p><b>Limited Use.</b> Leeway Guard&#39;s use of the data described in this section adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements: data is used only to check the request or badge in front of you (the extension&#39;s single purpose), is never sold, never used or transferred for advertising, creditworthiness or lending, and is not read by people. Transfers are limited to the services in the table above, for that purpose only.</p>
 
     <h3>What is stored on your device</h3>
     <p>Your settings (on/off, paused sites), local counters of checks, warnings, rejections and checks that could not run, the last five checks (site, verdict and request type), the addresses you sent to or approved through the extension (up to 200, used only to spot look-alike addresses), and the extension version on which you dismissed the survey card, kept in the browser's extension storage. They never leave your device. You can clear them from the extension popup or by removing the extension.</p>
@@ -98,8 +100,9 @@
           <tr><td><code>storage</code></td><td>Save your settings, local counters and remembered addresses</td></tr>
           <tr><td><code>contextMenus</code></td><td>The <em>Scan with Leeway</em> right-click item</td></tr>
           <tr><td><code>activeTab</code></td><td>Lets the popup read the current tab&#39;s site when you click it, for <em>Pause on this site</em>. No access to other tabs or history.</td></tr>
-          <tr><td>Content scripts on all sites</td><td>Any website can ask your wallet to sign, so the extension must be present on every page to inspect those requests before they reach the wallet. It does not read page content otherwise.</td></tr>
+          <tr><td>Content scripts on all sites</td><td>Any website can ask your wallet to sign, so the extension must be present on every page to inspect those requests before they reach the wallet. Otherwise it only looks at the addresses of links on the page for a link to a Leeway agent profile (<code>leeway.icu/agent/&lt;name&gt;</code>, version 0.4 and later); it does not read text, forms or cookies.</td></tr>
           <tr><td>Host access to the API domains above</td><td>Run the simulation, risk and price lookups</td></tr>
+          <tr><td>Host access to <code>leeway.icu</code> (version 0.4 and later)</td><td>Read the public profile file of a Leeway agent profile a page links, for the badge check. Nothing else is read from or sent to leeway.icu.</td></tr>
         </tbody>
       </table>
     </div>

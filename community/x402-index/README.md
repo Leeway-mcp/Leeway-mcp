@@ -87,11 +87,16 @@ and query, without the fragment, credentials, or query parameters whose name loo
 
 ### Probe (`probe.mjs`)
 
-For each selected endpoint, one `GET` with `Accept: application/json` and no payment header; redirects are recorded,
-not followed; the body is read up to 64 KB; 10 s deadline. Recorded: whether an HTTP answer came back (`reachable`),
-the status, whether it was 402 and whether its requirements were readable (x402 v2 `PAYMENT-REQUIRED` header or v1
-JSON body), the advertised options (scheme, network, asset, amount, payTo; at most 10), and the time to the response
-headers.
+For each selected endpoint, one `GET` with `Accept: application/json`, `Accept-Encoding: identity` and no payment
+header; redirects are recorded, not followed; the body is read up to 64 KB and the headers up to 64 KB; 10 s deadline.
+Recorded: whether an HTTP answer came back (`reachable`), the status, whether it was 402 and whether its requirements
+were readable (x402 v2 `PAYMENT-REQUIRED` header, base64 or base64url JSON, else the v1 JSON body), the advertised
+options (scheme, network, asset, amount, payTo; at most 10), and the time to the response headers.
+
+- **Partial answers:** once the status line and headers have arrived, the endpoint has answered. A body that then
+  stalls past the deadline, is cut by a reset or passes 64 KB is not parsed (no option is read from part of a JSON
+  body); a v2 header is still read. Headers over 64 KB or bytes that are not HTTP are recorded as `malformed-http`
+  with no other facts.
 
 - **Politeness:** one request at a time, at least 0.5 s between requests and 2 s between two requests to the same
   host, at most 5 endpoints per host per run, at most `--max` endpoints per run (the workflow uses 100).
@@ -99,7 +104,10 @@ headers.
   past that its other endpoints wait for the next run.
 - **robots.txt** is read once per host per run (RFC 9309): the group for `leeway-x402-index`, else `*`; a disallowed
   path is skipped and, if it was published, unpublished; a 4xx robots.txt means no restrictions; a 5xx means the host
-  is skipped; no answer at all means the host is recorded as unreachable without a second request. Wildcards are
+  is skipped; no answer at all means the host is recorded as unreachable without a second request. A redirected
+  robots.txt is followed (up to 5 redirects, also to another host, each through the address safety rules below and
+  the same pacing) and the file at the end applies; a redirect that cannot be followed (more hops, plain http, a
+  private address, no answer) skips the host for that run instead of assuming there are no rules. Wildcards are
   matched in linear time, and at most 500 rules of at most 512 characters are read.
 - **Address safety:** only https on port 443 or 8443, only hosts that resolve to public addresses (private, loopback,
   link-local, reserved and cloud metadata ranges, the Azure wire server, and every IPv4-mapped IPv6 form are refused),

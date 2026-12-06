@@ -7,7 +7,7 @@ Prepared on branch `release/1.0.1-prep` (worktree `D:\leeway-wt-rel101`, built o
 - [ ] The release date: replace `2026-12-XX` in `CHANGELOG.md` (the 1.0.1 heading) and in `site/index.html` (the 1.0.1 shipping-log post: `datetime="2026-12-XX"` and `[December XX, 2026]`); set `Last updated` in `docs/ROADMAP.md`. `git grep -n -e 2026-12-XX -e "December XX" -- . ':!docs/releases/RELEASE-CHECKLIST.md'` must print nothing afterwards.
 - [ ] Screening stays on by default; MPP, pluggable signers (Zodiac Roles included) and approval cards stay previews.
 - [ ] `CHANGELOG.md` and `docs/releases/v1.0.1.md` read correctly; `npm test`, `npm run test:boot`, the extension and community tests, `node scripts/container-smoke.mjs` and the `npm pack` smoke are green on the prep commit (they were when prepared).
-- [ ] Leeway Guard: the review changed `extension/content.js` (the revoke row) and `extension/lib/onchain.js` (method names). Upload only packages built from this branch: they were rebuilt on it (`D:eeway-wt-rel101extensiondisteeway-guard-0.4.0-{chrome,edge,firefox}.zip`, `node scripts/pack.mjs`); zips built before it predate the fix.
+- [ ] Leeway Guard: the store package is now **0.4.1**, not 0.4.0 (0.4.0 is never uploaded). 0.4.1 is built on branch `feat/guard-041` (inner calls of Multicall3 and Safe transactions, "Revoke: sets allowance to 0", "no profile found"); after merging it, rebuild `extension/dist/leeway-guard-0.4.1-{chrome,edge,firefox}.zip` from `main` with `node extension/scripts/pack.mjs`. Zips built before that merge, including the 0.4.0 ones from `D:\leeway-wt-rel101`, are not uploaded.
 
 ## Release-day flips (applied on `release/1.0.1-prep`; re-check with `git grep` before publishing)
 
@@ -97,6 +97,6 @@ ssh -i ~/.ssh/id_ed25519_hop -o IdentitiesOnly=yes hopdeploy@179.67.198.12 "cd /
 ## 7. After the release
 
 - [ ] Open `### Unreleased` at the top of `CHANGELOG.md` for the next changes.
-- [ ] Leeway Guard 0.4.0: rebuild the packages (above) and upload after 0.3.2 is approved (docs/distribution/GUARD-STORES.md).
+- [ ] Leeway Guard 0.4.1: deploy the updated `site/privacy.html` (the badge check's leeway.icu request, the Limited Use statement), rebuild the packages (above) and upload after 0.3.2 is approved, with the single purpose, the `https://leeway.icu/*` justification and the data-use boxes from docs/distribution/GUARD-STORES.md.
 - [ ] The signers' live run (docs/E2E-SIGNERS.md, Zodiac Roles included), the MPP live run (docs/E2E-MPP.md), the 0.8 end-to-end run (docs/E2E-0.8.md), Crew Pass (`release/crew`) and Break Leeway Round 1 (owner key, dates, signature) each ship on their own call.
 - [ ] security@leeway.icu: confirm the mailbox receives mail (GitHub private vulnerability reporting is enabled).

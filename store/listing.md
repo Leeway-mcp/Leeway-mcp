@@ -1,6 +1,6 @@
 # Leeway Guard · store listing kit
 
-Copy-paste material for the Chrome Web Store and Firefox Add-ons (both live: Chrome since December 1, 2026, Firefox since December 2, 2026; store version 0.1.3; 0.3.2 in review) and Microsoft Edge Add-ons (not submitted yet). The 0.4.0 update (sanctions screening, the Guarded by Leeway badge, one new host permission) and its upload steps: [docs/distribution/GUARD-STORES.md](../docs/distribution/GUARD-STORES.md).
+Copy-paste material for the Chrome Web Store and Firefox Add-ons (both live: Chrome since December 1, 2026, Firefox since December 2, 2026; store version 0.1.3; 0.3.2 in review) and Microsoft Edge Add-ons (not submitted yet). The next store version is 0.4.1 (0.4.0 was never uploaded): sanctions screening, the Guarded by Leeway badge check, inner calls of multicall and multisig transactions, clearer revokes, and one new host permission. Release notes, policy points and upload steps: [docs/distribution/GUARD-STORES.md](../docs/distribution/GUARD-STORES.md).
 Packages: `node extension/scripts/pack.mjs` → `extension/dist/leeway-guard-<version>-chrome.zip`, `-edge.zip` and `-firefox.zip` (one per browser, manifest at the zip root). Upload the `-chrome` zip to the Chrome Web Store, `-firefox` to AMO, `-edge` to Edge Add-ons.
 
 ---
@@ -31,9 +31,11 @@ When a website asks your wallet to send a transaction or sign a message, Leeway 
 • Whether the transaction would fail and only burn gas
 • Whether the address you are sending to, or the spender of a permit, only looks like one you used before (address poisoning). The addresses you used are remembered on your device only and never leave it.
 • What each step of a batched request does, with one verdict for the whole batch
+• What each inner call of a bundled transaction does (multicall contracts and multisig wallet transactions), each checked on its own, with the riskiest one setting the verdict
+• Whether a request only removes an approval: a confirmed revoke reads "Revoke: sets allowance to 0"
 • Whether an approval would give someone control of all your NFTs in a collection
 • Whether the recipient, spender or signer target is on the public U.S. sanctions list of digital currency addresses: the list ships inside the extension, so the check is local, and a hit is always "Do not sign"
-• Whether a "Guarded by Leeway" badge on a page is backed by a signed, current statement: the extension verifies the signature locally and shows VALID, EXPIRED or INVALID
+• Whether a "Guarded by Leeway" badge on a page is backed by a signed, current statement: the extension verifies the signature locally and shows VALID, EXPIRED or INVALID, or "no profile found" when leeway.icu has no profile under that name
 
 You get a clear verdict (Looks safe, Review carefully, Do not sign, Will fail, or Could not check when the network is unavailable) and choose to continue to your wallet or reject.
 
@@ -56,6 +58,14 @@ https://leeway.icu/privacy.html
 ## Homepage / support
 Homepage: https://leeway.icu/ · Source: https://github.com/Leeway-mcp/Leeway-mcp · Support: support@leeway.icu · https://t.me/leewaymcp · Issues: https://github.com/Leeway-mcp/Leeway-mcp/issues
 
+## Single purpose (Chrome Privacy practices, Edge)
+
+Leeway Guard checks wallet transaction and signature requests on websites before they reach the user's wallet and shows what they would do (assets moved, approvals granted, known drainer patterns, sanctioned addresses), so the user can reject dangerous ones. As part of the same check, it verifies whether a "Guarded by Leeway" badge on the page is backed by a valid signed statement.
+
+## Data use (Chrome Privacy practices)
+
+Collected types: **Financial and payment information** (the request being checked goes to the RPC and API services) and, from 0.4.1, **Website content** (the profile name from a link on the page goes to leeway.icu). Not collected: personally identifiable information, health, authentication, personal communications, location, web history, user activity. Certify all statements; the Limited Use statement is on https://leeway.icu/privacy.html. Remote code: none. Details and the Firefox points: [GUARD-STORES.md](../docs/distribution/GUARD-STORES.md#store-policy-points-checked-2026-12-06).
+
 ## Permission justifications (for reviewers)
 
 | Permission | Why it is needed |
@@ -67,9 +77,9 @@ Homepage: https://leeway.icu/ · Source: https://github.com/Leeway-mcp/Leeway-mc
 | Host access: `*.publicnode.com` | Public Ethereum RPC used to simulate the transaction (`eth_simulateV1`) and read contract code. |
 | Host access: `api.gopluslabs.io` | Token risk and address reputation lookups. |
 | Host access: `coins.llama.fi`, `api.coingecko.com` | USD prices for the assets in a transaction. |
-| Host access: `leeway.icu` (new in 0.4.0) | When a page links a Leeway agent profile (`https://leeway.icu/agent/<name>`), the extension downloads that profile's public document (`/agent/<name>.json`, with the signed statement inside) and verifies the signature locally, to show whether the "Guarded by Leeway" badge is backed by a valid statement. One public file, no cookies, no identifiers. Nothing else is read from or sent to leeway.icu. |
+| Host access: `https://leeway.icu/*` (new since 0.3.2, in 0.4.x) | When a page links a Leeway agent profile (`https://leeway.icu/agent/<name>`), the extension downloads that profile's public document (`/agent/<name>.json`, with the signed statement inside) and verifies the signature locally, to show whether the "Guarded by Leeway" badge is backed by a valid statement, or that leeway.icu has no such profile. One public file, at most once per page load, no cookies, no referrer, no identifiers, no redirects followed. Nothing else is read from or sent to leeway.icu. |
 
-Data sent: the transaction or signature request being checked (addresses, calldata, amounts) to the RPC; addresses to GoPlus; token addresses to the price APIs; the profile name of a linked Leeway agent profile to leeway.icu (0.4.0). The sanctions list check is local (the list is bundled). No browsing history, no identifiers, no analytics.
+Data sent: the transaction or signature request being checked (addresses, calldata, amounts) to the RPC; addresses to GoPlus; token addresses to the price APIs; the profile name of a linked Leeway agent profile to leeway.icu (0.4.x; the request has no referrer, so it does not reveal the page). The sanctions list check is local (the list is bundled). No browsing history, no identifiers, no analytics.
 
 ## Notes for the reviewer
 - No remote code: all scripts ship in the package; there is no `eval` and no remotely hosted code.
@@ -88,4 +98,4 @@ Data sent: the transaction or signature request being checked (addresses, callda
 ## Accounts the owner needs
 - Firefox Add-ons: free developer account at addons.mozilla.org (Firefox account). Automated signing in minutes; listed review usually 1–3 days.
 - Edge Add-ons: free Microsoft Partner Center registration. Review up to 7 business days.
-- Chrome Web Store: one-time $5 developer fee (paid). Review usually a few days; broad host access can take longer.
+- Chrome Web Store: developer account registered (the one-time registration fee is paid). Review usually a few days; broad host access can take longer.

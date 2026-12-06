@@ -13,6 +13,8 @@ import { build, toCsv, historyFacts, signatures, ageOf, writeIndex, serialize } 
 import { signBytes, verifyBytes, publicKeyB64 } from '../sign.mjs';
 import { delta } from '../delta.mjs';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -224,6 +226,110 @@ check('probe(): params recorded, summary counts (probed, skipped, answered, 402,
   const targets = Array.from({ length: 4 }, (_, i) => ({ key: `https://tar.example/p${i}`, url: `https://tar.example/p${i}` }));
   const r = await probe({ crawlDoc: { endpoints: targets }, fetchImpl: slowHost, wait: noWait, clock: () => fake, hostBudgetMs: 60_000, now: () => new Date('2026-12-05T01:00:00Z') });
   check('M3: one host may take at most its wall-clock budget per run (60 s here): the rest are skipped, not probed', r.results.filter((x) => !x.skipped).length === 2 && r.results.filter((x) => /time budget/.test(x.skipped ?? '')).length === 2, JSON.stringify(r.results.map((x) => x.skipped ?? x.http_status)));
+}
+
+/* ================= robustness (offline: a fake socket layer, no network) ================= */
+section('robustness: stalled and reset bodies, oversized headers and bodies, v1 / v2 parsing, robots.txt redirects');
+// A fake `request` for guardedGet: the script decides what the "server" sends. Nothing leaves the process.
+function fakeRequest(script) {
+  const fn = (u, opts, cb) => {
+    const req = new EventEmitter();
+    fn.seen.push({ url: String(u), opts });
+    req.destroy = (e) => { if (req.destroyed) return; req.destroyed = true; if (e) setImmediate(() => req.emit('error', e)); };
+    req.end = () => setImmediate(() => script({
+      req,
+      respond: (status, headers = {}) => { const res = new PassThrough(); res.statusCode = status; res.headers = headers; res.complete = false; res.on('end', () => { res.complete = true; }); cb(res); return res; },
+    }));
+    return req;
+  };
+  fn.seen = [];
+  return fn;
+}
+const v2b64 = b64({ x402Version: 2, accepts: [{ scheme: 'exact', network: 'eip155:8453', asset: USDC, amount: '1000', payTo: A }] });
+const v1body = JSON.stringify({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base', asset: USDC, maxAmountRequired: '2000', payTo: B }] });
+const viaFake = (fake, timeoutMs = 60) => (url, init = {}) => L.guardedGet(url, { ...init, timeoutMs, request: fake });
+const RT = (url) => ({ key: url, url, listed: true });
+{
+  const fake = fakeRequest(({ respond }) => { const r = respond(402, { 'payment-required': v2b64 }); r.end(v1body); });
+  const r = await L.guardedGet('https://api.example.com/x', { request: fake });
+  const o = fake.seen[0].opts;
+  check('guardedGet asks for an uncompressed body, allows 64 KB of headers, resolves through the address guard, sends no payment header', o.headers['accept-encoding'] === 'identity' && o.maxHeaderSize === 65_536 && typeof o.lookup === 'function' && o.agent === false && !JSON.stringify(o.headers).match(/payment/i) && r.status === 402 && !r.incomplete && !r.truncated && r.body === v1body, JSON.stringify(o.headers));
+}
+{
+  // headers arrive, then the body stalls past the deadline: the endpoint answered; the v2 header is read, the body is not
+  const fake = fakeRequest(({ respond }) => { const r = respond(402, { 'payment-required': v2b64 }); r.write('{"x402Version":1,"acc'); });
+  const g = await L.guardedGet('https://stall.example/x', { request: fake, timeoutMs: 60 });
+  const p = await probeOne(RT('https://stall.example/x'), { fetchImpl: viaFake(fake) });
+  check('a body that stalls after the headers: an answer with an incomplete body (not "no answer"); the v2 header is still read', g.status === 402 && g.incomplete === true && p.reachable && p.returned_402 && p.readable_402 && p.x402_version === 2 && p.accepts[0].pay_to === A && p.body === 'incomplete', JSON.stringify(p));
+}
+{
+  // a v1 body cut by a reset: reachable and 402, but nothing is parsed from the partial JSON
+  const fake = fakeRequest(({ respond }) => { const r = respond(402, {}); r.write(v1body.slice(0, 40)); setImmediate(() => r.destroy(Object.assign(new Error('aborted'), { code: 'ECONNRESET' }))); });
+  const p = await probeOne(RT('https://reset.example/x'), { fetchImpl: viaFake(fake) });
+  check('a connection reset in the middle of a v1 body: reachable, returned 402, not readable, no options guessed', p.reachable && p.http_status === 402 && p.returned_402 && !p.readable_402 && !p.accepts && p.body === 'incomplete' && p.error === null, JSON.stringify(p));
+}
+{
+  const fake = fakeRequest(() => {}); // never answers
+  const p = await probeOne(RT('https://silent.example/x'), { fetchImpl: viaFake(fake, 30) });
+  check('no status line before the deadline: no answer (timeout), no facts', !p.reachable && p.error === 'timeout' && p.http_status === null && !p.accepts, JSON.stringify(p));
+}
+{
+  const fake = fakeRequest(({ respond }) => { const r = respond(402, {}); r.write(Buffer.from(v1body)); r.write(Buffer.alloc(200_000, 0x20)); });
+  const g = await L.guardedGet('https://huge.example/x', { request: fake, maxBytes: 1000 });
+  const p = await probeOne(RT('https://huge.example/x'), { fetchImpl: (url, init) => L.guardedGet(url, { ...init, maxBytes: 1000, request: fake }) });
+  check('a body over the cap: exactly maxBytes kept, marked truncated, never parsed (a v1 body there is not read)', g.truncated === true && Buffer.byteLength(g.body) === 1000 && !g.incomplete && p.reachable && p.returned_402 && !p.readable_402 && p.body === 'truncated', `${Buffer.byteLength(g.body)} ${JSON.stringify(p)}`);
+}
+{
+  const fake = fakeRequest(({ req }) => req.emit('error', Object.assign(new Error('Parse Error: Header overflow'), { code: 'HPE_HEADER_OVERFLOW' })));
+  const p = await probeOne(RT('https://bigheader.example/x'), { fetchImpl: viaFake(fake) });
+  check('headers over 64 KB or bytes that are not HTTP: recorded as malformed-http, no facts invented', !p.reachable && p.error === 'malformed-http' && !p.accepts, JSON.stringify(p));
+}
+{
+  const req1 = { accepts: [{ scheme: 'exact', network: 'base', amount: '7', payTo: C }] };
+  const url64 = Buffer.from(JSON.stringify({ x402Version: 2, ...req1, resource: { description: 'é?>' } })).toString('base64url');
+  const BOMc = String.fromCharCode(0xfeff);
+  const cases = [
+    ['base64url header', L.paymentRequired({ 'payment-required': url64 }, ''), (r) => r?.x402Version === 2 && r.accepts[0].payTo === C],
+    ['raw JSON header', L.paymentRequired({ 'payment-required': JSON.stringify({ x402Version: 2, ...req1 }) }, ''), (r) => r?.x402Version === 2],
+    ['repeated header joined by the client ("junk, valid")', L.paymentRequired({ 'payment-required': `bm9wZQ==, ${v2b64}` }, ''), (r) => r?.accepts?.[0]?.payTo === A],
+    ['v1 body with a byte order mark', L.paymentRequired({}, BOMc + v1body), (r) => r?.x402Version === 1 && r.accepts[0].payTo === B],
+    ['malformed header, readable v1 body: the body is used and says v1', L.paymentRequired({ 'payment-required': '%%%not-base64%%%' }, v1body), (r) => r?.x402Version === 1],
+    ['a numeric-string version is read as a number', L.paymentRequired({}, JSON.stringify({ x402Version: '2', ...req1 })), (r) => r?.x402Version === 2],
+    ['header without a version defaults to 2, body without one to 1', [L.paymentRequired({ 'payment-required': b64(req1) }, ''), L.paymentRequired({}, JSON.stringify(req1))], (r) => r[0]?.x402Version === 2 && r[1]?.x402Version === 1],
+    ['accepts that is not a list, an array body, HTML, empty: unreadable (null)', [L.paymentRequired({ 'payment-required': b64({ accepts: { a: 1 } }) }, ''), L.paymentRequired({}, '[{"accepts":[]}]'), L.paymentRequired({}, '<html>402</html>'), L.paymentRequired({ 'payment-required': '' }, '')], (r) => r.every((x) => x === null)],
+  ];
+  for (const [name, got, ok] of cases) check(`402 parsing: ${name}`, ok(got), JSON.stringify(got)?.slice(0, 200));
+}
+{
+  // robots.txt redirects (RFC 9309 2.3.1.2): followed, guarded, paced; the final file's rules apply
+  const seen = [], paced = [];
+  const rfetch = async (url) => {
+    seen.push(url);
+    const u = new URL(url);
+    const go = (loc) => ({ status: 301, headers: { location: loc }, body: '' });
+    if (u.host === 'alias.example') return u.pathname === '/robots.txt' ? go('https://brand.example/robots.txt') : { status: 402, headers: { 'payment-required': v2b64 }, body: '', ms: 5 };
+    if (u.host === 'brand.example') return { status: 200, headers: {}, body: 'User-Agent: *\nAllow: /\nDisallow: /api/' };
+    if (u.host === 'rel.example') return u.pathname === '/robots.txt' ? go('/static/robots.txt') : u.pathname === '/static/robots.txt' ? { status: 404, headers: {}, body: '' } : { status: 402, headers: { 'payment-required': v2b64 }, body: '', ms: 5 };
+    if (u.host === 'plain.example') return go('http://plain.example/robots.txt');
+    if (u.host === 'loop.example') return go(`https://loop.example/r${seen.length}.txt`);
+    if (u.host === 'gone.example') return go('https://dead.example/robots.txt');
+    if (u.host === 'dead.example') throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' });
+    if (u.host === 'priv.example') return go('https://10.0.0.5/robots.txt');
+    throw new Error(`unexpected ${url}`);
+  };
+  const rb = robotsChecker({ fetchImpl: rfetch, pace: async (h) => { paced.push(h); } });
+  const pAlias = await probeOne(RT('https://alias.example/api/pay'), { fetchImpl: rfetch, robots: rb });
+  const pAliasOk = await probeOne(RT('https://alias.example/public/pay'), { fetchImpl: rfetch, robots: rb });
+  check('robots.txt redirected to another host: that file\'s rules apply (Disallow: /api/ there skips /api/ here, marked so the build unpublishes it)', pAlias.robots_disallowed === true && pAlias.skipped === 'disallowed by robots.txt' && !seen.includes('https://alias.example/api/pay') && pAliasOk.readable_402 && paced.includes('brand.example'), JSON.stringify(pAlias));
+  const pRel = await probeOne(RT('https://rel.example/x'), { fetchImpl: rfetch, robots: rb });
+  check('a relative Location is resolved; a 404 at the end means no rules', pRel.readable_402 && seen.includes('https://rel.example/static/robots.txt'));
+  const pPlain = await probeOne(RT('https://plain.example/x'), { fetchImpl: rfetch, robots: rb });
+  const pPriv = await probeOne(RT('https://priv.example/x'), { fetchImpl: rfetch, robots: rb });
+  const pLoop = await probeOne(RT('https://loop.example/x'), { fetchImpl: rfetch, robots: rb });
+  const pGone = await probeOne(RT('https://gone.example/x'), { fetchImpl: rfetch, robots: rb });
+  check('a robots.txt redirect to plain http or a private address is not requested; the host is skipped, not assumed open', /does not request/.test(pPlain.skipped) && /does not request/.test(pPriv.skipped) && !seen.some((s) => s.startsWith('http://') || s.includes('10.0.0.5')) && !pPlain.robots_disallowed, `${pPlain.skipped} | ${pPriv.skipped}`);
+  check('more than 5 robots.txt redirects: skipped after 6 requests (the endpoint itself is not requested)', /more than 5/.test(pLoop.skipped) && seen.filter((s) => s.startsWith('https://loop.example')).length === 6, pLoop.skipped);
+  check('a redirect target that does not answer skips the host; the endpoint is not recorded as down (no fact invented)', /gave no answer/.test(pGone.skipped) && pGone.reachable === undefined && !pGone.robots_disallowed, JSON.stringify(pGone));
 }
 
 /* ================= chain ================= */
