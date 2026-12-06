@@ -4,7 +4,8 @@ import { simulateTx } from './lib/onchain.js';
 import { ctx, chainName } from './lib/chains.js';
 import { analyzeTypedData, analyzeMessage, scanAddress, signatureTargets } from './lib/analyze.js';
 import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, worstCheck } from './lib/poison.js';
-import { decodeCall, callFacts, assessCall, rejudge, worst } from './lib/calls.js';
+import { decodeCall, callFacts, assessCall, rejudge, worst, RANK } from './lib/calls.js';
+import { innerCalls, MAX_INNER } from './lib/wrappers.js';
 import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isSanctioned } from './lib/screen.js';
 import { SLUG_RE, fetchProfile, verifyBadge } from './lib/badge.js';
 
@@ -30,12 +31,18 @@ async function rememberRecipients(addresses) {
 }
 
 const lc = (s) => String(s ?? '').toLowerCase();
+const short = (a) => (a && a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a || '?');
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const INCOMPLETE = 'Could not decode all inner calls · review carefully';
 const step = (tx) => ({ to: lc(tx.to), data: tx.data || tx.input || '0x', valueWei: BigInt(tx.value || 0) });
 
 /**
  * One transaction, or an EIP-5792 batch: every call is decoded and checked on its own (look-alike,
  * NFT approvals, drainer approvals), the whole list is simulated in order in one block, and the
- * verdict is the worst of the calls and the simulation.
+ * verdict is the worst of the calls and the simulation. A wrapped call (Multicall3, Safe
+ * execTransaction, Safe multiSend: lib/wrappers.js) has its inner calls listed and checked the same
+ * way, so the worst inner call drives the verdict; inner calls that cannot be decoded within the
+ * bounds make it at least "Review carefully", never "Looks safe".
  */
 async function analyzeCalls(p, chain, list, batch) {
   const from = lc(list[0]?.from || p.from);
@@ -45,12 +52,25 @@ async function analyzeCalls(p, chain, list, batch) {
   // hit the simulation may still clear (revokesConfirmed)
   const detail = screenCalls(list);
   let hits = detail?.sanctioned ?? [];
-  const calls = await Promise.all(list.map(async (tx) => {
-    const d = decodeCall(tx);
-    const cp = counterparty(tx);
+  // wrapped calls: one budget of inner calls for the whole request; `problems` say what could not be decoded
+  const budget = { left: MAX_INNER };
+  const wraps = list.map((tx) => innerCalls(tx, budget));
+  const problems = wraps.flatMap((w) => w?.problems ?? []);
+  const entries = list.flatMap((tx, i) => [
+    { tx, top: i, ref: String(i + 1), wrap: wraps[i] },
+    ...(wraps[i]?.calls ?? []).map((c) => ({ tx: { to: c.to, data: c.data, value: c.value }, top: i, ref: batch ? `${i + 1}.${c.ref}` : c.ref, inner: c })),
+  ]);
+  const calls = await Promise.all(entries.map(async (e) => {
+    const d = decodeCall(e.tx);
+    const cp = counterparty(e.tx);
     const check = cp && cp.address !== from ? checkRecipient(mem, cp.address) : null;
     const facts = await callFacts(ctx, chain, d);
-    return { d, cp, check, facts, ...assessCall(d, facts) };
+    const c = { ...e, d, cp, check, facts, ...assessCall(d, facts) };
+    const w = e.wrap ?? (e.inner?.wrapper ? { name: e.inner.wrapper, count: e.inner.count } : null);
+    if (w) c.label = `${w.name} on ${short(d.to)} · ${plural(w.count, 'inner call')}`;
+    if (e.inner?.delegate && !e.inner.multisendCallOnly) { c.verdict = worst(c.verdict, 'REVIEW'); c.note = 'delegatecall: runs another contract\'s code as the Safe'; }
+    if (e.inner?.self) { c.verdict = worst(c.verdict, 'REVIEW'); c.note = 'changes the Safe itself (owners, modules, threshold or guard)'; }
+    return c;
   }));
   const steps = list.map(step);
   const last = steps[steps.length - 1];
@@ -84,22 +104,43 @@ async function analyzeCalls(p, chain, list, batch) {
   r.approvals = (r.approvals || []).map((a) => (a.type === 'all_nfts' ? { ...a, collection_name: calls.find((c) => c.d.to === a.collection)?.facts.collection ?? null } : a));
   const own = calls.flatMap((c) => c.warnings);
   r.warnings = [...own.filter((w) => w.severity !== 'info'), ...r.warnings, ...own.filter((w) => w.severity === 'info')];
-  calls.forEach((c, i) => {
-    if (r.steps?.[i] ? r.steps[i].status === 'reverted' : r.status === 'reverted') c.verdict = worst(c.verdict, 'WILL_REVERT');
-    if (hits.length && screenCalls([list[i]])?.sanctioned.some((h) => hits.some((x) => x.address === h.address))) { c.verdict = 'DO_NOT_SIGN'; c.note = 'names a sanctioned address'; }
+  calls.forEach((c) => {
+    if (!c.inner && (r.steps?.[c.top] ? r.steps[c.top].status === 'reverted' : r.status === 'reverted')) c.verdict = worst(c.verdict, 'WILL_REVERT');
+    if (hits.length && screenCalls([c.tx])?.sanctioned.some((h) => hits.some((x) => x.address === h.address))) { c.verdict = 'DO_NOT_SIGN'; c.note = 'names a sanctioned address'; }
     else if (c.check?.level === 'lookalike') { c.verdict = 'DO_NOT_SIGN'; c.note = 'look-alike of an address you used before'; }
     else if (c.check?.level === 'suffix') c.verdict = worst(c.verdict, 'REVIEW');
   });
   r.verdict = worst(r.verdict, calls.map((c) => c.verdict));
   r.summary = calls.find((c) => c.summary)?.summary ?? r.summary;
+  const wrapped = wraps.some(Boolean);
+  if (problems.length) { // fail toward caution: what could not be read is never "Looks safe"
+    r.verdict = worst(r.verdict, 'REVIEW');
+    r.warnings = [{ severity: 'medium', message: `${INCOMPLETE}: ${problems.slice(0, 3).join('; ')}${problems.length > 3 ? ` (+${problems.length - 3} more)` : ''}` }, ...r.warnings];
+  }
+  if (wrapped && !batch) {
+    const bad = calls.find((c) => c.inner && RANK[c.verdict] > 0 && c.verdict === r.verdict);
+    if (bad) r.summary = `Inner call ${bad.ref}: ${bad.label}${bad.note ? ` (${bad.note})` : ''}.`;
+    else if (problems.length && r.verdict === 'REVIEW') r.summary = `${INCOMPLETE}.`;
+    else r.summary ||= `${wraps[0].name} with ${plural(wraps[0].count, 'inner call')}, each checked on its own. The verdict is the worst of them.`;
+  }
+  // revokes in Guard's words (calm rows), instead of the simulation's zero-amount approval rows for the same spender
+  const revokes = [...new Map(calls.flatMap((c) => c.revokes ?? []).map((x) => [`${x.via ?? ''}:${x.token}:${x.spender}`, x])).values()];
+  if (revokes.length) {
+    r.revokes = revokes;
+    r.approvals = (r.approvals || []).filter((a) => !(a.amount != null && a.amount !== 'unlimited' && Number(a.amount) === 0 && revokes.some((x) => lc(x.spender) === lc(a.spender) && lc(x.token) === lc(a.token))));
+  }
   for (const c of calls) r = withRecipientCheck(r, c.check);
   r = withScreening(r, hits);
   r.warnings = r.warnings.filter((w, i, all) => all.findIndex((x) => x.message === w.message) === i);
+  const row = (c) => ({ index: c.top + 1, ref: c.ref, label: c.label, verdict: c.verdict, note: c.note, ...(c.inner && { inner: true, depth: c.inner.depth }) });
   if (batch) {
     const atomic = p.atomic === true;
-    r = { ...r, method: `wallet_sendCalls · ${calls.length} call${calls.length === 1 ? '' : 's'}${atomic ? ' · atomic' : ''}`,
-      calls: calls.map((c, i) => ({ index: i + 1, label: c.label, verdict: c.verdict, note: c.note })),
-      summary: r.summary || `A batch of ${calls.length} call${calls.length === 1 ? '' : 's'}${atomic ? ' that run together or not at all' : ''}, simulated in order. The verdict is the worst of the calls.` };
+    r = { ...r, method: `wallet_sendCalls · ${plural(list.length, 'call')}${atomic ? ' · atomic' : ''}`,
+      calls: calls.map(row),
+      summary: r.summary || `A batch of ${plural(list.length, 'call')}${atomic ? ' that run together or not at all' : ''}, simulated in order. The verdict is the worst of the calls.` };
+  } else if (wrapped) {
+    // the popup history shows the method: name the wrapper and how many inner calls it runs
+    r = { ...r, method: `${wraps[0].name} · ${plural(wraps[0].count, 'inner call')}${problems.length ? ' · not fully decoded' : ''}`, calls: calls.filter((c) => c.inner).map(row) };
   }
   // remembered only once you continue, and never a flagged look-alike or a sanctioned address
   const keep = [...new Set(calls.filter((c) => c.cp && c.cp.address !== from && c.check?.level !== 'lookalike' && !isSanctioned(c.cp.address)).map((c) => c.cp.address))];

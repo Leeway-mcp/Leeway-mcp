@@ -54,6 +54,7 @@ jobs:
           node extension/test/screening.test.mjs
           node extension/test/parity.test.mjs
           node extension/test/badge.test.mjs
+          node extension/test/wrapped.test.mjs
       - name: Site stats summary test (offline)
         run: node --test deploy/leeway-web/test/stats-summary.test.mjs
       - name: Boot test (offline)
