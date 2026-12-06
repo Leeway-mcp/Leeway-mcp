@@ -6,7 +6,7 @@ Two products share one engine: **Leeway MCP** (the MCP server) and **Leeway Guar
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-Last updated 2026-12-06. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.0.
+Last updated 2026-12-06. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.1.
 
 The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-doing) with the token are at the end.
 
@@ -14,7 +14,7 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 
 | Area | State |
 |---|---|
-| Leeway MCP | 1.0.0 live on npm (`npx -y leeway-mcp`): framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image on GHCR, 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (pending a live run), pluggable signers; 0.8 on-chain limits as an opt-in, end-to-end run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
+| Leeway MCP | 1.0.1 live on npm (`npx -y leeway-mcp`): idempotency keys on every signing path (MCP tools and the Firewall), used by the adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples (OpenAI Agents SDK, LangChain); 1.0.0's framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image workflow (no image published yet: build it from the checkout), 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (pending a live run), pluggable signers (the Zodiac Roles signer since 1.0.1, tested against a mocked modifier only); 0.8 on-chain limits as an opt-in, end-to-end run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
 | Leeway Guard | 0.4.0 in the code (sanctions screening with the server's list, the "Guarded by Leeway" badge check), packages built; 0.3.2 in review at the Chrome and Firefox stores, which serve older versions until an update is approved ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot. No external audit yet |
@@ -163,9 +163,23 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | Leeway Verified | An owner-signed statement of the agent's spending policy and per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run; issuer key rotation and revocation through a published key document. Not a certification ([VERIFIED.md](VERIFIED.md)) | ✅ preview in 0.9 · 1.0 shipped in 1.0.0 |
 | npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` | ✅ |
 
+### 1.0.1 · Idempotency, Guard 0.4, Zodiac Roles (preview) ✅ (on npm)
+
+Released as `leeway-mcp@1.0.1` (`latest`). Release notes: [v1.0.1](releases/v1.0.1.md). Previews stay off by default.
+
+| Area | What | Status |
+|---|---|---|
+| Idempotency keys | `send_transaction`, `execute_swap`, `x402_pay` and `revoke_allowance` take an optional `idempotency_key`; the Firewall's sends take `X-Leeway-Idempotency-Key`. The same key with the same arguments returns the recorded outcome (the hash, the failure, the parked call with the same approval id) instead of running again, also after a restart ([ADAPTERS.md](ADAPTERS.md#idempotency-keys-leeway-side), [FIREWALL.md](FIREWALL.md#idempotency-keys)) | ✅ 1.0.1 |
+| Adapters ask again | Every signing call from `leeway-mcp/adapters` carries a key derived from the tool call id; after an "outcome unknown" the same tool call asks Leeway again under that key; `fileStore` keeps the guard's memory across restarts | ✅ 1.0.1 |
+| Python examples | OpenAI Agents SDK and LangChain over MCP, no adapter package ([examples/adapters/python](../examples/adapters/python/README.md)); keys need leeway-mcp 1.0.1 or later | ✅ 1.0.1 |
+| Zodiac Roles signer | `LEEWAY_SIGNER=safe-roles`: a Safe spends through one role on a Zodiac Roles modifier, behind the same gate ([SIGNERS.md](SIGNERS.md)) | 🟡 preview · mocked modifier only |
+| Docker image | The smoke test that stopped the 1.0.0 image is fixed; the image is published from a tag or a manual workflow run, then made public on GHCR | 🟡 fixed · not published yet |
+| Leeway Guard 0.4.0 | Screening with the server's code and the "Guarded by Leeway" badge check (see the Guard 0.4.0 section above) | 🔨 built · store upload pending |
+| Break Leeway Round 1 | Ranked-contest rules and tooling ([BREAK_LEEWAY.md](BREAK_LEEWAY.md)); the round opens on the owner's call | 🧭 not open yet |
+
 ### 1.0.0 · Works everywhere, provable, for teams ✅ (on npm)
 
-Released as `leeway-mcp@1.0.0` (`latest`). Release notes: [v1.0.0](releases/v1.0.0.md). Previews stay off by default.
+Released as `leeway-mcp@1.0.0`. Release notes: [v1.0.0](releases/v1.0.0.md). Previews stay off by default.
 
 | Area | What | Status |
 |---|---|---|
@@ -213,7 +227,7 @@ The owner should approve from the app they already have open, with the same simu
 |---|---|---|
 | Telegram | Approval card with simulation summary and buttons | ✅ |
 | Slack, Discord, email | Same content as the Telegram card, plus one-time signed decision links; with an owner key, approving still needs the owner's passphrase | ✅ (0.9) |
-| Process isolation | Docker and systemd setups that run the server as a separate user, so a coding agent with a shell cannot touch its files (threat model L2) | ✅ setups (0.9) · ✅ image (1.0.0) |
+| Process isolation | Docker and systemd setups that run the server as a separate user, so a coding agent with a shell cannot touch its files (threat model L2) | ✅ setups (0.9) · 🟡 image: smoke test fixed in 1.0.1, not published yet |
 
 ### Measurement 🔨
 
@@ -280,7 +294,7 @@ Leeway decides and records; the wallet you already trust signs. Policy, simulati
 |---|---|
 | Coinbase Spend Permissions | 0.8, in the package since 0.9.0 as an opt-in; end-to-end run pending (above) |
 | Any wallet, through Leeway Firewall | ✅ shipped in 0.9 (above) |
-| Safe | Preview in 0.9: the AllowanceModule (`safe-allowance`) and proposals the owners sign (`safe-propose`). Preview after 1.0: a Zodiac Roles modifier (`safe-roles`): the agent key is a member of one role the owners scoped, Leeway calls `execTransactionWithRole` behind the same gate, fails closed on any role, wiring or permission mismatch, and records the role in the ledger ([design/signers-zodiac.md](design/signers-zodiac.md)); live run pending ([E2E-SIGNERS.md](E2E-SIGNERS.md)). Next: a write path to the Safe Queue Service once Safe announces a sunset for the Transaction Service endpoints |
+| Safe | Preview in 0.9: the AllowanceModule (`safe-allowance`) and proposals the owners sign (`safe-propose`). Preview in 1.0.1, tested against a mocked modifier only: a Zodiac Roles modifier (`safe-roles`): the agent key is a member of one role the owners scoped, Leeway calls `execTransactionWithRole` behind the same gate, fails closed on any role, wiring or permission mismatch, and records the role in the ledger ([design/signers-zodiac.md](design/signers-zodiac.md)); live run pending ([E2E-SIGNERS.md](E2E-SIGNERS.md)). Next: a write path to the Safe Queue Service once Safe announces a sunset for the Transaction Service endpoints |
 | Privy, Turnkey | Preview in 0.9: their server wallets as signers, with Leeway's checks running before the signing request and the signed transaction checked before broadcast. E2E harness and live-run checklist ready ([design/signers-e2e.md](design/signers-e2e.md), [E2E-SIGNERS.md](E2E-SIGNERS.md)) |
 
 ### Later ideas 🧭

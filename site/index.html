@@ -31,7 +31,7 @@
   <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
   <meta name="twitter:image:alt" content="Leeway: give your agents leeway, not a private key. MCP server, Leeway Guard, open source." />
   <script type="application/ld+json">
-  {"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://leeway.icu/#org","name":"Leeway","url":"https://leeway.icu/","logo":"https://leeway.icu/assets/favicon.svg","email":"support@leeway.icu","sameAs":["https://github.com/Leeway-mcp/Leeway-mcp","https://x.com/Leewayicu","https://t.me/leewaymcp"]},{"@type":"WebSite","@id":"https://leeway.icu/#website","name":"Leeway","url":"https://leeway.icu/","inLanguage":"en","publisher":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#mcp","name":"Leeway MCP","alternateName":"leeway-mcp","description":"Open-source Model Context Protocol server that gives AI agents a policy-guarded wallet: risk scans, guarded swaps, pre-sign simulation, x402 payments and human approvals via Telegram.","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux (Node.js 18.17 or later)","softwareVersion":"1.0.0","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"codeRepository":"https://github.com/Leeway-mcp/Leeway-mcp","url":"https://leeway.icu/","author":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#guard","name":"Leeway Guard","description":"Browser extension that simulates transactions and decodes permit signatures before your wallet opens. Local, open source, no account.","applicationCategory":"SecurityApplication","applicationSubCategory":"Browser extension","operatingSystem":"Chrome, Firefox","softwareVersion":"0.3.2","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"installUrl":["https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon","https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/"],"url":"https://leeway.icu/#guard","author":{"@id":"https://leeway.icu/#org"}}]}
+  {"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://leeway.icu/#org","name":"Leeway","url":"https://leeway.icu/","logo":"https://leeway.icu/assets/favicon.svg","email":"support@leeway.icu","sameAs":["https://github.com/Leeway-mcp/Leeway-mcp","https://x.com/Leewayicu","https://t.me/leewaymcp"]},{"@type":"WebSite","@id":"https://leeway.icu/#website","name":"Leeway","url":"https://leeway.icu/","inLanguage":"en","publisher":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#mcp","name":"Leeway MCP","alternateName":"leeway-mcp","description":"Open-source Model Context Protocol server that gives AI agents a policy-guarded wallet: risk scans, guarded swaps, pre-sign simulation, x402 payments and human approvals via Telegram.","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux (Node.js 18.17 or later)","softwareVersion":"1.0.1","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"codeRepository":"https://github.com/Leeway-mcp/Leeway-mcp","url":"https://leeway.icu/","author":{"@id":"https://leeway.icu/#org"}},{"@type":"SoftwareApplication","@id":"https://leeway.icu/#guard","name":"Leeway Guard","description":"Browser extension that simulates transactions and decodes permit signatures before your wallet opens. Local, open source, no account.","applicationCategory":"SecurityApplication","applicationSubCategory":"Browser extension","operatingSystem":"Chrome, Firefox","softwareVersion":"0.3.2","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"installUrl":["https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon","https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/"],"url":"https://leeway.icu/#guard","author":{"@id":"https://leeway.icu/#org"}}]}
   </script>
 </head>
 <body>
@@ -144,81 +144,63 @@
       </article>
     </section>
 
-    <!-- ============ WHAT'S NEW (1.0.0) ============ -->
+    <!-- ============ WHAT'S NEW (1.0.1) ============ -->
     <section class="section section--wn" id="whats-new" aria-labelledby="wn-title">
       <div class="container">
         <header class="sec-head reveal">
-          <p class="label">[ What's new · v1.0.0 ]</p>
-          <h2 class="title" id="wn-title">Works Everywhere, Provable, <span class="fade">For Teams</span></h2>
-          <p class="sec-sub">Leeway 1.0 puts its checks inside the frameworks agents are built with, gives you a ledger you can hand to an auditor, screens recipients by default, and takes the team version and Leeway Verified out of preview. Shipped items say shipped; previews are off by default and say so.</p>
+          <p class="label">[ What's new · v1.0.1 ]</p>
+          <h2 class="title" id="wn-title">Idempotency, Guard 0.4, <span class="fade">Zodiac Roles</span></h2>
+          <p class="sec-sub">Leeway 1.0.1 makes a lost answer safe to ask about again: idempotency keys on every signing path, used by the framework adapters. Plus Python examples, a Zodiac Roles signer in preview, Leeway Guard 0.4 built for the stores, and the fix for the Docker smoke test. Shipped items say shipped; previews are off by default and say so.</p>
         </header>
         <div class="wn">
-          <a class="wn__card wn__card--hero corners reveal" href="docs.html#adapters">
-            <span class="wn__top"><span class="chip">Framework adapters</span><em class="st st--new">New in 1.0</em></span>
+          <a class="wn__card wn__card--hero corners reveal" href="docs.html#idempotency">
+            <span class="wn__top"><span class="chip">Idempotency keys</span><em class="st st--new">New in 1.0.1</em></span>
             <span class="wn__ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4-6 6Z"/></svg></span>
-            <b class="wn__title">Your framework. Leeway's checks.</b>
-            <p><code>leeway-mcp/adapters</code> for the Vercel AI SDK, the OpenAI Agents SDK, LangChain.js and Coinbase AgentKit. Every spend runs through Leeway; a parked spend becomes the framework's own approval flow, and approving in the app never approves the spend. Leeway unreachable means refused.</p>
-            <span class="wn__btn">How the adapters work →</span>
+            <b class="wn__title">Asked twice. Run once.</b>
+            <p><code>send_transaction</code>, <code>execute_swap</code>, <code>x402_pay</code> and <code>revoke_allowance</code> take an optional <code>idempotency_key</code>; the Firewall takes <code>X-Leeway-Idempotency-Key</code>. The same key with the same arguments returns the recorded outcome (the transaction hash, the failure, or the parked call with the same approval id) instead of running again, also after a restart. A new key is a new call.</p>
+            <span class="wn__btn">How idempotency keys work →</span>
           </a>
-          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.0.md" target="_blank" rel="noopener">
-            <span class="wn__top"><span class="chip">Release</span><em class="st st--done">v1.0.0</em></span>
-            <b class="wn__title">1.0.0: release notes and upgrade notes</b>
-            <p>36 tools, two of them new and read-only (<code>ledger_export</code>, <code>verified_attest</code>). Screening is on by default; the notes say how to opt out and what changed in the ledger. Hardened by multiple internal red-team rounds and hands-on reviews.</p>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.1.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Release</span><em class="st st--done">v1.0.1</em></span>
+            <b class="wn__title">1.0.1: release notes and upgrade notes</b>
+            <p>Still 36 tools; four signing tools take an optional <code>idempotency_key</code>. The notes cover the new <code>idempotency/</code> folder, the new <code>doctor</code> lines and the known limits. Hardened by internal red-team rounds and hands-on reviews before release.</p>
             <span class="wn__go">Release notes ↗</span>
           </a>
-          <a class="wn__card corners reveal" href="docs.html#ledger-export">
-            <span class="wn__top"><span class="chip">Audit</span><em class="st st--done">Shipped</em></span>
-            <b class="wn__title">Ledger export</b>
-            <p>CSV, JSON or PDF from <code>leeway-mcp ledger export</code>, or the read-only tool <code>ledger_export</code>. The hash chain is verified first; a tampered or truncated ledger is refused, never exported in part.</p>
-            <span class="wn__go">Export for audit →</span>
+          <a class="wn__card corners reveal" href="docs.html#adapters">
+            <span class="wn__top"><span class="chip">Framework adapters</span><em class="st st--done">Shipped</em></span>
+            <b class="wn__title">Adapters ask again, with the same key</b>
+            <p>Every signing call from <code>leeway-mcp/adapters</code> carries a key derived from the framework's tool call id. After a timeout, the same tool call asks Leeway again under that key and gets its answer: the hash, the parked call, or still running. Never a blind retry.</p>
+            <span class="wn__go">How the adapters work →</span>
           </a>
-          <a class="wn__card corners reveal" href="docs.html#screening">
-            <span class="wn__top"><span class="chip">Compliance</span><em class="st st--done">Shipped · on by default</em></span>
-            <b class="wn__title">Recipient screening</b>
-            <p>A counterparty or recipient on the OFAC SDN list is a hard deny on every path: the agent wallet, every signer, the Firewall. No approval, grant, session or mandate covers it. <code>LEEWAY_SANCTIONS=off</code> turns it off.</p>
-            <span class="wn__go">How screening works →</span>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/examples/adapters/python/README.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Python</span><em class="st st--done">Shipped</em></span>
+            <b class="wn__title">Python examples</b>
+            <p>The OpenAI Agents SDK and LangChain connect to Leeway over MCP, with no adapter package. A parked spend becomes the framework's own human-in-the-loop step. Idempotency keys need leeway-mcp 1.0.1 or later.</p>
+            <span class="wn__go">The examples ↗</span>
           </a>
-          <a class="wn__card corners reveal" href="docs.html#team-approvals">
-            <span class="wn__top"><span class="chip">Teams</span><em class="st st--done">Out of preview</em></span>
-            <b class="wn__title">Team version</b>
-            <p>One policy for several agents and several owners, self-hosted. The roster lives in the ledger and changes only by the team's own quorum; approvers vote from their own machines, and <code>team log verify</code> checks every vote offline.</p>
-            <span class="wn__go">Set up a team →</span>
+          <a class="wn__card corners reveal" href="docs.html#guard">
+            <span class="wn__top"><span class="chip">Browser</span><em class="st st--soon">Built · not in the stores yet</em></span>
+            <b class="wn__title">Leeway Guard 0.4</b>
+            <p>Sanctions screening with the server's own code before you sign, including an address hidden inside a multicall or a Safe transaction, and the "Guarded by Leeway" badge check. Packages are built; the stores still serve an older version until the update is approved.</p>
+            <span class="wn__go">Leeway Guard →</span>
           </a>
-          <a class="wn__card corners reveal" href="docs.html#verified">
-            <span class="wn__top"><span class="chip">Proof</span><em class="st st--done">Out of preview</em></span>
-            <b class="wn__title">Leeway Verified 1.0</b>
-            <p>Per-payment attestations of which policy guarded a payment, issuer keys with rotation and revocation, an open v1 spec with test vectors and a free verifier. Not a certification.</p>
-            <span class="wn__go">Verified 1.0 →</span>
+          <a class="wn__card corners reveal" href="docs.html#isolation">
+            <span class="wn__top"><span class="chip">Docker</span><em class="st st--soon">Fixed · not published yet</em></span>
+            <b class="wn__title">Docker smoke test fixed</b>
+            <p>The check that stopped the 1.0.0 image now reads a read-only root filesystem correctly. No image is on GHCR yet: build it from the checkout with <code>docker build -t leeway-mcp server/</code>.</p>
+            <span class="wn__go">Isolation →</span>
           </a>
-          <a class="wn__card corners reveal" href="docs.html#claude-plugin">
-            <span class="wn__top"><span class="chip">Install</span><em class="st st--done">Shipped</em></span>
-            <b class="wn__title">Claude Code plugin</b>
-            <p>Two commands: <code>/plugin marketplace add Leeway-mcp/Leeway-mcp</code>, then <code>/plugin install leeway@leeway-mcp</code>. The server read-only plus a check-before-you-pay skill. Nothing can sign.</p>
-            <span class="wn__go">Install the plugin →</span>
-          </a>
-          <a class="wn__card corners reveal" href="docs.html#x402-index">
-            <span class="wn__top"><span class="chip">Payments</span><em class="st st--done">MVP · opt-in</em></span>
-            <b class="wn__title">x402 Endpoint Facts</b>
-            <p>Open, re-checkable facts about public x402 endpoints: did it answer, did it return 402, price and pay-to changes, pay-to age. An optional policy input that can only tighten your rules. Facts, not ratings.</p>
-            <span class="wn__go">The facts →</span>
-          </a>
-          <a class="wn__card wn__card--soon corners reveal" href="docs.html#mcp-apps">
-            <span class="wn__top"><span class="chip">Approvals</span><em class="st st--soon">Preview</em></span>
-            <b class="wn__title">Approval cards in Claude and ChatGPT</b>
-            <p>With <code>LEEWAY_MCP_APPS=on</code>, MCP Apps hosts show the parked request as a card. The card cannot approve: you still decide in Telegram, your links or the CLI. Not yet tried in a live host session.</p>
-            <span class="wn__go">Approval cards preview →</span>
-          </a>
-          <a class="wn__card wn__card--soon corners reveal" href="docs.html#mpp">
-            <span class="wn__top"><span class="chip">Payments</span><em class="st st--soon">Preview</em></span>
-            <b class="wn__title">MPP preview</b>
-            <p><code>LEEWAY_MPP=preview</code> pays Machine Payments Protocol <code>charge</code> challenges through the same gate as x402: limits, mandates, approvals, ledger. Off by default, pending a live run.</p>
-            <span class="wn__go">MPP preview →</span>
-          </a>
-          <a class="wn__card wn__card--soon corners reveal" href="docs.html#signers">
+          <a class="wn__card wn__card--soon corners reveal" href="docs.html#zodiac-roles">
             <span class="wn__top"><span class="chip">Signers</span><em class="st st--soon">Preview</em></span>
-            <b class="wn__title">Pluggable signers</b>
-            <p>Keep a Privy or Turnkey wallet or a Safe as the signer, with Leeway's checks running first. Off by default, and not yet live-tested against the providers.</p>
-            <span class="wn__go">Signers preview →</span>
+            <b class="wn__title">Zodiac Roles signer</b>
+            <p><code>LEEWAY_SIGNER=safe-roles</code>: a Safe spends through one role on a Zodiac Roles modifier, after Leeway's checks. Off by default, and tested against a mocked modifier only.</p>
+            <span class="wn__go">Zodiac Roles preview →</span>
+          </a>
+          <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.0.md" target="_blank" rel="noopener">
+            <span class="wn__top"><span class="chip">Leeway 1.0</span><em class="st st--done">v1.0.0</em></span>
+            <b class="wn__title">Still new from 1.0</b>
+            <p>Framework adapters, ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, the Claude Code plugin, x402 Endpoint Facts. Previews: approval cards, MPP, pluggable signers.</p>
+            <span class="wn__go">1.0 release notes ↗</span>
           </a>
         </div>
         <!-- Community chat link: this data-community-chat href is the only place it lives (t.me/leewaymcp is the announcements channel) -->
@@ -676,7 +658,7 @@
           </div>
           <div class="glass glass--c" data-tilt>
             <svg viewBox="0 0 24 24" class="glass__ico"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" fill="currentColor"/></svg>
-            <b>36</b><span>MCP tools in v1.0.0</span>
+            <b>36</b><span>MCP tools in v1.0.1</span>
           </div>
           <div class="glass glass--r" data-tilt>
             <svg viewBox="0 0 24 24" class="glass__ico"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4-6 6Z" fill="currentColor"/></svg>
@@ -785,7 +767,7 @@
         <div class="ascent-stats reveal">
           <div><b>Phases 3, 4 + 6</b><span>in progress</span></div>
           <div><b id="msDone">0</b><span>of <span id="msTotal">0</span> listed milestones shipped</span></div>
-          <div><b>v1.0.0</b><span><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">latest release · changelog ↗</a></span></div>
+          <div><b>v1.0.1</b><span><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md" target="_blank" rel="noopener">latest release · changelog ↗</a></span></div>
           <div class="ascent-stats__bar"><span>Milestones checked off below</span><i><em id="msBar" style="--p:0%"></em></i><small id="msPct">0%</small></div>
         </div>
 
@@ -857,7 +839,7 @@
               <header><em>Now</em><span class="st st--now">In progress</span></header>
               <h3>Guard Any Wallet</h3>
               <p>Leeway Firewall (0.9) puts the same checks in front of the wallet you already have; 1.0 brings them into the frameworks agents are built with and takes the team version and Leeway Verified out of preview.</p>
-              <ul><li class="ok">Leeway Firewall: a proxy in front of any wallet (0.9)</li><li class="ok">Intent mandates · policy as code with replay (0.9)</li><li class="ok">Multi-agent budgets · Spend radar alerts (0.9)</li><li class="ok">x402 v2: <code>upto</code> payments, more networks (0.9)</li><li class="ok">Adapters for Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit (1.0)</li><li class="ok">Leeway Verified 1.0 and the team version (self-hosted first) out of preview (1.0)</li><li class="ok">Ledger export (CSV / JSON / PDF) · recipient screening on by default (1.0)</li><li>Previews in 1.0, off by default: approval cards in Claude or ChatGPT (MCP Apps), MPP payments</li></ul>
+              <ul><li class="ok">Leeway Firewall: a proxy in front of any wallet (0.9)</li><li class="ok">Intent mandates · policy as code with replay (0.9)</li><li class="ok">Multi-agent budgets · Spend radar alerts (0.9)</li><li class="ok">x402 v2: <code>upto</code> payments, more networks (0.9)</li><li class="ok">Adapters for Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit (1.0)</li><li class="ok">Leeway Verified 1.0 and the team version (self-hosted first) out of preview (1.0)</li><li class="ok">Ledger export (CSV / JSON / PDF) · recipient screening on by default (1.0)</li><li class="ok">Idempotency keys on every signing path, used by the adapters (1.0.1)</li><li>Previews in 1.0, off by default: approval cards in Claude or ChatGPT (MCP Apps), MPP payments</li></ul>
               <div class="stage__kpi"><span>GOAL</span>Any wallet, any agent framework, one policy</div>
             </div>
           </article>
@@ -868,7 +850,7 @@
               <header><em>No date</em><span class="st">Planned</span></header>
               <h3>Any Signer, Any Channel</h3>
               <p>Leeway decides and records; the wallet you already trust signs. Later ideas from the roadmap, in no fixed order.</p>
-              <ul><li>Pluggable signers: Privy, Turnkey, Safe (preview in 0.9, off by default; not yet live-tested against the providers)</li><li class="ok">Approval cards inside Claude or ChatGPT (MCP Apps): preview in 1.0, off by default</li><li class="ok">Ledger export (CSV / JSON / PDF) for accounting and audit (1.0)</li><li class="ok">Recipient screening (OFAC SDN) on every path (1.0)</li><li>Pluggable signers out of preview once tested live against the providers</li></ul>
+              <ul><li>Pluggable signers: Privy, Turnkey, Safe (preview in 0.9, off by default; not yet live-tested against the providers); a Zodiac Roles signer in 1.0.1, tested against a mocked modifier only</li><li class="ok">Approval cards inside Claude or ChatGPT (MCP Apps): preview in 1.0, off by default</li><li class="ok">Ledger export (CSV / JSON / PDF) for accounting and audit (1.0)</li><li class="ok">Recipient screening (OFAC SDN) on every path (1.0)</li><li>Pluggable signers out of preview once tested live against the providers</li></ul>
               <div class="stage__kpi"><span>GOAL</span>One policy and one ledger, whichever wallet signs</div>
             </div>
           </article>
@@ -951,11 +933,16 @@
           <p class="sec-sub">What actually shipped, newest first. Every entry links to the source.</p>
         </header>
         <div class="news news--log corners-outer reveal">
-          <a class="post post--big" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.0.md" target="_blank" rel="noopener">
+          <a class="post post--big" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.1.md" target="_blank" rel="noopener">
             <span class="chip">Release</span>
             <div class="post__img" aria-hidden="true"><canvas class="post-art" data-art="net"></canvas></div>
+            <h3>Leeway 1.0.1: idempotency keys, Guard 0.4, Zodiac Roles (preview)</h3>
+            <p class="post__text">Idempotency keys on every signing path: the four signing tools take an optional <code>idempotency_key</code> and the Firewall takes <code>X-Leeway-Idempotency-Key</code>, so the same call asked again gets its recorded outcome instead of running twice. The framework adapters use them and ask Leeway again after an "outcome unknown". Python examples for the OpenAI Agents SDK and LangChain, a Zodiac Roles signer in preview (tested against a mocked modifier only), Leeway Guard 0.4 built for the stores, and the Docker smoke-test fix (no image published yet). Hardened by internal red-team rounds and hands-on reviews before release.</p>
+            <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-XX">[December XX, 2026]</time></div>
+          </a>
+          <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.0.md" target="_blank" rel="noopener">
+            <span class="chip">Release</span>
             <h3>Leeway 1.0: works everywhere, provable, for teams</h3>
-            <p class="post__text">Leeway's checks inside the frameworks agents are built with: adapters for the Vercel AI SDK, the OpenAI Agents SDK, LangChain.js and Coinbase AgentKit, where a parked spend becomes the framework's own approval flow. A ledger export (CSV, JSON, PDF) from a hash chain that verifies first, recipient screening against the OFAC SDN list on by default, the team version and Leeway Verified 1.0 out of preview, a Claude Code plugin, the Docker image on GHCR, 36 tools. Previews, off by default: approval cards in MCP Apps hosts and MPP payments. Hardened by multiple internal red-team rounds and hands-on reviews before release.</p>
             <div class="post__foot"><div class="author"><i class="av">LW</i><div><b>Leeway team</b><small>Release notes ↗</small></div></div><time datetime="2026-12-06">[December 6, 2026]</time></div>
           </a>
           <a class="post" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v0.9.1.md" target="_blank" rel="noopener">

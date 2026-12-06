@@ -1,6 +1,6 @@
 # Leeway 1.0 · Framework adapters (design)
 
-Status: shipped in 1.0.0; the idempotency key, the persistent store and the Python examples (§8) on branch `feat/adapters-2` (unreleased). User guide: [../ADAPTERS.md](../ADAPTERS.md).
+Status: shipped in 1.0.0; the idempotency key, the persistent store and the Python examples (§8) shipped in 1.0.1. User guide: [../ADAPTERS.md](../ADAPTERS.md).
 Date: 2026-12-05; §8 2026-12-06.
 
 ## 1. Goal

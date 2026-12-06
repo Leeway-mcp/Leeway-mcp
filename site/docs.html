@@ -124,6 +124,7 @@
         <a href="#multi-agent">Multi-agent budgets</a>
         <a href="#radar">Spend radar</a>
         <a href="#adapters">Framework adapters</a>
+        <a href="#idempotency" class="sub">Idempotency keys</a>
         <a href="#ledger-export">Ledger export</a>
         <a href="#screening">Recipient screening</a>
         <a href="#x402-index">x402 Endpoint Facts</a>
@@ -132,6 +133,7 @@
         <a href="#verified">Leeway Verified</a>
         <a href="#previews">Previews</a>
         <a href="#signers" class="sub">Pluggable signers</a>
+        <a href="#zodiac-roles" class="sub">Zodiac Roles signer</a>
         <a href="#mcp-apps" class="sub">Approval cards (MCP Apps)</a>
         <a href="#mpp" class="sub">MPP</a>
         <a href="#onchain-limits">On-chain limits (opt-in)</a>
@@ -1182,11 +1184,21 @@ LEEWAY_AGENT_ID=buyer npx leeway-mcp                      <span class="c"># or s
         <h2>Framework adapters <span class="fade">(1.0)</span></h2>
         <p>Leeway inside the framework itself, as subpath exports of the npm package: <code>leeway-mcp/adapters/vercel-ai</code>, <code>/openai-agents</code>, <code>/langchain</code> and <code>/agentkit</code>, plus a core guard (<code>leeway-mcp/adapters</code>) and Leeway Firewall helpers (<code>/firewall</code>). No framework becomes a dependency: you pass your framework's module in. Every spend the agent attempts runs through Leeway's gate; a spend Leeway parks becomes the framework's own approval flow (an AI SDK tool-approval request, an Agents SDK interruption, a LangChain human-in-the-loop interrupt), and approving in the app never approves the spend: the adapter retries the same call only after <code>approval_status</code> says the owner approved it.</p>
         <ul>
-          <li><b>Fail closed:</b> Leeway unreachable or an unreadable answer means refused; a signing call that was sent and then timed out is "failed, outcome unknown" and is not run again for identical calls for 10 minutes.</li>
+          <li><b>Fail closed:</b> Leeway unreachable or an unreadable answer means refused; a signing call that was sent and then timed out is "failed, outcome unknown", never run again as a new call. Since 1.0.1 the same tool call asks Leeway again under its <a href="#idempotency">idempotency key</a> and gets Leeway's answer instead.</li>
           <li><b>Checked before use:</b> <code>connectLeeway({ url })</code> needs a Leeway MCP server behind the URL before it sends the token; the firewall helpers have no default URL and require the <code>x-leeway-firewall</code> header on every answer.</li>
           <li><b>Wallets the agent already has</b> send through the <a href="#firewall">Firewall</a> (<code>firewallSend</code>, <code>firewallTransport</code>); <code>guardWalletProvider</code> refuses AgentKit signatures that never reach an RPC.</li>
         </ul>
-        <p>Runnable examples with no keys in <code>examples/adapters/</code>. Guide: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md" target="_blank" rel="noopener">docs/ADAPTERS.md</a>.</p>
+        <p>Runnable examples with no keys in <code>examples/adapters/</code>, and since 1.0.1 Python examples for the OpenAI Agents SDK and LangChain over MCP, with no adapter package (<code>examples/adapters/python/</code>). Guide: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md" target="_blank" rel="noopener">docs/ADAPTERS.md</a>.</p>
+
+        <h3 id="idempotency">Idempotency keys <span class="fade">(1.0.1)</span></h3>
+        <p>A client that loses the answer to a spend (a timeout, a dropped connection, its own crash) cannot know whether it ran. Since 1.0.1 <code>send_transaction</code>, <code>execute_swap</code>, <code>x402_pay</code> and <code>revoke_allowance</code> take an optional <code>idempotency_key</code>, and the <a href="#firewall">Firewall</a>'s sends take <code>X-Leeway-Idempotency-Key</code> (or <code>"leeway": {"idempotency_key": "…"}</code>).</p>
+        <ul>
+          <li><b>Once per key:</b> the same key with the same arguments returns the recorded outcome (the transaction hash, the failure, or the parked call with the <b>same approval id</b>, so the owner is asked once) instead of running again, also after a restart. Replayed results say so.</li>
+          <li><b>Refused, never guessed:</b> the same key with other arguments, a key whose call is still running or stopped between sending and recording, and a record that cannot be read are refused and written to the ledger. Nothing runs twice; a lost answer is never "nothing was sent".</li>
+          <li><b>How long:</b> records live in the <code>idempotency/</code> folder next to <code>approvals.json</code>, scoped per agent: at least 24 hours after the call finished, 7 days with a transaction hash, open while it is running or parked. <code>doctor</code> checks the store.</li>
+          <li><b>The adapters use it:</b> every signing call carries a key derived from the framework's tool call id; after an "outcome unknown" the same tool call asks Leeway again with that key. A new tool call is a new spend. The Python examples send a key only to a server that lists it (1.0.1 or later) and warn otherwise.</li>
+        </ul>
+        <p>The key is not part of the approved parameters and never widens the gate. Details: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md#idempotency-keys-leeway-side" target="_blank" rel="noopener">docs/ADAPTERS.md</a> and <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/FIREWALL.md#idempotency-keys" target="_blank" rel="noopener">docs/FIREWALL.md</a>.</p>
       </section>
 
       <section id="ledger-export" class="doc-sec">
@@ -1245,9 +1257,11 @@ npx leeway-mcp verified verify attestation.json --keys https://you.example/.well
 
       <section id="previews" class="doc-sec">
         <h2>Previews <span class="fade">(off by default)</span></h2>
-        <p>Three features ship as previews: they are in the package, off until you configure them, and may change. Pluggable signers (since 0.9), approval cards in MCP Apps hosts and MPP payments (since 1.0).</p>
+        <p>Three features ship as previews: they are in the package, off until you configure them, and may change. Pluggable signers (since 0.9; the Zodiac Roles signer since 1.0.1), approval cards in MCP Apps hosts and MPP payments (since 1.0).</p>
         <h3 id="signers">Pluggable signers</h3>
         <p><code>LEEWAY_SIGNER</code> chooses what signs after Leeway's checks: the local key (<code>local</code>, the default), a smart account (<code>smart</code>), a <b>Privy</b> server wallet (<code>privy</code>), a <b>Turnkey</b> wallet (<code>turnkey</code>), a <b>Safe</b> spending through its AllowanceModule within the allowance its owners set (<code>safe-allowance</code>), a Safe whose owners sign every transaction in their Safe app (<code>safe-propose</code>), or, as a preview, a Safe the agent drives through a Zodiac Roles modifier within one role the owners scoped (<code>safe-roles</code>). The signer is the last step: simulation, strict contract calls, the policy, approval and the reservation run first, and a denied or parked request never reaches it. With Privy and Turnkey, Leeway checks the signed transaction against the request before it broadcasts it; with <code>safe-propose</code> nothing is executed until the Safe owners sign. <strong>Honest limits:</strong> if the agent can read the provider credentials, it can call the provider without Leeway, so isolate Leeway or mirror the limits in the provider's policies; one signer per server; not yet live-tested against the providers. Setup and security model: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SIGNERS.md" target="_blank" rel="noopener">docs/SIGNERS.md</a>.</p>
+        <h3 id="zodiac-roles">Zodiac Roles signer <span class="fade">(1.0.1, preview)</span></h3>
+        <p>With <code>LEEWAY_SIGNER=safe-roles</code>, the agent key is a member of one role on a Zodiac Roles modifier (v2) enabled on a Safe. Leeway calls <code>execTransactionWithRole</code> and the Safe runs the call within the role the owners scoped. The same gate as every signer runs first: the Safe is a measured account, the strict contract rule and the policy judge the inner call, approval and reservation as usual. Nothing is signed unless the modifier's avatar and target are the Safe, it is enabled on the Safe, the key is a member, and a dry run of the exact call does not revert; no admin call is ever made. Sends only: swaps and x402 are not available with it. <strong>Honest limits:</strong> tested against a mocked Roles modifier only, not yet against a live modifier. Setup: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SIGNERS.md" target="_blank" rel="noopener">docs/SIGNERS.md</a>.</p>
         <h3 id="mcp-apps">Approval cards in MCP Apps hosts</h3>
         <p>With <code>LEEWAY_MCP_APPS=on</code> (environment only), Claude, ChatGPT, VS Code and other hosts that support <a href="https://github.com/modelcontextprotocol/ext-apps" target="_blank" rel="noopener">MCP Apps</a> render a Leeway card next to a parked request: the action, amount, assets, counterparty, risk, policy reasons, the agent, the expiry and the quorum, refreshed through <code>approval_status</code> or <code>intent_status</code>. <b>The card cannot approve.</b> No tool decides, it exposes no app tools and carries no decision link or token; it sends you to your Telegram owner chat (an <b>Open Telegram</b> button), the links already in Slack, Discord or email, or <code>leeway-mcp approve &lt;id&gt;</code>. The page is static HTML with a hash-pinned CSP, and an invalid flag value refuses to start the server. Leeway never asks for a passphrase, code or key inside a chat. Not yet tried in a live Claude or ChatGPT session. Design and threat model: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/design/mcp-apps-approval-cards.md" target="_blank" rel="noopener">docs/design/mcp-apps-approval-cards.md</a>.</p>
         <h3 id="mpp">MPP (Machine Payments Protocol)</h3>

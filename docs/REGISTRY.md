@@ -1,6 +1,6 @@
 # Registry and one-click install: owner steps
 
-Everything below is prepared in the repo; nothing has been submitted. These are the steps only the owner can run. The 1.0.0 directory kit (Glama, PulseMCP, mcp.so, Smithery, awesome-mcp-servers, the Claude Code plugin) and the registry checklist are in [docs/distribution/README.md](distribution/README.md), with paste-ready texts in [docs/distribution/LISTINGS.md](distribution/LISTINGS.md).
+Everything below is prepared in the repo; nothing has been submitted. These are the steps only the owner can run. The 1.0.1 directory kit (Glama, PulseMCP, mcp.so, Smithery, awesome-mcp-servers, the Claude Code plugin) and the registry checklist are in [docs/distribution/README.md](distribution/README.md), with paste-ready texts in [docs/distribution/LISTINGS.md](distribution/LISTINGS.md).
 
 | Channel | What is ready | Owner action |
 |---|---|---|
@@ -9,7 +9,7 @@ Everything below is prepared in the repo; nothing has been submitted. These are 
 | Claude Code (MCP) | `claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp` | none |
 | Claude Code (plugin) | `claude-plugin/` and the repo-root `.claude-plugin/marketplace.json` ([design notes](design/claude-plugin.md)) | merge to `main`; nothing to submit |
 | Claude Desktop | `server/mcpb/manifest.json`, `server/scripts/build-mcpb.mjs`, `mcpb` job in `.github/workflows/npm-publish.yml` | attach the bundle to a server release, then switch the site button on (section 3) |
-| Official MCP Registry | `server/server.json` (validated against the `2025-12-11` schema); npm 1.0.0 carries the matching `mcpName` (in `package.json`, as since 0.9.1) | section 1 |
+| Official MCP Registry | `server/server.json` (validated against the `2025-12-11` schema); npm 1.0.1 carries the matching `mcpName` (in `package.json`, as since 0.9.1) | section 1 |
 | Smithery | nothing: no submission path since 2026-10-31 | section 2 |
 
 ## 0. Release first

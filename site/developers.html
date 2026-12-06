@@ -81,7 +81,7 @@
         <div class="hero__glow" aria-hidden="true"></div>
         <div class="hero__grid" aria-hidden="true"></div>
         <div class="container dv-hero__inner">
-          <p class="label reveal">[ Developers · v1.0.0 ]</p>
+          <p class="label reveal">[ Developers · v1.0.1 ]</p>
           <h1 class="dv-hero__title reveal">Build with Leeway.<br /><span class="dv-gold">Limits your agent can't talk its way past.</span></h1>
           <p class="dv-hero__lead reveal">Leeway is an open-source (MIT) MCP server and JSON-RPC firewall that sits between an agent and its money. Every spend is simulated, checked against limits enforced in code and, when it matters, sent to a human. This page routes you to the right entry point: the MCP server, an adapter for your framework, or the Firewall in front of a wallet you already have.</p>
           <div class="dv-hero__actions reveal">
@@ -192,6 +192,7 @@ const actions = leewayAgentKitActions((await AgentKit.from({ walletProvider, act
             <p>Transactions go through the Firewall; <code>guardWalletProvider</code> refuses signatures that never reach an RPC. Hosted-API wallets (CDP server wallets) cannot be guarded this way.</p>
           </article>
         </div>
+        <p class="dv-note">Since 1.0.1 every signing call carries an idempotency key derived from the tool call id: the same tool call asked again gets Leeway's recorded outcome instead of a second spend, and after an "outcome unknown" the adapter asks Leeway again under that key. A new tool call is a new spend. Python examples (OpenAI Agents SDK, LangChain, over MCP): <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/examples/adapters/python/README.md" target="_blank" rel="noopener">examples/adapters/python</a>.</p>
         <p class="dv-note">Verified with scripted models inside the real frameworks, not yet with a real LLM driving the agent. Guide, outcomes and known limits: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md" target="_blank" rel="noopener">docs/ADAPTERS.md</a> · runnable examples with no keys: <a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/examples/adapters" target="_blank" rel="noopener">examples/adapters/</a> · MCP-only examples: <a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/integrations" target="_blank" rel="noopener">integrations/</a>.</p>
       </div>
     </section>
@@ -303,7 +304,7 @@ docker compose --profile firewall up -d firewall      <span class="c"># optional
           </article>
           <article class="dv-card">
             <div class="dv-card__top"><h3>Pluggable signers</h3><span class="st st--preview">Preview</span></div>
-            <p><code>LEEWAY_SIGNER</code> picks what signs after Leeway's checks: the local key, a smart account, Privy, Turnkey, or a Safe (AllowanceModule, or proposals the owners sign). A Zodiac Roles signer (<code>safe-roles</code>) is in the repository, not yet in the npm package. Not yet live-tested against the providers.</p>
+            <p><code>LEEWAY_SIGNER</code> picks what signs after Leeway's checks: the local key, a smart account, Privy, Turnkey, or a Safe (AllowanceModule, or proposals the owners sign). A Zodiac Roles signer (<code>safe-roles</code>, since 1.0.1) is in preview, tested against a mocked modifier only. Not yet live-tested against the providers.</p>
             <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SIGNERS.md" target="_blank" rel="noopener">docs/SIGNERS.md</a></div>
           </article>
         </div>

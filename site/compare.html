@@ -92,7 +92,7 @@
             <li><a href="#honest">Reading the tables</a></li>
             <li><a href="#sources">Sources</a></li>
           </ul>
-          <p class="dv-meta reveal"><span>External sources re-read <b><time datetime="2026-12-06">2026-12-06</time></b></span><span>Leeway facts: repository at <b>v1.0.0</b></span><span>Long form: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/design/payment-protocols-side-by-side.md" target="_blank" rel="noopener">docs/design/payment-protocols-side-by-side.md</a></span></p>
+          <p class="dv-meta reveal"><span>External sources re-read <b><time datetime="2026-12-06">2026-12-06</time></b></span><span>Leeway facts: repository at <b>v1.0.1</b></span><span>Long form: <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/design/payment-protocols-side-by-side.md" target="_blank" rel="noopener">docs/design/payment-protocols-side-by-side.md</a></span></p>
         </div>
         <span class="cross cross--bl" aria-hidden="true">+</span><span class="cross cross--br" aria-hidden="true">+</span>
       </div>
@@ -109,7 +109,7 @@
             <caption>Who says "session", and what it is</caption>
             <thead><tr><th scope="col">Who says "session"</th><th scope="col">What it is</th><th scope="col">What it is not</th><th scope="col">Sources</th></tr></thead>
             <tbody>
-              <tr class="dv-us"><th scope="row">Leeway "budget session"<small>x402 only</small></th><td data-label="What it is">An owner-signed pre-approval: up to $B in total, at most $P per payment, to these merchant hosts, until T, optionally at most N payments. The Leeway server checks it before it signs each x402 payment.</td><td data-label="What it is not">Not an on-chain object, not a payment channel, not money set aside.</td><td data-label="Sources" class="dv-src"><a href="#src-l1">L1</a><time datetime="2026-12-06">repo v1.0.0</time></td></tr>
+              <tr class="dv-us"><th scope="row">Leeway "budget session"<small>x402 only</small></th><td data-label="What it is">An owner-signed pre-approval: up to $B in total, at most $P per payment, to these merchant hosts, until T, optionally at most N payments. The Leeway server checks it before it signs each x402 payment.</td><td data-label="What it is not">Not an on-chain object, not a payment channel, not money set aside.</td><td data-label="Sources" class="dv-src"><a href="#src-l1">L1</a><time datetime="2026-12-06">repo v1.0.1</time></td></tr>
               <tr><th scope="row">MPP <code>session</code> intent<small>Tempo method</small></th><td data-label="What it is">A payment channel: the buyer deposits stablecoins into an escrow and signs cumulative vouchers per request; the seller settles on chain, and closing returns the unspent deposit.</td><td data-label="What it is not">On chain, the deposit caps what the payee can take; client SDK options add local limits.</td><td data-label="Sources" class="dv-src"><a href="#src-m5">M5</a><a href="#src-m6">M6</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">x402 <code>batch-settlement</code> scheme<small>EVM</small></th><td data-label="What it is">Also a deposit into on-chain channels with off-chain cumulative vouchers per request, claimed in batches. Leeway refuses it.</td><td data-label="What it is not">Same as above.</td><td data-label="Sources" class="dv-src"><a href="#src-x3">X3</a><a href="#src-l1">L1</a><time datetime="2026-12-06">checked 2026-12-06</time></td></tr>
               <tr><th scope="row">Browser and API merchants</th><td data-label="What it is">A product unit, such as paying "per session" of a hosted browser.</td><td data-label="What it is not">Unrelated to the rows above.</td><td data-label="Sources" class="dv-src"><span>naming only</span></td></tr>
@@ -137,21 +137,21 @@
                 <td data-label="Time">Expiry, at most <code>LEEWAY_SESSION_MAX_HOURS</code> (default 24, at most 720).</td>
                 <td data-label="Merchant or recipient">Exact merchant hosts or <code>*.suffix</code> on a label boundary; https only.</td>
                 <td data-label="Count or other scope">Optional maximum number of payments; bound to one agent in multi-agent mode; only <code>x402_pay</code>.</td>
-                <td data-label="Sources" class="dv-src"><a href="#src-l1">L1</a><a href="#src-l4">L4</a><time datetime="2026-12-06">repo v1.0.0</time></td></tr>
+                <td data-label="Sources" class="dv-src"><a href="#src-l1">L1</a><a href="#src-l4">L4</a><time datetime="2026-12-06">repo v1.0.1</time></td></tr>
               <tr class="dv-us"><th scope="row">Leeway intent mandate</th>
                 <td data-label="Who signs or approves">The agent proposes (<code>propose_intent</code>); the owner approves once, in Telegram (button bound to the scope hash) or the CLI; owner-signed when a key is set.</td>
                 <td data-label="Amount"><code>max_total_usd</code> (at most <code>LEEWAY_INTENT_MAX_USD</code>, never above the hard cap) and <code>max_per_tx_usd</code>.</td>
                 <td data-label="Time"><code>valid_hours</code> from approval, at most <code>LEEWAY_INTENT_MAX_HOURS</code> (24, at most 720).</td>
                 <td data-label="Merchant or recipient">Exact hosts (x402), recipient addresses (transfer), or a contract with method pins (contract call).</td>
                 <td data-label="Count or other scope"><code>max_transactions</code>; action type; chain; assets; x402 schemes; maximum slippage; exact allowance pins.</td>
-                <td data-label="Sources" class="dv-src"><a href="#src-l2">L2</a><time datetime="2026-12-06">repo v1.0.0</time></td></tr>
+                <td data-label="Sources" class="dv-src"><a href="#src-l2">L2</a><time datetime="2026-12-06">repo v1.0.1</time></td></tr>
               <tr class="dv-us"><th scope="row">Leeway spend grant</th>
                 <td data-label="Who signs or approves">The owner (CLI, or Telegram "Approve + grant").</td>
                 <td data-label="Amount">Total and per-spend USD.</td>
                 <td data-label="Time">Hours, at most <code>LEEWAY_GRANT_MAX_HOURS</code>.</td>
                 <td data-label="Merchant or recipient">One counterparty.</td>
                 <td data-label="Count or other scope">Never covers token allowances or tokenized-stock buys.</td>
-                <td data-label="Sources" class="dv-src"><a href="#src-l1">L1</a><time datetime="2026-12-06">repo v1.0.0</time></td></tr>
+                <td data-label="Sources" class="dv-src"><a href="#src-l1">L1</a><time datetime="2026-12-06">repo v1.0.1</time></td></tr>
               <tr><th scope="row">x402 v2 <code>exact</code><small>EVM</small></th>
                 <td data-label="Who signs or approves">The buyer's wallet signs one EIP-3009 authorization (<code>from</code>, <code>to</code>, <code>value</code>, <code>validAfter</code>, <code>validBefore</code>, <code>nonce</code>).</td>
                 <td data-label="Amount">Exactly <code>value</code>, in atomic units.</td>
@@ -243,12 +243,12 @@
                 <td data-label="Where enforced">Off chain, by the Leeway server before signing; re-checked and reserved under the cross-process ledger lock right before signing; all sessions stop when the ledger's chain breaks or the ledger went backwards.</td>
                 <td data-label="Revocation"><code>leeway-mcp session end</code>, owner only; the end is written to the ledger and a running server never revives an ended session.</td>
                 <td data-label="What Leeway adds on top">It is the thing itself. A session never overrides a deny, never waives velocity limits or unknown reputation, and covers only <code>x402_pay</code>; every covered payment is in the hash-chained ledger with the session id.</td>
-                <td data-label="Sources" class="dv-src"><a href="#src-l1">L1</a><a href="#src-l3">L3</a><time datetime="2026-12-06">repo v1.0.0</time></td></tr>
+                <td data-label="Sources" class="dv-src"><a href="#src-l1">L1</a><a href="#src-l3">L3</a><time datetime="2026-12-06">repo v1.0.1</time></td></tr>
               <tr class="dv-us"><th scope="row">Leeway intent mandate</th>
                 <td data-label="Where enforced">Same server, same lock; the policy file and the radar pause run after it and can only tighten.</td>
                 <td data-label="Revocation"><code>leeway-mcp intent end</code>, owner only, recorded in the ledger.</td>
                 <td data-label="What Leeway adds on top">A field-by-field scope check against the simulation of each transaction; <code>upto</code> counted at its maximum; a tightened limit applies at once.</td>
-                <td data-label="Sources" class="dv-src"><a href="#src-l2">L2</a><a href="#src-l4">L4</a><time datetime="2026-12-06">repo v1.0.0</time></td></tr>
+                <td data-label="Sources" class="dv-src"><a href="#src-l2">L2</a><a href="#src-l4">L4</a><time datetime="2026-12-06">repo v1.0.1</time></td></tr>
               <tr><th scope="row">x402 <code>exact</code> / <code>upto</code></th>
                 <td data-label="Where enforced">On chain by the token (EIP-3009 nonce, <code>validBefore</code>) or Permit2 (nonce, deadline, witness); settled by the facilitator.</td>
                 <td data-label="Revocation">Before settlement the payer can cancel an EIP-3009 authorization (tokens with <code>cancelAuthorization</code>) or revoke the Permit2 allowance; otherwise it expires at <code>validBefore</code> / <code>deadline</code>.</td>
@@ -331,7 +331,7 @@
         <p class="dv-sub">External sources were re-read on <time datetime="2026-12-06">2026-12-06</time>; where a source states its own date, it is given. Rows that could not be re-verified were removed: the Mastercard "Agentic commerce framework" page (Web Bot Auth and verification-code details) refused automated fetches again, and the Stripe default challenge expiry is no longer on the page cited before.</p>
         <div class="dv-sources">
           <div>
-            <h3>Leeway (repository at v1.0.0)</h3>
+            <h3>Leeway (repository at v1.0.1)</h3>
             <ol>
               <li id="src-l1"><b>L1</b><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/README.md" target="_blank" rel="noopener">README</a>: budget sessions, spend grants, x402 payments.</li>
               <li id="src-l2"><b>L2</b><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/INTENTS.md" target="_blank" rel="noopener">docs/INTENTS.md</a>: intent mandates and the prior-art table (AP2, ERC-7715/7710, Spend Permissions).</li>
