@@ -108,13 +108,13 @@ const body = (text) => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
 // silently there, so a typo would quietly drop a setting: only known keys are allowed here.
 const SKILL_KEYS = ['name', 'description', 'when_to_use', 'argument-hint', 'arguments', 'disable-model-invocation', 'user-invocable', 'allowed-tools', 'disallowed-tools', 'model', 'effort', 'context', 'agent', 'background', 'hooks', 'paths', 'shell', 'metadata', 'license', 'compatibility'];
 // snake_case words in backticks that are not tool names: decision values, argument and field names the skills quote
-const NOT_TOOLS = new Set(['needs_approval', 'pending_approval', 'value_usd', 'policy_file']);
+const NOT_TOOLS = new Set(['needs_approval', 'pending_approval', 'value_usd', 'policy_file', 'approval_id', 'environment_decision', 'rule_trace']);
 // tools outside readonly that a non-signing skill may name, only as "if the tool is available": status reads of the
 // payments and full profiles (approval status, wallet address). Never a signing or writing tool.
 const STATUS_ONLY = new Set(['approval_status', 'list_approvals', 'wallet_info']);
 // user-typed commands (disable-model-invocation) and model-invoked skills
 const COMMANDS = ['leeway-status', 'leeway-policy'];
-const MODEL_SKILLS = ['check-before-you-pay'];
+const MODEL_SKILLS = ['check-before-you-pay', 'explain-refusal'];
 const skillsDir = path.join(plug, 'skills');
 const skills = fs.readdirSync(skillsDir).filter((d) => fs.existsSync(path.join(skillsDir, d, 'SKILL.md')));
 check(`skills are exactly: ${[...MODEL_SKILLS, ...COMMANDS].join(', ')}`, JSON.stringify([...skills].sort()) === JSON.stringify([...MODEL_SKILLS, ...COMMANDS].sort()), skills.join(', '));
@@ -168,6 +168,13 @@ check('rule: explain refusals plainly', /Explain refusals plainly/.test(pay));
 for (const [s, tools] of [['leeway-status', ['my_budget', 'spending_report', 'verify_ledger', 'radar_alerts', 'list_sessions']], ['leeway-policy', ['spending_report', 'my_budget', 'policy_explain', 'list_sessions', 'list_intents']]]) {
   check(`${s} uses only readonly tools for its main steps`, tools.every((t) => skillText[s].includes(`\`${t}\``) && READONLY.has(t)));
 }
+const why = skillText['explain-refusal'];
+check('explain-refusal reads the rule trace and budget with readonly tools', ['policy_explain', 'my_budget', 'radar_alerts', 'list_sessions', 'list_intents', 'verify_ledger'].every((t) => why.includes(`\`${t}\``) && READONLY.has(t)));
+check('explain-refusal: approval_status only if available, and it is a status read outside readonly', /Only if the tool is available[^\n]*`approval_status`/.test(why) && !READONLY.has('approval_status'));
+check('explain-refusal: hard cap, denylist and screening cannot be approved past', /hard cap \| [^|]+\| Nothing for this spend: no approval overrides/.test(why) && /screening[^|]*\|[^|]+\| Nothing for this spend: no approval overrides/.test(why));
+check('explain-refusal: never approves, never suggests a way past a decision, never edits settings', /Never approve, and never act as the owner/.test(why) && /Never suggest a way past a decision/.test(why) && /Never edit Leeway's settings/.test(why));
+check('explain-refusal: SIMULATION_UNAVAILABLE is never safe', /SIMULATION_UNAVAILABLE \| [^|]*never safe/.test(why));
+check('explain-refusal: the CLI commands it names exist (approve, deny, grant, session start)', ['approve', 'deny', 'grant', 'session'].every((c) => new RegExp(`'${c}'`).test(read(root, 'server', 'src', 'index.js'))));
 check('leeway-status marks wallet_info as outside the readonly profile', /Only if the tool is available/.test(skillText['leeway-status']) && !READONLY.has('wallet_info'));
 
 /* ---------------- plugin README ---------------- */
