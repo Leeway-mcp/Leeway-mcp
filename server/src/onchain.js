@@ -740,20 +740,31 @@ const lc = (a) => String(a).toLowerCase();
 const topicAddr = (t) => '0x' + t.slice(26).toLowerCase();
 
 /* ---------------- tokens ---------------- */
+// A token's name() and symbol() are whatever its contract returns: text from an outside party that reaches tool results,
+// approval messages and the ledger (action.assets). At most TOKEN_TEXT_MAX characters are kept (only the bytes that can
+// hold them are decoded), and control and invisible formatting characters (bidi overrides, zero-width) are removed.
+export const TOKEN_TEXT_MAX = 64;
+const TOKEN_TEXT_BYTES = TOKEN_TEXT_MAX * 4; // UTF-8: at most 4 bytes per character
 function decodeString(hex) {
-  if (!hex || hex === '0x') return null;
+  if (typeof hex !== 'string' || !hex || hex === '0x') return null;
   const h = hex.slice(2);
   try {
     if (h.length >= 192) { // dynamic ABI string
       const len = parseInt(h.slice(64, 128), 16);
-      return decodeHexUtf8(h.slice(128, 128 + len * 2));
+      return decodeHexUtf8(h.slice(128, 128 + Math.min(len, TOKEN_TEXT_BYTES) * 2));
     }
-    return decodeHexUtf8(h.replace(/(00)+$/, '')); // bytes32 (old tokens like MKR)
+    return decodeHexUtf8(h.slice(0, TOKEN_TEXT_BYTES * 2).replace(/(00)+$/, '')); // bytes32 (old tokens like MKR)
   } catch { return null; }
+}
+/** Token text as Leeway shows and records it: no control or formatting characters, at most TOKEN_TEXT_MAX characters. */
+export function cleanTokenText(s) {
+  if (typeof s !== 'string') return null;
+  const t = s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u{FFFD}]/gu, '').trim();
+  return Array.from(t).slice(0, TOKEN_TEXT_MAX).join('').trim() || null;
 }
 function decodeHexUtf8(h) {
   const bytes = new Uint8Array(h.match(/../g)?.map((b) => parseInt(b, 16)) ?? []);
-  return new TextDecoder().decode(bytes).replace(/\0/g, '').trim() || null;
+  return cleanTokenText(new TextDecoder().decode(bytes));
 }
 
 export async function tokenMeta(ctx, chain, address) {

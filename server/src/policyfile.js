@@ -534,6 +534,10 @@ export function indexWarnings(doc, env = process.env) {
 
 /* ---------------- matching ---------------- */
 const lc = (v) => String(v).toLowerCase();
+// One asset of an action (a token address, "native" or a symbol the token's contract returned: outside text), as rules
+// see it and the ledger records it: lower case, no control or formatting characters, at most ASSET_MAX characters.
+export const ASSET_MAX = 64;
+const normAsset = (x) => Array.from(lc(x.slice(0, ASSET_MAX * 8)).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim()).slice(0, ASSET_MAX).join('');
 /**
  * Canonical action context, the input every rule is matched against. Unknown or malformed fields are dropped (and a
  * condition on a dropped field does not match), so callers must pass everything they know.
@@ -543,7 +547,7 @@ export function normAction(a = {}) {
   const out = {};
   if (ACTIONS.includes(lc(a.type ?? ''))) out.type = lc(a.type);
   if (a.chain && Object.hasOwn(CHAINS, lc(a.chain))) out.chain = lc(a.chain);
-  const assets = (Array.isArray(a.assets) ? a.assets : a.assets != null ? [a.assets] : []).filter((x) => typeof x === 'string' && x).map(lc);
+  const assets = (Array.isArray(a.assets) ? a.assets : a.assets != null ? [a.assets] : []).filter((x) => typeof x === 'string' && x).map(normAsset).filter(Boolean);
   if (assets.length) out.assets = [...new Set(assets)].slice(0, 32);
   if (typeof a.contract === 'string' && ADDR_RE.test(lc(a.contract))) out.contract = lc(a.contract);
   if (typeof a.method === 'string' && /^0x[0-9a-f]{8}$/.test(lc(a.method))) out.method = lc(a.method);

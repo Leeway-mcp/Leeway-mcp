@@ -164,7 +164,14 @@ const hashOf = ({ hash, ...rest }) => createHash('sha256').update(canonical(rest
 // non-finite amount. Such a line fails verification like an edited one, and is never counted (ingest).
 const badAmount = (e) => (typeof e.valueUsd === 'number' && !(Number.isFinite(e.valueUsd) && e.valueUsd >= 0)) || (typeof e.usd === 'number' && !Number.isFinite(e.usd));
 const canonicalLine = (e, line) => JSON.stringify(e) === line.trim() && !badAmount(e);
-const lineProblem = (e, line, seq, prev) => (!e || typeof e !== 'object' ? 'line is not valid JSON'
+// The longest ledger line read: a longer one is never parsed and breaks the chain at that line. The same rule holds in
+// the incremental verifier (ingest), verifyLedger and ledgerSnapshot, so verify_ledger and decisions always agree; and
+// appendEntry never writes a longer line (fitEntry).
+const MAX_LINE = 1 << 20;
+const OVERLONG = `a line longer than ${MAX_LINE} bytes`;
+const overlong = (line) => line.length > MAX_LINE;
+const lineProblem = (e, line, seq, prev) => (overlong(line) ? OVERLONG
+  : !e || typeof e !== 'object' ? 'line is not valid JSON'
   : e.seq !== seq ? `expected seq ${seq}, found ${e.seq}`
   : e.prev !== prev ? 'prev does not match the hash of the previous entry'
   : e.hash !== hashOf(e) ? 'hash does not match the entry'
@@ -209,10 +216,10 @@ function withLock(fn, lock = logFile + '.lock') {
 // of everything ingested (async, off the request path) runs once the file settles, at most every REVERIFY_GAP_MS while
 // writes continue, and every REVERIFY_EVERY_MS. verifyLedger() always reads it all.
 const SETTLE_MS = 2000;
-const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096, MAX_LINE = 1 << 20;
+const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Set(), known: knownIndex(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Set(), known: knownIndex(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS } });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -337,11 +344,16 @@ export function agentReason(r) {
   return m ? lookalikeReason({ target: m[1], address: m[2] }) : r;
 }
 
+// The head the next append chains onto (c.tip): the seq and hash of the last line that carries both. A line that does not
+// (too long, not JSON, no seq or hash) takes the next seq and keeps the hash before it, so an append after a bad line
+// still works (the chain stays broken at that line) and the owner's commands that append keep working.
+const tipAfter = (c, e) => (e && typeof e === 'object' && Number.isSafeInteger(e.seq) && typeof e.hash === 'string' && /^[0-9a-f]{64}$/.test(e.hash) ? { seq: e.seq, hash: e.hash } : { seq: c.tip.seq + 1, hash: c.tip.hash });
 function ingest(c, line) {
   c.lines++; c.lastLine = line;
   let e = null;
-  if (line.length > MAX_LINE) { brokenAt(c, c.lines, `a line longer than ${MAX_LINE} bytes`); c.lastLine = ''; return; } // never parsed (red team AB-4)
-  try { e = JSON.parse(line); } catch { if (c.chainOk) c.bad = { seq: c.lines, error: 'line is not valid JSON' }; c.chainOk = false; return; }
+  if (overlong(line)) { brokenAt(c, c.lines, OVERLONG); c.lastLine = ''; c.tip = tipAfter(c, null); return; } // never parsed (red team AB-4)
+  try { e = JSON.parse(line); } catch { if (c.chainOk) c.bad = { seq: c.lines, error: 'line is not valid JSON' }; c.chainOk = false; c.tip = tipAfter(c, null); return; }
+  c.tip = tipAfter(c, e);
   if (c.chainOk) {
     if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e) || !canonicalLine(e, line)) { c.chainOk = false; c.bad = { seq: c.lines, error: lineProblem(e, line, c.lines, c.prevHash) }; }
     else { c.prevHash = e.hash; c.entries.push(e); }
@@ -563,10 +575,41 @@ export function reverifyLedger() {
   });
 }
 
+// Never a line longer than MAX_LINE (red team AE): an entry whose JSON would be longer is cut down before it is hashed,
+// the same way every time. The largest field (ties: by name) is shortened first (strings to ENTRY_CLIP_TEXT characters,
+// arrays and objects to their first ENTRY_CLIP_ITEMS items, nesting to ENTRY_CLIP_DEPTH), and removed when that does not
+// make it smaller; repeated until the line fits. The fields cut are listed in `truncated`. seq, at, day, kind, valueUsd
+// and prev are never cut. Callers bound what outside parties control at the source; this is the backstop.
+const ENTRY_KEEP = new Set(['seq', 'at', 'day', 'kind', 'valueUsd', 'prev']);
+const ENTRY_CLIP_TEXT = 256, ENTRY_CLIP_ITEMS = 16, ENTRY_CLIP_DEPTH = 4;
+const jsonBytes = (v) => Buffer.byteLength(JSON.stringify(v) ?? '');
+function clipValue(v, depth = 0) {
+  if (typeof v === 'string') return v.length > ENTRY_CLIP_TEXT ? `${v.slice(0, ENTRY_CLIP_TEXT)}…` : v;
+  if (!v || typeof v !== 'object') return v;
+  if (depth >= ENTRY_CLIP_DEPTH) return null;
+  if (Array.isArray(v)) return v.slice(0, ENTRY_CLIP_ITEMS).map((x) => clipValue(x, depth + 1));
+  return Object.fromEntries(Object.keys(v).slice(0, ENTRY_CLIP_ITEMS).map((k) => [k.slice(0, ENTRY_CLIP_TEXT), clipValue(v[k], depth + 1)]));
+}
+function fitEntry(entry) {
+  const line = (e) => jsonBytes({ ...e, hash: GENESIS });
+  if (line(entry) <= MAX_LINE) return entry;
+  const { prev, ...e } = entry;
+  const cut = [];
+  for (;;) {
+    const fitted = { ...e, truncated: [...cut].sort(), prev };
+    if (line(fitted) <= MAX_LINE) return fitted;
+    const k = Object.keys(e).filter((x) => !ENTRY_KEEP.has(x)).map((x) => [x, jsonBytes(e[x])]).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
+    if (k == null) throw new Error('a ledger entry cannot be made to fit one line');
+    const small = clipValue(e[k]);
+    if (jsonBytes(small) < jsonBytes(e[k])) e[k] = small; else delete e[k];
+    if (!cut.includes(k)) cut.push(k);
+  }
+}
+
 // Appends one entry as a single line, chained to the last one. Callers hold the lock.
 function appendEntry(body) {
   const c = sync();
-  const last = c.lines ? JSON.parse(c.lastLine) : null;
+  const last = c.lines ? c.tip : null; // the last line's seq and hash (a bad last line: see tipAfter)
   // while the ledger has gone backwards the head marker stays where it is: entries written meanwhile (denials, for one)
   // must not carry it past the lost head, or a restart would no longer see the rewind (1.0.3 recheck). The owner's
   // acknowledgement is the one append that moves it on (acknowledgeRewind resets it). Fast path: marker at the head.
@@ -575,7 +618,7 @@ function appendEntry(body) {
     && !(!rewoundHere && m0 && m0.seq > 0 && m0.seq === c.lines && m0.hash === last?.hash)
     && rewindOf(c, m0).rewound; // under the ledger lock with `c` just synced: no writer between a line and its marker, and
     // never ledgerRewind() here (its readLog() may import legacy entries, which appends: recursion under the reentrant lock)
-  const entry = { seq: (last?.seq ?? 0) + 1, ...body, prev: last?.hash ?? GENESIS };
+  const entry = fitEntry({ seq: (last?.seq ?? 0) + 1, ...body, prev: last?.hash ?? GENESIS });
   entry.hash = hashOf(entry);
   // an unterminated line at the end (a crashed writer, or someone else): end it first, so it stays a line of its own and
   // never swallows this entry (red team AB-4); the chain then fails at that line, and this spend still counts
@@ -778,10 +821,16 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
     return { seq: entry.seq, detail: rw.detail, kind: rw.kind, previous: prev, signed_via: proof?.via ?? null, file: v.file };
   });
 }
+// Free text and names on spend entries are bounded where they are written (red team AE): a counterparty (an address or a
+// host, which DNS caps at 253 characters) to CP_TEXT_MAX characters, a memo (it can quote a merchant's host or an error)
+// to MEMO_MAX characters without control characters. appendEntry (fitEntry) is the backstop for everything else.
+const CP_TEXT_MAX = 300, MEMO_MAX = 2000;
+const cpText = (v) => { const s = normCounterparty(v) || ''; return s.length > CP_TEXT_MAX ? s.slice(0, CP_TEXT_MAX) : s; };
+const memoText = (m) => { const s = String(m ?? ''); return (s.length > MEMO_MAX * 2 ? s.slice(0, MEMO_MAX * 2) : s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, MEMO_MAX); };
 // `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
 // chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
 function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, confirmed }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId) });
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId) });
 }
 /**
  * SHA-256 (hex) of the limits that guard a spend of `agentId` now (the live policy; in multi-agent mode the agent's own
@@ -936,7 +985,7 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     const at = new Date(t).toISOString();
     const e = { at, day: dayOf(at), kind };
     if (body.usd != null && Number.isFinite(Number(body.usd))) e.usd = round(Number(body.usd));
-    if (body.counterparty) e.counterparty = normCounterparty(body.counterparty) || '';
+    if (body.counterparty) e.counterparty = cpText(body.counterparty);
     if (typeof body.approval === 'string' && /^[0-9A-F]{6,16}$/i.test(body.approval)) e.approval = body.approval.toUpperCase();
     if (body.decision === 'approve' || body.decision === 'deny') e.decision = body.decision;
     if (body.by) e.by = String(body.by).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64);
@@ -969,7 +1018,7 @@ export function ledgerSnapshot() {
   let prev = GENESIS;
   for (let i = 0; i < lines.length; i++) {
     let e = null;
-    try { e = JSON.parse(lines[i]); } catch { /* reported below */ }
+    try { if (!overlong(lines[i])) e = JSON.parse(lines[i]); } catch { /* reported below */ } // MAX_LINE as in ingest (red team AE)
     const why = lineProblem(e, lines[i], i + 1, prev);
     if (why) return { ok: false, entries: [], count: lines.length, firstBadSeq: i + 1, error: why, head: prev, file: logFile, rewind: { rewound: false } };
     prev = e.hash;
@@ -1611,7 +1660,7 @@ export function verifyLedger() {
   let prev = GENESIS;
   for (let i = 0; i < lines.length; i++) {
     let e = null;
-    try { e = JSON.parse(lines[i]); } catch { /* reported below */ }
+    try { if (!overlong(lines[i])) e = JSON.parse(lines[i]); } catch { /* reported below */ } // MAX_LINE as in ingest (red team AE)
     const why = lineProblem(e, lines[i], i + 1, prev);
     if (why) return { ok: false, entries: lines.length, firstBadSeq: i + 1, error: why, head: prev, file: logFile };
     prev = e.hash;
@@ -2426,7 +2475,7 @@ export function recordSafeProposal({ safeTxHash, safe, chain, nonce, block = nul
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
-    const e = appendEntry({ at, day: dayOf(at), kind: 'safe_proposed', safeTxHash: h, safe: String(safe).toLowerCase(), chain: /^[a-z0-9-]{1,32}$/.test(String(chain)) ? String(chain) : '', nonce: Number(nonce), ...(Number.isSafeInteger(block) && block >= 0 && { block }), usd: round(Number(usd) || 0), counterparty: normCounterparty(counterparty) || '', decision: ['allow', 'needs_approval'].includes(decision) ? decision : 'needs_approval', reasons: reasons.slice(0, 3).map(cleanText), ...(Object.keys(act).length && { action: act }), ...cleanMeta(meta), ...agentTag(agent) });
+    const e = appendEntry({ at, day: dayOf(at), kind: 'safe_proposed', safeTxHash: h, safe: String(safe).toLowerCase(), chain: /^[a-z0-9-]{1,32}$/.test(String(chain)) ? String(chain) : '', nonce: Number(nonce), ...(Number.isSafeInteger(block) && block >= 0 && { block }), usd: round(Number(usd) || 0), counterparty: cpText(counterparty), decision: ['allow', 'needs_approval'].includes(decision) ? decision : 'needs_approval', reasons: reasons.slice(0, 3).map(cleanText), ...(Object.keys(act).length && { action: act }), ...cleanMeta(meta), ...agentTag(agent) });
     if (slot) { const all = readSlots(); const kept = all.filter((x) => x.id !== slot); if (kept.length !== all.length) writeSlots(kept); }
     return e;
   });
