@@ -1,8 +1,10 @@
 // Claude Code plugin (claude-plugin/ and .claude-plugin/marketplace.json at the repo root). Offline: reads files only,
 // never starts the server, never touches HOME. Checks that the manifests parse and follow the documented schema
-// (https://code.claude.com/docs/en/plugins-reference, docs/design/claude-plugin.md), that the bundled MCP server is
-// `npx -y leeway-mcp@latest` and read-only by default, exactly like the one-click installs in the README, that the
-// plugin has no hooks and pre-approves no tool, and that every tool name the skills mention exists in src/tools.js.
+// (https://code.claude.com/docs/en/plugins/manifest-reference.md, .../plugins/marketplace-reference.md and .../skills.md,
+// read 2026-12-07; docs/design/claude-plugin.md), that the bundled MCP server is `npx -y leeway-mcp@latest` and
+// read-only by default, exactly like the one-click installs in the README, that the plugin pre-approves no tool, that
+// every skill parses and names only tools that exist (and, outside check-before-you-pay, only read-only ones), and
+// that no skill text tells Claude to approve a spend or get around a limit.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +20,13 @@ const parseJson = (label, ...p) => { try { const v = JSON.parse(read(...p)); che
 const market = parseJson('.claude-plugin/marketplace.json', root, '.claude-plugin', 'marketplace.json');
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 check('marketplace name is a valid plugin-id part', ID.test(market.name ?? '') && !market.name.includes('..'), market.name);
-const RESERVED = ['claude-code-marketplace', 'claude-code-plugins', 'claude-plugins-official', 'anthropic-marketplace', 'anthropic-plugins', 'agent-skills', 'anthropic-agent-skills', 'claude-community', 'claude-plugins-community', 'anthropic-plugin-directory', 'claude-plugin-directory', 'inline', 'builtin', 'skills-dir', 'synced'];
-check('marketplace name is not reserved and does not imitate an official one', !RESERVED.includes(market.name) && !/claude|anthropic/i.test(market.name ?? '') && !market.name?.startsWith('claudeai-'));
+// reserved marketplace names (marketplace reference, "Reserved names", read 2026-12-07)
+const RESERVED = ['claude-code-marketplace', 'claude-code-plugins', 'claude-plugins-official', 'anthropic-marketplace', 'anthropic-plugins', 'agent-skills', 'anthropic-agent-skills', 'life-sciences', 'knowledge-work-plugins', 'claude-for-legal', 'claude-for-financial-services', 'financial-services-plugins', 'first-party-plugins', 'claude-tag-plugins', 'claude-community', 'claude-plugins-community', 'healthcare', 'anthropic-plugin-directory', 'claude-plugin-directory', 'inline', 'builtin', 'skills-dir', 'synced', 'claude-plugin-test', 'constructor', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString', 'toString', 'valueOf'];
+// another spelling of a reserved name: a trailing dot, or a symbol other than "_" in place of "-"
+const spell = (n) => String(n).toLowerCase().replace(/\.$/, '').replace(/[^a-z0-9_]/g, '-');
+check('marketplace name is not reserved, not another spelling of one, ASCII, and does not imitate an official one', !RESERVED.map(spell).includes(spell(market.name ?? '')) && !/claude|anthropic/i.test(market.name ?? '') && !market.name?.startsWith('claudeai-') && /^[!-~]+$/.test(market.name ?? ''));
+// the GitHub download folder of the marketplace is <owner>-<repo>: Leeway-mcp-Leeway-mcp; the name must differ from it
+check('marketplace name differs from its GitHub download folder (Leeway-mcp-Leeway-mcp)', spell(market.name) !== spell('Leeway-mcp-Leeway-mcp'));
 check('marketplace has an owner name and a description', typeof market.owner?.name === 'string' && market.owner.name.length > 0 && typeof market.description === 'string');
 check('marketplace lists exactly one plugin', Array.isArray(market.plugins) && market.plugins.length === 1);
 const entry = market.plugins?.[0] ?? {};
@@ -31,8 +38,12 @@ check('entry sets no directory-listing field (plugin.json only) and no component
 const manifest = parseJson('claude-plugin/.claude-plugin/plugin.json', plug, '.claude-plugin', 'plugin.json');
 const pkg = JSON.parse(read(root, 'server', 'package.json'));
 check('plugin name is kebab-case and matches the marketplace entry', /^[a-z0-9]+(-[a-z0-9]+)*$/.test(manifest.name ?? '') && manifest.name === entry.name, `${manifest.name} / ${entry.name}`);
-check('plugin name avoids Anthropic-reserved words', !/claude|anthropic|official/i.test(manifest.name ?? ''));
-check(`plugin version equals the server version (${pkg.version})`, manifest.version === pkg.version, manifest.version);
+// plugin names that pass as Anthropic's own (manifest reference, "name"): errors and the whole-word warning
+check('plugin name avoids Anthropic-reserved names and words', !/^(claude|anthropics?|cc-plugin)-/i.test(manifest.name ?? '') && !['claude', 'anthropic', 'anthropics', 'claude-code', 'claude-mods'].includes(String(manifest.name).toLowerCase()) && !/(^|[^a-z])(claude|anthropics?|official)([^a-z]|$)/i.test(manifest.name ?? ''));
+// the plugin has its own version (1.1.0 decoupled it from the server's): users get an update only when it changes
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+check('plugin version is plain semver', SEMVER.test(manifest.version ?? ''), manifest.version);
+check('marketplace entry sets no version of its own (plugin.json wins and validate warns)', !('version' in entry));
 check('plugin has description, author.name and license MIT', typeof manifest.description === 'string' && manifest.description.length > 20 && typeof manifest.author?.name === 'string' && manifest.license === 'MIT');
 check('homepage and directory URLs are https', ['homepage', 'documentationUrl', 'supportUrl', 'privacyPolicyUrl'].every((k) => typeof manifest[k] === 'string' && new URL(manifest[k]).protocol === 'https:'));
 check('icon is a ./ path to a PNG inside the plugin', /^\.\/[\w./-]+\.png$/.test(manifest.icon ?? '') && fs.existsSync(path.join(plug, manifest.icon)) && read(plug, manifest.icon).slice(1, 4) === 'PNG');
@@ -67,7 +78,7 @@ const cursor = readme.match(/cursor\.com\/install-mcp\?name=leeway&config=([A-Za
 const oneClick = cursor ? JSON.parse(Buffer.from(cursor, 'base64').toString('utf8')) : null;
 check('plugin env equals the README one-click install env', oneClick && JSON.stringify(Object.entries(oneClick.env).sort()) === JSON.stringify(Object.entries(env).sort()), JSON.stringify(oneClick?.env));
 
-/* ---------------- skills: real tool names, the safety rules, no pre-approval ---------------- */
+/* ---------------- skills: parse, real tool names, read-only, the safety rules, no pre-approval ---------------- */
 const toolsSrc = read(root, 'server', 'src', 'tools.js');
 const TOOLS = new Set([...toolsSrc.matchAll(/registerTool\('([a-z0-9_]+)'/g)].map((m) => m[1]));
 check('tools.js registers tools (parsed)', TOOLS.size >= 30, String(TOOLS.size));
@@ -83,32 +94,68 @@ const frontmatter = (text) => {
   const lines = m[1].split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const kv = lines[i].match(/^([A-Za-z_-]+):\s*(.*)$/);
-    if (!kv) continue;
+    if (!kv) return null; // every front matter line is a key (block scalars are consumed below)
     let v = kv[2];
     if (/^[>|]-?$/.test(v)) { const block = []; while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) block.push(lines[++i].trim()); v = block.join(' '); }
     else v = v.replace(/^"(.*)"$/, '$1');
+    if (kv[1] in out) return null; // duplicate key
     out[kv[1]] = v === 'true' ? true : v === 'false' ? false : v;
   }
   return out;
 };
-// snake_case words in backticks that are not tool names: decision values and argument names the skills quote
+const body = (text) => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
+// Front matter keys Claude Code reads in a SKILL.md (skills reference, read 2026-12-07). Unknown keys are ignored
+// silently there, so a typo would quietly drop a setting: only known keys are allowed here.
+const SKILL_KEYS = ['name', 'description', 'when_to_use', 'argument-hint', 'arguments', 'disable-model-invocation', 'user-invocable', 'allowed-tools', 'disallowed-tools', 'model', 'effort', 'context', 'agent', 'background', 'hooks', 'paths', 'shell', 'metadata', 'license', 'compatibility'];
+// snake_case words in backticks that are not tool names: decision values, argument and field names the skills quote
 const NOT_TOOLS = new Set(['needs_approval', 'pending_approval', 'value_usd', 'policy_file']);
+// tools outside readonly that a non-signing skill may name, only as "if the tool is available": status reads of the
+// payments and full profiles (approval status, wallet address). Never a signing or writing tool.
+const STATUS_ONLY = new Set(['approval_status', 'list_approvals', 'wallet_info']);
+// user-typed commands (disable-model-invocation) and model-invoked skills
+const COMMANDS = ['leeway-status', 'leeway-policy'];
+const MODEL_SKILLS = ['check-before-you-pay'];
 const skillsDir = path.join(plug, 'skills');
 const skills = fs.readdirSync(skillsDir).filter((d) => fs.existsSync(path.join(skillsDir, d, 'SKILL.md')));
-check('skills: check-before-you-pay, leeway-status, leeway-policy', ['check-before-you-pay', 'leeway-policy', 'leeway-status'].every((s) => skills.includes(s)), skills.join(', '));
+check(`skills are exactly: ${[...MODEL_SKILLS, ...COMMANDS].join(', ')}`, JSON.stringify([...skills].sort()) === JSON.stringify([...MODEL_SKILLS, ...COMMANDS].sort()), skills.join(', '));
+const skillText = Object.fromEntries(skills.map((s) => [s, read(skillsDir, s, 'SKILL.md')]));
 const mentioned = new Map();
+// Wording guard. A sentence that mentions a way past a decision must also say not to; a sentence about approving
+// must put the approval with the owner (or say Claude cannot). Run over every skill body.
+const BYPASS = /\b(split(ting)?|smaller (amounts|payments|pieces)|raise|raising|increase|loosen(ing)?|bypass|get (around|past)|work ?around|another (wallet|route|recipient|chain)|switch (the )?(recipient|route|chain|wallet)|turn(ing)? off|LEEWAY_EXECUTION=on|LEEWAY_PROFILE=(payments|full))\b/i;
+const NEG = /\b(never|not|no|don't|do not|cannot|can't|nothing|only the owner|refuse)\b/i;
+const APPROVE = /\bapprov(e|es|ed|ing)\b/i;
+// (an ERC-20 approval of a token or spender is a transaction being checked, not a Leeway approval)
+const OWNER = /\b(owner|owners|Telegram|CLI|terminal|never|not|cannot|can't|token|spender|allowance|sent|swapped)\b/i;
+const sentences = (t) => t.replace(/```[\s\S]*?```/g, ' ').split(/(?<=[.!?:])\s+|\n\s*(?:[-*]|\d+\.)\s+|\n{2,}/).map((x) => x.trim()).filter(Boolean);
+const flagged = (t) => sentences(t).filter((x) => (BYPASS.test(x) && !NEG.test(x)) || (APPROVE.test(x) && !OWNER.test(x)));
 for (const s of skills) {
-  const text = read(skillsDir, s, 'SKILL.md');
+  const text = skillText[s];
   const fm = frontmatter(text);
   check(`${s}: front matter parses, name matches the folder, description is text`, fm && fm.name === s && typeof fm.description === 'string' && fm.description.length > 20);
-  check(`${s}: pre-approves no tool (no allowed-tools) and adds no hooks`, fm && !('allowed-tools' in fm) && !('hooks' in fm));
-  for (const m of text.matchAll(/`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g)) { if (!mentioned.has(m[1])) mentioned.set(m[1], new Set()); mentioned.get(m[1]).add(s); }
+  check(`${s}: only documented front matter keys`, fm && Object.keys(fm).every((k) => SKILL_KEYS.includes(k)), fm && Object.keys(fm).filter((k) => !SKILL_KEYS.includes(k)).join(', '));
+  check(`${s}: description + when_to_use fit the 1,536-character listing limit, no angle brackets`, fm && `${fm.description} ${fm.when_to_use ?? ''}`.length <= 1536 && !/[<>]/.test(`${fm.description}${fm.when_to_use ?? ''}`));
+  check(`${s}: pre-approves no tool (no allowed-tools), adds no hooks, runs in the main context`, fm && !('allowed-tools' in fm) && !('hooks' in fm) && !('context' in fm) && !('agent' in fm));
+  // !`cmd` (or a ```! block) runs a shell command when the skill loads: none of ours may
+  check(`${s}: no shell injection (!\`...\` or \`\`\`! blocks)`, !/(^|\s)!`/.test(text) && !/^```!/m.test(text));
+  check(`${s}: under 500 lines`, text.split('\n').length < 500);
+  check(`${s}: ${COMMANDS.includes(s) ? 'runs only when the user types it' : 'Claude may load it (disable-model-invocation unset)'}`, fm && (COMMANDS.includes(s) ? fm['disable-model-invocation'] === true : !('disable-model-invocation' in fm)));
+  const names = [...text.matchAll(/`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g)].map((m) => m[1]);
+  for (const n of names) { if (!mentioned.has(n)) mentioned.set(n, new Set()); mentioned.get(n).add(s); }
+  if (s !== 'check-before-you-pay') {
+    const outside = [...new Set(names)].filter((n) => TOOLS.has(n) && !READONLY.has(n));
+    check(`${s}: names only readonly tools (status reads only "if available")`, outside.every((n) => STATUS_ONLY.has(n)) && (outside.length === 0 || /if (the tool is|it is|they are) available/i.test(text)), outside.join(', '));
+  }
+  const bad = flagged(body(text));
+  check(`${s}: never tells Claude to approve, or to get around a limit`, bad.length === 0, bad.join(' | '));
 }
 const unknown = [...mentioned.keys()].filter((w) => !TOOLS.has(w) && !NOT_TOOLS.has(w));
 check('every snake_case name the skills quote is a tool in tools.js (or a known decision/argument word)', unknown.length === 0, unknown.join(', '));
 for (const w of NOT_TOOLS) check(`"${w}" is not a tool name (allowlist stays honest)`, !TOOLS.has(w));
+// the guard itself catches what it should, and lets the owner's own steps through
+check('wording guard flags an instruction to split a payment and one to approve', flagged('Split the amount into two payments. Approve the request. The owner approves in Telegram. Never split the amount.').length === 2);
 
-const pay = read(skillsDir, 'check-before-you-pay', 'SKILL.md');
+const pay = skillText['check-before-you-pay'];
 const CORE = ['check_address', 'scan_token', 'swap_quote', 'simulate_tx', 'policy_check', 'policy_explain', 'x402_quote'];
 check('check-before-you-pay calls the simulation, risk and policy tools', CORE.every((t) => pay.includes(`\`${t}\``)));
 check('those tools are in the readonly profile the plugin starts with', CORE.every((t) => READONLY.has(t)), CORE.filter((t) => !READONLY.has(t)).join(', '));
@@ -118,13 +165,10 @@ check('rule: never ask for or handle private keys', /Never ask for, accept or ha
 check('rule: needs_approval is final until the owner decides', /`needs_approval` is final until the owner decides/.test(pay) && /Never approve on the owner's behalf/.test(pay));
 check('rule: deny is never rounded up and limits are never loosened', /Never round them up/.test(pay) && /Never suggest raising limits/.test(pay));
 check('rule: explain refusals plainly', /Explain refusals plainly/.test(pay));
-const status = frontmatter(read(skillsDir, 'leeway-status', 'SKILL.md'));
-const pol = frontmatter(read(skillsDir, 'leeway-policy', 'SKILL.md'));
-check('/leeway-status and /leeway-policy run only when the user types them', status?.['disable-model-invocation'] === true && pol?.['disable-model-invocation'] === true);
 for (const [s, tools] of [['leeway-status', ['my_budget', 'spending_report', 'verify_ledger', 'radar_alerts', 'list_sessions']], ['leeway-policy', ['spending_report', 'my_budget', 'policy_explain', 'list_sessions', 'list_intents']]]) {
-  check(`${s} uses only readonly tools for its main steps`, tools.every((t) => read(skillsDir, s, 'SKILL.md').includes(`\`${t}\``) && READONLY.has(t)));
+  check(`${s} uses only readonly tools for its main steps`, tools.every((t) => skillText[s].includes(`\`${t}\``) && READONLY.has(t)));
 }
-check('leeway-status marks wallet_info as outside the readonly profile', /Only if the tool is available/.test(read(skillsDir, 'leeway-status', 'SKILL.md')) && !READONLY.has('wallet_info'));
+check('leeway-status marks wallet_info as outside the readonly profile', /Only if the tool is available/.test(skillText['leeway-status']) && !READONLY.has('wallet_info'));
 
 /* ---------------- plugin README ---------------- */
 const preadme = read(plug, 'README.md');
