@@ -225,7 +225,7 @@ export async function handleTeamHttp(req, res, url, { send }) {
   if (!teamEnabled()) { send(res, 404, { error: TEAM_OFF_ERROR }); return true; }
   const path = url.pathname.replace(/\/+$/, '');
   // the server's public team key: no signature needed (`team join` fetches it before the approver is on the roster)
-  // only with the grants preview on (it signs revocation receipts): off, the route is 404 and no key file is created
+  // only with the grants preview on (it signs the team grant receipts): off, the route is 404 and no key file is created
   if (req.method === 'GET' && path === '/team/server-key') {
     if (!teamGrantsEnabled()) { send(res, 404, { error: 'distributed-team grants are off on this server' }); return true; }
     const k = teamServerKey(); send(res, 200, { public_key: k.publicKey, fingerprint: k.fingerprint }); return true;

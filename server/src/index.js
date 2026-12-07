@@ -35,7 +35,7 @@
 //                                    signed here and sent over HTTPS; the key never leaves (docs/TEAM.md)
 //   leeway-mcp team init [--quorum "default=2"] [--approver <id>=<public key>]...   the first roster, anchored in the ledger
 //   leeway-mcp team join <id> [--server <url> [--server-key <key>]]   an approver's own key on their machine, the server they
-//                                    vote on and that server's team key (pinned: it signs revocation receipts)
+//                                    vote on and that server's team key (pinned: it signs the team grant receipts)
 //   leeway-mcp team add <id> --public-key K [--name N] [--telegram <user id>] [--roles a,b] [--as <approver>] [--ttl <min>]
 //   leeway-mcp team remove <id> [--as <approver>] | quorum "<rules>" [--as <approver>]   roster changes: requests of kind
 //                                    roster that the current roster approves (key-signed votes, every rule in force)
@@ -774,7 +774,7 @@ switch (cmd) {
         if (remoteServer() && !teamEnabled()) { const [me] = await remoteSigner(); printRoster(await remoteRoster(remoteServer(), me)); break; }
         if (!teamEnabled()) { console.log(`Team approvals are off (single owner). Create the roster with \`leeway-mcp team init --quorum "default=2" --approver <id>=<public key>\`, then set LEEWAY_APPROVERS_FILE=${DEFAULT_APPROVERS_FILE} in the server env.`); break; }
         printRoster(rosterState());
-        // the team key approvers pin at `team join --server` (it signs revocation receipts; created on first use)
+        // the team key approvers pin at `team join --server` (it signs the team grant receipts; created on first use)
         if (teamGrantsEnabled()) { try { console.log(`team key: ${teamServerKey().fingerprint}  (approvers compare it with what \`team join --server\` prints)`); } catch (e) { console.error(`team key: ${e.message}`); } }
       } else if (sub === 'init') {
         const r = initRoster({ approvers: approverArgs(), quorum: opt('quorum'), signer: await ownerSigner(), by: 'cli' });
@@ -803,7 +803,7 @@ switch (cmd) {
           } catch (e) {
             if (/nothing saved/.test(e.message)) throw e;
             if (opt('server-key')) key = { public_key: opt('server-key'), fingerprint: approverFingerprint(opt('server-key')) };
-            else console.error(`  could not read the server's team key (${e.message}): revocations cannot be confirmed until you run \`team join\` again`);
+            else console.error(`  could not read the server's team key (${e.message}): proposals, votes, withdrawals and revocations cannot be confirmed until you run \`team join\` again`);
           }
           console.log(`  team server ${opt('server')} saved to ${saveTeamServer(opt('server'), key?.public_key ?? null)}: \`leeway-mcp approve <id> --as ${id}\` votes there${/^http:/i.test(opt('server')) ? ' (plain http: give --server on every command)' : ''}`);
           if (key) console.log(`  team key    ${key.fingerprint} (pinned; compare it with the server owner's \`leeway-mcp team show\`)`);
