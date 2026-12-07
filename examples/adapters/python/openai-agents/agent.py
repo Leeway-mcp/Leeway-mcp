@@ -1,4 +1,4 @@
-"""Leeway inside an OpenAI Agents SDK (Python) agent, over MCP only.
+"""Leeway inside an OpenAI Agents SDK (Python) agent, over MCP.
 
     python agent.py                 read-only (LEEWAY_EXECUTION=off): the agent checks both payments with policy_check
     python agent.py --spend         a throwaway key, a local x402 merchant: $60 refused, $0.80 parked -> an SDK interruption
@@ -8,10 +8,11 @@
 Without OPENAI_API_KEY a scripted model asks for the two payments in order (it shows the mapping, not intelligence);
 with it, the real model runs (OPENAI_MODEL, default gpt-4.1-mini). The OpenAI key is never passed to Leeway.
 
-The mapping (the same as leeway-mcp/adapters/openai-agents in JS): every Leeway tool becomes a function tool routed
-through the guard; a signing tool's `needs_approval` sends the call to Leeway and is True only when Leeway parked it,
-so the run ends with `result.interruptions`. `state.approve(item)` never approves the spend: the tool looks again and
-sends the same call with the approval id only once the OWNER approved it in Leeway (approval_status, read-only).
+The mapping comes from the leeway-guard package (`leeway_guard.openai_agents`, the same as leeway-mcp/adapters/openai-agents
+in JS): every Leeway tool becomes a function tool routed through the guard; a signing tool's `needs_approval` sends the
+call to Leeway and is True only when Leeway parked it, so the run ends with `result.interruptions`. `state.approve(item)`
+never approves the spend: the tool looks again and sends the same call with the approval id only once the OWNER approved
+it in Leeway (approval_status, read-only).
 """
 from __future__ import annotations
 
@@ -24,41 +25,14 @@ from typing import Any
 
 import uuid
 
-from agents import Agent, FunctionTool, ModelResponse, Runner, Usage
-from agents.mcp import MCPServerStdio
+from agents import Agent, ModelResponse, Runner, Usage
 from agents.models.interface import Model
-from agents.tool_context import ToolContext
 from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
 
+from leeway_guard import SIGNING_TOOLS, LeewayGuard
+from leeway_guard.openai_agents import leeway_function_tools, leeway_interruption
+
 import leeway_mcp as L
-
-
-def leeway_function_tools(mcp_tools: list[Any], guard: L.LeewayGuard, names: tuple[str, ...]) -> list[FunctionTool]:
-    """Leeway's MCP tools as Agents SDK function tools: the guard routes every call; signing tools get `needs_approval`."""
-    out: list[FunctionTool] = []
-    for t in mcp_tools:
-        if t.name not in names:
-            continue
-        name = t.name
-
-        async def on_invoke(ctx: ToolContext, input_json: str, _name: str = name) -> str:
-            args = json.loads(input_json) if input_json else {}
-            return (await guard.run(_name, args, ctx.tool_call_id))["model"]
-
-        async def needs_approval(_ctx: Any, params: dict[str, Any], call_id: str, _name: str = name) -> bool:
-            # the same answer for the same call: once Leeway parked it, it stays an approval request (the SDK asks again
-            # after state restoration); otherwise the call goes to Leeway here, and the tool returns that outcome
-            stripped = {k: v for k, v in (params or {}).items() if k not in ("approval_id", "idempotency_key")}
-            if (_name, L.canonical(stripped)) in guard.parked:
-                return True
-            return (await guard.run(_name, params, call_id))["status"] == "parked"
-
-        out.append(FunctionTool(
-            name=name, description=t.description or name, params_json_schema=L.model_schema(getattr(t, "input_schema", None) or getattr(t, "inputSchema", None)),
-            on_invoke_tool=on_invoke, strict_json_schema=False,
-            needs_approval=needs_approval if name in L.SIGNING_TOOLS else False,
-        ))
-    return out
 
 
 class ScriptedModel(Model):
@@ -107,14 +81,12 @@ async def main() -> None:
     cmd = L.server_command()
     print(f"Leeway demo: state in {state}, server `{' '.join(cmd)}`, execution {env['LEEWAY_EXECUTION']}, limits ${env['LEEWAY_PER_TX_LIMIT_USD']} per tx, ${env['LEEWAY_HARD_CAP_USD']} hard cap"
           + (f", x402 merchant {base}" if base else "") + "\n")
-    async with MCPServerStdio(name="leeway", params={"command": cmd[0], "args": cmd[1:], "env": env}, cache_tools_list=True, client_session_timeout_seconds=120) as server:
-        mcp_tools = await server.list_tools()
-        # the server's own schemas: the guard sends idempotency_key only where a tool lists it (Leeway 1.0.1+)
-        guard = L.LeewayGuard(lambda name, args: server.call_tool(name, args), schemas={t.name: getattr(t, "inputSchema", None) or getattr(t, "input_schema", None) for t in mcp_tools})
-        names = L.READ_TOOLS + (L.SIGNING_TOOLS if spend else ())
-        tools = leeway_function_tools(mcp_tools, guard, names)
-        print(f"{len(mcp_tools)} Leeway tools; the agent gets {len(tools)}: {', '.join(t.name for t in tools)}"
-              + ("" if spend else f"\n(read-only: the signing tools {', '.join(L.SIGNING_TOOLS)} are not offered; --spend offers them)") + "\n")
+    async with LeewayGuard.connect(command=cmd, env=env) as guard:
+        offered = await guard.tools()
+        names = L.READ_TOOLS + (SIGNING_TOOLS if spend else ())
+        tools = await leeway_function_tools(guard, names=names)
+        print(f"{len(offered)} Leeway tools; the agent gets {len(tools)}: {', '.join(t.name for t in tools)}"
+              + ("" if spend else f"\n(read-only: the signing tools {', '.join(SIGNING_TOOLS)} are not offered; --spend offers them)") + "\n")
         if spend:
             task = L.TASK_TEMPLATE.format(base=base)
             script = [("x402_pay", {"url": f"{base}/dataset"}), ("x402_pay", {"url": f"{base}/report"})]
@@ -128,10 +100,12 @@ async def main() -> None:
 
         result = await Runner.run(agent, task, max_turns=8)
         seen = print_run(result)
+        parked_id = None
         while result.interruptions:
             for item in result.interruptions:
-                ids = guard.parked_ids()
-                print(f"Agents SDK interruption: {item.tool_name} {item.arguments}\n  Leeway parked it: approval {ids[-1] if ids else '?'}. Approving here only lets the agent look again; the owner approves in Leeway:\n  {L.approve_command(state, ids[-1]) if ids else ''}\n")
+                info = leeway_interruption(guard, item)  # None when Leeway did not park it
+                parked_id = info.approval_id if info else parked_id
+                print(f"Agents SDK interruption: {item.tool_name} {item.arguments}\n  {info.prompt if info else 'not parked by Leeway'}\n  {L.approve_command(state, info.approval_id) if info else ''}\n")
             run_state = result.to_state()
             for item in result.interruptions:
                 run_state.approve(item)  # the app's approval: "look again", never the owner's approval
@@ -139,16 +113,16 @@ async def main() -> None:
             seen = print_run(result, seen)
         print(f"Agent: {result.final_output}\n")
 
-        if spend and wait and guard.parked_ids():
-            approval_id = guard.parked_ids()[-1]
-            print(f"Waiting up to 15 minutes for the owner. In another terminal, in this folder:\n  {L.approve_command(state, approval_id)}\n")
+        if spend and wait and parked_id:
+            print(f"Waiting up to 15 minutes for the owner. In another terminal, in this folder:\n  {L.approve_command(state, parked_id)}\n")
             deadline = time.time() + 15 * 60
-            st = await guard.status(approval_id)
+            st = await guard.status(parked_id)
             while st in ("pending", "unknown") and time.time() < deadline:
                 await asyncio.sleep(3)
-                st = await guard.status(approval_id)
-            print(f"Leeway says approval {approval_id} is {st}.\n")
+                st = await guard.status(parked_id)
+            print(f"Leeway says approval {parked_id} is {st}.\n")
             if st == "approved":
+                # the model asks again (new tool calls): the guard resumes the parked call with its approval id, once
                 model2: Any = model if os.environ.get("OPENAI_API_KEY") else ScriptedModel(script)
                 agent2 = Agent(name="Leeway guarded buyer", instructions=L.SYSTEM, model=model2, tools=tools)
                 result = await Runner.run(agent2, task, max_turns=8)

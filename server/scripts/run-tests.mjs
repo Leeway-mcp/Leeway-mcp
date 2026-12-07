@@ -96,6 +96,7 @@ export const STEPS = [
   "node test/adapters-mastra-adk.js",
   "node test/python-examples.js",
   "node test/tutorials.js",
+  "node test/python-guard.js",
   "node test/team-1.0.js",
   "node test/team-grants.js",
   "node test/team-grants-cli.js",

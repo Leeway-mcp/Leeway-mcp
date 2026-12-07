@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "leeway-guard"
+version = "0.1.0"
+description = "Leeway's framework guard for Python agents: route OpenAI Agents SDK and LangChain tool calls through a Leeway MCP server, with idempotency keys and the owner's approvals mapped to the framework's interrupts."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Leeway contributors" }]
+keywords = ["leeway", "mcp", "agents", "langchain", "openai-agents", "approvals", "idempotency"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Typing :: Typed",
+]
+dependencies = ["mcp>=1.30,<3"]
+
+[project.optional-dependencies]
+openai-agents = ["openai-agents>=0.26.2"]
+langchain = ["langchain>=1.5.2", "langgraph>=1.2.12"]
+test = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/Leeway-mcp/Leeway-mcp"
+Source = "https://github.com/Leeway-mcp/Leeway-mcp/tree/main/python/leeway-guard"
+Documentation = "https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/leeway_guard"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/leeway_guard", "tests", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

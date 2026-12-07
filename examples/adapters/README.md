@@ -14,10 +14,10 @@ One folder per framework. Each runs with **no keys and nothing that can sign**: 
 | [`mastra/`](mastra/) | Mastra 1.87 | `suspend()` in the tool → `finishReason: 'suspended'` → `resumeGenerate` |
 | [`adk/`](adk/) | Google ADK (TypeScript) 2.5 | `requestConfirmation()` in the tool → `adk_request_confirmation` → FunctionResponse |
 | [`agentkit/`](agentkit/) | Coinbase AgentKit 0.10 | the AgentKit wallet sends through the firewall |
-| [`python/openai-agents/`](python/openai-agents/) | OpenAI Agents SDK (Python) 0.26 | MCP only, no package: `needs_approval` → `result.interruptions` |
-| [`python/langchain/`](python/langchain/) | LangChain (Python) 1.5 | MCP only, no package: `interrupt()` in the tool → `__interrupt__` |
+| [`python/openai-agents/`](python/openai-agents/) | OpenAI Agents SDK (Python) 0.26 | the `leeway-guard` package over MCP: `needs_approval` → `result.interruptions` |
+| [`python/langchain/`](python/langchain/) | LangChain (Python) 1.5 | the `leeway-guard` package over MCP: `interrupt()` in the tool → `__interrupt__` |
 
-The Python examples work differently from the JS ones (no firewall, no adapter package): Leeway runs read-only by default, and `--spend` turns execution on for a throwaway key against a local x402 merchant. See [`python/`](python/).
+The Python examples work differently from the JS ones (MCP only, no firewall; the guard is the [`leeway-guard`](../../python/leeway-guard/) package): Leeway runs read-only by default, and `--spend` turns execution on for a throwaway key against a local x402 merchant. See [`python/`](python/).
 
 What every example does (`leeway-demo.mjs`, the same file in each folder):
 

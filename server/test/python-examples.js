@@ -1,7 +1,8 @@
 // The Python adapter examples (examples/adapters/python/*): offline, they must reference only tool names and parameters
-// this server has (read from the server's own tool list), the two copies of leeway_mcp.py must be identical and the
-// requirements pinned. With LEEWAY_PYTHON_EXAMPLES=<python executable of a venv holding each folder's requirements> the
-// examples also run against this repository's server: read-only (offline) and --spend (Base Sepolia reads: network).
+// this server has (read from the server's own tool list), the two copies of leeway_mcp.py must be identical, the
+// requirements pinned, and the guard must be the leeway-guard package (python/leeway-guard). With
+// LEEWAY_PYTHON_EXAMPLES=<python executable of a venv holding each folder's requirements> the examples also run against
+// this repository's server: read-only (offline) and --spend (Base Sepolia reads: network).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,15 +31,21 @@ const read = (f) => fs.readFileSync(f, 'utf8');
 const files = FOLDERS.flatMap((d) => fs.readdirSync(path.join(PY_DIR, d)).filter((f) => f.endsWith('.py')).map((f) => path.join(PY_DIR, d, f)));
 check('both example folders have agent.py, leeway_mcp.py and requirements.txt', FOLDERS.every((d) => ['agent.py', 'leeway_mcp.py', 'requirements.txt', 'README.md'].every((f) => fs.existsSync(path.join(PY_DIR, d, f)))));
 check('the shared helper is the same file in both folders', read(path.join(PY_DIR, 'openai-agents', 'leeway_mcp.py')) === read(path.join(PY_DIR, 'langchain', 'leeway_mcp.py')));
-check('requirements are pinned (==)', FOLDERS.every((d) => read(path.join(PY_DIR, d, 'requirements.txt')).trim().split(/\r?\n/).every((l) => /==\d/.test(l))));
+// pinned frameworks, plus the leeway-guard package from this repository (until it is on PyPI: then leeway-guard==<v>)
+const LOCAL_GUARD = '../../../../python/leeway-guard';
+check('requirements are pinned (==), and the guard is the leeway-guard package', FOLDERS.every((d) => {
+  const lines = read(path.join(PY_DIR, d, 'requirements.txt')).trim().split(/\r?\n/);
+  return lines.every((l) => /==\d/.test(l) || l === LOCAL_GUARD) && lines.some((l) => l === LOCAL_GUARD || /^leeway-guard==\d/.test(l));
+}) && fs.existsSync(path.join(PY_DIR, 'openai-agents', LOCAL_GUARD, 'pyproject.toml')));
+check('the examples use the package\'s bindings (no guard of their own)', /from leeway_guard\.openai_agents import leeway_function_tools, leeway_interruption/.test(read(path.join(PY_DIR, 'openai-agents', 'agent.py'))) && /from leeway_guard\.langchain import leeway_langchain_tools/.test(read(path.join(PY_DIR, 'langchain', 'agent.py'))) && !/class LeewayGuard|def derive_key/.test(read(path.join(PY_DIR, 'openai-agents', 'leeway_mcp.py'))));
 
 // tool names the examples name: the READ_TOOLS / SIGNING_TOOLS tuples, scripted calls ("tool", {args}), direct calls
 const named = new Map(); // name -> [{ file, args: [keys] }]
 for (const f of files) {
   const src = read(f);
-  for (const m of src.matchAll(/(?:READ_TOOLS|SIGNING_TOOLS)\s*=\s*\(([^)]*)\)/g)) for (const n of m[1].matchAll(/"([a-z_]+)"/g)) named.set(n[1], [...(named.get(n[1]) ?? []), { file: f, args: [] }]);
-  for (const m of src.matchAll(/\(\s*"([a-z_]+)"\s*,\s*\{([^}]*)\}\s*\)/g)) named.set(m[1], [...(named.get(m[1]) ?? []), { file: f, args: [...m[2].matchAll(/"([a-z_]+)"\s*:/g)].map((k) => k[1]) }]);
-  for (const m of src.matchAll(/\.(?:call|run|call_tool)\(\s*"([a-z_]+)"\s*,\s*\{([^}]*)\}/g)) named.set(m[1], [...(named.get(m[1]) ?? []), { file: f, args: [...m[2].matchAll(/"([a-z_]+)"\s*:/g)].map((k) => k[1]) }]);
+  for (const m of src.matchAll(/(?:READ_TOOLS|SIGNING_TOOLS)\s*=\s*\(([^)]*)\)/g)) for (const n of m[1].matchAll(/"([a-z0-9_]+)"/g)) named.set(n[1], [...(named.get(n[1]) ?? []), { file: f, args: [] }]);
+  for (const m of src.matchAll(/\(\s*"([a-z0-9_]+)"\s*,\s*\{([^}]*)\}\s*\)/g)) named.set(m[1], [...(named.get(m[1]) ?? []), { file: f, args: [...m[2].matchAll(/"([a-z0-9_]+)"\s*:/g)].map((k) => k[1]) }]);
+  for (const m of src.matchAll(/\.(?:call|run|call_tool)\(\s*"([a-z0-9_]+)"\s*,\s*\{([^}]*)\}/g)) named.set(m[1], [...(named.get(m[1]) ?? []), { file: f, args: [...m[2].matchAll(/"([a-z0-9_]+)"\s*:/g)].map((k) => k[1]) }]);
 }
 check('the examples name tools (the check sees them)', named.size >= 6, [...named.keys()].join(', '));
 for (const [name, uses] of named) {
@@ -53,7 +60,8 @@ for (const name of ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allo
   check(`the guard's attached parameters exist on ${name} (approval_id, idempotency_key)`, props.includes('approval_id') && props.includes('idempotency_key'));
 }
 const helper = read(path.join(PY_DIR, 'openai-agents', 'leeway_mcp.py'));
-check('the helper strips approval_id and idempotency_key from the model\'s arguments and schemas', /"approval_id", "idempotency_key"/.test(helper) && /additionalProperties"\] = False/.test(helper));
+const pkgKeys = read(path.join(HERE, '..', '..', 'python', 'leeway-guard', 'src', 'leeway_guard', 'keys.py'));
+check('the package strips approval_id and idempotency_key from the model\'s arguments and schemas', /_STRIPPED_ARGS = \("approval_id", "idempotency_key", "leeway"\)/.test(pkgKeys) && /s\["additionalProperties"\] = False/.test(pkgKeys));
 check('the helper passes only LEEWAY_* settings and what a child needs, never an LLM key', !/OPENAI_API_KEY/.test(helper) && /LEEWAY_EXECUTION": "on" if execution else "off"/.test(helper));
 check('the examples are read-only unless --spend is given', files.filter((f) => f.endsWith('agent.py')).every((f) => /L\.execution_on\(\)/.test(read(f))) && /"--spend" in sys\.argv/.test(helper));
 
@@ -63,31 +71,40 @@ check('the examples are read-only unless --spend is given', files.filter((f) => 
 const SYS_PY = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'], { encoding: 'utf8', timeout: 20_000 }).status === 0);
 if (!SYS_PY) console.log('(no python 3.10+ on PATH: the guard key-gate checks are skipped)');
 else {
+  // the package's core imports with the standard library only (mcp is needed to connect, not to route)
   const gate = `
-import asyncio, json, sys
+import asyncio, json, logging, sys
 sys.path.insert(0, sys.argv[1])
-import leeway_mcp as L
+from leeway_guard import LeewayGuard
+class Warnings(logging.Handler):
+    def __init__(self):
+        super().__init__(); self.seen = []
+    def emit(self, record):
+        self.seen.append(record.getMessage())
 async def main():
     out = {}
     for label, schema in (("old", {"type": "object", "properties": {"url": {"type": "string"}}}), ("new", {"type": "object", "properties": {"url": {"type": "string"}, "idempotency_key": {"type": "string"}}})):
-        sent, warnings = [], []
-        async def invoke(name, args):
-            sent.append(args)
-            return {"content": [{"type": "text", "text": json.dumps({"status": "paid", "tx": "0x1"})}]}
-        g = L.LeewayGuard(invoke, schemas={"x402_pay": schema}, warn=warnings.append)
-        await g.run("x402_pay", {"url": "https://a.example/1"}, "call-1")
-        await g.run("x402_pay", {"url": "https://a.example/2"}, "call-2")
-        out[label] = {"keys": ["idempotency_key" in a for a in sent], "warnings": warnings}
+        sent = []
+        class Client:
+            async def list_tools(self):
+                return [{"name": "x402_pay", "inputSchema": schema}, {"name": "approval_status", "inputSchema": {"type": "object"}}]
+            async def call_tool(self, name, args, *, timeout=None):
+                sent.append(dict(args))
+                return {"content": [{"type": "text", "text": json.dumps({"status": "paid", "tx": "0x1"})}]}
+        h = Warnings(); log = logging.getLogger("leeway_guard"); log.addHandler(h)
+        g = LeewayGuard(Client())
+        await g.run("x402_pay", {"url": "https://a.example/1"}, key="call-1")
+        await g.run("x402_pay", {"url": "https://a.example/2"}, key="call-2")
+        log.removeHandler(h)
+        out[label] = {"keys": ["idempotency_key" in a for a in sent], "warnings": h.seen}
     print(json.dumps(out))
 asyncio.run(main())
 `;
-  for (const d of FOLDERS) {
-    const r = spawnSync(SYS_PY, ['-I', '-c', gate, path.join(PY_DIR, d)], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
-    let res = null;
-    try { res = JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { res = null; }
-    check(`${d}: against a server before 1.0.1 (no idempotency_key in the schema) the guard sends no key and warns once`, res && res.old.keys.every((k) => k === false) && res.old.warnings.length === 1 && res.old.warnings[0].includes('this Leeway server is older than 1.0.1; idempotency keys are ignored'), (r.stderr || r.stdout).slice(-300));
-    check(`${d}: against a 1.0.1 server the guard sends idempotency_key on every signing call, with no warning`, res && res.new.keys.length === 2 && res.new.keys.every(Boolean) && res.new.warnings.length === 0);
-  }
+  const r = spawnSync(SYS_PY, ['-I', '-c', gate, path.join(HERE, '..', '..', 'python', 'leeway-guard', 'src')], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' } });
+  let res = null;
+  try { res = JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { res = null; }
+  check('leeway-guard: against a server before 1.0.1 (no idempotency_key in the schema) the guard sends no key and warns once', res && res.old.keys.every((k) => k === false) && res.old.warnings.length === 1 && res.old.warnings[0].includes('this Leeway server is older than 1.0.1; idempotency keys are ignored'), (r.stderr || r.stdout).slice(-300));
+  check('leeway-guard: against a 1.0.1 server the guard sends idempotency_key on every signing call, with no warning', res && res.new.keys.length === 2 && res.new.keys.every(Boolean) && res.new.warnings.length === 0);
 }
 
 /* ---------------- run them (opt-in: a venv with each folder's requirements) ---------------- */
