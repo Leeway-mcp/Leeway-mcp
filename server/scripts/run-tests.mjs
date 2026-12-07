@@ -19,6 +19,8 @@ export const STEPS = [
   "node ../extension/test/badge.test.mjs",
   "node ../extension/test/wrapped.test.mjs",
   "node ../extension/test/eip7702.test.mjs",
+  "node ../extension/test/router.test.mjs",
+  "node ../extension/test/permit2.test.mjs",
   "node test/smoke.js",
   "node test/policy.js",
   "node test/equities.js",

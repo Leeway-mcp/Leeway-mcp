@@ -1,6 +1,6 @@
 # Privacy
 
-Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot. Last updated 3 December 2026.
+Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot. Last updated 7 December 2026.
 Web version: https://leeway.icu/privacy.html
 
 ## In short
@@ -29,7 +29,7 @@ To analyse a request, the extension sends the minimum data needed directly from 
 
 Because requests go directly from your browser, these services can see your IP address, as with any website you visit. Nothing is sent when you are just browsing: only when a site asks your wallet to sign something, or when you use Scan with Leeway.
 
-**Firefox data-collection label.** Firefox asks add-ons to declare what kind of data they transmit. Leeway Guard declares `financialAndPaymentInfo` because the transaction or signature being checked (addresses, amounts, calldata) is sent to the RPC and API endpoints listed in the table above so it can be checked. Nothing is sent to Leeway servers: we run none for the extension.
+**Firefox data-collection label.** Firefox asks add-ons to declare what kind of data they transmit. Leeway Guard declares `financialAndPaymentInfo` because the transaction or signature being checked (addresses, amounts, calldata) is sent to the RPC and API endpoints listed in the table above so it can be checked. From version 0.4.2 it also declares `websiteContent`: when a page links a Leeway agent profile (`https://leeway.icu/agent/<slug>`), the extension reads that link and fetches the public profile file `leeway.icu/agent/<slug>.json`, which sends the profile name taken from the link and nothing else about the page.
 
 ### What is stored on your device
 Your settings (on/off, paused sites), local counters of checks, warnings, rejections and checks that could not run, the last five checks (site, verdict and request type), the addresses you sent to or approved through the extension (up to 200, used only to spot look-alike addresses), and the extension version on which you dismissed the survey card, kept in the browser's extension storage. They never leave your device. You can clear them from the extension popup or by removing the extension.

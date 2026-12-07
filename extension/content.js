@@ -147,11 +147,14 @@
   const CALL_TONE = { SAFE_TO_SIGN: 'good', REVIEW: 'warn', WILL_REVERT: 'bad', DO_NOT_SIGN: 'bad' };
   function section(r) {
     const rows = [];
-    const tops = (r.calls || []).filter((c) => !c.inner).length;
+    const tops = (r.calls || []).filter((c) => !c.inner && !c.step).length;
     for (const c of r.calls || []) {
       // a batch call: "Call 2 of 3: …"; an inner call of a Multicall3 / Safe wrapper: "Inner call 2.1: …", indented by depth
       const tone = CALL_TONE[c.verdict] || 'warn';
-      rows.push(c.inner
+      // a step of a Universal Router call: "Step 2: Send all USDC to 0x… (not you)", indented by sub-plan depth
+      rows.push(c.step
+        ? h('div', { class: `row call step d${Math.min(Number(c.depth) || 1, 3)} c-${tone}` }, h('i', null, String(c.ref)), h('b', null, `Step ${c.ref}: ${c.label}`), c.note ? h('span', null, c.note) : null)
+        : c.inner
         ? h('div', { class: `row call inner d${Math.min(Number(c.depth) || 1, 3)} c-${tone}` }, h('i', null, String(c.ref)), h('b', null, `Inner call ${c.ref}: ${c.label}`), c.note ? h('span', null, c.note) : null)
         : h('div', { class: `row call c-${tone}` }, h('i', null, String(c.index)), h('b', null, `Call ${c.index} of ${tops}: ${c.label}`), c.note ? h('span', null, c.note) : null));
     }
@@ -178,7 +181,9 @@
     }
     for (const g of r.grants || []) {
       rows.push(h('div', { class: 'row appr' }, h('i', null, '✎'), h('b', null, `${g.amount === 'unlimited' ? 'Unlimited' : num(g.amount)} ${g.symbol}`),
-        h('span', null, `${g.standard} → `, spender(g.spender, g.spender_is_contract), g.valid_until ? ` · until ${g.valid_until}` : null)));
+        // Permit2 grants carry a sentence in plain words (spender, amount, until when, how long the signature can be used)
+        g.text ? h('span', null, g.text, g.spender_is_contract === false ? [' ', h('em', null, 'wallet')] : null)
+          : h('span', null, `${g.standard} → `, spender(g.spender, g.spender_is_contract), g.valid_until ? ` · until ${g.valid_until}` : null)));
     }
     if (r.message) rows.push(h('div', { class: 'row msg' }, h('pre', null, r.message)));
     for (const d of r.details || []) rows.push(h('div', { class: 'row det' }, h('code', null, d)));
@@ -288,7 +293,7 @@
     .row.rev { border-left: 2px solid rgba(120, 160, 255, .6); } .row.rev i { color: #8fb0ff; }
     .row.unc { border-left: 2px solid rgba(160, 160, 175, .6); } .row.unc i { color: #a0a0af; }
     .row.call b { font-size: 13px; } .row.call i { font-size: 12px; color: #8a8a99; }
-    .row.inner { margin-left: 12px; } .row.inner.d2 { margin-left: 24px; } .row.inner.d3 { margin-left: 36px; } .row.inner i { font-size: 10.5px; }
+    .row.step.d2 { margin-left: 12px; } .row.step.d3 { margin-left: 24px; } .row.inner { margin-left: 12px; } .row.inner.d2 { margin-left: 24px; } .row.inner.d3 { margin-left: 36px; } .row.inner i { font-size: 10.5px; }
     .row.c-good { border-left: 2px solid rgba(33, 211, 107, .7); } .row.c-warn { border-left: 2px solid rgba(255, 176, 32, .8); }
     .row.c-bad { border-left: 2px solid rgba(255, 69, 69, .8); background: rgba(255, 59, 59, .05); } .row.c-bad i, .row.c-bad span { color: #ff8a8a; }
     .row.det, .row.msg { grid-template-columns: 1fr; } .row.det code { font-size: 11.5px; color: #c9c9d4; }

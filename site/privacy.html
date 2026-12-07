@@ -51,7 +51,7 @@
   <main class="legal container">
     <p class="label">[ Privacy ]</p>
     <h1>Privacy</h1>
-    <p class="legal-meta">Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot · Last updated 6 December 2026</p>
+    <p class="legal-meta">Applies to the Leeway Guard browser extension, the Leeway MCP server, the leeway.icu website and the Leeway community bot · Last updated 7 December 2026</p>
 
     <div class="legal-sum corners">
       <b>In short</b>
@@ -85,7 +85,7 @@
       </table>
     </div>
     <p>Because requests go directly from your browser, these services can see your IP address, as with any website you visit. Nothing is sent to the services above when you are just browsing: only when a site asks your wallet to sign something, or when you use <em>Scan with Leeway</em>. The one exception is the badge check: when a page you open links a Leeway agent profile, the extension requests that one public file from leeway.icu, at most once per page load, and caches the answer for ten minutes. It does this only on sites where protection is on, never on leeway.icu itself. leeway.icu handles that request like any other page request (section 3: shortened IP address, kept up to 30 days, aggregate traffic only); the request carries no referrer, so it does not say which page linked the profile. Sanctions screening sends nothing: the list ships inside the extension and the check runs locally.</p>
-    <p><b>Firefox data-collection label.</b> Firefox asks add-ons to declare what kind of data they transmit. Leeway Guard declares <code>financialAndPaymentInfo</code> because the transaction or signature being checked (addresses, amounts, calldata) is sent to the RPC and API endpoints listed in the table above so it can be checked. From version 0.4 the extension also fetches the public profile file from leeway.icu described above; it sends only the profile name in the file&#39;s address.</p>
+    <p><b>Firefox data-collection label.</b> Firefox asks add-ons to declare what kind of data they transmit. Leeway Guard declares <code>financialAndPaymentInfo</code> because the transaction or signature being checked (addresses, amounts, calldata) is sent to the RPC and API endpoints listed in the table above so it can be checked. From version 0.4.2 it also declares <code>websiteContent</code>: when a page links a Leeway agent profile, the extension reads that link and fetches the public profile file from leeway.icu described above, which sends the profile name taken from the link (and nothing else about the page).</p>
     <p><b>Limited Use.</b> Leeway Guard&#39;s use of the data described in this section adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements: data is used only to check the request or badge in front of you (the extension&#39;s single purpose), is never sold, never used or transferred for advertising, creditworthiness or lending, and is not read by people. Transfers are limited to the services in the table above, for that purpose only.</p>
 
     <h3>What is stored on your device</h3>
