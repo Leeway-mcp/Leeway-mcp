@@ -47,19 +47,22 @@ export function canonicalize(v) {
  * The human-readable part of a provider's error answer, in the shapes the providers document (read 2026-12-06): Privy
  * `{error}` or `{error: {message}}` with a snake_case `code` (policy_violation, request_expired, …); Turnkey
  * `{code, message, details: [{turnkeyErrorCode}]}` (a gRPC envelope); the Safe Transaction Service `{detail: "…"}` or
- * `{nonFieldErrors: […]}`, the Safe Queue Service `{detail: [{loc, msg, type}]}`, Safe's rate limiter `{error_msg}`.
+ * `{nonFieldErrors: […]}`, the Safe Queue Service `{detail: [{loc, msg, type}]}`, Safe's rate limiter `{error_msg}`; CDP v2
+ * `{errorType, errorMessage, correlationId?, errorLink?}` (read 2026-12-06).
  * Never includes headers. Exported for the tests.
  */
 export function providerErrorText(json, text = '') {
   if (!json || typeof json !== 'object') return String(text ?? '');
   const str = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
   const parts = [];
-  const msg = json.error?.message ?? (typeof json.error === 'string' ? json.error : null) ?? json.message ?? json.error_msg ?? null;
+  const msg = json.error?.message ?? (typeof json.error === 'string' ? json.error : null) ?? json.message ?? json.error_msg ?? json.errorMessage ?? null;
   if (msg != null) parts.push(str(msg));
   if (json.detail != null) parts.push(Array.isArray(json.detail) ? json.detail.map((d) => d?.msg ?? str(d)).join('; ') : str(json.detail));
   if (json.nonFieldErrors != null) parts.push(Array.isArray(json.nonFieldErrors) ? json.nonFieldErrors.map(str).join('; ') : str(json.nonFieldErrors));
-  const codes = [typeof json.code === 'string' ? json.code : null, typeof json.error?.code === 'string' ? json.error.code : null, ...(Array.isArray(json.details) ? json.details.map((d) => d?.turnkeyErrorCode) : [])].filter((c) => typeof c === 'string' && c);
+  const codes = [typeof json.code === 'string' ? json.code : null, typeof json.error?.code === 'string' ? json.error.code : null, typeof json.errorType === 'string' ? json.errorType : null, ...(Array.isArray(json.details) ? json.details.map((d) => d?.turnkeyErrorCode) : [])].filter((c) => typeof c === 'string' && c);
   if (codes.length) parts.push(`code ${[...new Set(codes)].join(', ')}`);
+  // CDP's request id, for its support (an identifier, not a credential)
+  if (typeof json.correlationId === 'string' && /^[\w.-]{1,80}$/.test(json.correlationId)) parts.push(`correlation ${json.correlationId}`);
   return parts.length ? parts.join(' · ') : str(json);
 }
 
@@ -81,8 +84,11 @@ export async function providerRequest(fetchImpl, url, { method = 'GET', headers 
   try { json = text ? JSON.parse(text) : null; } catch { json = null; }
   if (!res.ok) {
     const why = providerErrorText(json, text);
-    if (res.status === 429) throw signerError(`${label} rate-limited the request (HTTP 429): ${why}. Nothing was signed; retry later with backoff`, 'not_sent', { kind: 'rate_limited', status: 429 });
-    throw signerError(`${label} refused the request (HTTP ${res.status}): ${why}`, res.status >= 500 ? 'maybe' : 'not_sent', { kind: 'rejected', status: res.status });
+    // the provider's machine-readable code, when its envelope has one (CDP errorType, Privy code): read by the signers
+    const code = [json?.errorType, json?.code, json?.error?.code].find((c) => typeof c === 'string' && /^[\w.-]{1,64}$/.test(c));
+    const extra = code ? { providerCode: code } : {};
+    if (res.status === 429) throw signerError(`${label} rate-limited the request (HTTP 429): ${why}. Nothing was signed; retry later with backoff`, 'not_sent', { kind: 'rate_limited', status: 429, ...extra });
+    throw signerError(`${label} refused the request (HTTP ${res.status}): ${why}`, res.status >= 500 ? 'maybe' : 'not_sent', { kind: 'rejected', status: res.status, ...extra });
   }
   return { status: res.status, json };
 }

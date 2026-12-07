@@ -1,6 +1,6 @@
 # Pluggable signers: provider API re-check and the E2E harness
 
-Status: design and implementation notes for the 1.0 follow-up "signers out of preview" ([ROADMAP](../ROADMAP.md)). The signers stay a preview until the owner has run the live mode of the harness described here against Privy, Turnkey and Safe on testnets and committed the evidence ([E2E-SIGNERS.md](../E2E-SIGNERS.md)).
+Status: design and implementation notes for the 1.0 follow-up "signers out of preview" ([ROADMAP](../ROADMAP.md)). The signers stay a preview until the owner has run the live mode of the harness described here against Privy, Turnkey, Safe and (for the unreleased `cdp` signer) the Coinbase Developer Platform on testnets and committed the evidence ([E2E-SIGNERS.md](../E2E-SIGNERS.md)).
 
 ## 1. Provider API re-check (2026-12-06)
 
@@ -59,7 +59,34 @@ Read: `docs.safe.global/core-api/how-to-use-api-keys`, `…/api-authentication` 
 | `executeAllowanceTransfer(safe, token, to, uint96 amount, paymentToken, uint96 payment, delegate, bytes signature)`, empty signature = `msg.sender`, `getTokenAllowance` → `[amount, spent, resetTimeMin, lastResetMin, nonce]` | confirmed on `main` (`NAME = "Allowance Module"`, `VERSION = "1.0.0"` in the contract, while the deployments are tagged 0.1.0 and 0.1.1; a non-empty signature must be 65 bytes; a payment goes to `tx.origin`) | none |
 | proposers | a proposer "can prepare and suggest transactions without having the ability to sign them"; the permissions table also lets a proposer **execute a fully signed transaction** and delete its own proposals; owners add proposers under Settings, Setup, Proposers; proposer data is off-chain | **docs fixed**: SIGNERS.md said a proposer "cannot sign or execute". Execution still needs the owners' signatures, so the spend model (counted on `ExecutionSuccess`) is unchanged; the threat model note stays: a proposer key cannot move funds |
 
-### 1.4 Summary of code changes
+### 1.4 Coinbase Developer Platform Server Wallet v2
+
+Added after the re-check, for the `cdp` signer (preview, unreleased). Read on 2026-12-06, nothing live called, no CDP account used. Sources: the CDP OpenAPI spec (`openapi.yaml` at github.com/coinbase/cdp-sdk, `main`, `info.version` 2.0.0, server `https://api.cdp.coinbase.com/platform`); docs.cdp.coinbase.com pages `api-reference/v2/rest-api/evm-accounts/sign-transaction` and `…/send-transaction` (their `.md` versions carry the same spec), `api-reference/v2/authentication`, `api-reference/v2/idempotency`, `api-reference/v2/errors`, `api-reference/v2/rate-limits`, `server-wallets/v2/using-the-wallet-api/policies/overview`, `wallets/security-and-policies/policy-engine/simulate-policies`. SDK reference point: `@coinbase/cdp-sdk` 1.64.0 (`auth/utils/jwt.js`, `auth/utils/http.js`, `auth/utils/hash.js`, `utils/sortKeys.js`, `actions/evm/sendTransaction.js`, `accounts/evm/toEvmServerAccount.js`); Leeway uses no SDK.
+
+| What Leeway sends or reads | Documentation on 2026-12-06 | In the code |
+|---|---|---|
+| `GET /v2/evm/accounts/{address}`, `GET /v2/evm/accounts/by-name/{name}` | `EvmAccount {address (checksummed), name, policies, createdAt, updatedAt}`; `policies` lists the project-level and the account-level policy ids; 404 `not_found` | read once; the address must equal `LEEWAY_CDP_ACCOUNT` when that is an address |
+| `POST /v2/evm/accounts/{address}/sign/transaction {transaction}` → `{signedTransaction}` | "must be an EIP-1559 dynamic fee transaction"; "the API will not validate the transaction"; 400 `malformed_transaction`, 401 `unauthorized` ("Wallet authentication error."), 402, 403 `forbidden`, 404, 409, 422, 500, 502, 503 | the default mode; the signed bytes are compared with the request (`verifySignedTransaction`) |
+| `POST /v2/evm/accounts/{address}/send/transaction {network, transaction}` → `{transactionHash}` | `network` enum: base, base-sepolia, ethereum, ethereum-sepolia, avalanche, polygon, optimism, arbitrum, arbitrum-sepolia, world, world-sepolia; `chainId` ignored; nonce, fees and gas optional (CDP fills them) | `LEEWAY_CDP_BROADCAST=cdp`; the minimal transaction serialized as the SDK does |
+| `POST /v2/evm/accounts/{address}/sign/typed-data` `EIP712Message {domain, types, primaryType, message}` → `{signature}` | as written; `EIP712Domain` in `types` (the SDK adds it from the domain) | x402 payer; the signature must recover to the account |
+| `GET /v2/policy-engine/policies/{policyId}` | `Policy {id, description, scope (project \| account), status (active \| paused), pausedAt, resumeAt, rules}` | doctor only |
+| `Authorization: Bearer <JWT>` | API key secret: Ed25519 (base64, 64 bytes; recommended) or EC (PEM); header `alg`, `kid`, `typ`, `nonce`; claims `sub`, `iss: "cdp"`, `uris`, `nbf`, `exp` (+120 s); see the open points | built with `node:crypto` as the SDK builds it |
+| `X-Wallet-Auth: <JWT>` | required on POST, PUT and DELETE under `/v2/evm/accounts` (SDK `requiresWalletAuth`); ES256 with the wallet secret (base64 DER PKCS#8); `uris`, `reqHash` (hex SHA-256 of the key-sorted JSON body), `iat`, `nbf`, `jti`; valid 1 minute | as written |
+| `X-Idempotency-Key` | header schema: string, 1 to 128 characters; idempotency guide: "must be a valid UUID v4 string. Any other format will be rejected"; kept 24 hours; same key and body: the first answer; another body: `idempotency_error` (422); concurrent: `already_exists` (409) | a UUID v4 derived from Leeway's idempotency key (section 2.5), or a fresh one |
+| errors | `{errorType, errorMessage, correlationId?, errorLink?}`; 500: "Treat the operation's status as unknown, since it may have succeeded"; 408 `timed_out` | `providerErrorText` reads them; outcome table in SIGNERS.md |
+| rate limits | 429 `rate_limit_exceeded`, "Rate limit exceeded. Please try again later."; 500 requests per 10 s per project and operation for EVM accounts and signing; no `Retry-After` documented | `rate_limited`, not sent |
+| policies | operations `signEvmTransaction`, `sendEvmTransaction`, `signEvmTypedData`, …; criteria for `signEvmTransaction`: `ethValue`, `evmAddress`, `evmData`, `netUSDChange` (no network); `sendEvmTransaction` adds `evmNetwork`; reject beats accept within a policy, a matching project rule takes precedence, no matching rule: rejected if either policy has rules for the operation, accepted if neither does; a paused policy is skipped | doctor reports them; unmapped chains refused locally |
+| EIP-7702 | a separate `POST /v2/evm/accounts/{address}/eip7702/delegation`; sign and send take EIP-1559 only | never called; a type-4 signed transaction is refused |
+
+Open points (marked in `cdp.js`, SIGNERS.md and here; the owner's live run settles them):
+
+- **The HTTP status of a policy rejection.** `policy_violation` is in the `ErrorType` enum ("The rejected request is final"), but no endpoint lists it, and the simulate endpoint never returns it. Leeway reads `errorType: policy_violation` as a refusal whatever the status; the mock answers 403.
+- **429 on the signing endpoints.** Documented on the errors and rate-limits pages, absent from the endpoints' response lists.
+- **The bearer JWT claims.** The authentication page's manual samples (Ruby, PHP, C++, C#) set `uri` (a string) and `aud: ["cdp_service"]`; the SDK sets `uris` (an array) and no `aud`. Leeway follows the SDK 1.64.0. Some non-SDK samples for the wallet token use HMAC; the SDK uses ES256 with a PKCS#8 key, as Leeway does.
+- **Whether CDP keeps error answers under an idempotency key.** The guide only promises the first answer for a retried request; the mock keeps successful answers only.
+- **A 5xx from `sign/transaction`.** Read as not sent: CDP does not broadcast on that endpoint and returns the signature only in its answer.
+
+### 1.5 Summary of code changes
 
 - `signers/common.js`: `providerErrorText` (Privy `code`, Turnkey `turnkeyErrorCode`, Safe `detail` arrays and `error_msg`), HTTP 429 → `kind: rate_limited`, `not_sent`, with a backoff hint.
 - `signers/turnkey.js`: `ACTIVITY_STATUS_REJECTED` (not sent, named), `ACTIVITY_STATUS_AUTHENTICATORS_NEEDED` (unknown outcome, counted), both result nestings, `probe()` with `whoami`.
@@ -68,6 +95,7 @@ Read: `docs.safe.global/core-api/how-to-use-api-keys`, `…/api-authentication` 
 - `signers/index.js`: `providerTimeoutMs` dep (the harness injects short timeouts).
 - `console.js`: `doctor` prints the probe as `signer check` rows; never with `--health` (I2-1 stays fixed: a health check contacts no provider).
 - Tests: `test/signers-10.js` (28 checks), `test/signers-e2e/run.mjs` (89 replay checks over 20 cassettes).
+- Later, unreleased: `signers/cdp.js` (section 1.4), `test/signers-cdp.js` (42 checks), 13 cdp scenarios in the harness (132 replay checks over 30 cassettes in all).
 
 ## 2. The E2E harness (`server/test/signers-e2e/`)
 
@@ -104,6 +132,13 @@ A live cassette, once present, is preferred by the replay, so CI then replays wh
 | `safe-propose-timeout` | replay of `safe-propose-happy` | no answer to the POST: `not_sent`, the slot released, nothing recorded |
 | `safe-propose-nonce-race` | mock | three parallel proposals take three distinct nonces (slot and nonce reserved under the ledger lock) |
 | `safe-propose-lag` | mock | the service lags behind the chain: an executed proposal is settled from the Safe's `ExecutionSuccess` in the logs (never "replaced"); with unreadable logs it stays open; "replaced" needs readable logs showing nothing and the grace time |
+| `cdp-happy`, `cdp-send-happy`, `cdp-typed-data` | live (cassettes synthetic until then) | `sign/transaction` checked and broadcast by Leeway; `send/transaction` by CDP; `sign/typed-data` recovers to the account |
+| `cdp-idempotent` | live (synthetic until then) | the same Leeway idempotency key twice: one CDP request; with Leeway's record lost, the same `X-Idempotency-Key` again and CDP's first transaction hash (nothing sent twice); another key: another CDP key |
+| `cdp-policy-refused`, `cdp-ratelimited`, `cdp-sign-5xx` | mock | `policy_violation` (403 in the mock), 429 and a 500 on `sign/transaction`: not sent, released, the code named |
+| `cdp-send-5xx` | mock | a 500 on `send/transaction`: unknown outcome, counted |
+| `cdp-wrong-network` | mock | `polygon-amoy`: refused locally, no signing request |
+| `cdp-eip7702` | mock | CDP returns a type-4 transaction with an authorization list: refused before broadcast |
+| `cdp-timeout`, `cdp-send-timeout`, `cdp-mismatch` | replay of the happy cassettes | no answer to `sign/transaction` is not sent; no answer to `send/transaction` is unknown and counted; a tampered `signedTransaction` is refused |
 
 Every replayed scenario adds two checks: every live request had the recorded shape, and no request went without a recorded answer (`reconcile`'s reads of earlier scenarios' proposals excepted: they are not in a cassette recorded with another ledger, and a failed read leaves a proposal open, never settled).
 
@@ -119,6 +154,10 @@ The live mode writes `evidence/<date>-<scenario>.json`: version and commit, prov
 - The live run refuses mainnets and needs an explicit recipient; the amounts default to 0.001 USDC and 0.0001 ETH.
 - Not covered live: faults (injected), the nonce races and the service lag (orchestrated on the mock chain). They replay against the live cassettes' real answers.
 
+### 2.5 The CDP idempotency key
+
+CDP takes `X-Idempotency-Key` (a UUID v4, kept 24 hours) and answers a repeated key with its first answer. Under a Leeway `idempotency_key`, `cdp.js` derives the CDP key as a UUID v4 from SHA-256 of `leeway-cdp-idempotency/v1`, the Leeway scope, the tool, the Leeway key, the request's position within the call (an ERC-20 swap signs an approve, then the swap) and the request line; the key reaches the signer through `idempotency-context.js` (an `AsyncLocalStorage` set by `withIdempotency`). So the same call under the same key always sends the same CDP keys. Leeway already refuses to run a key twice; the derived key covers the case where Leeway's own record is gone (a wiped or restored store) and the call runs again: CDP then answers the first transaction hash instead of signing or sending again (`cdp-idempotent`). The request body is not part of the derivation: a re-run whose nonce or fees changed gets 422 `idempotency_error` from CDP, which the send mode counts as an unknown outcome (the first request may have been sent) and the sign mode refuses (nothing broadcast). A call without a Leeway key sends a fresh UUID per request.
+
 ## 3. The doctor `signer check`
 
 `leeway-mcp doctor` already resolved the signer's account. It now also runs the signer's `probe()` and prints one `signer check` row per finding (never with `--health`, which contacts no provider):
@@ -127,5 +166,6 @@ The live mode writes `evidence/<date>-<scenario>.json`: version and commit, prov
 |---|---|---|
 | privy | `GET /v1/wallets/{id}` (the same read the signer makes anyway) | refused credentials (401/403), an unknown wallet (404); an owned wallet without `LEEWAY_PRIVY_AUTHORIZATION_KEY` (bad: every request will be refused); an unowned wallet (warn: the app secret alone signs); a key quorum above 1 (warn: Leeway holds one key); no Privy policy (warn); additional signers (warn) |
 | turnkey | `POST /public/v1/query/whoami` | a refused stamp or organization (bad); otherwise the API user and organization name |
+| cdp | `GET /v2/evm/accounts/{address}` (or `by-name`), `GET /v2/policy-engine/policies/{id}` per policy that applies | refused API key, unknown account, a differing address (bad); an execution chain CDP does not serve (warn, bad if none is served); no policy, a paused policy, no active rule for the operation Leeway uses (warn) |
 | safe-allowance | chain: `isModuleEnabled`, `getTokenAllowance` (native), the delegate's balance; plus the delegate key's own probe when it is Privy or Turnkey | module not enabled (bad, with the Safe{Wallet} fix); no native allowance (warn); no gas (warn) |
 | safe-propose | chain: `VERSION`, `nonce`; service: `GET /v1/safes/{safe}/`, `GET /v2/delegates/?safe=&delegate=`; plus the proposer key's own probe | Safe below 1.3.0 (bad); a refused or expired API key (bad); an unknown Safe (bad); the service's nonce behind the chain (warn: lag); a proposer that is an owner (warn); a proposer the service does not list (bad: 422 ahead) |

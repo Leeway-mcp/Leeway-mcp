@@ -172,6 +172,125 @@ export async function turnkeyMock({ organizationId = '4a1f3c2e-0000-4000-8000-00
     submits: () => st.requests.filter((r) => r.path.startsWith('/public/v1/submit/')).length });
 }
 
+/**
+ * Mock CDP Server Wallet v2 API (synthetic from CDP's documentation and OpenAPI spec read 2026-12-06, not a recording of
+ * CDP). Base path /platform, as api.cdp.coinbase.com/platform. Checks, with code of its own (not Leeway's): the Bearer JWT
+ * (EdDSA over the API key's Ed25519 public key; kid and sub = key id, iss "cdp", uris ["METHOD host/path"], nbf/exp
+ * within 120 s), on POST the X-Wallet-Auth JWT (ES256 over the wallet secret's public key, the same uris, reqHash = hex
+ * SHA-256 of the body's JSON with keys sorted recursively, iat within a minute, a jti) and X-Idempotency-Key (UUID v4).
+ * The same idempotency key with the same body answers the first answer again (nothing signed or sent twice); with
+ * another body 422 idempotency_error. The account key is a real secp256k1 key held by the mock. Error bodies are
+ * { errorType, errorMessage, correlationId }. mode: 'ok' | 'deny' (403 policy_violation: the status of a policy rejection
+ * is not documented) | 'ratelimit' (429 rate_limit_exceeded, no Retry-After) | 'down' (500 internal_server_error) |
+ * 'eip7702' (sign/transaction answers a type-4 transaction with an authorization list). `onSend(raw)`: what the mock
+ * does with a transaction it sent (the harness hands it to the mock chain); returns the transaction hash.
+ */
+export async function cdpMock({ apiKeyId = '7b3c1a52-0000-4000-8000-00000000cdb1', name = 'leeway-agent', onSend = null } = {}) {
+  const wallet = privateKeyToAccount(generatePrivateKey());
+  const ed = crypto.generateKeyPairSync('ed25519');
+  const edJwk = ed.privateKey.export({ format: 'jwk' });
+  const apiKeySecret = Buffer.concat([Buffer.from(edJwk.d, 'base64url'), Buffer.from(edJwk.x, 'base64url')]).toString('base64');
+  const ws = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const walletSecret = ws.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
+  const projectPolicy = '1f0e8d7c-0000-4000-8000-00000000a001';
+  const accountPolicy = '2a1b3c4d-0000-4000-8000-00000000a002';
+  const st = {
+    mode: 'ok', requests: [], problems: [], sends: [], idem: new Map(), keys: [], nonce: 0,
+    policyIds: [projectPolicy, accountPolicy],
+    policies: new Map([
+      [projectPolicy, { id: projectPolicy, scope: 'project', status: 'active', description: 'Project policy', rules: [{ action: 'reject', operation: 'signEvmTransaction', criteria: [{ type: 'ethValue', ethValue: '1000000000000000000', operator: '>' }] }], createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z' }],
+      [accountPolicy, { id: accountPolicy, scope: 'account', status: 'active', description: 'leeway agent', rules: [{ action: 'accept', operation: 'signEvmTransaction', criteria: [{ type: 'evmAddress', addresses: ['0x036CbD53842c5426634e7929541eC2318f3dCF7e'], operator: 'in' }] }, { action: 'accept', operation: 'sendEvmTransaction', criteria: [{ type: 'evmNetwork', networks: ['base-sepolia'], operator: 'in' }] }], createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z' }],
+    ]),
+  };
+  const sortKeys = (o) => (Array.isArray(o) ? o.map(sortKeys) : o && typeof o === 'object' ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, sortKeys(o[k])])) : o);
+  const err = (status, errorType, errorMessage) => ({ status, body: { errorType, errorMessage, correlationId: `mock-${st.requests.length}`, errorLink: `https://docs.cdp.coinbase.com/api-reference/v2/errors#${errorType.replace(/_/g, '-')}` } });
+  const parseJwt = (t) => {
+    const [h, p, s] = String(t || '').split('.');
+    if (!h || !p || !s) return null;
+    try { return { header: JSON.parse(Buffer.from(h, 'base64url')), payload: JSON.parse(Buffer.from(p, 'base64url')), input: Buffer.from(`${h}.${p}`), sig: Buffer.from(s, 'base64url') }; } catch { return null; }
+  };
+  const ADDR_PATH = `/platform/v2/evm/accounts/${wallet.address}`;
+  const m = await serve(async (req, raw) => {
+    const h = req.headers;
+    const path = req.url.split('?')[0];
+    const body = raw ? JSON.parse(raw) : null;
+    const rec = { method: req.method, path, body };
+    st.requests.push(rec);
+    const bad = (why) => { st.problems.push(why); return err(401, 'unauthorized', why); };
+    const uri = `${req.method} ${h.host}${path}`;
+    const now = Math.floor(Date.now() / 1000);
+    const bearer = parseJwt(String(h.authorization || '').replace(/^Bearer /, ''));
+    if (!bearer || bearer.header.alg !== 'EdDSA' || bearer.header.typ !== 'JWT' || bearer.header.kid !== apiKeyId || !/^[0-9a-f]{32}$/.test(bearer.header.nonce ?? '')) return bad('bearer header');
+    const bp = bearer.payload;
+    if (bp.sub !== apiKeyId || bp.iss !== 'cdp' || JSON.stringify(bp.uris) !== JSON.stringify([uri]) || !(bp.nbf <= now + 5) || !(bp.exp > now) || bp.exp - bp.nbf > 120) return bad('bearer claims');
+    if (!crypto.verify(null, bearer.input, ed.publicKey, bearer.sig)) return bad('bearer signature');
+    if (req.method === 'POST') {
+      const w = parseJwt(h['x-wallet-auth']);
+      if (!w || w.header.alg !== 'ES256' || JSON.stringify(w.payload.uris) !== JSON.stringify([uri]) || !w.payload.jti || !(Math.abs(w.payload.iat - now) <= 60)) { st.problems.push('wallet auth claims'); return err(401, 'unauthorized', 'Wallet authentication error.'); }
+      const reqHash = crypto.createHash('sha256').update(JSON.stringify(sortKeys(body))).digest('hex');
+      if (w.payload.reqHash !== reqHash) { st.problems.push('wallet auth reqHash'); return err(401, 'unauthorized', 'Wallet authentication error.'); }
+      if (!crypto.verify('sha256', w.input, { key: ws.publicKey, dsaEncoding: 'ieee-p1363' }, w.sig)) { st.problems.push('wallet auth signature'); return err(401, 'unauthorized', 'Wallet authentication error.'); }
+      if (!/application\/json/.test(h['content-type'] || '')) return err(400, 'invalid_request', 'content type');
+    }
+    rec.authorized = true;
+    if (req.method === 'GET' && (path === ADDR_PATH || path.toLowerCase() === ADDR_PATH.toLowerCase() || path === `/platform/v2/evm/accounts/by-name/${name}`)) return { body: { address: wallet.address, name, policies: st.policyIds, createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z' } };
+    if (req.method === 'GET' && /^\/platform\/v2\/evm\/accounts\//.test(path)) return err(404, 'not_found', 'EVM account with the given address not found.');
+    const pol = /^\/platform\/v2\/policy-engine\/policies\/([0-9a-fA-F-]{36})$/.exec(path);
+    if (req.method === 'GET' && pol) return st.policies.has(pol[1]) ? { body: st.policies.get(pol[1]) } : err(404, 'not_found', 'Policy not found.');
+    if (req.method !== 'POST' || !path.startsWith(`${ADDR_PATH}/`)) return err(404, 'not_found', 'EVM account with the given address not found.');
+    // idempotency: a UUID v4; the same key and body answer the first answer, another body is a conflict
+    const key = h['x-idempotency-key'];
+    if (key != null && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)) return err(400, 'invalid_request', 'X-Idempotency-Key must be a valid UUID v4');
+    if (key) st.keys.push(key);
+    const bodyHash = crypto.createHash('sha256').update(`${path}\n${JSON.stringify(sortKeys(body))}`).digest('hex');
+    if (key && st.idem.has(key)) {
+      const prev = st.idem.get(key);
+      if (prev.bodyHash !== bodyHash) return err(422, 'idempotency_error', `Idempotency key '${key}' was already used with a different request payload. Please try again with a new idempotency key.`);
+      rec.replayed = true;
+      return prev.answer;
+    }
+    const answer = await (async () => {
+      if (st.mode === 'deny') return err(403, 'policy_violation', 'Request violates policy: transaction rejected by an account policy rule.');
+      if (st.mode === 'ratelimit') return err(429, 'rate_limit_exceeded', 'Rate limit exceeded. Please try again later.');
+      if (st.mode === 'down') return err(500, 'internal_server_error', 'An internal server error occurred. Please try again later.');
+      if (path === `${ADDR_PATH}/sign/transaction`) {
+        let tx;
+        try { tx = parseTransaction(body?.transaction); } catch { return err(400, 'malformed_transaction', 'Malformed unsigned transaction.'); }
+        if (tx.type !== 'eip1559') return err(400, 'malformed_transaction', 'Malformed unsigned transaction.');
+        if (st.mode === 'eip7702') {
+          const authorization = await wallet.signAuthorization({ contractAddress: '0x' + '77'.repeat(20), chainId: tx.chainId, nonce: tx.nonce + 1 });
+          const { accessList: _a, ...rest } = tx;
+          return { body: { signedTransaction: await wallet.signTransaction({ ...rest, type: 'eip7702', authorizationList: [authorization] }) } };
+        }
+        return { body: { signedTransaction: await wallet.signTransaction(tx) } };
+      }
+      if (path === `${ADDR_PATH}/send/transaction`) {
+        const NETWORKS = ['base', 'base-sepolia', 'ethereum', 'ethereum-sepolia', 'avalanche', 'polygon', 'optimism', 'arbitrum', 'arbitrum-sepolia', 'world', 'world-sepolia'];
+        if (!NETWORKS.includes(body?.network)) return err(400, 'invalid_request', 'network');
+        let tx;
+        try { tx = parseTransaction(body?.transaction); } catch { return err(400, 'malformed_transaction', 'Malformed unsigned transaction.'); }
+        if (tx.type !== 'eip1559' || !tx.to) return err(400, 'malformed_transaction', 'Malformed unsigned transaction.');
+        // CDP fills nonce, fees and gas and ignores chainId (the network decides): base-sepolia here
+        const signed = await wallet.signTransaction({ type: 'eip1559', chainId: 84532, nonce: tx.nonce || st.nonce++, gas: tx.gas || 36000n, maxFeePerGas: tx.maxFeePerGas || 2_100_000_000n, maxPriorityFeePerGas: tx.maxPriorityFeePerGas || 100_000_000n, to: tx.to, value: tx.value ?? 0n, data: tx.data ?? '0x' });
+        st.sends.push({ network: body.network, to: tx.to, value: String(tx.value ?? 0n), data: tx.data ?? '0x' });
+        return { body: { transactionHash: onSend ? await onSend(signed) : keccak256(signed) } };
+      }
+      if (path === `${ADDR_PATH}/sign/typed-data`) {
+        if (!body?.domain || !body?.types?.EIP712Domain || !body?.message || !body?.primaryType) return err(400, 'invalid_request', 'Invalid request. Please check the request body and parameters.');
+        return { body: { signature: await wallet.signTypedData(typedFromJson(body)) } };
+      }
+      return err(404, 'not_found', 'not found');
+    })();
+    // only a successful answer is kept for replay (the guide does not say whether CDP keeps error answers)
+    if (key && answer.status == null) st.idem.set(key, { bodyHash, answer });
+    return answer;
+  });
+  const apiUrl = `${m.url}/platform`;
+  return Object.assign(m, { st, wallet, apiKeyId, apiKeySecret, walletSecret, name, apiUrl, projectPolicy, accountPolicy,
+    env: { LEEWAY_CDP_API_KEY_ID: apiKeyId, LEEWAY_CDP_API_KEY_SECRET: apiKeySecret, LEEWAY_CDP_WALLET_SECRET: walletSecret, LEEWAY_CDP_ACCOUNT: wallet.address, LEEWAY_CDP_API_URL: apiUrl },
+    posts: () => st.requests.filter((r) => r.method === 'POST').length });
+}
+
 export const SAFE_TX_TYPES = { SafeTx: [{ name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }, { name: 'operation', type: 'uint8' }, { name: 'safeTxGas', type: 'uint256' }, { name: 'baseGas', type: 'uint256' }, { name: 'gasPrice', type: 'uint256' }, { name: 'gasToken', type: 'address' }, { name: 'refundReceiver', type: 'address' }, { name: 'nonce', type: 'uint256' }] };
 
 /**

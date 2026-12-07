@@ -1,6 +1,6 @@
 # Signer E2E: the live run the owner does (checklist)
 
-The pluggable signers ([SIGNERS.md](SIGNERS.md)) are a preview until they have been run against the live Privy, Turnkey and Safe services. The harness in `server/test/signers-e2e/` does that run on **testnets only**, with accounts and funds that only the owner can create, and writes the evidence the CHANGELOG cites when the signers leave preview. Design: [design/signers-e2e.md](design/signers-e2e.md).
+The pluggable signers ([SIGNERS.md](SIGNERS.md)) are a preview until they have been run against the live Privy, Turnkey, Safe and (for the unreleased `cdp` signer) Coinbase Developer Platform services. The harness in `server/test/signers-e2e/` does that run on **testnets only**, with accounts and funds that only the owner can create, and writes the evidence the CHANGELOG cites when the signers leave preview. Design: [design/signers-e2e.md](design/signers-e2e.md).
 
 Nothing here has been run yet. Everything below is prepared; each step needs the owner's own accounts.
 
@@ -38,6 +38,17 @@ It refuses mainnets (`LEEWAY_E2E_*_CHAIN` must be a testnet), needs an explicit 
 - [ ] Free plan: 1 request per second. The harness runs one spend at a time; do not run other Turnkey clients meanwhile.
 - [ ] `doctor` with `LEEWAY_SIGNER=turnkey …` shows `signer check: turnkey: API user … (stamp accepted, nothing signed)`.
 
+### 2b. Coinbase Developer Platform (Base Sepolia)
+
+The `cdp` signer (preview, unreleased) has only been tested against a mock CDP API built from CDP's documentation; its cassettes in `fixtures/cdp-*.json` say `"source": "synthetic from docs, not recorded live"`. This step replaces them with what CDP really answers.
+
+- [ ] CDP portal (portal.cdp.coinbase.com): create a project; under API keys create a **Secret API key** with the Ed25519 algorithm (note the **key id** and the **secret**, a base64 string of 64 bytes); create a **wallet secret** (shown once).
+- [ ] Create an EVM account (in the portal, or `POST /v2/evm/accounts` with a name such as `leeway-e2e`); note its **address**.
+- [ ] Create an **account policy** with `accept` rules for `signEvmTransaction` and `signEvmTypedData` limited to the Base Sepolia USDC contract `0x036CbD53842c5426634e7929541eC2318f3dCF7e`, and for `sendEvmTransaction` with `evmNetwork` `base-sepolia` (example in [SIGNERS.md](SIGNERS.md#mirror-the-limits-in-a-cdp-policy)); attach it to the account (`PUT /v2/evm/accounts/{address}` with `accountPolicy`). Without a policy CDP signs anything; the doctor check warns.
+- [ ] Fund the account: Base Sepolia ETH for gas (CDP's faucet or another) and a little Base Sepolia USDC (Circle's faucet).
+- [ ] Check first, without signing: `LEEWAY_SIGNER=cdp LEEWAY_CDP_API_KEY_ID=… LEEWAY_CDP_API_KEY_SECRET=… LEEWAY_CDP_WALLET_SECRET=… LEEWAY_CDP_ACCOUNT=0x… LEEWAY_EXECUTION_CHAINS=base-sepolia npx leeway-mcp doctor` (from the checkout: `node src/index.js doctor`) shows `✓ signer cdp` and `signer check` rows: the account and its address, the network, the project and account policies with their rules. It does not test the wallet secret (only a signing request does).
+- [ ] Note what the run shows for the open points in [design/signers-e2e.md](design/signers-e2e.md#14-coinbase-developer-platform-server-wallet-v2): the HTTP status of a policy refusal (manual check E3 below), that the bearer token as Leeway builds it is accepted (any request), and that the replayed `X-Idempotency-Key` returns the first transaction hash (`cdp-idempotent`).
+
 ### 3. Safe AllowanceModule (Ethereum Sepolia)
 
 Base Sepolia has no official AllowanceModule deployment; Sepolia has v0.1.0 at `0xCFbFaC74C26F8647cBDb8c5caf80BB5b32E43134`.
@@ -67,6 +78,7 @@ Set only the providers you prepared; the harness skips the others. Put the value
 | `LEEWAY_E2E_RPC_URL` | optional: your own RPC for that chain (default: the public RPC in `data.js`) |
 | `LEEWAY_E2E_PRIVY_APP_ID`, `LEEWAY_E2E_PRIVY_APP_SECRET`, `LEEWAY_E2E_PRIVY_WALLET_ID`, `LEEWAY_E2E_PRIVY_AUTHORIZATION_KEY` | step 1 |
 | `LEEWAY_E2E_TURNKEY_ORGANIZATION_ID`, `LEEWAY_E2E_TURNKEY_API_PUBLIC_KEY`, `LEEWAY_E2E_TURNKEY_API_PRIVATE_KEY`, `LEEWAY_E2E_TURNKEY_SIGN_WITH` | step 2 |
+| `LEEWAY_E2E_CDP_API_KEY_ID`, `LEEWAY_E2E_CDP_API_KEY_SECRET`, `LEEWAY_E2E_CDP_WALLET_SECRET`, `LEEWAY_E2E_CDP_ACCOUNT` (address or name) | step 2b |
 | `LEEWAY_E2E_SAFE_ALLOWANCE_ADDRESS`, `LEEWAY_E2E_SAFE_ALLOWANCE_CHAIN` (default `sepolia`), `LEEWAY_E2E_SAFE_ALLOWANCE_MODULE` (only off the pinned chains) | step 3 |
 | `LEEWAY_E2E_SAFE_PROPOSE_ADDRESS`, `LEEWAY_E2E_SAFE_PROPOSE_CHAIN` (default `base-sepolia`), `LEEWAY_E2E_SAFE_API_KEY`, `LEEWAY_E2E_SAFE_TX_SERVICE_URL` (only for your own service) | step 4 |
 
@@ -76,6 +88,7 @@ Set only the providers you prepared; the harness skips the others. Put the value
 cd server
 node test/signers-e2e/run.mjs --list                 # the scenarios and which run live
 node test/signers-e2e/run.mjs --record               # the live run; add --provider privy to do one provider at a time
+node test/signers-e2e/run.mjs --record --provider cdp   # CDP only: cdp-happy, cdp-send-happy, cdp-typed-data, cdp-idempotent
 node test/signers-e2e/run.mjs                        # replay: now prefers the live cassettes, fault scenarios included
 npm test                                             # the full suite replays them too
 ```
@@ -86,7 +99,8 @@ Expected: every `✓`, one `→ fixtures/live/<scenario>.json` and one `→ evid
 
 - [ ] Review `test/signers-e2e/fixtures/live/*.json` and `test/signers-e2e/evidence/*.json`: they contain your testnet addresses, wallet ids and organization id, no secrets (header values are never stored; registered secrets are redacted). Commit them if you agree to publish those identifiers; otherwise keep them out of the repository and cite them privately.
 - [ ] CHANGELOG: move the signers out of preview citing the evidence files; ROADMAP and SIGNERS.md status lines.
-- [ ] Rotate or delete the harness key, the Privy authorization key and the Safe API key if you do not keep using them.
+- [ ] Rotate or delete the harness key, the Privy authorization key, the CDP API key and wallet secret, and the Safe API key if you do not keep using them.
+- [ ] CDP: once `fixtures/live/cdp-*.json` exist, the replay prefers them; the synthetic `fixtures/cdp-*.json` stay for the mock-only scenarios (policy refusal, 429, 5xx, wrong network, EIP-7702). If CDP's real answers differ from the documented shapes (the policy refusal's status, an error body), fix `cdp.js` and the mock, re-record with `--record=mock --provider cdp`, and list the differences in the design notes.
 
 ## Zodiac Roles (`safe-roles`): manual testnet run
 
@@ -171,6 +185,21 @@ Add the agent key as a **proposer** of a Base Sepolia Safe, create an API key at
 ### D. Privy and Turnkey
 
 Create a test wallet in each dashboard with the policy examples of SIGNERS.md (Base Sepolia USDC only, 25 USDC per request). Run: a transfer within the policy (`sent`; the explorer shows the provider wallet as the sender), one the provider's policy denies (`failed`, `broadcast: not_sent`, reservation released), and an `x402_pay` against a test endpoint (the typed-data signature recovers to the wallet).
+
+### E. Coinbase Developer Platform (`cdp`, preview)
+
+With the account and policy of step 2b, on Base Sepolia, through `send_transaction` (and `x402_pay` against a test endpoint):
+
+| # | Call | Expected |
+|---|---|---|
+| 1 | USDC `transfer(recipient, 0.001 USDC)` | `sent`, `signer: cdp`; the explorer shows the CDP account as the sender |
+| 2 | the same with `LEEWAY_CDP_BROADCAST=cdp` | `sent`; Leeway did not broadcast (CDP did) |
+| 3 | a transfer to a contract the CDP policy does not list (for example a second ERC-20 you hold; approve it in Leeway if asked) | `failed`, `broadcast: not_sent`, the reason names `policy_violation`; note the HTTP status CDP used (the docs do not state it) |
+| 4 | a native send of 0.0001 ETH (the policy above allows only the USDC contract) | `failed`, `not_sent`, refused by the CDP policy |
+| 5 | `send_transaction` on `polygon-amoy` (add it to `LEEWAY_EXECUTION_CHAINS`) | `failed`, `not_sent`, "does not sign on polygon-amoy"; nothing reaches CDP |
+| 6 | the same call twice with the same `idempotency_key` | the second answer is `idempotency: replayed` with the same hash; one transaction on the explorer |
+| 7 | pause the account policy in the portal, run `doctor` | `signer check` warns that the policy is paused; resume it |
+| 8 | `x402_pay` against a test endpoint | the typed-data signature recovers to the CDP account |
 
 ### Reporting the manual run
 

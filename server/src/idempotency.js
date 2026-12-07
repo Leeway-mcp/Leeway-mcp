@@ -44,6 +44,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { runWithIdempotencyKey } from './idempotency-context.js';
 import { recordEvent } from './policy.js';
 import { hashParams, getApprovalRecord } from './approvals.js';
 
@@ -371,7 +372,7 @@ export async function withIdempotency({ key, scope, tool, params, approvalId = n
   };
   const unknownError = (orig, why) => Object.assign(new Error(`${String(orig?.message ?? orig)} (idempotency key "${key}": the outcome could not be recorded (${why}); outcome unknown, Leeway may have run it: check spending_report, list_approvals or the explorer before a new attempt)`), { outcomeUnknown: true, cause: orig });
   let result, error = null, thrown = null;
-  try { result = await fn(ctx); } catch (e) { thrown = e; error = String(e?.message ?? e).slice(0, 2000); }
+  try { result = await runWithIdempotencyKey({ key, scope: scope ?? '', tool: String(tool) }, () => fn(ctx)); } catch (e) { thrown = e; error = String(e?.message ?? e).slice(0, 2000); }
   if (commitFailed) {
     // the record stays `running`: refused (in flight, then unknown), never released, never re-run
     if (thrown) throw thrown;

@@ -1,6 +1,6 @@
 # Pluggable signers (preview)
 
-**Guard the wallet you already have.** `LEEWAY_SIGNER` chooses what signs once Leeway's checks have passed: the local agent key, a smart account, a Privy server wallet, a Turnkey wallet, a Safe that spends through its AllowanceModule, a Safe whose owners sign every transaction in their Safe app, or a Safe the agent drives through a Zodiac Roles modifier within one role (new in 1.0.1). Every one of them is a preview (status below).
+**Guard the wallet you already have.** `LEEWAY_SIGNER` chooses what signs once Leeway's checks have passed: the local agent key, a smart account, a Privy server wallet, a Turnkey wallet, an EVM account of a Coinbase Developer Platform (CDP) Server Wallet (unreleased, on `main`), a Safe that spends through its AllowanceModule, a Safe whose owners sign every transaction in their Safe app, or a Safe the agent drives through a Zodiac Roles modifier within one role (new in 1.0.1). Every one of them is a preview (status below).
 
 The signer is always the **last** step. Every request first goes through the same gate as before:
 
@@ -12,7 +12,7 @@ The signer is always the **last** step. Every request first goes through the sam
 
 Only then does the request reach the signer. Afterwards the spend is recorded in the hash-chained ledger, and spend radar sees it. A request that is denied, parked, would revert or could not be simulated never reaches the signer.
 
-> Status: preview, in the `leeway-mcp` package since 0.9.0 (and in 1.0.0); `safe-roles` since 1.0.1, tested against a mocked Roles modifier only. Off by default (`LEEWAY_SIGNER` unset means the local signer). Tested offline against mock servers that follow each provider's documented API, re-checked against the providers' documentation on 2026-12-06 ([design/signers-e2e.md](design/signers-e2e.md)), and covered by a record/replay E2E harness (`server/test/signers-e2e/`). It has not been run against the live Privy, Turnkey or Safe services yet: the owner's live run and its evidence are described in [E2E-SIGNERS.md](E2E-SIGNERS.md), and the signers leave preview once that run is recorded.
+> Status: preview, in the `leeway-mcp` package since 0.9.0 (and in 1.0.0); `safe-roles` since 1.0.1, tested against a mocked Roles modifier only; `cdp` unreleased, tested against a mock CDP API built from CDP's documentation only (its cassettes are synthetic, not recorded live). Off by default (`LEEWAY_SIGNER` unset means the local signer). Tested offline against mock servers that follow each provider's documented API, re-checked against the providers' documentation on 2026-12-06 ([design/signers-e2e.md](design/signers-e2e.md)), and covered by a record/replay E2E harness (`server/test/signers-e2e/`). It has not been run against the live Privy, Turnkey or Safe services yet: the owner's live run and its evidence are described in [E2E-SIGNERS.md](E2E-SIGNERS.md), and the signers leave preview once that run is recorded.
 
 ## One signer per server
 
@@ -33,6 +33,7 @@ Only then does the request reach the signer. Afterwards the spend is recorded in
 | `smart` (same as `LEEWAY_ACCOUNT=smart`) | the agent key, as owner of a Coinbase Smart Wallet (ERC-4337) | the smart account | one atomic user operation | yes | yes (the owner key pays) |
 | `privy` | a Privy server wallet, over Privy's REST API | the Privy wallet | one transaction per call | yes | yes |
 | `turnkey` | a Turnkey wallet account, over Turnkey's API | the Turnkey account | one transaction per call | yes | yes |
+| `cdp` (preview) | an EVM account of a CDP Server Wallet (v2 API), over CDP's REST API | the CDP account | one transaction per call, on CDP's networks only | yes | yes |
 | `safe-allowance` | the delegate key (`LEEWAY_SAFE_KEY_SIGNER`: local, privy or turnkey) calls the Safe AllowanceModule | the Safe | transfers only, within the allowance the Safe owners set | no | no |
 | `safe-propose` | nothing is executed: the proposer key signs a proposal for the Safe Transaction Service, and the Safe owners sign the transaction | the Safe | a proposal per call | no (propose the swap call with `send_transaction`) | no |
 | `safe-roles` (preview) | the member key (`LEEWAY_SAFE_KEY_SIGNER`) calls `execTransactionWithRole` on the Zodiac Roles modifier of the Safe; the Safe runs the call within the role the owners scoped | the Safe | one modifier call per request (any call the role allows) | no | no |
@@ -151,6 +152,83 @@ Turnkey evaluates its policies for every activity. Examples in Turnkey's policy 
 `eth.tx.value` limits native value. Limits on token amounts use `eth.tx.contract_call_args`, which needs the contract's ABI uploaded to Turnkey. Turnkey warns that `eth.eip_712.domain.name` is set by whoever builds the payload, so pin the chain id and the verifying contract instead.
 
 A policy with `consensus` makes an activity wait for approvers (`ACTIVITY_STATUS_CONSENSUS_NEEDED`), and an activity can also wait for another authenticator (`ACTIVITY_STATUS_AUTHENTICATORS_NEEDED`). Leeway then stops waiting and reports the outcome as **unknown**: it broadcasts nothing, but once a human completes the activity in Turnkey the signed transaction exists there, and anyone with API access to the organization could read and broadcast it. The spend therefore stays counted against the limits. An activity an approver rejects (`ACTIVITY_STATUS_REJECTED`) or that fails (`ACTIVITY_STATUS_FAILED`) signed nothing: the reservation is released. Turnkey's policy language reads `eth.tx.*` and `eth.eip_712.*`; `eth.eip_712.message` is legacy in Turnkey's docs and `typed_message` the current field, which is why the examples above pin the domain and `primary_type` only.
+
+## Coinbase Developer Platform Server Wallet (`cdp`, preview)
+
+> Status: preview, unreleased (on `main`, not in a published package yet), off by default. Built from CDP's API reference and OpenAPI spec as read on 2026-12-06 and tested against a mock CDP API that follows them. **Not live-tested**: its record/replay cassettes are synthetic from the docs, not recorded against CDP, until the owner's live run ([E2E-SIGNERS.md](E2E-SIGNERS.md#2b-coinbase-developer-platform-base-sepolia)). Leeway uses CDP's public API like any other client; this is not a Coinbase product or an endorsement.
+
+CDP holds the account key in its Trusted Execution Environment. Leeway sends REST requests to `https://api.cdp.coinbase.com/platform`:
+
+| | Request |
+|---|---|
+| Account | `GET /v2/evm/accounts/{address}` (or `/v2/evm/accounts/by-name/{name}` when `LEEWAY_CDP_ACCOUNT` is a name), read once: the address and the ids of the CDP policies that apply (`policies`: the project policy and the account policy) |
+| Sign (default) | `POST /v2/evm/accounts/{address}/sign/transaction` with `{"transaction": "0x<RLP of an EIP-1559 transaction>"}`: Leeway fills chain id, nonce, gas and fees from the chain, CDP returns `signedTransaction`. CDP does not validate the transaction; Leeway checks the signed transaction field by field (type, chain, nonce, recipient, value, calldata, gas, fees, no access list, EIP-7702 authorization list or blob field) and its signer, and broadcasts it itself. A different transaction is refused and nothing is broadcast. |
+| Send (`LEEWAY_CDP_BROADCAST=cdp`) | `POST /v2/evm/accounts/{address}/send/transaction` with `{"network": "<CDP network>", "transaction": "0x<RLP>"}`: Leeway sends the minimal EIP-1559 transaction (recipient, value, calldata), CDP fills nonce, fees and gas, broadcasts, and returns `transactionHash`. CDP ignores the transaction's chain id; `network` decides. Leeway cannot check the signed bytes in this mode. |
+| Typed data (x402) | `POST /v2/evm/accounts/{address}/sign/typed-data` with `{domain, types, primaryType, message}`. The returned signature must recover to the account. |
+
+Headers, as CDP's authentication guide and the CDP SDK (`@coinbase/cdp-sdk` 1.64.0, which Leeway does not use) build them:
+
+- `Authorization: Bearer <JWT>` on every request, signed with the **API key secret** (EdDSA for an Ed25519 key, ES256 for an EC key): header `kid` = key id, `nonce`; claims `sub` = key id, `iss: "cdp"`, `uris: ["POST api.cdp.coinbase.com/platform/v2/…"]`, `nbf`, `exp` two minutes later.
+- `X-Wallet-Auth: <JWT>` on the three signing requests, signed with the **wallet secret** (ES256): `uris`, `reqHash` (hex SHA-256 of the JSON body with its keys sorted), `iat`, `nbf`, `jti`; valid one minute.
+- `X-Idempotency-Key`: a UUID v4 (CDP refuses any other format). When the call carries a Leeway `idempotency_key` ([ADAPTERS.md](ADAPTERS.md#idempotency-keys-leeway-side)), the CDP key is **derived from it** (and from the scope, the tool and the request's position in the call), so the same call under the same key always sends the same CDP key: CDP keeps keys for 24 hours and answers a repeated key with its first answer, so even a call Leeway runs again after losing its own record cannot sign or send twice. A call without a Leeway key gets a fresh UUID per request.
+
+Outcomes:
+
+| CDP answer | Default (Leeway broadcasts) | `LEEWAY_CDP_BROADCAST=cdp` |
+|---|---|---|
+| a refusal by a CDP policy (`errorType: policy_violation`) | not sent, reservation released, the code named | same |
+| 400, 401, 402, 403, 404 | not sent, released | same |
+| 429 `rate_limit_exceeded` (no `Retry-After` documented) | `rate_limited`, not sent, released | same |
+| 408, 409 (the same idempotency key still processing), 422 (the key used for another body) | not sent, released | **unknown outcome**: CDP may have sent a transaction under this key, the spend stays counted |
+| 5xx or no answer | not sent: CDP does not broadcast on `sign/transaction` and returns the signature only in its answer, and Leeway broadcasts itself | **unknown outcome**, counted (CDP's error guide: "treat the operation's status as unknown") |
+| a signed transaction that differs from the request, or an EIP-7702 (type 4) transaction | refused before broadcast, released | not applicable (nothing comes back to compare) |
+
+**Networks.** CDP's v2 EVM networks that Leeway maps: `ethereum`, `base`, `arbitrum`, `optimism`, `polygon`, `avalanche`, `base-sepolia` and `sepolia` (CDP: `ethereum-sepolia`). A spend on another Leeway chain (`bsc`, `robinhood`, `polygon-amoy`) is **refused locally**, before any request to CDP, in both modes. CDP signs EIP-1559 transactions only; a chain without a base fee is refused locally too.
+
+Setup:
+
+1. In the CDP portal (portal.cdp.coinbase.com), create a project, a **Secret API key** (Ed25519, the portal's recommendation; an EC key works too) and a **wallet secret** (shown once).
+2. Create an EVM account (`POST /v2/evm/accounts`, the portal or the CDP SDK), optionally with a name; fund it.
+3. Create an account policy and attach it to the account (below), so CDP enforces a fence even if the credentials leak.
+4. Set:
+
+```bash
+LEEWAY_SIGNER=cdp
+LEEWAY_CDP_API_KEY_ID=<API key id>
+LEEWAY_CDP_API_KEY_SECRET=<API key secret>      # base64 Ed25519 (64 bytes) or an EC PEM (\n allowed in one line)
+LEEWAY_CDP_WALLET_SECRET=<wallet secret>        # base64 DER PKCS#8, shown once by the portal
+LEEWAY_CDP_ACCOUNT=0x<account address>          # or the account name
+# LEEWAY_CDP_BROADCAST=cdp                      # CDP broadcasts (default: leeway checks and broadcasts)
+```
+
+Leeway checks at start that both secrets parse (and that an Ed25519 secret's public half belongs to its seed), without echoing them.
+
+### Mirror the limits in a CDP policy
+
+CDP evaluates the **project** policy and the **account** policy on every signing request. Within a policy a matching `reject` rule wins over a matching `accept`; across the two, a matching project rule takes precedence; when neither policy has a matching rule, the request is rejected if either policy has rules for that operation, and **accepted if neither does** (CDP's policies overview, read 2026-12-06). So add rules for the operation Leeway uses: `signEvmTransaction` in the default mode, `sendEvmTransaction` with `LEEWAY_CDP_BROADCAST=cdp`, and `signEvmTypedData` for x402. For example, only the Base Sepolia USDC contract, at most 25 USDC per `transfer`:
+
+```json
+{
+  "scope": "account",
+  "description": "leeway agent",
+  "rules": [
+    { "action": "accept", "operation": "signEvmTransaction",
+      "criteria": [
+        { "type": "evmAddress", "addresses": ["0x036CbD53842c5426634e7929541eC2318f3dCF7e"], "operator": "in" },
+        { "type": "evmData", "abi": "erc20", "conditions": [{ "function": "transfer", "params": [{ "name": "value", "operator": "<=", "value": "25000000" }] }] }
+      ] },
+    { "action": "accept", "operation": "sendEvmTransaction",
+      "criteria": [
+        { "type": "evmNetwork", "networks": ["base-sepolia"], "operator": "in" },
+        { "type": "evmAddress", "addresses": ["0x036CbD53842c5426634e7929541eC2318f3dCF7e"], "operator": "in" }
+      ] }
+  ]
+}
+```
+
+Create it with `POST /v2/policy-engine/policies` (an API key with the policy management scope) and attach it with `PUT /v2/evm/accounts/{address}` and `{"accountPolicy": "<policy id>"}`. `signEvmTransaction` has no network criterion in CDP's spec (only `sendEvmTransaction` has `evmNetwork`), which is one reason Leeway refuses unmapped chains locally. Policies can be paused; a paused policy is skipped as if it were not attached, and `doctor` warns. Like a Privy policy, a CDP policy cannot express Leeway's daily budget, velocity limits or reputation checks; it is a second fence on the per-request shape.
+
+Not clear in CDP's documentation on 2026-12-06, and handled conservatively until the live run shows it: the HTTP status of a policy rejection (`policy_violation` is in the error enum, no endpoint lists its status: Leeway reads the `errorType`, whatever the status); 429 is documented on the error and rate-limit pages but not in the endpoints' own response lists; the authentication page's manual samples use a `uri` string and `aud: ["cdp_service"]` where the SDK sends `uris` and no `aud` (Leeway follows the SDK).
 
 ## Safe: spending through the AllowanceModule (`safe-allowance`)
 
@@ -281,14 +359,14 @@ Leeway pins no Roles deployment: the owner names the modifier instance, and the 
 What Leeway guarantees, whichever signer:
 
 - **Order.** Simulation, strict contract calls, the policy, approval and the reservation run before any request reaches the signer.
-- **What is signed is what was checked.** With Privy (default mode) and Turnkey, the signed transaction without its signature must serialize to the same bytes as the unsigned transaction Leeway prepared (same type, no access list, EIP-7702 authorization list or blob field Leeway did not ask for), and its signer is recovered, before it is broadcast. Typed-data signatures must recover to the wallet. The Safe signers send only the module call or proposal they built.
-- **Errors keep the limits honest.** A request the provider refused, a failed signature, a signed transaction that does not match, and a raw transaction the node rejected all leave nothing on the network: the reservation is released. No answer at all, a provider error while Privy broadcasts, a Turnkey submit with no answer or a 5xx, and a Turnkey activity still waiting for consensus are an unknown outcome: the spend stays counted, x402 payment authorizations included (one may exist in the signer and could be settled until it expires).
+- **What is signed is what was checked.** With Privy and CDP (default modes) and Turnkey, the signed transaction without its signature must serialize to the same bytes as the unsigned transaction Leeway prepared (same type, no access list, EIP-7702 authorization list or blob field Leeway did not ask for), and its signer is recovered, before it is broadcast. Typed-data signatures must recover to the wallet. The Safe signers send only the module call or proposal they built.
+- **Errors keep the limits honest.** A request the provider refused, a failed signature, a signed transaction that does not match, and a raw transaction the node rejected all leave nothing on the network: the reservation is released. No answer at all, a provider error while Privy or CDP broadcasts (for CDP also 408 and an idempotency conflict, 409 or 422), a Turnkey submit with no answer or a 5xx, and a Turnkey activity still waiting for consensus are an unknown outcome: the spend stays counted, x402 payment authorizations included (one may exist in the signer and could be settled until it expires).
 - **Credentials.** Environment only, never `config.env`. They are never logged or returned. Every provider error is scrubbed of them, including one that echoes the request's `Authorization` header back. `wallet_info` and `doctor` show identifiers only (wallet id, organization id, Safe address, a truncated public key).
 - **Provider URLs.** Must be https (plain http only on loopback, for local tests), with no credentials or query in the URL. Redirects are not followed.
 
 ### Honest limits
 
-**Leeway is the gate only if the agent cannot call the provider directly.** The Privy app secret and authorization key, the Turnkey API key, and the local delegate or proposer key all sit in Leeway's environment. If the agent can read them (same OS user, same container, environment visible to its tools), it can sign through the provider itself and Leeway never sees it. Pair the remote signers with:
+**Leeway is the gate only if the agent cannot call the provider directly.** The Privy app secret and authorization key, the Turnkey API key, the CDP API key secret and wallet secret, and the local delegate or proposer key all sit in Leeway's environment. If the agent can read them (same OS user, same container, environment visible to its tools), it can sign through the provider itself and Leeway never sees it. Pair the remote signers with:
 
 - **isolation:** run Leeway as a separate OS user, in its own container or on another machine (HTTP mode), and give the agent no shell there (THREAT_MODEL L2)
 - **provider-side controls**, which hold even when the credentials leak:
@@ -297,12 +375,15 @@ What Leeway guarantees, whichever signer:
 |---|---|
 | `privy` | the Privy policy on the wallet (chains, contracts, amounts per request); a key quorum that needs a signer Leeway does not hold |
 | `turnkey` | Turnkey policies on the API user (chains, contracts, typed-data domains), and consensus for anything you want a human to approve |
+| `cdp` | the CDP project and account policies (recipients, value, calldata, the network for `sendEvmTransaction`), unless paused |
 | `safe-allowance` | the AllowanceModule allowance: an on-chain cap per token and reset period, enforced by the module, plus the delegate key's own balance |
 | `safe-propose` | the Safe owners' signatures: a proposer cannot sign or execute. The agent could still propose directly and set any `origin`, so owners must not treat a "Leeway" origin as proof that Leeway checked it. Leeway's ledger lists what it proposed. |
 
 Other limits:
 
 - **`LEEWAY_PRIVY_BROADCAST=privy`:** Privy fills nonce and gas and broadcasts, so Leeway cannot compare the signed bytes before they go out. The default mode can.
+- **`LEEWAY_CDP_BROADCAST=cdp`:** the same for CDP's `send/transaction`. Its unknown outcomes (5xx, no answer, 408, 409, 422) stay counted even when CDP did not send.
+- **`cdp` is unreleased and not live-tested.** Its cassettes are synthetic from CDP's documentation; the points CDP's documentation leaves open are listed in its section above.
 - **Remote signers send one transaction per call.** An ERC-20 swap that needs an exact approve is two transactions. If the swap fails after the approve was mined, that allowance covers only the amount (as in local EOA mode). Use `smart` for atomic batches.
 - **Safe signers live on one chain** (`LEEWAY_SAFE_CHAIN`). They support no swaps and no x402 payments (a Safe cannot sign an EIP-3009 or Permit2 authorization without its owners).
 - **`safe-propose` simulates the call as the Safe would make it** (from the Safe, before owner signatures). It does not run a Safe guard, and it cannot know what else the owners execute first. The owners see the real transaction in their app.
@@ -317,6 +398,7 @@ Other limits:
 |---|---|---|
 | `privy` | the wallet (`GET /v1/wallets/{id}`) | refused credentials, an unknown wallet; an owned wallet without `LEEWAY_PRIVY_AUTHORIZATION_KEY` (every request would be refused); a wallet without an owner (the app secret alone signs); a key quorum above one signature; no Privy policy attached; additional signers |
 | `turnkey` | `whoami` (stamped, read-only) | a refused stamp or organization; otherwise the API user and the organization |
+| `cdp` | the account (`GET /v2/evm/accounts/{address}` or `by-name/{name}`) and each policy that applies (`GET /v2/policy-engine/policies/{id}`); the wallet secret is only checked by CDP on a signing request, so it is not tested | refused API key (401/403), an unknown account (404), an address that differs from `LEEWAY_CDP_ACCOUNT`; an execution chain CDP does not serve (refused locally); no CDP policy (warn); a paused policy (warn); no active rule for the operation Leeway uses, which CDP then accepts unrestricted (warn); the policies' scope, rule count and operations |
 | `safe-allowance` | the chain: the module enabled on the Safe, the delegate's native allowance, the delegate's gas; plus the delegate key's own check when it is Privy or Turnkey | module not enabled, no allowance, no gas |
 | `safe-propose` | the chain (Safe version, nonce) and the Transaction Service (`GET /v1/safes/{safe}/`, `GET /v2/delegates/`); plus the proposer key's own check | a Safe below 1.3.0, a refused or expired API key, a service that lags behind the chain, a proposer that is an owner, a proposer the service does not list (every proposal would be refused) |
 
@@ -324,7 +406,7 @@ Other limits:
 
 | Variable | Signer | Meaning |
 |---|---|---|
-| `LEEWAY_SIGNER` | all | `local` (default), `smart`, `privy`, `turnkey`, `safe-allowance`, `safe-propose`, `safe-roles` (preview) |
+| `LEEWAY_SIGNER` | all | `local` (default), `smart`, `privy`, `turnkey`, `cdp` (preview), `safe-allowance`, `safe-propose`, `safe-roles` (preview) |
 | `LEEWAY_PRIVY_APP_ID`, `LEEWAY_PRIVY_APP_SECRET`, `LEEWAY_PRIVY_WALLET_ID` | privy | app id, app secret (credential), wallet id |
 | `LEEWAY_PRIVY_AUTHORIZATION_KEY` | privy | `wallet-auth:<base64 PKCS#8 P-256>` (credential), when the wallet has an owner |
 | `LEEWAY_PRIVY_BROADCAST` | privy | `leeway` (default: Privy signs, Leeway checks and broadcasts) or `privy` |
@@ -332,6 +414,11 @@ Other limits:
 | `LEEWAY_TURNKEY_ORGANIZATION_ID`, `LEEWAY_TURNKEY_SIGN_WITH` | turnkey | organization id, wallet account address |
 | `LEEWAY_TURNKEY_API_PUBLIC_KEY`, `LEEWAY_TURNKEY_API_PRIVATE_KEY` | turnkey | API key pair (the private key is a credential) |
 | `LEEWAY_TURNKEY_API_URL` | turnkey | default `https://api.turnkey.com` |
+| `LEEWAY_CDP_API_KEY_ID`, `LEEWAY_CDP_API_KEY_SECRET` | cdp | Secret API key id and secret (credential): base64 Ed25519 (64 bytes) or an EC P-256 PEM |
+| `LEEWAY_CDP_WALLET_SECRET` | cdp | wallet secret (credential): base64 DER PKCS#8 P-256 |
+| `LEEWAY_CDP_ACCOUNT` | cdp | the EVM account: its 0x address or its name |
+| `LEEWAY_CDP_BROADCAST` | cdp | `leeway` (default: CDP signs, Leeway checks and broadcasts) or `cdp` |
+| `LEEWAY_CDP_API_URL` | cdp | default `https://api.cdp.coinbase.com/platform` |
 | `LEEWAY_SAFE_ADDRESS`, `LEEWAY_SAFE_CHAIN` | safe-* | the Safe and its chain |
 | `LEEWAY_SAFE_KEY_SIGNER` | safe-* | `local` (default), `privy` or `turnkey`: the delegate / proposer key |
 | `LEEWAY_SAFE_ALLOWANCE_MODULE` | safe-allowance | module address, where no official deployment is pinned |
@@ -348,6 +435,8 @@ Read on 2026-12-04:
 - Turnkey API reference: `sign_transaction`, `sign_raw_payload`, `get_activity` (docs.turnkey.com/api-reference/…), stamps (docs.turnkey.com/developer-reference/api-overview/stamps), policy language and Ethereum examples (docs.turnkey.com/features/policies/language, docs.turnkey.com/concepts/policies/examples/ethereum). `@turnkey/api-key-stamper` source (`X-Stamp`, SHA-256, hex DER), `@turnkey/viem` source (EIP-712 payload, unsigned transaction without 0x). SDKs: `@turnkey/sdk-server` 8.11.0, `@turnkey/http` 6.9.0, `@turnkey/api-key-stamper` 0.6.20, `@turnkey/viem` 0.14.52.
 - Safe: `AllowanceModule.sol` at tags `v0.1.0` and `allowance/v0.1.1` of safe-global/safe-modules (`executeAllowanceTransfer`, empty signature means `msg.sender`, `getTokenAllowance`); deployments from safe-global/safe-modules-deployments (`allowance-module/v0.1.0`, `v0.1.1`); `@safe-global/api-kit` 5.0.4 (hosted service URL and short names, Bearer API key, `proposeTransaction`, `getTransaction`, `getPendingTransactions`); `@safe-global/protocol-kit` 8.0.13 (SafeTx EIP-712 types and domain); help.safe.global (proposers); docs.safe.global/core-api/how-to-use-api-keys.
 - Zodiac Roles (read on 2026-12-06): Roles v2 in `zodiaceco/zodiac-modifier-roles-v2` (`Roles.sol`: `execTransactionWithRole`, `assignRoles`, `setDefaultRole`, `defaultRoles`; `Core.sol`: `roles` internal, `allowances` public; `PermissionChecker.sol`: `NoMembership`, `ConditionViolation(Status, bytes32)`; README deployments and the deprecated 2.1.0 mastercopy), Roles v3 (unreleased) in `gnosisguild/zodiac-modifier-roles` (`isMember`, `execTransactionWithSignature`), `zodiac-roles-sdk` 4.2.0. Details and versions: [design/signers-zodiac.md](design/signers-zodiac.md).
+
+Coinbase Developer Platform (read on 2026-12-06, nothing live called): the CDP OpenAPI spec (`openapi.yaml` in github.com/coinbase/cdp-sdk, `info.version` 2.0.0: `getEvmAccount`, `getEvmAccountByName`, `signEvmTransaction`, `sendEvmTransaction`, `signEvmTypedData`, `getPolicyById`, the `Error` and `ErrorType` schemas, the policy criteria); docs.cdp.coinbase.com: `api-reference/v2/rest-api/evm-accounts/sign-transaction` and `…/send-transaction`, `api-reference/v2/authentication`, `api-reference/v2/idempotency`, `api-reference/v2/errors`, `api-reference/v2/rate-limits`, `server-wallets/v2/using-the-wallet-api/policies/overview`, `wallets/security-and-policies/policy-engine/simulate-policies`; `@coinbase/cdp-sdk` 1.64.0 source (`auth/utils/jwt.js`, `auth/utils/http.js`, `actions/evm/sendTransaction.js`). Details and the open points: [design/signers-e2e.md](design/signers-e2e.md#14-coinbase-developer-platform-server-wallet-v2).
 
 Re-checked on 2026-12-06, endpoint by endpoint, against the same documentation sites (the Privy reference pages moved to `…/ethereum/eth-sign-transaction`, `eth-send-transaction`, `eth-signtypeddata-v4`; Turnkey's rate limits are at docs.turnkey.com/reference/rate-limits; Safe's Queue Service pages at docs.safe.global/core-api/safe-queue-service-*). Findings, drift and the code changes are in [design/signers-e2e.md](design/signers-e2e.md).
 

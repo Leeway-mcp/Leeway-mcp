@@ -13,6 +13,7 @@ const STABLE = [
   'method', 'caip2', 'chain_type', 'params.transaction.to', 'params.transaction.data', 'params.transaction.value', 'params.transaction.chain_id', 'params.transaction.type', 'params.typed_data.primary_type',
   'type', 'parameters.type', 'parameters.encoding', 'parameters.hashFunction',
   'to', 'value', 'data', 'operation', 'safeTxGas', 'baseGas', 'gasPrice', 'gasToken', 'refundReceiver',
+  'network', 'primaryType', // CDP send/transaction and sign/typed-data
 ];
 
 const get = (o, p) => p.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);

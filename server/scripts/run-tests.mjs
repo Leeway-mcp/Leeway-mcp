@@ -83,6 +83,7 @@ export const STEPS = [
   "node test/signers-roles.js",
   "node test/signers-09.js",
   "node test/signers-10.js",
+  "node test/signers-cdp.js",
   "node test/signers-e2e/run.mjs",
   "node test/mcp-apps.js",
   "node test/x402-index.js",

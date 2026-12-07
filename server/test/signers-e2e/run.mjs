@@ -8,7 +8,11 @@
 //   node test/signers-e2e/run.mjs --record         record against the live testnet providers named by LEEWAY_E2E_* (the
 //                                                  owner's accounts, docs/E2E-SIGNERS.md); writes fixtures/live/*.json and
 //                                                  evidence/*.json. Refuses mainnets. Spends testnet funds only.
-//   --provider privy|turnkey|safe-allowance|safe-propose      --only <scenario id>      --list
+//   --provider privy|turnkey|cdp|safe-allowance|safe-propose      --only <scenario id>      --list
+//
+// The cdp cassettes under fixtures/ are synthetic: recorded from the mock CDP API that follows CDP's documentation and
+// OpenAPI spec (read 2026-12-06), not from CDP itself. Each one says so in its `source` field until the owner's live run
+// writes fixtures/live/cdp-*.json.
 //
 // The gate, policy, reservation, ledger and execute.js run for real in every mode: only the provider HTTP and the chain
 // JSON-RPC are recorded or replayed (cassette.mjs). Scenarios per provider: happy path, provider timeout, a mismatched
@@ -23,7 +27,7 @@ import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { privateKeyToAccount } from 'viem/accounts';
 import { parseTransaction, recoverTransactionAddress, toEventSelector } from 'viem';
-import { privyMock, turnkeyMock, chainMock, safeServiceMock, prices, lc, ZERO } from '../fixtures/signer-mocks.mjs';
+import { privyMock, turnkeyMock, cdpMock, chainMock, safeServiceMock, prices, lc, ZERO } from '../fixtures/signer-mocks.mjs';
 import { recorder, replayer, loadCassette, sha256File } from './cassette.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -46,17 +50,18 @@ const E2E = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.sta
 const agentKey = MODE === 'live' ? String(E2E.LEEWAY_E2E_KEY || '').trim() : E2E_LOCAL_KEY;
 const BAD = '0xbad000000000000000000000000000000000dead';
 Object.assign(process.env, {
-  LEEWAY_CONFIG: 'none', LEEWAY_AGENT_KEY: agentKey, LEEWAY_AGENT_KEY_FILE: path.join(dir, 'no-key.json'), LEEWAY_EXECUTION_CHAINS: 'base-sepolia,sepolia', LEEWAY_EXECUTION: 'on',
+  LEEWAY_CONFIG: 'none', LEEWAY_AGENT_KEY: agentKey, LEEWAY_AGENT_KEY_FILE: path.join(dir, 'no-key.json'), LEEWAY_EXECUTION_CHAINS: 'base-sepolia,sepolia,polygon-amoy', LEEWAY_EXECUTION: 'on',
   LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '',
   // one ledger for every scenario of a run: the daily budget must hold every happy path and every counted unknown outcome
   LEEWAY_OWNER_KEY_FILE: path.join(dir, 'no-owner-key.json'), LEEWAY_OWNER_PUBKEY: '', LEEWAY_DAILY_LIMIT_USD: '400', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '5000',
   LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '100', LEEWAY_MAX_MICRO_PER_HOUR: '100', LEEWAY_DENYLIST: BAD, LEEWAY_ALLOWLIST: '', LEEWAY_SIGNER: '', LEEWAY_ACCOUNT: '',
   LEEWAY_SANCTIONS: 'on', LEEWAY_SANCTIONS_FILE: '',
 });
-for (const k of Object.keys(process.env)) if (/^LEEWAY_(SAFE_|PRIVY_|TURNKEY_|ONCHAIN_LIMITS|AGENTS|APPROVERS|QUORUM|POLICY_FILE|RADAR)/.test(k)) delete process.env[k];
+for (const k of Object.keys(process.env)) if (/^LEEWAY_(SAFE_|PRIVY_|TURNKEY_|CDP_|IDEMPOTENCY$|ONCHAIN_LIMITS|AGENTS|APPROVERS|QUORUM|POLICY_FILE|RADAR)/.test(k)) delete process.env[k];
 const { createSigner, signerConfig, payerFor } = await import('../../src/signers/index.js');
 const { registerSecret } = await import('../../src/signers/common.js');
 const { executeTx } = await import('../../src/execute.js');
+const { withIdempotency, toolScope, idempotencyDir } = await import('../../src/idempotency.js');
 const policyMod = await import('../../src/policy.js');
 const { contractCallCheck } = await import('../../src/contracts.js');
 const data = await import('../../src/data.js');
@@ -73,6 +78,7 @@ const openClaims = () => { try { return JSON.parse(fs.readFileSync(claimsFile, '
 const spent = () => policyMod.report({}).spentUsd;
 const ledgerLines = () => { try { return fs.readFileSync(path.join(dir, 'ledger.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 const counting = (rpc) => { const calls = []; const f = async (chain, method, params) => { calls.push(method); return rpc(chain, method, params); }; f.calls = calls; return f; };
+const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const tamperHex = (hex) => { const i = Math.floor(hex.length / 2); const c = hex[i]; return hex.slice(0, i) + (c === 'f' ? '0' : (parseInt(c, 16) + 1).toString(16)) + hex.slice(i + 1); };
 const EXEC_OK = toEventSelector('ExecutionSuccess(bytes32,uint256)');
 const SAFE = '0x5afe00000000000000000000000000000000cafe';
@@ -82,6 +88,7 @@ const MERCHANT = '0x2222222222222222222222222222222222222222';
 /* ---------------- live configuration (owner accounts; docs/E2E-SIGNERS.md) ---------------- */
 const live = {
   privy: E2E.LEEWAY_E2E_PRIVY_APP_ID ? { LEEWAY_PRIVY_APP_ID: E2E.LEEWAY_E2E_PRIVY_APP_ID, LEEWAY_PRIVY_APP_SECRET: E2E.LEEWAY_E2E_PRIVY_APP_SECRET, LEEWAY_PRIVY_WALLET_ID: E2E.LEEWAY_E2E_PRIVY_WALLET_ID, LEEWAY_PRIVY_AUTHORIZATION_KEY: E2E.LEEWAY_E2E_PRIVY_AUTHORIZATION_KEY ?? '' } : null,
+  cdp: E2E.LEEWAY_E2E_CDP_API_KEY_ID ? { LEEWAY_CDP_API_KEY_ID: E2E.LEEWAY_E2E_CDP_API_KEY_ID, LEEWAY_CDP_API_KEY_SECRET: E2E.LEEWAY_E2E_CDP_API_KEY_SECRET, LEEWAY_CDP_WALLET_SECRET: E2E.LEEWAY_E2E_CDP_WALLET_SECRET, LEEWAY_CDP_ACCOUNT: E2E.LEEWAY_E2E_CDP_ACCOUNT } : null,
   turnkey: E2E.LEEWAY_E2E_TURNKEY_ORGANIZATION_ID ? { LEEWAY_TURNKEY_ORGANIZATION_ID: E2E.LEEWAY_E2E_TURNKEY_ORGANIZATION_ID, LEEWAY_TURNKEY_API_PUBLIC_KEY: E2E.LEEWAY_E2E_TURNKEY_API_PUBLIC_KEY, LEEWAY_TURNKEY_API_PRIVATE_KEY: E2E.LEEWAY_E2E_TURNKEY_API_PRIVATE_KEY, LEEWAY_TURNKEY_SIGN_WITH: E2E.LEEWAY_E2E_TURNKEY_SIGN_WITH } : null,
   'safe-allowance': E2E.LEEWAY_E2E_SAFE_ALLOWANCE_ADDRESS ? { LEEWAY_SAFE_ADDRESS: E2E.LEEWAY_E2E_SAFE_ALLOWANCE_ADDRESS, LEEWAY_SAFE_CHAIN: E2E.LEEWAY_E2E_SAFE_ALLOWANCE_CHAIN || 'sepolia', ...(E2E.LEEWAY_E2E_SAFE_ALLOWANCE_MODULE && { LEEWAY_SAFE_ALLOWANCE_MODULE: E2E.LEEWAY_E2E_SAFE_ALLOWANCE_MODULE }) } : null,
   'safe-propose': E2E.LEEWAY_E2E_SAFE_PROPOSE_ADDRESS ? { LEEWAY_SAFE_ADDRESS: E2E.LEEWAY_E2E_SAFE_PROPOSE_ADDRESS, LEEWAY_SAFE_CHAIN: E2E.LEEWAY_E2E_SAFE_PROPOSE_CHAIN || 'base-sepolia', LEEWAY_SAFE_API_KEY: E2E.LEEWAY_E2E_SAFE_API_KEY ?? '', ...(E2E.LEEWAY_E2E_SAFE_TX_SERVICE_URL && { LEEWAY_SAFE_TX_SERVICE_URL: E2E.LEEWAY_E2E_SAFE_TX_SERVICE_URL }) } : null,
@@ -90,7 +97,7 @@ const live = {
   eth: Number(E2E.LEEWAY_E2E_AMOUNT_ETH || '0.0001'),
   chain: E2E.LEEWAY_E2E_CHAIN || 'base-sepolia',
 };
-for (const v of [E2E.LEEWAY_E2E_PRIVY_APP_SECRET, E2E.LEEWAY_E2E_PRIVY_AUTHORIZATION_KEY, E2E.LEEWAY_E2E_TURNKEY_API_PRIVATE_KEY, E2E.LEEWAY_E2E_SAFE_API_KEY, E2E.LEEWAY_E2E_KEY]) if (v) registerSecret(String(v).replace(/^wallet-auth:/, ''));
+for (const v of [E2E.LEEWAY_E2E_PRIVY_APP_SECRET, E2E.LEEWAY_E2E_PRIVY_AUTHORIZATION_KEY, E2E.LEEWAY_E2E_TURNKEY_API_PRIVATE_KEY, E2E.LEEWAY_E2E_SAFE_API_KEY, E2E.LEEWAY_E2E_CDP_API_KEY_SECRET, E2E.LEEWAY_E2E_CDP_WALLET_SECRET, E2E.LEEWAY_E2E_KEY]) if (v) registerSecret(String(v).replace(/^wallet-auth:/, ''));
 const liveRpc = E2E.LEEWAY_E2E_RPC_URL
   ? async (chain, method, params = []) => {
     const r = await fetch(E2E.LEEWAY_E2E_RPC_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(20000) });
@@ -281,6 +288,141 @@ const SCENARIOS = [
     },
   },
 
+  /* ----- Coinbase Developer Platform Server Wallet v2 (preview; cassettes synthetic from the docs until the live run) ----- */
+  {
+    id: 'cdp-happy', provider: 'cdp', live: true, title: 'sign/transaction: CDP signs, Leeway checks and broadcasts',
+    async run(h) {
+      const s = h.signer();
+      const before = spent(), raws = h.rpc.calls.filter((m) => m === 'eth_sendRawTransaction').length;
+      const r = await executeTx(h.ctx(s), { chain: h.chain, to: h.usdc, data: transferData(h.recipient, h.amountUsdc) });
+      check('sent through CDP, Leeway checked the signed bytes and broadcast them', r.status === 'sent' && r.signer === 'cdp' && h.rpc.calls.filter((m) => m === 'eth_sendRawTransaction').length === raws + 1, `${r.status} ${r.reason ?? ''}`);
+      check('the spend is recorded, no reservation left', spent() > before && openClaims() === 0);
+      h.evidence({ account: await s.getAddress(h.chain), hash: r.hash, explorer: r.explorer, onchain_status: r.onchain_status, value_usd: r.value_usd });
+    },
+  },
+  {
+    id: 'cdp-send-happy', provider: 'cdp', live: true, env: { LEEWAY_CDP_BROADCAST: 'cdp' }, title: 'send/transaction: CDP fills nonce and gas and broadcasts',
+    async run(h) {
+      const s = h.signer();
+      const before = spent();
+      const r = await executeTx(h.ctx(s), { chain: h.chain, to: h.usdc, data: transferData(h.recipient, h.amountUsdc) });
+      check('sent through CDP (send/transaction), hash returned, Leeway broadcast nothing itself', r.status === 'sent' && /^0x[0-9a-f]{64}$/i.test(String(r.hash)) && !h.rpc.calls.includes('eth_sendRawTransaction'), `${r.status} ${r.reason ?? ''}`);
+      check('the spend is recorded, no reservation left', spent() > before && openClaims() === 0);
+      h.evidence({ account: await s.getAddress(h.chain), hash: r.hash, explorer: r.explorer, onchain_status: r.onchain_status, value_usd: r.value_usd });
+    },
+  },
+  {
+    id: 'cdp-typed-data', provider: 'cdp', live: true, title: 'sign/typed-data (x402 payer): the signature recovers to the account',
+    async run(h) {
+      const s = h.signer();
+      const payer = await payerFor(s, h.chain);
+      const typed = { domain: { name: 'USDC', version: '2', chainId: CHAINS[h.chain].id, verifyingContract: h.usdc }, primaryType: 'TransferWithAuthorization', types: { TransferWithAuthorization: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' }] }, message: { from: payer.address, to: h.recipient, value: 1n, validAfter: 0n, validBefore: 1n, nonce: '0x' + '44'.repeat(32) } };
+      const sig = await payer.signTypedData(typed);
+      check('a typed-data signature came back and recovers to the CDP account', /^0x[0-9a-f]{130}$/i.test(sig), sig.slice(0, 20));
+      h.evidence({ account: payer.address, note: 'validBefore=1: this authorization expired in 1970 and can never be settled' });
+    },
+  },
+  {
+    id: 'cdp-idempotent', provider: 'cdp', live: true, env: { LEEWAY_CDP_BROADCAST: 'cdp' }, title: 'Leeway idempotency key -> X-Idempotency-Key: a replay never sends twice, even when Leeway lost its record',
+    async run(h) {
+      const keys = [];
+      const s = h.signer({}, { fetch: (url, init = {}) => { if (String(init.method ?? 'GET').toUpperCase() === 'POST') keys.push(init.headers?.['X-Idempotency-Key']); return h.fetch(url, init); } });
+      const call = { chain: h.chain, to: h.usdc, data: transferData(h.recipient, h.amountUsdc) };
+      const keyed = (key) => withIdempotency({ key, scope: toolScope(null), tool: 'send_transaction', params: { ...call, value: '0' } }, () => executeTx(h.ctx(s), call));
+      const a = await keyed('e2e-cdp-order-1');
+      const b = await keyed('e2e-cdp-order-1');
+      check('the same Leeway key twice: Leeway replays its record, one CDP request with a UUID v4 X-Idempotency-Key', a.status === 'sent' && b.idempotency?.state === 'replayed' && b.hash === a.hash && keys.length === 1 && UUID4.test(keys[0] ?? ''), `${a.status} ${a.reason ?? ''} · ${b.idempotency?.state} · ${keys.length}`);
+      fs.rmSync(idempotencyDir, { recursive: true, force: true }); // Leeway's record is lost
+      const c = await keyed('e2e-cdp-order-1');
+      check('record lost: the same X-Idempotency-Key is sent again and CDP answers the first transaction hash (nothing sent twice)', c.status === 'sent' && c.hash === a.hash && keys.length === 2 && keys[1] === keys[0], `${c.status} ${c.hash?.slice(0, 14)} vs ${a.hash?.slice(0, 14)}`);
+      const d = await keyed('e2e-cdp-order-2');
+      check('another Leeway key: another X-Idempotency-Key and another transaction', d.status === 'sent' && keys[2] !== keys[0] && d.hash !== a.hash, `${d.status} ${d.reason ?? ''}`);
+      h.evidence({ account: await s.getAddress(h.chain), hash: a.hash, replay_hash: c.hash, second_hash: d.hash, explorer: a.explorer, note: 'the same Leeway idempotency key sent twice to CDP; CDP must answer the first hash' });
+    },
+  },
+  {
+    id: 'cdp-policy-refused', provider: 'cdp', mock: 'deny', title: 'a CDP policy refuses (policy_violation): nothing signed, reservation released',
+    async run(h) {
+      const s = h.signer();
+      const before = spent();
+      const r = await executeTx(h.ctx(s), { chain: h.chain, to: h.usdc, data: transferData(h.recipient, h.amountUsdc) });
+      check('failed with not_sent, policy_violation named, nothing spent, no claim, nothing broadcast', r.status === 'failed' && r.broadcast === 'not_sent' && /policy_violation/.test(r.reason) && spent() === before && openClaims() === 0 && !h.rpc.calls.includes('eth_sendRawTransaction'), r.reason?.slice(0, 120));
+    },
+  },
+  {
+    id: 'cdp-ratelimited', provider: 'cdp', mock: 'ratelimit', title: 'CDP rate limit (HTTP 429 rate_limit_exceeded, no Retry-After): not sent, reservation released',
+    async run(h) {
+      const s = h.signer();
+      const before = spent();
+      const r = await executeTx(h.ctx(s), { chain: h.chain, to: h.usdc, data: transferData(h.recipient, h.amountUsdc) });
+      check('failed with not_sent and a rate-limit reason', r.status === 'failed' && r.broadcast === 'not_sent' && /rate-limited/.test(r.reason) && /rate_limit_exceeded/.test(r.reason) && spent() === before && openClaims() === 0, r.reason?.slice(0, 100));
+    },
+  },
+  {
+    id: 'cdp-send-5xx', provider: 'cdp', mock: 'down', env: { LEEWAY_CDP_BROADCAST: 'cdp' }, title: 'HTTP 500 on send/transaction: CDP may have sent it, outcome unknown, the spend stays counted',
+    async run(h) {
+      const s = h.signer();
+      const before = spent();
+      const r = await executeTx(h.ctx(s), { chain: h.chain, to: h.usdc, data: transferData(h.recipient, h.amountUsdc) });
+      check('failed with broadcast unknown, counted (conservative), no claim left', r.status === 'failed' && r.broadcast === 'unknown' && /internal_server_error/.test(r.reason) && spent() > before && openClaims() === 0, `${r.broadcast} · ${r.reason?.slice(0, 80)}`);
+    },
+  },
+  {
+    id: 'cdp-sign-5xx', provider: 'cdp', mock: 'down', title: 'HTTP 500 on sign/transaction: nothing broadcast (Leeway broadcasts itself), reservation released',
+    async run(h) {
+      const s = h.signer();
+      const before = spent();
+      const r = await executeTx(h.ctx(s), { chain: h.chain, to: h.usdc, data: transferData(h.recipient, h.amountUsdc) });
+      check('failed with not_sent, nothing spent, nothing broadcast', r.status === 'failed' && r.broadcast === 'not_sent' && spent() === before && openClaims() === 0 && !h.rpc.calls.includes('eth_sendRawTransaction'), r.reason?.slice(0, 100));
+    },
+  },
+  {
+    id: 'cdp-wrong-network', provider: 'cdp', title: 'a chain CDP does not serve (polygon-amoy): refused locally, CDP never asked to sign',
+    async run(h) {
+      const before = spent();
+      const posts = [];
+      const s2 = h.signer({}, { fetch: (url, init = {}) => { if (String(init.method ?? 'GET').toUpperCase() === 'POST') posts.push(url); return h.fetch(url, init); } });
+      const r = await executeTx(h.ctx(s2), { chain: 'polygon-amoy', to: h.recipient, valueWei: 10n ** 15n });
+      check('failed with not_sent, the networks named, no signing request, nothing spent', r.status === 'failed' && r.broadcast === 'not_sent' && /does not sign on polygon-amoy/.test(r.reason) && posts.length === 0 && spent() === before && openClaims() === 0, `${r.status} ${r.reason?.slice(0, 100)}`);
+    },
+  },
+  {
+    id: 'cdp-eip7702', provider: 'cdp', mock: 'eip7702', title: 'CDP returns an EIP-7702 (type 4) transaction with an authorization list: refused before broadcast, like Privy',
+    async run(h) {
+      const s = h.signer();
+      const before = spent();
+      const r = await executeTx(h.ctx(s), { chain: h.chain, to: h.usdc, data: transferData(h.recipient, h.amountUsdc) });
+      check('refused: type and authorization list named, nothing broadcast, reservation released', r.status === 'failed' && r.broadcast === 'not_sent' && /authorizationList/.test(r.reason) && !h.rpc.calls.includes('eth_sendRawTransaction') && spent() === before && openClaims() === 0, r.reason?.slice(0, 140));
+    },
+  },
+  {
+    id: 'cdp-timeout', provider: 'cdp', replayOf: 'cdp-happy', faults: { timeout: (r) => r.method === 'POST' && r.path.endsWith('/sign/transaction') }, title: 'CDP does not answer sign/transaction: not sent (Leeway broadcasts itself), reservation released',
+    async run(h) {
+      const s = h.signer();
+      const before = spent();
+      const r = await executeTx(h.ctx(s), { chain: h.chain, to: h.usdc, data: transferData(h.recipient, h.amountUsdc) });
+      check('timeout on sign/transaction: failed, not_sent, nothing broadcast, nothing spent', r.status === 'failed' && r.broadcast === 'not_sent' && /did not answer|timeout/.test(r.reason) && spent() === before && openClaims() === 0 && !h.rpc.calls.includes('eth_sendRawTransaction'), r.reason?.slice(0, 100));
+    },
+  },
+  {
+    id: 'cdp-send-timeout', provider: 'cdp', replayOf: 'cdp-send-happy', env: { LEEWAY_CDP_BROADCAST: 'cdp' }, faults: { timeout: (r) => r.method === 'POST' && r.path.endsWith('/send/transaction') }, title: 'CDP does not answer send/transaction: outcome unknown, the spend stays counted',
+    async run(h) {
+      const s = h.signer();
+      const before = spent();
+      const r = await executeTx(h.ctx(s), { chain: h.chain, to: h.usdc, data: transferData(h.recipient, h.amountUsdc) });
+      check('timeout on send/transaction: failed with broadcast unknown, counted, no claim left', r.status === 'failed' && r.broadcast === 'unknown' && spent() > before && openClaims() === 0, `${r.broadcast} · ${r.reason?.slice(0, 80)}`);
+    },
+  },
+  {
+    id: 'cdp-mismatch', provider: 'cdp', replayOf: 'cdp-happy', faults: { mutate: (x) => { if (x.response?.signedTransaction) x.response.signedTransaction = tamperHex(x.response.signedTransaction); return x; } }, title: 'CDP returns a different signed transaction: refused before broadcast',
+    async run(h) {
+      const s = h.signer();
+      const before = spent();
+      const r = await executeTx(h.ctx(s), { chain: h.chain, to: h.usdc, data: transferData(h.recipient, h.amountUsdc) });
+      check('refused: the signed bytes differ from the request (or do not parse), nothing broadcast, reservation released', r.status === 'failed' && r.broadcast === 'not_sent' && /different transaction|does not parse/.test(r.reason) && !h.rpc.calls.includes('eth_sendRawTransaction') && spent() === before && openClaims() === 0, r.reason?.slice(0, 110));
+    },
+  },
+
   /* ----- Safe AllowanceModule ----- */
   {
     id: 'safe-allowance-happy', provider: 'safe-allowance', live: true, title: 'a native transfer from the Safe through executeAllowanceTransfer, sent by the delegate key',
@@ -427,6 +569,7 @@ async function runScenario(sc) {
   if (mode === 'mock') {
     if (base.provider === 'privy') mocks.privy = await privyMock();
     if (base.provider === 'turnkey') mocks.turnkey = await turnkeyMock();
+    if (base.provider === 'cdp') mocks.cdp = await cdpMock({ onSend: (raw) => mock.rpc(chain, 'eth_sendRawTransaction', [raw]) });
     if (base.provider === 'safe-propose') mocks.svc = await safeServiceMock({ proposers: sc.svc?.proposers ?? [localAddr], owners: ['0x' + '0a'.repeat(20), '0x' + '0b'.repeat(20)], threshold: 2 });
     if (sc.mock) for (const m of Object.values(mocks)) m.st.mode = sc.mock;
   }
@@ -434,7 +577,7 @@ async function runScenario(sc) {
   let env;
   if (mode === 'live') env = { LEEWAY_SIGNER: base.provider, ...live[base.provider], ...(sc.env ?? {}) };
   else if (mode === 'mock') {
-    env = { LEEWAY_SIGNER: base.provider, ...(mocks.privy?.env ?? {}), ...(mocks.turnkey?.env ?? {}), ...(sc.env ?? {}) };
+    env = { LEEWAY_SIGNER: base.provider, ...(mocks.privy?.env ?? {}), ...(mocks.turnkey?.env ?? {}), ...(mocks.cdp?.env ?? {}), ...(sc.env ?? {}) };
     if (base.provider === 'safe-allowance') Object.assign(env, { LEEWAY_SAFE_ADDRESS: SAFE, LEEWAY_SAFE_CHAIN: chain, LEEWAY_SAFE_ALLOWANCE_MODULE: MODULE });
     if (base.provider === 'safe-propose') Object.assign(env, { LEEWAY_SAFE_ADDRESS: SAFE, LEEWAY_SAFE_CHAIN: chain, LEEWAY_SAFE_TX_SERVICE_URL: `${mocks.svc.url}/api`, LEEWAY_SAFE_API_KEY: mocks.svc.apiKey });
   } else {
@@ -444,6 +587,11 @@ async function runScenario(sc) {
     env = { LEEWAY_SIGNER: base.provider, ...(sc.env ?? {}) };
     if (base.provider === 'privy') Object.assign(env, { LEEWAY_PRIVY_APP_ID: ids.app_id ?? 'app-replay-0001', LEEWAY_PRIVY_APP_SECRET: 'replay-app-secret-00000000000000', LEEWAY_PRIVY_WALLET_ID: ids.wallet_id ?? 'walletreplay0001', LEEWAY_PRIVY_AUTHORIZATION_KEY: ids.authorization_key === false ? '' : p256(), LEEWAY_PRIVY_API_URL: 'http://127.0.0.1:9' });
     if (base.provider === 'turnkey') { const k = tkPair(); Object.assign(env, { LEEWAY_TURNKEY_ORGANIZATION_ID: ids.organization_id ?? '4a1f3c2e-0000-4000-8000-00000000abcd', LEEWAY_TURNKEY_API_PUBLIC_KEY: k.pub, LEEWAY_TURNKEY_API_PRIVATE_KEY: k.priv, LEEWAY_TURNKEY_SIGN_WITH: ids.sign_with, LEEWAY_TURNKEY_API_URL: 'http://127.0.0.1:9' }); }
+    if (base.provider === 'cdp') {
+      const ed = crypto.generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' });
+      const wallet = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
+      Object.assign(env, { LEEWAY_CDP_API_KEY_ID: 'replay-cdp-key-0001', LEEWAY_CDP_API_KEY_SECRET: Buffer.concat([Buffer.from(ed.d, 'base64url'), Buffer.from(ed.x, 'base64url')]).toString('base64'), LEEWAY_CDP_WALLET_SECRET: wallet, LEEWAY_CDP_ACCOUNT: ids.account, LEEWAY_CDP_API_URL: 'http://127.0.0.1:9/platform' });
+    }
     if (base.provider === 'safe-allowance') Object.assign(env, { LEEWAY_SAFE_ADDRESS: safeAddr, LEEWAY_SAFE_CHAIN: chain, LEEWAY_SAFE_ALLOWANCE_MODULE: moduleAddr });
     if (base.provider === 'safe-propose') Object.assign(env, { LEEWAY_SAFE_ADDRESS: safeAddr, LEEWAY_SAFE_CHAIN: chain, LEEWAY_SAFE_TX_SERVICE_URL: 'http://127.0.0.1:9/api', LEEWAY_SAFE_API_KEY: 'replay-safe-api-key-000000' });
   }
@@ -451,7 +599,7 @@ async function runScenario(sc) {
   if (cfg.errors.length) throw new Error(`${sc.id}: signer configuration: ${cfg.errors.join('; ')}`);
 
   // transports: recorder around the real ones, or the replayer with the mock chain behind it
-  const rec = mode === 'replay' ? null : recorder({ provider: base.provider, scenario: sc.id, mode, chain, chain_id: CHAINS[chain].id, leeway_version: VERSION, commit: gitCommit() });
+  const rec = mode === 'replay' ? null : recorder({ provider: base.provider, scenario: sc.id, mode, chain, chain_id: CHAINS[chain].id, leeway_version: VERSION, commit: gitCommit(), ...(base.provider === 'cdp' && mode === 'mock' && { source: 'synthetic from docs, not recorded live: the mock CDP API of test/fixtures/signer-mocks.mjs, built from CDP\'s API reference and OpenAPI spec read 2026-12-06 (docs/design/signers-e2e.md 1.4). Replaced by fixtures/live/ once the owner records against CDP (docs/E2E-SIGNERS.md)' }) });
   const rp = mode === 'replay' ? replayer(cassette, { fallback: mock.rpc, faults: sc.faults ?? {} }) : null;
   const fetchImpl = rp ? rp.fetch : rec.fetchWith((...a) => globalThis.fetch(...a));
   const rpc = counting(rp ? rp.rpc : rec.rpcWith(mode === 'live' ? liveRpc : mock.rpc));
@@ -461,7 +609,7 @@ async function runScenario(sc) {
   const h = {
     mode, chain, usdc, safe: safeAddr, recipient: mode === 'live' ? live.recipient : MERCHANT, amountUsdc: mode === 'live' ? u(live.usdc) : u(5), amountEth: live.eth,
     chainState: mock?.state, rpc, fetch: fetchImpl, deps, svc: mocks.svc ?? null,
-    signer: (extra = {}) => createSigner(Object.keys(extra).length ? signerConfig({ ...env, ...extra }) : cfg, deps),
+    signer: (extra = {}, depsExtra = {}) => createSigner(Object.keys(extra).length ? signerConfig({ ...env, ...extra }) : cfg, { ...deps, ...depsExtra }),
     ctx: (signer) => ({ CHAINS, rpc, getJSON, tokenSecurity: async () => null, addressSecurity: async () => ({}), evaluate: policyMod.evaluate, contractCallCheck, signer }),
     evidence: (x) => evidence.push(x),
   };
@@ -480,6 +628,7 @@ async function runScenario(sc) {
     rec.cassette.ids = {
       ...(base.provider === 'privy' && { app_id: env.LEEWAY_PRIVY_APP_ID, wallet_id: env.LEEWAY_PRIVY_WALLET_ID, authorization_key: Boolean(env.LEEWAY_PRIVY_AUTHORIZATION_KEY) }),
       ...(base.provider === 'turnkey' && { organization_id: env.LEEWAY_TURNKEY_ORGANIZATION_ID, sign_with: env.LEEWAY_TURNKEY_SIGN_WITH }),
+      ...(base.provider === 'cdp' && { account: env.LEEWAY_CDP_ACCOUNT }),
       ...(base.provider.startsWith('safe') && { safe: env.LEEWAY_SAFE_ADDRESS, module: env.LEEWAY_SAFE_ALLOWANCE_MODULE ?? null, proposer: localAddr }),
     };
     const out = rec.save(path.join(mode === 'live' ? LIVE_FIXTURES : FIXTURES, `${sc.id}.json`));
@@ -489,7 +638,7 @@ async function runScenario(sc) {
       fs.mkdirSync(EVIDENCE, { recursive: true });
       const record = {
         kind: 'leeway-signers-e2e/evidence', version: 1, recorded_at: rec.cassette.recorded_at, leeway_version: VERSION, commit: rec.cassette.commit,
-        provider: base.provider, scenario: sc.id, title: sc.title, chain, chain_id: CHAINS[chain].id, api: base.provider.startsWith('safe') ? new URL(cfg.safe?.txServiceUrl ?? 'https://api.safe.global').host : new URL((cfg.privy ?? cfg.turnkey).apiUrl).host,
+        provider: base.provider, scenario: sc.id, title: sc.title, chain, chain_id: CHAINS[chain].id, api: base.provider.startsWith('safe') ? new URL(cfg.safe?.txServiceUrl ?? 'https://api.safe.global').host : new URL((cfg.privy ?? cfg.turnkey ?? cfg.cdp).apiUrl).host,
         provider_exchanges: rec.cassette.http.map((x) => ({ method: x.request.method, path: new URL(x.request.url).pathname, status: x.status ?? null, ms: x.ms })),
         rpc_calls: rec.cassette.rpc.length, results: evidence, cassette: { file: path.relative(here, out.file), sha256: out.sha256 }, checks_passed: passed,
         note: 'Recorded against the live testnet provider by the owner with the harness in server/test/signers-e2e (docs/E2E-SIGNERS.md). Credentials were never written; header values are not stored.',

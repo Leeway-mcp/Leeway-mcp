@@ -11,6 +11,8 @@
 //   LEEWAY_SIGNER=safe-roles      (preview) the agent key is a member of one role on a Zodiac Roles modifier enabled on the
 //                                 Safe; Leeway calls execTransactionWithRole and the Safe runs the call within that role
 //                                 (LEEWAY_SAFE_ROLES_MODIFIER, LEEWAY_SAFE_ROLE_KEY; the member key is LEEWAY_SAFE_KEY_SIGNER)
+//   LEEWAY_SIGNER=cdp             (preview) an EVM account of a Coinbase Developer Platform Server Wallet (v2 API) signs over
+//                                 CDP's REST API (API key JWT + wallet secret JWT); LEEWAY_CDP_ACCOUNT names the account
 //
 // Every setting here is environment-only (configfile.js: a config file cannot pick the signer, point it at another
 // wallet or service, or set a credential; the one exception is moving safe-allowance to safe-propose, which only
@@ -18,11 +20,11 @@
 import crypto from 'node:crypto';
 import { CHAINS } from '../data.js';
 
-export const SIGNERS = ['local', 'smart', 'privy', 'turnkey', 'safe-allowance', 'safe-propose', 'safe-roles'];
+export const SIGNERS = ['local', 'smart', 'privy', 'turnkey', 'safe-allowance', 'safe-propose', 'safe-roles', 'cdp'];
 /** Signers that hold a key and can act as the Safe delegate (safe-allowance) or proposer (safe-propose). */
 export const KEY_SIGNERS = ['local', 'privy', 'turnkey'];
 /** Credentials: never logged, never returned, scrubbed from every provider error (signers/http.js). */
-export const SECRET_KEYS = ['LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_SAFE_API_KEY'];
+export const SECRET_KEYS = ['LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_SAFE_API_KEY', 'LEEWAY_CDP_API_KEY_SECRET', 'LEEWAY_CDP_WALLET_SECRET'];
 /** Every signer setting: environment only (configfile.js ENV_ONLY), credentials and identifiers alike. */
 export const SIGNER_ENV_KEYS = [
   'LEEWAY_SIGNER',
@@ -30,6 +32,7 @@ export const SIGNER_ENV_KEYS = [
   'LEEWAY_TURNKEY_ORGANIZATION_ID', 'LEEWAY_TURNKEY_API_PUBLIC_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_TURNKEY_SIGN_WITH', 'LEEWAY_TURNKEY_API_URL',
   'LEEWAY_SAFE_ADDRESS', 'LEEWAY_SAFE_CHAIN', 'LEEWAY_SAFE_ALLOWANCE_MODULE', 'LEEWAY_SAFE_TX_SERVICE_URL', 'LEEWAY_SAFE_API_KEY', 'LEEWAY_SAFE_KEY_SIGNER',
   'LEEWAY_SAFE_ROLES_MODIFIER', 'LEEWAY_SAFE_ROLE_KEY',
+  'LEEWAY_CDP_API_KEY_ID', 'LEEWAY_CDP_API_KEY_SECRET', 'LEEWAY_CDP_WALLET_SECRET', 'LEEWAY_CDP_ACCOUNT', 'LEEWAY_CDP_API_URL', 'LEEWAY_CDP_BROADCAST',
 ];
 
 // Safe AllowanceModule deployments per Leeway chain, from safe-global/safe-modules-deployments
@@ -150,6 +153,69 @@ function safeConfig(env, name, errors) {
   return c;
 }
 
+// Coinbase Developer Platform v2 networks for `POST /v2/evm/accounts/{address}/send/transaction`: the `network` enum of
+// CDP's OpenAPI spec (coinbase/cdp-sdk openapi.yaml, info.version 2.0.0, read 2026-12-06): base, base-sepolia, ethereum,
+// ethereum-sepolia, avalanche, polygon, optimism, arbitrum, arbitrum-sepolia, world, world-sepolia. Mapped from Leeway's
+// chain names. A Leeway chain without a CDP network (bsc, robinhood, polygon-amoy) is refused locally by the cdp signer in
+// both modes: the sign endpoint names no networks, and one list keeps a CDP policy's network criteria meaningful.
+export const CDP_NETWORKS = Object.freeze({
+  ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', avalanche: 'avalanche',
+  'base-sepolia': 'base-sepolia', sepolia: 'ethereum-sepolia',
+});
+export const CDP_API = 'https://api.cdp.coinbase.com/platform';
+// account names: the EvmAccount.name pattern of CDP's spec (2 to 36 characters, letters, digits, hyphens)
+const CDP_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,34}[A-Za-z0-9]$/;
+// a PEM pasted into one environment line may carry literal "\n" sequences: read them as line breaks
+const pemOf = (v) => str(v).replace(/\\n/g, '\n');
+
+/**
+ * The CDP API key secret -> { alg: 'EdDSA' | 'ES256', key: KeyObject }, or null with an error (the secret is never
+ * echoed). The two formats the CDP SDK accepts (@coinbase/cdp-sdk 1.64.0, auth/utils/jwt.js): a base64 Ed25519 key of
+ * 64 bytes (32-byte seed, then the 32-byte public key; Ed25519 is what the CDP portal recommends), or an EC P-256
+ * private key in PEM.
+ */
+export function cdpApiKeyObject(v, errors = []) {
+  const s = pemOf(v);
+  try {
+    if (/-----BEGIN/.test(s)) {
+      const k = crypto.createPrivateKey({ key: s, format: 'pem' });
+      if (k.asymmetricKeyType !== 'ec' || k.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error('not P-256');
+      return { alg: 'ES256', key: k };
+    }
+    const raw = Buffer.from(s, 'base64');
+    if (raw.length !== 64 || raw.toString('base64').replace(/=+$/, '') !== s.replace(/=+$/, '')) throw new Error('not 64 bytes of base64');
+    const key = crypto.createPrivateKey({ key: { kty: 'OKP', crv: 'Ed25519', d: raw.subarray(0, 32).toString('base64url'), x: raw.subarray(32).toString('base64url') }, format: 'jwk' });
+    // the second half must be the public key of the first: a mangled secret fails here, not at CDP
+    if (crypto.createPublicKey(key).export({ format: 'jwk' }).x !== raw.subarray(32).toString('base64url')) throw new Error('public half does not match');
+    return { alg: 'EdDSA', key };
+  } catch { errors.push('LEEWAY_CDP_API_KEY_SECRET is not a CDP API key secret (expected the base64 Ed25519 key of 64 bytes, or an EC P-256 private key in PEM, as the CDP portal shows it)'); return null; }
+}
+
+/** The CDP wallet secret (base64 DER PKCS#8 EC P-256, as the CDP SDK reads it) -> KeyObject, or null with an error. */
+export function cdpWalletKeyObject(v, errors = []) {
+  try {
+    const k = crypto.createPrivateKey({ key: Buffer.from(str(v), 'base64'), format: 'der', type: 'pkcs8' });
+    if (k.asymmetricKeyType !== 'ec' || k.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error('not P-256');
+    return k;
+  } catch { errors.push('LEEWAY_CDP_WALLET_SECRET is not a CDP wallet secret (expected the base64 DER PKCS#8 P-256 key the CDP portal shows once)'); return null; }
+}
+
+function cdpConfig(env, errors) {
+  const c = { apiKeyId: str(env.LEEWAY_CDP_API_KEY_ID), apiKeySecret: pemOf(env.LEEWAY_CDP_API_KEY_SECRET), walletSecret: str(env.LEEWAY_CDP_WALLET_SECRET), account: str(env.LEEWAY_CDP_ACCOUNT) };
+  for (const [k, v] of [['LEEWAY_CDP_API_KEY_ID', c.apiKeyId], ['LEEWAY_CDP_API_KEY_SECRET', c.apiKeySecret], ['LEEWAY_CDP_WALLET_SECRET', c.walletSecret], ['LEEWAY_CDP_ACCOUNT', c.account]]) if (!v) errors.push(`${k} is required for the cdp signer`);
+  // the key id is the JWT `kid` and `sub` (a UUID for current keys); printable, no spaces
+  if (c.apiKeyId && !/^[A-Za-z0-9/_.:-]{8,200}$/.test(c.apiKeyId)) errors.push('LEEWAY_CDP_API_KEY_ID must be the CDP API key id, as the CDP portal shows it');
+  if (c.apiKeySecret) cdpApiKeyObject(c.apiKeySecret, errors);
+  if (c.walletSecret) cdpWalletKeyObject(c.walletSecret, errors);
+  if (c.account && !ADDR.test(c.account) && !CDP_NAME.test(c.account)) errors.push('LEEWAY_CDP_ACCOUNT must be the 0x address of the CDP EVM account, or its account name (2 to 36 letters, digits or hyphens)');
+  c.accountIsAddress = ADDR.test(c.account);
+  c.apiUrl = serviceUrl(str(env.LEEWAY_CDP_API_URL) || CDP_API, 'LEEWAY_CDP_API_URL', errors);
+  const b = str(env.LEEWAY_CDP_BROADCAST).toLowerCase() || 'leeway';
+  if (!['leeway', 'cdp'].includes(b)) errors.push(`LEEWAY_CDP_BROADCAST="${env.LEEWAY_CDP_BROADCAST}" is invalid: expected leeway (CDP signs, Leeway checks the signed transaction and broadcasts it) or cdp (CDP signs and broadcasts)`);
+  c.broadcast = b;
+  return c;
+}
+
 /**
  * The signer configuration this environment selects. Pure: nothing is fetched, nothing secret is logged or returned
  * in `errors`. @returns {{name: string, errors: string[], privy?: object, turnkey?: object, safe?: object, key?: object}}
@@ -164,6 +230,7 @@ export function signerConfig(env = process.env) {
   const cfg = { name, errors };
   if (name === 'privy') cfg.privy = privyConfig(env, errors);
   if (name === 'turnkey') cfg.turnkey = turnkeyConfig(env, errors);
+  if (name === 'cdp') cfg.cdp = cdpConfig(env, errors);
   if (name === 'safe-allowance' || name === 'safe-propose' || name === 'safe-roles') {
     cfg.safe = safeConfig(env, name, errors);
     if (cfg.safe.keySigner === 'privy') cfg.privy = privyConfig(env, errors);
