@@ -2,7 +2,7 @@
 
 How much latency does Leeway add to an agent's spend, and how does that change as the ledger grows? This page gives the method, what is and is not measured, one set of results from a Windows laptop, the problems the numbers show, and how to run the suite yourself.
 
-**In short (Windows laptop, numbers vary by machine):** a policy decision took a median of **0.19 to 0.42 ms (p99 under 0.75 ms)** with a spend ledger of 0 to 100,000 entries, **also right after a ledger write**. As an MCP tool call over stdio (`policy_check`), it took a median of **0.5 ms (p99 0.8 to 1.1 ms)**, against 0.36 ms for a tool that does no policy work. The Firewall added about **0.3 to 0.4 ms** to a passed-through read. A whole `send_transaction` (simulate, decide, sign, hand to the node) took a median of **4.5 ms (p99 6 to 9 ms)** before any network or chain time. A ledger append took about **1 ms** and the spend radar pass after it **0.3 to 0.5 ms** at any ledger size. The first benchmark found that writes cost O(ledger) (25 ms per decision after a write at 10,000 entries, 249 ms at 100,000; 1.5 s per radar pass); the incremental ledger ([design note](design/incremental-ledger.md)) fixed that: see [Results](#results-a-windows-laptop) for before and after, and [Findings](#findings).
+**In short (Windows laptop, numbers vary by machine):** a policy decision took a median of **0.35 to 0.64 ms (p99 under 1.1 ms)** with a spend ledger of 0 to 100,000 entries, **also right after a ledger write**. As an MCP tool call over stdio (`policy_check`), it took a median of **0.5 ms (p99 0.8 to 1.1 ms)**, against 0.36 ms for a tool that does no policy work. The Firewall added about **0.3 to 0.4 ms** to a passed-through read. A whole `send_transaction` (simulate, decide, sign, hand to the node) took a median of **4.5 ms (p99 6 to 9 ms)** before any network or chain time. A ledger append took about **1.3 to 1.5 ms** and the spend radar pass after it **0.3 to 0.5 ms** at any ledger size. The first benchmark found that writes cost O(ledger) (25 ms per decision after a write at 10,000 entries, 249 ms at 100,000; 1.5 s per radar pass); the incremental ledger ([design note](design/incremental-ledger.md)) fixed that: see [Results](#results-a-windows-laptop) for before and after, and [Findings](#findings).
 
 ## Method
 
@@ -50,25 +50,27 @@ The suite is in [`server/bench/`](../server/bench/). It uses `node:perf_hooks` a
 
 **The machine was not quiet in either run** (other agents' test suites; little free RAM), and the "after" runs saw less CPU load. Small differences (under about 20%) are noise. The changes below are 30x to 3,000x and do not depend on load: the bytes read per decision after a write are a count, 9.6 MB before and 0.1 MB after at 10,000 entries (96 MB and 0.1 MB at 100,000).
 
+**Policy rows re-measured** on 2026-12-07 on `next/1.1.0`, after the look-alike check and the red team AB-2 follow-up were merged (3 runs, same laptop): an append now also writes the head marker atomically (a temp file renamed into place) and updates this process's day high-water mark, about +0.3 ms per append; a decision also checks look-alike recipients, about +0.1 to 0.2 ms. The `after_write`, `append`, `append_idle`, `radar_pass`, `warm` and worst-case rows below are from that run; the other rows are from the earlier one.
+
 **Before and after** (median / p99, milliseconds):
 
 | What | Ledger | Before | After |
 |---|---:|---:|---:|
-| Policy decision right after a ledger write (`after_write`) | 1k | 2.8 / 5.6 | 0.42 / 0.68 |
-| | 10k | 25 / 32 | 0.42 / 0.61 |
-| | 100k | 249 / 279 | 0.41 / 0.51 |
-| Ledger append, back to back (`append`) | 10k | 27 / 37 | 0.98 / 1.6 |
-| | 100k | 254 / 290 | 0.99 / 1.1 |
-| Ledger append after 2 s idle (`append_idle`) | 100k | 119 / 136 | 1.4 / 1.7 |
-| Spend radar pass after an append (`radar_pass`, runs after every append in a server) | 1k | 15 / 26 | 0.29 / 3.7 |
-| | 10k | 150 / 175 | 0.30 / 0.49 |
-| | 100k | 1,528 / 1,571 | 0.53 / 0.59 |
+| Policy decision right after a ledger write (`after_write`) | 1k | 2.8 / 5.6 | 0.48 / 0.79 |
+| | 10k | 25 / 32 | 0.48 / 0.75 |
+| | 100k | 249 / 279 | 0.57 / 0.82 |
+| Ledger append, back to back (`append`) | 10k | 27 / 37 | 1.3 / 2.0 |
+| | 100k | 254 / 290 | 1.5 / 1.9 |
+| Ledger append after 2 s idle (`append_idle`) | 100k | 119 / 136 | 1.9 / 6.2 |
+| Spend radar pass after an append (`radar_pass`, runs after every append in a server) | 1k | 15 / 26 | 0.29 / 0.50 |
+| | 10k | 150 / 175 | 0.31 / 0.58 |
+| | 100k | 1,528 / 1,571 | 0.50 / 0.57 |
 | MCP `send_transaction` refused by policy (writes a `policy_denied` event) | 10k | 208 / 358 | 2.4 / 5.4 |
 | Firewall `eth_sendTransaction` allowed, forwarded and recorded | 10k | 89 / 107 | 4.6 / 6.2 |
 | Firewall `eth_sendTransaction` refused | 10k | 41 / 52 | 2.5 / 4.2 |
-| Policy decision, every entry in the last hour (worst case) | 10k | 5.9 / 10 | 0.35 / 0.67 |
-| | 100k | 67 / 93 | 0.19 / 0.30 |
-| Policy decision, ledger settled (`warm`) | 100k | 0.38 / 0.69 | 0.19 / 0.31 |
+| Policy decision, every entry in the last hour (worst case) | 10k | 5.9 / 10 | 0.42 / 0.92 |
+| | 100k | 67 / 93 | 0.35 / 0.47 |
+| Policy decision, ledger settled (`warm`) | 100k | 0.38 / 0.69 | 0.35 / 0.96 |
 | Idempotency expiry pass (first new key after 60 s) | 5k-10k keys | 174-216 (whole first key) | 151 (the pass); 165-187 (whole first key) |
 | MCP server RSS after the end-to-end calls | 10k | 248 / 261 / 347 MB | 204 / 173 / 185 MB |
 
@@ -80,16 +82,16 @@ Unchanged, as expected: `verify_ledger` (a full re-hash: 107 ms at 10k, 1,049 ms
 
 | What | Ledger 0 | Ledger 1k | Ledger 10k | Ledger 100k |
 |---|---|---|---|---|
-| Policy decision, in process (`evaluate`, ledger settled) | 0.26 / 0.45 | 0.34 / 0.69 | 0.34 / 0.71 | 0.19 / 0.31 |
-| Policy decision right after a ledger write | 0.39 / 0.62 | 0.42 / 0.68 | 0.42 / 0.61 | 0.41 / 0.51 |
+| Policy decision, in process (`evaluate`, ledger settled) | 0.64 / 1.1 | 0.42 / 0.94 | 0.40 / 0.78 | 0.35 / 0.96 |
+| Policy decision right after a ledger write | 0.44 / 1.1 | 0.48 / 0.79 | 0.48 / 0.75 | 0.57 / 0.82 |
 | MCP `policy_check` over stdio (baseline tool `my_budget`) | 0.49 / 0.78 (0.36 / 2.1) | | 0.50 / 1.1 (0.37 / 1.1) | |
 | MCP `send_transaction`, allowed, stub node, no ledger write | 4.6 / 9.0 | | 4.5 / 6.1 | |
 | MCP `send_transaction`, refused by policy (writes a `policy_denied` event) | 2.1 / 5.2 | | 2.4 / 5.4 | |
 | Firewall `eth_call` pass-through (direct to upstream) | 0.99 / 2.6 (0.60 / 1.6) | | 0.81 / 2.3 (0.53 / 1.8) | |
 | Firewall `eth_sendTransaction` allowed, forwarded and recorded | 4.7 / 8.3 | | 4.6 / 6.2 | |
 | Firewall `eth_sendTransaction` refused | 2.5 / 5.7 | | 2.5 / 4.2 | |
-| Ledger append (`record`), back to back | 0.96 / 2.2 | 0.99 / 1.6 | 0.98 / 1.6 | 0.99 / 1.1 |
-| Spend radar pass after an append | 0.33 / 0.51 | 0.29 / 3.7 | 0.30 / 0.49 | 0.53 / 0.59 |
+| Ledger append (`record`), back to back | 1.3 / 2.2 | 1.3 / 2.0 | 1.3 / 2.0 | 1.5 / 1.9 |
+| Spend radar pass after an append | 0.33 / 0.53 | 0.29 / 0.50 | 0.31 / 0.58 | 0.50 / 0.57 |
 | `verify_ledger` (full re-hash) | 0.40 / 0.56 | 11 / 19 | 107 / 128 | 1,049 / 1,082 |
 | Background re-hash (off the request path) | 0.23 / 0.34 | 1.3 / 3.7 | 11 / 18 | 109 / 111 |
 | Cold start | MCP server 1,064; Firewall 1,015 | first decision 27 | first decision 153 | first decision 1,468 |
@@ -199,7 +201,7 @@ The full table before is in the raw report linked above (and in this page's hist
 
 The first benchmark (the "before" column) found five problems. Status after the incremental ledger ([design note](design/incremental-ledger.md)):
 
-**1. For 2 s after any ledger write, every check re-read and re-hashed the whole ledger file. Fixed.** `sync()` now decides from the file's identity (inode or file id, device, size, mtime and ctime) and the last 4 KiB to 64 KiB it ingested whether earlier bytes changed, and reads only appended bytes. (File times are a fast signal, never proof: on Windows the file's owner can set them all back.) A decision right after a write costs 0.41 ms at 100,000 entries (was 249 ms), an append 0.99 ms (was 254 ms), and 0.1 MB is read per decision (was 96 MB). An in-place edit beyond the compared tail that keeps every file time is found by the next full read or a background re-hash of the whole file (async, off the request path), instead of on the next call; the design note's threat analysis explains why that is no weaker than before (two gaps that existed before, `utimes()` after the 2-s window and an old-byte edit plus an append, are now closed or bounded).
+**1. For 2 s after any ledger write, every check re-read and re-hashed the whole ledger file. Fixed.** `sync()` now decides from the file's identity (inode or file id, device, size, mtime and ctime) and the last 4 KiB to 64 KiB it ingested whether earlier bytes changed, and reads only appended bytes. (File times are a fast signal, never proof: on Windows the file's owner can set them all back.) A decision right after a write costs 0.57 ms at 100,000 entries (was 249 ms), an append 1.5 ms (was 254 ms), and 0.1 MB is read per decision (was 96 MB). An in-place edit beyond the compared tail that keeps every file time is found by the next full read or a background re-hash of the whole file (async, off the request path), instead of on the next call; the design note's threat analysis explains why that is no weaker than before (two gaps that existed before, `utimes()` after the 2-s window and an old-byte edit plus an append, are now closed or bounded).
 
 **2. The spend radar re-verified the whole ledger after every append, on the event loop. Fixed.** The server's pass reads the entries the policy cache already verified and keeps per-rule state as they arrive (first spend per counterparty, day totals, ledger-ordered event lists with a running maximum of entry time, the unusual-hours window), so a pass costs O(new entries + entries in the lookback window): 0.53 ms at 100,000 entries (was 1.5 s). A refused `send_transaction` at 10,000 entries takes 2.4 ms (was 208 ms); a recorded Firewall send 4.6 ms (was 89 ms). Over random ledgers the incremental pass gives exactly the alerts of the full pass (`test/incremental-ledger.js`). The radar read tools (`spend_report`, `radar_alerts`, `leeway-mcp radar`, the dashboard) still re-read and re-verify the file in full.
 
