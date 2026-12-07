@@ -19,6 +19,8 @@ const rand = rng(seed + 1);
 const parties = Array.from({ length: 50 }, (_, i) => (i % 2 ? `api${i}.merchant.example` : `0x${(i + 1).toString(16).padStart(40, '0')}`));
 const req = () => ({ valueUsd: Number((0.1 + rand() * 20).toFixed(2)), merchant: parties[Math.floor(rand() * parties.length)] });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const T0 = Date.now();
+const step = (s) => { if (a.verbose) process.stderr.write(`[policy ${size}] ${s} at ${((Date.now() - T0) / 1000).toFixed(1)} s\n`); };
 
 const cold = await once(() => evaluate(req()));
 if (!['allow', 'needs_approval', 'deny'].includes(cold.value?.decision)) throw new Error(`evaluate returned no decision: ${JSON.stringify(cold.value)}`);
@@ -27,13 +29,27 @@ if (!v0.ok || v0.entries !== size) throw new Error(`generated ledger does not ve
 
 const out = { scenario: 'policy', size, todayShare: a.todayShare ?? 0.002, import_ms: imp.ms, metrics: {} };
 out.metrics.cold = { n: 1, median_ms: cold.ms, p95_ms: cold.ms, p99_ms: cold.ms, ops_s: Number((1000 / cold.ms).toFixed(1)) };
+step('cold done');
 out.metrics.warm = stats(await measure(() => evaluate(req()), { warmup: a.warmup ?? 50, iters: a.iters ?? 2000 }));
 if (!a.onlyEval) {
+  step('warm done');
   out.metrics.verify = stats(await measure(() => { const v = verifyLedgerFull(); if (!v.ok) throw new Error('verify failed'); }, { warmup: 1, iters: a.verifyIters ?? 20 }));
   let k = 0;
   const spend = () => record({ valueUsd: 0.5, counterparty: parties[k++ % parties.length], memo: `bench ${k}` });
+  step('verify done');
   out.metrics.after_write = stats(await measure(() => evaluate(req()), { iters: a.afterWriteIters ?? 50, setup: () => spend() }));
+  // bytes read from the ledger by one evaluate() right after a write: a count, not a timing, so it does not depend on
+  // the machine or its load (fs.readSync wrapped for 5 untimed calls)
+  {
+    const orig = fs.readSync;
+    let bytes = 0, evalBytes = 0;
+    fs.readSync = function (...x) { const n = orig.apply(this, x); bytes += n; return n; };
+    try { for (let i = 0; i < 5; i++) { spend(); const b0 = bytes; evaluate(req()); evalBytes += bytes - b0; } } finally { fs.readSync = orig; }
+    out.after_write_mb_read = mb(evalBytes / 5);
+  }
+  step('after_write done');
   out.metrics.append = stats(await measure(spend, { warmup: 2, iters: a.appendIters ?? 50 }));
+  step('append done');
   if (a.idleAppendIters) out.metrics.append_idle = stats(await measure(spend, { iters: a.idleAppendIters, setup: () => sleep(2100) }));
   const v1 = verifyLedgerFull();
   if (!v1.ok) throw new Error(`ledger does not verify after the appends: ${JSON.stringify(v1)}`);

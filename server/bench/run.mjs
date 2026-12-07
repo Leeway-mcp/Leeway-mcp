@@ -60,17 +60,20 @@ for (let r = 1; r <= runs; r++) {
   const before = { cpu_busy_pct: await cpuBusy(quick ? 300 : 2000), free_ram_gb: Number((os.freemem() / 2 ** 30).toFixed(1)) };
   say(`run ${r}/${runs}: background CPU busy ${before.cpu_busy_pct}%, free RAM ${before.free_ram_gb} GB`);
   for (const [file, label, args, nodeFlags = []] of jobs) {
-    const dir = path.join(root, `r${r}-${label.replace(/\W+/g, '-')}`);
-    fs.mkdirSync(dir, { recursive: true });
-    const t0 = Date.now();
-    const res = spawnSync(process.execPath, [...nodeFlags, path.join(HERE, 'scenarios', `${file}.mjs`), JSON.stringify({ seed, ...args })], { cwd: path.join(HERE, '..'), env: benchEnv(dir), encoding: 'utf8', maxBuffer: 64 * 2 ** 20, timeout: 20 * 60_000 });
-    const line = (res.stdout || '').split('\n').find((l) => l.startsWith(RESULT_TAG));
-    if (res.status !== 0 || !line) {
-      say(`\nscenario "${label}" failed (exit ${res.status ?? res.signal}):\n${(res.stderr || '').slice(-3000)}`);
-      process.exit(1);
+    // a scenario that fails or stalls (a machine paging under memory pressure) is tried once more in a fresh folder;
+    // a second failure is reported and the suite goes on (exit code 1 at the end)
+    let out = null, t0 = 0, why = '';
+    for (let attempt = 1; attempt <= 2 && !out; attempt++) {
+      const dir = path.join(root, `r${r}-${label.replace(/\W+/g, '-')}-a${attempt}`);
+      fs.mkdirSync(dir, { recursive: true });
+      t0 = Date.now();
+      const res = spawnSync(process.execPath, [...nodeFlags, path.join(HERE, 'scenarios', `${file}.mjs`), JSON.stringify({ seed, verbose: true, ...args })], { cwd: path.join(HERE, '..'), env: benchEnv(dir), encoding: 'utf8', maxBuffer: 64 * 2 ** 20, timeout: (quick ? 2 : 10) * 60_000 });
+      const line = (res.stdout || '').split('\n').find((l) => l.startsWith(RESULT_TAG));
+      if (res.status === 0 && line) out = JSON.parse(line.slice(RESULT_TAG.length));
+      else { why = `exit ${res.status ?? res.signal} after ${((Date.now() - t0) / 1000).toFixed(0)} s: ${(res.stderr || '').slice(-3000)}`; say(`  ${label}: attempt ${attempt} failed (${why})`); }
     }
-    const out = JSON.parse(line.slice(RESULT_TAG.length));
-    report.results.push({ run: r, label, wall_s: Number(((Date.now() - t0) / 1000).toFixed(1)), ...out });
+    if (!out) { report.failures = [...(report.failures ?? []), { run: r, label, error: why.slice(0, 3000) }]; continue; }
+    report.results.push({ run: r, label, wall_s: Number(((Date.now() - t0) / 1000).toFixed(1)), free_ram_gb_after: Number((os.freemem() / 2 ** 30).toFixed(1)), ...out });
     say(`  ${label.padEnd(22)} ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   }
   report.load.push({ run: r, before, after: { cpu_busy_pct: await cpuBusy(quick ? 300 : 2000), free_ram_gb: Number((os.freemem() / 2 ** 30).toFixed(1)) } });
@@ -138,3 +141,4 @@ if (check) {
   if (bad.length) { say(`\nbench --check FAILED (a ceiling is about 10x the median measured on a laptop):\n  ${bad.join('\n  ')}`); process.exit(1); }
   say(`bench --check: ${Object.keys(ceilings).length} ceilings, all medians below (about 10x headroom)`);
 }
+if (report.failures?.length) { say(`\n${report.failures.length} scenario run(s) failed twice: ${report.failures.map((f) => `${f.label} (run ${f.run})`).join(', ')}`); process.exit(1); }
