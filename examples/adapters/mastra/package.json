@@ -1,0 +1,13 @@
+{
+  "name": "leeway-adapter-mastra-example",
+  "private": true,
+  "type": "module",
+  "description": "Leeway adapter for Mastra: spends through the Leeway Firewall, parked spends as Mastra tool suspensions",
+  "engines": { "node": ">=22" },
+  "scripts": { "agent": "node agent.mjs" },
+  "dependencies": {
+    "@mastra/core": "1.87.0",
+    "leeway-mcp": "file:../../../server",
+    "zod": "4.6.7"
+  }
+}
