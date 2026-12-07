@@ -75,6 +75,11 @@ waits for one.
 **Concurrent writers.** Unchanged: every writer appends under `ledger.jsonl.lock` after a `sync()`; another process's
 append is a grown file with an intact tail, and its lines are chain-checked as they are ingested.
 
+**The lock itself is not changed** (`withLock` and its stale-lock handling are untouched in this branch). The design
+needs only what the lock already guarantees: one writer at a time, and each writer calls `sync()` inside the lock before
+it chains its entry. A stricter lock (owner pid and start time, heartbeat, fail closed) composes with it unchanged; the
+one requirement for a merge is that `appendEntry()` keeps running `sync()` after taking the lock.
+
 ## Spend radar: incremental windows
 
 `radar.js` keeps an index fed from the cache's verified entries (`ledgerLive()`), only the new ones per pass, rebuilt
@@ -94,8 +99,10 @@ equivalence tests compare against.
 
 Per UTC day, and per agent within the day, the cache keeps the running sum of `valueUsd` (added in ledger order, so the
 floating-point result is bit-identical to the old `reduce`), the per-counterparty totals (same rounding steps, same
-order), the entries, and a running maximum of entry time. The 60-minute window is found by binary search, so a decision
-costs O(entries in the last hour), which the hourly limits keep small. `today` (used by `report()` and policy-file
+order), the entries, a running maximum of entry time and, while the day's times are in order, a prefix count of
+micro-payments for the allowance in force. The 60-minute window is then two binary searches: a decision costs
+O(log entries + counterparties today). A day whose entries are out of order (two processes, injected clocks) falls back to
+scanning the window from its first candidate, O(entries in the last hour). `today` (used by `report()` and policy-file
 rules) is built only when read.
 
 ## Idempotency expiry pass

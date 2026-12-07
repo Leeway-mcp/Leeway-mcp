@@ -2,7 +2,7 @@
 
 How much latency does Leeway add to an agent's spend, and how does that change as the ledger grows? This page gives the method, what is and is not measured, one set of results from a Windows laptop, the problems the numbers show, and how to run the suite yourself.
 
-**In short (Windows laptop, numbers vary by machine):** with the ledger not written in the last 2 seconds, a policy decision took a median of **0.29 to 0.38 ms (p99 0.60 to 0.69 ms)** with a spend ledger of 0 to 100,000 entries. As an MCP tool call over stdio (`policy_check`), it took a median of **0.66 to 0.67 ms (p99 1.0 to 1.1 ms)**, against 0.43 to 0.52 ms for a tool that does no policy work. The Firewall added about **0.3 to 0.45 ms** to a passed-through read. A whole `send_transaction` (simulate, decide, sign, hand to the node) took a median of **4.9 ms (p99 7.6 ms)** before any network or chain time. Two costs grow with the size of the ledger whenever a request **writes** to it: see [Findings](#findings).
+**In short (Windows laptop, numbers vary by machine):** a policy decision took a median of **0.19 to 0.42 ms (p99 under 0.75 ms)** with a spend ledger of 0 to 100,000 entries, **also right after a ledger write**. As an MCP tool call over stdio (`policy_check`), it took a median of **0.5 ms (p99 0.8 to 1.1 ms)**, against 0.36 ms for a tool that does no policy work. The Firewall added about **0.3 to 0.4 ms** to a passed-through read. A whole `send_transaction` (simulate, decide, sign, hand to the node) took a median of **4.5 ms (p99 6 to 9 ms)** before any network or chain time. A ledger append took about **1 ms** and the spend radar pass after it **0.3 to 0.5 ms** at any ledger size. The first benchmark found that writes cost O(ledger) (25 ms per decision after a write at 10,000 entries, 249 ms at 100,000; 1.5 s per radar pass); the incremental ledger ([design note](design/incremental-ledger.md)) fixed that: see [Results](#results-a-windows-laptop) for before and after, and [Findings](#findings).
 
 ## Method
 
@@ -19,13 +19,15 @@ The suite is in [`server/bench/`](../server/bench/). It uses `node:perf_hooks` a
 | Scenario | What is timed |
 |---|---|
 | `policy` cold | The first `evaluate()` in a fresh process. It reads, parses and chain-checks the whole ledger once and builds the in-memory cache. |
-| `policy` warm | `evaluate()` with the cache built and the ledger untouched for more than 2 s. Per call it re-checks the ledger file for new bytes from other processes (stat, read the tail), reads the claims file and checks the radar pause. |
-| `policy` after_write | `evaluate()` right after a ledger write (see the first finding below). |
+| `policy` warm | `evaluate()` with the cache built and the ledger untouched for more than 2 s. Per call it stats the ledger file (new bytes from other processes, a changed identity), reads the claims file and checks the radar pause. |
+| `policy` after_write | `evaluate()` right after a ledger write: within 2 s of a change the last 64 KiB of the ledger are compared with what was ingested (see the first finding below). |
 | `policy` append / append_idle | `record()` of one spend: lock, chain the entry, append, update the head marker. `append` runs back to back. `append_idle` waits 2 s before each call. |
 | `policy` verify | `verifyLedgerFull()`, which is what the `verify_ledger` tool runs: every line is re-hashed, and the head marker is checked. |
-| `policy` radar_pass | One spend radar pass (`radar.js` `detect()`: a full verified ledger snapshot, then the rules). |
+| `policy` radar_pass | The spend radar pass a server runs after every append, timed right after one `record()`. After: `radar.js` `detectLive()`, the incremental index fed from the policy cache. Before: `detect()` over a full verified snapshot (every line re-read and re-hashed). |
+| `policy` radar_full | `detect()` over a full verified snapshot (`ledgerSnapshot()`): what the radar read tools (`spend_report`, `radar_alerts`, the CLI, the dashboard) cost. New in the after run. |
+| `policy` reverify_bg | The background re-hash of the whole ledger (`reverifyLedger()`: async 1 MiB reads), off the request path. New in the after run. |
 | `policy` ... (all entries today) | A worst case: every ledger entry is in today's UTC day. |
-| `idempotency` record / replay / lookup | `withIdempotency()` with a new key around a no-op call: lock, write `running` with fsync, run, write the outcome with fsync. Replay is the same key again, which reads the record and returns it. Lookup is `idempotencyLookup()`. The store is pre-filled with 0, 1,000, 5,000 or 10,000 finished records. |
+| `idempotency` record / replay / lookup | `withIdempotency()` with a new key around a no-op call: lock, write `running` with fsync, run, write the outcome with fsync. Replay is the same key again, which reads the record and returns it. Lookup is `idempotencyLookup()`. The store is pre-filled with 0, 1,000, 5,000 or 10,000 finished records. The first new key (which runs the store's first expiry pass) and one expiry pass alone (`expiry_pass_ms`, after run) are reported apart. |
 | `e2e_stdio` | The real MCP server over stdio, called with the MCP SDK client, as agent frameworks call it. `my_budget` is a read-only tool with no policy evaluation, so it is the transport baseline (stdio, JSON-RPC, zod). `policy_check` runs `evaluate()` over MCP. `send_allowed` is `send_transaction` of $3: simulate, policy allow, sign, hand to the (stub) node, which refuses the broadcast, so it ends as `failed` with nothing sent. `send_refused` is `send_transaction` of $3,000: simulated, then refused by policy (hard cap $500), with nothing signed. |
 | `firewall` | `leeway-mcp proxy` in front of a stub upstream node on 127.0.0.1. `direct_call` is `eth_call` straight to the upstream, the HTTP baseline. `proxy_call` is the same through the proxy (passed through). `proxy_send_ok` is `eth_sendTransaction` of $3: parsed, simulated, allowed, forwarded and recorded in the ledger. `proxy_send_deny` is $3,000: simulated and refused (`-32041`), not forwarded. |
 | `x402` | `x402_quote` work on a 402 answer that is already in memory (no socket). `parse` is `readPaymentRequired()` for an x402 v1 JSON body and for a v2 `PAYMENT-REQUIRED` header. `quote` is the whole `quoteX402()`: parse, check every option against the pinned USDC, price it, and run the policy decision. |
@@ -41,134 +43,176 @@ The suite is in [`server/bench/`](../server/bench/). It uses `node:perf_hooks` a
 
 ## Results: a Windows laptop
 
-**Machine:** a Windows laptop with an Intel Core i5-10300H (4 cores, 8 threads, 2.5 GHz), 15.8 GB RAM, Windows 11 Home (10.0.26100) and Node 24.16.0. Leeway 1.0.2 plus this branch (commit `c5fd8b3`), seed 42, 3 runs, 606 s, 7 December 2026.
+**Machine:** a Windows laptop with an Intel Core i5-10300H (4 cores, 8 threads, 2.5 GHz), 15.8 GB RAM, Windows 11 Home (10.0.26100) and Node 24.16.0, seed 42, 3 runs, 7 December 2026.
 
-**Background load: the machine was not quiet.** Other agents' test suites and a video render were running, and only 1.9 to 2.4 GB of RAM was free. CPU busy across all cores, sampled before and after each run: 60%/24%, 22%/35%, 36%/12%. Numbers on a quiet machine, or on Linux with its faster file calls, will be lower. Treat these as one honest sample, not a spec.
+- **Before:** Leeway 1.0.2 plus commit `c5fd8b3` (one `sync()` per `readLog()`, otherwise the 1.0.2 ledger code). Background load (CPU busy across all cores, before/after each run): 60%/24%, 22%/35%, 36%/12%; 1.9 to 2.4 GB RAM free. Raw report: [`benchmarks/2026-12-07-windows-laptop.json`](benchmarks/2026-12-07-windows-laptop.json).
+- **After:** the incremental ledger ([design note](design/incremental-ledger.md)). The full suite ran at commit `9c127f7`; the `policy` and `idempotency` scenarios were run again (3 runs) at `1880f04` after the O(log n) hour window, and their numbers replace the first run's. Background load: 27%/7%, 9%/17%, 6%/12% (full suite) and 21%/18%, 18%/17%, 15%/11% (re-run); 1.3 to 1.8 GB RAM free. Raw report: [`benchmarks/2026-12-07-windows-laptop-incremental.json`](benchmarks/2026-12-07-windows-laptop-incremental.json).
 
-**Headline numbers** (median / p99, milliseconds; from the full table below):
+**The machine was not quiet in either run** (other agents' test suites; little free RAM), and the "after" runs saw less CPU load. Small differences (under about 20%) are noise. The changes below are 30x to 3,000x and do not depend on load: the bytes read per decision after a write are a count, 9.6 MB before and 0.1 MB after at 10,000 entries (96 MB and 0.1 MB at 100,000).
+
+**Before and after** (median / p99, milliseconds):
+
+| What | Ledger | Before | After |
+|---|---:|---:|---:|
+| Policy decision right after a ledger write (`after_write`) | 1k | 2.8 / 5.6 | 0.42 / 0.68 |
+| | 10k | 25 / 32 | 0.42 / 0.61 |
+| | 100k | 249 / 279 | 0.41 / 0.51 |
+| Ledger append, back to back (`append`) | 10k | 27 / 37 | 0.98 / 1.6 |
+| | 100k | 254 / 290 | 0.99 / 1.1 |
+| Ledger append after 2 s idle (`append_idle`) | 100k | 119 / 136 | 1.4 / 1.7 |
+| Spend radar pass after an append (`radar_pass`, runs after every append in a server) | 1k | 15 / 26 | 0.29 / 3.7 |
+| | 10k | 150 / 175 | 0.30 / 0.49 |
+| | 100k | 1,528 / 1,571 | 0.53 / 0.59 |
+| MCP `send_transaction` refused by policy (writes a `policy_denied` event) | 10k | 208 / 358 | 2.4 / 5.4 |
+| Firewall `eth_sendTransaction` allowed, forwarded and recorded | 10k | 89 / 107 | 4.6 / 6.2 |
+| Firewall `eth_sendTransaction` refused | 10k | 41 / 52 | 2.5 / 4.2 |
+| Policy decision, every entry in the last hour (worst case) | 10k | 5.9 / 10 | 0.35 / 0.67 |
+| | 100k | 67 / 93 | 0.19 / 0.30 |
+| Policy decision, ledger settled (`warm`) | 100k | 0.38 / 0.69 | 0.19 / 0.31 |
+| Idempotency expiry pass (first new key after 60 s) | 5k-10k keys | 174-216 (whole first key) | 151 (the pass); 165-187 (whole first key) |
+| MCP server RSS after the end-to-end calls | 10k | 248 / 261 / 347 MB | 204 / 173 / 185 MB |
+
+Unchanged, as expected: `verify_ledger` (a full re-hash: 107 ms at 10k, 1,049 ms at 100k), the first decision in a new process (153 ms at 10k, 1.5 s at 100k: it parses and chain-checks every line once and now also builds the day totals, about 10% more), the explicit radar reports (`radar_full`: 143 ms at 10k, 1.4 s at 100k), and everything that does not write the ledger. New: the background re-hash (`reverify_bg`, async, off the request path) takes 11 ms at 10k and 109 ms at 100k, and runs at most every 10 s while writes continue and every 10 minutes.
+
+**The first new idempotency key after a minute** still takes 165 to 187 ms at 5,000 to 10,000 keys: the expiry pass itself now holds its 150 ms budget (151 ms, the folder listing included), and the rest is the record's own two fsyncs plus first-call warm-up (also 11 to 22 ms with an empty store). The pass then continues where it stopped on the next minute.
+
+**Headline numbers after** (median / p99, milliseconds; from the full table below):
 
 | What | Ledger 0 | Ledger 1k | Ledger 10k | Ledger 100k |
 |---|---|---|---|---|
-| Policy decision, in process (`evaluate`, ledger settled) | 0.34 / 0.65 | 0.29 / 0.60 | 0.29 / 0.60 | 0.38 / 0.69 |
-| Policy decision right after a ledger write | 0.53 / 0.85 | 2.8 / 5.6 | 25 / 32 | 249 / 279 |
-| MCP `policy_check` over stdio (baseline tool `my_budget`) | 0.67 / 1.1 (0.43 / 0.95) | | 0.66 / 1.0 (0.52 / 0.94) | |
-| MCP `send_transaction`, allowed, stub node, no ledger write | 4.9 / 7.4 | | 4.9 / 7.6 | |
-| MCP `send_transaction`, refused by policy (writes a `policy_denied` event) | 3.2 / 6.0 | | 208 / 358 | |
-| Firewall `eth_call` pass-through (direct to upstream) | 0.86 / 2.3 (0.56 / 1.7) | | 1.03 / 2.6 (0.58 / 2.0) | |
-| Firewall `eth_sendTransaction` allowed, forwarded and recorded | 5.6 / 9.4 | | 89 / 107 | |
-| Firewall `eth_sendTransaction` refused | 3.2 / 6.6 | | 41 / 52 | |
-| Ledger append (`record`), back to back | 1.4 / 2.3 | 3.7 / 7.6 | 27 / 37 | 254 / 290 |
-| `verify_ledger` (full re-hash) | 0.49 / 0.92 | 11 / 18 | 111 / 138 | 1,061 / 1,129 |
-| Spend radar pass (runs after every append in a server) | 0.53 / 0.76 | 15 / 26 | 150 / 175 | 1,528 / 1,571 |
-| Cold start | MCP server 1,179; Firewall 1,069 | first decision 21 | first decision 140 | first decision 1,291 |
-| `x402_quote` on a 402 answer (parse alone: 0.006 to 0.010) | 0.38 / 0.73 (no ledger dependence) | | | |
-| Idempotency key: new key (2 fsyncs) / replay | 5.2 / 6.5 and 0.52 / 0.91 (0 keys) | 5.6 / 9.2 and 0.52 / 1.1 (1k keys) | 5.3 / 7.4 and 0.54 / 0.80 (5k keys) | 5.2 / 7.0 and 0.55 / 0.79 (10k keys) |
+| Policy decision, in process (`evaluate`, ledger settled) | 0.26 / 0.45 | 0.34 / 0.69 | 0.34 / 0.71 | 0.19 / 0.31 |
+| Policy decision right after a ledger write | 0.39 / 0.62 | 0.42 / 0.68 | 0.42 / 0.61 | 0.41 / 0.51 |
+| MCP `policy_check` over stdio (baseline tool `my_budget`) | 0.49 / 0.78 (0.36 / 2.1) | | 0.50 / 1.1 (0.37 / 1.1) | |
+| MCP `send_transaction`, allowed, stub node, no ledger write | 4.6 / 9.0 | | 4.5 / 6.1 | |
+| MCP `send_transaction`, refused by policy (writes a `policy_denied` event) | 2.1 / 5.2 | | 2.4 / 5.4 | |
+| Firewall `eth_call` pass-through (direct to upstream) | 0.99 / 2.6 (0.60 / 1.6) | | 0.81 / 2.3 (0.53 / 1.8) | |
+| Firewall `eth_sendTransaction` allowed, forwarded and recorded | 4.7 / 8.3 | | 4.6 / 6.2 | |
+| Firewall `eth_sendTransaction` refused | 2.5 / 5.7 | | 2.5 / 4.2 | |
+| Ledger append (`record`), back to back | 0.96 / 2.2 | 0.99 / 1.6 | 0.98 / 1.6 | 0.99 / 1.1 |
+| Spend radar pass after an append | 0.33 / 0.51 | 0.29 / 3.7 | 0.30 / 0.49 | 0.53 / 0.59 |
+| `verify_ledger` (full re-hash) | 0.40 / 0.56 | 11 / 19 | 107 / 128 | 1,049 / 1,082 |
+| Background re-hash (off the request path) | 0.23 / 0.34 | 1.3 / 3.7 | 11 / 18 | 109 / 111 |
+| Cold start | MCP server 1,064; Firewall 1,015 | first decision 27 | first decision 153 | first decision 1,468 |
+| `x402_quote` on a 402 answer (parse alone: 0.005 to 0.009) | 0.37 / 0.63 (no ledger dependence) | | | |
+| Idempotency key: new key (2 fsyncs) / replay | 5.1 / 6.5 and 0.54 / 0.81 (0 keys) | 5.3 / 6.8 and 0.53 / 0.82 (1k keys) | 5.2 / 11 and 0.52 / 0.81 (5k keys) | 4.8 / 6.7 and 0.51 / 0.79 (10k keys) |
 
 <details>
-<summary>Full table (every metric, all three runs)</summary>
+<summary>Full table after (every metric, all three runs)</summary>
 
 | Scenario | Ledger entries / keys | Metric | Median ms | p95 ms | p99 ms | ops/s | n x runs | Median spread ms |
 |---|---:|---|---:|---:|---:|---:|---:|---:|
-| policy | 0 | cold | 3.56 | 3.56 | 3.56 | 281 | 1 x 3 | 3.14 to 4.83 |
-| policy | 0 | warm | 0.335 | 0.530 | 0.654 | 2678 | 2000 x 3 | 0.319 to 0.431 |
-| policy | 0 | verify | 0.490 | 0.757 | 0.921 | 1795 | 50 x 3 | 0.422 to 0.658 |
-| policy | 0 | radar_pass | 0.529 | 0.683 | 0.755 | 1753 | 50 x 3 | 0.397 to 0.610 |
-| policy | 0 | after_write | 0.528 | 0.766 | 0.845 | 1785 | 50 x 3 | 0.465 to 0.660 |
-| policy | 0 | append | 1.42 | 1.82 | 2.31 | 644 | 100 x 3 | 1.13 to 1.83 |
-| policy | 0 | append_idle | 1.62 | 4.64 | 4.64 | 462 | 5 x 3 | 1.33 to 2.04 |
-| policy | 1000 | cold | 20.9 | 20.9 | 20.9 | 47.9 | 1 x 3 | 20.7 to 22.6 |
-| policy | 1000 | warm | 0.288 | 0.463 | 0.598 | 3102 | 2000 x 3 | 0.285 to 0.295 |
-| policy | 1000 | verify | 11.1 | 15.5 | 18.3 | 82.8 | 50 x 3 | 10.9 to 12.1 |
-| policy | 1000 | radar_pass | 15.0 | 24.5 | 25.9 | 59.1 | 50 x 3 | 13.3 to 16.3 |
-| policy | 1000 | after_write | 2.79 | 4.36 | 5.59 | 317 | 50 x 3 | 2.57 to 2.99 |
-| policy | 1000 | append | 3.73 | 5.44 | 7.57 | 248 | 100 x 3 | 3.14 to 4.30 |
-| policy | 1000 | append_idle | 2.60 | 3.74 | 3.74 | 349 | 5 x 3 | 2.54 to 3.83 |
-| policy | 10000 | cold | 140 | 140 | 140 | 7.10 | 1 x 3 | 126 to 176 |
-| policy | 10000 | warm | 0.291 | 0.462 | 0.600 | 3101 | 2000 x 3 | 0.279 to 0.314 |
-| policy | 10000 | verify | 111 | 132 | 138 | 8.80 | 20 x 3 | 101 to 116 |
-| policy | 10000 | radar_pass | 150 | 174 | 175 | 6.50 | 20 x 3 | 138 to 171 |
-| policy | 10000 | after_write | 24.9 | 31.6 | 32.2 | 39.2 | 30 x 3 | 24.0 to 25.2 |
-| policy | 10000 | append | 26.9 | 33.1 | 36.9 | 36.1 | 50 x 3 | 24.5 to 27.5 |
-| policy | 10000 | append_idle | 14.5 | 18.3 | 18.3 | 65.8 | 5 x 3 | 13.3 to 16.1 |
-| policy | 100000 | cold | 1291 | 1291 | 1291 | 0.800 | 1 x 3 | 1258 to 1554 |
-| policy | 100000 | warm | 0.378 | 0.575 | 0.685 | 2460 | 2000 x 3 | 0.373 to 0.448 |
-| policy | 100000 | verify | 1061 | 1129 | 1129 | 0.900 | 5 x 3 | 1042 to 1156 |
-| policy | 100000 | radar_pass | 1528 | 1571 | 1571 | 0.700 | 5 x 3 | 1437 to 1732 |
-| policy | 100000 | after_write | 249 | 279 | 279 | 4.00 | 10 x 3 | 235 to 289 |
-| policy | 100000 | append | 254 | 290 | 290 | 3.90 | 10 x 3 | 240 to 303 |
-| policy | 100000 | append_idle | 119 | 136 | 136 | 8.20 | 5 x 3 | 117 to 131 |
-| policy | 10000 | cold (all entries today) | 139 | 139 | 139 | 7.20 | 1 x 3 | 133 to 148 |
-| policy | 10000 | warm (all entries today) | 5.94 | 8.64 | 10.0 | 160 | 1000 x 3 | 5.29 to 6.10 |
-| policy | 100000 | cold (all entries today) | 1255 | 1255 | 1255 | 0.800 | 1 x 3 | 1255 to 1453 |
-| policy | 100000 | warm (all entries today) | 67.4 | 79.7 | 93.0 | 14.5 | 200 x 3 | 64.4 to 76.6 |
-| idempotency | 0 | record | 5.24 | 6.22 | 6.54 | 188 | 200 x 3 | 4.72 to 5.28 |
-| idempotency | 0 | replay | 0.522 | 0.669 | 0.913 | 1815 | 200 x 3 | 0.486 to 0.525 |
-| idempotency | 0 | lookup | 0.431 | 0.571 | 0.696 | 2207 | 200 x 3 | 0.418 to 0.453 |
-| idempotency | 1000 | record | 5.59 | 6.54 | 9.19 | 175 | 200 x 3 | 4.84 to 5.89 |
-| idempotency | 1000 | replay | 0.519 | 0.687 | 1.05 | 1811 | 200 x 3 | 0.513 to 0.567 |
-| idempotency | 1000 | lookup | 0.437 | 0.557 | 0.712 | 2226 | 200 x 3 | 0.425 to 0.490 |
-| idempotency | 5000 | record | 5.32 | 6.58 | 7.39 | 185 | 200 x 3 | 4.93 to 5.70 |
-| idempotency | 5000 | replay | 0.541 | 0.724 | 0.800 | 1772 | 200 x 3 | 0.501 to 0.542 |
-| idempotency | 5000 | lookup | 0.450 | 0.659 | 0.739 | 2079 | 200 x 3 | 0.430 to 0.453 |
-| idempotency | 10000 | record | 5.16 | 6.26 | 7.03 | 188 | 200 x 3 | 4.98 to 5.28 |
-| idempotency | 10000 | replay | 0.546 | 0.655 | 0.794 | 1799 | 200 x 3 | 0.496 to 0.557 |
-| idempotency | 10000 | lookup | 0.457 | 0.569 | 0.702 | 2072 | 200 x 3 | 0.414 to 0.473 |
-| e2e_stdio | 0 | start | 1179 | 1179 | 1179 | 0.800 | 1 x 3 | 1108 to 1362 |
-| e2e_stdio | 0 | my_budget | 0.432 | 0.682 | 0.951 | 2122 | 200 x 3 | 0.396 to 0.455 |
-| e2e_stdio | 0 | policy_check | 0.673 | 0.924 | 1.12 | 1431 | 200 x 3 | 0.578 to 0.700 |
-| e2e_stdio | 0 | send_allowed | 4.95 | 6.41 | 7.42 | 196 | 100 x 3 | 4.72 to 5.05 |
-| e2e_stdio | 0 | send_refused | 3.24 | 4.57 | 6.00 | 302 | 100 x 3 | 2.95 to 3.29 |
-| e2e_stdio | 10000 | start | 1129 | 1129 | 1129 | 0.900 | 1 x 3 | 1063 to 1229 |
-| e2e_stdio | 10000 | my_budget | 0.515 | 0.783 | 0.941 | 1830 | 200 x 3 | 0.410 to 0.524 |
-| e2e_stdio | 10000 | policy_check | 0.656 | 0.880 | 1.02 | 1469 | 200 x 3 | 0.572 to 0.746 |
-| e2e_stdio | 10000 | send_allowed | 4.90 | 6.80 | 7.59 | 194 | 100 x 3 | 4.71 to 5.12 |
-| e2e_stdio | 10000 | send_refused | 208 | 307 | 358 | 4.40 | 100 x 3 | 201 to 215 |
-| firewall | 0 | start | 1069 | 1069 | 1069 | 0.900 | 1 x 3 | 1055 to 1110 |
-| firewall | 0 | direct_call | 0.558 | 1.10 | 1.70 | 1570 | 300 x 3 | 0.549 to 0.565 |
-| firewall | 0 | proxy_call | 0.857 | 1.40 | 2.34 | 1074 | 300 x 3 | 0.819 to 1.02 |
-| firewall | 0 | proxy_send_ok | 5.59 | 8.01 | 9.37 | 168 | 100 x 3 | 5.38 to 5.76 |
-| firewall | 0 | proxy_send_deny | 3.23 | 5.11 | 6.64 | 286 | 100 x 3 | 3.21 to 3.25 |
-| firewall | 10000 | start | 1034 | 1034 | 1034 | 1.00 | 1 x 3 | 1026 to 1060 |
-| firewall | 10000 | direct_call | 0.580 | 1.00 | 2.01 | 1499 | 300 x 3 | 0.578 to 0.593 |
-| firewall | 10000 | proxy_call | 1.03 | 1.59 | 2.60 | 911 | 300 x 3 | 0.793 to 1.16 |
-| firewall | 10000 | proxy_send_ok | 89.1 | 102 | 107 | 11.0 | 100 x 3 | 87.8 to 97.3 |
-| firewall | 10000 | proxy_send_deny | 40.5 | 46.9 | 52.3 | 24.4 | 100 x 3 | 38.8 to 40.6 |
-| x402 |  | parse_v1 | 0.010 | 0.025 | 0.043 | 70171 | 2000 x 3 | 0.009 to 0.012 |
-| x402 |  | parse_v2 | 0.006 | 0.012 | 0.030 | 136074 | 2000 x 3 | 0.006 to 0.007 |
-| x402 |  | quote_v1 | 0.385 | 0.584 | 0.728 | 2396 | 2000 x 3 | 0.383 to 0.388 |
-| x402 |  | quote_v2 | 0.375 | 0.575 | 0.687 | 2454 | 2000 x 3 | 0.373 to 0.393 |
+| policy | 0 | cold | 3.35 | 3.35 | 3.35 | 298 | 1 x 3 | 3.18 to 3.52 |
+| policy | 0 | warm | 0.261 | 0.392 | 0.454 | 3517 | 2000 x 3 | 0.254 to 0.266 |
+| policy | 0 | verify | 0.399 | 0.480 | 0.563 | 2413 | 50 x 3 | 0.385 to 0.413 |
+| policy | 0 | radar_full | 0.371 | 0.432 | 0.511 | 2656 | 50 x 3 | 0.367 to 0.386 |
+| policy | 0 | radar_pass | 0.326 | 0.420 | 0.512 | 3006 | 50 x 3 | 0.293 to 0.333 |
+| policy | 0 | reverify_bg | 0.234 | 0.323 | 0.344 | 3995 | 50 x 3 | 0.231 to 0.237 |
+| policy | 0 | after_write | 0.387 | 0.481 | 0.617 | 2488 | 50 x 3 | 0.364 to 0.387 |
+| policy | 0 | append | 0.964 | 1.18 | 2.21 | 992 | 100 x 3 | 0.903 to 1.00 |
+| policy | 0 | append_idle | 1.38 | 2.28 | 2.28 | 660 | 5 x 3 | 1.32 to 4.27 |
+| policy | 1000 | cold | 26.5 | 26.5 | 26.5 | 37.7 | 1 x 3 | 23.1 to 28.9 |
+| policy | 1000 | warm | 0.344 | 0.522 | 0.688 | 2626 | 2000 x 3 | 0.339 to 0.345 |
+| policy | 1000 | verify | 11.1 | 16.2 | 18.9 | 85.4 | 50 x 3 | 10.4 to 11.1 |
+| policy | 1000 | radar_full | 13.8 | 18.4 | 21.5 | 69.3 | 50 x 3 | 13.0 to 14.1 |
+| policy | 1000 | radar_pass | 0.285 | 0.450 | 3.66 | 2705 | 50 x 3 | 0.278 to 0.323 |
+| policy | 1000 | reverify_bg | 1.32 | 2.50 | 3.66 | 674 | 50 x 3 | 1.29 to 1.33 |
+| policy | 1000 | after_write | 0.417 | 0.633 | 0.677 | 2210 | 50 x 3 | 0.383 to 0.444 |
+| policy | 1000 | append | 0.994 | 1.46 | 1.56 | 874 | 100 x 3 | 0.921 to 1.05 |
+| policy | 1000 | append_idle | 1.50 | 4.72 | 4.72 | 383 | 5 x 3 | 1.38 to 4.76 |
+| policy | 10000 | cold | 153 | 153 | 153 | 6.50 | 1 x 3 | 149 to 170 |
+| policy | 10000 | warm | 0.342 | 0.519 | 0.711 | 2678 | 2000 x 3 | 0.341 to 0.359 |
+| policy | 10000 | verify | 107 | 120 | 128 | 9.10 | 20 x 3 | 100 to 108 |
+| policy | 10000 | radar_full | 143 | 155 | 161 | 6.90 | 20 x 3 | 133 to 147 |
+| policy | 10000 | radar_pass | 0.297 | 0.349 | 0.492 | 3258 | 30 x 3 | 0.280 to 0.324 |
+| policy | 10000 | reverify_bg | 11.2 | 14.6 | 18.3 | 88.1 | 20 x 3 | 10.7 to 13.3 |
+| policy | 10000 | after_write | 0.422 | 0.536 | 0.612 | 2320 | 30 x 3 | 0.370 to 0.671 |
+| policy | 10000 | append | 0.979 | 1.27 | 1.55 | 983 | 50 x 3 | 0.930 to 1.46 |
+| policy | 10000 | append_idle | 1.90 | 3.53 | 3.53 | 446 | 5 x 3 | 1.21 to 4.90 |
+| policy | 100000 | cold | 1468 | 1468 | 1468 | 0.700 | 1 x 3 | 1355 to 1683 |
+| policy | 100000 | warm | 0.188 | 0.274 | 0.313 | 5120 | 2000 x 3 | 0.182 to 0.189 |
+| policy | 100000 | verify | 1049 | 1082 | 1082 | 0.900 | 5 x 3 | 1046 to 1057 |
+| policy | 100000 | radar_full | 1411 | 1536 | 1536 | 0.700 | 5 x 3 | 1407 to 1487 |
+| policy | 100000 | radar_pass | 0.529 | 0.587 | 0.587 | 1858 | 10 x 3 | 0.522 to 0.530 |
+| policy | 100000 | reverify_bg | 109 | 111 | 111 | 9.20 | 5 x 3 | 107 to 112 |
+| policy | 100000 | after_write | 0.408 | 0.511 | 0.511 | 2331 | 10 x 3 | 0.402 to 0.409 |
+| policy | 100000 | append | 0.991 | 1.09 | 1.09 | 996 | 10 x 3 | 0.966 to 0.992 |
+| policy | 100000 | append_idle | 1.44 | 1.71 | 1.71 | 690 | 5 x 3 | 1.43 to 1.52 |
+| policy | 10000 | cold (all entries today) | 147 | 147 | 147 | 6.80 | 1 x 3 | 147 to 162 |
+| policy | 10000 | warm (all entries today) | 0.347 | 0.486 | 0.668 | 2669 | 1000 x 3 | 0.338 to 0.407 |
+| policy | 100000 | cold (all entries today) | 1498 | 1498 | 1498 | 0.700 | 1 x 3 | 1370 to 1514 |
+| policy | 100000 | warm (all entries today) | 0.190 | 0.250 | 0.302 | 5074 | 200 x 3 | 0.189 to 0.202 |
+| idempotency | 0 | record | 5.14 | 6.00 | 6.45 | 191 | 200 x 3 | 5.04 to 5.35 |
+| idempotency | 0 | replay | 0.535 | 0.643 | 0.811 | 1782 | 200 x 3 | 0.504 to 0.556 |
+| idempotency | 0 | lookup | 0.436 | 0.575 | 0.650 | 2139 | 200 x 3 | 0.426 to 0.480 |
+| idempotency | 1000 | record | 5.33 | 6.27 | 6.77 | 186 | 200 x 3 | 5.06 to 5.58 |
+| idempotency | 1000 | replay | 0.525 | 0.701 | 0.820 | 1789 | 200 x 3 | 0.524 to 0.531 |
+| idempotency | 1000 | lookup | 0.452 | 0.562 | 0.708 | 2140 | 200 x 3 | 0.446 to 0.459 |
+| idempotency | 5000 | record | 5.22 | 7.88 | 10.7 | 180 | 200 x 3 | 5.07 to 5.71 |
+| idempotency | 5000 | replay | 0.515 | 0.652 | 0.810 | 1868 | 200 x 3 | 0.509 to 0.554 |
+| idempotency | 5000 | lookup | 0.432 | 0.594 | 0.688 | 2199 | 200 x 3 | 0.426 to 0.556 |
+| idempotency | 10000 | record | 4.79 | 6.27 | 6.70 | 195 | 200 x 3 | 4.77 to 5.38 |
+| idempotency | 10000 | replay | 0.508 | 0.663 | 0.792 | 1914 | 200 x 3 | 0.499 to 0.547 |
+| idempotency | 10000 | lookup | 0.420 | 0.580 | 1.15 | 2165 | 200 x 3 | 0.417 to 0.435 |
+| e2e_stdio | 0 | start | 1064 | 1064 | 1064 | 0.900 | 1 x 3 | 1055 to 1107 |
+| e2e_stdio | 0 | my_budget | 0.358 | 0.993 | 2.08 | 2099 | 200 x 3 | 0.347 to 0.378 |
+| e2e_stdio | 0 | policy_check | 0.494 | 0.714 | 0.781 | 1906 | 200 x 3 | 0.446 to 0.523 |
+| e2e_stdio | 0 | send_allowed | 4.56 | 6.77 | 9.04 | 207 | 100 x 3 | 4.48 to 4.67 |
+| e2e_stdio | 0 | send_refused | 2.11 | 3.37 | 5.21 | 427 | 100 x 3 | 2.10 to 2.15 |
+| e2e_stdio | 10000 | start | 1162 | 1162 | 1162 | 0.900 | 1 x 3 | 1103 to 1320 |
+| e2e_stdio | 10000 | my_budget | 0.367 | 0.597 | 1.13 | 2439 | 200 x 3 | 0.366 to 0.381 |
+| e2e_stdio | 10000 | policy_check | 0.496 | 0.793 | 1.11 | 1810 | 200 x 3 | 0.465 to 0.509 |
+| e2e_stdio | 10000 | send_allowed | 4.45 | 5.45 | 6.14 | 221 | 100 x 3 | 4.44 to 4.70 |
+| e2e_stdio | 10000 | send_refused | 2.35 | 3.59 | 5.37 | 397 | 100 x 3 | 2.29 to 2.40 |
+| firewall | 0 | start | 1015 | 1015 | 1015 | 1.00 | 1 x 3 | 1014 to 1070 |
+| firewall | 0 | direct_call | 0.598 | 1.29 | 1.60 | 1454 | 300 x 3 | 0.519 to 0.627 |
+| firewall | 0 | proxy_call | 0.989 | 1.70 | 2.57 | 918 | 300 x 3 | 0.828 to 1.13 |
+| firewall | 0 | proxy_send_ok | 4.74 | 6.17 | 8.34 | 202 | 100 x 3 | 4.42 to 5.40 |
+| firewall | 0 | proxy_send_deny | 2.50 | 3.93 | 5.71 | 365 | 100 x 3 | 2.48 to 2.66 |
+| firewall | 10000 | start | 1014 | 1014 | 1014 | 1.00 | 1 x 3 | 1005 to 1049 |
+| firewall | 10000 | direct_call | 0.526 | 0.911 | 1.83 | 1662 | 300 x 3 | 0.514 to 0.526 |
+| firewall | 10000 | proxy_call | 0.807 | 1.27 | 2.29 | 1149 | 300 x 3 | 0.807 to 0.819 |
+| firewall | 10000 | proxy_send_ok | 4.57 | 5.23 | 6.20 | 214 | 100 x 3 | 4.57 to 4.60 |
+| firewall | 10000 | proxy_send_deny | 2.47 | 3.16 | 4.21 | 390 | 100 x 3 | 2.45 to 2.50 |
+| x402 |  | parse_v1 | 0.009 | 0.017 | 0.028 | 90130 | 2000 x 3 | 0.009 to 0.010 |
+| x402 |  | parse_v2 | 0.005 | 0.008 | 0.022 | 155318 | 2000 x 3 | 0.005 to 0.006 |
+| x402 |  | quote_v1 | 0.377 | 0.507 | 0.619 | 2569 | 2000 x 3 | 0.369 to 0.381 |
+| x402 |  | quote_v2 | 0.371 | 0.512 | 0.633 | 2517 | 2000 x 3 | 0.370 to 0.380 |
 
 </details>
 
-**Memory (RSS).** The policy engine in process with a 10,000-entry ledger used 140 to 143 MB idle (54 MB for Node before Leeway was imported). After 10,000 evaluations it used 154 to 156 MB, with the JS heap flat at 25.3 to 25.5 MB, so there is no growth per evaluation. The MCP server process used 125 to 127 MB idle with an empty ledger and 175 to 181 MB with 10,000 entries. After the end-to-end calls it used 153 to 154 MB (empty ledger) and 248, 261 and 347 MB (10,000 entries). That last spread follows the radar's full re-parse after every write (finding 2): it is garbage awaiting collection, not a leak that was measured.
+The full table before is in the raw report linked above (and in this page's history).
+
+**Memory (RSS), after.** The policy engine in process with a 10,000-entry ledger used 134 to 146 MB idle and 153 to 155 MB after 10,000 evaluations. The MCP server process used 123 to 124 MB idle with an empty ledger and 170 to 171 MB with 10,000 entries; after the end-to-end calls, 154 to 156 MB (empty ledger) and 173 to 204 MB (10,000 entries), against 248 to 347 MB before, when every write re-parsed the whole ledger for the radar.
 
 **How to read the table.**
 
-- **Steady-state cost per check is flat in ledger size.** `evaluate()` keeps per-day totals in memory and reads only the bytes appended since the last call, so 100,000 entries cost about the same as none: about 0.3 ms, mostly a few small file calls (stat, open, read the tail, read the claims file) that notice writes made by other processes.
-- **Over MCP the transport is about half the cost.** `my_budget` (no policy work) is 0.43 ms and `policy_check` is 0.67 ms.
+- **Per-request cost is flat in ledger size, before and after a write.** `evaluate()` reads only the bytes appended since the last call. Right after a write it also compares the last 64 KiB of the ledger with what it ingested (the guard against an in-place edit within one file-clock tick); a deeper edit in that tick is left to the background re-hash. See the [design note](design/incremental-ledger.md) for what is checked where, and the threat analysis.
+- **Over MCP the transport is about half the cost.** `my_budget` (no policy work) is 0.36 ms and `policy_check` is 0.49 ms.
 - **A send's own work is a few milliseconds.** Most of it is simulation decoding, signing and checks. In real use the RPC round trips for simulation and broadcast (not measured) are usually far larger.
-- **The allowed e2e send writes nothing to the ledger here,** because the stub node refuses the broadcast before anything is sent, so Leeway releases the reservation. A real successful send records a spend and pays the append and radar costs below: the Firewall's `proxy_send_ok`, which does record, shows that cost.
+- **The allowed e2e send writes nothing to the ledger here,** because the stub node refuses the broadcast before anything is sent, so Leeway releases the reservation. The Firewall's `proxy_send_ok`, which does record, shows the cost of a send that writes.
 - **The idempotency store does not slow down with more keys** (one file per key). The store's cap is 5,000 unexpired records (`MAX_RECORDS`), so the 10,000-key folder is an overfull store, measured only to show the effect of folder size.
 
 ## Findings
 
-**1. For 2 s after any ledger write, every check re-reads and re-hashes the whole ledger file (O(ledger) per request). Partly fixed.** `policy.js` `sync()` guards against an in-place edit made within one file-clock tick, which leaves size and mtime unchanged: while the last write is less than `SETTLE_MS` = 2 s old, it compares a SHA-256 of every byte already read. Each `readLog()` called `sync()` twice, so one `evaluate()` read the file 4 times. **Fixed in this branch** (commit `fdd5aee`, a five-line change; `npm test` passes, 85 suites): one `sync()` per `readLog()`, so 2 reads per evaluate. The bench counts the bytes, which do not depend on load: 19.2 MB before and 9.6 MB after per evaluate on a 10,000-entry (4.8 MB) ledger, and 96 MB after on 100,000 entries (48 MB). **Still open:** a decision right after a write costs 25 ms at 10k entries and 249 ms at 100k. `record()` still reads the whole file twice per back-to-back append (9.6 MB on the 4.8 MB ledger; 254 ms at 100k, 119 ms when the ledger was idle for 2 s). A server under a steady stream of writes is always inside the 2 s window. Not changed here, because it is a tamper-detection guard and changing it is a security decision. Options: skip the re-hash while this process holds the ledger lock and made the last write itself; keep a digest per chunk and re-hash only the tail plus a rolling sample; or rotate the ledger into sealed segments.
+The first benchmark (the "before" column) found five problems. Status after the incremental ledger ([design note](design/incremental-ledger.md)):
 
-**2. The spend radar re-verifies the whole ledger after every append, on the server's event loop (O(ledger) per write). Not fixed.** `radar.js` `startRadar` runs `check()` after every ledger append (coalesced by `setImmediate`). Each pass calls `ledgerSnapshot()`, which reads, parses and re-hashes every line before the rules run: 15 ms at 1k entries, 150 ms at 10k, 1.5 s at 100k. Requests that write the ledger wait behind it. With 10,000 entries, `send_transaction` refused by policy (it writes a `policy_denied` event) took a median of 208 ms instead of 3.2 ms, and a Firewall send that is forwarded and recorded took 89 ms instead of 5.6 ms. At 100,000 entries, expect about 1.5 s per write-path request. The radar is on by default (`LEEWAY_RADAR`). A fix means feeding the rules from the incremental ledger cache (new entries only, the chain already checked as lines are ingested), or limiting a pass to its lookback window. That is a design change to a security feature, so it is listed here, not made.
+**1. For 2 s after any ledger write, every check re-read and re-hashed the whole ledger file. Fixed.** `sync()` now decides from the file's identity (inode or file id, device, size, mtime and ctime; ctime cannot be set back with `utimes()`) and the last 64 KiB it ingested whether earlier bytes changed, and reads only appended bytes. A decision right after a write costs 0.41 ms at 100,000 entries (was 249 ms), an append 0.99 ms (was 254 ms), and 0.1 MB is read per decision (was 96 MB). An in-place edit beyond the last 64 KiB within one file-clock tick of a write is found by a background re-hash of the whole file (async, off the request path) within about 10 s, instead of on the next call; the design note's threat analysis explains why that is no weaker than before (two gaps that existed before, `utimes()` after the 2-s window and an old-byte edit plus an append, are now closed or bounded).
 
-**3. A decision costs O(today's entries).** `stateAt()` filters today's UTC bucket for the daily total and the 60-minute window. With realistic volumes (the default limit is 20 transactions per hour) this is invisible. In the worst case, with every entry in today's bucket, it costs 5.9 ms at 10,000 entries and 67 ms at 100,000. Running totals per day and a pointer into the hour window would make it O(1). Not fixed.
+**2. The spend radar re-verified the whole ledger after every append, on the event loop. Fixed.** The server's pass reads the entries the policy cache already verified and keeps per-rule state as they arrive (first spend per counterparty, day totals, ledger-ordered event lists with a running maximum of entry time, the unusual-hours window), so a pass costs O(new entries + entries in the lookback window): 0.53 ms at 100,000 entries (was 1.5 s). A refused `send_transaction` at 10,000 entries takes 2.4 ms (was 208 ms); a recorded Firewall send 4.6 ms (was 89 ms). Over random ledgers the incremental pass gives exactly the alerts of the full pass (`test/incremental-ledger.js`). The radar read tools (`spend_report`, `radar_alerts`, `leeway-mcp radar`, the dashboard) still re-read and re-verify the file in full.
 
-**4. Linear one-off costs, as expected.** The first decision in a new process parses the whole ledger once (140 ms at 10k, 1.3 s at 100k), and `verify_ledger` re-hashes all of it (111 ms at 10k, 1.06 s at 100k). Both are linear and outside the per-request path.
+**3. A decision cost O(today's entries). Fixed.** Running totals per UTC day and per agent, and two binary searches for the 60-minute window while the day's entries are in time order: 0.19 ms at 100,000 entries all in the last hour (was 67 ms). A day with entries out of time order (two processes, injected clocks) scans only the window.
 
-**5. Small: the idempotency store's expiry pass can exceed its 150 ms budget.** The first new key after 60 s runs a pass whose budget clock starts after `readdir` and the sort. With 5,000 to 10,000 records that first key took 174 to 216 ms; otherwise a new key takes about 5 ms. It happens at most once a minute.
+**4. Linear one-off costs, as expected.** The first decision in a new process parses and chain-checks the whole ledger once (153 ms at 10k, 1.5 s at 100k, about 10% more than before: it also builds the day totals), `verify_ledger` re-hashes all of it (107 ms at 10k, 1.05 s at 100k), and so does the background re-hash (109 ms at 100k, async). None is on the per-request path.
+
+**5. Small: the idempotency store's expiry pass exceeded its 150 ms budget. Fixed.** The budget clock now starts before the folder listing; the pass examines at least 16 records, stops on budget (151 ms at 5,000 and 10,000 records) and the next pass continues from its cursor.
 
 ## Quotable
 
-One sentence that stays inside what was measured (steady state, offline):
+One sentence that stays inside what was measured (offline):
 
-> On a Windows laptop (Intel Core i5-10300H, 16 GB RAM, Node 24), Leeway's policy check took a median of 0.3 ms (p99 under 0.7 ms) per decision with a spend ledger of up to 100,000 entries, and 0.7 ms (p99 1.1 ms) as a full MCP tool call over stdio; network and chain time are not included.
+> On a Windows laptop (Intel Core i5-10300H, 16 GB RAM, Node 24), Leeway's policy check took a median of 0.2 to 0.4 ms (p99 under 0.75 ms) per decision with a spend ledger of up to 100,000 entries, also right after a ledger write, and 0.5 ms (p99 1.1 ms) as a full MCP tool call over stdio; network and chain time are not included.
 
-Do not quote it for bursts of writes on a large ledger (findings 1 and 2), and do not shorten it to "Leeway adds 0.3 ms to a transaction": a send's own work is about 5 ms, and the RPC round trips come on top of that.
+Do not shorten it to "Leeway adds 0.3 ms to a transaction": a send's own work is about 5 ms, and the RPC round trips come on top of that.
 
 ## Reproduce
 
@@ -182,6 +226,6 @@ node bench/run.mjs --only policy,x402 --runs 1    # a subset
 
 Run it on a quiet machine, plugged in, and say what else was running. The report lists the CPU, core count, RAM, OS, Node version, seed and background load, so two reports can be compared. Absolute numbers depend on the disk and the OS as much as on the CPU: the ledger and the idempotency store are files, and Windows file calls are slower than Linux ones.
 
-**Regression gate.** `npm test` runs `node bench/run.mjs --quick --check` as one of its steps. It fails only when a quick-mode median is above its ceiling in [`server/bench/thresholds.json`](../server/bench/thresholds.json). Each ceiling is about 10x (rounded up, at least 5 ms) the median measured on the loaded laptop above, so CI noise does not fail it but a 10x regression does. Regenerate the ceilings only on purpose, after a deliberate change in cost.
+**Regression gate.** `npm test` runs `node bench/run.mjs --quick --check` as one of its steps. It fails only when a quick-mode median is above its ceiling in [`server/bench/thresholds.json`](../server/bench/thresholds.json). Each ceiling is about 10x (rounded up, at least 5 ms) the median measured on the loaded laptop above, so CI noise does not fail it but a 10x regression does. The ceilings for `after_write`, `append`, `radar_pass`, `radar_full` and `reverify_bg` were regenerated after the incremental ledger: an O(ledger) re-read after a write at 1,000 entries (about 9 ms in quick mode) now fails the 5 ms ceiling. Regenerate the ceilings only on purpose, after a deliberate change in cost.
 
-The raw report behind the table above is [`benchmarks/2026-12-07-windows-laptop.json`](benchmarks/2026-12-07-windows-laptop.json).
+The raw reports behind the tables above are [`benchmarks/2026-12-07-windows-laptop-incremental.json`](benchmarks/2026-12-07-windows-laptop-incremental.json) (after) and [`benchmarks/2026-12-07-windows-laptop.json`](benchmarks/2026-12-07-windows-laptop.json) (before).
