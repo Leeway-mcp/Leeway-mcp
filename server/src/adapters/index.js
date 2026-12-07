@@ -13,8 +13,8 @@
 // (bound to the exact parameters, single use). The adapter never approves anything and no framework decision can:
 // a framework's "approve" only lets the adapter look again.
 //
-// No framework is imported here. The framework bindings (./vercel-ai.js, ./openai-agents.js, ./langchain.js,
-// ./agentkit.js) turn a guard into that framework's tools.
+// No framework is imported here. The framework bindings (./vercel-ai.js, ./openai-agents.js, ./langchain.js, ./mastra.js,
+// ./adk.js, ./agentkit.js) turn a guard into that framework's tools.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
