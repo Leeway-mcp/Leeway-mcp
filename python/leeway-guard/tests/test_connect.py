@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -19,11 +20,21 @@ from leeway_guard.client import child_env, server_command
 
 def test_default_command_pins_the_tested_release(monkeypatch: Any) -> None:
     monkeypatch.delenv("LEEWAY_MCP_COMMAND", raising=False)
-    assert DEFAULT_COMMAND == ("npx", "-y", f"leeway-mcp@{LEEWAY_MCP_VERSION}") and LEEWAY_MCP_VERSION == "1.0.2"
+    # one pin (client.LEEWAY_MCP_VERSION), an exact release: never a range, a dist-tag or @latest
+    assert re.fullmatch(r"\d+\.\d+\.\d+", LEEWAY_MCP_VERSION)
+    # Outcome.partial maps Leeway's status "partial", which leeway-mcp sends from 1.1.0 on
+    assert tuple(int(p) for p in LEEWAY_MCP_VERSION.split(".")) >= (1, 1, 0)
+    assert DEFAULT_COMMAND == ("npx", "-y", f"leeway-mcp@{LEEWAY_MCP_VERSION}")
     if shutil.which("npx"):
-        assert server_command()[1:] == ["-y", "leeway-mcp@1.0.2"]
+        assert server_command()[1:] == ["-y", f"leeway-mcp@{LEEWAY_MCP_VERSION}"]
     monkeypatch.setenv("LEEWAY_MCP_COMMAND", json.dumps([sys.executable, "server.js"]))
     assert server_command()[1:] == ["server.js"]
+
+
+def test_the_readme_names_the_pin() -> None:
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert f"npx -y leeway-mcp@{LEEWAY_MCP_VERSION}" in readme
+    assert not re.search(r"leeway-mcp@(?!" + re.escape(LEEWAY_MCP_VERSION) + r"\b|latest\b|<)", readme)
 
 
 def test_child_env_passes_only_leeway_settings(monkeypatch: Any) -> None:

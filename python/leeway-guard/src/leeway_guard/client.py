@@ -43,8 +43,12 @@ __all__ = [
     "connect_leeway", "server_command", "child_env", "check_health",
 ]
 
-#: The leeway-mcp release this package is tested with; the default stdio command pins it.
-LEEWAY_MCP_VERSION = "1.0.2"
+#: The leeway-mcp release this package is tested with; the default stdio command pins it. This is the only place the
+#: pin lives: DEFAULT_COMMAND, the README and the docs follow it (server/test/python-guard.js checks them).
+#: 1.1.0 must be on npm before this package is published to PyPI: `Outcome.partial` (Leeway's `status: "partial"` for
+#: a partly sent sequential batch) first comes from leeway-mcp 1.1.0, and the publish workflow refuses a pin that npm
+#: does not have. How the pin moves with releases: docs/PYPI.md ("The leeway-mcp pin").
+LEEWAY_MCP_VERSION = "1.1.0"
 DEFAULT_COMMAND: tuple[str, ...] = ("npx", "-y", f"leeway-mcp@{LEEWAY_MCP_VERSION}")
 DEFAULT_CALL_TIMEOUT = 120.0
 

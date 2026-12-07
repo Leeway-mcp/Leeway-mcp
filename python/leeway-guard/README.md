@@ -1,6 +1,6 @@
 # leeway-guard
 
-Leeway's framework guard for Python agents. It routes an agent's tool calls through a [Leeway](https://github.com/Leeway-mcp/Leeway-mcp) MCP server and maps Leeway's "parked for the owner" to the framework's own human-in-the-loop flow: an **OpenAI Agents SDK** interruption, a **LangChain / LangGraph** `interrupt()` or a **Pydantic AI** deferred tool call. **CrewAI** has no interrupt for a tool call, so there the parked call comes back as a structured "pending owner approval" result and the app runs the crew again once the owner decided (see [CrewAI](#crewai)). It is the Python counterpart of the JS adapters in `leeway-mcp/adapters` ([docs/ADAPTERS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md)).
+Leeway's framework guard for Python agents. It routes an agent's tool calls through a [Leeway](https://github.com/Leeway-mcp/Leeway-mcp) MCP server and maps Leeway's "parked for the owner" to the framework's own human-in-the-loop flow: an **OpenAI Agents SDK** interruption, a **LangChain / LangGraph** `interrupt()` or a **Pydantic AI** deferred tool call. **CrewAI** has no interrupt for a tool call, so there the parked call comes back as a structured "pending owner approval" result and the app runs the crew again once the owner decided (see the CrewAI section below). It is the Python counterpart of the JS adapters in `leeway-mcp/adapters` ([docs/ADAPTERS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md)).
 
 - **It only routes.** Policy, simulation, approvals and the ledger stay in Leeway. The guard sends the call and reads the answer.
 - **A framework's approval never approves a spend.** When your app approves an interruption, the guard asks Leeway's `approval_status` (read-only). It sends the same call with the approval id only once the **owner** approved it in Leeway. Until then the model is told the call is still waiting.
@@ -8,26 +8,23 @@ Leeway's framework guard for Python agents. It routes an agent's tool calls thro
 - **Fail closed.** An answer the guard cannot read is a refusal. A signing call that was sent and then lost (a timeout, a broken connection) is `failed` with `unknown=True`. The guard then asks Leeway again under the **same key** and reports Leeway's recorded outcome.
 - **One runtime dependency:** the official [`mcp`](https://pypi.org/project/mcp/) SDK (1.30+ or 2.x). The framework integrations are optional extras.
 
-Status: preview (0.2.0). Python 3.10+ (the Pydantic AI integration: 3.11+). MIT.
+**Status: preview (0.2.0).** The API can still change in a minor release. The tests run offline: inside the real frameworks with scripted models, against a fake Leeway server and against the real Leeway server with a chain stub (no transaction leaves the machine). Python 3.10+ (the Pydantic AI integration: 3.11+). MIT.
 
 ## Install
 
-From source today (not on PyPI yet):
-
 ```bash
-git clone https://github.com/Leeway-mcp/Leeway-mcp
-pip install ./Leeway-mcp/python/leeway-guard                    # core
-pip install "./Leeway-mcp/python/leeway-guard[openai-agents]"   # + the OpenAI Agents SDK
-pip install "./Leeway-mcp/python/leeway-guard[langchain]"       # + LangChain / LangGraph
-pip install "./Leeway-mcp/python/leeway-guard[pydantic-ai]"     # + Pydantic AI (Python 3.11+)
-pip install "./Leeway-mcp/python/leeway-guard[crewai]"          # + CrewAI (in its own environment, see below)
+pip install leeway-guard                     # core
+pip install "leeway-guard[openai-agents]"    # + the OpenAI Agents SDK
+pip install "leeway-guard[langchain]"        # + LangChain / LangGraph
+pip install "leeway-guard[pydantic-ai]"      # + Pydantic AI (Python 3.11+)
+pip install "leeway-guard[crewai]"           # + CrewAI (in its own environment, see below)
 ```
 
-Once published: `pip install leeway-guard`, then the same extras (`"leeway-guard[openai-agents]"`, `[langchain]`, `[pydantic-ai]`, `[crewai]`).
+PyPI gets its first release with 0.2.0. Until it is there, install from a checkout: `git clone https://github.com/Leeway-mcp/Leeway-mcp`, then `pip install "./Leeway-mcp/python/leeway-guard[openai-agents]"` (or any other extra).
 
 The `crewai` extra cannot share an environment with `openai-agents`: CrewAI 1.15.50 requires `openai<3` and the OpenAI Agents SDK 0.26.2 requires `openai>=3`. The extras `test-pydantic-ai` and `test-crewai` pin the exact versions the binding tests ran with.
 
-Node 18+ must be on `PATH` for the default stdio server. By default the guard starts `npx -y leeway-mcp@1.0.2`, the release this package is tested with.
+Node 18.17+ must be on `PATH` for the default stdio server. By default the guard starts `npx -y leeway-mcp@1.1.0`, the release this package is tested with (`LEEWAY_MCP_VERSION`). Outcomes marked `partial` need leeway-mcp 1.1.0 or later. To run another Leeway, pass `command=`, set `LEEWAY_MCP_COMMAND`, or connect to a running one with `url=`.
 
 ## Quick start
 
@@ -228,6 +225,8 @@ Unclear in those docs, settled by reading the installed source and by the tests:
 
 ## Tests
 
+From a checkout of the repository, in `python/leeway-guard`:
+
 ```bash
 pip install -e ".[test,openai-agents,langchain,test-pydantic-ai]"
 pytest
@@ -235,35 +234,19 @@ pytest
 pip install -e ".[test-crewai]" && pytest
 ```
 
-A test file whose framework is not installed is skipped.
+The source distribution carries the same tests. A test file whose framework is not installed is skipped.
 
 All offline:
 
-- a fake Leeway MCP server process (`tests/fake_leeway.py`, JSON-RPC over stdio, standard library only) covers: allowed, refused, parked → approved → done once, denied, a timeout → asked again under the same key → the recorded outcome (also after a restart with a `FileStore`), a new tool call = a new key, a server before 1.0.1.
+- a fake Leeway MCP server process ([`tests/fake_leeway.py`](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/python/leeway-guard/tests/fake_leeway.py), JSON-RPC over stdio, standard library only) covers: allowed, refused, parked → approved → done once, denied, a timeout → asked again under the same key → the recorded outcome (also after a restart with a `FileStore`), a new tool call = a new key, a server before 1.0.1.
 - the bindings run inside the real Agents SDK `Runner`, a real `create_agent` graph, a real Pydantic AI `Agent` (`FunctionModel`) and a real CrewAI `Crew` (a scripted `BaseLLM`: native tool calls and the text loop, `kickoff_async` and `akickoff`). For Pydantic AI and CrewAI they cover: allowed, parked → approved → paid once, parked → denied, refused, outcome unknown → the same key, a reused tool call id with other arguments refused, and a partial batch.
 - with Node and the repository's `server/node_modules`, the guard also runs against this repository's real server with the chain stub (nothing leaves the machine) and the Streamable HTTP server.
-- `tests/vectors/idempotency-keys.json` holds the cross-language key vectors. `server/scripts/python-guard-vectors.mjs` writes them from the JS adapters. `server/test/python-guard.js` (in `npm test`) checks them in JS and runs this suite when a Python with `mcp` and `pytest` is available (`LEEWAY_PYTHON_GUARD=<python>`).
+- [`tests/vectors/idempotency-keys.json`](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/python/leeway-guard/tests/vectors/idempotency-keys.json) holds the cross-language key vectors. [`server/scripts/python-guard-vectors.mjs`](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/server/scripts/python-guard-vectors.mjs) writes them from the JS adapters. [`server/test/python-guard.js`](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/server/test/python-guard.js) (in `npm test`) checks them in JS and runs this suite when a Python with `mcp` and `pytest` is available (`LEEWAY_PYTHON_GUARD=<python>`).
 
-## Publishing to PyPI (maintainers)
+## Links
 
-The owner publishes. Nothing in CI uploads.
-
-1. Bump `version` in `pyproject.toml` and `__version__` in `src/leeway_guard/__init__.py`, and add the CHANGELOG line.
-2. Build and check:
-
-   ```bash
-   cd python/leeway-guard
-   python -m pip install --upgrade build twine
-   python -m build                      # dist/leeway_guard-<v>.tar.gz and dist/leeway_guard-<v>-py3-none-any.whl
-   python -m twine check dist/*
-   ```
-
-3. Optional dry run on TestPyPI: `python -m twine upload --repository testpypi dist/*`, then `pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ leeway-guard`.
-4. Upload with an API token (create one at <https://pypi.org/manage/account/token/>, scoped to the project after the first upload):
-
-   ```bash
-   TWINE_USERNAME=__token__ TWINE_PASSWORD=pypi-... python -m twine upload dist/*
-   ```
-
-5. Or use trusted publishing (no long-lived token): on PyPI, add a pending publisher for project `leeway-guard` (owner `Leeway-mcp`, repository `Leeway-mcp`, a workflow such as `pypi-publish.yml`, environment `pypi`). Then a workflow with `permissions: id-token: write` runs `python -m build` and `pypa/gh-action-pypi-publish` (pinned by SHA like the other actions). See <https://docs.pypi.org/trusted-publishers/>.
-6. After the upload, change the examples' `requirements.txt` from the local path to `leeway-guard==<v>`, and change "install from source" here to `pip install leeway-guard`.
+- Source: <https://github.com/Leeway-mcp/Leeway-mcp/tree/main/python/leeway-guard>
+- Examples: [examples/adapters/python](https://github.com/Leeway-mcp/Leeway-mcp/tree/main/examples/adapters/python) (OpenAI Agents SDK, LangChain, Pydantic AI, CrewAI)
+- Tutorials: [5 minutes: guard your Python agent](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/python.md), [Pydantic AI](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/pydantic-ai.md), [CrewAI](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/tutorials/crewai.md)
+- Changelog: [CHANGELOG.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md). Security reports: [SECURITY.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/SECURITY.md)
+- Maintainers: how this package is published to PyPI, [docs/PYPI.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/PYPI.md)

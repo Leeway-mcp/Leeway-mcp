@@ -205,7 +205,7 @@ from leeway_guard.langchain import leeway_langchain_tools                       
 from leeway_guard.pydantic_ai import leeway_pydantic_ai_tools, leeway_approvals      # [pydantic-ai]
 from leeway_guard.crewai import leeway_crewai_tools, leeway_crewai_parked            # [crewai]
 
-async with LeewayGuard.connect(store=FileStore("leeway-guard.json")) as guard:      # npx -y leeway-mcp@1.0.2, or url= / command=
+async with LeewayGuard.connect(store=FileStore("leeway-guard.json")) as guard:      # npx -y leeway-mcp@1.1.0, or url= / command=
     o = await guard.run("x402_pay", {"url": url}, key=tool_call_id)                  # done (tx_hash) | parked (approval_id) | refused | failed (unknown)
 ```
 

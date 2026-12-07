@@ -38,7 +38,7 @@ python agent.py --spend     # refused + parked, in the framework's approval flow
 python agent.py --spend --wait
 ```
 
-Which Leeway: `LEEWAY_MCP_COMMAND` (a JSON list such as `["node", "C:/leeway/server/src/index.js"]`, or a command line without quoting). Otherwise this repository's `server/src/index.js` when the example runs inside the repository. Otherwise `npx -y leeway-mcp@1.0.2` (the release `leeway-guard` pins). Node 22 must be on `PATH`. State goes to a new temp folder (`LEEWAY_DEMO_STATE` to choose one), never `~/.leeway-mcp`. Approval channels and tokens your shell may set are cleared for the demo. Python 3.10+ (Agents SDK) / 3.11+ (LangChain, Pydantic AI) / 3.10 to 3.13 (CrewAI).
+Which Leeway: `LEEWAY_MCP_COMMAND` (a JSON list such as `["node", "C:/leeway/server/src/index.js"]`, or a command line without quoting). Otherwise this repository's `server/src/index.js` when the example runs inside the repository. Otherwise `npx -y leeway-mcp@1.1.0` (the release `leeway-guard` pins). Node 22 must be on `PATH`. State goes to a new temp folder (`LEEWAY_DEMO_STATE` to choose one), never `~/.leeway-mcp`. Approval channels and tokens your shell may set are cleared for the demo. Python 3.10+ (Agents SDK) / 3.11+ (LangChain, Pydantic AI) / 3.10 to 3.13 (CrewAI).
 
 ## Tests
 

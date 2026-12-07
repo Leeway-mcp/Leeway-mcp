@@ -189,7 +189,7 @@ def main() -> None:
             continue  # a notification
         if method == "initialize":
             pv = (msg.get("params") or {}).get("protocolVersion") or "2025-06-18"
-            reply(msg_id, {"protocolVersion": pv, "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": NAME, "version": "1.0.2"}})
+            reply(msg_id, {"protocolVersion": pv, "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": NAME, "version": "1.1.0"}})
         elif method == "tools/list":
             reply(msg_id, {"tools": TOOLS})
         elif method == "tools/call":

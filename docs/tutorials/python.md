@@ -23,7 +23,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Inside the repository the examples start this checkout's `server/src/index.js`; elsewhere they run `npx -y leeway-mcp@latest` (set `LEEWAY_MCP_COMMAND` to choose). State goes to a new temp folder, never `~/.leeway-mcp`.
+Inside the repository the examples start this checkout's `server/src/index.js`; elsewhere they run `npx -y leeway-mcp@1.1.0`, the release `leeway-guard` pins (set `LEEWAY_MCP_COMMAND` to choose). State goes to a new temp folder, never `~/.leeway-mcp`.
 
 **2. Read-only first.** Leeway runs with `LEEWAY_EXECUTION=off`: the signing tools are not offered, and the agent asks `policy_check` about a $60 and a $0.80 payment (demo limits: $0.50 per transaction, $50 hard cap):
 
