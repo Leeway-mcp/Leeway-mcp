@@ -22,7 +22,7 @@
 // With LEEWAY_MCP_APPS off (the default) nothing here is registered and tools/list is byte-for-byte what it was.
 import crypto from 'node:crypto';
 import { configErrors, mcpAppsSetting } from './config.js';
-import { getApproval, APPROVAL_ID_RE } from './approvals.js';
+import { getApproval, APPROVAL_ID_RE, agentApprovalView } from './approvals.js';
 import { telegramEnabled, telegramBotUsername, telegramChatIsPrivate } from './telegram.js';
 import { teamEnabled, linkCanApprove } from './team.js';
 
@@ -155,7 +155,7 @@ export function cardFor(name, out, { mine = {}, visible = null, tg } = {}) {
   if (name === 'approval_status') return approvalCard(out, { visible, tg });
   if (name === 'intent_status' || name === 'propose_intent') return intentCard(out, { visible, tg });
   if (out.status === 'pending_approval' && typeof out.approval_id === 'string') {
-    const a = getApproval(out.approval_id, mine);
+    const a = agentApprovalView(getApproval(out.approval_id, mine));
     return a ? approvalCard(a, { notified: out.notified_via, visible, tg }) : null;
   }
   return resultCard(name, out);

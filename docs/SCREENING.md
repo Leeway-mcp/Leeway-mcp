@@ -35,6 +35,23 @@ Every refusal is a `policy_denied` ledger entry with the reason and a structured
 
 **Fail closed.** A bundled list that is missing is a configuration error, not a silent off: only `LEEWAY_SANCTIONS=off` in the environment turns screening off. A list that is unreadable or malformed (bad JSON, wrong format tag, an invalid date or address, a `count` or `addresses_sha256` that does not match the addresses) is a configuration error too. The bundled list must carry `count`, `addresses_sha256` and `sha256`, and its `list_date`, `count`, `sha256` and `addresses_sha256` must equal the values pinned in `server/src/sanctions.js` (`BUNDLED_PIN`, rewritten together with the file by `npm run update-sanctions`): an edited, truncated or swapped bundled file fails even when its own fields were recomputed consistently. In every such case the MCP server, the firewall and the other commands refuse to start and say why (`doctor` and `leeway-mcp sanctions` still run, to show and fix it). A process that loaded a broken list anyway denies every spend.
 
+
+## Look-alike recipients (address poisoning)
+
+_Unreleased._ Not a list check, but it sits next to one: a **new** address that shares the first 4 and last 4 hex characters with a counterparty you **paid before** (or one on `LEEWAY_ALLOWLIST` / in `LEEWAY_COUNTERPARTY_LIMITS`), but is a different address, needs your approval. That is the address-poisoning pattern: a vanity address planted in the wallet's history with a dust or zero-value transfer, waiting to be copied. The agent and every channel see:
+
+```
+look-alike address: 0x1a2b…cccccc…9f0e looks like a counterparty known to the owner (0x1a2b…333333…9f0e; same first 4 and last 4 hex characters, a different address); possible address poisoning, so the owner must compare the full address (no micro-allowance, grant, session or mandate covers it)
+```
+
+The agent, `policy_check`, every tool result and Firewall clients see only that shortened diff, never the known address in full or where it is known from. The owner's approval channels and the CLI see both full addresses and the source: `look-alike address: 0x1a2bcccc…cc9f0e looks like 0x1a2b3333…339f0e you paid before (…)`.
+
+- **Compared:** the counterparty, every traced transfer recipient (value a disperse contract, Multicall3, a router or another forwarder passes on included), every spender a right is granted to, every address-shaped word of the calldata (a bridge or router recipient that only appears there), the x402 / MPP pay-to, and Firewall typed-data recipients and spenders. Not compared: the agent's own accounts, a plain revoke's spender. Case does not matter; the known set is the same on every chain.
+- **Known:** counterparties of spends in the verified ledger that moved at least $0.01 or that an owner approval covered (a $0 or dust action the policy let through on its own never makes an address known), the x402 / MPP pay-to of such spends, look-alikes an owner approval confirmed, and the allowlist and counterparty budgets **from your environment or a trusted config file** (an untrusted config file can add either, which only tightens, but never makes an address known). An exact known address is never held.
+- **Approval, not deny.** A human can confirm a genuinely new address; the approved spend records it as confirmed, so the next payment to it is an ordinary one. No micro-allowance, grant, session or intent mandate covers a look-alike (a grant or session for the look-alike itself included), and the approval offers no grant or session.
+- **Settings:** `LEEWAY_LOOKALIKE_PREFIX` and `LEEWAY_LOOKALIKE_SUFFIX`, whole numbers from 3 to 6, default 4 and 4 (Leeway Guard's rule, from the same code). Lower is stricter; a config file can only lower them; an invalid value stops the server.
+- **Limits:** incoming dust is not observed (the server has no indexer), a look-alike paid first is the known one, approved spenders and recipients of non-curated tokens are not remembered unless confirmed, an address not word-shaped in the calldata is found only if value really moves to it, merchant hosts are not compared. Design: [design/server-lookalike.md](design/server-lookalike.md).
+
 ## Checking the list
 
 ```bash

@@ -15,6 +15,8 @@ import { screenReasons, screenReasonsDetail } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
+import { lookalikeIndex, findLookalike, normAddress, showDiff, lookalikeCharsError, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX, LOOKALIKE_MIN_CHARS } from './lookalike-core.js';
+import { loaded as configLoaded } from './configfile.js';
 
 const env = process.env;
 // Canonical counterparty (lower case, IDN in ASCII, no trailing dots, no port, IPv6 in brackets): see config.js.
@@ -56,6 +58,17 @@ function onOff(name) {
   if (['on', 'true', '1', 'yes'].includes(v)) return true;
   configErrors.push(`${name}="${env[name]}" is invalid: expected on or off`);
   return false;
+}
+// Look-alike recipients (lookalike-core.js): how many hex characters after 0x and at the end a new address must share
+// with a known counterparty to be held for a human. A whole number from 3 to 6 (Leeway Guard's 4 and 4 by default); an
+// invalid value is a configuration error and falls back to 3, the most sensitive setting.
+function lookalikeChars(name, def) {
+  const raw = env[name];
+  if (raw == null || String(raw).trim() === '') return def;
+  const n = /^\+?\d+$/.test(String(raw).trim()) ? Number(String(raw).trim()) : NaN;
+  const why = lookalikeCharsError(n);
+  if (why) { configErrors.push(`${name}="${raw}" is invalid: ${why}`); return LOOKALIKE_MIN_CHARS; }
+  return n;
 }
 // Multi-agent mode (agents.js): each agent has its own limits, clamped by the global ones below. agents.js registers
 // a resolver here (policy.js does not import it: agents.js reads the ledger through this module). The resolver
@@ -116,6 +129,9 @@ export const policy = {
   // everything intent mandates cover in one UTC day, all mandates together (spent and in flight); default the daily
   // limit. Tighten-only in the config file, like LEEWAY_SESSION_DAILY_CAP_USD.
   intentDailyCapUsd: usd('LEEWAY_INTENT_DAILY_CAP_USD', dailyLimitUsd),
+  // look-alike recipients (address poisoning): first and last hex characters compared; lower is stricter
+  lookalikePrefix: lookalikeChars('LEEWAY_LOOKALIKE_PREFIX', LOOKALIKE_PREFIX),
+  lookalikeSuffix: lookalikeChars('LEEWAY_LOOKALIKE_SUFFIX', LOOKALIKE_SUFFIX),
 };
 
 // Policy as code (policyfile.js): LEEWAY_POLICY_FILE, read once at start. An invalid or missing file is a
@@ -196,7 +212,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096, MAX_LINE = 1 << 20;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), known: knownIndex(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -245,6 +261,82 @@ export function firstAbove(pmax, lo) {
   while (a < b) { const m = (a + b) >> 1; if (pmax[m] > lo) b = m; else a = m + 1; }
   return a;
 }
+
+// Look-alike recipients (address poisoning): the counterparties the owner or agent actually paid, indexed as the ledger is
+// ingested (each line once), so a check is a few set lookups whatever the ledger's size. Only entries of the verified
+// chain count (an entry after a break in the chain is never trusted to make an address known). A spend makes its
+// counterparty (and an x402 / MPP pay-to) known when it moved at least LOOKALIKE_KNOWN_MIN_USD, or when an owner
+// approval covered it: a $0 action or dust the policy let through on its own (a zero-value transfer is the poisoner's
+// own move) never does. Hosts are not indexed: look-alike merchant names are a different problem.
+const LOOKALIKE_KNOWN_MIN_USD = 0.01;
+const knownIndex = () => lookalikeIndex({ prefix: policy.lookalikePrefix, suffix: policy.lookalikeSuffix });
+function rememberCounterparty(c, e) {
+  const ownerApproved = (typeof e.approval === 'string' && e.approval !== '') || /^approval:/.test(String(e.approvedBy ?? ''));
+  if (!(e.valueUsd >= LOOKALIKE_KNOWN_MIN_USD) && !ownerApproved) return;
+  c.known.add(e.counterparty);
+  if (typeof e.payTo === 'string') c.known.add(e.payTo);
+  // look-alikes the owner confirmed with this approval (record: `confirmed`), wherever the spend found them (a token
+  // recipient, a forwarded transfer, a bridge recipient in the calldata): known from then on
+  if (ownerApproved && Array.isArray(e.confirmed)) for (const a of e.confirmed.slice(0, LOOKALIKE_CONFIRMED_MAX)) c.known.add(a);
+}
+const LOOKALIKE_CONFIRMED_MAX = 16;
+// Addresses the owner configured: the allowlist and the counterparty budgets, read once. Only from the owner's own
+// configuration: the environment as it was before a config file was merged (load-config.js keeps that snapshot, as
+// Leeway Verified uses it), or a trusted file. An untrusted file (writable by the agent's OS user, and every file on
+// Windows) may add an allowlist or a counterparty budget, which only tightens spending, but it never makes an address
+// known: a look-alike it names stays a look-alike.
+let configKnown = null;
+export function configKnownAddresses(st = configLoaded.status, before = configLoaded.envBefore) {
+  if (st?.exists && !st.trusted && before) {
+    const budgets = String(before.LEEWAY_COUNTERPARTY_LIMITS ?? '').split(',').map((p) => { const i = p.lastIndexOf('='); return i > 0 ? p.slice(0, i) : ''; });
+    return [...String(before.LEEWAY_ALLOWLIST ?? '').split(','), ...budgets].map(normAddress).filter(Boolean);
+  }
+  return [...policy.allowlist, ...Object.keys(policy.counterpartyLimits)].map(normAddress).filter(Boolean);
+}
+function configKnownIndex() {
+  if (configKnown) return configKnown;
+  configKnown = knownIndex();
+  for (const a of configKnownAddresses()) configKnown.add(a);
+  return configKnown;
+}
+/**
+ * The look-alikes among `addresses` (the counterparty and whoever receives value or rights): each new address that shares
+ * the first lookalikePrefix and last lookalikeSuffix hex characters with a known counterparty (paid before, or
+ * configured) but is a different address, as [{ target, address, source }]. An exact known address is never one.
+ */
+export function lookalikesOf(addresses, c = readLog()) {
+  const sources = [{ index: c.known, source: 'ledger' }, { index: configKnownIndex(), source: 'config' }];
+  const out = [];
+  for (const t of new Set(addresses.map(normAddress).filter(Boolean))) {
+    const m = findLookalike(sources, t);
+    if (m) out.push({ target: t, ...m });
+  }
+  return out;
+}
+// Two texts. The agent, policy_check / policy_explain, tool results and Firewall clients get a shortened diff of both
+// addresses and never the known address in full or where it is known from (no oracle for which addresses the owner
+// pays). The owner's approval channels and the CLI get both full addresses and the source (lookalikeOwnerReasons).
+const LOOKALIKE_TAG = 'look-alike address: ';
+const lookalikeRule = () => `same first ${policy.lookalikePrefix} and last ${policy.lookalikeSuffix} hex characters`;
+const lookalikeReason = ({ target, address }) => `${LOOKALIKE_TAG}${showDiff(target, address)} looks like a counterparty known to the owner (${showDiff(address, target)}; ${lookalikeRule()}, a different address); possible address poisoning, so the owner must compare the full address (no micro-allowance, grant, session or mandate covers it)`;
+const lookalikeOwnerReason = ({ target, address, source }) => `${LOOKALIKE_TAG}${target} looks like ${address} ${source === 'ledger' ? 'you paid before' : 'from your allowlist or counterparty budgets'} (${lookalikeRule()}, different in between: ${showDiff(target, address)} vs ${showDiff(address, target)}); possible address poisoning, so a human must compare the full address (no micro-allowance, grant, session or mandate covers it)`;
+/** True for a look-alike reason (either text). */
+export const isLookalikeReason = (r) => String(r).startsWith(LOOKALIKE_TAG);
+/**
+ * The reasons for the owner's approval channels and the CLI: the agent-facing look-alike reasons of `policy` replaced
+ * by the full ones (both addresses, the source), recomputed from the targets the decision names. Other reasons as given.
+ */
+export function lookalikeOwnerReasons(reasons, policy) {
+  const hits = Array.isArray(policy?.lookalike) ? lookalikesOf(policy.lookalike.map((l) => l.address)) : [];
+  if (!hits.length) return reasons;
+  return [...hits.map(lookalikeOwnerReason), ...reasons.filter((r) => !isLookalikeReason(r))];
+}
+/** The agent-facing text of a reason: a full look-alike reason (owner channels) shortened again; others unchanged. */
+export function agentReason(r) {
+  const m = /^look-alike address: (0x[0-9a-f]{40}) looks like (0x[0-9a-f]{40}) /.exec(String(r));
+  return m ? lookalikeReason({ target: m[1], address: m[2] }) : r;
+}
+
 function ingest(c, line) {
   c.lines++; c.lastLine = line;
   let e = null;
@@ -317,6 +409,7 @@ function ingest(c, line) {
   if (e.grant) c.byGrant.set(e.grant, round((c.byGrant.get(e.grant) ?? 0) + e.valueUsd));
   if (e.session) { const u = c.bySession.get(e.session) ?? { usd: 0, n: 0 }; c.bySession.set(e.session, { usd: round(u.usd + e.valueUsd), n: u.n + 1 }); }
   if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0 }; c.byMandate.set(e.mandate, { usd: round(u.usd + e.valueUsd), n: u.n + 1 }); }
+  if (c.chainOk) rememberCounterparty(c, e);
 }
 function readAt(fd, pos, len) { const b = Buffer.alloc(len); return b.subarray(0, fs.readSync(fd, b, 0, len, pos)); }
 // The file's identity as sync() compares it (bigint stat: exact inode numbers and nanosecond times). The birth time
@@ -661,8 +754,8 @@ export function acknowledgeRewind({ by = 'cli', signer = null, now = Date.now() 
 }
 // `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
 // chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
-function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...cleanMeta(meta), ...agentTag(agentId) });
+function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, confirmed }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: normCounterparty(counterparty), memo: memo ?? '', ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId) });
 }
 /**
  * SHA-256 (hex) of the limits that guard a spend of `agentId` now (the live policy; in multi-agent mode the agent's own
@@ -751,6 +844,8 @@ function cleanMeta(m) {
   if (out.tool === 'mpp' && Number.isSafeInteger(m.validUntil) && m.validUntil > 0) out.validUntil = m.validUntil;
   if (out.tool === 'mpp' && ['confirmed_onchain', 'unconfirmed', 'unknown'].includes(m.settlement)) out.settlement = m.settlement;
   if (typeof m.to === 'string' && /^0x[0-9a-f]{40}$/.test(m.to)) out.to = m.to;
+  // x402 / MPP: the address the merchant named to receive the payment (look-alike checks count it as paid before)
+  if ((out.tool === 'x402' || out.tool === 'mpp') && typeof m.payTo === 'string' && /^0x[0-9a-f]{40}$/.test(m.payTo.toLowerCase())) out.payTo = m.payTo.toLowerCase();
   if (typeof m.urlKey === 'string' && /^[0-9a-f]{16}$/.test(m.urlKey)) out.urlKey = m.urlKey;
   // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export
   if (typeof m.amount === 'string' && /^\d{1,40}(\.\d{1,36})?$/.test(m.amount)) out.amount = m.amount;
@@ -1288,7 +1383,7 @@ function stateSeen(c, now, claims = readClaims(), agent = undefined) {
   return { ...st, spentUsd: round(st.spentUsd + (seen - ledgerOnly)) };
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, lookalike = null, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -1335,6 +1430,16 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   if (decision !== 'deny' && !who && valueUsd > 0 && (policy.allowlist.length || policy.denylist.length || A?.allowlist)) {
     ask(`the spend names no counterparty, so the ${policy.allowlist.length || A?.allowlist ? 'allowlist' : 'denylist'} cannot be checked: a human decides`, 'counterparty_unknown');
   }
+  // address poisoning: a new address that imitates one paid before (or configured) needs a human whatever the amount;
+  // no micro-allowance, grant, session or intent mandate covers it (an owner approval does, and the address is then
+  // known). Checked: the counterparty and whoever receives value or rights. The simulation passes `lookalike`: every
+  // traced transfer recipient (forwarded value included), every granted spender and every address-shaped word of the
+  // calldata, never the sender's own accounts or a plain revoke's spender (onchain.js lookalikeCandidates). Other
+  // callers: the parties; with a `screen`, a plain revoke's spender (in parties, not in screen) is left out
+  const inScreen = Array.isArray(screen) ? new Set(screen.map(normAddress)) : null;
+  const candidates = Array.isArray(lookalike) ? lookalike : parties.filter((p) => !inScreen || inScreen.has(normAddress(p)));
+  const lookalikes = decision === 'deny' ? [] : lookalikesOf([who, ...candidates], c);
+  for (const l of lookalikes) ask(lookalikeReason(l), 'lookalike');
   if (decision !== 'deny') {
     const micro = valueUsd <= policy.microAllowanceUsd;
     const microOk = micro && l.spentUsd + valueUsd <= policy.dailyLimitUsd && (!A || la.spentUsd + valueUsd <= A.dailyLimitUsd);
@@ -1374,11 +1479,11 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // or unknown reputation, and must name this exact host (or a wildcard suffix of it).
   const host = typeof x402Host === 'string' ? x402Host : '';
   const isX402 = x402 === true || Boolean(host);
-  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(screened.sanctioned.length && { sanctioned: screened.sanctioned }), ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
+  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(screened.sanctioned.length && { sanctioned: screened.sanctioned }), ...(lookalikes.length && { lookalike: lookalikes.map((l) => ({ address: l.target, looks_like: showDiff(l.address, l.target) })) }), ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
   // to a session. A ledger that fails its chain or went backwards stops every session. A session covers only the
   // agent it was started for (agentId), never another one.
-  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !distrust && valueUsd > 0 && sessionLedgerOk(c)) {
+  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !distrust && !lookalikes.length && valueUsd > 0 && sessionLedgerOk(c)) {
     const s = matchSession(c, host, valueUsd, now, agentId);
     if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} ($${s.remainingUsd.toFixed(2)} of $${s.maxUsdTotal} left, max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, ...base };
   }
@@ -1388,18 +1493,18 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // trailing dot, default port) IS the grant's host: http, another port or userinfo never borrow a host's grant.
   const x402Ok = !isX402 || (host !== '' && host === who);
   // a grant covers only the agent it was made for (agentId), never another one
-  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && !distrust && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
+  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && !distrust && !lookalikes.length && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
   // a session or grant names this merchant but does not cover the payment: say why, so the agent does not just retry
   if (decision === 'needs_approval' && who && valueUsd > 0) {
-    const why = uncoveredReason(c, { who, host, isX402, scope: scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, velocity, reputationUnavailable, grants, sessions, now });
+    const why = uncoveredReason(c, { who, host, isX402, scope: scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, velocity, reputationUnavailable, lookalike: lookalikes.length > 0, grants, sessions, now });
     if (why) reasons.push(why);
   }
   return { decision, reasons, ...base };
 }
 
 // Why the sessions and grants that name this counterparty do not cover a payment that needs approval, or null.
-function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, reputationUnavailable, grants, sessions, now }) {
+function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, reputationUnavailable, lookalike = false, grants, sessions, now }) {
   const bare = (h) => String(h).replace(/:\d+$/, '');
   const ss = isX402 && sessions ? readSessions().map((s) => sessionView(s, c, now)).filter((s) => s.merchants.some((m) => (host ? sessionMerchantMatches(m, host) : false) || bare(m) === bare(who) || (m.startsWith('*.') && bare(who).endsWith(m.slice(1))))) : [];
   const gs = grants ? readGrants().map((g) => grantView(g, c, now)).filter((g) => g.counterparty === (isX402 ? who : scope) || (isX402 && bare(g.counterparty) === bare(who))) : [];
@@ -1408,6 +1513,7 @@ function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, repu
   const not = (what) => `${names} ${ss.length + gs.length > 1 ? 'do' : 'does'} not cover this payment: ${what}`;
   if (velocity) return not('a velocity limit was hit, and sessions and grants never waive one');
   if (reputationUnavailable) return not('the counterparty reputation is unknown, and sessions and grants never cover that');
+  if (lookalike) return not('a look-alike address is involved, and sessions and grants never cover one');
   if (!c.chainOk || rewoundHere || ledgerRewind().rewound) return not('the spend ledger fails verification or went backwards, so no session or grant covers anything');
   if (isX402 && !host) return not(`the URL is not a plain https URL (sessions and grants cover https only; plain http only for a loopback host with LEEWAY_SESSION_HTTP_LOOPBACK=on; no credentials in the URL)`);
   const x = ss[0] ?? gs[0];
@@ -1447,6 +1553,9 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, mand
   // the execution-time simulation summary (what an approval message shows) and its verdict (`sim`), and the digest of the limits that guarded the spend
   // (`envDigest`: verified-core.js policyDigestInput over the live policy for this agent).
   const approvalId = typeof approval === 'string' && /^[0-9A-F]{6,16}$/i.test(approval) ? approval.toUpperCase() : null;
+  // look-alike addresses an owner approval confirmed (the decision's `lookalike` targets): written with the spend, so
+  // they are known from then on wherever the spend found them (rememberCounterparty)
+  const confirmed = approvalId && Array.isArray(decision?.lookalike) ? [...new Set(decision.lookalike.map((l) => normAddress(l?.address)).filter(Boolean))].slice(0, LOOKALIKE_CONFIRMED_MAX) : null;
   const simTag = sim && typeof sim === 'object' && /^[0-9a-f]{64}$/.test(String(sim.sha256)) ? { sha256: String(sim.sha256), verdict: String(sim.verdict ?? 'unknown').replace(CTRL_RE, ' ').slice(0, 32) } : null;
   const at = new Date(now).toISOString();
   // a spend is charged to at most one owner permission: a grant, a session or an intent mandate, never two
@@ -1455,7 +1564,7 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, mand
     if (!sync().lines) importLegacy();
     // the agent that spent: given by the executor, or the one its reservation (claim) was made for
     const agentId = agent ?? (claim ? readClaims().find((x) => x.id === claim)?.agent : null) ?? null;
-    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId) });
+    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), confirmed });
     if (claim) dropClaim((x) => x.id === claim);
     else if (grant) dropClaim((x) => x.grant === grant && x.pid === process.pid);
     else if (session) dropClaim((x) => x.session === session && x.pid === process.pid);
@@ -2201,6 +2310,9 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     if (!sync().lines) importLegacy();
     const c = sync();
     if (!sessionLedgerOk(c)) return { refused: [{ why: 'the ledger fails verification or went backwards: no mandate covers anything until the owner checks it' }] };
+    // the re-evaluation below sees only the counterparty: a look-alike the first evaluation found among the parties
+    // (a pay-to, a token recipient, a spender) still refuses the mandate
+    if (Array.isArray(prior?.lookalike) && prior.lookalike.length) return { refused: [{ why: `a mandate never covers a look-alike address (${prior.lookalike.map((l) => `${l.address} looks like ${l.looks_like}`).join('; ')})` }], policy: prior };
     const kinds = [];
     const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), now };
     const p = evaluateEnv({ ...args, kindsOut: kinds, ledgerLocked: true });

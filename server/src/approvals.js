@@ -30,7 +30,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { numEnv } from './config.js';
-import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent } from './policy.js';
+import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason } from './policy.js';
 import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement } from './team.js';
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 /** Why a decision link cannot approve in team mode (decisions.js shows the same text). */
@@ -118,6 +118,13 @@ function boundedDetails(d) {
   const out = { out: assets(d.out), in: assets(d.in), approvals: texts(approvals, 10, 160), warnings: texts(d.warnings, 3, 160), ...totals, ...(d.risk != null && { risk: cutText(d.risk, 250) }), ...(d.onchain != null && { onchain: cutText(d.onchain, 300) }) };
   return out.out.length || out.in.length || out.approvals.length || out.warnings.length || out.risk || out.onchain ? out : null;
 }
+
+/**
+ * An approval as the agent may read it (approval_status, list_approvals, the MCP Apps card): a look-alike reason names
+ * only a shortened diff of both addresses, never the known address in full or its source (those are for the owner's
+ * channels and the CLI). Everything else as stored.
+ */
+export const agentApprovalView = (a) => (a && Array.isArray(a.reasons) ? { ...a, reasons: a.reasons.map(agentReason) } : a);
 
 export function createApproval({ kind, params, summary, valueUsd, reasons, counterparty = null, grantScope = null, grantable = false, sessionHost = null, agentId = null, agentName = null, authority = false, details = null, agentLabel = null, ttlMin = null }) {
   const now = Date.now();

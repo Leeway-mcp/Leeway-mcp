@@ -460,6 +460,26 @@ export function approvalCalls(data, depth = 0) {
   if (erc20) { out.spender = '0x' + w[erc20[0]].slice(24); out.amount = BigInt('0x' + w[erc20[1]]); }
   return [out];
 }
+/**
+ * Address-shaped words anywhere in calldata, for the look-alike check (policy.js): 12 zero bytes followed by 20 bytes, at
+ * every byte offset, so a recipient argument is found inside nested calls (multicall, execute, Safe, multiSend entries)
+ * and packed encodings too. Words whose address part starts with four zero hex characters are skipped (small numbers
+ * and padding, not addresses). One pass over the data; the caller makes one O(1) index lookup per candidate.
+ * Candidates are lower case and unique, at most `max` (a hostile calldata cannot make the check slow).
+ */
+const ZERO12 = '0'.repeat(24);
+export function calldataAddresses(data, max = 4096) {
+  const d = lc(data || '0x');
+  const out = new Set();
+  if (!hexBytes(d) || d.length < 2 + 64) return [];
+  for (let i = d.indexOf(ZERO12, 2); i !== -1 && i + 64 <= d.length && out.size < max; i = d.indexOf(ZERO12, i + 1)) {
+    if (i % 2) continue; // byte boundaries only ('0x' puts every byte at an even index)
+    const a = d.slice(i + 24, i + 64);
+    if (!a.startsWith('0000')) out.add('0x' + a);
+  }
+  return [...out];
+}
+
 // findings for one call a container runs: a CALL is decoded like a top-level call; a delegatecall is an authority
 // change (its calldata still decoded, so the owner sees what the foreign code was asked to do), except a delegatecall
 // into a pinned MultiSendCallOnly from the account itself, whose entries are checked one by one
@@ -1164,12 +1184,16 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // the measured account whose allowance it was (owner) and, for Permit2, the contract that emitted the event (permit2)
   const parties = new Set(), revoked = [];
   const party = (t) => { if (typeof t === 'string' && t.length === 66) parties.add(topicAddr(t)); };
+  // look-alike check (policy.js): the receiving side of every traced transfer, whoever moved it (value a forwarder,
+  // router, disperse or bridge contract passes on in the same transaction included)
+  const tracedTo = new Set();
+  const to_ = (t) => { if (typeof t === 'string' && t.length === 66) tracedTo.add(topicAddr(t)); };
   for (const l of logs) {
     const t0 = l.topics?.[0];
     const token = lc(l.address);
-    if (t0 === T_TRANSFER && (l.topics.length === 3 || l.topics.length === 4)) { party(l.topics[1]); party(l.topics[2]); }
-    else if ((t0 === T_1155_SINGLE || t0 === T_1155_BATCH) && l.topics.length === 4) { party(l.topics[2]); party(l.topics[3]); }
-    else if (t0 === T_6909_TRANSFER && l.topics.length === 4) { party(l.topics[1]); party(l.topics[2]); }
+    if (t0 === T_TRANSFER && (l.topics.length === 3 || l.topics.length === 4)) { party(l.topics[1]); party(l.topics[2]); to_(l.topics[2]); }
+    else if ((t0 === T_1155_SINGLE || t0 === T_1155_BATCH) && l.topics.length === 4) { party(l.topics[2]); party(l.topics[3]); to_(l.topics[3]); }
+    else if (t0 === T_6909_TRANSFER && l.topics.length === 4) { party(l.topics[1]); party(l.topics[2]); to_(l.topics[2]); }
     if (t0 === T_APPROVAL && l.topics.length === 3 && ownerOf(l.topics[1]) && BigInt(l.data === '0x' ? 0 : l.data) === 0n) revoked.push({ token, spender: topicAddr(l.topics[2]), owner: ownerOf(l.topics[1]) });
     else if ((t0 === T_PERMIT2_APPROVAL || t0 === T_PERMIT2_PERMIT) && l.topics.length === 4 && ownerOf(l.topics[1]) && BigInt('0x' + (String(l.data).slice(2, 66) || '0')) === 0n) revoked.push({ token: topicAddr(l.topics[2]), spender: topicAddr(l.topics[3]), via: 'permit2', permit2: token, owner: ownerOf(l.topics[1]) });
     else if (t0 === T_PERMIT2_LOCKDOWN && l.topics.length === 2 && ownerOf(l.topics[1]) && /^0x[0-9a-f]{128}$/i.test(String(l.data))) revoked.push({ token: '0x' + lc(l.data).slice(26, 66), spender: '0x' + lc(l.data).slice(90, 130), via: 'permit2', permit2: token, owner: ownerOf(l.topics[1]) });
@@ -1392,7 +1416,18 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // else, for a plain ERC-20 transfer / transferFrom of a curated or host-known token, the decoded recipient (tokenPayee),
   // else the called address
   const payee = !merchant && !pre.length && (curatedToken(chain, to) || hostTokens.some((t) => lc(t) === to)) ? tokenPayee(data) : null;
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
+  // Look-alike candidates (policy.js): every traced transfer recipient, every spender a right is granted to, and every
+  // address-shaped word of the calldata (a bridge deposit or router recipient that receives nothing on this chain in
+  // this transaction). Never the sender's own measured accounts, and never what a plain revoke takes a right from: a
+  // direct revoke call (an approval-type selector that grants nothing) is not scanned, and the spenders revokes name
+  // (calldata, or allowances the logs take to zero) are left out. The planner's funding pull is not scanned.
+  const revokeOnly = (x) => Boolean(APPROVAL_CALLS[lc(x.data).slice(0, 10)]) && approvalCalls(x.data).every((g) => !g.grant);
+  const revokedSpenders = new Set([...all.flatMap((x) => approvalCalls(x.data).filter((g) => !g.grant && g.spender).map((g) => lc(g.spender))), ...revoked.map((r) => lc(r.spender))]);
+  const lookalikeCandidates = [...new Set([
+    ...tracedTo, ...approvals.filter(granting).map((x) => x.spender),
+    ...all.filter((x) => !isFundingCall(x) && !revokeOnly(x)).flatMap((x) => calldataAddresses(x.data).filter((a) => !revokedSpenders.has(a))),
+  ])].filter((a) => !measured.has(a) && a !== from);
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {

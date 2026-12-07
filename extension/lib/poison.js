@@ -3,6 +3,11 @@
 // the fake one from your history. Guard remembers the counterparties you actually used (on
 // this device only) and flags a new address that imitates one of them.
 // Pure: no browser APIs, no network. Storage glue lives in background.js.
+// The rule itself (which characters a look-alike shares, the diff shown) is the server's: lib/lookalike-core.js is a
+// GENERATED copy of server/src/lookalike-core.js (scripts/sync-core.mjs), so Guard, the MCP server and the Firewall flag
+// the same addresses.
+import { LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX, showDiff } from './lookalike-core.js';
+export { showDiff };
 export const MEMORY_CAP = 200;
 const ADDR = /^0x[0-9a-f]{40}$/;
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -29,18 +34,9 @@ export function recordRecipient(list, address, now = Date.now(), cap = MEMORY_CA
   return [{ address: a, lastUsed: now, count: (prev?.count || 0) + 1 }, ...rest].sort((x, y) => y.lastUsed - x.lastUsed).slice(0, cap);
 }
 
-/** `0x1234…<first differing chars>…abcd`, so two look-alikes visibly differ. */
-export function showDiff(a, b) {
-  a = lc(a); b = lc(b);
-  let i = 2;
-  while (i < 42 && a[i] === b[i]) i++;
-  const at = Math.min(Math.max(i, 6), 32);
-  return `${a.slice(0, 6)}…${a.slice(at, at + 6)}…${a.slice(-4)}`;
-}
-
 /**
  * Compares a target with the remembered counterparties (case-insensitive).
- *   lookalike: same first 4 and last 4 hex chars as a remembered address, but different → Do not sign
+ *   lookalike: same first 4 and last 4 hex chars (LOOKALIKE_PREFIX / LOOKALIKE_SUFFIX) as a remembered address, but different → Do not sign
  *   suffix:    same last 4 hex chars only, and the target was never used → Review
  *   known:     the target itself was used before (info line)
  *   null:      nothing to say
@@ -51,10 +47,10 @@ export function checkRecipient(list, target) {
   const mem = (list || []).filter((e) => ADDR.test(e?.address || ''));
   const known = mem.find((e) => e.address === t);
   if (known) return { level: 'known', count: known.count || 1, severity: 'info', message: `You have used ${t.slice(0, 6)}…${t.slice(-4)} ${known.count || 1} time${(known.count || 1) === 1 ? '' : 's'} before` }; // named, so each call of a batch says which address
-  const head = t.slice(2, 6), tail = t.slice(-4);
-  const twin = mem.find((e) => e.address.slice(2, 6) === head && e.address.slice(-4) === tail);
+  const head = t.slice(2, 2 + LOOKALIKE_PREFIX), tail = t.slice(-LOOKALIKE_SUFFIX);
+  const twin = mem.find((e) => e.address.slice(2, 2 + LOOKALIKE_PREFIX) === head && e.address.slice(-LOOKALIKE_SUFFIX) === tail);
   if (twin) return { level: 'lookalike', match: twin.address, severity: 'high', message: `Look-alike address: ${showDiff(t, twin.address)} looks like ${showDiff(twin.address, t)} you used before, but it is a different address` };
-  const end = mem.find((e) => e.address.slice(-4) === tail);
+  const end = mem.find((e) => e.address.slice(-LOOKALIKE_SUFFIX) === tail);
   if (end) return { level: 'suffix', match: end.address, severity: 'medium', message: `New address ${showDiff(t, end.address)} ends like ${showDiff(end.address, t)} you used before: compare the full address before you continue` };
   return null;
 }

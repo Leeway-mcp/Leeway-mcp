@@ -91,6 +91,7 @@ export const STEPS = [
   "node ../community/x402-index/test/x402-index.test.mjs",
   "node test/ledger-export.js",
   "node test/screening.js",
+  "node test/lookalike.js",
   "node test/claude-plugin.js",
   "node test/idempotency.js",
   "node test/adapters.js",

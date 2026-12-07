@@ -32,7 +32,7 @@ node community/x402-index/build.mjs    # 4. merge with the previous index -> sit
 node community/x402-index/test/x402-index.test.mjs   # offline tests (fixtures, no network)
 ```
 
-or `cd community && npm run x402-index`. Options: `crawl --sources payai,dexter --max-per-source 500`,
+or `cd community && npm run x402-index`. Options: `crawl --sources payai,dexter,x402-list --max-per-source 500`,
 `probe --max 50 --max-per-host 5`, `chain --rpc <url> --max-calls 1500` (or `X402_INDEX_RPC`), `build --max-endpoints
 500`; every step also takes `--out` and the input paths, so a run can write anywhere but the published files. `work/`
 is git-ignored. The scheduled job is [`.github/workflows/x402-index.yml`](../../.github/workflows/x402-index.yml)
@@ -59,25 +59,51 @@ it has been reviewed and signed. `site/x402-index/.gitattributes` keeps the file
 
 ## Sources and terms
 
-Only public, documented, keyless discovery APIs, read politely (one request at a time, 1 s apart, 100 items per
-request, at most 500 items per source per run, User-Agent `leeway-x402-index (+https://leeway.icu)`). The terms
-below were read on 2026-12-05; the index repeats them in `sources[].terms`.
+Only public, documented, keyless discovery APIs whose terms and robots.txt allow reading them, read politely: one
+request at a time, at least 1 s between any two requests (robots.txt included), 100 items per request, at most 500
+items per source per run, at most 20 requests (x402-list: 75) and 180 s per source, a 16 MB cap per response,
+User-Agent `leeway-x402-index (+https://leeway.icu)`. Listing requests go through the same address guard as the probe
+(below) and honour each source host's robots.txt (RFC 9309, redirects followed through the guard; a disallowed path, a
+5xx or a redirect that cannot be followed skips the source for that run). The index repeats each source's terms in
+`sources[].terms` and lists the ones it did not read, with why, in `sources_not_read`.
 
 | Source | Endpoint | Used | Terms (as read) |
 |---|---|---|---|
-| PayAI facilitator | `https://facilitator.payai.network/discovery/resources` | yes | Public, no key. Its robots.txt allows every crawler ("Everything served here is public and intended to be read by machines"). The [PayAI Terms of Service](https://payai.network/terms-of-service) (updated 2026-11-04) have no clause on automated access or on reuse of catalog data; the licence is for your own business or personal purposes and bars reselling. |
-| Dexter facilitator | `https://x402.dexter.cash/discovery/resources` | yes | Public, no key; listed in the [x402 facilitator docs](https://docs.x402.org/dev-tools/facilitators.md). Its robots.txt has no rules (Cloudflare content-signal comments only, no signal set). No published terms for the API were found. |
-| Circle Agent Marketplace | `https://api.circle.com/v2/x402/discovery/resources` | **off** | Documented as public (no key, no account). The governing terms (agents.circle.com/terms-of-use, console.circle.com/legal/developer-terms) could not be read from the maintainer's network (HTTP 403, Cloudflare error 1009), so the source stays off until someone reviews them. |
-| Coinbase CDP x402 Bazaar | `https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources` | **restricted, not read** | Documented as public (no CDP API key). The [Coinbase Developer Platform Terms](https://www.coinbase.com/legal/cloud/terms-of-service) (last modified 2026-06-23) cover data obtained through Coinbase APIs and say: "Collect, cache, aggregate, or store data or content accessed via the CDP Tools other than for purposes allowed under these terms. You may not share such data or content with third parties in any manner without Coinbase's prior written authorization." So the published dataset does not use it. `crawl.mjs` refuses it unless `--include-restricted cdp-bazaar` is passed, which should only happen with Coinbase's written authorization. |
-| x402 ecosystem page (x402.org) | - | no | Lists projects and their websites, not paid endpoints. |
-| x402scan | - | no | No documented public API for its resource list, and its repository shows no licence. |
+| PayAI facilitator | `https://facilitator.payai.network/discovery/resources` | yes | Public, no key. Its robots.txt allows every crawler ("Everything served here is public and intended to be read by machines"). The [PayAI Terms of Service](https://payai.network/terms-of-service) (updated 2026-11-04) have no clause on automated access or on reuse of catalog data; the licence is for your own business or personal purposes and bars reselling. Read 2026-12-05. |
+| Dexter facilitator | `https://x402.dexter.cash/discovery/resources` | yes | Public, no key; listed in the [x402 facilitator docs](https://docs.x402.org/dev-tools/facilitators.md). Its robots.txt has no rules (Cloudflare content-signal comments only, no signal set). No published terms for the API were found. Read 2026-12-05. |
+| Ultravioleta DAO facilitator | `https://facilitator.ultravioletadao.xyz/discovery/resources` | yes, first-party listings only | Public, no key, per-IP rate limits announced in `RateLimit` headers ([skill.md](https://facilitator.ultravioletadao.xyz/skill.md), section 13). robots.txt: `User-agent: *` / `Allow: /`, Content-Signal search=yes, ai-input=yes, ai-train=yes. No terms of use found (`/terms` answers 404). Its catalog can also hold copies of other facilitators' feeds (`source` `aggregated` or `crawled`, or a `sourceFacilitator` such as `coinbase`, 104 such items on 2026-12-07): those are skipped; only listings registered with this facilitator are kept. It rejects unknown query parameters, so it is asked without `type=http`. Read 2026-12-07. |
+| Kobaru facilitator | `https://facilitator.kobaru.io/discovery/resources` | yes | Public, no key. robots.txt has no rules (Cloudflare content-signal comments only). The [Kobaru Terms](https://www.kobaru.io/terms) (last updated 2026-02-25) have no clause on automated access or on reuse of catalog data; the only related prohibition is reselling API access without authorization. Read 2026-12-07. |
+| OpenX402 facilitator | `https://facilitator.openx402.ai/discovery/resources` | yes | Public, no key. robots.txt: `User-agent: *` / `Allow: /`, Content-Signal search=yes, ai-train=no, use=reference (this index trains no model). No published terms found. Read 2026-12-07. |
+| AlgoVoi facilitator | `https://pay.algovoi.co.uk/discovery/resources` | yes | Public, no key; listed in the x402 facilitator docs. robots.txt: `User-agent: *` / `Allow: /`, Content-Signal search=yes, ai-input=yes, ai-train=no. No published terms found. Lists AlgoVoi's own endpoints; reports `totalCount` instead of `pagination.total`. Read 2026-12-07. |
+| x402 List directory | `https://x402-list.com/api/v1/services` and `/services/{slug}` | yes, submitted listings only | Documented public REST API ([OpenAPI](https://x402-list.com/api/v1/openapi.json)), no key; 200 requests per minute per IP, the first 2,000 GET requests per IP per UTC day free (the crawl makes at most 75). robots.txt allows `/api/v1/`. Directory data licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([x402-list.com/data](https://x402-list.com/data)): **Data: x402-list.com (CC BY 4.0)**. What is kept is changed: only endpoint keys (`base_url` + endpoint `path`) and the advertised payment options. Only listings submitted to x402-list.com (`source=submitted`) are read; listings it imported from the CDP Bazaar (`imported:bazaar`) or x402scan (`imported:x402scan`) are not. Its own ratings, badges, uptime figures and assessments are not read. One detail request per service, at most 60 services per run. Its [terms page](https://x402-list.com/terms) has no clause on API use. Read 2026-12-07. |
+| Circle Agent Marketplace | `https://api.circle.com/v2/x402/discovery/resources` | **off** | Documented as public (no key, no account). The governing terms (agents.circle.com/terms-of-use, console.circle.com/legal/developer-terms) could not be read: HTTP 403 and Cloudflare error 1009 from the maintainer's network (2026-12-05 and 2026-12-07), HTTP 403 from a second network (2026-12-07); the API itself answers 1009 from the maintainer's network. The source stays off until someone reviews the terms. |
+| Coinbase CDP x402 Bazaar | `https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources` | **restricted, not read** | Documented as public (no CDP API key). The [Coinbase Developer Platform Terms](https://www.coinbase.com/legal/cloud/terms-of-service) (last modified 2026-06-23, read 2026-12-05; the page refused automated reads on 2026-12-07) cover data obtained through Coinbase APIs and say: "Collect, cache, aggregate, or store data or content accessed via the CDP Tools other than for purposes allowed under these terms. You may not share such data or content with third parties in any manner without Coinbase's prior written authorization." So the published dataset does not use it, nor the copies of it that other directories mark as such. `crawl.mjs` refuses it unless `--include-restricted cdp-bazaar` is passed, which should only happen with Coinbase's written authorization. |
+
+Looked at and not used (2026-12-07):
+
+| Source | Why not |
+|---|---|
+| Agentic.Market (agentic.market) | Coinbase's directory; its data comes from the CDP Bazaar, so the CDP terms above apply. |
+| x402scan (x402scan.com) | No documented public API for its resource list; its repository shows no licence. |
+| x402.new | An undocumented `/api/services`; listings "indexed from the x402 discovery network" with no stated provenance and no licence or terms. |
+| x402 Endpoint (endpoint.x402jp.com) | Aggregates other directories (x402scan, a CDP Bazaar mirror, Pay.sh); no licence stated. |
+| Pay.sh catalog (Solana Foundation) | A provider catalog (provider files with gateway service URLs), not a discovery API of x402 resource URLs. |
+| Ampersend, Visa CLI Merchant Registry | No public API (Ampersend); invite-only (Visa CLI). |
+| stx402.com registry | Did not answer (connection timed out). |
+| x402.org, Celo, X Pay, HPP and Daydreams facilitators | No `/discovery/resources` route (HTTP 404). |
+| Mogami, T54 XRPL and Heurist facilitators | `/discovery/resources` serves an HTML page, not a list. |
+| Radius facilitator | Behind a Cloudflare challenge for automated clients. |
+| NEAR x402 facilitator (x402.mikedotexe.com) | Public and empty (`total: 0`); can be added once it lists something. |
+| x402 ecosystem page (x402.org) | Lists projects and their websites, not paid endpoints. |
 
 The spec's `/discovery/resources` route is described in the [x402 Bazaar extension docs](https://docs.x402.org/extensions/bazaar.md).
 
 The crawl keeps HTTP resources with an https URL (no credentials, no fragment, no private or local host, port 443 or
 8443), at most 20 per host from one source. It keeps the endpoint key and the advertised options; it does not read a
-listing's description text at all, because anyone can write a listing about any URL. Endpoints more sources agree on,
-and those with readable payment options, come first.
+listing's description text at all, because anyone can write a listing about any URL, nor a directory's own ratings or
+badges. An endpoint that several sources list is one entry (the same endpoint key), and its `sources` field names
+every source that listed it in the latest crawl. Endpoints more sources agree on, and those with readable payment
+options, come first.
 
 The **endpoint key** is what is published, never the raw listed URL: scheme, host (lower case, no default port), path
 and query, without the fragment, credentials, or query parameters whose name looks like a secret (`api_key`, `token`,
@@ -230,4 +256,5 @@ and bumps the method version. The probes send no payment and no credentials, and
 probing, disallow `leeway-x402-index` in your robots.txt.
 
 Licence: MIT, like the rest of the repository. The data is facts recorded from public sources under those sources'
-terms (above).
+terms (above). Endpoints whose `sources` include `x402-list`: Data: x402-list.com (CC BY 4.0), changed as described
+above.
