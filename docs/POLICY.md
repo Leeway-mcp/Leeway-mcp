@@ -255,7 +255,8 @@ other `*.json` in the directory holds one case, a list of cases or `{ "cases": [
 ```
 
 `input` takes `action`, `chain`, `counterparty`, `parties`, `value_usd` (required), `at` (ISO time, for time windows
-and daily budgets), `asset`, `contract`, `method`, `slippage_bps` and `x402_index` (the index facts, see above). `base` is the decision the environment policy
+and daily budgets), `asset`, `contract`, `method`, `slippage_bps`, `x402_index` (the index facts, see above) and `protocol` (`x402` or `mpp`, for
+`action: x402` only; left out, it is unknown, so a `protocol` rule matches fail closed). `base` is the decision the environment policy
 reached (default `allow`); `history` lists earlier spends for daily budgets. `expect.rules`, when given, must equal
 the set of rules that matched (an empty list means none). Fixtures are parsed as strictly as the policy file, and an
 unknown key (a typo) is an error.
@@ -279,6 +280,14 @@ Replay only reads the ledger file: no lock, no cache, no import, no write. Entri
 action context: their type and chain are read from the memo where it says (`swap … on base`, `x402 …`), and a
 condition on asset, contract, method or slippage does not match them; the summary counts them.
 
+### `leeway-mcp policy templates [--json]` and `leeway-mcp policy init --template <name> [--dir <dir>]`
+
+`templates` lists the [templates](#templates) shipped with the package. `init` copies one into the current directory
+(or `--dir`): `leeway.policy.json` and its cases as `policy-tests/<name>/cases.json`, mode 600. It only creates files:
+if either already exists it stops with exit 1 and writes nothing. An unknown name exits 2. It never sets
+`LEEWAY_POLICY_FILE`; it prints the next steps (edit, `policy test`, `policy replay`, then set the variable in the MCP
+client config env).
+
 ## Examples
 
 [`examples/policies/`](../examples/policies/) has four files, each with fixture cases in `examples/policies/tests/`. The
@@ -296,6 +305,35 @@ repository):
 leeway-mcp policy test examples/policies/tests/trading-agent --policy examples/policies/trading-agent.json
 leeway-mcp policy replay --policy examples/policies/conservative.json --since 30d
 ```
+
+## Templates
+
+[`examples/policies/templates/`](../examples/policies/templates/README.md) has ten templates, each a
+`leeway.policy.json` with its `policy test` cases (`cases.json`) in its own folder, shipped in the npm package.
+**Templates are starting points, not compliance or legal advice**: hosts and addresses are placeholders and the
+amounts are examples. Copy one with `leeway-mcp policy init --template <name>`, change it, update its cases, replay it
+against your ledger, then point `LEEWAY_POLICY_FILE` at it. The test suite (`server/test/policy-templates.js`) runs
+every template through `policy check`, its own cases, a set of negative cases and a replay, and checks that removing
+any rule changes at least one decision.
+
+| Template | For | What it enforces | What it does not |
+|---|---|---|---|
+| `x402-api-consumer` | An agent that only pays for APIs | x402 only, on Base; $0.10 a call and $3 a day for known APIs, any call above $0.50 asks, $5 or more refused, $10 a day for all x402; an unlisted endpoint, a changed or new pay-to, low uptime or flagged text asks, and with no index facts every payment asks; MPP asks | Refuse a host for not being a known API (use `LEEWAY_ALLOWLIST` or sessions) |
+| `dex-trader` | A trading agent on Base | Swaps only, on Base; slippage above 1% refused, 0.5-1% asks; $100 a trade and $500 a day, above $500 a trade or $1,000 a day refused; tokenized stocks refused; stand-alone allowances, other contract calls and permits ask | Price impact limits; allow only listed tokens (it can refuse listed ones) |
+| `robinhood-stock-trader` | An agent trading Robinhood Chain stock tokens | Swaps only, on Robinhood Chain; stock tokens 15:00-20:00 UTC on weekdays only; slippage above 0.5% refused; $100 a trade and $500 a day, above $500 a stock trade or $1,000 a day refused | Parity Guard's band, holidays and half days, position caps, the token-to-share ratio: they stay in the environment (`LEEWAY_EQ_*`) |
+| `treasury-payouts` | Stablecoin payouts a person or team approves | Payouts only, stablecoins, Base and Ethereum; every payout to the approvers; vendor budgets refused beyond $5,000 a payout or $10,000 a day; $25,000 a payout and $50,000 a day ceilings; business hours on weekdays | A recipient allow-list (`LEEWAY_ALLOWLIST`); how many approvers (`LEEWAY_QUORUM`) |
+| `subscription-payments` | One recurring charge to a fixed vendor | Transfers only, USDC on Base; the vendor $50 a charge and a day, all transfers $60 a day, refused beyond | A monthly cap (use an intent mandate); refuse other recipients (`LEEWAY_ALLOWLIST`) |
+| `read-only-research` | An agent that never spends | Every action type that moves value or grants access refused, and anything with a USD value; a zero-value revoke stays possible | Hide tools (use `LEEWAY_PROFILE=readonly`) |
+| `team-budget` | Several agents on one wallet | The team's $50 an action and $200 a day, ceilings of $500 a day and $250 an action, x402 and swap pools; Base and testnets; contract calls and permits ask; signatures refused | Per-agent budgets (set them in the agent registry) |
+| `night-mode` | An overlay for unattended hours | 22:00-07:00 UTC: no contract calls, permits or signatures, nothing of $100 or more, transfers and swaps ask, a small x402 budget; weekends: $1 or more asks, no contract calls | Time zones or daylight saving time (UTC only); one budget across midnight |
+| `screening-strict` | Owners who want unknown counterparties kept out | x402 only on Base to listed endpoints with a known pay-to older than 30 days and no flagged text, refused when the index cannot answer; MPP refused; every transfer and contract call asks; permits and signatures refused | Screening or reputation checks of its own: recipient screening (`LEEWAY_SANCTIONS`) runs in the environment |
+| `testnet-only` | Building and testing | Every mainnet refused; $5 an action and $20 a day on testnets | Anything finer than chain and budget |
+
+What no template can express, because the file has no condition for it: "not in this list" (an allow-list of
+counterparties, tokens or chains: the file can only list what to refuse or park; chain rules list every other chain,
+and the test suite fails when a chain is added without placing it), which agent acts, a recipient's screening or
+reputation result, price impact, positions, Parity Guard's band, budgets longer than a UTC day, and local time zones.
+Those stay in the environment, the agent registry, intent mandates and grants.
 
 ## Why the file can only restrict
 

@@ -2,6 +2,16 @@
 
 ## Server
 
+### Unreleased
+
+Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36).
+
+#### Added
+- **Policy templates: ten starting points for `leeway.policy.json`, each with its `policy test` cases.** `x402-api-consumer`, `dex-trader`, `robinhood-stock-trader`, `treasury-payouts`, `subscription-payments`, `read-only-research`, `team-budget`, `night-mode`, `screening-strict` and `testnet-only` live in `examples/policies/templates/<name>/` and ship in the npm package. They use only conditions the engine has; what a template cannot express (an allow-list, which agent acts, screening or reputation results, price impact, positions, budgets longer than a UTC day, local time zones) is listed next to it as left to the environment, the agent registry or intent mandates. Templates are starting points, not compliance or legal advice. See [docs/POLICY.md](docs/POLICY.md#templates) and the [templates README](examples/policies/templates/README.md).
+- `leeway-mcp policy templates [--json]` lists them; `leeway-mcp policy init --template <name> [--dir <dir>]` copies one as `leeway.policy.json` plus `policy-tests/<name>/cases.json` (mode 600). It only creates files: when either exists it stops with exit 1 and writes nothing; a name is matched against the shipped list and never used as a path.
+- `policy test` fixtures take `protocol` (`x402` or `mpp`, for `action: x402` only). Execution always states it; before, a fixture could not, so every x402 case matched a `protocol` rule fail closed.
+- Tests: `test/policy-templates.js` (280 checks) in `npm test`: every template through `policy check` and its own cases, every rule load-bearing (removing it changes a decision), negative cases written apart from the fixtures, "only these chains" rules covering every chain the engine knows, the Robinhood Chain token list equal to the verified one, a replay of all ten over a synthetic ledger with exact counts and no byte changed, `templates` / `init`, and tools/list 26 / 32 / 36 with a template in force.
+
 ### 1.0.2 · Team grants (preview), Guard 0.4.1 (2026-12-XX)
 A team can vote on a grant or a budget session from each approver's own machine (a preview, off by default: `LEEWAY_TEAM_GRANTS=preview` on the team server), and any one approver revokes it alone, with a receipt signed by the server's team key; `/team` requests are signed with a version 2 header (method, path, host, body hash, one-time nonce); hex input of megabytes gets an ordinary validation error instead of a stack overflow; and Leeway Guard 0.4.1 (inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, "no profile found" on the badge), built, not uploaded. Release notes: [docs/releases/v1.0.2.md](docs/releases/v1.0.2.md).
 
