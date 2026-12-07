@@ -150,6 +150,8 @@ r = await tx7702([{ address: DRAINER, chainId: '0xa', nonce: '0x0' }]);
 check('tx: an authorization for another chain is noted ("valid there")', (r.warnings || []).some((w) => /names another chain/.test(w.message)));
 r = await analyze({ kind: 'tx', tx: { from: FROM, to: USDC, data: transfer(CLEAN), value: '0x0' } });
 check('tx: a plain transfer without a list is unchanged (Looks safe)', r.verdict === 'SAFE_TO_SIGN', r.verdict);
+r = await analyze({ kind: 'tx', tx: { from: FROM, to: USDC, data: transfer(CLEAN), value: '0x0', type: '0x2', authorizationList: [] } });
+check('tx: an empty authorizationList on a type-2 transaction (some libraries send one) delegates nothing: unchanged', r.verdict === 'SAFE_TO_SIGN' && r.kind === 'tx', `${r.verdict} ${r.kind}`);
 
 r = await analyze({ kind: 'message', method: 'personal_sign', message: preimage(8453, DRAINER, 0) });
 check('message: personal_sign of the 7702 pre-image → Do not sign, the delegate named', r.verdict === 'DO_NOT_SIGN' && highs(r).some((m) => /authorization pre-image/.test(m)) && highs(r).some((m) => /this lets 0x7a7a…7a7a/.test(m)), `${r.verdict} · ${JSON.stringify(r.warnings)}`);

@@ -228,7 +228,8 @@ async function analyze(p) {
   const chain = chainName(p.chainId);
   // EIP-7702: a transaction with an authorizationList or type 0x4 hands the account to the delegate. Checked on every
   // chain (never "not supported"); the call it also carries is analysed when it can be, and the worst verdict wins
-  if (p.kind === 'tx' && p.tx && (Object.hasOwn(p.tx, 'authorizationList') || isSetCodeType(p.tx.type))) {
+  // (an empty or null authorizationList on a transaction that is not type 0x4 delegates nothing: some libraries send one)
+  if (p.kind === 'tx' && p.tx && ((p.tx.authorizationList != null && !(Array.isArray(p.tx.authorizationList) && !p.tx.authorizationList.length)) || isSetCodeType(p.tx.type))) {
     const del = await delegationResult(chain, { list: p.tx.authorizationList, from: p.tx.from || p.from, chainId: p.chainId, method: 'EIP-7702 set-code transaction' });
     let call = null;
     if (chain && p.tx.to) { try { call = await analyzeCalls(p, chain, [{ ...p.tx, from: p.tx.from || p.from }], false); } catch { call = null; } }

@@ -15,7 +15,7 @@ EIP-7702 delegations and EIP-5792 batches reviewed on every path that signs or f
 
 #### Added
 - `src/eip7702-core.js`, copied into Guard as `extension/lib/eip7702-core.js` by `sync-core.mjs`: set-code type detection, authorization lists in any shape, a bounded decoder for the pre-image, the plain sentence naming the delegate, and the known-delegate list (each entry with its source and the date it was checked).
-- Tests: `server/test/eip7702-5792.js` (52 checks: the core, `canonical.js`, routing, the signers, the AgentKit adapter, the Firewall over HTTP with the chain stub) and `extension/test/eip7702.test.mjs` (45 checks: `inject.js` in a VM with a fake wallet, `background.js` with a mocked RPC), both in `npm test`; the Guard test also runs in the CI extension step.
+- Tests: `server/test/eip7702-5792.js` (52 checks: the core, `canonical.js`, routing, the signers, the AgentKit adapter, the Firewall over HTTP with the chain stub) and `extension/test/eip7702.test.mjs` (46 checks: `inject.js` in a VM with a fake wallet, `background.js` with a mocked RPC), both in `npm test`; the Guard test also runs in the CI extension step.
 
 #### Unchanged, checked
 - The MCP signing paths never sign an authorization: `send_transaction` takes `to`, `value` and `data` only; Privy refuses type 4 and Privy / Turnkey transactions carrying an authorization list are refused before broadcast (`verifySignedTransaction`). `atomicRequired: false`, contract creations and every `wallet_sendCalls` capability stay refused by the Firewall; every call of a batch is simulated in order in one block, screened and valued together, so the worst call drives the decision.
