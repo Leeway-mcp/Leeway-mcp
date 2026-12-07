@@ -103,7 +103,7 @@ Email with STARTTLS: when the server sends anything after its reply to STARTTLS 
 
 ## Team grant notifications (preview)
 
-_Unreleased. Only with `LEEWAY_TEAM_GRANTS=preview` on the team server ([TEAM.md](TEAM.md) section 7) and at least one channel configured; otherwise nothing is sent or written._
+_New in 1.1.0 (preview). Only with `LEEWAY_TEAM_GRANTS=preview` on the team server ([TEAM.md](TEAM.md) section 7) and at least one channel configured; otherwise nothing is sent or written._
 
 When an approver proposes a grant or budget session, when it reaches its quorum (created), is withdrawn or denied, and when one approver revokes the grant or ends the session, every configured channel gets one notice: the Telegram chat (a plain message, no buttons), Slack, Discord, email, and the webhook (`{"type": "team_grant_event", "event": "proposed" | "approved" | "withdrawn" | "denied" | "revoked", "id", "subject", "proposed_by", "actor", "terms", "quorum", "vote_command", "suppressed", "text", …}`, signed like every other body). Each notice says:
 

@@ -61,7 +61,7 @@ The plugin's server never signs. The plugin sets `LEEWAY_PROFILE` and `LEEWAY_EX
 
 The plugin has its own version since 1.1.0. It starts a pinned `leeway-mcp` release, and each plugin release moves the pin to the newest server.
 
-### 1.1.0 (unreleased)
+### 1.1.0
 
 - Skills `explain-refusal` and `policy-from-goal`; commands `/leeway-ledger` and `/leeway-guard-check`.
 - `policy-from-goal` knows policy file version 2 (leeway-mcp 1.1.0): `in` / `not_in` allow-lists, `merchant`, `agent`, `hours` and `tz`, weekly and monthly budgets, and the ten templates.

@@ -1,6 +1,6 @@
 # Pluggable signers: provider API re-check and the E2E harness
 
-Status: design and implementation notes for the 1.0 follow-up "signers out of preview" ([ROADMAP](../ROADMAP.md)). The signers stay a preview until the owner has run the live mode of the harness described here against Privy, Turnkey, Safe and (for the unreleased `cdp` signer) the Coinbase Developer Platform on testnets and committed the evidence ([E2E-SIGNERS.md](../E2E-SIGNERS.md)).
+Status: design and implementation notes for the 1.0 follow-up "signers out of preview" ([ROADMAP](../ROADMAP.md)). The signers stay a preview until the owner has run the live mode of the harness described here against Privy, Turnkey, Safe and (for the `cdp` signer, new in 1.1.0) the Coinbase Developer Platform on testnets and committed the evidence ([E2E-SIGNERS.md](../E2E-SIGNERS.md)).
 
 ## 1. Provider API re-check (2026-12-06)
 
@@ -61,7 +61,7 @@ Read: `docs.safe.global/core-api/how-to-use-api-keys`, `…/api-authentication` 
 
 ### 1.4 Coinbase Developer Platform Server Wallet v2
 
-Added after the re-check, for the `cdp` signer (preview, unreleased). Read on 2026-12-06, nothing live called, no CDP account used. Sources: the CDP OpenAPI spec (`openapi.yaml` at github.com/coinbase/cdp-sdk, `main`, `info.version` 2.0.0, server `https://api.cdp.coinbase.com/platform`); docs.cdp.coinbase.com pages `api-reference/v2/rest-api/evm-accounts/sign-transaction` and `…/send-transaction` (their `.md` versions carry the same spec), `api-reference/v2/authentication`, `api-reference/v2/idempotency`, `api-reference/v2/errors`, `api-reference/v2/rate-limits`, `server-wallets/v2/using-the-wallet-api/policies/overview`, `wallets/security-and-policies/policy-engine/simulate-policies`. SDK reference point: `@coinbase/cdp-sdk` 1.64.0 (`auth/utils/jwt.js`, `auth/utils/http.js`, `auth/utils/hash.js`, `utils/sortKeys.js`, `actions/evm/sendTransaction.js`, `accounts/evm/toEvmServerAccount.js`); Leeway uses no SDK.
+Added after the re-check, for the `cdp` signer (preview, new in 1.1.0). Read on 2026-12-06, nothing live called, no CDP account used. Sources: the CDP OpenAPI spec (`openapi.yaml` at github.com/coinbase/cdp-sdk, `main`, `info.version` 2.0.0, server `https://api.cdp.coinbase.com/platform`); docs.cdp.coinbase.com pages `api-reference/v2/rest-api/evm-accounts/sign-transaction` and `…/send-transaction` (their `.md` versions carry the same spec), `api-reference/v2/authentication`, `api-reference/v2/idempotency`, `api-reference/v2/errors`, `api-reference/v2/rate-limits`, `server-wallets/v2/using-the-wallet-api/policies/overview`, `wallets/security-and-policies/policy-engine/simulate-policies`. SDK reference point: `@coinbase/cdp-sdk` 1.64.0 (`auth/utils/jwt.js`, `auth/utils/http.js`, `auth/utils/hash.js`, `utils/sortKeys.js`, `actions/evm/sendTransaction.js`, `accounts/evm/toEvmServerAccount.js`); Leeway uses no SDK.
 
 | What Leeway sends or reads | Documentation on 2026-12-06 | In the code |
 |---|---|---|
@@ -95,7 +95,7 @@ Open points (marked in `cdp.js`, SIGNERS.md and here; the owner's live run settl
 - `signers/index.js`: `providerTimeoutMs` dep (the harness injects short timeouts).
 - `console.js`: `doctor` prints the probe as `signer check` rows; never with `--health` (I2-1 stays fixed: a health check contacts no provider).
 - Tests: `test/signers-10.js` (28 checks), `test/signers-e2e/run.mjs` (89 replay checks over 20 cassettes).
-- Later, unreleased: `signers/cdp.js` (section 1.4), `test/signers-cdp.js` (52 checks), 13 cdp scenarios in the harness (132 replay checks over 30 cassettes in all).
+- Later, in 1.1.0: `signers/cdp.js` (section 1.4), `test/signers-cdp.js` (52 checks), 13 cdp scenarios in the harness (132 replay checks over 30 cassettes in all).
 
 ## 2. The E2E harness (`server/test/signers-e2e/`)
 

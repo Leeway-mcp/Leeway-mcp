@@ -1,6 +1,6 @@
 # Pluggable signers (preview)
 
-**Guard the wallet you already have.** `LEEWAY_SIGNER` chooses what signs once Leeway's checks have passed: the local agent key, a smart account, a Privy server wallet, a Turnkey wallet, an EVM account of a Coinbase Developer Platform (CDP) Server Wallet (unreleased, on `main`), a Safe that spends through its AllowanceModule, a Safe whose owners sign every transaction in their Safe app, or a Safe the agent drives through a Zodiac Roles modifier within one role (new in 1.0.1). Every one of them is a preview (status below).
+**Guard the wallet you already have.** `LEEWAY_SIGNER` chooses what signs once Leeway's checks have passed: the local agent key, a smart account, a Privy server wallet, a Turnkey wallet, an EVM account of a Coinbase Developer Platform (CDP) Server Wallet (new in 1.1.0), a Safe that spends through its AllowanceModule, a Safe whose owners sign every transaction in their Safe app, or a Safe the agent drives through a Zodiac Roles modifier within one role (new in 1.0.1). Every one of them is a preview (status below).
 
 The signer is always the **last** step. Every request first goes through the same gate as before:
 
@@ -12,7 +12,7 @@ The signer is always the **last** step. Every request first goes through the sam
 
 Only then does the request reach the signer. Afterwards the spend is recorded in the hash-chained ledger, and spend radar sees it. A request that is denied, parked, would revert or could not be simulated never reaches the signer.
 
-> Status: preview, in the `leeway-mcp` package since 0.9.0 (and in 1.0.0); `safe-roles` since 1.0.1, tested against a mocked Roles modifier only; `cdp` unreleased, tested against a mock CDP API built from CDP's documentation only (its cassettes are synthetic, not recorded live). Off by default (`LEEWAY_SIGNER` unset means the local signer). Tested offline against mock servers that follow each provider's documented API, re-checked against the providers' documentation on 2026-12-06 ([design/signers-e2e.md](design/signers-e2e.md)), and covered by a record/replay E2E harness (`server/test/signers-e2e/`). It has not been run against the live Privy, Turnkey or Safe services yet: the owner's live run and its evidence are described in [E2E-SIGNERS.md](E2E-SIGNERS.md), and the signers leave preview once that run is recorded.
+> Status: preview, in the `leeway-mcp` package since 0.9.0 (and in 1.0.0); `safe-roles` since 1.0.1, tested against a mocked Roles modifier only; `cdp` since 1.1.0, tested against a mock CDP API built from CDP's documentation only (its cassettes are synthetic, not recorded live). Off by default (`LEEWAY_SIGNER` unset means the local signer). Tested offline against mock servers that follow each provider's documented API, re-checked against the providers' documentation on 2026-12-06 ([design/signers-e2e.md](design/signers-e2e.md)), and covered by a record/replay E2E harness (`server/test/signers-e2e/`). It has not been run against the live Privy, Turnkey or Safe services yet: the owner's live run and its evidence are described in [E2E-SIGNERS.md](E2E-SIGNERS.md), and the signers leave preview once that run is recorded.
 
 ## One signer per server
 
@@ -155,7 +155,7 @@ A policy with `consensus` makes an activity wait for approvers (`ACTIVITY_STATUS
 
 ## Coinbase Developer Platform Server Wallet (`cdp`, preview)
 
-> Status: preview, unreleased (on `main`, not in a published package yet), off by default. Built from CDP's API reference and OpenAPI spec as read on 2026-12-06 and tested against a mock CDP API that follows them. **Not live-tested**: its record/replay cassettes are synthetic from the docs, not recorded against CDP, until the owner's live run ([E2E-SIGNERS.md](E2E-SIGNERS.md#2b-coinbase-developer-platform-base-sepolia)). Leeway uses CDP's public API like any other client; this is not a Coinbase product or an endorsement.
+> Status: preview, new in 1.1.0, off by default. Built from CDP's API reference and OpenAPI spec as read on 2026-12-06 and tested against a mock CDP API that follows them. **Not live-tested**: its record/replay cassettes are synthetic from the docs, not recorded against CDP, until the owner's live run ([E2E-SIGNERS.md](E2E-SIGNERS.md#2b-coinbase-developer-platform-base-sepolia)). Leeway uses CDP's public API like any other client; this is not a Coinbase product or an endorsement.
 
 CDP holds the account key in its Trusted Execution Environment. Leeway sends REST requests to `https://api.cdp.coinbase.com/platform`:
 
@@ -384,7 +384,7 @@ Other limits:
 
 - **`LEEWAY_PRIVY_BROADCAST=privy`:** Privy fills nonce and gas and broadcasts, so Leeway cannot compare the signed bytes before they go out. The default mode can.
 - **`LEEWAY_CDP_BROADCAST=cdp`:** the same for CDP's `send/transaction`. Its unknown outcomes (5xx, no answer, 408, 409, 422) stay counted even when CDP did not send.
-- **`cdp` is unreleased and not live-tested.** Its cassettes are synthetic from CDP's documentation; the points CDP's documentation leaves open are listed in its section above.
+- **`cdp` is new in 1.1.0 and not live-tested.** Its cassettes are synthetic from CDP's documentation; the points CDP's documentation leaves open are listed in its section above.
 - **Remote signers send one transaction per call.** An ERC-20 swap that needs an exact approve is two transactions. If the swap fails after the approve was mined, that allowance covers only the amount (as in local EOA mode). Use `smart` for atomic batches.
 - **Safe signers live on one chain** (`LEEWAY_SAFE_CHAIN`). They support no swaps and no x402 payments (a Safe cannot sign an EIP-3009 or Permit2 authorization without its owners).
 - **`safe-propose` simulates the call as the Safe would make it** (from the Safe, before owner signatures). It does not run a Safe guard, and it cannot know what else the owners execute first. The owners see the real transaction in their app.

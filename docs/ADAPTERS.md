@@ -1,6 +1,6 @@
 # Framework adapters
 
-_New in 1.0.0; Mastra and Google ADK (TypeScript) unreleased. Design notes and sources: [design/adapters.md](design/adapters.md)._
+_New in 1.0.0; Mastra and Google ADK (TypeScript) new in 1.1.0. Design notes and sources: [design/adapters.md](design/adapters.md)._
 
 Leeway's checks inside the frameworks agents are built with: the Vercel AI SDK, the OpenAI Agents SDK (JS), LangChain.js, Mastra, Google's Agent Development Kit for TypeScript and Coinbase AgentKit; for Python agents (OpenAI Agents SDK, LangChain), the `leeway-guard` package (preview, [below](#python-leeway-guard-preview)). There are two ways in, and you can use both:
 

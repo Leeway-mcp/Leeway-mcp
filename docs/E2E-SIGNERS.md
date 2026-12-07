@@ -1,6 +1,6 @@
 # Signer E2E: the live run the owner does (checklist)
 
-The pluggable signers ([SIGNERS.md](SIGNERS.md)) are a preview until they have been run against the live Privy, Turnkey, Safe and (for the unreleased `cdp` signer) Coinbase Developer Platform services. The harness in `server/test/signers-e2e/` does that run on **testnets only**, with accounts and funds that only the owner can create, and writes the evidence the CHANGELOG cites when the signers leave preview. Design: [design/signers-e2e.md](design/signers-e2e.md).
+The pluggable signers ([SIGNERS.md](SIGNERS.md)) are a preview until they have been run against the live Privy, Turnkey, Safe and (for the `cdp` signer, new in 1.1.0) Coinbase Developer Platform services. The harness in `server/test/signers-e2e/` does that run on **testnets only**, with accounts and funds that only the owner can create, and writes the evidence the CHANGELOG cites when the signers leave preview. Design: [design/signers-e2e.md](design/signers-e2e.md).
 
 Nothing here has been run yet. Everything below is prepared; each step needs the owner's own accounts.
 
@@ -40,7 +40,7 @@ It refuses mainnets (`LEEWAY_E2E_*_CHAIN` must be a testnet), needs an explicit 
 
 ### 2b. Coinbase Developer Platform (Base Sepolia)
 
-The `cdp` signer (preview, unreleased) has only been tested against a mock CDP API built from CDP's documentation; its cassettes in `fixtures/cdp-*.json` say `"source": "synthetic from docs, not recorded live"`. This step replaces them with what CDP really answers.
+The `cdp` signer (preview, new in 1.1.0) has only been tested against a mock CDP API built from CDP's documentation; its cassettes in `fixtures/cdp-*.json` say `"source": "synthetic from docs, not recorded live"`. This step replaces them with what CDP really answers.
 
 - [ ] CDP portal (portal.cdp.coinbase.com): create a project; under API keys create a **Secret API key** with the Ed25519 algorithm (note the **key id** and the **secret**, a base64 string of 64 bytes); create a **wallet secret** (shown once).
 - [ ] Create an EVM account (in the portal, or `POST /v2/evm/accounts` with a name such as `leeway-e2e`); note its **address**.

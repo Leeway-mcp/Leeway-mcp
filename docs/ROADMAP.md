@@ -6,7 +6,7 @@ Two products share one engine: **Leeway MCP** (the MCP server) and **Leeway Guar
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-Last updated 2026-12-07. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.2 (1.0.3 is prepared, npm publish pending).
+Last updated 2026-12-07. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.2 (1.0.3 and then 1.1.0 are prepared, npm publish pending).
 
 The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-doing) with the token are at the end.
 
@@ -16,7 +16,7 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 |---|---|
 | Leeway MCP | 1.0.2 live on npm (`npx -y leeway-mcp`): grants and budget sessions for a distributed team in preview, signed `/team` requests v2, hex input bounds, MPP replay fixes; from 1.0.1: idempotency keys on every signing path (MCP tools and the Firewall), used by the adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples (OpenAI Agents SDK, LangChain); 1.0.0's framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image workflow (no image published yet: build it from the checkout), 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (e2e against a local reference server done, live run pending), pluggable signers (the Zodiac Roles signer since 1.0.1, tested against a mocked modifier only); 0.8 on-chain limits as an opt-in, e2e on a Base Sepolia fork done, live testnet run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
-| Leeway Guard | 0.4.1 in the code (inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, on top of 0.4.0's sanctions screening and "Guarded by Leeway" badge check), packages built; 0.3.2 in review at the Chrome and Firefox stores, which serve older versions until an update is approved ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) |
+| Leeway Guard | 0.4.2 in the code (Uniswap Universal Router transactions step by step, Permit2 signatures in plain words, EIP-7702 delegations held for a verdict, on top of 0.4.1: inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, on top of 0.4.0's sanctions screening and "Guarded by Leeway" badge check), packages built; 0.3.2 in review at the Chrome and Firefox stores, which serve older versions until an update is approved ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot, a public weekly metrics page (real numbers from public sources only). No external audit yet |
 | $LEEWAY community tools | Live burn ledger, holder rewards engine and page, hardened payout runner, provably fair contest draw. Kept separate from the developer product: MCP and Guard never require the token |
 
@@ -158,10 +158,27 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | Slack, Discord, email | Approval requests with the same content as the Telegram card and single-use decision links; with an owner key, approving still needs the owner's passphrase ([APPROVAL_CHANNELS.md](APPROVAL_CHANNELS.md)) | ✅ |
 | x402 v2 | The `upto` scheme, always charged at its maximum, and Circle USDC on more networks | ✅ |
 | Process isolation | Docker and systemd setups that run the server as a separate user (threat model L2). The image workflow (`.github/workflows/docker-image.yml`, GHCR on a `v*` tag) is in place, but the 1.0.0 image was not published (its smoke test failed); the next tagged release publishes the first one. Until then build it from the repository ([ISOLATION.md](ISOLATION.md)) | ✅ setups · 🟡 image: not published yet (next tag) |
-| Pluggable signers | Privy, Turnkey, Safe AllowanceModule and Safe proposals behind Leeway's gate; a Coinbase Developer Platform Server Wallet signer (`cdp`) on `main`, unreleased. Off by default, not yet live-tested against the providers ([SIGNERS.md](SIGNERS.md)) | 🔨 preview |
+| Pluggable signers | Privy, Turnkey, Safe AllowanceModule and Safe proposals behind Leeway's gate; a Coinbase Developer Platform Server Wallet signer (`cdp`) prepared for 1.1.0 (publish pending). Off by default, not yet live-tested against the providers ([SIGNERS.md](SIGNERS.md)) | 🔨 preview |
 | Team approvals | M of N approvers with signed votes, recorded in the ledger: the first piece of the 1.0 team version ([TEAM_APPROVALS.md](TEAM_APPROVALS.md)) | ✅ preview in 0.9 · out of preview in 1.0.0 ([TEAM.md](TEAM.md)) |
 | Leeway Verified | An owner-signed statement of the agent's spending policy and per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run; issuer key rotation and revocation through a published key document. Not a certification ([VERIFIED.md](VERIFIED.md)) | ✅ preview in 0.9 · 1.0 shipped in 1.0.0 |
 | npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` | ✅ |
+
+### 1.1.0 · Policy file version 2, policy templates, Mastra and ADK adapters, Guard 0.4.2 🔨 (prepared · npm publish pending)
+
+Prepared as `leeway-mcp@1.1.0`, not on npm yet, to be published after 1.0.3: this section says "on npm" only after the owner publishes it. Release notes: [v1.1.0](releases/v1.1.0.md). 36 tools, unchanged; previews stay off by default.
+
+| Area | What | Status |
+|---|---|---|
+| Policy file version 2 | `in` / `not_in` allow-lists on every list condition, `merchant`, `agent`, `hours` and `tz`, weekly and monthly budgets per counterparty or agent ([POLICY.md](POLICY.md#versions)); version 1 files unchanged | 🔨 1.1.0 · publish pending |
+| Policy templates | Ten starting-point policies with their test cases, `policy templates` and `policy init --template` | 🔨 1.1.0 · publish pending |
+| Ledger lock | Owner pid and heartbeat; never broken while its owner is alive | 🔨 1.1.0 · publish pending |
+| Framework adapters | Mastra and Google ADK for TypeScript; scoped tool call keys in every adapter ([ADAPTERS.md](ADAPTERS.md)) | 🔨 1.1.0 · publish pending |
+| Incremental ledger and benchmarks | A decision no longer re-reads the ledger; `npm run bench` and a quick check in `npm test` ([BENCHMARKS.md](BENCHMARKS.md)) | 🔨 1.1.0 · publish pending |
+| Partial batches | A sequential batch whose earlier steps were sent and a later one refused is recorded and reported as `partial` | 🔨 1.1.0 · publish pending |
+| Previews | Distributed-team grants gain notices and receipts; the `cdp` signer (CDP Server Wallet v2), mock-tested only | 🔨 preview · 1.1.0 |
+| Leeway Guard 0.4.2 | Universal Router step by step, Permit2 in plain words, the EIP-7702 checks; packages built | 🔨 built · store upload pending |
+| Python `leeway-guard` 0.1.0 | The guard for Python agents over MCP (OpenAI Agents SDK, LangChain), in the repository | 🟡 preview · PyPI publish pending |
+| Claude Code plugin 1.1.0 | `explain-refusal`, `policy-from-goal`, `/leeway-ledger`, `/leeway-guard-check`, a warn-only hook | 🔨 in the repository · marketplace update after the npm publish |
 
 ### 1.0.3 · Payment scheme, EIP-7702 and Robinhood Chain fixes 🔨 (prepared · npm publish pending)
 
@@ -276,11 +293,11 @@ Token work (burns, Break Leeway, the treasury) has its own section: [$LEEWAY tok
 
 | Area | What | Status |
 |---|---|---|
-| Adapters | Leeway's checks inside the frameworks agents are built with: Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit (`leeway-mcp/adapters`, [ADAPTERS.md](ADAPTERS.md)); Mastra (a parked spend as a Mastra tool suspension) and Google ADK for TypeScript (as an ADK tool confirmation), tested against `@mastra/core` 1.87.0 and `@google/adk` 2.5.0 with scripted models | ✅ 1.0.0 · Mastra, ADK: 🔨 unreleased (in no published version yet) |
+| Adapters | Leeway's checks inside the frameworks agents are built with: Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit (`leeway-mcp/adapters`, [ADAPTERS.md](ADAPTERS.md)); Mastra (a parked spend as a Mastra tool suspension) and Google ADK for TypeScript (as an ADK tool confirmation), tested against `@mastra/core` 1.87.0 and `@google/adk` 2.5.0 with scripted models | ✅ 1.0.0 · Mastra, ADK: 🔨 1.1.0 · publish pending |
 | Python adapters | `leeway-guard` (Python): the guard over MCP with the OpenAI Agents SDK and LangChain mapped to their own interrupts, idempotency keys equal to the JS adapters' ([python/leeway-guard](../python/leeway-guard/README.md)) | 🟡 preview · in the repo, PyPI publish pending |
 | Leeway Verified | Out of preview in 1.0: per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run. Not a certification | ✅ 1.0.0 |
 | Team version | Out of preview in 1.0.0: one policy for several agents and several owners, self-hosted first (multi-agent budgets shipped in 0.9; team approvals were a preview in 0.9): the roster anchored in the ledger and changed only by the team's quorum, votes signed on each owner's machine, `team log` with offline signature checks, [TEAM.md](TEAM.md). Still a preview: grants and sessions for a distributed team, in 1.0.2 behind `LEEWAY_TEAM_GRANTS=preview` (off by default): proposals voted on from each approver's machine with the team-approvals vote format, revocation by any one approver, everything in the ledger ([TEAM.md section 7](TEAM.md#7-grants-and-sessions-for-a-distributed-team-preview-off-by-default), [design note](design/team-grants.md)) | ✅ 1.0.0 · 🔨 distributed-team grants: preview in 1.0.2 |
-| Pluggable signers | Out of preview once tested live against Privy, Turnkey and Safe (and CDP for the unreleased `cdp` signer). Provider APIs re-checked on 2026-12-06, a record/replay E2E harness runs offline in `npm test`, and `doctor` checks a signer's provider-side setup without signing; the live testnet run is the owner's step ([E2E-SIGNERS.md](E2E-SIGNERS.md)) | 🔨 harness ready · live run pending |
+| Pluggable signers | Out of preview once tested live against Privy, Turnkey and Safe (and CDP for the `cdp` signer, prepared for 1.1.0). Provider APIs re-checked on 2026-12-06, a record/replay E2E harness runs offline in `npm test`, and `doctor` checks a signer's provider-side setup without signing; the live testnet run is the owner's step ([E2E-SIGNERS.md](E2E-SIGNERS.md)) | 🔨 harness ready · live run pending |
 
 ### More payment protocols 🧭
 
@@ -321,7 +338,7 @@ Leeway decides and records; the wallet you already trust signs. Policy, simulati
 | Any wallet, through Leeway Firewall | ✅ shipped in 0.9 (above) |
 | Safe | Preview in 0.9: the AllowanceModule (`safe-allowance`) and proposals the owners sign (`safe-propose`). Preview in 1.0.1, tested against a mocked modifier only: a Zodiac Roles modifier (`safe-roles`): the agent key is a member of one role the owners scoped, Leeway calls `execTransactionWithRole` behind the same gate, fails closed on any role, wiring or permission mismatch, and records the role in the ledger ([design/signers-zodiac.md](design/signers-zodiac.md)); live run pending ([E2E-SIGNERS.md](E2E-SIGNERS.md)). Next: a write path to the Safe Queue Service once Safe announces a sunset for the Transaction Service endpoints |
 | Privy, Turnkey | Preview in 0.9: their server wallets as signers, with Leeway's checks running before the signing request and the signed transaction checked before broadcast. E2E harness and live-run checklist ready ([design/signers-e2e.md](design/signers-e2e.md), [E2E-SIGNERS.md](E2E-SIGNERS.md)) |
-| Coinbase Developer Platform Server Wallet | Preview, unreleased (on `main`), off by default: `LEEWAY_SIGNER=cdp`, a CDP v2 EVM account signs (or signs and sends) behind the same gate; Leeway's idempotency key maps to CDP's `X-Idempotency-Key`; `doctor` reports the CDP policies. Tested against a mock CDP API built from the docs (synthetic cassettes); live run pending ([E2E-SIGNERS.md](E2E-SIGNERS.md#2b-coinbase-developer-platform-base-sepolia)) |
+| Coinbase Developer Platform Server Wallet | Preview, prepared for 1.1.0 (npm publish pending), off by default: `LEEWAY_SIGNER=cdp`, a CDP v2 EVM account signs (or signs and sends) behind the same gate; Leeway's idempotency key maps to CDP's `X-Idempotency-Key`; `doctor` reports the CDP policies. Tested against a mock CDP API built from the docs (synthetic cassettes); live run pending ([E2E-SIGNERS.md](E2E-SIGNERS.md#2b-coinbase-developer-platform-base-sepolia)) |
 
 ### Later ideas 🧭
 

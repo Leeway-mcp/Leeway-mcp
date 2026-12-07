@@ -86,11 +86,11 @@ duplicate keys at any depth, unknown keys, comments, trailing commas, data after
 | Version | Adds |
 |---|---|
 | `1` | The original schema: list conditions as a string or a list, `utc_hours`, `days` (UTC), `per_tx_usd` and `daily_usd` budgets |
-| `2` | [`in` / `not_in`](#allow-lists-in-and-not_in) on every list condition, [`merchant`](#conditions) and [`agent`](#agents), [`hours` and `tz`](#time-zones) (also for `days`), [`weekly_usd`, `monthly_usd`, `window`, `per`](#effects-and-budgets) and a budget `tz` |
+| `2` (leeway-mcp 1.1.0 and later) | [`in` / `not_in`](#allow-lists-in-and-not_in) on every list condition, [`merchant`](#conditions) and [`agent`](#agents), [`hours` and `tz`](#time-zones) (also for `days`), [`weekly_usd`, `monthly_usd`, `window`, `per`](#effects-and-budgets) and a budget `tz` |
 
 A version 1 file loads exactly as before: the same rules, the same canonical form, the same sha256. A version 1 file
 that uses a version 2 key is refused with the reason (`condition "agent" needs "version": 2`), never read in part, and
-a server older than version 2 refuses a version 2 file (`"version" must be 1`), so a file never runs with some of its
+a server older than 1.1.0 refuses a version 2 file (`"version" must be 1`), so a file never runs with some of its
 rules silently dropped. Every unknown key or condition is refused, with the known names and, for a near miss, a
 suggestion (`unknown condition "merchnt" (did you mean "merchant"?)`): a misspelt condition on a `deny` rule would
 otherwise never match.
@@ -451,7 +451,7 @@ leeway-mcp policy replay --policy examples/policies/conservative.json --since 30
 
 ## Templates
 
-[`examples/policies/templates/`](../examples/policies/templates/README.md) has ten templates, each a
+Since 1.1.0, [`examples/policies/templates/`](../examples/policies/templates/README.md) has ten templates, each a
 `leeway.policy.json` with its `policy test` cases (`cases.json`) in its own folder, shipped in the npm package.
 **Templates are starting points, not compliance or legal advice**: hosts and addresses are placeholders and the
 amounts are examples. Copy one with `leeway-mcp policy init --template <name>`, change it, update its cases, replay it

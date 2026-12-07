@@ -2,9 +2,12 @@
 
 ## Server
 
-### Unreleased
+### 1.1.0 · Policy file version 2, policy templates, Mastra and ADK adapters, Guard 0.4.2 (2026-12-XX)
+The policy file can state allow-lists, the acting agent, local time zones and weekly or monthly budgets (`"version": 2`; version 1 files load unchanged), and ten policy templates with their test cases ship in the package (`leeway-mcp policy templates`, `policy init --template`); the ledger lock records its owner and is never broken while that owner is alive; framework adapters for Mastra and Google's ADK for TypeScript join the four from 1.0, and every adapter scopes its tool call keys; a decision no longer re-reads the ledger (incremental verification, measured with the new `npm run bench`); a sequential batch that was partly sent is reported as `partial`, never as "nothing was sent"; and, outside the npm package, Leeway Guard 0.4.2 (Uniswap Universal Router step by step, Permit2 in plain words, the EIP-7702 checks), the Python `leeway-guard` package and Claude Code plugin 1.1.0. Previews stay previews, off by default: distributed-team grants (now with notices and receipts), the pluggable signers (the new `cdp` signer included), MPP and approval cards. Release notes: [docs/releases/v1.1.0.md](docs/releases/v1.1.0.md).
 
-Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36).
+Requires nothing new: no new dependency, no new setting needed. Published after 1.0.3, whose fixes it contains.
+
+Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36); tool descriptions unchanged.
 
 #### Added
 - **Leeway Guard 0.4.2** (browser extension, built, not uploaded): Uniswap Universal Router transactions are shown step by step with every recipient and spender checked, and Permit2 signatures are explained in plain words; Guard 0.4.2 also carries the EIP-7702 / ERC-7715 checks that are in the repository since 1.0.3; see the Leeway Guard section below.
