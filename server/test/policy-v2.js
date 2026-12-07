@@ -121,7 +121,9 @@ check('counterparty in + not_in together (AND): inside *.example.com and not evi
 check('asset not_in by address: a swap between two listed tokens does not match; one unlisted token does', !hit({ asset: { not_in: [USDC, WETH] } }, S) && hit({ asset: { not_in: [USDC] } }, S));
 check('asset not_in by address ignores symbols (a symbol is a name anyone can give a token)', !hit({ asset: { not_in: [USDC, WETH] } }, { ...S, assets: [USDC, 'usdc', WETH, 'totally-weth'] }));
 check('asset not_in: "native" is an address-kind entry', !hit({ asset: { not_in: ['native', USDC] } }, { ...S, assets: ['native', 'eth', USDC, 'usdc'] }) && hit({ asset: { not_in: [USDC] } }, { ...S, assets: ['native', 'eth', USDC, 'usdc'] }));
-check('asset not_in by symbol: tested against symbols only', !hit({ asset: { not_in: ['usdc', 'weth'] } }, S) && hit({ asset: { not_in: ['usdc'] } }, S));
+rejects('AA-3: a not_in asset list of symbols only (a fake token named USDC would pass it)', v2([{ name: 'a', effect: 'deny', when: { action: 'swap', asset: { not_in: ['USDC', 'WETH'] } } }]), /asset\.not_in: lists symbols only \(usdc, weth\); a token can name itself anything/);
+check('AA-3: a fake "USDC" at another address is outside an address allow-list (the list that is accepted)', hit({ asset: { not_in: [USDC, WETH] } }, { ...S, assets: [WETH, 'weth', '0x000000000000000000000000000000000000dead', 'usdc'] }));
+check('asset not_in mixing addresses and symbols: the symbols only add refusals', !hit({ asset: { not_in: [USDC, WETH, 'usdc', 'weth'] } }, S) && hit({ asset: { not_in: [USDC, WETH, 'usdc'] } }, S));
 check('asset not_in by address, action names only symbols: unknown → fails closed for deny, strict for allow budgets', hit({ asset: { not_in: [USDC] } }, { ...S, assets: ['usdc', 'weth'] }, { failClosed: true }) && !hit({ asset: { not_in: [USDC] } }, { ...S, assets: ['usdc', 'weth'] }));
 check('asset not_in: an action with no assets at all fails closed (swap), not on a contract call (absent by nature)', hit({ asset: { not_in: [USDC] } }, { ...S, assets: undefined }, { failClosed: true }) && !hit({ asset: { not_in: [USDC] } }, { type: 'contract_call', chain: 'base', counterparty: PAY_TO, valueUsd: 0 }, { failClosed: true }));
 check('chain not_in: listed no, unlisted yes, unknown chain fails closed', !hit({ chain: { not_in: ['base'] } }, X) && hit({ chain: { not_in: ['ethereum'] } }, X) && hit({ chain: { not_in: ['base'] } }, { ...X, chain: undefined }, { failClosed: true }));
@@ -490,7 +492,7 @@ function genRule(i) {
   const maybe = (p, f) => { if (rand() < p) f(); };
   maybe(0.3, () => { when.chain = listOrSet(CH); });
   maybe(0.4, () => { when.action = listOrSet(AC); });
-  maybe(0.2, () => { when.asset = listOrSet(['usdc', 'eth', 'native', USDC, WETH]); });
+  maybe(0.2, () => { when.asset = listOrSet(['usdc', 'eth', 'native', USDC, WETH]); if (when.asset.not_in) when.asset.not_in.push(USDC); });
   maybe(0.25, () => { when.counterparty = listOrSet(['api.example.com', '*.example.com', 'shop.example', 'kyberswap', PAY_TO]); });
   maybe(0.25, () => { when.merchant = listOrSet(MERCH); });
   maybe(0.25, () => { when.agent = listOrSet(AGENTS); });

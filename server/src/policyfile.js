@@ -386,6 +386,9 @@ export function validatePolicy(raw) {
     L('chain', (x, bad) => (Object.hasOwn(CHAINS, x.toLowerCase()) ? x.toLowerCase() : bad(`unknown chain (known: ${Object.keys(CHAINS).join(', ')})`)));
     L('action', (x, bad) => (ACTIONS.includes(x.toLowerCase()) ? x.toLowerCase() : bad(`unknown action (known: ${ACTIONS.join(', ')})`)));
     L('asset', (x, bad) => { const s = x.toLowerCase(); return ADDR_RE.test(s) || SYMBOL_RE.test(s) ? s : bad('expected a token symbol (USDC), "native" or a 0x address'); });
+    // a not_in asset list must name token addresses: a token can call itself anything, so a list of symbols alone is an
+    // allow-list any token passes by naming itself "USDC" (red team AA-3). Symbols next to addresses only add refusals.
+    if (when.asset?.not_in && !when.asset.not_in.some((x) => ADDR_RE.test(x) || x === 'native')) { errors.push(`${W}.asset.not_in: lists symbols only (${when.asset.not_in.join(', ')}); a token can name itself anything, so this allow-list would let any token through that calls itself so. List the token addresses (and "native"); symbols may stay next to them`); when.asset = null; }
     L('counterparty', normCounterpartyPattern);
     if (v2) { L('merchant', normMerchant); L('agent', normAgent); }
     L('contract', (x, bad) => (ADDR_RE.test(x.toLowerCase()) ? x.toLowerCase() : bad('expected a 0x address')));
