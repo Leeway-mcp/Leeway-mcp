@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "description": "Template screening-strict: for owners who want unknown counterparties kept out. x402 payments go only to endpoints the x402 Endpoint Facts index knows, on Base, to the pay-to it saw, with a pay-to older than 30 days and no flagged text; anything the index cannot answer is refused (LEEWAY_X402_INDEX and LEEWAY_X402_INDEX_PUBKEY required). The file cannot read a recipient's reputation, so every transfer goes to a human. Recipient screening (LEEWAY_SANCTIONS, on by default) runs in the environment before this file. A starting point, not compliance or legal advice.",
+  "rules": [
+    {
+      "name": "no-signatures",
+      "description": "Permits and other signatures are refused: they grant access to parties no list has checked",
+      "when": { "action": ["permit", "signature"] },
+      "effect": "deny"
+    },
+    {
+      "name": "every-transfer-asks",
+      "description": "The file cannot test a recipient's reputation: every transfer waits for a human",
+      "when": { "action": "transfer" },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "contract-calls-ask",
+      "description": "Every contract call other than a revoke waits for a human",
+      "when": { "action": "contract_call" },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "x402-on-base-only",
+      "description": "The index has pay-to facts for Base only: x402 on any other network is refused",
+      "when": { "action": "x402", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "base-sepolia", "sepolia", "polygon-amoy"] },
+      "effect": "deny"
+    },
+    {
+      "name": "unlisted-endpoint",
+      "description": "An endpoint the index has not probed, or an index that cannot answer: refused",
+      "when": { "action": "x402", "x402_index": { "listed": false } },
+      "effect": "deny"
+    },
+    {
+      "name": "pay-to-changed",
+      "description": "A pay-to the index never saw this endpoint advertise: refused",
+      "when": { "action": "x402", "x402_index": { "listed": true, "pay_to_matches": false } },
+      "effect": "deny"
+    },
+    {
+      "name": "young-pay-to",
+      "description": "A pay-to first seen 30 days ago or less (or of unknown age): refused",
+      "when": { "action": "x402", "x402_index": { "age_days": { "max": 30 } } },
+      "effect": "deny"
+    },
+    {
+      "name": "pattern-text",
+      "description": "Flagged text in the 402 this endpoint served: refused (a missing flag says nothing)",
+      "when": { "action": "x402", "x402_index": { "listed": true, "flags": "any" } },
+      "effect": "deny"
+    },
+    {
+      "name": "flaky-endpoint",
+      "description": "Fewer than 90% of the index's probes in the last 7 days got an answer: a human looks",
+      "when": { "action": "x402", "x402_index": { "listed": true, "uptime_7d": { "max": 0.89 } } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "no-mpp",
+      "description": "MPP is a preview in Leeway: refused under this template",
+      "when": { "action": "x402", "protocol": "mpp" },
+      "effect": "deny"
+    }
+  ]
+}

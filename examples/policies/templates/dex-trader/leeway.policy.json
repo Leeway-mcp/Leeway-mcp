@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "description": "Template dex-trader: an agent that swaps tokens on Base through Leeway's guarded swap and does nothing else. Slippage capped, per-trade and daily budgets, no tokenized stocks (see robinhood-stock-trader), and every allowance outside a swap goes to a human. A starting point, not compliance or legal advice: adjust the budgets and run policy test before use.",
+  "rules": [
+    {
+      "name": "swaps-only",
+      "description": "The agent trades: it does not send funds, pay paywalls or sign arbitrary messages",
+      "when": { "action": ["transfer", "x402", "signature"] },
+      "effect": "deny"
+    },
+    {
+      "name": "base-only",
+      "description": "Swaps run on Base; any other chain is refused",
+      "when": { "action": "swap", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "base-sepolia", "sepolia", "polygon-amoy"] },
+      "effect": "deny"
+    },
+    {
+      "name": "max-slippage",
+      "description": "Slippage above 1% is refused: a wide band is how a sandwich attack gets paid",
+      "when": { "action": "swap", "slippage_bps": { "min": 101 } },
+      "effect": "deny"
+    },
+    {
+      "name": "slippage-review",
+      "description": "Between 0.5% and 1% the owner looks first",
+      "when": { "action": "swap", "slippage_bps": { "min": 51, "max": 100 } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "trade-budget",
+      "description": "Up to $100 a trade and $500 a UTC day of swaps, then the owner decides",
+      "when": { "action": "swap" },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 100, "daily_usd": 500, "over": "needs_approval" }
+    },
+    {
+      "name": "daily-trading-ceiling",
+      "description": "Swaps above $1,000 a UTC day are refused, whoever approves",
+      "when": { "action": "swap" },
+      "effect": "allow",
+      "budget": { "daily_usd": 1000, "over": "deny" }
+    },
+    {
+      "name": "no-large-trades",
+      "description": "A single trade above $500 is refused",
+      "when": { "action": "swap", "usd": { "min": 500.01 } },
+      "effect": "deny"
+    },
+    {
+      "name": "no-stock-tokens",
+      "description": "Tokenized stocks are left to a policy with market hours (robinhood-stock-trader); this agent does not trade them",
+      "when": { "action": "swap", "asset": ["tslax", "aaplx", "nvdax", "spyx", "tslaon", "aaplon", "nvdaon", "spyon"] },
+      "effect": "deny"
+    },
+    {
+      "name": "value-moving-calls",
+      "description": "A contract call outside a swap that moves value is refused",
+      "when": { "action": "contract_call", "usd": { "min": 0.01 } },
+      "effect": "deny"
+    },
+    {
+      "name": "contract-calls-ask",
+      "description": "Every contract call outside a swap asks the owner, a stand-alone approve, increaseAllowance, setApprovalForAll or Permit2 approve included: an allowance outlives the trade (the exact approve inside a swap is part of the swap)",
+      "when": { "action": "contract_call" },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "permits-need-a-human",
+      "description": "A signed token allowance (EIP-2612, DAI permit, Permit2) asks the owner",
+      "when": { "action": "permit" },
+      "effect": "needs_approval"
+    }
+  ]
+}

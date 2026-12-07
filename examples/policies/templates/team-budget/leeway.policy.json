@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "description": "Template team-budget: several agents on one wallet (multi-agent mode, LEEWAY_AGENTS_FILE) share one team budget. The file sets the team's overall per-action and daily budget, sub-budgets for x402 and for trading, a hard daily ceiling, Base and testnets only. Per-agent budgets, tools and allow-lists belong in the agent registry: the file has no condition on which agent acts. A starting point, not compliance or legal advice.",
+  "rules": [
+    {
+      "name": "team-budget",
+      "description": "The whole team: $50 an action and $200 a UTC day, then the owner decides",
+      "effect": "allow",
+      "budget": { "per_tx_usd": 50, "daily_usd": 200, "over": "needs_approval" }
+    },
+    {
+      "name": "team-ceiling",
+      "description": "The whole team: above $500 a UTC day everything is refused, whoever approves",
+      "effect": "allow",
+      "budget": { "daily_usd": 500, "over": "deny" }
+    },
+    {
+      "name": "no-large-actions",
+      "description": "Nothing above $250 in one action",
+      "when": { "usd": { "min": 250.01 } },
+      "effect": "deny"
+    },
+    {
+      "name": "x402-pool",
+      "description": "API payments of all agents together: $25 a UTC day, then the owner decides",
+      "when": { "action": "x402" },
+      "effect": "allow",
+      "budget": { "daily_usd": 25, "over": "needs_approval" }
+    },
+    {
+      "name": "trading-pool",
+      "description": "Swaps of all agents together: $150 a UTC day, then the owner decides",
+      "when": { "action": "swap" },
+      "effect": "allow",
+      "budget": { "daily_usd": 150, "over": "needs_approval" }
+    },
+    {
+      "name": "base-and-testnets-only",
+      "description": "The team works on Base and the testnets; any other chain is refused",
+      "when": { "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood"] },
+      "effect": "deny"
+    },
+    {
+      "name": "contract-calls-ask",
+      "description": "Every contract call other than a revoke asks the owner",
+      "when": { "action": "contract_call" },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "permits-ask",
+      "when": { "action": "permit" },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "no-signatures",
+      "description": "Agents do not sign arbitrary messages or orders",
+      "when": { "action": "signature" },
+      "effect": "deny"
+    }
+  ]
+}

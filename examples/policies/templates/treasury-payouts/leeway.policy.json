@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "description": "Template treasury-payouts: an agent that prepares stablecoin payouts on Base or Ethereum, where every payout goes to the approvers (with team approvals, LEEWAY_APPROVERS_FILE and LEEWAY_QUORUM decide how many). Business hours on weekdays, per-vendor budgets that refuse beyond them, a payout ceiling and a daily ceiling. Put the recipient allow-list in LEEWAY_ALLOWLIST: the file cannot refuse a recipient for not being on a list. A starting point, not compliance or legal advice: replace the vendor addresses and run policy test before use.",
+  "rules": [
+    {
+      "name": "payouts-only",
+      "description": "The treasury agent pays out: no trading, no paywalls, no contract calls, no permits or other signatures (revoking an allowance stays possible)",
+      "when": { "action": ["swap", "x402", "contract_call", "permit", "signature"] },
+      "effect": "deny"
+    },
+    {
+      "name": "stablecoins-only",
+      "description": "Payouts move stablecoins; the native coin and the usual volatile tokens are refused",
+      "when": { "action": "transfer", "asset": ["native", "eth", "weth", "wbtc", "cbbtc", "pol", "bnb", "avax"] },
+      "effect": "deny"
+    },
+    {
+      "name": "base-and-ethereum-only",
+      "description": "Payouts run on Base or Ethereum; any other chain, testnets included, is refused",
+      "when": { "action": "transfer", "chain": ["arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "base-sepolia", "sepolia", "polygon-amoy"] },
+      "effect": "deny"
+    },
+    {
+      "name": "every-payout-reviewed",
+      "description": "Every payout waits for the approvers; a spend grant or budget session never covers it",
+      "when": { "action": "transfer", "usd": { "min": 0.01 } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "known-vendors",
+      "description": "Known vendor addresses (replace these): above $5,000 a payout or $10,000 a UTC day per rule, refused even with approvals",
+      "when": { "action": "transfer", "counterparty": ["0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222"] },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 5000, "daily_usd": 10000, "over": "deny" }
+    },
+    {
+      "name": "payout-ceiling",
+      "description": "Nothing above $25,000 in one payout, whoever approves",
+      "when": { "usd": { "min": 25000.01 } },
+      "effect": "deny"
+    },
+    {
+      "name": "daily-ceiling",
+      "description": "All payouts together: $50,000 a UTC day, then refused until the next day",
+      "when": { "action": "transfer" },
+      "effect": "allow",
+      "budget": { "daily_usd": 50000, "over": "deny" }
+    },
+    {
+      "name": "business-hours",
+      "description": "Payouts outside 08:00-18:00 UTC are refused: approvers are not around to look",
+      "when": { "action": "transfer", "utc_hours": { "from": 18, "to": 8 }, "usd": { "min": 0.01 } },
+      "effect": "deny"
+    },
+    {
+      "name": "no-weekend-payouts",
+      "when": { "action": "transfer", "days": ["sat", "sun"], "usd": { "min": 0.01 } },
+      "effect": "deny"
+    }
+  ]
+}

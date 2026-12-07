@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "description": "Template testnet-only: for building and testing an agent. Every mainnet is refused, whoever approves; on the testnets small budgets still apply (test ETH is valued at the ETH price, so limits behave as on a mainnet). A starting point, not compliance or legal advice.",
+  "rules": [
+    {
+      "name": "testnets-only",
+      "description": "Anything on a mainnet is refused: Base Sepolia, Sepolia and Polygon Amoy only",
+      "when": { "chain": ["ethereum", "base", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood"] },
+      "effect": "deny"
+    },
+    {
+      "name": "testnet-budget",
+      "description": "$5 an action and $20 a UTC day, then the owner decides",
+      "effect": "allow",
+      "budget": { "per_tx_usd": 5, "daily_usd": 20, "over": "needs_approval" }
+    }
+  ]
+}
