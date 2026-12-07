@@ -2,6 +2,19 @@
 
 ## Server
 
+### Unreleased
+x402 schemes Leeway does not pay are refused by name, before anything is signed. Read against the x402 spec repo at commit `47136f3354` (2026-12-07): its `specs/schemes/` now holds `exact`, `upto`, `batch-settlement` and `auth-capture`.
+
+Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36); tool descriptions unchanged.
+
+#### Changed
+- **Every x402 scheme but `exact` and `upto` is an explicit refusal.** `auth-capture` gets its own reason (its authorization moves the full maximum into an escrow contract, captured, voided or refunded later by an operator the merchant names, until deadlines the merchant sets); `batch-settlement` keeps its reason. A future scheme, a missing or non-string scheme, and one that differs from `exact` / `upto` only in case or by hidden characters are refused with the scheme cleaned for display (`cleanText`, 32 characters) and the sentence "Leeway pays exact and upto only; nothing was signed". Before, these options were listed without a reason on the `x402_quote` row and `x402_pay` answered "no supported payment option". Now the row is not payable with the reason, and `x402_pay` returns `blocked` with it.
+- **The refusal is recorded** in the ledger as a `policy_denied` event at $0 with tool `x402`, the merchant and the URL key, like a policy deny (so spend radar's denial rules and the ledger export see it). Nothing is reserved: no approval, session or grant is touched. A 402 that also offers a payable `exact` or `upto` option still pays that one, with its own fields only, and records no refusal.
+- **Reserved `extra` keys on `exact` and `upto`** (x402 v2 §6.1): `extra.paymentFlow` must be absent or `authorization`; `upfront`, `escrow` and unknown flows are refused. `upto` with `assetTransferMethod: "eip3009"` (the `x402UptoERC3009Proxy` path the spec added on 2026-12-03) is refused: Leeway signs `upto` through Permit2 only, still charged at its maximum. `exact` with a non-empty `extra.splits` (several payees) is refused instead of paying `payTo` the whole amount. In a 402 that offers several options, a payable one further down the list is paid.
+- Merchant text quoted in an option's reason (`payTo`, `assetTransferMethod`, EIP-712 `name` / `version`) is cleaned like the rest of the row.
+- Docs: README "x402 payments", THREAT_MODEL S6 and new rows S6a (`batch-settlement`), S6b (`auth-capture`) and S6c (unknown schemes and flows).
+- Tests: `test/x402-schemes.js` (202 checks, in `npm test`) with offline fixtures in the PaymentRequirements shape of each scheme's EVM binding, as v2 headers and v1 bodies: quote rows not payable with the reason; `x402_pay` blocked with no chain read, nothing sent to the merchant and nothing reserved; one `policy_denied` entry shaped like a policy deny's; mixed offers that sign only the supported option's own pay-to, amount, validity window and facilitator, with `upto` at its maximum.
+
 ### 1.0.2 · Team grants (preview), Guard 0.4.1 (2026-12-XX)
 A team can vote on a grant or a budget session from each approver's own machine (a preview, off by default: `LEEWAY_TEAM_GRANTS=preview` on the team server), and any one approver revokes it alone, with a receipt signed by the server's team key; `/team` requests are signed with a version 2 header (method, path, host, body hash, one-time nonce); hex input of megabytes gets an ordinary validation error instead of a stack overflow; and Leeway Guard 0.4.1 (inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, "no profile found" on the badge), built, not uploaded. Release notes: [docs/releases/v1.0.2.md](docs/releases/v1.0.2.md).
 
