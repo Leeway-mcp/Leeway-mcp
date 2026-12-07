@@ -101,6 +101,7 @@ async function scenario(name) {
       const s = state();
       check('an old entry rewritten with the same length (mtime restored) is seen on the next call', !s.chainOk && !s.live.ok && s.live.firstBadSeq === 5, JSON.stringify({ chainOk: s.chainOk, bad: s.live.firstBadSeq }));
       check('the radar pass reports ledger_unverified at that entry', (() => { const a = R.detectLive(); return a.length === 1 && a[0].rule === 'ledger_unverified' && a[0].seqs[0] === 5; })());
+      await sleep(50); // a later file-clock tick than the edit (within one tick, only content tells: see same-tick-deep)
       fs.writeFileSync(log, text(lines));
       fs.utimesSync(log, st.atime, st.mtime);
       const r = state();
