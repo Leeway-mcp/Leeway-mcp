@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Template testnet-only: for building and testing an agent. Every mainnet is refused, whoever approves; on the testnets small budgets still apply (test ETH is valued at the ETH price, so limits behave as on a mainnet). A starting point, not compliance or legal advice.",
+  "description": "Template testnet-only: for building and testing an agent. Every mainnet is refused, whoever approves; on the testnets small budgets still apply (test ETH counts at the USD value of ETH, so limits behave as on a mainnet). A starting point, not compliance or legal advice.",
   "rules": [
     {
       "name": "testnets-only",
