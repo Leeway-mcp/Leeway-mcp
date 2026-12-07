@@ -401,7 +401,7 @@ const k = lines.findIndex((l) => JSON.parse(l).session === tgS.id && JSON.parse(
 lines[k] = lines[k].replace('"valueUsd":0.06', '"valueUsd":0.01'); // same length: an in-place edit, not a rewrite
 fs.writeFileSync(log, lines.join('\n') + '\n');
 const tr = reserveSpend(evalUrl(base + cents(0.06), 0.06), 0.06);
-check('A-L3: a session spend edited in the ledger: the session stops (chain checked incrementally)', !verifyLedger().ok && !tr.claim && tr.policy?.decision === 'needs_approval', why(tr.policy ?? {}));
+check('A-L3: a session spend edited in the ledger: the session stops and spending is blocked (chain checked incrementally)', !verifyLedger().ok && !tr.claim && tr.policy?.decision === 'deny', why(tr.policy ?? {}));
 fs.writeFileSync(log, backup);
 const back = reserveSpend(evalUrl(base + cents(0.06), 0.06), 0.06);
 check('ledger restored: verifies, the session covers again (an edit is not sticky)', verifyLedger().ok && back.session === tgS.id, why(back.policy ?? {}));
@@ -423,7 +423,7 @@ const sdoc = JSON.parse(fs.readFileSync(sessionsFile, 'utf8'));
 delete sdoc.sessions.find((x) => x.id === sRw.id).endedAt;
 fs.writeFileSync(sessionsFile, JSON.stringify(sdoc));
 check('A-M2: the rebuilt chain verifies (it has no external anchor)', verifyLedger().ok);
-check('A-M2: the running server never revives the ended session', listSessions().find((x) => x.id === sRw.id)?.status === 'ended' && evalUrl('https://api.rewind.example/q', 0.05).decision === 'needs_approval');
+check('A-M2: the running server never revives the ended session', listSessions().find((x) => x.id === sRw.id)?.status === 'ended' && evalUrl('https://api.rewind.example/q', 0.05).decision === 'deny');
 check('A-M2: the rewind is flagged in this process', P.ledgerRewind().rewound === true, JSON.stringify(P.ledgerRewind()));
 const fresh = spawnSync(process.execPath, ['--input-type=module', '-e', `const p = await import(${JSON.stringify(pathToFileURL(path.resolve('src/policy.js')).href)}); console.log(JSON.stringify(p.ledgerRewind()));`], { env: process.env, encoding: 'utf8', timeout: 30000 });
 check('A-M2: a fresh process (doctor) flags it from the head marker', /"rewound":true/.test(fresh.stdout), fresh.stdout.trim() || fresh.stderr.trim());

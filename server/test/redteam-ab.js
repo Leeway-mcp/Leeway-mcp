@@ -2,10 +2,12 @@
 // The hash chain is unkeyed, so such a writer can append well-chained lines and rebuild history; these checks pin what
 // the policy engine does then. Each scenario runs in its own process with its own ledger. Offline.
 //   AB-3: a negative or non-finite amount in a well-chained line fails verification and is never counted.
-//   AB-2: a ledger that fails verification or went backwards stops every spend that moves value (a human decides; no
+//   AB-2: a ledger that fails verification or went backwards stops every spend that moves value (blocked, with the way to
+//         recover; no approval is requested, since none could be used, and no
 //         allowance, grant or session covers it), and a re-read never lowers a day's total below what this process saw
 //         (decisions and my_budget; the report shows the file as it is).
 import { spawn } from 'node:child_process';
+// also: a writer in another process appending while this one decides is never taken for a rewind (1.0.3 recheck)
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -57,6 +59,7 @@ async function scenario(name) {
       check('the snapshot (radar, export) refuses it too', P.ledgerSnapshot().ok === false);
       const r = ask(9);
       check('it never raises the remaining budget: $9 still not allowed, at most $1 left', r.decision !== 'allow' && r.remainingTodayUsd <= 1, JSON.stringify({ d: r.decision, rem: r.remainingTodayUsd }));
+      check('the refusal names the cause, as verify_ledger does (entry 11, a negative amount)', r.reasons.some((x) => /entry 11 \(an amount is negative or not a finite number/.test(x)), JSON.stringify(r.reasons));
       check('report: spent today is still $49', P.report({}).spentUsd === 49, String(P.report({}).spentUsd));
       break;
     }
@@ -111,12 +114,16 @@ async function scenario(name) {
       const v = P.verifyLedgerFull();
       check('control: the tampering is detected', !v.ok, JSON.stringify(v).slice(0, 200));
       const r = ask(9);
-      check('a $9 spend needs a human, the grant does not cover it, and the reason says why', r.decision === 'needs_approval' && !r.grant && r.reasons.some((x) => /spend ledger (fails verification|went backwards)/.test(x)), JSON.stringify({ d: r.decision, g: r.grant, reasons: r.reasons }));
+      check('a $9 spend is blocked (no approval requested: none could be used), the grant does not cover it, and the reason says why', r.decision === 'deny' && !r.grant && r.reasons.some((x) => /spend ledger (fails verification|went backwards)/.test(x) && /spending stops until the owner checks the ledger/.test(x)), JSON.stringify({ d: r.decision, g: r.grant, reasons: r.reasons }));
+      const why = r.reasons.find((x) => /spend ledger/.test(x)) ?? '';
+      if (name === 'broken-fails-closed') check('broken chain: the reason names the entry and the cause, and the recovery (verify_ledger, cut back, acknowledge-rewind, restart)', /fails verification at entry 3 \(hash does not match the entry\)/.test(why) && /verify_ledger/.test(why) && /cut it back to the entries before that one/.test(why) && /acknowledge-rewind/.test(why) && /restart the server/.test(why), why);
+      else check('rewound: the reason gives the rewind recovery (backup or acknowledge-rewind, then restart)', /went backwards/.test(why) && /acknowledge-rewind/.test(why) && /restart the server/.test(why) && !/verify_ledger/.test(why), why);
       check('the day total never drops below what this process saw ($5.50 left, not $35.50)', r.remainingTodayUsd === 5.5 && P.agentBudget().spentTodayUsd === 44.5, JSON.stringify({ rem: r.remainingTodayUsd, spent: P.agentBudget().spentTodayUsd }));
       const m = ask(0.5, 'tiny.example');
-      check('even a micro-payment needs a human, with no allowance reason left', m.decision === 'needs_approval' && !m.reasons.some((x) => /^within /.test(x)), JSON.stringify(m.reasons));
+      check('even a micro-payment is blocked, with no allowance reason left', m.decision === 'deny' && !m.reasons.some((x) => /^within /.test(x)), JSON.stringify(m.reasons));
       check('a $0 action is unaffected', ask(0, 'tiny.example').decision === 'allow');
       check('a deny stays a deny', ask(500).decision === 'deny');
+      if (name === 'rewound-fails-closed') { const e = P.verifyLedgerFull().error ?? ''; check('verify_ledger says "went backwards" once', (e.match(/went backwards/g) ?? []).length === 1, e); }
       if (name === 'broken-fails-closed') {
         fs.writeFileSync(log, text(now));
         const back = ask(0.5, 'tiny.example');
@@ -135,13 +142,43 @@ async function scenario(name) {
       check('truncated: the budget still counts $30 (remaining $20)', ask(1).remainingTodayUsd === 20, String(ask(1).remainingTodayUsd));
       break;
     }
+    case 'high-water-own-write': {
+      const lines = chain(spends(5, 0.71)); // $3.55
+      write(lines);
+      check('control: a decision counts $3.55', P.agentBudget().spentTodayUsd === 3.55 && ask(1).remainingTodayUsd === 46.45);
+      P.record({ valueUsd: 1, counterparty: 'own.example', memo: 'own write' }); // $4.55, no decision since
+      fs.writeFileSync(log, text(lines)); // the file loses this process's own write
+      check('a spend this process wrote counts in the day high-water mark at once ($4.55, not $3.55)', P.agentBudget().spentTodayUsd === 4.55, String(P.agentBudget().spentTodayUsd));
+      break;
+    }
+    case 'concurrent-writer': {
+      const lines = chain(spends(5, 0.01));
+      write(lines);
+      ask(0.05);
+      // another process appends as fast as it can (the normal record path, under the lock) while this one decides
+      const kid = spawn(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(srcUrl('policy.js'))}); for (let i = 0; i < 1500; i++) P.record({ valueUsd: 0.0001, counterparty: 'w.example', memo: 'w ' + i });`], { env: process.env, stdio: ['ignore', 'ignore', 'pipe'] });
+      let done = false, err = '';
+      kid.stderr.on('data', (d) => { err += d; });
+      const exited = new Promise((r) => kid.on('exit', (code) => { done = true; r(code); }));
+      let evals = 0, notAllowed = 0, sample = '';
+      while (!done) { const r = ask(0.05, 'r.example'); evals++; if (r.decision !== 'allow') { notAllowed++; sample ||= r.reasons.join(' | ').slice(0, 200); } await sleep(0); }
+      const code = await exited;
+      check(`a writer in another process appending 1,500 entries is never taken for a rewind (${evals} decisions meanwhile, ${notAllowed} not allowed)`, code === 0 && evals > 50 && notAllowed === 0, `exit ${code} ${err.slice(-200)} ${sample}`);
+      const v = P.verifyLedgerFull();
+      check('control: the ledger verifies after the race', v.ok && v.entries === 1505, JSON.stringify(v).slice(0, 200));
+      const all = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+      fs.writeFileSync(log, text(all.slice(0, -3)));
+      const r = ask(0.05, 'r.example');
+      check('a real rewind afterwards still blocks spending', r.decision === 'deny' && r.reasons.some((x) => /went backwards/.test(x)), JSON.stringify(r.reasons));
+      break;
+    }
     default: check('known scenario', false, name);
   }
   process.stdout.write(`RESULT ${JSON.stringify(results)}\n`);
   process.exit(0);
 }
 
-const SCENARIOS = ['negative-append', 'negative-after-break', 'non-finite', 'legit-zero', 'broken-fails-closed', 'rewound-fails-closed', 'high-water-agent'];
+const SCENARIOS = ['negative-append', 'negative-after-break', 'non-finite', 'legit-zero', 'broken-fails-closed', 'rewound-fails-closed', 'high-water-agent', 'high-water-own-write', 'concurrent-writer'];
 if (process.argv[2] === '--scenario') await scenario(process.argv[3]);
 
 let passed = 0, failed = 0;
