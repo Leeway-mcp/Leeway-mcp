@@ -59,6 +59,8 @@ AI agents are turning into economic actors. They buy data, call paid APIs and so
 
 One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts with the **`readonly` profile** (`LEEWAY_PROFILE=readonly`: the 26 read-only tools, none can sign; `LEEWAY_EXECUTION=off`; $50/day and $25/tx limits ready for when you turn signing on). Widen it later with a [profile](#tool-profiles) or the [setup wizard](#setup-wizard).
 
+**Tutorials:** step by step, with the output you should see: [5-minute tutorials](docs/tutorials/README.md) for Claude, Cursor and VS Code, the Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit, Python, the Leeway Firewall and policy files.
+
 <p>
   <a href="https://cursor.com/install-mcp?name=leeway&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlZXdheS1tY3AiXSwiZW52Ijp7IkxFRVdBWV9QUk9GSUxFIjoicmVhZG9ubHkiLCJMRUVXQVlfRVhFQ1VUSU9OIjoib2ZmIiwiTEVFV0FZX0RBSUxZX0xJTUlUX1VTRCI6IjUwIiwiTEVFV0FZX1BFUl9UWF9MSU1JVF9VU0QiOiIyNSJ9fQ=="><img src=".github/assets/cursor-install-dark.svg" alt="Add Leeway MCP server to Cursor" height="32" /></a>
   <a href="https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522leeway%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522leeway-mcp%2522%255D%252C%2522env%2522%253A%257B%2522LEEWAY_PROFILE%2522%253A%2522readonly%2522%252C%2522LEEWAY_EXECUTION%2522%253A%2522off%2522%252C%2522LEEWAY_DAILY_LIMIT_USD%2522%253A%252250%2522%252C%2522LEEWAY_PER_TX_LIMIT_USD%2522%253A%252225%2522%257D%257D"><img src="https://img.shields.io/badge/VS_Code-Install_Leeway-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white" alt="Install Leeway in VS Code" height="32" /></a>
@@ -168,7 +170,7 @@ const { tools, toolApproval } = await leewayAiTools(guard, { ai });
 await ai.generateText({ model, tools, toolApproval, prompt });
 ```
 
-Guide and known limits: [docs/ADAPTERS.md](docs/ADAPTERS.md). Examples that run with no keys (a refused over-limit spend and a parked approval on Base Sepolia): [`examples/adapters/`](examples/adapters/). Python (OpenAI Agents SDK, LangChain) over MCP only, with the same approval mapping and no package to install: [`examples/adapters/python/`](examples/adapters/python/).
+Guide and known limits: [docs/ADAPTERS.md](docs/ADAPTERS.md). Examples that run with no keys (a refused over-limit spend and a parked approval on Base Sepolia): [`examples/adapters/`](examples/adapters/). Python (OpenAI Agents SDK, LangChain) over MCP only, with the same approval mapping and no package to install: [`examples/adapters/python/`](examples/adapters/python/). Step by step: [tutorials](docs/tutorials/README.md).
 
 ## Quick start (from source)
 
