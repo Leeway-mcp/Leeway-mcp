@@ -16,7 +16,7 @@
 // 4-byte method selector, a 16-hex URL key, seq numbers): never a URL, a memo, a reason text, a key or a token.
 import fs from 'node:fs';
 import path from 'node:path';
-import { ledgerSnapshot, policy, setRadarPause, radarPause, onLedgerAppend, stateFiles } from './policy.js';
+import { ledgerSnapshot, ledgerLive, firstAbove, policy, setRadarPause, radarPause, onLedgerAppend, onLedgerReverifyFailed, stateFiles } from './policy.js';
 import { configErrors } from './config.js';
 import { CHAINS } from './data.js';
 import { notifyOwner, ownerChannels } from './notify.js';
@@ -252,9 +252,67 @@ export function ledgerAlert(snap) {
   return alert('ledger_unverified', `ledger_unverified:${snap.firstBadSeq}`, `entry ${snap.firstBadSeq} of the ledger was edited, removed, reordered or inserted (${snap.error}). No analytics or rules run until it is restored from a backup; approvals are refused meanwhile.`, [snap.firstBadSeq]);
 }
 
+// One builder per rule, shared by the full pass (detect) and the incremental one (detectLive), so both say the same.
+const A = {
+  firstCounterparty: (e, cfg) => alert('first_counterparty', `first_counterparty:${e.seq}`, `first spend ever to ${e.counterparty || ''}: ${usd(e.valueUsd)} (${toolOf(e)} on ${chainOf(e)}).`, [e], { subject: e.counterparty || '' }),
+  spike: (d, total, med, cfg, evidence) => alert('spend_spike', `spend_spike:${d}`, `${d}: ${usd(total)} spent, ${med > 0 ? `${round2(total / med)}x` : 'above'} the trailing 7-day median of ${usd(med)} (threshold ${cfg.spikeFactor}x, at least ${usd(cfg.spikeMinUsd)}).`, evidence, { subject: d }),
+  linkGuessing: (n, ev) => alert('link_guessing', 'link_guessing', `${n} wrong passphrases or codes on decision links within an hour (threshold ${LINK_GUESS_COUNT}): someone who can open the links is guessing. After 10 in an hour, link approvals lock for 15 minutes. Requests: ${[...new Set(ev.map((e) => e.approval).filter(Boolean))].slice(0, 5).join(', ') || 'unknown'}.`, ev),
+  denialBurst: (n, ev, cfg) => {
+    const who = groupBy(ev.map((e) => ({ ...e, valueUsd: 0 })), (e) => e.counterparty || (e.kind === 'approval_decided' ? 'owner denied' : 'unknown')).map((g) => `${short(g.key)} x${g.count}`).join(', ');
+    return alert('denial_burst', 'denial_burst', `${n} actions denied within ${cfg.denialWindowMin} min (threshold ${cfg.denialBurst}): possible prompt injection. ${who}.`, ev);
+  },
+  sanctioned: (k, { hit, agent, entries }) => {
+    const e = entries[0], n = entries.reduce((s, x) => s + eventCount(x), 0);
+    return alert('sanctioned_address', `sanctioned_address:${k}`, `sanctioned address (${String(hit.list).slice(0, 64)}, list dated ${hit.list_date}): ${hit.address} is on the list. ${n > 1 ? `${n} actions were` : 'The action was'} refused as a hard deny (${e.tool ?? 'action'}${e.chain ? ` on ${e.chain}` : ''}${agent ? `, agent ${agent}` : ''}${e.by ? `, ${e.by}` : ''}); find out why the agent tried.`, entries, { subject: hit.address, count: n });
+  },
+  limitProbing: (probes, hit, cfg, hours) => alert('limit_probing', 'limit_probing', `${probes.length} amounts within ${100 - cfg.nearLimitPct}% under a limit (${hit}) in the last ${hours ?? cfg.lookbackHours}h (threshold ${cfg.nearLimitCount}): the agent may be probing the limits.`, probes),
+  newMethod: (e) => alert('new_contract_method', `new_contract_method:${e.seq}`, `first call to method ${e.method} on ${short(e.to)} (${chainOf(e)})${isSpend(e) ? ', sent' : ', parked for approval'}, ${usd(amountOf(e))}.`, [e], { subject: `${e.to}:${e.method}` }),
+  unusualHours: (k, es, cfg) => alert('unusual_hours', `unusual_hours:${k}`, `${es.length} action(s) at ${k.slice(11)}:00 UTC on ${k.slice(0, 10)}, ${cfg.quietHours.size ? 'inside the quiet hours (LEEWAY_RADAR_QUIET_HOURS_UTC)' : `an hour with no activity in the previous 30 days (${cfg.unusualHourMinHistory}+ actions of history)`}.`, es, { subject: k }),
+  reSignedNonce: (prev, e, k) => alert('re_signed_nonce', `re_signed_nonce:${e.seq}`, `${e.counterparty || 'merchant'}: the same MPP challenge (nonce ${e.nonce.slice(0, 10)}…) was signed again (${usd(e.valueUsd)}, first at entry ${prev.seq}); only one of these authorizations can settle, but each one was charged.`, [prev, e], { subject: k }),
+  priceChange: (prev, e, p, pct, cfg) => alert('x402_price_change', `x402_price_change:${e.seq}`, `${e.counterparty || 'merchant'} changed the price of the same URL (key ${e.urlKey}) from ${usd(prev.p)} to ${usd(p)}${Number.isFinite(pct) ? ` (${p > prev.p ? '+' : '-'}${round2(pct)}%, threshold ${cfg.priceChangePct}%)` : ''}.`, [prev.e, e], { subject: e.urlKey }),
+  approvalsExpired: (exp, cfg, hours) => alert('approvals_expired', 'approvals_expired', `${exp.length} approval requests expired unused in the last ${hours ?? cfg.lookbackHours}h (threshold ${cfg.expiredApprovals}): the agent may be asking for things nobody wants, or the owner is not seeing the requests.`, exp),
+};
+const sortAlerts = (out) => out.sort((a, b) => a.maxSeq - b.maxSeq || a.rule.localeCompare(b.rule));
+// spend spike for UTC day `d`: its total against the median of the 7 days before it (null: no alert)
+function spikeOf(d, daily, cfg, evidenceOf) {
+  const total = daily.get(d) ?? 0, base = Date.parse(d);
+  const prev = Array.from({ length: 7 }, (_, i) => daily.get(dayOf(base - (i + 1) * DAY)) ?? 0);
+  if (!prev.some((x) => x > 0)) return null; // no history to compare with
+  const med = median(prev);
+  return total >= cfg.spikeMinUsd && total > cfg.spikeFactor * med ? A.spike(d, total, med, cfg, evidenceOf(d)) : null;
+}
+// the latest window of `win` ms ending at a recent event with at least `count` events in it (walking back in ledger
+// order from the end), or null. `from`: no event before this index is recent.
+function burstIn(list, recent, win, count, from = 0) {
+  for (let i = list.length - 1; i >= from; i--) {
+    if (!recent(list[i])) continue;
+    let k = i, n = 0;
+    while (k >= 0 && timeOf(list[i]) - timeOf(list[k]) <= win) { n += eventCount(list[k]); k--; }
+    if (n >= count) return { start: k + 1, end: i, n };
+  }
+  return null;
+}
+const sanctionedTargets = (entries) => {
+  const byTarget = new Map();
+  for (const e of entries) {
+    for (const h of e.sanctioned) {
+      if (!h || !/^0x[0-9a-f]{40}$/.test(String(h.address))) continue;
+      const k = `${e.agentId ?? '-'}:${h.address}`;
+      if (!byTarget.has(k)) byTarget.set(k, { hit: h, agent: e.agentId ?? null, entries: [] });
+      byTarget.get(k).entries.push(e);
+    }
+  }
+  return byTarget;
+};
+const nearLimit = (limits, cfg) => {
+  const lims = [...new Set([limits.perTxLimitUsd, limits.microAllowanceUsd, limits.hardCapUsd].filter((x) => x > 0))];
+  return (a) => lims.find((L) => a >= (L * cfg.nearLimitPct) / 100 && a <= L);
+};
+const priceDelta = (prev, p) => (prev.p > 0 ? (Math.abs(p - prev.p) / prev.p) * 100 : Infinity);
+
 /**
  * Runs every rule over a verified ledger and returns the alerts whose evidence falls in the `hours` before `now`.
- * Deterministic: the same ledger, time and settings give the same alerts.
+ * Deterministic: the same ledger, time and settings give the same alerts. The reference for detectLive().
  */
 export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = ledgerSnapshot(), limits = policy } = {}) {
   if (!snapshot.ok) return [ledgerAlert(snapshot)];
@@ -271,79 +329,37 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
     const cp = e.counterparty || '';
     if (!cp || seen.has(cp)) continue;
     seen.add(cp);
-    if (recent(e) && e.valueUsd >= cfg.newCounterpartyMinUsd) out.push(alert('first_counterparty', `first_counterparty:${e.seq}`, `first spend ever to ${cp}: ${usd(e.valueUsd)} (${toolOf(e)} on ${chainOf(e)}).`, [e], { subject: cp }));
+    if (recent(e) && e.valueUsd >= cfg.newCounterpartyMinUsd) out.push(A.firstCounterparty(e, cfg));
   }
 
   // 2. spend spike: a UTC day's total above LEEWAY_RADAR_SPIKE_FACTOR x the median of the 7 days before it
   const daily = new Map();
   for (const e of spends) daily.set(e.day, (daily.get(e.day) ?? 0) + e.valueUsd);
   for (const d of [...new Set(spends.filter(recent).map((e) => e.day))]) {
-    const total = daily.get(d) ?? 0, base = Date.parse(d);
-    const prev = Array.from({ length: 7 }, (_, i) => daily.get(dayOf(base - (i + 1) * DAY)) ?? 0);
-    if (!prev.some((x) => x > 0)) continue; // no history to compare with
-    const med = median(prev);
-    if (total >= cfg.spikeMinUsd && total > cfg.spikeFactor * med) {
-      out.push(alert('spend_spike', `spend_spike:${d}`, `${d}: ${usd(total)} spent, ${med > 0 ? `${round2(total / med)}x` : 'above'} the trailing 7-day median of ${usd(med)} (threshold ${cfg.spikeFactor}x, at least ${usd(cfg.spikeMinUsd)}).`, spends.filter((e) => e.day === d), { subject: d }));
-    }
+    const a = spikeOf(d, daily, cfg, (day) => spends.filter((e) => e.day === day));
+    if (a) out.push(a);
   }
 
   // 3b. guessing on decision links: LINK_GUESS_COUNT wrong passphrases or codes (link_auth_failed) within an hour
   const guesses = all.filter((e) => e.kind === 'link_auth_failed');
-  for (let i = guesses.length - 1; i >= 0; i--) {
-    if (!recent(guesses[i])) continue;
-    let k = i, n = 0;
-    while (k >= 0 && timeOf(guesses[i]) - timeOf(guesses[k]) <= LINK_GUESS_WINDOW_MS) { n += eventCount(guesses[k]); k--; }
-    if (n >= LINK_GUESS_COUNT) {
-      const ev = guesses.slice(k + 1, i + 1);
-      out.push(alert('link_guessing', 'link_guessing', `${n} wrong passphrases or codes on decision links within an hour (threshold ${LINK_GUESS_COUNT}): someone who can open the links is guessing. After 10 in an hour, link approvals lock for 15 minutes. Requests: ${[...new Set(ev.map((e) => e.approval).filter(Boolean))].slice(0, 5).join(', ') || 'unknown'}.`, ev));
-      break;
-    }
-  }
+  const g = burstIn(guesses, recent, LINK_GUESS_WINDOW_MS, LINK_GUESS_COUNT);
+  if (g) out.push(A.linkGuessing(g.n, guesses.slice(g.start, g.end + 1)));
 
   // 3. burst of denials: policy denials and owner denials, LEEWAY_RADAR_DENIAL_BURST within LEEWAY_RADAR_DENIAL_WINDOW_MIN
   const denials = all.filter((e) => e.kind === 'policy_denied' || (e.kind === 'approval_decided' && e.decision === 'deny'));
-  const win = cfg.denialWindowMin * 60_000;
-  let burst = null;
-  for (let i = denials.length - 1; i >= 0; i--) {
-    if (!recent(denials[i])) continue;
-    // the window ending at denial i
-    let k = i, n = 0;
-    while (k >= 0 && timeOf(denials[i]) - timeOf(denials[k]) <= win) { n += eventCount(denials[k]); k--; }
-    if (n >= cfg.denialBurst) { burst = { end: i, start: k + 1, n }; break; }
-  }
-  if (burst) {
-    const ev = denials.slice(burst.start, burst.end + 1);
-    const who = groupBy(ev.map((e) => ({ ...e, valueUsd: 0 })), (e) => e.counterparty || (e.kind === 'approval_decided' ? 'owner denied' : 'unknown')).map((g) => `${short(g.key)} x${g.count}`).join(', ');
-    out.push(alert('denial_burst', 'denial_burst', `${burst.n} actions denied within ${cfg.denialWindowMin} min (threshold ${cfg.denialBurst}): possible prompt injection. ${who}.`, ev));
-  }
+  const burst = burstIn(denials, recent, cfg.denialWindowMin * 60_000, cfg.denialBurst);
+  if (burst) out.push(A.denialBurst(burst.n, denials.slice(burst.start, burst.end + 1), cfg));
 
   // 3c. sanctioned address (sanctions.js): every refused action that named a listed address, read from the entry's
   // structured `sanctioned` hits (never from the reason text), one alert per agent and address: the first refusal is
   // sent at once, repeats fold into its evidence count and the daily digest (the deny already holds; the owner hears
   // that the agent tried)
-  const byTarget = new Map();
-  for (const e of all) {
-    if (e.kind !== 'policy_denied' || !recent(e) || !Array.isArray(e.sanctioned)) continue;
-    for (const h of e.sanctioned) {
-      if (!h || !/^0x[0-9a-f]{40}$/.test(String(h.address))) continue;
-      const k = `${e.agentId ?? '-'}:${h.address}`;
-      if (!byTarget.has(k)) byTarget.set(k, { hit: h, agent: e.agentId ?? null, entries: [] });
-      byTarget.get(k).entries.push(e);
-    }
-  }
-  for (const [k, { hit, agent, entries }] of byTarget) {
-    const e = entries[0], n = entries.reduce((s, x) => s + eventCount(x), 0);
-    out.push(alert('sanctioned_address', `sanctioned_address:${k}`, `sanctioned address (${String(hit.list).slice(0, 64)}, list dated ${hit.list_date}): ${hit.address} is on the list. ${n > 1 ? `${n} actions were` : 'The action was'} refused as a hard deny (${e.tool ?? 'action'}${e.chain ? ` on ${e.chain}` : ''}${agent ? `, agent ${agent}` : ''}${e.by ? `, ${e.by}` : ''}); find out why the agent tried.`, entries, { subject: hit.address, count: n }));
-  }
+  for (const [k, v] of sanctionedTargets(all.filter((e) => e.kind === 'policy_denied' && recent(e) && Array.isArray(e.sanctioned)))) out.push(A.sanctioned(k, v));
 
   // 4. limit probing: amounts just under a limit (per-tx, micro-allowance, hard cap), LEEWAY_RADAR_NEAR_LIMIT_COUNT times
-  const lims = [...new Set([limits.perTxLimitUsd, limits.microAllowanceUsd, limits.hardCapUsd].filter((x) => x > 0))];
-  const near = (a) => lims.find((L) => a >= (L * cfg.nearLimitPct) / 100 && a <= L);
+  const near = nearLimit(limits, cfg);
   const probes = all.filter((e) => isAction(e) && recent(e) && amountOf(e) > 0 && near(amountOf(e)) != null);
-  if (probes.length >= cfg.nearLimitCount) {
-    const hit = [...new Set(probes.map((e) => near(amountOf(e))))].map(usd).join(', ');
-    out.push(alert('limit_probing', 'limit_probing', `${probes.length} amounts within ${100 - cfg.nearLimitPct}% under a limit (${hit}) in the last ${hours ?? cfg.lookbackHours}h (threshold ${cfg.nearLimitCount}): the agent may be probing the limits.`, probes));
-  }
+  if (probes.length >= cfg.nearLimitCount) out.push(A.limitProbing(probes, [...new Set(probes.map((e) => near(amountOf(e))))].map(usd).join(', '), cfg, hours));
 
   // 5. new contract method: the first call to a (chain, contract, 4-byte selector) the ledger has never seen
   const methods = new Set();
@@ -352,7 +368,7 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
     const k = `${chainOf(e)}:${e.to}:${e.method}`;
     if (methods.has(k)) continue;
     methods.add(k);
-    if (recent(e) && (amountOf(e) ?? 0) >= cfg.newMethodMinUsd) out.push(alert('new_contract_method', `new_contract_method:${e.seq}`, `first call to method ${e.method} on ${short(e.to)} (${chainOf(e)})${isSpend(e) ? ', sent' : ', parked for approval'}, ${usd(amountOf(e))}.`, [e], { subject: `${e.to}:${e.method}` }));
+    if (recent(e) && (amountOf(e) ?? 0) >= cfg.newMethodMinUsd) out.push(A.newMethod(e));
   }
 
   // 6. unusual hours: in LEEWAY_RADAR_QUIET_HOURS_UTC, or (unset) at a UTC hour with no activity in the 30 days before
@@ -370,7 +386,7 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
       if (recent(e) && total >= cfg.unusualHourMinHistory && counts[new Date(x).getUTCHours()] === 0) flag(e);
     }
   }
-  for (const [k, es] of odd) out.push(alert('unusual_hours', `unusual_hours:${k}`, `${es.length} action(s) at ${k.slice(11)}:00 UTC on ${k.slice(0, 10)}, ${cfg.quietHours.size ? 'inside the quiet hours (LEEWAY_RADAR_QUIET_HOURS_UTC)' : `an hour with no activity in the previous 30 days (${cfg.unusualHourMinHistory}+ actions of history)`}.`, es, { subject: k }));
+  for (const [k, es] of odd) out.push(A.unusualHours(k, es, cfg));
 
   // 6b. re-signed MPP nonce: the same challenge (chain, EIP-3009 nonce) signed again. payMPP refuses it while the earlier
   // authorization can still be settled; a second signing after that means a merchant that withholds settlement, or an
@@ -381,7 +397,7 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
     const k = `${chainOf(e)}:${e.nonce}`;
     const prev = byNonce.get(k);
     byNonce.set(k, e);
-    if (prev && recent(e)) out.push(alert('re_signed_nonce', `re_signed_nonce:${e.seq}`, `${e.counterparty || 'merchant'}: the same MPP challenge (nonce ${e.nonce.slice(0, 10)}…) was signed again (${usd(e.valueUsd)}, first at entry ${prev.seq}); only one of these authorizations can settle, but each one was charged.`, [prev, e], { subject: k }));
+    if (prev && recent(e)) out.push(A.reSignedNonce(prev, e, k));
   }
 
   // 7. x402 price change: the same paid URL (by its key) at a price LEEWAY_RADAR_PRICE_CHANGE_PCT away from the last one
@@ -391,16 +407,152 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
     const p = amountOf(e), prev = lastPrice.get(e.urlKey);
     lastPrice.set(e.urlKey, { p, e });
     if (!prev || !recent(e) || prev.p === p) continue;
-    const pct = prev.p > 0 ? (Math.abs(p - prev.p) / prev.p) * 100 : Infinity;
-    if (pct >= cfg.priceChangePct) out.push(alert('x402_price_change', `x402_price_change:${e.seq}`, `${e.counterparty || 'merchant'} changed the price of the same URL (key ${e.urlKey}) from ${usd(prev.p)} to ${usd(p)}${Number.isFinite(pct) ? ` (${p > prev.p ? '+' : '-'}${round2(pct)}%, threshold ${cfg.priceChangePct}%)` : ''}.`, [prev.e, e], { subject: e.urlKey }));
+    const pct = priceDelta(prev, p);
+    if (pct >= cfg.priceChangePct) out.push(A.priceChange(prev, e, p, pct, cfg));
   }
 
   // 8. approvals expiring unused: LEEWAY_RADAR_EXPIRED_APPROVALS requests in the window that ran out without being used
   const { expiredUnusedEntries: exp } = approvalStats(all, since, t);
-  if (exp.length >= cfg.expiredApprovals) {
-    out.push(alert('approvals_expired', 'approvals_expired', `${exp.length} approval requests expired unused in the last ${hours ?? cfg.lookbackHours}h (threshold ${cfg.expiredApprovals}): the agent may be asking for things nobody wants, or the owner is not seeing the requests.`, exp));
+  if (exp.length >= cfg.expiredApprovals) out.push(A.approvalsExpired(exp, cfg, hours));
+  return sortAlerts(out);
+}
+
+/* ---------------- the incremental pass (server): windows from appended entries only ---------------- */
+// What the rules need from the whole ledger, kept as verified entries arrive from the policy cache (policy.js
+// ledgerLive: no file re-read), only the new ones per pass; rebuilt when the cache starts over (a new generation). A
+// list keeps ledger order and a running maximum of entry time, so the entries that can be in the window (since, now]
+// start at firstAbove(pmax, since) even when entry times are slightly out of order (two processes, injected clocks).
+const newList = () => ({ arr: [], pmax: [], extra: [] });
+function listPush(l, e, x, extra) {
+  l.arr.push(e);
+  l.pmax.push(l.pmax.length && l.pmax[l.pmax.length - 1] > x ? l.pmax[l.pmax.length - 1] : x);
+  if (extra !== undefined) l.extra.push(extra);
+}
+const newIndex = (gen) => ({
+  gen, n: 0, maxT: -Infinity, exact: true,
+  spends: newList(), firstCp: newList(), seenCp: new Set(), daily: new Map(), spendsByDay: new Map(),
+  guesses: newList(), denials: newList(), sanctioned: newList(),
+  actions: newList(), uh: { counts: new Array(24).fill(0), lo: 0, hi: 0, total: 0 },
+  methods: newList(), methodKeys: new Set(), nonces: newList(), byNonce: new Map(), prices: newList(), lastPrice: new Map(),
+  requests: newList(), decided: new Map(), used: new Set(),
+});
+function indexAdd(ix, e) {
+  const x = timeOf(e);
+  if (Number.isNaN(x)) return; // never in any pass: detect keeps entries with timeOf(e) <= now only
+  if (x > ix.maxT) ix.maxT = x;
+  if (isSpend(e)) {
+    listPush(ix.spends, e, x);
+    const cp = e.counterparty || '';
+    if (cp && !ix.seenCp.has(cp)) { ix.seenCp.add(cp); listPush(ix.firstCp, e, x); }
+    ix.daily.set(e.day, (ix.daily.get(e.day) ?? 0) + e.valueUsd);
+    if (!ix.spendsByDay.has(e.day)) ix.spendsByDay.set(e.day, []);
+    ix.spendsByDay.get(e.day).push(e);
+    if (e.tool === 'mpp' && e.nonce) {
+      const k = `${chainOf(e)}:${e.nonce}`, prev = ix.byNonce.get(k);
+      ix.byNonce.set(k, e);
+      if (prev) listPush(ix.nonces, e, x, { prev, k });
+    }
   }
-  return out.sort((a, b) => a.maxSeq - b.maxSeq || a.rule.localeCompare(b.rule));
+  if (e.kind === 'link_auth_failed') listPush(ix.guesses, e, x);
+  if (e.kind === 'policy_denied' || (e.kind === 'approval_decided' && e.decision === 'deny')) listPush(ix.denials, e, x);
+  if (e.kind === 'policy_denied' && Array.isArray(e.sanctioned)) listPush(ix.sanctioned, e, x);
+  if (isAction(e)) {
+    // the learned unusual-hours state (detect, rule 6) advanced by this action: the full pass never looks past the
+    // current action (for times from 1970 on), so (history, actions at this UTC hour) here is what it computes
+    if (x < 0) ix.exact = false;
+    const a = ix.actions.arr, u = ix.uh;
+    a.push(e);
+    const hourStart = x - (x % HOUR);
+    while (u.hi < a.length && timeOf(a[u.hi]) < hourStart) { u.counts[new Date(timeOf(a[u.hi])).getUTCHours()]++; u.total++; u.hi++; }
+    while (u.lo < u.hi && timeOf(a[u.lo]) < x - 30 * DAY) { u.counts[new Date(timeOf(a[u.lo])).getUTCHours()]--; u.total--; u.lo++; }
+    a.pop();
+    listPush(ix.actions, e, x, { total: u.total, atHour: u.counts[new Date(x).getUTCHours()] });
+  }
+  if ((isSpend(e) || e.kind === 'approval_requested') && e.method && e.to) {
+    const k = `${chainOf(e)}:${e.to}:${e.method}`;
+    if (!ix.methodKeys.has(k)) { ix.methodKeys.add(k); listPush(ix.methods, e, x); }
+  }
+  if (e.urlKey && isAction(e) && amountOf(e) != null) {
+    const p = amountOf(e), prev = ix.lastPrice.get(e.urlKey);
+    ix.lastPrice.set(e.urlKey, { p, e });
+    if (prev && prev.p !== p) listPush(ix.prices, e, x, { prev, p });
+  }
+  if (e.kind === 'approval_decided' && e.approval) ix.decided.set(e.approval, e);
+  if (e.kind === 'approval_used' && e.approval) ix.used.add(String(e.approval).toUpperCase());
+  if (e.kind === 'approval_requested' && e.approval) listPush(ix.requests, e, x);
+}
+let index = null;
+function radarIndex(live) {
+  if (!index || index.gen !== live.gen || index.n > live.n) index = newIndex(live.gen);
+  for (let i = index.n; i < live.n; i++) indexAdd(index, live.live[i]);
+  index.n = live.n;
+  return index;
+}
+
+/**
+ * detect() from the incremental index: the same alerts (tests compare the two over random ledgers) for O(new entries
+ * + entries in the window), without re-reading the ledger. `live` is policy.js ledgerLive(). When `now` is before the
+ * newest entry (future-dated entries), the full rules run over the cached entries instead.
+ */
+export function detectLive({ now = Date.now(), hours, cfg = radarConfig, limits = policy, live = ledgerLive() } = {}) {
+  if (!live.ok) return [ledgerAlert(live)];
+  const ix = radarIndex(live);
+  const t = new Date(now).getTime();
+  if (!ix.exact || !Number.isFinite(t) || t < ix.maxT) return detect({ now: t, hours, cfg, snapshot: live, limits });
+  const since = t - (hours ?? cfg.lookbackHours) * HOUR;
+  const recent = (e) => { const x = timeOf(e); return x > since && x <= t; };
+  // indices of a list's entries in the window, in ledger order
+  const inWindow = (l) => { const out = []; for (let i = firstAbove(l.pmax, since); i < l.arr.length; i++) if (recent(l.arr[i])) out.push(i); return out; };
+  const out = [];
+
+  for (const i of inWindow(ix.firstCp)) { const e = ix.firstCp.arr[i]; if (e.valueUsd >= cfg.newCounterpartyMinUsd) out.push(A.firstCounterparty(e, cfg)); }
+
+  for (const d of [...new Set(inWindow(ix.spends).map((i) => ix.spends.arr[i].day))]) {
+    const a = spikeOf(d, ix.daily, cfg, (day) => ix.spendsByDay.get(day) ?? []);
+    if (a) out.push(a);
+  }
+
+  const g = burstIn(ix.guesses.arr, recent, LINK_GUESS_WINDOW_MS, LINK_GUESS_COUNT, firstAbove(ix.guesses.pmax, since));
+  if (g) out.push(A.linkGuessing(g.n, ix.guesses.arr.slice(g.start, g.end + 1)));
+
+  const burst = burstIn(ix.denials.arr, recent, cfg.denialWindowMin * 60_000, cfg.denialBurst, firstAbove(ix.denials.pmax, since));
+  if (burst) out.push(A.denialBurst(burst.n, ix.denials.arr.slice(burst.start, burst.end + 1), cfg));
+
+  for (const [k, v] of sanctionedTargets(inWindow(ix.sanctioned).map((i) => ix.sanctioned.arr[i]))) out.push(A.sanctioned(k, v));
+
+  const actions = inWindow(ix.actions);
+  const near = nearLimit(limits, cfg);
+  const probes = actions.map((i) => ix.actions.arr[i]).filter((e) => amountOf(e) > 0 && near(amountOf(e)) != null);
+  if (probes.length >= cfg.nearLimitCount) out.push(A.limitProbing(probes, [...new Set(probes.map((e) => near(amountOf(e))))].map(usd).join(', '), cfg, hours));
+
+  for (const i of inWindow(ix.methods)) { const e = ix.methods.arr[i]; if ((amountOf(e) ?? 0) >= cfg.newMethodMinUsd) out.push(A.newMethod(e)); }
+
+  const odd = new Map();
+  for (const i of actions) {
+    const e = ix.actions.arr[i], { total, atHour } = ix.actions.extra[i];
+    if (cfg.quietHours.size ? !cfg.quietHours.has(new Date(timeOf(e)).getUTCHours()) : !(total >= cfg.unusualHourMinHistory && atHour === 0)) continue;
+    const k = new Date(timeOf(e)).toISOString().slice(0, 13);
+    if (!odd.has(k)) odd.set(k, []);
+    odd.get(k).push(e);
+  }
+  for (const [k, es] of odd) out.push(A.unusualHours(k, es, cfg));
+
+  for (const i of inWindow(ix.nonces)) { const { prev, k } = ix.nonces.extra[i]; out.push(A.reSignedNonce(prev, ix.nonces.arr[i], k)); }
+
+  for (const i of inWindow(ix.prices)) {
+    const e = ix.prices.arr[i], { prev, p } = ix.prices.extra[i], pct = priceDelta(prev, p);
+    if (pct >= cfg.priceChangePct) out.push(A.priceChange(prev, e, p, pct, cfg));
+  }
+
+  const exp = [];
+  for (const i of inWindow(ix.requests)) {
+    const r = ix.requests.arr[i], d = ix.decided.get(r.approval);
+    if (ix.used.has(r.approval) || d?.decision === 'deny') continue;
+    const deadline = d?.decision === 'approve' ? d.useBy : r.expiresAt;
+    if (deadline && Date.parse(deadline) <= t) exp.push(r);
+  }
+  if (exp.length >= cfg.expiredApprovals) out.push(A.approvalsExpired(exp, cfg, hours));
+  return sortAlerts(out);
 }
 
 /* ---------------- delivery: dedup, rate limit, pause, digest ---------------- */
@@ -506,16 +658,17 @@ const queueEntry = ({ rule, key, severity, title, detail, seqs, evidenceCount, m
  * rule in LEEWAY_RADAR_PAUSE_ON fired, deliver, send the digest when it is due. Delivery goes highest severity first;
  * ledger_unverified, denial_burst, spend_spike (and any high alert) are never rate-limited; any other alert above
  * LEEWAY_RADAR_MAX_ALERTS_PER_HOUR is queued (not marked sent) and delivered on a later pass, in the same order.
- * `send` is injectable for tests. Never throws.
+ * Without `snapshot` the pass reads the ledger as the policy cache verified it (ledgerLive: no re-read) and runs the
+ * rules incrementally (detectLive); with one, the full rules run over it. `send` is injectable for tests. Never throws.
  */
 export async function check({ now = Date.now(), cfg = radarConfig, send = notifyOwner, snapshot } = {}) {
   if (running) { again = true; return running; }
   running = (async () => {
     const t = new Date(now).getTime();
-    const snap = snapshot ?? ledgerSnapshot();
+    const snap = snapshot ?? ledgerLive();
     const res = { ledger: snap.ok ? { ok: true, entries: snap.count } : { ok: false, firstBadSeq: snap.firstBadSeq }, alerts: [], fresh: [], delivered: [], heldBack: 0, digest: null };
     try {
-      res.alerts = snap.ok ? detect({ now: t, cfg, snapshot: snap }) : [ledgerAlert(snap)];
+      res.alerts = !snap.ok ? [ledgerAlert(snap)] : snapshot ? detect({ now: t, cfg, snapshot: snap }) : detectLive({ now: t, cfg, live: snap });
       const queued = new Map(state.queue.map((a) => [a.key, a]));
       for (const a of res.alerts) {
         if (queued.has(a.key)) { queued.set(a.key, { ...a, pausedUntil: queued.get(a.key).pausedUntil }); continue; } // still waiting: send its newest version
@@ -578,6 +731,7 @@ export function startRadar({ cfg = radarConfig } = {}) {
   let queued = false;
   const soon = () => { if (queued) return; queued = true; setImmediate(() => { queued = false; check({ cfg }).catch(() => {}); }); };
   onLedgerAppend(soon);
+  onLedgerReverifyFailed(soon); // the background re-hash found the ledger changed under the cache
   setInterval(soon, 60_000).unref();
   soon();
   return true;
