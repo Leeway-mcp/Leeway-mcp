@@ -2,7 +2,7 @@
 
 ## Server
 
-### 1.0.2 · Team grants (preview), Guard 0.4.1 (2026-12-XX)
+### 1.0.2 · Team grants (preview), Guard 0.4.1 (2026-12-07)
 A team can vote on a grant or a budget session from each approver's own machine (a preview, off by default: `LEEWAY_TEAM_GRANTS=preview` on the team server), and any one approver revokes it alone, with a receipt signed by the server's team key; `/team` requests are signed with a version 2 header (method, path, host, body hash, one-time nonce); hex input of megabytes gets an ordinary validation error instead of a stack overflow; and Leeway Guard 0.4.1 (inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, "no profile found" on the badge), built, not uploaded. Release notes: [docs/releases/v1.0.2.md](docs/releases/v1.0.2.md).
 
 Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36), with the preview below on or off.

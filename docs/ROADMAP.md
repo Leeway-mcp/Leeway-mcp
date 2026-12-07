@@ -6,7 +6,7 @@ Two products share one engine: **Leeway MCP** (the MCP server) and **Leeway Guar
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-Last updated 2026-12-06. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.1 (1.0.2 is prepared, npm publish pending).
+Last updated 2026-12-07. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.2.
 
 The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-doing) with the token are at the end.
 
@@ -14,7 +14,7 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 
 | Area | State |
 |---|---|
-| Leeway MCP | 1.0.1 live on npm (`npx -y leeway-mcp`): idempotency keys on every signing path (MCP tools and the Firewall), used by the adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples (OpenAI Agents SDK, LangChain); 1.0.0's framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image workflow (no image published yet: build it from the checkout), 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (e2e against a local reference server done, live run pending), pluggable signers (the Zodiac Roles signer since 1.0.1, tested against a mocked modifier only); 0.8 on-chain limits as an opt-in, e2e on a Base Sepolia fork done, live testnet run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
+| Leeway MCP | 1.0.2 live on npm (`npx -y leeway-mcp`): grants and budget sessions for a distributed team in preview, signed `/team` requests v2, hex input bounds, MPP replay fixes; from 1.0.1: idempotency keys on every signing path (MCP tools and the Firewall), used by the adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples (OpenAI Agents SDK, LangChain); 1.0.0's framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image workflow (no image published yet: build it from the checkout), 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (e2e against a local reference server done, live run pending), pluggable signers (the Zodiac Roles signer since 1.0.1, tested against a mocked modifier only); 0.8 on-chain limits as an opt-in, e2e on a Base Sepolia fork done, live testnet run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
 | Leeway Guard | 0.4.1 in the code (inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, on top of 0.4.0's sanctions screening and "Guarded by Leeway" badge check), packages built; 0.3.2 in review at the Chrome and Firefox stores, which serve older versions until an update is approved ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot, a public weekly metrics page (real numbers from public sources only). No external audit yet |
@@ -163,15 +163,15 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | Leeway Verified | An owner-signed statement of the agent's spending policy and per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run; issuer key rotation and revocation through a published key document. Not a certification ([VERIFIED.md](VERIFIED.md)) | ✅ preview in 0.9 · 1.0 shipped in 1.0.0 |
 | npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` | ✅ |
 
-### 1.0.2 · Team grants (preview), Guard 0.4.1 🔨 (prepared · npm publish pending)
+### 1.0.2 · Team grants (preview), Guard 0.4.1 ✅ (on npm)
 
-Prepared as `leeway-mcp@1.0.2`, not on npm yet: this section says "on npm" only after the owner publishes it. Release notes: [v1.0.2](releases/v1.0.2.md). Previews stay off by default; 36 tools, unchanged.
+Released as `leeway-mcp@1.0.2` (`latest`). Release notes: [v1.0.2](releases/v1.0.2.md). Previews stay off by default; 36 tools, unchanged.
 
 | Area | What | Status |
 |---|---|---|
 | Distributed-team grants | Grants and budget sessions voted on from each approver's machine with the team-approvals vote format, created when the ledger's quorum is met; any one approver revokes alone, confirmed by a receipt signed with the server's team key; behind `LEEWAY_TEAM_GRANTS=preview` on the team server ([TEAM.md section 7](TEAM.md#7-grants-and-sessions-for-a-distributed-team-preview-off-by-default), [design note](design/team-grants.md)) | 🟡 preview · not tested with a live team |
-| `/team` signatures v2 | Method, path, host, body hash, one-time nonce and time signed; version 1 still accepted on the team approval routes | 🔨 1.0.2 · publish pending |
-| Hex input bounds | Linear hex checks and a 1 MiB calldata cap: megabytes of hex get a validation error, not a stack overflow | 🔨 1.0.2 · publish pending |
+| `/team` signatures v2 | Method, path, host, body hash, one-time nonce and time signed; version 1 still accepted on the team approval routes | ✅ 1.0.2 |
+| Hex input bounds | Linear hex checks and a 1 MiB calldata cap: megabytes of hex get a validation error, not a stack overflow | ✅ 1.0.2 |
 | Leeway Guard 0.4.1 | Inner calls of Multicall3 and Safe transactions checked one by one; revoke rows only when the simulation confirms them; "no profile found" on the badge | 🔨 built · store upload pending |
 
 ### 1.0.1 · Idempotency, Guard 0.4, Zodiac Roles (preview) ✅ (on npm)
@@ -266,7 +266,7 @@ Token work (burns, Break Leeway, the treasury) has its own section: [$LEEWAY tok
 |---|---|---|
 | Adapters | Leeway's checks inside the frameworks agents are built with: Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit (`leeway-mcp/adapters`, [ADAPTERS.md](ADAPTERS.md)) | ✅ 1.0.0 |
 | Leeway Verified | Out of preview in 1.0: per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run. Not a certification | ✅ 1.0.0 |
-| Team version | Out of preview in 1.0.0: one policy for several agents and several owners, self-hosted first (multi-agent budgets shipped in 0.9; team approvals were a preview in 0.9): the roster anchored in the ledger and changed only by the team's quorum, votes signed on each owner's machine, `team log` with offline signature checks, [TEAM.md](TEAM.md). Still a preview: grants and sessions for a distributed team, in 1.0.2 (prepared, npm publish pending) behind `LEEWAY_TEAM_GRANTS=preview` (off by default): proposals voted on from each approver's machine with the team-approvals vote format, revocation by any one approver, everything in the ledger ([TEAM.md section 7](TEAM.md#7-grants-and-sessions-for-a-distributed-team-preview-off-by-default), [design note](design/team-grants.md)) | ✅ 1.0.0 · 🔨 distributed-team grants: preview in 1.0.2, publish pending |
+| Team version | Out of preview in 1.0.0: one policy for several agents and several owners, self-hosted first (multi-agent budgets shipped in 0.9; team approvals were a preview in 0.9): the roster anchored in the ledger and changed only by the team's quorum, votes signed on each owner's machine, `team log` with offline signature checks, [TEAM.md](TEAM.md). Still a preview: grants and sessions for a distributed team, in 1.0.2 behind `LEEWAY_TEAM_GRANTS=preview` (off by default): proposals voted on from each approver's machine with the team-approvals vote format, revocation by any one approver, everything in the ledger ([TEAM.md section 7](TEAM.md#7-grants-and-sessions-for-a-distributed-team-preview-off-by-default), [design note](design/team-grants.md)) | ✅ 1.0.0 · 🔨 distributed-team grants: preview in 1.0.2 |
 | Pluggable signers | Out of preview once tested live against Privy, Turnkey and Safe. Provider APIs re-checked on 2026-12-06, a record/replay E2E harness runs offline in `npm test`, and `doctor` checks a signer's provider-side setup without signing; the live testnet run is the owner's step ([E2E-SIGNERS.md](E2E-SIGNERS.md)) | 🔨 harness ready · live run pending |
 
 ### More payment protocols 🧭
