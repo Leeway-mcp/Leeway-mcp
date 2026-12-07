@@ -41,7 +41,7 @@ Commands only you start:
 
 One hook:
 
-- **A warning, never a block.** Before Claude calls a payment-like tool of another MCP server (tool names with pay, transfer, swap, withdraw, purchase, x402, send transaction, sign typed data and the like), Claude Code shows: Leeway's limits, simulation and owner approvals cover only Leeway's own tools, not this one. The hook prints a fixed message and nothing else; it makes no permission decision, so the call goes through Claude Code's normal permission flow. Read tools (list, get, quote, status) and Leeway's own tools are skipped.
+- **A warning, never a block.** Before Claude calls a payment-like tool of any MCP server other than this plugin's own (tool names with pay, paid, tip, checkout, purchase, order, transfer, swap, withdraw, deposit, bridge, mint, x402, approve, permit, sign, and wallet RPC verbs such as eth_sendTransaction, eth_sendRawTransaction, eth_signTypedData, personal_sign and wallet_sendCalls), Claude Code shows a warning: this plugin's checks do not cover that tool, and unless it is a Leeway server you set up yourself, Leeway's limits and owner approvals do not apply to it. The hook prints a fixed message and nothing else; it makes no permission decision, so the call goes through Claude Code's normal permission flow. Read tools (names that start with list, get, quote, simulate and the like, unless they end in pay or paid) and this plugin's own tools are skipped.
 
 No skill pre-approves a tool (`allowed-tools` is never set), and no skill or hook can approve anything for you or weaken a Leeway decision.
 

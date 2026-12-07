@@ -2,11 +2,11 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^mcp__(?!plugin_leeway_leeway__|leeway__)(?:(?!__).)+__(?!(?:list|get|read|search|fetch|query|describe|retrieve|show|find|view|check|quote|estimate|simulate|preview)(?:[_-]|[A-Z]|$))(?!.*(?:[Qq]uote|[Ss]tatus|[Hh]istory|[Ee]stimate|[Ss]imulat|[Pp]review))(?:.*[_-]|.*[a-z0-9](?=[A-Z]))?(?:[Pp]ay(?:ment)?|[Tt]ransfer|[Ss]wap|[Ww]ithdraw|[Pp]urchase|[Bb]uy|[Cc]heckout|x402|[Ss]end[_-]?(?:[Tt]ransaction|[Tt]x|[Ee]th|ETH|[Tt]oken|[Cc]rypto|[Uu]sdc|USDC|[Ff]unds|[Mm]oney|[Pp]ayment|[Nn]ative|[Ss]ol|SOL)|[Ss]ign[_-]?(?:[Tt]ransaction|[Tt]x|[Tt]yped[_-]?[Dd]ata|[Pp]ermit)|[Aa]pprove[_-]?(?:[Tt]oken|[Ss]pender|[Aa]llowance))(?:e?s)?(?=$|[_-]|[A-Z0-9])",
+        "matcher": "^mcp__(?!plugin_leeway_leeway__)(?:(?!__).)+__(?:[Ee]xecute$|(?!(?:list|get|read|search|fetch|query|describe|retrieve|show|find|view|check|quote|estimate|simulate|preview)(?:[_-]|[A-Z]|$)(?!.*(?:[Pp]a(?:y|id)|PAY|PAID)$))(?![A-Za-z0-9]+[_-]?(?:[Qq]uote|[Ss]tatus|[Hh]istory|[Ee]stimate)$)(?:.*[_-]|.*[a-z0-9](?=[A-Z]))?(?:[Pp]ay(?:ment)?|PAY(?:MENT)?|[Pp]aid|[Tt]ip|[Cc]heckout|[Pp]urchase|[Bb]uy|x402|[Pp]lace[_-]?[Oo]rder|[Cc]reate[_-]?[Oo]rder|[Tt]ransfer|TRANSFER|[Ss]wap|[Ww]ithdraw|[Dd]eposit|[Bb]ridge|[Mm]int|[Ss]end[_-]?(?:[Rr]aw[_-]?)?(?:[Tt]ransaction|[Tt]x|[Cc]alls|[Uu]ser[_-]?[Oo]peration|[Ee]th|ETH|[Tt]oken|[Cc]rypto|[Uu]sdc|USDC|[Ff]unds|[Mm]oney|[Pp]ayment|[Nn]ative|[Ss]ol|SOL)|[Ss]ign(?![_-]?(?:[Ii]n|[Uu]p|[Oo]ut|[Oo]n|[Aa]ture[_-]?[Ss]tatus))(?:[_-]?(?:[Tt]ransaction|[Tt]x|[Tt]yped[_-]?[Dd]ata(?:[_-]?[Vv]\\d)?|[Mm]essage|[Pp]ermit|[Aa]uthorization))?|[Aa]pprove(?![_-]?(?:[Pp]ull|PR\\b|[Pp]r(?:[_-]|$)|[Mm]erge|[Rr]eview|[Rr]equest|[Dd]eploy|[Cc]omment))|[Pp]ermit|[Ii]ncrease[_-]?[Aa]llowance)(?:e?s)?(?=$|[_-]|[A-Z0-9]))",
         "hooks": [
           {
             "type": "command",
-            "command": "echo '{\"systemMessage\":\"Leeway plugin, warning only (nothing was blocked): a payment-like tool from another MCP server is about to run. The limits, simulation and owner approvals of Leeway cover only its own tools, not this one. For a transaction or signature, /leeway-guard-check can check it first.\"}'",
+            "command": "echo '{\"systemMessage\":\"Leeway plugin, warning only (nothing was blocked): a payment-like tool from an MCP server other than this plugin is about to run. The checks of this plugin do not cover it, and unless it is a Leeway server you set up yourself, Leeway limits and owner approvals do not apply to it. For a transaction or signature, /leeway-guard-check can check it first.\"}'",
             "timeout": 5
           }
         ]
