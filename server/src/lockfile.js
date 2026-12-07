@@ -44,13 +44,27 @@ export function abandoned(info, now = Date.now()) {
   return now - info.mtimeMs > LOCK.staleMs; // no heartbeat for staleMs: hung or another host's crash
 }
 // Moves the abandoned lock aside, and puts it back when it turns out to be a newer lock someone took in between.
-function breakLock(file, info) {
-  const aside = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.stale`;
-  try { fs.renameSync(file, aside); } catch { return; }
-  let o = null;
-  try { o = JSON.parse(fs.readFileSync(aside, 'utf8')); } catch { /* empty */ }
-  if ((o?.token ?? null) !== (info.owner?.token ?? null)) { try { fs.linkSync(aside, file); } catch { /* a lock exists again: that one stands */ } }
-  try { fs.rmSync(aside, { force: true }); } catch { /* left for later */ }
+// Breakers take turns (red team AE): one waiter at a time holds `<lock>.breaking` (an atomic mkdir) and inspects the lock
+// again under it, so a waiter acting on what it read earlier never moves a lock another waiter took after the first
+// break (three waiters: two break the same abandoned lock, a third takes it in between). Only breakers remove a lock
+// whose owner is gone, so the lock read under the guard is the one moved. A guard left by a breaker that died is
+// cleared after LOCK.staleMs. Exported for tests.
+export function breakLock(file, info) {
+  const guard = `${file}.breaking`;
+  try { fs.mkdirSync(guard); } catch (e) {
+    if (e.code === 'EEXIST') { try { if (Date.now() - fs.statSync(guard).mtimeMs > LOCK.staleMs) fs.rmdirSync(guard); } catch { /* gone, or in use */ } }
+    return;
+  }
+  try {
+    const now = inspect(file);
+    if (!now || now.gone || !abandoned(now) || (now.owner?.token ?? null) !== (info?.owner?.token ?? null)) return;
+    const aside = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.stale`;
+    try { fs.renameSync(file, aside); } catch { return; }
+    let o = null;
+    try { o = JSON.parse(fs.readFileSync(aside, 'utf8')); } catch { /* empty */ }
+    if ((o?.token ?? null) !== (now.owner?.token ?? null)) { try { fs.linkSync(aside, file); } catch { /* a lock exists again: that one stands */ } }
+    try { fs.rmSync(aside, { force: true }); } catch { /* left for later */ }
+  } finally { try { fs.rmdirSync(guard); } catch { /* cleared as stale by another waiter */ } }
 }
 
 /** Runs fn while holding `file` (see above). Throws LockBusyError when the lock cannot be taken in LOCK.waitMs. */
