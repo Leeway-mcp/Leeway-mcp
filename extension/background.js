@@ -49,7 +49,9 @@ const routerLabel = (rs, n) => `${rs.canonical ? 'Universal Router execute' : rs
  * check and the sanctions list. `you`: the account the call runs as (null for an inner call of Multicall3).
  */
 async function routerCheck(rs, tx, chain, you, mem) {
-  const env = { you, router: lc(tx.to), canonical: rs.canonical, native: ctx.CHAINS[chain]?.symbol, now: Math.floor(Date.now() / 1000) };
+  let value = 0n;
+  try { value = BigInt(tx.value || 0); } catch { /* not a number: nothing counted as sent */ }
+  const env = { you, router: lc(tx.to), canonical: rs.canonical, native: ctx.CHAINS[chain]?.symbol, now: Math.floor(Date.now() / 1000), value };
   const tokens = [...new Set(rs.steps.flatMap(stepTokens).map(lc).filter((t) => t !== ZERO_ADDR))].slice(0, 12);
   const others = [...new Set(rs.steps.flatMap((s) => stepParties(s).map((p) => resolve(p.address, env))).filter((w) => w.who === 'other').map((w) => w.address))];
   const probed = others.slice(0, 12);
@@ -123,7 +125,11 @@ async function analyzeCalls(p, chain, list, batch) {
   // the full addresses GoPlus flags during the simulation, so the router easing below compares addresses, not the
   // shortened text of a warning (a vanity address can share its first and last four characters with the router)
   const goplusFlagged = new Set();
-  const sctx = { ...ctx, addressSecurity: async (a) => { const res = await ctx.addressSecurity(a); if (res && typeof res === 'object' && Object.entries(res).some(([k, v]) => v === '1' && k !== 'contract_address')) goplusFlagged.add(lc(a)); return res; } };
+  // every address the simulation traced a transfer to or from (what the core passes the policy to screen): the router
+  // backstop below looks for a plain wallet among them
+  const traced = new Set();
+  const sctx = { ...ctx, addressSecurity: async (a) => { const res = await ctx.addressSecurity(a); if (res && typeof res === 'object' && Object.entries(res).some(([k, v]) => v === '1' && k !== 'contract_address')) goplusFlagged.add(lc(a)); return res; },
+    evaluate: (input) => { for (const a of [...(Array.isArray(input?.screen) ? input.screen : []), ...(Array.isArray(input?.parties) ? input.parties : [])]) if (typeof a === 'string') traced.add(lc(a)); return ctx.evaluate(input); } };
   let r;
   try {
     // the core reports "node unreachable / rate-limited" as status 'unavailable', never as a revert:
@@ -178,6 +184,28 @@ async function analyzeCalls(p, chain, list, batch) {
         if (RANK[f.verdict] > RANK[st.verdict]) Object.assign(st, { verdict: f.verdict, note: f.note });
         c.verdict = worst(c.verdict, f.verdict);
         r.warnings.push({ severity: 'medium', message: `Step ${st.ref} (${st.label}): ${f.note}` });
+      }
+    }
+  }
+  // Router backstop (red team AE): whatever the steps say, a router call whose simulation shows your assets leaving,
+  // nothing arriving, and a plain wallet (no code, not you) among the addresses that received or sent tokens is a
+  // drainer's route through the router: Do not sign. (A swap you send on to another wallet on purpose looks the same:
+  // compare that address yourself before you sign anything like it.)
+  const routedTop = calls.filter((c) => c.router && !c.inner);
+  if (r.status === 'success' && routedTop.length) {
+    const mine = (x) => !x.account || lc(x.account) === from;
+    const outs = (r.asset_changes || []).filter((x) => x.direction === 'out' && mine(x));
+    const ins = (r.asset_changes || []).filter((x) => x.direction === 'in' && mine(x));
+    if (outs.length && !ins.length) {
+      const skip = new Set([from, ZERO_ADDR, ...routedTop.map((c) => c.d.to)]);
+      const cands = [...traced].filter((a) => /^0x[0-9a-f]{40}$/.test(a) && !skip.has(a) && !/^0x0{36}/.test(a)).slice(0, 12);
+      const codes = await Promise.all(cands.map((a) => ctx.rpc(chain, 'eth_getCode', [a, 'latest']).then((c) => (c == null ? null : c !== '0x')).catch(() => null)));
+      const plainWallet = cands.find((a, i) => codes[i] === false);
+      if (plainWallet) {
+        const c = routedTop[0];
+        c.verdict = 'DO_NOT_SIGN';
+        c.note = `your assets leave, nothing comes back, and ${short(plainWallet)}, a plain wallet that is not you, receives tokens`;
+        r.warnings.unshift({ severity: 'high', message: `${c.label}: the simulation shows your assets leaving and nothing coming back, and ${short(plainWallet)} (a plain wallet, not you) takes part in the transfers: a drainer pattern through the router` });
       }
     }
   }

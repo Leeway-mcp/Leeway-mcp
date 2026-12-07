@@ -229,7 +229,9 @@ export function routerSteps(tx = {}, { chain = null, budget = { left: MAX_STEPS 
           if (actions.length !== v4.inputs.length) bad(`${actions.length} v4 action(s) but ${v4.inputs.length} parameter(s)`);
           if (!actions.length) bad('an empty v4 action list');
           const children = actions.map((a, k) => decodeV4Action(a, v4.inputs[k]));
-          steps.push({ ...step, kind: 'v4', actions: actions.map((a) => V4_ACTIONS[a]) });
+          // settles the user pays (payerIsUser): tokens taken from the user into the router's v4 credit (routerHeldDrains)
+          const settles = children.filter((ch) => ch?.kind === 'settle' && ch.payerIsUser).map((ch) => ({ token: ch.token, amount: ch.amount }));
+          steps.push({ ...step, kind: 'v4', actions: actions.map((a) => V4_ACTIONS[a]), ...(settles.length && { settles }) });
           let k = 0;
           for (const child of children) {
             k++;
@@ -453,7 +455,55 @@ export function judgeSteps(steps, facts = {}, env = {}) {
     const other = steps.findIndex((s, j) => j !== f.i && stepParties(s).some((p) => resolve(p.address, env, p.raw).address === f.w.address) && !(s.kind === 'portion'));
     if (other >= 0) raise(f.i, 'REVIEW', `the fee recipient ${f.w.text} is also named in step ${steps[other].ref}`);
   }
+  for (const [i, note] of routerHeldDrains(steps, facts, env)) raise(i, 'DO_NOT_SIGN', note);
   return out;
+}
+
+/**
+ * Value the plan put in the router's hands, and steps that pass it on to a plain wallet (red team AE). Steps run in order
+ * (sub-plans and v4 actions are in the flat list where they run). The router holds: tokens pulled from you (Permit2 to
+ * the router, a v4 settle you pay), swap outputs left with the router (a swap to the router, a v4 swap's output), coin
+ * wrapped for the router, and the coin sent with the call (env.value). A later SWEEP, TRANSFER, PAY_PORTION, UNWRAP_WETH
+ * or v4 take that sends it to a plain wallet (no code, not you) is a drainer's route through the router: Do not sign.
+ * Not counted as a drain (the per-step rules still apply): fees that add up to 1% or less of the router's balance of that
+ * token, and a fixed amount of 1% or less of what is known to be held. Returns [[index, note]].
+ */
+export function routerHeldDrains(steps, facts = {}, env = {}) {
+  const held = new Map(); // token -> { amount (known lower bound), unknown }
+  const hold = (t, amount) => {
+    const k = lc(t), h = held.get(k) ?? { amount: 0n, unknown: false };
+    if (typeof amount === 'bigint' && amount > 0n && amount < CONTRACT_BALANCE) h.amount += amount; else h.unknown = true;
+    held.set(k, h);
+  };
+  if (typeof env.value === 'bigint' && env.value > 0n) hold(ZERO, env.value);
+  let v4Unknown = false; // a v4 multi-hop swap: its output token is not decoded
+  const shares = new Map(); // `${token}:${recipient}` -> share of the router's balance paid so far (fees compound)
+  const plain = (a) => { const w = resolve(a, env); return w.who === 'other' && facts.isContract?.(w.address) === false ? w : null; };
+  const small = (amount, h) => typeof amount === 'bigint' && amount > 0n && amount < CONTRACT_BALANCE && h.amount > 0n && amount * 100n <= h.amount;
+  const found = [];
+  steps.forEach((s, i) => {
+    const w = ['sweep', 'transfer', 'portion', 'unwrap', 'take'].includes(s.kind) ? plain(s.recipient) : null;
+    if (w) {
+      const h = s.kind === 'unwrap' ? null : held.get(lc(s.token)) ?? (s.kind === 'take' && v4Unknown ? { amount: 0n, unknown: true } : null);
+      let drain = false;
+      if (s.kind === 'unwrap') drain = held.size > 0 || v4Unknown; // unwraps the router's wrapped coin, from whichever source
+      else if (h && s.kind === 'sweep') drain = true;
+      else if (h && s.percent != null) {
+        const k = `${lc(s.token)}:${w.address}`;
+        const share = 1 - (1 - (shares.get(k) ?? 0)) * (1 - s.percent / 100);
+        shares.set(k, share);
+        drain = share > 0.01 + 1e-12;
+      } else if (h) drain = (s.kind === 'take' && s.amount === 0n) || !small(s.amount, h); // a v4 take of 0 takes all owed
+      if (drain) found.push([i, `sends what this transaction took from your wallet (or your swap's output) on to ${w.text}, a plain wallet that is not you: a drainer pattern`]);
+    }
+    // what this step leaves with the router
+    if (s.kind === 'pull') { for (const t of s.transfers) if (resolve(t.recipient, env, s.raw).who === 'router' && (!t.from || !env.you || lc(t.from) === lc(env.you))) hold(t.token, t.amount); }
+    else if (s.kind === 'swap' && s.multihop) v4Unknown = true;
+    else if (s.kind === 'swap' && (s.v4 || resolve(s.recipient, env).who === 'router')) hold(s.tokenOut, s.exact === 'in' ? s.limit : s.amount);
+    else if (s.kind === 'wrap' && resolve(s.recipient, env).who === 'router') hold('wrapped-native', s.amount);
+    else if (s.kind === 'v4') for (const x of s.settles ?? []) hold(x.token, x.amount);
+  });
+  return found;
 }
 
 /**
