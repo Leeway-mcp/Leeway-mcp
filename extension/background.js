@@ -1,11 +1,12 @@
 // Leeway Guard · background. Runs every check locally with the same core as the Leeway MCP
 // server, keeps counters in local storage, owns the "Scan with Leeway" context menu.
-import { simulateTx } from './lib/onchain.js';
+import { simulateTx, tokenMeta } from './lib/onchain.js';
 import { ctx, chainName } from './lib/chains.js';
 import { analyzeTypedData, analyzeMessage, scanAddress, signatureTargets } from './lib/analyze.js';
 import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, worstCheck } from './lib/poison.js';
 import { decodeCall, callFacts, assessCall, rejudge, worst, RANK, PERMIT2 } from './lib/calls.js';
 import { innerCalls, labelOn, MAX_INNER } from './lib/wrappers.js';
+import { routerSteps, describeStep, judgeStep, resolve, stepParties, stepTokens, isExecute, MAX_STEPS } from './lib/router.js';
 import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isSanctioned } from './lib/screen.js';
 import { SLUG_RE, fetchProfile, verifyBadge, NO_PROFILE } from './lib/badge.js';
 
@@ -35,6 +36,35 @@ const short = (a) => (a && a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` :
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const INCOMPLETE = 'Could not decode all inner calls · review carefully';
 const UNCONFIRMED = 'could not confirm your allowance changes';
+const INCOMPLETE_STEPS = 'Could not decode all steps · review carefully';
+const ZERO_ADDR = '0x' + '0'.repeat(40);
+/** "Universal Router execute · 4 steps", or "execute-shaped call on 0xabcd…1234 · 4 steps" */
+const routerLabel = (rs, n) => `${rs.canonical ? 'Universal Router execute' : rs.name} · ${plural(n, 'step')}`;
+
+/**
+ * The steps of a Universal Router execute(...) call (lib/router.js), each in words and with its own verdict: token
+ * symbols and decimals, whether each recipient or spender that is not you or the router is a contract, the look-alike
+ * check and the sanctions list. `you`: the account the call runs as (null for an inner call of Multicall3).
+ */
+async function routerCheck(rs, tx, chain, you, mem) {
+  const env = { you, router: lc(tx.to), canonical: rs.canonical, native: ctx.CHAINS[chain]?.symbol, now: Math.floor(Date.now() / 1000) };
+  const tokens = [...new Set(rs.steps.flatMap(stepTokens).map(lc).filter((t) => t !== ZERO_ADDR))].slice(0, 12);
+  const others = [...new Set(rs.steps.flatMap((s) => stepParties(s).map((p) => resolve(p.address, env))).filter((w) => w.who === 'other').map((w) => w.address))];
+  const probed = others.slice(0, 12);
+  const [metas, codes] = await Promise.all([
+    Promise.all(tokens.map((t) => tokenMeta(ctx, chain, t).catch(() => null))),
+    Promise.all(probed.map((a) => ctx.rpc(chain, 'eth_getCode', [a, 'latest']).then((c) => (c == null ? null : c !== '0x')).catch(() => null))),
+  ]);
+  const meta = new Map(tokens.map((t, i) => [t, metas[i]]));
+  const code = new Map(probed.map((a, i) => [a, codes[i]]));
+  const checks = new Map(others.map((a) => [a, checkRecipient(mem, a)]));
+  const facts = { isContract: (a) => code.get(a) ?? null, check: (a) => checks.get(a) ?? null, sanctioned: isSanctioned };
+  const steps = rs.steps.map((s) => ({ ref: s.ref, depth: s.depth, label: describeStep(s, (t) => meta.get(lc(t)), env), ...judgeStep(s, facts, env) }));
+  // a line in the card for every step that is not "Looks safe" (look-alike and sanctions lines come from their own checks)
+  const warnings = steps.filter((s) => s.verdict !== 'SAFE_TO_SIGN' && !/^(look-alike|names a sanctioned)/.test(s.note || ''))
+    .map((s) => ({ severity: s.verdict === 'DO_NOT_SIGN' ? 'high' : 'medium', message: `Step ${s.ref} (${s.label}): ${s.note}` }));
+  return { steps, checks: [...checks.values()].filter(Boolean), warnings };
+}
 const step = (tx) => ({ to: lc(tx.to), data: tx.data || tx.input || '0x', valueWei: BigInt(tx.value || 0) });
 
 /**
@@ -61,7 +91,9 @@ async function analyzeCalls(p, chain, list, batch) {
     { tx, top: i, ref: String(i + 1), wrap: wraps[i] },
     ...(wraps[i]?.calls ?? []).map((c) => ({ tx: { to: c.to, data: c.data, value: c.value }, top: i, ref: batch ? `${i + 1}.${c.ref}` : c.ref, inner: c })),
   ]);
+  const routerBudget = { left: MAX_STEPS };
   const calls = await Promise.all(entries.map(async (e) => {
+    const rs = !e.wrap && !e.inner?.wrapper && isExecute(e.tx.data || '0x') ? routerSteps(e.tx, { chain, budget: routerBudget }) : null;
     const d = decodeCall(e.tx);
     const cp = counterparty(e.tx);
     const check = cp && cp.address !== from ? checkRecipient(mem, cp.address) : null;
@@ -71,6 +103,14 @@ async function analyzeCalls(p, chain, list, batch) {
     if (w) c.label = `${labelOn(w.name, d.to)} · ${plural(w.count, 'inner call')}`;
     if (e.inner?.delegate && !e.inner.multisendCallOnly) { c.verdict = worst(c.verdict, 'REVIEW'); c.note = 'delegatecall: runs another contract\'s code as the Safe'; }
     if (e.inner?.self) { c.verdict = worst(c.verdict, 'REVIEW'); c.note = 'changes the Safe itself (owners, modules, threshold or guard)'; }
+    if (rs) {
+      // a Universal Router call: every step in words, the worst step (or anything not decoded) drives this call
+      const { steps, checks, warnings } = await routerCheck(rs, e.tx, chain, e.inner ? e.inner.runsAs ?? null : from, mem);
+      Object.assign(c, { router: rs, steps, stepChecks: checks, label: routerLabel(rs, steps.length), warnings: [...c.warnings, ...warnings] });
+      c.verdict = worst(c.verdict, steps.map((s) => s.verdict), rs.problems.length || !rs.canonical ? 'REVIEW' : null);
+      if (!rs.canonical) c.note = 'not a canonical Universal Router deployment';
+      else if (rs.problems.length) c.note = INCOMPLETE_STEPS;
+    }
     return c;
   }));
   const steps = list.map(step);
@@ -89,8 +129,12 @@ async function analyzeCalls(p, chain, list, batch) {
       r.verdict = rejudge(r);
     }
   } catch (e) { // the local checks still stand when the simulation cannot run
-    if (!hits.length && !calls.some((c) => c.check?.level === 'lookalike' || c.verdict === 'DO_NOT_SIGN')) throw e;
-    r = { verdict: 'DO_NOT_SIGN', method: calls[0].label.split(' ')[0], asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e.message}` }] };
+    const local = hits.length || calls.some((c) => c.check?.level === 'lookalike' || c.verdict === 'DO_NOT_SIGN');
+    // calldata Guard could not decode (a wrapper or router call that is malformed) stays "Review carefully", even when
+    // the node refuses it too: the decoding problem is the clearer reason
+    const undecoded = problems.length || calls.some((c) => c.router?.problems.length);
+    if (!local && !undecoded) throw e;
+    r = { verdict: local ? 'DO_NOT_SIGN' : 'REVIEW', method: calls[0].label.split(' ')[0], asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e.message}` }] };
   }
   r = { ...r, kind: 'tx', verdict: r.verdict === 'NEEDS_APPROVAL' ? 'REVIEW' : r.verdict };
   // the simulation cleared a deferred revoke (the allowance went to zero), or found listed parties the calldata did not
@@ -132,6 +176,12 @@ async function analyzeCalls(p, chain, list, batch) {
   r.verdict = worst(r.verdict, calls.map((c) => c.verdict));
   r.summary = calls.find((c) => c.summary)?.summary ?? r.summary;
   const wrapped = wraps.some(Boolean);
+  const routed = calls.filter((c) => c.router);
+  const stepProblems = routed.flatMap((c) => c.router.problems.map((x) => `${c.router.canonical ? `Universal Router on ${short(c.d.to)}` : c.router.name}: ${x}`));
+  if (stepProblems.length) { // the same rule for router steps: what could not be read is never "Looks safe"
+    r.verdict = worst(r.verdict, 'REVIEW');
+    r.warnings = [{ severity: 'medium', message: `${INCOMPLETE_STEPS}: ${stepProblems.slice(0, 3).join('; ')}${stepProblems.length > 3 ? ` (+${stepProblems.length - 3} more)` : ''}` }, ...r.warnings];
+  }
   if (problems.length) { // fail toward caution: what could not be read is never "Looks safe"
     r.verdict = worst(r.verdict, 'REVIEW');
     r.warnings = [{ severity: 'medium', message: `${INCOMPLETE}: ${problems.slice(0, 3).join('; ')}${problems.length > 3 ? ` (+${problems.length - 3} more)` : ''}` }, ...r.warnings];
@@ -141,6 +191,14 @@ async function analyzeCalls(p, chain, list, batch) {
     if (bad) r.summary = `Inner call ${bad.ref}: ${bad.label}${bad.note ? ` (${bad.note})` : ''}.`;
     else if (problems.length && r.verdict === 'REVIEW') r.summary = `${INCOMPLETE}.`;
     else r.summary ||= `${wraps[0].name} with ${plural(wraps[0].count, 'inner call')}, each checked on its own. The verdict is the worst of them.`;
+  }
+  if (routed.length && !wrapped && !batch) {
+    const c = routed[0], rs = c.router;
+    const bad = c.steps.find((s) => RANK[s.verdict] > 0 && s.verdict === r.verdict);
+    if (bad) r.summary = `Step ${bad.ref}: ${bad.label}${bad.note ? ` (${bad.note})` : ''}.`;
+    else if (rs.problems.length && r.verdict === 'REVIEW') r.summary = `${INCOMPLETE_STEPS}.`;
+    else if (!rs.canonical && r.verdict === 'REVIEW') r.summary = `${rs.name}: not a canonical Universal Router deployment, so Guard reads the steps the way Uniswap's router would run them. Review carefully.`;
+    else r.summary ||= `Universal Router with ${plural(c.steps.length, 'step')}, each checked on its own. The verdict is the worst of them.`;
   }
   // confirmed revokes in Guard's words (calm rows), unconfirmed ones as neutral rows that never make the card "Looks
   // safe" on their own; either replaces the simulation's zero-amount approval rows for the same spender
@@ -155,17 +213,24 @@ async function analyzeCalls(p, chain, list, batch) {
     r.approvals = (r.approvals || []).filter((a) => !(a.amount != null && a.amount !== 'unlimited' && Number(a.amount) === 0 && [...revokes, ...unsure].some((x) => lc(x.spender) === lc(a.spender) && lc(x.token) === lc(a.token))));
   }
   for (const c of calls) r = withRecipientCheck(r, c.check);
+  for (const c of routed) for (const k of c.stepChecks) r = withRecipientCheck(r, k);
   r = withScreening(r, hits);
   r.warnings = r.warnings.filter((w, i, all) => all.findIndex((x) => x.message === w.message) === i);
   const row = (c) => ({ index: c.top + 1, ref: c.ref, label: c.label, verdict: c.verdict, note: c.note, ...(c.inner && { inner: true, depth: c.inner.depth }) });
+  // a router call's steps follow its own row ("Step 2: …"; "Step 1.3: …" inside a batch or a wrapper)
+  const stepRows = (c, prefix) => (c.steps || []).map((s) => ({ index: c.top + 1, ref: prefix ? `${prefix}.${s.ref}` : s.ref, label: s.label, verdict: s.verdict, note: s.note, step: true, depth: s.depth }));
+  const rows = (list) => list.flatMap((c) => [row(c), ...stepRows(c, c.ref)]);
   if (batch) {
     const atomic = p.atomic === true;
     r = { ...r, method: `wallet_sendCalls · ${plural(list.length, 'call')}${atomic ? ' · atomic' : ''}`,
-      calls: calls.map(row),
+      calls: rows(calls),
       summary: r.summary || `A batch of ${plural(list.length, 'call')}${atomic ? ' that run together or not at all' : ''}, simulated in order. The verdict is the worst of the calls.` };
   } else if (wrapped) {
     // the popup history shows the method: name the wrapper and how many inner calls it runs
-    r = { ...r, method: `${wraps[0].name} · ${plural(wraps[0].count, 'inner call')}${problems.length ? ' · not fully decoded' : ''}`, calls: calls.filter((c) => c.inner).map(row) };
+    r = { ...r, method: `${wraps[0].name} · ${plural(wraps[0].count, 'inner call')}${problems.length ? ' · not fully decoded' : ''}`, calls: rows(calls.filter((c) => c.inner)) };
+  } else if (routed.length) {
+    // the popup history names the router and its steps; the overlay lists the steps
+    r = { ...r, method: `${routed[0].label}${routed[0].router.problems.length ? ' · not fully decoded' : ''}`, calls: stepRows(routed[0], '') };
   }
   // remembered only once you continue, and never a flagged look-alike or a sanctioned address; an inner call counts
   // only when it runs as you or your Safe (a Multicall3 inner call runs as Multicall3: not a counterparty you used)

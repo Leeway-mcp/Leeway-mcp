@@ -38,14 +38,15 @@ const lc = (s) => String(s ?? '').toLowerCase();
 const short = (a) => (a && a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a || '?');
 const ZERO = '0x' + '0'.repeat(40);
 // a plain character class (no repeated group, so no recursion on megabytes of calldata) plus an even-length check
-const isHex = (s) => /^0x[0-9a-f]*$/i.test(s) && s.length % 2 === 0;
+export const isHex = (s) => /^0x[0-9a-f]*$/i.test(s) && s.length % 2 === 0;
 const big = (v) => { try { return BigInt(v ?? 0); } catch { return 0n; } };
 
-class Malformed extends Error {}
+/** Thrown by the reader below. lib/router.js reuses both (same bounds, same conventions). */
+export class Malformed extends Error {}
 const bad = (why) => { throw new Malformed(why); };
 
 /** A bounds-checked reader over ABI-encoded arguments (hex without 0x, after the selector). Throws Malformed. */
-function reader(hex) {
+export function reader(hex) {
   const size = hex.length / 2;
   const word = (pos) => { if (!Number.isInteger(pos) || pos < 0 || pos + 32 > size) bad('truncated arguments'); return hex.slice(pos * 2, pos * 2 + 64); };
   const small = (pos) => { const w = word(pos); if (!/^0{48}/.test(w)) bad('an offset or length out of range'); return Number(BigInt('0x' + w)); };
