@@ -12,21 +12,28 @@
 //     (telegram.js sanitizeRequestText: bidi, zero-width and control characters removed, URLs and host names broken with
 //     a zero-width space so no chat client links them) and cut to bounded lengths, then escaped per channel.
 //   - Each event is sent once per grant or session (a retry or a second process does not repeat it).
-//   - Rate limits, kept in a file next to the proposals (every process on the server shares them): proposal events
-//     (proposed, withdrawn, denied) at most NOTICE_LIMITS.perActorHour an hour per approver and NOTICE_LIMITS.proposalHour
-//     an hour in all; decision events (created, revoked, ended) at most NOTICE_LIMITS.decisionHour an hour, counted apart
-//     so a proposal flood cannot crowd them out. A notice over a limit is dropped and counted; the next one sent says how
-//     many were dropped (approvers list everything with `leeway-mcp grant proposals`).
+//   - Rate limits, kept in a file next to the proposals (every process on the server shares them): "proposed" notices at
+//     most NOTICE_LIMITS.perActorHour an hour per proposer and NOTICE_LIMITS.proposalHour an hour in all. A withdrawal or
+//     a deny is announced only for a proposal whose "proposed" notice went out (one closing notice per announced
+//     proposal, so they are bounded by the proposals and never charged to the approver who acted: withdrawing another
+//     approver's junk cannot use up your own notices). Decision events (created, revoked, ended) at most
+//     NOTICE_LIMITS.decisionHour an hour, counted apart so a proposal flood cannot crowd them out. A notice over a limit
+//     is dropped (not queued, and not marked sent) and counted; the next one sent says how many were dropped (approvers
+//     list everything with `leeway-mcp grant proposals`).
+//   - The "this message only notifies" sentence comes right after the title, and the message is budgeted to fit
+//     Discord's 2000 characters after Discord's escaping (the merchant list is trimmed first), so no channel cuts it.
 // No sender throws: a failed or slow channel never changes a vote, a proposal or a revocation.
 import fs from 'node:fs';
 import path from 'node:path';
 import { notifyOwner, enabledChannels } from './notify.js';
+import { fromHtml, formats } from './content.js';
 import { sanitizeRequestText } from './telegram.js';
 import { teamGrantProposalsFile } from './policy.js';
 
 export const TEAM_NOTICE_EVENTS = ['proposed', 'approved', 'withdrawn', 'denied', 'revoked'];
 const CLASS = { proposed: 'proposal', withdrawn: 'proposal', denied: 'proposal', approved: 'decision', revoked: 'decision' };
 export const NOTICE_LIMITS = { perActorHour: 3, proposalHour: 10, decisionHour: 30 };
+export const DISCORD_BUDGET = 1990; // Discord refuses more than 2000 characters; counted after its escaping
 const HOUR_MS = 3600_000, KEEP_KEYS_MS = 8 * 24 * HOUR_MS;
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
@@ -44,13 +51,13 @@ const hm = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? new
 const ids = (xs) => (Array.isArray(xs) && xs.length ? xs.slice(0, 12).map((x) => clean(x, 32)).join(', ') + (xs.length > 12 ? `, +${xs.length - 12} more` : '') : 'none');
 
 /** The terms as one line: grant (amount, counterparty, per-tx cap) or session (merchants, budget, caps), agent, window. */
-export function termsLine(subject, r = {}) {
+export function termsLine(subject, r = {}, { merchants: k = 10 } = {}) {
   const hours = (Date.parse(r.expiresAt) - Date.parse(r.createdAt)) / HOUR_MS;
   const span = `${Number.isFinite(hours) ? `${Number(hours.toFixed(2))}h` : '?h'}, ${hm(r.createdAt)} to ${hm(r.expiresAt)} UTC`;
   const agent = r.agentId ? ` · agent <code>${clean(r.agentId, 64)}</code>` : ' · any agent';
   if (subject === 'session') {
     const ms = Array.isArray(r.merchants) ? r.merchants : [];
-    const list = ms.slice(0, 10).map((m) => `<code>${clean(m, 100)}</code>`).join(', ') + (ms.length > 10 ? `, +${ms.length - 10} more` : '');
+    const list = ms.slice(0, k).map((m) => `<code>${clean(m, 100)}</code>`).join(', ') + (ms.length > k ? `${k ? ', ' : ''}+${ms.length - k} more${k ? '' : ' merchants (<code>leeway-mcp grant proposals</code> lists them)'}` : '');
     return `Session: x402 payments to ${list || '?'}, budget <b>${usd(r.maxUsdTotal)}</b>, at most ${usd(r.maxUsdPerPayment)} per payment${r.maxPayments != null ? `, at most ${plain(r.maxPayments, 12)} payments` : ''}${agent} · ${span}`;
   }
   return `Grant: up to <b>${usd(r.maxUsdTotal)}</b> to <code>${clean(r.counterparty, 100)}</code>${r.maxUsdPerTx != null ? ` (at most ${usd(r.maxUsdPerTx)} per transaction)` : ''}${agent} · ${span}`;
@@ -73,13 +80,24 @@ const TITLES = {
  * proposalExpiresAt, reason, actor, spentUsd, maxUsdTotal, createdWith}. `suppressed`: notices dropped by the rate limit since the last one.
  */
 export function teamNotice(n, { suppressed = 0 } = {}) {
+  // the merchant list is trimmed until the Discord rendering (the strictest: 2000 characters, every markdown character
+  // escaped) fits; every other line is bounded, so the title, the warning, the terms and the command always survive
+  let html = '';
+  for (const k of [10, 6, 3, 1, 0]) {
+    html = noticeHtml(n, suppressed, k);
+    if (fromHtml(html, formats.discord).join('\n').length <= DISCORD_BUDGET) break;
+  }
+  return { html, webhook: webhookOf(n, suppressed, html) };
+}
+function noticeHtml(n, suppressed, merchants) {
   const subject = n.subject === 'session' ? 'session' : 'grant';
   const id = plain(n.id, 20);
   const q = n.quorum ?? null;
   const lines = [
     `<b>Leeway · ${TITLES[n.event](subject)}</b>  <code>${id}</code>`,
+    NOT_A_BUTTON,
     n.proposedBy ? `Proposed by <b>${clean(n.proposedBy, 32)}</b>${n.rosterVersion != null ? ` (roster v${plain(n.rosterVersion, 8)})` : ''}` : null,
-    termsLine(subject, n.record ?? {}),
+    termsLine(subject, n.record ?? {}, { merchants }),
     q ? `Votes so far: ${plain(q.approved_by?.length ?? 0, 4)} of ${plain(q.required ?? '?', 4)} needed · approved by ${ids(q.approved_by)} · denied by ${ids(q.denied_by)}${/ · still needed: /.test(q.progress ?? '') ? ` · ${clean(String(q.progress).split(' · ').slice(1).join(' · '), 300)}` : ''}` : null,
   ];
   if (n.event === 'proposed') {
@@ -96,10 +114,13 @@ export function teamNotice(n, { suppressed = 0 } = {}) {
     lines.push(`${subject === 'session' ? 'Ended' : 'Revoked'} by <b>${clean(n.actor, 32)}</b> alone${n.spentUsd != null ? `: ${usd(n.spentUsd)} of ${usd(n.maxUsdTotal ?? n.record?.maxUsdTotal)} was used` : ''}. It covers nothing from now on.`);
   }
   if (suppressed > 0) lines.push(`(${plain(suppressed, 6)} earlier team grant notice(s) were not sent: rate limit. List them with <code>leeway-mcp grant proposals</code>.)`);
-  lines.push(NOT_A_BUTTON);
-  const html = lines.filter((l) => l != null).join('\n');
+  return lines.filter((l) => l != null).join('\n');
+}
+function webhookOf(n, suppressed, html) {
+  const subject = n.subject === 'session' ? 'session' : 'grant';
+  const q = n.quorum ?? null;
   const r = n.record ?? {};
-  const webhook = {
+  return {
     type: 'team_grant_event', event: n.event, subject, id: String(n.id),
     proposed_by: n.proposedBy ?? null, actor: n.actor ?? null, reason: n.reason ?? null,
     terms: subject === 'session'
@@ -112,7 +133,6 @@ export function teamNotice(n, { suppressed = 0 } = {}) {
     note: NOT_A_BUTTON,
     text: html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'),
   };
-  return { html, webhook };
 }
 
 /* ---------------- once per event, rate limits ---------------- */
@@ -131,7 +151,9 @@ function withLock(file, fn) {
 }
 /**
  * Whether this event may be sent now: {send: true, suppressed} (the count of notices dropped since the last one sent,
- * reset here), or {send: false, why: 'duplicate' | 'rate limit'}. Records the decision in the state file.
+ * reset here), or {send: false, why: 'duplicate' | 'rate limit' | 'not announced'}. `actor`: the proposer, for a
+ * "proposed" notice (the only one charged to an approver). Only a notice that is sent is marked sent: one dropped by a
+ * limit can still go out when the same event comes again with room.
  */
 export function admitNotice({ event, id, actor }, now = Date.now()) {
   const file = teamNoticeStateFile();
@@ -149,12 +171,17 @@ export function admitNotice({ event, id, actor }, now = Date.now()) {
       fs.renameSync(tmp, file);
     };
     if (keys[key]) return { send: false, why: 'duplicate' };
+    // a withdrawal or a deny closes a proposal the team heard about: one per announced proposal, charged to nobody
+    if (event === 'withdrawn' || event === 'denied') {
+      if (!keys[`${String(id).toUpperCase()}:proposed`]) return { send: false, why: 'not announced' };
+      if (keys[`${String(id).toUpperCase()}:withdrawn`] || keys[`${String(id).toUpperCase()}:denied`]) return { send: false, why: 'duplicate' };
+    }
     const over = cls === 'decision'
       ? sent.filter((x) => x.cls === 'decision').length >= NOTICE_LIMITS.decisionHour
-      : sent.filter((x) => x.cls === 'proposal').length >= NOTICE_LIMITS.proposalHour || sent.filter((x) => x.cls === 'proposal' && x.actor === String(actor ?? '')).length >= NOTICE_LIMITS.perActorHour;
-    keys[key] = now; // decided once: a notice over the limit is not sent later either
+      : event === 'proposed' && (sent.filter((x) => x.event === 'proposed').length >= NOTICE_LIMITS.proposalHour || sent.filter((x) => x.event === 'proposed' && x.actor === String(actor ?? '')).length >= NOTICE_LIMITS.perActorHour);
     if (over) { suppressed++; save(); return { send: false, why: 'rate limit' }; }
-    sent.push({ at: now, cls, actor: String(actor ?? '') });
+    keys[key] = now;
+    sent.push({ at: now, cls, event, actor: event === 'proposed' ? String(actor ?? '') : '' });
     const was = suppressed;
     suppressed = 0;
     save();
@@ -171,8 +198,8 @@ export async function notifyTeamGrantEvent(n, { now = Date.now(), enabled = null
     if (!TEAM_NOTICE_EVENTS.includes(n?.event) || !n.id) return [];
     const on = enabled ?? (String(process.env.LEEWAY_TEAM_GRANTS ?? '').trim().toLowerCase() === 'preview');
     if (!on || !enabledChannels().length) return [];
-    // the proposer counts for a proposal notice; the approver who acted for a withdrawal or a deny
-    const gate = admitNotice({ event: n.event, id: n.id, actor: n.event === 'proposed' ? n.proposedBy : n.actor }, now);
+    // only a "proposed" notice is charged, to its proposer (never to the approver who withdrew or denied it)
+    const gate = admitNotice({ event: n.event, id: n.id, actor: n.event === 'proposed' ? n.proposedBy : null }, now);
     if (!gate.send) return [];
     return await notifyOwner(teamNotice(n, { suppressed: gate.suppressed }));
   } catch { return []; }

@@ -186,11 +186,41 @@ try {
   check('defang (Telegram HTML): markup escaped, URLs broken, bidi and zero-width joiners removed, no clickable link', !/<b>x<\/b>/.test(nt.html) && nt.html.includes('&lt;b&gt;x&lt;/b&gt;') && !/https:\/\//.test(nt.html) && nt.html.includes('https:\u200b//evil\u200b.example') && !/[\u202e\u200d]/.test(nt.html), nt.html.slice(0, 300));
   check('defang: the webhook text is the same cleaned text (the JSON terms stay exact for machines)', !/https:\/\//.test(nt.webhook.text) && nt.webhook.terms.counterparty === hostile);
   fs.rmSync(N.teamNoticeStateFile(), { force: true }); // a fresh hour: the rate limits are checked below
+  await N.notifyTeamGrantEvent({ event: 'proposed', subject: 'grant', id: 'G0123456789ABCDEF', record: { counterparty: '0x' + '1'.repeat(40), maxUsdTotal: 1 }, proposedBy: 'bob' }); // a denied notice follows an announced proposal
   c = counts();
   await N.notifyTeamGrantEvent({ event: 'denied', subject: 'grant', id: 'G0123456789ABCDEF', record: { counterparty: hostile, maxUsdTotal: 1, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3600e3).toISOString() }, proposedBy: 'bob', reason: hostile, actor: 'alice' });
   got = since(c);
   const dslack = got.slack[0]?.text ?? '', ddisc = got.discord[0]?.content ?? '', dmail = got.email[0] ? mailText(got.email[0]).text : '';
   check('defang (Slack, Discord, email): no live URL, no mass mention, no markup from the request', once(got) && [dslack, ddisc, dmail].every((t) => !/https:\/\//.test(t)) && !dslack.includes('<b>') && !/(^|[^\\])@everyone/.test(ddisc) && ddisc.includes('\\@everyone') && !/\[click\]\(/.test(ddisc) && !/[\u202e\u200d]/.test(dslack + ddisc + dmail), ddisc.slice(0, 200));
+
+  /* ---------- 4b. Discord: the 2000-character limit is budgeted after escaping (Z-N3) ---------- */
+  fs.rmSync(N.teamNoticeStateFile(), { force: true });
+  c = counts();
+  const label = 'a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-0-1-2-3-4-5';
+  const longMerchants = Array.from({ length: 12 }, (_, i) => `${label}.${label.slice(0, 30)}${i}.com`);
+  const pl = G.proposeTeamGrant('session', { merchants: longMerchants, budgetUsd: 99, perPaymentUsd: 1, hours: 2, agent: 'ops' }, { proposer: 'bob', by: 'cli:bob' });
+  await settle();
+  got = since(c);
+  const dl = got.discord[0]?.content ?? '';
+  check('Z-N3: Discord, 12 long hyphenated merchants: within 2000 characters after escaping, with the budget, the vote command and "only notifies" kept', got.discord.length === 1 && dl.length <= 2000 && /budget/.test(dl) && dl.replace(/\\(.)/g, '$1').includes(`session approve ${pl.id}`) && /only notifies/.test(dl) && /\+\d+ more/.test(dl), `${dl.length} · ${JSON.stringify(dl.slice(-160))}`);
+  const line2 = (t) => String(t).split('\n')[1] ?? '';
+  check('Z-N3: the "only notifies, no button approves" sentence comes right after the title on every channel', [dl, tgText(got), got.slack[0]?.text, mailText(got.email[0]).text].every((t) => line2(t).includes('only notifies')), line2(dl));
+  G.voteTeamGrant(pl.id, 'deny', { ...local('bob'), withdraw: true });
+
+  /* ---------- 4c. a rogue approver cannot use up an honest approver's notices (Z-N2) ---------- */
+  fs.rmSync(N.teamNoticeStateFile(), { force: true });
+  await settle();
+  const junk = [0, 1, 2].map((i) => G.proposeTeamGrant('grant', { counterparty: '0x' + String(i).repeat(40), maxUsdTotal: 1, hours: 1, agent: 'ops' }, { proposer: 'carol', by: 'cli:carol' }));
+  await settle();
+  for (const j of junk) G.voteTeamGrant(j.id, 'deny', { ...local('alice'), withdraw: true });
+  await settle();
+  c = counts();
+  const honest = G.proposeTeamGrant('grant', { counterparty: '0x' + 'a'.repeat(40), maxUsdTotal: 90, hours: 4, agent: 'ops' }, { proposer: 'alice', by: 'cli:alice' });
+  await settle();
+  got = since(c);
+  check('Z-N2: carol proposes three, alice withdraws all three: her own proposal is still announced on every channel', once(got) && tgText(got).includes(honest.id) && /team grant proposed/.test(tgText(got)), JSON.stringify(Object.fromEntries(Object.entries(got).map(([k, v]) => [k, v.length]))));
+  G.voteTeamGrant(honest.id, 'deny', { ...local('bob'), withdraw: true });
+  await settle();
 
   /* ---------- 5. flood: rate limits ---------- */
   fs.rmSync(N.teamNoticeStateFile(), { force: true });
@@ -202,7 +232,7 @@ try {
   for (let i = 0; i < 5; i++) r.push((await N.notifyTeamGrantEvent(fake('proposed', gid(i), 'alice'), { now: NOW + i })).length > 0);
   check(`flood: one approver's proposal notices are capped at ${N.NOTICE_LIMITS.perActorHour} an hour (5 proposals, 3 sent)`, r.join() === 'true,true,true,false,false' && sent.telegram.length - c.telegram === 3, r.join());
   for (let i = 5; i < 30; i++) await N.notifyTeamGrantEvent(fake(i % 2 ? 'withdrawn' : 'proposed', gid(i), ['bob', 'carol', 'dave', 'erin', 'frank', 'gina', 'hal', 'ivy', 'jo'][i % 9]), { now: NOW + i });
-  check(`flood: proposal notices from everyone are capped at ${N.NOTICE_LIMITS.proposalHour} an hour`, sent.telegram.length - c.telegram === N.NOTICE_LIMITS.proposalHour, String(sent.telegram.length - c.telegram));
+  check(`flood: proposal notices from everyone are capped at ${N.NOTICE_LIMITS.proposalHour} an hour; a withdrawal of a proposal that was never announced sends nothing`, sent.telegram.length - c.telegram === N.NOTICE_LIMITS.proposalHour && sent.telegram.slice(c.telegram).every((m) => /team grant proposed/.test(m.body.text)), String(sent.telegram.length - c.telegram));
   const before = sent.telegram.length;
   const dec = await N.notifyTeamGrantEvent(fake('approved', gid(99), 'bob'), { now: NOW + 40 });
   const dt = sent.telegram.at(-1)?.body?.text ?? '';
@@ -211,13 +241,15 @@ try {
   const later = await N.notifyTeamGrantEvent(fake('proposed', gid(100), 'alice'), { now: NOW + 3600e3 + 1000 });
   check('flood: an hour later proposal notices are sent again', later.length === 5);
   const dropped = await N.notifyTeamGrantEvent(fake('proposed', gid(3), 'alice'), { now: NOW + 3600e3 + 2000 });
-  check('flood: a notice dropped by the limit is not sent later either (decided once per event)', dropped.length === 0);
-  // end to end: an approver who proposes and withdraws in a loop reaches the per-approver cap; the core limits still hold
+  check('Z-N2: a notice dropped by the rate limit is not marked sent: the same event goes out once there is room', dropped.length === 5);
+  check('… and then once only (a duplicate sends nothing)', (await N.notifyTeamGrantEvent(fake('proposed', gid(3), 'alice'), { now: NOW + 3600e3 + 3000 })).length === 0);
+  // end to end: an approver who proposes in a loop reaches the per-approver cap on proposals; each announced proposal's
+  // withdrawal is announced too (it follows its proposal, never beyond it)
   fs.rmSync(N.teamNoticeStateFile(), { force: true });
   c = counts();
   for (let i = 0; i < 3; i++) { const p = G.proposeTeamGrant('grant', { counterparty: '0x' + String(5 + i).repeat(40), maxUsdTotal: 10, hours: 1, agent: 'ops' }, { proposer: 'bob', by: 'cli:bob' }); G.voteTeamGrant(p.id, 'deny', { ...local('bob'), withdraw: true }); }
   await settle();
-  check('flood end to end: bob proposes and withdraws three times: 3 notices go out, the other 3 are dropped', sent.telegram.length - c.telegram === 3 && JSON.parse(fs.readFileSync(N.teamNoticeStateFile(), 'utf8')).suppressed === 3, String(sent.telegram.length - c.telegram));
+  check('flood end to end: bob proposes and withdraws three times: 3 proposals and 3 withdrawals announced, nothing dropped', sent.telegram.length - c.telegram === 6 && JSON.parse(fs.readFileSync(N.teamNoticeStateFile(), 'utf8')).suppressed === 0, String(sent.telegram.length - c.telegram));
 
   /* ---------- 6. off: preview off, or no channel ---------- */
   process.env.LEEWAY_TEAM_GRANTS = '';
