@@ -200,7 +200,8 @@ leeway-mcp grant revoke G3F2A9C41D07B6E58 --as carol      # any ONE approver rev
   `approval_vote`, bound to the hash you signed, plus `grant_created` / `session_started` when your vote met the quorum;
   `grant_revoked` / `session_ended`), your signature's hash or the hash of the body you sent, your request's nonce and
   the status. A revocation prints "revoked" and the others print "<what> recorded (receipt verified: ledger entry #N)"
-  only when the receipt verifies; otherwise the CLI prints `WARNING: … UNCONFIRMED` with why, and exits **2**: do not
+  only when the receipt verifies and the answer names the receipt's id and shows terms that hash to it (the CLI prints
+  that id, never one from the unsigned part of the answer); otherwise the CLI prints `WARNING: … UNCONFIRMED` with why, and exits **2**: do not
   count on the vote, proposal, withdrawal or revocation (treat a grant as still active) until the server confirms it
   (`grant proposals`, `team log` on the server). A team server running 1.0.2 signs revocations only: against it the
   other subcommands work but exit 2. A saved team server that is plain http (loopback included) is refused: give
@@ -226,18 +227,19 @@ leeway-mcp grant revoke G3F2A9C41D07B6E58 --as carol      # any ONE approver rev
   machine (`leeway-mcp grant approve <id> --as <you> --server <team server URL>`). A notice is never a vote: no
   Telegram button, no link, and the message says that each vote is signed with the approver's own key on their own
   machine. Text that came with the request is cleaned and defanged like the Telegram cards. A proposal flood cannot
-  spam the channels: proposal notices (proposed, withdrawn, denied) at most 3 an hour per approver and 10 an hour in
-  all, notices of created and revoked grants at most 30 an hour, counted apart; a dropped notice is counted in the next
-  one sent. Nothing is sent or written without the preview, or without a channel. Example (Telegram):
+  spam the channels: "proposed" notices at most 3 an hour per proposer and 10 an hour in all; a withdrawal or a deny
+  is announced only for an announced proposal (charged to nobody); notices of created and revoked grants at most 30 an
+  hour, counted apart; a dropped notice is not marked sent and is counted in the next one sent. The "only notifies"
+  sentence comes right after the title, and every notice fits Discord's 2000 characters after escaping. Nothing is sent or written without the preview, or without a channel. Example (Telegram):
 
   ```
   Leeway · team grant proposed  G3F2A9C41D07B6E58
+  This message only notifies: no button or link approves a team grant. Each vote is signed with the approver's own key on their own machine.
   Proposed by alice (roster v3)
   Grant: up to $40.00 to 0xabc… · agent ops · 4h, 2026-12-07 10:00 to 2026-12-07 14:00 UTC
   Votes so far: 0 of 2 needed · approved by none · denied by none · still needed: 2 for default
   Proposal expires: 2026-12-08 10:00 UTC
   To vote, each approver runs on their own machine: leeway-mcp grant approve G3F2A9C41D07B6E58 --as <you> --server <team server URL> (or grant deny; any one approver may grant withdraw it). Omit --server if you saved it with team join.
-  This message only notifies: no button or link approves a team grant. Each vote is signed with the approver's own key on their own machine.
   ```
 - **Preview limits.** No Telegram button (key-signed votes only, by design); at most 5 proposals an hour and 3
   pending per approver, 10 pending in all.
