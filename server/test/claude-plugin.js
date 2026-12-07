@@ -108,13 +108,13 @@ const body = (text) => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
 // silently there, so a typo would quietly drop a setting: only known keys are allowed here.
 const SKILL_KEYS = ['name', 'description', 'when_to_use', 'argument-hint', 'arguments', 'disable-model-invocation', 'user-invocable', 'allowed-tools', 'disallowed-tools', 'model', 'effort', 'context', 'agent', 'background', 'hooks', 'paths', 'shell', 'metadata', 'license', 'compatibility'];
 // snake_case words in backticks that are not tool names: decision values, argument and field names the skills quote
-const NOT_TOOLS = new Set(['needs_approval', 'pending_approval', 'value_usd', 'policy_file', 'approval_id', 'environment_decision', 'rule_trace']);
+const NOT_TOOLS = new Set(['needs_approval', 'pending_approval', 'value_usd', 'policy_file', 'approval_id', 'environment_decision', 'rule_trace', 'per_tx_usd', 'daily_usd', 'contract_call', 'slippage_bps', 'utc_hours', 'x402_index']);
 // tools outside readonly that a non-signing skill may name, only as "if the tool is available": status reads of the
 // payments and full profiles (approval status, wallet address). Never a signing or writing tool.
 const STATUS_ONLY = new Set(['approval_status', 'list_approvals', 'wallet_info']);
 // user-typed commands (disable-model-invocation) and model-invoked skills
 const COMMANDS = ['leeway-status', 'leeway-policy'];
-const MODEL_SKILLS = ['check-before-you-pay', 'explain-refusal'];
+const MODEL_SKILLS = ['check-before-you-pay', 'explain-refusal', 'policy-from-goal'];
 const skillsDir = path.join(plug, 'skills');
 const skills = fs.readdirSync(skillsDir).filter((d) => fs.existsSync(path.join(skillsDir, d, 'SKILL.md')));
 check(`skills are exactly: ${[...MODEL_SKILLS, ...COMMANDS].join(', ')}`, JSON.stringify([...skills].sort()) === JSON.stringify([...MODEL_SKILLS, ...COMMANDS].sort()), skills.join(', '));
@@ -175,6 +175,39 @@ check('explain-refusal: hard cap, denylist and screening cannot be approved past
 check('explain-refusal: never approves, never suggests a way past a decision, never edits settings', /Never approve, and never act as the owner/.test(why) && /Never suggest a way past a decision/.test(why) && /Never edit Leeway's settings/.test(why));
 check('explain-refusal: SIMULATION_UNAVAILABLE is never safe', /SIMULATION_UNAVAILABLE \| [^|]*never safe/.test(why));
 check('explain-refusal: the CLI commands it names exist (approve, deny, grant, session start)', ['approve', 'deny', 'grant', 'session'].every((c) => new RegExp(`'${c}'`).test(read(root, 'server', 'src', 'index.js'))));
+// policy-from-goal: the conditions it lists are the engine's, and its worked example passes the engine's own checks
+const pfg = skillText['policy-from-goal'];
+{
+  const { parsePolicy, applyRules, ACTIONS, DAYS } = await import('../src/policyfile.js');
+  const { fixtureInput } = await import('../src/policycli.js');
+  const { CHAIN_NAMES } = await import('../src/data.js');
+  const pfSrc = read(root, 'server', 'src', 'policyfile.js');
+  const WHEN = JSON.parse((pfSrc.match(/const WHEN_KEYS = (\[[^\]]*\])/)?.[1] ?? '[]').replace(/'/g, '"'));
+  const row = (k) => pfg.split('\n').find((l) => l.startsWith(`| \`${k}\` |`)) ?? '';
+  check('policy-from-goal documents every condition the engine reads, and no other', WHEN.length >= 10 && WHEN.every((k) => row(k)) && [...pfg.matchAll(/^\| `([a-z0-9_]+)` \|/gm)].every((m) => WHEN.includes(m[1])), WHEN.filter((k) => !row(k)).join(', '));
+  check('policy-from-goal lists exactly the chain names the engine knows', JSON.stringify([...row('chain').matchAll(/`([a-z0-9-]+)`/g)].map((m) => m[1]).slice(1).sort()) === JSON.stringify([...CHAIN_NAMES].sort()), row('chain'));
+  check('policy-from-goal lists exactly the action types', JSON.stringify([...row('action').matchAll(/`([a-z0-9_]+)`/g)].map((m) => m[1]).slice(1).sort()) === JSON.stringify([...ACTIONS].sort()));
+  check('policy-from-goal day names are the engine\'s', DAYS.includes('sun') && DAYS.includes('sat') && /`sun` \.\.\. `sat`/.test(row('days')));
+  const blocks = [...pfg.matchAll(/```json\r?\n([\s\S]*?)```/g)].map((m) => m[1]);
+  check('policy-from-goal has an example policy and its cases', blocks.length === 2);
+  const parsed = parsePolicy(blocks[0] ?? '', 'example');
+  check('the example policy is valid for the engine, with no warnings', parsed.errors.length === 0 && parsed.warnings.length === 0 && parsed.doc?.rules.length === 2, [...parsed.errors, ...parsed.warnings].join('; '));
+  let cases = [];
+  try { cases = JSON.parse(blocks[1] ?? '{}').cases ?? []; } catch { cases = []; }
+  const results = cases.map((c) => {
+    try {
+      const r = applyRules(parsed.doc, fixtureInput(c.input, c.name), { base: 'allow', history: (c.history ?? []).map((h) => fixtureInput(h, c.name)) });
+      return r.decision === c.expect.decision && JSON.stringify(r.matched.map((m) => m.rule).sort()) === JSON.stringify([...c.expect.rules].sort()) ? null : `${c.name}: got ${r.decision} (${r.matched.map((m) => m.rule)})`;
+    } catch (e) { return `${c.name}: ${e.message}`; }
+  });
+  check('every example case passes against the example policy (as policy test runs them)', cases.length >= 3 && results.every((x) => x === null), results.filter(Boolean).join('; '));
+  check('the example cases cover allow and deny, and each gives chain and at', ['allow', 'deny'].every((d) => cases.some((c) => c.expect.decision === d)) && cases.every((c) => c.input.chain && c.input.at));
+  check('policy-from-goal: the CLI commands it gives exist (policy check, test, replay)', ['check', 'test <dir>', 'replay'].every((c) => read(root, 'server', 'src', 'policycli.js').includes(`leeway-mcp policy ${c}`)) && /policy check --policy/.test(pfg) && /policy test \.\/leeway-policy\/tests --policy/.test(pfg));
+  check('policy-from-goal: draft only, never applies the file or edits a config', /never apply it yourself/.test(pfg) && /You never apply it/.test(pfg) && /do not set `LEEWAY_POLICY_FILE`/.test(pfg));
+  check('policy-from-goal: says "only these hosts" cannot be written in the file (no negation) and names LEEWAY_ALLOWLIST', /No negation/.test(pfg) && /LEEWAY_ALLOWLIST/.test(pfg) && /cannot be written in the file/.test(pfg));
+  // LEEWAY_ALLOWLIST is an exact list: confirm in the engine that it has no wildcard matching
+  check('LEEWAY_ALLOWLIST is exact (policy.js compares with includes), as the skill says', /policy\.allowlist\.includes\(who\)/.test(read(root, 'server', 'src', 'policy.js')));
+}
 check('leeway-status marks wallet_info as outside the readonly profile', /Only if the tool is available/.test(skillText['leeway-status']) && !READONLY.has('wallet_info'));
 
 /* ---------------- plugin README ---------------- */
