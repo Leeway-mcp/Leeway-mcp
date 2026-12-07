@@ -29,7 +29,11 @@ from typing import Any, AsyncIterator, Mapping, Protocol, Sequence, TextIO, runt
 from .outcomes import _get
 
 if sys.version_info < (3, 11):  # pragma: no cover
-    from exceptiongroup import BaseExceptionGroup  # installed with anyio (an mcp dependency) on 3.10
+    try:
+        from exceptiongroup import BaseExceptionGroup  # installed with anyio (an mcp dependency) on 3.10
+    except ImportError:  # the core (keys, outcomes, the guard) still imports without it
+        class BaseExceptionGroup(BaseException):  # type: ignore[no-redef]
+            exceptions: tuple[BaseException, ...] = ()
 
 __all__ = [
     "LEEWAY_MCP_VERSION", "DEFAULT_COMMAND", "LeewayClient", "McpLeewayClient", "LeewayConnectionError",
