@@ -912,7 +912,10 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     // denial_burst (or a radar pause), and they have their own per-hour cap. The scheme reasons are recorded only when
     // they are the sole reason; next to an exact / upto option with its own problem, that problem comes first.
     const schemeReasons = protocol !== 'mpp' ? schemeRefusalReasons(req) : [];
-    if (schemeReasons.length) recordEvent('x402_unsupported', { tool: 'x402', urlKey: urlKeyOf(url), ...(ctx.agent?.id && { agentId: ctx.agent.id }), usd: 0, counterparty: normCounterparty(new URL(url).host), reasons: x402UnsupportedReasons(req, version, schemeReasons) });
+    // like a policy deny it names the pay-to (1.1.0: x402 spend and deny entries record payTo): the first refused option's,
+    // when it is a well-formed address. An event is never a spend, so it never makes an address known (look-alikes)
+    const refusedPayTo = (Array.isArray(req?.accepts) ? req.accepts : []).map((o) => (typeof o?.payTo === 'string' ? o.payTo.toLowerCase() : '')).find((a) => /^0x[0-9a-f]{40}$/.test(a));
+    if (schemeReasons.length) recordEvent('x402_unsupported', { tool: 'x402', urlKey: urlKeyOf(url), ...(refusedPayTo && { payTo: refusedPayTo }), ...(ctx.agent?.id && { agentId: ctx.agent.id }), usd: 0, counterparty: normCounterparty(new URL(url).host), reasons: x402UnsupportedReasons(req, version, schemeReasons) });
     return { status: 'blocked', reason: reasons.join('; ') || (protocol === 'mpp' ? `the 402 offers no MPP challenge (${NO_MPP_HEADER})` : '402 response had no payment requirements') };
   }
   const upto = option.scheme === 'upto';
