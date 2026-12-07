@@ -105,9 +105,21 @@ const sends = (c) => c.calls.filter((x) => x.name === 'send_transaction');
   const o4 = await g.run('send_transaction', args, { key: 'call-1' });
   check('guard: a finished call is not sent again under the same key', o4.status === 'done' && sends(L).length === 2);
   const o5 = await g.run('send_transaction', { ...args, value: '5' }, { key: 'call-1' });
-  check('guard: other arguments under a key that already ran report what ran, never a second spend', o5.status === 'done' && sends(L).length === 2);
+  check('guard: a tool call id reused with other arguments is refused, never a second spend and never the first call\'s outcome', o5.status === 'refused' && /reused with other arguments; nothing was sent/.test(o5.reason) && !('data' in o5) && !JSON.stringify(o5).includes('0xabc') && sends(L).length === 2);
   const o6 = await g.run('policy_check', { value_usd: 1 }, { key: 'call-1' });
-  check('guard: another tool under a key that already ran is refused', o6.status === 'refused');
+  check('guard: another tool under a key that already ran is refused, without the first call\'s outcome', o6.status === 'refused' && !JSON.stringify(o6).includes('0xabc') && !JSON.stringify(outcomeForModel(o6)).includes('0xabc'));
+  // Y-A2: two agents sharing a guard whose frameworks produce the same call id ("call_0")
+  L.parkNext(false);
+  const ya = await g.run('send_transaction', { to: args.to, value: '0.001' }, { key: 'call_0' });
+  const yb = await g.run('send_transaction', { to: '0x2222222222222222222222222222222222222222', value: '0.002' }, { key: 'call_0' });
+  check('guard: another agent\'s call under the same call id gets a refusal, not the first agent\'s result (nothing sent for it)', ya.status === 'done' && yb.status === 'refused' && !JSON.stringify(yb).includes(ya.data.tx_hash) && !sends(L).some((s) => s.args.to === '0x2222222222222222222222222222222222222222'));
+  L.parkNext(true);
+  const yp = await g.run('send_transaction', { to: args.to, value: '0.03' }, { key: 'call_p' });
+  const yq = await g.run('send_transaction', { to: args.to, value: '0.04' }, { key: 'call_p' });
+  check('guard: a reused call id with other arguments does not replace a parked call: refused, no new request, the parked call stays resumable', yp.status === 'parked' && yq.status === 'refused' && g.recall('call_p')?.parked?.approvalId === yp.approvalId && g.recall('call_p').canon === canonicalJson({ to: args.to, value: '0.03' }) && !sends(L).some((s) => s.args.value === '0.04'));
+  L.approvals.get(yp.approvalId).status = 'approved';
+  const yr = await g.run('send_transaction', { to: args.to, value: '0.03' }, { key: 'call_p' });
+  check('guard: ... and is sent once with its approval id after the owner approved', yr.status === 'done' && sends(L).filter((s) => s.args.approval_id === yp.approvalId).length === 1);
   check('guard: recall() keeps the first parked outcome', g.recall('call-1')?.parked?.approvalId === o1.approvalId && g.recall('call-1').parkedOnce);
 
   const p = await g.run('send_transaction', args, { key: 'call-2' });

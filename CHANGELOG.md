@@ -12,6 +12,9 @@ Two more framework adapters in `leeway-mcp/adapters`: Mastra and Google's Agent 
 - Examples with no keys: [`examples/adapters/mastra`](examples/adapters/mastra/) and [`examples/adapters/adk`](examples/adapters/adk/) (the refused spend and the parked spend through the Leeway Firewall on Base Sepolia, `--wait` to approve as the owner).
 - Tests: `test/adapters-mastra-adk.js` in `npm test` (offline fakes of both frameworks' documented tool-call shapes: allowed, refused, parked then sent once after the owner's approval, decline, timeout then the same call asked again under the same key, a new call with a new key, a Mastra workflow step); `test/adapters-frameworks.js` (optional) runs both inside the real libraries with scripted models and skips each framework that is not installed.
 
+#### Fixed
+- **Adapters (all frameworks, `createLeewayGuard`): a tool call id reused with another tool or other arguments is refused** ("tool call id reused with other arguments; nothing was sent"). Before, a call under an id the guard already held could get the earlier call's recorded outcome instead of its own decision. Nothing is sent for the reused call and the earlier call's record (a parked call stays resumable) is left as it was. Test: `test/adapters.js` (guard section).
+
 #### Docs
 - [docs/ADAPTERS.md](docs/ADAPTERS.md): Mastra and Google ADK sections; [docs/design/adapters.md](docs/design/adapters.md) §9: the research (versions, sources, dates) and why both bindings pause inside the tool instead of using `requireApproval` / `requireConfirmation`.
 
