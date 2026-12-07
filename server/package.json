@@ -32,6 +32,7 @@
   "scripts": {
     "start": "node src/index.js",
     "test": "node scripts/run-tests.mjs",
+    "bench": "node bench/run.mjs",
     "prepack": "node scripts/copy-changelog.mjs",
     "sync-site": "node scripts/sync-site.mjs",
     "update-psl": "node scripts/update-psl.mjs",
