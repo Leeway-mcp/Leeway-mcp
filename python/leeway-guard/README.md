@@ -42,17 +42,17 @@ async with LeewayGuard.connect(store=FileStore("leeway-guard.json")) as guard:
         print("outcome unknown: ask again with the same key")   # guard.run(..., key=tool_call_id) again
 ```
 
-`key` is the framework's tool call id. The same key with the same arguments returns the remembered outcome, or resumes a parked call. A new key is a new tool call, which Leeway decides afresh.
+`key` is the framework's tool call id. The same key with the same arguments returns the remembered outcome, or resumes a parked call. A new key is a new tool call, which Leeway decides afresh. A key the guard already holds, used with another tool or other arguments (two agents whose frameworks produce the same id, or a reused id), is refused: "tool call id reused with other arguments; nothing was sent". The first call's record stays as it was, and a parked call stays resumable.
 
 ## Connecting
 
 | | |
 |---|---|
-| `LeewayGuard.connect(...)` / `connect_leeway(...)` | async context managers. stdio by default: `command` (a list or a command line), else `LEEWAY_MCP_COMMAND` (a JSON list or a plain command line), else `npx -y leeway-mcp@<LEEWAY_MCP_VERSION>` |
-| `url=` / `LEEWAY_MCP_URL` | a running `leeway-mcp http` (Streamable HTTP), with `token=` / `LEEWAY_HTTP_TOKEN`. The URL is a trust decision. `GET /health` must answer `{"name": "leeway-mcp"}` before the token is sent, and redirects are not followed |
+| `LeewayGuard.connect(...)` / `connect_leeway(...)` | async context managers. stdio by default: `command` (a list or a command line), else `LEEWAY_MCP_COMMAND` (a JSON list or a plain command line), else `npx -y leeway-mcp@<LEEWAY_MCP_VERSION>`. In a command line, quotes around a path with spaces are removed (on Windows too); a JSON list is taken as it is. A bare executable name is looked up on `PATH` (absolute entries only, never the current folder); not found is an error |
+| `url=` / `LEEWAY_MCP_URL` | a running `leeway-mcp http` (Streamable HTTP), with `token=` / `LEEWAY_HTTP_TOKEN`. The URL is a trust decision. Plain `http://` is refused unless the host is loopback (127.0.0.0/8, `::1`, `localhost`), because the token would cross the network unencrypted. `GET /health` must answer `{"name": "leeway-mcp"}` before the token is sent, and redirects are not followed |
 | `env=` | extra variables for the spawned server (`None` removes one). The child gets the SDK's safe default environment plus every `LEEWAY_*` variable and `env`. Nothing else, so an LLM API key never reaches Leeway |
 
-After connecting, the server must name itself `leeway-mcp` and offer `approval_status`. Otherwise `LeewayConnectionError` is raised. These checks catch a wrong URL or command. They do not authenticate a server that imitates Leeway on purpose, so point the guard only at a Leeway you run.
+After connecting, the server must name itself `leeway-mcp` and offer `approval_status`. Otherwise `LeewayConnectionError` is raised. These checks catch a wrong URL or command. They identify a Leeway server; they do not authenticate one: anything that answers like Leeway gets the token. Point the guard only at a Leeway you run, over loopback or https with a certificate you trust.
 
 ## API
 
@@ -72,7 +72,7 @@ class LeewayGuard:
     def idempotency_key(self, name, args, key) -> str | None  # the key run() sends for this tool call
 ```
 
-`Outcome` (a frozen dataclass): `status` (`"done" | "parked" | "refused" | "failed"`), `tool`, `data` (Leeway's answer), `reason`, `approval_id`, `expires_at`, `still_pending`, `unknown`, `unreachable`, `idempotency`, the properties `tx_hash`, `done`, `parked`, `refused`, `failed`, and `to_model()`. `to_model()` is the short JSON the model sees. It tells the model that only the owner can approve, and never says "nothing was sent" for an unknown outcome.
+`Outcome` (a frozen dataclass): `status` (`"done" | "parked" | "refused" | "failed"`), `tool`, `data` (Leeway's answer), `reason`, `approval_id`, `expires_at`, `still_pending`, `unknown`, `unreachable`, `idempotency`, `store_write_failed`, the properties `tx_hash`, `done`, `parked`, `refused`, `failed`, and `to_model()`. `to_model()` is the short JSON the model sees. It tells the model that only the owner can approve, and never says "nothing was sent" for an unknown outcome.
 
 | Outcome | Meaning |
 |---|---|
@@ -89,7 +89,11 @@ A signing call that was sent and then lost (`signing_timeout`, a broken connecti
 
 ### The store
 
-`store` keeps parked calls and the "outcome unknown" memory. It is a dict by default. `FileStore(path)` keeps them across a restart: a JSON file written atomically (temp file + `os.replace`), mode 0600 where the platform has modes, one agent process per file. Leeway keeps its own record under each key either way. The store holds the guard's side: which call id parked, and under which approval id. That lets the framework's interruption be restored.
+`store` keeps parked calls and the "outcome unknown" memory. It is a dict by default. `FileStore(path)` keeps them across a restart: a JSON file written atomically (temp file + `os.replace`), one agent process per file. Leeway keeps its own record under each key either way. The store holds the guard's side: which call id parked, and under which approval id. That lets the framework's interruption be restored.
+
+- **A store write never turns into an exception.** The store is written after Leeway answered. An exception there would reach the framework as a tool error, and the model would retry under a new tool call id: a new spend. `os.replace` is retried with a short backoff (`RENAME_BACKOFF`: a reader holding the file on Windows). If the file still cannot be written, the change stays in memory, so this process still knows the call. The error is logged, and the outcome comes back as it really was, with `store_write_failed=True`. `FileStore.flush()` (or the next change) writes it later. A custom store that raises is caught the same way.
+- **A file that cannot be read or parsed is moved aside** to `<name>.corrupt-<time>-<pid>`, never overwritten, and the store starts empty (`moved_aside` names it). If it cannot be moved aside, `FileStore()` raises before any call is routed.
+- **Permissions.** On POSIX: mode 0600 in a 0700 folder. On Windows, `chmod` only sets the read-only flag, and the file inherits its folder's ACL. Keep it in a folder only the agent's user can read: the default per-user `%LOCALAPPDATA%` is, a shared folder is not. The file holds call records and approval ids, no keys.
 
 ## OpenAI Agents SDK
 

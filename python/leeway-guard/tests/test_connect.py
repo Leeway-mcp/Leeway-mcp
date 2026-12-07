@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -18,7 +20,8 @@ from leeway_guard.client import child_env, server_command
 def test_default_command_pins_the_tested_release(monkeypatch: Any) -> None:
     monkeypatch.delenv("LEEWAY_MCP_COMMAND", raising=False)
     assert DEFAULT_COMMAND == ("npx", "-y", f"leeway-mcp@{LEEWAY_MCP_VERSION}") and LEEWAY_MCP_VERSION == "1.0.2"
-    assert server_command()[1:] == ["-y", "leeway-mcp@1.0.2"]
+    if shutil.which("npx"):
+        assert server_command()[1:] == ["-y", "leeway-mcp@1.0.2"]
     monkeypatch.setenv("LEEWAY_MCP_COMMAND", json.dumps([sys.executable, "server.js"]))
     assert server_command()[1:] == ["server.js"]
 
@@ -67,3 +70,54 @@ def test_not_leeway_health_is_refused(tmp_path: Path) -> None:
         assert seen == [None]  # the token never left
     finally:
         srv.shutdown()
+
+
+# ---------------------------------------------------------------- red team AC-P3: plain http only to loopback
+
+def test_plain_http_to_another_host_is_refused_before_any_request() -> None:
+    import time
+
+    async def main() -> None:
+        async with connect_leeway(url="http://192.0.2.10:3333/mcp", token="agent-token-0123456789"):
+            pass
+    started = time.time()
+    with pytest.raises(LeewayConnectionError, match=r"refusing plain http to 192\.0\.2\.10:3333.*nothing was sent"):
+        run(main())
+    assert time.time() - started < 2
+
+
+def test_loopback_hosts() -> None:
+    from leeway_guard.client import is_loopback_host
+
+    assert all(is_loopback_host(h) for h in ("127.0.0.1", "127.1.2.3", "::1", "[::1]", "LOCALHOST"))
+    assert not any(is_loopback_host(h) for h in ("10.0.0.1", "127.0.0.1.example.com", "localhost.example.com", "::ffff:127.0.0.1", "", None))
+
+
+# ---------------------------------------------------------------- red team AC-P4: Windows command lines
+
+def test_a_quoted_path_with_spaces_is_one_argument_without_quotes(monkeypatch: Any) -> None:
+    from leeway_guard.client import split_command_line
+
+    assert split_command_line('node "C:/Program Files/x/i.js" --flag') == ["node", "C:/Program Files/x/i.js", "--flag"]
+    assert split_command_line(json.dumps(["node", r"C:\Program Files\x\i.js"])) == ["node", r"C:\Program Files\x\i.js"]
+    monkeypatch.setenv("LEEWAY_MCP_COMMAND", '"/opt/no such/node" "C:/Program Files/leeway mcp/index.js"')
+    assert server_command()[1:] == ["C:/Program Files/leeway mcp/index.js"]
+    assert server_command('"/opt/no such/node" "C:/Program Files/x/i.js"') == ["/opt/no such/node", "C:/Program Files/x/i.js"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows command lines keep backslashes")
+def test_windows_backslash_paths_survive() -> None:
+    from leeway_guard.client import split_command_line
+
+    assert split_command_line(r'"C:\Program Files\nodejs\node.exe" "D:\leeway mcp\server\src\index.js"') == [r"C:\Program Files\nodejs\node.exe", r"D:\leeway mcp\server\src\index.js"]
+
+
+def test_the_executable_is_never_taken_from_the_current_folder(tmp_path: Path, monkeypatch: Any) -> None:
+    planted = tmp_path / ("npx.cmd" if sys.platform == "win32" else "npx")
+    planted.write_text("@echo planted\n", encoding="utf-8")
+    planted.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", "relative-dir", str(tmp_path / "nowhere")]))
+    monkeypatch.delenv("LEEWAY_MCP_COMMAND", raising=False)
+    with pytest.raises(FileNotFoundError, match="not found on PATH"):
+        server_command()  # never the planted copy in the current folder, and never left to a lookup that would find it

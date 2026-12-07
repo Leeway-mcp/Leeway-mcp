@@ -5,7 +5,10 @@
   safe default environment plus every `LEEWAY_*` variable of this process and `env`; nothing else, so an LLM API key
   never reaches Leeway.
 - Streamable HTTP: `url` (or `LEEWAY_MCP_URL`) of a running `leeway-mcp http`, with `token` (or `LEEWAY_HTTP_TOKEN`).
-  The URL is a trust decision: before the token is sent, `GET /health` must answer `{"name": "leeway-mcp"}`.
+  The URL is a trust decision: plain `http://` is refused unless the host is loopback (127.0.0.0/8, ::1, localhost),
+  since the token would cross the network unencrypted; before the token is sent, `GET /health` must answer
+  `{"name": "leeway-mcp"}`. That check identifies a Leeway server, it does not authenticate it: anything that answers
+  like one gets the token. Use a URL you control (https with a certificate you trust).
 
 Either way, after connecting the server must name itself `leeway-mcp` and offer `approval_status`, or the connection
 is closed and `LeewayConnectionError` raised.
@@ -15,8 +18,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import ipaddress
 import shlex
-import shutil
 import sys
 import urllib.error
 import urllib.parse
@@ -116,23 +119,66 @@ def _dump(v: Any) -> Any:
     return dump(by_alias=True, exclude_none=True) if callable(dump) else None
 
 
+def split_command_line(line: str) -> list[str]:
+    """A command line as a list: a JSON list (`["node", "C:/Program Files/x/i.js"]`) is taken as it is; otherwise
+    shell-like splitting, where on Windows quotes around a token (a path with spaces) are removed and backslashes kept."""
+    line = line.strip()
+    if line.startswith("["):
+        parts = json.loads(line)
+        if not isinstance(parts, list) or not all(isinstance(x, str) for x in parts):
+            raise ValueError("a JSON command must be a list of strings")
+        return list(parts)
+    if os.name != "nt":
+        return shlex.split(line)
+    out = []
+    for tok in shlex.split(line, posix=False):
+        if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in "\"'":
+            tok = tok[1:-1]
+        out.append(tok)
+    return out
+
+
+def _which(name: str) -> str | None:
+    """`name` on PATH, absolute PATH entries only (never the current folder, never a relative entry); PATHEXT on
+    Windows. A name with a folder in it is not searched."""
+    if os.sep in name or (os.altsep and os.altsep in name):
+        return None
+    exts = [""]
+    if os.name == "nt":
+        pathext = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if e]
+        exts = ([""] if os.path.splitext(name)[1].upper() in [e.upper() for e in pathext] else []) + pathext
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        d = d.strip().strip('"')
+        if not d or not os.path.isabs(d):
+            continue
+        for ext in exts:
+            cand = os.path.join(d, name + ext)
+            if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                return cand
+    return None
+
+
 def server_command(command: Sequence[str] | str | None = None) -> list[str]:
     """The stdio command: `command`, else `LEEWAY_MCP_COMMAND` (a JSON list or a plain command line), else the
-    pinned `npx -y leeway-mcp@<LEEWAY_MCP_VERSION>`. The executable is resolved on PATH (`npx.cmd` on Windows)."""
+    pinned `npx -y leeway-mcp@<LEEWAY_MCP_VERSION>`. A bare executable name is resolved on PATH (absolute entries only,
+    never the current folder; `npx.cmd` on Windows)."""
     if command is None:
         raw = os.environ.get("LEEWAY_MCP_COMMAND", "").strip()
         if raw:
-            command = json.loads(raw) if raw.startswith("[") else raw
+            command = raw
     if command is None:
         cmd = list(DEFAULT_COMMAND)
     elif isinstance(command, str):
-        cmd = shlex.split(command, posix=os.name != "nt")
+        cmd = split_command_line(command)
     else:
         cmd = [str(c) for c in command]
     if not cmd:
         raise ValueError("the Leeway MCP command is empty")
-    found = shutil.which(cmd[0])
-    if found:
+    if not (os.sep in cmd[0] or (os.altsep and os.altsep in cmd[0])):
+        found = _which(cmd[0])
+        if not found:
+            # never left to a lookup that may search the current folder first (Windows)
+            raise FileNotFoundError(f"{cmd[0]} was not found on PATH (absolute PATH entries only){': install Node.js' if cmd[0] in ('npx', 'node') else ''}")
         cmd[0] = found
     return cmd
 
@@ -160,12 +206,26 @@ def _health(origin: str, timeout: float) -> Any:
         return json.loads(r.read(65536).decode("utf-8", "replace"))
 
 
+def is_loopback_host(host: str | None) -> bool:
+    """127.0.0.0/8, ::1 and localhost: where plain http keeps the token on this machine."""
+    h = (host or "").strip("[]").lower()
+    if h == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback and not h.startswith("::ffff:")
+    except ValueError:
+        return False
+
+
 async def check_health(url: str, *, timeout: float = 5.0) -> dict[str, Any]:
     """`GET /health` of a Leeway HTTP server, without the token: raises `LeewayConnectionError` unless it answers as
-    `leeway-mcp`."""
+    `leeway-mcp`. Plain http is refused unless the host is loopback. This identifies a Leeway server; it does not
+    authenticate one (anything that answers like Leeway passes)."""
     u = urllib.parse.urlsplit(url)
     if u.scheme not in ("http", "https") or not u.netloc:
         raise LeewayConnectionError(f"the Leeway MCP URL must be http(s), not {u.scheme or url!r}")
+    if u.scheme == "http" and not is_loopback_host(u.hostname):
+        raise LeewayConnectionError(f"refusing plain http to {u.netloc}: the agent token would cross the network unencrypted (nothing was sent). Use https, or http on loopback (127.0.0.1, ::1, localhost)")
     origin = f"{u.scheme}://{u.netloc}"
     try:
         h = await asyncio.to_thread(_health, origin, timeout)

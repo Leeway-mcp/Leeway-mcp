@@ -47,6 +47,7 @@ class Outcome:
     unknown: bool = False
     unreachable: bool = False
     idempotency: str | None = None
+    store_write_failed: bool = False  # the guard's store could not be written for this call (the outcome is real)
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property

@@ -3,7 +3,9 @@ approved -> done once, timeout -> asked again under the same key -> the recorded
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import sys
 from typing import Any
 
 import pytest
@@ -215,4 +217,111 @@ def test_fail_closed_on_transport_errors() -> None:
         read = await LeewayGuard(Broken(RuntimeError("boom"))).run("policy_check", {"value_usd": 1})
         assert read.refused
         assert await LeewayGuard(Broken(RuntimeError("x"))).status("ABCDEF0123456789") == "unknown"
+    run(main())
+
+
+# ---------------------------------------------------------------- red team AC-P1: a reused tool call id (port of the JS tests)
+
+def test_reused_call_id_with_other_arguments_is_refused(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:
+            first = await g.run("send_transaction", tx("0.001"), key="call-1")
+            o = await g.run("send_transaction", tx("0.0015"), key="call-1")
+            assert first.done and o.refused and "reused with other arguments; nothing was sent" in o.reason
+            assert o.data is None and first.tx_hash not in o.to_model() and fake.sends == 1 and len(fake.signing_calls()) == 1
+    run(main())
+
+
+def test_another_tool_under_a_used_call_id_is_refused_without_the_outcome(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:
+            first = await g.run("send_transaction", tx("0.001"), key="call-1")
+            o = await g.run("policy_check", {"value_usd": 1}, key="call-1")
+            assert o.refused and first.tx_hash not in o.to_model() and first.tx_hash not in json.dumps(o.to_dict())
+    run(main())
+
+
+def test_another_agents_call_under_the_same_call_id_gets_a_refusal(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:  # two agents sharing a guard whose frameworks both produce "call_0"
+            ya = await g.run("send_transaction", tx("0.001"), key="call_0")
+            other = {"chain": "base-sepolia", "to": "0x2222222222222222222222222222222222222222", "value": "0.0012"}
+            yb = await g.run("send_transaction", other, key="call_0")
+            assert ya.done and yb.refused and ya.tx_hash not in yb.to_model()
+            assert not any(c["args"].get("to") == other["to"] for c in fake.signing_calls())
+    run(main())
+
+
+def test_reused_call_id_does_not_replace_a_parked_call(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:
+            yp = await g.run("send_transaction", tx("0.003"), key="call_p")
+            yq = await g.run("send_transaction", tx("0.004"), key="call_p")
+            rec = g.recall("call_p")
+            assert yp.parked and yq.refused and rec["parked"].approval_id == yp.approval_id and rec["canon"] == canonical_json(tx("0.003"))
+            assert not any(c["args"].get("value") == "0.004" for c in fake.signing_calls()) and len(fake.read()["approvals"]) == 1
+            fake.decide(yp.approval_id, "approved")
+            yr = await g.run("send_transaction", tx("0.003"), key="call_p")
+            assert yr.done and yr.data["approved_by"] == yp.approval_id and fake.sends == 1
+    run(main())
+
+
+# ---------------------------------------------------------------- red team AC-P2: a store that cannot be written after Leeway sent
+
+def test_store_write_failure_after_send_returns_the_flagged_outcome(fake: FakeLeeway, tmp_path: Any, monkeypatch: Any, caplog: Any) -> None:
+    import leeway_guard.store as store_mod
+
+    real_replace = store_mod.os.replace
+    blocked = {"on": False}
+
+    def replace(src: Any, dst: Any) -> None:
+        if blocked["on"]:
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(store_mod.os, "replace", replace)
+    path = tmp_path / "guard.json"
+    st = FileStore(path)
+
+    async def main() -> None:
+        async with fake.guard(store=st) as g:
+            blocked["on"] = True
+            o = await g.run("send_transaction", tx("0.001"), key="call_w1")  # must not raise after Leeway sent
+            assert o.done and o.tx_hash and o.store_write_failed and fake.sends == 1
+            again = await g.run("send_transaction", tx("0.001"), key="call_w1")
+            assert again.done and again.tx_hash == o.tx_hash and fake.sends == 1 and len(fake.signing_calls()) == 1  # kept in memory
+            assert "call_w1" not in FileStore(path) and st.dirty
+            blocked["on"] = False
+            assert st.flush() and "call_w1" in FileStore(path) and not st.dirty
+
+    with caplog.at_level(logging.ERROR, logger="leeway_guard"):
+        run(main())
+    assert any("could not write the guard store" in r.getMessage() for r in caplog.records)
+
+
+def test_a_custom_store_that_raises_never_raises_from_run(fake: FakeLeeway) -> None:
+    class Broken(dict):
+        def __setitem__(self, k: str, v: Any) -> None:
+            raise OSError("disk full")
+
+    async def main() -> None:
+        async with fake.guard(store=Broken()) as g:
+            o = await g.run("send_transaction", tx("0.001"), key="call_w2")
+            assert o.done and o.store_write_failed and fake.sends == 1
+    run(main())
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a reader without FILE_SHARE_DELETE blocks os.replace on Windows only")
+def test_an_open_reader_on_windows_does_not_turn_a_spend_into_an_exception(fake: FakeLeeway, tmp_path: Any) -> None:
+    path = tmp_path / "guard.json"
+    st = FileStore(path)
+    st["warm"] = {"at": 0}
+
+    async def main() -> None:
+        async with fake.guard(store=st) as g:
+            with open(path, encoding="utf-8"):  # an editor, a scanner or a backup agent holding the file
+                o = await g.run("send_transaction", tx("0.001"), key="call_w3")
+            assert o.done and o.store_write_failed and fake.sends == 1
+            await g.run("send_transaction", tx("0.0011"), key="call_w4")  # the next write carries both records
+            assert {"call_w3", "call_w4"} <= set(FileStore(path))
     run(main())

@@ -16,6 +16,7 @@ import asyncio
 import logging
 import re
 import time
+from contextvars import ContextVar
 from collections.abc import MutableMapping
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Mapping, Sequence
@@ -34,6 +35,9 @@ UNKNOWN_COOLDOWN = 600.0
 #: Store keys of "outcome unknown" records (a framework tool call id never contains a newline).
 UNKNOWN_PREFIX = "unknown\n"
 OLD_SERVER_WARNING = "this Leeway server is older than 1.0.1; idempotency keys are ignored"
+#: the store writes that failed during the current call (set per call; the outcome is flagged store_write_failed)
+_WRITE_FAILED: ContextVar[list[str] | None] = ContextVar("leeway_guard_store_write_failed", default=None)
+REUSED_CALL_ID = "tool call id reused with other arguments; nothing was sent. Make a new tool call (a new tool call id) for this action"
 _UNREACHABLE = re.compile(r"not connected|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|Connection refused", re.I)
 
 ToolSpec = dict
@@ -235,7 +239,28 @@ class LeewayGuard:
         return out
 
     def _set(self, key: str, rec: dict[str, Any]) -> None:
-        self.store[key] = {k: (v.to_dict() if isinstance(v, Outcome) else v) for k, v in rec.items() if v is not None or k in ("parked",)}
+        self._store_write(key, {k: (v.to_dict() if isinstance(v, Outcome) else v) for k, v in rec.items() if v is not None or k in ("parked",)})
+
+    def _store_write(self, key: str, value: Any) -> None:
+        """A store write never raises: it happens after Leeway answered, and an exception there would turn a call Leeway
+        ran into a tool error the model retries under a new tool call id. A failure is logged and flags the outcome."""
+        try:
+            self.store[key] = value
+        except Exception as e:  # noqa: BLE001
+            self._store_failed("write", key, e)
+
+    def _store_pop(self, key: str) -> None:
+        try:
+            self.store.pop(key, None)
+        except Exception as e:  # noqa: BLE001
+            self._store_failed("delete", key, e)
+
+    @staticmethod
+    def _store_failed(op: str, key: str, e: BaseException) -> None:
+        log.error("leeway_guard: could not %s the guard's store for %r (%s); the outcome is returned flagged store_write_failed", op, key[:80], e)
+        holder = _WRITE_FAILED.get()
+        if holder is not None:
+            holder.append(f"{op}: {e}")
 
     def _get_rec(self, key: str) -> dict[str, Any] | None:
         r = self.store.get(key)
@@ -248,7 +273,7 @@ class LeewayGuard:
         if u and _now() - float(u.get("at", 0)) < self.unknown_cooldown:
             return u
         if u:
-            self.store.pop(UNKNOWN_PREFIX + call_key, None)
+            self._store_pop(UNKNOWN_PREFIX + call_key)
         return None
 
     def _purge(self) -> None:
@@ -258,7 +283,7 @@ class LeewayGuard:
                 continue
             ttl = self.unknown_cooldown if r.get("unknown") else self.record_ttl
             if now - float(r.get("at", 0)) > ttl:
-                self.store.pop(k, None)
+                self._store_pop(k)
 
     # ------------------------------------------------------------------ asking again under the same key
 
@@ -316,7 +341,19 @@ class LeewayGuard:
     async def run(self, name: str, args: Mapping[str, Any] | None = None, *, key: str | None = None, wait: float | None = None) -> Outcome:
         """Route one call. With a `key` (the framework's tool call id) the outcome is remembered: the same key and the same
         arguments return it again without a second call to Leeway, and a parked call is resumed (asked again, retried
-        with its approval id only once the owner approved). Different arguments under the same key are a new call."""
+        with its approval id only once the owner approved). Another tool or other arguments under a key the guard already
+        holds are refused (nothing is sent; the first call's record stays as it was).
+
+        Never raises for a store that cannot be written: the real outcome comes back with `store_write_failed=True`."""
+        holder: list[str] = []
+        token = _WRITE_FAILED.set(holder)
+        try:
+            o = await self._route(name, args, key=key, wait=wait)
+        finally:
+            _WRITE_FAILED.reset(token)
+        return o.but(store_write_failed=True) if holder and not o.store_write_failed else o
+
+    async def _route(self, name: str, args: Mapping[str, Any] | None, *, key: str | None, wait: float | None) -> Outcome:
         a = model_args(args)
         canon = canonical_json(a)
         call_key = f"{name}\n{canon}"
@@ -331,7 +368,7 @@ class LeewayGuard:
             elif ctx.get("idempotency_key"):
                 u = self.store.get(UNKNOWN_PREFIX + call_key)
                 if isinstance(u, dict) and u.get("idempotency_key") == ctx["idempotency_key"]:
-                    self.store.pop(UNKNOWN_PREFIX + call_key, None)
+                    self._store_pop(UNKNOWN_PREFIX + call_key)
             return o
 
         async def settle_unknown(u: dict[str, Any]) -> Outcome:
@@ -341,7 +378,7 @@ class LeewayGuard:
             if o.unknown:
                 self._set(UNKNOWN_PREFIX + call_key, {**u, "outcome": o, "at": _now()})
             else:
-                self.store.pop(UNKNOWN_PREFIX + call_key, None)
+                self._store_pop(UNKNOWN_PREFIX + call_key)
             # the tool call that first ran it, and this one, now hold Leeway's answer
             for k in {x for x in (u.get("from"), key) if x}:
                 r = self._get_rec(k)
@@ -362,6 +399,12 @@ class LeewayGuard:
         before = self._inflight_call.get(call_key)
 
         async def job() -> Outcome:
+            holder: list[str] = []  # this task's own writes (callers waiting on the same call get the flag too)
+            _WRITE_FAILED.set(holder)
+            o = await body()
+            return o.but(store_write_failed=True) if holder and not o.store_write_failed else o
+
+        async def body() -> Outcome:
             if before is not None:
                 try:
                     await asyncio.shield(before)
@@ -388,9 +431,11 @@ class LeewayGuard:
                 o = remember(await self._resume(rec, wait=wait, key=key), {"idempotency_key": idk, "approval_id": prev.approval_id})
                 self._set(key, {**rec, "outcome": o, "at": _now()})
                 return o
-            # the same call id with other arguments: a new call, unless something already ran under this call id
-            if rec and rec.get("outcome") is not None and rec["outcome"].status in ("done", "failed"):
-                return rec["outcome"] if rec.get("name") == name else refused(name, f"tool call {key} already ran {rec.get('name')}; make a new call for another action")
+            # the same tool call id with another tool or other arguments: a different call (another agent or thread whose
+            # framework produced the same id, or a reused id). Refused, whatever the record holds: never another call's
+            # outcome, never a second run, never a new request that would replace the record of the first call
+            if rec:
+                return refused(name, REUSED_CALL_ID)
             if not rec:
                 # a new tool call identical to one Leeway parked earlier: it waits on that same approval instead of
                 # filing a second request with the owner (the approval stays bound to these parameters, single use)
@@ -400,7 +445,7 @@ class LeewayGuard:
                     to = _o(t.get("outcome"))
                     if t.get("name") == name and t.get("canon") == canon and to is not None and to.status == "parked":
                         trec = {**t, "outcome": to, "parked": _o(t.get("parked"))}
-                        self.store[twin_key] = {**t, "moved_to": key}
+                        self._store_write(twin_key, {**t, "moved_to": key})
                         o = remember(await self._resume(trec, wait=wait), {"idempotency_key": t.get("idempotency_key"), "approval_id": to.approval_id})
                         new = {**trec, "outcome": o, "at": _now(), "parked_once": True}
                         new.pop("moved_to", None)
