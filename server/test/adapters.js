@@ -14,7 +14,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createWalletClient, keccak256, parseTransaction, parseEther, toHex } from 'viem';
 import { baseSepolia } from 'viem/chains';
 // through the package's own exports map (self-reference), as an app would import them
-import { connectLeeway, createLeewayGuard, classifyToolResult, outcomeForModel, canonicalJson, modelSchema, approvalPrompt, frameworkModule, SIGNING_TOOLS, idempotencyKeyFor, fileStore, UNKNOWN_PREFIX } from 'leeway-mcp/adapters';
+import { connectLeeway, createLeewayGuard, classifyToolResult, outcomeForModel, canonicalJson, modelSchema, approvalPrompt, frameworkModule, SIGNING_TOOLS, idempotencyKeyFor, fileStore, UNKNOWN_PREFIX, namespacedKey, isSameCall } from 'leeway-mcp/adapters';
 import { firewallSend, firewallTransport, firewallOutcome, firewallHealth, firewallRpc, rpcErrorOutcome, startFirewall } from 'leeway-mcp/adapters/firewall';
 import { leewayAiTools, leewayToolApproval } from 'leeway-mcp/adapters/vercel-ai';
 import { leewayAgentTools, leewayInterruption } from 'leeway-mcp/adapters/openai-agents';
@@ -240,6 +240,67 @@ const sends = (c) => c.calls.filter((x) => x.name === 'send_transaction');
   L.approvals.get(g.recall('l1').parked.approvalId).status = 'approved';
   const r2 = JSON.parse(await send.invoke(tc.args, { toolCall: tc }));
   check('langchain: after the owner approved, the tool sends it with the approval id', r2.status === 'sent');
+}
+{
+  // Y-A2: one guard shared by two conversations whose providers produce the same tool call id ("call_0")
+  check('namespacedKey: the id alone without a namespace, a namespaced key otherwise, null without an id, never a newline', namespacedKey(null, 'c') === 'c' && namespacedKey('n', 'c') === 'ns:["n","c"]' && namespacedKey('n', null) === null && !namespacedKey('a\nb', 'c\nd').includes('\n') && isSameCall({ name: 't', canon: canonicalJson({ a: 1 }) }, 't', { a: 1, approval_id: 'X' }) && !isSameCall({ name: 't', canon: canonicalJson({ a: 1 }) }, 't', { a: 2 }));
+  const A ='0x1111111111111111111111111111111111111111', B = '0x2222222222222222222222222222222222222222';
+  const sentTo = (L, to) => sends(L).filter((x) => x.args.to === to && !x.args.approval_id).length;
+  {
+    const L = fakeLeeway(); L.parkNext(false);
+    const g = createLeewayGuard({ client: L });
+    const ai = { tool: (t) => t, jsonSchema: (s) => s };
+    const a = await leewayAiTools(g, { ai, namespace: 'conv-a' });
+    const b = await leewayAiTools(g, { ai, namespace: 'conv-b' });
+    const ra = JSON.parse(await a.tools.send_transaction.execute({ to: A, value: '0.001' }, { toolCallId: 'call_0' }));
+    const rb = JSON.parse(await b.tools.send_transaction.execute({ to: B, value: '0.001' }, { toolCallId: 'call_0' }));
+    check('vercel-ai: with a namespace per conversation, the same tool call id in two conversations is two calls (Y-A2)', ra.status === 'sent' && rb.status === 'sent' && sentTo(L, A) === 1 && sentTo(L, B) === 1);
+    L.parkNext(true);
+    const pa = await a.toolApproval({ toolCall: { toolName: 'send_transaction', toolCallId: 'call_1', input: { to: A, value: '1' } } });
+    const pb = await b.toolApproval({ toolCall: { toolName: 'send_transaction', toolCallId: 'call_1', input: { to: B, value: '2' } } });
+    const pid = g.recall('ns:["conv-a","call_1"]')?.parked?.approvalId;
+    check('vercel-ai: another conversation\'s approval request never shows the first conversation\'s approval', pa?.type === 'user-approval' && pb?.type === 'user-approval' && pid && !pb.reason.includes(pid));
+    const shared = await leewayAiTools(g, { ai });
+    const s1 = await shared.toolApproval({ toolCall: { toolName: 'send_transaction', toolCallId: 'call_9', input: { to: A, value: '3' } } });
+    const s2 = await shared.toolApproval({ toolCall: { toolName: 'send_transaction', toolCallId: 'call_9', input: { to: B, value: '4' } } });
+    const e2 = JSON.parse(await shared.tools.send_transaction.execute({ to: B, value: '4' }, { toolCallId: 'call_9' }));
+    check('vercel-ai: without a namespace, a reused tool call id with other arguments gets no approval request naming the first call and is refused', s1?.type === 'user-approval' && s2 === undefined && e2.status === 'refused_by_leeway' && /reused with other arguments/.test(e2.reason) && !sends(L).some((x) => x.args.value === '4'));
+  }
+  {
+    const L = fakeLeeway(); L.parkNext(false);
+    const g = createLeewayGuard({ client: L });
+    const agents = { tool: (o) => o };
+    const a = (await leewayAgentTools(g, { agents, namespace: 'conv-a' })).find((t) => t.name === 'send_transaction');
+    const b = (await leewayAgentTools(g, { agents, namespace: 'conv-b' })).find((t) => t.name === 'send_transaction');
+    check('openai-agents: with a namespace per conversation, the same call id in two conversations is two calls (Y-A2)', (await a.needsApproval({}, { to: A, value: '0.001' }, 'call_0')) === false && (await b.needsApproval({}, { to: B, value: '0.001' }, 'call_0')) === false && JSON.parse(await b.execute({ to: B, value: '0.001' }, {}, { toolCall: { callId: 'call_0' } })).status === 'sent' && sentTo(L, A) === 1 && sentTo(L, B) === 1);
+    L.parkNext(true);
+    await a.needsApproval({}, { to: A, value: '1' }, 'call_1');
+    check('openai-agents: leewayInterruption() reads the call in its own namespace only', leewayInterruption(g, { rawItem: { callId: 'call_1' } }, { namespace: 'conv-a' })?.approvalId && leewayInterruption(g, { rawItem: { callId: 'call_1' } }, { namespace: 'conv-b' }) === null);
+    const plain = (await leewayAgentTools(g, { agents })).find((t) => t.name === 'send_transaction');
+    const n1 = await plain.needsApproval({}, { to: A, value: '5' }, 'call_7');
+    const n2 = await plain.needsApproval({}, { to: B, value: '6' }, 'call_7');
+    check('openai-agents: without a namespace, a reused call id with other arguments raises no interruption for the first call and is refused', n1 === true && n2 === false && JSON.parse(await plain.execute({ to: B, value: '6' }, {}, { toolCall: { callId: 'call_7' } })).status === 'refused_by_leeway' && !sends(L).some((x) => x.args.value === '6'));
+  }
+  {
+    const L = fakeLeeway(); L.parkNext(false);
+    const g = createLeewayGuard({ client: L });
+    const lc = { tool: (fn, o) => ({ ...o, invoke: fn }) };
+    const send = (await leewayLangChainTools(g, { tools: lc })).find((t) => t.name === 'send_transaction');
+    const io = leewayInterruptOn(g);
+    const tc = (args) => ({ id: 'call_0', name: 'send_transaction', args });
+    const wa = await io.send_transaction.when({ toolCall: tc({ to: A, value: '0.001' }), runtime: { configurable: { thread_id: 'T1' } } });
+    const ra = JSON.parse(await send.invoke({ to: A, value: '0.001' }, { toolCall: tc({ to: A, value: '0.001' }), configurable: { thread_id: 'T1' } }));
+    const wb = await io.send_transaction.when({ toolCall: tc({ to: B, value: '0.001' }), runtime: { configurable: { thread_id: 'T2' } } });
+    const rb = JSON.parse(await send.invoke({ to: B, value: '0.001' }, { toolCall: tc({ to: B, value: '0.001' }), configurable: { thread_id: 'T2' } }));
+    check('langchain: calls are keyed by the LangGraph thread: the same tool call id in two threads is two calls, and the tool and when() agree (Y-A2)', wa === false && wb === false && ra.status === 'sent' && rb.status === 'sent' && sentTo(L, A) === 1 && sentTo(L, B) === 1);
+    L.parkNext(true);
+    await io.send_transaction.when({ toolCall: { id: 'call_1', name: 'send_transaction', args: { to: A, value: '1' } }, runtime: { configurable: { thread_id: 'T1' } } });
+    const desc = io.send_transaction.description({ id: 'call_1' }, {}, { configurable: { thread_id: 'T1' } });
+    const other = io.send_transaction.description({ id: 'call_1' }, {}, { configurable: { thread_id: 'T2' } });
+    check('langchain: the interrupt description reads the call in its own thread only', /approval [0-9A-F]{16}/.test(desc) && !/approval [0-9A-F]{16}/.test(other));
+    const ion = leewayInterruptOn(g, { namespace: 'tenant-1' });
+    check('langchain: leewayInterruptOn() takes { names, namespace } (an array is still names)', Object.keys(leewayInterruptOn(g, ['x402_pay'])).join() === 'x402_pay' && ion.send_transaction && (await ion.send_transaction.when({ toolCall: { id: 'call_1', name: 'send_transaction', args: { to: A, value: '1' } }, runtime: { configurable: { thread_id: 'T1' } } })) === true && g.recall('ns:["tenant-1","call_1"]')?.parkedOnce);
+  }
 }
 {
   // AgentKit: the wallet provider wrapper and the action wrapper

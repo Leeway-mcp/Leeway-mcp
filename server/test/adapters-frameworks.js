@@ -152,6 +152,7 @@ try {
   const r1 = await agent.invoke({ messages: [{ role: 'user', content: 'pay' }] }, cfg);
   const intr = JSON.stringify(r1.__interrupt__ ?? []);
   check('langchain: a parked spend stops the graph with the HITL interrupt carrying Leeway\'s approval id', /approval [0-9A-F]{16}/.test(intr) && L.sends.length === 1, intr.slice(0, 300));
+  check('langchain: the call is keyed by the LangGraph thread with the tool call id (when() and the description agree)', guard.recall('ns:["t1","call-lc-1"]')?.parkedOnce === true && guard.recall('call-lc-1') === null);
   const r2 = await agent.invoke(new Command({ resume: { decisions: [{ type: 'approve' }] } }), cfg);
   const tm2 = JSON.stringify(r2.messages.filter((m) => m._getType?.() === 'tool' || m.type === 'tool').map((m) => m.content));
   check('langchain: resuming with approve while the owner has not approved does not send it', /pending_owner_approval/.test(tm2) && !L.sends.some((s) => s.approval_id), tm2.slice(0, 300));

@@ -467,6 +467,21 @@ export async function frameworkModule(given, specifier, what) {
 }
 
 /**
+ * The guard key of a framework tool call id inside a namespace (a conversation, a thread, a tenant): the same tool
+ * call id in another namespace is another call. Without a namespace, the id itself. No newline in a key (the guard's
+ * store reserves UNKNOWN_PREFIX).
+ */
+export function namespacedKey(namespace, id) {
+  if (id === undefined || id === null || id === '') return null;
+  return namespace === undefined || namespace === null || namespace === '' ? String(id) : `ns:${JSON.stringify([String(namespace), String(id)])}`;
+}
+
+/** Whether a remembered call (guard.recall) is this call: the same tool and the same arguments. */
+export function isSameCall(rec, name, args) {
+  return Boolean(rec) && rec.name === name && rec.canon === canonicalJson(modelArgs(args));
+}
+
+/**
  * The arguments as the model gave them, without `approval_id`, `idempotency_key` and `leeway`: only the adapter
  * attaches an approval id (the one Leeway gave it for this exact call) and an idempotency key (derived from the
  * framework's tool call id, never chosen by the model).
