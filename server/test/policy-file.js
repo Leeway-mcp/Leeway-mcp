@@ -97,8 +97,8 @@ rejects('nesting deeper than 16', `{"version":1,"rules":[],"x":${'['.repeat(20)}
   const q = parseStrictJson('{"__proto__":{"a":1},"constructor":2}');
   check('strict JSON objects have no prototype', q.value && Object.getPrototypeOf(q.value) === null && q.value.constructor === 2);
 }
-rejects('a missing version', { rules: [] }, /"version" must be 1/);
-rejects('version 2', { version: 2, rules: [] }, /"version" must be 1/);
+rejects('a missing version', { rules: [] }, /"version" must be 1 or 2/);
+rejects('version 3 (not yet defined)', { version: 3, rules: [] }, /"version" must be 1 or 2/);
 rejects('a missing rules list', { version: 1 }, /"rules" must be a list/);
 rejects('an unknown top-level key', doc1([], { limits: {} }), /unknown top-level key "limits"/);
 rejects('an unknown rule key', doc1([rule({ priority: 1 })]), /unknown key "priority"/);

@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadPolicyFile, parseStrictJson, applyRules, entryContext, describeRule, canonicalJson, normAction, methodSelector, EFFECTS, ACTIONS, X402_INDEX_KEYS, PROTOCOLS } from './policyfile.js';
+import { loadPolicyFile, parseStrictJson, applyRules, entryContext, describeRule, canonicalJson, normAction, normAgentId, methodSelector, historyDays, EFFECTS, ACTIONS, X402_INDEX_KEYS, PROTOCOLS, SINGLE_AGENT } from './policyfile.js';
 import { canonCounterparty } from './config.js';
 
 const USAGE = `usage: leeway-mcp policy check [--policy <file>] [--json]
@@ -124,7 +124,7 @@ function check({ file, json, out, err }) {
 }
 
 /* ---------------- test ---------------- */
-const INPUT_KEYS = ['action', 'chain', 'counterparty', 'parties', 'value_usd', 'at', 'asset', 'contract', 'method', 'slippage_bps', 'x402_index', 'protocol'];
+const INPUT_KEYS = ['action', 'chain', 'counterparty', 'parties', 'agent', 'value_usd', 'at', 'asset', 'contract', 'method', 'slippage_bps', 'x402_index', 'protocol'];
 const CASE_KEYS = ['name', 'description', 'input', 'base', 'history', 'expect'];
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -147,7 +147,9 @@ export function fixtureInput(i, where) {
   const act = normAction({ type: i.action, chain: i.chain, assets: i.asset, contract: i.contract, method, slippageBps: i.slippage_bps, protocol: i.protocol, ...(i.x402_index != null && { x402Index: { status: 'ok', ...i.x402_index } }) });
   if (i.chain != null && !act.chain) throw new Error(`${where}: input.chain "${i.chain}" is not a known chain`);
   const parties = (Array.isArray(i.parties) ? i.parties : i.parties != null ? [i.parties] : []).map((p) => canonCounterparty(p)).filter(Boolean);
-  return { ...act, counterparty: who, parties, valueUsd: i.value_usd, ...(at != null && { at }) };
+  // agent: the acting agent (a registered id in multi-agent mode, or "_single"); left out, it is unknown
+  if (i.agent != null && normAgentId(i.agent) == null) throw new Error(`${where}: input.agent must be an agent id (a-z, 0-9, "-", "_", 1-32 characters) or "${SINGLE_AGENT}"`);
+  return { ...act, counterparty: who, parties, ...(i.agent != null && { agent: i.agent }), valueUsd: i.value_usd, ...(at != null && { at }) };
 }
 
 function readCases(dir, policyName) {
@@ -217,22 +219,28 @@ export function parseSince(s, now = Date.now()) {
 
 /**
  * Re-evaluates each spend under `doc` as if the environment policy had allowed it (it did, or the owner approved it),
- * with the earlier spends of the same UTC day as history for per-rule daily budgets. Pure.
+ * with the history the live decision had: the earlier spends of the same UTC days the budgets look at (historyDays:
+ * today for daily budgets, up to 33 days for monthly ones). Pure. `multiAgent`: the acting agent is the one each entry
+ * records (multi-agent mode), otherwise SINGLE_AGENT, as in the live decision.
  */
-export function replayEntries(doc, entries, { since = null } = {}) {
+export function replayEntries(doc, entries, { since = null, multiAgent = false } = {}) {
   const rows = [];
-  const byDay = new Map();
+  const days = historyDays(doc);
+  const DAY = 86400000;
+  let seen = []; // earlier entries; trimmed to the last 40 days of the newest one (only ever more than a window needs)
+  let newest = -Infinity;
   for (const e of entries) {
-    const ctx = entryContext(e);
+    const ctx = entryContext(e, { multiAgent });
     if (!Number.isFinite(ctx.at)) continue;
-    const day = new Date(ctx.at).toISOString().slice(0, 10);
-    const history = byDay.get(day) ?? [];
+    const dayStart = Math.floor(ctx.at / DAY) * DAY;
+    // exactly the live history: entries recorded before this one whose UTC day is one of the `days` days ending today
+    const history = seen.filter((h) => h.at >= dayStart - (days - 1) * DAY && h.at < dayStart + DAY);
     if (since == null || ctx.at >= since) {
       const r = applyRules(doc, ctx, { base: 'allow', history, failClosed: Boolean(e.action) }); // entries before 0.9 carry no context: matched strictly (see the note below)
       rows.push({ seq: e.seq, at: e.at, valueUsd: ctx.valueUsd, counterparty: ctx.counterparty, memo: e.memo, type: ctx.type ?? null, chain: ctx.chain ?? null, decision: r.decision, rules: r.matched.filter((m) => m.effect !== 'allow').map((m) => m.rule), effects: Object.fromEntries(r.matched.filter((m) => m.effect !== 'allow').map((m) => [m.rule, m.effect])), reasons: r.reasons, context: Boolean(e.action) });
     }
-    history.push(ctx);
-    byDay.set(day, history);
+    seen.push(ctx);
+    if (ctx.at > newest) { newest = ctx.at; if (seen.length > 512) seen = seen.filter((h) => h.at >= newest - 40 * DAY); }
   }
   return rows;
 }
@@ -262,15 +270,17 @@ async function replay({ file, since, limit, json, env, out, err }) {
   if (Number.isNaN(from)) { err(`--since "${since}" is not a date (YYYY-MM-DD), an ISO time or a duration (7d, 24h)`); return 2; }
   const n = limit == null ? 20 : Number(limit);
   if (!Number.isInteger(n) || n < 0) { err('--limit must be a whole number'); return 2; }
-  const { readLedgerSpends, activePolicyFile, stateFiles } = await import('./policy.js');
+  const { readLedgerSpends, activePolicyFile, stateFiles, policyMultiAgent } = await import('./policy.js');
+  await import('./agents.js'); // the registry decides multi-agent mode, as in the server
+  const multiAgent = policyMultiAgent();
   const { entries, verify } = readLedgerSpends();
-  const rows = replayEntries(p.doc, entries, { since: from });
+  const rows = replayEntries(p.doc, entries, { since: from, multiAgent });
   const sum = summarise(rows);
   // against the file in force, when replaying a different candidate
   const active = activePolicyFile();
   let vs = null;
   if (file && active.doc && active.doc.sha256 !== p.doc.sha256) {
-    const cur = replayEntries(active.doc, entries, { since: from });
+    const cur = replayEntries(active.doc, entries, { since: from, multiAgent });
     const RANK = { allow: 0, needs_approval: 1, deny: 2 };
     vs = { file: active.file, sha256: active.doc.sha256, stricter: 0, looser: 0, same: 0, changed: [] };
     rows.forEach((r, i) => {

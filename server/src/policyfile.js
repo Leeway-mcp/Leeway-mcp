@@ -22,6 +22,12 @@
 // chains or action types, wildcards over public suffixes and malformed hosts, selectors or numbers are errors, and an
 // error stops the server (fail closed). JSON only: YAML's implicit typing (no, on, 0x...) is a poor fit for a
 // security file, and a hand-written strict subset would be one more parser to get wrong.
+//
+// Versions: "version": 1 files load exactly as before (same canonical form, same sha256). "version": 2 adds list
+// membership ({ "in": [...], "not_in": [...] } on every list condition), the merchant and agent conditions, local
+// time windows (hours + tz, IANA names through Intl, DST included) and weekly / monthly budgets (calendar or rolling,
+// per counterparty or per agent). A version 1 file that uses any of them is refused with the reason, and an engine
+// older than version 2 refuses a version 2 file ("version" must be 1): never a silent partial read.
 import crypto from 'node:crypto';
 import { toFunctionSelector } from 'viem';
 import { CHAINS } from './data.js';
@@ -29,8 +35,13 @@ import { canonCounterparty, counterpartyEntryError } from './config.js';
 import { normSessionMerchant, sessionMerchantMatches } from './hosts.js';
 import { readConfigFile, MAX_CONFIG_BYTES } from './configfile.js';
 
-export const POLICY_VERSION = 1;
+export const POLICY_VERSION = 2; // the newest; every version in POLICY_VERSIONS still loads unchanged
+export const POLICY_VERSIONS = [1, 2];
 export const MAX_RULES = 200;
+// The acting agent in single-agent mode (no LEEWAY_AGENTS_FILE / LEEWAY_AGENTS): a fixed value that can never be a
+// registered agent id (ids start with a letter or digit). LEEWAY_AGENT_ID there is only a ledger label, not an identity.
+export const SINGLE_AGENT = '_single';
+const AGENT_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 // permit: a signed token allowance (EIP-2612, DAI, Permit2) through the firewall; signature: any other signature it
 // lets through after a human (personal_sign, marketplace orders, typed data it cannot decode). An EIP-3009
 // authorization is a transfer.
@@ -47,6 +58,7 @@ const APPLIES = {
   slippage_bps: ['swap'],
   x402_index: ['x402'],
   protocol: ['x402'],
+  merchant: ['x402'], // the x402 / MPP merchant host
 };
 // x402 Endpoint Facts a rule can test (x402index.js FACT_KEYS): "x402_index": { "uptime_7d": { "max": 0.9 } }.
 // Every fact the index does not have is unknown (null), and an unknown fact fails closed like any other field. Flag ids
@@ -154,11 +166,75 @@ const ADDR_RE = /^0x[0-9a-f]{40}$/;
 const SYMBOL_RE = /^[a-z0-9][a-z0-9.$_-]{0,23}$/;
 const TOP_KEYS = ['version', 'description', 'rules'];
 const RULE_KEYS = ['name', 'description', 'when', 'effect', 'budget'];
-const WHEN_KEYS = ['chain', 'action', 'asset', 'counterparty', 'contract', 'method', 'usd', 'utc_hours', 'days', 'slippage_bps', 'x402_index', 'protocol'];
+const WHEN_KEYS = ['chain', 'action', 'asset', 'counterparty', 'merchant', 'agent', 'contract', 'method', 'usd', 'utc_hours', 'hours', 'tz', 'days', 'slippage_bps', 'x402_index', 'protocol'];
 // the wire protocol of an x402-type payment: x402, or mpp (MPP preview, LEEWAY_MPP). A rule can say "no MPP yet"
 export const PROTOCOLS = ['x402', 'mpp'];
-const BUDGET_KEYS = ['per_tx_usd', 'daily_usd', 'over'];
+const BUDGET_KEYS = ['per_tx_usd', 'daily_usd', 'weekly_usd', 'monthly_usd', 'window', 'per', 'tz', 'over'];
+// keys a version 1 file cannot use (they did not exist then): refused with the reason, never ignored
+const V2_WHEN = ['merchant', 'agent', 'hours', 'tz'];
+const V2_BUDGET = ['weekly_usd', 'monthly_usd', 'window', 'per', 'tz'];
+// conditions that take a list, and with version 2 { "in": [...], "not_in": [...] }
+export const LIST_CONDITIONS = ['chain', 'action', 'asset', 'counterparty', 'merchant', 'agent', 'contract', 'method', 'protocol'];
+export const BUDGET_WINDOWS = ['calendar', 'rolling'];
+export const BUDGET_PER = ['counterparty', 'agent'];
 const MAX_LIST = 100;
+
+/** The closest known name to a misspelt key (edit distance at most 2), for "did you mean". */
+function closest(k, known) {
+  const d = (a, b) => {
+    const m = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+    for (let j = 1; j <= b.length; j++) m[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return m[a.length][b.length];
+  };
+  const s = String(k).toLowerCase().slice(0, 64);
+  let best = null, bd = 3;
+  for (const x of known) { const n = d(s, x); if (n < bd) { bd = n; best = x; } }
+  return best && best !== k ? best : null;
+}
+/** "unknown <what> "k"": with a suggestion, and the list of known names. */
+const unknownKey = (what, k, known) => { const c = closest(k, known); return `unknown ${what} "${k}"${c ? ` (did you mean "${c}"?)` : ''}; known: ${known.join(', ')}`; };
+
+/** A list condition: a string or a list (any entry may match), or with version 2 { "in": [...], "not_in": [...] }. */
+function listCond(v, where, errors, norm, v2) {
+  if (!isObj(v)) return listOf(v, where, errors, norm);
+  if (!v2) { errors.push(`${where}: { "in" / "not_in" } needs "version": 2 (this file says version 1)`); return null; }
+  for (const k of Object.keys(v)) if (!['in', 'not_in'].includes(k)) { errors.push(`${where}: ${unknownKey('key', k, ['in', 'not_in'])}`); return null; }
+  const out = {};
+  for (const k of ['in', 'not_in']) {
+    if (v[k] == null) continue;
+    const l = listOf(v[k], `${where}.${k}`, errors, norm);
+    if (!l) return null;
+    out[k] = l;
+  }
+  if (!out.in && !out.not_in) { errors.push(`${where}: give "in", "not_in" or both`); return null; }
+  return out.not_in ? out : out.in; // { "in": [...] } alone is the plain list: one canonical form
+}
+
+// IANA time zone names, checked by the runtime's Intl data (no dependency). The name is kept as written (only its case
+// is fixed), so the canonical form and its sha256 do not depend on how one ICU version links aliases.
+const TZ_RE = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/;
+export function canonTz(x) {
+  if (typeof x !== 'string' || x.length > 64 || !TZ_RE.test(x)) return null;
+  try {
+    const r = new Intl.DateTimeFormat('en-US', { timeZone: x }).resolvedOptions().timeZone;
+    return r && r.toLowerCase() === x.toLowerCase() ? r : x;
+  } catch { return null; }
+}
+const tzOf = (v, where, errors) => {
+  const z = canonTz(v);
+  if (!z) errors.push(`${where}: expected an IANA time zone name (Europe/Berlin, America/New_York, UTC), got ${JSON.stringify(v)}`);
+  return z;
+};
+// "HH:MM" (or a whole hour) as minutes after midnight; 24:00 only as an end
+const minutesOf = (v) => {
+  if (Number.isInteger(v)) return v >= 0 && v <= 24 ? v * 60 : null;
+  const m = typeof v === 'string' ? /^([01]\d|2[0-4]):([0-5]\d)$/.exec(v) : null;
+  if (!m) return null;
+  const n = Number(m[1]) * 60 + Number(m[2]);
+  return n <= 1440 ? n : null;
+};
+const hhmm = (n) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
 
 function listOf(v, where, errors, norm) {
   const arr = Array.isArray(v) ? v : [v];
@@ -199,6 +275,23 @@ const normCounterpartyPattern = (x, bad) => {
   const why = counterpartyEntryError(s);
   if (why) return bad(why), null;
   return canonCounterparty(s);
+};
+// an x402 / MPP merchant: a host or a "*." pattern, canonical like every counterparty (lower case, punycode, no trailing
+// dot). The engine identifies a merchant by its host alone (normCounterparty drops the port), so a default port (:443)
+// is dropped and any other port is refused: "api.example.com:8443" would read as a narrower entry than it is.
+const normMerchant = (x, bad) => {
+  const s = x.toLowerCase();
+  const port = /:(\d{1,5})$/.exec(s);
+  if (port && !s.startsWith('[') && port[1] !== '443') return bad('a merchant is identified by its host; a port other than 443 is not part of it'), null;
+  const n = normCounterpartyPattern(port ? s.slice(0, -port[0].length) : s, bad);
+  if (n == null) return null;
+  if (/^0x/.test(n) || n.startsWith('kyberswap')) return bad('expected an x402 merchant host (api.example.com or *.example.com), not an address'), null;
+  return n;
+};
+const normAgent = (x, bad) => {
+  const s = x.toLowerCase();
+  if (s === SINGLE_AGENT || AGENT_RE.test(s)) return s;
+  return bad(`expected an agent id (1-32 characters: a-z, 0-9, "-", "_") or "${SINGLE_AGENT}" (single-agent mode)`), null;
 };
 const normMethod = (x, bad) => {
   const s = x.trim();
@@ -257,8 +350,11 @@ const indexFactHit = (k, c, v) => {
 export function validatePolicy(raw) {
   const errors = [], warnings = [];
   if (!isObj(raw)) return { doc: null, errors: ['the policy file must hold a JSON object'], warnings };
-  for (const k of Object.keys(raw)) if (!TOP_KEYS.includes(k)) errors.push(`unknown top-level key "${k}" (expected ${TOP_KEYS.join(', ')})`);
-  if (raw.version !== POLICY_VERSION) errors.push(`"version" must be ${POLICY_VERSION}`);
+  for (const k of Object.keys(raw)) if (!TOP_KEYS.includes(k)) errors.push(unknownKey('top-level key', k, TOP_KEYS));
+  if (!POLICY_VERSIONS.includes(raw.version)) errors.push(`"version" must be ${POLICY_VERSIONS.join(' or ')} (${POLICY_VERSION} is the newest; see docs/POLICY.md, "Versions")`);
+  const version = POLICY_VERSIONS.includes(raw.version) ? raw.version : POLICY_VERSION;
+  const v2 = version >= 2;
+  const needsV2 = `needs "version": 2 (this file says version ${version}; version 1 files keep loading unchanged)`;
   if (raw.description != null && (typeof raw.description !== 'string' || raw.description.length > 1000)) errors.push('"description" must be a string of at most 1000 characters');
   if (!Array.isArray(raw.rules)) errors.push('"rules" must be a list');
   else if (raw.rules.length > MAX_RULES) errors.push(`at most ${MAX_RULES} rules`);
@@ -268,7 +364,7 @@ export function validatePolicy(raw) {
     const where = `rules[${idx}]${isObj(r) && typeof r.name === 'string' ? ` ("${r.name}")` : ''}`;
     if (!isObj(r)) { errors.push(`${where}: expected an object`); continue; }
     const before = errors.length;
-    for (const k of Object.keys(r)) if (!RULE_KEYS.includes(k)) errors.push(`${where}: unknown key "${k}" (expected ${RULE_KEYS.join(', ')})`);
+    for (const k of Object.keys(r)) if (!RULE_KEYS.includes(k)) errors.push(`${where}: ${unknownKey('key', k, RULE_KEYS)}`);
     if (typeof r.name !== 'string' || !NAME_RE.test(r.name)) errors.push(`${where}: "name" must be 1-64 letters, digits, ".", "_" or "-", starting with a letter or digit`);
     else if (names.has(r.name.toLowerCase())) errors.push(`${where}: duplicate rule name "${r.name}"`);
     else names.add(r.name.toLowerCase());
@@ -277,17 +373,23 @@ export function validatePolicy(raw) {
     const when = {};
     if (r.when != null && !isObj(r.when)) errors.push(`${where}: "when" must be an object`);
     const w = isObj(r.when) ? r.when : {};
-    for (const k of Object.keys(w)) if (!WHEN_KEYS.includes(k)) errors.push(`${where}.when: unknown condition "${k}" (expected ${WHEN_KEYS.join(', ')})`);
+    // an unknown condition is refused (a typo would otherwise never match, and a deny rule would silently not apply)
+    for (const k of Object.keys(w)) {
+      if (!WHEN_KEYS.includes(k)) errors.push(`${where}.when: ${unknownKey('condition', k, WHEN_KEYS)}`);
+      else if (!v2 && V2_WHEN.includes(k)) errors.push(`${where}.when: condition "${k}" ${needsV2}`);
+    }
     const W = `${where}.when`;
-    if (w.chain != null) when.chain = listOf(w.chain, `${W}.chain`, errors, (x, bad) => (Object.hasOwn(CHAINS, x.toLowerCase()) ? x.toLowerCase() : bad(`unknown chain (known: ${Object.keys(CHAINS).join(', ')})`)));
-    if (w.action != null) when.action = listOf(w.action, `${W}.action`, errors, (x, bad) => (ACTIONS.includes(x.toLowerCase()) ? x.toLowerCase() : bad(`unknown action (known: ${ACTIONS.join(', ')})`)));
-    if (w.asset != null) when.asset = listOf(w.asset, `${W}.asset`, errors, (x, bad) => { const s = x.toLowerCase(); return ADDR_RE.test(s) || SYMBOL_RE.test(s) ? s : bad('expected a token symbol (USDC), "native" or a 0x address'); });
-    if (w.counterparty != null) when.counterparty = listOf(w.counterparty, `${W}.counterparty`, errors, normCounterpartyPattern);
-    if (w.contract != null) when.contract = listOf(w.contract, `${W}.contract`, errors, (x, bad) => (ADDR_RE.test(x.toLowerCase()) ? x.toLowerCase() : bad('expected a 0x address')));
-    if (w.method != null) when.method = listOf(w.method, `${W}.method`, errors, normMethod);
+    const L = (k, norm) => { if (w[k] != null) when[k] = listCond(w[k], `${W}.${k}`, errors, norm, v2); };
+    L('chain', (x, bad) => (Object.hasOwn(CHAINS, x.toLowerCase()) ? x.toLowerCase() : bad(`unknown chain (known: ${Object.keys(CHAINS).join(', ')})`)));
+    L('action', (x, bad) => (ACTIONS.includes(x.toLowerCase()) ? x.toLowerCase() : bad(`unknown action (known: ${ACTIONS.join(', ')})`)));
+    L('asset', (x, bad) => { const s = x.toLowerCase(); return ADDR_RE.test(s) || SYMBOL_RE.test(s) ? s : bad('expected a token symbol (USDC), "native" or a 0x address'); });
+    L('counterparty', normCounterpartyPattern);
+    if (v2) { L('merchant', normMerchant); L('agent', normAgent); }
+    L('contract', (x, bad) => (ADDR_RE.test(x.toLowerCase()) ? x.toLowerCase() : bad('expected a 0x address')));
+    L('method', normMethod);
     if (w.usd != null) when.usd = rangeOf(w.usd, `${W}.usd`, errors);
     if (w.slippage_bps != null) when.slippage_bps = rangeOf(w.slippage_bps, `${W}.slippage_bps`, errors, { int: true, max: 10000 });
-    if (w.protocol != null) when.protocol = listOf(w.protocol, `${W}.protocol`, errors, (x, bad) => (PROTOCOLS.includes(x.toLowerCase()) ? x.toLowerCase() : bad(`unknown protocol (known: ${PROTOCOLS.join(', ')})`)));
+    L('protocol', (x, bad) => (PROTOCOLS.includes(x.toLowerCase()) ? x.toLowerCase() : bad(`unknown protocol (known: ${PROTOCOLS.join(', ')})`)));
     if (w.days != null) when.days = listOf(w.days, `${W}.days`, errors, (x, bad) => (DAYS.includes(x.toLowerCase().slice(0, 3)) && /^(sun|mon|tue|wed|thu|fri|sat)[a-z]*$/.test(x.toLowerCase()) ? x.toLowerCase().slice(0, 3) : bad(`expected a day name (${DAYS.join(', ')})`)));
     if (when.days) when.days.sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
     if (w.x402_index != null) when.x402_index = indexCondition(w.x402_index, `${W}.x402_index`, errors);
@@ -297,19 +399,49 @@ export function validatePolicy(raw) {
       if (!okKeys || !Number.isInteger(h.from) || !Number.isInteger(h.to) || h.from < 0 || h.from > 23 || h.to < 1 || h.to > 24 || h.from === h.to % 24) errors.push(`${W}.utc_hours: expected { "from": 0-23, "to": 1-24 } (from inclusive, to exclusive, may wrap past midnight, not the whole day)`);
       else when.utc_hours = { from: h.from, to: h.to };
     }
+    if (v2 && w.hours != null) {
+      const h = w.hours;
+      const okKeys = isObj(h) && Object.keys(h).every((k) => ['from', 'to'].includes(k));
+      const f = okKeys ? minutesOf(h.from) : null, t = okKeys ? minutesOf(h.to) : null;
+      if (f == null || t == null || f > 1439 || t < 1 || f === t % 1440) errors.push(`${W}.hours: expected { "from": "HH:MM", "to": "HH:MM" } (or whole hours 0-24; from inclusive, to exclusive, may wrap past midnight, not the whole day), local time in "tz" (default UTC)`);
+      else when.hours = { from: hhmm(f), to: hhmm(t) };
+    }
+    if (v2 && w.tz != null) {
+      const z = tzOf(w.tz, `${W}.tz`, errors);
+      if (z && w.hours == null && w.days == null) errors.push(`${W}.tz: applies to "hours" and "days"; this rule has neither`);
+      else if (z && w.utc_hours != null) errors.push(`${W}.tz: "utc_hours" is always UTC; use "hours" with "tz" instead`);
+      else if (z && z !== 'UTC') when.tz = z; // UTC is the default: one canonical form
+    }
     let budget = null;
     if (r.budget != null) {
       const b = r.budget;
       if (!isObj(b)) errors.push(`${where}: "budget" must be an object`);
       else {
-        for (const k of Object.keys(b)) if (!BUDGET_KEYS.includes(k)) errors.push(`${where}.budget: unknown key "${k}" (expected ${BUDGET_KEYS.join(', ')})`);
+        for (const k of Object.keys(b)) {
+          if (!BUDGET_KEYS.includes(k)) errors.push(`${where}.budget: ${unknownKey('key', k, BUDGET_KEYS)}`);
+          else if (!v2 && V2_BUDGET.includes(k)) errors.push(`${where}.budget: "${k}" ${needsV2}`);
+        }
         budget = {};
-        for (const k of ['per_tx_usd', 'daily_usd']) {
+        const AMOUNTS = v2 ? ['per_tx_usd', 'daily_usd', 'weekly_usd', 'monthly_usd'] : ['per_tx_usd', 'daily_usd'];
+        for (const k of AMOUNTS) {
           if (b[k] == null) continue;
           if (typeof b[k] !== 'number' || !Number.isFinite(b[k]) || b[k] < 0) errors.push(`${where}.budget.${k}: expected a USD amount from 0`);
           else budget[k] = b[k];
         }
-        if (b.per_tx_usd == null && b.daily_usd == null) errors.push(`${where}.budget: give per_tx_usd, daily_usd or both`);
+        if (AMOUNTS.every((k) => b[k] == null)) errors.push(`${where}.budget: give ${v2 ? 'per_tx_usd, daily_usd, weekly_usd, monthly_usd or several' : 'per_tx_usd, daily_usd or both'}`);
+        const multiDay = v2 && (b.weekly_usd != null || b.monthly_usd != null);
+        if (v2 && b.window != null && (!BUDGET_WINDOWS.includes(b.window) || !multiDay)) errors.push(`${where}.budget.window: ${BUDGET_WINDOWS.includes(b.window) ? 'applies to weekly_usd and monthly_usd; this budget has neither' : `must be ${BUDGET_WINDOWS.join(' or ')}`}`);
+        else if (multiDay) budget.window = b.window ?? 'calendar';
+        if (v2 && b.per != null) {
+          const per = listOf(b.per, `${where}.budget.per`, errors, (x, bad) => (BUDGET_PER.includes(x) ? x : bad(`expected ${BUDGET_PER.join(' or ')}`)));
+          if (per && b.daily_usd == null && !multiDay) errors.push(`${where}.budget.per: applies to daily_usd, weekly_usd and monthly_usd; this budget has none`);
+          else if (per) budget.per = per;
+        }
+        if (v2 && b.tz != null) {
+          const z = tzOf(b.tz, `${where}.budget.tz`, errors);
+          if (z && b.daily_usd == null && !(multiDay && budget.window === 'calendar')) errors.push(`${where}.budget.tz: sets where a calendar day, week or month starts; this budget has no calendar window (daily_usd, or weekly_usd / monthly_usd with window calendar)`);
+          else if (z && z !== 'UTC') budget.tz = z;
+        }
         if (b.over != null && !['needs_approval', 'deny'].includes(b.over)) errors.push(`${where}.budget.over: must be needs_approval or deny`);
         budget.over = b.over ?? 'needs_approval';
       }
@@ -319,10 +451,11 @@ export function validatePolicy(raw) {
     const rule = { name: r.name, ...(r.description && { description: r.description }), when, effect: r.effect, ...(budget && { budget }) };
     if (rule.effect === 'allow' && !budget) warnings.push(`rule "${r.name}": effect allow without a budget changes nothing (the policy file never loosens); it only shows up in the trace`);
     if (!Object.keys(when).length && rule.effect === 'deny') warnings.push(`rule "${r.name}": denies everything (no conditions)`);
+    if (rule.effect === 'allow' && budget && LIST_CONDITIONS.some((k) => when[k]?.not_in)) warnings.push(`rule "${r.name}": an allow rule with a budget matches strictly, so "not_in" counts only actions known to be outside the list; to refuse what is not on a list, use a deny or needs_approval rule`);
     rules.push(rule);
   }
   if (errors.length) return { doc: null, errors, warnings };
-  const doc = { version: POLICY_VERSION, ...(raw.description && { description: raw.description }), rules };
+  const doc = { version, ...(raw.description && { description: raw.description }), rules };
   doc.sha256 = crypto.createHash('sha256').update(canonicalJson({ ...doc, sha256: undefined })).digest('hex');
   return { doc, errors, warnings };
 }
@@ -397,16 +530,78 @@ export function normAction(a = {}) {
   if (PROTOCOLS.includes(lc(a.protocol ?? ''))) out.protocol = lc(a.protocol);
   return out;
 }
+/** The acting agent as rules see it: a registered id, SINGLE_AGENT, or null (unknown: fails closed). */
+export const normAgentId = (v) => (typeof v === 'string' && (v === SINGLE_AGENT || AGENT_RE.test(v)) ? v : null);
 
-const hourOf = (t) => new Date(t).getUTCHours();
-const dayName = (t) => DAYS[new Date(t).getUTCDay()];
+/* ---------------- local time (Intl, no dependency) ---------------- */
+const fmtCache = new Map();
+/**
+ * The wall-clock fields of instant `t` in time zone `tz` (null or UTC: UTC): year, month, day, minutes after midnight,
+ * weekday. DST follows from the zone's rules: in a skipped hour (spring forward) no instant has those wall-clock
+ * times, and a repeated hour (fall back) is two different instants with the same wall-clock time. null when the
+ * runtime cannot answer (a rule then treats the time as unknown, which fails closed).
+ */
+export function localTime(t, tz = null) {
+  if (typeof t !== 'number' || !Number.isFinite(t)) return null;
+  if (!tz || tz === 'UTC') { const d = new Date(t); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), min: d.getUTCHours() * 60 + d.getUTCMinutes(), wd: DAYS[d.getUTCDay()] }; }
+  try {
+    let f = fmtCache.get(tz);
+    if (!f) { f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', weekday: 'short' }); fmtCache.set(tz, f); }
+    const p = {};
+    for (const x of f.formatToParts(new Date(t))) p[x.type] = x.value;
+    const out = { y: Number(p.year), m: Number(p.month), d: Number(p.day), min: (Number(p.hour) % 24) * 60 + Number(p.minute), wd: String(p.weekday ?? '').toLowerCase().slice(0, 3) };
+    return [out.y, out.m, out.d, out.min].every(Number.isFinite) && DAYS.includes(out.wd) ? out : null;
+  } catch { return null; }
+}
+// calendar keys in a zone: the local day, the local ISO week (Monday 00:00 to Sunday 24:00) and the local month
+const dayNumber = (l) => Math.floor(Date.UTC(l.y, l.m - 1, l.d) / 86400000);
+export function calendarKey(t, kind, tz = null) {
+  const l = localTime(t, tz);
+  if (!l) return null;
+  if (kind === 'day') return dayNumber(l);
+  if (kind === 'week') { const n = dayNumber(l); return n - ((new Date(n * 86400000).getUTCDay() + 6) % 7); }
+  return l.y * 12 + (l.m - 1); // month
+}
+const minutesIn = (win, m) => { const f = minutesOf(win.from), t = minutesOf(win.to); return f < t ? m >= f && m < t : m >= f || m < t; };
+
 const inRange = (r, v) => (r.min == null || v >= r.min) && (r.max == null || v <= r.max);
 const counterpartyHit = (pat, who) => (pat.startsWith('*.') ? sessionMerchantMatches(pat, who) : pat === who);
+const eqHit = (p, v) => p === v;
+/** A list condition's two parts: a plain list is { in }. */
+const listParts = (c) => (Array.isArray(c) ? { in: c } : c);
+// not_in: the action is outside the list when ANY of its values is not on it (every party, every asset must be listed)
+const anyOutside = (exc, values, eq) => values.some((v) => !exc.some((p) => eq(p, v)));
+// Assets are a bag of identifiers (token addresses, "native", symbols, several per token). A list of addresses is tested
+// against the addresses the action names, a list of symbols against its symbols: an action outside on either is
+// outside; an action that names none of the kind the list holds is unknown (fails closed). Symbols are names anyone
+// can give a token, so an allow-list should hold addresses.
+const addrLike = (x) => ADDR_RE.test(x) || x === 'native';
+const assetOutside = (exc, values) => {
+  let unknown = false;
+  for (const kind of [addrLike, (x) => !addrLike(x)]) {
+    const listed = exc.filter(kind);
+    if (!listed.length) continue;
+    const vals = values.filter(kind);
+    if (!vals.length) { unknown = true; continue; }
+    if (vals.some((v) => !listed.includes(v))) return true;
+  }
+  return unknown ? null : false;
+};
+/** true / false, or null when the action does not say enough to tell (then the field is unknown). */
+const listTest = (c, values, eq = eqHit, outside = anyOutside) => {
+  const { in: inc, not_in: exc } = listParts(c);
+  if (inc && !values.some((v) => inc.some((p) => eq(p, v)))) return false;
+  if (exc) { const o = outside(exc, values, eq); if (o == null) return null; if (!o) return false; }
+  return true;
+};
+/** The merchant host of an x402 / MPP payment (its counterparty), or null. */
+const merchantOf = (input) => (input.type === 'x402' && typeof input.counterparty === 'string' && input.counterparty && !/^0x/.test(input.counterparty) ? input.counterparty : null);
 
 /**
- * Whether `rule` matches `input` ({type, chain, assets, contract, method, slippageBps, counterparty, parties, valueUsd,
- * at}). Every condition must match (AND); inside a list any entry may (OR). `unknownMatches` (budget counting over
- * ledger history, which may lack some fields) counts an unknown field as a match, which only ever counts more.
+ * Whether `rule` matches `input` ({type, chain, assets, contract, method, slippageBps, counterparty, parties, agent,
+ * valueUsd, at}). Every condition must match (AND); inside a list any entry may (OR); a "not_in" list matches an action
+ * with any value outside it. `unknownMatches` (budget counting over ledger history, which may lack some fields) counts
+ * an unknown field as a match, which only ever counts more.
  * `failClosed` (deny and needs_approval rules, see applyRules): a field the rule tests that is unknown counts as a match
  * too, unless the action type is known and the field does not apply to it (APPLIES: slippage on a transfer, a method on
  * an x402 payment). So a restricting rule never fails to apply only because the caller knew less.
@@ -419,26 +614,33 @@ export function matchRule(rule, input, { unknownMatches = false, failClosed = fa
   const unknownFields = []; // fields the rule tests that the input does not know, matched only to fail closed
   const cond = (name, value, test) => {
     if (!w[name]) return true;
-    if (unknown(value)) {
+    const r = unknown(value) ? null : test(value);
+    if (r == null) {
       const hit = unknownMatches || (failClosed && (!type || !APPLIES[name] || APPLIES[name].includes(type)));
       if (hit && !unknownMatches) unknownFields.push(name);
       return hit;
     }
-    return test(value);
+    return r;
   };
+  const one = (v) => (v == null ? null : [v]);
   const who = [input.counterparty, ...(input.parties ?? [])].filter(Boolean);
+  // local time: "hours" and "days" in the rule's tz (default UTC); unknown time or zone data → unknown (fails closed)
+  const local = (t) => localTime(t, w.tz ?? null);
   const checks = [
-    ['chain', () => cond('chain', input.chain, (v) => w.chain.includes(v))],
-    ['action', () => cond('action', input.type, (v) => w.action.includes(v))],
-    ['asset', () => cond('asset', input.assets, (v) => v.some((x) => w.asset.includes(x)))],
-    ['counterparty', () => cond('counterparty', who, (v) => v.some((x) => w.counterparty.some((p) => counterpartyHit(p, x))))],
-    ['contract', () => cond('contract', input.contract, (v) => w.contract.includes(v))],
-    ['method', () => cond('method', input.method, (v) => w.method.includes(v))],
+    ['chain', () => cond('chain', one(input.chain), (v) => listTest(w.chain, v))],
+    ['action', () => cond('action', one(input.type), (v) => listTest(w.action, v))],
+    ['asset', () => cond('asset', input.assets, (v) => listTest(w.asset, v, eqHit, assetOutside))],
+    ['counterparty', () => cond('counterparty', who, (v) => listTest(w.counterparty, v, counterpartyHit))],
+    ['merchant', () => cond('merchant', one(merchantOf(input)), (v) => listTest(w.merchant, v, counterpartyHit))],
+    ['agent', () => cond('agent', one(normAgentId(input.agent)), (v) => listTest(w.agent, v))],
+    ['contract', () => cond('contract', one(input.contract), (v) => listTest(w.contract, v))],
+    ['method', () => cond('method', one(input.method), (v) => listTest(w.method, v))],
     ['usd', () => cond('usd', input.valueUsd, (v) => inRange(w.usd, v))],
     ['slippage_bps', () => cond('slippage_bps', input.slippageBps, (v) => inRange(w.slippage_bps, v))],
-    ['protocol', () => cond('protocol', input.protocol, (v) => w.protocol.includes(v))],
-    ['utc_hours', () => cond('utc_hours', input.at, (t) => { const h = hourOf(t), { from, to } = w.utc_hours; return from < to ? h >= from && h < to : h >= from || h < to; })],
-    ['days', () => cond('days', input.at, (t) => w.days.includes(dayName(t)))],
+    ['protocol', () => cond('protocol', one(input.protocol), (v) => listTest(w.protocol, v))],
+    ['utc_hours', () => cond('utc_hours', input.at, (t) => { const h = new Date(t).getUTCHours(), { from, to } = w.utc_hours; return from < to ? h >= from && h < to : h >= from || h < to; })],
+    ['hours', () => cond('hours', input.at, (t) => { const l = local(t); return l ? minutesIn(w.hours, l.min) : null; })],
+    ['days', () => cond('days', input.at, (t) => { const l = local(t); return l ? w.days.includes(l.wd) : null; })],
     // x402 index facts, each its own field: an unknown fact (null) fails closed for a restricting rule
     ['x402_index', () => {
       if (!w.x402_index) return true;
@@ -465,11 +667,32 @@ export function matchRule(rule, input, { unknownMatches = false, failClosed = fa
 const usd = (n) => { const s = String(Number(Number(n).toFixed(6))); const [i, d] = s.split('.'); return '$' + (d == null ? i : `${i}.${d.padEnd(2, '0')}`); };
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 const round = (n) => Number(n.toFixed(6));
+const DAY_MS = 86400000;
+const ROLLING_DAYS = { week: 7, month: 30 };
+
+/**
+ * How many UTC days of ledger history (today included) the budgets of `doc` can look at: 1 for daily budgets in UTC,
+ * more for a daily budget in another zone and for weekly and monthly ones. The caller passes at least these days; the
+ * budget windows themselves are exact (applyRules), so more history never changes a result.
+ */
+export function historyDays(doc) {
+  let n = 1;
+  for (const r of doc?.rules ?? []) {
+    const b = r.budget;
+    if (!b) continue;
+    if (b.daily_usd != null && b.tz) n = Math.max(n, 2);
+    if (b.weekly_usd != null) n = Math.max(n, 9); // a week in any zone, or 7 x 24 h back
+    if (b.monthly_usd != null) n = Math.max(n, 33); // a month of 31 days in any zone, or 30 x 24 h back
+  }
+  return n;
+}
 
 /**
  * Applies the policy file on top of `base` (the decision the environment policy reached). Pure.
- * `history`: earlier spends (action contexts with valueUsd and at) for per-rule daily budgets; only those on the
- * input's UTC day count.
+ * `history`: earlier spends (action contexts with valueUsd and at, in-flight reservations included) for per-rule
+ * budgets: daily (the input's calendar day, UTC unless the budget names a tz), weekly and monthly (calendar: the
+ * input's ISO week or month in that zone; rolling: the 7 or 30 x 24 hours before it), optionally per counterparty or
+ * per agent. Only history entries the rule matches count (an unknown field counts, never less).
  * @returns {{decision: string, matched: {rule: string, effect: string, reasons: string[]}[], trace: object[], reasons: string[]}}
  */
 export function applyRules(doc, input, { base = 'allow', history = [], failClosed = true } = {}) {
@@ -486,17 +709,38 @@ export function applyRules(doc, input, { base = 'allow', history = [], failClose
     if (rule.effect !== 'allow') why.push(`policy rule "${rule.name}": ${rule.effect}${rule.description ? ` (${rule.description})` : ''}`);
     let budget = null;
     if (rule.budget) {
+      const b = rule.budget;
       const v = Number(input.valueUsd) || 0;
       budget = {};
-      if (rule.budget.per_tx_usd != null) {
-        budget.per_tx_usd = rule.budget.per_tx_usd;
-        if (v > rule.budget.per_tx_usd) { effect = stricter(effect, rule.budget.over); why.push(`policy rule "${rule.name}": ${usd(v)} is above its per-transaction budget of ${usd(rule.budget.per_tx_usd)} (${rule.budget.over})`); }
+      if (b.per_tx_usd != null) {
+        budget.per_tx_usd = b.per_tx_usd;
+        if (v > b.per_tx_usd) { effect = stricter(effect, b.over); why.push(`policy rule "${rule.name}": ${usd(v)} is above its per-transaction budget of ${usd(b.per_tx_usd)} (${b.over})`); }
       }
-      if (rule.budget.daily_usd != null) {
-        const spent = round(history.filter((h) => day && h.at != null && dayOf(h.at) === day && matchRule(rule, h, { unknownMatches: true }).matched).reduce((a, h) => a + (Number(h.valueUsd) || 0), 0));
-        Object.assign(budget, { daily_usd: rule.budget.daily_usd, spent_today_usd: spent });
-        if (round(spent + v) > rule.budget.daily_usd) { effect = stricter(effect, rule.budget.over); why.push(`policy rule "${rule.name}": above its daily budget (${usd(spent)} spent today + ${usd(v)} of ${usd(rule.budget.daily_usd)}) (${rule.budget.over})`); }
+      // per counterparty / per agent: only history of the same one counts; when either side does not know it, it counts
+      const per = b.per ?? [];
+      const same = (h) => per.every((k) => (k === 'counterparty' ? !input.counterparty || !h.counterparty || h.counterparty === input.counterparty : normAgentId(input.agent) == null || normAgentId(h.agent) == null || h.agent === input.agent));
+      const forWhom = per.map((k) => (k === 'counterparty' ? (input.counterparty ? ` for ${input.counterparty}` : '') : normAgentId(input.agent) ? ` for agent ${input.agent}` : '')).join('');
+      const spentWhere = (inWindow) => round(history.filter((h) => inWindow(h) && same(h) && matchRule(rule, h, { unknownMatches: true }).matched).reduce((a, h) => a + (Number(h.valueUsd) || 0), 0));
+      if (b.daily_usd != null) {
+        // UTC: exactly as in version 1 (an input without a time counts no history); in a zone: the local calendar day
+        const key = b.tz && input.at != null ? calendarKey(input.at, 'day', b.tz) : null;
+        const spent = spentWhere((h) => (b.tz ? input.at == null || key == null || h.at == null || calendarKey(h.at, 'day', b.tz) === key : day && h.at != null && dayOf(h.at) === day));
+        Object.assign(budget, { daily_usd: b.daily_usd, spent_today_usd: spent });
+        if (round(spent + v) > b.daily_usd) { effect = stricter(effect, b.over); why.push(`policy rule "${rule.name}": above its daily budget (${usd(spent)} spent today${forWhom} + ${usd(v)} of ${usd(b.daily_usd)}) (${b.over})`); }
       }
+      for (const [k, kind] of [['weekly_usd', 'week'], ['monthly_usd', 'month']]) {
+        if (b[k] == null) continue;
+        // an unknown time (the input's or an entry's) counts: a multi-day budget never counts less for lack of data
+        let inWindow;
+        if (b.window === 'rolling') inWindow = (h) => input.at == null || h.at == null || h.at > input.at - ROLLING_DAYS[kind] * DAY_MS;
+        else { const key = input.at != null ? calendarKey(input.at, kind, b.tz ?? null) : null; inWindow = (h) => key == null || h.at == null || calendarKey(h.at, kind, b.tz ?? null) === key; }
+        const spent = spentWhere(inWindow);
+        const label = b.window === 'rolling' ? `in the last ${ROLLING_DAYS[kind]} days` : `this ${kind}`;
+        Object.assign(budget, { [k]: b[k], [`spent_${kind}_usd`]: spent });
+        if (round(spent + v) > b[k]) { effect = stricter(effect, b.over); why.push(`policy rule "${rule.name}": above its ${kind === 'week' ? 'weekly' : 'monthly'} budget (${usd(spent)} spent ${label}${forWhom} + ${usd(v)} of ${usd(b[k])}) (${b.over})`); }
+      }
+      if (b.window) budget.window = b.window;
+      if (b.per) budget.per = b.per;
     }
     decision = stricter(decision, effect);
     matched.push({ rule: rule.name, effect, reasons: why });
@@ -508,31 +752,48 @@ export function applyRules(doc, input, { base = 'allow', history = [], failClose
 }
 
 /* ---------------- ledger history ---------------- */
-/** Action context of a ledger spend entry: its recorded action, or what its memo says (entries before 0.9). */
-export function entryContext(e) {
+/**
+ * Action context of a ledger spend entry: its recorded action, or what its memo says (entries before 0.9). `multiAgent`:
+ * the acting agent is the one the entry records (multi-agent mode; none recorded: unknown); otherwise SINGLE_AGENT.
+ */
+export function entryContext(e, { multiAgent = false } = {}) {
   const a = e.action && typeof e.action === 'object' ? normAction(e.action) : {};
   const memo = String(e.memo ?? '');
   if (!a.type) { if (/^x402 /.test(memo)) a.type = 'x402'; else if (/^swap /.test(memo)) a.type = 'swap'; }
   if (!a.chain) { const m = / on ([a-z0-9-]+)(?:[:\s]|$)/.exec(memo); if (m && Object.hasOwn(CHAINS, m[1])) a.chain = m[1]; }
-  return { ...a, counterparty: e.counterparty || '', valueUsd: Number(e.valueUsd) || 0, at: Date.parse(e.at) };
+  const agent = multiAgent ? normAgentId(e.agentId) : SINGLE_AGENT;
+  return { ...a, counterparty: e.counterparty || '', valueUsd: Number(e.valueUsd) || 0, at: Date.parse(e.at), ...(agent && { agent }) };
 }
 
 /** One rule as a line of text (`policy check`). */
 export function describeRule(r) {
   const w = r.when, parts = [];
-  if (w.action) parts.push(`action ${w.action.join('|')}`);
-  if (w.chain) parts.push(`chain ${w.chain.join('|')}`);
-  if (w.asset) parts.push(`asset ${w.asset.join('|')}`);
-  if (w.counterparty) parts.push(`counterparty ${w.counterparty.join('|')}`);
-  if (w.contract) parts.push(`contract ${w.contract.join('|')}`);
-  if (w.method) parts.push(`method ${w.method.join('|')}`);
+  const list = (k, label = k) => {
+    if (!w[k]) return;
+    const { in: inc, not_in: exc } = listParts(w[k]);
+    if (inc) parts.push(`${label} ${inc.join('|')}`);
+    if (exc) parts.push(`${label} not in ${exc.join('|')}`);
+  };
+  list('action');
+  list('chain');
+  list('asset');
+  list('counterparty');
+  list('merchant');
+  list('agent');
+  list('contract');
+  list('method');
+  list('protocol');
   if (w.usd) parts.push(`usd ${w.usd.min ?? 0}..${w.usd.max ?? '∞'}`);
   if (w.slippage_bps) parts.push(`slippage ${w.slippage_bps.min ?? 0}..${w.slippage_bps.max ?? '∞'} bps`);
   if (w.utc_hours) parts.push(`${String(w.utc_hours.from).padStart(2, '0')}:00-${String(w.utc_hours.to).padStart(2, '0')}:00 UTC`);
-  if (w.days) parts.push(`on ${w.days.join(',')}`);
+  if (w.hours) parts.push(`${w.hours.from}-${w.hours.to} ${w.tz ?? 'UTC'}`);
+  if (w.days) parts.push(`on ${w.days.join(',')}${w.tz && !w.hours ? ` (${w.tz})` : ''}`);
   if (w.x402_index) parts.push(`x402 index ${Object.entries(w.x402_index).map(([k, c]) => (typeof c === 'boolean' ? `${k}=${c}` : Array.isArray(c) ? `${k} ${c.join('|')}` : `${k} ${c.min ?? 0}..${c.max ?? 'inf'}`)).join(', ')}`);
-  const b = r.budget ? ` · budget${r.budget.per_tx_usd != null ? ` ${usd(r.budget.per_tx_usd)}/tx` : ''}${r.budget.daily_usd != null ? ` ${usd(r.budget.daily_usd)}/day` : ''}, then ${r.budget.over}` : '';
-  return `${r.name}: ${parts.length ? `when ${parts.join(' and ')}` : 'always'} → ${r.effect}${b}`;
+  const b = r.budget;
+  const win = b?.window === 'rolling' ? ' rolling' : '';
+  const amounts = b ? [b.per_tx_usd != null && `${usd(b.per_tx_usd)}/tx`, b.daily_usd != null && `${usd(b.daily_usd)}/day`, b.weekly_usd != null && `${usd(b.weekly_usd)}/${win ? '7 days' : 'week'}`, b.monthly_usd != null && `${usd(b.monthly_usd)}/${win ? '30 days' : 'month'}`].filter(Boolean) : [];
+  const bs = b ? ` · budget ${amounts.join(' ')}${b.per ? ` per ${b.per.join(' and ')}` : ''}${b.tz ? ` (${b.tz})` : ''}, then ${b.over}` : '';
+  return `${r.name}: ${parts.length ? `when ${parts.join(' and ')}` : 'always'} → ${r.effect}${bs}`;
 }
 
 /** A 4-byte selector from a selector or a function signature, or null. */

@@ -9,7 +9,7 @@ import { ownerKeyConfigured, proofFor, verifyProof } from './owner.js';
 import { numEnv, configErrors, normCounterparty, counterpartyEntryError } from './config.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
-import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank } from './policyfile.js';
+import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank, historyDays, SINGLE_AGENT } from './policyfile.js';
 import { screenReasons, screenReasonsDetail } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
@@ -908,6 +908,21 @@ function readLog() {
   return sync();
 }
 
+// In-flight spends (claims) at or before `t`, shaped like ledger entries (the agent a claim was made for included).
+const pendingOf = (claims, t, agent = undefined) => claims.filter((x) => typeof x.at === 'number' && x.at <= t && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }), ...(x.agent != null && { agentId: String(x.agent) }) }));
+
+/**
+ * The spends the policy file's budgets look at for a decision at `t`: every ledger spend on the last `days` UTC days
+ * (today included) plus every in-flight reservation, all agents. Read under the ledger lock by reserveSpend, so two
+ * parallel spends never both pass a daily, weekly or monthly budget.
+ */
+function policyHistory(c, t, days, claims = readClaims()) {
+  const keys = new Set(Array.from({ length: Math.max(1, days) }, (_, i) => dayOf(t - i * 24 * HOUR_MS)));
+  return [...[...keys].flatMap((d) => c.byDay.get(d) ?? []), ...pendingOf(claims, t).filter((e) => keys.has(e.day))];
+}
+/** Multi-agent mode (a registry is configured): rules see the authenticated agent; otherwise SINGLE_AGENT. */
+export const policyMultiAgent = () => { try { return Boolean(agentRegistryOn()); } catch { return true; } };
+
 // Totals for the UTC day of `now`, per counterparty, and the rolling 60-minute window ending at `now`.
 // In-flight spends (reservations made right before signing, see reserveSpend) count like ledger
 // entries, so parallel requests cannot all pass against the same remaining budget.
@@ -915,7 +930,7 @@ function readLog() {
 function stateAt(c, now, claims = readClaims(), agent = undefined) {
   const t = new Date(now).getTime(), day = dayOf(t);
   const mine = agent === undefined ? () => true : (x) => sameAgent(x, agent);
-  const pending = claims.filter((x) => typeof x.at === 'number' && x.at <= t && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }) }));
+  const pending = pendingOf(claims, t, agent);
   const today = [...(c.byDay.get(day) ?? []).filter(mine), ...pending.filter((e) => e.day === day)];
   const byCounterparty = {};
   for (const e of today) if (e.counterparty) byCounterparty[e.counterparty] = round((byCounterparty[e.counterparty] ?? 0) + e.valueUsd);
@@ -966,14 +981,18 @@ function radarLayer(r, { now = Date.now() } = {}) {
  * `policy_file`: its sha256, the rules that matched and (with `trace: true`) why each other rule did not.
  * `policyDoc` overrides the file in force (tests, policy_explain, replay); null disables it.
  */
-function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = false, now = Date.now() }) {
+function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = false, agent = null, now = Date.now() }) {
   const act = normAction(action);
   const doc = policyDoc === undefined ? policyFile.doc : policyDoc;
   const out = { ...r, ...(Object.keys(act).length && { action: act }) };
   if (!doc) return out;
   const t = new Date(now).getTime();
-  const input = { ...act, counterparty: r.counterparty, parties: [...new Set(parties.map(normCounterparty))].filter(Boolean), valueUsd: Number(valueUsd) || 0, at: t };
-  const history = stateAt(readLog(), t).today.map(entryContext);
+  // the acting agent: in multi-agent mode the agent this request authenticated as (none: unknown, fails closed), else
+  // the fixed SINGLE_AGENT (LEEWAY_AGENT_ID is only a label there)
+  const multiAgent = policyMultiAgent();
+  const who = multiAgent ? (agent == null || agent === '' ? null : String(agent)) : SINGLE_AGENT;
+  const input = { ...act, counterparty: r.counterparty, parties: [...new Set(parties.map(normCounterparty))].filter(Boolean), ...(who && { agent: who }), valueUsd: Number(valueUsd) || 0, at: t };
+  const history = policyHistory(readLog(), t, historyDays(doc)).map((e) => entryContext(e, { multiAgent }));
   const res = applyRules(doc, input, { base: r.decision, history });
   const info = { sha256: doc.sha256, matched: res.matched.map((m) => m.rule), ...(input.parties.length && { parties: input.parties }), ...(trace && { trace: res.trace }) };
   const decision = stricter(r.decision, res.decision); // never looser than the environment policy, whatever applyRules says
