@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Leeway Week</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="leeway-week.css" />
+</head>
+<body>
+<!-- Data: leeway-week-data.js (window.LEEWAY_WEEK), written by render.mjs from `community/digest/digest.mjs --json` (the
+     "card" object). Every figure comes from the digest; nothing on this page is typed by hand. -->
+<div id="stage">
+  <div id="amb"></div><div id="grid"></div>
+  <header>
+    <div class="brand" id="brand"></div>
+    <div class="chip"><i></i><span id="chip"></span></div>
+  </header>
+  <div class="title">
+    <div>
+      <div class="eb"><i></i><span>The week on main · weekly digest</span></div>
+      <h1><span>Leeway Week</span><span class="no gold" id="no"></span></h1>
+    </div>
+    <div class="dates"><b id="dates"></b><span id="week"></span></div>
+  </div>
+  <section class="blocks">
+    <article class="card" id="c-shipped"><div class="hd"><span class="ix">01</span><span class="lb">Shipped</span></div><div class="body"></div></article>
+    <article class="card" id="c-burned"><div class="hd"><span class="ix">02</span><span class="lb">Burned</span></div><div class="body"></div></article>
+    <article class="card" id="c-break"><div class="hd"><span class="ix">03</span><span class="lb">Break Leeway</span></div><div class="body"></div></article>
+    <article class="card" id="c-next"><div class="hd"><span class="ix">04</span><span class="lb">Next</span></div><div class="body"></div></article>
+  </section>
+  <footer>
+    <div class="stats" id="stats"></div>
+    <div class="site"><span>Every number traces to the repo</span><b>leeway.icu</b></div>
+  </footer>
+  <div id="grain"></div>
+</div>
+<script src="leeway-week-data.js"></script>
+<script src="leeway-week.js"></script>
+</body></html>
