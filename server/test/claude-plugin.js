@@ -108,12 +108,12 @@ const body = (text) => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
 // silently there, so a typo would quietly drop a setting: only known keys are allowed here.
 const SKILL_KEYS = ['name', 'description', 'when_to_use', 'argument-hint', 'arguments', 'disable-model-invocation', 'user-invocable', 'allowed-tools', 'disallowed-tools', 'model', 'effort', 'context', 'agent', 'background', 'hooks', 'paths', 'shell', 'metadata', 'license', 'compatibility'];
 // snake_case words in backticks that are not tool names: decision values, argument and field names the skills quote
-const NOT_TOOLS = new Set(['needs_approval', 'pending_approval', 'value_usd', 'policy_file', 'approval_id', 'environment_decision', 'rule_trace', 'per_tx_usd', 'daily_usd', 'contract_call', 'slippage_bps', 'utc_hours', 'x402_index']);
+const NOT_TOOLS = new Set(['needs_approval', 'pending_approval', 'value_usd', 'policy_file', 'approval_id', 'environment_decision', 'rule_trace', 'per_tx_usd', 'daily_usd', 'contract_call', 'slippage_bps', 'utc_hours', 'x402_index', 'spends_only', 'max_rows', 'group_by']);
 // tools outside readonly that a non-signing skill may name, only as "if the tool is available": status reads of the
 // payments and full profiles (approval status, wallet address). Never a signing or writing tool.
 const STATUS_ONLY = new Set(['approval_status', 'list_approvals', 'wallet_info']);
 // user-typed commands (disable-model-invocation) and model-invoked skills
-const COMMANDS = ['leeway-status', 'leeway-policy'];
+const COMMANDS = ['leeway-status', 'leeway-policy', 'leeway-ledger', 'leeway-guard-check'];
 const MODEL_SKILLS = ['check-before-you-pay', 'explain-refusal', 'policy-from-goal'];
 const skillsDir = path.join(plug, 'skills');
 const skills = fs.readdirSync(skillsDir).filter((d) => fs.existsSync(path.join(skillsDir, d, 'SKILL.md')));
@@ -208,6 +208,22 @@ const pfg = skillText['policy-from-goal'];
   // LEEWAY_ALLOWLIST is an exact list: confirm in the engine that it has no wildcard matching
   check('LEEWAY_ALLOWLIST is exact (policy.js compares with includes), as the skill says', /policy\.allowlist\.includes\(who\)/.test(read(root, 'server', 'src', 'policy.js')));
 }
+// /leeway-ledger: read-only ledger summary, verified first, no secrets
+const led = skillText['leeway-ledger'];
+check('leeway-ledger verifies first and reads through readonly tools only', ['verify_ledger', 'spend_report', 'ledger_export', 'spending_report'].every((t) => led.includes(`\`${t}\``) && READONLY.has(t)) && led.indexOf('`verify_ledger`') < led.indexOf('`ledger_export`'));
+check('leeway-ledger: the argument values it uses are the tools\' (periods, group_by, format, spends_only, max_rows within 500)', ['1d', '7d', '30d', '90d'].every((p) => toolsSrc.includes(`'${p}'`)) && /group_by: z\.enum\(\['day', 'counterparty'/.test(toolsSrc) && /spends_only: z\.boolean/.test(toolsSrc) && /max_rows: 100/.test(led) && /max_rows: z\.number\(\)\.int\(\)\.min\(1\)\.max\(500\)/.test(toolsSrc));
+check('leeway-ledger: no secrets, no raw export pasted, nothing changed', /\*\*No secrets\.\*\*/.test(led) && /never print key material/.test(led) && /do not paste rows/.test(led) && /Read-only: change nothing/.test(led));
+check('leeway-ledger: the owner CLI export it names exists (ledger export --format csv|pdf)', /ledger export --format csv/.test(led) && /'export'/.test(read(root, 'server', 'src', 'index.js')) && /--format csv\|json\|pdf/.test(read(root, 'server', 'src', 'index.js')));
+// /leeway-guard-check: simulation, risk and policy through readonly tools, informational
+const gc = skillText['leeway-guard-check'];
+check('leeway-guard-check uses simulate_tx, check_address, scan_token and policy_explain (all readonly)', ['simulate_tx', 'check_address', 'scan_token', 'policy_explain'].every((t) => gc.includes(`\`${t}\``) && READONLY.has(t)));
+check('leeway-guard-check says it is informational and signs or approves nothing', /informational/i.test(frontmatter(gc).description) && /\*\*Say at the top of the answer that this is informational:\*\*/.test(gc) && /a good verdict is not an approval/.test(gc) && /never call a signing tool/.test(gc));
+check('leeway-guard-check: typed data is Claude\'s reading, not a Leeway decode (no MCP tool simulates a signature)', /No Leeway MCP tool simulates a signature/.test(gc) && ![...TOOLS].some((t) => /typed|signature/.test(t)));
+const fwSrc = read(root, 'server', 'src', 'firewall.js');
+check('leeway-guard-check: the Permit2 address and typed-data kinds match the firewall decoder', fwSrc.includes(`'${'0x000000000022D473030F116dDEE9F6B43aC78BA3'.toLowerCase()}'`) && gc.includes('0x000000000022D473030F116dDEE9F6B43aC78BA3') && ['PermitSingle', 'PermitBatch', 'WithAuthorization'].every((k) => fwSrc.includes(k)) && ['PermitSingle', 'PermitBatch', 'TransferWithAuthorization', 'ReceiveWithAuthorization'].every((k) => gc.includes(k)) && fwSrc.includes('(Transfer|Receive)WithAuthorization') && /seaport/i.test(fwSrc));
+check('leeway-guard-check: the verdicts it lists are simulate_tx\'s, and SIMULATION_UNAVAILABLE is never safe', ['SAFE_TO_SIGN', 'REVIEW', 'NEEDS_APPROVAL', 'DO_NOT_SIGN', 'WILL_REVERT', 'SIMULATION_UNAVAILABLE'].every((v) => gc.includes(`\`${v}\``) && toolsSrc.includes(v)) && /never present it as safe/.test(gc));
+check('leeway-guard-check: policy_explain actions it uses exist (transfer, contract_call, revoke, permit, signature)', ['transfer', 'contract_call', 'revoke', 'permit', 'signature'].every((a) => new RegExp(`'${a}'`).test(read(root, 'server', 'src', 'policyfile.js'))));
+check('leeway-guard-check: never handles private keys', /Never ask for, accept or handle a private key/.test(gc));
 check('leeway-status marks wallet_info as outside the readonly profile', /Only if the tool is available/.test(skillText['leeway-status']) && !READONLY.has('wallet_info'));
 
 /* ---------------- plugin README ---------------- */
