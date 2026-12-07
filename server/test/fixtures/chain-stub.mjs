@@ -283,6 +283,13 @@ globalThis.fetch = async (input, init = {}) => {
     if (hdr) { rec({ kind: 'X402_PAYMENT_TO_REDIRECT_TARGET', url: url.href }); return json({ ok: 1 }); }
     return json({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: A.USDC_BS, payTo: '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee1', maxAmountRequired: '50000', maxTimeoutSeconds: 60 }] }, 402);
   }
+  // pay.stub: an x402 v1 merchant whose pay-to and price come from the query (/item?pay_to=0x…&price=<atomic USDC>),
+  // so a test can name a look-alike pay-to; a paid request is recorded (X402_PAID) and answered 200
+  if (url.host === 'pay.stub') {
+    const hdr = init.headers?.['X-PAYMENT'] || init.headers?.['PAYMENT-SIGNATURE'];
+    if (hdr) { rec({ kind: 'X402_PAID', url: url.href, payTo: lc(url.searchParams.get('pay_to')) }); return json({ ok: 1 }); }
+    return json({ x402Version: 1, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: A.USDC_BS, payTo: url.searchParams.get('pay_to'), maxAmountRequired: url.searchParams.get('price') || '50000', maxTimeoutSeconds: 60 }] }, 402);
+  }
   rec({ kind: 'BLOCKED_NETWORK', url: url.href });
   throw new Error(`stub: network blocked (${url.host})`);
 };
