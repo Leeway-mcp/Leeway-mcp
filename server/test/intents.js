@@ -402,7 +402,7 @@ console.log(JSON.stringify(out));`);
   check('the truncated ledger still verifies (the chain alone cannot see it)', verifyLedger().ok);
   check('ledgerRewind flags it', ledgerRewind().rewound);
   const b = await pay(HOST1, 2);
-  check('after the rewind no mandate covers anything (normal approval flow)', b.status === 'pending_approval' && /went backwards/.test(JSON.stringify(b.mandate_refused)), JSON.stringify(b.mandate_refused));
+  check('after the rewind no mandate covers anything, and the payment is blocked (no approval could be used)', b.status === 'blocked' && /went backwards/.test(JSON.stringify(b)), JSON.stringify(b).slice(0, 300));
   check('approving a new mandate is refused while the ledger went backwards', throws(() => approve(proposeIntent(X402()).id), /went backwards/));
   // a fresh process with the ledger AND the head marker deleted: approved mandates in intents.json reveal it
   fs.rmSync(log, { force: true }); fs.rmSync(path.join(dir, 'ledger.head.json'), { force: true });
