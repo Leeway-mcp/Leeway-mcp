@@ -22,6 +22,8 @@
 //   leeway-mcp owner-key init|show   owner approval key: approvals and grants must then be signed with it
 //   leeway-mcp decision-secret init|show   secret that signs decision links (Slack, Discord, email)
 //   leeway-mcp decisions [--port 3334] [--host 127.0.0.1]   serve decision links only (/decide)
+//   leeway-mcp try [--yes | --no] [--json] [--keep]   60-second guided demo: a scripted agent against the real policy
+//                                    engine and tools, offline, on a throwaway state folder (docs/TRY.md)
 //   leeway-mcp init                  interactive setup wizard: writes ~/.leeway-mcp/config.env, prints client configs
 //   leeway-mcp policy check | test <dir> | replay [--since 7d] [--policy file]   policy as code (LEEWAY_POLICY_FILE)
 //   leeway-mcp policy templates | init --template <name>   starting-point policies (examples/policies/templates)
@@ -57,6 +59,7 @@
 //
 // Settings: environment variables, then ~/.leeway-mcp/config.env for anything the environment leaves unset.
 // LEEWAY_PROFILE (readonly | payments | full) or LEEWAY_TOOLS (comma list) choose the tools the agent sees.
+import './trylaunch.js'; // first of all: `leeway-mcp try` runs in a child process and exits before any module below loads
 import './load-config.js'; // first: the config file fills process.env before any module reads it
 import http from 'node:http';
 import fs from 'node:fs';
@@ -91,7 +94,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | init | init-wallet | approvals | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | owner-key init|show | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | ledger acknowledge-rewind|verify [--json]|export --format csv|json|pdf [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--allow-rewound] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | doctor [--health] | onchain-limits <command> | safe-proposals [--json] | team init|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | --version]';
 // distributed-team grants (preview): their subcommands are listed only with LEEWAY_TEAM_GRANTS=preview
 const TEAM_GRANT_USAGE = {
   grant: 'grant propose <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>] | grant approve|deny|withdraw|revoke <id> --as <approver> [--server <url>] | grant proposals [--as <approver> --server <url>]',
