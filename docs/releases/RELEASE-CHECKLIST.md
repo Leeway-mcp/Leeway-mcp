@@ -1,6 +1,6 @@
 # Release checklist: Leeway MCP 1.0.3 (owner steps, in order)
 
-Prepared on branch `next/1.0.3`, based on `main` at the 1.0.2 release commit (`c0103b4`). A fixes-only release: the branch adds `feat/payment-schemes-hardening` (x402 scheme refusals), `feat/firewall-7702-5792` (EIP-7702 / EIP-5792 fixes in the Firewall and the AgentKit adapter, and the matching Guard checks in the repository), the two Robinhood Chain balance-read commits from `feat/rh-tokens-review` (the read fix and its test, adapted to the current 5-token registry; the 25 proposed registry entries and the review documents are **not** included), `origin/main` up to `8199ccd` (Leeway Week digest), two fixes from an internal red-team review of the scheme hardening (x402 refusals recorded as `x402_unsupported`, which spend radar's `denial_burst` does not count; the real block reason recorded first), and the release prep. Everything below runs on the owner's machine with the owner's accounts. Nothing here has been pushed, tagged, published or deployed. The steps follow how 1.0.2 went out.
+Prepared on branch `next/1.0.3`, based on `main` at the 1.0.2 release commit (`c0103b4`). A fixes-only release: the branch adds `feat/payment-schemes-hardening` (x402 scheme refusals), `feat/firewall-7702-5792` (EIP-7702 / EIP-5792 fixes in the Firewall and the AgentKit adapter, and the matching Guard checks in the repository), the two Robinhood Chain balance-read commits from `feat/rh-tokens-review` (the read fix and its test, adapted to the current 5-token registry; the 25 proposed registry entries and the review documents are **not** included), `origin/main` up to `8199ccd` (Leeway Week digest), the adapters core fix from `feat/adapters-mastra-adk` (`eb15273`: a tool call id reused with other arguments is refused; the Mastra and ADK adapters themselves are not included), two fixes from an internal red-team review of the scheme hardening (x402 refusals recorded as `x402_unsupported`, which spend radar's `denial_burst` does not count; the real block reason recorded first), and the release prep. Everything below runs on the owner's machine with the owner's accounts. Nothing here has been pushed, tagged, published or deployed. The steps follow how 1.0.2 went out.
 
 **Before step 1, decide and apply:**
 - [ ] The version stays **1.0.3**. If not: run `cd server && npm version <v> --no-git-tag-version`, apply every row of the flips table below, and rename `docs/releases/v1.0.3.md` and `docs/twitter/copy/36-release-103.md`.
@@ -94,7 +94,7 @@ ssh -i ~/.ssh/id_ed25519_hop -o IdentitiesOnly=yes hopdeploy@179.67.198.12 "cd /
 ## 6. Announce
 
 - [ ] X long post and X short post (233/280): docs/twitter/copy/36-release-103.md. Post only after `npm view leeway-mcp version` says `1.0.3`. The posts say "fixes only, no new features" and do not describe how the old behaviour could be abused; keep that wording.
-- [ ] Telegram: the announcer's post from step 3, or the caption from the copy file (824/1024 characters). Pin it in t.me/leewaymcp and share it in the community chat.
+- [ ] Telegram: the announcer's post from step 3, or the caption from the copy file (948/1024 characters). Pin it in t.me/leewaymcp and share it in the community chat.
 - [ ] Log the posts in docs/twitter/POST_LOG.md.
 
 ## 7. After the release

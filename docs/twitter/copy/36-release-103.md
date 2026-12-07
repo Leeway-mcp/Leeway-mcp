@@ -21,6 +21,9 @@ EIP-7702 and EIP-5792
 - Delegation signatures are refused, with the delegate named.
 - The AgentKit adapter refuses signAuthorization.
 
+Framework adapters
+- A reused tool call id with different arguments is refused, instead of being answered from another call's record.
+
 Robinhood Chain
 - The simulation reads only the stock tokens a transaction can touch, in requests the public RPC accepts.
 
@@ -42,13 +45,15 @@ npx -y leeway-mcp@latest
 leeway.icu
 ```
 
-## Telegram caption · 824 / 1,024
+## Telegram caption · 948 / 1,024
 ```
 Leeway 1.0.3 is out. Fixes only, no new features.
 
 x402: Leeway pays exact and upto. Every other scheme is now refused by name before anything is signed, and the refusal is written to the ledger. An exact option with several payees (it used to pay payTo the whole amount) and an upto option asking for EIP-3009 (it used to get a Permit2 authorization) are refused too.
 
 EIP-7702 and EIP-5792: the Firewall forwards wallet_sendCalls with atomicRequired: true and refuses delegation signatures with the delegate named. The AgentKit adapter refuses signAuthorization.
+
+Adapters: a reused tool call id with different arguments is refused, instead of being answered from another call's record.
 
 Robinhood Chain: the simulation reads only the stock tokens a transaction can touch, in requests the public RPC accepts.
 
@@ -68,6 +73,7 @@ leeway.icu · release notes: github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/rel
 | Firewall forwards `wallet_sendCalls` with `atomicRequired: true` | CHANGELOG 1.0.3 Fixed "Firewall: `wallet_sendCalls` without `atomicRequired`"; server/src/firewall.js; test/eip7702-5792.js |
 | Delegation signatures refused, with the delegate named | CHANGELOG 1.0.3 Security "Firewall: every EIP-7702 refusal names the delegate" and "Firewall: delegation signatures"; docs/FIREWALL.md "EIP-7702 delegations"; test/eip7702-5792.js |
 | AgentKit adapter refuses `signAuthorization` | CHANGELOG 1.0.3 Fixed "AgentKit adapter: `guardWalletProvider` refuses `signAuthorization`"; server/src/adapters/agentkit.js; test/eip7702-5792.js |
+| Framework adapters refuse a reused tool call id with different arguments instead of answering from another call's record | CHANGELOG 1.0.3 Security "Adapters (all frameworks, `createLeewayGuard`)"; server/src/adapters/index.js `createLeewayGuard`; test/adapters.js (guard section) |
 | Robinhood Chain simulation reads only the stock tokens a transaction can touch, in requests the public RPC accepts | CHANGELOG 1.0.3 Fixed "Robinhood Chain simulation reads only the stock tokens a transaction can touch" (requests of at most 20 calls, one retry after a 429); test/robinhood-sim-reads.js |
 
 ## Burn line (optional)
