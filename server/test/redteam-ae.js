@@ -1,6 +1,7 @@
-// Red team AE (December 2026), the ledger part: text an outside party controls (a token's name() and symbol()) and any
-// oversized field must never make a ledger line longer than the verifier reads (MAX_LINE), and a bad line must never stop
-// later appends. Each scenario runs in its own process with its own state folder. Offline.
+// Red team AE (December 2026), the server part: text an outside party controls (a token's name() and symbol()) and any
+// oversized field must never make a ledger line longer than the verifier reads (MAX_LINE), a bad line must never stop
+// later appends, a spend is never lost to a busy lock, only owner-intended counterparties are "known" for the look-alike
+// check, and lock breakers take turns. Each scenario runs in its own process with its own state folder. Offline.
 //   token-text-bounded: a token whose symbol() and name() are 2 MB, received for a micro-payment through executeTx: the
 //                       spend is recorded and counted, every line verifies, the asset text is bounded, later spends work.
 //   decode-clean:       token text is capped and loses control and formatting characters at decode; normAction caps assets.
@@ -8,6 +9,10 @@
 //   bad-line-append:    after a line that is too long (or not JSON), appends still work and chain onto the last good hash.
 //   verify-agrees:      verify_ledger, the snapshot and decisions apply the same MAX_LINE rule; acknowledge-rewind refuses
 //                       a broken chain with its own message and works once the owner cuts the ledger back.
+//   record-lock-busy:   record() while another live process holds the lock: journalled, counted once, appended later.
+//   known-owner-intended: one payment the policy let through never makes an address known (upgrade from 1.0.x included);
+//                       an owner approval, a grant the owner named, or payments on two days do.
+//   break-lock-turns:   one breaker at a time, and a waiter acting on an earlier read never moves a newer lock.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -221,13 +226,75 @@ async function scenario(name) {
       check('the retry timer moves it into the ledger on its own', P.pendingSpends().length === 0 && P.ledgerSnapshot().entries.filter((e) => e.journaled).length === 2, JSON.stringify(P.pendingSpends()));
       break;
     }
+    case 'known-owner-intended': {
+      // the ledger an upgrade from 1.0.x leaves: x402 spends on earlier days recorded with the host only (no pay-to)
+      const day = (n) => { const at = new Date(Date.now() - n * 86_400_000).toISOString(); return { at, day: at.slice(0, 10) }; };
+      const old = chain([1, 2].map((n) => ({ ...day(n), valueUsd: 0.6, counterparty: 'vendor.example', memo: 'x402 vendor.example 0xab', action: { type: 'x402', chain: 'base', protocol: 'x402' }, approvedBy: 'policy', tool: 'x402', chain: 'base' })));
+      fs.writeFileSync(log, old.join('\n') + '\n');
+      fs.writeFileSync(head, JSON.stringify({ seq: 2, hash: JSON.parse(old[1]).hash, at: JSON.parse(old[1]).at }));
+      const P = await import(srcUrl('policy.js'));
+      const GENUINE = '0x1234' + 'a'.repeat(32) + '5678', POISON = '0x1234' + 'b'.repeat(32) + '5678';
+      const pay = (host, payTo, usd = 0.6) => P.evaluate({ valueUsd: usd, merchant: host, parties: [payTo], x402: true, x402Host: host });
+      const first = pay('vendor2.example', POISON);
+      check('upgrade: the first payment to a look-alike pay-to is not flagged (the genuine pay-to was never recorded: a documented limit)', first.decision === 'allow' && !first.lookalike, JSON.stringify(first.reasons));
+      P.record({ valueUsd: 0.6, counterparty: 'vendor2.example', memo: 'x402 vendor2.example', meta: { tool: 'x402', chain: 'base', payTo: POISON } });
+      const genuine = pay('vendor.example', GENUINE);
+      check('one payment the policy let through does not make the look-alike known: the genuine pay-to is not held as its look-alike', genuine.decision === 'allow' && !genuine.lookalike, JSON.stringify(genuine.reasons));
+      P.record({ valueUsd: 0.6, counterparty: 'vendor.example', memo: 'x402 vendor.example', meta: { tool: 'x402', chain: 'base', payTo: GENUINE } });
+      P.record({ valueUsd: 0.6, counterparty: 'vendor.example', memo: 'x402 vendor.example', meta: { tool: 'x402', chain: 'base', payTo: GENUINE }, now: Date.now() - 86_400_000 });
+      const after = pay('vendor3.example', POISON);
+      check('the genuine pay-to, paid on two days, is known: the look-alike is held from then on', after.decision === 'needs_approval' && after.lookalike?.some((l) => l.address === POISON), JSON.stringify(after.reasons));
+      // several payments on one day without an owner do not make an address known
+      const R = '0x5555' + 'c'.repeat(32) + '6666', RL = '0x5555' + 'd'.repeat(32) + '6666';
+      for (let i = 0; i < 3; i++) P.record({ valueUsd: 0.5, counterparty: R, memo: `tx ${i}` });
+      check('three payments on one day the policy let through do not make an address known', !P.evaluate({ valueUsd: 0.5, recipient: RL }).lookalike);
+      // owner-intended: an owner approval, a grant the owner named, a configured address
+      const A = '0x7777' + 'e'.repeat(32) + '8888', AL = '0x7777' + 'f'.repeat(32) + '8888';
+      P.record({ valueUsd: 1, counterparty: A, memo: 'tx approved', approval: 'ABCDEF12' });
+      check('an owner-approved payment makes its counterparty known at once', P.evaluate({ valueUsd: 0.5, recipient: AL }).lookalike?.length === 1);
+      const G = '0x9999' + '1'.repeat(32) + 'aaaa', GL = '0x9999' + '2'.repeat(32) + 'aaaa';
+      const g = P.createGrant({ counterparty: G, maxUsdTotal: 10, hours: 1 });
+      P.record({ valueUsd: 1, counterparty: G, memo: 'tx under grant', grant: g.id });
+      check('a spend under a grant the owner made for that counterparty makes it known', P.evaluate({ valueUsd: 0.5, recipient: GL }).lookalike?.length === 1);
+      break;
+    }
+    case 'break-lock-turns': {
+      const L = await import(srcUrl('lockfile.js'));
+      const file = path.join(dir, 'x.lock');
+      const old = (Date.now() - 10 * 60_000) / 1000;
+      const stale = (token) => { fs.writeFileSync(file, JSON.stringify({ pid: 999_999_999, host: 'another-host', token, started: new Date(0).toISOString() })); fs.utimesSync(file, old, old); return { mtimeMs: fs.statSync(file).mtimeMs, owner: { pid: 999_999_999, host: 'another-host', token } }; };
+      const tokenNow = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).token; } catch { return null; } };
+      const seen = stale('T0');
+      L.breakLock(file, seen);
+      check('an abandoned lock is broken', tokenNow() === null && !fs.existsSync(`${file}.breaking`));
+      // a third waiter takes the lock; a second waiter still acts on what it read before the first break
+      fs.writeFileSync(file, JSON.stringify({ pid: process.pid, host: os.hostname(), token: 'T3', started: new Date().toISOString() }));
+      L.breakLock(file, seen);
+      check('a waiter acting on an earlier read never moves the lock another waiter took since', tokenNow() === 'T3');
+      // another breaker is at work (its guard exists): this one leaves the lock alone
+      stale('T5');
+      fs.mkdirSync(`${file}.breaking`);
+      L.breakLock(file, { mtimeMs: fs.statSync(file).mtimeMs, owner: { token: 'T5' } });
+      check('while another breaker holds the guard, nothing is moved', tokenNow() === 'T5');
+      // a guard left by a breaker that died is cleared once it is stale, and the next waiter breaks the lock
+      fs.utimesSync(`${file}.breaking`, old, old);
+      L.breakLock(file, { mtimeMs: fs.statSync(file).mtimeMs, owner: { token: 'T5' } });
+      L.breakLock(file, { mtimeMs: fs.statSync(file).mtimeMs, owner: { token: 'T5' } });
+      check('a stale guard is cleared and the abandoned lock is then broken', tokenNow() === null && !fs.existsSync(`${file}.breaking`));
+      // end to end: withFileLock takes over an abandoned lock
+      stale('T6');
+      let ran = false;
+      L.withFileLock(() => { ran = true; }, file);
+      check('withFileLock takes over an abandoned lock and releases it', ran && !fs.existsSync(file));
+      break;
+    }
     default: check('known scenario', false, name);
   }
   process.stdout.write(`RESULT ${JSON.stringify(results)}\n`);
   process.exit(0);
 }
 
-const SCENARIOS = ['token-text-bounded', 'decode-clean', 'entry-fits', 'bad-line-append', 'verify-agrees', 'record-lock-busy'];
+const SCENARIOS = ['token-text-bounded', 'decode-clean', 'entry-fits', 'bad-line-append', 'verify-agrees', 'record-lock-busy', 'known-owner-intended', 'break-lock-turns'];
 if (process.argv[2] === '--scenario') await scenario(process.argv[3]);
 
 let passed = 0, failed = 0;
