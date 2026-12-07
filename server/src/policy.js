@@ -143,11 +143,16 @@ const hashOf = ({ hash, ...rest }) => createHash('sha256').update(canonical(rest
 // A ledger line must be exactly what JSON.stringify wrote (the entry's own key order, no whitespace): a line with
 // duplicate keys, or reformatted, is not the entry that was hashed, whatever a lenient parser makes of it. A trailing
 // CR (a file converted to CRLF) and blank lines are tolerated: readLines drops blank lines, and the CR is trimmed here.
-const canonicalLine = (e, line) => JSON.stringify(e) === line.trim();
+// An amount Leeway never writes: a spend's valueUsd below 0 or not finite (a negative "spend" in a well-chained line
+// would raise the remaining budget; the chain is unkeyed, so anyone who can write the file can append one), or any other
+// non-finite amount. Such a line fails verification like an edited one, and is never counted (ingest).
+const badAmount = (e) => (typeof e.valueUsd === 'number' && !(Number.isFinite(e.valueUsd) && e.valueUsd >= 0)) || (typeof e.usd === 'number' && !Number.isFinite(e.usd));
+const canonicalLine = (e, line) => JSON.stringify(e) === line.trim() && !badAmount(e);
 const lineProblem = (e, line, seq, prev) => (!e || typeof e !== 'object' ? 'line is not valid JSON'
   : e.seq !== seq ? `expected seq ${seq}, found ${e.seq}`
   : e.prev !== prev ? 'prev does not match the hash of the previous entry'
   : e.hash !== hashOf(e) ? 'hash does not match the entry'
+  : badAmount(e) ? 'an amount is negative or not a finite number (Leeway never writes one)'
   : !canonicalLine(e, line) ? 'line is not the canonical JSON of the entry (duplicate keys or reformatted)'
   : null);
 
@@ -253,7 +258,7 @@ function ingest(c, line) {
   // Safe transaction used its nonce)
   if (e?.kind === 'safe_proposed' && typeof e.safeTxHash === 'string') { c.safeProposed.set(e.safeTxHash, e); c.valid++; c.last = e; return; }
   if (e?.kind === 'safe_settled' && typeof e.safeTxHash === 'string') { c.safeSettled.add(e.safeTxHash); c.valid++; c.last = e; return; }
-  if (!e || typeof e.valueUsd !== 'number') return;
+  if (!e || typeof e.valueUsd !== 'number' || badAmount(e)) return; // never counted, also after a break in the chain
   c.valid++; c.last = e;
   if (typeof e.safeTx?.hash === 'string') c.safeSettled.add(e.safeTx.hash);
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
