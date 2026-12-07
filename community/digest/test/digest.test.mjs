@@ -12,7 +12,7 @@ import { GENESIS, checkScoreboard, publicKeyB64, signDoc } from '../../bounty/li
 import { withManifest } from '../../rewards/lib.mjs';
 import {
   FORBIDDEN, TG_CAPTION, TG_MESSAGE, X_LIMIT, assertWording, buildDigest, changelogHeadings, claimsMarkdown, classify, commitArea, gitSource,
-  memorySource, parseWeek, releaseSummary, roadmapNow, seriesNumber, shorten, weekDates, wordingProblem, xLength,
+  keyFingerprint, memorySource, parseWeek, releaseSummary, roadmapNow, seriesNumber, shorten, weekDates, wordingProblem, xLength,
 } from '../lib.mjs';
 import { main } from '../digest.mjs';
 
@@ -106,6 +106,9 @@ function fixture(over = {}, drop = []) {
   commit('c000003', '2026-12-24T10:00:00Z', 'Server: fix a crash in the ledger export', ['server/src/ledger.js']);
   return memorySource(snaps);
 }
+// the fixture owner key is a test key: pin it (the default pin is the real owner key, see z-findings.test.mjs)
+const PIN = keyFingerprint(PUB);
+const build = (o) => buildDigest({ ownerKeyPin: PIN, ...o });
 const NOW = Date.parse('2027-01-05T00:00:00Z');
 const NPM_OK = { mode: 'ok', latest: '2.0.0', checkedAt: '2027-01-05T00:00:00Z' };
 const all = (d) => [...d.x, d.telegram.text].join('\n');
@@ -137,7 +140,7 @@ check('release summary collapses many versions', releaseSummary([1, 2, 3, 4].map
 /* ---------- a week with a release ---------- */
 
 {
-  const d = buildDigest({ source: fixture(), week: '2026-W51', now: NOW, npm: NPM_OK });
+  const d = build({ source: fixture(), week: '2026-W51', now: NOW, npm: NPM_OK });
   shape(d, 'W51');
   check('W51: label and dates', d.label === 'Leeway Week #2' && d.dates === 'Dec 14–20, 2026' && d.inProgress === false);
   const srv = d.releases.find((r) => r.version === '2.0.0'), g = d.releases.find((r) => r.version === '0.5.0');
@@ -162,7 +165,7 @@ check('release summary collapses many versions', releaseSummary([1, 2, 3, 4].map
   check('W51: metrics: stars posted, unknown downloads not posted', all(d).includes('7 GitHub stars') && !/npm downloads/.test(all(d)) && d.claims.some((c) => /unknown \(not posted\)/.test(c.claim)));
   check('W51: next from the roadmap, in order', /Next, in roadmap order:\n• 2\.1 · Spend caps\n• Distribution\n• Measurement/.test(d.x[d.x.length - 1]));
   const md = claimsMarkdown(d.claims);
-  check('W51: claims trace to commits, txs and files', /commit b000003/.test(md) && md.includes(`tx ${BURNS[1].tx}`) && /CHANGELOG\.md @ b000010/.test(md) && /registry\.npmjs\.org.*latest = 2\.0\.0/.test(md) && /round-1-scoreboard\.json @ b000010 .*signature verified/.test(md));
+  check('W51: claims trace to commits, txs and files', /commit subject of b000003/.test(md) && md.includes(`tx ${BURNS[1].tx}`) && /CHANGELOG\.md @ b000010/.test(md) && /registry\.npmjs\.org.*latest = 2\.0\.0/.test(md) && /round-1-scoreboard\.json @ b000010 .*signature verified/.test(md));
   check('W51: claims table escapes pipes', md.includes('\\| pipes'));
   check('W51: card data for the creative', d.card.label === 'Leeway Week #2' && d.card.shipped.length >= 1 && d.card.shipped.length <= 4 && d.card.burned.pct === '1.18%' && d.card.next.length === 3);
 }
@@ -170,52 +173,52 @@ check('release summary collapses many versions', releaseSummary([1, 2, 3, 4].map
 /* ---------- npm: mismatch and offline leave the claim out ---------- */
 
 {
-  const mismatch = buildDigest({ source: fixture(), week: '2026-W51', now: NOW, npm: { mode: 'ok', latest: '1.9.9' } });
+  const mismatch = build({ source: fixture(), week: '2026-W51', now: NOW, npm: { mode: 'ok', latest: '1.9.9' } });
   check('npm mismatch: no "on npm" anywhere', !/on npm/.test(all(mismatch)) && !mismatch.claims.some((c) => /on npm/.test(c.claim) && !/^No/.test(c.claim)));
   shape(mismatch, 'npm mismatch');
-  const off = buildDigest({ source: fixture(), week: '2026-W51', now: NOW, npm: { mode: 'offline' } });
+  const off = build({ source: fixture(), week: '2026-W51', now: NOW, npm: { mode: 'offline' } });
   check('offline: no "on npm", and the claims say why', !/on npm/.test(all(off)) && off.claims.some((c) => c.claim === 'No "on npm" claim' && /--offline/.test(c.source)));
-  const down = buildDigest({ source: fixture(), week: '2026-W51', now: NOW, npm: { mode: 'unknown' } });
+  const down = build({ source: fixture(), week: '2026-W51', now: NOW, npm: { mode: 'unknown' } });
   check('registry unreachable: no "on npm", a warning', !/on npm/.test(all(down)) && down.warnings.some((w) => /npm registry/.test(w)));
 }
 
 /* ---------- a week without a release ---------- */
 
 {
-  const d = buildDigest({ source: fixture(), week: '2026-W52', now: NOW, npm: NPM_OK });
+  const d = build({ source: fixture(), week: '2026-W52', now: NOW, npm: NPM_OK });
   shape(d, 'W52');
   check('W52: no release; commits counted without chores', d.releases.length === 0 && d.x[0].includes('No release this week; 2 commits on main.'), d.x[0]);
   check('W52: leaderboard moves from the previous signed board', /bob #2 → #1/.test(d.breakLeeway.changeLine) && /alice #1 → #2/.test(d.breakLeeway.changeLine) && /carol new at #3/.test(d.breakLeeway.changeLine));
   check('W52: one small burn, whole tokens', d.burns.week.count === 1 && d.burns.week.tokens === '5' && d.burns.total.count === 4);
-  const live = buildDigest({ source: fixture(), week: '2026-W52', now: Date.parse('2026-12-22T12:00:00Z'), npm: NPM_OK });
+  const live = build({ source: fixture(), week: '2026-W52', now: Date.parse('2026-12-22T12:00:00Z'), npm: NPM_OK });
   check('W52 while running: "so far" wording and only what happened yet', live.inProgress && /No release so far this week; 0 commits|Nothing new on main yet this week/.test(live.x[0]) && live.burns.week.count === 0 && /No burns this week so far/.test(live.x.join('\n')), live.x[0]);
 }
 
 /* ---------- burns absent ---------- */
 
 {
-  const d = buildDigest({ source: fixture({}, ['site/token/burns.json']), week: '2026-W51', now: NOW, npm: NPM_OK });
+  const d = build({ source: fixture({}, ['site/token/burns.json']), week: '2026-W51', now: NOW, npm: NPM_OK });
   shape(d, 'no burns file');
   check('no burns file: no burn post, a claims row says so', !/burn/i.test(d.x.join('\n')) && !/Burned/.test(d.telegram.text) && d.claims.some((c) => c.claim === 'Burns: not posted') && d.burns === null);
-  const broken = buildDigest({ source: fixture({ 'site/token/burns.json': '{"burns":[{"amount":"x"}]}' }), week: '2026-W51', now: NOW, npm: NPM_OK });
+  const broken = build({ source: fixture({ 'site/token/burns.json': '{"burns":[{"amount":"x"}]}' }), week: '2026-W51', now: NOW, npm: NPM_OK });
   check('malformed burns: not posted, with a warning', broken.burns === null && broken.warnings.some((w) => /burns/.test(w)));
 }
 
 /* ---------- Break Leeway: unsigned, absent, foreign key ---------- */
 
 {
-  const unsigned = buildDigest({ source: fixture({}, ['community/bounty/rounds/round-1-program.json.sig']), week: '2026-W51', now: NOW, npm: NPM_OK });
+  const unsigned = build({ source: fixture({}, ['community/bounty/rounds/round-1-program.json.sig']), week: '2026-W51', now: NOW, npm: NPM_OK });
   check('unsigned program: "not open yet", "no scores yet"', unsigned.breakLeeway.status === 'soon' && /not open yet/.test(unsigned.breakLeeway.headline) && /No scores yet/.test(unsigned.breakLeeway.detail) && unsigned.warnings.some((w) => /signature/.test(w)));
   check('unsigned program: the scoreboard is ignored too', !/alice|bob/.test(all(unsigned)));
-  const absent = buildDigest({ source: fixture({}, ['community/bounty/rounds/round-1-program.json', 'community/bounty/rounds/round-1-program.json.sig']), week: '2026-W51', now: NOW, npm: NPM_OK });
+  const absent = build({ source: fixture({}, ['community/bounty/rounds/round-1-program.json', 'community/bounty/rounds/round-1-program.json.sig']), week: '2026-W51', now: NOW, npm: NPM_OK });
   check('absent program: "not open yet"', absent.breakLeeway.status === 'soon' && /not open yet/.test(absent.x.join('\n')));
-  const foreign = buildDigest({ source: fixture({ 'community/bounty/rounds/round-1-program.json.sig': sig(program, stranger.privateKey) }), week: '2026-W51', now: NOW, npm: NPM_OK });
+  const foreign = build({ source: fixture({ 'community/bounty/rounds/round-1-program.json.sig': sig(program, stranger.privateKey) }), week: '2026-W51', now: NOW, npm: NPM_OK });
   check('program signed by another key: "not open yet"', foreign.breakLeeway.status === 'soon');
-  const unpinned = buildDigest({ source: fixture({ 'community/bounty/config.json': CONFIG(null) }), week: '2026-W51', now: NOW, npm: NPM_OK });
+  const unpinned = build({ source: fixture({ 'community/bounty/config.json': CONFIG(null) }), week: '2026-W51', now: NOW, npm: NPM_OK });
   check('no pinned owner key: "not open yet"', unpinned.breakLeeway.status === 'soon');
-  const before = buildDigest({ source: fixture(), week: '2026-W51', now: Date.parse('2026-12-14T12:00:00Z'), npm: NPM_OK });
+  const before = build({ source: fixture(), week: '2026-W51', now: Date.parse('2026-12-14T12:00:00Z'), npm: NPM_OK });
   check('before the window: opens <date>, no scores yet', before.breakLeeway.status === 'upcoming' && /opens Dec 15, 14:00 UTC/.test(before.breakLeeway.headline) && /No scores yet/.test(before.breakLeeway.detail));
-  const tampered = buildDigest({ source: fixture({ 'community/bounty/rounds/round-1-scoreboard.json': J({ ...board1, rows: [row(1, '@mallory', 40, { high: 1 })] }) }), week: '2026-W51', now: NOW, npm: NPM_OK });
+  const tampered = build({ source: fixture({ 'community/bounty/rounds/round-1-scoreboard.json': J({ ...board1, rows: [row(1, '@mallory', 40, { high: 1 })] }) }), week: '2026-W51', now: NOW, npm: NPM_OK });
   check('tampered scoreboard: ignored ("no scores yet")', !/mallory/.test(all(tampered)) && /No scores yet/.test(tampered.breakLeeway.detail));
 }
 
@@ -230,11 +233,11 @@ check('release summary collapses many versions', releaseSummary([1, 2, 3, 4].map
   const snaps = [{ rev: 'z0', at: '2026-12-10T00:00:00Z', subject: 'start', changed: ['README.md'], files: { ...base } }];
   for (let i = 1; i <= 40; i++) snaps.push({ rev: `z${i}`, at: `2026-12-${String(14 + (i % 6)).padStart(2, '0')}T${String(i % 24).padStart(2, '0')}:00:00Z`, subject: `${long} <&> ${i}`, changed: [['server/a.js', 'extension/a.js', 'site/a.html', 'community/a.mjs', 'docs/a.md'][i % 5]], files: { ...base, ...many, 'site/token/burns.json': burnsDoc(Array.from({ length: 30 }, (_, k) => burn(k + 1, `2026-12-15T${String(k % 24).padStart(2, '0')}:00:00Z`, 1000 + k)), '2026-12-21T00:00:00Z') } });
   const src = memorySource(snaps);
-  const d = buildDigest({ source: src, week: '2026-W51', now: NOW, npm: { mode: 'ok', latest: '3.30.0' } });
+  const d = build({ source: src, week: '2026-W51', now: NOW, npm: { mode: 'ok', latest: '3.30.0' } });
   shape(d, 'long week');
   check('long week: Telegram message within 4096', d.telegram.text.length <= TG_MESSAGE && d.telegram.limit === TG_MESSAGE, String(d.telegram.text.length));
   check('long week: many releases collapse on X', /3\.1\.0 → 3\.30\.0 \(30 releases; 3\.30\.0 on npm\)/.test(d.x[0]), d.x[0]);
-  const c = buildDigest({ source: src, week: '2026-W51', now: NOW, npm: { mode: 'ok', latest: '3.30.0' }, caption: true });
+  const c = build({ source: src, week: '2026-W51', now: NOW, npm: { mode: 'ok', latest: '3.30.0' }, caption: true });
   check('caption mode: Telegram within 1024', c.telegram.text.length <= TG_CAPTION && c.telegram.limit === TG_CAPTION && c.telegram.mode === 'caption', String(c.telegram.text.length));
   check('caption mode: still names the release and the burns', /3\.30\.0/.test(c.telegram.text) && /Burned/.test(c.telegram.text));
 }
@@ -263,7 +266,7 @@ check('release summary collapses many versions', releaseSummary([1, 2, 3, 4].map
   check('gitSource: the commit that added a heading', intro && cs.find((c) => c.subject.startsWith('Release')).sha === intro.sha);
 
   const fakeFetch = (latest) => async (url) => { if (String(url).startsWith('https://registry.npmjs.org/')) return new Response(JSON.stringify({ latest }), { status: 200 }); throw new Error(`unexpected fetch ${url}`); };
-  const run = async (argv, latest = '2.0.0') => { const o = [], e = []; const code = await main(argv, { root: repo, now: NOW, fetchImpl: fakeFetch(latest), out: (s) => o.push(s), err: (s) => e.push(s) }); return { code, out: o.join('\n'), err: e.join('\n') }; };
+  const run = async (argv, latest = '2.0.0') => { const o = [], e = []; const code = await main(argv, { root: repo, now: NOW, env: { LEEWAY_OWNER_KEY_SHA256: PIN }, fetchImpl: fakeFetch(latest), out: (s) => o.push(s), err: (s) => e.push(s) }); return { code, out: o.join('\n'), err: e.join('\n') }; };
   const outDir = path.join(tmp, 'out');
   const r1 = await run(['--week', '2026-W51', '--ref', 'main', '--out', outDir]);
   check('CLI: text output with the thread, Telegram and claims', r1.code === 0 && /===== X thread/.test(r1.out) && /===== Telegram/.test(r1.out) && /\| # \| Claim \| Source \|/.test(r1.out), r1.err);

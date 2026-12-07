@@ -56,6 +56,7 @@ jobs:
         env:
           WEEK: ${{ inputs.week }}
           OFFLINE: ${{ inputs.offline }}
+          LEEWAY_OWNER_KEY_SHA256: ${{ vars.LEEWAY_OWNER_KEY_SHA256 }} # optional: the pinned owner key fingerprint after a key rotation
         run: |
           mkdir -p digest-out
           args=(--ref main --out digest-out)

@@ -43,7 +43,12 @@ export async function main(argv, io = {}) {
     }
     const burnsDoc = o['refresh-burns'] ? await readBurns({ fetchImpl }) : undefined;
     const source = io.source || gitSource({ root: io.root || ROOT, ref: o.ref });
-    const d = buildDigest({ source, week, now, npm, caption: o.caption, burnsDoc, round: o.round });
+    // the owner key fingerprint the Break Leeway files must be signed with (Z-D3): the pinned constant, or a workflow
+    // variable LEEWAY_OWNER_KEY_SHA256 after a key rotation
+    const env = io.env || process.env;
+    const pin = String(env.LEEWAY_OWNER_KEY_SHA256 || '').trim().toLowerCase();
+    if (pin && !/^[0-9a-f]{64}$/.test(pin)) throw new Error('LEEWAY_OWNER_KEY_SHA256 must be 64 hex characters (sha256 of the DER SPKI owner key)');
+    const d = buildDigest({ source, week, now, npm, caption: o.caption, burnsDoc, round: o.round, ...(pin && { ownerKeyPin: pin }) });
     if (o.out) {
       const dir = path.resolve(o.out);
       fs.mkdirSync(dir, { recursive: true });
