@@ -40,6 +40,7 @@
     "test:policy": "node test/policy.js",
     "test:policy-file": "node test/policy-file.js",
     "test:policy-templates": "node test/policy-templates.js",
+    "test:policy-v2": "node test/policy-v2.js",
     "test:equities": "node test/equities.js",
     "test:smart": "node test/smart.js",
     "test:boot": "node test/boot.js",

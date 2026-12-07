@@ -179,12 +179,15 @@ export const BUDGET_WINDOWS = ['calendar', 'rolling'];
 export const BUDGET_PER = ['counterparty', 'agent'];
 const MAX_LIST = 100;
 
-/** The closest known name to a misspelt key (edit distance at most 2), for "did you mean". */
+/** The closest known name to a misspelt key (edit distance at most 2, a swapped pair counting 1), for "did you mean". */
 function closest(k, known) {
   const d = (a, b) => {
     const m = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
     for (let j = 1; j <= b.length; j++) m[0][j] = j;
-    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+      m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) m[i][j] = Math.min(m[i][j], m[i - 2][j - 2] + 1); // a swapped pair
+    }
     return m[a.length][b.length];
   };
   const s = String(k).toLowerCase().slice(0, 64);
@@ -408,8 +411,8 @@ export function validatePolicy(raw) {
     }
     if (v2 && w.tz != null) {
       const z = tzOf(w.tz, `${W}.tz`, errors);
-      if (z && w.hours == null && w.days == null) errors.push(`${W}.tz: applies to "hours" and "days"; this rule has neither`);
-      else if (z && w.utc_hours != null) errors.push(`${W}.tz: "utc_hours" is always UTC; use "hours" with "tz" instead`);
+      if (z && w.utc_hours != null) errors.push(`${W}.tz: "utc_hours" is always UTC; use "hours" with "tz" instead`);
+      else if (z && w.hours == null && w.days == null) errors.push(`${W}.tz: applies to "hours" and "days"; this rule has neither`);
       else if (z && z !== 'UTC') when.tz = z; // UTC is the default: one canonical form
     }
     let budget = null;
