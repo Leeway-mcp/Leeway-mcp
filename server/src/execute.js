@@ -658,7 +658,7 @@ export function schemeRefusal(scheme, { short = false } = {}) {
   if (typeof scheme !== 'string') return `x402 option's scheme is not a string (${merchantText(scheme, 32)}): refused. ${PAYS_ONLY}`;
   const t = cleanText(scheme, 32);
   if (!t) return `x402 option's scheme is empty or only invisible characters: refused. ${PAYS_ONLY}`;
-  if (t !== scheme) return `x402 scheme "${t}" (as sent, with hidden or control characters, surrounding spaces or excess length removed for display) is not supported: scheme names are matched exactly. ${PAYS_ONLY}`;
+  if (t !== scheme) return short ? `x402 scheme "${t}" (cleaned for display) is not supported: ${PAYS_ONLY}` : `x402 scheme "${t}" (as sent, with hidden or control characters, surrounding spaces or excess length removed for display) is not supported: scheme names are matched exactly. ${PAYS_ONLY}`;
   if (PAID_SCHEMES.includes(t.toLowerCase())) return `x402 scheme "${t}" is not supported: scheme names are case-sensitive. ${PAYS_ONLY}`;
   return `x402 scheme "${t}" is not supported: ${PAYS_ONLY}`;
 }
