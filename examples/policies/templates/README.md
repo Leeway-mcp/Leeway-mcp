@@ -136,7 +136,9 @@ another template. Version 2.
   night starts at 21:00 UTC, in winter at 22:00 UTC. On the night the clocks go forward the skipped hour never happens;
   when they go back the repeated hour counts twice.
 - At night: contract calls, permits and signatures refused; nothing of $100 or more; every transfer or swap that moves
-  value asks; x402 calls up to $0.50 each and $5 in the night hours of a London calendar day, then the owner decides.
+  value asks; x402 calls up to $0.50 each and $5 in the night hours of each London calendar day, then the owner decides. The
+  count restarts at midnight, so one night (22:00-07:00) can use up to $10 without the owner: $5 before midnight and
+  $5 after. Halve `daily_usd` if $5 must hold for the whole night.
 - At weekends (London time): anything of $1 or more asks; contract calls and signatures refused.
 - An action without a time counts as night and weekend (fail closed).
 - Does not: carry one budget across midnight (the night budget resets at 00:00 London time, in the middle of the night
