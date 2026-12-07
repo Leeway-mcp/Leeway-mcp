@@ -2,7 +2,9 @@
 // Leeway Guard), the known set read from the verified ledger and the owner's configuration, the policy decision
 // (needs_approval with a reason naming both addresses), no cover by the micro-allowance, a grant, a budget session or an
 // intent mandate, an owner approval that confirms the address once, the settings and their bounds, then end to end: MCP
-// send_transaction and x402_pay over stdio and the Leeway Firewall, both with the chain stub. Offline.
+// send_transaction and x402_pay over stdio and the Leeway Firewall, both with the chain stub. Red team AD: an untrusted
+// config file never makes an address known (AD-2), forwarded transfers and calldata-only recipients are compared (AD-1),
+// a confirmed look-alike is known afterwards (AD-3), agents see only a shortened diff (AD-4). Offline.
 import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
@@ -37,6 +39,15 @@ const CONF = '0xc0f1' + '5'.repeat(32) + 'beef';     // named in LEEWAY_COUNTERP
 const CONF_LIKE = '0xc0f1' + '6'.repeat(32) + 'beef';
 const USDC = '0x036cbd53842c5426634e7929541ec2318f3dcf7e';
 const FROM = '0x9999999999999999999999999999999999999999';
+const FWD = '0xd15e' + '5'.repeat(32) + 'd15e';     // a disperse / forwarder contract the owner allowlisted
+const BRIDGE = '0xb41d' + '6'.repeat(32) + 'b41d';  // a bridge depositor: the recipient lives only in the calldata
+const ROUTER = '0x7007' + '8'.repeat(32) + '7007';  // a router with a recipient argument (tokens leave a pool)
+const POOL = '0x9001' + '9'.repeat(32) + '9001';
+const TOK = '0x70c0' + '4'.repeat(32) + '70c0';     // a non-curated ERC-20 the owner allowlisted
+const VANITY = '0x1a2b' + '7'.repeat(32) + '9f0e';  // a legitimate payee that happens to share 4 + 4 characters with REAL
+const PROTO = '0x' + 'ab'.repeat(20);               // chain stub: a protocol contract without events
+const word = (n) => BigInt(n).toString(16).padStart(64, '0');
+const depositData = (to) => '0xf340fa01' + pad(to);  // deposit(address recipientOnTheOtherChain)
 
 /* ================= the shared rule (lookalike-core.js) ================= */
 const L = await import('../src/lookalike-core.js');
@@ -94,6 +105,7 @@ Object.assign(process.env, baseEnv(dir), {
   LEEWAY_AGENT_KEY: generatePrivateKey(), LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_EXECUTION: 'on', LEEWAY_OWNER_PUBKEY: '',
   LEEWAY_DAILY_LIMIT_USD: '500', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '500', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_GRANT_MAX_USD: '100',
   LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_COUNTERPARTY_LIMITS: `${CONF}=100`,
+  LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${FWD},base-sepolia:${BRIDGE},base-sepolia:${ROUTER},base-sepolia:${TOK}`,
 });
 const P = await import('../src/policy.js');
 const X = await import('../src/execute.js');
@@ -104,17 +116,26 @@ const { configErrors } = await import('../src/config.js');
 const { contractCallCheck } = await import('../src/contracts.js');
 const { CHAINS } = await import('../src/data.js');
 const { chainMock, prices } = await import('./fixtures/signer-mocks.mjs');
+const { simulateV1Answer, NATIVE } = await import('./fixtures/sim-v1.mjs');
+const { calldataAddresses } = await import('../src/onchain.js');
 check('defaults: 4 and 4, no configuration error', P.policy.lookalikePrefix === 4 && P.policy.lookalikeSuffix === 4 && !configErrors.some((e) => /LOOKALIKE/.test(e)));
 
 const reasonsOf = (r) => JSON.stringify([r.reason, r.reasons, r.policy?.reasons, r.simulation?.policy?.reasons, r.mandate_refused]);
-const lookalikeReason = (r, target = POISON, known = REAL) => new RegExp(`look-alike address: ${target} looks like ${known} you paid before \\(same first 4 and last 4 hex characters`).test(reasonsOf(r));
+// the agent-facing text (tool results, policy_check, Firewall clients): a shortened diff of both, no source (AD-4)
+const shortReason = (target = POISON, known = REAL) => `look-alike address: ${L.showDiff(target, known)} looks like a counterparty known to the owner (${L.showDiff(known, target)}; same first 4 and last 4 hex characters, a different address)`;
+const lookalikeReason = (r, target = POISON, known = REAL) => reasonsOf(r).includes(shortReason(target, known));
+// the owner's text (approval channels, CLI): both full addresses and the source
+const ownerReason = (reasons, target = POISON, known = REAL, where = 'you paid before') => JSON.stringify(reasons).includes(`look-alike address: ${target} looks like ${known} ${where} (same first 4 and last 4 hex characters`);
+const leaks = (r, known = REAL) => JSON.stringify(r).includes(known) || /you paid before|allowlist or counterparty budgets/.test(JSON.stringify(r));
 
 P.record({ valueUsd: 5, counterparty: REAL, memo: 'tx paid REAL', meta: { tool: 'tx', chain: 'base' } });
 const e1 = P.evaluate({ valueUsd: 0.5, recipient: POISON });
 check('a $0.50 transfer to a look-alike of an address paid before needs approval (the micro-allowance does not cover it)', e1.decision === 'needs_approval' && !e1.reasons.some((r) => /micro-payment allowance/.test(r)), e1.reasons.join('; '));
-check('the reason names both full addresses, "you paid before", the rule and the differing middle', lookalikeReason(e1) && e1.reasons[0].includes('0x1a2b…cccccc…9f0e vs 0x1a2b…333333…9f0e') && /possible address poisoning/.test(e1.reasons[0]), e1.reasons[0]);
-check('the decision carries the structured hit (address, looks_like, source ledger)', e1.lookalike?.length === 1 && e1.lookalike[0].address === POISON && e1.lookalike[0].looks_like === REAL && e1.lookalike[0].source === 'ledger', JSON.stringify(e1.lookalike));
-check('case does not matter: the checksummed look-alike is held the same way', P.evaluate({ valueUsd: 0.5, recipient: getAddress(POISON) }).lookalike?.[0]?.looks_like === REAL);
+check('AD-4: the agent-facing reason shows a shortened diff of both addresses and the rule, never the known address in full or where it is known from', lookalikeReason(e1) && /possible address poisoning/.test(e1.reasons[0]) && !leaks(e1), e1.reasons[0]);
+check('AD-4: the structured hit names the target and only a shortened diff of the known address (no source)', e1.lookalike?.length === 1 && e1.lookalike[0].address === POISON && e1.lookalike[0].looks_like === '0x1a2b…333333…9f0e' && !('source' in e1.lookalike[0]), JSON.stringify(e1.lookalike));
+const ownerE1 = P.lookalikeOwnerReasons(e1.reasons, e1);
+check('AD-4: the owner\'s text (lookalikeOwnerReasons) names both full addresses, "you paid before" and the differing middle', ownerReason(ownerE1) && ownerE1[0].includes('0x1a2b…cccccc…9f0e vs 0x1a2b…333333…9f0e') && P.agentReason(ownerE1[0]) === e1.reasons[0], ownerE1[0]);
+check('case does not matter: the checksummed look-alike is held the same way', P.evaluate({ valueUsd: 0.5, recipient: getAddress(POISON) }).lookalike?.[0]?.address === POISON);
 const e2 = P.evaluate({ valueUsd: 0.5, recipient: getAddress(REAL) });
 check('the exact known address is unaffected (micro-allowance as before, no look-alike field)', e2.decision === 'allow' && !e2.lookalike && /micro-payment allowance/.test(e2.reasons[0]), e2.reasons.join('; '));
 const e3 = P.evaluate({ valueUsd: 0.5, recipient: NEW });
@@ -126,7 +147,9 @@ check('a look-alike among the parties (an x402 pay-to) is held, the merchant hos
 check('with the simulation\'s screen, a plain revoke\'s spender (in parties, not in screen) is not held; a granted spender is', !P.evaluate({ valueUsd: 0, recipient: USDC, parties: [POISON], screen: [USDC] }).lookalike && P.evaluate({ valueUsd: 0, recipient: USDC, parties: [POISON], screen: [USDC, POISON] }).lookalike?.[0]?.address === POISON);
 check('a deny stays a deny (no look-alike check is needed then)', ((r) => r.decision === 'deny' && !r.lookalike)(P.evaluate({ valueUsd: 600, recipient: POISON })));
 const cf = P.evaluate({ valueUsd: 0.5, recipient: CONF_LIKE });
-check('configured counterparties count as known: a look-alike of a LEEWAY_COUNTERPARTY_LIMITS address is held (source config)', cf.decision === 'needs_approval' && cf.lookalike?.[0]?.source === 'config' && /looks like 0xc0f1.* from your allowlist or counterparty budgets/.test(cf.reasons.join(' ')), cf.reasons.join('; '));
+check('configured counterparties (environment) count as known: a look-alike of a LEEWAY_COUNTERPARTY_LIMITS address is held; the owner sees the source, the agent does not', cf.decision === 'needs_approval' && ownerReason(P.lookalikeOwnerReasons(cf.reasons, cf), CONF_LIKE, CONF, 'from your allowlist or counterparty budgets') && !leaks(cf, CONF), cf.reasons.join('; '));
+check('AD-2: without a config file, or with a trusted one, the configured part of the known set is the policy in force', P.configKnownAddresses(null, null).includes(CONF) && P.configKnownAddresses({ exists: true, trusted: true }, { LEEWAY_ALLOWLIST: NEW }).includes(CONF) && !P.configKnownAddresses({ exists: true, trusted: true }, { LEEWAY_ALLOWLIST: NEW }).includes(NEW));
+check('AD-2: with an untrusted config file, only the environment from before the file counts (allowlist and counterparty budgets)', P.configKnownAddresses({ exists: true, trusted: false }, { LEEWAY_ALLOWLIST: `${NEW}, api.example.com`, LEEWAY_COUNTERPARTY_LIMITS: `${getAddress(NEW2)}=5,api.x.example=2` }).join() === [NEW, NEW2].join());
 check('lookalikesOf: exported for other callers, O(1) per address', P.lookalikesOf([POISON, REAL, NEW, 'api.example.com']).map((l) => l.target).join() === POISON);
 
 // what makes an address known
@@ -140,9 +163,9 @@ P.record({ valueUsd: 0, counterparty: RA, memo: 'owner approved', approval: 'ABC
 P.record({ valueUsd: 0.05, counterparty: 'api.x.example', memo: 'x402', meta: { tool: 'x402', chain: 'base', payTo: getAddress(PT) } });
 check('a $0 action the policy let through on its own does not make its address known', !P.evaluate({ valueUsd: 0.5, recipient: R0L }).lookalike);
 check('dust below $0.01 the policy let through on its own does not either', !P.evaluate({ valueUsd: 0.5, recipient: RDL }).lookalike);
-check('a $0 action an owner approval covered does', P.evaluate({ valueUsd: 0.5, recipient: RAL }).lookalike?.[0]?.looks_like === RA);
+check('a $0 action an owner approval covered does', P.evaluate({ valueUsd: 0.5, recipient: RAL }).lookalike?.[0]?.looks_like === L.showDiff(RA, RAL));
 const xe = P.ledgerSnapshot().entries.at(-1);
-check('an x402 spend records the pay-to (lower case) and makes it known', xe.payTo === PT && P.evaluate({ valueUsd: 0.05, merchant: 'api.y.example', parties: [PTL], x402: true, x402Host: 'api.y.example' }).lookalike?.[0]?.looks_like === PT, JSON.stringify(xe));
+check('an x402 spend records the pay-to (lower case) and makes it known', xe.payTo === PT && P.evaluate({ valueUsd: 0.05, merchant: 'api.y.example', parties: [PTL], x402: true, x402Host: 'api.y.example' }).lookalike?.[0]?.looks_like === L.showDiff(PT, PTL), JSON.stringify(xe));
 
 /* ================= executor: micro-allowance, grant, session, mandate, owner approval ================= */
 const chain = chainMock({ usdc: USDC });
@@ -154,9 +177,10 @@ const tx = (to, valueWei, o = {}) => X.executeTx(ctx, { chain: 'base-sepolia', t
 
 let n = sent.length;
 const x1 = await tx(POISON, ETH_030);
-check('send_transaction: $0.30 to the look-alike is parked for the owner, nothing sent, the reason names both addresses', x1.status === 'pending_approval' && sent.length === n && lookalikeReason(x1), reasonsOf(x1));
+check('send_transaction: $0.30 to the look-alike is parked for the owner, nothing sent; the agent sees the shortened reason only (AD-4)', x1.status === 'pending_approval' && sent.length === n && lookalikeReason(x1) && !leaks(x1), reasonsOf(x1));
 const ap1 = A.listApprovals().find((a) => a.id === x1.approval_id);
-check('the approval request carries the reason and offers no grant from it', ap1 && ap1.grantable === false && ap1.reasons.some((r) => r.startsWith('look-alike address: ')), JSON.stringify(ap1 && { grantable: ap1.grantable, reasons: ap1.reasons }));
+check('the stored approval request (owner channels, CLI) names both full addresses and the source, and offers no grant from it', ap1 && ap1.grantable === false && ownerReason(ap1.reasons), JSON.stringify(ap1 && { grantable: ap1.grantable, reasons: ap1.reasons }));
+check('AD-4: the agent\'s view of that approval (approval_status, list_approvals, the card) is shortened again', ((v) => lookalikeReason(v) && !leaks(v))(A.agentApprovalView(ap1)), JSON.stringify(A.agentApprovalView(ap1)?.reasons));
 const x2 = await tx(REAL, ETH_030);
 check('send_transaction: $0.30 to the exact known address is sent as before (micro-allowance)', x2.status === 'sent' && x2.approved_by === 'policy' && sent.length === n + 1, reasonsOf(x2));
 const x3 = await tx(NEW, ETH_030);
@@ -184,7 +208,7 @@ const m2 = await tx(NEW3, ETH_3USD);
 check('control: a mandate for a new unrelated address covers a $3 transfer', m2.status === 'sent' && /^mandate:/.test(m2.approved_by), reasonsOf(m2));
 const prior = P.evaluate({ valueUsd: 0.05, merchant: 'api.shop.example', parties: [POISON], x402: true, x402Host: 'api.shop.example' });
 const cm = P.claimMandate({ prior, valueUsd: 0.05, pick: () => ({ mandate: 'MTEST', reason: 'covered' }) });
-check('claimMandate: a look-alike found among the parties (its re-evaluation sees only the merchant) still refuses the mandate', !cm.claim && /a mandate never covers a look-alike address \(0x1a2bc.* looks like 0x1a2b3/.test(cm.refused?.[0]?.why ?? ''), JSON.stringify(cm.refused));
+check('claimMandate: a look-alike found among the parties (its re-evaluation sees only the merchant) still refuses the mandate', !cm.claim && /a mandate never covers a look-alike address \(0x1a2bc.* looks like 0x1a2b…333333…9f0e\)/.test(cm.refused?.[0]?.why ?? ''), JSON.stringify(cm.refused));
 
 // budget session (x402)
 const sess = P.createSession({ merchants: ['api.shop.example'], budgetUsd: 20, perPaymentUsd: 5, hours: 1 });
@@ -201,6 +225,82 @@ check('an owner approval sends the look-alike once (a human confirmed the full a
 const o2 = await tx(POISON, ETH_030);
 check('after that payment the address is known: the next $0.30 to it is sent under the micro-allowance', o2.status === 'sent' && o2.approved_by === 'policy', reasonsOf(o2));
 check('and the original address is still known, not a look-alike of the new one', (await tx(REAL, ETH_030)).status === 'sent');
+
+/* ================= AD-1: forwarded transfers and calldata-only recipients ================= */
+const lcs = (x) => String(x).toLowerCase();
+const T_XFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const xfer = (token, a, b, v) => ({ address: token, topics: [T_XFER, '0x' + pad(a), '0x' + pad(b)], data: '0x' + word(v) });
+// POISON itself is known by now (the owner approved it above): AD-1 uses a fresh look-alike of REAL
+const P2 = '0x1a2b' + 'd'.repeat(32) + '9f0e';
+const fwdChain = chainMock({ usdc: USDC });
+const fwdRpc = async (c, method, params) => {
+  if (method === 'eth_getCode' && [FWD, BRIDGE, ROUTER, TOK, POOL].includes(lcs(params[0]))) return '0x6080';
+  if (method === 'eth_call' && lcs(params[0]?.to) === TOK) { const sel = lcs(params[0].data).slice(0, 10); if (sel === '0x313ce567') return '0x' + word(6); if (sel === '0x95d89b41') throw new Error('execution reverted'); }
+  if (method === 'eth_simulateV1') {
+    return simulateV1Answer(params, (x) => {
+      const to = lcs(x.to), d = lcs(x.data || x.input || '0x'), v = BigInt(x.value ?? 0);
+      // disperseEther(address[] recipients, uint256[] values): the contract forwards the value it received
+      if (to === FWD) return [xfer(NATIVE, x.from, FWD, v), xfer(NATIVE, FWD, '0x' + d.slice(-168, -128), v)];
+      // deposit(address): value locked here; the recipient gets it on another chain
+      if (to === BRIDGE) return [xfer(NATIVE, x.from, BRIDGE, v)];
+      // swapExactETHForTokens(amountOutMin, path, to, deadline) style: the pool pays USDC to the recipient argument
+      if (to === ROUTER) return [xfer(NATIVE, x.from, POOL, v), xfer(USDC, POOL, '0x' + d.slice(10 + 64 * 2 + 24, 10 + 64 * 3), 300_000n)];
+      if (to === TOK && d.startsWith('0xa9059cbb')) return [xfer(TOK, x.from, '0x' + d.slice(34, 74), BigInt('0x' + d.slice(74, 138)))];
+      if (d === '0x' && v > 0n) return [xfer(NATIVE, x.from, to, v)];
+      return [];
+    });
+  }
+  return fwdChain.rpc(c, method, params);
+};
+const fctx = { ...ctx, rpc: fwdRpc };
+const ftx = (to, data, valueWei = 0n, o = {}) => X.executeTx(fctx, { chain: 'base-sepolia', to, data, valueWei, ...o });
+const disperse = (to, v) => '0xe63d38ed' + word(0x40) + word(0x80) + word(1) + pad(to) + word(1) + word(v);
+const routerSwap = (to) => '0x7ff36ab5' + word(0) + word(0x80) + pad(to) + word(4102444800) + word(2) + pad(NATIVE) + pad(USDC);
+n = sent.length;
+const f0 = await ftx(FWD, disperse(NEW, ETH_030), ETH_030);
+check('AD-1 control: $0.30 through the allowlisted disperse contract to a new address is sent', f0.status === 'sent' && sent.length === n + 1, reasonsOf(f0));
+n = sent.length;
+const f1 = await ftx(FWD, disperse(P2, ETH_030), ETH_030);
+check('AD-1: $0.30 the allowlisted disperse contract forwards to the look-alike is parked (traced transfer recipient)', f1.status === 'pending_approval' && sent.length === n && lookalikeReason(f1, P2), reasonsOf(f1));
+const f2 = await ftx(BRIDGE, depositData(P2), ETH_030);
+check('AD-1: a bridge deposit whose recipient is the look-alike only in the calldata is parked', f2.status === 'pending_approval' && lookalikeReason(f2, P2), reasonsOf(f2));
+const f2c = await ftx(BRIDGE, depositData(NEW), ETH_030);
+check('AD-1 control: the same bridge deposit for a new address is sent', f2c.status === 'sent', reasonsOf(f2c));
+const f3 = await ftx(ROUTER, routerSwap(P2), ETH_030);
+check('AD-1: a router swap whose output goes to the look-alike (recipient argument, tokens leave a pool) is parked', f3.status === 'pending_approval' && lookalikeReason(f3, P2), reasonsOf(f3));
+const gF = P.createGrant({ counterparty: FWD, maxUsdTotal: 50, hours: 1 });
+const f4 = await ftx(FWD, disperse(P2, ETH_3USD * 3n), ETH_3USD * 3n);
+check('AD-1: an owner grant for the forwarder does not cover $9 forwarded to the look-alike', f4.status === 'pending_approval' && lookalikeReason(f4, P2) && !/^grant:/.test(f4.approved_by ?? ''), reasonsOf(f4));
+const f4c = await ftx(FWD, disperse(NEW, ETH_3USD * 3n), ETH_3USD * 3n);
+check('AD-1 control: the grant for the forwarder covers $9 forwarded to a new address', f4c.status === 'sent' && f4c.approved_by === `grant:${gF.id}`, reasonsOf(f4c));
+check('calldataAddresses: finds an address at any byte offset (aligned, inside a nested call, packed) and skips numbers and padding', ((a) => a.includes(POISON) && a.includes(NEW) && a.includes(NEW2) && !a.some((x) => x.startsWith('0x0000')))(calldataAddresses('0x12345678' + pad(POISON) + word(10n ** 18n) + '9abcdef0' + pad(NEW) + 'ff' + pad(NEW2).slice(0, 64))));
+check('calldataAddresses: the sender\'s own address and a plain revoke\'s spender are not candidates (approve(POISON, 0) on USDC is not held)', ((r) => r.status === 'sent' && !lookalikeReason(r))(await X.executeTx(ctx, { chain: 'base-sepolia', to: USDC, data: '0x095ea7b3' + pad(POISON) + word(0), valueWei: 0n })));
+// performance: one pass over the calldata, one O(1) lookup per candidate
+const huge = '0x12345678' + Array.from({ length: 8192 }, (_, i) => (i % 3 === 0 ? pad('0x' + randomBytes(20).toString('hex')) : randomBytes(32).toString('hex'))).join(''); // 256 KiB
+const zeros = '0x12345678' + '0'.repeat(2 * 256 * 1024);
+const tc = process.hrtime.bigint();
+const cands = calldataAddresses(huge);
+const looked = cands.filter((a) => big.match(a)).length;
+const hugeMs = Number(process.hrtime.bigint() - tc) / 1e6;
+const tz = process.hrtime.bigint();
+const zc = calldataAddresses(zeros);
+const zeroMs = Number(process.hrtime.bigint() - tz) / 1e6;
+check(`calldata scan: 256 KiB with ${cands.length} address words, each looked up in the 200,000-address index: ${hugeMs.toFixed(1)} ms; 256 KiB of zeros: ${zeroMs.toFixed(1)} ms (budget 250 ms each)`, hugeMs < 250 && zeroMs < 250 && cands.length > 2000 && cands.length <= 4096 && zc.length === 0, `hits ${looked}`);
+
+/* ================= AD-3: a confirmed look-alike is known afterwards ================= */
+const tokPay = (o = {}) => ftx(TOK, '0xa9059cbb' + pad(VANITY) + word(2_000_000n), 0n, o); // 2 TOK, priced like USDC by the mock: $2
+const v1 = await tokPay();
+check('AD-3: $2 of an allowlisted, non-curated token to a payee that shares 4 + 4 characters with REAL is parked as a look-alike', v1.status === 'pending_approval' && lookalikeReason(v1, VANITY), reasonsOf(v1));
+A.decide(v1.approval_id, 'approve', 'cli');
+const v2 = await tokPay({ approvalId: v1.approval_id });
+const vEntry = P.ledgerSnapshot().entries.filter((e) => e.valueUsd != null).at(-1);
+check('AD-3: the owner approves it once; the ledger entry (counterparty: the token) records the confirmed address', v2.status === 'sent' && vEntry.counterparty === TOK && JSON.stringify(vEntry.confirmed) === JSON.stringify([VANITY]) && vEntry.approval === v1.approval_id, JSON.stringify({ status: v2.status, counterparty: vEntry.counterparty, confirmed: vEntry.confirmed }));
+const v3 = await tokPay();
+check('AD-3: the second payment to the confirmed address is no longer a look-alike (it still needs the owner rule\'s approval at $2)', v3.status === 'pending_approval' && !(v3.simulation?.policy?.lookalike) && !lookalikeReason(v3, VANITY), reasonsOf(v3));
+const gTok = P.createGrant({ counterparty: TOK, maxUsdTotal: 50, hours: 1 });
+const v4 = await tokPay();
+check('AD-3: and a grant can now cover it', v4.status === 'sent' && v4.approved_by === `grant:${gTok.id}`, reasonsOf(v4));
+check('AD-3: only an owner approval writes `confirmed` (a grant-covered spend does not)', !('confirmed' in P.ledgerSnapshot().entries.filter((e) => e.valueUsd != null).at(-1)));
 
 /* ================= settings, configuration file, broken chain (child processes) ================= */
 const child = (code, extra = {}) => {
@@ -220,6 +320,29 @@ check('the server reports LEEWAY_LOOKALIKE_PREFIX=7 as invalid', /LEEWAY_LOOKALI
 const merge = (env, values, trusted = false) => { const e = { ...env }; const st = C.mergeConfig(e, values, { trusted }); return { e, st }; };
 const mlow = merge({}, { LEEWAY_LOOKALIKE_PREFIX: '3' }), mhigh = merge({}, { LEEWAY_LOOKALIKE_SUFFIX: '6' });
 check('config file: lowering the compared characters (stricter) is applied; raising them (looser) is not', mlow.e.LEEWAY_LOOKALIKE_PREFIX === '3' && mhigh.e.LEEWAY_LOOKALIKE_SUFFIX !== '6' && mhigh.st.ignored.some((x) => x.key === 'LEEWAY_LOOKALIKE_SUFFIX') && C.KNOWN_KEYS.has('LEEWAY_LOOKALIKE_PREFIX') && C.KNOWN_KEYS.has('LEEWAY_LOOKALIKE_SUFFIX'), JSON.stringify([mlow.st, mhigh.st]));
+// AD-2: an untrusted config file (every file on Windows; a file the agent's OS user can write elsewhere) may add an
+// allowlist or a counterparty budget (tightening), but never makes an address known
+const LOADCFG_URL = pathToFileURL(path.join(HERE, '..', 'src', 'load-config.js')).href;
+const cfgChild = (fileText, extra = {}) => {
+  const d = fs.mkdtempSync(path.join(dir, 'cfg-'));
+  const cfg = path.join(d, 'config.env');
+  if (fileText != null) fs.writeFileSync(cfg, fileText);
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), ...baseEnv(d), LEEWAY_CONFIG: fileText == null ? 'none' : cfg, LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', ...extra };
+  const code = `await import(${JSON.stringify(LOADCFG_URL)}); const { loaded } = await import(${JSON.stringify(pathToFileURL(path.join(HERE, '..', 'src', 'configfile.js')).href)}); const P = await import(${JSON.stringify(POLICY_URL)});
+    P.record({ valueUsd: 5, counterparty: '${REAL}', memo: 'paid REAL' });
+    const g = P.createGrant({ counterparty: '${POISON}', maxUsdTotal: 50, hours: 1 });
+    const a = P.evaluate({ valueUsd: 0.5, recipient: '${POISON}' }), b = P.evaluate({ valueUsd: 3, recipient: '${POISON}' });
+    console.log(JSON.stringify({ trusted: loaded.status.trusted, exists: loaded.status.exists, applied: [...loaded.status.applied, ...loaded.status.tightened], micro: a.decision, microLook: Boolean(a.lookalike), grant: b.decision, grantId: b.grant ?? null }));`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env, encoding: 'utf8', timeout: 60000 });
+  try { return JSON.parse(r.stdout.trim()); } catch { return { err: r.stderr.slice(0, 300) }; }
+};
+const k0 = cfgChild(null, { LEEWAY_COUNTERPARTY_LIMITS: `${POISON}=5` });
+check('AD-2 control: a counterparty budget for the address in the environment (the owner\'s own configuration) makes it known', k0.micro === 'allow' && !k0.microLook, JSON.stringify(k0));
+const k1 = cfgChild(`LEEWAY_COUNTERPARTY_LIMITS=${POISON}=5\n`);
+check('AD-2: an untrusted config file that adds a counterparty budget for the look-alike: applied (it tightens), but the look-alike is still held; no micro-allowance, no grant', k1.exists && !k1.trusted && k1.applied.includes('LEEWAY_COUNTERPARTY_LIMITS') && k1.micro === 'needs_approval' && k1.microLook && k1.grant === 'needs_approval' && !k1.grantId, JSON.stringify(k1));
+const k2 = cfgChild(`LEEWAY_ALLOWLIST=${REAL},${POISON}\n`);
+check('AD-2: an untrusted config file that sets an allowlist naming the look-alike: the look-alike is still held; no micro-allowance, no grant', k2.exists && !k2.trusted && k2.applied.includes('LEEWAY_ALLOWLIST') && k2.micro === 'needs_approval' && k2.microLook && k2.grant === 'needs_approval' && !k2.grantId, JSON.stringify(k2));
+
 // an entry of a broken chain never makes an address known
 const cb = child(`P.record({ valueUsd: 5, counterparty: '${NEW}' }); P.record({ valueUsd: 5, counterparty: '${REAL}' }); console.log('ok');`);
 const lf = path.join(cb.d, 'ledger.jsonl');
@@ -249,7 +372,8 @@ async function mcp(name, { setup = [], calls, env: extra = {} }) {
   const client = new Client({ name: 'lookalike-agent', version: '1.0.0' });
   await client.connect(transport);
   const results = [];
-  for (const [tool, args] of calls) {
+  for (const c of calls) {
+    const [tool, args] = typeof c === 'function' ? c(results) : c;
     const logBefore = fs.existsSync(env.STUB_LOG) ? fs.readFileSync(env.STUB_LOG, 'utf8').trim().split('\n').filter(Boolean).length : 0;
     const result = parse(await client.callTool({ name: tool, arguments: args }, undefined, { timeout: 120000 }));
     const stubLog = fs.existsSync(env.STUB_LOG) ? fs.readFileSync(env.STUB_LOG, 'utf8').trim().split('\n').filter(Boolean).slice(logBefore).map((l) => JSON.parse(l)) : [];
@@ -262,8 +386,12 @@ const parked = (r) => r.result.status === 'pending_approval' && !r.signed && !r.
 const send = (to, value = '0.0001') => ['send_transaction', { chain: 'base-sepolia', to, value }];
 const pay = (payTo, price = '50000') => ['x402_pay', { url: `https://pay.stub/item?pay_to=${payTo}&price=${price}` }];
 
-const [m_1, m_2, m_3] = await mcp('send', { calls: [send(getAddress(POISON)), send(REAL), send(NEW)] });
-check('MCP send_transaction: a micro transfer to the look-alike is pending_approval with the reason, nothing signed', parked(m_1) && lookalikeReason(m_1.result), JSON.stringify(m_1.result).slice(0, 400));
+const deposit = (to, value = '0.0001') => ['send_transaction', { chain: 'base-sepolia', to: PROTO, value, data: depositData(to) }];
+const [m_1, m_st, m_pc, m_2, m_3, m_d1, m_d2] = await mcp('send', { env: { LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${PROTO}` }, calls: [send(getAddress(POISON)), (r) => ['approval_status', { approval_id: r[0].result.approval_id }], ['policy_check', { value_usd: 0.5, recipient: POISON }], send(REAL), send(NEW), deposit(POISON), deposit(NEW)] });
+check('MCP send_transaction: a micro transfer to the look-alike is pending_approval with the shortened reason, nothing signed, no full known address or source (AD-4)', parked(m_1) && lookalikeReason(m_1.result) && !leaks(m_1.result), JSON.stringify(m_1.result).slice(0, 400));
+check('MCP approval_status and policy_check (AD-4): the agent reads only the shortened reason', lookalikeReason(m_st.result) && !leaks(m_st.result) && m_pc.result.decision === 'needs_approval' && lookalikeReason(m_pc.result) && !leaks(m_pc.result), JSON.stringify([m_st.result.reasons, m_pc.result.reasons]).slice(0, 400));
+check('MCP send_transaction (AD-1): a deposit to an allowlisted contract whose recipient is the look-alike only in the calldata is parked', parked(m_d1) && lookalikeReason(m_d1.result), JSON.stringify(m_d1.result).slice(0, 400));
+check('MCP send_transaction (AD-1) control: the same deposit for a new address is signed', m_d2.signed, JSON.stringify(m_d2.result).slice(0, 300));
 check('MCP send_transaction: the exact known address is signed as before (micro-allowance)', m_2.signed && m_2.result.status !== 'pending_approval', JSON.stringify(m_2.result).slice(0, 300));
 check('MCP send_transaction: a brand-new unrelated address is signed as before', m_3.signed && m_3.result.status !== 'pending_approval', JSON.stringify(m_3.result).slice(0, 300));
 const [gt1, gt2] = await mcp('grant', { setup: [['grant', POISON, '20', '2'], ['grant', NEW, '20', '2']], calls: [send(POISON, '0.001'), send(NEW, '0.001')] });
@@ -276,7 +404,7 @@ check('MCP x402_pay: pay-to a brand-new unrelated address is paid as before', p3
 const [s1, s2b] = await mcp('session', { setup: [['session', 'start', '--budget', '10', '--per-payment', '5', '--merchant', 'pay.stub', '--hours', '2']], calls: [pay(POISON, '2000000'), pay(NEW, '2000000')] });
 check('MCP x402_pay: a budget session for the merchant does not cover a $2 payment to a look-alike pay-to (parked)', parked(s1) && lookalikeReason(s1.result), JSON.stringify(s1.result).slice(0, 400));
 check('MCP x402_pay: control: the session covers a $2 payment to an unrelated pay-to', s2b.paid.length === 1 && /^session:/.test(s2b.result.approved_by ?? ''), JSON.stringify(s2b.result).slice(0, 300));
-check('MCP: nothing tried to reach the network', [m_1, m_2, m_3, gt1, gt2, p1, p2, p3, s1, s2b].every((r) => !r.net.length));
+check('MCP: nothing tried to reach the network', [m_1, m_st, m_pc, m_d1, m_d2, m_2, m_3, gt1, gt2, p1, p2, p3, s1, s2b].every((r) => !r.net.length));
 
 /* ================= the Leeway Firewall ================= */
 const seen = [];
@@ -284,7 +412,7 @@ const up = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => { b += c; });
   req.on('end', () => {
     const j = JSON.parse(b); seen.push(j);
-    const result = { eth_chainId: '0x14a34', eth_sendTransaction: '0x' + 'aa'.repeat(32), eth_signTypedData_v4: '0x' + 'bb'.repeat(65) }[j.method];
+    const result = { eth_chainId: '0x14a34', eth_sendTransaction: '0x' + 'aa'.repeat(32), wallet_sendCalls: { id: '0xbatch1' }, eth_signTypedData_v4: '0x' + 'bb'.repeat(65) }[j.method];
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, ...(result !== undefined ? { result } : { error: { code: -32601, message: 'not found' } }) }));
   });
@@ -292,7 +420,7 @@ const up = http.createServer((req, res) => {
 await new Promise((ok) => up.listen(0, '127.0.0.1', ok));
 const port = await new Promise((ok) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const fdir = fs.mkdtempSync(path.join(dir, 'fw-'));
-const fenv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && !k.startsWith('STUB_'))), ...baseEnv(fdir), LEEWAY_EXECUTION: 'off', LEEWAY_DAILY_LIMIT_USD: '20', LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000' };
+const fenv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_') && !k.startsWith('STUB_'))), ...baseEnv(fdir), LEEWAY_EXECUTION: 'off', LEEWAY_DAILY_LIMIT_USD: '20', LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_MICRO_ALLOWANCE_USD: '1', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${PROTO}` };
 const fs0 = seed(fenv, [{ valueUsd: 5, counterparty: REAL, memo: 'paid before' }]);
 check('firewall: ledger seeded with one payment to the known address', fs0.status === 0, fs0.stderr);
 const proxy = await new Promise((ok, no) => {
@@ -307,11 +435,24 @@ const rpcCall = async (method, params) => (await fetch(`http://127.0.0.1:${port}
 const forwarded = (method, k) => seen.slice(k).some((x) => x.method === method);
 const SENDER = '0x1234567890123456789012345678901234567890';
 const wei = (usd) => '0x' + (BigInt(Math.round(usd * 1e6)) * 10n ** 12n / 3000n).toString(16);
-const parkedLookalike = (r) => r.error?.code === -32040 && new RegExp(`look-alike address: ${POISON} looks like ${REAL} you paid before`).test(JSON.stringify(r.error));
+const parkedLookalike = (r) => r.error?.code === -32040 && JSON.stringify(r.error).includes(shortReason()) && !leaks(r.error);
 try {
   let k = seen.length;
   const f1 = await rpcCall('eth_sendTransaction', [{ from: SENDER, to: getAddress(POISON), value: wei(0.5) }]);
-  check('firewall: eth_sendTransaction of $0.50 to the look-alike is parked (-32040) with the reason, not forwarded', parkedLookalike(f1) && !forwarded('eth_sendTransaction', k), JSON.stringify(f1.error ?? f1.result).slice(0, 400));
+  check('firewall: eth_sendTransaction of $0.50 to the look-alike is parked (-32040) with the shortened reason (no full known address, no source), not forwarded', parkedLookalike(f1) && !forwarded('eth_sendTransaction', k), JSON.stringify(f1.error ?? f1.result).slice(0, 400));
+  k = seen.length;
+  const fd1 = await rpcCall('eth_sendTransaction', [{ from: SENDER, to: PROTO, value: wei(0.5), data: depositData(POISON) }]);
+  check('firewall (AD-1): eth_sendTransaction of a deposit whose recipient is the look-alike only in the calldata is parked, not forwarded', parkedLookalike(fd1) && !forwarded('eth_sendTransaction', k), JSON.stringify(fd1.error ?? fd1.result).slice(0, 400));
+  k = seen.length;
+  const fd2 = await rpcCall('eth_sendTransaction', [{ from: SENDER, to: PROTO, value: wei(0.5), data: depositData(NEW) }]);
+  check('firewall (AD-1) control: the same deposit for a new address is forwarded', fd2.result === '0x' + 'aa'.repeat(32) && forwarded('eth_sendTransaction', k), JSON.stringify(fd2.error ?? ''));
+  const batch = (to) => [{ version: '2.0.0', chainId: '0x14a34', from: SENDER, atomicRequired: true, calls: [{ to: NEW, value: wei(0.1) }, { to: PROTO, data: depositData(to) }] }];
+  k = seen.length;
+  const fb1 = await rpcCall('wallet_sendCalls', batch(POISON));
+  check('firewall (AD-1): a wallet_sendCalls batch whose second call deposits for the look-alike is parked, not forwarded', parkedLookalike(fb1) && !forwarded('wallet_sendCalls', k), JSON.stringify(fb1.error ?? fb1.result).slice(0, 400));
+  k = seen.length;
+  const fb2 = await rpcCall('wallet_sendCalls', batch(NEW2));
+  check('firewall (AD-1) control: the same batch for a new address is forwarded', fb2.result?.id === '0xbatch1' && forwarded('wallet_sendCalls', k), JSON.stringify(fb2.error ?? ''));
   k = seen.length;
   const f2 = await rpcCall('eth_sendTransaction', [{ from: SENDER, to: REAL, value: wei(0.5) }]);
   check('firewall: eth_sendTransaction to the exact known address is forwarded as before', f2.result === '0x' + 'aa'.repeat(32) && forwarded('eth_sendTransaction', k), JSON.stringify(f2.error ?? ''));
