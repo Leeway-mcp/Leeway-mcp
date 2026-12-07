@@ -101,28 +101,39 @@ export function assertWording(text, where) {
 
 /**
  * The repository through git (read-only). ref: the branch to read (HEAD by default; main in the workflow).
- *   revBefore(ms)         last commit of ref with a committer date before ms (null if none)
+ *   revBefore(ms)         last first-parent commit of ref with a committer date before ms (null if none)
  *   read(rev, path)       file content at rev, or null
- *   commits(since, until) non-merge commits of ref in [since, until): { sha, date, author, subject, files }
- *   introducedBy(text, since, until, path)  first commit in the range whose diff adds `text` to path
+ *   commits(since, until) non-merge commits that landed on ref in [since, until): reachable from revBefore(until) and
+ *                         not from revBefore(since), so a branch merged in the week counts with its own commits
+ *                         { sha, date, author, subject, files }
+ *   introducedBy(text, since, until, path)  first commit of that range whose diff adds `text` to path
  */
 export function gitSource({ root, ref = 'HEAD' }) {
   const git = (args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
   const commit = (sha) => ({ sha, short: sha.slice(0, 7), url: `${REPO}/commit/${sha}` });
   return {
     kind: 'git',
-    revBefore(ms) { const s = git(['rev-list', '-1', `--before=${iso(ms)}`, ref]).trim(); return s || null; },
+    revBefore(ms) { const s = git(['rev-list', '-1', '--first-parent', `--before=${iso(ms)}`, ref]).trim(); return s || null; },
     read(rev, p) { if (!rev) return null; try { return git(['show', `${rev}:${p}`]); } catch { return null; } },
     commits(since, until) {
-      const out = git(['log', ref, '--no-merges', `--since=${iso(since)}`, `--until=${iso(until - 1000)}`, '--name-only', '--format=%x1e%H%x1f%cI%x1f%an%x1f%s']);
+      const range = this.range(since, until);
+      if (!range) return [];
+      const out = git(['log', ...range, '--no-merges', '--name-only', '--format=%x1e%H%x1f%cI%x1f%an%x1f%s']);
       return out.split('\x1e').filter((b) => b.trim()).map((b) => {
         const [head, ...files] = b.split('\n');
         const [sha, date, author, subject] = head.split('\x1f');
         return { ...commit(sha), date, author, subject, files: files.map((f) => f.trim()).filter(Boolean) };
-      }).filter((c) => { const t = Date.parse(c.date); return t >= since && t < until; });
+      });
+    },
+    range(since, until) {
+      const a = this.revBefore(since), b = this.revBefore(until);
+      if (!b || a === b) return null;
+      return a ? [`${a}..${b}`] : [b];
     },
     introducedBy(text, since, until, p) {
-      const out = git(['log', ref, `--since=${iso(since)}`, `--until=${iso(until - 1000)}`, '--reverse', '--format=%H %cI', '-S', text, '--', p]).trim().split('\n').filter(Boolean);
+      const range = this.range(since, until);
+      if (!range) return null;
+      const out = git(['log', ...range, '--reverse', '--format=%H %cI', '-S', text, '--', p]).trim().split('\n').filter(Boolean);
       if (!out.length) return null;
       const [sha, date] = out[0].split(' ');
       return { ...commit(sha), date };
@@ -196,7 +207,8 @@ export function releasesOfWeek({ source, w, startRev, endRev, npm }) {
     if (h.date) { const t = Date.parse(`${h.date}T00:00:00Z`); if (t >= w.start && t < w.end) when = h.date; }
     else if (!before.has(h.line)) {
       by = source.introducedBy(h.line, w.start, w.end, PATHS.changelog);
-      if (by) when = by.date.slice(0, 10);
+      // a heading written on a branch before the week lands with the merge: it counts for this week
+      if (by) { const t = Date.parse(by.date); when = (t >= w.start && t < w.end ? new Date(t) : new Date(w.start)).toISOString().slice(0, 10); }
     }
     if (!when) continue;
     const notes = h.product === 'server' && source.read(endRev, PATHS.notes(h.version)) !== null ? PATHS.notes(h.version) : null;
@@ -633,7 +645,7 @@ export function claimsMarkdown(claims) {
 
 export function cardOf(d) {
   const shipped = [
-    ...releaseSummary(d.releases),
+    ...(d.releases.length <= 2 ? d.releases.map((r) => releaseLine(r)) : releaseSummary(d.releases)),
     ...d.git.highlights.map((h) => `${AREA_LABEL[h.area]} · ${shorten(h.text, 56)}`),
   ].slice(0, 4);
   return {
