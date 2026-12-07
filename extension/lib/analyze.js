@@ -105,16 +105,26 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
   }
   if (from && typed?.message?.owner && lc(typed.message.owner) !== lc(from)) warn('medium', `the signature is for ${short(typed.message.owner)}, not the connected account`);
 
+  // a uint256 answer of an eth_call (totalSupply, balanceOf), or null
+  const word = (hex) => (typeof hex === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(hex) ? BigInt(hex) : null);
+  const readToken = (token, data) => (chain && ADDRESS_RE.test(token || '') ? ctx.rpc(chain, 'eth_call', [{ to: token, data }, 'latest']).then(word).catch(() => null) : null);
   const out = await Promise.all(list.map(async (g) => {
-    const [meta, code, flags] = await Promise.all([
+    const capped = g.amount >= g.max;
+    const [meta, code, flags, supply, balance] = await Promise.all([
       chain && ADDRESS_RE.test(g.token || '') ? tokenMeta(ctx, chain, g.token).catch(() => null) : null,
       chain && ADDRESS_RE.test(g.spender || '') ? ctx.rpc(chain, 'eth_getCode', [g.spender, 'latest']).catch(() => null) : null,
       ADDRESS_RE.test(g.spender || '') ? reputation(ctx, g.spender) : [],
+      !capped && g.amount > 0n ? readToken(g.token, '0x18160ddd') : null, // totalSupply()
+      !capped && g.amount > 0n && ADDRESS_RE.test(from || '') ? readToken(g.token, '0x70a08231' + lc(from).slice(2).padStart(64, '0')) : null, // balanceOf(you)
     ]);
     const symbol = meta?.symbol ?? short(g.token);
-    const unlimited = g.amount >= g.max;
+    // an amount above the token's total supply, or above your balance when it is known, covers everything: in effect
+    // unlimited, whatever its number says (a drainer picks 2^159 - 1 to stay under the "unlimited" mark)
+    const beyond = capped ? null : supply != null && supply > 0n && g.amount > supply ? 'supply' : balance != null && g.amount > balance ? 'balance' : null;
+    const unlimited = capped || beyond != null;
     const isEoa = code === '0x';
-    const amount = unlimited ? 'unlimited' : meta ? formatUnits(g.amount, meta.decimals) : g.amount.toString();
+    const amount = capped ? 'unlimited' : meta ? formatUnits(g.amount, meta.decimals) : g.amount.toString();
+    const effect = beyond === 'supply' ? " (more than the token's total supply: in effect unlimited)" : beyond === 'balance' ? ' (more than your balance: in effect all of it)' : '';
     const longest = Math.max(g.deadline || 0, g.expiry || 0);
     const lasting = longest > now + 30 * DAY;
     // the canonical Universal Router on this chain is the one spender Guard knows: it only moves tokens for the account
@@ -126,7 +136,10 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
     else if (flags.length) warn('high', `spender ${short(g.spender)} is flagged: ${flags.join(', ')}`);
     if (isEoa) warn('high', `${symbol} ${g.transfer ? 'transfer' : 'allowance'} to a plain wallet ${short(g.spender)}, not a contract: a classic drainer pattern`);
     else if (unlimited && router && !g.transfer && !lasting) warn('info', `unlimited ${symbol} allowance to the Universal Router (${short(g.spender)}), ending ${when(longest, now)}`);
-    else if (unlimited) warn('medium', `unlimited ${symbol} allowance to contract ${short(g.spender)}`);
+    else if (unlimited) warn('medium', capped ? `unlimited ${symbol} allowance to contract ${short(g.spender)}` : `${symbol} allowance of more than ${beyond === 'supply' ? "the token's total supply" : 'your balance'} to contract ${short(g.spender)}: in effect unlimited`);
+    // the canonical Universal Router is the only spender Guard knows: a grant to anything else is at least "Review
+    // carefully", whatever its amount or duration (a small, short permit to a drainer contract is still a drain)
+    if (!router && !isEoa && g.amount > 0n && ADDRESS_RE.test(g.spender || '')) warn('medium', `${symbol} ${g.transfer ? 'transfer permit' : 'allowance'} to ${short(g.spender)}, a spender Guard does not know (only the canonical Universal Router is): sign only for a contract you trust`);
     if (g.transfer && !isEoa) warn('medium', `${symbol} can be pulled from your wallet immediately by ${short(g.spender)}`);
     if (lasting) warn('medium', longest > NO_END ? `${g.standard} has no end date` : `${g.standard} stays valid for ${Math.round((longest - now) / DAY)} days`);
     const who = router ? `the Universal Router (${short(g.spender)})` : short(g.spender);
@@ -134,8 +147,8 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
     // the row in plain words: who may spend what, until when, and how long the signature itself can be used
     const text = !g.standard.startsWith('Permit2') ? null
       : g.transfer
-        ? `${g.standard === 'Permit2 transfer' ? 'Permit2' : 'Permit2-shaped'}: let ${who} take ${unlimited ? 'any amount of' : 'up to'} ${unlimited ? symbol : `${amount} ${symbol}`} from your wallet in one transfer, ${ends(g.deadline)}${g.witness ? ' (with extra conditions set by the app)' : ''}`
-        : `${g.standard}: allow ${who} to spend ${unlimited ? 'unlimited' : amount} ${symbol} ${g.expiryZero ? 'only in the block the signature is used' : ends(g.expiry)}; the signature can be used ${ends(g.deadline)}`;
+        ? `${g.standard === 'Permit2 transfer' ? 'Permit2' : 'Permit2-shaped'}: let ${who} take ${capped ? 'any amount of' : 'up to'} ${capped ? symbol : `${amount} ${symbol}${effect}`} from your wallet in one transfer, ${ends(g.deadline)}${g.witness ? ' (with extra conditions set by the app)' : ''}`
+        : `${g.standard}: allow ${who} to spend ${capped ? 'unlimited' : amount} ${symbol}${effect} ${g.expiryZero ? 'only in the block the signature is used' : ends(g.expiry)}; the signature can be used ${ends(g.deadline)}`;
     return { standard: g.standard, symbol, token: g.token, amount, spender: g.spender, spender_is_contract: code == null ? null : !isEoa, valid_until: longest ? when(longest, now) : null, ...(text && { text }) };
   }));
   const high = warnings.some((w) => w.severity === 'high');

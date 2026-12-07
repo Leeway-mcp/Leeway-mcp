@@ -44,7 +44,8 @@ check('deeply nested fields (3+ levels) are not scanned', signatureTargets({ pri
 
 check('worstCheck: look-alike beats known and suffix', worstCheck([checkRecipient(mem, ROUTER), checkRecipient(mem, POISON), null])?.level === 'lookalike' && worstCheck([null]) === null);
 
-// analyzeTypedData + look-alike, with a fake ctx: a contract spender and a small amount would be SAFE
+// analyzeTypedData + look-alike, with a fake ctx: a small amount to a contract that is not the Universal Router is
+// "Review carefully" (unknown spender, since 0.4.2 red team Y-G4); the look-alike check then makes it Do not sign
 const fake = (over = {}) => ({
   CHAINS: { base: { symbol: 'ETH' } },
   rpc: async (chain, method, params) => {
@@ -56,11 +57,11 @@ const fake = (over = {}) => ({
 });
 const usdcCall = (to, data) => (to !== USDC ? null : data === '0x313ce567' ? '0x' + num(6) : data === '0x95d89b41' ? '0x' + num(32) + num(4) + Buffer.from('USDC').toString('hex').padEnd(64, '0') : '0x');
 const base = await analyzeTypedData(fake({ call: usdcCall }), { chainId: '0x2105', from: OWNER, typed: single(POISON) });
-check('Permit2 to a contract, small amount → SAFE_TO_SIGN before the look-alike check', base.verdict === 'SAFE_TO_SIGN', base.verdict);
+check('Permit2 to a contract, small amount → REVIEW (unknown spender) before the look-alike check', base.verdict === 'REVIEW' && base.warnings.some((w) => /a spender Guard does not know/.test(w.message)), base.verdict);
 const flagged = withRecipientCheck(base, worstCheck(signatureTargets(single(POISON)).map((t) => checkRecipient(mem, t.address))));
 check('… → DO_NOT_SIGN with `Look-alike address: …` first', flagged.verdict === 'DO_NOT_SIGN' && /^Look-alike address: 0x6131…cccccc…37b5 looks like 0x6131…b5fae1…37b5 you used before/.test(flagged.warnings[0].message), flagged.warnings[0].message);
 const same = withRecipientCheck(base, worstCheck(signatureTargets(single(ROUTER)).map((t) => checkRecipient(mem, t.address))));
-check('same spender as before → verdict unchanged, info line', same.verdict === 'SAFE_TO_SIGN' && same.warnings.at(-1).severity === 'info');
+check('same spender as before → verdict unchanged (REVIEW), info line', same.verdict === 'REVIEW' && same.warnings.at(-1).severity === 'info');
 
 /* ---------- 2. call decoding (EIP-5792 batches) ---------- */
 const approve = (sp, amt) => ({ to: USDC, data: '0x095ea7b3' + pad(sp) + amt });

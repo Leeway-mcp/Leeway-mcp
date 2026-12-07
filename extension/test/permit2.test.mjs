@@ -41,6 +41,12 @@ globalThis.fetch = async (url, init = {}) => {
   if (!s.includes('publicnode.com')) return json(s.includes('gopluslabs') ? { code: 1, result: {} } : {});
   const { method, params } = JSON.parse(init.body);
   if (method === 'eth_getCode') return ok(EOAS.has(String(params[0]).toLowerCase()) ? '0x' : '0x6080');
+  // USDC: total supply 1,000,000,000 USDC, your balance 1,000 USDC (red team Y-G4)
+  if (method === 'eth_call' && String(params[0].to).toLowerCase() === USDC.toLowerCase()) {
+    const d = String(params[0].data);
+    if (d === '0x18160ddd') return ok('0x' + (10n ** 15n).toString(16).padStart(64, '0'));
+    if (d.startsWith('0x70a08231') && d.slice(-40) === FROM.slice(2)) return ok('0x' + (1000n * 10n ** 6n).toString(16).padStart(64, '0'));
+  }
   return ok('0x');
 };
 const store = { recipients: [{ address: KNOWN, lastUsed: Date.now(), count: 2 }] };
@@ -71,7 +77,7 @@ check('PermitSingle, unlimited to the router for a year → Review carefully ("s
 r = await sign(single({ spender: OTHER }));
 check('PermitSingle, unlimited to an unknown contract → Review carefully ("unlimited USDC allowance to contract 0x4444…4444")', r.verdict === 'REVIEW' && has(r, 'medium', /^unlimited USDC allowance to contract 0x4444…4444$/) && r.grants[0].text.startsWith('Permit2: allow 0x4444…4444 to spend unlimited USDC'), show(r));
 r = await sign(single({ spender: OTHER, amount: 5_000_000, expiration: NOW + 3600 }));
-check('PermitSingle, 5 USDC to an unknown contract for an hour → Looks safe ("…to spend 5 USDC until …")', r.verdict === 'SAFE_TO_SIGN' && r.grants[0].text === `Permit2: allow 0x4444…4444 to spend 5 USDC until ${when(NOW + 3600)}; the signature can be used until ${when(NOW + 1800)}`, show(r));
+check('Y-G4: PermitSingle, 5 USDC to an unknown contract for an hour → Review carefully ("a spender Guard does not know"), "…to spend 5 USDC until …"', r.verdict === 'REVIEW' && has(r, 'medium', /^USDC allowance to 0x4444…4444, a spender Guard does not know/) && r.grants[0].text === `Permit2: allow 0x4444…4444 to spend 5 USDC until ${when(NOW + 3600)}; the signature can be used until ${when(NOW + 1800)}`, show(r));
 r = await sign(single({ spender: OTHER, amount: 5_000_000, expiration: NOW + 200 * DAY }));
 check('PermitSingle, a small amount to an unknown contract for 200 days → Review carefully (long-lived)', r.verdict === 'REVIEW' && has(r, 'medium', /stays valid for 200 days/), show(r));
 r = await sign(single({ spender: EOA }));
@@ -86,6 +92,17 @@ r = await sign(single({ sigDeadline: MAX256, expiration: NOW + DAY, spender: OTH
 check('a signature deadline of type(uint256).max → "has no end date" (Review carefully), never a raw number or a crash', r.verdict === 'REVIEW' && has(r, 'medium', /^Permit2 has no end date$/) && /the signature can be used until no end date$/.test(r.grants[0].text), show(r));
 r = await sign(single({ expiration: 0, spender: OTHER, amount: 1 }));
 check('expiration 0 → "only in the block the signature is used"', /only in the block the signature is used/.test(r.grants?.[0]?.text || ''), show(r));
+
+r = await sign(single({ spender: OTHER, amount: (2n ** 159n - 1n).toString(), expiration: NOW + 29 * DAY, sigDeadline: NOW + 29 * DAY }));
+check('Y-G4: 2^159 - 1 USDC (just under the "unlimited" mark, above the total supply) to an unknown contract for 29 days → Review carefully, "in effect unlimited"', r.verdict === 'REVIEW' && has(r, 'medium', /^USDC allowance of more than the token's total supply to contract 0x4444…4444: in effect unlimited$/) && /\(more than the token's total supply: in effect unlimited\)/.test(r.grants[0].text), show(r));
+r = await sign(single({ spender: OTHER, amount: 2000n * 10n ** 6n, expiration: NOW + 3600 }));
+check('Y-G4: 2,000 USDC with a balance of 1,000 → "more than your balance: in effect all of it"', r.verdict === 'REVIEW' && has(r, 'medium', /allowance of more than your balance to contract 0x4444…4444: in effect unlimited/) && /\(more than your balance: in effect all of it\)/.test(r.grants[0].text), show(r));
+r = await sign(single({ amount: (2n ** 159n - 1n).toString(), expiration: NOW + 365 * DAY }));
+check('Y-G4: the same near-maximum to the canonical router for a year → Review carefully (in effect unlimited and long-lived), no "unknown spender"', r.verdict === 'REVIEW' && has(r, 'medium', /stays valid for 365 days/) && !has(r, 'medium', /spender Guard does not know/), show(r));
+r = await sign(single({ amount: 5_000_000, expiration: NOW + 3600 }));
+check('Y-G4: 5 USDC to the canonical Universal Router for an hour → Looks safe (the one known spender)', r.verdict === 'SAFE_TO_SIGN', show(r));
+r = await sign({ primaryType: 'Permit', domain: { name: 'USD Coin', version: '2', chainId: 8453, verifyingContract: USDC }, message: { owner: FROM, spender: OTHER, value: '1000000', nonce: '0', deadline: String(NOW + 3600) } });
+check('Y-G4: an EIP-2612 permit of 1 USDC to an unknown contract → Review carefully too', r.verdict === 'REVIEW' && has(r, 'medium', /a spender Guard does not know/), show(r));
 
 /* ---------- PermitBatch ---------- */
 r = await sign(batch([{ token: USDC, amount: 5_000_000, expiration: NOW + DAY }, { token: WETH, amount: MAX160, expiration: NOW + 10 * DAY }], OTHER));
