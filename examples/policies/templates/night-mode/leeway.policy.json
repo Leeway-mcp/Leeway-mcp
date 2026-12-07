@@ -1,42 +1,42 @@
 {
-  "version": 1,
-  "description": "Template night-mode: stricter rules while nobody is watching, 22:00-07:00 UTC and at weekends; daytime is left to the environment and to any other rules you merge in. At night: no contract calls, permits or signatures, transfers and swaps wait for the owner, x402 calls keep a small night budget, nothing large. Adjust the hours to your time zone (the file uses UTC). A starting point, not compliance or legal advice.",
+  "version": 2,
+  "description": "Template night-mode (version 2): stricter rules while nobody is watching, 22:00-07:00 and at weekends in the owner's time zone (Europe/London here, daylight saving time included: set tz to yours); daytime is left to the environment and to any other rules you merge in. At night: no contract calls, permits or signatures, transfers and swaps wait for the owner, x402 calls keep a small night budget, nothing large. A starting point, not compliance or legal advice.",
   "rules": [
     {
       "name": "night-no-calls",
       "description": "At night contract calls, permits and other signatures are refused",
-      "when": { "action": ["contract_call", "permit", "signature"], "utc_hours": { "from": 22, "to": 7 } },
+      "when": { "action": ["contract_call", "permit", "signature"], "hours": { "from": "22:00", "to": "07:00" }, "tz": "Europe/London" },
       "effect": "deny"
     },
     {
       "name": "night-nothing-large",
       "description": "At night nothing of $100 or more, whoever approves",
-      "when": { "usd": { "min": 100 }, "utc_hours": { "from": 22, "to": 7 } },
+      "when": { "usd": { "min": 100 }, "hours": { "from": "22:00", "to": "07:00" }, "tz": "Europe/London" },
       "effect": "deny"
     },
     {
       "name": "night-transfers-and-swaps-ask",
       "description": "At night every transfer or swap that moves value waits for the owner",
-      "when": { "action": ["transfer", "swap"], "usd": { "min": 0.01 }, "utc_hours": { "from": 22, "to": 7 } },
+      "when": { "action": ["transfer", "swap"], "usd": { "min": 0.01 }, "hours": { "from": "22:00", "to": "07:00" }, "tz": "Europe/London" },
       "effect": "needs_approval"
     },
     {
       "name": "night-x402-budget",
-      "description": "At night x402 calls up to $0.50 each and $5 in the night hours of a UTC day, then the owner decides",
-      "when": { "action": "x402", "utc_hours": { "from": 22, "to": 7 } },
+      "description": "At night x402 calls up to $0.50 each and $5 in the night hours of a local calendar day, then the owner decides",
+      "when": { "action": "x402", "hours": { "from": "22:00", "to": "07:00" }, "tz": "Europe/London" },
       "effect": "allow",
-      "budget": { "per_tx_usd": 0.5, "daily_usd": 5, "over": "needs_approval" }
+      "budget": { "per_tx_usd": 0.5, "daily_usd": 5, "tz": "Europe/London", "over": "needs_approval" }
     },
     {
       "name": "weekend-asks",
       "description": "At weekends anything of $1 or more waits for the owner",
-      "when": { "usd": { "min": 1 }, "days": ["sat", "sun"] },
+      "when": { "usd": { "min": 1 }, "days": ["sat", "sun"], "tz": "Europe/London" },
       "effect": "needs_approval"
     },
     {
       "name": "weekend-no-calls",
       "description": "At weekends contract calls and other signatures are refused",
-      "when": { "action": ["contract_call", "signature"], "days": ["sat", "sun"] },
+      "when": { "action": ["contract_call", "signature"], "days": ["sat", "sun"], "tz": "Europe/London" },
       "effect": "deny"
     }
   ]

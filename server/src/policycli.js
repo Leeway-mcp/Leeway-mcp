@@ -63,7 +63,7 @@ function templates({ json, out, err }) {
   if (!list.length) { err(`no policy templates found in ${templatesDir()}`); return 1; }
   if (json) { out(JSON.stringify(list.map(({ name, description, rules, sha256 }) => ({ name, description, rules, sha256 })), null, 2)); return 0; }
   out('Policy templates (starting points, not compliance or legal advice; like every policy file they can only restrict):');
-  for (const t of list) out(`  ${t.name.padEnd(24)} ${String(t.rules).padStart(2)} rules  ${(t.description ?? '').replace(/^Template [a-z0-9-]+: /, '').split(/\.\s/)[0]}`);
+  for (const t of list) out(`  ${t.name.padEnd(24)} ${String(t.rules).padStart(2)} rules  ${(t.description ?? '').replace(/^Template [a-z0-9-]+( \(version \d+\))?: /, '').split(/\.\s/)[0]}`);
   out('\nCopy one into the current directory: leeway-mcp policy init --template <name>   (docs/POLICY.md, "Templates")');
   return 0;
 }

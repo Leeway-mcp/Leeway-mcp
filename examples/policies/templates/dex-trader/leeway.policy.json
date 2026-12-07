@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "description": "Template dex-trader: an agent that swaps tokens on Base through Leeway's guarded swap and does nothing else. Slippage capped, per-trade and daily budgets, no tokenized stocks (see robinhood-stock-trader), and every allowance outside a swap goes to a human. A starting point, not compliance or legal advice: adjust the budgets and run policy test before use.",
+  "version": 2,
+  "description": "Template dex-trader (version 2): an agent that swaps tokens on Base through Leeway's guarded swap and does nothing else. Only the listed tokens (by address: any other token is refused, tokenized stocks included), slippage capped, per-trade and daily budgets, and every allowance outside a swap goes to a human. A starting point, not compliance or legal advice: replace the token list, adjust the budgets and run policy test before use.",
   "rules": [
     {
       "name": "swaps-only",
@@ -12,6 +12,12 @@
       "name": "base-only",
       "description": "Swaps run on Base; any other chain is refused",
       "when": { "action": "swap", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "base-sepolia", "sepolia", "polygon-amoy"] },
+      "effect": "deny"
+    },
+    {
+      "name": "listed-tokens-only",
+      "description": "Both sides of a swap must be listed tokens on Base, by address (replace the list): ETH, USDC, WETH, cbBTC. Any other token is refused; a swap that names its tokens only by symbol is refused too (a symbol is a name anyone can give a token)",
+      "when": { "action": "swap", "asset": { "not_in": ["native", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "0x4200000000000000000000000000000000000006", "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"] } },
       "effect": "deny"
     },
     {
@@ -44,12 +50,6 @@
       "name": "no-large-trades",
       "description": "A single trade above $500 is refused",
       "when": { "action": "swap", "usd": { "min": 500.01 } },
-      "effect": "deny"
-    },
-    {
-      "name": "no-stock-tokens",
-      "description": "Tokenized stocks are left to a policy with market hours (robinhood-stock-trader); this agent does not trade them",
-      "when": { "action": "swap", "asset": ["tslax", "aaplx", "nvdax", "spyx", "tslaon", "aaplon", "nvdaon", "spyon"] },
       "effect": "deny"
     },
     {

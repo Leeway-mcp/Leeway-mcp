@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "description": "Template x402-api-consumer: an agent that pays for APIs over x402 in USDC on Base and does nothing else. Small per-call and daily budgets, and x402 Endpoint Facts (LEEWAY_X402_INDEX) consulted on every payment: an endpoint the index cannot vouch for asks the owner. A starting point, not compliance or legal advice: replace the example hosts and run policy test before use.",
+  "version": 2,
+  "description": "Template x402-api-consumer (version 2): an agent that pays for APIs over x402 in USDC on Base and does nothing else. Only the listed API hosts (any other merchant is refused), small per-call and daily budgets, and x402 Endpoint Facts (LEEWAY_X402_INDEX) consulted on every payment: an endpoint the index cannot vouch for asks the owner. A starting point, not compliance or legal advice: replace the example hosts and run policy test before use.",
   "rules": [
     {
       "name": "x402-only",
@@ -15,15 +15,21 @@
       "effect": "deny"
     },
     {
+      "name": "listed-apis-only",
+      "description": "The merchants this agent may pay (replace these hosts): any other x402 or MPP merchant is refused, whoever approves",
+      "when": { "action": "x402", "merchant": { "not_in": ["api.example-data.com", "*.example-weather.com", "api.example-search.com"] } },
+      "effect": "deny"
+    },
+    {
       "name": "known-apis",
-      "description": "The APIs this agent uses (replace these hosts): at most $0.10 per call and $3 a day across them, then the owner decides",
-      "when": { "action": "x402", "counterparty": ["api.example-data.com", "*.example-weather.com"] },
+      "description": "The cheap data APIs among them: at most $0.10 per call and $3 a day across them, then the owner decides",
+      "when": { "action": "x402", "merchant": ["api.example-data.com", "*.example-weather.com"] },
       "effect": "allow",
       "budget": { "per_tx_usd": 0.1, "daily_usd": 3, "over": "needs_approval" }
     },
     {
       "name": "per-call-cap",
-      "description": "Any single API call above $0.50 asks the owner, known API or not",
+      "description": "Any single API call above $0.50 asks the owner (the search API has no budget of its own)",
       "when": { "action": "x402" },
       "effect": "allow",
       "budget": { "per_tx_usd": 0.5, "over": "needs_approval" }

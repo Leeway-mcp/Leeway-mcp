@@ -52,7 +52,7 @@ for (const n of NAMES) {
   const p = loadPolicyFile(path.join(TPL, n, 'leeway.policy.json'));
   check(`${n}: valid, no warnings, folder holds exactly the policy and its cases`, Boolean(p.doc) && !p.errors.length && !p.warnings.filter((w) => !/outside your user profile|writable by/.test(w)).length && JSON.stringify(fs.readdirSync(path.join(TPL, n)).sort()) === '["cases.json","leeway.policy.json"]', [...p.errors, ...p.warnings].join('; '));
   const text = fs.readFileSync(path.join(TPL, n, 'leeway.policy.json'), 'utf8');
-  check(`${n}: the description names the template and says it is a starting point, not compliance or legal advice`, p.doc?.description?.startsWith(`Template ${n}: `) && /A starting point, not compliance or legal advice/.test(p.doc.description));
+  check(`${n}: the description names the template and says it is a starting point, not compliance or legal advice`, new RegExp(`^Template ${n}( \\(version \\d+\\))?: `).test(p.doc?.description ?? '') && /A starting point, not compliance or legal advice/.test(p.doc.description));
   check(`${n}: wording (no "independent", no price or yield words)`, !/independent|\byield|\bapy\b|\bapr\b|profit|returns?\b|guarantee|price target|\bprices?\b/i.test(text));
 }
 
@@ -60,7 +60,7 @@ for (const n of NAMES) {
 let totalCases = 0;
 for (const n of NAMES) {
   const c = cli(['check', '--policy', path.join(TPL, n, 'leeway.policy.json')]);
-  check(`${n}: policy check → exit 0, valid, ${doc[n]?.rules.length} rules`, c.status === 0 && new RegExp(`valid · version 1 · ${doc[n]?.rules.length} rules · sha256 [0-9a-f]{64}`).test(c.stdout), c.stderr.slice(0, 200));
+  check(`${n}: policy check → exit 0, valid, ${doc[n]?.rules.length} rules`, c.status === 0 && new RegExp(`valid · version ${doc[n]?.version} · ${doc[n]?.rules.length} rules · sha256 [0-9a-f]{64}`).test(c.stdout), c.stderr.slice(0, 200));
   const t = cli(['test', path.join(TPL, n)]);
   const m = /all (\d+) policy cases passed/.exec(t.stdout);
   totalCases += m ? Number(m[1]) : 0;
@@ -144,7 +144,7 @@ is('a zero-value revoke', 'read-only-research', act('revoke', { counterparty: '0
 for (const c of ['ethereum', 'arbitrum', 'optimism', 'polygon', 'bsc', 'avalanche', 'robinhood']) is(`a transfer on ${c}`, 'team-budget', act('transfer', { chain: c }), 'deny');
 is('a signature', 'team-budget', act('signature', { value_usd: 0 }), 'deny');
 is('a $250.01 action', 'team-budget', act('transfer', { value_usd: 250.01 }), 'deny');
-is('a $50.01 action', 'team-budget', act('transfer', { value_usd: 50.01 }), 'needs_approval');
+is('a $50.01 action', 'team-budget', act('transfer', { value_usd: 50.01, agent: 'buyer' }), 'needs_approval');
 is('a contract call', 'team-budget', act('contract_call'), 'needs_approval');
 
 for (const a of ['contract_call', 'permit', 'signature']) for (const h of ['22', '02', '06']) is(`a ${a} at ${h}:10 UTC`, 'night-mode', act(a, { value_usd: 0, at: `2026-12-02T${h}:10:00Z` }), 'deny');
@@ -164,6 +164,28 @@ atLeast('a contract call', 'screening-strict', act('contract_call'), 'needs_appr
 for (const c of ['ethereum', 'base', 'arbitrum', 'optimism', 'polygon', 'bsc', 'avalanche', 'robinhood']) for (const a of ['transfer', 'x402', 'swap']) is(`a ${a} on ${c}`, 'testnet-only', act(a, { chain: c, value_usd: 0.01 }), 'deny');
 is('a $1 transfer on Base Sepolia', 'testnet-only', act('transfer', { chain: 'base-sepolia' }), 'allow');
 
+/* ---------------- version 2 templates: the allow-lists, agents, monthly caps and time zones they gained ---------------- */
+const USDC_B = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', WETH_B = '0x4200000000000000000000000000000000000006';
+for (const n of ['x402-api-consumer', 'dex-trader', 'treasury-payouts', 'subscription-payments', 'team-budget', 'night-mode']) check(`${n}: a version 2 template`, doc[n].version === 2);
+for (const h of ['api.other-example.com', 'example-weather.com', 'api.example-data.com.evil.io', 'äpi.example-data.com']) is(`an x402 call to ${h} (not on the list)`, 'x402-api-consumer', act('x402', { value_usd: 0.05, counterparty: h }), 'deny');
+is('an x402 call to a listed weather subdomain', 'x402-api-consumer', act('x402', { value_usd: 0.05, counterparty: 'eu.example-weather.com' }), 'allow');
+is('a swap between two listed tokens (by address)', 'dex-trader', act('swap', { asset: [USDC_B, 'usdc', WETH_B, 'weth'] }), 'allow');
+is('a swap into an unlisted token address', 'dex-trader', act('swap', { asset: [USDC_B, 'usdc', '0x1234567890123456789012345678901234567890', 'weth'] }), 'deny');
+is('a swap whose tokens are named by symbol only (unknown addresses: fail closed)', 'dex-trader', act('swap', { asset: ['usdc', 'weth'] }), 'deny');
+is('a payout to an address off the list', 'treasury-payouts', act('transfer', { counterparty: '0x9999999999999999999999999999999999999999', at: '2026-12-02T10:00:00Z' }), 'deny');
+is('a payout to a listed vendor that also pays a stranger', 'treasury-payouts', act('transfer', { parties: ['0x2222222222222222222222222222222222222222', '0x9999999999999999999999999999999999999999'], at: '2026-12-02T10:00:00Z' }), 'deny');
+is('a second vendor charge on the last day of the month', 'subscription-payments', act('transfer', { counterparty: '0x3333333333333333333333333333333333333333', value_usd: 29, at: '2026-12-31T22:00:00Z' }), 'deny', { history: [act('transfer', { counterparty: '0x3333333333333333333333333333333333333333', value_usd: 29, at: '2026-12-01T09:00:00Z' })] });
+is('the vendor charge of the next month', 'subscription-payments', act('transfer', { counterparty: '0x3333333333333333333333333333333333333333', value_usd: 29, at: '2027-01-01T09:00:00Z' }), 'allow', { history: [act('transfer', { counterparty: '0x3333333333333333333333333333333333333333', value_usd: 29, at: '2026-12-31T09:00:00Z' })] });
+is('a leap-day charge after a February charge', 'subscription-payments', act('transfer', { counterparty: '0x3333333333333333333333333333333333333333', value_usd: 29, at: '2028-02-29T09:00:00Z' }), 'deny', { history: [act('transfer', { counterparty: '0x3333333333333333333333333333333333333333', value_usd: 29, at: '2028-02-01T09:00:00Z' })] });
+is('an x402 call by the trader', 'team-budget', act('x402', { agent: 'trader' }), 'deny');
+is('an x402 call by the buyer', 'team-budget', act('x402', { agent: 'buyer' }), 'allow');
+is('a swap by the buyer', 'team-budget', act('swap', { agent: 'buyer' }), 'deny');
+is('a $1 transfer by the research agent', 'team-budget', act('transfer', { agent: 'research' }), 'deny');
+is('a $1 transfer with no agent stated (fail closed)', 'team-budget', act('transfer'), 'deny');
+is('a contract call at 22:30 London in summer (21:30 UTC)', 'night-mode', act('contract_call', { at: '2026-07-01T21:30:00Z' }), 'deny');
+is('a contract call at 07:30 London in summer (06:30 UTC)', 'night-mode', act('contract_call', { at: '2026-07-02T06:30:00Z' }), 'allow');
+is('a contract call at 06:30 London in winter (06:30 UTC)', 'night-mode', act('contract_call', { at: '2026-12-02T06:30:00Z' }), 'deny');
+
 /* ---------------- replay over a synthetic ledger (written by a separate process; replay must not change a byte) ---------------- */
 {
   const rd = path.join(dir, 'replay');
@@ -179,7 +201,7 @@ is('a $1 transfer on Base Sepolia', 'testnet-only', act('transfer', { chain: 'ba
     record({ valueUsd: 0.05, counterparty: 'api.unknown-example.com', memo: 'x402 api.unknown-example.com 0x3', policy: { action: { type: 'x402', chain: 'base', assets: ['usdc'], protocol: 'x402' } }, now: t('2026-11-02T10:10:00Z') });
     record({ valueUsd: 1, counterparty: '0x1111111111111111111111111111111111111111', memo: 'tx 0xa on base-sepolia', policy: { action: { type: 'transfer', chain: 'base-sepolia', assets: ['native', 'eth'] } }, now: t('2026-11-02T11:00:00Z') });
     record({ valueUsd: 1200, counterparty: '0x1111111111111111111111111111111111111111', memo: 'tx 0xb on base', policy: { action: { type: 'transfer', chain: 'base', assets: ['0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'usdc'], contract: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', method: '0xa9059cbb' } }, now: t('2026-11-02T12:00:00Z') });
-    record({ valueUsd: 40, counterparty: 'kyberswap', memo: 'swap 0xc on base', policy: { action: { type: 'swap', chain: 'base', assets: ['usdc', 'weth'], slippageBps: 30 } }, now: t('2026-11-02T15:00:00Z') });
+    record({ valueUsd: 40, counterparty: 'kyberswap', memo: 'swap 0xc on base', policy: { action: { type: 'swap', chain: 'base', assets: ['0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'usdc', '0x4200000000000000000000000000000000000006', 'weth'], slippageBps: 30 } }, now: t('2026-11-02T15:00:00Z') });
     record({ valueUsd: 50, counterparty: 'kyberswap', memo: 'swap 0xd on robinhood', policy: { action: { type: 'swap', chain: 'robinhood', assets: ['usdc', '0x322f0929c4625ed5bad873c95208d54e1c003b2d', 'tsla'], slippageBps: 20 } }, now: t('2026-11-02T16:00:00Z') });
     record({ valueUsd: 50, counterparty: 'kyberswap', memo: 'swap 0xe on robinhood', policy: { action: { type: 'swap', chain: 'robinhood', assets: ['usdc', 'tsla'], slippageBps: 20 } }, now: t('2026-11-02T22:00:00Z') });
     record({ valueUsd: 150, counterparty: '0x9999999999999999999999999999999999999999', memo: 'tx 0xf on ethereum', policy: { action: { type: 'transfer', chain: 'ethereum', assets: ['usdc'] } }, now: t('2026-11-02T23:30:00Z') });
@@ -191,13 +213,13 @@ is('a $1 transfer on Base Sepolia', 'testnet-only', act('transfer', { chain: 'ba
   const before = snapshot();
   // [allow, needs_approval, deny] each template would have given these 10 spends (re-evaluated as if the environment allowed them)
   const WANT = {
-    'x402-api-consumer': [1, 2, 7], // the clean 5-cent call passes; 30 cents is over known-apis; the call without facts asks; transfers and swaps are refused
+    'x402-api-consumer': [1, 1, 8], // the clean 5-cent call passes; 30 cents is over known-apis; the call to a host not on the list is refused; transfers and swaps are refused
     'dex-trader': [2, 0, 8], // the $40 Base swap passes, and so does the swap recorded before 0.9 (no action context: replay matches it strictly, so the slippage rules do not apply)
     'robinhood-stock-trader': [1, 0, 9], // the 16:00 TSLA token trade passes; 22:00 is outside the session; the rest is not a Robinhood Chain swap
     'treasury-payouts': [0, 1, 9], // the vendor payout at 12:00 goes to the approvers; the testnet one, the night one and everything not a transfer are refused
     'subscription-payments': [0, 0, 10], // no vendor payment in this ledger: the $1,200 transfer is over the daily cap, the rest is the wrong chain or not a transfer
     'read-only-research': [0, 0, 10], // everything
-    'team-budget': [4, 0, 6], // three x402 calls and the testnet transfer pass; $1,200 is refused, and with it in the day's history every later spend is over the $500 team ceiling
+    'team-budget': [1, 0, 9], // replayed in single-agent mode (_single): x402 is the buyer's and swaps the trader's, so both are refused; the testnet transfer passes; $1,200 is refused, and with it in the day's history every later spend is over the $500 team ceiling
     'night-mode': [8, 1, 1], // daytime spends pass; the 22:00 swap asks; the $150 transfer at 23:30 is refused
     'screening-strict': [6, 3, 1], // the two calls with clean index facts and the four swaps pass (swaps are left to the environment); the three transfers ask; the call without facts is refused
     'testnet-only': [1, 0, 9], // only the Base Sepolia transfer
@@ -229,7 +251,7 @@ is('a $1 transfer on Base Sepolia', 'testnet-only', act('transfer', { chain: 'ba
   check('policy init: says it is a starting point and prints the next steps', /starting point, not compliance or legal advice/.test(r.stdout) && /policy test .*policy-tests.x402-api-consumer --policy leeway\.policy\.json/.test(r.stdout) && /LEEWAY_POLICY_FILE=/.test(r.stdout));
   if (process.platform !== 'win32') check('policy init: files are mode 600', (fs.statSync(pOut).mode & 0o077) === 0 && (fs.statSync(cOut).mode & 0o077) === 0);
   const ct = cli(['test', path.join(w, 'policy-tests', 'x402-api-consumer'), '--policy', pOut]);
-  check('the copied policy passes the copied cases', ct.status === 0 && /all 20 policy cases passed/.test(ct.stdout), ct.stdout.slice(-200));
+  check('the copied policy passes the copied cases', ct.status === 0 && /all 25 policy cases passed/.test(ct.stdout), ct.stdout.slice(-200));
   fs.writeFileSync(pOut, '{"version":1,"rules":[]}');
   const again = cli(['init', '--template', 'dex-trader'], { cwd: w });
   check('policy init refuses to overwrite an existing leeway.policy.json (exit 1, file unchanged, nothing else written)', again.status === 1 && /refusing to overwrite/.test(again.stderr) && fs.readFileSync(pOut, 'utf8') === '{"version":1,"rules":[]}' && !fs.existsSync(path.join(w, 'policy-tests', 'dex-trader')), again.stderr);
