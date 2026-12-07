@@ -2,6 +2,17 @@
 
 Prepared on 2026-12-06. **Nothing has been uploaded.** Each upload needs the owner's store account. The stores serve 0.1.3; 0.3.2 is in review at both. **0.4.0 is never uploaded:** 0.4.1 (built on branch `feat/guard-041`) replaces it as the next store version, so its release notes cover everything since 0.3.2. Submit it once 0.3.2 is approved (Chrome refuses a new upload while one is pending review; AMO queues versions).
 
+## 0.4.2 (branch `feat/guard-042`, built 2026-12-07, not uploaded)
+
+0.4.2 supersedes 0.4.1 as the next store version if both are merged before the upload: the steps below are the same with `0.4.2` in the package names (`extension/dist/leeway-guard-0.4.2-{chrome,edge,firefox}.zip`). No new permission. One Firefox change: `data_collection_permissions.required` is now `["financialAndPaymentInfo", "websiteContent"]` (see "Firefox data collection" below); on Chrome, check "Website content" in the data-use form as already recommended for 0.4.1. Release notes, store-safe (they add to the 0.4.1 notes below):
+
+```
+Leeway Guard 0.4.2
+
+• Uniswap swaps, step by step. A Uniswap Universal Router transaction is shown as the list of steps it would run: each swap with its tokens and minimum output, each Permit2 permit with the spender, the token and until when, and each payment out of the router with its recipient. Every recipient and spender that is not you or the router is named and checked (sanctions list, look-alike addresses, plain wallets, unknown spenders, unlimited allowances), and the most serious step sets the verdict. A step Guard cannot read makes the result "Review carefully", never "Looks safe".
+• Permit2 signatures in plain words. Every kind of Permit2 signature now reads as one sentence per token: who may spend it, how much ("unlimited" for the maximum), until when, and how long the signature itself can be used. A signature that claims to be for Permit2 but points at another contract is flagged.
+```
+
 ## Order
 
 1. **Merge `feat/guard-041`, then this branch, and deploy the site.** `site/privacy.html` now describes the badge check's request to leeway.icu and carries the Limited Use statement. The old page said "Nothing is sent to Leeway servers"; a reviewer comparing it with the new `https://leeway.icu/*` permission would find a mismatch. Check https://leeway.icu/privacy.html shows "Last updated 6 December 2026" before step 3.
