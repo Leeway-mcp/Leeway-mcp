@@ -42,13 +42,16 @@ how it decides that the bytes it already ingested are still the bytes on disk.
 1. Inode/file id, device or birth time differ: the file was **replaced** (rename over it, delete and recreate).
    Start over.
 2. Size below `size`: **truncated**. Start over.
-3. Same size as last seen but mtime or ctime differ: **rewritten in place**. Start over. ctime is set by the kernel on
-   every write and on every `utimes()`, so restoring mtime with `utimes()` does not hide an edit any more.
-4. The file grew, or any time changed, or the last state was `unsettled`: compare the last 64 KiB of `[0, size)` with
-   `tail` (one 64 KiB read, a `memcmp`). A mismatch means **earlier bytes were rewritten**. Start over. Every
-   different-length edit shifts these bytes; every edit that recomputes the chain to stay valid changes the last line.
-5. Otherwise (identity unchanged and settled): nothing is read. The warm path is one `stat`.
-6. New complete lines after `size` are read, chain-checked and ingested. A partly written line waits (unchanged).
+3. Same size as last seen but mtime or ctime differ: **rewritten in place**. Start over. On Linux and macOS the kernel
+   sets ctime on every write and every `utimes()`; on Windows the file's owner can set every NTFS time back, ChangeTime
+   included (red team AB-1), so file times are a fast signal, never proof.
+4. Every call compares the last bytes ingested with `tail`: 4 KiB (always the head record, the last entry) when nothing
+   changed, 64 KiB when the file grew, a time changed or the last state was `unsettled`. A mismatch means **earlier
+   bytes were rewritten**. Start over. Every different-length edit shifts these bytes; every edit that recomputes the
+   chain to stay valid changes the last line.
+5. New lines after `size` are read, chain-checked and ingested. A partly written line waits, and only bytes not scanned
+   yet are read on later calls; a line past 1 MiB breaks the chain (red team AB-4). An append under the lock first ends
+   an unterminated line, so a torn line never swallows a real entry.
 
 "Start over" is today's path: drop the cache, re-read and re-verify every line, and check that the entry this process
 saw last (`mark`) is still there with the same hash, or remember for the life of the process that the ledger went
@@ -62,15 +65,23 @@ cache instead of re-reading the file when the marker is not the last entry.
 | Startup / first read, and every "start over" | `sync()`, hot path, as today | nothing to compare with |
 | A same-tick edit beyond the last 64 KiB | background re-hash, starts `SETTLE_MS` after the last unsettled change, at most every 10 s while writes continue | only content shows an edit made within one clock tick of a write |
 | Every 10 minutes in a long-running process | background re-hash | catches anything the identity checks cannot see (an old-byte edit together with an append that keeps the last 64 KiB; system clock games) |
-| `verify_ledger`, `leeway-mcp ledger verify`, doctor | `verifyLedgerFull()`, unchanged | the explicit check |
+| `verify_ledger`, `leeway-mcp ledger verify`, doctor | `verifyLedgerFull()` | the explicit check; it also compares the bytes the cache ingested with its digest and makes the cache start over on a mismatch (red team AB-1) |
 | Using an approval, issuing a Verified statement, creating a mandate, an attestation, acknowledge-rewind | `verifyLedger()` under the lock, unchanged | security writes are human-paced and keep their full check |
-| Radar read tools: `spend_report`, `radar_alerts`, `leeway-mcp radar`, the dashboard | `ledgerSnapshot()`, unchanged | explicit reports keep the full check |
+| Radar read tools: `spend_report`, `radar_alerts`, `leeway-mcp radar`, the dashboard, the export | `ledgerSnapshot()` | explicit reports keep the full check, with the same digest comparison as `verify_ledger` |
 
 The background re-hash reads `[0, size)` with async reads in 1 MiB chunks (the event loop runs between chunks) and
 compares the result with the running digest. It skips a file whose inode changed (`sync()` sees that itself). A
 mismatch marks the cache invalid and calls `sync()`, which starts over: the chain check and the `mark` check then decide
-what the owner is told, exactly as for an edit seen on the hot path. Its timers are `unref()`ed, so a CLI process never
-waits for one.
+what the owner is told, exactly as for an edit seen on the hot path. A read that fails for another reason than a missing or
+replaced file (another process's byte-range lock, an I/O error) is a failed check (red team AB-5): the radar alerts
+(`ledger_unverified`), every spend that moves value needs a human, and the re-hash is retried every 5 s until one
+completes. A full read (`verify_ledger`, the snapshot) of an unreadable ledger fails; it never reports an empty one.
+Its timers are `unref()`ed, so a CLI process never waits for one.
+
+**A ledger that cannot be trusted stops spending (red team AB-2).** While the chain fails, this process saw the ledger
+go backwards, the head marker says it did, or the re-hash cannot read the file, every spend that moves value needs a
+human (no micro-allowance, grant, session or mandate covers it), and the process never counts less for a UTC day than
+the highest ledger total it saw. A negative or non-finite amount fails the chain and is never counted (red team AB-3).
 
 **Concurrent writers.** Unchanged: every writer appends under `ledger.jsonl.lock` after a `sync()`; another process's
 append is a grown file with an intact tail, and its lines are chain-checked as they are ingested.
@@ -113,8 +124,9 @@ when the 150 ms budget is spent and leaves a cursor for the next pass, as before
 ## Threat analysis
 
 **Attacker:** can read and write the files in the state folder (the user Leeway runs as; for example an agent with a
-shell), cannot read or write Leeway's memory, and cannot set ctime (that needs changing the system clock: an
-administrator, who can also replace Leeway itself). The chain is unkeyed: such an attacker can always rebuild a valid
+shell) and set their times, and cannot read or write Leeway's memory. On Linux and macOS ctime cannot be set without
+changing the system clock (an administrator, who can also replace Leeway itself). **On Windows the file's owner can set
+every NTFS time, ChangeTime included**, so there an in-place edit can keep the whole identity (red team AB-1). The chain is unkeyed: such an attacker can always rebuild a valid
 chain, and the head marker is in the same folder. Defences against that are, as before, this process's memory
 (`mark`), the head marker, the cross-process lock and an export kept elsewhere (LEDGER_EXPORT.md).
 
@@ -128,20 +140,25 @@ line: the tail compare sees it on the next call, and the `mark` check turns it i
 |---|---|---|---|
 | Truncate | next call | next call | |
 | Rewrite an old entry, same length | next call (mtime) | next call (mtime, ctime) | |
-| Same, then restore mtime with `utimes()` | only within 2 s of a write; after that never (until verify_ledger) | next call (ctime) | |
-| Same, within one clock tick of the last write (ctime unchanged) | next call (full re-hash) | next call if within the last 64 KiB | otherwise at most `SETTLE_MS` + 10 s later |
+| Same, then restore mtime with `utimes()` | only within 2 s of a write; after that never (until verify_ledger) | next call (ctime; Linux, macOS) | |
+| Same, with every time put back (Windows: any time; elsewhere: within one clock tick of the last write) | within 2 s of a write: next call (full re-hash); after that never (until verify_ledger) | next call if it changes the last 4 KiB (a rebuilt chain always does: a rewind); otherwise not seen | the next `verify_ledger` / snapshot / export (digest check), a burst re-hash, or within 10 min |
 | Rewrite with a different length | next call (last line usually moved) | next call (tail shifted) | |
-| Rewrite an old entry and append (tail kept) | never (until verify_ledger) | not seen | next burst re-hash or within 10 min |
+| Rewrite an old entry and append (tail kept) | never (until verify_ledger) | not seen | the next `verify_ledger` / snapshot / export, a burst re-hash, or within 10 min |
+| Append a well-chained line with a negative amount | counted: raised the remaining budget | fails the chain, never counted, spends need a human | |
+| A broken or rewound ledger re-read with lower totals | spends allowed against the lower totals | every spend that moves value needs a human; day totals never drop | |
+| Hold a byte-range lock on the ledger (Windows) | full reads failed silently; verify reported an empty ledger | verify fails, radar alerts, spends need a human, re-hash retried | |
 | Swap the file (rename over it) | only if size or last line differ | next call (inode / file id) | |
 | Rewind the head marker | `ledgerRewind` (payment path, doctor, verify) | unchanged | |
 | Append by another process | lines chain-checked | unchanged | |
-| Partly written line | waits until complete | unchanged | |
+| Partly written line | waits until complete; re-read whole on every call; swallowed the next entry | waits; scanned once; capped at 1 MiB; ended before the next append | |
 | mtime set in the future | 2-s full re-hash forever | tail compare per call, background re-hash every 10 s (cost only) | |
 | mtime set in the past | next call (mtime) | next call (mtime, ctime) | |
 
-The only case that got slower is an edit beyond the last 64 KiB made within the same file-clock tick (milliseconds
-on NTFS and ext4) as the last change this process observed: it is now found by the background re-hash seconds later
-instead of on the next call. In that gap the attacker gains nothing this process acts on (its state is in memory), and
+The case that got slower is an in-place edit that keeps the last 4 KiB and every file time: on Linux and macOS only
+within the same file-clock tick (milliseconds) as the last change this process observed, on Windows at any time,
+because the owner can put the times back. It is no longer found on the next call; it is found by the next full read
+(`verify_ledger`, the snapshot, the export, which compare the cache's digest), the burst re-hash or the 10-minute
+re-hash. Before this branch such an edit was found on the next call only within 2 s of a write. In that gap the attacker gains nothing this process acts on (its state is in memory), and
 the edit cannot be made consistent without changing the tail. In exchange, two gaps that existed before at any time
 (`utimes()` after the 2-s window; an old-byte edit plus an append) are now closed or bounded. Spend radar alerts for
 `ledger_unverified` follow the same detection (before, each pass re-hashed the file); the explicit radar read tools
