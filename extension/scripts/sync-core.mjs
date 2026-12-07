@@ -4,6 +4,8 @@
 //   server/src/verified-core.js           → extension/lib/verified-core.js    the Leeway Verified verifier (badge check)
 //   server/src/sanctions-core.js          → extension/lib/sanctions-core.js   the screening logic (calldata at every byte
 //                                                                             offset, typed data, messages, revoke shapes)
+//   server/src/eip7702-core.js            → extension/lib/eip7702-core.js     EIP-7702 facts: authorization lists, the
+//                                                                             0x05 pre-image, the known delegates
 //   server/src/sanctions-ofac-sdn.json    → extension/lib/sanctions-list.js   the bundled OFAC SDN address list, as a module,
 //     + the server's curated ERC-20 set     (KNOWN_ERC20)                      so approve(x, 0) is a revoke on the same contracts
 // `node scripts/sync-core.mjs --check` fails if any copy has drifted.
@@ -40,6 +42,7 @@ const wanted = [
   [dst('onchain.js'), header('onchain.js') + fs.readFileSync(src('onchain.js'), 'utf8')],
   [dst('verified-core.js'), header('verified-core.js') + fs.readFileSync(src('verified-core.js'), 'utf8')],
   [dst('sanctions-core.js'), header('sanctions-core.js') + fs.readFileSync(src('sanctions-core.js'), 'utf8')],
+  [dst('eip7702-core.js'), header('eip7702-core.js') + fs.readFileSync(src('eip7702-core.js'), 'utf8')],
   [dst('sanctions-list.js'), await sanctionsModule()],
 ];
 
@@ -50,7 +53,7 @@ if (process.argv.includes('--check')) {
     if (have !== want) { console.error(`${path.relative(root, file)} is out of date: run \`node extension/scripts/sync-core.mjs\``); drift = true; }
   }
   if (drift) process.exit(1);
-  console.log('extension/lib/onchain.js, verified-core.js, sanctions-core.js and sanctions-list.js are in sync');
+  console.log('extension/lib/onchain.js, verified-core.js, sanctions-core.js, eip7702-core.js and sanctions-list.js are in sync');
 } else {
   fs.mkdirSync(dst(''), { recursive: true });
   for (const [file, want] of wanted) { fs.writeFileSync(file, want); console.log(`synced → ${path.relative(root, file)}`); }

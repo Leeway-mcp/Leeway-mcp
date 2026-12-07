@@ -48,7 +48,7 @@ jobs:
           node server/test/break-leeway-claims.js
           node server/test/break-leeway-history.js
           node server/test/break-leeway-page.js
-      - name: Extension unit tests (offline)
+      - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |
           node extension/test/poison.test.mjs
           node extension/test/coverage.test.mjs
@@ -56,6 +56,7 @@ jobs:
           node extension/test/parity.test.mjs
           node extension/test/badge.test.mjs
           node extension/test/wrapped.test.mjs
+          node extension/test/eip7702.test.mjs
       - name: Site stats summary test (offline)
         run: node --test deploy/leeway-web/test/stats-summary.test.mjs
       - name: "Deploy gate tests (offline: local git repos, fake GitHub API)"
