@@ -2,7 +2,7 @@
 
 **Goal:** run a Python agent on Leeway's MCP server and see Leeway's "parked for the owner" arrive in the framework's own human-in-the-loop: an OpenAI Agents SDK **interruption**, or a LangGraph **interrupt**. Approving it in the app never approves the spend: only the owner's approval in Leeway does.
 
-No package to install on the Leeway side: each example folder holds a small guard (`leeway_mcp.py`) that does over MCP what `leeway-mcp/adapters` does in JS. Runnable examples: [`examples/adapters/python/`](../../examples/adapters/python/). Reference: [ADAPTERS.md, Python](../ADAPTERS.md#python-mcp-only-no-package).
+The guard is the `leeway-guard` package (preview, not on PyPI yet): the examples' `requirements.txt` installs it from this repository (`python/leeway-guard/`), and it does over MCP what `leeway-mcp/adapters` does in JS; `leeway_mcp.py` in each folder only sets up the demo. Runnable examples: [`examples/adapters/python/`](../../examples/adapters/python/). Reference: [ADAPTERS.md, Python](../ADAPTERS.md#python-leeway-guard-preview), [the package README](../../python/leeway-guard/README.md).
 
 ## Prerequisites
 
@@ -160,7 +160,7 @@ Agent: Done: see Leeway's answers above.
 
 ## What just happened
 
-The framework's tools were Leeway's MCP tools, routed through a small guard. Every payment went to Leeway first: refused above the hard cap, parked above the per-transaction limit, and the parked one surfaced in the framework's own approval flow. Approving in the app never paid anything; only the owner's approval in Leeway lets the same call through, once, with an idempotency key so a retried tool call never pays twice.
+The framework's tools were Leeway's MCP tools, routed through the `leeway-guard` package. Every payment went to Leeway first: refused above the hard cap, parked above the per-transaction limit, and the parked one surfaced in the framework's own approval flow. Approving in the app never paid anything; only the owner's approval in Leeway lets the same call through, once, with an idempotency key so a retried tool call never pays twice.
 
 ## Next
 
