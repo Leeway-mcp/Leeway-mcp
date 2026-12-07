@@ -128,7 +128,7 @@ export function analyzeMessage({ method, message, from, origin }) {
   const warnings = [];
   const warn = (severity, text) => warnings.push({ severity, message: text });
   if (method === 'eth_sign') {
-    warn('high', 'blind signature of a raw hash: it can authorise anything, including a transaction that moves your funds');
+    warn('high', 'blind signature of a raw hash: it can authorise anything, including a transaction that moves your funds or an EIP-7702 delegation that hands your whole account to a contract');
     return { verdict: 'DO_NOT_SIGN', kind: 'message', method: 'eth_sign · raw hash', details: [`hash: ${String(message ?? '').slice(0, 66)}`], warnings, summary: 'No legitimate dApp needs this today.' };
   }
   const { text, bytes } = decodeMessage(message);
