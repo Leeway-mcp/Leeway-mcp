@@ -21,38 +21,44 @@ of the repository, `leeway-mcp policy test examples/policies/templates/<name>` r
 folder's `leeway.policy.json` is picked up). Only one policy file is in force at a time; to combine two templates,
 merge their `rules` lists into one file (rule names must stay unique) and merge their cases.
 
-Two things the file cannot do, whichever template you start from: it has no "not in this list" condition, so it
-cannot refuse a counterparty, token or chain for being absent from an allow-list (use `LEEWAY_ALLOWLIST`, intent
-mandates, or a deny rule that lists what to refuse); and it has no condition on which agent acts (per-agent limits
-live in the agent registry, [MULTI_AGENT.md](../../../docs/MULTI_AGENT.md)).
+Six templates are version 2 files (`"version": 2`, [POLICY.md, "Versions"](../../../docs/POLICY.md#versions)):
+x402-api-consumer, dex-trader, treasury-payouts, subscription-payments, team-budget and night-mode. They use what version
+1 could not state: allow-lists (`{ "not_in": [...] }`: refuse anything not on the list), the x402 `merchant` host, the
+acting `agent`, monthly budgets and local time zones (`tz`). A server before version 2 refuses them rather than
+reading them in part. The other four are unchanged version 1 files.
 
 ## x402-api-consumer
 
-For an agent that pays for APIs over x402 and does nothing else.
+For an agent that pays for APIs over x402 and does nothing else. Version 2.
 
 - Refuses transfers, swaps, contract calls, permits and other signatures; revoking an allowance stays possible.
 - x402 on Base or Base Sepolia only.
-- Known APIs (`known-apis`, replace the hosts): $0.10 per call and $3 a day across them, then the owner decides. Any call
-  above $0.50 asks; $5 or more is refused; $10 a UTC day for all x402 payments, then refused.
+- Only the listed merchants (`listed-apis-only`, replace the hosts): any other host is refused, whoever approves. The
+  list is by host (`merchant`), canonical (case, IDN and a trailing dot do not matter), and `*.example-weather.com`
+  covers its subdomains, not `example-weather.com` itself or lookalikes.
+- The data APIs (`known-apis`): $0.10 per call and $3 a day across them, then the owner decides. Any call above $0.50
+  asks (the listed search API has no budget of its own); $5 or more is refused; $10 a UTC day for all x402 payments,
+  then refused.
 - x402 Endpoint Facts on every payment: an unlisted endpoint, a pay-to the index did not see, uptime below 90%, a pay-to
   first seen 7 days ago or less (Base), or flagged text asks the owner. With the index unset or down, every payment
   asks (fail closed). Set `LEEWAY_X402_INDEX` and pin `LEEWAY_X402_INDEX_PUBKEY`.
 - Every MPP charge asks (preview).
-- Does not: refuse a host for not being in `known-apis` (put your merchants in `LEEWAY_ALLOWLIST` or a budget session).
 
 ## dex-trader
 
-For an agent that trades tokens on Base through the guarded swap.
+For an agent that trades tokens on Base through the guarded swap. Version 2.
 
 - Refuses transfers, x402 payments and signatures; swaps on any chain but Base.
+- Only listed tokens (`listed-tokens-only`, replace the list): both sides of a swap must be ETH, USDC, WETH or cbBTC on
+  Base, by address. Any other token is refused, tokenized stocks included, and so is a lookalike that calls itself USDC
+  at another address. A swap that names its tokens only by symbol is refused (fail closed): the guarded swap always
+  records the addresses.
 - Slippage above 1% refused, 0.5-1% asks; a swap that does not state its slippage is refused.
 - $100 a trade and $500 a UTC day, then the owner decides; above $500 in one trade or $1,000 a day, refused.
-- Tokenized stocks (xStocks, Ondo) refused: they belong in a policy with market hours.
 - Contract calls outside a swap ask, stand-alone `approve`, `increaseAllowance`, `setApprovalForAll` and Permit2
   `approve` included; a contract call that moves value is refused; permits ask. The exact approve inside a swap is part
   of the swap.
-- Does not: limit price impact, allow only listed tokens (the file can refuse listed tokens, not unlisted ones; an
-  intent mandate's `buy_assets` can pin them), or look at the token risk scan (the swap itself does).
+- Does not: limit price impact, or look at the token risk scan (the swap itself does).
 
 ## robinhood-stock-trader
 
@@ -73,29 +79,30 @@ For an agent that trades Robinhood Chain stock tokens (TSLA, AAPL, NVDA, MSFT, S
 
 ## treasury-payouts
 
-For an agent that prepares stablecoin payouts that a person or a team approves.
+For an agent that prepares stablecoin payouts that a person or a team approves. Version 2.
 
 - Refuses swaps, x402 payments, contract calls, permits and signatures; the native coin and common volatile tokens;
   any chain but Base and Ethereum.
+- Only the listed recipients (`listed-recipients-only`, replace the addresses: two vendors and a payroll account): a
+  payout to any other address is refused, whoever approves, and so is a transfer that pays a listed recipient and
+  someone else (every party must be listed). A transfer that names no recipient is refused (fail closed).
 - Every payout waits for the approvers (a spend grant or budget session never covers it). With team approvals
   (`LEEWAY_APPROVERS_FILE`, `LEEWAY_QUORUM`, [TEAM_APPROVALS.md](../../../docs/TEAM_APPROVALS.md)) the quorum decides.
-- Known vendors (replace the addresses): above $5,000 a payout or $10,000 a day, refused even with approvals. Above
-  $25,000 in one payout or $50,000 a day in all, refused.
+- Each vendor on its own budget (`"per": "counterparty"`): above $5,000 a payout or $10,000 a day to that vendor,
+  refused even with approvals. Above $25,000 in one payout or $50,000 a day in all, refused.
 - Payouts outside 08:00-18:00 UTC or at weekends are refused.
-- Does not: refuse a recipient for not being a known vendor (`LEEWAY_ALLOWLIST`, `LEEWAY_COUNTERPARTY_LIMITS`), or set
-  how many approvers a large payout needs (`LEEWAY_QUORUM`).
+- Does not: set how many approvers a large payout needs (`LEEWAY_QUORUM`).
 
 ## subscription-payments
 
-For an agent that pays one recurring charge in USDC on Base to a fixed vendor address.
+For an agent that pays one recurring charge in USDC on Base to a fixed vendor address. Version 2.
 
 - Refuses swaps, x402 payments, contract calls, permits and signatures; the native coin; any chain but Base.
-- The vendor (replace the address): $50 a charge and $50 a UTC day, refused beyond that. All transfers together: $60 a
-  day, refused beyond that.
-- Pair it with `LEEWAY_ALLOWLIST=<vendor address>`, so a payment to anyone else asks the owner.
-- Does not: cap a month. The file has per-transaction and per-UTC-day budgets only. For a monthly total use an intent
-  mandate ([INTENTS.md](../../../docs/INTENTS.md): `max_total_usd`, `valid_hours` up to `LEEWAY_INTENT_MAX_HOURS`, at
-  most 720), beyond which the owner is asked.
+- The vendor (replace the address): $50 a charge and $50 a calendar month (UTC), refused beyond that: a second charge
+  on the 31st is refused, the charge on the 1st of the next month passes. All transfers together: $60 a day and $120 a
+  calendar month, refused beyond that.
+- Pair it with `LEEWAY_ALLOWLIST=<vendor address>`, so a payment to anyone else asks the owner (or add a
+  `"counterparty": { "not_in": [...] }` deny rule to refuse it).
 
 ## read-only-research
 
@@ -108,24 +115,32 @@ For an agent that reads (risk scans, quotes, balances, `policy_explain`) and nev
 
 ## team-budget
 
-For several agents sharing one wallet in multi-agent mode (`LEEWAY_AGENTS_FILE`).
+For several agents sharing one wallet in multi-agent mode (`LEEWAY_AGENTS_FILE`). Version 2.
 
 - The team: $50 an action and $200 a UTC day, then the owner decides; above $500 a day or $250 in one action, refused.
-- Pools: x402 payments $25 a day, swaps $150 a day across all agents, then the owner decides.
+- Each agent: $100 a UTC day of its own (`"per": "agent"`), then the owner decides.
+- Who does what (replace the ids with your registry's): only `buyer` pays APIs, only `trader` swaps, `research` never
+  spends anything with a USD value. An action whose agent is unknown is refused by these rules (fail closed).
+- Pools: x402 payments $25 a day, swaps $80 a day across all agents, then the owner decides.
 - Base and the testnets only; contract calls and permits ask; signatures refused.
-- Does not: give one agent a different budget (the file has no agent condition: set `perTxLimitUsd`, `dailyLimitUsd`,
-  `allowlist`, `chains` and tools per agent in the registry, [MULTI_AGENT.md](../../../docs/MULTI_AGENT.md)).
+- In single-agent mode the acting agent is `_single`, so x402 and swaps are refused there: this template is for
+  multi-agent mode. The registry's per-agent limits, tools and allow-lists still apply on top
+  ([MULTI_AGENT.md](../../../docs/MULTI_AGENT.md)).
 
 ## night-mode
 
-An overlay for the hours nobody is watching: 22:00-07:00 UTC and weekends. Merge its rules into another template.
+An overlay for the hours nobody is watching: 22:00-07:00 and weekends in the owner's time zone. Merge its rules into
+another template. Version 2.
 
+- The zone is `Europe/London` (`"tz"`; set yours, any IANA name). Daylight saving time is followed: in summer the
+  night starts at 21:00 UTC, in winter at 22:00 UTC. On the night the clocks go forward the skipped hour never happens;
+  when they go back the repeated hour counts twice.
 - At night: contract calls, permits and signatures refused; nothing of $100 or more; every transfer or swap that moves
-  value asks; x402 calls up to $0.50 each and $5 in the night hours of a UTC day, then the owner decides.
-- At weekends: anything of $1 or more asks; contract calls and signatures refused.
+  value asks; x402 calls up to $0.50 each and $5 in the night hours of a London calendar day, then the owner decides.
+- At weekends (London time): anything of $1 or more asks; contract calls and signatures refused.
 - An action without a time counts as night and weekend (fail closed).
-- Does not: follow your time zone or daylight saving time (hours are UTC: shift them yourself), or carry one budget
-  across midnight (daily budgets reset at 00:00 UTC, in the middle of the night window).
+- Does not: carry one budget across midnight (the night budget resets at 00:00 London time, in the middle of the night
+  window).
 
 ## screening-strict
 

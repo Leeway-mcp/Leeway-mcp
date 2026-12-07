@@ -45,7 +45,7 @@ duplicate keys at any depth, unknown keys, comments, trailing commas, data after
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "description": "x402 API agent: pays for data APIs in USDC on Base, nothing else",
   "rules": [
     {
@@ -55,10 +55,21 @@ duplicate keys at any depth, unknown keys, comments, trailing commas, data after
       "effect": "deny"
     },
     {
+      "name": "listed-apis-only",
+      "description": "Any merchant not on this list is refused",
+      "when": { "action": "x402", "merchant": { "not_in": ["*.example-data.com", "api.example-weather.com"] } },
+      "effect": "deny"
+    },
+    {
       "name": "known-data-apis",
-      "when": { "action": "x402", "counterparty": ["*.example-data.com", "api.example-weather.com"] },
+      "when": { "action": "x402", "merchant": ["*.example-data.com", "api.example-weather.com"] },
       "effect": "allow",
-      "budget": { "per_tx_usd": 0.25, "daily_usd": 5, "over": "needs_approval" }
+      "budget": { "per_tx_usd": 0.25, "daily_usd": 5, "monthly_usd": 60, "per": "counterparty", "over": "needs_approval" }
+    },
+    {
+      "name": "night",
+      "when": { "hours": { "from": "22:00", "to": "07:00" }, "tz": "Europe/Berlin", "usd": { "min": 1 } },
+      "effect": "needs_approval"
     }
   ]
 }
@@ -66,9 +77,23 @@ duplicate keys at any depth, unknown keys, comments, trailing commas, data after
 
 | Key | |
 |---|---|
-| `version` | Required, `1` |
+| `version` | Required, `1` or `2` ([Versions](#versions)) |
 | `description` | Optional, up to 1000 characters |
 | `rules` | Required, a list of up to 200 rules |
+
+### Versions
+
+| Version | Adds |
+|---|---|
+| `1` | The original schema: list conditions as a string or a list, `utc_hours`, `days` (UTC), `per_tx_usd` and `daily_usd` budgets |
+| `2` | [`in` / `not_in`](#allow-lists-in-and-not_in) on every list condition, [`merchant`](#conditions) and [`agent`](#agents), [`hours` and `tz`](#time-zones) (also for `days`), [`weekly_usd`, `monthly_usd`, `window`, `per`](#effects-and-budgets) and a budget `tz` |
+
+A version 1 file loads exactly as before: the same rules, the same canonical form, the same sha256. A version 1 file
+that uses a version 2 key is refused with the reason (`condition "agent" needs "version": 2`), never read in part, and
+a server older than version 2 refuses a version 2 file (`"version" must be 1`), so a file never runs with some of its
+rules silently dropped. Every unknown key or condition is refused, with the known names and, for a near miss, a
+suggestion (`unknown condition "merchnt" (did you mean "merchant"?)`): a misspelt condition on a `deny` rule would
+otherwise never match.
 
 ### Rules
 
@@ -78,12 +103,14 @@ duplicate keys at any depth, unknown keys, comments, trailing commas, data after
 | `description` | Optional, up to 500 characters. Shown in the reason: `policy rule "x402-only": deny (Transfers, swaps and contract calls are refused)` |
 | `when` | Optional conditions (below). A rule without conditions matches every action |
 | `effect` | Required: `allow`, `needs_approval` or `deny` |
-| `budget` | Optional: `per_tx_usd`, `daily_usd` (at least one) and `over` (`needs_approval`, the default, or `deny`) |
+| `budget` | Optional: `per_tx_usd`, `daily_usd`, and with version 2 `weekly_usd`, `monthly_usd` (at least one amount), `window`, `per`, `tz`; and `over` (`needs_approval`, the default, or `deny`). See [Effects and budgets](#effects-and-budgets) |
 
 ### Conditions
 
 Every condition in `when` must match (AND). A condition that takes a list matches when any entry does (OR). A single
-string is a one-entry list. Empty lists are refused (they would never match).
+string is a one-entry list. Empty lists are refused (they would never match). With version 2, every list condition
+(`chain`, `action`, `asset`, `counterparty`, `merchant`, `agent`, `contract`, `method`, `protocol`) also takes
+`{ "in": [...], "not_in": [...] }` ([below](#allow-lists-in-and-not_in)).
 
 | Condition | Matches | Example |
 |---|---|---|
@@ -91,20 +118,24 @@ string is a one-entry list. Empty lists are refused (they would never match).
 | `action` | `transfer` (native coin or ERC-20 `transfer`; through the firewall also an EIP-3009 transfer authorization), `contract_call` (any other calldata), `revoke` (`approve(spender, 0)`), `swap`, `x402`, `permit` (a signed token allowance through the firewall: EIP-2612, DAI permit, Permit2), `signature` (any other signature the firewall lets through after a human: `personal_sign`, marketplace orders, typed data it cannot decode) | `"swap"` |
 | `asset` | Any asset the action moves or touches: token symbol (any case), `native`, or a 0x token address. For a swap both the sold and the bought token count | `["usdc", "0x8335…2913"]` |
 | `counterparty` | The counterparty the policy evaluates (merchant host, recipient, `kyberswap`) or anyone who receives value (x402 pay-to, token recipients, allowance spenders). Hosts are canonicalised exactly like `LEEWAY_ALLOWLIST` (lower case, IDN as punycode, no trailing dot, no port). `*.example.com` covers every subdomain of `example.com`, not `example.com` itself; wildcards on a public suffix (`*.com`, `*.github.io`) or above one are refused, with the same pinned Public Suffix List budget sessions use | `["api.example.com", "*.example-data.com", "0x2222…2222"]` |
+| `merchant` | Version 2. The merchant host of an `x402` payment (x402 or MPP), canonical like `counterparty`. Unlike `counterparty` it never looks at the pay-to address, so it is the condition for a host allow-list. `api.example.com:443` is `api.example.com`; another port is refused (the engine identifies a merchant by its host). Applies to `action: x402` only; an action of unknown type fails closed | `{ "not_in": ["api.example.com", "*.example-data.com"] }` |
+| `agent` | Version 2. The acting agent ([Agents](#agents)): a registered agent id in multi-agent mode, `_single` in single-agent mode | `{ "not_in": ["buyer"] }` |
 | `contract` | The contract called | `"0x1111…1111"` |
 | `method` | The 4-byte selector called, given as a selector or a function signature (stored as the selector) | `["0xa9059cbb", "approve(address,uint256)"]` |
 | `usd` | USD value, `min` and / or `max`, both inclusive | `{ "min": 100.01 }` |
 | `slippage_bps` | Swap slippage in basis points, `min` and / or `max` | `{ "min": 101 }` |
 | `protocol` | The wire protocol of an `x402` payment: `x402` (the x402 header or body) or `mpp` (an MPP `WWW-Authenticate: Payment` challenge, preview, see [MPP.md](MPP.md)). Applies to `action: x402` only; an x402-type action that does not state it fails closed against a `deny` or `needs_approval` rule | `["mpp"]` |
-| `utc_hours` | UTC hour of the action, `from` (inclusive, 0-23) to `to` (exclusive, 1-24); wraps past midnight | `{ "from": 22, "to": 7 }` |
-| `days` | UTC weekday | `["sat", "sun"]` |
+| `utc_hours` | UTC hour of the action, `from` (inclusive, 0-23) to `to` (exclusive, 1-24); wraps past midnight. Always UTC (with `tz`, use `hours`) | `{ "from": 22, "to": 7 }` |
+| `hours` | Version 2. Local time of the action in `tz` (default UTC), `"HH:MM"` or whole hours, `from` inclusive to `to` exclusive (`"24:00"` for midnight); wraps past midnight, never the whole day ([Time zones](#time-zones)) | `{ "from": "09:30", "to": "16:00" }` |
+| `tz` | Version 2. An IANA time zone name for `hours` and `days` in this rule (default UTC). Offsets such as `+02:00` are refused: they do not follow daylight saving time | `"America/New_York"` |
+| `days` | Weekday, in `tz` when the rule has one, else UTC | `["sat", "sun"]` |
 | `x402_index` | x402 payments only: facts about the paid endpoint and its pay-to from an x402 Endpoint Facts index you point it at (`LEEWAY_X402_INDEX`; whoever serves it decides whether these rules fire), an object of facts that must all match ([below](#x402-endpoint-facts-x402_index)) | `{ "uptime_7d": { "max": 0.89 } }` |
 
 A condition on something the action does not have (slippage on a transfer, a contract on an x402 payment) does not
 match.
 
 **Unknown fields fail closed.** For a `deny` or `needs_approval` rule, a condition on a field that is unknown for this
-action counts as a match: an unknown action type, chain, USD value or time; for a known type, a field every action of
+action counts as a match: an unknown action type, chain, USD value, time or agent; for a known type, a field every action of
 that type has but that is missing (assets of a transfer, revoke, swap, x402 payment or permit; the counterparty of
 anything but a `signature`; the contract and method of a contract call or revoke; the slippage of a swap). So a
 restricting rule never stops applying because the caller knew less. An `allow` rule (with or without a budget) still
@@ -113,6 +144,81 @@ should not hit chain or time rules; `policy replay` keeps matching ledger entrie
 context) strictly. Execution always fills in everything it knows: `send_transaction` and `revoke_allowance` from the simulation,
 swaps from the quote (type, chain, both tokens, slippage, router), x402 payments from the payment option (chain,
 USDC).
+
+### Allow-lists: `in` and `not_in`
+
+Version 2. A list condition written as an object tests membership both ways:
+
+- `"in": [...]` matches when any of the action's values is on the list (the same as a plain list).
+- `"not_in": [...]` matches when **any** of the action's values is not on the list. So a `deny` rule with `not_in`
+  refuses everything not on an allow-list: every party of a transfer must be listed, both tokens of a swap must be.
+- Both together must both hold (inside `*.example.com`, and not `evil.example.com`). `{ "in": [...] }` alone is stored
+  as the plain list (one canonical form, one sha256).
+
+Entries are normalised exactly like the condition's plain list: hosts lower case, IDN as punycode, no trailing dot;
+addresses lower case (a checksummed spelling is the same address); `*.` wildcards cover subdomains only, never on a
+public suffix; chains and actions must be known names, so a typo in an allow-list is an error rather than a rule that
+refuses everything.
+
+```json
+{ "name": "listed-apis-only", "when": { "action": "x402", "merchant": { "not_in": ["api.example.com", "*.example-data.com"] } }, "effect": "deny" },
+{ "name": "listed-recipients-only", "when": { "action": "transfer", "counterparty": { "not_in": ["0x1111…1111", "0x2222…2222"] } }, "effect": "deny" },
+{ "name": "listed-tokens-only", "when": { "action": "swap", "asset": { "not_in": ["native", "0x8335…2913", "0x4200…0006"] } }, "effect": "deny" },
+{ "name": "base-only", "when": { "chain": { "not_in": ["base", "base-sepolia"] } }, "effect": "deny" }
+```
+
+Which values each condition compares:
+
+| Condition | Values of the action | Notes for `not_in` |
+|---|---|---|
+| `counterparty` | The counterparty and everyone who receives value (pay-to, token recipients, allowance spenders) | Every one must be listed. For an x402 payment that includes the pay-to address, so a host allow-list belongs in `merchant` |
+| `merchant` | The x402 / MPP merchant host | The host allow-list for API payments |
+| `asset` | The tokens, as recorded: addresses, `native`, symbols | Addresses (and `native`) are compared with the listed addresses, symbols with the listed symbols. A symbol is a name anyone can give a token, so list addresses: then an action that names a token only by symbol is unknown, and fails closed |
+| `chain`, `action`, `agent`, `contract`, `method`, `protocol` | One value | Not on the list → match |
+
+An action that does not say enough (no counterparty, no assets, unknown chain, unknown agent) is unknown, and a
+`deny` or `needs_approval` rule matches it like any other unknown field. An `allow` rule with a budget matches
+strictly, so `policy check` warns that `not_in` there counts only actions known to be outside the list.
+
+### Agents
+
+Version 2. `agent` matches the acting agent:
+
+- **Multi-agent mode** (`LEEWAY_AGENTS_FILE` or `LEEWAY_AGENTS`, [MULTI_AGENT.md](MULTI_AGENT.md)): the registered
+  agent the request authenticated as (its bearer token over HTTP, `LEEWAY_AGENT_ID` for a stdio server). An action
+  without an authenticated agent is unknown and fails closed.
+- **Single-agent mode**: always `_single`. It can never be a registered id (ids start with a letter or digit).
+  `LEEWAY_AGENT_ID` is only a ledger label there, not an identity, so rules do not see it.
+
+Ledger entries record the agent of each spend; per-agent budgets (`"per": "agent"`) and `policy replay` read it back
+(in single-agent mode every entry counts as `_single`). The registry's own per-agent limits still apply on top: like
+every rule, an `agent` rule can only add restrictions.
+
+### Time zones
+
+Version 2. `tz` takes an IANA name (`Europe/Berlin`, `America/New_York`, `UTC`), checked against the runtime's time
+zone data (Node's `Intl`, no extra dependency), and makes `hours` and `days` in that rule local. Without `tz`
+everything stays UTC, and `utc_hours` is always UTC. A rule's wall clock follows daylight saving time:
+
+- **A skipped hour** (spring forward: 02:00-03:00 in New York on 2026-03-08) never happens, so a window inside it
+  never matches that day, and a window across it is one hour shorter.
+- **A repeated hour** (fall back: 01:00-02:00 in New York on 2026-11-01 happens twice) matches both times.
+
+```json
+{ "name": "us-session", "when": { "action": "swap", "asset": ["tslax"], "hours": { "from": "16:00", "to": "09:30" }, "tz": "America/New_York" }, "effect": "deny" }
+```
+
+If the runtime cannot resolve a zone the file names (a zone removed in a later version of the time zone data), the
+time is unknown and restricting rules apply (fail closed).
+
+### Screening and reputation
+
+There is no condition on a recipient's screening or reputation result. Screening (`LEEWAY_SANCTIONS`) runs inside the
+environment policy before the file and a hit is already a hard deny that nothing covers, so a condition could not make
+it stricter, and a clean result can never allow anything here. Reputation is looked up by some callers only (x402
+pay-to addresses and simulated transactions, not swaps or the firewall), and a flagged counterparty is already refused
+while unavailable reputation already needs the owner; a decision cannot tell "checked and clean" from "not checked",
+so a condition on it would either fail closed on every path that does not look it up or treat "not checked" as clean.
 
 ### x402 Endpoint Facts (`x402_index`)
 
@@ -196,13 +302,35 @@ All rules that match apply, and the result is the strictest of the environment d
 - `allow`: changes nothing. It exists for rules that only carry a budget, and so that the trace shows which rule an
   action fell under.
 
-A `budget` is checked whenever the rule matches. `per_tx_usd` compares the action's USD value; `daily_usd` adds the
-action to today's (UTC) spends that match the same rule, read from the hash-chained ledger and from spends in flight.
-Above either, the rule's effect becomes the stricter of its `effect` and `over`. A rule without conditions and with a
-budget lowers the overall budget.
+A `budget` is checked whenever the rule matches. `per_tx_usd` compares the action's USD value; the other amounts add
+the action to the earlier spends in their window that match the same rule, read from the hash-chained ledger and from
+spends in flight. Above any of them, the rule's effect becomes the stricter of its `effect` and `over`. A rule without
+conditions and with a budget lowers the overall budget.
 
-When ledger history lacks a field a rule tests (entries written before 0.9 carry no action context), the entry is
-counted towards the rule's daily budget anyway: unknown history counts more, never less.
+| Key | |
+|---|---|
+| `per_tx_usd` | One action |
+| `daily_usd` | The calendar day of the action: UTC, or the budget's `tz` |
+| `weekly_usd` | Version 2. `window` `calendar` (default): the ISO week of the action, Monday 00:00 to Sunday 24:00 in the budget's `tz` (default UTC). `window` `rolling`: the 7 x 24 hours before the action |
+| `monthly_usd` | Version 2. `calendar`: the calendar month of the action in `tz` (February 2028 has 29 days). `rolling`: the 30 x 24 hours before the action |
+| `window` | Version 2. `calendar` or `rolling`, for `weekly_usd` and `monthly_usd` (a `daily_usd` is always a calendar day) |
+| `per` | Version 2. `counterparty` (each merchant or recipient its own budget), `agent` (each agent its own), or both; without it the budget is shared by everything the rule matches |
+| `tz` | Version 2. Where a calendar day, week or month starts; refused on a budget without a calendar window |
+
+```json
+{ "name": "vendor-month", "when": { "action": "transfer", "counterparty": ["0x3333…3333"] }, "effect": "allow", "budget": { "monthly_usd": 50, "over": "deny" } },
+{ "name": "per-agent-week", "effect": "allow", "budget": { "weekly_usd": 300, "window": "rolling", "per": "agent", "over": "needs_approval" } }
+```
+
+Weekly and monthly budgets are counted like daily ones: from the verified ledger plus the reservations of spends in
+flight, evaluated under the cross-process ledger lock when a spend reserves its amount right before signing, so two
+parallel spends (two processes, or stdio and HTTP on one ledger) can never both pass the last dollars of a week or a
+month. `policy replay` gives each spend exactly the history the live decision had, so it reproduces these budgets.
+
+When history lacks a field a rule tests (entries written before 0.9 carry no action context), the entry is counted
+towards the rule's budgets anyway: unknown history counts more, never less. The same holds for a time (a weekly or
+monthly budget counts an entry or action without a time; a version 1 daily budget keeps its behaviour), a counterparty
+or an agent (`per`: an entry that does not record one counts against every one).
 
 With `LEEWAY_SIGNER=safe-allowance` the rules see the transfer the agent asked for (action `transfer`, the token contract
 and the transfer method, or a native transfer, and its recipient), not the AllowanceModule call that carries it. For a
@@ -227,7 +355,7 @@ hex characters of the file's sha256), inside the entry's hash. `spending_report`
 Give it a proposed action (`action`, `value_usd`, and whatever else you know: `chain`, `counterparty` or `url`,
 `asset` (one string or a list), `contract`, `method`, `slippage_bps`, `parties`) and it returns the decision, the decision the environment
 alone would reach, and `rule_trace`: every rule, whether it matched, the first condition that did not, and per-rule
-budget use today. It does not check reputation, simulate, sign or record anything, and does not consider budget
+budget use (today, this week, this month). It does not check reputation, simulate, sign or record anything, and does not consider budget
 sessions (`x402_quote` does). It is in every profile, `readonly` included.
 
 ## The CLI
@@ -254,10 +382,11 @@ other `*.json` in the directory holds one case, a list of cases or `{ "cases": [
 }
 ```
 
-`input` takes `action`, `chain`, `counterparty`, `parties`, `value_usd` (required), `at` (ISO time, for time windows
-and daily budgets), `asset`, `contract`, `method`, `slippage_bps`, `x402_index` (the index facts, see above) and `protocol` (`x402` or `mpp`, for
+`input` takes `action`, `chain`, `counterparty`, `parties`, `agent` (a registered id or `_single`; left out, it is
+unknown), `value_usd` (required), `at` (ISO time, for time windows and budgets), `asset`, `contract`, `method`,
+`slippage_bps`, `x402_index` (the index facts, see above) and `protocol` (`x402` or `mpp`, for
 `action: x402` only; left out, it is unknown, so a `protocol` rule matches fail closed). `base` is the decision the environment policy
-reached (default `allow`); `history` lists earlier spends for daily budgets. `expect.rules`, when given, must equal
+reached (default `allow`); `history` lists earlier spends for daily, weekly and monthly budgets. `expect.rules`, when given, must equal
 the set of rules that matched (an empty list means none). Fixtures are parsed as strictly as the policy file, and an
 unknown key (a typo) is an error.
 
@@ -271,7 +400,9 @@ invalid, or there are no cases. Put it in CI next to the file:
 ### `leeway-mcp policy replay [--policy <file>] [--since <date|7d|24h>] [--limit <n>] [--json]`
 
 Re-evaluates every spend in the ledger under a candidate file, as if the environment policy had allowed it (it did,
-or the owner approved it), with the earlier spends of the same UTC day as history for daily budgets. It prints how
+or the owner approved it), with the history the live decision had: the earlier spends of the UTC days its budgets look
+at (the same day for UTC daily budgets, up to 33 days for monthly ones), and the agent each entry records in
+multi-agent mode (`_single` otherwise). It prints how
 many spends the file would have allowed, parked and refused, the USD involved, a breakdown by rule and the first
 changed entries. When `--policy` names a different file than the one in force, it also says how many decisions would
 be stricter or looser than under the current file. It reports whether the ledger's hash chain verifies.
@@ -318,22 +449,22 @@ any rule changes at least one decision.
 
 | Template | For | What it enforces | What it does not |
 |---|---|---|---|
-| `x402-api-consumer` | An agent that only pays for APIs | x402 only, on Base; $0.10 a call and $3 a day for known APIs, any call above $0.50 asks, $5 or more refused, $10 a day for all x402; an unlisted endpoint, a changed or new pay-to, low uptime or flagged text asks, and with no index facts every payment asks; MPP asks | Refuse a host for not being a known API (use `LEEWAY_ALLOWLIST` or sessions) |
-| `dex-trader` | A trading agent on Base | Swaps only, on Base; slippage above 1% refused, 0.5-1% asks; $100 a trade and $500 a day, above $500 a trade or $1,000 a day refused; tokenized stocks refused; stand-alone allowances, other contract calls and permits ask | Price impact limits; allow only listed tokens (it can refuse listed ones) |
+| `x402-api-consumer` (v2) | An agent that only pays for APIs | x402 only, on Base; only the listed API hosts (any other merchant refused); $0.10 a call and $3 a day for the data APIs, any call above $0.50 asks, $5 or more refused, $10 a day for all x402; an unlisted endpoint, a changed or new pay-to, low uptime or flagged text asks, and with no index facts every payment asks; MPP asks | Rate an API's quality |
+| `dex-trader` (v2) | A trading agent on Base | Swaps only, on Base, between listed tokens only (by address: ETH, USDC, WETH, cbBTC; anything else, stock tokens included, refused); slippage above 1% refused, 0.5-1% asks; $100 a trade and $500 a day, above $500 a trade or $1,000 a day refused; stand-alone allowances, other contract calls and permits ask | Price impact limits |
 | `robinhood-stock-trader` | An agent trading Robinhood Chain stock tokens | Swaps only, on Robinhood Chain; stock tokens 15:00-20:00 UTC on weekdays only; slippage above 0.5% refused; $100 a trade and $500 a day, above $500 a stock trade or $1,000 a day refused | Parity Guard's band, holidays and half days, position caps, the token-to-share ratio: they stay in the environment (`LEEWAY_EQ_*`) |
-| `treasury-payouts` | Stablecoin payouts a person or team approves | Payouts only, stablecoins, Base and Ethereum; every payout to the approvers; vendor budgets refused beyond $5,000 a payout or $10,000 a day; $25,000 a payout and $50,000 a day ceilings; business hours on weekdays | A recipient allow-list (`LEEWAY_ALLOWLIST`); how many approvers (`LEEWAY_QUORUM`) |
-| `subscription-payments` | One recurring charge to a fixed vendor | Transfers only, USDC on Base; the vendor $50 a charge and a day, all transfers $60 a day, refused beyond | A monthly cap (use an intent mandate); refuse other recipients (`LEEWAY_ALLOWLIST`) |
+| `treasury-payouts` (v2) | Stablecoin payouts a person or team approves | Payouts only, stablecoins, Base and Ethereum; only to the listed recipients (any other address, also inside a batch, refused); every payout to the approvers; each vendor refused beyond $5,000 a payout or $10,000 a day; $25,000 a payout and $50,000 a day ceilings; business hours on weekdays | How many approvers (`LEEWAY_QUORUM`) |
+| `subscription-payments` (v2) | One recurring charge to a fixed vendor | Transfers only, USDC on Base; the vendor $50 a charge and $50 a calendar month, all transfers $60 a day and $120 a month, refused beyond | Refuse other recipients (pair it with `LEEWAY_ALLOWLIST`, or add a `not_in` rule) |
 | `read-only-research` | An agent that never spends | Every action type that moves value or grants access refused, and anything with a USD value; a zero-value revoke stays possible | Hide tools (use `LEEWAY_PROFILE=readonly`) |
-| `team-budget` | Several agents on one wallet | The team's $50 an action and $200 a day, ceilings of $500 a day and $250 an action, x402 and swap pools; Base and testnets; contract calls and permits ask; signatures refused | Per-agent budgets (set them in the agent registry) |
-| `night-mode` | An overlay for unattended hours | 22:00-07:00 UTC: no contract calls, permits or signatures, nothing of $100 or more, transfers and swaps ask, a small x402 budget; weekends: $1 or more asks, no contract calls | Time zones or daylight saving time (UTC only); one budget across midnight |
+| `team-budget` (v2) | Several agents on one wallet | The team's $50 an action and $200 a day, $100 a day per agent, ceilings of $500 a day and $250 an action, x402 and swap pools; only the buyer agent pays APIs, only the trader swaps, the research agent never spends; Base and testnets; contract calls and permits ask; signatures refused | Tools and allow-lists per agent (the agent registry) |
+| `night-mode` (v2) | An overlay for unattended hours | 22:00-07:00 and weekends in Europe/London (set your zone; DST included): no contract calls, permits or signatures, nothing of $100 or more, transfers and swaps ask, a small x402 budget per London day; weekends: $1 or more asks, no contract calls | One budget across midnight |
 | `screening-strict` | Owners who want unknown counterparties kept out | x402 only on Base to listed endpoints with a known pay-to older than 30 days and no flagged text, refused when the index cannot answer; MPP refused; every transfer and contract call asks; permits and signatures refused | Screening or reputation checks of its own: recipient screening (`LEEWAY_SANCTIONS`) runs in the environment |
 | `testnet-only` | Building and testing | Every mainnet refused; $5 an action and $20 a day on testnets | Anything finer than chain and budget |
 
-What no template can express, because the file has no condition for it: "not in this list" (an allow-list of
-counterparties, tokens or chains: the file can only list what to refuse or park; chain rules list every other chain,
-and the test suite fails when a chain is added without placing it), which agent acts, a recipient's screening or
-reputation result, price impact, positions, Parity Guard's band, budgets longer than a UTC day, and local time zones.
-Those stay in the environment, the agent registry, intent mandates and grants.
+The six templates marked v2 are version 2 files: they use allow-lists (`not_in`), `merchant`, `agent`, monthly
+budgets and `tz`. The other four are unchanged version 1 files (their "only these chains" rules list every other
+chain, and the test suite fails when a chain is added without placing it). What no template can express, because the
+file has no condition for it: a recipient's screening or reputation result ([why](#screening-and-reputation)), price
+impact, positions and Parity Guard's band. Those stay in the environment, intent mandates and grants.
 
 ## Why the file can only restrict
 
