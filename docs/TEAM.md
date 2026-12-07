@@ -154,7 +154,8 @@ without an owner key has no such anchor, and the log says so.
 
 ## 7. Grants and sessions for a distributed team (preview, off by default)
 
-_Preview since 1.0.2, off by default. Design and threat model: [design/team-grants.md](design/team-grants.md)._ Without it, a team grant
+_Preview since 1.0.2, off by default; notifications and receipts for proposals, votes and withdrawals are unreleased.
+Design and threat model: [design/team-grants.md](design/team-grants.md)._ Without it, a team grant
 or budget session is created on one machine with every approver's key present (`grant … --as alice,bob`). With
 `LEEWAY_TEAM_GRANTS=preview` in the team server's environment (environment only: a config file cannot turn it on;
 approvers need no flag on their own machines for the subcommands they run against the team server), the approvers vote
@@ -165,8 +166,12 @@ on it from their own machines, like on an approval:
 leeway-mcp grant propose 0xabc… 40 4 --agent ops --as alice --server https://leeway.example.com
 leeway-mcp session propose --budget 5 --per-payment 0.5 --merchant api.example.com --hours 4 --agent ops --as alice
 #   -> "G3F2A9C41D07B6E58 pending: grant: up to $40 to 0xabc… for agent ops, from … to … UTC · quorum 1/2 approved (alice)"
+#      "G3F2A9C41D07B6E58: proposal recorded (receipt verified: ledger entry #808)"
+#      "G3F2A9C41D07B6E58: vote recorded (receipt verified: ledger entry #809)"
+#   the team's channels get "Leeway · team grant proposed" with the terms and the command to vote (below)
 leeway-mcp grant proposals --as bob                       # pending proposals on the saved server
 leeway-mcp grant approve G3F2A9C41D07B6E58 --as bob       # shows the terms, signs, posts: created when the quorum is met
+#   -> "G3F2A9C41D07B6E58: vote recorded (receipt verified: ledger entry #810); grant_created ledger entry #811"
 leeway-mcp grant withdraw G3F2A9C41D07B6E58 --as carol    # any ONE approver withdraws a pending proposal
 leeway-mcp grant revoke G3F2A9C41D07B6E58 --as carol      # any ONE approver revokes a grant or ends a session
 #   -> "G3F2A9C41D07B6E58 revoked: $0 of $40 was used (receipt verified: ledger entry #812, team key 3A:9C:…)"
@@ -188,13 +193,20 @@ leeway-mcp grant revoke G3F2A9C41D07B6E58 --as carol      # any ONE approver rev
 - **The same grant as any other.** It never overrides a deny, never covers tokenized-stock buys or token allowances,
   never waives a velocity limit or unknown reputation; spends under it use the signing tools' idempotency keys as
   before. No MCP tool proposes, votes or revokes: the tool list is unchanged with the preview on or off.
-- **A revocation is confirmed by the server's team key.** `team join <id> --server <url>` pins the server's team key
-  (it prints the fingerprint: compare it with `leeway-mcp team show` on the server, or give `--server-key <key>`). A
-  revocation prints "revoked" only when the server's answer carries a receipt signed by that key (the ledger entries it
-  wrote); otherwise the CLI prints `WARNING: … revocation UNCONFIRMED` and exits 2: treat the grant as active and
-  check on the server. A saved team server that is plain http (loopback included) is refused: give `--server` on the
-  command line for one. **Limit:** a program running as your OS user can rewrite `~/.leeway-mcp/team.json` (server
-  and pinned key) or a leeway-mcp install it can write to. If an agent runs as your user, install and run the approver
+- **Every answer is confirmed by the server's team key.** `team join <id> --server <url>` pins the server's team key
+  (it prints the fingerprint: compare it with `leeway-mcp team show` on the server, or give `--server-key <key>` to any
+  of the subcommands). The server answers a proposal, a vote, a withdrawal and a revocation with a receipt signed by
+  that key: the ledger entries it wrote (`team_grant_proposed` bound to the payload hash of the terms you checked; your
+  `approval_vote`, bound to the hash you signed, plus `grant_created` / `session_started` when your vote met the quorum;
+  `grant_revoked` / `session_ended`), your signature's hash or the hash of the body you sent, your request's nonce and
+  the status. A revocation prints "revoked" and the others print "<what> recorded (receipt verified: ledger entry #N)"
+  only when the receipt verifies and the answer names the receipt's id and shows terms that hash to it (the CLI prints
+  that id, never one from the unsigned part of the answer); otherwise the CLI prints `WARNING: … UNCONFIRMED` with why, and exits **2**: do not
+  count on the vote, proposal, withdrawal or revocation (treat a grant as still active) until the server confirms it
+  (`grant proposals`, `team log` on the server). A team server running 1.0.2 signs revocations only: against it the
+  other subcommands work but exit 2. A saved team server that is plain http (loopback included) is refused: give
+  `--server` on the command line for one. **Limit:** a program running as your OS user can rewrite
+  `~/.leeway-mcp/team.json` (server and pinned key) or a leeway-mcp install it can write to. If an agent runs as your user, install and run the approver
   CLI as a separate OS user ([ISOLATION.md](ISOLATION.md)).
 - **Routes** (each request signed with the version 2 header: method, path, host, body hash, one-time nonce, time):
   `GET /team/grants`, `GET /team/grants/<id>`, `POST /team/grants`, `POST /team/grants/<id>/vote`,
@@ -208,9 +220,29 @@ leeway-mcp grant revoke G3F2A9C41D07B6E58 --as carol      # any ONE approver rev
   `LEEWAY_TEAM_GRANTS=preview` here: otherwise they refuse with "distributed-team grants are off on this machine
   (LEEWAY_TEAM_GRANTS=preview)" and write nothing. `leeway-mcp --help` and `grant --help` list them only with the flag
   set. A reverse proxy in front of the server must pass the `Host` header through (the signature covers it).
-- **Preview limits.** No notification is sent for a proposal (approvers list them with `grant proposals`), no
-  Telegram button (key-signed votes only, by design); at most 5 proposals an hour and 3 pending per approver, 10 pending
-  in all.
+- **Notifications.** With a channel configured on the server ([APPROVAL_CHANNELS.md](APPROVAL_CHANNELS.md):
+  Telegram chat, Slack, Discord, email, webhook), the team hears when a grant or session is proposed, created (quorum
+  met), withdrawn, denied, and revoked or ended, once per event: who proposed, the exact terms (amount, counterparty or
+  merchants, caps, hours, agent), the votes so far against the quorum, and the command each approver runs on their own
+  machine (`leeway-mcp grant approve <id> --as <you> --server <team server URL>`). A notice is never a vote: no
+  Telegram button, no link, and the message says that each vote is signed with the approver's own key on their own
+  machine. Text that came with the request is cleaned and defanged like the Telegram cards. A proposal flood cannot
+  spam the channels: "proposed" notices at most 3 an hour per proposer and 10 an hour in all; a withdrawal or a deny
+  is announced only for an announced proposal (charged to nobody); notices of created and revoked grants at most 30 an
+  hour, counted apart; a dropped notice is not marked sent and is counted in the next one sent. The "only notifies"
+  sentence comes right after the title, and every notice fits Discord's 2000 characters after escaping. Nothing is sent or written without the preview, or without a channel. Example (Telegram):
+
+  ```
+  Leeway · team grant proposed  G3F2A9C41D07B6E58
+  This message only notifies: no button or link approves a team grant. Each vote is signed with the approver's own key on their own machine.
+  Proposed by alice (roster v3)
+  Grant: up to $40.00 to 0xabc… · agent ops · 4h, 2026-12-07 10:00 to 2026-12-07 14:00 UTC
+  Votes so far: 0 of 2 needed · approved by none · denied by none · still needed: 2 for default
+  Proposal expires: 2026-12-08 10:00 UTC
+  To vote, each approver runs on their own machine: leeway-mcp grant approve G3F2A9C41D07B6E58 --as <you> --server <team server URL> (or grant deny; any one approver may grant withdraw it). Omit --server if you saved it with team join.
+  ```
+- **Preview limits.** No Telegram button (key-signed votes only, by design); at most 5 proposals an hour and 3
+  pending per approver, 10 pending in all.
 
 ## What this does not cover
 

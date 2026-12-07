@@ -26,7 +26,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { configErrors, normCounterparty } from './config.js';
-import { normSessionMerchant, newTeamGrantRecord, teamGrantRef, teamGrantCtx, recordTeamGrantProposal, ledgerTeamGrantProposal, storeTeamGrant, teamGrantStored, teamGrantView, revokeTeamGrantStored, teamGrantProposalsFile, recordVote, ledgerVotes, recordEvent } from './policy.js';
+import { normSessionMerchant, newTeamGrantRecord, teamGrantRef, teamGrantCtx, recordTeamGrantProposal, ledgerTeamGrantProposal, storeTeamGrant, teamGrantStored, teamGrantView, revokeTeamGrantStored, teamGrantProposalsFile, recordVote, ledgerVotes, recordEvent, onLedgerAppend, ledgerSnapshot } from './policy.js';
 import { teamEnabled, getApprover, requirementFor, mergeNeeds, tally, castVote, verifyVote, progressText, needCount, rosterState, payloadHash, signVote, sigHash as sigHashOf } from './team.js';
 import { teamGrantPayload } from './grantpayload.js';
 
@@ -53,6 +53,21 @@ export function requireTeamGrants() {
   return r;
 }
 export const subjectOf = (id) => (String(id ?? '').toUpperCase().startsWith('S') ? 'session' : 'grant');
+
+/* ---------------- notifications (teamnotify.js): proposed, created, withdrawn, denied, revoked ---------------- */
+// Sent after the store lock is released, never awaited by the decision itself: a slow or failed channel changes nothing.
+// teamnotify.js is loaded only when an event happens with the preview on (and sends only with a channel configured).
+const notices = new Set();
+function notice(n) {
+  if (!n || !teamGrantsEnabled()) return;
+  const p = import('./teamnotify.js').then((m) => m.notifyTeamGrantEvent(n), () => []).catch(() => []);
+  notices.add(p);
+  p.finally(() => notices.delete(p));
+}
+/** Resolves when every notification started so far has settled (tests; a CLI process waits for them anyway). */
+export async function teamGrantNoticesSettled() { while (notices.size) await Promise.allSettled([...notices]); }
+// the facts a notice carries, from a stored proposal and its view
+const noticeOf = (event, p, v, extra = {}) => ({ event, subject: p.subject, id: p.id, record: p.record, proposedBy: p.proposedBy ?? null, rosterVersion: p.rosterVersion ?? null, quorum: v?.quorum ?? null, proposalExpiresAt: p.expiresAt ?? null, reason: p.reason ?? null, ...extra });
 
 /* ---------------- store: proposals next to grants.json ---------------- */
 const file = teamGrantProposalsFile;
@@ -120,16 +135,18 @@ export function teamGrantInfo(id, now = Date.now()) {
  * An active approver proposes a grant (`terms`: counterparty, maxUsdTotal, maxUsdPerTx?, hours, agent?) or a session
  * (merchants, budgetUsd, perPaymentUsd, hours, maxPayments?, template?, agent?). Rate-limited per proposer (5 an hour,
  * 3 pending at a time) and capped (10 pending in total). Returns the proposal view; the proposer then votes like
- * everyone else.
+ * everyone else. `out` receives the team_grant_proposed ledger entry (for the receipt the team API signs). The team is
+ * notified (teamnotify.js) once the proposal is stored.
  */
-export function proposeTeamGrant(subject, terms, { proposer, by = null, ttlMin = null, now = Date.now() } = {}) {
+export function proposeTeamGrant(subject, terms, { proposer, by = null, ttlMin = null, now = Date.now(), out = null } = {}) {
   const roster = requireTeamGrants();
   if (subject !== 'grant' && subject !== 'session') throw new Error('a team grant is a grant or a session');
   const ap = getApprover(proposer);
   if (!ap) throw new Error(`${proposer} is not an active registered approver: only an approver proposes a team ${subject}`);
   const ttl = ttlMin == null || ttlMin === '' ? DEFAULT_TTL_MIN : Number(ttlMin);
   if (!(Number.isFinite(ttl) && ttl > 0 && ttl <= MAX_TTL_MIN)) throw new Error(`the proposal lifetime is 1 to ${MAX_TTL_MIN} minutes`);
-  return locked(() => {
+  let stored = null;
+  const v = locked(() => {
     const all = read();
     const recent = all.filter((p) => p.proposedBy === ap.id && now - Date.parse(p.proposedAt) < HOUR_MS).length;
     if (recent >= PROPOSALS_PER_HOUR) throw new Error(`${ap.id} proposed ${PROPOSALS_PER_HOUR} team grants in the last hour: wait before proposing another`);
@@ -141,11 +158,15 @@ export function proposeTeamGrant(subject, terms, { proposer, by = null, ttlMin =
     const ref = teamGrantRef(subject, record);
     const need = requirementFor(teamGrantCtx(subject, record));
     const p = { id: record.id, subject, record, hash: ref.hash, rosterVersion: roster.version, rosterHash: roster.hash, proposedBy: ap.id, proposedAt: new Date(now).toISOString(), expiresAt: new Date(Math.min(now + ttl * 60_000, Date.parse(record.expiresAt))).toISOString(), status: 'pending', votes: [] };
-    recordTeamGrantProposal({ subject, id: p.id, hash: ref.hash, useBy: ref.useBy, need, rosterVersion: roster.version, rosterHash: roster.hash, by: by ?? `cli:${ap.id}`, agentId: record.agentId ?? null }, now);
+    const entry = recordTeamGrantProposal({ subject, id: p.id, hash: ref.hash, useBy: ref.useBy, need, rosterVersion: roster.version, rosterHash: roster.hash, by: by ?? `cli:${ap.id}`, agentId: record.agentId ?? null }, now);
+    if (out) out.entry = entry;
     // proposals decided or expired more than 7 days ago are dropped from the file (their ledger entries stay)
     write([...all.filter((x) => now - Date.parse(x.decidedAt ?? x.expiresAt) < 7 * 24 * HOUR_MS), p]);
+    stored = p;
     return view(p, now);
   });
+  notice(noticeOf('proposed', stored, v));
+  return v;
 }
 
 /* ---------------- vote ---------------- */
@@ -153,17 +174,22 @@ export function proposeTeamGrant(subject, terms, { proposer, by = null, ttlMin =
  * One approver's decision on a pending proposal: `vote` (signed on the approver's machine: {approver, decision, via:
  * 'key', sig}) or `signer` (the approver's unlocked key, CLI on the server). Returns the proposal view; when the quorum
  * is met the grant or session is created, on a veto the proposal is denied. `withdraw`: a deny that ends the proposal
- * whatever LEEWAY_QUORUM_DENY_VETO says (any one active approver, also one who voted on it before).
+ * whatever LEEWAY_QUORUM_DENY_VETO says (any one active approver, also one who voted on it before). `out` receives the
+ * ledger entries behind the answer, for the receipt the team API signs: `vote` (this approver's approval_vote entry; for
+ * a withdrawal after an earlier identical deny, that entry) and `entry` (grant_created / session_started when this vote
+ * met the quorum, else null). The team is notified (teamnotify.js) when the proposal is created, withdrawn or denied.
  */
-export function voteTeamGrant(id, decision, { approver, vote = null, signer = null, by = null, now = Date.now(), withdraw = false } = {}) {
+export function voteTeamGrant(id, decision, { approver, vote = null, signer = null, by = null, now = Date.now(), withdraw = false, out = null } = {}) {
   requireTeamGrants();
-  return locked(() => {
+  let ev = null;
+  const viewOr = (p) => { try { return view(p, now); } catch { return null; } };
+  try { return locked(() => {
     const all = read();
     const p = only(all, id);
     if (!p) throw new Error(`no team grant proposal ${id}`);
     const who = by ?? `cli:${approver}`;
     const refuse = (reason, message) => { recordEvent('vote_refused', { target: p.id, subject: p.subject, by: who, ...(approver && { approver: String(approver) }), reason, agentId: p.record?.agentId ?? null }, now); throw new Error(message); };
-    const deny = (reason, message) => { Object.assign(p, { status: 'denied', reason, decidedAt: new Date(now).toISOString(), decidedBy: who }); write(all); refuse(reason, message); };
+    const deny = (reason, message) => { Object.assign(p, { status: 'denied', reason, decidedAt: new Date(now).toISOString(), decidedBy: who }); write(all); ev = noticeOf('denied', p, viewOr(p), { actor: String(approver ?? who) }); refuse(reason, message); };
     if (p.status !== 'pending') refuse(`proposal already ${p.status}`, `proposal ${p.id} is already ${p.status}`);
     if (!(now < Date.parse(p.expiresAt))) { Object.assign(p, { status: 'expired', decidedAt: new Date(now).toISOString() }); write(all); refuse('proposal expired', `proposal ${p.id} expired at ${p.expiresAt}: propose it again`); }
     // the stored record must still be the one proposed: its payload hash is the one the ledger recorded
@@ -189,29 +215,43 @@ export function voteTeamGrant(id, decision, { approver, vote = null, signer = nu
     const sameDeny = (v) => v?.decision === 'deny' && (v?.sig === cast.sig || v?.sigHash === sigHashOf(cast.sig));
     if (withdraw) {
       // the approver's own deny is recorded once (a withdrawal after an earlier deny reuses it), then the proposal ends
-      if (!prior.some(sameDeny)) { recordVote({ subject: p.subject, id: p.id, hash: ref.hash, useBy: ref.useBy, vote: cast, agentId: p.record.agentId ?? null }, now); p.votes = [...(p.votes ?? []), cast]; }
+      let entry = null;
+      if (!prior.some(sameDeny)) { entry = recordVote({ subject: p.subject, id: p.id, hash: ref.hash, useBy: ref.useBy, vote: cast, agentId: p.record.agentId ?? null }, now); p.votes = [...(p.votes ?? []), cast]; }
+      else if (out) entry = ledgerSnapshot().entries.find((e) => e.kind === 'approval_vote' && e.subject === p.subject && e.target === p.id && e.sigHash === sigHashOf(cast.sig)) ?? null;
+      if (out) Object.assign(out, { vote: entry, entry: null });
       Object.assign(p, { status: 'denied', reason: `withdrawn by ${ap.id}`, decidedAt: new Date(now).toISOString(), decidedBy: who });
       write(all);
-      return view(p, now);
+      const v = view(p, now);
+      ev = noticeOf('withdrawn', p, v, { actor: ap.id });
+      return v;
     }
     if (prior.length) refuse(vote && prior.some((v) => v?.sig === vote.sig || v?.sigHash === sigHashOf(vote.sig)) ? 'replayed vote' : 'already voted', `approver ${ap.id} has already voted on proposal ${p.id}: each approver counts once`);
-    recordVote({ subject: p.subject, id: p.id, hash: ref.hash, useBy: ref.useBy, vote: cast, agentId: p.record.agentId ?? null }, now);
+    const voteEntry = recordVote({ subject: p.subject, id: p.id, hash: ref.hash, useBy: ref.useBy, vote: cast, agentId: p.record.agentId ?? null }, now);
+    if (out) Object.assign(out, { vote: voteEntry, entry: null });
     p.votes = [...(p.votes ?? []), cast];
     const t = tallyOf(p);
     if (t.denied) Object.assign(p, { status: 'denied', reason: `denied by ${t.denials.join(', ')}`, decidedAt: new Date(now).toISOString(), decidedBy: who });
     else if (t.met) {
+      // the creation entry this vote causes (grant_created / session_started), for the receipt
+      const created = [];
+      const stop = onLedgerAppend((e) => { if ((e.kind === 'grant_created' && e.grant === p.id) || (e.kind === 'session_started' && e.session === p.id)) created.push(e); });
       try {
         storeTeamGrant(p.subject, p.record, p.votes, now);
         Object.assign(p, { status: 'approved', decidedAt: new Date(now).toISOString(), decidedBy: `quorum:${t.approvers.join(',')}` });
+        if (out) out.entry = created[0] ?? null;
       } catch (e) {
         Object.assign(p, { status: 'denied', reason: e.message.slice(0, 200), decidedAt: new Date(now).toISOString(), decidedBy: who });
         write(all);
+        ev = noticeOf('denied', p, viewOr(p), { actor: ap.id });
         throw new Error(`proposal ${p.id} met its quorum but was not created: ${e.message}`);
-      }
+      } finally { stop(); }
     }
     write(all);
-    return view(p, now);
-  });
+    const v = view(p, now);
+    if (p.status === 'approved') ev = noticeOf('approved', p, v, { actor: ap.id });
+    else if (p.status === 'denied') ev = noticeOf('denied', p, v, { actor: ap.id });
+    return v;
+  }); } finally { notice(ev); }
 }
 
 /* ---------------- revoke ---------------- */
@@ -219,7 +259,7 @@ export function voteTeamGrant(id, decision, { approver, vote = null, signer = nu
  * Any one active approver revokes a stored grant or ends a session. `vote`: {approver, sig, at} signed on the
  * approver's machine over the vote format with decision deny and useBy = `at` (within two minutes of this clock), or
  * `signer` (CLI on the server). Returns the grant or session view; `out` receives the ledger entries written (vote,
- * entry), for the receipt the team API signs.
+ * entry), for the receipt the team API signs. The team is notified (teamnotify.js).
  */
 export function revokeTeamGrant(id, { approver, vote = null, signer = null, by = null, now = Date.now(), out = null } = {}) {
   requireTeamGrants();
@@ -254,6 +294,9 @@ export function revokeTeamGrant(id, { approver, vote = null, signer = null, by =
   const sink = {};
   const v = revokeTeamGrantStored(subject, key, `team:${ap.id}`, now, sink);
   if (out) Object.assign(out, { vote: voteEntry, entry: sink.entry ?? null });
+  let p = null;
+  try { p = only(read(), key); } catch { /* ambiguous proposals file: the notice goes without the proposer */ }
+  notice({ event: 'revoked', subject, id: key, record, proposedBy: p?.proposedBy ?? null, rosterVersion: p?.rosterVersion ?? null, actor: ap.id, spentUsd: v?.spentUsd ?? null, maxUsdTotal: v?.maxUsdTotal ?? record.maxUsdTotal ?? null, createdWith: (Array.isArray(quorum) ? quorum : []).map((x) => x?.approver).filter(Boolean) });
   return v;
 }
 

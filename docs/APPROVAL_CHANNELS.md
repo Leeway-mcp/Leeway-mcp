@@ -50,7 +50,7 @@ Built in, no dependency. `tls` (port 465), `starttls` (enforced: a server that d
 
 ### 5. Webhook (custom integrations)
 
-`LEEWAY_APPROVAL_WEBHOOK=https://…` receives every approval request (and spend radar alerts and digests) as JSON. It only notifies: it carries no decision link and no secret. With `LEEWAY_APPROVAL_WEBHOOK_SECRET` (16+ random characters) each body is signed:
+`LEEWAY_APPROVAL_WEBHOOK=https://…` receives every approval request (and spend radar alerts and digests, and team grant notices: `type: team_grant_event`, see below) as JSON. It only notifies: it carries no decision link and no secret. With `LEEWAY_APPROVAL_WEBHOOK_SECRET` (16+ random characters) each body is signed:
 
 ```
 X-Leeway-Signature:     sha256=<hex HMAC-SHA256(secret, body)>      (unchanged since 0.6)
@@ -100,6 +100,21 @@ Email with STARTTLS: when the server sends anything after its reply to STARTTLS 
 - The confirmation page of an approve link (one minted before team mode was turned on, or with a leaked secret) shows no approve button, its POST is refused (403), and `decide` refuses a link approval as well, whatever approver or key comes with it.
 - A link deny denies the whole request, like `deny` without `--as`, and is recorded as `approval_decided` (by `decision-link`), never as an `approval_vote`. A rule flagged `via:key` therefore treats every link action as non-key: a link is never a vote at all.
 - `doctor` shows `decision links … team mode: links can only deny`.
+
+## Team grant notifications (preview)
+
+_Unreleased. Only with `LEEWAY_TEAM_GRANTS=preview` on the team server ([TEAM.md](TEAM.md) section 7) and at least one channel configured; otherwise nothing is sent or written._
+
+When an approver proposes a grant or budget session, when it reaches its quorum (created), is withdrawn or denied, and when one approver revokes the grant or ends the session, every configured channel gets one notice: the Telegram chat (a plain message, no buttons), Slack, Discord, email, and the webhook (`{"type": "team_grant_event", "event": "proposed" | "approved" | "withdrawn" | "denied" | "revoked", "id", "subject", "proposed_by", "actor", "terms", "quorum", "vote_command", "suppressed", "text", …}`, signed like every other body). Each notice says:
+
+- who proposed it, and the exact terms: amount (or budget and per-payment cap), counterparty (or merchants), per-transaction cap, number of payments, agent, hours and window;
+- the votes so far against the quorum (approved by, denied by, what is still needed);
+- for a proposal, the command each approver runs on their own machine: `leeway-mcp grant approve <id> --as <you> --server <team server URL>` (`session approve` for a session; `deny`, `withdraw`); for a created grant, how one approver revokes it alone;
+- that it only notifies: **no button or link approves a team grant**. A team grant vote is signed with the approver's own key on their own machine, so there is no one-tap approve (and no decision link) for it on any channel, Telegram included.
+
+Text that came with the request (counterparty, merchants, agent, reasons) is cleaned and defanged like the Telegram approval cards: bidi, zero-width and control characters removed, URLs and host names broken with a zero-width space so no client links them, cut to bounded lengths, then escaped for each channel (Discord mentions disabled). The webhook's `terms` keep the exact values for machines; its `text` is the cleaned text.
+
+Each event is sent once per grant or session. Rate limits, shared by every process on the server through `team-grant-notices.json` next to `grants.json`: "proposed" notices at most 3 an hour per proposer and 10 an hour in all; a withdrawal or a deny is announced only for a proposal whose "proposed" notice went out (one per proposal, charged to nobody: withdrawing another approver's junk never uses up your own notices); notices of created and revoked grants at most 30 an hour, counted apart so a proposal flood cannot crowd them out. A notice over a limit is dropped, not queued (approvers list proposals with `leeway-mcp grant proposals`), is not marked sent, and the next notice sent says how many were dropped (`suppressed` in the webhook body). The "only notifies" sentence comes right after the title, and every notice fits Discord's 2000 characters after Discord's escaping (a long merchant list is trimmed to "+N more"). A failed or slow channel never changes a proposal, a vote or a revocation.
 
 ## Settings
 

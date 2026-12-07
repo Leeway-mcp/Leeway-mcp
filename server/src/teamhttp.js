@@ -25,10 +25,11 @@
 //   GET  /team/grants/<id>               a proposal and / or the stored grant or session (with the ref a revocation binds)
 //   POST /team/grants                    {subject: grant|session, terms, ttlMin?}: proposes one (the proposer votes next)
 //   POST /team/grants/<id>/vote          {approver, decision, sig}
-//   POST /team/grants/<id>/revoke        {approver, sig, at}: one approver revokes a grant or ends a session; the answer
-//                                        carries a receipt: the ledger entries signed with this server's team key
+//   POST /team/grants/<id>/revoke        {approver, sig, at}: one approver revokes a grant or ends a session
 //   POST /team/grants/<id>/withdraw      {approver, sig}: one approver withdraws a pending proposal (a signed deny that
 //                                        ends it, whatever LEEWAY_QUORUM_DENY_VETO says)
+//                                        Every POST answer carries a receipt: the ledger entries it wrote, signed with
+//                                        this server's team key (teamReceipt below)
 //   GET  /team/server-key                the server's team key (public half, no signature needed): `team join` pins it
 //
 // Client side (`leeway-mcp approve <id> --as alice --server https://leeway.example.com`, `team join --server`): the
@@ -38,7 +39,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { getApprover, signVote, listApprovers, rosterState, proposeRosterChange, teamEnabled, teamClientFile, APPROVER_ID_RE } from './team.js';
+import { getApprover, signVote, listApprovers, rosterState, proposeRosterChange, teamEnabled, teamClientFile, payloadHash, APPROVER_ID_RE } from './team.js';
+import { teamGrantPayload } from './grantpayload.js';
 import { canonical, sigHash, fingerprint } from './teamlog.js';
 import { listApprovals, getApproval, voteRef, decide, createApproval, pendingRosterChanges, APPROVAL_ID_RE } from './approvals.js';
 import { listIntents, getIntent, intentVoteRef, decideIntent } from './intents.js';
@@ -115,10 +117,10 @@ function rawBody(req) {
   });
 }
 
-/* ---------------- the server's team key: signs revocation receipts ---------------- */
+/* ---------------- the server's team key: signs receipts (proposals, votes, withdrawals, revocations) ---------------- */
 // An Ed25519 key the server process holds (created on first use, 0600, next to grants.json). An approver's CLI pins its
-// public half at `team join --server` and accepts "revoked" only with a receipt signed by it: a stand-in server (a proxy
-// another program on the approver's machine points the CLI at) cannot forge one without this key.
+// public half at `team join --server` and accepts "revoked" or "recorded" only with a receipt signed by it: a stand-in
+// server (a proxy another program on the approver's machine points the CLI at) cannot forge one without this key.
 export const teamServerKeyFile = () => path.join(path.dirname(teamGrantProposalsFile), 'team-server-key.json');
 let serverKeyCache = null;
 /** This server's team key: {file, publicKey (base64 SPKI), fingerprint, privateKey}. Created on first use. */
@@ -139,21 +141,40 @@ export function teamServerKey() {
   serverKeyCache = { file, publicKey: d.publicKey, fingerprint: fingerprint(d.publicKey), privateKey };
   return serverKeyCache;
 }
+// Receipt format (v 1): {t: 'leeway-team-receipt', v: 1, action: propose|vote|withdraw|revoke, server_key, host, subject,
+// id, request: {approver, sigHash (of the signed vote or revocation; not for a proposal), body (sha256 of the proposal
+// request body; proposals only), nonce}, status (the proposal's status after the request; not for a revocation), vote,
+// entry}, signed with the team key over its canonical JSON. `vote` and `entry` are the ledger entries behind the answer
+// (sequence number, chain hash, kind and the fields that bind them): for a proposal, entry = team_grant_proposed (bound:
+// the payload hash); for a vote or a withdrawal, vote = the approver's approval_vote and entry = grant_created /
+// session_started when that vote met the quorum; for a revocation, vote = the signed deny and entry = grant_revoked /
+// session_ended. A 1.0.2 server signs revocations only, without `action`.
 const RECEIPT_T = 'leeway-team-receipt';
-const entryView = (e) => (e && typeof e === 'object' ? Object.fromEntries(['seq', 'hash', 'kind', 'at', 'grant', 'session', 'target', 'subject', 'approver', 'decision', 'sigHash', 'by'].filter((k) => e[k] != null).map((k) => [k, e[k]])) : null);
-/** The signed receipt of a revocation: the approval_vote and grant_revoked / session_ended ledger entries it wrote. */
-function revokeReceipt({ subject, id, approver, sig, nonce, host, out }) {
+export const RECEIPT_ACTIONS = ['propose', 'vote', 'withdraw', 'revoke'];
+const entryView = (e) => (e && typeof e === 'object' ? Object.fromEntries(['seq', 'hash', 'kind', 'at', 'grant', 'session', 'target', 'subject', 'approver', 'decision', 'sigHash', 'bound', 'by'].filter((k) => e[k] != null).map((k) => [k, e[k]])) : null);
+/** The signed receipt of one /team/grants request: the ledger entries it wrote (see the format above). */
+function teamReceipt({ action, subject, id, approver, sig = null, body = null, nonce, host, status = null, out = {} }) {
   const k = teamServerKey();
-  const payload = { t: RECEIPT_T, v: 1, server_key: k.publicKey, host, subject, id: String(id).toUpperCase(), request: { approver, sigHash: sigHash(sig), nonce }, vote: entryView(out.vote), entry: entryView(out.entry) };
+  const payload = { t: RECEIPT_T, v: 1, action, server_key: k.publicKey, host, subject, id: String(id).toUpperCase(), request: { approver, ...(sig != null && { sigHash: sigHash(sig) }), ...(body != null && { body: sha256hex(body) }), nonce }, ...(status != null && { status }), vote: entryView(out.vote), entry: entryView(out.entry) };
   return { payload, sig: crypto.sign(null, Buffer.from(canonical(payload)), k.privateKey).toString('base64') };
 }
+const isEntry = (e) => e && typeof e === 'object' && Number.isInteger(e.seq) && typeof e.hash === 'string';
 /**
- * The approver's check of a revocation receipt: signed by the pinned team key (`pin`, base64 SPKI), for this server
- * host, this grant or session, this approver's signed revocation (its signature hash) and this request's nonce, with the
- * ledger entries of the revocation. {confirmed: true, entry, fingerprint} or {confirmed: false, why}.
+ * The approver's check of a receipt (`action`: propose | vote | withdraw | revoke): signed by the pinned team key (`pin`,
+ * base64 SPKI), for this server host, this action, this grant or session, this approver and this request's nonce, and
+ *   propose:  the sha256 of the request `body` sent; a team_grant_proposed entry bound to `hash` (the payload hash of the
+ *             record the proposer checked); status pending
+ *   vote:     the signature hash of the approver's vote `sig`; an approval_vote entry of that signature, with this
+ *             `decision`, bound to `hash`; when the status is approved, the grant_created / session_started entry
+ *   withdraw: the same for the deny that withdrew it; status denied
+ *   revoke:   the signed revocation `sig`; its approval_vote (deny) and grant_revoked / session_ended entries
+ * `status`: the status the answer shows, which must be the one the receipt signs. Returns {confirmed: true, entry (the
+ * entry the CLI names: the proposal, the vote or the revocation), created (a vote that met the quorum), fingerprint} or
+ * {confirmed: false, why}.
  */
-export function verifyRevokeReceipt(receipt, { pin, host, subject, id, approver, sig, nonce }) {
+export function verifyTeamReceipt(receipt, { action = 'revoke', pin, host, subject, id, approver, sig = null, body = null, nonce, decision = null, hash = null, status = null }) {
   const no = (why) => ({ confirmed: false, why });
+  if (!RECEIPT_ACTIONS.includes(action)) return no(`unknown receipt action ${action}`);
   if (!pin) return no('no team key is pinned for this server (run `leeway-mcp team join <your id> --server <url>` to pin it, or pass --server-key)');
   const p = receipt?.payload;
   if (!p || typeof p !== 'object' || typeof receipt.sig !== 'string') return no('the server sent no signed receipt');
@@ -162,13 +183,35 @@ export function verifyRevokeReceipt(receipt, { pin, host, subject, id, approver,
   let good = false;
   try { good = crypto.verify(null, Buffer.from(canonical(p)), crypto.createPublicKey({ key: Buffer.from(pin, 'base64'), format: 'der', type: 'spki' }), Buffer.from(receipt.sig, 'base64')); } catch { good = false; }
   if (!good) return no('the receipt signature does not verify with the pinned team key');
+  // a 1.0.2 server's revocation receipt carries no action; every other receipt names its own
+  if (action === 'revoke' ? p.action != null && p.action !== 'revoke' : p.action !== action) return no(`the receipt is for another kind of request (${p.action ?? 'revoke'}, not ${action})`);
   if ((host && p.host !== String(host).toLowerCase()) || p.subject !== subject || p.id !== id) return no('the receipt is for another server, grant or session');
-  if (p.request?.approver !== approver || p.request?.sigHash !== sigHash(sig) || p.request?.nonce !== nonce) return no('the receipt is for another request');
+  const rq = p.request ?? {};
+  if (rq.approver !== approver || rq.nonce !== nonce || (sig != null && rq.sigHash !== sigHash(sig)) || (body != null && rq.body !== sha256hex(body))) return no('the receipt is for another request');
+  if (action !== 'revoke' && (status == null || p.status !== status)) return no(status == null ? 'the answer carries no status' : `the answer says ${status}, the receipt says ${p.status ?? 'nothing'}`);
+  const fp = fingerprint(pin);
+  if (action === 'propose') {
+    if (p.entry?.kind !== 'team_grant_proposed' || p.entry.target !== id || p.entry.subject !== subject || !isEntry(p.entry)) return no(`the receipt holds no team_grant_proposed ledger entry for ${id}`);
+    if (!hash || p.entry.bound !== hash) return no('the ledger entry in the receipt is bound to other terms than the ones you checked');
+    if (p.status !== 'pending') return no(`the receipt says the proposal is ${p.status ?? 'in no state'}, not pending`);
+    return { confirmed: true, entry: p.entry, receiptId: p.id, fingerprint: fp };
+  }
+  if (action === 'vote' || action === 'withdraw') {
+    const want = action === 'withdraw' ? 'deny' : decision;
+    if (p.vote?.kind !== 'approval_vote' || !isEntry(p.vote) || p.vote.target !== id || p.vote.subject !== subject || p.vote.approver !== approver || p.vote.decision !== want || p.vote.sigHash !== sigHash(sig)) return no(`the receipt holds no ledger entry of your signed ${action === 'withdraw' ? 'withdrawal' : 'vote'}`);
+    if (!hash || p.vote.bound !== hash) return no('the vote entry in the receipt is bound to other terms than the ones you signed');
+    if (action === 'withdraw' && p.status !== 'denied') return no(`the receipt says the proposal is ${p.status ?? 'in no state'}, not withdrawn`);
+    const kind = subject === 'session' ? 'session_started' : 'grant_created';
+    if (p.status === 'approved' && (p.entry?.kind !== kind || p.entry[subject] !== id || !isEntry(p.entry))) return no(`the receipt says approved but holds no ${kind} ledger entry for ${id}`);
+    return { confirmed: true, entry: p.vote, created: p.status === 'approved' ? p.entry : null, receiptId: p.id, fingerprint: fp };
+  }
   const kind = subject === 'session' ? 'session_ended' : 'grant_revoked';
-  if (p.entry?.kind !== kind || p.entry[subject] !== id || !Number.isInteger(p.entry.seq) || typeof p.entry.hash !== 'string') return no(`the receipt holds no ${kind} ledger entry for ${id}`);
+  if (p.entry?.kind !== kind || p.entry[subject] !== id || !isEntry(p.entry)) return no(`the receipt holds no ${kind} ledger entry for ${id}`);
   if (p.vote?.kind !== 'approval_vote' || p.vote.sigHash !== sigHash(sig) || p.vote.decision !== 'deny' || p.vote.target !== id) return no('the receipt holds no ledger entry of your signed revocation');
-  return { confirmed: true, entry: p.entry, fingerprint: fingerprint(pin) };
+  return { confirmed: true, entry: p.entry, receiptId: p.id, fingerprint: fp };
 }
+/** The check of a revocation receipt (verifyTeamReceipt with action revoke). */
+export const verifyRevokeReceipt = (receipt, o) => verifyTeamReceipt(receipt, { ...o, action: 'revoke' });
 
 const pendingApprovals = () => listApprovals().filter((a) => a.status === 'pending').map((a) => ({ ...a, ref: refOf(voteRef(a.id)) }));
 const refOf = (r) => (r ? { subject: r.subject, id: r.id, hash: r.hash, useBy: r.useBy } : null);
@@ -183,7 +226,7 @@ export async function handleTeamHttp(req, res, url, { send }) {
   if (!teamEnabled()) { send(res, 404, { error: TEAM_OFF_ERROR }); return true; }
   const path = url.pathname.replace(/\/+$/, '');
   // the server's public team key: no signature needed (`team join` fetches it before the approver is on the roster)
-  // only with the grants preview on (it signs revocation receipts): off, the route is 404 and no key file is created
+  // only with the grants preview on (it signs the team grant receipts): off, the route is 404 and no key file is created
   if (req.method === 'GET' && path === '/team/server-key') {
     if (!teamGrantsEnabled()) { send(res, 404, { error: 'distributed-team grants are off on this server' }); return true; }
     const k = teamServerKey(); send(res, 200, { public_key: k.publicKey, fingerprint: k.fingerprint }); return true;
@@ -226,7 +269,9 @@ export async function handleTeamHttp(req, res, url, { send }) {
       if (req.method === 'POST' && path === '/team/grants') {
         const b = await body(req);
         if (!b || typeof b !== 'object' || !b.terms || typeof b.terms !== 'object') throw new Error('a proposal is {subject: grant|session, terms: {...}, ttlMin?}');
-        return send(res, 200, proposeTeamGrant(String(b.subject), b.terms, { proposer: me.id, by: `http:${me.id}`, ttlMin: b.ttlMin ?? null })), true;
+        const out = {};
+        const v = proposeTeamGrant(String(b.subject), b.terms, { proposer: me.id, by: `http:${me.id}`, ttlMin: b.ttlMin ?? null, out });
+        return send(res, 200, { ...v, receipt: teamReceipt({ action: 'propose', subject: v.subject, id: v.id, approver: me.id, body: raw, nonce: auth.nonce, host: hostOf(req), status: v.status, out: { entry: out.entry } }) }), true;
       }
       const g = /^\/team\/grants\/([GS][0-9A-Fa-f]{16})(\/vote|\/revoke|\/withdraw)?$/.exec(path);
       if (g) {
@@ -235,19 +280,23 @@ export async function handleTeamHttp(req, res, url, { send }) {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST it' }), true;
         if (g[2] === '/vote') {
           const v = await readVote(req, body, me);
-          return send(res, 200, voteTeamGrant(id, v.decision, { approver: me.id, vote: { approver: me.id, decision: v.decision, via: 'key', sig: v.sig }, by: `http:${me.id}` })), true;
+          const out = {};
+          const view = voteTeamGrant(id, v.decision, { approver: me.id, vote: { approver: me.id, decision: v.decision, via: 'key', sig: v.sig }, by: `http:${me.id}`, out });
+          return send(res, 200, { ...view, receipt: teamReceipt({ action: 'vote', subject: subjectOfId(id), id, approver: me.id, sig: v.sig, nonce: auth.nonce, host: hostOf(req), status: view.status, out }) }), true;
         }
         if (g[2] === '/withdraw') {
           const b = await body(req);
           if (!b || typeof b !== 'object' || b.approver !== me.id || typeof b.sig !== 'string' || !VOTE_SIG.test(b.sig)) throw new Error(`a withdrawal is {approver, sig}: a deny signed by the approver who signs the request (${me.id})`);
-          return send(res, 200, voteTeamGrant(id, 'deny', { approver: me.id, vote: { approver: me.id, decision: 'deny', via: 'key', sig: b.sig }, by: `http:${me.id}`, withdraw: true })), true;
+          const out = {};
+          const view = voteTeamGrant(id, 'deny', { approver: me.id, vote: { approver: me.id, decision: 'deny', via: 'key', sig: b.sig }, by: `http:${me.id}`, withdraw: true, out });
+          return send(res, 200, { ...view, receipt: teamReceipt({ action: 'withdraw', subject: subjectOfId(id), id, approver: me.id, sig: b.sig, nonce: auth.nonce, host: hostOf(req), status: view.status, out }) }), true;
         }
         const b = await body(req);
         if (!b || typeof b !== 'object' || b.approver !== me.id) throw new Error(`a revocation is {approver, sig, at}, signed by the approver who signs the request (${me.id})`);
         if (typeof b.sig !== 'string' || !VOTE_SIG.test(b.sig) || typeof b.at !== 'string') throw new Error('sig must be the approver\'s Ed25519 signature (base64) and at the time it was signed');
         const out = {};
         const view = revokeTeamGrant(id, { approver: me.id, vote: { approver: me.id, sig: b.sig, at: b.at }, by: `http:${me.id}`, out });
-        return send(res, 200, { ...view, receipt: revokeReceipt({ subject: subjectOfId(id), id, approver: me.id, sig: b.sig, nonce: auth.nonce, host: hostOf(req), out }) }), true;
+        return send(res, 200, { ...view, receipt: teamReceipt({ action: 'revoke', subject: subjectOfId(id), id, approver: me.id, sig: b.sig, nonce: auth.nonce, host: hostOf(req), out }) }), true;
       }
     }
     if (req.method === 'POST' && path === '/team/roster') {
@@ -397,12 +446,47 @@ export { APPROVER_ID_RE };
 
 /* ---------------- client: distributed-team grants (preview) ---------------- */
 // Every vote and revocation is signed here, over a hash recomputed from the terms the server shows (teamgrants.js
-// refProblem): the server cannot show one grant and collect a signature for another.
+// refProblem): the server cannot show one grant and collect a signature for another. Every answer to a POST counts only
+// with a receipt signed by the team key pinned for this server (`team join --server`, or `serverKey`): each function
+// returns the server's view plus {confirmed: true, entry, fingerprint} or {confirmed: false, why}. Never trust `status`
+// alone: an unconfirmed answer may come from something that is not your team server.
 const grantPath = (id) => `/team/grants/${encodeURIComponent(id)}`;
 export const remoteGrantInfo = (server, signer, id) => call(server, signer, 'GET', grantPath(id));
 export const remoteGrantProposals = (server, signer) => call(server, signer, 'GET', '/team/grants');
-/** Votes on a proposal: fetches it, `show(proposal)` runs before signing (the CLI prints the terms), checks, signs, posts. */
-export async function remoteGrantVote(server, signer, id, decision, { show = () => {}, now = Date.now } = {}) {
+const hostOfServer = (server) => new URL(trimSlash(server)).host;
+const newNonce = () => crypto.randomBytes(16).toString('hex');
+// posts one signed vote (or withdrawal) and checks the receipt of its answer
+async function postVote(server, signer, action, id, p, decision, sig, pin) {
+  const nonce = newNonce();
+  const key = String(id).toUpperCase();
+  const body = action === 'withdraw' ? { approver: signer.id, sig } : { approver: signer.id, decision, sig };
+  const { receipt, ...view } = await call(server, signer, 'POST', `${grantPath(key)}/${action}`, body, { nonce });
+  const check = verifyTeamReceipt(receipt, { action, pin, host: hostOfServer(server), subject: p.subject, id: key, approver: signer.id, sig, nonce, decision, hash: p.ref.hash, status: view.status });
+  return bindAnswer(view, check, { id: key, subject: p.subject, hash: p.ref.hash });
+}
+/**
+ * The server's answer as the CLI may print it. The receipt signs the id, the status and the payload hash, not the rest
+ * of the answer: the answer must name the same id and subject and show terms that hash to what the receipt binds, or it
+ * is unconfirmed. The id is always the one the request was for (never the answer's), and `receiptId` is set only when
+ * the receipt verified.
+ */
+function bindAnswer(view, check, { id, subject, hash = null }) {
+  let c = check;
+  if (c.confirmed) {
+    let h = null;
+    try { h = view.record ? payloadHash(teamGrantPayload(subject, view.record)) : null; } catch { /* below */ }
+    if (String(view.id ?? '').toUpperCase() !== id || c.receiptId !== id) c = { confirmed: false, why: `the answer names another proposal than the one the receipt signs (${id})` };
+    else if (view.subject != null && view.subject !== subject) c = { confirmed: false, why: 'the answer is for another kind of grant than the receipt' };
+    else if (hash && h !== hash) c = { confirmed: false, why: 'the answer shows other terms than the ones the receipt binds' };
+  }
+  const { receiptId, ...rest } = c;
+  return { ...view, ...rest, id, ...(c.confirmed && { receiptId }) };
+}
+/**
+ * Votes on a proposal: fetches it, `show(proposal)` runs before signing (the CLI prints the terms), checks, signs, posts,
+ * and checks the receipt (the approval_vote ledger entry of this signature).
+ */
+export async function remoteGrantVote(server, signer, id, decision, { show = () => {}, now = Date.now, serverKey = null } = {}) {
   if (!TEAM_GRANT_ID_RE.test(String(id))) throw new Error(`not a grant or session id: ${id}`);
   const info = await remoteGrantInfo(server, signer, id);
   const p = info?.proposal;
@@ -410,23 +494,31 @@ export async function remoteGrantVote(server, signer, id, decision, { show = () 
   if (p.status !== 'pending') throw new Error(`proposal ${id} is already ${p.status}`);
   await show(p);
   const v = signTeamGrantVote(signer.key, signer.id, p.subject, String(id), p.record, p.ref, decision, now());
-  return call(server, signer, 'POST', `${grantPath(id)}/vote`, { approver: signer.id, decision, sig: v.sig });
+  return postVote(server, signer, 'vote', id, p, decision, v.sig, serverKey ?? pinnedServerKey(server));
 }
 /**
  * Proposes on the server, checks the stored record is what was asked, then casts the proposer's approval. The terms are
  * normalised here first, as the server stores them (counterparty and merchants in canonical form: punycode, no default
  * port), so a host that is not valid is refused before anything is posted and the check compares like with like.
  */
-export async function remoteGrantPropose(server, signer, subject, terms, { ttlMin = null, now = Date.now } = {}) {
+export async function remoteGrantPropose(server, signer, subject, terms, { ttlMin = null, now = Date.now, serverKey = null } = {}) {
   const asked = normalizedTerms(subject, terms);
-  const p = await call(server, signer, 'POST', '/team/grants', { subject, terms: asked, ...(ttlMin && { ttlMin }) });
+  const payload = { subject, terms: asked, ...(ttlMin && { ttlMin }) };
+  const nonce = newNonce();
+  const { receipt, ...p } = await call(server, signer, 'POST', '/team/grants', payload, { nonce });
   const why = termsProblem(subject, asked, p?.record ?? {}, now());
   if (why) throw new Error(`${why}: not voting on proposal ${p?.id}`);
+  // signing checks that the reference is the hash of the record just checked: the receipt must be bound to that hash
   const v = signTeamGrantVote(signer.key, signer.id, subject, p.id, p.record, p.ref, 'approve', now());
-  return call(server, signer, 'POST', `${grantPath(p.id)}/vote`, { approver: signer.id, decision: 'approve', sig: v.sig });
+  const pin = serverKey ?? pinnedServerKey(server);
+  const id = String(p.id).toUpperCase();
+  const pc = verifyTeamReceipt(receipt, { action: 'propose', pin, host: hostOfServer(server), subject, id, approver: signer.id, body: JSON.stringify(payload), nonce, hash: p.ref.hash, status: p.status });
+  // the proposal's id is the one its receipt signs (the vote is posted for it, and its receipt must name it too)
+  const proposal = (({ confirmed, why, entry, receiptId, fingerprint }) => ({ confirmed, why, entry, receiptId, fingerprint }))(bindAnswer(p, pc, { id, subject, hash: p.ref.hash }));
+  return { ...(await postVote(server, signer, 'vote', id, { subject, ref: p.ref }, 'approve', v.sig, pin)), proposal };
 }
 /** Withdraws a pending proposal alone: a signed deny that ends it (any one approver, whatever LEEWAY_QUORUM_DENY_VETO says). */
-export async function remoteGrantWithdraw(server, signer, id, { show = () => {}, now = Date.now } = {}) {
+export async function remoteGrantWithdraw(server, signer, id, { show = () => {}, now = Date.now, serverKey = null } = {}) {
   if (!TEAM_GRANT_ID_RE.test(String(id))) throw new Error(`not a grant or session id: ${id}`);
   const info = await remoteGrantInfo(server, signer, id);
   const p = info?.proposal;
@@ -434,7 +526,7 @@ export async function remoteGrantWithdraw(server, signer, id, { show = () => {},
   if (p.status !== 'pending') throw new Error(`proposal ${id} is already ${p.status}`);
   await show(p);
   const v = signTeamGrantVote(signer.key, signer.id, p.subject, String(id), p.record, p.ref, 'deny', now());
-  return call(server, signer, 'POST', `${grantPath(id)}/withdraw`, { approver: signer.id, sig: v.sig });
+  return postVote(server, signer, 'withdraw', id, p, 'deny', v.sig, serverKey ?? pinnedServerKey(server));
 }
 /**
  * Revokes a stored grant or ends a session alone: a signed deny bound to its payload hash and this moment. The server's
@@ -450,9 +542,10 @@ export async function remoteGrantRevoke(server, signer, id, { show = () => {}, n
   await show(info);
   const subject = key.startsWith('S') ? 'session' : 'grant';
   const r = signTeamGrantRevocation(signer.key, signer.id, subject, key, info.stored.record, info.stored.ref, now());
-  const nonce = crypto.randomBytes(16).toString('hex');
+  const nonce = newNonce();
   const { receipt, ...view } = await call(server, signer, 'POST', `${grantPath(key)}/revoke`, r, { nonce });
-  return { ...view, ...verifyRevokeReceipt(receipt, { pin: serverKey ?? pinnedServerKey(server), host: new URL(trimSlash(server)).host, subject, id: key, approver: signer.id, sig: r.sig, nonce }) };
+  const check = verifyRevokeReceipt(receipt, { pin: serverKey ?? pinnedServerKey(server), host: hostOfServer(server), subject, id: key, approver: signer.id, sig: r.sig, nonce });
+  return bindAnswer(view, check, { id: key, subject });
 }
 /**
  * What the CLI prints after `grant revoke <id> --server`: {ok: true, text} only for a confirmed revocation (a receipt
@@ -462,4 +555,18 @@ export function revokeReport(g, id, server) {
   const key = String(id).toUpperCase();
   if (g?.confirmed) return { ok: true, text: `${key} ${key.startsWith('S') ? 'ended' : 'revoked'}: $${g.spentUsd} of $${g.maxUsdTotal} was used (receipt verified: ledger entry #${g.entry.seq}, team key ${g.fingerprint})` };
   return { ok: false, text: `WARNING: ${key}: revocation UNCONFIRMED. ${server} answered, but its answer could not be verified: ${g?.why ?? 'no receipt'}.\nTreat ${key} as still active until the server's owner or the team log confirms it (\`leeway-mcp grants\` on the server, \`leeway-mcp team log\`).` };
+}
+/** The exit code of a team grant command whose answer could not be verified (no receipt, or one that does not check). */
+export const UNCONFIRMED_EXIT = 2;
+/**
+ * What the CLI prints for a proposal, vote or withdrawal sent with --server (`what`: 'proposal', 'vote' or
+ * 'withdrawal'): {ok: true, text: "<what> recorded (receipt verified: ledger entry #N)"} only with a receipt signed by
+ * the pinned team key, else {ok: false, text}: a warning that never says it was recorded (the CLI exits 2).
+ */
+export function recordedReport(what, g, id, server) {
+  // a confirmed line names the id the receipt signed; a warning names the id the request was for
+  const key = String((g?.confirmed ? g.receiptId : null) ?? id ?? '').toUpperCase();
+  if (g?.confirmed && g.receiptId) return { ok: true, text: `${key}: ${what} recorded (receipt verified: ledger entry #${g.entry.seq})${g.created ? `; ${g.created.kind} ledger entry #${g.created.seq}` : ''}` };
+  const why = g?.why ?? 'no receipt';
+  return { ok: false, text: `WARNING: ${key}: ${what} UNCONFIRMED. ${server} answered${g?.status ? ` (status ${g.status})` : ''}, but its answer could not be verified: ${why}${/no signed receipt/.test(why) ? ' (a team server running 1.0.2 signs receipts for revocations only)' : ''}.\nDo not count on it until the team server confirms it (\`leeway-mcp grant proposals --server <url>\` from another machine, \`leeway-mcp team log\` on the server).` };
 }
