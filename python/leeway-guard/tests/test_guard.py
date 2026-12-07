@@ -1,0 +1,218 @@
+"""The guard against a fake Leeway MCP server process (stdio, the official mcp SDK client): allowed, refused, parked ->
+approved -> done once, timeout -> asked again under the same key -> the recorded outcome, new tool call = new key."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any
+
+import pytest
+
+from conftest import FakeLeeway, run
+from leeway_guard import FileStore, LeewayConnectionError, LeewayGuard, OLD_SERVER_WARNING, canonical_json, idempotency_key_for
+
+RECIP = "0x1234567890123456789012345678901234567890"
+
+
+def tx(value: str) -> dict[str, str]:
+    return {"chain": "base-sepolia", "to": RECIP, "value": value}
+
+
+def key_of(tool: str, args: dict[str, Any], call_id: str) -> str:
+    return idempotency_key_for(tool, canonical_json(args), call_id)
+
+
+def test_connect_lists_leeway_tools(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:
+            tools = {t["name"]: t for t in await g.tools()}
+            assert {"policy_check", "approval_status", "send_transaction", "x402_pay"} <= set(tools)
+            assert tools["x402_pay"]["signing"] and not tools["policy_check"]["signing"]
+            assert g.client.server_name == "leeway-mcp"
+    run(main())
+
+
+def test_a_server_that_is_not_leeway_is_refused(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.connect(FAKE_LEEWAY_NAME="something-else"):
+            pass
+    with pytest.raises(LeewayConnectionError, match="not Leeway"):
+        run(main())
+
+
+def test_allowed_spend_is_done_once_with_tx_hash(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:
+            read = await g.run("policy_check", {"value_usd": 3})
+            assert read.done and read.data["decision"] == "allow"
+            o = await g.run("send_transaction", tx("0.001"), key="call_1")
+            assert o.done and o.tx_hash and o.tx_hash.startswith("0x")
+            assert fake.keys_seen == [key_of("send_transaction", tx("0.001"), "call_1")]
+            again = await g.run("send_transaction", tx("0.001"), key="call_1")
+            assert again == o and fake.sends == 1 and len(fake.signing_calls()) == 1  # the same tool call: no second call
+    run(main())
+
+
+def test_refused_spend(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:
+            o = await g.run("send_transaction", tx("0.1"), key="call_cap")  # $300
+            assert o.refused and "hard cap" in o.reason and fake.sends == 0
+            assert '"refused_by_leeway"' in o.to_model()
+    run(main())
+
+
+def test_parked_then_owner_approves_then_done_once(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:
+            p = await g.run("x402_pay", {"url": "https://m.example/report"}, key="call_p")
+            assert p.parked and len(p.approval_id) == 16 and fake.sends == 0
+            assert await g.status(p.approval_id) == "pending"
+            still = await g.run("x402_pay", {"url": "https://m.example/report"}, key="call_p")
+            assert still.parked and still.still_pending and still.approval_id == p.approval_id and fake.sends == 0
+            fake.decide(p.approval_id, "approved")
+            done = await g.run("x402_pay", {"url": "https://m.example/report"}, key="call_p")
+            assert done.done and done.tx_hash and done.data["approved_by"] == p.approval_id and fake.sends == 1
+            again = await g.run("x402_pay", {"url": "https://m.example/report"}, key="call_p")
+            assert again.done and again.tx_hash == done.tx_hash and fake.sends == 1
+            assert len(fake.read()["approvals"]) == 1  # one owner request
+            k = key_of("x402_pay", {"url": "https://m.example/report"}, "call_p")
+            assert set(fake.keys_seen) == {k}  # the approved retry carried the first call's key
+    run(main())
+
+
+def test_parked_then_denied_is_refused(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:
+            p = await g.run("send_transaction", tx("0.003"), key="call_d")
+            fake.decide(p.approval_id, "denied")
+            o = await g.run("send_transaction", tx("0.003"), key="call_d")
+            assert o.refused and "denied" in o.reason and fake.sends == 0
+    run(main())
+
+
+def test_wait_for_owner_polls_until_decided(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard(wait_for_owner=5, poll_interval=0.05) as g:
+            p = await g.run("send_transaction", tx("0.003"), key="call_w")
+
+            async def owner() -> None:
+                await asyncio.sleep(0.3)
+                fake.decide(p.approval_id, "approved")
+
+            asyncio.ensure_future(owner())
+            o = await g.run("send_transaction", tx("0.003"), key="call_w")
+            assert o.done and fake.sends == 1
+    run(main())
+
+
+def test_new_identical_call_waits_on_the_same_approval(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:
+            p = await g.run("send_transaction", tx("0.003"), key="call_a")
+            twin = await g.run("send_transaction", tx("0.003"), key="call_b")
+            assert twin.parked and twin.approval_id == p.approval_id and len(fake.read()["approvals"]) == 1
+    run(main())
+
+
+def test_timeout_then_reask_under_the_same_key_gets_the_recorded_outcome(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard(signing_timeout=0.5) as g:
+            fake.write(delay_next=1.5)  # Leeway runs and records it, the answer comes after the client gave up
+            o1 = await g.run("send_transaction", tx("0.001"), key="call_t")
+            assert o1.failed and o1.unknown and "outcome unknown" in o1.reason
+            assert "Nothing was signed or sent" not in o1.to_model()
+            await asyncio.sleep(1.5)
+            o2 = await g.run("send_transaction", tx("0.001"), key="call_t")
+            assert o2.done and o2.tx_hash and o2.data["idempotency"]["state"] == "replayed"
+            assert fake.sends == 1
+            k = key_of("send_transaction", tx("0.001"), "call_t")
+            assert fake.keys_seen == [k, k]
+            o3 = await g.run("send_transaction", tx("0.001"), key="call_t")
+            assert o3.tx_hash == o2.tx_hash and len(fake.signing_calls()) == 2  # remembered now: not asked a third time
+    run(main())
+
+
+def test_unknown_outcome_reasked_after_a_restart_with_a_file_store(fake: FakeLeeway, tmp_path: Any) -> None:
+    store = tmp_path / "guard.json"
+
+    async def first() -> None:
+        async with fake.guard(signing_timeout=0.5, store=FileStore(store)) as g:
+            fake.write(delay_next=1.5)
+            o = await g.run("x402_pay", {"url": "https://m.example/item"}, key="call_r")
+            assert o.unknown
+            await asyncio.sleep(1.6)
+
+    async def restarted() -> None:
+        async with fake.guard(store=FileStore(store)) as g:  # a new process: new server connection, the store from disk
+            o = await g.run("x402_pay", {"url": "https://m.example/item"}, key="call_r")
+            assert o.done and o.tx_hash and fake.sends == 1
+
+    run(first())
+    run(restarted())
+
+
+def test_new_tool_call_is_a_new_key(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:
+            a = await g.run("send_transaction", tx("0.001"), key="call_x")
+            b = await g.run("send_transaction", tx("0.001"), key="call_y")
+            assert a.done and b.done and a.tx_hash != b.tx_hash and fake.sends == 2
+            assert fake.keys_seen == [key_of("send_transaction", tx("0.001"), "call_x"), key_of("send_transaction", tx("0.001"), "call_y")]
+            assert g.idempotency_key("send_transaction", tx("0.001"), "call_y") == fake.keys_seen[1]
+    run(main())
+
+
+def test_the_model_cannot_attach_an_approval_id_or_key(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:
+            p = await g.run("send_transaction", tx("0.003"), key="call_m1")
+            fake.decide(p.approval_id, "approved")
+            sneaky = {**tx("0.003"), "approval_id": p.approval_id, "idempotency_key": "chosen-by-model"}
+            o = await g.run("send_transaction", sneaky, key="call_m2")
+            # a new tool call: the guard files nothing new and resumes the parked twin with the key it derived itself
+            assert "chosen-by-model" not in fake.keys_seen
+            assert o.done and fake.sends == 1
+    run(main())
+
+
+def test_parallel_identical_calls_reach_leeway_once(fake: FakeLeeway) -> None:
+    async def main() -> None:
+        async with fake.guard() as g:
+            a, b = await asyncio.gather(g.run("send_transaction", tx("0.001"), key="call_par"), g.run("send_transaction", tx("0.001"), key="call_par"))
+            assert a == b and fake.sends == 1 and len(fake.signing_calls()) == 1
+    run(main())
+
+
+def test_old_server_gets_no_key_and_one_warning(fake_old: FakeLeeway, caplog: Any) -> None:
+    async def main() -> None:
+        async with fake_old.guard() as g:
+            await g.run("send_transaction", tx("0.001"), key="c1")
+            await g.run("send_transaction", tx("0.0011"), key="c2")
+    with caplog.at_level(logging.WARNING, logger="leeway_guard"):
+        run(main())
+    assert fake_old.keys_seen == [None, None]
+    assert [r.getMessage() for r in caplog.records].count(next(r.getMessage() for r in caplog.records if OLD_SERVER_WARNING in r.getMessage())) == 1
+
+
+class Broken:
+    def __init__(self, exc: BaseException):
+        self.exc = exc
+
+    async def list_tools(self) -> list:
+        return [{"name": "send_transaction", "inputSchema": {"type": "object", "properties": {"idempotency_key": {}}}}]
+
+    async def call_tool(self, name: str, arguments: dict, *, timeout: float | None = None) -> Any:
+        raise self.exc
+
+
+def test_fail_closed_on_transport_errors() -> None:
+    async def main() -> None:
+        unreachable = await LeewayGuard(Broken(ConnectionRefusedError("[Errno 111] Connection refused"))).run("send_transaction", tx("1"), key="c")
+        assert unreachable.refused and unreachable.unreachable and "nothing was sent" in unreachable.reason
+        lost = await LeewayGuard(Broken(RuntimeError("Connection closed"))).run("send_transaction", tx("1"), key="c")
+        assert lost.failed and lost.unknown and "idempotency key" in lost.reason
+        read = await LeewayGuard(Broken(RuntimeError("boom"))).run("policy_check", {"value_usd": 1})
+        assert read.refused
+        assert await LeewayGuard(Broken(RuntimeError("x"))).status("ABCDEF0123456789") == "unknown"
+    run(main())
