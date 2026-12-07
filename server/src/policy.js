@@ -199,13 +199,18 @@ const grantsRevokedSeen = new Set();
 const mandateEndedSeen = new Set();
 // Running totals per UTC day, for all entries and per agent (stateAt): the sum of valueUsd added in ledger order (the
 // same floating-point steps as a reduce over the day's entries), the per-counterparty totals with the same rounding
-// steps, the entries, and a running maximum of entry time so the 60-minute window is found by binary search.
+// steps, the entries, and a running maximum of entry time so the 60-minute window is found by binary search. While a
+// slot's times are in order (`mono`, the normal case) the window is two binary searches and a prefix count of
+// micro-payments (for the allowance in force); otherwise the window's entries are scanned from the first candidate.
 const ALL_AGENTS = Symbol('all agents');
-const newDaySlot = () => ({ list: [], pmax: [], sum: 0, byCp: new Map() });
+const newDaySlot = () => ({ list: [], pmax: [], sum: 0, byCp: new Map(), mono: true, micro: null, mp: null });
+const isMicro = (e, micro) => e.valueUsd > 0 && e.valueUsd <= micro;
 function addToSlot(s, e) {
-  const t = Date.parse(e.at);
+  const t = Date.parse(e.at), top = s.pmax.length ? s.pmax[s.pmax.length - 1] : -Infinity;
+  if (Number.isNaN(t) || t < top) s.mono = false;
   s.list.push(e);
-  s.pmax.push(Math.max(s.pmax.length ? s.pmax[s.pmax.length - 1] : -Infinity, Number.isNaN(t) ? -Infinity : t));
+  s.pmax.push(Math.max(top, Number.isNaN(t) ? -Infinity : t));
+  if (s.mp) s.mp.push(s.mp[s.mp.length - 1] + (isMicro(e, s.micro) ? 1 : 0));
   s.sum += e.valueUsd;
   if (e.counterparty) s.byCp.set(e.counterparty, round((s.byCp.get(e.counterparty) ?? 0) + e.valueUsd));
 }
@@ -213,6 +218,13 @@ function addDayAgg(c, e) {
   let d = c.dayAgg.get(e.day);
   if (!d) c.dayAgg.set(e.day, (d = new Map()));
   for (const k of [ALL_AGENTS, agentOf(e)]) { if (!d.has(k)) d.set(k, newDaySlot()); addToSlot(d.get(k), e); }
+}
+// prefix counts of micro-payments in a slot, for the micro-allowance in force (rebuilt when it changes)
+function microPrefix(s, micro) {
+  if (s.mp && s.micro === micro) return s.mp;
+  s.micro = micro; s.mp = [0];
+  for (const e of s.list) s.mp.push(s.mp[s.mp.length - 1] + (isMicro(e, micro) ? 1 : 0));
+  return s.mp;
 }
 /** The first index whose running maximum is above `lo` (every entry before it is at or before `lo`). */
 export function firstAbove(pmax, lo) {
@@ -1075,7 +1087,15 @@ function stateAt(c, now, claims = readClaims(), agent = undefined) {
     // $0 entries (calls that moved no priced value) count as transactions, not as micro-payments
     if (e.valueUsd > 0 && e.valueUsd <= policy.microAllowanceUsd) microPayments++;
   };
-  for (const d of new Set([dayOf(lo), day])) { const x = slotOf(d); if (x) for (let i = firstAbove(x.pmax, lo); i < x.list.length; i++) count(x.list[i]); }
+  for (const d of new Set([dayOf(lo), day])) {
+    const x = slotOf(d);
+    if (!x) continue;
+    const a = firstAbove(x.pmax, lo);
+    if (x.mono) {
+      const b = firstAbove(x.pmax, t), mp = microPrefix(x, policy.microAllowanceUsd);
+      transactions += b - a; microPayments += mp[b] - mp[a];
+    } else for (let i = a; i < x.list.length; i++) count(x.list[i]);
+  }
   for (const e of pending) count(e);
   return {
     day, byCounterparty,

@@ -296,9 +296,9 @@ const norm = (s) => JSON.stringify({ day: s.day, spentUsd: s.spentUsd, lastHour:
 
 {
   const T = Date.parse('2026-12-07T00:30:00.000Z');
-  const genSpends = (rand, n, from, to) => {
+  const genSpends = (rand, n, from, to, jitter) => {
     const ts = Array.from({ length: n }, () => from + Math.floor(rand() * (to - from))).sort((a, b) => a - b);
-    for (let i = 1; i < ts.length; i++) if (rand() < 0.08) ts[i] -= Math.floor(rand() * 10 * 60_000); // slightly out of order
+    if (jitter) for (let i = 1; i < ts.length; i++) if (rand() < 0.08) ts[i] -= Math.floor(rand() * 10 * 60_000); // slightly out of order
     return ts.map((t) => {
       const at = new Date(t).toISOString();
       const v = [0, 0.3, 0.99, 1, 1.0000001, 2.5, 0.1 + rand() * 30, rand() * 0.9, 7.123456789][Math.floor(rand() * 9)];
@@ -310,7 +310,7 @@ const norm = (s) => JSON.stringify({ day: s.day, spentUsd: s.spentUsd, lastHour:
   let compared = 0, mismatches = [];
   for (let seed = 1; seed <= 8; seed++) {
     const rand = rng(seed);
-    let lines = chain(genSpends(rand, 300 + Math.floor(rand() * 400), T - 2 * DAY, T + 3 * HOUR));
+    let lines = chain(genSpends(rand, 300 + Math.floor(rand() * 400), T - 2 * DAY, T + 3 * HOUR, seed % 2));
     fs.writeFileSync(log, lines.join('\n') + '\n');
     const claims = Array.from({ length: Math.floor(rand() * 5) }, () => ({ at: T - Math.floor(rand() * 2 * HOUR) + HOUR, usd: Number((rand() * 3).toFixed(2)), who: ['a.example', '', 'd.example'][Math.floor(rand() * 3)], until: Date.now() + DAY, ...(rand() < 0.5 && { agent: 'a1' }) }));
     fs.writeFileSync(claimsFile, JSON.stringify({ claims }));
@@ -324,12 +324,12 @@ const norm = (s) => JSON.stringify({ day: s.day, spentUsd: s.spentUsd, lastHour:
         }
       }
       // append more (incremental ingestion), including entries at the window edges
-      const more = chain(genSpends(rand, 40, T - 2 * HOUR, T + 3 * HOUR), lastOf(lines).hash, lines.length);
+      const more = chain(genSpends(rand, 40, Math.max(T - 2 * HOUR, Date.parse(lastOf(lines).at)), T + 3 * HOUR, seed % 2), lastOf(lines).hash, lines.length);
       fs.appendFileSync(log, more.join('\n') + '\n');
       lines = [...lines, ...more];
     }
   }
-  check(`policy: incremental day totals == the previous full stateAt (${compared} comparisons over 8 random ledgers, fresh and appended to, 6 agent filters, pending claims)`, mismatches.length === 0, JSON.stringify(mismatches));
+  check(`policy: incremental day totals == the previous full stateAt (${compared} comparisons over 8 random ledgers, in time order and slightly out of order, fresh and appended to, 6 agent filters, pending claims)`, mismatches.length === 0, JSON.stringify(mismatches));
 }
 
 {
