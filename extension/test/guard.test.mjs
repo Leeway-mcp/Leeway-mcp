@@ -1,6 +1,7 @@
 // Leeway Guard end-to-end test: loads the unpacked extension into Chromium, serves a mock dApp
 // with a fake EIP-1193 wallet, and checks that dangerous requests are stopped before the wallet
-// sees them while safe ones pass. Checks run against live Base state (public RPC + GoPlus).
+// sees them while safe ones pass. Checks run against live Base state (public RPC + GoPlus). 0.4.2 adds (o) a
+// Universal Router drainer bundle and a normal swap, and (p) a Permit2 permit to the Universal Router.
 // Offline unit tests for the address-poisoning check: test/poison.test.mjs.
 //
 // Usage: node test/guard.test.mjs <dir with node_modules/playwright> [chromium executable] [shots dir]
@@ -153,6 +154,45 @@ check('(k) Reject returns 4001, wallet never asked to sign', k.res?.code === 400
 const kr = await analyze({ kind: 'typed', typed: JSON.stringify(permit2Fake) });
 check('(k) the first warning is the look-alike line', /^Look-alike address: 0x6131…cccccc…37b5 looks like 0x6131…b5fae1…37b5 you used before/.test(kr.warnings?.[0]?.message || ''), kr.warnings?.[0]?.message);
 check('(k) a flagged look-alike spender is not offered for memory', !kr.counterparties);
+
+// (o) 0.4.2 · Uniswap Universal Router on Base: a drainer bundle (a Permit2 permit to the router, a PERMIT2_TRANSFER_FROM
+// of USDC to a plain wallet, a SWEEP to a look-alike of the address continued in (b)) → DO_NOT_SIGN → Reject (primary)
+const UR_BASE = '0x6fF5693b99212Da76ad316178A184AB56D299b43'; // UniversalRouterV2 (deploy-addresses/base.json)
+const WETH_BASE = '0x4200000000000000000000000000000000000006';
+const w32 = (n) => BigInt(n).toString(16).padStart(64, '0');
+const a32 = (a) => a.slice(2).toLowerCase().padStart(64, '0');
+const abiBytes = (h) => { const x = h.replace(/^0x/, ''); return w32(x.length / 2) + x.padEnd(Math.ceil(x.length / 64) * 64, '0'); };
+const urExecute = (steps) => {
+  const cmds = abiBytes('0x' + steps.map(([c]) => c.toString(16).padStart(2, '0')).join(''));
+  const ins = steps.map(([, i]) => abiBytes(i));
+  let off = ins.length * 32;
+  const heads = ins.map((b) => { const o = w32(off); off += b.length / 2; return o; });
+  return '0x3593564c' + w32(0x60) + w32(0x60 + cmds.length / 2) + w32(now + 1800) + cmds + w32(ins.length) + heads.join('') + ins.join('');
+};
+const MSG_SENDER = '0x' + '0'.repeat(39) + '1', ADDRESS_THIS = '0x' + '0'.repeat(39) + '2';
+const urPermit = '0x' + a32(USDC_BASE) + '0'.repeat(24) + 'f'.repeat(40) + w32(now + 30 * 86400) + w32(0) + a32(UR_BASE) + w32(now + 1800) + w32(0xe0) + abiBytes('0x' + 'ab'.repeat(65));
+const URDRAIN = urExecute([[0x0a, urPermit], [0x02, '0x' + a32(USDC_BASE) + a32(EOA) + w32(25_000_000_000n)], [0x04, '0x' + a32(WETH_BASE) + a32(LOOKALIKE) + w32(0)]]);
+const o = await scenario({ method: 'eth_sendTransaction', params: [{ from: VITALIK, to: UR_BASE, data: URDRAIN }] }, 'Enter', 'guard-router-drainer.png');
+check('(o) Universal Router drainer bundle → DO_NOT_SIGN, method "Universal Router execute · 3 steps"', o.verdict === 'DO_NOT_SIGN' && o.method === 'Universal Router execute · 3 steps', `${o.verdict} · ${o.method}`);
+check('(o) Reject returns 4001, wallet never received eth_sendTransaction', o.res?.code === 4001 && !o.calls.includes('eth_sendTransaction'));
+const orr = await analyze({ kind: 'tx', tx: { from: VITALIK, to: UR_BASE, data: URDRAIN } });
+check('(o) steps in words: the pull to a plain wallet and the sweep to a look-alike are Do not sign', orr.calls?.[1]?.label === 'Permit2: move 25000 USDC from your wallet to 0x2222…2222 (not you)' && orr.calls[1].verdict === 'DO_NOT_SIGN' && orr.calls?.[2]?.label === 'Send all WETH to 0x2222…2222 (not you)' && orr.calls[2].note === 'look-alike of an address you used before', JSON.stringify(orr.calls?.map((c) => [c.ref, c.label, c.verdict, c.note])));
+// … and a normal swap on live Base state: wrap the ETH sent along, swap it for USDC to the sender (no Permit2 needed)
+const URSWAP = urExecute([[0x0b, '0x' + a32(ADDRESS_THIS) + '8' + '0'.repeat(63)], [0x00, '0x' + a32(MSG_SENDER) + '8' + '0'.repeat(63) + w32(0) + w32(0xa0) + w32(0) + abiBytes('0x' + WETH_BASE.slice(2) + '0001f4' + USDC_BASE.slice(2))]]);
+const oswap = await analyze({ kind: 'tx', tx: { from: VITALIK, to: UR_BASE, data: URSWAP, value: '0x1c6bf52634000' } });
+check('(o) normal swap: "Wrap all router-held ETH into WETH", "Swap all router-held WETH → USDC via V3, min out 0 USDC", not Do not sign', oswap.calls?.[0]?.label === 'Wrap all router-held ETH into WETH' && oswap.calls?.[1]?.label === 'Swap all router-held WETH → USDC via V3, min out 0 USDC' && oswap.verdict !== 'DO_NOT_SIGN', `${oswap.verdict} · ${JSON.stringify(oswap.calls?.map((c) => c.label))} · ${JSON.stringify(oswap.asset_changes?.map((x) => `${x.direction} ${x.amount} ${x.symbol}`))}`);
+
+// (p) 0.4.2 · Permit2 PermitSingle as the Uniswap app signs it: unlimited USDC to the Base Universal Router for 30 days →
+// SAFE_TO_SIGN with the sentence in plain words; Escape rejects (so the spender is not remembered for (e))
+const permit2Ur = { ...permit2, message: { ...permit2.message, details: { ...permit2.message.details, expiration: String(now + 30 * 86400) }, spender: UR_BASE, sigDeadline: String(now + 1800) } };
+const pp = await scenario({ method: 'eth_signTypedData_v4', params: [VITALIK, JSON.stringify(permit2Ur)] }, 'Escape', 'guard-permit2-router.png');
+check('(p) Permit2 unlimited to the canonical Universal Router for 30 days → SAFE_TO_SIGN', pp.verdict === 'SAFE_TO_SIGN', `${pp.verdict} · ${pp.method}`);
+check('(p) Escape rejects, wallet never asked to sign', pp.res?.code === 4001 && !pp.calls.some((m) => m.startsWith('eth_signTypedData')));
+const ppr = await analyze({ kind: 'typed', typed: JSON.stringify(permit2Ur) });
+check('(p) the grant reads "Permit2: allow the Universal Router (0x6fF5…9b43) to spend unlimited USDC until …"', /^Permit2: allow the Universal Router \(0x6fF5…9b43\) to spend unlimited USDC until \d{4}-\d{2}-\d{2}; the signature can be used until /.test(ppr.grants?.[0]?.text || ''), ppr.grants?.[0]?.text);
+const fake2 = await analyze({ kind: 'typed', typed: JSON.stringify({ ...permit2Ur, domain: { ...permit2Ur.domain, verifyingContract: KYBER_ROUTER } }) });
+// not a Permit2 allowance, so the router gets no relief: GoPlus's live flag on it stands (Do not sign), never Looks safe
+check('(p) a "Permit2" domain on another contract → at least REVIEW, "Permit2-shaped", the claim named', ['REVIEW', 'DO_NOT_SIGN'].includes(fake2.verdict) && fake2.method === 'Permit2-shaped signature' && fake2.warnings?.some((w) => /^This signature claims to be for Permit2/.test(w.message)), `${fake2.verdict} · ${fake2.method}`);
 
 // (l) EIP-5792 batch: a small approve to a router, an unlimited approve to a plain wallet, a transfer → DO_NOT_SIGN
 const APPROVE_1 = '0x095ea7b3' + KYBER_ROUTER.slice(2).padStart(64, '0') + (1_000_000).toString(16).padStart(64, '0');
