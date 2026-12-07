@@ -11,6 +11,7 @@
 //     sized bytes, no missing or extra fields), checked and hashed with viem, rebuilt as canonical JSON.
 import { isAddress, validateTypedData, hashTypedData } from 'viem';
 import { isHexBytes, MAX_HEX_DATA } from './hex.js';
+import { delegationFacts, isSetCodeType } from './eip7702-core.js';
 
 /** Thrown for a request the firewall refuses; `kind` is 'invalid' (malformed) or 'refused' (never forwarded). */
 export class CanonError extends Error { constructor(message, kind = 'invalid') { super(message); this.kind = kind; } }
@@ -155,7 +156,9 @@ function accessList(v, what) {
  */
 export function txObject(raw, what = 'transaction', { allowed = TX_KEYS } = {}) {
   if (!isPlainObject(raw)) throw invalid(`the ${what} must be an object`);
-  if (Object.hasOwn(raw, 'authorizationList')) throw refused('EIP-7702 authorizations (delegating the account\'s code) hand the account to the delegate: never forwarded');
+  // EIP-7702: an authorization list (or type 0x4) hands the account to the delegate. Refused outright, with the delegate
+  // named, before any other field is read; a delegation is made or removed in the wallet itself, never through the firewall
+  if (Object.hasOwn(raw, 'authorizationList') || isSetCodeType(raw.type)) throw refused(delegationRefusal(raw.authorizationList, { chainId: raw.chainId, account: strictAddress(raw.from) ? raw.from : null }));
   for (const k of Object.keys(raw)) if (!allowed.includes(k)) throw invalid(`the ${what} has an unknown field "${k.slice(0, 64)}" (the firewall forwards only ${allowed.join(', ')})`);
   const tx = {};
   if (raw.from != null) {
@@ -169,7 +172,6 @@ export function txObject(raw, what = 'transaction', { allowed = TX_KEYS } = {}) 
   for (const k of QTY_KEYS) if (raw[k] != null) tx[k] = qtyOut(quantity(raw[k], k));
   if (raw.type != null) {
     const t = qtyOut(quantity(raw.type, 'type'));
-    if (t === '0x4') throw refused('EIP-7702 transactions (type 0x4) hand the account to the delegate: never forwarded');
     if (!TX_TYPES.has(t)) throw refused(`transaction type ${t} is not supported through the firewall (0x0, 0x1, 0x2)`);
     tx.type = t;
   }
@@ -182,6 +184,9 @@ export function txObject(raw, what = 'transaction', { allowed = TX_KEYS } = {}) 
   if (raw.accessList != null) tx.accessList = accessList(raw.accessList, what);
   return { tx, from: tx.from ?? null, to: tx.to ?? null, data: tx.input ?? tx.data ?? '0x', valueWei: tx.value != null ? BigInt(tx.value) : 0n, chainId: tx.chainId != null ? BigInt(tx.chainId) : null };
 }
+
+/** The refusal text for an EIP-7702 delegation (a transaction's authorizationList or type 0x4, a signed type-4 transaction). */
+export const delegationRefusal = (list, opts) => `${delegationFacts(list, opts).sentence}. The firewall never forwards an EIP-7702 delegation: the owner makes or removes one in the wallet itself`;
 
 /* ---------------- EIP-712 typed data ---------------- */
 const IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/;

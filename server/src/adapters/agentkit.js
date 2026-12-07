@@ -12,23 +12,26 @@
 //   parked for the owner or refused, recorded in Leeway's ledger (firewallTransport keeps parked bytes so the
 //   approved retry sends exactly what the owner approved);
 // - guardWalletProvider refuses the signatures a viem local account makes WITHOUT any RPC call (signMessage,
-//   signTypedData, sign of a raw hash): the firewall never sees them, and an x402 or permit signature is a spend;
+//   signTypedData, sign of a raw hash, signAuthorization): the firewall never sees them, and an x402 or permit
+//   signature is a spend, an EIP-7702 authorization hands over the account;
 // - leewayAgentKitActions turns a firewall answer inside an action's result or error into the same short outcome the
 //   other adapters give the model (parked with approval id, or refused).
 import { firewallOutcome } from './firewall.js';
 import { outcomeForModel } from './index.js';
 
-// signing the wallet's local account does without any RPC call: the firewall would never see these
-const OFF_RPC = ['signMessage', 'signTypedData', 'sign', 'signTransaction'];
+// signing the wallet's local account does without any RPC call: the firewall would never see these. signAuthorization
+// signs an EIP-7702 delegation, which any sponsor can submit in its own transaction: the account would be handed over
+// without the agent's transaction ever reaching the firewall
+const OFF_RPC = ['signMessage', 'signTypedData', 'sign', 'signTransaction', 'signAuthorization'];
 // public-client calls that would send or sign around the firewall (AgentKit's public client talks to RPC_URL or the
 // chain's public RPC directly)
-const PUBLIC_SENDS = ['sendRawTransaction', 'sendRawTransactionSync', 'sendTransaction', 'writeContract', 'deployContract', 'signMessage', 'signTypedData', 'signTransaction'];
+const PUBLIC_SENDS = ['sendRawTransaction', 'sendRawTransactionSync', 'sendTransaction', 'writeContract', 'deployContract', 'signMessage', 'signTypedData', 'signTransaction', 'signAuthorization'];
 const sendingMethod = (m) => /^(eth_send|eth_sign|wallet_|personal_sign$|eth_signTypedData)/.test(String(m ?? ''));
 const refuse = (what) => new Error(`Leeway Firewall: refused (${what} would bypass the Leeway Firewall: this wallet only sends transactions through the firewall)`);
 
 /**
  * Wrap an AgentKit wallet provider so that nothing can sign or send around the firewall:
- * - signatures made without an RPC call (signMessage, signTypedData, sign, signTransaction) are refused;
+ * - signatures made without an RPC call (signMessage, signTypedData, sign, signTransaction, signAuthorization) are refused;
  * - getPublicClient() returns a client whose send and sign methods (sendRawTransaction, request('eth_send…'),
  *   wallet_*, …) are refused; its reads still go to RPC_URL or the chain's public RPC.
  * Transactions go through the provider's wallet client, i.e. through the firewall when its transport is
