@@ -13,8 +13,8 @@
 // (bound to the exact parameters, single use). The adapter never approves anything and no framework decision can:
 // a framework's "approve" only lets the adapter look again.
 //
-// No framework is imported here. The framework bindings (./vercel-ai.js, ./openai-agents.js, ./langchain.js,
-// ./agentkit.js) turn a guard into that framework's tools.
+// No framework is imported here. The framework bindings (./vercel-ai.js, ./openai-agents.js, ./langchain.js, ./mastra.js,
+// ./adk.js, ./agentkit.js) turn a guard into that framework's tools.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -464,6 +464,21 @@ export async function frameworkModule(given, specifier, what) {
   try { return await import(specifier); } catch (e) {
     throw new Error(`${what} needs ${specifier}: install it in your app (npm i ${specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/')}) or pass the module in (${e?.code ?? e?.message})`);
   }
+}
+
+/**
+ * The guard key of a framework tool call id inside a namespace (a conversation, a thread, a tenant): the same tool
+ * call id in another namespace is another call. Without a namespace, the id itself. No newline in a key (the guard's
+ * store reserves UNKNOWN_PREFIX).
+ */
+export function namespacedKey(namespace, id) {
+  if (id === undefined || id === null || id === '') return null;
+  return namespace === undefined || namespace === null || namespace === '' ? String(id) : `ns:${JSON.stringify([String(namespace), String(id)])}`;
+}
+
+/** Whether a remembered call (guard.recall) is this call: the same tool and the same arguments. */
+export function isSameCall(rec, name, args) {
+  return Boolean(rec) && rec.name === name && rec.canon === canonicalJson(modelArgs(args));
 }
 
 /**

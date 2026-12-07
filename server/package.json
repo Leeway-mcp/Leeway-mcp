@@ -16,6 +16,8 @@
     "./adapters/openai-agents": "./src/adapters/openai-agents.js",
     "./adapters/langchain": "./src/adapters/langchain.js",
     "./adapters/agentkit": "./src/adapters/agentkit.js",
+    "./adapters/mastra": "./src/adapters/mastra.js",
+    "./adapters/adk": "./src/adapters/adk.js",
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
@@ -98,7 +100,7 @@
     "test:screening": "node test/screening.js",
     "test:claude-plugin": "node test/claude-plugin.js",
     "test:idempotency": "node test/idempotency.js",
-    "test:adapters": "node test/adapters.js",
+    "test:adapters": "node test/adapters.js && node test/adapters-mastra-adk.js",
     "test:python-examples": "node test/python-examples.js",
     "test:adapters-frameworks": "node test/adapters-frameworks.js",
     "test:mpp": "node test/mpp.js",

@@ -92,6 +92,7 @@ export const STEPS = [
   "node test/claude-plugin.js",
   "node test/idempotency.js",
   "node test/adapters.js",
+  "node test/adapters-mastra-adk.js",
   "node test/python-examples.js",
   "node test/tutorials.js",
   "node test/team-1.0.js",

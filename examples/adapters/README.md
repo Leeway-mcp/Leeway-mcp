@@ -1,9 +1,9 @@
 # Leeway adapter examples
 
-One folder per framework. Each runs with **no keys and nothing that can sign**: a scripted model (or your model, with `OPENAI_API_KEY`) asks for two spends from a demo wallet on Base Sepolia, and Leeway decides:
+One folder per framework. Each runs with **no keys and nothing that can sign**: a scripted model (or your model, with `OPENAI_API_KEY`; ADK: `GEMINI_API_KEY`) asks for two spends from a demo wallet on Base Sepolia, and Leeway decides:
 
 1. **1 test ETH**: above the demo's $50 hard cap, so the Leeway Firewall **refuses** it.
-2. **0.002 test ETH**: above the demo's $0.50 per-transaction limit, so Leeway **parks** it for the owner, and the framework's own approval flow shows it (AI SDK tool approval, Agents SDK interruption, LangChain interrupt). The app approves, and the spend is still held, because only the owner's approval in Leeway lets it out.
+2. **0.002 test ETH**: above the demo's $0.50 per-transaction limit, so Leeway **parks** it for the owner, and the framework's own approval flow shows it (AI SDK tool approval, Agents SDK interruption, LangChain interrupt, Mastra tool suspension, ADK tool confirmation). The app approves, and the spend is still held, because only the owner's approval in Leeway lets it out.
 3. With `--wait`, the example waits while you approve it as the owner from another terminal (it prints the command), then resumes. Leeway lets it through; the public RPC holds no key for the demo wallet, so the node refuses it: nothing can move.
 
 | Folder | Framework | Mapping |
@@ -11,6 +11,8 @@ One folder per framework. Each runs with **no keys and nothing that can sign**: 
 | [`vercel-ai/`](vercel-ai/) | Vercel AI SDK 7 | `toolApproval` → `tool-approval-request` |
 | [`openai-agents/`](openai-agents/) | OpenAI Agents SDK (JS) 0.23 | `needsApproval` → `result.interruptions` |
 | [`langchain/`](langchain/) | LangChain.js 1.6 | `humanInTheLoopMiddleware` → `__interrupt__` |
+| [`mastra/`](mastra/) | Mastra 1.87 | `suspend()` in the tool → `finishReason: 'suspended'` → `resumeGenerate` |
+| [`adk/`](adk/) | Google ADK (TypeScript) 2.5 | `requestConfirmation()` in the tool → `adk_request_confirmation` → FunctionResponse |
 | [`agentkit/`](agentkit/) | Coinbase AgentKit 0.10 | the AgentKit wallet sends through the firewall |
 | [`python/openai-agents/`](python/openai-agents/) | OpenAI Agents SDK (Python) 0.26 | MCP only, no package: `needs_approval` → `result.interruptions` |
 | [`python/langchain/`](python/langchain/) | LangChain (Python) 1.5 | MCP only, no package: `interrupt()` in the tool → `__interrupt__` |
