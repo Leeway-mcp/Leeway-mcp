@@ -174,11 +174,12 @@ const doneLine = (p) => `${p.id} ${p.status}: ${teamGrantLine(p.subject, p.recor
 const voteHint = (id) => `Other approvers vote with \`leeway-mcp grant approve ${id} --as <approver>\` (add --server <url> from their own machines)`;
 export const TEAM_GRANT_SUBS = ['propose', 'approve', 'deny', 'withdraw', 'revoke', 'proposals'];
 const TEAM_GRANTS_OFF = 'distributed-team grants are off on this machine (LEEWAY_TEAM_GRANTS=preview); to use a team server, add --server <url>';
-// --server answers: printed as done only when every receipt verifies; otherwise the warnings, the unverified answer, exit 2
+// --server answers: printed as done only when every receipt verifies (the id, terms and status bound to it: teamhttp.js
+// bindAnswer); otherwise only the warnings, exit 2
 function reportRecorded(line, reports, hint = null) {
   if (reports.every((r) => r.ok)) { console.log([line, ...reports.map((r) => r.text), hint].filter(Boolean).join('\n')); return; }
   for (const r of reports) (r.ok ? console.log : console.error)(r.text);
-  console.error(`The server's unverified answer: ${line}`);
+  // the unverified answer's id, terms and status are not printed (Z-N1): only the warnings above
   process.exitCode = UNCONFIRMED_EXIT;
 }
 // `grant|session propose|approve|deny|withdraw|revoke|proposals`. On a team server (--server, LEEWAY_TEAM_SERVER or the
@@ -213,7 +214,7 @@ async function teamGrantCli(subject, sub, server) {
     if (server) {
       // two receipts: the proposal (team_grant_proposed) and the proposer's own vote (approval_vote)
       const p = await remoteGrantPropose(server, me, subject, terms, { ttlMin: opt('ttl'), serverKey: opt('server-key') ?? null });
-      reportRecorded(doneLine(p), [recordedReport('proposal', p.proposal, p.id, server), recordedReport('vote', p, p.id, server)], voteHint(p.id));
+      reportRecorded(doneLine(p), [recordedReport('proposal', p.proposal, p.id, server), recordedReport('vote', p, p.id, server)], voteHint(p.proposal.receiptId ?? p.id)); // p.id: the id the proposal receipt signs (teamhttp.js bindAnswer); the hint is printed only when both verify
       return;
     }
     // the same check as on an approver's machine: normalised terms, checked against the stored record before voting

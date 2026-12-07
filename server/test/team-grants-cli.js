@@ -159,7 +159,7 @@ try {
     check('receipt: a withdrawal: confirmed (the signed deny in the ledger, status denied)', wd.status === 'denied' && wd.confirmed === true && wd.entry.decision === 'deny' && wd.entry.approver === 'alice' && inLedger(wd.entry) && /withdrawal recorded \(receipt verified: ledger entry #\d+\)/.test(H.recordedReport('withdrawal', wd, pw.id, SRV).text));
     // a relay between the CLI and the server (forwarding the Host header it was called with, so the server accepts the
     // signed requests) that changes the answers
-    let mode = 'strip', lastReceipt = null;
+    let mode = 'strip', lastReceipt = null, fakeId = null;
     const relay = http.createServer((req, res) => {
       const chunks = [];
       req.on('data', (d) => chunks.push(d));
@@ -176,6 +176,10 @@ try {
               if (mode === 'status') j.status = 'approved';
               if (mode === 'tamper') j.receipt.payload.vote.seq += 1;
               if (mode === 'old' && lastReceipt) j.receipt = lastReceipt;
+              // Z-N1: the unsigned parts of a genuine answer rewritten (the receipt itself untouched)
+              if (mode === 'id' && /\/vote$/.test(req.url)) j.id = fakeId;
+              if (mode === 'record') j.record = { ...j.record, maxUsdTotal: 90 };
+              if (mode === 'nostatus') delete j.status;
               lastReceipt = mine;
             }
             res.writeHead(r.statusCode, { 'Content-Type': 'application/json' });
@@ -210,6 +214,18 @@ try {
       const s6 = await H.remoteGrantPropose(RELAY, signed('bob'), 'grant', terms('8'), { serverKey: PIN });
       check('receipt: an earlier genuine receipt replayed for another request: UNCONFIRMED (another kind of request, another nonce)', s6.proposal.confirmed === false && s6.confirmed === false && /another (kind of )?request/.test(s6.proposal.why) && /another request|another kind/.test(s6.why), `${s6.proposal.why} · ${s6.why}`);
       G.voteTeamGrant(s6.id, 'deny', { ...local('alice'), withdraw: true });
+      // Z-N1: every id, record and status the CLI prints comes from what the receipt verifies
+      mode = 'id'; fakeId = pr.id;
+      const s7 = await H.remoteGrantPropose(RELAY, signed('bob'), 'grant', terms('7'), { serverKey: PIN });
+      const r7 = [H.recordedReport('proposal', s7.proposal, s7.id, RELAY), H.recordedReport('vote', s7, s7.id, RELAY)];
+      check('Z-N1: a relay that rewrites the id of a genuine vote answer: the vote is UNCONFIRMED and nothing printed names the other proposal', s7.proposal.confirmed === true && s7.confirmed === false && /another proposal|names/.test(s7.why) && s7.id === s7.proposal.receiptId && s7.id !== pr.id && !r7[1].ok && r7.every((r) => !r.text.includes(pr.id)), `${s7.why} · ${r7.map((r) => r.text).join(' | ')}`);
+      mode = 'record';
+      const qx = mk('6', 'alice');
+      const s8 = await H.remoteGrantVote(RELAY, signed('bob'), qx.id, 'approve', { serverKey: PIN });
+      check('Z-N1: a genuine receipt with the terms in the answer rewritten (a wider amount): UNCONFIRMED', s8.confirmed === false && /terms/.test(s8.why), s8.why);
+      mode = 'nostatus';
+      const s9 = await H.remoteGrantWithdraw(RELAY, signed('carol'), qx.id, { serverKey: PIN });
+      check('Z-N1: a genuine receipt with the status in the answer removed: UNCONFIRMED (the status is required)', s9.confirmed === false && /status/.test(s9.why), s9.why);
       // the same genuine receipt checked as another action, or for another approver, does not confirm either
       const good = await (async () => { mode = 'none'; const q = mk('9'); const nonce = 'f'.repeat(32); const sig = G.signTeamGrantVote(K.bob.privateKey, 'bob', 'grant', q.id, q.record, q.ref, 'deny').sig; const r = await fetch(`${SRV}/team/grants/${q.id}/vote`, { method: 'POST', headers: { Authorization: H.signAuthV2(signed('bob'), { method: 'POST', path: `/team/grants/${q.id}/vote`, host: HOST, body: JSON.stringify({ approver: 'bob', decision: 'deny', sig }), nonce }), 'Content-Type': 'application/json' }, body: JSON.stringify({ approver: 'bob', decision: 'deny', sig }) }).then((x) => x.json()); return { q, r, sig, nonce }; })();
       const base = { pin: PIN, host: HOST, subject: 'grant', id: good.q.id, approver: 'bob', sig: good.sig, nonce: good.nonce, decision: 'deny', hash: good.q.ref.hash, status: good.r.status };
