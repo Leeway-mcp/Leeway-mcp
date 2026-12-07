@@ -638,8 +638,30 @@ const UPTO_TYPES = {
 };
 const PERMIT_TYPES = { Permit: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] };
 const EIP2612_EXT = 'eip2612GasSponsoring';
-// batch-settlement is refused, not merely unsupported (THREAT_MODEL.md, x402 section)
-export const BATCH_REFUSAL = 'scheme "batch-settlement" is refused: it starts with an escrow deposit into a payment channel sized by the merchant (minDeposit), which leaves the wallet before any service and is drawn down later by cumulative vouchers, while the unspent part comes back only through a merchant refund or a timed withdrawal. Per-payment limits, budget sessions and grants could not bound what leaves the wallet per request, so Leeway pays only "exact" and "upto" (one bounded authorization per request)';
+// x402 schemes (specs/schemes/ of the x402 spec repo, read 2026-12-07): Leeway signs "exact" and "upto" only. Every other
+// scheme is refused by name before anything is read from chain or signed: batch-settlement and auth-capture with their
+// reasons (THREAT_MODEL.md S6a, S6b), any other or future scheme, and a scheme that is missing, not a string, differs from
+// a paid one only in case, or carries hidden characters (scheme ids are matched exactly, never normalised into a paid one).
+export const PAID_SCHEMES = Object.freeze(['exact', 'upto']);
+const PAYS_ONLY = 'Leeway pays exact and upto only; nothing was signed';
+export const BATCH_REFUSAL = `x402 scheme "batch-settlement" is refused: it starts with an escrow deposit into a payment channel sized by the merchant (minDeposit), which leaves the wallet before any service and is drawn down later by cumulative vouchers, while the unspent part comes back only through a merchant refund or a timed withdrawal. Per-payment limits, budget sessions and grants could not bound what leaves the wallet per request, so ${PAYS_ONLY} (one bounded authorization per request)`;
+export const AUTH_CAPTURE_REFUSAL = `x402 scheme "auth-capture" is not supported: its one authorization moves the full maximum into an escrow contract through a token collector (not to pay_to), where an operator the merchant names captures, voids or refunds it until deadlines the merchant sets (captureDeadline, refundDeadline), with a merchant-set fee taken at capture. Per-payment limits, budget sessions and grants could not bound when, and to whom, the held funds go, so ${PAYS_ONLY}`;
+/**
+ * Why an x402 option's scheme is not paid, or null for exact and upto. `short`: one line for the ledger (the
+ * policy_denied event keeps 160 characters of a reason). Merchant text is cleaned (cleanText) and cut to 32 characters.
+ */
+export function schemeRefusal(scheme, { short = false } = {}) {
+  if (PAID_SCHEMES.includes(scheme)) return null;
+  if (scheme === 'batch-settlement') return short ? `x402 scheme "batch-settlement" is refused (escrow deposit sized by the merchant): ${PAYS_ONLY}` : BATCH_REFUSAL;
+  if (scheme === 'auth-capture') return short ? `x402 scheme "auth-capture" is not supported (escrow hold captured later by the merchant's operator): ${PAYS_ONLY}` : AUTH_CAPTURE_REFUSAL;
+  if (scheme == null) return `x402 option names no scheme: refused. ${PAYS_ONLY}`;
+  if (typeof scheme !== 'string') return `x402 option's scheme is not a string (${merchantText(scheme, 32)}): refused. ${PAYS_ONLY}`;
+  const t = cleanText(scheme, 32);
+  if (!t) return `x402 option's scheme is empty or only invisible characters: refused. ${PAYS_ONLY}`;
+  if (t !== scheme) return `x402 scheme "${t}" (as sent, with hidden or control characters, surrounding spaces or excess length removed for display) is not supported: scheme names are matched exactly. ${PAYS_ONLY}`;
+  if (PAID_SCHEMES.includes(t.toLowerCase())) return `x402 scheme "${t}" is not supported: scheme names are case-sensitive. ${PAYS_ONLY}`;
+  return `x402 scheme "${t}" is not supported: ${PAYS_ONLY}`;
+}
 
 /**
  * Payment requirements of a 402 response, shared by x402_quote and x402_pay. x402 v2 sends them
@@ -678,7 +700,7 @@ const atomicOf = (o) => (/^\d+$/.test(String(atomicAmount(o) ?? '')) ? BigInt(at
 const pinOf = (o) => X402_USDC[x402Chain(o?.network)] ?? null;
 const usdOf = (o) => Number(atomicOf(o)) / 10 ** pinOf(o).decimals;
 // pinned USDC on a known network, in a scheme Leeway signs
-const settleable = (o) => Boolean(o && typeof o === 'object' && (o.scheme === 'exact' || o.scheme === 'upto') && pinOf(o) && lc(o.asset) === pinOf(o).address);
+const settleable = (o) => Boolean(o && typeof o === 'object' && PAID_SCHEMES.includes(o.scheme) && pinOf(o) && lc(o.asset) === pinOf(o).address);
 /**
  * Why a settleable option still cannot be paid, or null. Shared by x402_quote and x402_pay, so the option quote
  * prices is the option pay settles. upto: the amount is the authorised MAXIMUM, and the maximum is what is charged.
@@ -686,31 +708,46 @@ const settleable = (o) => Boolean(o && typeof o === 'object' && (o.scheme === 'e
 function optionProblem(o, version) {
   const pin = pinOf(o);
   // a pay_to that is not a valid address (wrong length, bad EIP-55 checksum) can never be paid
-  if (!isAddress(String(o.payTo ?? ''))) return `the merchant's pay_to address is not a valid address (wrong length or bad checksum): ${String(o.payTo)}`;
+  if (!isAddress(String(o.payTo ?? ''))) return `the merchant's pay_to address is not a valid address (wrong length or bad checksum): ${merchantText(String(o.payTo), 64)}`;
   const atomic = atomicOf(o);
+  const atm = o.extra?.assetTransferMethod;
+  // x402 v2 §6.1: extra.paymentFlow is a protocol-reserved key, and a client must not pay a flow it does not implement.
+  // Leeway signs exact and upto in the "authorization" flow (verified before the resource runs, settled after it) only.
+  const flow = o.extra?.paymentFlow;
+  if (flow != null && flow !== 'authorization') return `extra.paymentFlow "${merchantText(flow, 32)}" is not supported: Leeway pays "${o.scheme}" in the "authorization" flow only (checked before the resource runs, settled after it); nothing was signed`;
   if (o.scheme === 'upto') {
     if (version !== 2) return 'scheme "upto" is defined for x402 v2 only (PAYMENT-REQUIRED header); this 402 is x402 v1';
+    // upto EVM: omitted means permit2; "eip3009" (x402UptoERC3009Proxy, receiveWithAuthorization) is not implemented here
+    if (atm != null && atm !== 'permit2') return `"upto" with assetTransferMethod "${merchantText(atm, 32)}" is not supported: Leeway signs "upto" through Permit2 only (the pinned x402UptoPermit2Proxy); nothing was signed`;
     if (atomic == null || atomic === 0n) return 'the "upto" option names no maximum amount (amount must be a positive whole number of atomic units): an unbounded authorization is never signed';
     if (usdOf(o) > limits.hardCapUsd) return `the "upto" maximum $${usdOf(o)} is above the hard cap of $${limits.hardCapUsd}: refused`;
     if (!isAddress(String(o.extra?.facilitatorAddress ?? ''))) return 'the "upto" option has no valid extra.facilitatorAddress (the facilitator the Permit2 witness binds)';
   } else {
     if (atomic == null) return 'the option names no amount';
-    if (o.extra?.assetTransferMethod != null && o.extra.assetTransferMethod !== 'eip3009') return `"exact" with assetTransferMethod "${o.extra.assetTransferMethod}" is not supported: USDC is paid with EIP-3009 only`;
+    if (atm != null && atm !== 'eip3009') return `"exact" with assetTransferMethod "${merchantText(atm, 32)}" is not supported: USDC is paid with EIP-3009 only`;
+    // exact: a network that does not implement extra.splits must refuse it rather than pay pay_to the whole amount
+    const splits = o.extra?.splits;
+    if (splits != null && !(Array.isArray(splits) && splits.length === 0)) return '"exact" with extra.splits (several payees in one payment) is not supported: Leeway pays one pay_to per payment; nothing was signed';
   }
   // the merchant's view of the EIP-712 domain, when it states one, must be the pinned domain
-  if (o.extra?.name != null && String(o.extra.name) !== pin.name) return `EIP-712 domain name "${o.extra.name}" does not match the pinned USDC domain name "${pin.name}" on ${x402Chain(o.network)}: refused`;
-  if (o.extra?.version != null && String(o.extra.version) !== pin.version) return `EIP-712 domain version "${o.extra.version}" does not match the pinned USDC domain version "${pin.version}" on ${x402Chain(o.network)}: refused`;
+  if (o.extra?.name != null && String(o.extra.name) !== pin.name) return `EIP-712 domain name "${merchantText(String(o.extra.name), 64)}" does not match the pinned USDC domain name "${pin.name}" on ${x402Chain(o.network)}: refused`;
+  if (o.extra?.version != null && String(o.extra.version) !== pin.version) return `EIP-712 domain version "${merchantText(String(o.extra.version), 32)}" does not match the pinned USDC domain version "${pin.version}" on ${x402Chain(o.network)}: refused`;
   return null;
 }
 const supportedOption = (version) => (o) => settleable(o) && !optionProblem(o, version);
-// why no option of a 402 can be paid: the problems of the settleable ones, else what Leeway pays
+// why no option of a 402 can be paid: the problems of the settleable ones and every scheme refusal (each once), plus
+// what Leeway pays when an exact or upto option names an unpinned network or asset (or nothing else explains it)
 function noOptionReason(req, version) {
   const accepts = req.accepts.filter((o) => o && typeof o === 'object');
   const problems = accepts.filter(settleable).map((o) => `${schemeNet(o)}: ${optionProblem(o, version)}`);
-  if (problems.length) return problems.join('; ');
-  if (accepts.some((o) => o.scheme === 'batch-settlement')) return BATCH_REFUSAL;
-  return `no supported payment option (need scheme "exact" or "upto", Circle USDC at its pinned address on ${Object.keys(X402_USDC).join(', ')}; network as eip155:<chainId> or a legacy name); offered: ${accepts.map(schemeNet).join(', ')}`;
+  const refused = [...new Set(accepts.map((o) => schemeRefusal(o.scheme)).filter(Boolean))];
+  const unplaced = accepts.some((o) => !schemeRefusal(o.scheme) && !settleable(o));
+  const generic = `no supported payment option (need scheme "exact" or "upto", Circle USDC at its pinned address on ${Object.keys(X402_USDC).join(', ')}; network as eip155:<chainId> or a legacy name); offered: ${accepts.map(schemeNet).join(', ')}`;
+  if (problems.length) return [...problems, ...refused].join('; ');
+  return [...refused, ...(unplaced || !refused.length ? [generic] : [])].join('; ');
 }
+// the ledger line of an x402_pay refusal caused by schemes Leeway does not pay (null when no option was refused for its scheme)
+const schemeRefusalReasons = (req) => [...new Set((req?.accepts ?? []).filter((o) => o && typeof o === 'object').map((o) => schemeRefusal(o.scheme, { short: true })).filter(Boolean))];
 // merchant-supplied option fields as display text (cut, control/bidi/zero-width/tag characters removed); null and undefined stay as they are
 const merchantText = (v, n) => (v == null ? v : cleanText(typeof v === 'string' ? v : JSON.stringify(v), n));
 const schemeNet = (o) => `${merchantText(o.scheme, 32)}/${merchantText(o.network, 64)}`;
@@ -779,7 +816,8 @@ export async function quoteX402(ctx, { url, fetchImpl = fetch }) {
     const raw = atomicAmount(a);
     const atomic = /^\d+$/.test(String(raw ?? '')) ? String(raw) : null;
     // only an option x402_pay can settle (pinned USDC on a supported network, no problem) is priced; others are listed unpriced
-    const problem = settleable(a) ? optionProblem(a, version) : a.scheme === 'batch-settlement' ? BATCH_REFUSAL : null;
+    // a scheme Leeway does not pay is named as such on its row (never priced); an exact/upto option shows its own problem
+    const problem = schemeRefusal(a.scheme) ?? (settleable(a) ? optionProblem(a, version) : null);
     const priced = settleable(a) && !problem;
     return {
       protocol: 'x402', scheme: merchantText(a.scheme, 32), network: merchantText(a.network, 64), chain: x402Chain(a.network), asset: merchantText(a.asset, 100), pay_to: merchantText(a.payTo, 100), amount_atomic: atomic, amount_usd: priced ? usdOf(a) : null,
@@ -831,6 +869,10 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     const m = mpp.find(mppPayable);
     if (m) return payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challenge: m.c, f: m.f });
     const reasons = [...new Set([...(req?.accepts?.length && protocol !== 'mpp' ? [noOptionReason(req, version)] : []), ...mpp.map((o) => `mpp ${o.c.params.method ?? '?'}/${o.c.params.intent ?? '?'}: ${mppProblem(o)}`)])];
+    // a refusal for a scheme Leeway does not pay is a deny like a policy deny: recorded as policy_denied (spend radar,
+    // ledger export), at $0 because the option was never priced; nothing was reserved or signed
+    const schemeReasons = protocol !== 'mpp' ? schemeRefusalReasons(req) : [];
+    if (schemeReasons.length) denied({ reasons: schemeReasons, counterparty: normCounterparty(new URL(url).host) }, { tool: 'x402', urlKey: urlKeyOf(url), ...(ctx.agent?.id && { agentId: ctx.agent.id }) }, 0);
     return { status: 'blocked', reason: reasons.join('; ') || (protocol === 'mpp' ? `the 402 offers no MPP challenge (${NO_MPP_HEADER})` : '402 response had no payment requirements') };
   }
   const upto = option.scheme === 'upto';
