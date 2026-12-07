@@ -74,14 +74,17 @@ compares the result with the running digest. It skips a file whose inode changed
 mismatch marks the cache invalid and calls `sync()`, which starts over: the chain check and the `mark` check then decide
 what the owner is told, exactly as for an edit seen on the hot path. A read that fails for another reason than a missing or
 replaced file (another process's byte-range lock, an I/O error) is a failed check (red team AB-5): the radar alerts
-(`ledger_unverified`), every spend that moves value needs a human, and the re-hash is retried every 5 s until one
+(`ledger_unverified`), every spend that moves value is blocked, and the re-hash is retried every 5 s until one
 completes. A full read (`verify_ledger`, the snapshot) of an unreadable ledger fails; it never reports an empty one.
 Its timers are `unref()`ed, so a CLI process never waits for one.
 
 **A ledger that cannot be trusted stops spending (red team AB-2).** While the chain fails, this process saw the ledger
-go backwards, the head marker says it did, or the re-hash cannot read the file, every spend that moves value needs a
-human (no micro-allowance, grant, session or mandate covers it), and the process never counts less for a UTC day than
-the highest ledger total it saw. A negative or non-finite amount fails the chain and is never counted (red team AB-3).
+go backwards, the head marker says it did, or the re-hash cannot read the file, every spend that moves value is
+blocked with the reason and the way to recover (no approval is requested: none could be used until the owner checks the
+ledger; recovery in LEDGER_EXPORT.md), and the process never counts less for a UTC day than the highest ledger total it
+saw, its own writes included. The head marker is read before the ledger and replaced in one step (temp file and
+rename), and a rewind seen outside the ledger lock is confirmed under it, so another process appending at the same
+moment is never taken for a rewind (1.0.3 re-review). A negative or non-finite amount fails the chain and is never counted (red team AB-3).
 
 **Concurrent writers.** Unchanged: every writer appends under `ledger.jsonl.lock` after a `sync()`; another process's
 append is a grown file with an intact tail, and its lines are chain-checked as they are ingested.
@@ -144,9 +147,9 @@ line: the tail compare sees it on the next call, and the `mark` check turns it i
 | Same, with every time put back (Windows: any time; elsewhere: within one clock tick of the last write) | within 2 s of a write: next call (full re-hash); after that never (until verify_ledger) | next call if it changes the last 4 KiB (a rebuilt chain always does: a rewind); otherwise not seen | the next `verify_ledger` / snapshot / export (digest check), a burst re-hash, or within 10 min |
 | Rewrite with a different length | next call (last line usually moved) | next call (tail shifted) | |
 | Rewrite an old entry and append (tail kept) | never (until verify_ledger) | not seen | the next `verify_ledger` / snapshot / export, a burst re-hash, or within 10 min |
-| Append a well-chained line with a negative amount | counted: raised the remaining budget | fails the chain, never counted, spends need a human | |
-| A broken or rewound ledger re-read with lower totals | spends allowed against the lower totals | every spend that moves value needs a human; day totals never drop | |
-| Hold a byte-range lock on the ledger (Windows) | full reads failed silently; verify reported an empty ledger | verify fails, radar alerts, spends need a human, re-hash retried | |
+| Append a well-chained line with a negative amount | counted: raised the remaining budget | fails the chain, never counted, spends blocked | |
+| A broken or rewound ledger re-read with lower totals | spends allowed against the lower totals | every spend that moves value is blocked with the way to recover; day totals never drop | |
+| Hold a byte-range lock on the ledger (Windows) | full reads failed silently; verify reported an empty ledger | verify fails, radar alerts, spends blocked, re-hash retried | |
 | Swap the file (rename over it) | only if size or last line differ | next call (inode / file id) | |
 | Rewind the head marker | `ledgerRewind` (payment path, doctor, verify) | unchanged | |
 | Append by another process | lines chain-checked | unchanged | |
