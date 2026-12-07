@@ -596,6 +596,6 @@ export const recordFileForTest = (scope, key) => fileOf(scope, key);
 export const maintainForTest = (scope, now = Date.now()) => locked(() => { const meta = readMeta(); const step = meta.lastAt ? Math.min(Math.max(now - meta.lastAt, 0), OP_STEP_MAX_MS) : 0; const op = (meta.op ?? 0) + step; const r = scan({}, now, op, Infinity); writeMeta({ ...meta, lastAt: now, op, counts: r.counts, total: r.total, cursor: null, scanAt: now }); });
 export const metaFileForTest = () => metaFile();
 /** For tests and the bench: one expiry pass with the default budget, under the lock; its time, records examined and cursor. */
-export const scanForTest = (now = Date.now(), budget = SCAN_BUDGET_MS) => locked(() => { const meta = readMeta(); const t0 = Date.now(); const r = scan(meta, now, meta.op ?? 0, budget); writeMeta({ ...meta, counts: r.counts, total: r.total, cursor: r.cursor, scanAt: now }); return { ms: Date.now() - t0, total: r.total, cursor: r.cursor }; });
+export const scanForTest = (now = Date.now(), budget = SCAN_BUDGET_MS) => locked(() => { const meta = readMeta(); const t0 = Date.now(); const r = scan(meta, now, meta.op ?? 0, budget); const ms = Date.now() - t0; writeMeta({ ...meta, counts: r.counts, total: r.total, cursor: r.cursor, scanAt: now }); return { ms, total: r.total, cursor: r.cursor }; });
 /** Strip the key fields a client sends from a tool's arguments: they are never part of the action. */
 export const withoutKeys = (args) => { const { approval_id: _a, idempotency_key: _k, ...rest } = args ?? {}; return rest; };

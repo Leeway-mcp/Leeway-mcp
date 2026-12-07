@@ -362,6 +362,15 @@ function armReverify(due) {
   rv.timer = setTimeout(() => { rv.timer = null; reverifyLedger().catch(() => {}); }, Math.min(Math.max(0, at - Date.now()), REVERIFY_EVERY_MS));
   rv.timer.unref?.();
 }
+/**
+ * Tests only: take the file's current identity as the one last seen, as if an edit made since had kept every file time
+ * (an edit within one clock tick of the last change). `settled`: also as if that change were older than SETTLE_MS.
+ */
+export function _assumeSameTickForTest({ settled = true } = {}) {
+  if (!cache) readLog(); // no sync() otherwise: the edit must not be seen first
+  cache.seen = identityOf(fs.statSync(logFile, { bigint: true }));
+  cache.unsettled = !settled;
+}
 /** Calls `fn()` when the background re-hash found ingested bytes changed (radar.js: alert without waiting a minute). */
 export function onLedgerReverifyFailed(fn) { rv.listeners.add(fn); return () => rv.listeners.delete(fn); }
 /**
@@ -473,8 +482,9 @@ export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[
  * no approval is used and no grant or budget session covers anything.
  * @returns {{rewound: boolean, kind?: string, detail?: string, fix?: string}}
  */
-export function ledgerRewind() {
-  const c = readLog();
+export function ledgerRewind() { return rewindOf(readLog()); }
+// ledgerRewind() for a cache already synced by the caller (one sync() per call path)
+function rewindOf(c) {
   if (rewoundHere) return rewound('process', rewoundHere);
   const m = readMark();
   // the first start of 0.7.5 writes the marker (see initHeadMarker): seq 0 on an empty ledger, the head of an older
@@ -510,7 +520,7 @@ export const ledgerHead = () => readMark();
 // The marker normally names the last entry, so the common case reads nothing beyond the cache.
 function sessionLedgerOk(c) {
   if (!c.chainOk || rewoundHere) return false;
-  return !ledgerRewind().rewound;
+  return !rewindOf(c).rewound;
 }
 
 // First start of 0.7.5 (no marker has ever been written):
@@ -784,7 +794,7 @@ export function ledgerLive() {
   const c = readLog();
   if (!c.chainOk) return { ok: false, gen: c.gen, entries: [], count: c.lines, firstBadSeq: c.bad?.seq ?? c.lines, error: c.bad?.error ?? 'line is not valid JSON', head: c.prevHash, file: logFile, rewind: { rewound: false } };
   let rewind = { rewound: false };
-  try { rewind = ledgerRewind(); } catch { /* best effort */ }
+  try { rewind = rewindOf(c); } catch { /* best effort */ }
   const live = c.entries, n = live.length;
   let copy = null;
   return { ok: true, gen: c.gen, live, n, count: n, head: c.prevHash, file: logFile, rewind, get entries() { return (copy ??= live.slice(0, n)); } };
