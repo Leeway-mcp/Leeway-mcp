@@ -123,7 +123,7 @@ function decodeCommand(name, input) {
     }
     case 'PERMIT2_PERMIT': // PermitSingle inline (token, amount, expiration, nonce, spender, sigDeadline), then the signature
       r.bytes(0, 192);
-      return { kind: 'permit', spender: r.addr(128), sigDeadline: r.uint(160), details: [{ token: r.addr(0), amount: r.uint(32), expiration: r.uint(64) }] };
+      return { kind: 'permit', raw: true, spender: r.addr(128), sigDeadline: r.uint(160), details: [{ token: r.addr(0), amount: r.uint(32), expiration: r.uint(64) }] };
     case 'PERMIT2_PERMIT_BATCH': { // (PermitBatch(details[], spender, sigDeadline), bytes signature)
       const base = r.small(0);
       const at = base + r.small(base);
@@ -131,7 +131,7 @@ function decodeCommand(name, input) {
       if (n === 0 || at + 32 + n * 128 > r.size) bad('a permit batch longer than the calldata');
       r.bytes(0, 32);
       const details = Array.from({ length: n }, (_, i) => { const p = at + 32 + i * 128; return { token: r.addr(p), amount: r.uint(p + 32), expiration: r.uint(p + 64) }; });
-      return { kind: 'permit', spender: r.addr(base + 32), sigDeadline: r.uint(base + 64), details };
+      return { kind: 'permit', raw: true, spender: r.addr(base + 32), sigDeadline: r.uint(base + 64), details };
     }
     case 'PERMIT2_TRANSFER_FROM':
       return { kind: 'pull', transfers: [{ token: r.addr(0), recipient: r.addr(32), amount: r.uint(64) }] };
@@ -139,7 +139,9 @@ function decodeCommand(name, input) {
       const at = r.small(0);
       const n = r.small(at);
       if (n === 0 || at + 32 + n * 128 > r.size) bad('a transfer batch longer than the calldata');
-      return { kind: 'pull', transfers: Array.from({ length: n }, (_, i) => { const p = at + 32 + i * 128; return { from: r.addr(p), recipient: r.addr(p + 32), amount: r.uint(p + 64), token: r.addr(p + 96) }; }) };
+      // the batch goes to Permit2 as it is: its recipients are NOT mapped (0x…01 / 0x…02 are literal addresses there), and
+      // the router reverts unless every `from` is the caller (Permit2Payments.permit2TransferFrom)
+      return { kind: 'pull', raw: true, transfers: Array.from({ length: n }, (_, i) => { const p = at + 32 + i * 128; return { from: r.addr(p), recipient: r.addr(p + 32), amount: r.uint(p + 64), token: r.addr(p + 96) }; }) };
     }
     case 'SWEEP': return { kind: 'sweep', token: r.addr(0), recipient: r.addr(32), amount: r.uint(64) };
     case 'TRANSFER': return { kind: 'transfer', token: r.addr(0), recipient: r.addr(32), amount: r.uint(64) };
@@ -269,20 +271,25 @@ export function routerSteps(tx = {}, { chain = null, budget = { left: MAX_STEPS 
  * { who: 'you' | 'router' | 'other', address, text }. `you` is the account the call runs as (null when unknown, e.g. an
  * inner call of Multicall3: then MSG_SENDER is "the caller").
  */
-export function resolve(address, { you = null, router, canonical = true } = {}) {
+export function resolve(address, { you = null, router, canonical = true } = {}, raw = false) {
   const a = lc(address), r = lc(router);
+  // an input the router does not map(): address(1) and address(2) are literal addresses no one controls
+  if (raw && (a === MSG_SENDER || a === ADDRESS_THIS)) return { who: 'burn', address: a, text: `${short(a)} (an address no one controls)` };
   if (a === MSG_SENDER) return you ? { who: 'you', address: lc(you), text: 'you' } : { who: 'you', address: null, text: 'the caller' };
   if (a === ADDRESS_THIS || a === r) return { who: 'router', address: r, text: canonical ? 'the router' : 'this contract' };
   if (you && a === lc(you)) return { who: 'you', address: a, text: 'you' };
   return { who: 'other', address: a, text: short(a) };
 }
 
-/** Addresses a step sends to or authorises: [{ address (raw, before resolve), role }]. */
+/**
+ * Addresses a step sends to or authorises: [{ address (before resolve), role, raw }]. `raw`: the router passes this
+ * address on without map() (Permit2 permits and PERMIT2_TRANSFER_FROM_BATCH), so its placeholders are literal.
+ */
 export function stepParties(s) {
   switch (s.kind) {
     case 'swap': return s.v4 ? [] : [{ address: s.recipient, role: 'recipient' }];
-    case 'permit': return [{ address: s.spender, role: 'spender' }];
-    case 'pull': return s.transfers.map((t) => ({ address: t.recipient, role: 'pull' }));
+    case 'permit': return [{ address: s.spender, role: 'spender', raw: Boolean(s.raw) }];
+    case 'pull': return s.transfers.map((t) => ({ address: t.recipient, role: 'pull', raw: Boolean(s.raw) }));
     case 'portion': return [{ address: s.recipient, role: 'fee' }];
     case 'sweep': case 'transfer': case 'wrap': case 'unwrap': case 'take': return [{ address: s.recipient, role: 'recipient' }];
     default: return [];
@@ -320,8 +327,8 @@ export function describeStep(s, meta = () => null, env = {}) {
     const dec = lc(t) === ZERO ? 18 : meta(t)?.decimals;
     return dec != null ? `${formatUnits(v, dec)} ${sym(t)}` : `${v} ${sym(t)} (raw units)`;
   };
-  const who = (a) => resolve(a, env);
-  const to = (a) => { const w = who(a); return w.who === 'other' ? `${w.text} (not you)` : w.text; };
+  const who = (a, raw = false) => resolve(a, env, raw);
+  const to = (a, raw = false) => { const w = who(a, raw); return w.who === 'other' ? `${w.text} (not you)` : w.text; };
   const via = s.pool ? ` via ${s.pool}` : '';
   let text;
   switch (s.kind) {
@@ -335,7 +342,7 @@ export function describeStep(s, meta = () => null, env = {}) {
       break;
     }
     case 'permit': {
-      const sp = who(s.spender);
+      const sp = who(s.spender, s.raw);
       const spender = sp.who === 'router' && env.canonical !== false ? 'the Universal Router' : sp.who === 'other' ? sp.text : `${sp.text}`;
       const amounts = s.details.map((d) => (d.amount >= UNLIMITED_AT ? `unlimited ${sym(d.token)}` : qty(d.token, d.amount))).join(', ');
       const exp = s.details.reduce((m, d) => (d.expiration > m ? d.expiration : m), 0n);
@@ -343,10 +350,13 @@ export function describeStep(s, meta = () => null, env = {}) {
       break;
     }
     case 'pull': {
-      const dests = [...new Set(s.transfers.map((t) => to(t.recipient)))];
+      const dests = [...new Set(s.transfers.map((t) => to(t.recipient, s.raw)))];
+      // a batch can pull from any account: name it when it is not you (the router then reverts)
+      const foreign = s.transfers.filter((t) => t.from && !(env.you && lc(t.from) === lc(env.you))).map((t) => short(lc(t.from)));
+      const source = foreign.length ? `from ${[...new Set(foreign)].join(', ')} (not you)` : 'from your wallet';
       text = dests.length === 1
-        ? `Permit2: move ${s.transfers.map((t) => qty(t.token, t.amount)).join(', ')} from your wallet to ${dests[0]}`
-        : `Permit2: move ${s.transfers.map((t) => `${qty(t.token, t.amount)} to ${to(t.recipient)}`).join(', ')} from your wallet`;
+        ? `Permit2: move ${s.transfers.map((t) => qty(t.token, t.amount)).join(', ')} ${source} to ${dests[0]}`
+        : `Permit2: move ${s.transfers.map((t) => `${qty(t.token, t.amount)} to ${to(t.recipient, s.raw)}`).join(', ')} ${source}`;
       break;
     }
     case 'sweep': text = `Send all ${sym(s.token)} to ${to(s.recipient)}${s.amount > 0n ? `, at least ${qty(s.token, s.amount)}` : ''}`; break;
@@ -385,7 +395,12 @@ export function judgeStep(s, facts = {}, env = {}) {
   const raise = (v, n) => { if (RANK[v] > RANK[verdict] || (RANK[v] === RANK[verdict] && !note)) note = n; verdict = worse(verdict, v); };
   if (s.kind === 'opaque') raise('REVIEW', 'Guard does not decode this command: read it in your wallet');
   for (const p of stepParties(s)) {
-    const w = resolve(p.address, env);
+    const w = resolve(p.address, env, p.raw);
+    if (w.who === 'burn') {
+      if (p.role === 'pull') raise('DO_NOT_SIGN', `burns your tokens: the router sends this batch to ${short(w.address)} as it is, an address no one controls`);
+      else raise('REVIEW', `allowance to ${short(w.address)}, an address no one controls (the router does not map it here)`);
+      continue;
+    }
     if (w.who !== 'other') continue;
     if (facts.sanctioned?.(w.address)) { raise('DO_NOT_SIGN', 'names a sanctioned address'); continue; }
     const check = facts.check?.(w.address);
@@ -403,12 +418,67 @@ export function judgeStep(s, facts = {}, env = {}) {
       else if (!note) note = 'a fee to an address that is not you';
     } else raise('REVIEW', 'sends to an address that is not you');
   }
+  if (s.kind === 'pull' && env.you && s.transfers.some((t) => t.from && lc(t.from) !== lc(env.you))) raise('REVIEW', 'pulls from an account that is not you: the router refuses this and the transaction would fail');
+  // no minimum output: the swap accepts any price, so a sandwich or a bad pool can take almost all of it
+  if (s.kind === 'swap' && s.exact === 'in' && !s.multihop && s.limit <= 1n) raise('REVIEW', 'no minimum output: the swap accepts any price');
   if (s.kind === 'permit') {
-    const sp = resolve(s.spender, env);
+    const sp = resolve(s.spender, env, s.raw);
     const exp = s.details.reduce((m, d) => (d.expiration > m ? d.expiration : m), 0n);
     const unlimited = s.details.some((d) => d.amount >= UNLIMITED_AT);
     if (sp.who !== 'other' && unlimited && exp > BigInt(now + 30 * DAY)) raise('REVIEW', exp > 253_402_300_799n ? 'unlimited allowance with no end date' : `unlimited allowance for ${Math.round((Number(exp) - now) / DAY)} days`);
     if (sp.who === 'router' && env.canonical === false) raise('REVIEW', 'allowance to a contract that is not a canonical Universal Router');
   }
   return { verdict, note };
+}
+
+/**
+ * The verdicts of all steps of one router call: judgeStep for each, then the rules that need several steps.
+ * Fees (PAY_PORTION / PAY_PORTION_FULL_PRECISION to an address that is not you or the router): each takes a share of what
+ * the router holds at that moment, so shares compound. Review carefully when the fees to one recipient in one token add
+ * up to more than 1%, when there is more than one fee step, or when a fee recipient is also named by another step.
+ */
+export function judgeSteps(steps, facts = {}, env = {}) {
+  const out = steps.map((s) => judgeStep(s, facts, env));
+  const raise = (i, v, n) => { const cur = out[i]; if (RANK[v] > RANK[cur.verdict]) out[i] = { verdict: v, note: n }; else if (RANK[v] === RANK[cur.verdict] && v !== 'SAFE_TO_SIGN' && !cur.note) out[i] = { ...cur, note: n }; };
+  const fees = steps.map((s, i) => ({ s, i, w: s.kind === 'portion' ? resolve(s.recipient, env) : null })).filter((x) => x.w?.who === 'other');
+  const sym = (t) => (lc(t) === ZERO ? env.native || 'ETH' : facts.symbol?.(t) ?? short(lc(t)));
+  const groups = new Map();
+  for (const f of fees) { const k = `${lc(f.s.token)}:${f.w.address}`; groups.set(k, [...(groups.get(k) || []), f]); }
+  for (const list of groups.values()) {
+    const share = 1 - list.reduce((left, f) => left * (1 - f.s.percent / 100), 1);
+    if (share > 0.01 + 1e-12) for (const f of list) raise(f.i, 'REVIEW', `fees to ${f.w.text} add up to ${(share * 100).toFixed(2).replace(/\.?0+$/, '')}% of the router's ${sym(f.s.token)}`);
+  }
+  if (fees.length > 1) for (const f of fees) raise(f.i, 'REVIEW', `${fees.length} fee steps to addresses that are not you`);
+  for (const f of fees) {
+    const other = steps.findIndex((s, j) => j !== f.i && stepParties(s).some((p) => resolve(p.address, env, p.raw).address === f.w.address) && !(s.kind === 'portion'));
+    if (other >= 0) raise(f.i, 'REVIEW', `the fee recipient ${f.w.text} is also named in step ${steps[other].ref}`);
+  }
+  return out;
+}
+
+/**
+ * Exact-in swaps whose minimum output is far below what the simulation shows arriving (more than 5% less): a loose
+ * limit lets a sandwich or a bad pool take the difference. `inflow(token)` → the simulated amount of that token reaching
+ * you, in token units (BigInt), or null when the simulation does not show it. Returns [{ index, verdict, note }].
+ */
+export function slippageFindings(steps, inflow, env = {}) {
+  const groups = new Map();
+  steps.forEach((s, i) => {
+    if (s.kind !== 'swap' || s.exact !== 'in' || s.multihop || !s.tokenOut || s.limit <= 1n) return;
+    const w = s.v4 ? { who: 'you' } : resolve(s.recipient, env);
+    if (w.who === 'other') return; // the output does not come to you: nothing to compare with
+    const k = lc(s.tokenOut);
+    groups.set(k, [...(groups.get(k) || []), i]);
+  });
+  const found = [];
+  for (const [token, idx] of groups) {
+    const got = inflow(token);
+    if (got == null || got <= 0n) continue;
+    const min = idx.reduce((a, i) => a + steps[i].limit, 0n);
+    if (min * 100n < got * 95n) {
+      const below = Number(((got - min) * 10000n) / got) / 100;
+      for (const i of idx) found.push({ index: i, verdict: 'REVIEW', note: `the minimum output is ${below}% below what the simulation shows arriving` });
+    }
+  }
+  return found;
 }

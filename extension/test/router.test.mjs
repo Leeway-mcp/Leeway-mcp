@@ -80,6 +80,9 @@ const ATTACKER = '0x2222222222222222222222222222222222222222'; // a plain wallet
 const FEE = '0x' + '7'.repeat(40);                              // a contract
 const OTHER = '0x' + '4'.repeat(40);                            // a contract
 const FLAGGED = '0x' + 'f1'.repeat(20);                         // a contract GoPlus flags
+const VANITY = '0x6ff5' + 'ab'.repeat(16) + '9b43';              // flagged, same short form as ROUTER (red team Y-G3)
+const ROUTER_V2_1_2 = '0xd6145b2d3f379919e8cdeda7b97e37c4b2ca9c40'; // canonical on Base, not flagged by the mock
+const VANITY2 = '0xd614' + 'ab'.repeat(16) + '9c40';             // flagged, same short form as ROUTER_V2_1_2
 const KNOWN = '0x9f3a' + 'a'.repeat(32) + '4e21';               // remembered: you sent to it before
 const LOOKALIKE = '0x9f3a' + 'b'.repeat(32) + '4e21';           // same first 4 and last 4 characters
 const LISTED = SANCTIONS.addresses[0];
@@ -205,14 +208,16 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 const ok = (result) => json({ jsonrpc: '2.0', id: 1, result });
 const EOAS = new Set([ATTACKER, LOOKALIKE, KNOWN]);
 let rpcDown = false;
+let simIn = null; // { token, amount, from?, to? }: a Transfer in the simulation (default OTHER → FROM; red team Y-G3, Y-G5)
+const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 globalThis.fetch = async (url, init = {}) => {
   const s = String(url);
   // GoPlus flags the canonical Universal Router itself (as it does live: drainers route through it), and FLAGGED
-  if (s.includes('gopluslabs') && [ROUTER, FLAGGED].some((a) => s.toLowerCase().includes('address_security/' + a.toLowerCase()))) return json({ code: 1, result: { phishing_activities: '1', stealing_attack: '1', contract_address: '1' } });
+  if (s.includes('gopluslabs') && [ROUTER, FLAGGED, VANITY, VANITY2].some((a) => s.toLowerCase().includes('address_security/' + a.toLowerCase()))) return json({ code: 1, result: { phishing_activities: '1', stealing_attack: '1', contract_address: '1' } });
   if (!s.includes('publicnode.com')) return json(s.includes('gopluslabs') ? { code: 1, result: {} } : {});
   if (rpcDown) throw new TypeError('Failed to fetch');
   const { method, params } = JSON.parse(init.body);
-  if (method === 'eth_simulateV1') return ok(params[0].blockStateCalls.map((b, i) => ({ number: '0x' + (16 + i).toString(16), calls: b.calls.map(() => ({ status: '0x1', gasUsed: '0x5208', logs: [], returnData: '0x' + '0'.repeat(64) })) })));
+  if (method === 'eth_simulateV1') return ok(params[0].blockStateCalls.map((b, i) => ({ number: '0x' + (16 + i).toString(16), calls: b.calls.map(() => ({ status: '0x1', gasUsed: '0x5208', logs: simIn ? [{ address: simIn.token, topics: [T_TRANSFER, '0x' + pad(simIn.from ?? OTHER), '0x' + pad(simIn.to ?? FROM)], data: '0x' + num(simIn.amount), logIndex: '0x0' }] : [], returnData: '0x' + '0'.repeat(64) })) })));
   if (method === 'eth_getCode') return ok(EOAS.has(String(params[0]).toLowerCase()) ? '0x' : '0x6080');
   if (method === 'eth_gasPrice') return ok('0x3b9aca00');
   if (method === 'eth_estimateGas') return ok('0x5208');
@@ -276,6 +281,57 @@ r = await tx('0xd6145b2d3f379919e8cdeda7b97e37c4b2ca9c40', exec(NORMAL));
 check('UniversalRouterV2_1_2 on Base is canonical too', r.verdict === 'SAFE_TO_SIGN' && r.method === 'Universal Router execute · 3 steps', r.method);
 r = await send({ type: 'analyze', payload: { kind: 'batch', chainId: '0x2105', origin: 'https://dapp.example', from: FROM, calls: [{ to: USDC, data: '0xa9059cbb' + pad(OTHER) + num(5) }, { to: ROUTER, data: exec(DRAINER) }] } });
 check('wallet_sendCalls: the router call lists its steps (2.1 … 2.3) after its own row, and the drainer step drives the batch', r.verdict === 'DO_NOT_SIGN' && r.calls?.[1]?.label === 'Universal Router execute · 3 steps' && r.calls[1].verdict === 'DO_NOT_SIGN' && r.calls.filter((c) => c.step).map((c) => c.ref).join() === '2.1,2.2,2.3' && r.method === 'wallet_sendCalls · 2 calls', show(r));
+
+/* ---------- 2b. red team Y (0.4.2): fees, unmapped batch recipients, the GoPlus easing, slippage ---------- */
+{
+  const SWAP_IN = [C.V3_IN, v3(ADDRESS_THIS, 10_000n * E6, 3n * E18, path3(USDC, 500, WETH))];
+  const SWEEP_ME = [C.SWEEP, three(WETH, MSG_SENDER, 0)];
+  // Y-G1: fee steps are summed (they compound) per token and recipient
+  r = await tx(ROUTER, exec([SWAP_IN, ...Array.from({ length: 23 }, () => [C.PAY, three(WETH, OTHER, 100)]), SWEEP_ME]));
+  check('Y-G1: 23 fee steps of 1% each to one address → Review carefully, "fees to 0x4444…4444 add up to 20.64% of the router\'s WETH"', r.verdict === 'REVIEW' && r.calls?.[1]?.verdict === 'REVIEW' && r.calls[1].note === "fees to 0x4444…4444 add up to 20.64% of the router's WETH", show(r).slice(0, 600));
+  r = await tx(ROUTER, exec([SWAP_IN, [C.PAY, three(WETH, OTHER, 60)], [C.PAY, three(WETH, FEE, 30)], SWEEP_ME]));
+  check('Y-G1: two fee steps to different addresses (0.6% + 0.3%) → Review carefully, "2 fee steps to addresses that are not you"', r.verdict === 'REVIEW' && r.calls?.[1]?.note === '2 fee steps to addresses that are not you' && r.calls[2].verdict === 'REVIEW', show(r).slice(0, 600));
+  r = await tx(ROUTER, exec([SWAP_IN, [C.PAY, three(WETH, OTHER, 25)], [C.TRANSFER, three(USDC, OTHER, 5n * E6)], SWEEP_ME]));
+  check('Y-G1: a fee recipient that another step also pays → Review carefully, "the fee recipient … is also named in step 3"', r.verdict === 'REVIEW' && r.calls?.[1]?.note === 'the fee recipient 0x4444…4444 is also named in step 3', show(r).slice(0, 600));
+  r = await tx(ROUTER, exec([SWAP_IN, [C.PAY, three(WETH, FEE, 100)], SWEEP_ME]));
+  check('Y-G1: one fee step of exactly 1% stays Looks safe (a note)', r.verdict === 'SAFE_TO_SIGN' && r.calls?.[1]?.note === 'a fee to an address that is not you', show(r).slice(0, 400));
+  r = await tx(ROUTER, exec([SWAP_IN, [0x07, three(WETH, FEE, 2n * 10n ** 16n)], SWEEP_ME]));
+  check('Y-G1: PAY_PORTION_FULL_PRECISION of 2% → Review carefully', r.verdict === 'REVIEW' && /pays 2%|add up to 2%/.test(r.calls?.[1]?.note || ''), show(r).slice(0, 400));
+
+  // Y-G2: PERMIT2_TRANSFER_FROM_BATCH recipients are not mapped by the router: 0x…01 / 0x…02 are literal addresses
+  r = await tx(ROUTER, exec([[C.P2_FROM_BATCH, fromBatch([{ from: FROM, to: MSG_SENDER, amount: 25_000n * E6, token: USDC }, { from: FROM, to: ADDRESS_THIS, amount: 5n * E18, token: WETH }])]]));
+  check('Y-G2: a transfer batch to 0x…01 / 0x…02 → Do not sign ("burns your tokens"), never "to you" / "to the router"', r.verdict === 'DO_NOT_SIGN' && r.calls?.[0]?.verdict === 'DO_NOT_SIGN' && /^burns your tokens/.test(r.calls[0].note) && r.calls[0].label === 'Permit2: move 25000 USDC to 0x0000…0001 (an address no one controls), 5 WETH to 0x0000…0002 (an address no one controls) from your wallet', show(r));
+  r = await tx(ROUTER, exec([[C.P2_FROM_BATCH, fromBatch([{ from: FROM, to: ROUTER, amount: 5n * E6, token: USDC }]), ], [C.SWEEP, three(USDC, MSG_SENDER, 0)]]));
+  check('Y-G2: a transfer batch to the router\'s own address is still "to the router", Looks safe', r.verdict === 'SAFE_TO_SIGN' && r.calls?.[0]?.label === 'Permit2: move 5 USDC from your wallet to the router', show(r));
+  r = await tx(ROUTER, exec([[C.P2_FROM_BATCH, fromBatch([{ from: OTHER, to: ROUTER, amount: 5n * E6, token: USDC }])]]));
+  check('Y-G2: a batch that pulls from an account that is not you → Review carefully and named', r.verdict !== 'SAFE_TO_SIGN' && r.calls?.[0]?.verdict === 'REVIEW' && /not you: the router refuses this/.test(r.calls[0].note) && r.calls[0].label.includes('from 0x4444…4444 (not you)'), show(r));
+  r = await tx(ROUTER, exec([[C.P2_PERMIT, permit(USDC, 5n * E6, NOW + DAY, ADDRESS_THIS, NOW + 1800)]]));
+  check('Y-G2: a PERMIT2_PERMIT spender 0x…02 is not mapped either: Review carefully, never "the Universal Router"', r.verdict === 'REVIEW' && !/Universal Router/.test(r.calls?.[0]?.label || '') && /no one controls/.test(r.calls?.[0]?.note || ''), show(r));
+  r = await tx(ROUTER, exec([[C.P2_FROM, three(USDC, MSG_SENDER, 5n * E6)], [C.SWEEP, three(USDC, MSG_SENDER, 0)]]));
+  check('Y-G2: the single PERMIT2_TRANSFER_FROM is mapped (0x…01 is you): Looks safe', r.verdict === 'SAFE_TO_SIGN' && r.calls?.[0]?.label === 'Permit2: move 5 USDC from your wallet to you', show(r));
+
+  // Y-G3: the GoPlus easing compares full addresses: a flagged vanity address with the router's short form keeps its flag
+  // the simulation traces the pull, so GoPlus is asked about the recipient (as live)
+  simIn = { token: USDC, amount: 1000n * E6, from: FROM, to: VANITY };
+  r = await tx(ROUTER, exec([[C.P2_FROM, three(USDC, VANITY, 1000n * E6)]]));
+  check('Y-G3: a flagged vanity address sharing the router\'s 0x6ff5…9b43 keeps its "is flagged" line: Do not sign', r.verdict === 'DO_NOT_SIGN' && r.warnings.filter((w) => w.severity === 'high' && w.message.startsWith('0x6ff5…9b43 is flagged: ')).length === 1 && r.warnings.filter((w) => w.severity === 'info' && w.message.startsWith('GoPlus flags 0x6ff5…9b43')).length === 1, show(r));
+  simIn = { token: USDC, amount: 1000n * E6, from: FROM, to: VANITY2 };
+  r = await tx(ROUTER_V2_1_2, exec([[C.P2_FROM, three(USDC, VANITY2, 1000n * E6)]]));
+  simIn = null;
+  check('Y-G3: a router GoPlus does not flag eases nothing, even when a flagged address shares its short form', r.verdict === 'DO_NOT_SIGN' && r.warnings.some((w) => w.severity === 'high' && w.message.startsWith('0xd614…9c40 is flagged: ')) && !r.warnings.some((w) => /^GoPlus flags/.test(w.message)), show(r));
+
+  // Y-G5: slippage
+  r = await tx(ROUTER, exec([[C.V3_IN, v3(MSG_SENDER, 10_000n * E6, 0, path3(USDC, 500, WETH))]]));
+  check('Y-G5: an exact-in swap with a minimum output of 0 → Review carefully, "no minimum output: the swap accepts any price"', r.verdict === 'REVIEW' && r.calls?.[0]?.note === 'no minimum output: the swap accepts any price', show(r));
+  r = await tx(ROUTER, exec([[C.V3_IN, v3(MSG_SENDER, 10_000n * E6, 1, path3(USDC, 500, WETH))]]));
+  check('Y-G5: … and with 1 wei', r.verdict === 'REVIEW' && r.calls?.[0]?.note === 'no minimum output: the swap accepts any price', show(r));
+  simIn = { token: WETH, amount: 3n * E18 }; // the simulation shows 3 WETH arriving
+  r = await tx(ROUTER, exec([[C.V3_IN, v3(MSG_SENDER, 10_000n * E6, 2n * E18, path3(USDC, 500, WETH))]]));
+  check('Y-G5: a minimum output of 2 WETH when the simulation shows 3 arriving → Review carefully ("33.33% below")', r.verdict === 'REVIEW' && r.calls?.[0]?.note === 'the minimum output is 33.33% below what the simulation shows arriving', show(r) + ' · ' + JSON.stringify(r.asset_changes));
+  r = await tx(ROUTER, exec([[C.V3_IN, v3(MSG_SENDER, 10_000n * E6, 2_900_000_000_000_000_000n, path3(USDC, 500, WETH))]]));
+  check('Y-G5: a minimum output within 5% of the simulated output (2.9 of 3 WETH) → Looks safe', r.verdict === 'SAFE_TO_SIGN', show(r) + ' · ' + JSON.stringify(r.asset_changes));
+  simIn = null;
+}
 
 /* ---------- 3. the overlay renders them ---------- */
 {

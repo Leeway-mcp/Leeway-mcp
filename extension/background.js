@@ -1,12 +1,12 @@
 // Leeway Guard · background. Runs every check locally with the same core as the Leeway MCP
 // server, keeps counters in local storage, owns the "Scan with Leeway" context menu.
-import { simulateTx, tokenMeta } from './lib/onchain.js';
+import { simulateTx, tokenMeta, parseUnits } from './lib/onchain.js';
 import { ctx, chainName } from './lib/chains.js';
 import { analyzeTypedData, analyzeMessage, scanAddress, signatureTargets } from './lib/analyze.js';
 import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, worstCheck } from './lib/poison.js';
 import { decodeCall, callFacts, assessCall, rejudge, worst, RANK, PERMIT2 } from './lib/calls.js';
 import { innerCalls, labelOn, MAX_INNER } from './lib/wrappers.js';
-import { routerSteps, describeStep, judgeStep, resolve, stepParties, stepTokens, isExecute, MAX_STEPS } from './lib/router.js';
+import { routerSteps, describeStep, judgeSteps, slippageFindings, resolve, stepParties, stepTokens, isExecute, MAX_STEPS } from './lib/router.js';
 import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isSanctioned } from './lib/screen.js';
 import { SLUG_RE, fetchProfile, verifyBadge, NO_PROFILE } from './lib/badge.js';
 
@@ -58,12 +58,13 @@ async function routerCheck(rs, tx, chain, you, mem) {
   const meta = new Map(tokens.map((t, i) => [t, metas[i]]));
   const code = new Map(probed.map((a, i) => [a, codes[i]]));
   const checks = new Map(others.map((a) => [a, checkRecipient(mem, a)]));
-  const facts = { isContract: (a) => code.get(a) ?? null, check: (a) => checks.get(a) ?? null, sanctioned: isSanctioned };
-  const steps = rs.steps.map((s) => ({ ref: s.ref, depth: s.depth, label: describeStep(s, (t) => meta.get(lc(t)), env), ...judgeStep(s, facts, env) }));
+  const facts = { isContract: (a) => code.get(a) ?? null, check: (a) => checks.get(a) ?? null, sanctioned: isSanctioned, symbol: (t) => meta.get(lc(t))?.symbol ?? null };
+  const judged = judgeSteps(rs.steps, facts, env); // per step, plus the rules across steps (fees)
+  const steps = rs.steps.map((s, i) => ({ ref: s.ref, depth: s.depth, label: describeStep(s, (t) => meta.get(lc(t)), env), ...judged[i] }));
   // a line in the card for every step that is not "Looks safe" (look-alike and sanctions lines come from their own checks)
   const warnings = steps.filter((s) => s.verdict !== 'SAFE_TO_SIGN' && !/^(look-alike|names a sanctioned)/.test(s.note || ''))
     .map((s) => ({ severity: s.verdict === 'DO_NOT_SIGN' ? 'high' : 'medium', message: `Step ${s.ref} (${s.label}): ${s.note}` }));
-  return { steps, checks: [...checks.values()].filter(Boolean), warnings };
+  return { steps, checks: [...checks.values()].filter(Boolean), warnings, env, meta };
 }
 const step = (tx) => ({ to: lc(tx.to), data: tx.data || tx.input || '0x', valueWei: BigInt(tx.value || 0) });
 
@@ -105,8 +106,8 @@ async function analyzeCalls(p, chain, list, batch) {
     if (e.inner?.self) { c.verdict = worst(c.verdict, 'REVIEW'); c.note = 'changes the Safe itself (owners, modules, threshold or guard)'; }
     if (rs) {
       // a Universal Router call: every step in words, the worst step (or anything not decoded) drives this call
-      const { steps, checks, warnings } = await routerCheck(rs, e.tx, chain, e.inner ? e.inner.runsAs ?? null : from, mem);
-      Object.assign(c, { router: rs, steps, stepChecks: checks, label: routerLabel(rs, steps.length), warnings: [...c.warnings, ...warnings] });
+      const { steps, checks, warnings, env, meta } = await routerCheck(rs, e.tx, chain, e.inner ? e.inner.runsAs ?? null : from, mem);
+      Object.assign(c, { router: rs, steps, stepChecks: checks, routerEnv: env, routerMeta: meta, label: routerLabel(rs, steps.length), warnings: [...c.warnings, ...warnings] });
       c.verdict = worst(c.verdict, steps.map((s) => s.verdict), rs.problems.length || !rs.canonical ? 'REVIEW' : null);
       if (!rs.canonical) c.note = 'not a canonical Universal Router deployment';
       else if (rs.problems.length) c.note = INCOMPLETE_STEPS;
@@ -115,14 +116,18 @@ async function analyzeCalls(p, chain, list, batch) {
   }));
   const steps = list.map(step);
   const last = steps[steps.length - 1];
+  // the full addresses GoPlus flags during the simulation, so the router easing below compares addresses, not the
+  // shortened text of a warning (a vanity address can share its first and last four characters with the router)
+  const goplusFlagged = new Set();
+  const sctx = { ...ctx, addressSecurity: async (a) => { const res = await ctx.addressSecurity(a); if (res && typeof res === 'object' && Object.entries(res).some(([k, v]) => v === '1' && k !== 'contract_address')) goplusFlagged.add(lc(a)); return res; } };
   let r;
   try {
     // the core reports "node unreachable / rate-limited" as status 'unavailable', never as a revert:
     // here that becomes "Could not check" (unless a local check already says Do not sign)
     const unchecked = (x) => { if (x.status === 'unavailable') throw new Error(`could not simulate: ${x.error}`); return x; };
-    r = unchecked(await simulateTx(ctx, { chain, from, ...last, preCalls: steps.slice(0, -1) }));
+    r = unchecked(await simulateTx(sctx, { chain, from, ...last, preCalls: steps.slice(0, -1) }));
     if (steps.length > 1 && !r.simulated_with?.startsWith('eth_simulateV1')) { // old node: no in-block sequencing
-      const each = (await Promise.all(steps.map((s) => simulateTx(ctx, { chain, from, ...s })))).map(unchecked);
+      const each = (await Promise.all(steps.map((s) => simulateTx(sctx, { chain, from, ...s })))).map(unchecked);
       r = { ...each[each.length - 1], status: each.some((x) => x.status === 'reverted') ? 'reverted' : 'success',
         steps: each.map((x, i) => ({ step: i + 1, status: x.status })), asset_changes: each.flatMap((x) => x.asset_changes), approvals: each.flatMap((x) => x.approvals),
         warnings: [{ severity: 'medium', message: 'this node cannot simulate the batch in one block: each call was simulated on its own, without the effects of the calls before it' }, ...each.flatMap((x) => x.warnings)] };
@@ -141,15 +146,36 @@ async function analyzeCalls(p, chain, list, batch) {
   // moves tokens of the account that calls it, as its commands say, and Guard judges every command above: for the
   // canonical deployment that flag is an information line, not "Do not sign". Any other address keeps its flag.
   const canonicalRouters = new Set(calls.filter((c) => c.router?.canonical).map((c) => c.d.to));
+  // Only a router GoPlus itself flagged (its full address, recorded above) is eased, and only one warning per router: a
+  // flagged vanity address with the same shortened form keeps its own "is flagged" line.
   if (canonicalRouters.size && r.status && (r.warnings || []).some((w) => w.severity === 'high')) {
+    const pending = new Set([...canonicalRouters].filter((x) => goplusFlagged.has(x)));
     let eased = false;
     r.warnings = r.warnings.map((w) => {
-      const a = [...canonicalRouters].find((x) => w.severity === 'high' && w.message.startsWith(`${short(x)} is flagged: `));
+      const a = [...pending].find((x) => w.severity === 'high' && w.message.startsWith(`${short(x)} is flagged: `));
       if (!a) return w;
+      pending.delete(a);
       eased = true;
       return { severity: 'info', message: `GoPlus flags ${short(a)} (${w.message.slice(`${short(a)} is flagged: `.length)}), but it is the canonical Uniswap Universal Router: drainers route through it too, so Guard judges each step instead` };
     });
     if (eased) r.verdict = rejudge(r);
+  }
+  // slippage: an exact-in swap whose minimum output is more than 5% below what the simulation shows arriving
+  if (r.status === 'success') {
+    for (const c of calls.filter((x) => x.router && (!x.inner || x.inner.runsAs))) {
+      const inflow = (token) => {
+        const dec = c.routerMeta.get(token)?.decimals;
+        const ins = (r.asset_changes || []).filter((x) => x.direction === 'in' && !x.account && lc(x.token) === token);
+        if (dec == null || !ins.length) return null;
+        try { return ins.reduce((a, x) => a + parseUnits(x.amount, dec), 0n); } catch { return null; }
+      };
+      for (const f of slippageFindings(c.router.steps, inflow, c.routerEnv)) {
+        const st = c.steps[f.index];
+        if (RANK[f.verdict] > RANK[st.verdict]) Object.assign(st, { verdict: f.verdict, note: f.note });
+        c.verdict = worst(c.verdict, f.verdict);
+        r.warnings.push({ severity: 'medium', message: `Step ${st.ref} (${st.label}): ${f.note}` });
+      }
+    }
   }
   // the simulation cleared a deferred revoke (the allowance went to zero), or found listed parties the calldata did not
   // show (an intermediary paying a listed address: the policy stub screens what the simulation traced)
