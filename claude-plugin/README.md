@@ -1,6 +1,6 @@
 # Leeway plugin for Claude Code
 
-Leeway: spending guardrails for AI agents. This plugin adds the [Leeway MCP server](https://github.com/Leeway-mcp/Leeway-mcp) (npm: [`leeway-mcp`](https://www.npmjs.com/package/leeway-mcp)) and a **check-before-you-pay** skill to Claude Code. Before Claude pays, swaps, approves or sends anything, it checks the recipient, the token and the exact transaction with Leeway's tools, asks Leeway's policy engine, and tells you plainly whether it looks OK, needs your approval, or should not go ahead.
+Leeway: spending guardrails for AI agents. This plugin adds the [Leeway MCP server](https://github.com/Leeway-mcp/Leeway-mcp) (npm: [`leeway-mcp`](https://www.npmjs.com/package/leeway-mcp)) and a few skills to Claude Code. Before Claude pays, swaps, approves or sends anything, it checks the recipient, the token and the exact transaction with Leeway's tools, asks Leeway's policy engine, and tells you plainly whether it looks OK, needs your approval, or should not go ahead. When Leeway refuses something, Claude explains why and what you, the owner, can do. Nothing in the plugin can approve or spend: approvals stay with you, outside Claude Code.
 
 ## Install
 
@@ -11,9 +11,11 @@ Inside Claude Code:
 /plugin install leeway@leeway-mcp
 ```
 
-From your shell: `claude plugin marketplace add Leeway-mcp/Leeway-mcp`, then `claude plugin install leeway@leeway-mcp`. The marketplace is the whole Leeway repository; to fetch only the plugin, add it with `--sparse .claude-plugin claude-plugin`.
+Or in one step: `/plugin install leeway --marketplace Leeway-mcp/Leeway-mcp` (Claude Code 2.1.275 or later).
 
-Then run `/mcp` and look for `plugin:leeway:leeway`.
+From your shell: `claude plugin marketplace add Leeway-mcp/Leeway-mcp`, then `claude plugin install leeway@leeway-mcp` (or `claude plugin install leeway --marketplace Leeway-mcp/Leeway-mcp` on 2.1.292 or later). The marketplace is the whole Leeway repository; to fetch only the plugin, add it with `--sparse .claude-plugin claude-plugin`.
+
+Then run `/mcp` and look for `plugin:leeway:leeway`. Updates: `claude plugin update leeway@leeway-mcp` (auto-update is off for third-party marketplaces unless you turn it on).
 
 ## What it contains
 
@@ -23,21 +25,50 @@ Then run `/mcp` and look for `plugin:leeway:leeway`.
   - `LEEWAY_DAILY_LIMIT_USD=50` and `LEEWAY_PER_TX_LIMIT_USD=25`: limits ready for when you turn signing on
 
   These are the same settings as Leeway's one-click installs.
-- **Skill `check-before-you-pay`.** Claude uses it on its own when you ask it to pay, swap, approve or send. It calls `check_address`, `scan_token`, `swap_quote` or `simulate_tx`, `policy_check` (and `policy_explain`) and `x402_quote`. It never asks for a private key, treats "needs approval" as final until you decide, and explains refusals. Run it by hand with `/leeway:check-before-you-pay`.
-- **`/leeway-status`** (also `/leeway:leeway-status`): budget left today, the last 7 days of spending, ledger integrity, spend radar alerts and budget sessions.
-- **`/leeway-policy [action]`** (also `/leeway:leeway-policy`): the limits in force, what needs a human, the owner policy file, and an optional dry run such as `/leeway-policy x402 0.50 api.example.com`.
 
-The plugin has no hooks and pre-approves no tools. It cannot approve anything for you, and it never weakens a Leeway decision.
+Skills Claude uses on its own when a request matches (you can also type them):
+
+- **`check-before-you-pay`.** When you ask Claude to pay, swap, approve or send. It calls `check_address`, `scan_token`, `swap_quote` or `simulate_tx`, `policy_check` (and `policy_explain`) and `x402_quote`. It never asks for a private key, treats "needs approval" as final until you decide, and explains refusals. By hand: `/leeway:check-before-you-pay`.
+- **`explain-refusal`.** When a Leeway tool says deny, needs approval or do not sign. Claude explains each reason in plain words from the result, `policy_explain`'s rule trace, `my_budget` and `radar_alerts`, and lists what you can do: approve or deny in Telegram or with `leeway-mcp approve <id>`, a grant or budget session, or the setting that decided. It never suggests a way around a limit.
+- **`policy-from-goal`.** Describe a goal ("my agent pays for API calls, max $5 a day, only these hosts") and Claude drafts a `leeway.policy.json` and `policy test` cases using only conditions the policy engine supports, says what the file cannot express (an allow-list of hosts is `LEEWAY_ALLOWLIST` in your client config), and gives you the `leeway-mcp policy check`, `policy test` and `policy replay` commands. You review and apply it; Claude never does.
+
+Commands only you start:
+
+- **`/leeway-status`** (also `/leeway:leeway-status`): budget left today, the last 7 days of spending, ledger integrity, spend radar alerts and budget sessions.
+- **`/leeway-policy [action]`**: the limits in force, what needs a human, the owner policy file, and an optional dry run such as `/leeway-policy x402 0.50 api.example.com`.
+- **`/leeway-ledger [1d|7d|30d|90d]`**: a summary of recent ledger activity from `verify_ledger`, `spend_report`, `ledger_export` and `spending_report`: spend by day and counterparty, owner approvals and denials, the latest entries. No secrets and no raw export are printed.
+- **`/leeway-guard-check <calldata or typed-data JSON>`**: Leeway's verdict on something you were asked to sign. Calldata goes through `simulate_tx`, `check_address`, `scan_token` and `policy_explain`; for EIP-712 typed data Claude reads the permit, transfer or order (no Leeway tool simulates a signature) and runs the same address, token and policy checks. Informational only: nothing is signed or approved.
+
+One hook:
+
+- **A warning, never a block.** Before Claude calls a payment-like tool of another MCP server (tool names with pay, transfer, swap, withdraw, purchase, x402, send transaction, sign typed data and the like), Claude Code shows: Leeway's limits, simulation and owner approvals cover only Leeway's own tools, not this one. The hook prints a fixed message and nothing else; it makes no permission decision, so the call goes through Claude Code's normal permission flow. Read tools (list, get, quote, status) and Leeway's own tools are skipped.
+
+No skill pre-approves a tool (`allowed-tools` is never set), and no skill or hook can approve anything for you or weaken a Leeway decision.
 
 ## What it runs and contacts
 
 - `npx` downloads `leeway-mcp` from the npm registry (registry.npmjs.org) and runs it on your machine.
 - The server reads public data: PublicNode RPC endpoints and Robinhood Chain's public RPC, GoPlus Security (token and address risk), DefiLlama and CoinGecko (prices), KyberSwap (swap quotes), Yahoo Finance and Nasdaq (stock reference prices). `x402_quote` requests the URL you give it.
 - It keeps its spend ledger and state in `~/.leeway-mcp/` on your machine. It sends nothing to Leeway. Telegram and other approval channels are used only if you configure them yourself.
+- The hook runs `echo` with a fixed message. It reads nothing and contacts nothing.
 - No API keys are needed. See the [privacy policy](https://leeway.icu/privacy.html).
 
 ## Turning signing on
 
-The plugin's server never signs. The plugin sets `LEEWAY_PROFILE` and `LEEWAY_EXECUTION` in the server's environment, and `~/.leeway-mcp/config.env` cannot override environment settings. To let an agent sign (Base Sepolia testnet by default), add Leeway as your own MCP server with the settings you choose, as the [main README](https://github.com/Leeway-mcp/Leeway-mcp#readme) describes: a wallet, an owner key and an approval channel. The skill works with that server too. Every spend still goes through simulation, the policy engine and your approval.
+The plugin's server never signs. The plugin sets `LEEWAY_PROFILE` and `LEEWAY_EXECUTION` in the server's environment, and `~/.leeway-mcp/config.env` cannot override environment settings. To let an agent sign (Base Sepolia testnet by default), add Leeway as your own MCP server with the settings you choose, as the [main README](https://github.com/Leeway-mcp/Leeway-mcp#readme) describes: a wallet, an owner key and an approval channel. The skills work with that server too. Every spend still goes through simulation, the policy engine and your approval.
+
+## Changelog
+
+The plugin has its own version since 1.1.0; the server it starts is always the latest `leeway-mcp` from npm.
+
+### 1.1.0 (unreleased)
+
+- Skills `explain-refusal` and `policy-from-goal`; commands `/leeway-ledger` and `/leeway-guard-check`.
+- A warn-only PreToolUse hook for payment-like tools of other MCP servers.
+- Checked against the Claude Code plugin docs of 2026-12-07; install in one step with `--marketplace`.
+
+### 1.0.2
+
+- The MCP server read-only, `check-before-you-pay`, `/leeway-status` and `/leeway-policy`.
 
 Leeway reduces risk but cannot remove it. This is not financial advice. MIT license.

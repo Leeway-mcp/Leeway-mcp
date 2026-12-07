@@ -2,7 +2,7 @@
 // never starts the server, never touches HOME. Checks that the manifests parse and follow the documented schema
 // (https://code.claude.com/docs/en/plugins/manifest-reference.md, .../plugins/marketplace-reference.md and .../skills.md,
 // read 2026-12-07; docs/design/claude-plugin.md), that the bundled MCP server is `npx -y leeway-mcp@latest` and
-// read-only by default, exactly like the one-click installs in the README, that the plugin pre-approves no tool, that
+// read-only by default, exactly like the one-click installs in the README, that the plugin pre-approves no tool and its one hook only warns, that
 // every skill parses and names only tools that exist (and, outside check-before-you-pay, only read-only ones), and
 // that no skill text tells Claude to approve a spend or get around a limit.
 import fs from 'node:fs';
@@ -253,6 +253,11 @@ check(`plugin README states the readonly tool count (${READONLY.size})`, preadme
 check('plugin README install commands match the marketplace and plugin names', preadme.includes(`/plugin install ${manifest.name}@${market.name}`) && preadme.includes('/plugin marketplace add Leeway-mcp/Leeway-mcp'));
 const rUnknown = [...preadme.matchAll(/`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g)].map((m) => m[1]).filter((w) => !TOOLS.has(w) && !NOT_TOOLS.has(w));
 check('every tool name in the plugin README exists in tools.js', rUnknown.length === 0, rUnknown.join(', '));
+check('plugin README names every skill and command, and the warn-only hook', [...MODEL_SKILLS.map((s) => `\`${s}\``), ...COMMANDS.map((s) => `/${s}`)].every((x) => preadme.includes(x)) && /A warning, never a block/.test(preadme));
+check(`plugin README changelog has the plugin version (${manifest.version})`, preadme.includes(`### ${manifest.version}`));
+check('main README names every command and says the hook only warns', COMMANDS.every((s) => readme.includes(`/${s}`)) && ['explain-refusal', 'policy-from-goal'].every((s) => readme.includes(s)) && /warn-only hook/.test(readme) && !/No hooks/.test(readme));
+check('site pages no longer say the plugin has no hooks', ['developers.html', 'docs.html'].every((f) => !/No hooks/.test(read(root, 'site', f))));
+check('the one-step install the READMEs give is the documented form', preadme.includes(`/plugin install ${manifest.name} --marketplace Leeway-mcp/Leeway-mcp`));
 check('main README documents the plugin install', readme.includes('/plugin install leeway@leeway-mcp'));
 
 /* ---------------- server.json for the official MCP Registry (docs/distribution/README.md) ---------------- */

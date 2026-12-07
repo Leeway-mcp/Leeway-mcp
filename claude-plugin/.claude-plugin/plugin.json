@@ -1,8 +1,8 @@
 {
   "name": "leeway",
   "displayName": "Leeway: spending guardrails for AI agents",
-  "version": "1.0.2",
-  "description": "Spending guardrails for AI agents (npm: leeway-mcp). Adds the Leeway MCP server read-only (no tool can sign) and a check-before-you-pay skill that runs Leeway's risk, simulation and policy tools before Claude pays, swaps, approves or sends anything. Plus /leeway-status and /leeway-policy.",
+  "version": "1.1.0",
+  "description": "Spending guardrails for AI agents (npm: leeway-mcp). Adds the Leeway MCP server read-only (no tool can sign) and a check-before-you-pay skill that runs Leeway's risk, simulation and policy tools before Claude pays, swaps, approves or sends anything. An explain-refusal skill says in plain words why a spend was refused or parked and what the owner can do, and policy-from-goal drafts a leeway.policy.json for the owner to test and apply. Commands: /leeway-status, /leeway-policy, /leeway-ledger and /leeway-guard-check (informational). A warn-only hook flags payment-like tools of other MCP servers. Nothing in the plugin can approve or spend.",
   "author": {
     "name": "Leeway",
     "email": "support@leeway.icu",
