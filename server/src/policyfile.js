@@ -890,7 +890,11 @@ export function applyRules(doc, input, { base = 'allow', history = [], failClose
           const mine = identities(input), agent = normAgentId(input.agent);
           const same = (h) => per.every((k) => (k === 'counterparty' ? !mine.length || (() => { const hs = identities(h); return !hs.length || hs.some((x) => mine.includes(x)); })() : agent == null || normAgentId(h.agent) == null || h.agent === agent));
           const perKey = per.map((k) => (k === 'counterparty' ? `c:${[...mine].sort().join(',')}` : `a:${agent ?? ''}`)).join('|');
-          const forWhom = per.map((k) => (k === 'counterparty' ? (input.counterparty ? ` for ${input.counterparty}` : '') : agent ? ` for agent ${agent}` : '')).join('');
+          // the identities the count is tied to: the counterparty and every party (an x402 / MPP pay-to) another spend may
+          // share, so a budget used up through a shared pay-to names that pay-to, not only this merchant (release review P3-1)
+          const sharedParties = mine.filter((x) => x !== input.counterparty);
+          const forCp = input.counterparty ? ` for ${input.counterparty}${sharedParties.length ? ` and its ${sharedParties.length > 1 ? 'parties' : 'party'} ${sharedParties.join(', ')} (spends to any of them count)` : ''}` : sharedParties.length ? ` for ${sharedParties.join(', ')}` : '';
+          const forWhom = per.map((k) => (k === 'counterparty' ? forCp : agent ? ` for agent ${agent}` : '')).join('');
           if (b.daily_usd != null) {
             const spent = scan.sum(rule, budgetWindow(scan, b, 'day', input.at), same, perKey);
             Object.assign(budget, { daily_usd: b.daily_usd, spent_today_usd: spent });
