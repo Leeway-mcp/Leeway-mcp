@@ -748,6 +748,14 @@ function noOptionReason(req, version) {
 }
 // the ledger line of an x402_pay refusal caused by schemes Leeway does not pay (empty when no option was refused for its scheme)
 const schemeRefusalReasons = (req) => [...new Set((req?.accepts ?? []).filter((o) => o && typeof o === 'object').map((o) => schemeRefusal(o.scheme, { short: true })).filter(Boolean))];
+// the reasons of an x402_unsupported entry: the scheme refusals when every option was refused for its scheme; otherwise
+// the real block reason first (each exact / upto option's own problem, or "no supported payment option"), then them
+function x402UnsupportedReasons(req, version, schemeReasons) {
+  const accepts = (req?.accepts ?? []).filter((o) => o && typeof o === 'object');
+  if (accepts.length && accepts.every((o) => schemeRefusal(o.scheme))) return schemeReasons;
+  const own = accepts.filter((o) => !schemeRefusal(o.scheme)).map((o) => (settleable(o) ? `${schemeNet(o)}: ${optionProblem(o, version)}` : `${schemeNet(o)}: no supported payment option`));
+  return [...new Set(own), ...schemeReasons];
+}
 // merchant-supplied option fields as display text (cut, control/bidi/zero-width/tag characters removed); null and undefined stay as they are
 const merchantText = (v, n) => (v == null ? v : cleanText(typeof v === 'string' ? v : JSON.stringify(v), n));
 const schemeNet = (o) => `${merchantText(o.scheme, 32)}/${merchantText(o.network, 64)}`;
@@ -869,10 +877,13 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     const m = mpp.find(mppPayable);
     if (m) return payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challenge: m.c, f: m.f });
     const reasons = [...new Set([...(req?.accepts?.length && protocol !== 'mpp' ? [noOptionReason(req, version)] : []), ...mpp.map((o) => `mpp ${o.c.params.method ?? '?'}/${o.c.params.intent ?? '?'}: ${mppProblem(o)}`)])];
-    // a refusal for a scheme Leeway does not pay is a deny like a policy deny: recorded as policy_denied (spend radar,
-    // ledger export), at $0 because the option was never priced; nothing was reserved or signed
+    // a 402 that offers a scheme Leeway does not pay is recorded as x402_unsupported (its own ledger kind, shown in the
+    // ledger export as a refusal), at $0 because the option was never priced; nothing was reserved or signed. Not
+    // policy_denied: the merchant chooses what its 402 offers, so these entries never count towards spend radar's
+    // denial_burst (or a radar pause), and they have their own per-hour cap. The scheme reasons are recorded only when
+    // they are the sole reason; next to an exact / upto option with its own problem, that problem comes first.
     const schemeReasons = protocol !== 'mpp' ? schemeRefusalReasons(req) : [];
-    if (schemeReasons.length) denied({ reasons: schemeReasons, counterparty: normCounterparty(new URL(url).host) }, { tool: 'x402', urlKey: urlKeyOf(url), ...(ctx.agent?.id && { agentId: ctx.agent.id }) }, 0);
+    if (schemeReasons.length) recordEvent('x402_unsupported', { tool: 'x402', urlKey: urlKeyOf(url), ...(ctx.agent?.id && { agentId: ctx.agent.id }), usd: 0, counterparty: normCounterparty(new URL(url).host), reasons: x402UnsupportedReasons(req, version, schemeReasons) });
     return { status: 'blocked', reason: reasons.join('; ') || (protocol === 'mpp' ? `the 402 offers no MPP challenge (${NO_MPP_HEADER})` : '402 response had no payment requirements') };
   }
   const upto = option.scheme === 'upto';

@@ -231,7 +231,7 @@ function ingest(c, line) {
   if (e?.kind === 'vote_refused') { c.valid++; c.last = e; return; }
   // spend radar entries (see recordEvent): not spends; their amount is `usd`, never `valueUsd`
   // a wrong passphrase or code on a decision link (decisions.js): not a spend; spend radar reads it (link_guessing)
-  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'link_auth_failed') { c.valid++; c.last = e; return; }
+  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'link_auth_failed' || e?.kind === 'x402_unsupported') { c.valid++; c.last = e; return; }
   // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
   // ledger.pause.json does not lift it
   if (e?.kind === 'radar_pause' && Number.isFinite(Date.parse(e.until))) { if (!c.pause || Date.parse(e.until) > Date.parse(c.pause.until)) c.pause = { until: new Date(Date.parse(e.until)).toISOString(), rules: Array.isArray(e.rules) ? e.rules.map(String).slice(0, 20) : [], seqs: Array.isArray(e.seqs) ? e.seqs.filter(Number.isInteger).slice(0, 50) : [], seq: e.seq }; c.valid++; c.last = e; return; }
@@ -355,7 +355,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_grant_proposed|grant_revoked)$/;
+export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_changed|vote_refused|radar_pause|policy_denied|x402_unsupported|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_grant_proposed|grant_revoked)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -589,7 +589,7 @@ export function urlKeyOf(url) {
  * 1 + dropped (an aggregate as dropped alone), so denial_burst sees every denial. At most cap + 60 + 60 entries per
  * kind per hour reach the file.
  */
-const EVENT_KINDS = new Set(['policy_denied', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed']);
+const EVENT_KINDS = new Set(['policy_denied', 'x402_unsupported', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed']);
 const EVENT_MAX_PER_HOUR = 600, EVENT_AGG_MS = 60_000;
 const eventState = new Map(); // kind -> { times, dropped, lastAgg, timer }
 const evState = (kind) => { if (!eventState.has(kind)) eventState.set(kind, { times: [], dropped: 0, lastAgg: -Infinity, timer: null }); return eventState.get(kind); };

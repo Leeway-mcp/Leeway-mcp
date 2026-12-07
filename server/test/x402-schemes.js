@@ -1,6 +1,6 @@
 // x402 schemes Leeway does not pay (1.0.3): every scheme but exact and upto is refused by name before anything is read
 // from chain or signed, in x402_quote rows (not payable, with the reason) and in x402_pay (blocked, nothing signed,
-// nothing reserved, recorded as policy_denied like a policy deny). Covers the spec's auth-capture and batch-settlement,
+// nothing reserved, recorded as x402_unsupported: its own ledger kind, never counted by spend radar's denial_burst). Covers the spec's auth-capture and batch-settlement,
 // a future scheme, malformed scheme strings, the reserved extra keys (paymentFlow, assetTransferMethod, splits), and
 // 402s offering several options: only a supported option's own fields reach the signature, upto at its maximum.
 // Offline: fixtures in test/fixtures/x402-schemes.mjs, an in-process merchant, test/fixtures/chain-stub.mjs for RPC.
@@ -32,6 +32,8 @@ let rpcCalls = 0;
 globalThis.fetch = (input, init) => { rpcCalls++; return stubFetch(input, init); };
 const F = await import('./fixtures/x402-schemes.mjs');
 const { evaluate, report, verifyLedger, createSession, listSessions, createGrant, listGrants } = await import('../src/policy.js');
+const { loadRadarConfig } = await import('../src/radar.js');
+const radarConfig = () => loadRadarConfig({}).cfg;
 const { payX402, quoteX402, BATCH_REFUSAL, AUTH_CAPTURE_REFUSAL, schemeRefusal, PAID_SCHEMES } = await import('../src/execute.js');
 const { approvalsFile } = await import('../src/approvals.js');
 
@@ -78,7 +80,7 @@ const grantLeft = () => listGrants().find((x) => x.id === grant.id).remainingUsd
 /**
  * The refusal contract, for one 402: quote lists the option as not payable with `rowRe` as its problem and prices
  * nothing; pay is blocked with `payRe`, makes no chain read, sends nothing to the merchant, reads no reputation,
- * reserves nothing (no approval, session and grant untouched, no spend). A scheme refusal leaves one policy_denied event
+ * reserves nothing (no approval, session and grant untouched, no spend). A scheme refusal leaves one x402_unsupported event
  * at $0; an exact/upto option problem (flow, transfer method, splits) records nothing (recorded: false), like the other
  * option problems (network, asset, EIP-712 domain).
  */
@@ -96,7 +98,7 @@ async function refused(label, host, req, rowRe, payRe = rowRe, { row = 0, record
   const added = ledger().slice(before.lines);
   const e = added[0];
   if (!recorded) { check(`${label}: an option problem leaves no ledger entry (as for a wrong network or domain)`, added.length === 0, JSON.stringify(added)); return { q, r, e }; }
-  check(`${label}: ledger records one policy_denied at $0 for the merchant, tool x402, reason under 160 characters`, added.length === 1 && e.kind === 'policy_denied' && e.tool === 'x402' && e.usd === 0 && e.counterparty === host && /^[0-9a-f]{16}$/.test(e.urlKey) && e.reasons.length >= 1 && e.reasons.every((x) => x.length <= 160 && /nothing was signed/.test(x)), JSON.stringify(added));
+  check(`${label}: ledger records one x402_unsupported at $0 for the merchant, tool x402, reason under 160 characters`, added.length === 1 && e.kind === 'x402_unsupported' && e.tool === 'x402' && e.usd === 0 && e.counterparty === host && /^[0-9a-f]{16}$/.test(e.urlKey) && e.reasons.length >= 1 && e.reasons.every((x) => x.length <= 160 && /nothing was signed/.test(x)), JSON.stringify(added));
   return { q, r, e };
 }
 
@@ -171,7 +173,7 @@ check('mixed: the authorization names the exact option\'s pay_to and amount, nev
 check('mixed: the validity window follows the exact option (60 s), not the auth-capture 86400 s', Number(auth.validBefore) <= now() + 60 && Number(auth.validBefore) > now());
 const sig = await verifyTypedData({ address: AGENT, domain: { name: 'USDC', version: '2', chainId: 80002, verifyingContract: getAddress(F.USDC_AMOY) }, primaryType: 'TransferWithAuthorization', types: { TransferWithAuthorization: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' }] }, message: { ...auth, value: BigInt(auth.value), validAfter: BigInt(auth.validAfter), validBefore: BigInt(auth.validBefore) }, signature: p.payload.signature });
 check('mixed: the signature verifies against the pinned USDC domain', sig === true);
-check('mixed: charged the exact amount, no policy_denied for the refused option', spentBy('mix.example') === 0.02 && ledger().at(-1).kind !== 'policy_denied');
+check('mixed: charged the exact amount, no refusal entry for the refused option', spentBy('mix.example') === 0.02 && !['policy_denied', 'x402_unsupported'].includes(ledger().at(-1).kind));
 
 // exact first, auth-capture second (v1 body): the exact option
 c = at(F.v1([F.exact('15000'), { ...F.authCapture('1'), payTo: F.EVIL }]));
@@ -204,14 +206,44 @@ check('exact upfront next to exact authorization: the authorization option is pa
 r = await pay('flow2.example', at(F.v2([F.exact('5000', { splits: [] })])));
 check('exact with an empty splits array is a single-payee exact and is paid', r.status === 'paid' && seen.at(-1).payload.payload.authorization.value === '5000', why(r));
 
-/* ================= the refusal is recorded like a policy deny ================= */
+/* ================= the refusal is recorded in its own kind, shaped like a policy deny ================= */
 const beforeDeny = ledger().length;
 r = await pay('deny.example', at(F.v2([F.exact('10000')])));
 const policyDeny = ledger().slice(beforeDeny).find((e) => e.kind === 'policy_denied');
 r = await pay('ac.example', at(F.v2([F.authCapture('10000')])));
 const schemeDeny = ledger().at(-1);
 const shape = (e) => Object.keys(e).filter((k) => !['at', 'day', 'seq', 'prev', 'hash', 'chain', 'asset', 'amount'].includes(k)).sort().join(',');
-check('a scheme refusal and a policy deny share the policy_denied entry shape (kind, tool, counterparty, usd, reasons, urlKey)', policyDeny && schemeDeny.kind === 'policy_denied' && shape(schemeDeny) === shape(policyDeny), `${shape(schemeDeny)} vs ${policyDeny && shape(policyDeny)}`);
+check('a scheme refusal is an x402_unsupported entry with the fields of a policy deny (kind, tool, counterparty, usd, reasons, urlKey)', policyDeny && schemeDeny.kind === 'x402_unsupported' && shape(schemeDeny) === shape(policyDeny), `${shape(schemeDeny)} vs ${policyDeny && shape(policyDeny)}`);
+
+/* ================= Y-S1: a merchant cannot raise spend radar's denial_burst with refused schemes ================= */
+const { radarAlerts } = await import('../src/radar.js');
+const { buildExport } = await import('../src/ledgerexport.js');
+const burstCfg = { ...radarConfig(), denialBurst: 3, denialWindowMin: 60 };
+const burstBefore = ledger().filter((e) => e.kind === 'x402_unsupported').length;
+for (let i = 0; i < 6; i++) await pay(`burst${i % 2}.example`, at(F.v2([F.authCapture('10000')])));
+const burstAdded = ledger().filter((e) => e.kind === 'x402_unsupported').length - burstBefore;
+const burstAlerts = radarAlerts({ hours: 1, cfg: burstCfg }).alerts ?? [];
+check('six refused-scheme 402s: six x402_unsupported entries, still visible in the ledger', burstAdded === 6, `${burstAdded}`);
+check('six refused-scheme 402s (threshold 3): no denial_burst alert, so no radar pause', !burstAlerts.some((a) => a.rule === 'denial_burst'), JSON.stringify(burstAlerts.map((a) => a.rule)));
+const exported = buildExport({}).rows.filter((x) => x.kind === 'x402_unsupported');
+check('ledger export lists the refusals as refused, with the reason', exported.length >= 6 && exported.every((x) => /^refused/.test(x.approved_by) && /nothing was signed/.test(x.policy_rules)) && exported.filter((x) => /burst/.test(x.counterparty) && /auth-capture/.test(x.policy_rules)).length === 6, JSON.stringify(exported[0]));
+// policy denials still raise it (the exclusion is for x402_unsupported only)
+for (let i = 0; i < 3; i++) await pay('deny.example', at(F.v2([F.exact('10000')])));
+check('three policy denials (threshold 3) still raise denial_burst', (radarAlerts({ hours: 1, cfg: burstCfg }).alerts ?? []).some((a) => a.rule === 'denial_burst'));
+
+/* ================= Y-S2: the recorded reason is the real one when an exact / upto option has its own problem ================= */
+let ys = ledger().length;
+r = await pay('ys2.example', at(F.v2([F.authCapture('10000'), F.exact('10000', { splits: [{ payTo: F.EVIL, amount: '5000' }] })])));
+let ye = ledger().slice(ys).find((e) => e.kind === 'x402_unsupported');
+check('auth-capture next to a split exact: blocked, and the entry names the problem of the exact option first, then the scheme', r.status === 'blocked' && ye && /^exact\/eip155:80002: .*extra\.splits/.test(ye.reasons[0]) && ye.reasons.some((x) => /auth-capture/.test(x)), JSON.stringify(ye));
+ys = ledger().length;
+r = await pay('ys2.example', at(F.v2([F.batch('10000'), { ...F.exact('10000'), network: 'eip155:10' }])));
+ye = ledger().slice(ys).find((e) => e.kind === 'x402_unsupported');
+check('batch-settlement next to an exact option on an unpinned network: the entry says "no supported payment option" first', ye && /no supported payment option/.test(ye.reasons[0]) && ye.reasons.some((x) => /batch-settlement/.test(x)), JSON.stringify(ye));
+ys = ledger().length;
+r = await pay('ys2.example', at(F.v2([F.authCapture('10000'), F.batch('10000')])));
+ye = ledger().slice(ys).find((e) => e.kind === 'x402_unsupported');
+check('only refused schemes: the entry holds the scheme refusals alone', ye && ye.reasons.length === 2 && ye.reasons.every((x) => /nothing was signed/.test(x)), JSON.stringify(ye));
 // MPP-only restriction: protocol "mpp" never records x402 scheme refusals (the x402 offer was not considered)
 const lines = ledger().length;
 r = await pay('ac.example', at(F.v2([F.authCapture('10000')])), { protocol: 'mpp' });

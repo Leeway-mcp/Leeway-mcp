@@ -113,6 +113,7 @@ export function exportRows(entries, pick = () => true) {
   const describe = (e) => {
     switch (e.kind) {
       case 'policy_denied': return { approved_by: 'denied', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
+      case 'x402_unsupported': return { approved_by: 'refused (x402 option not supported)', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
       case 'approval_requested': return { approved_by: `requested ${e.approval ?? ''}`.trim() };
       case 'approval_decided': return { approved_by: `${e.decision === 'approve' ? 'approved' : 'denied'} ${e.approval} by ${clean(e.by || 'owner', 40)}` };
       case 'approval_used': return { approved_by: `used ${e.approval}` };
