@@ -80,7 +80,7 @@ Added after the re-check, for the `cdp` signer (preview, unreleased). Read on 20
 
 Open points (marked in `cdp.js`, SIGNERS.md and here; the owner's live run settles them):
 
-- **The HTTP status of a policy rejection.** `policy_violation` is in the `ErrorType` enum ("The rejected request is final"), but no endpoint lists it, and the simulate endpoint never returns it. Leeway reads `errorType: policy_violation` as a refusal whatever the status; the mock answers 403.
+- **The HTTP status of a policy rejection.** `policy_violation` is in the `ErrorType` enum ("The rejected request is final"), but no endpoint lists it, and the simulate endpoint never returns it. Leeway reads `errorType: policy_violation` as a refusal whatever the status, except a 5xx from `send/transaction`, which stays an unknown outcome (red team AC-C2); the mock answers 403.
 - **429 on the signing endpoints.** Documented on the errors and rate-limits pages, absent from the endpoints' response lists.
 - **The bearer JWT claims.** The authentication page's manual samples (Ruby, PHP, C++, C#) set `uri` (a string) and `aud: ["cdp_service"]`; the SDK sets `uris` (an array) and no `aud`. Leeway follows the SDK 1.64.0. Some non-SDK samples for the wallet token use HMAC; the SDK uses ES256 with a PKCS#8 key, as Leeway does.
 - **Whether CDP keeps error answers under an idempotency key.** The guide only promises the first answer for a retried request; the mock keeps successful answers only.
@@ -95,7 +95,7 @@ Open points (marked in `cdp.js`, SIGNERS.md and here; the owner's live run settl
 - `signers/index.js`: `providerTimeoutMs` dep (the harness injects short timeouts).
 - `console.js`: `doctor` prints the probe as `signer check` rows; never with `--health` (I2-1 stays fixed: a health check contacts no provider).
 - Tests: `test/signers-10.js` (28 checks), `test/signers-e2e/run.mjs` (89 replay checks over 20 cassettes).
-- Later, unreleased: `signers/cdp.js` (section 1.4), `test/signers-cdp.js` (42 checks), 13 cdp scenarios in the harness (132 replay checks over 30 cassettes in all).
+- Later, unreleased: `signers/cdp.js` (section 1.4), `test/signers-cdp.js` (52 checks), 13 cdp scenarios in the harness (132 replay checks over 30 cassettes in all).
 
 ## 2. The E2E harness (`server/test/signers-e2e/`)
 
