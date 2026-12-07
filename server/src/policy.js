@@ -293,13 +293,15 @@ function ingest(c, line) {
   if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0 }; c.byMandate.set(e.mandate, { usd: round(u.usd + e.valueUsd), n: u.n + 1 }); }
 }
 function readAt(fd, pos, len) { const b = Buffer.alloc(len); return b.subarray(0, fs.readSync(fd, b, 0, len, pos)); }
-// The file's identity as sync() compares it (bigint stat: exact inode numbers and nanosecond times).
-const identityOf = (st) => ({ size: st.size, mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs, birthNs: st.birthtimeNs, ino: st.ino, dev: st.dev });
+// The file's identity as sync() compares it (bigint stat: exact inode numbers and nanosecond times). The birth time
+// counts where the OS reports a real one (Windows, macOS); elsewhere libuv may report ctime in its place.
+const REAL_BIRTHTIME = process.platform === 'win32' || process.platform === 'darwin';
+const identityOf = (st) => ({ size: st.size, mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs, birthNs: REAL_BIRTHTIME ? st.birthtimeNs : 0n, ino: st.ino, dev: st.dev });
 // Why the bytes already ingested may no longer be the bytes on disk, or null. Reads at most the last TAIL_BYTES.
 function rewriteReason(c, st, open) {
   const s = c.seen;
   if (!s) return 'unknown';
-  if (st.ino !== s.ino || st.dev !== s.dev || st.birthtimeNs !== s.birthNs) return 'replaced';
+  if (st.ino !== s.ino || st.dev !== s.dev || (REAL_BIRTHTIME && st.birthtimeNs !== s.birthNs)) return 'replaced';
   if (st.size < BigInt(c.size)) return 'truncated';
   const timesChanged = st.mtimeNs !== s.mtimeNs || st.ctimeNs !== s.ctimeNs;
   if (st.size === s.size && timesChanged) return 'rewritten in place';
