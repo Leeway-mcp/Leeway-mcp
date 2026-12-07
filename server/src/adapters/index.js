@@ -418,10 +418,10 @@ export function createLeewayGuard({ client = null, actions = {}, store = new Map
         store.set(key, { ...rec, outcome: o, at: Date.now() });
         return o;
       }
-      // the same tool call with other arguments (an edited call, or a framework that normalised the input differently):
-      // a new call to Leeway, unless something already ran under this call id. One tool call never runs twice: it
-      // reports what ran (the approval hook may have sent it already).
-      if (rec && ['done', 'failed'].includes(rec.outcome.status)) return rec.name === name ? rec.outcome : refused(name, `tool call ${key} already ran ${rec.name}; make a new call for another action`);
+      // the same tool call id with another tool or other arguments: a different call (another agent or thread whose
+      // framework produced the same id, or a reused id). Refused, whatever the record holds: never another call's
+      // outcome or content, and never a second run or a new request that would replace the record of the first call.
+      if (rec) return refused(name, 'tool call id reused with other arguments; nothing was sent. Make a new tool call (a new tool call id) for this action');
       // a new tool call identical to one Leeway parked earlier (the model asks again, e.g. after the app approved while
       // the owner had not): it waits on that same approval instead of filing a second request with the owner. The
       // approval stays bound to these exact parameters and single use, in Leeway.
