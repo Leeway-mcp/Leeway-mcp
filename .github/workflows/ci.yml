@@ -56,6 +56,8 @@ jobs:
           node extension/test/parity.test.mjs
           node extension/test/badge.test.mjs
           node extension/test/wrapped.test.mjs
+          node extension/test/router.test.mjs
+          node extension/test/permit2.test.mjs
       - name: Site stats summary test (offline)
         run: node --test deploy/leeway-web/test/stats-summary.test.mjs
       - name: "Deploy gate tests (offline: local git repos, fake GitHub API)"
