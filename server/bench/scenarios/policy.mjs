@@ -2,10 +2,16 @@
 // (src/policy.js imported directly: no MCP transport, no network). The runner gives this process its own state folder.
 //   cold          first evaluate() in a fresh process: reads, parses and chain-checks the whole ledger once
 //   warm          evaluate() with the ledger cache built and the ledger file untouched for more than 2 s
-//   after_write   evaluate() right after a ledger write (within policy.js SETTLE_MS = 2 s of it)
+//   after_write   evaluate() right after a ledger write (within policy.js SETTLE_MS = 2 s of it: the 64 KiB tail compare)
 //   append        record() of one spend, back to back (each one lands within 2 s of the previous write)
 //   append_idle   record() of one spend after 2 s without a write (full mode only: it waits between samples)
 //   verify        verifyLedgerFull(): the MCP tool verify_ledger, every line re-hashed
+//   radar_pass    the spend radar pass a server runs after every append (radar.js detectLive: the incremental index fed
+//                 from the policy cache), timed right after one record()
+//   radar_full    detect() over a full verified snapshot (ledgerSnapshot: every line re-read and re-hashed): what the
+//                 radar read tools (spend_report, radar_alerts, the CLI, the dashboard) cost, and every pass did before
+//   reverify_bg   the background re-hash of the whole ledger (policy.js reverifyLedger: async 1 MiB reads), off the
+//                 request path; due once the file settles after writes, at most every 10 s, and every 10 minutes
 import fs from 'node:fs';
 import { argsOf, emit, mb, measure, once, rng, stats, writeLedger } from '../lib.mjs';
 
@@ -14,7 +20,7 @@ const size = a.size ?? 0, seed = a.seed ?? 42;
 const log = writeLedger(process.env.LEEWAY_LEDGER, { entries: size, seed, todayShare: a.todayShare ?? 0.002 });
 
 const imp = await once(() => import('../../src/policy.js'));
-const { evaluate, record, verifyLedgerFull } = imp.value;
+const { evaluate, record, verifyLedgerFull, reverifyLedger } = imp.value;
 const rand = rng(seed + 1);
 const parties = Array.from({ length: 50 }, (_, i) => (i % 2 ? `api${i}.merchant.example` : `0x${(i + 1).toString(16).padStart(40, '0')}`));
 const req = () => ({ valueUsd: Number((0.1 + rand() * 20).toFixed(2)), merchant: parties[Math.floor(rand() * parties.length)] });
@@ -34,13 +40,17 @@ out.metrics.warm = stats(await measure(() => evaluate(req()), { warmup: a.warmup
 if (!a.onlyEval) {
   step('warm done');
   out.metrics.verify = stats(await measure(() => { const v = verifyLedgerFull(); if (!v.ok) throw new Error('verify failed'); }, { warmup: 1, iters: a.verifyIters ?? 20 }));
-  // the spend radar's pass (radar.js detect: ledgerSnapshot re-reads and re-hashes every line, then the rules run). A
-  // server or firewall process (radar on by default) runs one after every ledger append, coalesced, on its event loop
-  const { detect } = await import('../../src/radar.js');
-  out.metrics.radar_pass = stats(await measure(() => detect({}), { warmup: 1, iters: a.radarIters ?? a.verifyIters ?? 20 }));
-  step('radar done');
+  // the spend radar: a server or firewall process (radar on by default) runs a pass after every ledger append, coalesced,
+  // on its event loop. radar_pass is that pass (incremental, fed from the policy cache), right after an append;
+  // radar_full is the full pass over a re-read, re-hashed snapshot (the radar read tools; every pass before this change)
+  const { detect, detectLive } = await import('../../src/radar.js');
   let k = 0;
   const spend = () => record({ valueUsd: 0.5, counterparty: parties[k++ % parties.length], memo: `bench ${k}` });
+  out.metrics.radar_full = stats(await measure(() => detect({}), { warmup: 1, iters: a.radarIters ?? a.verifyIters ?? 20 }));
+  detectLive(); // builds the radar index once, as a server's first pass does
+  out.metrics.radar_pass = stats(await measure(() => detectLive(), { warmup: 2, iters: a.afterWriteIters ?? 50, setup: () => spend() }));
+  out.metrics.reverify_bg = stats(await measure(async () => { const r = await reverifyLedger(); if (r.ok === false) throw new Error('re-hash mismatch'); }, { warmup: 1, iters: a.verifyIters ?? 20 }));
+  step('radar done');
   step('verify done');
   out.metrics.after_write = stats(await measure(() => evaluate(req()), { iters: a.afterWriteIters ?? 50, setup: () => spend() }));
   // bytes read from the ledger by one evaluate() right after a write: a count, not a timing, so it does not depend on

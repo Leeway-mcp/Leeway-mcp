@@ -73,6 +73,8 @@ export const RESERVED_PER_SCOPE = 50;
 /** Expiry passes: at most one per SCAN_EVERY_MS across processes, each holding the lock for SCAN_BUDGET_MS at most. */
 export const SCAN_EVERY_MS = 60_000;
 const SCAN_BUDGET_MS = 150;
+// a pass always examines at least this many records (a slow folder listing never stalls expiry), then stops on budget
+const SCAN_MIN_CHUNK = 16;
 const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -485,18 +487,19 @@ const scanDue = (meta, now) => !meta?.counts || typeof meta.total !== 'number' |
 /**
  * One expiry pass, under the lock: the counts are rebuilt from the folder (readdir), then records are examined in name
  * order from where the last pass stopped, a stat each, a read only for those whose file is older than KEY_TTL_MS, and
- * dropped only when EXPIRED (never a running one). The pass stops after SCAN_BUDGET_MS and the next one continues.
+ * dropped only when EXPIRED (never a running one). The budget covers the whole pass, the folder listing included: it
+ * stops once SCAN_BUDGET_MS is spent (after at least SCAN_MIN_CHUNK records) and the next pass continues from the cursor.
  */
 function scan(meta, now, op, budget = SCAN_BUDGET_MS) {
+  const t0 = Date.now();
   const names = listRecords().sort();
   const counts = {};
   for (const n of names) counts[n.slice(0, 16)] = (counts[n.slice(0, 16)] ?? 0) + 1;
   let total = names.length;
-  const t0 = Date.now();
   const from = typeof meta?.cursor === 'string' ? names.findIndex((n) => n > meta.cursor) : 0;
   let cursor = null;
   for (let k = 0, i = Math.max(from, 0); k < names.length; k++, i = (i + 1) % names.length) {
-    if (Date.now() - t0 > budget) { cursor = names[(i + names.length - 1) % names.length]; break; }
+    if (k >= SCAN_MIN_CHUNK && Date.now() - t0 > budget) { cursor = names[(i + names.length - 1) % names.length]; break; }
     beat();
     const n = names[i], f = path.join(idempotencyDir, n);
     let mtime;
@@ -593,5 +596,7 @@ export function markRunningForTest({ key, scope, tool, params, now = Date.now() 
 export const recordFileForTest = (scope, key) => fileOf(scope, key);
 export const maintainForTest = (scope, now = Date.now()) => locked(() => { const meta = readMeta(); const step = meta.lastAt ? Math.min(Math.max(now - meta.lastAt, 0), OP_STEP_MAX_MS) : 0; const op = (meta.op ?? 0) + step; const r = scan({}, now, op, Infinity); writeMeta({ ...meta, lastAt: now, op, counts: r.counts, total: r.total, cursor: null, scanAt: now }); });
 export const metaFileForTest = () => metaFile();
+/** For tests and the bench: one expiry pass with the default budget, under the lock; its time, records examined and cursor. */
+export const scanForTest = (now = Date.now(), budget = SCAN_BUDGET_MS) => locked(() => { const meta = readMeta(); const t0 = Date.now(); const r = scan(meta, now, meta.op ?? 0, budget); const ms = Date.now() - t0; writeMeta({ ...meta, counts: r.counts, total: r.total, cursor: r.cursor, scanAt: now }); return { ms, total: r.total, cursor: r.cursor }; });
 /** Strip the key fields a client sends from a tool's arguments: they are never part of the action. */
 export const withoutKeys = (args) => { const { approval_id: _a, idempotency_key: _k, ...rest } = args ?? {}; return rest; };
