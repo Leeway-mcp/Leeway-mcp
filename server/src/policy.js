@@ -314,7 +314,7 @@ function appendEntry(body) {
   const m0 = readMark();
   const wasRewound = body.kind !== 'rewind_acknowledged'
     && !(!rewoundHere && m0 && m0.seq > 0 && m0.seq === c.lines && m0.hash === last?.hash)
-    && ledgerRewind().rewound;
+    && rewindOf(c, m0).rewound; // `c` was just synced under the lock; never ledgerRewind() here (see rewindOf)
   const entry = { seq: (last?.seq ?? 0) + 1, ...body, prev: last?.hash ?? GENESIS };
   entry.hash = hashOf(entry);
   fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
@@ -395,7 +395,11 @@ export function ledgerRewind() {
   // the marker before the ledger: a writer appends its line first and moves the marker after, so a marker read first
   // never names an entry the ledger read next does not have yet (a concurrent append is not a rewind)
   const m = readMark();
-  const c = readLog();
+  return rewindOf(readLog(), m);
+}
+// ledgerRewind() for a cache and marker the caller already read (in that order: the marker first). appendEntry uses it:
+// readLog() may import pre-0.6 entries, which appends, and would recurse under the reentrant lock.
+function rewindOf(c, m) {
   if (rewoundHere) return rewound('process', rewoundHere);
   // the first start of 0.7.5 writes the marker (see initHeadMarker): seq 0 on an empty ledger, the head of an older
   // ledger otherwise. A ledger with entries and no marker was rebuilt, or the marker was removed.
