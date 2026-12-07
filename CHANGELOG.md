@@ -2,6 +2,17 @@
 
 ## Server
 
+### Unreleased
+
+Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). The server code is unchanged; this section is the Claude Code plugin.
+
+#### Added
+- **Claude Code plugin 1.1.0** (`claude-plugin/`, still read-only: nothing in it can approve or spend). Skills Claude loads on its own: `explain-refusal` (when a Leeway tool refuses or parks a spend, each reason in plain words from the result and `policy_explain`'s rule trace, and what the owner can do: approve or deny in Telegram or the CLI, a grant or session, or the setting that decided; never a way around a limit) and `policy-from-goal` (a plain-English goal becomes a draft `leeway.policy.json` with `policy test` cases, using only conditions the engine supports, plus the `policy check` / `test` / `replay` commands; the owner applies it). Commands: `/leeway-ledger [period]` (recent ledger activity from `verify_ledger`, `spend_report`, `ledger_export` and `spending_report`, no secrets printed) and `/leeway-guard-check` (pasted calldata through `simulate_tx`, `check_address`, `scan_token` and `policy_explain`; typed data read the way the firewall classifies it; informational). One warn-only PreToolUse hook: a fixed warning before Claude calls a payment-like tool of another MCP server, which Leeway does not cover; it makes no permission decision and never blocks. Design and sources: `docs/design/claude-plugin.md`
+
+#### Changed
+- The plugin has its own version from 1.1.0 (it was kept equal to the server's); its changelog is in `claude-plugin/README.md`. Checked against the Claude Code plugin docs read on 2026-12-07; the READMEs give the one-step install (`/plugin install leeway --marketplace Leeway-mcp/Leeway-mcp`).
+- `test/claude-plugin.js` (178 checks, offline): the current reserved marketplace and plugin names, only documented SKILL.md keys, the description length limit, no `` !`command` `` in a skill, every tool a skill names exists (readonly ones outside check-before-you-pay), a sentence-level check that no skill tells Claude to approve or get around a limit, the policy-from-goal example run through the policy engine, and the hook's matcher and output.
+
 ### 1.0.2 · Team grants (preview), Guard 0.4.1 (2026-12-07)
 A team can vote on a grant or a budget session from each approver's own machine (a preview, off by default: `LEEWAY_TEAM_GRANTS=preview` on the team server), and any one approver revokes it alone, with a receipt signed by the server's team key; `/team` requests are signed with a version 2 header (method, path, host, body hash, one-time nonce); hex input of megabytes gets an ordinary validation error instead of a stack overflow; and Leeway Guard 0.4.1 (inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, "no profile found" on the badge), built, not uploaded. Release notes: [docs/releases/v1.0.2.md](docs/releases/v1.0.2.md).
 

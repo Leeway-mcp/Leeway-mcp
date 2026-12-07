@@ -1,20 +1,21 @@
 # Claude Code plugin: design notes
 
-Status: built on `feat/claude-plugin`. Nothing is published or submitted. Roadmap items: "Claude plugin" and "Directories" under Distribution.
+Status: 1.0 shipped on `main` (plugin version 1.0.2); 1.1.0 (this refresh) is on `feat/claude-plugin-refresh`. Nothing is submitted to Anthropic's directory. Roadmap items: "Claude plugin" and "Directories" under Distribution.
 
 ## Sources
 
-Every page was fetched on **2026-12-05**. The Claude Code and claude.com pages show no last-updated date, so the fetch date is the reference.
+Pages 1-5 and 9 were read again on **2026-12-07** for the 1.1.0 refresh; 6-8 were read on 2026-12-05. The Claude Code and claude.com pages show no last-updated date, so the fetch date is the reference.
 
 | # | Page | Used for |
 |---|---|---|
-| 1 | [Plugin manifest reference](https://code.claude.com/docs/en/plugins-reference) | `plugin.json` fields, path rules, the standard layout, `claude plugin validate`, reserved plugin names, `${CLAUDE_PLUGIN_ROOT}` |
+| 1 | [Plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference.md) (the old `plugins-reference` URL serves the same page) | `plugin.json` fields, path rules, the standard layout, `claude plugin validate`, reserved plugin names, `${CLAUDE_PLUGIN_ROOT}`, the hooks file shape |
 | 2 | [Marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference.md) | `.claude-plugin/marketplace.json`: required `name`, `owner`, `plugins`; plugin entry `name` + `source`; relative `./` sources; reserved marketplace names |
 | 3 | [Add components to a plugin](https://code.claude.com/docs/en/plugins/components.md) | skills vs commands, `.mcp.json`, tool names `mcp__plugin_<plugin>_<server>__<tool>`, hooks |
-| 4 | [Skills](https://code.claude.com/docs/en/skills.md) | `SKILL.md` front matter (`name`, `description`, `when_to_use`, `disable-model-invocation`, `argument-hint`, `allowed-tools`), command names of plugin skills |
+| 4 | [Skills](https://code.claude.com/docs/en/skills.md) | `SKILL.md` front matter (`name`, `description`, `when_to_use`, `disable-model-invocation`, `argument-hint`, `allowed-tools`, `disallowed-tools`, `context`, `hooks`, `paths` and others), the 1,536-character listing limit, `$ARGUMENTS`, the `` !`command` `` shell injection, command names of plugin skills, `commands/` merged into skills |
 | 5 | [Publish and distribute a plugin](https://code.claude.com/docs/en/plugins/publish.md) | own GitHub marketplace, the user install commands, the route to Anthropic's directory |
 | 6 | [Plugin pre-submission checklist](https://claude.com/docs/plugins/pre-submission-checklist) | the directory portal's checks |
 | 7 | [Anthropic Software Directory Policy](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy), page dated October 27, 2026 | what the directory accepts |
+| 9 | [Hooks reference](https://code.claude.com/docs/en/hooks.md) | PreToolUse matcher syntax (a JavaScript regex for anything beyond plain names and `\|`), `systemMessage` (a warning shown to the user), leaving out `permissionDecision` keeps the normal permission flow, exit code 2 blocks, shell form and exec form, `timeout` |
 | 8 | [MCP Registry quickstart](https://modelcontextprotocol.io/registry/quickstart) and [authentication](https://modelcontextprotocol.io/registry/authentication) | `server.json` schema `2025-12-11`, `mcp-publisher`, org namespaces |
 
 Local tool: Claude Code **2.1.328** (`claude plugin validate`, `claude plugin marketplace add`, `claude plugin install`).
@@ -28,16 +29,21 @@ Local tool: Claude Code **2.1.328** (`claude plugin validate`, `claude plugin ma
 ```
 .claude-plugin/marketplace.json        marketplace "leeway-mcp", one plugin "leeway" -> ./claude-plugin
 claude-plugin/
-  .claude-plugin/plugin.json           name, displayName, version 0.9.1, author, license MIT, icon, URLs, network.hosts
+  .claude-plugin/plugin.json           name, displayName, version 1.1.0, author, license MIT, icon, URLs, network.hosts
   .mcp.json                            the MCP server
+  hooks/hooks.json                     one warn-only PreToolUse hook (1.1.0)
   icon.png                             512x512 (same file as server/mcpb/icon.png)
-  README.md                            what the plugin runs, sends and stores (the directory reads it)
-  skills/check-before-you-pay/SKILL.md
-  skills/leeway-status/SKILL.md
-  skills/leeway-policy/SKILL.md
+  README.md                            what the plugin runs, sends and stores (the directory reads it), changelog
+  skills/check-before-you-pay/SKILL.md model-invoked
+  skills/explain-refusal/SKILL.md      model-invoked (1.1.0)
+  skills/policy-from-goal/SKILL.md     model-invoked (1.1.0)
+  skills/leeway-status/SKILL.md        user-typed
+  skills/leeway-policy/SKILL.md        user-typed
+  skills/leeway-ledger/SKILL.md        user-typed (1.1.0)
+  skills/leeway-guard-check/SKILL.md   user-typed (1.1.0)
 ```
 
-The marketplace name `leeway-mcp` avoids the reserved names [2]. The plugin name `leeway` avoids the reserved words `claude`, `anthropic` and `official` [1][6].
+The marketplace name `leeway-mcp` avoids the reserved names [2]. That list grew by 2026-12-07 (`life-sciences`, `knowledge-work-plugins`, `claude-for-legal`, `healthcare`, `claude-plugin-test`, JavaScript object member names, other spellings of a reserved name, and the `<owner>-<repo>` download folder of a registered GitHub marketplace, here `Leeway-mcp-Leeway-mcp`); the test carries it. The plugin name `leeway` avoids the names that pass as Anthropic's own (the `claude-`, `anthropic-`, `anthropics-` and `cc-plugin-` prefixes, `claude-code`, `claude-mods`, `official` beside `claude`) [1][6].
 
 **MCP server** [1][3]. `.mcp.json` at the plugin root uses the same shape as a project `.mcp.json`. The server shows in `/mcp` as `plugin:leeway:leeway`, and its tools are named `mcp__plugin_leeway_leeway__<tool>`. Ours:
 
@@ -48,11 +54,20 @@ The marketplace name `leeway-mcp` avoids the reserved names [2]. The plugin name
 
 This is the env of the README's one-click installs, and `test/claude-plugin.js` compares the two. With `LEEWAY_PROFILE=readonly`, the server lists 26 tools and no signing tool. With `LEEWAY_EXECUTION=off`, every signing path is off as well. The plugin sets both in the server's environment, which `~/.leeway-mcp/config.env` cannot override (`src/configfile.js`: env always wins, and an untrusted file can only tighten).
 
-**Skills, not commands** [3][4]. The docs call `commands/` the older format and say new work should use skills. A plugin skill runs as `/<plugin>:<name>`, and the bare `/<name>` also works when no other command has that name. So the skill folders are named `leeway-status` and `leeway-policy`: users type `/leeway-status` or `/leeway:leeway-status`. A folder named `status` would collide with the built-in `/status`. Both of them set `disable-model-invocation: true`, so only the user starts them. `check-before-you-pay` stays model-invocable, which is the point of it: Claude loads it when a request matches its description.
+**Skills, not commands** [3][4]. The docs (2026-12-07) still call `commands/` the older format, say custom commands have been merged into skills, and say new work should use skills. So the 1.1.0 commands `/leeway-ledger` and `/leeway-guard-check` are skills with `disable-model-invocation: true`, like `/leeway-status` and `/leeway-policy`. A plugin skill runs as `/<plugin>:<name>`, and the bare `/<name>` also works when no other command has that name. So the skill folders are named `leeway-status` and `leeway-policy`: users type `/leeway-status` or `/leeway:leeway-status`. A folder named `status` would collide with the built-in `/status`. The four commands set `disable-model-invocation: true`, so only the user starts them. `check-before-you-pay`, `explain-refusal` and `policy-from-goal` stay model-invocable, which is the point of them: Claude loads one when a request or a tool result matches its description. No skill uses `` !`command` `` (it runs a shell command when the skill loads), `context: fork`, `hooks` or `allowed-tools`, and every `description` plus `when_to_use` stays under the 1,536-character listing limit [4]. The test checks all of it.
 
-**No hooks, no pre-approval.** The plugin ships no `hooks/`, sets no `hooks` key, and no skill sets `allowed-tools`. Leeway's own approvals (owner key, Telegram, CLI) are outside Claude Code entirely, so nothing in the plugin can approve a spend. The test fails if a hook, `bin/`, `allowed-tools` or a loosening env key (agent key, execution chains, allowlists, `LEEWAY_TOOLS`, `LEEWAY_CONFIG` and so on) appears.
+**What 1.1.0 adds, and what it does not.** Everything new reads; nothing can approve or spend.
 
-**Install** [5]. In a session: `/plugin marketplace add Leeway-mcp/Leeway-mcp`, then `/plugin install leeway@leeway-mcp`. Since v2.1.275, `/plugin install leeway --marketplace Leeway-mcp/Leeway-mcp` does both. From a shell: `claude plugin marketplace add Leeway-mcp/Leeway-mcp` and `claude plugin install leeway@leeway-mcp`. The repository is large (site, extension, creatives), so `--sparse .claude-plugin claude-plugin` limits the clone to what the plugin needs [2]. Users get updates with `claude plugin update leeway@leeway-mcp`. Because `version` is set, a release must bump it; the test keeps it equal to `server/package.json`.
+- `explain-refusal` maps each reason a Leeway tool returns (hard cap, denylist, screening, allowlist, policy-file rule, per-transaction and daily limits, velocity, owner rule, unavailable reputation, radar pause, rewound ledger, simulation verdicts) to what it means and what the owner can do: approve or deny that one request in Telegram, a decision link or `leeway-mcp approve|deny <id>`; a grant or budget session the owner creates; or the setting that decided, named without recommending a value. It says which refusals no approval overrides, and lists the ways past a decision it must never suggest (splitting, another recipient, route, chain or wallet, waiting out the daily reset). It uses `approval_status` only if the profile lists it (`readonly` does not).
+- `policy-from-goal` writes a draft `leeway.policy.json` and fixture cases. Its condition table is the engine's `WHEN_KEYS`, chain names and action types (the test compares them), its worked example passes `parsePolicy` with no warnings, and its cases pass through the same fixture path as `leeway-mcp policy test`. It says what a policy file cannot express: there is no negation, so "only these hosts" is `LEEWAY_ALLOWLIST` (exact entries; `policy.js` compares with `includes`) with `LEEWAY_MICRO_ALLOWANCE_USD=0`, in the client config. The owner runs `policy check`, `policy test` and `policy replay` and applies the file; the skill never sets `LEEWAY_POLICY_FILE` or edits a config.
+- `/leeway-ledger` runs `verify_ledger` first, then `spend_report` (by day and by counterparty), one capped `ledger_export` (JSON, spends only, 100 rows, no paging past the 6-a-minute limit) and `spending_report`. It prints no key material, tokens, signatures or raw export.
+- `/leeway-guard-check` sends pasted calldata through `simulate_tx`, `check_address`, `scan_token` and `policy_explain`. No MCP tool simulates an EIP-712 signature, so for typed data Claude classifies it the way `classifyTypedData` in `src/firewall.js` does (Permit2 by its canonical address or domain name, EIP-2612 and DAI permits, EIP-3009, marketplace orders, otherwise unknown) and says that part is its own reading; the address, token and policy checks are Leeway's. The answer opens by saying it is informational: nothing was signed or approved.
+
+**One hook, warn-only** [1][9]. 1.0 had no hooks. 1.1.0 adds `hooks/hooks.json` with one PreToolUse entry. Its matcher, a JavaScript regex, catches payment-like tool names on MCP servers other than Leeway (pay, payment, transfer, swap, withdraw, purchase, buy, checkout, x402, send + transaction/tx/token/funds and similar, sign + transaction/typed data/permit, approve + token/spender/allowance, in snake, kebab or camel case). It skips `mcp__plugin_leeway_leeway__*` and `mcp__leeway__*`, names that start with a read verb (list, get, read, search, fetch, query, describe, retrieve, show, find, view, check, quote, estimate, simulate, preview) and names containing quote, status, history, estimate, simulate or preview. Its command is shell form and only `echo`es a fixed `{"systemMessage": ...}` in ASCII with no quotes or variables, so `sh`, Git Bash and PowerShell print the same JSON (checked in sh and Windows PowerShell 5.1). The docs say `systemMessage` is shown to the user, and that a PreToolUse hook that exits 0 without a `permissionDecision` leaves the call to the normal permission flow [9]. It sets no `permissionDecision`, never exits 2, has no `onFailure: "block"` and a 5-second timeout, so it can neither approve nor block. A blocking hook would be one more thing for users to fight, and an allowing one would pre-approve tools, which this plugin never does. The test runs the matcher over 15 names it must warn on and 20 it must not (Leeway's own tools, `send_message`, `approve_pull_request`, `send_payload`, `list_payments`, `get_swap_quote`, `payment_status` and others).
+
+**No pre-approval.** No skill sets `allowed-tools`, and the plugin sets no permission rules. Leeway's own approvals (owner key, Telegram, CLI) are outside Claude Code entirely, so nothing in the plugin can approve a spend. The test fails if `bin/`, `commands/`, `agents/`, `monitors/`, `allowed-tools`, a second hook or a hook output other than `systemMessage`, or a loosening env key (agent key, execution chains, allowlists, `LEEWAY_TOOLS`, `LEEWAY_CONFIG` and so on) appears. It also reads every skill sentence by sentence: a sentence that mentions a way past a decision (split, raise, bypass, another wallet, `LEEWAY_EXECUTION=on` and so on) must also say not to, and a sentence about approving must put the approval with the owner.
+
+**Install** [5]. In a session: `/plugin marketplace add Leeway-mcp/Leeway-mcp`, then `/plugin install leeway@leeway-mcp`. Since v2.1.275, `/plugin install leeway --marketplace Leeway-mcp/Leeway-mcp` does both. From a shell: `claude plugin marketplace add Leeway-mcp/Leeway-mcp` and `claude plugin install leeway@leeway-mcp`, or since v2.1.292 `claude plugin install leeway --marketplace Leeway-mcp/Leeway-mcp` [5]. The repository is large (site, extension, creatives), so `--sparse .claude-plugin claude-plugin` limits the clone to what the plugin needs [2]. Users get updates with `claude plugin update leeway@leeway-mcp`; auto-update is off by default for a third-party marketplace [5]. Because `version` is set, users see a change only when it is bumped [1][5]. Until 1.0.2 the test kept it equal to `server/package.json`. From 1.1.0 the plugin has its own version (plain semver, changelog in `claude-plugin/README.md`), because the plugin changes without a server release and the server it starts is always `leeway-mcp@latest`. The marketplace entry sets no `version` (plugin.json would win, and validate warns) [2].
 
 ## Anthropic's directory
 
@@ -73,6 +88,14 @@ All runs used an isolated HOME and `CLAUDE_CONFIG_DIR` under `D:\leeway-tmp\plug
 - `claude plugin marketplace add <worktree>`, then `claude plugin install leeway@leeway-mcp`: installed and enabled, version 0.9.1. `claude mcp list` showed `plugin:leeway:leeway ... ✔ Connected` once the npx cache was warm. The first run timed out at 30 s while npx downloaded the package, and the next run connected.
 - The same server code (worktree `server/src/index.js`, which is 0.9.1) with the plugin's env listed 24 tools. `my_budget`, `spending_report`, `verify_ledger`, `radar_alerts`, `list_sessions`, `list_intents`, `policy_explain` and `policy_check` all answered. `wallet_info`, `send_transaction`, `x402_pay` and `approval_status` were not listed.
 - `server/test/claude-plugin.js` (in `npm test`) checks the manifests offline on every run.
+
+## Validation run (2026-12-07, Claude Code 2.1.328, plugin 1.1.0)
+
+With `HOME`, `USERPROFILE` and `CLAUDE_CONFIG_DIR` under `D:\leeway-tmp\plugin2`; nothing was installed.
+
+- `claude plugin validate --strict ./claude-plugin`: passed. It lists the hook (`PreToolUse` with the matcher and the echo command), the server, and the skills `leeway:check-before-you-pay`, `leeway:explain-refusal`, `leeway:leeway-guard-check`, `leeway:leeway-ledger`, `leeway:leeway-policy`, `leeway:leeway-status` and `leeway:policy-from-goal`. Its directory subset found nothing to report.
+- `claude plugin validate --strict .` (the marketplace): passed.
+- Not run: `claude plugin install` and a live session. How the hook's `systemMessage` shows and how the skills behave in a session still need a hands-on check before release.
 
 ## Open points
 
