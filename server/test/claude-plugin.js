@@ -1,7 +1,7 @@
 // Claude Code plugin (claude-plugin/ and .claude-plugin/marketplace.json at the repo root). Offline: reads files only,
 // never starts the server, never touches HOME. Checks that the manifests parse and follow the documented schema
 // (https://code.claude.com/docs/en/plugins/manifest-reference.md, .../plugins/marketplace-reference.md and .../skills.md,
-// read 2026-12-07; docs/design/claude-plugin.md), that the bundled MCP server is `npx -y leeway-mcp@latest` and
+// read 2026-12-07; docs/design/claude-plugin.md), that the bundled MCP server is `npx -y leeway-mcp@<pinned version>` and
 // read-only by default, exactly like the one-click installs in the README, that the plugin pre-approves no tool and its one hook only warns, that
 // every skill parses and names only tools that exist (and, outside check-before-you-pay, only read-only ones), and
 // that no skill text tells Claude to approve a spend or get around a limit.
@@ -79,12 +79,21 @@ const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })
 walk(plug);
 check('every non-image file is under 256 KiB and no file is a symlink', files.every((f) => /\.png$/.test(f) || fs.statSync(f).size < 256 * 1024) && files.every((f) => !fs.lstatSync(f).isSymbolicLink()));
 
-/* ---------------- .mcp.json: npx -y leeway-mcp@latest, read-only by default ---------------- */
+/* ---------------- .mcp.json: npx -y leeway-mcp@<pinned released version>, read-only by default ---------------- */
+// Pinned (red team AC-K3): an exact released version, never a range or @latest. Between a release PR and its npm
+// publish the pin may trail server/package.json, but never fall below PLUGIN_SERVER_MIN (the oldest server whose
+// tools the skills were checked against). docs/MAINTAINERS.md: bump the pin (and the plugin version) after each publish.
+const PLUGIN_SERVER_MIN = '1.0.2';
 const mcp = parseJson('claude-plugin/.mcp.json', plug, '.mcp.json');
 const servers = mcp.mcpServers ?? {};
 check('.mcp.json declares exactly one server, "leeway"', Object.keys(servers).length === 1 && 'leeway' in servers);
 const srv = servers.leeway ?? {};
-check('server command is `npx -y leeway-mcp@latest`', srv.command === 'npx' && JSON.stringify(srv.args) === JSON.stringify(['-y', 'leeway-mcp@latest']), `${srv.command} ${JSON.stringify(srv.args)}`);
+const pin = String(srv.args?.[1] ?? '').match(/^leeway-mcp@(\d+\.\d+\.\d+)$/)?.[1] ?? null;
+const cmpVer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+check('server command is `npx -y leeway-mcp@X.Y.Z`, an exact version (no range, no tag)', srv.command === 'npx' && srv.args?.length === 2 && srv.args[0] === '-y' && pin !== null, `${srv.command} ${JSON.stringify(srv.args)}`);
+check(`the pinned server version is between ${PLUGIN_SERVER_MIN} and server/package.json (${pkg.version})`, pin && cmpVer(pin, PLUGIN_SERVER_MIN) >= 0 && cmpVer(pin, pkg.version) <= 0, pin);
+check('the release checklist says to bump the plugin pin', /claude-plugin\/\.mcp\.json/.test(read(root, 'docs', 'MAINTAINERS.md')));
+check('the plugin README names the pinned version it starts', read(plug, 'README.md').includes(`npx -y leeway-mcp@${pin}`));
 check('server is stdio (no url, no type)', !('url' in srv) && !('type' in srv));
 const env = srv.env ?? {};
 check('LEEWAY_EXECUTION=off (read-only)', env.LEEWAY_EXECUTION === 'off');
