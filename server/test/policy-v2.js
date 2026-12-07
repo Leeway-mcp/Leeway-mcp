@@ -475,7 +475,7 @@ for (const [label, budget, seedAt, nowIso] of [
   P.releaseClaim(again.claim);
 }
 
-/* ---------------- AA-4: an approve() names its token ---------------- */
+/* ---------------- AA-4: an approve() names its token; AA-5: IPv6 merchants ---------------- */
 {
   const { txAction } = await import('../src/onchain.js');
   const ATTACKER = '0x' + 'ee'.repeat(20);
@@ -490,6 +490,14 @@ for (const [label, budget, seedAt, nowIso] of [
   check('AA-4: a revoke grants nothing: no allowance counted (revoking stays a revoke)', revoke.type === 'revoke' && revoke.approvals === undefined);
   const bare = { type: 'contract_call', chain: 'base', contract: WETH, method: '0x095ea7b3', counterparty: WETH, valueUsd: 0, at: Date.now() };
   check('AA-4: a contract call that grants an allowance but names no token: the asset allow-list applies fail closed; a plain contract call stays out of it', hit({ asset: { not_in: [USDC] } }, { ...bare, approvals: 1 }, { failClosed: true }) && !hit({ asset: { not_in: [USDC] } }, bare, { failClosed: true }));
+  const { normCounterparty } = await import('../src/config.js');
+  const m = (e) => { const p = validatePolicy(v2([{ name: 'm', effect: 'deny', when: { action: 'x402', merchant: { not_in: [e] } } }])); return p.doc ? p.doc.rules[0].when.merchant.not_in[0] : `ERROR ${p.errors[0]}`; };
+  check('AA-5: a bracketed IPv6 merchant with a port other than 443 is refused (before: the port was dropped silently)', /port other than 443/.test(m('[2001:db8::1]:8443')) && /port other than 443/.test(m('[2001:db8::1]:1')));
+  check('AA-5: "[2001:DB8::1]:443" and "[2001:0db8:0::1]" are the merchant a URL to that address names', m('[2001:DB8::1]:443') === normCounterparty(new URL('https://[2001:db8::1]:443/x').host) && m('[2001:0db8:0::1]') === '[2001:db8::1]');
+  check('AA-5: a bare IPv6 literal has no port: "2001:db8::1:443" is the address [2001:db8::1:443], not [2001:db8::1]', m('2001:db8::1:443') === '[2001:db8::1:443]' && m('2001:db8::1:443') === normCounterparty(new URL('https://[2001:db8::1:443]/x').host) && m('2001:db8::7:1') === '[2001:db8::7:1]');
+  check('AA-5: an IPv6 merchant list matches the paid URL\'s host', !hit({ merchant: { not_in: ['[2001:db8::1]:443'] } }, { ...X, counterparty: normCounterparty(new URL('https://[2001:db8::1]:8443/x').host) }) && hit({ merchant: { not_in: ['[2001:db8::1]'] } }, { ...X, counterparty: normCounterparty(new URL('https://[2001:db8::2]/x').host) }));
+  check('AA-5: a host that merely starts with 0x (0xshop.io) is a merchant, not an address', m('0xshop.io') === '0xshop.io' && !hit({ merchant: { not_in: ['0xshop.io'] } }, { ...X, counterparty: '0xshop.io' }, { failClosed: true }) && /not an address/.test(m(PAY_TO)));
+  rejects('AA-5: a malformed bracketed merchant', v2([{ name: 'a', effect: 'deny', when: { merchant: '[2001:db8::zz]' } }]), /bracketed IPv6|IPv6/);
 }
 
 /* ---------------- fuzz: random version 2 files never widen what the environment allows ---------------- */

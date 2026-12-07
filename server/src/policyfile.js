@@ -282,13 +282,30 @@ const normCounterpartyPattern = (x, bad) => {
 // an x402 / MPP merchant: a host or a "*." pattern, canonical like every counterparty (lower case, punycode, no trailing
 // dot). The engine identifies a merchant by its host alone (normCounterparty drops the port), so a default port (:443)
 // is dropped and any other port is refused: "api.example.com:8443" would read as a narrower entry than it is.
+// IPv6 literals are handled before any port is looked for (red team AA-5): "[2001:db8::1]:8443" is refused like any other
+// non-default port, "[2001:db8::1]:443" is "[2001:db8::1]", and a bare "2001:db8::1:443" is the address it spells (a bare
+// IPv6 literal has no port), written the way a URL writes it ("[2001:db8::1:443]", compressed, lower case).
+const V6_RE = /^[0-9a-f:.]+$/;
+const v6Host = (addr) => { try { const h = new URL(`https://[${addr}]/`).host; return /^\[[0-9a-f:.]+\]$/.test(h) ? h : null; } catch { return null; } };
+const NOT_PORT = 'a merchant is identified by its host; a port other than 443 is not part of it';
 const normMerchant = (x, bad) => {
   const s = x.toLowerCase();
+  if (s.startsWith('[')) {
+    const m = /^\[([0-9a-f:.]+)\](?::(\d{1,5}))?$/.exec(s);
+    if (!m) return bad('not a valid bracketed IPv6 address'), null;
+    if (m[2] != null && m[2] !== '443') return bad(NOT_PORT), null;
+    const h = v6Host(m[1]);
+    return h ?? (bad('not a valid IPv6 address'), null);
+  }
+  if ((s.match(/:/g) || []).length >= 2) {
+    const h = V6_RE.test(s) ? v6Host(s) : null;
+    return h ?? (bad('not a valid host name or IPv6 address'), null);
+  }
   const port = /:(\d{1,5})$/.exec(s);
-  if (port && !s.startsWith('[') && port[1] !== '443') return bad('a merchant is identified by its host; a port other than 443 is not part of it'), null;
+  if (port && port[1] !== '443') return bad(NOT_PORT), null;
   const n = normCounterpartyPattern(port ? s.slice(0, -port[0].length) : s, bad);
   if (n == null) return null;
-  if (/^0x/.test(n) || n.startsWith('kyberswap')) return bad('expected an x402 merchant host (api.example.com or *.example.com), not an address'), null;
+  if (/^0x[0-9a-f]+$/.test(n) || n.startsWith('kyberswap')) return bad('expected an x402 merchant host (api.example.com or *.example.com), not an address'), null;
   return n;
 };
 const normAgent = (x, bad) => {
@@ -659,7 +676,7 @@ const listTest = (c, values, eq = eqHit, outside = anyOutside) => {
   return true;
 };
 /** The merchant host of an x402 / MPP payment (its counterparty), or null. */
-const merchantOf = (input) => (input.type === 'x402' && typeof input.counterparty === 'string' && input.counterparty && !/^0x/.test(input.counterparty) ? input.counterparty : null);
+const merchantOf = (input) => (input.type === 'x402' && typeof input.counterparty === 'string' && input.counterparty && !/^0x[0-9a-f]+$/.test(input.counterparty) ? input.counterparty : null);
 
 // The conditions in matching order: [name, value of the input (null or [] when unknown), test → true / false / null].
 // A static table, so matching allocates nothing per condition (budget counting runs it over a month of history).
