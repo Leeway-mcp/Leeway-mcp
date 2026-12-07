@@ -290,7 +290,10 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   const repDown = reasons.some((r) => /reputation unavailable/.test(r));
   // swaps carry a grant scope (kyberswap:<chain>:<sellToken>): a grant made from this approval covers only that
   // x402 only: sessionHost lets the owner start a budget session for this merchant from the approval (Telegram)
-  const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable, sessionHost: kind === 'x402' ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, agentLabel: bindId == null && label ? String(label) : null, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
+  // a look-alike address: the owner confirms this one action; no grant or session is offered from it (a later spend to
+  // the same address is no longer a look-alike once this one is recorded)
+  const lookalike = Array.isArray(policy.lookalike) && policy.lookalike.length > 0;
+  const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike, sessionHost: kind === 'x402' && !lookalike ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, agentLabel: bindId == null && label ? String(label) : null, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
   recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, counterparty: policy.counterparty || '', expiresAt: a.expires_at });
   // every channel names the agent that asked: the bound agent (multi-agent mode, agent_id), or the LEEWAY_AGENT_ID label
   // of a single-agent server (agent_label: shown only, it binds nothing and no button or offer is computed from it)
@@ -880,7 +883,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const x402Host = sessionHostOf(url);
   const ix = await indexFor(ctx, url, option);
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], x402: true, x402Host: x402Host || '', action: withIndex(x402Action(option), ix) });
-  const x402Meta = { tool: 'x402', chain, asset: 'USDC', urlKey: urlKeyOf(url), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  const x402Meta = { tool: 'x402', chain, asset: 'USDC', urlKey: urlKeyOf(url), payTo: lc(option.payTo), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   const indexView = ix ? { x402_index: ix.display } : {};
   if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', reason: 'policy denied', policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }
   // recipient screening of everything the authorization will name (pay-to, asset, the upto facilitator) before the
@@ -1076,7 +1079,7 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl = fetch, 
   } catch { reputationUnavailable = true; }
   const x402Host = sessionHostOf(url);
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [recipient], x402: true, x402Host: x402Host || '', action: mppAction(f) });
-  const meta = { tool: 'mpp', chain, asset: 'USDC', urlKey: urlKeyOf(url), method, challengeId: f.ref, nonce, ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  const meta = { tool: 'mpp', chain, asset: 'USDC', urlKey: urlKeyOf(url), payTo: lc(recipient), method, challengeId: f.ref, nonce, ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   if (policy.decision === 'deny') { denied(policy, meta, usd); return { status: 'blocked', reason: 'policy denied', policy, protocol: 'mpp', ...(flags.length && { pay_to_flags: flags }) }; }
   // the approval is bound to the protocol, method and intent as well as the URL, recipient, asset, amount and network: an
   // approval for an x402 option never pays an MPP challenge and the reverse. Not to the challenge id: a merchant issues a

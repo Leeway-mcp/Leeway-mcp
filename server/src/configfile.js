@@ -142,6 +142,8 @@ const NUM = {
   LEEWAY_INTENT_MAX_HOURS: 24, LEEWAY_INTENT_MAX_USD: null, LEEWAY_INTENT_DAILY_CAP_USD: null,
   // decision links (decisions.js): a shorter lifetime only makes a link expire sooner
   LEEWAY_DECISION_LINK_TTL_MIN: 15,
+  // look-alike recipients (address poisoning): fewer compared characters flag more addresses, so a file may only lower them
+  LEEWAY_LOOKALIKE_PREFIX: 4, LEEWAY_LOOKALIKE_SUFFIX: 4,
 };
 // spend radar settings where a HIGHER value is stricter (a longer denial window, a longer pause, more alerts per hour,
 // a longer look-back): an untrusted file may only raise them
@@ -232,6 +234,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SAFE_KEY_SIGNER', 'LEEWAY_SAFE_ROLES_MODIFIER', 'LEEWAY_SAFE_ROLE_KEY',
   // recipient screening (sanctions.js): on-only in a config file; the custom list path is env-only
   'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE',
+  // look-alike recipients (policy.js, lookalike-core.js): lower only in a config file
+  'LEEWAY_LOOKALIKE_PREFIX', 'LEEWAY_LOOKALIKE_SUFFIX',
 ]);
 // Levenshtein distance, for "did you mean" on an unknown key
 function distance(a, b) {
