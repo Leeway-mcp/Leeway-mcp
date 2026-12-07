@@ -72,7 +72,8 @@ export function mastraCallKey(name, input, context) {
   const a = context?.agent;
   if (a?.toolCallId) return String(a.toolCallId);
   const w = context?.workflow;
-  if (w?.runId) return `mastra-wf\n${w.workflowId ?? ''}\n${w.runId}\n${name}\n${canonicalJson(modelArgs(input))}`;
+  // no newline in a key: the guard's store keeps "outcome unknown" records under UNKNOWN_PREFIX ("unknown\n")
+  if (w?.runId) return `mastra-wf:${JSON.stringify([String(w.workflowId ?? ''), String(w.runId), name])}:${canonicalJson(modelArgs(input))}`;
   return null;
 }
 

@@ -147,7 +147,7 @@ const keyOf = (callId, args) => idempotencyKeyFor('send_transaction', canonicalJ
   W.approve(w1.suspended.approval_id);
   const w3 = await wcall('run-1', { approved: true });
   check('mastra: as a workflow step, a parked spend suspends the run; run.resume() looks again; sent once after the owner approved', w1.suspended?.approval_id && w2.suspended?.still_pending === true && w3.result.status === 'sent' && W.executed.length === 1 && W.approvals.size === 1);
-  check('mastra: in a workflow the key is the run id with the tool and its arguments', mastraCallKey('send_transaction', PARKED, { workflow: { runId: 'r', workflowId: 'w' } }) !== mastraCallKey('send_transaction', PARKED, { workflow: { runId: 'r2', workflowId: 'w' } }) && mastraCallKey('x', {}, { agent: { toolCallId: 'c1' } }) === 'c1' && mastraCallKey('x', {}, {}) === null);
+  check('mastra: in a workflow the key is the run id with the tool and its arguments (no newline: never an "outcome unknown" store key)', mastraCallKey('send_transaction', PARKED, { workflow: { runId: 'r', workflowId: 'w' } }) !== mastraCallKey('send_transaction', PARKED, { workflow: { runId: 'r2', workflowId: 'w' } }) && !/\n/.test(mastraCallKey('send_transaction', { ...PARKED, memo: 'a\nb' }, { workflow: { runId: 'r\n', workflowId: 'w' } })) &&mastraCallKey('x', {}, { agent: { toolCallId: 'c1' } }) === 'c1' && mastraCallKey('x', {}, {}) === null);
   const rd = JSON.parse(await tools.policy_check.execute({ value_usd: 1 }, { agent: { toolCallId: 'm-read', suspend: async () => { throw new Error('a read never suspends'); } } }));
   check('mastra: a read-only tool returns Leeway\'s answer and never suspends', rd.decision === 'needs_approval');
 }
