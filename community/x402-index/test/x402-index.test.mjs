@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as L from '../lib.mjs';
-import { SOURCES, normItem, crawlSource, mergeRecords, selectSources, crawl, MAX_PER_HOST } from '../crawl.mjs';
+import { SOURCES, normItem, crawlSource, mergeRecords, selectSources, crawl, joinEndpoint, MAX_PER_HOST } from '../crawl.mjs';
 import { selectTargets, robotsChecker, probeOne, probe, summarise } from '../probe.mjs';
 import { rpcClient, scanLogs, blockAtTime, payToFacts, chainFacts, basePayTos, DEFAULTS as CD } from '../chain.mjs';
 import { build, toCsv, historyFacts, signatures, ageOf, writeIndex, serialize } from '../build.mjs';
@@ -124,7 +124,7 @@ const ca = await crawlSource(srcA, { fetchImpl: discoveryFetch, maxItems: 220, p
 check('paging: offset/limit pages until the cap (220 of 250: 3 requests, the last one asks for 20)', ca.source.ok === true && ca.records.length === 220 && ca.source.pages === 3 && /limit=20&offset=200/.test(calls.at(-1)) && ca.source.total_reported === 250, JSON.stringify(ca.source));
 calls.length = 0;
 const cb = await crawlSource(srcB, { fetchImpl: discoveryFetch, maxItems: 500, pageSize: 100, wait: noWait });
-check('stops at the reported total (30 items: one request)', cb.records.length === 30 && calls.length === 1);
+check('stops at the reported total (30 items: one listing request, after its robots.txt)', cb.records.length === 30 && calls.filter((u) => !u.endsWith('/robots.txt')).length === 1 && calls[0] === 'https://src-b.example/robots.txt' && cb.source.requests === 1, calls.join(' '));
 const cf = await crawlSource({ id: 'flood', name: 'F', url: 'https://src-flood.example/d', terms: 't', enabled: true }, { fetchImpl: discoveryFetch, maxItems: 500, wait: noWait });
 check(`L7: at most ${MAX_PER_HOST} endpoints per host are kept from one source (junk cannot crowd out the rest)`, cf.records.length === MAX_PER_HOST && cf.source.skipped['more than 20 on one host'] === 40);
 const cd = await crawlSource(srcDown, { fetchImpl: discoveryFetch, wait: noWait });
@@ -132,11 +132,231 @@ check('a source that fails is recorded as failed with the reason, never guessed'
 const sel = selectSources([srcA, srcR, { ...srcB, enabled: false }]);
 check('restricted sources are not read without --include-restricted; disabled ones only when named; both are listed as not read', sel.chosen.map((s) => s.id).join() === 'a' && sel.refused[0].id === 'r' && /restricted by its terms/.test(sel.refused[0].why) && sel.refused[1].id === 'b' && /off by default/.test(sel.refused[1].why));
 check('--include-restricted lets the owner opt in (with the provider\'s authorization)', selectSources([srcR], { includeRestricted: 'r' }).chosen.length === 1 && selectSources([srcA, srcB], { only: 'b' }).chosen.map((s) => s.id).join() === 'b');
-check('the shipped source list: payai and dexter on, Circle off (terms unread), CDP Bazaar restricted', SOURCES.find((s) => s.id === 'payai').enabled && SOURCES.find((s) => s.id === 'dexter').enabled && !SOURCES.find((s) => s.id === 'circle').enabled && SOURCES.find((s) => s.id === 'cdp-bazaar').restricted && SOURCES.every((s) => s.terms && s.docs && s.url.startsWith('https://')));
+check('the shipped source list: payai, dexter, ultravioleta, kobaru, openx402, algovoi and x402-list on, Circle off (terms unread), CDP Bazaar restricted', ['payai', 'dexter', 'ultravioleta', 'kobaru', 'openx402', 'algovoi', 'x402-list'].every((id) => SOURCES.find((s) => s.id === id)?.enabled && !SOURCES.find((s) => s.id === id).restricted) && !SOURCES.find((s) => s.id === 'circle').enabled && SOURCES.find((s) => s.id === 'cdp-bazaar').restricted && !SOURCES.find((s) => s.id === 'cdp-bazaar').enabled && SOURCES.every((s) => s.terms && s.docs && s.url.startsWith('https://') && !L.urlProblem(s.url)));
+check('shipped source ids fit the server\'s source id pattern (server/src/x402index.js SOURCE_RE), and are unique', SOURCES.every((s) => /^[a-z0-9][a-z0-9-]{0,31}$/.test(s.id)) && new Set(SOURCES.map((s) => s.id)).size === SOURCES.length);
+check('directories that hold copies of other feeds are read first-party only; x402-list has a detail budget under its free daily quota', ['ultravioleta', 'x402-list'].every((id) => SOURCES.find((s) => s.id === id).firstPartyOnly) && SOURCES.find((s) => s.id === 'x402-list').kind === 'x402-list' && SOURCES.find((s) => s.id === 'x402-list').maxDetails <= 60 && SOURCES.find((s) => s.id === 'x402-list').maxRequests <= 100 && /CC BY 4\.0/.test(SOURCES.find((s) => s.id === 'x402-list').terms) && /Data: x402-list\.com \(CC BY 4\.0\)/.test(SOURCES.find((s) => s.id === 'x402-list').terms));
 const merged = mergeRecords([{ source: { id: 'a' }, records: [normItem(item('https://x.example/1'), 'a').record, normItem(item('https://x.example/2'), 'a').record, normItem(item('https://x.example/3', { accepts: [] }), 'a').record] }, { source: { id: 'b' }, records: [normItem(item('https://X.example:443/2'), 'b').record] }]);
 check('L7: merging puts endpoints more sources agree on first, then those with readable options', merged.length === 3 && merged[0].key === 'https://x.example/2' && merged[0].sources.length === 2 && merged[2].key === 'https://x.example/3', merged.map((e) => e.key).join());
 const full = await crawl({ sources: [srcA, srcB, srcR], fetchImpl: discoveryFetch, maxPerSource: 50, wait: noWait, now: new Date('2026-12-05T00:00:00Z') });
 check('crawl(): sources with their terms, refused ones listed, endpoints merged', full.sources.length === 2 && full.refused.length === 1 && full.endpoints.length === 80 && full.sources.every((s) => s.terms));
+
+section('crawl: more sources (facilitator feeds, x402-list), robots.txt, pacing, budgets, hostile listings');
+{
+  // a fake network: host -> handler(url) -> { status, headers, body } (or throws). Nothing leaves the process.
+  const net = (routes, seen = []) => async (url, init = {}) => {
+    seen.push(url);
+    const u = new URL(url);
+    const h = routes[u.host];
+    if (!h) throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' });
+    const r = await h(u, init);
+    return { headers: {}, ms: 5, truncated: false, ...r, body: typeof r.body === 'string' ? r.body : JSON.stringify(r.body) };
+  };
+  const ok = (body) => ({ status: 200, body });
+  const robotsOk = (u, rest) => (u.pathname === '/robots.txt' ? { status: 404, body: 'nf' } : rest(u));
+  const bz = (all, { totalKey = 'pagination', ignoreOffset = false } = {}) => (u) => robotsOk(u, () => {
+    const off = ignoreOffset ? 0 : Number(u.searchParams.get('offset')), lim = Number(u.searchParams.get('limit'));
+    return ok({ x402Version: 2, items: all.slice(off, off + lim), ...(totalKey === 'pagination' ? { pagination: { limit: lim, offset: off, total: all.length } } : totalKey === 'totalCount' ? { totalCount: all.length } : {}) });
+  });
+  const S = (id, host, extra = {}) => ({ id, name: id, url: `https://${host}/discovery/resources`, terms: 't', docs: 'd', enabled: true, maxPageSize: 100, ...extra });
+
+  // robots.txt on the listing host is honoured before any listing request
+  {
+    const seen = [];
+    const f = net({ 'feed-dis.example': (u) => (u.pathname === '/robots.txt' ? ok('User-agent: *\nDisallow: /discovery/') : ok({ items: [item('https://ok.example/a')] })) }, seen);
+    const r = await crawlSource(S('dis', 'feed-dis.example'), { fetchImpl: f, wait: noWait });
+    check('robots.txt: a listing path the source\'s robots.txt disallows is not requested; the source is recorded as failed with the reason', r.source.ok === false && /robots\.txt: disallowed by robots\.txt/.test(r.source.error) && seen.length === 1 && seen[0].endsWith('/robots.txt') && r.source.requests === 0, JSON.stringify(r.source) + seen.join(' '));
+  }
+  {
+    const seen = [];
+    const f = net({ 'feed-mine.example': (u) => (u.pathname === '/robots.txt' ? ok('User-agent: *\nDisallow: /\n\nUser-agent: leeway-x402-index\nAllow: /discovery/') : ok({ items: [item('https://ok.example/a')], pagination: { total: 1 } })) }, seen);
+    const r = await crawlSource(S('mine', 'feed-mine.example'), { fetchImpl: f, wait: noWait });
+    check('robots.txt: the group for leeway-x402-index applies (allowed there, disallowed for *)', r.source.ok === true && r.records.length === 1);
+  }
+  for (const [name, loc, re] of [['a private address', 'https://10.0.0.1/robots.txt', /does not request \(host is a private/], ['plain http', 'http://feed-redir.example/robots.txt', /does not request \(not https\)/], ['the cloud metadata address (IPv4-mapped IPv6)', 'https://[::ffff:169.254.169.254]/robots.txt', /does not request/]]) {
+    const seen = [];
+    const f = net({ 'feed-redir.example': (u) => (u.pathname === '/robots.txt' ? { status: 301, headers: { location: loc }, body: '' } : ok({ items: [item('https://ok.example/a')] })) }, seen);
+    const r = await crawlSource(S('redir', 'feed-redir.example'), { fetchImpl: f, wait: noWait });
+    check(`robots.txt: a redirect to ${name} is not followed and the source is skipped for the run (no listing request)`, r.source.ok === false && re.test(r.source.error) && seen.length === 1, JSON.stringify(r.source.error) + seen.join(' '));
+  }
+  {
+    const seen = [];
+    const f = net({ 'feed-hop.example': (u) => (u.pathname === '/robots.txt' ? { status: 302, headers: { location: 'https://robots-cdn.example/r.txt' }, body: '' } : ok({ items: [item('https://ok.example/a')], pagination: { total: 1 } })), 'robots-cdn.example': () => ok('User-agent: *\nDisallow: /discovery') }, seen);
+    const r = await crawlSource(S('hop', 'feed-hop.example'), { fetchImpl: f, wait: noWait });
+    check('robots.txt: a redirect to another host is followed and the file at the end applies', r.source.ok === false && /disallowed/.test(r.source.error) && seen.length === 2 && seen[1] === 'https://robots-cdn.example/r.txt');
+  }
+  {
+    const f = net({ 'feed-5xx.example': (u) => (u.pathname === '/robots.txt' ? { status: 502, body: 'bad gateway' } : ok({ items: [] })) });
+    const r = await crawlSource(S('x5', 'feed-5xx.example'), { fetchImpl: f, wait: noWait });
+    check('robots.txt: a 5xx answer means disallow (RFC 9309): the source is skipped', r.source.ok === false && /HTTP 502/.test(r.source.error));
+  }
+  {
+    // the source's own host resolves to a private address: the address guard refuses at connect time (no socket opens)
+    const lookupPrivate = (host, opts, cb) => cb(null, [{ address: '169.254.169.254', family: 4 }]);
+    const connectFake = (u, opts) => { const req = new EventEmitter(); req.destroy = () => {}; req.end = () => opts.lookup(u.hostname, {}, (err) => setImmediate(() => req.emit('error', err ?? new Error('should not connect')))); return req; };
+    const f = (url, init = {}) => L.guardedGet(url, { ...init, lookup: lookupPrivate, request: connectFake });
+    const r = await crawlSource(S('rebind', 'feed-rebind.example'), { fetchImpl: f, wait: noWait });
+    check('a source host that resolves to the cloud metadata address is refused by the address guard (recorded, never read)', r.source.ok === false && /blocked-address/.test(r.source.error) && r.records.length === 0, r.source.error);
+  }
+  // pacing: at least 1 s between any two requests, robots.txt included, across sources (one pacer per run)
+  {
+    let clock = 0;
+    const at = [];
+    const f = net({ 'feed-p1.example': bz(listing(150, 'p')), 'feed-p2.example': bz(listing(30, 'q')) });
+    const timed = async (url, init) => { at.push(clock); clock += 40; return f(url, init); };
+    const run = await crawl({ sources: [S('p1', 'feed-p1.example'), S('p2', 'feed-p2.example')], fetchImpl: timed, wait: async (ms) => { clock += ms; }, clock: () => clock, now: new Date('2026-12-07T00:00:00Z') });
+    const gaps = at.slice(1).map((t, i) => t - at[i]);
+    check('pacing: one request at a time, at least 1 s apart, robots.txt included, across sources', at.length === 5 && gaps.every((g) => g >= 1000) && run.sources.every((s) => s.ok === true), JSON.stringify(gaps));
+  }
+  // budgets: items, requests, time
+  {
+    const huge = { 'feed-huge.example': (u) => robotsOk(u, () => { const off = Number(u.searchParams.get('offset')), lim = Number(u.searchParams.get('limit')); return ok({ items: Array.from({ length: lim }, (_, i) => item(`https://h${(off + i) % 97}.example/r${off + i}`)), pagination: { total: 1e12 } }); }) };
+    const seen = [];
+    const r = await crawlSource(S('huge', 'feed-huge.example'), { fetchImpl: net(huge, seen), maxItems: 500, wait: noWait });
+    check('a listing that reports a trillion items: read up to the item cap (500, 5 listing requests)', r.source.ok === true && r.source.items_read === 500 && r.source.requests === 5 && r.records.length === 500 && r.source.total_reported === 1e12, JSON.stringify(r.source));
+    const r2 = await crawlSource(S('huge', 'feed-huge.example', { maxRequests: 3 }), { fetchImpl: net(huge), maxItems: 500, wait: noWait });
+    check('request budget: stops after the source\'s request budget, keeps what it read, and is not a failure', r2.source.ok === true && r2.source.requests === 3 && r2.records.length === 300 && /request budget of 3/.test(r2.source.note), JSON.stringify(r2.source));
+    let clock = 0;
+    const slow = async (url, init) => { clock += 50_000; return net(huge)(url, init); };
+    const r3 = await crawlSource(S('huge', 'feed-huge.example'), { fetchImpl: slow, maxItems: 500, wait: noWait, clock: () => clock, sourceBudgetMs: 120_000 });
+    check('time budget: a slow source stops when its wall-clock budget is used up', r3.source.ok === true && /time budget of 120 s/.test(r3.source.note) && r3.source.requests === 2, JSON.stringify(r3.source));
+    const flood = { 'feed-flood.example': (u) => robotsOk(u, () => ok({ items: Array.from({ length: 20000 }, (_, i) => item(`https://f${i % 300}.example/x${i}`)), pagination: { total: 20000 } })) };
+    const r4 = await crawlSource(S('flood', 'feed-flood.example'), { fetchImpl: net(flood), maxItems: 500, wait: noWait });
+    check('a page that ignores limit and returns 20,000 items: only the item cap is read', r4.source.items_read === 500 && r4.records.length === 500);
+    const big = { 'feed-big.example': (u) => robotsOk(u, () => ({ status: 200, body: '{"items":[', truncated: true })) };
+    const r5 = await crawlSource(S('big', 'feed-big.example'), { fetchImpl: net(big), wait: noWait });
+    check('a response over the body cap is not parsed: the source fails with the reason', r5.source.ok === false && /larger than/.test(r5.source.error));
+    const caps = [];
+    const capSeen = async (url, init) => { caps.push([url.endsWith('/robots.txt'), init.maxBytes]); return net(huge)(url, init); };
+    await crawlSource(S('huge', 'feed-huge.example'), { fetchImpl: capSeen, maxItems: 200, wait: noWait });
+    check('every listing request carries a body cap (16 MB) and the robots.txt request one of 64 KB', caps.length === 3 && caps.every(([robots, max]) => max === (robots ? 65_536 : 16 * 1024 * 1024)), JSON.stringify(caps));
+  }
+  // malformed listings
+  {
+    const weird = [null, 7, 'https://str.example/x', [], { resource: 123 }, { resource: { url: 5 } }, { resource: {} }, { type: 'mcp', resource: 'https://m.example/x' }, { resource: 'https://good.example/1', accepts: 'nope' }, { resource: 'https://good.example/2', accepts: [null, 3, { payTo: '<script>', amount: '1e9', scheme: 'exact' }] }, { resource: 'javascript:alert(1)' }, { url: 'https://good.example/3' }, { resource: 'https://good.example/' + 'a'.repeat(3000) }];
+    const f = net({ 'feed-weird.example': (u) => robotsOk(u, () => ok({ items: Number(u.searchParams.get('offset')) ? [] : weird, pagination: { total: 'many' } })) });
+    const r = await crawlSource(S('weird', 'feed-weird.example'), { fetchImpl: f, wait: noWait });
+    const keys = r.records.map((x) => x.key);
+    check('malformed items are skipped one by one with a reason (never thrown); valid ones are kept with validated options only', r.source.ok === true && keys.length === 3 && keys.includes('https://good.example/1') && keys.includes('https://good.example/3') && r.records.find((x) => x.key === 'https://good.example/2').accepts[0].pay_to === null && r.records.find((x) => x.key === 'https://good.example/2').accepts[0].amount === null && r.source.total_reported === null && Object.values(r.source.skipped).reduce((a, b) => a + b, 0) === weird.length - 3, JSON.stringify(r.source.skipped) + keys.join(' '));
+    for (const [name, body] of [['not JSON', '<html>oops</html>'], ['items is an object', { items: { a: 1 } }], ['a JSON string', '"items"'], ['null', 'null']]) {
+      const g = net({ 'feed-bad.example': (u) => robotsOk(u, () => ({ status: 200, body })) });
+      const rb = await crawlSource(S('bad', 'feed-bad.example'), { fetchImpl: g, wait: noWait });
+      check(`a listing that is ${name}: the source fails with the reason, nothing is guessed`, rb.source.ok === false && rb.records.length === 0 && /not JSON|no items list/.test(rb.source.error), rb.source.error);
+    }
+    const seen = [];
+    const rep = await crawlSource(S('rep', 'feed-rep.example'), { fetchImpl: net({ 'feed-rep.example': bz(listing(100, 'r').concat(listing(900, 's')), { ignoreOffset: true }) }, seen), maxItems: 500, wait: noWait });
+    check('a source that ignores offset and repeats its first page: stops after the repeat (2 listing requests), no duplicate records', rep.source.requests === 2 && /repeated/.test(rep.source.note) && rep.records.length === 100 && rep.source.skipped['duplicate in this source'] === 100, JSON.stringify(rep.source));
+    const tc = await crawlSource(S('tc', 'feed-tc.example'), { fetchImpl: net({ 'feed-tc.example': bz(listing(3, 't'), { totalKey: 'totalCount' }) }), wait: noWait });
+    check('a list reporting totalCount (AlgoVoi) instead of pagination.total: the total is read and paging stops', tc.source.total_reported === 3 && tc.source.requests === 1 && tc.records.length === 3);
+  }
+  // duplicates: within one source and across sources, by endpoint key
+  {
+    const dupes = [item('https://Dup.example/a?x=1'), item('https://dup.example:443/a?x=1'), item('https://dup.example/a?x=1&api_key=SECRET'), item('https://dup.example/a?x=1')];
+    const f = net({ 'feed-d1.example': bz(dupes), 'feed-d2.example': bz([item('https://dup.example/a?x=1&token=t'), item('https://other.example/z')]) });
+    const run = await crawl({ sources: [S('d1', 'feed-d1.example'), S('d2', 'feed-d2.example')], fetchImpl: f, wait: noWait, now: new Date('2026-12-07T00:00:00Z') });
+    const d1 = run.sources.find((s) => s.id === 'd1');
+    check('duplicates in one source (host case, default port, a secret parameter) collapse to one endpoint key', d1.kept === 1 && d1.skipped['duplicate in this source'] === 3, JSON.stringify(d1));
+    check('across sources: one endpoint per key, attributed to every listing that named it, listed first', run.endpoints.length === 2 && run.endpoints[0].key === 'https://dup.example/a?x=1' && run.endpoints[0].sources.join() === 'd1,d2' && !JSON.stringify(run).includes('SECRET'), JSON.stringify(run.endpoints.map((e) => [e.key, e.sources])));
+  }
+  // hostile listings pointing at private, local and odd addresses
+  {
+    const hostile = ['https://127.0.0.1/x', 'https://[::1]/x', 'https://[::ffff:169.254.169.254]/latest/meta-data', 'https://169.254.169.254/latest/meta-data', 'https://[fd00::1]/x', 'https://10.1.2.3:8443/x', 'https://0.0.0.0/x', 'https://localhost/x', 'https://metadata.google.internal/computeMetadata/v1/', 'https://printer.local/x', 'https://intranet/x', 'http://plain.example/x', 'https://u:p@creds.example/x', 'https://ssh.example:22/x', 'https://[64:ff9b::a9fe:a9fe]/x', 'https://168.63.129.16/machine'];
+    const f = net({ 'feed-h.example': bz(hostile.map((u) => item(u)).concat([item('https://public.example/ok')])) });
+    const r = await crawlSource(S('h', 'feed-h.example'), { fetchImpl: f, wait: noWait });
+    check(`hostile listings (${hostile.length} private, loopback, metadata, local-name, plain-http, credential and odd-port URLs) are all skipped`, r.records.length === 1 && r.records[0].key === 'https://public.example/ok' && Object.values(r.source.skipped).reduce((a, b) => a + b, 0) === hostile.length, JSON.stringify(r.source.skipped));
+    // a public-looking name in a listing that resolves to a private address is kept by the crawl but refused by the probe
+    const lookupPrivate = (host, opts, cb) => cb(null, [{ address: '10.0.0.5', family: 4 }]);
+    const connectFake = (u, opts) => { const req = new EventEmitter(); req.destroy = () => {}; req.end = () => opts.lookup(u.hostname, {}, (err) => setImmediate(() => req.emit('error', err ?? new Error('should not connect')))); return req; };
+    const p = await probeOne({ key: 'https://rebind.example/x', url: 'https://rebind.example/x', listed: true }, { fetchImpl: (url, init = {}) => L.guardedGet(url, { ...init, lookup: lookupPrivate, request: connectFake }) });
+    check('a listed name that resolves to a private address is refused at connect time by the probe (blocked-address)', p.reachable === false && p.error === 'blocked-address', JSON.stringify(p));
+  }
+  // first-party-only feeds (Ultravioleta): copies of other feeds are skipped; `url` items and no `type` parameter
+  {
+    const seen = [];
+    const feed = [
+      { url: 'https://own.example/a', type: 'http', source: 'self_registered', accepts: [{ scheme: 'exact', network: 'eip155:8453', asset: USDC, amount: '1000', payTo: A }] },
+      { url: 'https://own.example/b', type: 'http', source: 'settlement' },
+      { url: 'https://copy.example/c', type: 'http', source: 'aggregated' },
+      { url: 'https://copy.example/d', type: 'http', source: 'crawled' },
+      { url: 'https://copy.example/e', type: 'http', source: 'self_registered', sourceFacilitator: 'coinbase' },
+      { resource: 'https://copy.example/f', type: 'http', source: 'imported:bazaar' },
+    ];
+    const f = net({ 'feed-uv.example': (u) => robotsOk(u, () => (u.searchParams.has('type') ? { status: 400, body: { error: 'unknown query parameter: type' } } : ok({ x402Version: 2, items: feed, pagination: { total: feed.length } }))) }, seen);
+    const r = await crawlSource(S('uv', 'feed-uv.example', { typeParam: false, firstPartyOnly: true }), { fetchImpl: f, wait: noWait });
+    check('first-party only: listings copied from other feeds (aggregated, crawled, imported, another sourceFacilitator such as coinbase) are skipped', r.source.ok === true && r.records.map((x) => x.key).join() === 'https://own.example/a,https://own.example/b' && r.source.skipped['copied from another feed'] === 3 && r.source.skipped["copied from another facilitator's feed"] === 1 && r.source.marked_as_copies === 4, JSON.stringify(r.source));
+    check('a feed that rejects unknown parameters is asked without type=http', seen.filter((u) => !u.endsWith('robots.txt')).every((u) => !/[?&]type=/.test(u)));
+    const plain = await crawlSource(S('pl', 'feed-uv.example'), { fetchImpl: net({ 'feed-uv.example': (u) => robotsOk(u, () => ok({ items: feed, pagination: { total: feed.length } })) }), wait: noWait });
+    check('copies are counted on every source (marked_as_copies), and skipped only where the source is first-party only', plain.records.length === 6 && plain.source.marked_as_copies === 4);
+  }
+  // x402-list.com: list pages of submitted services, one detail request per service, base_url + path
+  {
+    const pricing = (payTo) => [{ scheme: 'exact', network: 'eip155:8453', asset_address: USDC, price: '50000', price_usd: '0.05', pay_to: payTo }];
+    const services = [
+      { slug: 'good-svc', source: 'submitted', base_url: 'https://good-svc.example', endpoint_count: 6, verified: true, payment_ready: true, assessment: { score: 99 } },
+      { slug: 'imported-svc', source: 'imported:bazaar', base_url: 'https://bazaar-copy.example', endpoint_count: 3 },
+      { slug: 'scan-svc', source: 'imported:x402scan', base_url: 'https://scan-copy.example', endpoint_count: 3 },
+      { slug: '../admin', source: 'submitted', base_url: 'https://evil.example', endpoint_count: 1 },
+      { slug: 'private-svc', source: 'submitted', base_url: 'https://10.0.0.1', endpoint_count: 1 },
+      { slug: 'meta-svc', source: 'submitted', base_url: 'https://169.254.169.254', endpoint_count: 1 },
+      { slug: 'empty-svc', source: 'submitted', base_url: 'https://empty.example', endpoint_count: 0 },
+      { slug: 'gone-svc', source: 'submitted', base_url: 'https://gone.example', endpoint_count: 1 },
+      { slug: 'flip-svc', source: 'submitted', base_url: 'https://flip.example', endpoint_count: 1 },
+      { slug: 'base-path', source: 'submitted', base_url: 'https://pathy.example/api/', endpoint_count: 1 },
+      null, 'svc', { source: 'submitted' },
+    ];
+    const details = {
+      'good-svc': { source: 'submitted', base_url: 'https://good-svc.example', endpoints: [
+        { method: 'GET', path: '/v1/weather', is_active: true, pricing: pricing(A) },
+        { method: 'POST', path: '/v1/old', is_active: false, pricing: pricing(A) },
+        { method: 'GET', path: '//evil.example/steal', is_active: true, pricing: [] },
+        { method: 'GET', path: '/v1/items/{id}', is_active: true },
+        { method: 'GET', path: '/v1/:id/x', is_active: true },
+        { method: 'GET', path: '/v1/../../admin', is_active: true },
+        { method: 'GET', path: '/v1/search?q=x&token=SECRET', is_active: true, pricing: [{ scheme: 'exact', network: 'eip155:8453', asset_address: USDC, price: '1;2', pay_to: '=HYPERLINK("x")' }] },
+        { method: 'GET', path: 'v1/no-slash', is_active: true },
+        { method: 'GET', path: '/v1/weather', is_active: true, pricing: pricing(B) },
+      ] },
+      'flip-svc': { source: 'imported:x402scan', base_url: 'https://flip.example', endpoints: [{ path: '/x', is_active: true }] },
+      'base-path': { source: 'submitted', base_url: 'https://pathy.example/api/', endpoints: [{ path: '/v2/q', is_active: true }] },
+    };
+    const seen = [];
+    const xl = (u) => {
+      if (u.pathname === '/robots.txt') return ok('User-agent: *\nAllow: /\nAllow: /api/v1/\nDisallow: /api/\nDisallow: /*?page=\nDisallow: /*?status=\nDisallow: /*?q=');
+      if (u.pathname === '/api/v1/services') {
+        const page = Number(u.searchParams.get('page')), per = Number(u.searchParams.get('per_page'));
+        return ok({ data: services.slice((page - 1) * per, page * per), meta: { total: services.length, page, per_page: per, total_pages: Math.ceil(services.length / per) }, provenance: { license: 'CC-BY-4.0' } });
+      }
+      const slug = decodeURIComponent(u.pathname.replace('/api/v1/services/', ''));
+      return details[slug] ? ok({ data: details[slug] }) : { status: 404, body: { error: 'not found' } };
+    };
+    const XL = { id: 'xl', name: 'x402 List', url: 'https://xl.example/api/v1/services', kind: 'x402-list', terms: 't', docs: 'd', enabled: true, maxPageSize: 100, maxDetails: 60, maxRequests: 75, firstPartyOnly: true };
+    const r = await crawlSource(XL, { fetchImpl: net({ 'xl.example': xl }, seen), wait: noWait });
+    const keys = r.records.map((x) => x.key);
+    const detailUrls = seen.filter((u) => /\/services\/[^?]+$/.test(u));
+    check('x402-list: only submitted listings are read; imported ones (CDP Bazaar, x402scan), invalid slugs, private base URLs and empty services get no detail request', detailUrls.length === 4 && detailUrls.every((u) => /\/(good-svc|gone-svc|flip-svc|base-path)$/.test(u)) && r.source.skipped['not a listing submitted to this directory'] === 2 && r.source.skipped['invalid slug'] === 2 && r.source.skipped['not an object'] === 2 && r.source.skipped['no active endpoint'] === 1 && r.source.skipped['service: host is a private, loopback, link-local or reserved address'] === 2, JSON.stringify(r.source.skipped) + ' ' + detailUrls.join(' '));
+    check('x402-list: endpoints are base_url + path; paths that leave the base, templates, dot segments and inactive endpoints are skipped; a secret parameter is dropped', keys.join() === 'https://good-svc.example/v1/weather,https://good-svc.example/v1/search?q=x,https://pathy.example/api/v2/q' && r.source.skipped['templated or unsafe path'] === 3 && r.source.skipped['path not under the base URL'] === 2 && r.source.skipped['inactive endpoint'] === 1 && r.source.skipped['duplicate in this source'] === 1 && !JSON.stringify(r).includes('SECRET'), keys.join(' ') + JSON.stringify(r.source.skipped));
+    const w = r.records.find((x) => x.key === 'https://good-svc.example/v1/weather');
+    const s2 = r.records.find((x) => x.key === 'https://good-svc.example/v1/search?q=x');
+    check('x402-list: pricing becomes validated advertised options (garbage pay-to and amounts dropped); its ratings, badges and scores are not read', w.accepts[0].pay_to === A && w.accepts[0].amount === '50000' && w.accepts[0].asset === USDC && s2.accepts[0].pay_to === null && s2.accepts[0].amount === null && !/verified|payment_ready|assessment|score/.test(JSON.stringify(r.records)));
+    check('x402-list: a detail that fails (404) or turns out imported is skipped; the source still succeeds', r.source.ok === true && r.source.skipped['service detail request failed'] === 1 && r.source.skipped['service detail unreadable or not submitted'] === 1 && r.source.details === 4);
+    check('x402-list: listing requests ask for source=submitted, per_page, page (no ?page= first: robots.txt allows them), all on the directory\'s host, robots.txt read once', seen.filter((u) => u.endsWith('/robots.txt')).length === 1 && seen.filter((u) => /\/services\?/.test(u)).every((u) => /\?source=submitted&per_page=100&page=1$/.test(u)) && seen.every((u) => new URL(u).host === 'xl.example'), seen.join(' '));
+    const capped = await crawlSource({ ...XL, maxDetails: 2 }, { fetchImpl: net({ 'xl.example': xl }), wait: noWait });
+    check('x402-list: the detail budget stops the source after N services, keeps what it read, not a failure', capped.source.ok === true && capped.source.details === 2 && /detail budget of 2/.test(capped.source.note), JSON.stringify(capped.source));
+    const many = Array.from({ length: 250 }, (_, i) => ({ slug: `s${i}`, source: 'submitted', base_url: `https://s${i}.example`, endpoint_count: 1 }));
+    const failing = (u) => (u.pathname === '/robots.txt' ? { status: 404, body: '' } : u.pathname === '/api/v1/services' ? ok({ data: many.slice((Number(u.searchParams.get('page')) - 1) * 100, Number(u.searchParams.get('page')) * 100), meta: { total: 250, total_pages: 3 } }) : { status: 500, body: 'err' });
+    const fl = await crawlSource(XL, { fetchImpl: net({ 'xl.example': failing }), wait: noWait });
+    check('x402-list: more than 5 failing detail requests stop the source as failed (it is not hammered)', fl.source.ok === false && /more than 5 service detail requests failed/.test(fl.source.error) && fl.source.details === 6, JSON.stringify(fl.source));
+    const malformed = await crawlSource(XL, { fetchImpl: net({ 'xl.example': (u) => (u.pathname === '/robots.txt' ? { status: 404, body: '' } : ok({ services: [] })) }), wait: noWait });
+    check('x402-list: a list without a data array fails the source with the reason', malformed.source.ok === false && /no data list/.test(malformed.source.error));
+    check('joinEndpoint: base path kept, origin never changes, odd paths refused', joinEndpoint('https://a.example/api', '/v1/x').url === 'https://a.example/api/v1/x' && joinEndpoint('https://a.example', '//b.example/x').skip && joinEndpoint('https://a.example', '/%2e%2e/x').skip && joinEndpoint('https://a.example', '/x\\y').skip && joinEndpoint('https://a.example?x=1', '/x').skip && joinEndpoint('https://u:p@a.example', '/x').skip && joinEndpoint('https://a.example', 'https://b.example/x').skip && joinEndpoint(5, '/x').skip);
+  }
+  // one robots.txt request per host per run, even when two sources share a host
+  {
+    const seen = [];
+    const shared = (u) => (u.pathname === '/robots.txt' ? ok('User-agent: *\nAllow: /') : u.pathname.startsWith('/one') ? bz(listing(5, 'o'))(u) : bz(listing(5, 'w'))(u));
+    await crawl({ sources: [{ ...S('one', 'feed-shared.example'), url: 'https://feed-shared.example/one/discovery/resources' }, { ...S('two', 'feed-shared.example'), url: 'https://feed-shared.example/two/discovery/resources' }], fetchImpl: net({ 'feed-shared.example': shared }, seen), wait: noWait });
+    check('robots.txt is read once per host per run, shared by the sources on that host', seen.filter((u) => u.endsWith('/robots.txt')).length === 1 && seen.length === 3);
+  }
+}
 
 /* ================= probe ================= */
 section('probe: selection, robots.txt, 402 parsing, politeness');
