@@ -169,15 +169,21 @@ function withLock(fn, lock = logFile + '.lock') {
   try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
 }
 
-// Ledger cache: every line is parsed once. Later calls read only the bytes appended since (by this
-// or another process), so evaluate() costs O(new lines). A shrunk file, a changed mtime at the same
-// size or a changed last line means the file was rewritten: start over. verifyLedger() always reads it all.
-// File clocks can be coarse (NTFS updates the write time on a timer tick, FAT keeps 2 s): two writes within one
-// tick get the same mtime, so a same-size in-place edit (or its restore) would look unchanged. While the last
-// write seen is that recent ("unsettled"), the bytes already ingested are compared with their running digest.
+// Ledger cache: every line is parsed and chain-checked once, when it is ingested. Later calls read only the bytes
+// appended since (by this or another process), so evaluate() costs O(new lines). Whether the bytes already ingested
+// are still the bytes on disk is decided from the file's identity and its last TAIL_BYTES (docs/design/
+// incremental-ledger.md): a replaced file (inode / file id, device or birth time), a shrunk one, a same-size one whose
+// mtime or ctime changed, or a changed tail means the file was rewritten: start over (re-read and re-verify all of it).
+// ctime is set by the kernel on every write and every utimes(), so restoring mtime does not hide an edit. File clocks
+// are coarse (NTFS and ext4 update on a timer tick, FAT keeps 2 s): an in-place edit within one tick of a write keeps
+// every time. While the last change is that recent ("unsettled") each call compares the tail, and a background re-hash
+// of everything ingested (async, off the request path) runs once the file settles, at most every REVERIFY_GAP_MS while
+// writes continue, and every REVERIFY_EVERY_MS. verifyLedger() always reads it all.
 const SETTLE_MS = 2000;
-let cache = null;
-const emptyCache = () => ({ size: 0, mtimeMs: 0, unsettled: true, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, byDay: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const TAIL_BYTES = 64 * 1024;
+const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20;
+let cache = null, cacheGen = 0;
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -191,13 +197,36 @@ const endedSeen = new Set();
 const grantsRevokedSeen = new Set();
 // intent mandate ids this process has seen ended (mandate_ended in the ledger): never active again in this process
 const mandateEndedSeen = new Set();
+// Running totals per UTC day, for all entries and per agent (stateAt): the sum of valueUsd added in ledger order (the
+// same floating-point steps as a reduce over the day's entries), the per-counterparty totals with the same rounding
+// steps, the entries, and a running maximum of entry time so the 60-minute window is found by binary search.
+const ALL_AGENTS = Symbol('all agents');
+const newDaySlot = () => ({ list: [], pmax: [], sum: 0, byCp: new Map() });
+function addToSlot(s, e) {
+  const t = Date.parse(e.at);
+  s.list.push(e);
+  s.pmax.push(Math.max(s.pmax.length ? s.pmax[s.pmax.length - 1] : -Infinity, Number.isNaN(t) ? -Infinity : t));
+  s.sum += e.valueUsd;
+  if (e.counterparty) s.byCp.set(e.counterparty, round((s.byCp.get(e.counterparty) ?? 0) + e.valueUsd));
+}
+function addDayAgg(c, e) {
+  let d = c.dayAgg.get(e.day);
+  if (!d) c.dayAgg.set(e.day, (d = new Map()));
+  for (const k of [ALL_AGENTS, agentOf(e)]) { if (!d.has(k)) d.set(k, newDaySlot()); addToSlot(d.get(k), e); }
+}
+/** The first index whose running maximum is above `lo` (every entry before it is at or before `lo`). */
+export function firstAbove(pmax, lo) {
+  let a = 0, b = pmax.length;
+  while (a < b) { const m = (a + b) >> 1; if (pmax[m] > lo) b = m; else a = m + 1; }
+  return a;
+}
 function ingest(c, line) {
   c.lines++; c.lastLine = line;
   let e = null;
-  try { e = JSON.parse(line); } catch { c.chainOk = false; return; }
+  try { e = JSON.parse(line); } catch { if (c.chainOk) c.bad = { seq: c.lines, error: 'line is not valid JSON' }; c.chainOk = false; return; }
   if (c.chainOk) {
-    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e) || !canonicalLine(e, line)) c.chainOk = false;
-    else c.prevHash = e.hash;
+    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e) || !canonicalLine(e, line)) { c.chainOk = false; c.bad = { seq: c.lines, error: lineProblem(e, line, c.lines, c.prevHash) }; }
+    else { c.prevHash = e.hash; c.entries.push(e); }
   }
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
   // a used owner approval (see markApprovalUsed): not a spend, never counted against limits
@@ -258,37 +287,54 @@ function ingest(c, line) {
   if (typeof e.safeTx?.hash === 'string') c.safeSettled.add(e.safeTx.hash);
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
   c.byDay.get(e.day).push(e);
+  addDayAgg(c, e);
   if (e.grant) c.byGrant.set(e.grant, round((c.byGrant.get(e.grant) ?? 0) + e.valueUsd));
   if (e.session) { const u = c.bySession.get(e.session) ?? { usd: 0, n: 0 }; c.bySession.set(e.session, { usd: round(u.usd + e.valueUsd), n: u.n + 1 }); }
   if (e.kind === 'mandate_used' && typeof e.mandate === 'string') { const u = c.byMandate.get(e.mandate) ?? { usd: 0, n: 0 }; c.byMandate.set(e.mandate, { usd: round(u.usd + e.valueUsd), n: u.n + 1 }); }
 }
-function readAt(fd, pos, len) { const b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, pos); return b; }
+function readAt(fd, pos, len) { const b = Buffer.alloc(len); return b.subarray(0, fs.readSync(fd, b, 0, len, pos)); }
+// The file's identity as sync() compares it (bigint stat: exact inode numbers and nanosecond times).
+const identityOf = (st) => ({ size: st.size, mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs, birthNs: st.birthtimeNs, ino: st.ino, dev: st.dev });
+// Why the bytes already ingested may no longer be the bytes on disk, or null. Reads at most the last TAIL_BYTES.
+function rewriteReason(c, st, open) {
+  const s = c.seen;
+  if (!s) return 'unknown';
+  if (st.ino !== s.ino || st.dev !== s.dev || st.birthtimeNs !== s.birthNs) return 'replaced';
+  if (st.size < BigInt(c.size)) return 'truncated';
+  const timesChanged = st.mtimeNs !== s.mtimeNs || st.ctimeNs !== s.ctimeNs;
+  if (st.size === s.size && timesChanged) return 'rewritten in place';
+  if (st.size !== s.size || timesChanged || c.unsettled) {
+    const n = c.tail.length;
+    if (!readAt(open(), c.size - n, n).equals(c.tail)) return 'earlier bytes rewritten';
+  }
+  return null;
+}
 function sync() {
-  let st, fd;
-  try { st = fs.statSync(logFile); fd = fs.openSync(logFile, 'r'); } catch { return (cache = emptyCache()); }
+  let st, fd = null;
+  try { st = fs.statSync(logFile, { bigint: true }); } catch { return (cache = emptyCache()); }
+  const open = () => (fd ??= fs.openSync(logFile, 'r'));
   try {
-    if (cache && cache.size) {
-      const tail = Buffer.from(cache.lastLine + '\n');
-      const moved = st.size < cache.size || (st.size === cache.size && st.mtimeMs !== cache.mtimeMs);
-      let rewritten = moved || !readAt(fd, cache.size - tail.length, tail.length).equals(tail);
-      // same mtime as a write seen within one clock tick: compare what was ingested, byte for byte (by digest)
-      if (!rewritten && cache.unsettled && st.mtimeMs === cache.mtimeMs) {
-        rewritten = createHash('sha256').update(readAt(fd, 0, cache.size)).digest('hex') !== cache.digest.copy().digest('hex');
-      }
-      if (rewritten) cache = null;
-    }
+    if (cache && (cache.invalid || (cache.size && rewriteReason(cache, st, open)))) cache = null;
     const fresh = !cache;
     cache ??= emptyCache();
-    if (st.size > cache.size) {
-      const buf = readAt(fd, cache.size, st.size - cache.size);
+    const size = Number(st.size);
+    if (size > cache.size) {
+      const buf = readAt(open(), cache.size, size - cache.size);
       const end = buf.lastIndexOf(0x0a) + 1; // complete lines only; a half-written line waits
-      for (const s of buf.subarray(0, end).toString('utf8').split('\n')) if (s.trim()) ingest(cache, s);
-      cache.digest.update(buf.subarray(0, end));
-      cache.size += end;
-      cache.tail = readAt(fd, Math.max(0, cache.size - 64), Math.min(64, cache.size));
+      if (end) {
+        const chunk = buf.subarray(0, end);
+        for (const s of chunk.toString('utf8').split('\n')) if (s.trim()) ingest(cache, s);
+        cache.digest.update(chunk);
+        cache.size += end;
+        cache.tail = Buffer.from(chunk.length >= TAIL_BYTES ? chunk.subarray(chunk.length - TAIL_BYTES) : Buffer.concat([cache.tail, chunk]).subarray(-TAIL_BYTES));
+      }
     }
-    cache.mtimeMs = st.mtimeMs;
-    cache.unsettled = !(Date.now() - st.mtimeMs >= SETTLE_MS); // a clock behind the file's counts as recent
+    cache.seen = identityOf(st);
+    cache.mtimeMs = Number(st.mtimeMs);
+    // the last change, by mtime or ctime: a clock behind the file's counts as recent
+    const changed = Math.max(cache.mtimeMs, Number(st.ctimeMs));
+    cache.unsettled = !(Date.now() - changed >= SETTLE_MS);
+    if (cache.size) armReverify(cache.unsettled ? Math.min(changed, Date.now()) + SETTLE_MS : 0);
 
     // a re-read (the file was rewritten) that lost the highest entry seen so far, or changed it: went backwards
     if (fresh && mark && !rewoundHere && (cache.lines < mark.seq || cache.hashAtMark !== mark.hash)) {
@@ -296,7 +342,68 @@ function sync() {
     }
     if (cache.chainOk && cache.lines && (!mark || cache.lines >= mark.seq)) mark = { seq: cache.lines, hash: cache.prevHash };
     return cache;
-  } finally { fs.closeSync(fd); }
+  } finally { if (fd != null) fs.closeSync(fd); }
+}
+
+// Background re-hash of everything ingested (bytes [0, size)), compared with the running digest: async 1 MiB reads, so
+// the event loop runs between chunks. Due once the file has settled after a change seen within one clock tick (an
+// in-place edit then keeps every file time), at most every REVERIFY_GAP_MS while writes continue, and every
+// REVERIFY_EVERY_MS. A mismatch invalidates the cache: the next sync() re-reads and re-verifies the file and checks the
+// entry this process saw last (rewind), as for an edit seen on the request path. Timers are unref()ed.
+const rv = { timer: null, timerAt: 0, running: null, lastStart: -Infinity, due: 0, periodic: null, listeners: new Set() };
+function armReverify(due) {
+  if (!rv.periodic) { rv.periodic = setInterval(() => { reverifyLedger().catch(() => {}); }, REVERIFY_EVERY_MS); rv.periodic.unref?.(); }
+  if (due > rv.due) rv.due = due;
+  if (!rv.due || rv.running) return;
+  const at = Math.max(rv.due + 50, rv.lastStart + REVERIFY_GAP_MS);
+  if (rv.timer && rv.timerAt <= at) return;
+  if (rv.timer) clearTimeout(rv.timer);
+  rv.timerAt = at;
+  rv.timer = setTimeout(() => { rv.timer = null; reverifyLedger().catch(() => {}); }, Math.min(Math.max(0, at - Date.now()), REVERIFY_EVERY_MS));
+  rv.timer.unref?.();
+}
+/** Calls `fn()` when the background re-hash found ingested bytes changed (radar.js: alert without waiting a minute). */
+export function onLedgerReverifyFailed(fn) { rv.listeners.add(fn); return () => rv.listeners.delete(fn); }
+/**
+ * Re-hashes every byte the cache ingested and compares it with the running digest (the background check; exported
+ * for tests and the bench). Resolves to { ok, bytes } or { skipped }; on a mismatch the cache is re-read at once.
+ */
+export function reverifyLedger() {
+  if (rv.running) return rv.running;
+  rv.running = (async () => {
+    const c = cache;
+    const started = Date.now();
+    rv.lastStart = started;
+    if (!c || !c.size || c.invalid) return { skipped: 'nothing ingested' };
+    const len = c.size, want = c.digest.copy().digest('hex'), id = c.seen;
+    const h = createHash('sha256');
+    let pos = 0, fh;
+    try { fh = await fs.promises.open(logFile, 'r'); } catch { return { skipped: 'no ledger file' }; }
+    try {
+      const st = await fh.stat({ bigint: true });
+      if (!id || st.ino !== id.ino || st.dev !== id.dev) return { skipped: 'file replaced' }; // sync() sees that itself
+      const buf = Buffer.alloc(Math.min(REVERIFY_CHUNK, len));
+      while (pos < len) {
+        const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, len - pos), pos);
+        if (!bytesRead) break;
+        h.update(buf.subarray(0, bytesRead));
+        pos += bytesRead;
+      }
+    } finally { await fh.close().catch(() => {}); }
+    const ok = pos === len && h.digest('hex') === want;
+    if (!ok && cache === c) {
+      c.invalid = true;
+      try { sync(); } catch { /* the next call re-reads */ }
+      for (const fn of rv.listeners) { try { fn(); } catch { /* never breaks the check */ } }
+    }
+    return { ok, bytes: len };
+  })();
+  return rv.running.finally(() => {
+    const started = rv.lastStart;
+    rv.running = null;
+    if (rv.due && rv.due + 50 <= started) rv.due = 0; // this pass started after the last unsettled change had settled
+    if (rv.due) armReverify(0);
+  });
 }
 
 // Appends one entry as a single line, chained to the last one. Callers hold the lock.
@@ -391,8 +498,9 @@ export function ledgerRewind() {
     return { rewound: false };
   }
   if (c.lines < m.seq) return rewound('shorter', `the ledger has ${c.lines} entries, but entry ${m.seq} (${m.hash.slice(0, 12)}…) was written to it earlier (ledger.head.json)`);
-  let e = null;
-  try { e = JSON.parse(c.lines === m.seq ? c.lastLine : readLines()[m.seq - 1]); } catch { /* reported below */ }
+  // the marked entry: from the verified entries in the cache when it is among them, else read from the file
+  let e = m.seq <= c.entries.length ? c.entries[m.seq - 1] : null;
+  if (!e) { try { e = JSON.parse(c.lines === m.seq ? c.lastLine : readLines()[m.seq - 1]); } catch { /* reported below */ } }
   return e?.hash === m.hash ? { rewound: false } : rewound('different', `entry ${m.seq} of the ledger is not the one written earlier (ledger.head.json names ${m.hash.slice(0, 12)}…)`);
 }
 /** The head marker as stored (ledger.head.json), or null. For doctor. */
@@ -666,6 +774,22 @@ export function ledgerSnapshot() {
   return { ok: true, entries: out, count: lines.length, head: prev, file: logFile, rewind };
 }
 
+/**
+ * The ledger as the cache has verified it (the incremental verifier: every line chain-checked once when ingested,
+ * rewrites caught by identity, tail and background re-hash; docs/design/incremental-ledger.md), in the shape of
+ * ledgerSnapshot() plus `gen` (changes whenever the cache starts over) and `live` (the cache's own entry array: read
+ * only, it grows). No file re-read: the spend radar's pass after every append uses this.
+ */
+export function ledgerLive() {
+  const c = readLog();
+  if (!c.chainOk) return { ok: false, gen: c.gen, entries: [], count: c.lines, firstBadSeq: c.bad?.seq ?? c.lines, error: c.bad?.error ?? 'line is not valid JSON', head: c.prevHash, file: logFile, rewind: { rewound: false } };
+  let rewind = { rewound: false };
+  try { rewind = ledgerRewind(); } catch { /* best effort */ }
+  const live = c.entries, n = live.length;
+  let copy = null;
+  return { ok: true, gen: c.gen, live, n, count: n, head: c.prevHash, file: logFile, rewind, get entries() { return (copy ??= live.slice(0, n)); } };
+}
+
 /* ---------------- radar pause (LEEWAY_RADAR_PAUSE_ON) ---------------- */
 // A radar rule listed in LEEWAY_RADAR_PAUSE_ON fired: for LEEWAY_RADAR_PAUSE_MIN minutes every decision that would be
 // `allow` becomes `needs_approval` (micro-payments, grants and budget sessions included). Tighten-only: a pause never
@@ -916,22 +1040,41 @@ function readLog() {
 // In-flight spends (reservations made right before signing, see reserveSpend) count like ledger
 // entries, so parallel requests cannot all pass against the same remaining budget.
 // `agent` (an id, or undefined for everything): only that agent's entries and in-flight claims (multi-agent mode).
+// From the running day totals (addDayAgg): O(counterparties today + entries in the last hour), not O(today's entries).
 function stateAt(c, now, claims = readClaims(), agent = undefined) {
   const t = new Date(now).getTime(), day = dayOf(t);
-  const mine = agent === undefined ? () => true : (x) => sameAgent(x, agent);
+  const key = agent === undefined ? ALL_AGENTS : agentOf({ agentId: agent === '' ? null : agent });
   const pending = claims.filter((x) => typeof x.at === 'number' && x.at <= t && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }) }));
-  const today = [...(c.byDay.get(day) ?? []).filter(mine), ...pending.filter((e) => e.day === day)];
+  const slotOf = (d) => c.dayAgg.get(d)?.get(key);
+  const s = slotOf(day);
+  const pendingToday = pending.filter((e) => e.day === day);
+  let spent = s ? s.sum : 0;
+  for (const e of pendingToday) spent += e.valueUsd;
   const byCounterparty = {};
-  for (const e of today) if (e.counterparty) byCounterparty[e.counterparty] = round((byCounterparty[e.counterparty] ?? 0) + e.valueUsd);
-  const hour = [...[...new Set([dayOf(t - HOUR_MS), day])].flatMap((d) => (c.byDay.get(d) ?? []).filter(mine)), ...pending]
-    .filter((e) => { const at = Date.parse(e.at); return at > t - HOUR_MS && at <= t; });
-  return {
-    day, today, byCounterparty,
-    spentUsd: round(today.reduce((a, e) => a + e.valueUsd, 0)),
+  if (s) for (const [k, v] of s.byCp) byCounterparty[k] = v;
+  for (const e of pendingToday) if (e.counterparty) byCounterparty[e.counterparty] = round((byCounterparty[e.counterparty] ?? 0) + e.valueUsd);
+  // the rolling 60-minute window: entries of this day and the day an hour ago whose time is in (t - 1 h, t]
+  const lo = t - HOUR_MS;
+  let transactions = 0, microPayments = 0;
+  const count = (e) => {
+    const at = Date.parse(e.at);
+    if (!(at > lo && at <= t)) return;
+    transactions++;
     // $0 entries (calls that moved no priced value) count as transactions, not as micro-payments
-    lastHour: { transactions: hour.length, microPayments: hour.filter((e) => e.valueUsd > 0 && e.valueUsd <= policy.microAllowanceUsd).length },
+    if (e.valueUsd > 0 && e.valueUsd <= policy.microAllowanceUsd) microPayments++;
+  };
+  for (const d of new Set([dayOf(lo), day])) { const x = slotOf(d); if (x) for (let i = firstAbove(x.pmax, lo); i < x.list.length; i++) count(x.list[i]); }
+  for (const e of pending) count(e);
+  return {
+    day, byCounterparty,
+    spentUsd: round(spent),
+    lastHour: { transactions, microPayments },
+    // the day's entries (report, policy-file rules), built only when read
+    get today() { return [...(s ? s.list : []), ...pendingToday]; },
   };
 }
+/** Tests only: stateAt() over the current ledger and claims (the incremental day totals). */
+export const _stateAtForTest = (now = Date.now(), agent = undefined) => { const r = stateAt(readLog(), now, readClaims(), agent); return { ...r, today: r.today }; };
 
 /**
  * Evaluate a proposed spend. `now` (Date or ms) is injectable for tests. `grants: false` ignores spend
