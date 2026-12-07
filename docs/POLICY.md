@@ -409,6 +409,11 @@ invalid, or there are no cases. Put it in CI next to the file:
 - run: npx -y leeway-mcp policy test policy/tests --policy policy/leeway.policy.json
 ```
 
+The policy playground (`site/playground.html`, in the repository for 1.2.0, not on leeway.icu yet) evaluates one
+case at a time in a browser, with the same engine file (`server/src/policy-core.js`, copied by `npm run sync-site`):
+it gives what `policy test` gives for that input, history and `base`. It models the policy file layer only, not the
+environment limits, the ledger, approvals or simulation.
+
 ### `leeway-mcp policy replay [--policy <file>] [--since <date|7d|24h>] [--limit <n>] [--json]`
 
 Re-evaluates every spend in the ledger under a candidate file, as if the environment policy had allowed it (it did,

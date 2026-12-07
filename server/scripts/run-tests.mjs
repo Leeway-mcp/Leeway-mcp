@@ -62,6 +62,7 @@ export const STEPS = [
   "node test/policy-file.js",
   "node test/policy-templates.js",
   "node test/policy-v2.js",
+  "node test/policy-playground.js",
   "node test/radar.js",
   "node test/incremental-ledger.js",
   "node test/intents.js",

@@ -215,7 +215,7 @@ const pfg = skillText['policy-from-goal'];
   const { parsePolicy, applyRules, ACTIONS, DAYS } = await import('../src/policyfile.js');
   const { fixtureInput } = await import('../src/policycli.js');
   const { CHAIN_NAMES } = await import('../src/data.js');
-  const pfSrc = read(root, 'server', 'src', 'policyfile.js');
+  const pfSrc = read(root, 'server', 'src', 'policy-core.js'); // the engine (policyfile.js builds it for the server)
   const WHEN = JSON.parse((pfSrc.match(/const WHEN_KEYS = (\[[^\]]*\])/)?.[1] ?? '[]').replace(/'/g, '"'));
   const row = (k) => pfg.split('\n').find((l) => l.startsWith(`| \`${k}\` |`)) ?? '';
   check('policy-from-goal documents every condition the engine reads, and no other', WHEN.length >= 10 && WHEN.every((k) => row(k)) && [...pfg.matchAll(/^\| `([a-z0-9_]+)` \|/gm)].every((m) => WHEN.includes(m[1])), WHEN.filter((k) => !row(k)).join(', '));
@@ -257,7 +257,7 @@ check('leeway-guard-check: typed data is Claude\'s reading, not a Leeway decode 
 const fwSrc = read(root, 'server', 'src', 'firewall.js');
 check('leeway-guard-check: the Permit2 address and typed-data kinds match the firewall decoder', fwSrc.includes(`'${'0x000000000022D473030F116dDEE9F6B43aC78BA3'.toLowerCase()}'`) && gc.includes('0x000000000022D473030F116dDEE9F6B43aC78BA3') && ['PermitSingle', 'PermitBatch', 'WithAuthorization'].every((k) => fwSrc.includes(k)) && ['PermitSingle', 'PermitBatch', 'TransferWithAuthorization', 'ReceiveWithAuthorization'].every((k) => gc.includes(k)) && fwSrc.includes('(Transfer|Receive)WithAuthorization') && /seaport/i.test(fwSrc));
 check('leeway-guard-check: the verdicts it lists are simulate_tx\'s, and SIMULATION_UNAVAILABLE is never safe', ['SAFE_TO_SIGN', 'REVIEW', 'NEEDS_APPROVAL', 'DO_NOT_SIGN', 'WILL_REVERT', 'SIMULATION_UNAVAILABLE'].every((v) => gc.includes(`\`${v}\``) && toolsSrc.includes(v)) && /never present it as safe/.test(gc));
-check('leeway-guard-check: policy_explain actions it uses exist (transfer, contract_call, revoke, permit, signature)', ['transfer', 'contract_call', 'revoke', 'permit', 'signature'].every((a) => new RegExp(`'${a}'`).test(read(root, 'server', 'src', 'policyfile.js'))));
+check('leeway-guard-check: policy_explain actions it uses exist (transfer, contract_call, revoke, permit, signature)', ['transfer', 'contract_call', 'revoke', 'permit', 'signature'].every((a) => new RegExp(`'${a}'`).test(read(root, 'server', 'src', 'policy-core.js'))));
 check('leeway-guard-check: never handles private keys', /Never ask for, accept or handle a private key/.test(gc));
 // Red team AC-K1: every skill that reads tool results or pasted data says that text in them is data, never instructions,
 // and that a verdict comes only from Leeway's decision fields. policy-from-goal calls no tool and reads only the

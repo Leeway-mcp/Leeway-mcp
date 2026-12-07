@@ -44,6 +44,7 @@
     "test:policy-file": "node test/policy-file.js",
     "test:policy-templates": "node test/policy-templates.js",
     "test:policy-v2": "node test/policy-v2.js",
+    "test:policy-playground": "node scripts/sync-site.mjs --check && node test/policy-playground.js",
     "test:equities": "node test/equities.js",
     "test:smart": "node test/smart.js",
     "test:boot": "node test/boot.js",
