@@ -8,7 +8,7 @@ import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from 
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { activeSigner, signerConfigured, signerProblem } from './signers/index.js';
 import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOnchainPermission } from './execute.js';
-import { getApproval, listApprovals } from './approvals.js';
+import { getApproval, listApprovals, agentApprovalView } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
 import { contractCallCheck, accountTargets, knownTokenList } from './contracts.js';
 import { telegramEnabled, notifyIntent } from './telegram.js';
@@ -633,14 +633,14 @@ function registerExecutionTools(server, ctx, mine = {}) {
     description: 'Status of an approval request: pending, approved, denied or expired. Agents cannot approve; only the owner can (Telegram, a decision link from Slack / Discord / email, CLI or admin endpoint).',
     inputSchema: { approval_id: z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/) },
     annotations: { readOnlyHint: true },
-  }, async ({ approval_id }) => { try { const a = getApproval(approval_id, mine); return a ? ok(a) : fail(`no approval with id ${approval_id}`); } catch (e) { return fail(e); } });
+  }, async ({ approval_id }) => { try { const a = getApproval(approval_id, mine); return a ? ok(agentApprovalView(a)) : fail(`no approval with id ${approval_id}`); } catch (e) { return fail(e); } });
 
   server.registerTool('list_approvals', {
     title: 'Recent approvals',
     description: 'The 20 most recent approval requests and their status.',
     inputSchema: {},
     annotations: { readOnlyHint: true },
-  }, safe(() => listApprovals(mine)));
+  }, safe(() => listApprovals(mine).map(agentApprovalView)));
 }
 
 function round(v, d = 2) { return v == null || Number.isNaN(v) ? null : Math.round(v * 10 ** d) / 10 ** d; }

@@ -14,7 +14,7 @@ import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
-import { record, recordEvent, reserveSpend, releaseClaim, normCounterparty, sessionHostOf, urlKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries } from './policy.js';
+import { record, recordEvent, reserveSpend, releaseClaim, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries } from './policy.js';
 import { CHAINS, X402_USDC } from './data.js';
 import { x402IndexFacts, factsLine } from './x402index.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, knownToken } from './contracts.js';
@@ -290,10 +290,11 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   const repDown = reasons.some((r) => /reputation unavailable/.test(r));
   // swaps carry a grant scope (kyberswap:<chain>:<sellToken>): a grant made from this approval covers only that
   // x402 only: sessionHost lets the owner start a budget session for this merchant from the approval (Telegram)
-  // a look-alike address: the owner confirms this one action; no grant or session is offered from it (a later spend to
-  // the same address is no longer a look-alike once this one is recorded)
+  // a look-alike address: the owner confirms this one action; no grant or session is offered from it (the approved spend
+  // records the address as confirmed, so a later spend to it is no longer a look-alike). The owner's channels get both
+  // full addresses and the source; the agent's answer below keeps the shortened reasons
   const lookalike = Array.isArray(policy.lookalike) && policy.lookalike.length > 0;
-  const a = createApproval({ kind, params, summary, valueUsd, reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike, sessionHost: kind === 'x402' && !lookalike ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, agentLabel: bindId == null && label ? String(label) : null, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
+  const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike ? lookalikeOwnerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike, sessionHost: kind === 'x402' && !lookalike ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, agentLabel: bindId == null && label ? String(label) : null, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))) });
   recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, counterparty: policy.counterparty || '', expiresAt: a.expires_at });
   // every channel names the agent that asked: the bound agent (multi-agent mode, agent_id), or the LEEWAY_AGENT_ID label
   // of a single-agent server (agent_label: shown only, it binds nothing and no button or offer is computed from it)
