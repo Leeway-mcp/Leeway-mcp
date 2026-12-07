@@ -1,6 +1,6 @@
 # leeway-guard
 
-Leeway's framework guard for Python agents. It routes an agent's tool calls through a [Leeway](https://github.com/Leeway-mcp/Leeway-mcp) MCP server and maps Leeway's "parked for the owner" to the framework's own human-in-the-loop flow: an **OpenAI Agents SDK** interruption or a **LangChain / LangGraph** `interrupt()`. It is the Python counterpart of the JS adapters in `leeway-mcp/adapters` ([docs/ADAPTERS.md](../../docs/ADAPTERS.md)).
+Leeway's framework guard for Python agents. It routes an agent's tool calls through a [Leeway](https://github.com/Leeway-mcp/Leeway-mcp) MCP server and maps Leeway's "parked for the owner" to the framework's own human-in-the-loop flow: an **OpenAI Agents SDK** interruption or a **LangChain / LangGraph** `interrupt()`. It is the Python counterpart of the JS adapters in `leeway-mcp/adapters` ([docs/ADAPTERS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/ADAPTERS.md)).
 
 - **It only routes.** Policy, simulation, approvals and the ledger stay in Leeway. The guard sends the call and reads the answer.
 - **A framework's approval never approves a spend.** When your app approves an interruption, the guard asks Leeway's `approval_status` (read-only). It sends the same call with the approval id only once the **owner** approved it in Leeway. Until then the model is told the call is still waiting.
