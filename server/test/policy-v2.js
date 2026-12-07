@@ -208,8 +208,11 @@ const spend = (iso, usd, extra = {}) => ({ ...X, at: at(iso), valueUsd: usd, ...
   check('monthly: only history the rule matches counts (an unknown field counts)', applyRules(one({ action: 'x402', chain: 'base' }, 'allow', { monthly_usd: 10, over: 'deny' }), spend('2027-03-10T00:00:00Z', 6), { history: [spend('2027-03-01T00:00:00Z', 5, { chain: 'ethereum' })] }).decision === 'allow' && applyRules(one({ action: 'x402', chain: 'base' }, 'allow', { monthly_usd: 10, over: 'deny' }), spend('2027-03-10T00:00:00Z', 6), { history: [spend('2027-03-01T00:00:00Z', 5, { chain: undefined })] }).decision === 'deny');
 }
 {
+  // these spends name no party besides their counterparty (a shared pay-to would link them, checked below)
+  const spend = (iso, usd, extra = {}) => ({ ...X, parties: [], at: at(iso), valueUsd: usd, ...extra });
   const per = one({ action: 'x402' }, 'allow', { monthly_usd: 10, per: 'counterparty', over: 'deny' });
   const h = [spend('2027-03-01T00:00:00Z', 8, { counterparty: 'a.example' }), spend('2027-03-02T00:00:00Z', 8, { counterparty: 'b.example' })];
+  check('per counterparty: two merchants that pay out to the same pay-to share one budget (AA-2: parties count)', applyRules(per, spend('2027-03-10T00:00:00Z', 2.5, { counterparty: 'c.example', parties: [PAY_TO] }), { history: [spend('2027-03-01T00:00:00Z', 8, { counterparty: 'd.example', parties: [PAY_TO] })] }).decision === 'deny' && applyRules(per, spend('2027-03-10T00:00:00Z', 2.5, { counterparty: 'c.example', parties: [PAY_TO] }), { history: [spend('2027-03-01T00:00:00Z', 8, { counterparty: 'd.example' })] }).decision === 'allow');
   check('per counterparty: each merchant has its own monthly budget', applyRules(per, spend('2027-03-10T00:00:00Z', 2, { counterparty: 'a.example' }), { history: h }).decision === 'allow' && applyRules(per, spend('2027-03-10T00:00:00Z', 2.5, { counterparty: 'b.example' }), { history: h }).decision === 'deny' && applyRules(per, spend('2027-03-10T00:00:00Z', 9, { counterparty: 'c.example' }), { history: h }).decision === 'allow');
   check('per counterparty: the reason names it', applyRules(per, spend('2027-03-10T00:00:00Z', 2.5, { counterparty: 'b.example' }), { history: h }).reasons.some((x) => /\$8 spent this month for b\.example \+ \$2\.50 of \$10/.test(x)));
   check('per counterparty: an entry or input without one counts against every one (fails closed)', applyRules(per, spend('2027-03-10T00:00:00Z', 9, { counterparty: 'c.example' }), { history: [spend('2027-03-01T00:00:00Z', 2, { counterparty: '' })] }).decision === 'deny' && applyRules(per, spend('2027-03-10T00:00:00Z', 1, { counterparty: '' }), { history: h }).decision === 'deny');
@@ -320,6 +323,154 @@ for (const [label, budget, seedAt, nowIso] of [
     const ar = replayEntries(ag, tagged, { multiAgent: true });
     check('replay: multi-agent mode reads the agent each entry records (none recorded: unknown, fails closed)', ar.every((row, i) => row.decision === (i % 2 ? 'allow' : 'deny')) && replayEntries(ag, tagged).every((row) => row.decision === 'deny'));
   }
+}
+
+/* ---------------- AA-1: budget counting is cheap and bounded; the ledger lock is never broken while alive ---------------- */
+{
+  const { calendarRange, BUDGET_LIMITS } = PF;
+  // reference: Intl.formatToParts on every instant (what the engine did before)
+  const refFmt = new Map();
+  const refLocal = (t, tz) => {
+    let f = refFmt.get(tz);
+    if (!f) { f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', weekday: 'short' }); refFmt.set(tz, f); }
+    const p = Object.fromEntries(f.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    return { y: +p.year, m: +p.month, d: +p.day, min: (+p.hour % 24) * 60 + +p.minute, wd: p.weekday.toLowerCase().slice(0, 3) };
+  };
+  const refKey = (t, kind, tz) => { const l = refLocal(t, tz); const n = Math.floor(Date.UTC(l.y, l.m - 1, l.d) / 86400000); return kind === 'day' ? n : kind === 'week' ? n - ((new Date(n * 86400000).getUTCDay() + 6) % 7) : l.y * 12 + l.m - 1; };
+  const ZS = ['Europe/Berlin', 'America/New_York', 'Australia/Lord_Howe', 'Asia/Kathmandu', 'Pacific/Chatham', 'Pacific/Kiritimati', 'America/St_Johns', 'Africa/Casablanca'];
+  let r1 = 0x1234;
+  const rnd = () => { r1 = (r1 * 1103515245 + 12345) % 2147483648; return r1 / 2147483648; };
+  let bad = 0, n = 0;
+  for (const tz of ZS) {
+    // random instants over 2026-2028 plus every quarter hour around this zone's DST changes in 2026
+    const ts = Array.from({ length: 400 }, () => Date.parse('2026-01-01T00:00:00Z') + Math.floor(rnd() * 3 * 365 * 86400000));
+    for (const iso of ['2026-03-08T06:00:00Z', '2026-03-29T00:00:00Z', '2026-04-05T14:00:00Z', '2026-09-27T13:00:00Z', '2026-10-04T15:00:00Z', '2026-10-25T00:00:00Z', '2026-11-01T05:00:00Z']) for (let q = 0; q < 24 * 4; q++) ts.push(Date.parse(iso) - 12 * 3600000 + q * 15 * 60000 + 30000);
+    for (const t of ts) { n++; const a = localTime(t, tz), b = refLocal(t, tz); if (!a || a.y !== b.y || a.m !== b.m || a.d !== b.d || a.min !== b.min || a.wd !== b.wd) bad++; }
+  }
+  check(`AA-1: localTime (Intl twice per UTC hour, cached) equals Intl on every instant: ${n} instants in ${ZS.length} zones, DST changes included (30- and 45-minute zones too)`, bad === 0, `${bad} differ`);
+  let rbad = 0, rn = 0;
+  for (const tz of ZS) for (const kind of ['day', 'week', 'month']) for (let k = 0; k < 25; k++) {
+    const t = Date.parse('2026-01-01T00:00:00Z') + Math.floor(rnd() * 2 * 365 * 86400000);
+    const r = calendarRange(t, kind, tz), K = refKey(t, kind, tz);
+    rn++;
+    if (!r || refKey(r.from, kind, tz) !== K || refKey(r.from - 60000, kind, tz) === K || refKey(r.to - 60000, kind, tz) !== K || refKey(r.to, kind, tz) === K || !(r.from <= t && t < r.to)) rbad++;
+  }
+  check(`AA-1: calendarRange gives the exact first and last minute of the local day, week and month (${rn} windows)`, rbad === 0, `${rbad} wrong`);
+  // the new counting equals counting entry by entry with Intl (the engine before), on random budgets and history
+  const refSpent = (b, kind, input, history, rule) => {
+    const mine = [input.counterparty, ...(input.parties ?? [])].filter(Boolean);
+    return Number(history.filter((h) => {
+      if (kind === 'day' && !b.tz) { if (input.at == null || !Number.isFinite(h.at)) return false; if (new Date(h.at).toISOString().slice(0, 10) !== new Date(input.at).toISOString().slice(0, 10)) return false; }
+      else if (Number.isFinite(h.at) && input.at != null) {
+        if (kind !== 'day' && b.window === 'rolling') { if (!(h.at > input.at - (kind === 'week' ? 7 : 30) * 86400000)) return false; }
+        else if (refKey(h.at, kind, b.tz ?? 'UTC') !== refKey(input.at, kind, b.tz ?? 'UTC')) return false;
+      }
+      for (const k of b.per ?? []) {
+        if (k === 'counterparty') { const hs = [h.counterparty, ...(h.parties ?? [])].filter(Boolean); if (mine.length && hs.length && !hs.some((x) => mine.includes(x))) return false; }
+        if (k === 'agent' && input.agent && h.agent && h.agent !== input.agent) return false;
+      }
+      return matchRule(rule, h, { unknownMatches: true }).matched;
+    }).reduce((a, h) => a + h.valueUsd, 0).toFixed(6));
+  };
+  let ebad = 0, en = 0;
+  for (let k = 0; k < 300; k++) {
+    const b = { over: 'deny', daily_usd: 1000, ...(rnd() < 0.7 && { weekly_usd: 1000 }), ...(rnd() < 0.7 && { monthly_usd: 1000 }) };
+    if ((b.weekly_usd || b.monthly_usd) && rnd() < 0.4) b.window = 'rolling';
+    if (rnd() < 0.6 && b.window !== 'rolling') b.tz = ZS[Math.floor(rnd() * ZS.length)];
+    if (rnd() < 0.4) b.per = rnd() < 0.5 ? 'counterparty' : ['agent', 'counterparty'];
+    const d = validatePolicy(v2([{ name: 'b', when: rnd() < 0.5 ? { action: 'x402' } : { chain: { not_in: ['ethereum'] } }, effect: 'allow', budget: b }])).doc;
+    if (!d) continue;
+    const t = Date.parse('2026-01-01T00:00:00Z') + Math.floor(rnd() * 365 * 86400000);
+    const mk = () => ({ type: rnd() < 0.8 ? 'x402' : 'swap', chain: rnd() < 0.9 ? 'base' : 'ethereum', counterparty: ['a.example', 'b.example', ''][Math.floor(rnd() * 3)], parties: rnd() < 0.3 ? [PAY_TO] : [], agent: ['buyer', 'trader', undefined][Math.floor(rnd() * 3)], valueUsd: Math.round(rnd() * 1000) / 100, at: rnd() < 0.97 ? t - Math.floor(rnd() * 40 * 86400000) + Math.floor(rnd() * 3 * 86400000) : undefined });
+    const history = Array.from({ length: 80 }, mk);
+    const input = { ...mk(), at: rnd() < 0.95 ? t : undefined };
+    const got = applyRules(d, input, { history }).trace[0];
+    if (!got?.matched) continue;
+    const rule = d.rules[0], bb = rule.budget;
+    for (const [key, kind, field] of [['daily_usd', 'day', 'spent_today_usd'], ['weekly_usd', 'week', 'spent_week_usd'], ['monthly_usd', 'month', 'spent_month_usd']]) {
+      if (bb[key] == null) continue;
+      en++;
+      if (got.budget[field] !== refSpent(bb, kind, input, history, rule)) ebad++;
+    }
+  }
+  check(`AA-1: interval counting equals entry-by-entry counting with Intl (${en} random budgets x windows, zones, rolling, per counterparty and agent, unknown times)`, ebad === 0 && en > 300, `${ebad} differ`);
+  // cost: a month of one-a-minute payments (43,000 entries), 100 rules with daily, weekly and monthly budgets in a zone
+  const T = Date.parse('2026-12-07T12:00:00Z');
+  const big = Array.from({ length: 43000 }, (_, i) => ({ type: 'x402', chain: 'base', counterparty: 'api.example.com', valueUsd: 0.001, at: T - Math.floor(i * (30 * 86400000 / 43000)) - 1 }));
+  const heavy = validatePolicy(v2(Array.from({ length: 100 }, (_, i) => ({ name: `cap-${i}`, when: { action: 'x402', ...(i % 2 && { chain: 'base' }) }, effect: 'allow', budget: { daily_usd: 1e6, weekly_usd: 1e6, monthly_usd: 1e6, tz: ZS[i % ZS.length], ...(i % 3 === 0 && { per: 'counterparty' }), over: 'deny' } })))).doc;
+  const s0 = performance.now();
+  const hr = applyRules(heavy, { type: 'x402', chain: 'base', counterparty: 'api.example.com', valueUsd: 0.001, at: T }, { history: big });
+  const ms = performance.now() - s0;
+  console.log(`  (one decision, 43,000 history entries, 100 zoned rules in ${ZS.length} zones: ${ms.toFixed(0)} ms)`);
+  check('AA-1: one decision over 43,000 entries with 100 zoned daily / weekly / monthly budgets takes well under a second (was 72 s)', hr.decision === 'allow' && ms < 500, `${ms.toFixed(0)} ms`);
+  let ticks = 0;
+  applyRules(heavy, { type: 'x402', chain: 'base', counterparty: 'api.example.com', valueUsd: 0.001, at: T }, { history: big, tick: () => ticks++ });
+  check('AA-1: the counting loop calls the lock heartbeat while it works', ticks > 0, String(ticks));
+  const capped = applyRules(heavy, { type: 'x402', chain: 'base', counterparty: 'api.example.com', valueUsd: 0.001, at: T }, { history: big, limits: { work: 50000, ms: 60000 } });
+  check('AA-1: past the work limit the decision is deny, and says why (deterministic: replay stops at the same point)', capped.decision === 'deny' && capped.limited && capped.reasons.some((x) => /counting its budgets was stopped because it would examine more than 50000/.test(x)), capped.reasons.slice(-1)[0]);
+  const slow = applyRules(heavy, { type: 'x402', chain: 'base', counterparty: 'api.example.com', valueUsd: 0.001, at: T }, { history: big, limits: { work: 1e12, ms: -1 } });
+  check('AA-1: past the time limit the decision is deny (backstop)', slow.decision === 'deny' && slow.reasons.some((x) => /took longer than -1 ms/.test(x)));
+  check('AA-1: the default limits are 20 million units and 1.5 s; a deny base stays deny whatever the limit', BUDGET_LIMITS.work === 20_000_000 && BUDGET_LIMITS.ms === 1500 && applyRules(heavy, { type: 'x402', at: T, valueUsd: 1 }, { base: 'deny', history: big, limits: { work: 10, ms: 1 } }).decision === 'deny');
+}
+{
+  // the lock: a holder that works longer than the old 5 s timeout, with a heartbeat, is never broken
+  const L = await import('../src/lockfile.js');
+  const lockUrl = pathToFileURL(path.join(root, 'src', 'lockfile.js')).href;
+  const lf = path.join(dir, 'aa1.lock');
+  const holder = spawn(process.execPath, ['--input-type=module', '-e', `const L = await import(${JSON.stringify(lockUrl)}); L.withFileLock(() => { console.log('held'); const end = Date.now() + 7000; while (Date.now() < end) { L.lockHeartbeat(); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); } }, ${JSON.stringify(lf)}); console.log('released');`], { cwd: root });
+  let hout = '';
+  holder.stdout.on('data', (d) => { hout += d; });
+  const holderDone = new Promise((res) => holder.on('close', res));
+  while (!hout.includes('held')) await new Promise((r) => setTimeout(r, 20));
+  const owner = JSON.parse(fs.readFileSync(lf, 'utf8'));
+  check('AA-1 lock: the lock file names its owner (pid, host, token, start time)', owner.pid === holder.pid && typeof owner.host === 'string' && /^[0-9a-f]{24}$/.test(owner.token) && Number.isFinite(Date.parse(owner.started)));
+  await new Promise((r) => setTimeout(r, 5500)); // past the old 5 s stale timeout, while the holder still works
+  L.LOCK.waitMs = 300;
+  let busy = null;
+  try { L.withFileLock(() => {}, lf); } catch (e) { busy = e; }
+  check('AA-1 lock: 5.5 s into a live holder with a fresh heartbeat, a waiter does not break the lock: LockBusyError, and the file is still the holder\'s', busy?.code === 'LEEWAY_LOCK_BUSY' && JSON.parse(fs.readFileSync(lf, 'utf8')).token === owner.token, busy?.message);
+  L.LOCK.waitMs = 15000;
+  const t0 = Date.now();
+  let ran = false;
+  L.withFileLock(() => { ran = true; }, lf);
+  check('AA-1 lock: a patient waiter gets the lock once the holder releases it', ran, `${Date.now() - t0} ms`);
+  await holderDone;
+  // a lock left by a process that is gone is broken at once
+  const gone = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
+  fs.writeFileSync(lf, JSON.stringify({ pid: Number(gone.stdout), host: os.hostname(), token: 'a'.repeat(24), started: new Date().toISOString() }));
+  const t1 = Date.now();
+  let ran2 = false;
+  L.withFileLock(() => { ran2 = true; }, lf);
+  check('AA-1 lock: a lock whose owner process is gone is broken at once', ran2 && Date.now() - t1 < 1000 && !fs.existsSync(lf), `${Date.now() - t1} ms`);
+  // a live owner that stopped its heartbeat (hung) for longer than staleMs: broken
+  const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)']);
+  fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, host: os.hostname(), token: 'b'.repeat(24), started: new Date().toISOString() }));
+  const past = (Date.now() - 3000) / 1000;
+  fs.utimesSync(lf, past, past);
+  L.LOCK.staleMs = 2000;
+  let ran3 = false;
+  L.withFileLock(() => { ran3 = true; }, lf);
+  check('AA-1 lock: a live owner without a heartbeat for longer than staleMs is broken', ran3);
+  L.LOCK.staleMs = 30000;
+  // and with a fresh heartbeat it is not
+  fs.writeFileSync(lf, JSON.stringify({ pid: sleeper.pid, host: os.hostname(), token: 'c'.repeat(24), started: new Date().toISOString() }));
+  L.LOCK.waitMs = 300;
+  let busy2 = null;
+  try { L.withFileLock(() => {}, lf); } catch (e) { busy2 = e; }
+  check('AA-1 lock: a live owner with a fresh heartbeat is not broken', busy2?.code === 'LEEWAY_LOCK_BUSY' && fs.existsSync(lf));
+  // reserveSpend refuses (deny) when the ledger lock cannot be taken
+  const ledgerLock = path.join(dir, 'ledger.jsonl.lock');
+  fs.writeFileSync(ledgerLock, JSON.stringify({ pid: sleeper.pid, host: os.hostname(), token: 'd'.repeat(24), started: new Date().toISOString() }));
+  const prior = evaluate({ valueUsd: 0.2, merchant: 'lock.example', action: { type: 'x402', chain: 'base' } });
+  const refused = P.reserveSpend(prior, 0.2);
+  check('AA-1 lock: reserveSpend with the ledger lock held by a live process → deny, no claim, the reason says so', prior.decision === 'allow' && !refused.claim && refused.policy.decision === 'deny' && refused.policy.reasons.some((x) => /ledger is locked.*refused rather than reserved without the lock/.test(x)), JSON.stringify(refused.policy?.reasons?.slice(-1)));
+  fs.rmSync(ledgerLock, { force: true });
+  L.LOCK.waitMs = 15000;
+  sleeper.kill();
+  fs.rmSync(lf, { force: true });
+  const again = P.reserveSpend(prior, 0.2);
+  check('AA-1 lock: with the lock free the same reservation is made', Boolean(again.claim));
+  P.releaseClaim(again.claim);
 }
 
 /* ---------------- fuzz: random version 2 files never widen what the environment allows ---------------- */

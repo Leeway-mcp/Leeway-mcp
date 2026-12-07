@@ -543,6 +543,37 @@ export const normAgentId = (v) => (typeof v === 'string' && (v === SINGLE_AGENT 
 
 /* ---------------- local time (Intl, no dependency) ---------------- */
 const fmtCache = new Map();
+const offsetCache = new Map(); // tz -> Map(UTC hour -> offset in ms, or null when the offset changes inside that hour)
+const MIN_MS = 60000, HOUR_MS = 3600000;
+/** The zone's UTC offset (ms) at minute `m` (ms, a whole minute), read through Intl. Throws when the runtime cannot. */
+function intlOffset(m, tz) {
+  let f = fmtCache.get(tz);
+  if (!f) { f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }); fmtCache.set(tz, f); }
+  const p = {};
+  for (const x of f.formatToParts(new Date(m))) p[x.type] = x.value;
+  const o = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour) % 24, Number(p.minute)) - m;
+  if (!Number.isFinite(o)) throw new Error('no offset');
+  return o;
+}
+/**
+ * The offset at minute `m`. Intl is asked twice per UTC hour (its first and last minute) and the answer cached: when both
+ * agree the whole hour has that offset (a zone changes its offset at most once in months); when they differ (the hour of
+ * a DST change) every minute of that hour is asked on its own. So a decision over a month of history costs a few
+ * hundred Intl calls, not one per entry (red team AA-1).
+ */
+function offsetAt(m, tz) {
+  const h = Math.floor(m / HOUR_MS);
+  let c = offsetCache.get(tz);
+  if (!c) { c = new Map(); offsetCache.set(tz, c); }
+  let o = c.get(h);
+  if (o === undefined) {
+    const a = intlOffset(h * HOUR_MS, tz), b = intlOffset((h + 1) * HOUR_MS - MIN_MS, tz);
+    o = a === b ? a : null;
+    if (c.size > 50000) c.clear();
+    c.set(h, o);
+  }
+  return o ?? intlOffset(m, tz);
+}
 /**
  * The wall-clock fields of instant `t` in time zone `tz` (null or UTC: UTC): year, month, day, minutes after midnight,
  * weekday. DST follows from the zone's rules: in a skipped hour (spring forward) no instant has those wall-clock
@@ -551,15 +582,11 @@ const fmtCache = new Map();
  */
 export function localTime(t, tz = null) {
   if (typeof t !== 'number' || !Number.isFinite(t)) return null;
-  if (!tz || tz === 'UTC') { const d = new Date(t); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), min: d.getUTCHours() * 60 + d.getUTCMinutes(), wd: DAYS[d.getUTCDay()] }; }
-  try {
-    let f = fmtCache.get(tz);
-    if (!f) { f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', weekday: 'short' }); fmtCache.set(tz, f); }
-    const p = {};
-    for (const x of f.formatToParts(new Date(t))) p[x.type] = x.value;
-    const out = { y: Number(p.year), m: Number(p.month), d: Number(p.day), min: (Number(p.hour) % 24) * 60 + Number(p.minute), wd: String(p.weekday ?? '').toLowerCase().slice(0, 3) };
-    return [out.y, out.m, out.d, out.min].every(Number.isFinite) && DAYS.includes(out.wd) ? out : null;
-  } catch { return null; }
+  let w = Math.floor(t / MIN_MS) * MIN_MS;
+  if (tz && tz !== 'UTC') { try { w += offsetAt(w, tz); } catch { return null; } }
+  const d = new Date(w);
+  if (!Number.isFinite(d.getTime())) return null;
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), min: d.getUTCHours() * 60 + d.getUTCMinutes(), wd: DAYS[d.getUTCDay()] };
 }
 // calendar keys in a zone: the local day, the local ISO week (Monday 00:00 to Sunday 24:00) and the local month
 const dayNumber = (l) => Math.floor(Date.UTC(l.y, l.m - 1, l.d) / 86400000);
@@ -569,6 +596,30 @@ export function calendarKey(t, kind, tz = null) {
   if (kind === 'day') return dayNumber(l);
   if (kind === 'week') { const n = dayNumber(l); return n - ((new Date(n * 86400000).getUTCDay() + 6) % 7); }
   return l.y * 12 + (l.m - 1); // month
+}
+/**
+ * The calendar day, week or month of instant `t` in `tz` as an interval of instants [from, to): the first minute whose
+ * calendar key is that of `t`, and the first minute after `t` whose key is larger (found by bisection over minutes, 35
+ * days either way: about 32 calendarKey calls). null when the zone data cannot answer.
+ */
+export function calendarRange(t, kind, tz = null) {
+  const K = calendarKey(t, kind, tz);
+  if (K == null) return null;
+  const SPAN = 35 * 1440, t0 = Math.floor(t / MIN_MS);
+  let lo = t0 - SPAN, hi = t0;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2), k = calendarKey(mid * MIN_MS, kind, tz);
+    if (k == null) return null;
+    if (k < K) lo = mid; else hi = mid;
+  }
+  const from = hi * MIN_MS;
+  lo = t0; hi = t0 + SPAN;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2), k = calendarKey(mid * MIN_MS, kind, tz);
+    if (k == null) return null;
+    if (k > K) hi = mid; else lo = mid;
+  }
+  return { from, to: hi * MIN_MS };
 }
 const minutesIn = (win, m) => { const f = minutesOf(win.from), t = minutesOf(win.to); return f < t ? m >= f && m < t : m >= f || m < t; };
 
@@ -605,6 +656,31 @@ const listTest = (c, values, eq = eqHit, outside = anyOutside) => {
 /** The merchant host of an x402 / MPP payment (its counterparty), or null. */
 const merchantOf = (input) => (input.type === 'x402' && typeof input.counterparty === 'string' && input.counterparty && !/^0x/.test(input.counterparty) ? input.counterparty : null);
 
+// The conditions in matching order: [name, value of the input (null or [] when unknown), test → true / false / null].
+// A static table, so matching allocates nothing per condition (budget counting runs it over a month of history).
+const one = (v) => (v == null ? null : [v]);
+const whoOf = (i) => { const w = []; if (i.counterparty) w.push(i.counterparty); if (Array.isArray(i.parties)) for (const p of i.parties) if (p) w.push(p); return w; };
+const CONDITIONS = [
+  ['chain', (i) => one(i.chain), (w, v) => listTest(w.chain, v)],
+  ['action', (i) => one(i.type), (w, v) => listTest(w.action, v)],
+  ['asset', (i) => i.assets, (w, v) => listTest(w.asset, v, eqHit, assetOutside)],
+  ['counterparty', whoOf, (w, v) => listTest(w.counterparty, v, counterpartyHit)],
+  ['merchant', (i) => one(merchantOf(i)), (w, v) => listTest(w.merchant, v, counterpartyHit)],
+  ['agent', (i) => one(normAgentId(i.agent)), (w, v) => listTest(w.agent, v)],
+  ['contract', (i) => one(i.contract), (w, v) => listTest(w.contract, v)],
+  ['method', (i) => one(i.method), (w, v) => listTest(w.method, v)],
+  ['usd', (i) => i.valueUsd, (w, v) => inRange(w.usd, v)],
+  ['slippage_bps', (i) => i.slippageBps, (w, v) => inRange(w.slippage_bps, v)],
+  ['protocol', (i) => one(i.protocol), (w, v) => listTest(w.protocol, v)],
+  ['utc_hours', (i) => i.at, (w, t) => { const h = new Date(t).getUTCHours(), { from, to } = w.utc_hours; return from < to ? h >= from && h < to : h >= from || h < to; }],
+  // local time: "hours" and "days" in the rule's tz (default UTC); unknown time or zone data → unknown (fails closed)
+  ['hours', (i) => i.at, (w, t) => { const l = localTime(t, w.tz ?? null); return l ? minutesIn(w.hours, l.min) : null; }],
+  ['days', (i) => i.at, (w, t) => { const l = localTime(t, w.tz ?? null); return l ? w.days.includes(l.wd) : null; }],
+];
+const isUnknown = (v) => v == null || (Array.isArray(v) && !v.length);
+// whether a field the action does not state applies to its type (APPLIES)
+const applies = (name, type) => !type || !APPLIES[name] || APPLIES[name].includes(type);
+
 /**
  * Whether `rule` matches `input` ({type, chain, assets, contract, method, slippageBps, counterparty, parties, agent,
  * valueUsd, at}). Every condition must match (AND); inside a list any entry may (OR); a "not_in" list matches an action
@@ -617,58 +693,32 @@ const merchantOf = (input) => (input.type === 'x402' && typeof input.counterpart
  */
 export function matchRule(rule, input, { unknownMatches = false, failClosed = false } = {}) {
   const w = rule.when;
-  const unknown = (v) => v == null || (Array.isArray(v) && !v.length);
   const type = ACTIONS.includes(input.type) ? input.type : null;
-  const unknownFields = []; // fields the rule tests that the input does not know, matched only to fail closed
-  const cond = (name, value, test) => {
-    if (!w[name]) return true;
-    const r = unknown(value) ? null : test(value);
+  let unknownFields = null; // fields the rule tests that the input does not know, matched only to fail closed
+  for (const [name, value, test] of CONDITIONS) {
+    if (!w[name]) continue;
+    const v = value(input);
+    const r = isUnknown(v) ? null : test(w, v);
     if (r == null) {
-      const hit = unknownMatches || (failClosed && (!type || !APPLIES[name] || APPLIES[name].includes(type)));
-      if (hit && !unknownMatches) unknownFields.push(name);
-      return hit;
-    }
-    return r;
-  };
-  const one = (v) => (v == null ? null : [v]);
-  const who = [input.counterparty, ...(input.parties ?? [])].filter(Boolean);
-  // local time: "hours" and "days" in the rule's tz (default UTC); unknown time or zone data → unknown (fails closed)
-  const local = (t) => localTime(t, w.tz ?? null);
-  const checks = [
-    ['chain', () => cond('chain', one(input.chain), (v) => listTest(w.chain, v))],
-    ['action', () => cond('action', one(input.type), (v) => listTest(w.action, v))],
-    ['asset', () => cond('asset', input.assets, (v) => listTest(w.asset, v, eqHit, assetOutside))],
-    ['counterparty', () => cond('counterparty', who, (v) => listTest(w.counterparty, v, counterpartyHit))],
-    ['merchant', () => cond('merchant', one(merchantOf(input)), (v) => listTest(w.merchant, v, counterpartyHit))],
-    ['agent', () => cond('agent', one(normAgentId(input.agent)), (v) => listTest(w.agent, v))],
-    ['contract', () => cond('contract', one(input.contract), (v) => listTest(w.contract, v))],
-    ['method', () => cond('method', one(input.method), (v) => listTest(w.method, v))],
-    ['usd', () => cond('usd', input.valueUsd, (v) => inRange(w.usd, v))],
-    ['slippage_bps', () => cond('slippage_bps', input.slippageBps, (v) => inRange(w.slippage_bps, v))],
-    ['protocol', () => cond('protocol', one(input.protocol), (v) => listTest(w.protocol, v))],
-    ['utc_hours', () => cond('utc_hours', input.at, (t) => { const h = new Date(t).getUTCHours(), { from, to } = w.utc_hours; return from < to ? h >= from && h < to : h >= from || h < to; })],
-    ['hours', () => cond('hours', input.at, (t) => { const l = local(t); return l ? minutesIn(w.hours, l.min) : null; })],
-    ['days', () => cond('days', input.at, (t) => { const l = local(t); return l ? w.days.includes(l.wd) : null; })],
-    // x402 index facts, each its own field: an unknown fact (null) fails closed for a restricting rule
-    ['x402_index', () => {
-      if (!w.x402_index) return true;
-      const applies = !type || APPLIES.x402_index.includes(type);
-      const facts = input.x402Index && typeof input.x402Index === 'object' ? input.x402Index : null;
-      for (const [k, c] of Object.entries(w.x402_index)) {
-        const v = facts ? facts[k] : null;
-        if (v == null) {
-          const hit = unknownMatches || (failClosed && applies);
-          if (!hit) return false;
-          if (!unknownMatches) unknownFields.push(`x402_index.${k}`);
-          continue;
-        }
-        if (!indexFactHit(k, c, v)) return false;
+      if (!(unknownMatches || (failClosed && applies(name, type, input)))) return { matched: false, failed: name };
+      if (!unknownMatches) (unknownFields ??= []).push(name);
+    } else if (!r) return { matched: false, failed: name };
+  }
+  // x402 index facts, each its own field: an unknown fact (null) fails closed for a restricting rule
+  if (w.x402_index) {
+    const ixApplies = !type || APPLIES.x402_index.includes(type);
+    const facts = input.x402Index && typeof input.x402Index === 'object' ? input.x402Index : null;
+    for (const [k, c] of Object.entries(w.x402_index)) {
+      const v = facts ? facts[k] : null;
+      if (v == null) {
+        if (!(unknownMatches || (failClosed && ixApplies))) return { matched: false, failed: 'x402_index' };
+        if (!unknownMatches) (unknownFields ??= []).push(`x402_index.${k}`);
+        continue;
       }
-      return true;
-    }],
-  ];
-  for (const [name, test] of checks) if (!test()) return { matched: false, failed: name };
-  return { matched: true, failed: null, ...(unknownFields.length && { unknown: unknownFields }) };
+      if (!indexFactHit(k, c, v)) return { matched: false, failed: 'x402_index' };
+    }
+  }
+  return { matched: true, failed: null, ...(unknownFields && { unknown: unknownFields }) };
 }
 
 // $2, $1.20, $0.005: cents always shown, sub-cent x402 prices not rounded away
@@ -696,65 +746,150 @@ export function historyDays(doc) {
 }
 
 /**
+ * The work and time a decision's budgets may take (red team AA-1). Budget counting runs inside reserveSpend under the
+ * cross-process ledger lock, so it must stay short whatever the file and the ledger hold. Past either limit the decision
+ * is deny (fail closed) and says so. The work limit counts history entries examined and rules matched against them,
+ * so it is deterministic (replay hits it on the same entries); the time limit is a backstop.
+ */
+export const BUDGET_LIMITS = { work: 20_000_000, ms: 1500 };
+class BudgetLimitExceeded extends Error {}
+const whenSigs = new WeakMap();
+const sigOf = (rule) => { let s = whenSigs.get(rule.when); if (s === undefined) { s = canonicalJson(rule.when); whenSigs.set(rule.when, s); } return s; };
+
+/**
+ * One decision's view of the history: entries sorted by time once (those without a usable time kept apart), a memo of
+ * which entries each set of conditions matches (rules with the same `when` share it), and a memo of window sums (rules
+ * with the same conditions, `per` and window share them). Every window is an interval of instants found once per rule
+ * and window, then a binary search over the sorted times: no per-entry date arithmetic.
+ */
+function budgetScan(history, { work = BUDGET_LIMITS.work, ms = BUDGET_LIMITS.ms, tick = null } = {}) {
+  const timed = [], untimed = [];
+  history.forEach((h, i) => ((typeof h.at === 'number' && Number.isFinite(h.at)) ? timed : untimed).push(i));
+  timed.sort((a, b) => history[a].at - history[b].at || a - b);
+  const ats = timed.map((i) => history[i].at);
+  const started = Date.now();
+  let used = timed.length + untimed.length, nextCheck = 0;
+  const spend = (n) => {
+    used += n;
+    if (used > work) throw new BudgetLimitExceeded(`it would examine more than ${work} history entries x rules`);
+    if (used >= nextCheck) {
+      nextCheck = used + 4096;
+      if (Date.now() - started > ms) throw new BudgetLimitExceeded(`it took longer than ${ms} ms`);
+      if (tick) tick();
+    }
+  };
+  // first index whose time is >= x (strict: > x)
+  const bound = (x, strict) => { let lo = 0, hi = ats.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (strict ? ats[mid] <= x : ats[mid] < x) lo = mid + 1; else hi = mid; } return lo; };
+  const memo = new Map(), sums = new Map();
+  const matches = (rule, i) => {
+    const sig = sigOf(rule);
+    let m = memo.get(sig);
+    if (!m) { m = new Int8Array(history.length); memo.set(sig, m); }
+    if (!m[i]) { spend(1); m[i] = matchRule(rule, history[i], { unknownMatches: true }).matched ? 1 : 2; }
+    return m[i] === 1;
+  };
+  /** The USD of the history entries in `win` ({from, fromStrict, to, untimed}, null: none) that `same` keeps and the rule matches. */
+  const sum = (rule, win, same, perKey) => {
+    if (!win) return 0;
+    const key = `${sigOf(rule)}\u0000${perKey}\u0000${win.from}\u0000${win.fromStrict}\u0000${win.to}\u0000${win.untimed}`;
+    const hit = sums.get(key);
+    if (hit !== undefined) return hit;
+    const a = win.from == null ? 0 : bound(win.from, win.fromStrict), b = win.to == null ? ats.length : bound(win.to, false);
+    spend(Math.max(0, b - a) + (win.untimed ? untimed.length : 0));
+    let s = 0;
+    for (let k = a; k < b; k++) { const i = timed[k]; if (same(history[i]) && matches(rule, i)) s += Number(history[i].valueUsd) || 0; }
+    if (win.untimed) for (const i of untimed) if (same(history[i]) && matches(rule, i)) s += Number(history[i].valueUsd) || 0;
+    s = round(s);
+    sums.set(key, s);
+    return s;
+  };
+  const ranges = new Map();
+  const range = (t, kind, tz) => { const k = `${t}\u0000${kind}\u0000${tz}`; if (!ranges.has(k)) { spend(64); ranges.set(k, calendarRange(t, kind, tz)); } return ranges.get(k); };
+  return { sum, range, spend };
+}
+// windows as intervals: null counts nothing; `untimed` counts the entries without a usable time
+const ALL = { from: null, fromStrict: false, to: null, untimed: true };
+function budgetWindow(scan, b, kind, at) {
+  if (kind === 'day' && !b.tz) { // version 1 semantics: the input's UTC day; no time, nothing counted
+    if (at == null || !Number.isFinite(at)) return null;
+    const from = Math.floor(at / DAY_MS) * DAY_MS;
+    return { from, fromStrict: false, to: from + DAY_MS, untimed: false };
+  }
+  // an unknown time (the input's or an entry's) counts: a multi-day or zoned budget never counts less for lack of data
+  if (at == null || !Number.isFinite(at)) return ALL;
+  if (kind !== 'day' && b.window === 'rolling') return { from: at - ROLLING_DAYS[kind] * DAY_MS, fromStrict: true, to: null, untimed: true };
+  const r = scan.range(at, kind, b.tz ?? null);
+  return r ? { from: r.from, fromStrict: false, to: r.to, untimed: true } : ALL;
+}
+const identities = (x) => { const s = []; if (x.counterparty) s.push(x.counterparty); if (Array.isArray(x.parties)) for (const p of x.parties) if (p) s.push(p); return s; };
+
+/**
  * Applies the policy file on top of `base` (the decision the environment policy reached). Pure.
  * `history`: earlier spends (action contexts with valueUsd and at, in-flight reservations included) for per-rule
  * budgets: daily (the input's calendar day, UTC unless the budget names a tz), weekly and monthly (calendar: the
  * input's ISO week or month in that zone; rolling: the 7 or 30 x 24 hours before it), optionally per counterparty or
- * per agent. Only history entries the rule matches count (an unknown field counts, never less).
+ * per agent. Only history entries the rule matches count (an unknown field counts, never less). `limits` bounds the
+ * work ({work, ms}, see BUDGET_LIMITS): past it the decision is deny. `tick` is called while counting (the ledger lock's
+ * heartbeat).
  * @returns {{decision: string, matched: {rule: string, effect: string, reasons: string[]}[], trace: object[], reasons: string[]}}
  */
-export function applyRules(doc, input, { base = 'allow', history = [], failClosed = true } = {}) {
+export function applyRules(doc, input, { base = 'allow', history = [], failClosed = true, limits = BUDGET_LIMITS, tick = null } = {}) {
   let decision = base;
   const matched = [], trace = [], reasons = [];
   if (!doc) return { decision, matched, trace, reasons };
-  const day = input.at != null ? dayOf(input.at) : null;
-  for (const rule of doc.rules) {
-    // a deny or needs_approval rule fails closed on unknown fields; an allow rule (a no-op, or a budget) matches strictly
-    const m = matchRule(rule, input, { failClosed: failClosed && rule.effect !== 'allow' });
-    if (!m.matched) { trace.push({ rule: rule.name, matched: false, failed: m.failed }); continue; }
-    let effect = rule.effect;
-    const why = [];
-    if (rule.effect !== 'allow') why.push(`policy rule "${rule.name}": ${rule.effect}${rule.description ? ` (${rule.description})` : ''}`);
-    let budget = null;
-    if (rule.budget) {
-      const b = rule.budget;
-      const v = Number(input.valueUsd) || 0;
-      budget = {};
-      if (b.per_tx_usd != null) {
-        budget.per_tx_usd = b.per_tx_usd;
-        if (v > b.per_tx_usd) { effect = stricter(effect, b.over); why.push(`policy rule "${rule.name}": ${usd(v)} is above its per-transaction budget of ${usd(b.per_tx_usd)} (${b.over})`); }
+  let scan = null;
+  try {
+    for (const rule of doc.rules) {
+      // a deny or needs_approval rule fails closed on unknown fields; an allow rule (a no-op, or a budget) matches strictly
+      const m = matchRule(rule, input, { failClosed: failClosed && rule.effect !== 'allow' });
+      if (!m.matched) { trace.push({ rule: rule.name, matched: false, failed: m.failed }); continue; }
+      let effect = rule.effect;
+      const why = [];
+      if (rule.effect !== 'allow') why.push(`policy rule "${rule.name}": ${rule.effect}${rule.description ? ` (${rule.description})` : ''}`);
+      let budget = null;
+      if (rule.budget) {
+        const b = rule.budget;
+        const v = Number(input.valueUsd) || 0;
+        budget = {};
+        if (b.per_tx_usd != null) {
+          budget.per_tx_usd = b.per_tx_usd;
+          if (v > b.per_tx_usd) { effect = stricter(effect, b.over); why.push(`policy rule "${rule.name}": ${usd(v)} is above its per-transaction budget of ${usd(b.per_tx_usd)} (${b.over})`); }
+        }
+        if (b.daily_usd != null || b.weekly_usd != null || b.monthly_usd != null) {
+          scan ??= budgetScan(history, { ...limits, tick });
+          // per counterparty: history that shares the counterparty or a party with the input; per agent: the same agent.
+          // When either side does not know it, the entry counts.
+          const per = b.per ?? [];
+          const mine = identities(input), agent = normAgentId(input.agent);
+          const same = (h) => per.every((k) => (k === 'counterparty' ? !mine.length || (() => { const hs = identities(h); return !hs.length || hs.some((x) => mine.includes(x)); })() : agent == null || normAgentId(h.agent) == null || h.agent === agent));
+          const perKey = per.map((k) => (k === 'counterparty' ? `c:${[...mine].sort().join(',')}` : `a:${agent ?? ''}`)).join('|');
+          const forWhom = per.map((k) => (k === 'counterparty' ? (input.counterparty ? ` for ${input.counterparty}` : '') : agent ? ` for agent ${agent}` : '')).join('');
+          if (b.daily_usd != null) {
+            const spent = scan.sum(rule, budgetWindow(scan, b, 'day', input.at), same, perKey);
+            Object.assign(budget, { daily_usd: b.daily_usd, spent_today_usd: spent });
+            if (round(spent + v) > b.daily_usd) { effect = stricter(effect, b.over); why.push(`policy rule "${rule.name}": above its daily budget (${usd(spent)} spent today${forWhom} + ${usd(v)} of ${usd(b.daily_usd)}) (${b.over})`); }
+          }
+          for (const [k, kind] of [['weekly_usd', 'week'], ['monthly_usd', 'month']]) {
+            if (b[k] == null) continue;
+            const spent = scan.sum(rule, budgetWindow(scan, b, kind, input.at), same, perKey);
+            const label = b.window === 'rolling' ? `in the last ${ROLLING_DAYS[kind]} days` : `this ${kind}`;
+            Object.assign(budget, { [k]: b[k], [`spent_${kind}_usd`]: spent });
+            if (round(spent + v) > b[k]) { effect = stricter(effect, b.over); why.push(`policy rule "${rule.name}": above its ${kind === 'week' ? 'weekly' : 'monthly'} budget (${usd(spent)} spent ${label}${forWhom} + ${usd(v)} of ${usd(b[k])}) (${b.over})`); }
+          }
+        }
+        if (b.window) budget.window = b.window;
+        if (b.per) budget.per = b.per;
       }
-      // per counterparty / per agent: only history of the same one counts; when either side does not know it, it counts
-      const per = b.per ?? [];
-      const same = (h) => per.every((k) => (k === 'counterparty' ? !input.counterparty || !h.counterparty || h.counterparty === input.counterparty : normAgentId(input.agent) == null || normAgentId(h.agent) == null || h.agent === input.agent));
-      const forWhom = per.map((k) => (k === 'counterparty' ? (input.counterparty ? ` for ${input.counterparty}` : '') : normAgentId(input.agent) ? ` for agent ${input.agent}` : '')).join('');
-      const spentWhere = (inWindow) => round(history.filter((h) => inWindow(h) && same(h) && matchRule(rule, h, { unknownMatches: true }).matched).reduce((a, h) => a + (Number(h.valueUsd) || 0), 0));
-      if (b.daily_usd != null) {
-        // UTC: exactly as in version 1 (an input without a time counts no history); in a zone: the local calendar day
-        const key = b.tz && input.at != null ? calendarKey(input.at, 'day', b.tz) : null;
-        const spent = spentWhere((h) => (b.tz ? input.at == null || key == null || h.at == null || calendarKey(h.at, 'day', b.tz) === key : day && h.at != null && dayOf(h.at) === day));
-        Object.assign(budget, { daily_usd: b.daily_usd, spent_today_usd: spent });
-        if (round(spent + v) > b.daily_usd) { effect = stricter(effect, b.over); why.push(`policy rule "${rule.name}": above its daily budget (${usd(spent)} spent today${forWhom} + ${usd(v)} of ${usd(b.daily_usd)}) (${b.over})`); }
-      }
-      for (const [k, kind] of [['weekly_usd', 'week'], ['monthly_usd', 'month']]) {
-        if (b[k] == null) continue;
-        // an unknown time (the input's or an entry's) counts: a multi-day budget never counts less for lack of data
-        let inWindow;
-        if (b.window === 'rolling') inWindow = (h) => input.at == null || h.at == null || h.at > input.at - ROLLING_DAYS[kind] * DAY_MS;
-        else { const key = input.at != null ? calendarKey(input.at, kind, b.tz ?? null) : null; inWindow = (h) => key == null || h.at == null || calendarKey(h.at, kind, b.tz ?? null) === key; }
-        const spent = spentWhere(inWindow);
-        const label = b.window === 'rolling' ? `in the last ${ROLLING_DAYS[kind]} days` : `this ${kind}`;
-        Object.assign(budget, { [k]: b[k], [`spent_${kind}_usd`]: spent });
-        if (round(spent + v) > b[k]) { effect = stricter(effect, b.over); why.push(`policy rule "${rule.name}": above its ${kind === 'week' ? 'weekly' : 'monthly'} budget (${usd(spent)} spent ${label}${forWhom} + ${usd(v)} of ${usd(b[k])}) (${b.over})`); }
-      }
-      if (b.window) budget.window = b.window;
-      if (b.per) budget.per = b.per;
+      decision = stricter(decision, effect);
+      matched.push({ rule: rule.name, effect, reasons: why });
+      reasons.push(...why);
+      // a match that rests on fields the action did not state is labelled: "matched: <field> unknown (fail closed)"
+      trace.push({ rule: rule.name, matched: true, effect, ...(m.unknown && { fail_closed: m.unknown, note: `matched: ${m.unknown.join(', ')} unknown (fail closed)` }), ...(budget && { budget }) });
     }
-    decision = stricter(decision, effect);
-    matched.push({ rule: rule.name, effect, reasons: why });
-    reasons.push(...why);
-    // a match that rests on fields the action did not state is labelled: "matched: <field> unknown (fail closed)"
-    trace.push({ rule: rule.name, matched: true, effect, ...(m.unknown && { fail_closed: m.unknown, note: `matched: ${m.unknown.join(', ')} unknown (fail closed)` }), ...(budget && { budget }) });
+  } catch (e) {
+    if (!(e instanceof BudgetLimitExceeded)) throw e;
+    const why = `policy file: counting its budgets was stopped because ${e.message}; refused (fail closed). Simplify the file's budgets or see docs/POLICY.md`;
+    return { decision: 'deny', matched, trace: [...trace, { rule: '(budget limit)', matched: true, effect: 'deny', note: why }], reasons: [...reasons, why], limited: true };
   }
   return { decision, matched, trace, reasons };
 }

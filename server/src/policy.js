@@ -10,11 +10,11 @@ import { numEnv, configErrors, normCounterparty, counterpartyEntryError } from '
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
 import { policyFileFromEnv, applyRules, normAction, entryContext, stricter, rank, historyDays, SINGLE_AGENT } from './policyfile.js';
+import { withFileLock, lockHeartbeat } from './lockfile.js';
 import { screenReasons, screenReasonsDetail } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
-const LOCK_BUSY = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES']);
 
 const env = process.env;
 // Canonical counterparty (lower case, IDN in ASCII, no trailing dots, no port, IPv6 in brackets): see config.js.
@@ -155,18 +155,10 @@ function readLines() {
   try { return fs.readFileSync(logFile, 'utf8').split('\n').filter((s) => s.trim()); } catch { return []; }
 }
 
-// Cross-process lock so two writers never chain onto the same head. A stale lock (crashed writer) expires.
+// Cross-process lock so two writers never chain onto the same head (lockfile.js: owner pid and heartbeat; a lock whose
+// owner is alive with a fresh heartbeat is never broken; LockBusyError when it cannot be taken).
 function withLock(fn, lock = logFile + '.lock') {
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
-  for (let i = 0; ; i++) {
-    try { fs.closeSync(fs.openSync(lock, 'wx')); break; } catch (e) {
-      if (!LOCK_BUSY.has(e.code)) throw e; // Windows reports a lock file that is being deleted as EPERM/EBUSY
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch { /* raced */ }
-      if (i > 500) throw new Error(`ledger is locked: ${lock}`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
-  }
-  try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
+  return withFileLock(fn, lock);
 }
 
 // Ledger cache: every line is parsed once. Later calls read only the bytes appended since (by this
@@ -920,6 +912,13 @@ function policyHistory(c, t, days, claims = readClaims()) {
   const keys = new Set(Array.from({ length: Math.max(1, days) }, (_, i) => dayOf(t - i * 24 * HOUR_MS)));
   return [...[...keys].flatMap((d) => c.byDay.get(d) ?? []), ...pendingOf(claims, t).filter((e) => keys.has(e.day))];
 }
+const contexts = [new WeakMap(), new WeakMap()]; // [single-agent, multi-agent]: ledger entry -> its action context
+const contextOf = (e, multiAgent) => {
+  const m = contexts[multiAgent ? 1 : 0];
+  let c = m.get(e);
+  if (!c) { c = entryContext(e, { multiAgent }); m.set(e, c); }
+  return c;
+};
 /** Multi-agent mode (a registry is configured): rules see the authenticated agent; otherwise SINGLE_AGENT. */
 export const policyMultiAgent = () => { try { return Boolean(agentRegistryOn()); } catch { return true; } };
 
@@ -993,8 +992,10 @@ function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = fal
   const multiAgent = policyMultiAgent();
   const who = multiAgent ? (agent == null || agent === '' ? null : String(agent)) : SINGLE_AGENT;
   const input = { ...act, counterparty: r.counterparty, parties: act.parties ?? [], ...(who && { agent: who }), valueUsd: Number(valueUsd) || 0, at: t };
-  const history = policyHistory(readLog(), t, historyDays(doc)).map((e) => entryContext(e, { multiAgent }));
-  const res = applyRules(doc, input, { base: r.decision, history });
+  const history = policyHistory(readLog(), t, historyDays(doc)).map((e) => contextOf(e, multiAgent));
+  lockHeartbeat();
+  // bounded (BUDGET_LIMITS: past it the decision is deny), with the ledger lock's heartbeat while it counts
+  const res = applyRules(doc, input, { base: r.decision, history, tick: lockHeartbeat });
   const info = { sha256: doc.sha256, matched: res.matched.map((m) => m.rule), ...(input.parties.length && { parties: input.parties }), ...(trace && { trace: res.trace }) };
   const decision = stricter(r.decision, res.decision); // never looser than the environment policy, whatever applyRules says
   if (rank(decision) === rank(r.decision)) return { ...out, reasons: [...r.reasons, ...res.reasons], policy_file: info };
@@ -1408,6 +1409,13 @@ export function claimGrant(id, valueUsd, now = Date.now(), agentId = null) {
  * @returns {{claim?: string, grant?: string, policy: object}} `claim` when it is still allowed, otherwise the new evaluation
  */
 export function reserveSpend(prior, valueUsd, now = Date.now()) {
+  try { return reserveLocked(prior, valueUsd, now); } catch (e) {
+    if (e?.code !== 'LEEWAY_LOCK_BUSY') throw e;
+    // the ledger lock could not be taken: refused, never reserved without it (fail closed)
+    return { policy: { ...(prior && typeof prior === 'object' ? prior : {}), grant: undefined, session: undefined, mandate: undefined, decision: 'deny', reasons: [...(Array.isArray(prior?.reasons) ? prior.reasons : []), `${e.message}: the spend was refused rather than reserved without the lock; retry`] } };
+  }
+}
+function reserveLocked(prior, valueUsd, now) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     // multi-agent mode: re-evaluated for the same agent (its own budget, velocity and grants), never without one
