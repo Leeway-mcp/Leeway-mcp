@@ -163,13 +163,14 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | Leeway Verified | An owner-signed statement of the agent's spending policy and per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run; issuer key rotation and revocation through a published key document. Not a certification ([VERIFIED.md](VERIFIED.md)) | ✅ preview in 0.9 · 1.0 shipped in 1.0.0 |
 | npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` | ✅ |
 
-### 1.1.0 · Policy file version 2, policy templates, Mastra and ADK adapters, Guard 0.4.2 🔨 (prepared · npm publish pending)
+### 1.1.0 · Policy file version 2, look-alike recipients, templates, Mastra and ADK adapters, Guard 0.4.2 🔨 (prepared · npm publish pending)
 
 Prepared as `leeway-mcp@1.1.0`, not on npm yet, to be published after 1.0.3: this section says "on npm" only after the owner publishes it. Release notes: [v1.1.0](releases/v1.1.0.md). 36 tools, unchanged; previews stay off by default.
 
 | Area | What | Status |
 |---|---|---|
 | Policy file version 2 | `in` / `not_in` allow-lists on every list condition, `merchant`, `agent`, `hours` and `tz`, weekly and monthly budgets per counterparty or agent ([POLICY.md](POLICY.md#versions)); version 1 files unchanged | 🔨 1.1.0 · publish pending |
+| Look-alike recipients | A new address with the same first and last hex characters as one the owner paid before or configured is held for the owner on every spend path and in the Firewall; nothing covers it ([SCREENING.md](SCREENING.md)) | 🔨 1.1.0 · publish pending |
 | Policy templates | Ten starting-point policies with their test cases, `policy templates` and `policy init --template` | 🔨 1.1.0 · publish pending |
 | Ledger lock | Owner pid and heartbeat; never broken while its owner is alive | 🔨 1.1.0 · publish pending |
 | Framework adapters | Mastra and Google ADK for TypeScript; scoped tool call keys in every adapter ([ADAPTERS.md](ADAPTERS.md)) | 🔨 1.1.0 · publish pending |

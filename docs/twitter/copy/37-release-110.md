@@ -1,8 +1,8 @@
-# 37 · Leeway 1.1.0 "Policy file version 2, policy templates, Mastra and ADK adapters, Guard 0.4.2" (post only after 1.1.0 is on npm)
+# 37 · Leeway 1.1.0 "Policy file version 2, look-alike recipients, templates, Mastra and ADK adapters, Guard 0.4.2" (post only after 1.1.0 is on npm)
 
 Creative: none yet (if one is made, `docs/releases/v1.1.0.png` is what `.github/workflows/announce.yml` attaches to the Telegram post; do not add one unless the owner asks). X: text only.
 Version number: replace "1.1.0" if the release ships under another number. Post 1.0.3's copy (36) first: 1.1.0 is published after 1.0.3.
-Not claimed: Leeway Guard 0.4.2 in the stores (built, not uploaded until the owner's store step), `leeway-guard` on PyPI (only after the owner publishes it), the Claude Code plugin 1.1.0 in the marketplace (only after the owner's marketplace update), previews as shipped (distributed-team grants with their notices and receipts, the `cdp` signer, MPP, approval cards: all off by default, none tested live), benchmark numbers as guarantees (one Windows laptop, no network latency), templates as compliance or legal advice, a published Docker image, audits, prices, CoinGecko. No "independent", no yield / earn / APY words, no prize amounts.
+Not claimed: that look-alike protection catches every poisoned address (only one sharing the first and last characters with a known one), Leeway Guard 0.4.2 in the stores (built, not uploaded until the owner's store step), `leeway-guard` on PyPI (only after the owner publishes it), the Claude Code plugin 1.1.0 in the marketplace (only after the owner's marketplace update), previews as shipped (distributed-team grants with their notices and receipts, the `cdp` signer, MPP, approval cards: all off by default, none tested live), benchmark numbers as guarantees (one Windows laptop, no network latency), templates as compliance or legal advice, a published Docker image, audits, prices, CoinGecko. No "independent", no yield / earn / APY words, no prize amounts.
 Bot handle: on X the bot is written as text, "LeewayProBot on Telegram"; in Telegram the `@` form is correct.
 
 ## X · long (Premium)
@@ -21,6 +21,10 @@ Ten policy templates
 - An x402 API consumer, a DEX trader, treasury payouts, a team budget, night mode and more, each with its own test cases.
 - leeway-mcp policy init --template <name>
 
+Look-alike recipients
+- A new address with the same first and last characters as one the agent paid before is held for the owner. Address poisoning counts on that copy-paste.
+- On every spend path and in the Firewall. No allowance, grant or session covers it.
+
 Framework adapters
 - Mastra and Google ADK for TypeScript. A parked spend becomes the framework's own pause; resuming never approves it.
 - A partly sent batch is reported as partial, never as "nothing was sent".
@@ -36,17 +40,17 @@ npx -y leeway-mcp@latest
 leeway.icu
 ```
 
-## X · short (no Premium) · 247 / 280 (leeway.icu counted as 23)
+## X · short (no Premium) · 256 / 280 (leeway.icu counted as 23)
 ```
 Leeway 1.1.0 is out.
 
-Policies can say "only these": allow-lists of hosts, recipients, tokens and chains, per-agent rules, weekly and monthly budgets. Ten tested templates. Mastra and ADK adapters.
+Policies can say "only these": allow-lists of hosts, recipients, tokens and chains, per-agent rules, weekly and monthly budgets. Look-alike addresses wait for the owner. Ten templates.
 
 npx -y leeway-mcp@latest
 leeway.icu
 ```
 
-## Telegram caption · 957 / 1,024
+## Telegram caption · 1,022 / 1,024
 ```
 Leeway 1.1.0 is out.
 
@@ -54,9 +58,11 @@ Policy file version 2: allow-lists (only these API hosts, recipients, tokens or 
 
 Ten policy templates with their own test cases: leeway-mcp policy init --template <name>.
 
-Adapters: Mastra and Google ADK for TypeScript. A parked spend becomes the framework's own pause; resuming never approves it. A partly sent batch is reported as partial.
+Look-alike recipients: a new address that shares the first and last characters of one you paid before waits for the owner, also in the Firewall; no grant covers it.
 
-Ledger: a decision no longer re-reads it (249 ms to 0.41 ms after a write at 100,000 entries, on a laptop), and its lock is never broken while its owner is alive.
+Adapters: Mastra and Google ADK for TypeScript; resuming a parked spend never approves it. A partly sent batch is reported as partial.
+
+Ledger: a decision no longer re-reads it, and its lock is never broken while its owner is alive.
 
 Leeway Guard 0.4.2 is built, not in the stores yet. Previews stay off by default. Still 36 tools.
 
@@ -73,6 +79,7 @@ leeway.icu · release notes: github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/rel
 | Weekly and monthly budgets per counterparty or agent | CHANGELOG 1.1.0 Added (Budgets: `weekly_usd`, `monthly_usd`, `per`); docs/POLICY.md "Effects and budgets"; test/policy-v2.js |
 | Version 1 files load unchanged; the file can only restrict | CHANGELOG 1.1.0 Added ("Version 1 files load unchanged (same canonical form, same sha256)", "version 2 can only restrict"); docs/POLICY.md "Versions", "Why the file can only restrict"; test/policy-v2.js (random version 2 files never loosen the environment) |
 | Ten policy templates with their own test cases; `policy init --template <name>` | CHANGELOG 1.1.0 Added "Policy templates"; examples/policies/templates/README.md; server/src/policycli.js; test/policy-templates.js |
+| A new address with the same first and last characters as one paid before is held for the owner, on every spend path and in the Firewall; no allowance, grant or session covers it | CHANGELOG 1.1.0 Security "Look-alike recipients (address poisoning) on the server and the Firewall" (first 4 and last 4 hex characters by default); docs/SCREENING.md; docs/design/server-lookalike.md; server/src/lookalike-core.js, policy.js; test/lookalike.js (100 checks) |
 | Mastra and Google ADK for TypeScript adapters; a parked spend becomes the framework's pause, resuming never approves it | CHANGELOG 1.1.0 Added (`leeway-mcp/adapters/mastra`, `leeway-mcp/adapters/adk`); docs/ADAPTERS.md; server/src/adapters/mastra.js, adk.js; test/adapters-mastra-adk.js |
 | A partly sent batch is reported as partial, never as "nothing was sent" | CHANGELOG 1.1.0 Fixed "Every signer that sends one transaction per call: a partial batch"; server/src/execute.js; test/signers-cdp.js (AC-C1 checks); python/leeway-guard/tests/test_guard.py |
 | A decision no longer re-reads the ledger: 249 ms to 0.41 ms right after a write, at 100,000 entries, on a laptop | CHANGELOG 1.1.0 Changed "Incremental ledger"; docs/BENCHMARKS.md (Windows laptop, before and after); docs/benchmarks/2026-12-07-windows-laptop-incremental.json |

@@ -1,6 +1,6 @@
 # Release checklist: Leeway MCP 1.1.0 (owner steps, in order)
 
-Prepared on branch `next/1.1.0`, based on `next/1.0.3` (merged at `d756349`, with the red team AB-2 / AB-3 ledger fixes). **1.1.0 assumes 1.0.3 is published first**: run the 1.0.3 checklist (on `next/1.0.3`, `docs/releases/RELEASE-CHECKLIST.md` there) to the end of its step 4, then this one. A minor release with new features. The branch adds, merged one at a time:
+Prepared on branch `next/1.1.0`, based on `next/1.0.3` (merged last at `5dd00da`: the red team AB-2 / AB-3 ledger fixes and the AB-2 follow-up, no false rewinds from a concurrent writer, an untrusted ledger blocks with the way to recover). **1.1.0 assumes 1.0.3 is published first**: run the 1.0.3 checklist (on `next/1.0.3`, `docs/releases/RELEASE-CHECKLIST.md` there) to the end of its step 4, then this one. A minor release with new features. The branch adds, merged one at a time:
 
 1. `feat/policy-v3` (`92de44b`, includes `feat/policy-templates`): policy file version 2 (`in` / `not_in`, `merchant`, `agent`, `hours` / `tz`, weekly and monthly budgets), ten templates with `policy templates` / `policy init`, the red team AA fixes (`src/lockfile.js` pid + heartbeat lock, bounded budget counting; AA-2 party budgets already in 1.0.3).
 2. `feat/guard-042` (`822e497`): Leeway Guard 0.4.2 (Universal Router, Permit2, red team Y fixes), on top of the Guard EIP-7702 checks from 1.0.3, which 0.4.2 now carries.
@@ -10,7 +10,8 @@ Prepared on branch `next/1.1.0`, based on `next/1.0.3` (merged at `d756349`, wit
 6. `feat/python-sdk` (`cf887bc`, with the red team AC follow-ups): `python/leeway-guard` 0.1.0 (preview, not on PyPI), the CI `python-guard` job; it also reads `partial` like the JS adapters.
 7. `feat/claude-plugin-refresh` (`dbcf67c`, with the red team AC follow-ups): Claude Code plugin 1.1.0, its own version from now on; `policy-from-goal` updated for policy file version 2 during the merge.
 8. `feat/benchmarks` (`b176b30`): `server/bench`, `npm run bench`, the quick check in `npm test`, docs/BENCHMARKS.md, the one-sync `readLog()` fix.
-9. `feat/incremental-ledger` (`dc40517`): incremental ledger verification, radar and day totals, the red team AB-1 / AB-4 / AB-5 fixes (its own AB-2 / AB-3 copies resolved as already applied).
+9. `feat/incremental-ledger` (`ff47345`): incremental ledger verification, radar and day totals, the red team AB-1 / AB-4 / AB-5 fixes, and the AB-2 follow-up ported to the incremental code (the implementation kept over next/1.0.3's for `server/src/policy.js`; its own AB-2 / AB-3 copies resolved as already applied).
+10. `feat/server-lookalike` (`2a7f17d`): look-alike recipients (address poisoning) held for the owner on every spend path and in the Firewall, `server/src/lookalike-core.js` shared with Guard, the red team AD fixes; threat model rows S42 and F11 (S40 and F10 were taken). It also brings `origin/main`'s x402 index refresh (`a56b766`, already on `main`).
 
 Not included: the `feat/rh-tokens-review` registry additions (the Robinhood stock-token registry stays at 5 tokens until the owner says yes). Then the release prep. Everything below runs on the owner's machine with the owner's accounts. Nothing here has been pushed, tagged, published or deployed.
 
@@ -96,7 +97,7 @@ The VPS pulls `main` on a schedule; to deploy at once:
 ssh -i ~/.ssh/id_ed25519_hop -o IdentitiesOnly=yes hopdeploy@179.67.198.12 "cd /opt/leeway/repo && sudo git pull --ff-only"
 ```
 
-- [ ] Verify https://leeway.icu/: the badge says **v1.1.0** and the hero counter says **36** tools. "What's new · v1.1.0" shows the policy file card first ("Only these hosts, recipients, tokens and chains."), chip "Shipped"; Guard 0.4.2 says "Built · not in the stores yet" and the previews card says "Preview · off by default". The shipping log's first entry is "Leeway 1.1.0: policy file version 2, policy templates, Mastra and ADK adapters, Guard 0.4.2", linking `docs/releases/v1.1.0.md` on GitHub, with the 1.0.3 and 1.0.2 entries below it.
+- [ ] Verify https://leeway.icu/: the badge says **v1.1.0** and the hero counter says **36** tools. "What's new · v1.1.0" shows the policy file card first ("Only these hosts, recipients, tokens and chains."), chip "Shipped"; Guard 0.4.2 says "Built · not in the stores yet" and the previews card says "Preview · off by default". The shipping log's first entry is "Leeway 1.1.0: policy file version 2, look-alike recipients, templates, Mastra and ADK adapters, Guard 0.4.2", linking `docs/releases/v1.1.0.md` on GitHub, with the 1.0.3 and 1.0.2 entries below it.
 - [ ] https://leeway.icu/developers.html says `[ DEVELOPERS · V1.1.0 ]`, and https://leeway.icu/compare.html says "repository at v1.1.0".
 - [ ] `curl -s https://leeway.icu/ | grep -o '"softwareVersion":"[^"]*"'` prints `1.1.0` first.
 
@@ -119,8 +120,8 @@ ssh -i ~/.ssh/id_ed25519_hop -o IdentitiesOnly=yes hopdeploy@179.67.198.12 "cd /
 
 ## 8. Announce
 
-- [ ] Post 1.0.3's copy first if it has not gone out. Then X long post and X short post (247/280): docs/twitter/copy/37-release-110.md. Post only after `npm view leeway-mcp version` says `1.1.0`. The posts call Guard 0.4.2 built, not in the stores, and claim neither PyPI nor the plugin marketplace before steps 5 to 7.
-- [ ] Telegram: the announcer's post from step 3, or the caption from the copy file (957/1024 characters). Pin it in t.me/leewaymcp and share it in the community chat.
+- [ ] Post 1.0.3's copy first if it has not gone out. Then X long post and X short post (256/280): docs/twitter/copy/37-release-110.md. Post only after `npm view leeway-mcp version` says `1.1.0`. The posts call Guard 0.4.2 built, not in the stores, and claim neither PyPI nor the plugin marketplace before steps 5 to 7.
+- [ ] Telegram: the announcer's post from step 3, or the caption from the copy file (1,022/1,024 characters). Pin it in t.me/leewaymcp and share it in the community chat.
 - [ ] Log the posts in docs/twitter/POST_LOG.md.
 
 ## 9. After the release
