@@ -97,6 +97,7 @@
     "test:idempotency": "node test/idempotency.js",
     "test:adapters": "node test/adapters.js",
     "test:python-examples": "node test/python-examples.js",
+    "test:python-guard": "node test/python-guard.js",
     "test:adapters-frameworks": "node test/adapters-frameworks.js",
     "test:mpp": "node test/mpp.js",
     "test:mpp-e2e": "node test/mpp-e2e/run.mjs",

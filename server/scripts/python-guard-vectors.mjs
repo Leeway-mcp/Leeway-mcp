@@ -48,7 +48,7 @@ const text = () => JSON.stringify(build(), null, 2) + '\n';
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--check')) {
-    const now = fs.existsSync(VECTORS) ? fs.readFileSync(VECTORS, 'utf8') : '';
+    const now = fs.existsSync(VECTORS) ? fs.readFileSync(VECTORS, 'utf8').replace(/\r\n/g, '\n') : '';
     if (now !== text()) { console.error(`${path.relative(root, VECTORS)} is not what this script produces: run node server/scripts/python-guard-vectors.mjs`); process.exit(1); }
     console.log(`${path.relative(root, VECTORS)}: ${CASES.length} vectors match the JS adapters`);
   } else {
