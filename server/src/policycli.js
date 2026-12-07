@@ -1,24 +1,30 @@
-// `leeway-mcp policy check | test <dir> | replay`: review the policy file (policyfile.js) the way code is reviewed.
-//   check   validate the file and print its rules in canonical form (and its sha256)
-//   test    run fixture cases (an action, the expected decision) against it; exit 1 on a mismatch
-//   replay  re-evaluate every ledger spend under a candidate file and summarise what it would have changed
-// Read-only: nothing here signs, records, reserves or rewrites a state file.
+// `leeway-mcp policy check | test <dir> | replay | templates | init`: review the policy file (policyfile.js) the way
+// code is reviewed.
+//   check      validate the file and print its rules in canonical form (and its sha256)
+//   test       run fixture cases (an action, the expected decision) against it; exit 1 on a mismatch
+//   replay     re-evaluate every ledger spend under a candidate file and summarise what it would have changed
+//   templates  list the starting-point policies in examples/policies/templates
+//   init       copy one into a directory (leeway.policy.json + policy-tests/<name>/cases.json), never overwriting
+// Nothing here signs, records, reserves or rewrites a state file; init only creates new files.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadPolicyFile, parseStrictJson, applyRules, entryContext, describeRule, canonicalJson, normAction, methodSelector, EFFECTS, ACTIONS, X402_INDEX_KEYS, PROTOCOLS } from './policyfile.js';
 import { canonCounterparty } from './config.js';
 
 const USAGE = `usage: leeway-mcp policy check [--policy <file>] [--json]
        leeway-mcp policy test <dir> [--policy <file>]
        leeway-mcp policy replay [--policy <file>] [--since <YYYY-MM-DD | ISO time | 7d | 24h>] [--limit <n>] [--json]
+       leeway-mcp policy templates [--json]
+       leeway-mcp policy init --template <name> [--dir <dir>]
 The policy file defaults to LEEWAY_POLICY_FILE (for test: <dir>/leeway.policy.json first). See docs/POLICY.md.`;
 const MAX_FIXTURE_BYTES = 1024 * 1024;
 
 /** Runs a `policy` subcommand. @returns {Promise<number>} the exit code */
-export async function policyMain(argv, { out = console.log, err = console.error, env = process.env } = {}) {
+export async function policyMain(argv, { out = console.log, err = console.error, env = process.env, cwd = process.cwd() } = {}) {
   const opt = (name) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] ?? '' : undefined; };
   const flag = (name) => argv.includes(`--${name}`);
-  const positional = argv.filter((a, i) => !a.startsWith('--') && !['--policy', '--since', '--limit'].includes(argv[i - 1]));
+  const positional = argv.filter((a, i) => !a.startsWith('--') && !['--policy', '--since', '--limit', '--template', '--dir'].includes(argv[i - 1]));
   const sub = positional[1];
   if (sub === 'check') return check({ file: opt('policy') ?? env.LEEWAY_POLICY_FILE, json: flag('json'), out, err });
   if (sub === 'test') {
@@ -26,8 +32,71 @@ export async function policyMain(argv, { out = console.log, err = console.error,
     return runTests({ dir: positional[2], file: opt('policy'), env, out, err });
   }
   if (sub === 'replay') return replay({ file: opt('policy'), since: opt('since'), limit: opt('limit'), json: flag('json'), env, out, err });
+  if (sub === 'templates') return templates({ json: flag('json'), out, err });
+  if (sub === 'init') return init({ name: opt('template'), dir: opt('dir') ?? cwd, out, err });
   err(USAGE);
   return 2;
+}
+
+/* ---------------- templates ---------------- */
+// Starting-point policies (examples/policies/templates/<name>/leeway.policy.json + cases.json). In the npm package they
+// sit next to src/ (copied by prepack); in a clone of the repository, at the repository root. `init` only ever creates
+// new files, never overwrites one.
+const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export function templatesDir() {
+  const repo = path.join(serverDir, '..', 'examples', 'policies', 'templates');
+  if (path.basename(serverDir) === 'server' && fs.existsSync(repo)) return repo; // a clone: server/ next to examples/
+  return path.join(serverDir, 'examples', 'policies', 'templates'); // the npm package
+}
+const TEMPLATE_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** The shipped templates: name, description, rule count. Each must be a valid policy with a cases file. */
+export function listTemplates(dir = templatesDir()) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((n) => TEMPLATE_RE.test(n) && fs.existsSync(path.join(dir, n, 'leeway.policy.json'))).sort().map((name) => {
+    const p = loadPolicyFile(path.join(dir, name, 'leeway.policy.json'));
+    return { name, description: p.doc?.description ?? null, rules: p.doc?.rules.length ?? 0, sha256: p.doc?.sha256 ?? null, errors: p.errors, policy: path.join(dir, name, 'leeway.policy.json'), cases: path.join(dir, name, 'cases.json') };
+  });
+}
+
+function templates({ json, out, err }) {
+  const list = listTemplates();
+  if (!list.length) { err(`no policy templates found in ${templatesDir()}`); return 1; }
+  if (json) { out(JSON.stringify(list.map(({ name, description, rules, sha256 }) => ({ name, description, rules, sha256 })), null, 2)); return 0; }
+  out('Policy templates (starting points, not compliance or legal advice; like every policy file they can only restrict):');
+  for (const t of list) out(`  ${t.name.padEnd(24)} ${String(t.rules).padStart(2)} rules  ${(t.description ?? '').replace(/^Template [a-z0-9-]+: /, '').split(/\.\s/)[0]}`);
+  out('\nCopy one into the current directory: leeway-mcp policy init --template <name>   (docs/POLICY.md, "Templates")');
+  return 0;
+}
+
+function init({ name, dir, out, err }) {
+  if (!name) { err('usage: leeway-mcp policy init --template <name> [--dir <dir>]   (list them with: leeway-mcp policy templates)'); return 2; }
+  const t = TEMPLATE_RE.test(name) ? listTemplates().find((x) => x.name === name) : null;
+  if (!t) { err(`unknown template "${name}"; available: ${listTemplates().map((x) => x.name).join(', ') || 'none'}`); return 2; }
+  if (t.errors.length || !fs.existsSync(t.cases)) { err(`template ${name} is incomplete or invalid:\n  ${[...t.errors, ...(fs.existsSync(t.cases) ? [] : ['cases.json is missing'])].join('\n  ')}`); return 1; }
+  const target = path.resolve(dir);
+  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) { err(`${target} is not a directory`); return 2; }
+  const policyOut = path.join(target, 'leeway.policy.json');
+  const testsDir = path.join(target, 'policy-tests', name);
+  const casesOut = path.join(testsDir, 'cases.json');
+  const exists = [policyOut, casesOut].filter((f) => { try { fs.lstatSync(f); return true; } catch { return false; } });
+  if (exists.length) { err(`refusing to overwrite ${exists.join(' and ')}: move ${exists.length > 1 ? 'them' : 'it'} away first (nothing was written)`); return 1; }
+  const policyText = fs.readFileSync(t.policy, 'utf8');
+  const casesText = fs.readFileSync(t.cases, 'utf8');
+  try {
+    // 'wx': create only (O_EXCL), so a file or link that appeared in the meantime is never written through; mode 600, so
+    // never group- or world-writable (the policy file loader refuses that)
+    fs.writeFileSync(policyOut, policyText, { flag: 'wx', mode: 0o600 });
+    fs.mkdirSync(testsDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(casesOut, casesText, { flag: 'wx', mode: 0o600 });
+  } catch (e) { err(`could not write the template: ${e.message}`); return 1; }
+  const rel = (f) => path.relative(process.cwd(), f) || f;
+  out(`wrote ${rel(policyOut)} (template ${name}, ${t.rules} rules, sha256 ${t.sha256.slice(0, 16)}…) and ${rel(casesOut)}`);
+  out('A template is a starting point, not compliance or legal advice. Next:');
+  out(`  1. edit ${rel(policyOut)}: replace the example hosts and addresses, adjust the budgets`);
+  out(`  2. leeway-mcp policy test ${rel(testsDir)} --policy ${rel(policyOut)}   (update the cases to match your edits)`);
+  out(`  3. leeway-mcp policy replay --policy ${rel(policyOut)} --since 30d   (what it would have changed)`);
+  out(`  4. set LEEWAY_POLICY_FILE=${policyOut} in the MCP client config env and restart the server`);
+  return 0;
 }
 
 function load(file, err) {
