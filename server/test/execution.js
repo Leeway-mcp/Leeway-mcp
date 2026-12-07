@@ -17,7 +17,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-exec-'));
 const key = generatePrivateKey();
 const agent = privateKeyToAccount(key).address;
 const ENV = {
-  ...process.env, LEEWAY_AGENT_KEY: key, LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'),
+  ...process.env, LEEWAY_AGENT_KEY: key, LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'),
   LEEWAY_EXECUTION_CHAINS: 'base-sepolia,base', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_ALLOWLIST: '',
   LEEWAY_APPROVAL_WEBHOOK_SECRET: 'whsec-test-secret',
 };

@@ -16,7 +16,7 @@ const agent = privateKeyToAccount(key).address;
 const agentToken = 'agent-token-0123456789abcdef', ownerToken = 'owner-token-fedcba9876543210';
 const BASE = {
   ...process.env, LEEWAY_AGENT_KEY: key, LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'),
-  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'),
+  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'),
   LEEWAY_EXECUTION: 'off', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '',
   LEEWAY_HTTP_TOKEN: '', LEEWAY_ADMIN_TOKEN: '', LEEWAY_HTTP_HOST: '', LEEWAY_COUNTERPARTY_LIMITS: 'api.example.com=5,0x000000000000000000000000000000000000dead=20',
   LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '',
@@ -30,7 +30,7 @@ const doctor = (env) => {
 const line = (out, mark, label) => out.split('\n').find((l) => l.trimStart().startsWith(`${mark} ${label}`));
 
 /* ---------- sample data: the test process writes the same ledger and approval store ---------- */
-Object.assign(process.env, { LEEWAY_LEDGER: BASE.LEEWAY_LEDGER, LEEWAY_APPROVALS: BASE.LEEWAY_APPROVALS, LEEWAY_COUNTERPARTY_LIMITS: BASE.LEEWAY_COUNTERPARTY_LIMITS });
+Object.assign(process.env, { LEEWAY_LEDGER: BASE.LEEWAY_LEDGER, LEEWAY_GRANTS: BASE.LEEWAY_GRANTS, LEEWAY_SESSIONS: BASE.LEEWAY_SESSIONS, LEEWAY_APPROVALS: BASE.LEEWAY_APPROVALS, LEEWAY_COUNTERPARTY_LIMITS: BASE.LEEWAY_COUNTERPARTY_LIMITS });
 const { record, verifyLedger } = await import('../src/policy.js');
 const { createApproval, decide } = await import('../src/approvals.js');
 const DAY = 864e5;

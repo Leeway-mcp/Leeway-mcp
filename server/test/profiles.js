@@ -10,7 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-profiles-'));
 // isolate from the developer's own ~/.leeway-mcp and environment
 const BASE = {
-  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'),
+  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'),
   LEEWAY_AGENT_KEY_FILE: path.join(dir, 'none.json'), LEEWAY_AGENT_KEY: '', LEEWAY_OWNER_PUBKEY: '', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '',
   LEEWAY_APPROVAL_WEBHOOK: '', LEEWAY_EXECUTION: 'off', LEEWAY_CONFIG: 'none', LEEWAY_PROFILE: '', LEEWAY_TOOLS: '',
 };

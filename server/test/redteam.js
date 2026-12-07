@@ -198,7 +198,7 @@ async function run([id, expected, title, sc]) {
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: dir, USERPROFILE: dir,
     LEEWAY_AGENT_KEY: PK, LEEWAY_EXECUTION: 'on', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_ACCOUNT: 'eoa',
-    LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'),
+    LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'),
     LEEWAY_OWNER_KEY_FILE: path.join(dir, 'owner-key.json'), LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_APPROVAL_WEBHOOK: '',
     STUB_LOG: path.join(dir, 'stub.jsonl'), ...(sc.env || {}),
   };

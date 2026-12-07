@@ -20,7 +20,7 @@ let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
 
 // the server's tools and schemas (full profile: every signing tool registered; nothing is executed)
-const env = { ...process.env, LEEWAY_CONFIG: 'none', HOME: ROOT, USERPROFILE: ROOT, LEEWAY_LEDGER: path.join(ROOT, 'l.json'), LEEWAY_APPROVALS: path.join(ROOT, 'a.json'), LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(ROOT, 'k.json'), LEEWAY_EXECUTION: 'off', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_APPROVAL_WEBHOOK: '' };
+const env = { ...process.env, LEEWAY_CONFIG: 'none', HOME: ROOT, USERPROFILE: ROOT, LEEWAY_LEDGER: path.join(ROOT, 'l.json'), LEEWAY_GRANTS: path.join(ROOT, 'l-grants.json'), LEEWAY_SESSIONS: path.join(ROOT, 'l-sessions.json'), LEEWAY_APPROVALS: path.join(ROOT, 'a.json'), LEEWAY_AGENT_KEY: '', LEEWAY_AGENT_KEY_FILE: path.join(ROOT, 'k.json'), LEEWAY_EXECUTION: 'off', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_APPROVAL_WEBHOOK: '' };
 const client = new Client({ name: 'leeway-pyex', version: '1.0.0' });
 await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env, stderr: 'pipe' }));
 const tools = new Map((await client.listTools()).tools.map((t) => [t.name, t]));

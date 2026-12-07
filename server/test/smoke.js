@@ -7,7 +7,7 @@ import path from 'node:path';
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: ['src/index.js'],
-  env: { ...process.env, LEEWAY_LEDGER: path.join(os.tmpdir(), 'leeway-test-ledger.json'), LEEWAY_ALLOWLIST: 'uniswap' },
+  env: { ...process.env, LEEWAY_LEDGER: path.join(os.tmpdir(), 'leeway-test-ledger.json'), LEEWAY_GRANTS: path.join(os.tmpdir(), 'leeway-test-ledger-grants.json'), LEEWAY_SESSIONS: path.join(os.tmpdir(), 'leeway-test-ledger-sessions.json'), LEEWAY_ALLOWLIST: 'uniswap' },
 });
 const client = new Client({ name: 'leeway-smoke', version: '0.0.1' });
 await client.connect(transport);

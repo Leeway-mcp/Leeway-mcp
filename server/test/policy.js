@@ -7,7 +7,7 @@ import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-policy-'));
 const log = path.join(dir, 'ledger.jsonl');
 Object.assign(process.env, {
-  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: log,
+  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_LEDGER_LOG: log,
   LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_MICRO_ALLOWANCE_USD: '1',
   LEEWAY_MAX_TX_PER_HOUR: '15', LEEWAY_MAX_MICRO_PER_HOUR: '10', LEEWAY_REQUIRE_APPROVAL: 'false',
   LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: '',
@@ -103,6 +103,8 @@ const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-policy-legacy-'));
 const today = new Date().toISOString().slice(0, 10);
 fs.writeFileSync(path.join(dir2, 'ledger.json'), JSON.stringify({ day: today, spentUsd: 3.5, entries: [{ at: new Date(Date.now() - 2 * min).toISOString(), valueUsd: 1.5, memo: 'old a' }, { at: new Date(Date.now() - min).toISOString(), valueUsd: 2, memo: 'old b' }] }));
 process.env.LEEWAY_LEDGER = path.join(dir2, 'ledger.json');
+process.env.LEEWAY_GRANTS = path.join(dir2, 'grants.json');
+process.env.LEEWAY_SESSIONS = path.join(dir2, 'sessions.json');
 delete process.env.LEEWAY_LEDGER_LOG;
 const legacy = await import('../src/policy.js?legacy');
 const lr = legacy.report();

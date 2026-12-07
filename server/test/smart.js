@@ -12,7 +12,7 @@ const key = generatePrivateKey();
 const eoa = privateKeyToAccount(key).address;
 const ENV = {
   ...process.env, LEEWAY_AGENT_KEY: key, LEEWAY_ACCOUNT: 'smart', LEEWAY_EXECUTION_CHAINS: 'base-sepolia',
-  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_APPROVAL_WEBHOOK: '',
+  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_APPROVAL_WEBHOOK: '',
   LEEWAY_EQ_MAX_TRADE_USD: '100', LEEWAY_EQ_MAX_POSITION_USD: '500',
 };
 let failed = 0;

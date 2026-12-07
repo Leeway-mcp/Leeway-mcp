@@ -208,7 +208,7 @@ check('flag off: `onchain-limits status` only explains how to turn it on', rcli 
 // The same server and state files under three flag settings: tool definitions and the outputs of the
 // deterministic tools must be identical; the flag on adds exactly two tools.
 async function serverView(extra) {
-  const env = { ...process.env, LEEWAY_LEDGER: path.join(tmp, 'ledger.json'), LEEWAY_APPROVALS: path.join(tmp, 'approvals.json'), LEEWAY_GRANTS: path.join(tmp, 'grants.json'), LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '', LEEWAY_AGENT_KEY_FILE: path.join(tmp, 'none.json'), LEEWAY_AGENT_KEY: '', LEEWAY_SP_FILE: path.join(tmp, 'sp-server.json'), LEEWAY_OWNER_KEY_FILE: path.join(tmp, 'owner.json'), LEEWAY_OWNER_PUBKEY: '', ...extra };
+  const env = { ...process.env, LEEWAY_LEDGER: path.join(tmp, 'ledger.json'), LEEWAY_SESSIONS: path.join(tmp, 'sessions.json'), LEEWAY_APPROVALS: path.join(tmp, 'approvals.json'), LEEWAY_GRANTS: path.join(tmp, 'grants.json'), LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '', LEEWAY_AGENT_KEY_FILE: path.join(tmp, 'none.json'), LEEWAY_AGENT_KEY: '', LEEWAY_SP_FILE: path.join(tmp, 'sp-server.json'), LEEWAY_OWNER_KEY_FILE: path.join(tmp, 'owner.json'), LEEWAY_OWNER_PUBKEY: '', ...extra };
   for (const [k, v] of Object.entries(env)) if (v === undefined) delete env[k];
   const c = new Client({ name: 'leeway-ol-test', version: '0.0.1' });
   await c.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(src, 'index.js')], env, stderr: 'ignore' }));

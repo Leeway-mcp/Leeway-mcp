@@ -23,7 +23,7 @@ const owner = privateKeyToAccount(generatePrivateKey());
 const OWNER_WALLET = FIXTURE_WALLET; // deterministic counterfactual Coinbase Smart Wallet (test/fixtures/smartWallet.js)
 Object.assign(process.env, {
   LEEWAY_ONCHAIN_LIMITS: 'spend-permissions', LEEWAY_AGENT_KEY: agentKey, LEEWAY_ACCOUNT: 'eoa', LEEWAY_SP_ALLOW_EOA: '1', LEEWAY_EXECUTION_CHAINS: 'base-sepolia',
-  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_SP_FILE: path.join(dir, 'sp.json'),
+  LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'), LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_SP_FILE: path.join(dir, 'sp.json'),
   LEEWAY_SP_ACCOUNT: OWNER_WALLET, LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '', LEEWAY_OWNER_KEY_FILE: path.join(dir, 'no-owner-key.json'), LEEWAY_OWNER_PUBKEY: '',
   LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '500', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_MAX_TX_PER_HOUR: '100', LEEWAY_MAX_MICRO_PER_HOUR: '100',
 });
