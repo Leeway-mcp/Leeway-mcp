@@ -314,7 +314,7 @@ check('wallet_sendCalls: the router call lists its steps (2.1 … 2.3) after its
   // the simulation traces the pull, so GoPlus is asked about the recipient (as live)
   simIn = { token: USDC, amount: 1000n * E6, from: FROM, to: VANITY };
   r = await tx(ROUTER, exec([[C.P2_FROM, three(USDC, VANITY, 1000n * E6)]]));
-  check('Y-G3: a flagged vanity address sharing the router\'s 0x6ff5…9b43 keeps its "is flagged" line: Do not sign', r.verdict === 'DO_NOT_SIGN' && r.warnings.filter((w) => w.severity === 'high' && w.message.startsWith('0x6ff5…9b43 is flagged: ')).length === 1 && r.warnings.filter((w) => w.severity === 'info' && w.message.startsWith('GoPlus flags 0x6ff5…9b43')).length === 1, show(r));
+  check('Y-G3: a flagged vanity address sharing the router\'s 0x6ff5…9b43 keeps its "is flagged" line: Do not sign, and the summary says so', r.verdict === 'DO_NOT_SIGN' && r.summary === '0x6ff5…9b43 is flagged: phishing activities, stealing attack.' && r.warnings.filter((w) => w.severity === 'high' && w.message.startsWith('0x6ff5…9b43 is flagged: ')).length === 1 && r.warnings.filter((w) => w.severity === 'info' && w.message.startsWith('GoPlus flags 0x6ff5…9b43')).length === 1, show(r));
   simIn = { token: USDC, amount: 1000n * E6, from: FROM, to: VANITY2 };
   r = await tx(ROUTER_V2_1_2, exec([[C.P2_FROM, three(USDC, VANITY2, 1000n * E6)]]));
   simIn = null;

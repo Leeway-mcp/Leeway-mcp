@@ -239,6 +239,8 @@ async function analyzeCalls(p, chain, list, batch) {
     else if (rs.problems.length && r.verdict === 'REVIEW') r.summary = `${INCOMPLETE_STEPS}.`;
     else if (rs.problems.length) r.summary ||= `${INCOMPLETE_STEPS}.`;
     else if (!rs.canonical && r.verdict === 'REVIEW') r.summary = `${rs.name}: not a canonical Universal Router deployment, so Guard reads the steps the way Uniswap's router would run them. Review carefully.`;
+    // a red card that no step explains (a flagged party, a revert): say why, never the calm "worst of them" line
+    else if (r.verdict === 'DO_NOT_SIGN' && r.warnings.some((w) => w.severity === 'high')) r.summary = `${r.warnings.find((w) => w.severity === 'high').message}.`;
     else r.summary ||= `Universal Router with ${plural(c.steps.length, 'step')}, each checked on its own. The verdict is the worst of them.`;
   }
   // confirmed revokes in Guard's words (calm rows), unconfirmed ones as neutral rows that never make the card "Looks
