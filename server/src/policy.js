@@ -1410,7 +1410,7 @@ export function claimGrant(id, valueUsd, now = Date.now(), agentId = null) {
  */
 export function reserveSpend(prior, valueUsd, now = Date.now()) {
   try { return reserveLocked(prior, valueUsd, now); } catch (e) {
-    if (e?.code !== 'LEEWAY_LOCK_BUSY') throw e;
+    if (e?.code !== 'ELOCKBUSY') throw e;
     // the ledger lock could not be taken: refused, never reserved without it (fail closed)
     return { policy: { ...(prior && typeof prior === 'object' ? prior : {}), grant: undefined, session: undefined, mandate: undefined, decision: 'deny', reasons: [...(Array.isArray(prior?.reasons) ? prior.reasons : []), `${e.message}: the spend was refused rather than reserved without the lock; retry`] } };
   }

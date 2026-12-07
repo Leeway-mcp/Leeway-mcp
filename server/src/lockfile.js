@@ -19,7 +19,7 @@ const HOST = os.hostname();
 const held = new Map(); // lock file -> { token, beat }
 
 export class LockBusyError extends Error {
-  constructor(file) { super(`ledger is locked: ${file} is held by a running process (its heartbeat is fresh)`); this.code = 'LEEWAY_LOCK_BUSY'; }
+  constructor(file) { super(`ledger is locked: ${file} is held by a running process (its heartbeat is fresh)`); this.code = 'ELOCKBUSY'; }
 }
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);

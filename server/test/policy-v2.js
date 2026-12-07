@@ -430,7 +430,7 @@ for (const [label, budget, seedAt, nowIso] of [
   L.LOCK.waitMs = 300;
   let busy = null;
   try { L.withFileLock(() => {}, lf); } catch (e) { busy = e; }
-  check('AA-1 lock: 5.5 s into a live holder with a fresh heartbeat, a waiter does not break the lock: LockBusyError, and the file is still the holder\'s', busy?.code === 'LEEWAY_LOCK_BUSY' && JSON.parse(fs.readFileSync(lf, 'utf8')).token === owner.token, busy?.message);
+  check('AA-1 lock: 5.5 s into a live holder with a fresh heartbeat, a waiter does not break the lock: LockBusyError, and the file is still the holder\'s', busy?.code === 'ELOCKBUSY' && JSON.parse(fs.readFileSync(lf, 'utf8')).token === owner.token, busy?.message);
   L.LOCK.waitMs = 15000;
   const t0 = Date.now();
   let ran = false;
@@ -459,7 +459,7 @@ for (const [label, budget, seedAt, nowIso] of [
   L.LOCK.waitMs = 300;
   let busy2 = null;
   try { L.withFileLock(() => {}, lf); } catch (e) { busy2 = e; }
-  check('AA-1 lock: a live owner with a fresh heartbeat is not broken', busy2?.code === 'LEEWAY_LOCK_BUSY' && fs.existsSync(lf));
+  check('AA-1 lock: a live owner with a fresh heartbeat is not broken', busy2?.code === 'ELOCKBUSY' && fs.existsSync(lf));
   // reserveSpend refuses (deny) when the ledger lock cannot be taken
   const ledgerLock = path.join(dir, 'ledger.jsonl.lock');
   fs.writeFileSync(ledgerLock, JSON.stringify({ pid: sleeper.pid, host: os.hostname(), token: 'd'.repeat(24), started: new Date().toISOString() }));
