@@ -249,6 +249,33 @@ const keyOf = (callId, args) => idempotencyKeyFor('send_transaction', canonicalJ
   let threw = null;
   try { confirmationMessage({}, true); } catch (e) { threw = e; }
   check('adk: confirmationMessage() without a request id throws', /requestId/.test(threw?.message));
+
+  // Y-A2: model-supplied function call ids ("call_0") repeat across agents and sessions; the key adds the invocation
+  // the call was made in (read from the session event that holds it, so the re-invoked call keeps its key)
+  const N = fakeLeeway();
+  const gn = createLeewayGuard({ client: N });
+  const tn = (await leewayAdkTools(gn, { adk })).find((t) => t.name === 'send_transaction');
+  const events = [];
+  const turn = async (invocationId, input, id = 'call_0', toolConfirmation) => {
+    // the model's event with the function call is in the session (made in the invocation that issued it)
+    if (!events.some((e) => e.content.parts.some((p) => p.functionCall?.id === id && e.invocationId === invocationId)) && !toolConfirmation) events.push({ invocationId, author: 'payer', content: { role: 'model', parts: [{ functionCall: { id, name: 'send_transaction', args: input } }] } });
+    const ctx = { functionCallId: id, toolConfirmation, actions: {}, requested: null, invocationContext: { session: { events } }, get invocationId() { return invocationId; }, requestConfirmation(x) { this.requested = x; } };
+    return { result: await tn.execute(input, ctx), requested: ctx.requested };
+  };
+  const ra = await turn('inv-a', ALLOWED);
+  const rb = await turn('inv-b', { ...ALLOWED, to: '0x2222222222222222222222222222222222222222' });
+  check('adk: the same model-supplied call id in two invocations is two calls: each gets its own decision and result (Y-A2)', ra.result.status === 'sent' && rb.result.status === 'sent' && ra.result.tx_hash !== rb.result.tx_hash && N.executed.length === 2 && N.executed[1].to === '0x2222222222222222222222222222222222222222');
+  const rc = await turn('inv-a', { ...ALLOWED, value: '0.002' }, 'call_0');
+  check('adk: the same invocation and call id with other arguments is refused, without the first call\'s result', rc.result.status === 'refused_by_leeway' && /reused with other arguments/.test(rc.result.reason) && !JSON.stringify(rc.result).includes(ra.result.tx_hash) && N.executed.length === 2);
+  const rp = await turn('inv-p', PARKED, 'call_1');
+  const confEvent = { invocationId: 'inv-p', author: 'payer', content: { role: 'model', parts: [{ functionCall: { id: 'adk-req-9', name: ADK_REQUEST_CONFIRMATION, args: { originalFunctionCall: { id: 'call_1', name: 'send_transaction', args: PARKED }, toolConfirmation: { hint: rp.requested?.hint, confirmed: false, payload: rp.requested?.payload } } } }] } };
+  const [cn] = leewayConfirmations(gn, confEvent);
+  const [cn2] = leewayConfirmations(gn, { ...confEvent, content: { parts: [{ functionCall: { ...confEvent.content.parts[0].functionCall, args: { originalFunctionCall: { id: 'call_1', name: 'send_transaction' } } } }] } });
+  check('adk: leewayConfirmations() finds the parked call by its key (payload call_key, or the event\'s invocation id)', cn?.approvalId === rp.result.approval_id && cn2?.approvalId === rp.result.approval_id && leewayConfirmations(gn, { ...confEvent, invocationId: 'inv-x', content: { parts: [{ functionCall: { ...confEvent.content.parts[0].functionCall, args: { originalFunctionCall: { id: 'call_1' } } } }] } }).length === 0);
+  N.approve(rp.result.approval_id);
+  // ADK re-invokes the confirmed call in a NEW invocation, with the same function call id
+  const rr = await turn('inv-p2', PARKED, 'call_1', { hint: '', confirmed: true });
+  check('adk: the call re-invoked after confirmation in a new invocation keeps its key: sent once with the approval id, no new request', rr.result.status === 'sent' && rr.result.approved_by === rp.result.approval_id && N.requests.filter((r) => r.approval_id === rp.result.approval_id).length === 1 && N.approvals.size === 1);
 }
 
 console.log(failed ? `\n${failed} Mastra / ADK adapter check(s) FAILED` : '\nall Mastra / ADK adapter checks passed');

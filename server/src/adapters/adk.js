@@ -67,10 +67,35 @@ function responseFor(o) {
   return { result: s };
 }
 
+// keys hold no newline: the guard's store keeps "outcome unknown" records under UNKNOWN_PREFIX ("unknown\n")
+const callKey = (invocationId, functionCallId) => `adk:${JSON.stringify([String(invocationId), String(functionCallId)])}`;
+
+/**
+ * The key of one ADK tool call: the invocation the model made the call in, with its function call id. A model may
+ * supply its own ids ("call_0"), which repeat across sessions and agents; invocation ids do not. The invocation is
+ * read from the session's event that holds the original function call, so the call re-invoked after the app's
+ * confirmation (which ADK runs in a new invocation) keeps its key; else the current invocation; else the id alone.
+ */
+export function adkCallKey(toolContext) {
+  const id = toolContext?.functionCallId;
+  if (!id) return null;
+  let inv = null;
+  let events = null;
+  try { events = toolContext.invocationContext?.session?.events; } catch { events = null; }
+  if (Array.isArray(events)) {
+    for (let i = events.length - 1; i >= 0 && !inv; i--) {
+      const e = events[i];
+      if ((e?.content?.parts ?? []).some((p) => p?.functionCall?.id === id && p.functionCall.name !== ADK_REQUEST_CONFIRMATION) && e.invocationId) inv = e.invocationId;
+    }
+  }
+  if (!inv) { try { inv = toolContext.invocationId ?? null; } catch { inv = null; } }
+  return inv ? callKey(inv, id) : String(id);
+}
+
 /** The `execute(input, toolContext)` of one Leeway tool. */
 export function leewayAdkExecute(guard, name) {
   return async (input, toolContext) => {
-    const key = toolContext?.functionCallId ? String(toolContext.functionCallId) : null;
+    const key = adkCallKey(toolContext);
     const confirmation = toolContext?.toolConfirmation ?? null;
     const rec = key ? guard.recall(key) : null;
     // the app answered confirmed: false for a parked call: nothing was signed; the request stays open in Leeway
@@ -82,7 +107,7 @@ export function leewayAdkExecute(guard, name) {
       const first = guard.recall(key)?.parked ?? o;
       toolContext.requestConfirmation({
         hint: approvalPrompt(first),
-        payload: { leeway: 'pending_owner_approval', tool: name, approval_id: o.approvalId, reason: first.reason, ...(first.expiresAt && { expires_at: String(first.expiresAt) }) },
+        payload: { leeway: 'pending_owner_approval', tool: name, approval_id: o.approvalId, reason: first.reason, ...(first.expiresAt && { expires_at: String(first.expiresAt) }), call_key: key },
       });
       // as ADK's own confirmation gate does: no model turn until the app answered
       try { if (toolContext.actions) toolContext.actions.skipSummarization = true; } catch { /* read-only actions */ }
@@ -102,8 +127,9 @@ export function leewayConfirmations(guard, event) {
     const fc = p?.functionCall;
     if (fc?.name !== ADK_REQUEST_CONFIRMATION) continue;
     const callId = fc.args?.originalFunctionCall?.id;
-    const rec = guard.recall(callId);
-    if (!rec?.parkedOnce) continue;
+    const carried = fc.args?.toolConfirmation?.payload?.call_key;
+    const rec = guard.recall(typeof carried === 'string' ? carried : callId && event?.invocationId ? callKey(event.invocationId, callId) : callId);
+    if (!rec?.parkedOnce || (fc.args?.originalFunctionCall?.name && rec.name !== fc.args.originalFunctionCall.name)) continue;
     const o = rec.parked;
     out.push({ requestId: fc.id, functionCallId: callId, tool: rec.name, args: rec.args, approvalId: o.approvalId, reason: o.reason, expiresAt: o.expiresAt ?? null, current: rec.outcome.status, prompt: approvalPrompt(o) });
   }

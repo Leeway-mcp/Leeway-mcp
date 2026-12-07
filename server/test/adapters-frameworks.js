@@ -239,10 +239,15 @@ try {
   check('adk: confirmed: true while the owner has not approved does not send it (the model is told it is still waiting)', /pending_owner_approval/.test(responses(e2)) && !L.sends.some((s) => s.approval_id), dump(e2));
   // a new call: the owner approves before the app confirms
   queue.push({ call: 'call-adk-2', args: { ...spendArgs, value: '0.08' } }, { text: 'done' });
-  const c3 = (await runOnce({ role: 'user', parts: [{ text: 'pay again' }] })).flatMap((e) => leewayConfirmations(guard, e))[0];
+  const e3 = await runOnce({ role: 'user', parts: [{ text: 'pay again' }] });
+  const c3 = e3.flatMap((e) => leewayConfirmations(guard, e))[0];
+  const key3 = e3.flatMap((e) => e.content?.parts ?? []).find((p) => p.functionCall?.name === 'adk_request_confirmation')?.functionCall.args?.toolConfirmation?.payload?.call_key;
+  const inv3 = e3.find((e) => (e.content?.parts ?? []).some((p) => p.functionCall?.id === 'call-adk-2'))?.invocationId;
+  check('adk: the call is keyed by the invocation it was made in with its function call id', typeof key3 === 'string' && key3 === `adk:${JSON.stringify([inv3, 'call-adk-2'])}`, String(key3));
   L.approveAll();
   const e4 = await runOnce(confirmationMessage(c3, true));
   check('adk: once the owner approved, the re-invoked tool (same function call id) sends it once with the approval id', /"status":"sent"/.test(responses(e4)) && L.sends.filter((s) => s.approval_id === c3?.approvalId).length === 1, dump(e4));
+  check('adk: the call re-invoked after the confirmation (a new invocation) kept its key', guard.recall(key3)?.outcome?.status === 'done' && !e4.some((e) => e.invocationId === inv3) === true, JSON.stringify({ inv3, inv4: e4.map((e) => e.invocationId) }));
   queue.push({ call: 'call-adk-3', args: { ...spendArgs, value: '0.09' } }, { text: 'dropped' });
   const c5 = (await runOnce({ role: 'user', parts: [{ text: 'pay a third time' }] })).flatMap((e) => leewayConfirmations(guard, e))[0];
   const before = L.sends.length;
