@@ -137,6 +137,20 @@ async function analyzeCalls(p, chain, list, batch) {
     r = { verdict: local ? 'DO_NOT_SIGN' : 'REVIEW', method: calls[0].label.split(' ')[0], asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e.message}` }] };
   }
   r = { ...r, kind: 'tx', verdict: r.verdict === 'NEEDS_APPROVAL' ? 'REVIEW' : r.verdict };
+  // GoPlus lists the canonical Universal Router itself as flagged, because drainers route through it too. The router only
+  // moves tokens of the account that calls it, as its commands say, and Guard judges every command above: for the
+  // canonical deployment that flag is an information line, not "Do not sign". Any other address keeps its flag.
+  const canonicalRouters = new Set(calls.filter((c) => c.router?.canonical).map((c) => c.d.to));
+  if (canonicalRouters.size && r.status && (r.warnings || []).some((w) => w.severity === 'high')) {
+    let eased = false;
+    r.warnings = r.warnings.map((w) => {
+      const a = [...canonicalRouters].find((x) => w.severity === 'high' && w.message.startsWith(`${short(x)} is flagged: `));
+      if (!a) return w;
+      eased = true;
+      return { severity: 'info', message: `GoPlus flags ${short(a)} (${w.message.slice(`${short(a)} is flagged: `.length)}), but it is the canonical Uniswap Universal Router: drainers route through it too, so Guard judges each step instead` };
+    });
+    if (eased) r.verdict = rejudge(r);
+  }
   // the simulation cleared a deferred revoke (the allowance went to zero), or found listed parties the calldata did not
   // show (an intermediary paying a listed address: the policy stub screens what the simulation traced)
   if (detail?.deferrable && revokesConfirmed(detail, r)) hits = [];
@@ -197,6 +211,7 @@ async function analyzeCalls(p, chain, list, batch) {
     const bad = c.steps.find((s) => RANK[s.verdict] > 0 && s.verdict === r.verdict);
     if (bad) r.summary = `Step ${bad.ref}: ${bad.label}${bad.note ? ` (${bad.note})` : ''}.`;
     else if (rs.problems.length && r.verdict === 'REVIEW') r.summary = `${INCOMPLETE_STEPS}.`;
+    else if (rs.problems.length) r.summary ||= `${INCOMPLETE_STEPS}.`;
     else if (!rs.canonical && r.verdict === 'REVIEW') r.summary = `${rs.name}: not a canonical Universal Router deployment, so Guard reads the steps the way Uniswap's router would run them. Review carefully.`;
     else r.summary ||= `Universal Router with ${plural(c.steps.length, 'step')}, each checked on its own. The verdict is the worst of them.`;
   }

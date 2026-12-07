@@ -120,7 +120,10 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
     // the canonical Universal Router on this chain is the one spender Guard knows: it only moves tokens for the account
     // that calls it. An unlimited Permit2 allowance to it that ends within 30 days is how the Uniswap app swaps.
     const router = g.standard.startsWith('Permit2') && p2?.canonical && chain && ADDRESS_RE.test(g.spender || '') && isUniversalRouter(chain, g.spender);
-    if (flags.length) warn('high', `spender ${short(g.spender)} is flagged: ${flags.join(', ')}`);
+    // GoPlus lists the canonical Universal Router as flagged (drainers route through it too); a Permit2 allowance to it
+    // can only be used by a router call you make yourself, so for it the flag is an information line
+    if (flags.length && router && !isEoa) warn('info', `GoPlus flags ${short(g.spender)} (${flags.join(', ')}), but it is the canonical Uniswap Universal Router: it can use this allowance only in a transaction you send`);
+    else if (flags.length) warn('high', `spender ${short(g.spender)} is flagged: ${flags.join(', ')}`);
     if (isEoa) warn('high', `${symbol} ${g.transfer ? 'transfer' : 'allowance'} to a plain wallet ${short(g.spender)}, not a contract: a classic drainer pattern`);
     else if (unlimited && router && !g.transfer && !lasting) warn('info', `unlimited ${symbol} allowance to the Universal Router (${short(g.spender)}), ending ${when(longest, now)}`);
     else if (unlimited) warn('medium', `unlimited ${symbol} allowance to contract ${short(g.spender)}`);

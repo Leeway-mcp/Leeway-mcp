@@ -79,6 +79,7 @@ const WETH = '0x4200000000000000000000000000000000000006';
 const ATTACKER = '0x2222222222222222222222222222222222222222'; // a plain wallet (the RPC mock answers no code)
 const FEE = '0x' + '7'.repeat(40);                              // a contract
 const OTHER = '0x' + '4'.repeat(40);                            // a contract
+const FLAGGED = '0x' + 'f1'.repeat(20);                         // a contract GoPlus flags
 const KNOWN = '0x9f3a' + 'a'.repeat(32) + '4e21';               // remembered: you sent to it before
 const LOOKALIKE = '0x9f3a' + 'b'.repeat(32) + '4e21';           // same first 4 and last 4 characters
 const LISTED = SANCTIONS.addresses[0];
@@ -206,6 +207,8 @@ const EOAS = new Set([ATTACKER, LOOKALIKE, KNOWN]);
 let rpcDown = false;
 globalThis.fetch = async (url, init = {}) => {
   const s = String(url);
+  // GoPlus flags the canonical Universal Router itself (as it does live: drainers route through it), and FLAGGED
+  if (s.includes('gopluslabs') && [ROUTER, FLAGGED].some((a) => s.toLowerCase().includes('address_security/' + a.toLowerCase()))) return json({ code: 1, result: { phishing_activities: '1', stealing_attack: '1', contract_address: '1' } });
   if (!s.includes('publicnode.com')) return json(s.includes('gopluslabs') ? { code: 1, result: {} } : {});
   if (rpcDown) throw new TypeError('Failed to fetch');
   const { method, params } = JSON.parse(init.body);
@@ -236,6 +239,7 @@ const show = (r) => `${r.verdict} · ${r.method} · ${r.summary}\n    ${rowsOf(r
 
 let r = await tx(ROUTER, exec(NORMAL));
 console.log('  normal swap card:', show(r));
+check('GoPlus flags the canonical router: an information line on the card, not "Do not sign"', r.warnings.some((w) => w.severity === 'info' && w.message === 'GoPlus flags 0x6ff5…9b43 (phishing activities, stealing attack), but it is the canonical Uniswap Universal Router: drainers route through it too, so Guard judges each step instead') && !r.warnings.some((w) => w.severity === 'high'), show(r));
 check('normal swap → Looks safe, method "Universal Router execute · 3 steps", three step rows in words', r.verdict === 'SAFE_TO_SIGN' && r.method === 'Universal Router execute · 3 steps' && r.calls?.length === 3 && r.calls.every((c) => c.step) && r.calls[0].label === 'Swap 1 WETH → USDC via V3, min out 2500 USDC' && r.calls[2].label === 'Send all USDC to you, at least 2490 USDC', show(r));
 check('popup history names the router and its steps', store.history?.[0]?.method === 'Universal Router execute · 3 steps', store.history?.[0]?.method);
 r = await tx(ROUTER, exec(WITH_PERMIT));
@@ -266,6 +270,8 @@ r = await tx(ROUTER, nest(MAX_DEPTH));
 check('nested SUB_PLAN beyond the bound → Review carefully, "sub-plans nested deeper than 3 levels"', r.verdict === 'REVIEW' && /sub-plans nested deeper than 3 levels/.test(r.warnings[0].message) && r.calls.every((c) => c.label.startsWith('Sub-plan')), show(r));
 r = await tx(FAKE, exec(NORMAL));
 check('execute-shaped call on another contract → Review carefully, method "execute-shaped call on 0xeeee…eeee · 3 steps", never "Universal Router execute"', r.verdict === 'REVIEW' && r.method === 'execute-shaped call on 0xeeee…eeee · 3 steps' && !/Universal Router execute/.test(JSON.stringify(r)) && /not a canonical Universal Router deployment/.test(r.summary), show(r));
+r = await tx(FLAGGED, exec(NORMAL));
+check('… a flagged execute-shaped contract keeps its GoPlus flag: Do not sign', r.verdict === 'DO_NOT_SIGN' && r.warnings.some((w) => w.severity === 'high' && w.message === '0xf1f1…f1f1 is flagged: phishing activities, stealing attack'), show(r));
 r = await tx('0xd6145b2d3f379919e8cdeda7b97e37c4b2ca9c40', exec(NORMAL));
 check('UniversalRouterV2_1_2 on Base is canonical too', r.verdict === 'SAFE_TO_SIGN' && r.method === 'Universal Router execute · 3 steps', r.method);
 r = await send({ type: 'analyze', payload: { kind: 'batch', chainId: '0x2105', origin: 'https://dapp.example', from: FROM, calls: [{ to: USDC, data: '0xa9059cbb' + pad(OTHER) + num(5) }, { to: ROUTER, data: exec(DRAINER) }] } });

@@ -36,6 +36,8 @@ const ok = (result) => json({ jsonrpc: '2.0', id: 1, result });
 const EOAS = new Set([EOA, LOOKALIKE, KNOWN].map((a) => a.toLowerCase()));
 globalThis.fetch = async (url, init = {}) => {
   const s = String(url);
+  // GoPlus flags the canonical Universal Router itself (as it does live: drainers route through it)
+  if (s.includes('gopluslabs') && [ROUTER].some((a) => s.toLowerCase().includes('address_security/' + a.toLowerCase()))) return json({ code: 1, result: { phishing_activities: '1', stealing_attack: '1', contract_address: '1' } });
   if (!s.includes('publicnode.com')) return json(s.includes('gopluslabs') ? { code: 1, result: {} } : {});
   const { method, params } = JSON.parse(init.body);
   if (method === 'eth_getCode') return ok(EOAS.has(String(params[0]).toLowerCase()) ? '0x' : '0x6080');
@@ -62,7 +64,7 @@ const has = (r, sev, re) => (r.warnings || []).some((w) => w.severity === sev &&
 /* ---------- PermitSingle ---------- */
 let r = await sign(single());
 console.log('  Uniswap-app permit:', show(r));
-check(`PermitSingle, unlimited USDC to the canonical Universal Router for 30 days → Looks safe, with an information line`, r.verdict === 'SAFE_TO_SIGN' && has(r, 'info', /^unlimited USDC allowance to the Universal Router \(0x6ff5…9b43\), ending /i), show(r));
+check(`PermitSingle, unlimited USDC to the canonical Universal Router for 30 days → Looks safe, with an information line (GoPlus flags the router: an information line too)`, r.verdict === 'SAFE_TO_SIGN' && has(r, 'info', /^GoPlus flags 0x6ff5…9b43 \(phishing activities, stealing attack\), but it is the canonical Uniswap Universal Router: it can use this allowance only in a transaction you send$/i) && has(r, 'info', /^unlimited USDC allowance to the Universal Router \(0x6ff5…9b43\), ending /i), show(r));
 check('… the row in plain words: spender, unlimited amount, until when, and how long the signature can be used', r.grants?.[0]?.text === `Permit2: allow the Universal Router (0x6fF5…9b43) to spend unlimited USDC until ${when(NOW + 30 * DAY)}; the signature can be used until ${when(NOW + 1800)}`, r.grants?.[0]?.text);
 r = await sign(single({ expiration: NOW + 365 * DAY }));
 check('PermitSingle, unlimited to the router for a year → Review carefully ("stays valid for 365 days")', r.verdict === 'REVIEW' && has(r, 'medium', /^Permit2 stays valid for 365 days$/), show(r));
@@ -103,7 +105,7 @@ check('PermitBatchWitnessTransferFrom to a plain wallet → Do not sign', r.verd
 r = await sign(single({ vc: OTHER, spender: OTHER, amount: 1, expiration: NOW + 3600 }));
 check('domain "Permit2" with a verifying contract that is not the canonical Permit2 → Review carefully, a clear warning and a details row, "Permit2-shaped"', r.verdict === 'REVIEW' && has(r, 'medium', /^This signature claims to be for Permit2, but its verifying contract 0x4444444444444444444444444444444444444444 is not the canonical Permit2 \(0x000000000022d473030f116ddee9f6b43ac78ba3\)/) && r.details?.[0]?.startsWith('verifying contract 0x4444') && r.method === 'Permit2-shaped signature' && r.grants[0].text.startsWith('Permit2-shaped: allow'), show(r));
 r = await sign(single({ vc: OTHER, spender: ROUTER, amount: MAX160 }));
-check('… even with the Universal Router as spender (not a Permit2 allowance, so no "known spender" relief)', r.verdict === 'REVIEW' && !has(r, 'info', /Universal Router/), show(r));
+check('… even with the Universal Router as spender: not a Permit2 allowance, so no "known spender" relief and the GoPlus flag stands (Do not sign)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^spender 0x6ff5…9b43 is flagged/i) && !has(r, 'info', /Universal Router/), show(r));
 r = await sign({ primaryType: 'Whatever', domain: domain(OTHER), message: { a: 1 } });
 check('… and with an unknown primary type: Review carefully, the same warning', r.verdict === 'REVIEW' && has(r, 'medium', /claims to be for Permit2/) && r.details[0].startsWith('verifying contract'), show(r));
 
