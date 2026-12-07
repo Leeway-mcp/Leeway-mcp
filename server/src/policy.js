@@ -308,13 +308,20 @@ function sync() {
 function appendEntry(body) {
   const c = sync();
   const last = c.lines ? JSON.parse(c.lastLine) : null;
+  // while the ledger has gone backwards the head marker stays where it is: entries written meanwhile (denials, for one)
+  // must not carry it past the lost head, or a restart would no longer see the rewind (1.0.3 recheck). The owner's
+  // acknowledgement is the one append that moves it on (acknowledgeRewind resets it). Fast path: marker at the head.
+  const m0 = readMark();
+  const wasRewound = body.kind !== 'rewind_acknowledged'
+    && !(!rewoundHere && m0 && m0.seq > 0 && m0.seq === c.lines && m0.hash === last?.hash)
+    && ledgerRewind().rewound;
   const entry = { seq: (last?.seq ?? 0) + 1, ...body, prev: last?.hash ?? GENESIS };
   entry.hash = hashOf(entry);
   fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
   // head marker for other processes (doctor): only ever moves forward, so a later rebuild cannot hide
   let m = null;
   try { m = JSON.parse(fs.readFileSync(headFile, 'utf8')); } catch { /* none yet */ }
-  if (!(m?.seq >= entry.seq)) { try { writeMark({ seq: entry.seq, hash: entry.hash, at: entry.at }); } catch { /* best effort */ } }
+  if (!wasRewound && !(m?.seq >= entry.seq)) { try { writeMark({ seq: entry.seq, hash: entry.hash, at: entry.at }); } catch { /* best effort */ } }
   const after = sync();
   // a spend this process wrote counts in the day's high-water mark at once (red team AB-2, stateSeen)
   if (typeof entry.valueUsd === 'number' && !badAmount(entry)) { const t = Date.parse(entry.at); if (Number.isFinite(t)) for (const a of new Set([undefined, entry.agentId ?? null])) stateSeen(after, t, [], a); }

@@ -172,13 +172,40 @@ async function scenario(name) {
       check('a real rewind afterwards still blocks spending', r.decision === 'deny' && r.reasons.some((x) => /went backwards/.test(x)), JSON.stringify(r.reasons));
       break;
     }
+    case 'rewind-not-healed-by-retries': {
+      // 1.0.3 recheck: the entries written while the ledger stays rewound (an agent retrying, each try a policy_denied)
+      // must not move ledger.head.json past the lost head, or a restart would no longer see the rewind
+      const lines = chain(spends(10, 0.5));
+      write(lines);
+      check('control: a $0.50 micro-payment is allowed', ask(0.5, 'tiny.example').decision === 'allow');
+      const before = fs.readFileSync(head, 'utf8');
+      fs.writeFileSync(log, text(lines.slice(0, 7))); // three entries gone, marker still names entry 10
+      for (let i = 0; i < 6; i++) { const r = ask(9); P.recordEvent('policy_denied', { usd: 9, counterparty: 'shop.example', reasons: r.reasons }); }
+      const now = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+      check('control: the retries grew the ledger past the lost head (13 entries, head was 10)', now.length === 13, String(now.length));
+      const hm = JSON.parse(fs.readFileSync(head, 'utf8'));
+      check('the head marker did not move while the ledger stayed rewound (entry 10, same hash)', hm.seq === 10 && hm.hash === JSON.parse(before).hash, JSON.stringify(hm));
+      const fresh = () => new Promise((res) => {
+        const kid = spawn(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(srcUrl('policy.js'))}); const r = P.evaluate({ valueUsd: 0.5, merchant: 'tiny.example' }); process.stdout.write(JSON.stringify({ rw: P.ledgerRewind(), d: r.decision, reasons: r.reasons }));`], { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+        let out = '', err = '';
+        kid.stdout.on('data', (d) => { out += d; }); kid.stderr.on('data', (d) => { err += d; });
+        kid.on('exit', (code) => { try { res(JSON.parse(out)); } catch { res({ error: `exit ${code} ${err.slice(-300)}` }); } });
+      });
+      const f = await fresh();
+      check('after a restart the ledger is still rewound (different entry 10) and a micro-payment is blocked', f.rw?.rewound === true && f.d === 'deny' && f.reasons.some((x) => /went backwards/.test(x)), JSON.stringify(f).slice(0, 300));
+      const ack = P.acknowledgeRewind({ by: 'test' });
+      check('the documented recovery still works: acknowledge-rewind accepts the ledger and moves the marker to its entry', ack.seq === 14 && JSON.parse(fs.readFileSync(head, 'utf8')).seq === 14, JSON.stringify(ack).slice(0, 200));
+      const g = await fresh();
+      check('after acknowledge-rewind and a restart, spends are decided normally again', g.rw?.rewound === false && g.d === 'allow', JSON.stringify(g).slice(0, 300));
+      break;
+    }
     default: check('known scenario', false, name);
   }
   process.stdout.write(`RESULT ${JSON.stringify(results)}\n`);
   process.exit(0);
 }
 
-const SCENARIOS = ['negative-append', 'negative-after-break', 'non-finite', 'legit-zero', 'broken-fails-closed', 'rewound-fails-closed', 'high-water-agent', 'high-water-own-write', 'concurrent-writer'];
+const SCENARIOS = ['negative-append', 'negative-after-break', 'non-finite', 'legit-zero', 'broken-fails-closed', 'rewound-fails-closed', 'high-water-agent', 'high-water-own-write', 'concurrent-writer', 'rewind-not-healed-by-retries'];
 if (process.argv[2] === '--scenario') await scenario(process.argv[3]);
 
 let passed = 0, failed = 0;
