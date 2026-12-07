@@ -47,6 +47,9 @@ try {
   if (d.status !== 'blocked' || !/hard cap/.test(JSON.stringify(d))) throw new Error(`refused send was not refused by policy: ${JSON.stringify(d).slice(0, 300)}`);
   const it = (n) => ({ warmup: a.warmup ?? 5, iters: n });
   out.metrics.start = { n: 1, median_ms: start.ms, p95_ms: start.ms, p99_ms: start.ms, ops_s: Number((1000 / start.ms).toFixed(2)) };
+  // read-only calls measured on a settled ledger: 2.5 s after the last write (policy.js SETTLE_MS, and the radar pass
+  // the write started is done); the sends below write the ledger themselves
+  await new Promise((r) => setTimeout(r, a.settleMs ?? 2500));
   out.metrics.my_budget = stats(await measure(() => call('my_budget', {}), it(a.iters ?? 200)));
   out.metrics.policy_check = stats(await measure(() => call('policy_check', { value_usd: 3, merchant: 'api.merchant.example' }), it(a.iters ?? 200)));
   out.metrics.send_allowed = stats(await measure(() => call('send_transaction', { chain: 'base-sepolia', to: RECIP, value: '0.001' }), it(a.sendIters ?? 100)));

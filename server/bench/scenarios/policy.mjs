@@ -34,6 +34,11 @@ out.metrics.warm = stats(await measure(() => evaluate(req()), { warmup: a.warmup
 if (!a.onlyEval) {
   step('warm done');
   out.metrics.verify = stats(await measure(() => { const v = verifyLedgerFull(); if (!v.ok) throw new Error('verify failed'); }, { warmup: 1, iters: a.verifyIters ?? 20 }));
+  // the spend radar's pass (radar.js detect: ledgerSnapshot re-reads and re-hashes every line, then the rules run). A
+  // server or firewall process (radar on by default) runs one after every ledger append, coalesced, on its event loop
+  const { detect } = await import('../../src/radar.js');
+  out.metrics.radar_pass = stats(await measure(() => detect({}), { warmup: 1, iters: a.radarIters ?? a.verifyIters ?? 20 }));
+  step('radar done');
   let k = 0;
   const spend = () => record({ valueUsd: 0.5, counterparty: parties[k++ % parties.length], memo: `bench ${k}` });
   step('verify done');

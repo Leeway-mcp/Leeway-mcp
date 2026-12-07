@@ -69,6 +69,8 @@ try {
   if (no.error?.code !== -32041) throw new Error(`refused send was not refused: ${JSON.stringify(no).slice(0, 300)}`);
   const it = (n) => ({ warmup: a.warmup ?? 10, iters: n });
   out.metrics.start = { n: 1, median_ms: start.ms, p95_ms: start.ms, p99_ms: start.ms, ops_s: Number((1000 / start.ms).toFixed(2)) };
+  // reads measured on a settled ledger: 2.5 s after the last write (see e2e-stdio.mjs)
+  await new Promise((r) => setTimeout(r, a.settleMs ?? 2500));
   out.metrics.direct_call = stats(await measure(() => rpc(UP, 'eth_call', callArgs), it(a.iters ?? 300)));
   out.metrics.proxy_call = stats(await measure(() => rpc(PROXY, 'eth_call', callArgs), it(a.iters ?? 300)));
   const before = forwardedSends;

@@ -41,8 +41,8 @@ const QUICK = [
   ...[0, 1000].map((size) => ['policy', `policy ${size}`, { size, iters: 300, warmup: 30, verifyIters: 5, afterWriteIters: 10, appendIters: 20 }]),
   ['idempotency', 'idempotency 0', { size: 0, iters: 30 }],
   ['x402', 'x402', { iters: 150, warmup: 20 }],
-  ['firewall', 'firewall 0', { size: 0, iters: 30, sendIters: 15, warmup: 3 }],
-  ['e2e-stdio', 'e2e 0', { size: 0, iters: 20, sendIters: 10, warmup: 2, idleWaitMs: 0 }],
+  ['firewall', 'firewall 0', { size: 0, iters: 30, sendIters: 15, warmup: 3, settleMs: 0 }],
+  ['e2e-stdio', 'e2e 0', { size: 0, iters: 20, sendIters: 10, warmup: 2, idleWaitMs: 0, settleMs: 0 }],
 ];
 const jobs = (quick ? QUICK : FULL).filter(([file]) => !only || only.has(file) || only.has(file.split('-')[0]));
 
