@@ -395,6 +395,11 @@ export function normAction(a = {}) {
   const ix = normIndexFacts(a.x402Index);
   if (ix) out.x402Index = ix;
   if (PROTOCOLS.includes(lc(a.protocol ?? ''))) out.protocol = lc(a.protocol);
+  // everyone else who receives value (x402 pay-to, token recipients behind a contract, allowance spenders), canonical
+  // like the counterparty: recorded in the ledger action and in claims so that a counterparty budget counts the spends
+  // where that counterparty was a party, not only the main counterparty (entries without parties count as before)
+  const parties = (Array.isArray(a.parties) ? a.parties : []).filter((x) => typeof x === 'string' && x.trim() && x.length <= 300).map((x) => canonCounterparty(x) ?? lc(x).trim());
+  if (parties.length) out.parties = [...new Set(parties)].sort().slice(0, 64);
   return out;
 }
 

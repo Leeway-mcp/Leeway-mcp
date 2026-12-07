@@ -967,12 +967,13 @@ function radarLayer(r, { now = Date.now() } = {}) {
  * `policyDoc` overrides the file in force (tests, policy_explain, replay); null disables it.
  */
 function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = false, now = Date.now() }) {
-  const act = normAction(action);
+  // the parties travel in the action (normalised), so the claim, the ledger entry and reserveSpend's re-evaluation keep them
+  const act = normAction({ ...(action && typeof action === 'object' ? action : {}), parties: [...(Array.isArray(action?.parties) ? action.parties : []), ...(Array.isArray(parties) ? parties : [])] });
   const doc = policyDoc === undefined ? policyFile.doc : policyDoc;
   const out = { ...r, ...(Object.keys(act).length && { action: act }) };
   if (!doc) return out;
   const t = new Date(now).getTime();
-  const input = { ...act, counterparty: r.counterparty, parties: [...new Set(parties.map(normCounterparty))].filter(Boolean), valueUsd: Number(valueUsd) || 0, at: t };
+  const input = { ...act, counterparty: r.counterparty, parties: act.parties ?? [], valueUsd: Number(valueUsd) || 0, at: t };
   const history = stateAt(readLog(), t).today.map(entryContext);
   const res = applyRules(doc, input, { base: r.decision, history });
   const info = { sha256: doc.sha256, matched: res.matched.map((m) => m.rule), ...(input.parties.length && { parties: input.parties }), ...(trace && { trace: res.trace }) };
@@ -1391,7 +1392,9 @@ export function reserveSpend(prior, valueUsd, now = Date.now()) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     // multi-agent mode: re-evaluated for the same agent (its own budget, velocity and grants), never without one
-    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', agent: prior?.agent ?? null, now };
+    // the parties of the original decision (x402 pay-to, token recipients), for the policy file's party budgets; screening
+    // stays as it was here (screen: the counterparty only: the original decision screened the parties it had to)
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', agent: prior?.agent ?? null, parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], screen: [], now };
     // a session is used only if `prior` was covered by one, and only while the ledger's chain holds and it did
     // not go backwards (checked incrementally in evaluate, see sessionLedgerOk): editing or deleting session
     // spends or a session_ended entry stops every session instead of freeing budget
