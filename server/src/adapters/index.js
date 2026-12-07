@@ -50,17 +50,47 @@ export function idempotencyKeyFor(tool, canonicalArgs, callId) {
   return 'lw1-' + createHash('sha256').update(`${tool}\n${canonicalArgs}\n${callId}`).digest('hex').slice(0, 40);
 }
 
+/** Delays between attempts to replace the store file: on Windows a reader that opened it without FILE_SHARE_DELETE
+ * (an editor, a virus scanner, a backup agent, another process) blocks the rename for a moment. */
+export const STORE_RENAME_BACKOFF_MS = Object.freeze([10, 30, 60, 120, 250]);
+const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* no Atomics.wait: retry at once */ } };
+
 /**
  * A Map-compatible store kept in a JSON file, for `createLeewayGuard({ store })` and `firewallTransport({ store })`:
  * parked calls, "outcome unknown" records and parked signed bytes survive a restart of the agent process. Written on
  * every change (small files; one agent process per file). Values must be JSON (outcomes are).
+ *
+ * A write never throws: the store is written after Leeway answered, and an exception there would turn a call Leeway ran
+ * into a tool error the model retries under a new call id (a second spend). The rename is retried with a short backoff
+ * (STORE_RENAME_BACKOFF_MS); if the file still cannot be written, the change is kept in memory (this process still
+ * knows the call), written with the next successful change or `flush()`, counted in `writeFailures` (the guard flags
+ * the outcome `storeWriteFailed: true`) and logged.
  */
 export function fileStore(file) {
   let items = new Map();
+  let writeFailures = 0;
+  let lastWriteError = null;
   try { items = new Map(Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')).items ?? {})); } catch { items = new Map(); }
   // 0600 and written whole (tmp + rename): the file can hold parked signed transactions (firewallTransport) that anyone
   // who reads it could broadcast around the firewall
-  const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify({ items: Object.fromEntries(items) }), { mode: 0o600 }); fs.renameSync(tmp, file); };
+  const save = () => {
+    const tmp = `${file}.${process.pid}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(tmp, JSON.stringify({ items: Object.fromEntries(items) }), { mode: 0o600 });
+      for (let i = 0; ; i++) {
+        try { fs.renameSync(tmp, file); break; } catch (e) { if (i >= STORE_RENAME_BACKOFF_MS.length) throw e; sleepSync(STORE_RENAME_BACKOFF_MS[i]); }
+      }
+      lastWriteError = null;
+      return true;
+    } catch (e) {
+      writeFailures++;
+      lastWriteError = e;
+      try { fs.rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
+      console.error(`leeway adapters: could not write the guard store ${file} (${e?.code ?? e?.message}); the change is kept in memory and written with the next change`);
+      return false;
+    }
+  };
   return {
     get: (k) => items.get(k), has: (k) => items.has(k), get size() { return items.size; },
     set(k, v) { items.set(k, JSON.parse(JSON.stringify(v, (_key, x) => (typeof x === 'bigint' ? x.toString() : x)))); save(); return this; },
@@ -68,6 +98,27 @@ export function fileStore(file) {
     clear() { items.clear(); save(); },
     entries: () => items.entries(), keys: () => items.keys(), values: () => items.values(), forEach: (fn) => items.forEach(fn),
     [Symbol.iterator]: () => items[Symbol.iterator](),
+    /** Write the file now (after a failed write); true when it was written. */
+    flush: () => save(),
+    /** How many writes failed since this store was opened; the last error, or null after a successful write. */
+    get writeFailures() { return writeFailures; },
+    get lastWriteError() { return lastWriteError; },
+  };
+}
+
+/**
+ * The guard's view of its store: a write that throws (a custom store) is caught and counted, never raised: it happens
+ * after Leeway answered, so an exception would turn a call Leeway ran into a tool error. fileStore() counts its own.
+ */
+function guardStore(raw) {
+  let failures = 0;
+  const failed = (op, k, e) => { failures++; console.error(`leeway adapters: the guard store could not ${op} ${JSON.stringify(String(k).slice(0, 80))} (${e?.message ?? e}); the outcome is returned flagged storeWriteFailed`); };
+  return {
+    get: (k) => raw.get(k), has: (k) => raw.has(k),
+    set(k, v) { try { raw.set(k, v); } catch (e) { failed('write', k, e); } return this; },
+    delete(k) { try { return raw.delete(k); } catch (e) { failed('delete', k, e); return false; } },
+    entries: () => raw.entries(), [Symbol.iterator]: () => raw[Symbol.iterator](),
+    failures: () => failures + (typeof raw.writeFailures === 'number' ? raw.writeFailures : 0),
   };
 }
 
@@ -79,9 +130,11 @@ const STILL_PENDING = /\bapproval ([0-9A-Fa-f]{6}|[0-9A-Fa-f]{16}) (is pending|d
  * Connect to a Leeway MCP server.
  *
  * - `url` (or `LEEWAY_MCP_URL`): a running server over Streamable HTTP (`leeway-mcp http`), with `token`
- *   (or `LEEWAY_HTTP_TOKEN`) as the agent's bearer token. The URL is a trust decision: before the token is sent, its
- *   GET /health must answer as `leeway-mcp`; after connecting, the server must name itself `leeway-mcp` and offer
- *   `approval_status`. Anything else closes the connection and throws.
+ *   (or `LEEWAY_HTTP_TOKEN`) as the agent's bearer token. The URL is a trust decision: plain http is refused unless the
+ *   host is loopback (the token would cross the network unencrypted); before the token is sent, its GET /health must
+ *   answer as `leeway-mcp`; after connecting, the server must name itself `leeway-mcp` and offer `approval_status`.
+ *   Anything else closes the connection and throws. These checks identify a Leeway server, they do not authenticate
+ *   it: anything that answers like one gets the token. Use a URL you control (https with a certificate you trust).
  * - otherwise stdio: spawns this package's own server (`node <leeway-mcp>/src/index.js`) unless `command` / `args`
  *   say otherwise. The child gets the platform's default environment plus every `LEEWAY_*` variable of this process
  *   and `env`. Nothing else is passed, so an LLM API key never reaches Leeway.
@@ -94,6 +147,8 @@ export async function connectLeeway({ url = process.env.LEEWAY_MCP_URL, token = 
   if (url) {
     const u = new URL(url);
     if (!['http:', 'https:'].includes(u.protocol)) throw new Error(`the Leeway MCP URL must be http(s), not ${u.protocol}`);
+    // the agent token travels in every request: plain http only to this machine
+    if (u.protocol === 'http:' && !isLoopbackHost(u.hostname)) throw new Error(`refusing plain http to ${u.host}: the agent token would cross the network unencrypted (nothing was sent). Use https, or http on loopback (127.0.0.1, ::1, localhost)`);
     const origin = `${u.protocol}//${u.host}`;
     // identity first, without the token: GET /health of `leeway-mcp http` answers { name: 'leeway-mcp' }
     let h = null;
@@ -123,6 +178,12 @@ export async function connectLeeway({ url = process.env.LEEWAY_MCP_URL, token = 
     listTools: async () => (await mcp.listTools()).tools,
     close: () => mcp.close(),
   };
+}
+
+/** 127.0.0.0/8, ::1 and localhost: where plain http keeps the token on this machine. */
+export function isLoopbackHost(hostname) {
+  const h = String(hostname ?? '').replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
 }
 
 /** Deterministic JSON (sorted keys): two calls with the same arguments get the same key. */
@@ -227,8 +288,9 @@ const sleep = (ms, signal) => new Promise((ok, no) => {
  * @param {string[]} [o.include] only these tools (default: every tool the server exposes, plus the actions)
  * @param {string[]} [o.exclude] never these tools
  */
-export function createLeewayGuard({ client = null, actions = {}, store = new Map(), waitForOwnerMs = 0, pollMs = 2000, recordTtlMs = 6 * 3600_000, callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS, signingTimeoutMs = DEFAULT_SIGNING_TIMEOUT_MS, unknownCooldownMs = UNKNOWN_COOLDOWN_MS, include = null, exclude = [], idempotency = true } = {}) {
+export function createLeewayGuard({ client = null, actions = {}, store: rawStore = new Map(), waitForOwnerMs = 0, pollMs = 2000, recordTtlMs = 6 * 3600_000, callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS, signingTimeoutMs = DEFAULT_SIGNING_TIMEOUT_MS, unknownCooldownMs = UNKNOWN_COOLDOWN_MS, include = null, exclude = [], idempotency = true } = {}) {
   if (!client && !Object.keys(actions).length) throw new Error('createLeewayGuard needs a Leeway client (connectLeeway) or at least one action');
+  const store = guardStore(rawStore);
   const inflight = new Map(); // by tool call key (promises: per process by nature)
   const inflightCall = new Map(); // by (tool, canonical arguments): identical calls wait for each other
   // signing calls whose outcome is unknown live in the store too (UNKNOWN_PREFIX + tool + canonical arguments), so a
@@ -364,6 +426,13 @@ export function createLeewayGuard({ client = null, actions = {}, store = new Map
    * with its approval id only once the owner approved). Different arguments under the same key are a new call.
    */
   async function run(name, args = {}, { key = null, waitMs, signal } = {}) {
+    // a store write that failed during this call (after Leeway answered): the real outcome, flagged, never an exception
+    const f0 = store.failures();
+    const o = await route(name, args, { key, waitMs, signal });
+    return o && typeof o === 'object' && store.failures() > f0 && !o.storeWriteFailed ? { ...o, storeWriteFailed: true } : o;
+  }
+
+  async function route(name, args = {}, { key = null, waitMs, signal } = {}) {
     args = modelArgs(args);
     const canon = canonicalJson(args);
     const callKey = `${name}\n${canon}`;

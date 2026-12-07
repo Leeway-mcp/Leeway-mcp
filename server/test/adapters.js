@@ -14,7 +14,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createWalletClient, keccak256, parseTransaction, parseEther, toHex } from 'viem';
 import { baseSepolia } from 'viem/chains';
 // through the package's own exports map (self-reference), as an app would import them
-import { connectLeeway, createLeewayGuard, classifyToolResult, outcomeForModel, canonicalJson, modelSchema, approvalPrompt, frameworkModule, SIGNING_TOOLS, idempotencyKeyFor, fileStore, UNKNOWN_PREFIX } from 'leeway-mcp/adapters';
+import { connectLeeway, createLeewayGuard, classifyToolResult, outcomeForModel, canonicalJson, modelSchema, approvalPrompt, frameworkModule, SIGNING_TOOLS, idempotencyKeyFor, fileStore, UNKNOWN_PREFIX, isLoopbackHost, STORE_RENAME_BACKOFF_MS } from 'leeway-mcp/adapters';
 import { firewallSend, firewallTransport, firewallOutcome, firewallHealth, firewallRpc, rpcErrorOutcome, startFirewall } from 'leeway-mcp/adapters/firewall';
 import { leewayAiTools, leewayToolApproval } from 'leeway-mcp/adapters/vercel-ai';
 import { leewayAgentTools, leewayInterruption } from 'leeway-mcp/adapters/openai-agents';
@@ -318,6 +318,51 @@ const sends = (c) => c.calls.filter((x) => x.name === 'send_transaction');
   try { await connectLeeway({ url: `${um}/mcp`, token: 'agent-token-0123456789' }); } catch (e) { me = e; }
   check('connectLeeway to a URL that is not Leeway throws and never sends the token', /not a Leeway MCP server/.test(me?.message) && !mcpSeen.some((x) => x.auth));
   fakeMcp.close();
+
+  // red team AC-P3: plain http only to loopback; the token never leaves for another host over http
+  let plain = null;
+  const plainStarted = Date.now();
+  try { await connectLeeway({ url: 'http://192.0.2.10:3333/mcp', token: 'agent-token-0123456789' }); } catch (e) { plain = e; }
+  check('AC-P3: connectLeeway refuses plain http to a non-loopback host before any request (the token is never sent)', /refusing plain http to 192\.0\.2\.10:3333/.test(plain?.message) && /nothing was sent/.test(plain.message) && Date.now() - plainStarted < 2000, plain?.message);
+  check('AC-P3: loopback hosts are 127.0.0.0/8, ::1 and localhost only', isLoopbackHost('127.0.0.1') && isLoopbackHost('127.1.2.3') && isLoopbackHost('[::1]') && isLoopbackHost('LOCALHOST') && !isLoopbackHost('10.0.0.1') && !isLoopbackHost('127.0.0.1.example.com') && !isLoopbackHost('localhost.example.com') && !isLoopbackHost('::ffff:7f00:1'));
+
+  // red team AC-P2: a store write that fails after Leeway sent is never an exception: the real outcome, flagged
+  {
+    const P2TO = '0x1234567890123456789012345678901234567890';
+    const sentCalls = [];
+    const okClient = { listTools: async () => [{ name: 'send_transaction', inputSchema: { type: 'object', properties: { idempotency_key: {} } } }], callTool: async (name, a) => { sentCalls.push(a); return text({ status: 'sent', tx_hash: '0x' + 'ee'.repeat(32) }); } };
+    const sf = path.join(ROOT, 'p2', 'guard.json');
+    const realRename = fs.renameSync;
+    const realError = console.error;
+    const logged = [];
+    let failNext = 0;
+    fs.renameSync = (...a) => { if (failNext > 0) { failNext--; const e = new Error('EPERM: operation not permitted, rename'); e.code = 'EPERM'; throw e; } return realRename(...a); };
+    console.error = (...a) => { logged.push(a.join(' ')); };
+    try {
+      const st = fileStore(sf);
+      failNext = 2; // a reader holds the file for a moment (Windows sharing violation): retried with backoff
+      const g2 = createLeewayGuard({ client: okClient, store: st });
+      const t1 = await g2.run('send_transaction', { to: P2TO, value: '0.1' }, { key: 'p2-a' });
+      check('AC-P2: a rename that fails twice is retried with backoff and written (no flag)', t1.status === 'done' && !t1.storeWriteFailed && st.writeFailures === 0 && fileStore(sf).has('p2-a') && STORE_RENAME_BACKOFF_MS.length >= 3);
+      failNext = 1000; // the file stays locked
+      let threw = null, t2 = null;
+      try { t2 = await g2.run('send_transaction', { to: P2TO, value: '0.2' }, { key: 'p2-b' }); } catch (e) { threw = e; }
+      check('AC-P2: a store that cannot be written after Leeway sent: no exception, the real outcome (hash) flagged storeWriteFailed, logged', !threw && t2?.status === 'done' && t2.data.tx_hash === '0x' + 'ee'.repeat(32) && t2.storeWriteFailed === true && st.writeFailures > 0 && logged.some((l) => /could not write the guard store/.test(l)), threw?.message ?? JSON.stringify(t2));
+      const t3 = await g2.run('send_transaction', { to: P2TO, value: '0.2' }, { key: 'p2-b' });
+      check('AC-P2: the record is kept in memory: the same tool call is not sent again', t3.status === 'done' && sentCalls.length === 2 && !fileStore(sf).has('p2-b'));
+      failNext = 0;
+      check('AC-P2: flush() writes the kept record once the file can be replaced', st.flush() === true && fileStore(sf).has('p2-b') && st.lastWriteError === null && !fs.readdirSync(path.dirname(sf)).some((f) => f.endsWith('.tmp')));
+      // a custom store whose set throws: caught by the guard, never raised
+      const throwing = new Map();
+      throwing.set = () => { throw new Error('disk full'); };
+      let threw2 = null, t4 = null;
+      try { t4 = await createLeewayGuard({ client: okClient, store: throwing }).run('send_transaction', { to: P2TO, value: '0.3' }, { key: 'p2-c' }); } catch (e) { threw2 = e; }
+      check('AC-P2: a custom store that throws on write: no exception, the real outcome flagged storeWriteFailed', !threw2 && t4?.status === 'done' && t4.storeWriteFailed === true, threw2?.message);
+    } finally {
+      fs.renameSync = realRename;
+      console.error = realError;
+    }
+  }
 
   // timeouts on signing calls: outcome unknown, and an identical new call does not run again
   let executed = 0;
