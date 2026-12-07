@@ -212,7 +212,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096, MAX_LINE = 1 << 20;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), known: knownIndex(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Set(), known: knownIndex(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -352,7 +352,7 @@ function ingest(c, line) {
   // an ended budget session (see endSession): not a spend; the session stays ended whatever sessions.json says
   if (e?.kind === 'session_ended' && typeof e.session === 'string') { c.ended.add(e.session); endedSeen.add(e.session); c.valid++; c.last = e; return; }
   // a started budget session (see createSession): not a spend
-  if (e?.kind === 'session_started' && typeof e.session === 'string') { c.valid++; c.last = e; return; }
+  if (e?.kind === 'session_started' && typeof e.session === 'string') { c.sessionsStarted.add(e.session); c.valid++; c.last = e; return; }
   // a created spend grant (see createGrant): not a spend
   if (e?.kind === 'grant_created' && typeof e.grant === 'string') { c.grantsCreated.add(e.grant); c.valid++; c.last = e; return; }
   // distributed-team grants (teamgrants.js, preview): a proposal (the record's payload hash, its expiry, the quorum it
@@ -581,8 +581,7 @@ function appendEntry(body) {
   // never swallows this entry (red team AB-4); the chain then fails at that line, and this spend still counts
   fs.appendFileSync(logFile, (c.pend ? '\n' : '') + JSON.stringify(entry) + '\n');
   // head marker for other processes (doctor): only ever moves forward, so a later rebuild cannot hide
-  let m = null;
-  try { m = JSON.parse(fs.readFileSync(headFile, 'utf8')); } catch { /* none yet */ }
+  const m = m0; // read above under the same lock: nobody moved it since
   if (!wasRewound && !(m?.seq >= entry.seq)) { try { writeMark({ seq: entry.seq, hash: entry.hash, at: entry.at }); } catch { /* best effort */ } }
   const after = sync();
   // a spend this process wrote counts in the day's high-water mark at once (red team AB-2, stateSeen)
@@ -633,6 +632,18 @@ function liveStatements(t = Date.now()) {
 // State that every write since 0.7.5 records in the ledger first (session_started, grant_created, approval_decided,
 // mandate_created, verified_issued): any of it alongside an empty ledger means the ledger was emptied. State from before
 // 0.7.5 (legacy ids) is counted apart.
+// For a ledger with entries and a seq-0 head marker: the first piece of state that names a creating entry the ledger
+// does not have (session_started, grant_created, mandate_created), as text, or null. Legacy grants (before 0.7.5) never
+// had one.
+function entriesMissing(c, t = Date.now()) {
+  const sessions = readSessions().filter((x) => typeof x.id === 'string' && !c.sessionsStarted.has(x.id)).length;
+  if (sessions) return `sessions.json lists ${sessions} budget session(s) whose session_started entry is not in the ledger`;
+  const grants = readGrants().filter((g) => g && typeof g === 'object' && !g.revokedAt && t < Date.parse(g.expiresAt) && !LEGACY_GRANT_ID.test(String(g.id ?? '')) && !c.grantsCreated.has(String(g.id))).length;
+  if (grants) return `grants.json lists ${grants} unexpired grant(s) whose grant_created entry is not in the ledger`;
+  const mandates = readIntentsRaw().filter((i) => i?.status === 'approved' && !i.endedAt && t < Date.parse(i.validUntil) && !c.mandateCreated.has(String(i.id))).length;
+  if (mandates) return `intents.json lists ${mandates} approved intent mandate(s) whose mandate_created entry is not in the ledger`;
+  return null;
+}
 function stateNeedingEntries(t = Date.now()) {
   const live = readGrants().filter((g) => g && typeof g === 'object' && !g.revokedAt && t < Date.parse(g.expiresAt));
   const legacyGrants = live.filter((g) => LEGACY_GRANT_ID.test(String(g.id ?? ''))).length;
@@ -666,7 +677,14 @@ function rewindOf(c, m = readMark()) {
   // ledger otherwise. A ledger with entries and no marker was rebuilt, or the marker was removed.
   if (!m && c.lines) return rewound('no-marker', `the ledger has ${c.lines} entries but no head marker (ledger.head.json is missing)`);
   if (!m || m.seq === 0) {
-    if (c.lines) return { rewound: false };
+    // a seq-0 marker carries no hash to compare, so a ledger emptied and given back its first-start marker would read as
+    // a first start after one more write (any entry, a denial included). It is one only when the state files name
+    // nothing the ledger should hold: a session, grant or intent mandate whose creating entry is missing means the
+    // entries were lost (1.0.3 recheck P2). A marker that merely lags after a crash never meets that.
+    if (c.lines) {
+      const miss = entriesMissing(c);
+      return miss ? rewound('emptied', `${miss}, but the ledger does not have it and its head marker records no entry (ledger.head.json at entry 0, ${c.lines} entries now)`) : { rewound: false };
+    }
     const s = stateNeedingEntries();
     const none = m ? 'its head marker records no entry' : 'there is no head marker';
     if (s.sessions) return rewound('emptied', `sessions.json lists ${s.sessions} budget session(s), but the ledger is empty and ${none}`);
@@ -1372,7 +1390,9 @@ function ledgerDistrust(c, locked = false) {
   if (rewoundHere) return `the spend ledger went backwards while this server ran (${rewoundHere.replace(/^the ledger went backwards: /, '')}): ${REWIND_STOP}`;
   if (rv.failed) return `the spend ledger could not be read in full to re-verify it (${rv.failed.error}): spending stops until it can be read again (another process may hold a lock on ledger.jsonl)`;
   const m = readMark();
-  if (m ? m.seq === 0 : !c.lines) return null; // nothing to compare with yet (first start on an empty ledger)
+  // null only when the rewind check passes: a seq-0 marker (or none) on an empty ledger is a first start only when no
+  // state names entries the ledger lacks (rewindOf), and an emptied ledger given back its seq-0 marker is blocked like a
+  // shorter one (1.0.3 recheck P2)
   let rw = rewindOf(m && m.seq > c.lines ? readLog() : c, m); // the marker was read after `c`: re-sync when it is ahead
   // a rewind seen outside the lock is confirmed under it, where no other writer can be between its ledger line and its
   // marker (the reads are ordered for that too; this is the backstop)

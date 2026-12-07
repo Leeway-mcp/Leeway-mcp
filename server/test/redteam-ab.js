@@ -199,13 +199,65 @@ async function scenario(name) {
       check('after acknowledge-rewind and a restart, spends are decided normally again', g.rw?.rewound === false && g.d === 'allow', JSON.stringify(g).slice(0, 300));
       break;
     }
+    case 'emptied-seq0-marker':
+    case 'truncated-while-stopped':
+    case 'marker-deleted-one-write': {
+      // 1.0.3 recheck: three ways a ledger loses entries while the server is stopped, each followed by a restart and an
+      // agent retrying (every try a policy_denied entry). The spend stays blocked, the retries never move the head
+      // marker, and another restart still sees it.
+      const child = (code) => new Promise((res) => {
+        const kid = spawn(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(srcUrl('policy.js'))}); const out = {}; ${code}; process.stdout.write(JSON.stringify(out));`], { stdio: ['ignore', 'pipe', 'pipe'] });
+        let o = '', err = '';
+        kid.stdout.on('data', (d) => { o += d; }); kid.stderr.on('data', (d) => { err += d; });
+        kid.on('exit', (c) => { try { res(JSON.parse(o)); } catch { res({ error: `exit ${c} ${err.slice(-300)}` }); } });
+      });
+      const retries = `const ask = () => P.evaluate({ valueUsd: 0.5, merchant: 'tiny.example' }); const first = ask(); out.first = { d: first.decision, reasons: first.reasons }; for (let i = 0; i < 4; i++) { const r = ask(); P.recordEvent('policy_denied', { usd: 0.5, counterparty: 'tiny.example', reasons: r.reasons }); } const last = ask(); out.last = { d: last.decision, reasons: last.reasons }; out.rw = P.ledgerRewind();`;
+      const after = `const r = P.evaluate({ valueUsd: 0.5, merchant: 'tiny.example' }); out.d = r.decision; out.reasons = r.reasons; out.rw = P.ledgerRewind();`;
+      const blocked = (x) => x?.d === 'deny' && x.reasons?.some((y) => /went backwards/.test(y));
+      const lineCount = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length;
+      let markBefore = null;
+      if (name === 'emptied-seq0-marker') {
+        // a fresh install (seq-0 marker), two payments and a budget session; then the ledger is emptied and the backed-up
+        // seq-0 marker put back
+        fs.writeFileSync(head, JSON.stringify({ seq: 0, hash: GENESIS, at: new Date().toISOString(), init: 'first start of 0.7.5 on an empty ledger' }));
+        const seq0 = fs.readFileSync(head, 'utf8');
+        P.record({ valueUsd: 0.5, counterparty: 'a.example', memo: 'p1' });
+        P.record({ valueUsd: 0.5, counterparty: 'b.example', memo: 'p2' });
+        P.createSession({ merchants: ['tiny.example'], budgetUsd: 2, perPaymentUsd: 0.5, hours: 1, createdVia: 'test' });
+        check('control: the marker followed the writes (entry 3) and a $0.50 payment is allowed', JSON.parse(fs.readFileSync(head, 'utf8')).seq === 3 && ask(0.5, 'tiny.example').decision === 'allow');
+        fs.writeFileSync(log, '');
+        fs.writeFileSync(head, seq0);
+        markBefore = seq0;
+      } else {
+        // ten entries of the 0.7.5 era (a denial among them, so no first-start migration takes the ledger for a legacy one)
+        const at = new Date(Date.now() - 30_000).toISOString();
+        const lines = chain([...spends(9, 0.5), { kind: 'policy_denied', at, day: at.slice(0, 10), usd: 9, counterparty: 'shop.example', reasons: ['test'] }]);
+        write(lines);
+        check('control: a $0.50 payment is allowed', ask(0.5, 'tiny.example').decision === 'allow');
+        if (name === 'truncated-while-stopped') { fs.writeFileSync(log, text(lines.slice(0, 7))); markBefore = fs.readFileSync(head, 'utf8'); }
+        else { fs.rmSync(head); markBefore = null; }
+      }
+      const n0 = lineCount();
+      const a = await child(retries);
+      check('after a restart the first payment is blocked (went backwards)', blocked(a.first), JSON.stringify(a).slice(0, 400));
+      check('the retries are recorded and the payment after them is still blocked', lineCount() === n0 + 4 && blocked(a.last) && a.rw?.rewound === true, JSON.stringify(a.last ?? a).slice(0, 300));
+      const markNow = fs.existsSync(head) ? fs.readFileSync(head, 'utf8') : null;
+      check(markBefore === null ? 'no head marker was written by the retries' : 'the head marker did not move while the ledger stayed rewound', markNow === markBefore, String(markNow).slice(0, 200));
+      const b = await child(after);
+      check('after another restart the ledger is still rewound and the payment blocked', blocked(b) && b.rw?.rewound === true, JSON.stringify(b).slice(0, 300));
+      if (name === 'emptied-seq0-marker') check('the reason names the missing session entry', /session_started entry is not in the ledger/.test(b.rw?.detail ?? ''), b.rw?.detail);
+      const ack = P.acknowledgeRewind({ by: 'test' });
+      const c2 = await child(after);
+      check('acknowledge-rewind still recovers: after a restart payments are decided normally', ack.seq > 0 && c2.rw?.rewound === false && c2.d === 'allow', JSON.stringify(c2).slice(0, 300));
+      break;
+    }
     default: check('known scenario', false, name);
   }
   process.stdout.write(`RESULT ${JSON.stringify(results)}\n`);
   process.exit(0);
 }
 
-const SCENARIOS = ['negative-append', 'negative-after-break', 'non-finite', 'legit-zero', 'broken-fails-closed', 'rewound-fails-closed', 'high-water-agent', 'high-water-own-write', 'concurrent-writer', 'rewind-not-healed-by-retries'];
+const SCENARIOS = ['negative-append', 'negative-after-break', 'non-finite', 'legit-zero', 'broken-fails-closed', 'rewound-fails-closed', 'high-water-agent', 'high-water-own-write', 'concurrent-writer', 'rewind-not-healed-by-retries', 'emptied-seq0-marker', 'truncated-while-stopped', 'marker-deleted-one-write'];
 if (process.argv[2] === '--scenario') await scenario(process.argv[3]);
 
 let passed = 0, failed = 0;
