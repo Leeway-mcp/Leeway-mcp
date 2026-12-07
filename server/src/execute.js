@@ -746,7 +746,7 @@ function noOptionReason(req, version) {
   if (problems.length) return [...problems, ...refused].join('; ');
   return [...refused, ...(unplaced || !refused.length ? [generic] : [])].join('; ');
 }
-// the ledger line of an x402_pay refusal caused by schemes Leeway does not pay (null when no option was refused for its scheme)
+// the ledger line of an x402_pay refusal caused by schemes Leeway does not pay (empty when no option was refused for its scheme)
 const schemeRefusalReasons = (req) => [...new Set((req?.accepts ?? []).filter((o) => o && typeof o === 'object').map((o) => schemeRefusal(o.scheme, { short: true })).filter(Boolean))];
 // merchant-supplied option fields as display text (cut, control/bidi/zero-width/tag characters removed); null and undefined stay as they are
 const merchantText = (v, n) => (v == null ? v : cleanText(typeof v === 'string' ? v : JSON.stringify(v), n));
