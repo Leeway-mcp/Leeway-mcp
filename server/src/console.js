@@ -384,12 +384,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (problem) bad('signer', `${signer.name}: ${problem}`, 'fix the signer settings in the MCP client config env (docs/SIGNERS.md)');
     else {
       const info = signer.describe();
-      const ids = Object.entries(info).filter(([k]) => k !== 'signer').map(([k, v]) => `${k} ${Array.isArray(v) ? v.join('|') : v}`).join(' · ');
+      const idsOf = (resolved = null) => Object.entries(info).filter(([k, v]) => k !== 'signer' && !(k === 'account' && resolved && String(v).toLowerCase() === String(resolved).toLowerCase())).map(([k, v]) => `${k} ${Array.isArray(v) ? v.join('|') : v}`).join(' · ');
+      const ids = idsOf();
       const chain = signer.chains?.[0] ?? execution.chains[0] ?? 'base-sepolia';
       // --health never contacts the provider (a health check must not depend on, or leak to, a remote API)
       if (health) ok('signer', `${signer.name} · ${ids} (account not resolved: --health)`);
       else {
-        try { ok('signer', `${signer.name} · account ${await within(signer.getAddress(chain), 8000)} · ${ids}`); }
+        // the resolved address once: a configured account that is the same address is not repeated (release review P3-7)
+        try { const addr = await within(signer.getAddress(chain), 8000); const rest = idsOf(addr); ok('signer', `${signer.name} · account ${addr}${rest ? ` · ${rest}` : ''}`); }
         catch (e) { warn('signer', `${signer.name} · ${ids} · account unresolved (${e.message})`, 'check the provider credentials and that its API is reachable'); }
         // the signer check: credentials shape and connectivity, provider-side controls (owner, policies, delegate,
         // allowance, API key) read without signing anything (signers/*.probe); never with --health
