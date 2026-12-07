@@ -75,7 +75,7 @@ import { recordApproverEvent, ledgerSnapshot } from './policy.js';
 import { handleTeamHttp, proposeRoster, defaultTeamServer, saveTeamServer, fetchServerKey, teamServerKey, remotePending, remoteVote, remoteRoster, remotePropose } from './teamhttp.js';
 import { readTeamLog, formatTeamLog, parseLedger, exitCodeOf } from './teamlog.js';
 import { teamGrantsEnabled, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, listTeamGrantProposals, teamGrantInfo, termsProblem, normalizedTerms, TEAM_GRANT_ID_RE } from './teamgrants.js';
-import { remoteGrantVote, remoteGrantPropose, remoteGrantRevoke, remoteGrantWithdraw, remoteGrantProposals, revokeReport } from './teamhttp.js';
+import { remoteGrantVote, remoteGrantPropose, remoteGrantRevoke, remoteGrantWithdraw, remoteGrantProposals, revokeReport, recordedReport, UNCONFIRMED_EXIT } from './teamhttp.js';
 import { configErrors } from './config.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
@@ -174,6 +174,13 @@ const doneLine = (p) => `${p.id} ${p.status}: ${teamGrantLine(p.subject, p.recor
 const voteHint = (id) => `Other approvers vote with \`leeway-mcp grant approve ${id} --as <approver>\` (add --server <url> from their own machines)`;
 export const TEAM_GRANT_SUBS = ['propose', 'approve', 'deny', 'withdraw', 'revoke', 'proposals'];
 const TEAM_GRANTS_OFF = 'distributed-team grants are off on this machine (LEEWAY_TEAM_GRANTS=preview); to use a team server, add --server <url>';
+// --server answers: printed as done only when every receipt verifies; otherwise the warnings, the unverified answer, exit 2
+function reportRecorded(line, reports, hint = null) {
+  if (reports.every((r) => r.ok)) { console.log([line, ...reports.map((r) => r.text), hint].filter(Boolean).join('\n')); return; }
+  for (const r of reports) (r.ok ? console.log : console.error)(r.text);
+  console.error(`The server's unverified answer: ${line}`);
+  process.exitCode = UNCONFIRMED_EXIT;
+}
 // `grant|session propose|approve|deny|withdraw|revoke|proposals`. On a team server (--server, LEEWAY_TEAM_SERVER or the
 // server saved by `team join`) they run without the local flag: that server enforces the preview (404 when off). Here,
 // without a server, they need LEEWAY_TEAM_GRANTS=preview on this machine and otherwise refuse and write nothing. Exit
@@ -196,14 +203,19 @@ async function teamGrantCli(subject, sub, server) {
     return;
   }
   if (sub === 'propose') {
-    const valued = ['--per-tx', '--agent', '--as', '--key-file', '--server', '--ttl', '--budget', '--per-payment', '--merchant', '--hours', '--max-payments', '--template'];
+    const valued = ['--per-tx', '--agent', '--as', '--key-file', '--server', '--server-key', '--ttl', '--budget', '--per-payment', '--merchant', '--hours', '--max-payments', '--template'];
     const pos = argv.slice(2).filter((a, i, rest) => !a.startsWith('--') && !valued.includes(rest[i - 1]));
     const terms = subject === 'grant'
       ? { counterparty: pos[0], maxUsdTotal: pos[1], hours: pos[2], maxUsdPerTx: opt('per-tx') ?? null, agent: opt('agent') ?? null }
       : { merchants: opts('merchant'), budgetUsd: opt('budget'), perPaymentUsd: opt('per-payment'), hours: opt('hours'), maxPayments: opt('max-payments') ?? null, template: opt('template'), agent: opt('agent') ?? null };
     if (subject === 'grant' ? !pos[0] || !pos[1] || !pos[2] : !terms.merchants.length || !terms.budgetUsd || !terms.perPaymentUsd || !terms.hours) throw new Error(subject === 'grant' ? 'usage: leeway-mcp grant propose <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>]' : 'usage: leeway-mcp session propose --budget <usd> --per-payment <usd> --merchant <host> --hours <h> [--max-payments <n>] [--agent <id>] --as <approver> [--server <url>] [--ttl <minutes>]');
     const [me] = signers;
-    if (server) { const p = await remoteGrantPropose(server, me, subject, terms, { ttlMin: opt('ttl') }); console.log(`${doneLine(p)}\n${voteHint(p.id)}`); return; }
+    if (server) {
+      // two receipts: the proposal (team_grant_proposed) and the proposer's own vote (approval_vote)
+      const p = await remoteGrantPropose(server, me, subject, terms, { ttlMin: opt('ttl'), serverKey: opt('server-key') ?? null });
+      reportRecorded(doneLine(p), [recordedReport('proposal', p.proposal, p.id, server), recordedReport('vote', p, p.id, server)], voteHint(p.id));
+      return;
+    }
     // the same check as on an approver's machine: normalised terms, checked against the stored record before voting
     const asked = normalizedTerms(subject, terms);
     const p = proposeTeamGrant(subject, asked, { proposer: me.id, by: `cli:${me.id}`, ttlMin: opt('ttl') ?? null });
@@ -223,7 +235,7 @@ async function teamGrantCli(subject, sub, server) {
     const rep = revokeReport(await remoteGrantRevoke(server, me, id, { serverKey: opt('server-key') ?? null }), id, server);
     if (rep.ok) { console.log(rep.text); return; }
     console.error(rep.text);
-    process.exitCode = 2;
+    process.exitCode = UNCONFIRMED_EXIT;
     return;
   }
   if (sub === 'withdraw') {
@@ -234,8 +246,8 @@ async function teamGrantCli(subject, sub, server) {
       if (!info?.proposal) throw new Error(`no team grant proposal ${id}`);
       showTeamGrant(info.proposal);
     }
-    const p = server ? await remoteGrantWithdraw(server, me, id, { show: showTeamGrant }) : voteTeamGrant(id, 'deny', { approver: me.id, signer: me.key, by: `cli:${me.id}`, withdraw: true });
-    console.log(doneLine(p));
+    if (server) { const p = await remoteGrantWithdraw(server, me, id, { show: showTeamGrant, serverKey: opt('server-key') ?? null }); reportRecorded(doneLine(p), [recordedReport('withdrawal', p, id, server)]); return; }
+    console.log(doneLine(voteTeamGrant(id, 'deny', { approver: me.id, signer: me.key, by: `cli:${me.id}`, withdraw: true })));
     return;
   }
   if (!server) {
@@ -245,7 +257,13 @@ async function teamGrantCli(subject, sub, server) {
     if (info.proposal.status !== 'pending') throw new Error(`proposal ${id} is already ${info.proposal.status}`);
   }
   let p = null;
-  for (const me of signers) p = server ? await remoteGrantVote(server, me, id, sub, { show: showTeamGrant }) : voteTeamGrant(id, sub, { approver: me.id, signer: me.key, by: `cli:${me.id}` });
+  if (server) {
+    const reports = [];
+    for (const me of signers) { p = await remoteGrantVote(server, me, id, sub, { show: showTeamGrant, serverKey: opt('server-key') ?? null }); reports.push(recordedReport(signers.length > 1 ? `${me.id}'s vote` : 'vote', p, id, server)); }
+    reportRecorded(doneLine(p), reports);
+    return;
+  }
+  for (const me of signers) p = voteTeamGrant(id, sub, { approver: me.id, signer: me.key, by: `cli:${me.id}` });
   console.log(doneLine(p));
 }
 
@@ -776,7 +794,7 @@ switch (cmd) {
         }
         console.log(`  public key  ${pub}\n  fingerprint ${approverFingerprint(pub)}`);
         if (opt('server')) {
-          // pin the server's team key (it signs revocation receipts): fetched now, or given with --server-key (then it must match)
+          // pin the server's team key (it signs the receipts of proposals, votes, withdrawals and revocations): fetched now, or given with --server-key (then it must match)
           let key = null;
           try {
             const k = await fetchServerKey(opt('server'));
