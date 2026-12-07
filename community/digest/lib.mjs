@@ -7,6 +7,7 @@
 //   next          the open "Now" headings of docs/ROADMAP.md, in order
 // Every line of the posts has a row in the claims table that points to a file at a commit, a commit, or a tx.
 // Nothing is posted anywhere. No dependencies beyond the community package (viem, through community/bounty/lib.mjs).
+import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { burnSummary } from '../burns/snapshot.mjs';
 import { escapeHtml, REPO_BLOB, SITE, PACKAGE } from '../announce/lib.mjs';
@@ -28,6 +29,13 @@ export const PATHS = Object.freeze({
   bountyConfig: 'community/bounty/config.json', rounds: 'community/bounty/rounds', siteRound: (id) => `site/break-leeway/${id}.json`,
   notes: (v) => `docs/releases/v${v}.md`,
 });
+/**
+ * SHA-256 of the Break Leeway owner public key (DER SPKI) the digest trusts (Z-D3). The key in
+ * community/bounty/config.json must match it, so a change to config.json and the round files in the same commits cannot
+ * vouch for itself. Override with buildDigest({ ownerKeyPin }) or env LEEWAY_OWNER_KEY_SHA256 (a workflow variable).
+ */
+export const OWNER_KEY_SHA256 = '0681e387467b2e7789e1ba7bc1d255d9d716b0770e3dc58a921dd7672d096128';
+export const keyFingerprint = (b64) => crypto.createHash('sha256').update(Buffer.from(String(b64), 'base64')).digest('hex');
 export const AREAS = Object.freeze(['server', 'guard', 'site', 'community', 'docs']);
 export const AREA_LABEL = Object.freeze({ server: 'Server', guard: 'Guard', site: 'Site', community: 'Community', docs: 'Docs' });
 
@@ -88,6 +96,27 @@ export const tgLength = (s) => String(s).length; // Telegram counts UTF-16 units
 
 /** Words the strategy never uses (STRATEGY.md "Rules", pillar 5). */
 export const FORBIDDEN = /\b(prices?|priced|pricing|yields?|earn(s|ed|ing)?|APY|APR|moon|staking|stake|holder rewards?|profits?|audited|independent(ly)?|prizes?)\b|\$\s?\d/i;
+/** Words a commit subject may not carry into a post: claims about third parties and token promotions (Z-D1). */
+export const HIGHLIGHT_REFUSE = /\b(partner(s|ed|ing|ships?)?|official(ly)?|airdrops?|giveaways?|endorse\w*|backed|sponsor\w*|claim (at|your|now|here))\b/i;
+/**
+ * Why a commit subject may not become a highlight, or null. Subjects are written by whoever made the commit, so only
+ * plain ASCII text without links survives: NFKC first (fullwidth and compatibility forms fold to ASCII), then no
+ * non-ASCII letters, digits, marks or invisible characters (homoglyphs such as Cyrillic "А"), no URL, host, dotted
+ * name (X and Telegram link bare domains, and ".md" or ".sh" are domains too), e-mail or @mention, then the wording
+ * rules and the third-party claim words.
+ */
+export function highlightProblem(subject) {
+  const t = String(subject).normalize('NFKC');
+  if (/[\p{L}\p{N}\p{M}\p{Cf}\p{Co}\p{Cn}]/u.test(t.replace(/[\x00-\x7F]/g, ''))) return 'non-ASCII letters or invisible characters';
+  if (/[\x00-\x1F\x7F]/.test(t)) return 'control characters';
+  if (/[a-z][a-z0-9+.-]*:\/\//i.test(t) || /\bwww\./i.test(t)) return 'a URL';
+  if (/[A-Za-z0-9-]\.[A-Za-z][A-Za-z0-9-]*/.test(t)) return 'a host or dotted name';
+  if (/(^|[^A-Za-z0-9_])@[A-Za-z0-9_]/.test(t) || /[A-Za-z0-9]@[A-Za-z0-9]/.test(t)) return 'an @mention or e-mail';
+  const w = wordingProblem(t);
+  if (w) return w;
+  const m = HIGHLIGHT_REFUSE.exec(t);
+  return m ? `third-party claim wording "${m[0]}"` : null;
+}
 export function wordingProblem(text) {
   const m = FORBIDDEN.exec(String(text));
   return m ? `forbidden wording "${m[0]}"` : null;
@@ -119,10 +148,11 @@ export function gitSource({ root, ref = 'HEAD' }) {
       const range = this.range(since, until);
       if (!range) return [];
       const out = git(['log', ...range, '--no-merges', '--name-only', '--format=%x1e%H%x1f%cI%x1f%an%x1f%s']);
+      const fp = new Set(git(['rev-list', '--first-parent', ...range]).split('\n').map((x) => x.trim()).filter(Boolean));
       return out.split('\x1e').filter((b) => b.trim()).map((b) => {
         const [head, ...files] = b.split('\n');
         const [sha, date, author, subject] = head.split('\x1f');
-        return { ...commit(sha), date, author, subject, files: files.map((f) => f.trim()).filter(Boolean) };
+        return { ...commit(sha), date, author, subject, firstParent: fp.has(sha), files: files.map((f) => f.trim()).filter(Boolean) };
       });
     },
     range(since, until) {
@@ -143,7 +173,8 @@ export function gitSource({ root, ref = 'HEAD' }) {
 
 /**
  * An in-memory repository for tests and dry runs: snapshots [{ rev, at (ISO), files: { path: content }, subject?,
- * author?, changed? }] oldest first. Each snapshot is one commit.
+ * author?, changed?, merged? }] oldest first. Each snapshot is one commit; merged: true marks a commit that came in
+ * through a merge (not on the first-parent line of main).
  */
 export function memorySource(snapshots) {
   const snaps = [...snapshots].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -154,7 +185,7 @@ export function memorySource(snapshots) {
     revBefore(ms) { const s = snaps.filter((x) => Date.parse(x.at) < ms).pop(); return s ? s.rev : null; },
     read(rev, p) { const s = snaps.find((x) => x.rev === rev); return s && Object.prototype.hasOwnProperty.call(s.files, p) ? s.files[p] : null; },
     commits(since, until) {
-      return snaps.filter((s) => inRange(s, since, until) && s.subject).map((s) => ({ ...commit(s), date: s.at, author: s.author || 'Leeway', subject: s.subject, files: s.changed || Object.keys(s.files) }));
+      return snaps.filter((s) => inRange(s, since, until) && s.subject).map((s) => ({ ...commit(s), date: s.at, author: s.author || 'Leeway', subject: s.subject, firstParent: s.merged !== true, files: s.changed || Object.keys(s.files) }));
     },
     introducedBy(text, since, until, p) {
       let prev = null;
@@ -219,9 +250,11 @@ export function releasesOfWeek({ source, w, startRev, endRev, npm }) {
 }
 
 /** "Leeway 1.0.1: Idempotency, … (preview), on npm" / "Leeway Guard 0.4.0: built, not in the stores yet". */
+const statusText = (st, n) => (st ? (/built|not uploaded/i.test(st) ? 'built, not in the stores yet' : cut(st, n)) : null);
 export function releaseLine(r, { short = false } = {}) {
   const name = r.product === 'guard' ? `Leeway Guard ${r.version}` : `Leeway ${r.version}`;
-  const status = r.status ? (/built|not uploaded/i.test(r.status) ? 'built, not in the stores yet' : r.status) : null;
+  const status = statusText(r.status, short ? 40 : 90);
+  if (!short) r = { ...r, title: cut(r.title || '', 90) };
   const tail = [status, r.onNpm ? 'on npm' : null].filter(Boolean).join(', ');
   if (short) return `${name}${tail ? ` (${tail})` : ''}`;
   return `${name}${r.title ? `: ${r.title}` : ''}${tail ? `${r.title ? ', ' : ': '}${tail}` : ''}`;
@@ -239,7 +272,7 @@ export function releaseSummary(releases) {
     if (rs.length === 1) { out.push(releaseLine(rs[0], { short: true })); continue; }
     const name = product === 'guard' ? 'Leeway Guard' : 'Leeway';
     const top = rs[rs.length - 1];
-    const status = top.status ? (/built|not uploaded/i.test(top.status) ? 'built, not in the stores yet' : top.status) : null;
+    const status = statusText(top.status, 40);
     const notes = [status && `${top.version} ${status}`, ...rs.filter((r) => r.onNpm).map((r) => `${r.version} on npm`)].filter(Boolean);
     const versions = rs.length > 3 ? `${rs[0].version} → ${top.version}` : rs.map((r) => r.version).join(', ');
     const parts = [rs.length > 3 ? `${rs.length} releases` : null, notes.join(', ') || null].filter(Boolean);
@@ -309,7 +342,7 @@ export function shorten(s, n) {
 
 /**
  * Commits of the week grouped by area, plus at most `max` highlights picked by message rules: security, then features,
- * then fixes; round-robin over areas so one area cannot take every slot; wording-safe subjects only.
+ * then fixes; round-robin over areas so one area cannot take every slot; first-parent commits with safe subjects only.
  */
 export function gitOfWeek({ source, w, max = 6 }) {
   const all = source.commits(w.start, w.end);
@@ -322,7 +355,9 @@ export function gitOfWeek({ source, w, max = 6 }) {
     byArea[area]++;
     const kind = classify(c.subject);
     const text = tidy(tidy(c.subject).replace(new RegExp(`^${AREA_LABEL[area]}:\\s*`, 'i'), '')); // no "Docs: Docs: …"
-    if (kind && !wordingProblem(text)) cands.push({ ...c, area, kind, text });
+    // highlights only from commits made on main itself (first parent), never from merged contributor commits, and
+    // only subjects that pass highlightProblem() (Z-D1)
+    if (kind && c.firstParent !== false && !highlightProblem(c.subject) && !highlightProblem(text)) cands.push({ ...c, area, kind, text: text.normalize('NFKC') });
   }
   const pools = AREAS.map((a) => cands.filter((c) => c.area === a).sort((x, y) => KIND_RANK[y.kind] - KIND_RANK[x.kind] || Date.parse(y.date) - Date.parse(x.date)));
   const picked = [];
@@ -380,10 +415,16 @@ function readSignedAt(source, rev, file, { kind, id, pub }) {
  * Round status and leaderboard changes from the owner-signed files only. A file that is unsigned, signed by another key
  * or broken counts as absent (with a warning). The site's published copy must carry the same manifests.
  */
-export function breakLeewayOfWeek({ source, w, startRev, endRev, now, id = 'round-1' }) {
+export function breakLeewayOfWeek({ source, w, startRev, endRev, now, id = 'round-1', ownerKeyPin = OWNER_KEY_SHA256 }) {
   const warnings = [];
-  let pub = null;
-  try { const k = parsePublic(JSON.parse(source.read(endRev, PATHS.bountyConfig) ?? '{}').ownerPublicKey); pub = k ? publicKeyB64(k) : null; } catch { pub = null; }
+  const keyAt = (rev) => { try { const k = parsePublic(JSON.parse(source.read(rev, PATHS.bountyConfig) ?? '{}').ownerPublicKey); return k ? publicKeyB64(k) : null; } catch { return null; } };
+  let pub = keyAt(endRev);
+  const before = startRev ? keyAt(startRev) : null;
+  if (startRev && before !== pub) warnings.push(`WARNING: the Break Leeway owner key in ${PATHS.bountyConfig} changed during the week (${before ? keyFingerprint(before).slice(0, 16) : 'none'}... -> ${pub ? keyFingerprint(pub).slice(0, 16) : 'none'}...): check who changed it before posting`);
+  if (pub && keyFingerprint(pub) !== String(ownerKeyPin).toLowerCase()) {
+    warnings.push(`WARNING: the owner key in ${PATHS.bountyConfig} (sha256 ${keyFingerprint(pub).slice(0, 16)}...) is not the pinned key (${String(ownerKeyPin).slice(0, 16)}...): Break Leeway files are treated as unsigned`);
+    pub = null;
+  }
   const files = { program: `${PATHS.rounds}/${id}-program.json`, board: `${PATHS.rounds}/${id}-scoreboard.json`, winners: `${PATHS.rounds}/${id}.json` };
   const get = (rev, f, kind) => { const r = readSignedAt(source, rev, f, { kind, id, pub }); if (r.why && r.why !== 'absent' && rev === endRev) warnings.push(r.why); return r.doc; };
   let program = get(endRev, files.program, KIND_PROGRAM);
@@ -465,7 +506,7 @@ export function roadmapNow(md) {
  * Builds the digest. opts: { source, week, now, npm ({ mode, latest, checkedAt }), caption (bool: Telegram image
  * caption, 1024), burnsDoc (override: a live readBurns() result), round }.
  */
-export function buildDigest({ source, week, now = Date.now(), npm = { mode: 'offline' }, caption = false, burnsDoc, round = 'round-1' }) {
+export function buildDigest({ source, week, now = Date.now(), npm = { mode: 'offline' }, caption = false, burnsDoc, round = 'round-1', ownerKeyPin = OWNER_KEY_SHA256 }) {
   const w = parseWeek(week);
   const startRev = source.revBefore(w.start);
   const endRev = source.revBefore(Math.min(w.end, now + 1000));
@@ -482,7 +523,7 @@ export function buildDigest({ source, week, now = Date.now(), npm = { mode: 'off
   let burns = null;
   try { burns = burnsOfWeek(bdoc, w); } catch (e) { warnings.push(`burns: ${e.message}`); }
   if (burns) warnings.push(...burns.warnings);
-  const bl = breakLeewayOfWeek({ source, w, startRev, endRev, now, id: round });
+  const bl = breakLeewayOfWeek({ source, w, startRev, endRev, now, id: round, ownerKeyPin });
   warnings.push(...bl.warnings);
   const metrics = metricsOfWeek(source.read(endRev, PATHS.metrics));
   const next = roadmapNow(source.read(endRev, PATHS.roadmap));
@@ -506,6 +547,7 @@ export function buildDigest({ source, week, now = Date.now(), npm = { mode: 'off
 export const plural = (n, word) => `${commas(n)} ${n === 1 ? word : `${word}s`}`;
 /** The "Shipped" line of a week without a release ("so far" while the week is still running). */
 export function noRelease(d) {
+  if (d.releases.length) throw new Error('the week has releases: "no release" would contradict the claims table');
   const n = d.git.counted;
   if (!n) return d.inProgress ? 'Nothing new on main yet this week.' : 'A quiet week on main.';
   return `No release ${d.inProgress ? 'so far this week' : 'this week'}; ${plural(n, 'commit')} on main.`;
@@ -529,7 +571,7 @@ function fit(prefix, build, items, min = 0) {
 export function renderX(d) {
   // 1: the header and the releases (full lines when they fit, else one phrase per product)
   const relLong = d.releases.map((r) => releaseLine(r));
-  const p1items = relLong.length && relLong.length <= 2 && relLong.join('\n').length < 170 ? relLong : releaseSummary(d.releases);
+  const p1items = relLong.length && relLong.length <= 2 && relLong.every((l) => l.length <= 100) ? relLong : releaseSummary(d.releases);
   const header = (items, n) => {
     const body = items.length ? `Shipped:\n${items.map((t) => `• ${t}`).join('\n')}` : noRelease(d);
     return `${d.label} · ${d.dates}\n\n${body}\n\nThe week in ${n} posts ↓`;
@@ -550,7 +592,9 @@ export function renderX(d) {
   const pre = (i) => `${i}/${n} `;
   const out = [];
   let i = 1;
-  const p1 = fit(pre(i), (items) => header(items, n), p1items, 0);
+  // a week with releases always names at least one of them (Z-D2): fit() never drops below one, and a post that
+  // still does not fit is refused by buildDigest
+  const p1 = fit(pre(i), (items) => header(items, n), p1items, p1items.length ? 1 : 0);
   out.push(`${pre(i++)}${p1.text}`);
   if (hasHl) out.push(`${pre(i++)}${fit(pre(i - 1), (items) => `Shipped on main\n${items.join('\n')}`, hl, 1).text}`);
   if (burnPost) out.push(`${pre(i++)}${burnPost}`);
@@ -621,7 +665,7 @@ export function claimsOf(d) {
     if (r.notes) add(`Release notes v${r.version}`, at(d, d.revs.end, r.notes));
   }
   if (d.git.counted) add(`${plural(d.git.counted, 'commit')} on main in the week (${AREAS.filter((x) => d.git.byArea[x]).map((x) => `${AREA_LABEL[x]} ${d.git.byArea[x]}`).join(', ')})`, `git log --no-merges ${d.range.start}..${d.range.end} (bot commits and chores excluded; area = most changed files)`);
-  for (const h of d.git.highlights) add(`${AREA_LABEL[h.area]}: ${h.text}`, `commit ${h.short} (${h.url}), rule: ${h.kind}`);
+  for (const h of d.git.highlights) add(`${AREA_LABEL[h.area]}: ${h.text}`, `AUTHOR-WRITTEN, CHECK BEFORE POSTING: commit subject of ${h.short} (${h.url}), rule: ${h.kind}`);
   if (d.burns) {
     for (const t of d.burns.week.txs) add(`Burn ${t.time}`, `tx ${t.tx} (${t.url})`);
     add(`Burned this week: ${d.burns.week.tokens} $LEEWAY in ${d.burns.week.count} burns`, `${at(d, d.revs.head, PATHS.burns)}: burns with time in the week, burnSummary()`);
@@ -662,7 +706,8 @@ export function cardOf(d) {
 /* ---------- text output ---------- */
 
 export function renderText(d) {
-  const L = [`${d.label} · ${d.dates} (${d.week})`, `revisions: start ${String(d.revs.start).slice(0, 7)} · end ${String(d.revs.end).slice(0, 7)} · head ${String(d.revs.head).slice(0, 7)} · npm ${d.npm.mode === 'ok' ? `latest ${d.npm.latest}` : d.npm.mode}`, ''];
+  const loud = d.warnings.filter((x) => /^WARNING/.test(x));
+  const L = [...(loud.length ? [...loud.map((x) => `!!! ${x}`), ''] : []), `${d.label} · ${d.dates} (${d.week})`, `revisions: start ${String(d.revs.start).slice(0, 7)} · end ${String(d.revs.end).slice(0, 7)} · head ${String(d.revs.head).slice(0, 7)} · npm ${d.npm.mode === 'ok' ? `latest ${d.npm.latest}` : d.npm.mode}`, ''];
   L.push(`===== X thread (${d.x.length} posts) =====`);
   d.x.forEach((p, i) => { L.push(`--- ${i + 1}/${d.x.length} · ${xLength(p)}/${X_LIMIT}`, p); });
   L.push('', `===== Telegram (${d.telegram.mode}, ${d.telegram.length}/${d.telegram.limit}, parse_mode HTML) =====`, d.telegram.text, '', '===== Claims =====', claimsMarkdown(d.claims));
