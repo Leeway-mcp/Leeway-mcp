@@ -248,7 +248,7 @@ async function scenario(name) {
       const s = state();
       check('a same-size rebuilt history with every file time put back is seen on the next call (the head record differs)', s.rw.rewound && s.rw.kind === 'process', JSON.stringify(s.rw));
       check('verify_ledger fails on it', !P.verifyLedgerFull().ok);
-      check('and every spend that moves value needs a human', evalNow().decision === 'needs_approval');
+      check('and every spend that moves value is blocked', evalNow().decision === 'deny');
       break;
     }
     case 'times-restored-deep': {
@@ -258,7 +258,7 @@ async function scenario(name) {
       check('control: the request path alone does not re-read the middle of the file', state().chainOk);
       const v = P.verifyLedgerFull();
       const s = state();
-      check('verify_ledger fails AND makes the cache start over (prefix digest), so decisions see it at once', !v.ok && !s.chainOk && s.live.firstBadSeq === 6 && evalNow().decision === 'needs_approval', JSON.stringify({ v: v.ok, chainOk: s.chainOk, bad: s.live.firstBadSeq }));
+      check('verify_ledger fails AND makes the cache start over (prefix digest), so decisions see it at once', !v.ok && !s.chainOk && s.live.firstBadSeq === 6 && evalNow().decision === 'deny', JSON.stringify({ v: v.ok, chainOk: s.chainOk, bad: s.live.firstBadSeq }));
       break;
     }
     case 'times-restored-snapshot': {
@@ -279,7 +279,7 @@ async function scenario(name) {
       try { for (let i = 0; i < 5; i++) evalNow(); } finally { fs.readSync = orig; }
       check('later decisions read no more of it (only the tail compare and the head marker)', bytes < 5 * (64 * 1024 + 4096), `${bytes} bytes for 5 decisions`);
       const s = state();
-      check('a line past the 1 MiB cap breaks the chain (fail closed), the entries before it stay ingested', !s.chainOk && s.lines === N && /longer than/.test(s.live.error) && evalNow().decision === 'needs_approval', JSON.stringify({ chainOk: s.chainOk, lines: s.lines, err: s.live.error }));
+      check('a line past the 1 MiB cap breaks the chain (fail closed), the entries before it stay ingested', !s.chainOk && s.lines === N && /longer than/.test(s.live.error) && evalNow().decision === 'deny', JSON.stringify({ chainOk: s.chainOk, lines: s.lines, err: s.live.error }));
       break;
     }
     case 'torn-line-append': {
@@ -308,7 +308,7 @@ async function scenario(name) {
         const r = await P.reverifyLedger();
         check('the background re-hash reports a failure and tells the listeners (radar)', r.ok === false && r.unreadable && calls >= 1, JSON.stringify({ r, calls }));
         check('the radar pass reports ledger_unverified (unreadable)', R.detectLive()[0]?.key === 'ledger_unverified:unreadable');
-        check('every spend that moves value needs a human meanwhile', evalNow().decision === 'needs_approval');
+        check('every spend that moves value is blocked meanwhile', evalNow().decision === 'deny');
       } finally { fs.readFileSync = origRead; fs.promises.open = origOpen; off(); }
       const r2 = await P.reverifyLedger();
       check('once readable again, a completed re-hash lifts it', r2.ok === true && evalNow().decision === 'allow' && R.detectLive().length === 0, JSON.stringify(r2));

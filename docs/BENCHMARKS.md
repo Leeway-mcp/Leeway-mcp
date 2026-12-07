@@ -194,7 +194,7 @@ The full table before is in the raw report linked above (and in this page's hist
 
 ## Findings
 
-**After red team AB (December 2026).** Five fixes followed a review of this branch (design note: threat analysis): a negative amount in a ledger line fails verification and is never counted; a ledger that fails verification or went backwards makes every spend that moves value need a human, and day totals never drop; every decision compares the last 4 KiB of the ledger and reads the head marker; full reads compare the cache's digest; unterminated tails are scanned once. An interleaved quick-mode comparison on the same (busy) laptop put the warm decision at about +0.1 ms (0.43 to 0.53 ms, 0.59 to 0.74 ms) and every other metric within noise, so the tables above were not re-run.
+**After red team AB (December 2026).** Five fixes followed a review of this branch (design note: threat analysis): a negative amount in a ledger line fails verification and is never counted; a ledger that fails verification or went backwards blocks every spend that moves value (with the way to recover), and day totals never drop; every decision compares the last 4 KiB of the ledger and reads the head marker; full reads compare the cache's digest; unterminated tails are scanned once. An interleaved quick-mode comparison on the same (busy) laptop put the warm decision at about +0.1 ms (0.43 to 0.53 ms, 0.59 to 0.74 ms) and every other metric within noise, so the tables above were not re-run.
 
 
 The first benchmark (the "before" column) found five problems. Status after the incremental ledger ([design note](design/incremental-ledger.md)):
