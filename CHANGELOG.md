@@ -2,6 +2,13 @@
 
 ## Server
 
+### Unreleased
+
+Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). The server code is unchanged; this section is the Python package.
+
+#### Added
+- **`leeway-guard` 0.1.0 (Python, preview, not on PyPI yet: install from `python/leeway-guard/`).** Leeway's framework guard for Python agents over MCP (the `mcp` SDK 1.30+ or 2.x is its only runtime dependency): `LeewayGuard` (stdio through the pinned `npx -y leeway-mcp@1.0.2`, or a URL checked with `GET /health` before the token), the four outcomes (`done` with `tx_hash`, `parked` with `approval_id`, `refused`, `failed` with `unknown` for a lost answer), idempotency keys derived exactly like the JS `idempotencyKeyFor` (shared vectors in `python/leeway-guard/tests/vectors/`, written by `server/scripts/python-guard-vectors.mjs`), the same tool call asked again under the same key after an "outcome unknown", and `FileStore` for the guard's memory across restarts. Extras: `[openai-agents]` (`leeway_function_tools`, `needs_approval` -> `result.interruptions`) and `[langchain]` (`leeway_langchain_tools`, `interrupt()` in the tool -> `__interrupt__`). The Python examples use it. `npm test` runs `test/python-guard.js` (the vectors always; the pytest suite when a Python with `mcp` and `pytest` is available), and CI runs a `python-guard` job on Python 3.10 and 3.13. [python/leeway-guard/README.md](python/leeway-guard/README.md)
+
 ### 1.0.2 · Team grants (preview), Guard 0.4.1 (2026-12-07)
 A team can vote on a grant or a budget session from each approver's own machine (a preview, off by default: `LEEWAY_TEAM_GRANTS=preview` on the team server), and any one approver revokes it alone, with a receipt signed by the server's team key; `/team` requests are signed with a version 2 header (method, path, host, body hash, one-time nonce); hex input of megabytes gets an ordinary validation error instead of a stack overflow; and Leeway Guard 0.4.1 (inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, "no profile found" on the badge), built, not uploaded. Release notes: [docs/releases/v1.0.2.md](docs/releases/v1.0.2.md).
 

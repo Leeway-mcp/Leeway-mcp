@@ -207,7 +207,7 @@ async def connect_leeway(
     errlog: TextIO | None = None,
     client_name: str = "leeway-guard-python",
 ) -> AsyncIterator[McpLeewayClient]:
-    """Connect to Leeway (see the module docstring); yields a `McpLeewayClient`, closed on exit."""
+    """Connect to Leeway (see the module docstring); gives a `McpLeewayClient`, closed on exit."""
     from mcp import ClientSession
 
     url = url if url is not None else (os.environ.get("LEEWAY_MCP_URL") or None)

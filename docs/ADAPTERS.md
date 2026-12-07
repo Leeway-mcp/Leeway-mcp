@@ -2,7 +2,7 @@
 
 _New in 1.0.0. Design notes and sources: [design/adapters.md](design/adapters.md)._
 
-Leeway's checks inside the frameworks agents are built with: the Vercel AI SDK, the OpenAI Agents SDK (JS), LangChain.js and Coinbase AgentKit. There are two ways in, and you can use both:
+Leeway's checks inside the frameworks agents are built with: the Vercel AI SDK, the OpenAI Agents SDK (JS), LangChain.js and Coinbase AgentKit; for Python agents (OpenAI Agents SDK, LangChain), the `leeway-guard` package (preview, [below](#python-leeway-guard-preview)). There are two ways in, and you can use both:
 
 1. **MCP (no adapter).** Every one of these frameworks has an MCP client, so it can use Leeway's MCP server as it is: the agent gets Leeway's tools, and every spend goes through Leeway's policy, simulation, approvals and ledger. Runnable examples: [`integrations/`](../integrations/).
 2. **The adapters** (`leeway-mcp/adapters/*`, shipped inside the `leeway-mcp` package). They add two things MCP alone does not give:
@@ -151,12 +151,30 @@ Since 1.0.1 the signing tools (`send_transaction`, `execute_swap`, `x402_pay`, `
 - **Lifetime.** A running record is never removed by time. A finished one goes 24 hours after it finished, 7 days when it names a transaction hash, keeps a firewall answer or recorded an error (outcome unknown), and a parked one only once its approval is settled; the store keeps its own monotonic operation clock, so a clock that jumps forwards or steps back purges nothing. Only expired records are removed: a scope holding 1 000 records gets `store_full` for new keys until its own records expire, and nothing un-expired is evicted for room. With 5 000 records in the store, a scope holding its share (5 000 / scopes present) is refused even below its quota, but every scope keeps 50 keys, so a new or quiet agent is never locked out by others. A transaction pending longer than 7 days is outside the window. A new attempt (after fixing a cause) is a new key.
 - **What it is not.** The key never widens anything: the approval, the reservation and single use work exactly as without it, and the key is not part of the approved parameters or the ledger entry.
 
-## Python (MCP only, no package)
+## Python: `leeway-guard` (preview)
 
-[`examples/adapters/python/`](../examples/adapters/python/): the same mapping for the **OpenAI Agents SDK (Python)** (`needs_approval` → `result.interruptions` → `state.approve`) and **LangChain (Python)** (`interrupt()` inside the tool → `__interrupt__` → `Command(resume=…)`), written against Leeway's MCP server with no adapter package: a small guard in each example routes the framework's tool calls, keeps the approval id of a parked call and sends every signing call with an idempotency key derived from the tool call id. Read-only by default; `--spend` shows a refused and a parked x402 payment with a throwaway key and a local merchant.
+[`python/leeway-guard/`](../python/leeway-guard/README.md) is the guard for Python agents, over Leeway's MCP server. It is not on PyPI yet: `pip install ./python/leeway-guard[openai-agents]` or `[langchain]` from a checkout. Its only runtime dependency is the official `mcp` SDK (1.30+ or 2.x). The frameworks are optional extras.
+
+```python
+from leeway_guard import LeewayGuard, FileStore
+from leeway_guard.openai_agents import leeway_function_tools, leeway_interruption   # [openai-agents]
+from leeway_guard.langchain import leeway_langchain_tools                            # [langchain]
+
+async with LeewayGuard.connect(store=FileStore("leeway-guard.json")) as guard:      # npx -y leeway-mcp@1.0.2, or url= / command=
+    o = await guard.run("x402_pay", {"url": url}, key=tool_call_id)                  # done (tx_hash) | parked (approval_id) | refused | failed (unknown)
+```
+
+- **The same rules as the JS adapters.** It only routes. A framework's approval never approves a spend: the guard asks `approval_status` and sends the same call with the approval id only once the owner approved. It fails closed. The model cannot attach approval ids or keys. A new tool call identical to a parked one waits on the same approval.
+- **The same idempotency keys.** `idempotency_key_for(tool, canonical_json(model_args(args)), call_id)` gives the JS `idempotencyKeyFor` key byte for byte. That covers JS number spellings, UTF-16 key order and `JSON.stringify` escapes. Shared vectors: `python/leeway-guard/tests/vectors/idempotency-keys.json`, written by `server/scripts/python-guard-vectors.mjs` and checked in both languages. After an "outcome unknown" (`signing_timeout`, a broken connection), the same tool call, or an identical one within 10 minutes, is sent to Leeway again under the same key. Leeway's recorded outcome replaces the unknown. `FileStore(path)` keeps parked calls and that memory across a restart.
+- **OpenAI Agents SDK (Python)**: `leeway_function_tools(guard)` gives `FunctionTool`s. A signing tool's `needs_approval(run_context, params, call_id)` is True only when Leeway parked the call → `result.interruptions` → `state.approve(item)` looks again; `leeway_interruption(guard, item)` gives the approval id and prompt. Tested with `openai-agents` 0.26.2.
+- **LangChain / LangGraph (Python)**: `leeway_langchain_tools(guard)` gives `StructuredTool`s with Leeway's JSON schemas. The call id comes from `ToolRuntime`. A parked call raises `interrupt()` inside the tool → `__interrupt__` → `Command(resume={"type": "approve"})` looks again. This needs a checkpointer. The middleware's `when` predicate is synchronous and cannot ask Leeway, so the interrupt is raised in the tool. Tested with `langchain` 1.5.2, `langgraph` 1.2.25.
+- **Not in Python (yet):** the Firewall helpers (`firewallSend`, `firewallTransport`) and the Vercel AI SDK / AgentKit bindings.
+
+Runnable examples: [`examples/adapters/python/`](../examples/adapters/python/) (read-only by default; `--spend` shows a refused and a parked x402 payment with a throwaway key and a local merchant). Sources and dates for the framework APIs: the package README, "Documentation used".
 
 ## Tests
 
 - `npm test` runs `test/adapters.js` offline: the outcomes, the guard, every binding against fakes of the framework interfaces, and a real Leeway MCP server plus a real firewall (chain stub, fake upstream) end to end, including the idempotency key through the firewall from a "restarted" guard and a persistent store; `test/idempotency.js` covers the key on the server (replay, conflict, parked, the approved retry once, a crash between send and record, expiry, scopes).
 - `npm run test:adapters-frameworks` runs the bindings inside the real frameworks with scripted models (no API key, no network). It needs the libraries installed in a separate folder, see the header of `test/adapters-frameworks.js`; it skips when `LEEWAY_ADAPTER_FRAMEWORKS` is not set.
-- `test/python-examples.js` (in `npm test`) checks offline that the Python examples name only real tools and parameters; with `LEEWAY_PYTHON_EXAMPLES=<python of a venv with the pinned requirements>` it also runs them (read-only offline, `--spend` with network).
+- `test/python-examples.js` (in `npm test`) checks offline that the Python examples name only real tools and parameters and use the package; with `LEEWAY_PYTHON_EXAMPLES=<python of a venv with the pinned requirements>` it also runs them (read-only offline, `--spend` with network).
+- `test/python-guard.js` (in `npm test`) checks the cross-language key vectors against the JS adapters, then runs `python/leeway-guard`'s pytest suite (offline: a fake Leeway MCP server process, the bindings inside the real frameworks with scripted models, this repository's server with the chain stub) when a Python 3.10+ with `mcp` and `pytest` is available (`LEEWAY_PYTHON_GUARD=<python>`); otherwise that part is skipped with a message. CI's `python-guard` job runs it on Python 3.10 and 3.13, and the core tests again on mcp 1.30.
