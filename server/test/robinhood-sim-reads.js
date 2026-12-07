@@ -1,5 +1,7 @@
-// Balance reads on Robinhood Chain (2026-12 review): with 30 stock tokens in the registry, simulateTx must not read every
+// Balance reads on Robinhood Chain (2026-12 review): with 30 stock tokens known, simulateTx must not read every
 // one of them for every measured account in one eth_simulateV1 (Robinhood's public RPC answers 429 above ~30 calls).
+// The real registry holds 5 stock tokens; the chunking cases run on a synthetic 30-token fixture defined below
+// (the 5 real entries plus 25 made-up addresses), passed to simulateTx through the host hooks, never added to the registry.
 // Stock tokens are read only when the transaction can touch them (named by `to` or anywhere in the calldata of a call
 // that is understood: a token, the pinned KyberSwap router, Multicall3, an execution container), plus any one whose
 // Transfer / Approval for a measured account shows up in the traced logs. Unknown calldata reads them all, in
@@ -27,7 +29,7 @@ const AGENT = '0xa9e0000000000000000000000000000000000001', POOL = '0x9001000000
 const balanceOfTo = (calls) => calls.filter((c) => lc(c.data || '').startsWith('0x70a08231')).map((c) => lc(c.to));
 
 /** One simulateTx on a fake Robinhood Chain that records every eth_simulateV1 request. */
-async function run({ to, data, preCalls = [], expectedApprovals = [], logsFor = () => [], fail = () => null, swapRoute = false }) {
+async function run({ to, data, preCalls = [], expectedApprovals = [], logsFor = () => [], fail = () => null, swapRoute = false, tokens = FIXTURE30 }) {
   const requests = []; // [{ calls, tokens, failed }]
   let attempt = 0;
   const ctx = {
@@ -48,7 +50,7 @@ async function run({ to, data, preCalls = [], expectedApprovals = [], logsFor = 
       throw new Error(`rpc ${method}`);
     },
     getJSON: async () => ({}), tokenSecurity: async () => null, addressSecurity: async () => ({ phishing_activities: '0' }),
-    knownTokens: C.knownTokenList, touchedOnlyTokens: C.touchedOnlyTokenList, retryDelayMs: 0,
+    knownTokens: tokens.known, touchedOnlyTokens: tokens.touchedOnly, retryDelayMs: 0,
     evaluate: (a) => ({ decision: 'allow', reasons: ['test'], counterparty: '', valueUsd: a.valueUsd }),
   };
   const sim = await simulateTx(ctx, { chain: 'robinhood', from: AGENT, to, data, preCalls, expectedApprovals, swapRoute });
@@ -57,7 +59,14 @@ async function run({ to, data, preCalls = [], expectedApprovals = [], logsFor = 
 }
 const report = (r) => `${r.requests.length} eth_simulateV1 request(s), calls per request ${r.requests.map((x) => x.calls).join('/')}, stock tokens read: ${r.stockTokens.length}`;
 
-check('registry: 30 Robinhood stock tokens are known on robinhood and read only when touched', C.knownTokenList('robinhood').length === 30 && C.touchedOnlyTokenList('robinhood').length === 30 && C.touchedOnlyTokenList('ethereum').length === 0);
+const REAL = { known: C.knownTokenList, touchedOnly: C.touchedOnlyTokenList };
+const REAL_STOCKS = C.touchedOnlyTokenList('robinhood');
+check(`registry: the ${ROBINHOOD_STOCKS.length} Robinhood stock tokens are known on robinhood and read only when touched`, ROBINHOOD_STOCKS.length === 5 && C.knownTokenList('robinhood').length === 5 && REAL_STOCKS.length === 5 && C.touchedOnlyTokenList('ethereum').length === 0);
+// Synthetic 30-token fixture: the 5 real stock tokens plus 25 made-up addresses (test-only, not in the registry).
+const SYNTH = Array.from({ length: 25 }, (_, i) => '0x5e' + String(i + 1).padStart(38, '0'));
+const withSynth = (f) => (chain) => (chain === 'robinhood' ? [...new Set([...f(chain).map(lc), ...SYNTH])] : f(chain));
+const FIXTURE30 = { known: withSynth(C.knownTokenList), touchedOnly: withSynth(C.touchedOnlyTokenList) };
+check('fixture: 30 stock tokens known on robinhood and read only when touched (5 real + 25 synthetic)', FIXTURE30.known('robinhood').length === 30 && FIXTURE30.touchedOnly('robinhood').length === 30 && FIXTURE30.touchedOnly('ethereum').length === 0);
 
 /* 1 · a swap of one stock token through the pinned router reads that token and the quote token (WETH) */
 const TSLA = sym('TSLA');
@@ -92,6 +101,10 @@ check('Safe execTransaction transferring RHAAPL: reads only RHAAPL among the sto
 const UNKNOWN = '0x7777000000000000000000000000000000000077';
 const s3 = await run({ to: UNKNOWN, data: '0xdeadbeef' + word(1) });
 check('unknown calldata: all 30 stock tokens are read, chunked (every request ≤ 20 calls)', s3.stockTokens.length === 30 && s3.requests.length > 1 && s3.maxCalls <= 20 && s3.sim.balances?.measured === true, report(s3));
+const s3r = await run({ to: UNKNOWN, data: '0xdeadbeef' + word(1), tokens: REAL });
+check('unknown calldata, real 5-token registry: all 5 stock tokens are read, every request ≤ 20 calls', s3r.stockTokens.sort().join() === [...REAL_STOCKS].sort().join() && s3r.maxCalls <= 20 && s3r.sim.balances?.measured === true, report(s3r));
+const s1r = await run({ to: ROUTER, data: swapData, preCalls: [{ to: TSLA, data: approve }], expectedApprovals: [{ token: TSLA, spender: ROUTER, max: (10n ** 18n).toString() }], logsFor: swapLogs, swapRoute: true, tokens: REAL });
+check('swap RHTSLA → WETH, real 5-token registry: only RHTSLA among the stock tokens is read', s1r.requests.length === 1 && s1r.stockTokens.join() === TSLA && s1r.sim.balances?.measured === true, report(s1r));
 
 /* 4 · a 429 is retried once */
 const R429 = () => new Error('rpc.mainnet.chain.robinhood.com responded 429');
@@ -116,6 +129,6 @@ check('a persistent 429 on that second pass refuses', s6b.sim.verdict === 'SIMUL
 const s7 = await run({ to: ROUTER, data: swapData, preCalls: [{ to: TSLA, data: approve }], logsFor: (c) => (lc(c.to) === ROUTER ? { logs: swapLogs(c), moves: [[TSLA, AGENT, POOL, 10n ** 18n]] } : []), swapRoute: true });
 check('a balance drop of RHTSLA that no log explains is still caught', s7.sim.warnings.some((w) => /dropped by more|no log/i.test(w.message)) && s7.sim.policy.decision !== 'allow', JSON.stringify(s7.sim.warnings.map((w) => w.message)).slice(0, 240));
 
-console.log(`\nRPC counts: swap ${report(s1)} | multicall3 ${report(s2)} | safe ${report(s2b)} | unknown ${report(s3)} | 429-once ${report(s4)} | 429-always ${report(s5)} | missed-token ${report(s6)}`);
+console.log(`\nRPC counts: swap ${report(s1)} | multicall3 ${report(s2)} | safe ${report(s2b)} | unknown ${report(s3)} | unknown (real 5) ${report(s3r)} | 429-once ${report(s4)} | 429-always ${report(s5)} | missed-token ${report(s6)}`);
 if (failed) { console.log(`\n✕ ${failed} robinhood balance-read check(s) failed`); process.exit(1); }
 console.log('\n✓ all robinhood balance-read checks passed');
