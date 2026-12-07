@@ -34,6 +34,7 @@ These are all the places that change between "next release" and "released":
 | `server/src/index.js` `VERSION`, `server/src/tools.js` `McpServer({ version })` | the version the CLI and `serverInfo` report |
 | `server/mcpb/manifest.json` | `version` |
 | `claude-plugin/.claude-plugin/plugin.json`, `claude-plugin/.mcp.json` | **not** the server version any more: the plugin has its own version (1.1.0) and pins an exact published server (`leeway-mcp@1.0.2` today). Move the pin only after the npm publish (step 1, last box; docs/MAINTAINERS.md) |
+| `python/leeway-guard/src/leeway_guard/client.py` `LEEWAY_MCP_VERSION` | **not** the server version either: the Python package pins an exact published server (`1.1.0` on this branch, set ahead because `Outcome.partial` needs it). It must be on npm before `leeway-guard` goes to PyPI (step 7); after a later server release, move it in step 1's pin commit (docs/PYPI.md, "The leeway-mcp pin") |
 | `server/Dockerfile` `ARG VERSION`, `deploy/docker/docker-compose.yml` (three `LEEWAY_VERSION:-` defaults) | the image tag (the image workflow refuses a tag whose version differs from `ARG VERSION`) |
 | `examples/adapters/*/package-lock.json` (six: agentkit, langchain, openai-agents, vercel-ai, mastra, adk) | the `../../../server` entry's `version` |
 | `CHANGELOG.md` | `### Unreleased` → `### X · title (date)` with an intro line, the release-notes link and the Tools line; a fresh `### Unreleased` after the release |
@@ -62,6 +63,7 @@ npm publish --access public       # prepack copies the CHANGELOG
 - [ ] `node server/scripts/check-site-claims.mjs` now passes. Before publish it fails only the three "v1.1.0 is published on npm" checks above.
 - [ ] In one follow-up commit, flip `docs/ROADMAP.md` (the 1.1.0 section to ✅ "(on npm)", "today that is Leeway MCP 1.1.0", "Where we are"), drop "npm publish pending" in `site/developers.html` and `site/docs.html`, and set the distribution kit's version fields to 1.1.0.
 - [ ] In the same or a second commit, **before step 2**: move the Claude plugin's pin to the published server (`claude-plugin/.mcp.json` → `"args": ["-y", "leeway-mcp@1.1.0"]`, the `npx -y leeway-mcp@…` line in `claude-plugin/README.md`, a line in its changelog). The plugin version can stay 1.1.0, since `main` has never served 1.1.0; `node server/test/claude-plugin.js` passes with a pin between 1.0.2 and 1.1.0.
+- [ ] **The Python package's pin** (`LEEWAY_MCP_VERSION` in `python/leeway-guard/src/leeway_guard/client.py`): it already says `1.1.0` on the branch that carries `leeway-guard` 0.2.0, so for 1.1.0 there is nothing to move; check that `npm view leeway-mcp@1.1.0 version` prints `1.1.0` (the PyPI workflow refuses a pin npm does not have). For any later server release: move it to the published version in the same commit as the plugin pin, together with the doc lines `server/test/python-guard.js` checks, and cut a `leeway-guard` patch release if the guard needs the new server (docs/PYPI.md, "The leeway-mcp pin").
 
 ## 2. Push the code to `main` (fast-forward)
 
@@ -112,11 +114,16 @@ ssh -i ~/.ssh/id_ed25519_hop -o IdentitiesOnly=yes hopdeploy@179.67.198.12 "cd /
 - [ ] Upload per docs/distribution/GUARD-STORES.md once the pending store review allows a new upload (Chrome refuses an upload while one is in review): the "What's new in 0.4.2" notes there, the single purpose, the `https://leeway.icu/*` justification, the data-use boxes, and on Firefox the `websiteContent` data-collection entry. Deploy `site/privacy.html` first if the site does not show it yet.
 - [ ] After the upload, change "built, not uploaded" to "in review" (extension/README.md, store/listing.md, docs/ROADMAP.md, the site's Guard card), and to the store version once approved.
 
-## 7. PyPI publish of `leeway-guard` 0.1.0 (owner, separate from npm)
+## 7. PyPI publish of `leeway-guard` 0.2.0 (owner, separate from npm)
 
-- [ ] Follow "Publishing to PyPI (maintainers)" in `python/leeway-guard/README.md`: build (`python -m build`), `python -m twine check dist/*`, optionally TestPyPI first, then upload with an API token or trusted publishing. Version 0.1.0 is already set in `pyproject.toml` and `__init__.py`.
-- [ ] Check from a fresh virtual environment: `pip install leeway-guard==0.1.0` and `python -c "import leeway_guard; print(leeway_guard.__version__)"` prints `0.1.0`.
-- [ ] Then, in a follow-up commit: the examples' `requirements.txt` from the local path to `leeway-guard==0.1.0`, "install from source" in the package README to `pip install leeway-guard`, and the roadmap row "PyPI publish pending" to the published state. The package stays a preview.
+The first PyPI release of the Python package is **0.2.0**, from `feat/py-adapters2` (Pydantic AI and CrewAI added to 0.1.0). 0.1.0 is not uploaded by hand: `.github/workflows/pypi.yml` publishes with Trusted Publishing, behind the GitHub environment `pypi`. Full steps: docs/PYPI.md.
+
+- [ ] One-time setup (docs/PYPI.md): the pending publisher on PyPI (project `leeway-guard`, repository `Leeway-mcp/Leeway-mcp`, workflow `pypi.yml`, environment `pypi`), the same on TestPyPI with environment `testpypi`, and the GitHub environments `pypi` (required reviewer: you; tag rule `leeway-guard-v*`) and `testpypi`. No token is created anywhere.
+- [ ] Preconditions: leeway-mcp 1.1.0 is on npm (step 1; the package's pin), and `feat/py-adapters2` is merged into `main` with CI green.
+- [ ] Optional dry run: Actions → "Publish leeway-guard to PyPI" → Run workflow on `main` with `dev` = `1`, then `pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ "leeway-guard==0.2.0.dev1"` in a fresh venv.
+- [ ] `git tag -a leeway-guard-v0.2.0 -m "leeway-guard 0.2.0" origin/main` and `git push origin leeway-guard-v0.2.0`. The run tests, builds and waits: Review deployments → `pypi` → Approve and deploy.
+- [ ] Check from a fresh virtual environment: `pip install leeway-guard==0.2.0` and `python -c "import leeway_guard as g; print(g.__version__, g.LEEWAY_MCP_VERSION)"` prints `0.2.0 1.1.0`.
+- [ ] Then, in a follow-up commit: the examples' `requirements.txt` from the local path to `leeway-guard==0.2.0`, the "Until it is there" sentence in the package README, "not on PyPI yet" in docs/ADAPTERS.md, the tutorials and the CHANGELOG, and the roadmap row "PyPI publish pending" to the published state. The package stays a preview.
 
 ## 8. Announce
 
