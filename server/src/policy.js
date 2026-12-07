@@ -991,10 +991,33 @@ function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = fal
   return { ...rest, decision, reasons: [...kept, ...res.reasons], policy_file: info };
 }
 
+// Red team AB-2: a ledger that fails verification or went backwards is no basis for budgets (totals rebuilt from it can
+// be lower than what was really spent): every spend that moves value needs a human while it holds. Why the ledger
+// cannot be trusted now, or null.
+function ledgerDistrust(c) {
+  if (!c.chainOk) return 'the spend ledger fails verification (an entry was edited, removed, reordered or inserted)';
+  if (rewoundHere) return 'the spend ledger went backwards while this server ran';
+  const m = readMark();
+  if (m ? m.seq === 0 : !c.lines) return null; // nothing to compare with yet (first start on an empty ledger)
+  const rw = ledgerRewind();
+  return rw.rewound ? `the spend ledger went backwards (${rw.detail})` : null;
+}
+// Red team AB-2: the highest ledger total this process has seen for each UTC day, overall and per agent. A re-read of a
+// ledger that lost or lowered entries never lowers a day's total below it (like endedSeen for sessions).
+const daySpentSeen = new Map();
+function stateSeen(c, now, claims = readClaims(), agent = undefined) {
+  const st = stateAt(c, now, claims, agent);
+  const ledgerOnly = claims.length ? stateAt(c, now, [], agent).spentUsd : st.spentUsd;
+  const k = `${st.day}|${agent === undefined ? '*' : agentOf({ agentId: agent === '' ? null : agent }) ?? '-'}`;
+  const seen = daySpentSeen.get(k) ?? 0;
+  if (ledgerOnly >= seen) { daySpentSeen.set(k, ledgerOnly); return st; }
+  return { ...st, spentUsd: round(st.spentUsd + (seen - ledgerOnly)) };
+}
+
 function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null }) {
   const c = readLog();
   const claims = readClaims();
-  const l = stateAt(c, now, claims);
+  const l = stateSeen(c, now, claims);
   const who = normCounterparty(merchant || recipient);
   const reasons = [];
   let decision = 'allow';
@@ -1010,7 +1033,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const agentId = agent == null || agent === '' ? null : String(agent);
   const ag = agentId ? resolveAgent(agentId) : null;
   const A = ag?.limits ?? null;
-  const la = A ? stateAt(c, now, claims, agentId) : null;
+  const la = A ? stateSeen(c, now, claims, agentId) : null;
   const agentRemaining = A ? Math.max(0, A.dailyLimitUsd - la.spentUsd) : Infinity;
   const remaining = Math.min(Math.max(0, policy.dailyLimitUsd - l.spentUsd), agentRemaining);
   if (agentId && !ag) deny(`agent ${agentId} is not an active registered agent (unknown, disabled or its token was revoked)`);
@@ -1063,6 +1086,13 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   }
   // reputation that could not be read is unknown, not clean: a human decides, and no grant waives it
   if (reputationUnavailable) ask('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute', 'reputation');
+  // red team AB-2: fail closed on a ledger that cannot be trusted for budgets (see ledgerDistrust): no allowance, grant,
+  // session or mandate covers a spend while it holds
+  const distrust = valueUsd > 0 && decision !== 'deny' ? ledgerDistrust(c) : null;
+  if (distrust) {
+    if (decision === 'allow') reasons.length = 0; // the allowance reasons no longer hold
+    ask(`${distrust}: spending limits cannot be checked against it, so a human decides every spend. Restore the ledger from a backup, or accept it as it is with \`leeway-mcp ledger acknowledge-rewind\` in a terminal`, 'ledger');
+  }
   if (decision === 'allow' && !reasons.length) reasons.push('within all limits');
   const scope = String(grantScope || '').toLowerCase();
   // Budget sessions cover x402 payments only: the executor passes x402Host (sessionHostOf the paid URL) from
@@ -1074,7 +1104,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
   // to a session. A ledger that fails its chain or went backwards stops every session. A session covers only the
   // agent it was started for (agentId), never another one.
-  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && valueUsd > 0 && sessionLedgerOk(c)) {
+  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !distrust && valueUsd > 0 && sessionLedgerOk(c)) {
     const s = matchSession(c, host, valueUsd, now, agentId);
     if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} ($${s.remainingUsd.toFixed(2)} of $${s.maxUsdTotal} left, max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, ...base };
   }
@@ -1084,7 +1114,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // trailing dot, default port) IS the grant's host: http, another port or userinfo never borrow a host's grant.
   const x402Ok = !isX402 || (host !== '' && host === who);
   // a grant covers only the agent it was made for (agentId), never another one
-  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
+  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && !distrust && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
   // a session or grant names this merchant but does not cover the payment: say why, so the agent does not just retry
   if (decision === 'needs_approval' && who && valueUsd > 0) {
@@ -1244,11 +1274,11 @@ export function report({ days = 1, now = Date.now(), agent } = {}) {
  */
 export function agentBudget(agent = null, now = Date.now()) {
   const c = readLog(), claims = readClaims();
-  const g = stateAt(c, now, claims);
+  const g = stateSeen(c, now, claims);
   const ag = agent == null ? null : resolveAgent(agent);
   if (agent != null && !ag) throw new Error(`agent ${agent} is not an active registered agent`);
   const A = ag?.limits ?? null;
-  const a = A ? stateAt(c, now, claims, agent) : g;
+  const a = A ? stateSeen(c, now, claims, agent) : g;
   const lim = A ?? policy;
   const treasuryLeft = round(Math.max(0, policy.dailyLimitUsd - g.spentUsd));
   const ownLeft = round(Math.max(0, lim.dailyLimitUsd - a.spentUsd));
