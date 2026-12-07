@@ -1,0 +1,74 @@
+name: Leeway Week digest
+# Builds the weekly digest (community/digest/digest.mjs, docs/twitter/STRATEGY.md "Leeway Week") from main and uploads
+# it as an artifact: digest.json, x-thread.txt, telegram.html and claims.md. It posts nothing anywhere; a person reads
+# the claims table and posts by hand.
+#
+# Manual only for now (Actions > Leeway Week digest > Run workflow); no schedule yet.
+# Every action is pinned by full commit SHA. Read-only: the job cannot write to the repository.
+on:
+  workflow_dispatch:
+    inputs:
+      week:
+        description: "ISO week, e.g. 2026-W50 (empty: the current week, UTC)"
+        required: false
+        default: ""
+      offline:
+        description: "Do not read the npm registry (leaves every \"on npm\" claim out)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: leeway-week
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    name: Build the digest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main with history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0 # the digest reads git log and files at the week's revisions
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: community/package-lock.json
+
+      - name: Install community tools
+        working-directory: community
+        run: npm ci --no-audit --no-fund
+
+      - name: "Digest tests (offline: fixture repos, fake npm registry)"
+        working-directory: community
+        run: npm run test:digest
+
+      - name: Build the digest
+        env:
+          WEEK: ${{ inputs.week }}
+          OFFLINE: ${{ inputs.offline }}
+        run: |
+          mkdir -p digest-out
+          args=(--ref main --out digest-out)
+          if [ -n "$WEEK" ]; then
+            if ! printf '%s' "$WEEK" | grep -Eq '^[0-9]{4}-W[0-9]{2}$'; then echo "week must look like 2026-W50"; exit 1; fi
+            args+=(--week "$WEEK")
+          fi
+          if [ "$OFFLINE" = "true" ]; then args+=(--offline); fi
+          node community/digest/digest.mjs "${args[@]}" | tee digest-out/digest.txt
+
+      - name: Upload the digest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: leeway-week-digest
+          path: digest-out/
+          retention-days: 30

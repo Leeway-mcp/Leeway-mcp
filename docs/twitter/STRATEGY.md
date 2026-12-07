@@ -41,6 +41,8 @@ Every Sunday, one post (X thread + Telegram) that sums up the week:
 
 One recurring creative template, so the series is recognisable.
 
+Tool: `node community/digest/digest.mjs --week <ISO week> --ref main` builds the thread, the Telegram post and the claims table (README: community/digest/README.md); the creative is `creatives/leeway-week/` (render.mjs). Manual workflow: `.github/workflows/leeway-week.yml` (artifact only, posts nothing).
+
 ## Other channels
 
 - **GitHub:** the README, release notes and stars are the developer's first stop.
