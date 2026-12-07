@@ -29,7 +29,8 @@ check('every key fits Leeway\'s key rule (1-128 of letters, digits, _ . : -)', f
 /* ---------------- package layout and pins ---------------- */
 const pyproject = fs.readFileSync(path.join(PKG, 'pyproject.toml'), 'utf8');
 check('pyproject: name leeway-guard, Python >=3.10, MIT, mcp the only runtime dependency', /^name = "leeway-guard"$/m.test(pyproject) && /^requires-python = ">=3\.10"$/m.test(pyproject) && /^license = "MIT"$/m.test(pyproject) && /^dependencies = \["mcp>=1\.30,<3"\]$/m.test(pyproject));
-check('pyproject: the framework integrations are optional extras', /^openai-agents = \[/m.test(pyproject) && /^langchain = \[/m.test(pyproject));
+check('pyproject: the framework integrations are optional extras', /^openai-agents = \[/m.test(pyproject) && /^langchain = \[/m.test(pyproject) && /^pydantic-ai = \[/m.test(pyproject) && /^crewai = \[/m.test(pyproject));
+check('pyproject: the test extras pin the framework versions the binding tests ran with', /^test-pydantic-ai = \[.*"pydantic-ai-slim==\d+\.\d+\.\d+/m.test(pyproject) && /^test-crewai = \[.*"crewai==\d+\.\d+\.\d+"/m.test(pyproject));
 const client = fs.readFileSync(path.join(PKG, 'src', 'leeway_guard', 'client.py'), 'utf8');
 const serverVersion = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'package.json'), 'utf8')).version;
 const pinned = /^LEEWAY_MCP_VERSION = "([^"]+)"$/m.exec(client)?.[1];

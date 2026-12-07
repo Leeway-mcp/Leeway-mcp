@@ -1,8 +1,10 @@
 // The Python adapter examples (examples/adapters/python/*): offline, they must reference only tool names and parameters
-// this server has (read from the server's own tool list), the two copies of leeway_mcp.py must be identical, the
+// this server has (read from the server's own tool list), the copies of leeway_mcp.py must be identical, the
 // requirements pinned, and the guard must be the leeway-guard package (python/leeway-guard). With
 // LEEWAY_PYTHON_EXAMPLES=<python executable of a venv holding each folder's requirements> the examples also run against
-// this repository's server: read-only (offline) and --spend (Base Sepolia reads: network).
+// this repository's server: read-only (offline) and --spend (Base Sepolia reads: network). A folder whose framework
+// cannot share that venv (crewai needs openai<3, the Agents SDK openai>=3) takes its own python from
+// LEEWAY_PYTHON_EXAMPLES_<FOLDER> (LEEWAY_PYTHON_EXAMPLES_CREWAI, LEEWAY_PYTHON_EXAMPLES_PYDANTIC_AI, ...).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +16,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, '..', 'src', 'index.js');
 const PY_DIR = path.join(HERE, '..', '..', 'examples', 'adapters', 'python');
-const FOLDERS = ['openai-agents', 'langchain'];
+const FOLDERS = ['openai-agents', 'langchain', 'pydantic-ai', 'crewai'];
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-pyex-'));
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -29,15 +31,15 @@ check('the server lists its tools', tools.size >= 30);
 
 const read = (f) => fs.readFileSync(f, 'utf8');
 const files = FOLDERS.flatMap((d) => fs.readdirSync(path.join(PY_DIR, d)).filter((f) => f.endsWith('.py')).map((f) => path.join(PY_DIR, d, f)));
-check('both example folders have agent.py, leeway_mcp.py and requirements.txt', FOLDERS.every((d) => ['agent.py', 'leeway_mcp.py', 'requirements.txt', 'README.md'].every((f) => fs.existsSync(path.join(PY_DIR, d, f)))));
-check('the shared helper is the same file in both folders', read(path.join(PY_DIR, 'openai-agents', 'leeway_mcp.py')) === read(path.join(PY_DIR, 'langchain', 'leeway_mcp.py')));
+check('every example folder has agent.py, leeway_mcp.py, requirements.txt and README.md', FOLDERS.every((d) => ['agent.py', 'leeway_mcp.py', 'requirements.txt', 'README.md'].every((f) => fs.existsSync(path.join(PY_DIR, d, f)))));
+check('the shared helper is the same file in every folder', FOLDERS.every((d) => read(path.join(PY_DIR, d, 'leeway_mcp.py')) === read(path.join(PY_DIR, 'openai-agents', 'leeway_mcp.py'))));
 // pinned frameworks, plus the leeway-guard package from this repository (until it is on PyPI: then leeway-guard==<v>)
 const LOCAL_GUARD = '../../../../python/leeway-guard';
 check('requirements are pinned (==), and the guard is the leeway-guard package', FOLDERS.every((d) => {
   const lines = read(path.join(PY_DIR, d, 'requirements.txt')).trim().split(/\r?\n/);
   return lines.every((l) => /==\d/.test(l) || l === LOCAL_GUARD) && lines.some((l) => l === LOCAL_GUARD || /^leeway-guard==\d/.test(l));
 }) && fs.existsSync(path.join(PY_DIR, 'openai-agents', LOCAL_GUARD, 'pyproject.toml')));
-check('the examples use the package\'s bindings (no guard of their own)', /from leeway_guard\.openai_agents import leeway_function_tools, leeway_interruption/.test(read(path.join(PY_DIR, 'openai-agents', 'agent.py'))) && /from leeway_guard\.langchain import leeway_langchain_tools/.test(read(path.join(PY_DIR, 'langchain', 'agent.py'))) && !/class LeewayGuard|def derive_key/.test(read(path.join(PY_DIR, 'openai-agents', 'leeway_mcp.py'))));
+check('the examples use the package\'s bindings (no guard of their own)', /from leeway_guard\.openai_agents import leeway_function_tools, leeway_interruption/.test(read(path.join(PY_DIR, 'openai-agents', 'agent.py'))) && /from leeway_guard\.langchain import leeway_langchain_tools/.test(read(path.join(PY_DIR, 'langchain', 'agent.py'))) && /from leeway_guard\.pydantic_ai import leeway_approvals, leeway_pydantic_ai_tools/.test(read(path.join(PY_DIR, 'pydantic-ai', 'agent.py'))) && /from leeway_guard\.crewai import leeway_crewai_parked, leeway_crewai_tools/.test(read(path.join(PY_DIR, 'crewai', 'agent.py'))) && FOLDERS.every((d) => !/class LeewayGuard|def derive_key|idempotency_key_for/.test(read(path.join(PY_DIR, d, 'agent.py')))) && !/class LeewayGuard|def derive_key/.test(read(path.join(PY_DIR, 'openai-agents', 'leeway_mcp.py'))));
 
 // tool names the examples name: the READ_TOOLS / SIGNING_TOOLS tuples, scripted calls ("tool", {args}), direct calls
 const named = new Map(); // name -> [{ file, args: [keys] }]
@@ -109,19 +111,25 @@ asyncio.run(main())
 
 /* ---------------- run them (opt-in: a venv with each folder's requirements) ---------------- */
 const PY = process.env.LEEWAY_PYTHON_EXAMPLES;
-if (!PY) console.log('\n(set LEEWAY_PYTHON_EXAMPLES=<python executable> to run the examples; read-only is offline, --spend needs network)');
+const pyFor = (d) => process.env[`LEEWAY_PYTHON_EXAMPLES_${d.toUpperCase().replace(/-/g, '_')}`] || PY;
+// how each framework shows the parked call, and what it says after the app's approve (CrewAI has no approve step)
+const PARKED_SHOWN = { 'openai-agents': /Agents SDK interruption:/, langchain: /LangGraph interrupt:/, 'pydantic-ai': /Pydantic AI deferred tool call:/, crewai: /Still waiting for the owner after the run:/ };
+const STILL_PENDING = { 'openai-agents': /has not approved yet/, langchain: /has not approved yet/, 'pydantic-ai': /has not approved yet/, crewai: /"status": "pending_owner_approval"[\s\S]*CrewAI cannot pause for the owner here/ };
+if (!FOLDERS.some(pyFor)) console.log('\n(set LEEWAY_PYTHON_EXAMPLES=<python executable> to run the examples; read-only is offline, --spend needs network)');
 else {
   const runEnv = { ...process.env, LEEWAY_MCP_COMMAND: JSON.stringify([process.execPath, SERVER]), PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', LEEWAY_DEMO_STATE: '' };
   delete runEnv.OPENAI_API_KEY; // the scripted models, always
   delete runEnv.LEEWAY_DEMO_STATE;
   for (const d of FOLDERS) {
+    const py = pyFor(d);
+    if (!py) { console.log(`(${d}: no python for it, LEEWAY_PYTHON_EXAMPLES_${d.toUpperCase().replace(/-/g, '_')}: not run)`); continue; }
     const cwd = path.join(PY_DIR, d);
-    const ro = spawnSync(PY, ['agent.py'], { cwd, env: runEnv, encoding: 'utf8', timeout: 240_000 });
+    const ro = spawnSync(py, ['agent.py'], { cwd, env: runEnv, encoding: 'utf8', timeout: 240_000 });
     check(`${d}: read-only run exits 0 and shows deny and needs_approval from policy_check`, ro.status === 0 && /"decision": "deny"/.test(ro.stdout) && /"decision": "needs_approval"/.test(ro.stdout) && /read-only/.test(ro.stdout), (ro.stderr || ro.stdout).slice(-600));
-    const sp = spawnSync(PY, ['agent.py', '--spend'], { cwd, env: runEnv, encoding: 'utf8', timeout: 400_000 });
-    check(`${d}: --spend run exits 0, the $60 payment is refused and the $0.80 one parked in the framework's own flow`, sp.status === 0 && /refused_by_leeway/.test(sp.stdout) && /pending_owner_approval/.test(sp.stdout) && /(interruption|interrupt):/.test(sp.stdout) && /approval [0-9A-F]{16}|"approval_id": "[0-9A-F]{16}"/.test(sp.stdout), (sp.stderr || sp.stdout).slice(-800));
+    const sp = spawnSync(py, ['agent.py', '--spend'], { cwd, env: runEnv, encoding: 'utf8', timeout: 400_000 });
+    check(`${d}: --spend run exits 0, the $60 payment is refused and the $0.80 one parked in the framework's own flow`, sp.status === 0 && /refused_by_leeway/.test(sp.stdout) && /pending_owner_approval/.test(sp.stdout) && PARKED_SHOWN[d].test(sp.stdout) && /approval [0-9A-F]{16}|"approval_id": "[0-9A-F]{16}"/.test(sp.stdout), (sp.stderr || sp.stdout).slice(-800));
     // after the app's approve the tool looks again and Leeway's answer is "the owner has not approved yet", not a payment
-    check(`${d}: approving in the app does not approve the spend (still pending after the app's approve)`, /has not approved yet/.test(sp.stdout) && !/"status": "paid"/.test(sp.stdout), sp.stdout.slice(-400));
+    check(`${d}: approving in the app does not approve the spend (still pending after the app's approve)`, STILL_PENDING[d].test(sp.stdout) && !/"status": "paid"/.test(sp.stdout), sp.stdout.slice(-400));
   }
 }
 

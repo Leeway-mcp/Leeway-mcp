@@ -33,7 +33,7 @@ python agent.py
 
 ```text tutorial-expect id=python-openai-agents
 36 Leeway tools; the agent gets 6: check_address, policy_check, x402_quote, my_budget, approval_status, list_approvals
-(read-only: the signing tools send_transaction, execute_swap, x402_pay, revoke_allowance are not offered; --spend offers them)
+(read-only: the signing tools send_transaction, execute_swap, x402_pay, revoke_allowance, revoke_onchain_permission are not offered; --spend offers them)
 -> policy_check {"value_usd": 60, "merchant": "data.example"}
 <- Leeway
 {
@@ -67,15 +67,16 @@ OpenAI Agents SDK:
   "reason": "policy denied: exceeds hard cap of $50",
 -> x402_pay {"url": "http://127.0.0.1:…/report"}
 Agents SDK interruption: x402_pay {"url": "http://127.0.0.1:…/report"}
-  Leeway parked it: approval 5C3E5A8275F0E28A. Approving here only lets the agent look again; the owner approves in Leeway:
+  Leeway parked x402_pay for the owner's approval (approval 5C3E5A8275F0E28A): above per-transaction limit of $0.5. …
   … agent.py approve "…" 5C3E5A8275F0E28A
 <- Leeway
 {
   "status": "pending_owner_approval",
   "tool": "x402_pay",
   "approval_id": "5C3E5A8275F0E28A",
-  "reason": "the owner has not approved yet",
-  "note": "Still waiting for the wallet owner. Nothing was signed or sent. You cannot approve it."
+  "reason": "above per-transaction limit of $0.5",
+  "owner_decision": "the owner has not approved yet",
+  "note": "Still waiting for the wallet owner. Nothing was signed or sent. Only the owner can approve it (Telegram, a decision link, or the Leeway CLI); you cannot. Do not retry it with other parameters to get around the limit."
 }
 ```
 
@@ -90,7 +91,8 @@ LangGraph interrupt: x402_pay {"url": "http://127.0.0.1:…/report"}
   "status": "pending_owner_approval",
   "tool": "x402_pay",
   "approval_id": "B22A638339278806",
-  "reason": "the owner has not approved yet",
+  "reason": "above per-transaction limit of $0.5",
+  "owner_decision": "the owner has not approved yet",
 ```
 
 The $60 payment is refused (above the hard cap). The $0.80 one is parked, and the framework's approval flow shows it; the app approves, the tool looks again, and Leeway answers that the owner has not approved yet.

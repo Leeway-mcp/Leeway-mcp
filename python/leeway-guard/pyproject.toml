@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "leeway-guard"
-version = "0.1.0"
-description = "Leeway's framework guard for Python agents: route OpenAI Agents SDK and LangChain tool calls through a Leeway MCP server, with idempotency keys and the owner's approvals mapped to the framework's interrupts."
+version = "0.2.0"
+description = "Leeway's framework guard for Python agents: route OpenAI Agents SDK, LangChain, Pydantic AI and CrewAI tool calls through a Leeway MCP server, with idempotency keys and the owner's approvals mapped to the framework's own approval flow."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Leeway contributors" }]
-keywords = ["leeway", "mcp", "agents", "langchain", "openai-agents", "approvals", "idempotency"]
+keywords = ["leeway", "mcp", "agents", "langchain", "openai-agents", "pydantic-ai", "crewai", "approvals", "idempotency"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
@@ -28,7 +28,14 @@ dependencies = ["mcp>=1.30,<3"]
 [project.optional-dependencies]
 openai-agents = ["openai-agents>=0.26.2"]
 langchain = ["langchain>=1.5.2", "langgraph>=1.2.12"]
+# Pydantic AI needs Python 3.11+. CrewAI needs openai<3 and the OpenAI Agents SDK openai>=3: install the crewai extra in
+# its own environment, not together with openai-agents.
+pydantic-ai = ["pydantic-ai-slim>=2.79.0,<3; python_version >= '3.11'"]
+crewai = ["crewai>=1.15.50,<2"]
 test = ["pytest>=8"]
+# the exact framework versions the binding tests ran with (offline, scripted models)
+test-pydantic-ai = ["pytest>=8", "pydantic-ai-slim==2.79.0; python_version >= '3.11'"]
+test-crewai = ["pytest>=8", "crewai==1.15.50"]
 
 [project.urls]
 Homepage = "https://github.com/Leeway-mcp/Leeway-mcp"
