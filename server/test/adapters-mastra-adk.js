@@ -137,17 +137,48 @@ const keyOf = (callId, args) => idempotencyKeyFor('send_transaction', canonicalJ
   const W = fakeLeeway();
   const gw = createLeewayGuard({ client: W });
   const tw = (await leewayMastraTools(gw, { tools: mastra })).send_transaction;
-  const wcall = async (runId, resumeData) => {
+  // what Mastra's runToolEntry passes: runId, workflowId, suspend, resumeData and (on resume) the suspend payload
+  const wcall = async (runId, resumeData, suspendPayload, input = PARKED) => {
     let suspended = null;
-    const r = await tw.execute(PARKED, { requestContext: {}, workflow: { runId, workflowId: 'pay', state: {}, suspend: async (p) => { suspended = p; }, ...(resumeData !== undefined && { resumeData }) } });
+    const r = await tw.execute(input, { requestContext: {}, resumeData, suspendPayload, workflow: { runId, workflowId: 'pay', state: {}, suspend: async (p) => { suspended = p; }, ...(resumeData !== undefined && { resumeData }), ...(suspendPayload !== undefined && { suspendPayload }) } });
     return { suspended, result: typeof r === 'string' ? JSON.parse(r) : r };
   };
   const w1 = await wcall('run-1');
-  const w2 = await wcall('run-1', { approved: true });
+  const w2 = await wcall('run-1', { approved: true }, w1.suspended);
   W.approve(w1.suspended.approval_id);
-  const w3 = await wcall('run-1', { approved: true });
-  check('mastra: as a workflow step, a parked spend suspends the run; run.resume() looks again; sent once after the owner approved', w1.suspended?.approval_id && w2.suspended?.still_pending === true && w3.result.status === 'sent' && W.executed.length === 1 && W.approvals.size === 1);
-  check('mastra: in a workflow the key is the run id with the tool and its arguments (no newline: never an "outcome unknown" store key)', mastraCallKey('send_transaction', PARKED, { workflow: { runId: 'r', workflowId: 'w' } }) !== mastraCallKey('send_transaction', PARKED, { workflow: { runId: 'r2', workflowId: 'w' } }) && !/\n/.test(mastraCallKey('send_transaction', { ...PARKED, memo: 'a\nb' }, { workflow: { runId: 'r\n', workflowId: 'w' } })) &&mastraCallKey('x', {}, { agent: { toolCallId: 'c1' } }) === 'c1' && mastraCallKey('x', {}, {}) === null);
+  const w3 = await wcall('run-1', { approved: true }, w2.suspended);
+  check('mastra: as a workflow step, a parked spend suspends the run; run.resume() looks again; sent once after the owner approved', w1.suspended?.approval_id && w2.suspended?.still_pending === true && w2.suspended.call_key === w1.suspended.call_key && w3.result.status === 'sent' && W.executed.length === 1 && W.approvals.size === 1);
+  // Y-A1: two payment steps (or two foreach iterations) in one run with the same arguments are two calls
+  const W2 = fakeLeeway();
+  const tw2 = (await leewayMastraTools(createLeewayGuard({ client: W2 }), { tools: mastra })).send_transaction;
+  const step = async (runId) => JSON.parse(await tw2.execute(ALLOWED, { requestContext: {}, workflow: { runId, workflowId: 'buy', state: {}, suspend: async () => {} } }));
+  const s1 = await step('user-42');
+  const s2 = await step('user-42');
+  check('mastra: two workflow steps with the same arguments in one run are two calls, each with its own receipt (Y-A1)', s1.status === 'sent' && s2.status === 'sent' && s1.tx_hash !== s2.tx_hash && W2.executed.length === 2 && W2.requests[0].idempotency_key !== W2.requests[1].idempotency_key);
+  const k1 = mastraCallKey('send_transaction', PARKED, { workflow: { runId: 'r', workflowId: 'w' } });
+  const k2 = mastraCallKey('send_transaction', PARKED, { workflow: { runId: 'r', workflowId: 'w' } });
+  const resumed = mastraCallKey('send_transaction', PARKED, { workflow: { runId: 'r', workflowId: 'w', resumeData: { approved: true }, suspendPayload: { call_key: k1 } } });
+  const foreign = mastraCallKey('send_transaction', PARKED, { workflow: { runId: 'r2', workflowId: 'w', resumeData: { approved: true }, suspendPayload: { call_key: k1 } } });
+  const notResuming = mastraCallKey('send_transaction', PARKED, { workflow: { runId: 'r', workflowId: 'w', suspendPayload: { call_key: k1 } } });
+  check('mastra: a workflow execution gets a key of its own; a resume continues it from the suspend payload; another run\'s key is never taken', k1 !== k2 && resumed === k1 && foreign !== k1 && notResuming !== k1 && !/\n/.test(mastraCallKey('x', {}, { workflow: { runId: 'r\n', workflowId: 'w' } })));
+  check('mastra: an agent\'s key is the run id with the tool call id; the tool call id alone without a run id', mastraCallKey('x', {}, { runId: 'run-a', agent: { toolCallId: 'c1' } }) !== mastraCallKey('x', {}, { runId: 'run-b', agent: { toolCallId: 'c1' } }) && mastraCallKey('x', {}, { agent: { toolCallId: 'c1' } }) === 'c1' && mastraCallKey('x', {}, {}) === null);
+  // Y-A2: two agent runs whose provider numbers tool calls per response ("call_0") share one guard
+  const N = fakeLeeway();
+  const gn = createLeewayGuard({ client: N });
+  const tn = (await leewayMastraTools(gn, { tools: mastra })).send_transaction;
+  const run = async (runId, input, resumeData) => {
+    let suspended = null;
+    const r = await tn.execute(input, { requestContext: {}, runId, agent: { agentId: 'a', toolCallId: 'call_0', messages: [], suspend: async (p) => { suspended = p; }, ...(resumeData !== undefined && { resumeData }) } });
+    return { suspended, result: typeof r === 'string' ? JSON.parse(r) : r };
+  };
+  const na = await run('run-a', ALLOWED);
+  const nb = await run('run-b', { ...ALLOWED, to: '0x2222222222222222222222222222222222222222' });
+  check('mastra: the same tool call id in two runs is two calls: each gets its own decision and result (Y-A2)', na.result.status === 'sent' && nb.result.status === 'sent' && na.result.tx_hash !== nb.result.tx_hash && N.executed.length === 2 && N.executed[1].to === '0x2222222222222222222222222222222222222222');
+  const nc = await run('run-a', { ...ALLOWED, value: '0.002' });
+  check('mastra: the same run and tool call id with other arguments is refused, without the first call\'s result', nc.result.status === 'refused_by_leeway' && /reused with other arguments/.test(nc.result.reason) && !JSON.stringify(nc.result).includes(na.result.tx_hash) && N.executed.length === 2);
+  const np = await run('run-p', PARKED);
+  const nr = await run('run-p', PARKED, { approved: true });
+  check('mastra: a run\'s suspension resumes under the same run id; leewaySuspension() finds it from { runId, toolCallId }', np.suspended?.approval_id && nr.suspended?.approval_id === np.suspended.approval_id && nr.suspended.still_pending === true && leewaySuspension(gn, { runId: 'run-p', toolCallId: 'call_0' })?.approvalId === np.suspended.approval_id && leewaySuspension(gn, { finishReason: 'suspended', runId: 'run-p', suspendPayload: { toolCallId: 'call_0', suspendPayload: nr.suspended } })?.approvalId === np.suspended.approval_id && leewaySuspension(gn, { runId: 'run-x', toolCallId: 'call_0' }) === null && N.approvals.size === 1);
   const rd = JSON.parse(await tools.policy_check.execute({ value_usd: 1 }, { agent: { toolCallId: 'm-read', suspend: async () => { throw new Error('a read never suspends'); } } }));
   check('mastra: a read-only tool returns Leeway\'s answer and never suspends', rd.decision === 'needs_approval');
 }
