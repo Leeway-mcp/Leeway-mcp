@@ -29,7 +29,8 @@
 // Unclear in the documentation read on 2026-12-06 (marked here, in SIGNERS.md and the design notes; the owner's live run
 // settles them):
 //   - the HTTP status of a policy rejection: `policy_violation` is in the ErrorType enum ("The rejected request is
-//     final") but no endpoint lists the status; Leeway treats errorType policy_violation as a refusal whatever the status
+//     final") but no endpoint lists the status; Leeway treats errorType policy_violation as a refusal
+//     whatever the status, except a 5xx on send/transaction, which stays an unknown outcome (red team AC-C2)
 //   - 429 is documented on the errors and rate-limits pages, not on the endpoints' own response lists
 //   - the bearer JWT claims: the manual samples on the authentication page use `uri` (a string) and `aud: ["cdp_service"]`,
 //     the SDK sends `uris` (an array) and no `aud`; Leeway follows the SDK, which the API serves today
@@ -43,7 +44,7 @@ import { getAddress, getTypesForEIP712Domain, serializeTransaction } from 'viem'
 import { CHAINS } from '../data.js';
 import { execution } from '../wallet.js';
 import { idempotencyContext } from '../idempotency-context.js';
-import { cdpApiKeyObject, cdpWalletKeyObject, CDP_NETWORKS } from './config.js';
+import { cdpApiKeyObject, cdpWalletKeyObject, cdpNetwork, CDP_NETWORKS } from './config.js';
 import { registerSecret, providerRequest, signerError, canonicalize, prepareTransaction, serializeUnsigned, verifySignedTransaction, verifyTypedSignature, broadcast, receiptOf, sendSequentially, typedDataJson } from './common.js';
 
 const b64url = (v) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
@@ -142,7 +143,7 @@ export function cdpSigner(cfg, d) {
 
   /** The CDP network of a Leeway chain, or a local refusal before any request (nothing signed, reservation released). */
   function networkOf(chain) {
-    const n = CDP_NETWORKS[chain];
+    const n = cdpNetwork(chain);
     if (!n) throw signerError(`the cdp signer does not sign on ${chain}: CDP's v2 EVM networks are ${Object.values(CDP_NETWORKS).join(', ')} (refused locally, nothing was sent to CDP)`, 'not_sent', { kind: 'unsupported_network' });
     return n;
   }
@@ -174,9 +175,9 @@ export function cdpSigner(cfg, d) {
       const out = [{ status: 'ok', text: `cdp: account ${a.name ? `${a.name} ` : ''}is ${a.address}, API key accepted, nothing signed` }];
       if (cfg.accountIsAddress) out.push({ status: 'ok', text: 'cdp: the address CDP returned matches LEEWAY_CDP_ACCOUNT' });
       const chains = [...new Set([...(execution.chains?.length ? execution.chains : []), ...(chain ? [chain] : [])])];
-      const off = chains.filter((c) => !CDP_NETWORKS[c]);
-      const on = chains.filter((c) => CDP_NETWORKS[c]);
-      if (on.length) out.push({ status: 'ok', text: `cdp: signs on ${on.map((c) => `${c} (CDP network ${CDP_NETWORKS[c]})`).join(', ')}` });
+      const off = chains.filter((c) => !cdpNetwork(c));
+      const on = chains.filter((c) => cdpNetwork(c));
+      if (on.length) out.push({ status: 'ok', text: `cdp: signs on ${on.map((c) => `${c} (CDP network ${cdpNetwork(c)})`).join(', ')}` });
       if (off.length) out.push({ status: on.length ? 'warn' : 'bad', text: `cdp: ${off.join(', ')} ${off.length === 1 ? 'is' : 'are'} not a CDP v2 EVM network: every request there is refused locally`, fix: `CDP networks Leeway maps: ${Object.keys(CDP_NETWORKS).join(', ')}` });
       const ids = Array.isArray(a.policies) ? a.policies.filter((p) => typeof p === 'string') : [];
       if (!ids.length) { out.push({ status: 'warn', text: 'cdp: no CDP policy applies to the account: CDP enforces nothing provider-side if the credentials leak', fix: 'create an account policy that mirrors the limits (network, recipients, value per transaction) and attach it: docs/SIGNERS.md' }); return out; }
@@ -217,9 +218,16 @@ export function cdpSigner(cfg, d) {
         const transaction = serializeTransaction({ type: 'eip1559', chainId: CHAINS[chain].id, to: getAddress(call.to), value: BigInt(call.valueWei ?? 0n), data: call.data || '0x' });
         let r;
         try { r = await post(`/v2/evm/accounts/${from}/send/transaction`, { network, transaction }); } catch (e) {
-          if (isPolicyViolation(e)) { e.broadcast = 'not_sent'; e.message = `${e.message} (a CDP policy refused it: nothing was signed or sent)`; }
-          // CDP may have sent it: no answer and 5xx (providerRequest), 408 timed_out, and an idempotency conflict (409:
-          // the same key is still processing; 422: the key was used for another body) are unknown outcomes, counted
+          // CDP may have sent it: no answer and any 5xx are unknown outcomes whatever the errorType says (a 5xx body is
+          // not a reliable verdict; CDP's errors guide: "treat the operation's status as unknown"), counted
+          if (e.kind === 'no_answer' || e.status >= 500) { e.broadcast = 'maybe'; e.message = `${e.message} (outcome unknown: CDP may have sent it)`; }
+          else if (isPolicyViolation(e)) { e.broadcast = 'not_sent'; e.message = `${e.message} (a CDP policy refused it: nothing was signed or sent)`; }
+          // 422 transaction_simulation_failed: "the pre-broadcast simulation ... predicted a revert. No transaction was
+          // submitted and no gas was spent" (ErrorType in CDP's OpenAPI spec, github.com/coinbase/cdp-sdk openapi.yaml,
+          // and https://docs.cdp.coinbase.com/api-reference/v2/errors, read 2026-12-06): nothing sent
+          else if (e.status === 422 && e.providerCode === 'transaction_simulation_failed') { e.broadcast = 'not_sent'; e.message = `${e.message} (CDP's pre-broadcast simulation predicted a revert: nothing was submitted)`; }
+          // 408 timed_out and an idempotency conflict (409: the same key is still processing; 422 idempotency_error: the
+          // key was used for another body) may hide a transaction sent under this key: unknown outcomes, counted
           else if ([408, 409, 422].includes(e.status)) { e.broadcast = 'maybe'; e.message = `${e.message} (outcome unknown: CDP may have sent a transaction under this idempotency key)`; }
           throw e;
         }
