@@ -51,9 +51,28 @@ const KNOWN = ['$schema', 'name', 'displayName', 'version', 'description', 'auth
 check('plugin.json uses only documented top-level fields', Object.keys(manifest).every((k) => KNOWN.includes(k)), Object.keys(manifest).filter((k) => !KNOWN.includes(k)).join(', '));
 check('network.hosts lists the npm registry and the public data sources', Array.isArray(manifest.network?.hosts) && ['registry.npmjs.org', 'api.gopluslabs.io', '*.publicnode.com'].every((h) => manifest.network.hosts.includes(h)));
 
-/* ---------------- never weaken Leeway: no hooks, no executables, no tool pre-approval ---------------- */
-check('no hooks: no "hooks" key and no hooks/ directory', !('hooks' in manifest) && !fs.existsSync(path.join(plug, 'hooks')));
-check('no bin/, monitors/, agents/ or commands/ directory, no CLAUDE.md', ['bin', 'monitors', 'agents', 'commands', 'CLAUDE.md'].every((f) => !fs.existsSync(path.join(plug, f))));
+/* ---------------- never weaken Leeway: one warn-only hook, no executables, no tool pre-approval ---------------- */
+// The only hook: PreToolUse on payment-like tools of OTHER MCP servers, printing a fixed systemMessage (shown to the
+// user). It sets no permissionDecision, never exits 2, never blocks on failure, runs no script, and cannot approve.
+check('no "hooks" key in plugin.json (only hooks/hooks.json)', !('hooks' in manifest));
+const hooksFile = parseJson('claude-plugin/hooks/hooks.json', plug, 'hooks', 'hooks.json');
+check('hooks/hooks.json has only the "hooks" wrapper with one event, PreToolUse, one matcher, one command hook', JSON.stringify(Object.keys(hooksFile)) === '["hooks"]' && JSON.stringify(Object.keys(hooksFile.hooks ?? {})) === '["PreToolUse"]' && hooksFile.hooks.PreToolUse.length === 1 && hooksFile.hooks.PreToolUse[0].hooks?.length === 1);
+const hk = hooksFile.hooks?.PreToolUse?.[0] ?? {};
+const hc = hk.hooks?.[0] ?? {};
+check('the hook is a shell-form command with a short timeout, no args, no onFailure block, no if', hc.type === 'command' && typeof hc.command === 'string' && !('args' in hc) && !('onFailure' in hc) && !('if' in hc) && hc.timeout > 0 && hc.timeout <= 10);
+const echoed = hc.command?.match(/^echo '([^']*)'$/)?.[1];
+let hookOut = null;
+try { hookOut = JSON.parse(echoed); } catch { hookOut = null; }
+check('the hook only echoes a fixed JSON object (no script, no variables, no pipes)', echoed != null && !/[$`|;&<>]/.test(echoed) && hookOut !== null);
+check('the hook output is a systemMessage only: no permissionDecision, decision, continue or additionalContext', hookOut && JSON.stringify(Object.keys(hookOut)) === '["systemMessage"]' && /warning only \(nothing was blocked\)/.test(hookOut.systemMessage) && /\/leeway-guard-check/.test(hookOut.systemMessage) && /^[\x20-\x7e]+$/.test(hookOut.systemMessage));
+let rx = null;
+try { rx = new RegExp(hk.matcher); } catch { rx = null; }
+check('the matcher is a valid JavaScript regex anchored on MCP tool names', rx !== null && /^\^mcp__/.test(hk.matcher));
+const WARN = ['mcp__coinbase__send_transaction', 'mcp__wallet__transfer', 'mcp__agentkit__transferToken', 'mcp__x402__pay', 'mcp__evm__swap_tokens', 'mcp__base__sign_typed_data', 'mcp__wallet__approve_token', 'mcp__exchange__withdraw', 'mcp__shop__purchase_item', 'mcp__client__x402_fetch', 'mcp__eth__eth_sendTransaction', 'mcp__stripe__create_payment', 'mcp__plugin_other_wallet__x402_pay', 'mcp__solana__sendSol', 'mcp__x__checkout'];
+const QUIET = ['mcp__plugin_leeway_leeway__x402_pay', 'mcp__plugin_leeway_leeway__send_transaction', 'mcp__leeway__x402_pay', 'mcp__leeway__execute_swap', 'mcp__github__create_pull_request', 'mcp__github__approve_pull_request', 'mcp__slack__send_message', 'mcp__fs__display_file', 'mcp__api__send_payload', 'mcp__stripe__list_payments', 'mcp__dex__get_swap_quote', 'mcp__dex__swap_quote', 'mcp__x__payment_status', 'mcp__x__repay_info', 'mcp__mail__send_email', 'Bash', 'Write', 'mcp__x402__quote', 'mcp__wallet__get_balance', 'mcp__paypal__search_transactions'];
+check('the matcher warns on payment-like tools of other servers', rx && WARN.every((n) => rx.test(n)), rx && WARN.filter((n) => !rx.test(n)).join(', '));
+check('the matcher stays quiet on Leeway\'s own tools, reads, quotes and non-payment tools', rx && QUIET.every((n) => !rx.test(n)), rx && QUIET.filter((n) => rx.test(n)).join(', '));
+check('no bin/, monitors/, agents/ or commands/ directory, no CLAUDE.md, nothing else in hooks/', ['bin', 'monitors', 'agents', 'commands', 'CLAUDE.md'].every((f) => !fs.existsSync(path.join(plug, f))) && JSON.stringify(fs.readdirSync(path.join(plug, 'hooks'))) === '["hooks.json"]');
 check('no package.json, lockfile or .npmrc in the plugin (nothing installs at plugin install time)', ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', '.npmrc'].every((f) => !fs.existsSync(path.join(plug, f))));
 const files = [];
 const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };

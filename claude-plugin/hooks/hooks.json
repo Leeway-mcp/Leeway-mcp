@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^mcp__(?!plugin_leeway_leeway__|leeway__)(?:(?!__).)+__(?!(?:list|get|read|search|fetch|query|describe|retrieve|show|find|view|check|quote|estimate|simulate|preview)(?:[_-]|[A-Z]|$))(?!.*(?:[Qq]uote|[Ss]tatus|[Hh]istory|[Ee]stimate|[Ss]imulat|[Pp]review))(?:.*[_-]|.*[a-z0-9](?=[A-Z]))?(?:[Pp]ay(?:ment)?|[Tt]ransfer|[Ss]wap|[Ww]ithdraw|[Pp]urchase|[Bb]uy|[Cc]heckout|x402|[Ss]end[_-]?(?:[Tt]ransaction|[Tt]x|[Ee]th|ETH|[Tt]oken|[Cc]rypto|[Uu]sdc|USDC|[Ff]unds|[Mm]oney|[Pp]ayment|[Nn]ative|[Ss]ol|SOL)|[Ss]ign[_-]?(?:[Tt]ransaction|[Tt]x|[Tt]yped[_-]?[Dd]ata|[Pp]ermit)|[Aa]pprove[_-]?(?:[Tt]oken|[Ss]pender|[Aa]llowance))(?:e?s)?(?=$|[_-]|[A-Z0-9])",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '{\"systemMessage\":\"Leeway plugin, warning only (nothing was blocked): a payment-like tool from another MCP server is about to run. The limits, simulation and owner approvals of Leeway cover only its own tools, not this one. For a transaction or signature, /leeway-guard-check can check it first.\"}'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
