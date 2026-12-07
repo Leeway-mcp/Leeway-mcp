@@ -249,6 +249,8 @@ function alert(rule, key, detail, evidence, extra = {}) {
 
 /** The alert for a ledger that fails verification (no other rule runs on it). */
 export function ledgerAlert(snap) {
+  // the ledger could not be read in full (policy.js: a failed re-hash or verify read, red team AB-5)
+  if (snap.unreadable) return alert('ledger_unverified', 'ledger_unverified:unreadable', `${snap.error}. It cannot be re-verified until it can be read again: every spend needs your approval meanwhile.`, []);
   return alert('ledger_unverified', `ledger_unverified:${snap.firstBadSeq}`, `entry ${snap.firstBadSeq} of the ledger was edited, removed, reordered or inserted (${snap.error}). No analytics or rules run until it is restored from a backup; approvals are refused meanwhile.`, [snap.firstBadSeq]);
 }
 

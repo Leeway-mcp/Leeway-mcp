@@ -156,9 +156,25 @@ const lineProblem = (e, line, seq, prev) => (!e || typeof e !== 'object' ? 'line
   : !canonicalLine(e, line) ? 'line is not the canonical JSON of the entry (duplicate keys or reformatted)'
   : null);
 
+// The whole ledger, as lines. A missing file is an empty ledger; any other read error throws (red team AB-5: an unreadable
+// ledger is never reported as an empty one). The bytes the cache already ingested are checked against its running digest
+// on the way (red team AB-1): verify_ledger, the snapshot and the export never vouch for a file the cache has not seen,
+// and a mismatch makes the cache start over (chain and rewind checks) at once.
 function readLines() {
-  try { return fs.readFileSync(logFile, 'utf8').split('\n').filter((s) => s.trim()); } catch { return []; }
+  let buf;
+  try { buf = fs.readFileSync(logFile); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+  crossCheck(buf);
+  return buf.toString('utf8').split('\n').filter((s) => s.trim());
 }
+function crossCheck(buf) {
+  const c = cache;
+  if (!c || !c.size || c.invalid) return;
+  if (buf.length >= c.size && createHash('sha256').update(buf.subarray(0, c.size)).digest('hex') === c.digest.copy().digest('hex')) return;
+  c.invalid = true;
+  try { sync(); } catch { /* the next call re-reads */ }
+}
+// verify_ledger / the snapshot on a ledger that cannot be read: a failure, never an empty ledger
+const unreadable = (e) => ({ ok: false, entries: 0, firstBadSeq: 1, error: `the ledger cannot be read (${e.code ?? e.message})`, head: GENESIS, file: logFile });
 
 // Cross-process lock so two writers never chain onto the same head. A stale lock (crashed writer) expires.
 function withLock(fn, lock = logFile + '.lock') {
@@ -185,10 +201,10 @@ function withLock(fn, lock = logFile + '.lock') {
 // of everything ingested (async, off the request path) runs once the file settles, at most every REVERIFY_GAP_MS while
 // writes continue, and every REVERIFY_EVERY_MS. verifyLedger() always reads it all.
 const SETTLE_MS = 2000;
-const TAIL_BYTES = 64 * 1024;
-const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20;
+const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096, MAX_LINE = 1 << 20;
+const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -240,6 +256,7 @@ export function firstAbove(pmax, lo) {
 function ingest(c, line) {
   c.lines++; c.lastLine = line;
   let e = null;
+  if (line.length > MAX_LINE) { brokenAt(c, c.lines, `a line longer than ${MAX_LINE} bytes`); c.lastLine = ''; return; } // never parsed (red team AB-4)
   try { e = JSON.parse(line); } catch { if (c.chainOk) c.bad = { seq: c.lines, error: 'line is not valid JSON' }; c.chainOk = false; return; }
   if (c.chainOk) {
     if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e) || !canonicalLine(e, line)) { c.chainOk = false; c.bad = { seq: c.lines, error: lineProblem(e, line, c.lines, c.prevHash) }; }
@@ -314,18 +331,19 @@ function readAt(fd, pos, len) { const b = Buffer.alloc(len); return b.subarray(0
 // counts where the OS reports a real one (Windows, macOS); elsewhere libuv may report ctime in its place.
 const REAL_BIRTHTIME = process.platform === 'win32' || process.platform === 'darwin';
 const identityOf = (st) => ({ size: st.size, mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs, birthNs: REAL_BIRTHTIME ? st.birthtimeNs : 0n, ino: st.ino, dev: st.dev });
-// Why the bytes already ingested may no longer be the bytes on disk, or null. Reads at most the last TAIL_BYTES.
+// Why the bytes already ingested may no longer be the bytes on disk, or null. Every call compares the last bytes ingested
+// (the head record): TAIL_SETTLED of them when nothing changed, TAIL_BYTES after a change or within SETTLE_MS of one. On
+// Windows the file's owner can set every NTFS time back, ChangeTime included (red team AB-1), so file times alone never
+// vouch for the bytes.
 function rewriteReason(c, st, open) {
   const s = c.seen;
   if (!s) return 'unknown';
   if (st.ino !== s.ino || st.dev !== s.dev || (REAL_BIRTHTIME && st.birthtimeNs !== s.birthNs)) return 'replaced';
-  if (st.size < BigInt(c.size)) return 'truncated';
+  if (st.size < BigInt(c.size + c.pend)) return 'truncated';
   const timesChanged = st.mtimeNs !== s.mtimeNs || st.ctimeNs !== s.ctimeNs;
   if (st.size === s.size && timesChanged) return 'rewritten in place';
-  if (st.size !== s.size || timesChanged || c.unsettled) {
-    const n = c.tail.length;
-    if (!readAt(open(), c.size - n, n).equals(c.tail)) return 'earlier bytes rewritten';
-  }
+  const n = st.size !== s.size || timesChanged || c.unsettled ? c.tail.length : Math.min(c.tail.length, TAIL_SETTLED);
+  if (!readAt(open(), c.size - n, n).equals(c.tail.subarray(c.tail.length - n))) return 'earlier bytes rewritten';
   return null;
 }
 function sync() {
@@ -333,26 +351,37 @@ function sync() {
   try { st = fs.statSync(logFile, { bigint: true }); } catch { return (cache = emptyCache()); }
   const open = () => (fd ??= fs.openSync(logFile, 'r'));
   try {
-    if (cache && (cache.invalid || (cache.size && rewriteReason(cache, st, open)))) cache = null;
+    if (cache && (cache.invalid || (cache.size + cache.pend && rewriteReason(cache, st, open)))) cache = null;
     const fresh = !cache;
     cache ??= emptyCache();
-    const size = Number(st.size);
-    if (size > cache.size) {
-      const buf = readAt(open(), cache.size, size - cache.size);
-      const end = buf.lastIndexOf(0x0a) + 1; // complete lines only; a half-written line waits
-      if (end) {
+    const size = Number(st.size), scanned = cache.size + cache.pend;
+    if (size > scanned) {
+      // only the bytes not scanned yet (red team AB-4): an unterminated tail is never re-read whole on every call
+      const more = readAt(open(), scanned, size - scanned);
+      if (more.indexOf(0x0a) < 0) {
+        cache.pend += more.length; // a half-written line waits
+        if (cache.pend > MAX_LINE && !cache.overlong) { cache.overlong = true; brokenAt(cache, cache.lines + 1, `a line longer than ${MAX_LINE} bytes (or one that never ends)`); }
+      } else if (cache.overlong) {
+        cache.invalid = true; // the overlong line ended: start over (the full read marks it broken)
+        if (fd != null) { fs.closeSync(fd); fd = null; }
+        return sync();
+      } else {
+        const buf = cache.pend ? readAt(open(), cache.size, size - cache.size) : more;
+        const end = buf.lastIndexOf(0x0a) + 1; // complete lines only
         const chunk = buf.subarray(0, end);
         for (const s of chunk.toString('utf8').split('\n')) if (s.trim()) ingest(cache, s);
         cache.digest.update(chunk);
         cache.size += end;
+        cache.pend = buf.length - end;
         cache.tail = Buffer.from(chunk.length >= TAIL_BYTES ? chunk.subarray(chunk.length - TAIL_BYTES) : Buffer.concat([cache.tail, chunk]).subarray(-TAIL_BYTES));
+        if (cache.pend > MAX_LINE) { cache.overlong = true; brokenAt(cache, cache.lines + 1, `a line longer than ${MAX_LINE} bytes (or one that never ends)`); }
       }
     }
     cache.seen = identityOf(st);
     cache.mtimeMs = Number(st.mtimeMs);
     // the last change, by mtime or ctime: a clock behind the file's counts as recent
     const changed = Math.max(cache.mtimeMs, Number(st.ctimeMs));
-    cache.unsettled = !(Date.now() - changed >= SETTLE_MS);
+    cache.unsettled = !(Date.now() + settleSkew - changed >= SETTLE_MS);
     if (cache.size) armReverify(cache.unsettled ? Math.min(changed, Date.now()) + SETTLE_MS : 0);
 
     // a re-read (the file was rewritten) that lost the highest entry seen so far, or changed it: went backwards
@@ -363,13 +392,14 @@ function sync() {
     return cache;
   } finally { if (fd != null) fs.closeSync(fd); }
 }
+function brokenAt(c, seq, error) { if (c.chainOk) c.bad = { seq, error }; c.chainOk = false; }
 
 // Background re-hash of everything ingested (bytes [0, size)), compared with the running digest: async 1 MiB reads, so
 // the event loop runs between chunks. Due once the file has settled after a change seen within one clock tick (an
 // in-place edit then keeps every file time), at most every REVERIFY_GAP_MS while writes continue, and every
 // REVERIFY_EVERY_MS. A mismatch invalidates the cache: the next sync() re-reads and re-verifies the file and checks the
 // entry this process saw last (rewind), as for an edit seen on the request path. Timers are unref()ed.
-const rv = { timer: null, timerAt: 0, running: null, lastStart: -Infinity, due: 0, periodic: null, listeners: new Set() };
+const rv = { timer: null, timerAt: 0, running: null, lastStart: -Infinity, due: 0, periodic: null, listeners: new Set(), failed: null, retry: null };
 function armReverify(due) {
   if (!rv.periodic) { rv.periodic = setInterval(() => { reverifyLedger().catch(() => {}); }, REVERIFY_EVERY_MS); rv.periodic.unref?.(); }
   if (due > rv.due) rv.due = due;
@@ -390,6 +420,10 @@ export function _assumeSameTickForTest({ settled = true } = {}) {
   cache.seen = identityOf(fs.statSync(logFile, { bigint: true }));
   cache.unsettled = !settled;
 }
+// Tests only: file times read as this much older when deciding whether the last change has settled (a file whose times
+// were all put back, red team AB-1)
+let settleSkew = 0;
+export function _settleClockForTest(ms = 0) { settleSkew = ms; }
 /** Calls `fn()` when the background re-hash found ingested bytes changed (radar.js: alert without waiting a minute). */
 export function onLedgerReverifyFailed(fn) { rv.listeners.add(fn); return () => rv.listeners.delete(fn); }
 /**
@@ -406,7 +440,16 @@ export function reverifyLedger() {
     const len = c.size, want = c.digest.copy().digest('hex'), id = c.seen;
     const h = createHash('sha256');
     let pos = 0, fh;
-    try { fh = await fs.promises.open(logFile, 'r'); } catch { return { skipped: 'no ledger file' }; }
+    // a read that fails for any other reason than a missing or replaced file (a byte-range lock held by another process,
+    // an I/O error) is a failed check (red team AB-5): reported to the listeners (radar), counted against the ledger
+    // (ledgerDistrust, ledgerLive) and retried soon, until a re-hash completes
+    const failed = (e) => {
+      rv.failed = { at: new Date(started).toISOString(), error: String(e?.code ?? e?.message ?? e) };
+      for (const fn of rv.listeners) { try { fn(); } catch { /* never breaks the check */ } }
+      if (!rv.retry) { rv.retry = setTimeout(() => { rv.retry = null; reverifyLedger().catch(() => {}); }, REVERIFY_RETRY_MS); rv.retry.unref?.(); }
+      return { ok: false, unreadable: true, error: rv.failed.error };
+    };
+    try { fh = await fs.promises.open(logFile, 'r'); } catch (e) { return e?.code === 'ENOENT' ? { skipped: 'no ledger file' } : failed(e); }
     try {
       const st = await fh.stat({ bigint: true });
       if (!id || st.ino !== id.ino || st.dev !== id.dev) return { skipped: 'file replaced' }; // sync() sees that itself
@@ -417,7 +460,8 @@ export function reverifyLedger() {
         h.update(buf.subarray(0, bytesRead));
         pos += bytesRead;
       }
-    } finally { await fh.close().catch(() => {}); }
+    } catch (e) { return failed(e); } finally { await fh.close().catch(() => {}); }
+    rv.failed = null;
     const ok = pos === len && h.digest('hex') === want;
     if (!ok && cache === c) {
       c.invalid = true;
@@ -440,7 +484,9 @@ function appendEntry(body) {
   const last = c.lines ? JSON.parse(c.lastLine) : null;
   const entry = { seq: (last?.seq ?? 0) + 1, ...body, prev: last?.hash ?? GENESIS };
   entry.hash = hashOf(entry);
-  fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
+  // an unterminated line at the end (a crashed writer, or someone else): end it first, so it stays a line of its own and
+  // never swallows this entry (red team AB-4); the chain then fails at that line, and this spend still counts
+  fs.appendFileSync(logFile, (c.pend ? '\n' : '') + JSON.stringify(entry) + '\n');
   // head marker for other processes (doctor): only ever moves forward, so a later rebuild cannot hide
   let m = null;
   try { m = JSON.parse(fs.readFileSync(headFile, 'utf8')); } catch { /* none yet */ }
@@ -503,9 +549,9 @@ export const MARKER_ERA_KINDS = /^(rewind_acknowledged|verified_issued|mandate_[
  */
 export function ledgerRewind() { return rewindOf(readLog()); }
 // ledgerRewind() for a cache already synced by the caller (one sync() per call path)
-function rewindOf(c) {
+function rewindOf(c, m = readMark()) {
   if (rewoundHere) return rewound('process', rewoundHere);
-  const m = readMark();
+  // m: the head marker (read by the caller when it already has it)
   // the first start of 0.7.5 writes the marker (see initHeadMarker): seq 0 on an empty ledger, the head of an older
   // ledger otherwise. A ledger with entries and no marker was rebuilt, or the marker was removed.
   if (!m && c.lines) return rewound('no-marker', `the ledger has ${c.lines} entries but no head marker (ledger.head.json is missing)`);
@@ -787,7 +833,8 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
  * @returns {{ok: boolean, entries: object[], count: number, head: string, file: string, firstBadSeq?: number, error?: string, rewind: {rewound: boolean, detail?: string}}}
  */
 export function ledgerSnapshot() {
-  const lines = readLines();
+  let lines;
+  try { lines = readLines(); } catch (e) { return { ...unreadable(e), entries: [], count: 0, unreadable: true, rewind: { rewound: false } }; }
   const out = [];
   let prev = GENESIS;
   for (let i = 0; i < lines.length; i++) {
@@ -811,6 +858,7 @@ export function ledgerSnapshot() {
  */
 export function ledgerLive() {
   const c = readLog();
+  if (rv.failed) return { ok: false, unreadable: true, gen: c.gen, entries: [], count: c.lines, firstBadSeq: 0, error: `the ledger could not be read in full to re-verify it (${rv.failed.error} since ${rv.failed.at}); another process may hold a lock on it`, head: c.prevHash, file: logFile, rewind: { rewound: false } };
   if (!c.chainOk) return { ok: false, gen: c.gen, entries: [], count: c.lines, firstBadSeq: c.bad?.seq ?? c.lines, error: c.bad?.error ?? 'line is not valid JSON', head: c.prevHash, file: logFile, rewind: { rewound: false } };
   let rewind = { rewound: false };
   try { rewind = rewindOf(c); } catch { /* best effort */ }
@@ -1175,9 +1223,10 @@ function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = fal
 function ledgerDistrust(c) {
   if (!c.chainOk) return 'the spend ledger fails verification (an entry was edited, removed, reordered or inserted)';
   if (rewoundHere) return 'the spend ledger went backwards while this server ran';
+  if (rv.failed) return `the spend ledger could not be read in full to re-verify it (${rv.failed.error})`;
   const m = readMark();
   if (m ? m.seq === 0 : !c.lines) return null; // nothing to compare with yet (first start on an empty ledger)
-  const rw = ledgerRewind();
+  const rw = rewindOf(c, m); // the cache evaluate() just synced, and the marker read above
   return rw.rewound ? `the spend ledger went backwards (${rw.detail})` : null;
 }
 // Red team AB-2: the highest ledger total this process has seen for each UTC day, overall and per agent. A re-read of a
@@ -1373,7 +1422,8 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, mand
  * @returns {{ok: boolean, entries: number, firstBadSeq?: number, error?: string, head: string, file: string}} head = hash of the last valid entry
  */
 export function verifyLedger() {
-  const lines = readLines();
+  let lines;
+  try { lines = readLines(); } catch (e) { return unreadable(e); }
   let prev = GENESIS;
   for (let i = 0; i < lines.length; i++) {
     let e = null;
@@ -2030,7 +2080,9 @@ export function ledgerEntries({ days = 2, now = Date.now() } = {}) {
  */
 export function readLedgerSpends() {
   const entries = [];
-  for (const l of readLines()) { try { const e = JSON.parse(l); if (e && typeof e.valueUsd === 'number' && (!e.kind || e.kind === 'mandate_used')) entries.push(e); } catch { /* verify reports it */ } }
+  let lines = [];
+  try { lines = readLines(); } catch { /* verify (below) reports it */ }
+  for (const l of lines) { try { const e = JSON.parse(l); if (e && typeof e.valueUsd === 'number' && (!e.kind || e.kind === 'mandate_used')) entries.push(e); } catch { /* verify reports it */ } }
   return { entries, verify: verifyLedger() };
 }
 

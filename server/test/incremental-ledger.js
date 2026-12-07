@@ -236,13 +236,91 @@ async function scenario(name) {
       check('the background re-hash scheduled after the burst found it without being called', !r.chainOk && r.live.firstBadSeq === 5, JSON.stringify({ chainOk: r.chainOk }));
       break;
     }
+    case 'times-restored-rechain': {
+      // red team AB-1: on Windows the owner can put every NTFS time back, ChangeTime included, after an in-place write.
+      // Simulated portably: the forged file's identity is taken as the one last seen, and as settled
+      const forged = edited(lines, 10, (e) => ({ ...e, memo: flipDigit(e.memo) }), true); // same length, chain recomputed
+      const m10 = JSON.parse(lines[9]);
+      fs.writeFileSync(log, text(forged));
+      fs.writeFileSync(head, JSON.stringify({ seq: 10, hash: m10.hash, at: m10.at })); // marker lowered: a fresh reader agrees
+      P._settleClockForTest(3_600_000); // its times read as an hour old: put back
+      P._assumeSameTickForTest({ settled: true });
+      const s = state();
+      check('a same-size rebuilt history with every file time put back is seen on the next call (the head record differs)', s.rw.rewound && s.rw.kind === 'process', JSON.stringify(s.rw));
+      check('verify_ledger fails on it', !P.verifyLedgerFull().ok);
+      check('and every spend that moves value needs a human', evalNow().decision === 'needs_approval');
+      break;
+    }
+    case 'times-restored-deep': {
+      fs.writeFileSync(log, text(edited(lines, 5, (e) => ({ ...e, memo: flipDigit(e.memo) })))); // chain broken at 6, tail kept
+      P._settleClockForTest(3_600_000);
+      P._assumeSameTickForTest({ settled: true });
+      check('control: the request path alone does not re-read the middle of the file', state().chainOk);
+      const v = P.verifyLedgerFull();
+      const s = state();
+      check('verify_ledger fails AND makes the cache start over (prefix digest), so decisions see it at once', !v.ok && !s.chainOk && s.live.firstBadSeq === 6 && evalNow().decision === 'needs_approval', JSON.stringify({ v: v.ok, chainOk: s.chainOk, bad: s.live.firstBadSeq }));
+      break;
+    }
+    case 'times-restored-snapshot': {
+      fs.writeFileSync(log, text(edited(lines, 5, (e) => ({ ...e, memo: flipDigit(e.memo) }))));
+      P._settleClockForTest(3_600_000);
+      P._assumeSameTickForTest({ settled: true });
+      const snap = P.ledgerSnapshot();
+      check('ledgerSnapshot (radar reports, export) fails and the cache starts over too', !snap.ok && snap.firstBadSeq === 6 && !state().chainOk, JSON.stringify({ ok: snap.ok, bad: snap.firstBadSeq }));
+      break;
+    }
+    case 'unterminated-tail': {
+      // red team AB-4: an unterminated tail is scanned once, never re-read on every call, and has a length cap
+      fs.appendFileSync(log, '{"seq":' + 'x'.repeat(2 * 1024 * 1024));
+      evalNow();
+      const orig = fs.readSync;
+      let bytes = 0;
+      fs.readSync = function (...a) { const n = orig.apply(this, a); bytes += n; return n; };
+      try { for (let i = 0; i < 5; i++) evalNow(); } finally { fs.readSync = orig; }
+      check('later decisions read no more of it (only the tail compare and the head marker)', bytes < 5 * (64 * 1024 + 4096), `${bytes} bytes for 5 decisions`);
+      const s = state();
+      check('a line past the 1 MiB cap breaks the chain (fail closed), the entries before it stay ingested', !s.chainOk && s.lines === N && /longer than/.test(s.live.error) && evalNow().decision === 'needs_approval', JSON.stringify({ chainOk: s.chainOk, lines: s.lines, err: s.live.error }));
+      break;
+    }
+    case 'torn-line-append': {
+      const before = P.agentBudget().spentTodayUsd;
+      fs.appendFileSync(log, '{');
+      evalNow();
+      P.record({ valueUsd: 0.9, counterparty: 'x.example', memo: 'real spend' });
+      const all = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+      check('a torn line never swallows the next real entry: it is ended first, the entry is a line of its own', all.at(-2) === '{' && JSON.parse(all.at(-1)).memo === 'real spend', JSON.stringify(all.slice(-2)).slice(0, 200));
+      const v = P.verifyLedgerFull();
+      check('the chain fails at the torn line, and the real spend still counts', !v.ok && v.firstBadSeq === N + 1 && Math.abs(P.agentBudget().spentTodayUsd - (before + 0.9)) < 1e-9, JSON.stringify({ v: v.firstBadSeq, spent: [before, P.agentBudget().spentTodayUsd] }));
+      break;
+    }
+    case 'unreadable': {
+      // red team AB-5: a ledger that cannot be read in full (another process's byte-range lock, an I/O error) is a failed
+      // check, never an empty ledger; simulated by failing the full reads, as a lock on byte 0 does
+      const busy = () => Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      const origRead = fs.readFileSync, origOpen = fs.promises.open;
+      let calls = 0;
+      const off = P.onLedgerReverifyFailed(() => { calls++; });
+      fs.readFileSync = function (f, ...a) { if (String(f) === log) throw busy(); return origRead.call(this, f, ...a); };
+      fs.promises.open = async function (f, ...a) { if (String(f) === log) throw busy(); return origOpen.call(this, f, ...a); };
+      try {
+        const v = P.verifyLedgerFull();
+        check('verify_ledger says the ledger cannot be read (not ok, not 0 entries of a valid ledger)', !v.ok && /cannot be read \(EBUSY\)/.test(v.error), JSON.stringify(v).slice(0, 200));
+        const r = await P.reverifyLedger();
+        check('the background re-hash reports a failure and tells the listeners (radar)', r.ok === false && r.unreadable && calls >= 1, JSON.stringify({ r, calls }));
+        check('the radar pass reports ledger_unverified (unreadable)', R.detectLive()[0]?.key === 'ledger_unverified:unreadable');
+        check('every spend that moves value needs a human meanwhile', evalNow().decision === 'needs_approval');
+      } finally { fs.readFileSync = origRead; fs.promises.open = origOpen; off(); }
+      const r2 = await P.reverifyLedger();
+      check('once readable again, a completed re-hash lifts it', r2.ok === true && evalNow().decision === 'allow' && R.detectLive().length === 0, JSON.stringify(r2));
+      break;
+    }
     default: check('known scenario', false, name);
   }
   process.stdout.write(`RESULT ${JSON.stringify(results)}\n`);
   process.exit(0);
 }
 
-const SCENARIOS = ['truncate', 'rewrite-same-length', 'same-tick-deep', 'same-tick-tail', 'rewrite-shorter', 'rewrite-longer', 'recompute-chain', 'swap-file', 'rewind-head', 'other-process', 'partial-line', 'mtime-tricks', 'old-edit-plus-append', 'background-after-burst'];
+const SCENARIOS = ['truncate', 'rewrite-same-length', 'same-tick-deep', 'same-tick-tail', 'rewrite-shorter', 'rewrite-longer', 'recompute-chain', 'swap-file', 'rewind-head', 'other-process', 'partial-line', 'mtime-tricks', 'old-edit-plus-append', 'background-after-burst', 'times-restored-rechain', 'times-restored-deep', 'times-restored-snapshot', 'unterminated-tail', 'torn-line-append', 'unreadable'];
 
 if (process.argv[2] === '--scenario') await scenario(process.argv[3]);
 
