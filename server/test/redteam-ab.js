@@ -2,6 +2,9 @@
 // The hash chain is unkeyed, so such a writer can append well-chained lines and rebuild history; these checks pin what
 // the policy engine does then. Each scenario runs in its own process with its own ledger. Offline.
 //   AB-3: a negative or non-finite amount in a well-chained line fails verification and is never counted.
+//   AB-2: a ledger that fails verification or went backwards stops every spend that moves value (a human decides; no
+//         allowance, grant or session covers it), and a re-read never lowers a day's total below what this process saw
+//         (decisions and my_budget; the report shows the file as it is).
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -92,13 +95,53 @@ async function scenario(name) {
       check('control: $0 spends and a denial that recorded a negative requested amount still verify', P.verifyLedgerFull().ok && P.report({}).spentUsd === 3, JSON.stringify(P.verifyLedgerFull()));
       break;
     }
+    case 'broken-fails-closed':
+    case 'rewound-fails-closed': {
+      const bodies = spends(10, 0.5);
+      bodies[2] = { ...bodies[2], valueUsd: 40, counterparty: 'big.example' }; // $44.50 of $50
+      const lines = chain(bodies);
+      write(lines);
+      const g = P.createGrant({ counterparty: 'shop.example', maxUsdTotal: 30, maxUsdPerTx: 20, hours: 1 });
+      const r0 = ask(9);
+      check('control: $9 is above the remaining $5.50, covered by the grant', r0.decision === 'allow' && r0.grant === g.id && r0.remainingTodayUsd === 5.5, JSON.stringify({ d: r0.decision, g: r0.grant, rem: r0.remainingTodayUsd }));
+      check('control: a $0.50 micro-payment is allowed', ask(0.5, 'tiny.example').decision === 'allow');
+      const now = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean); // with the grant_created entry
+      if (name === 'broken-fails-closed') fs.writeFileSync(log, text(now.map((l, i) => (i === 2 ? l.replace('"valueUsd":40,', '"valueUsd":10,') : l))));
+      else write(chain(bodies.map((b, i) => (i === 2 ? { ...b, valueUsd: 10 } : b)))); // chain recomputed, head marker moved
+      const v = P.verifyLedgerFull();
+      check('control: the tampering is detected', !v.ok, JSON.stringify(v).slice(0, 200));
+      const r = ask(9);
+      check('a $9 spend needs a human, the grant does not cover it, and the reason says why', r.decision === 'needs_approval' && !r.grant && r.reasons.some((x) => /spend ledger (fails verification|went backwards)/.test(x)), JSON.stringify({ d: r.decision, g: r.grant, reasons: r.reasons }));
+      check('the day total never drops below what this process saw ($5.50 left, not $35.50)', r.remainingTodayUsd === 5.5 && P.agentBudget().spentTodayUsd === 44.5, JSON.stringify({ rem: r.remainingTodayUsd, spent: P.agentBudget().spentTodayUsd }));
+      const m = ask(0.5, 'tiny.example');
+      check('even a micro-payment needs a human, with no allowance reason left', m.decision === 'needs_approval' && !m.reasons.some((x) => /^within /.test(x)), JSON.stringify(m.reasons));
+      check('a $0 action is unaffected', ask(0, 'tiny.example').decision === 'allow');
+      check('a deny stays a deny', ask(500).decision === 'deny');
+      if (name === 'broken-fails-closed') {
+        fs.writeFileSync(log, text(now));
+        const back = ask(0.5, 'tiny.example');
+        check('restored: spends are decided normally again', P.verifyLedgerFull().ok && back.decision === 'allow' && ask(9).grant === g.id, JSON.stringify(back));
+      }
+      break;
+    }
+    case 'high-water-agent': {
+      const bodies = spends(6, 5).map((b, i) => ({ ...b, ...(i % 2 ? { agentId: 'a1' } : {}) })); // $30: $15 by a1
+      write(chain(bodies));
+      check('control: a decision counts $30 (remaining $20)', P.report({}).spentUsd === 30 && ask(1).remainingTodayUsd === 20);
+      // the file loses its last two entries (one of a1's): a rewind, and the totals must not drop
+      const lines = chain(bodies);
+      fs.writeFileSync(log, text(lines.slice(0, 4)));
+      check('truncated: my_budget still says $30 spent today (the report shows the file: $20)', P.agentBudget().spentTodayUsd === 30 && P.report({}).spentUsd === 20, JSON.stringify([P.agentBudget().spentTodayUsd, P.report({}).spentUsd]));
+      check('truncated: the budget still counts $30 (remaining $20)', ask(1).remainingTodayUsd === 20, String(ask(1).remainingTodayUsd));
+      break;
+    }
     default: check('known scenario', false, name);
   }
   process.stdout.write(`RESULT ${JSON.stringify(results)}\n`);
   process.exit(0);
 }
 
-const SCENARIOS = ['negative-append', 'negative-after-break', 'non-finite', 'legit-zero'];
+const SCENARIOS = ['negative-append', 'negative-after-break', 'non-finite', 'legit-zero', 'broken-fails-closed', 'rewound-fails-closed', 'high-water-agent'];
 if (process.argv[2] === '--scenario') await scenario(process.argv[3]);
 
 let passed = 0, failed = 0;
