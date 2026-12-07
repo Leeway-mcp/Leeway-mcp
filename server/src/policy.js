@@ -202,7 +202,8 @@ const unreadable = (e) => ({ ok: false, entries: 0, firstBadSeq: 1, error: `the 
 // Cross-process lock so two writers never chain onto the same head (lockfile.js: owner pid and heartbeat; a lock whose
 // owner is alive with a fresh heartbeat is never broken; LockBusyError when it cannot be taken).
 function withLock(fn, lock = logFile + '.lock') {
-  return withFileLock(fn, lock);
+  // the ledger lock: journalled spends (record after a busy lock) reach the ledger first, before anything else is written
+  return withFileLock(lock === logFile + '.lock' ? () => { drainJournal(); return fn(); } : fn, lock);
 }
 
 // Ledger cache: every line is parsed and chain-checked once, when it is ingested. Later calls read only the bytes
@@ -219,7 +220,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Set(), known: knownIndex(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS } });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Set(), known: knownIndex(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -413,6 +414,7 @@ function ingest(c, line) {
   if (e?.kind === 'safe_proposed' && typeof e.safeTxHash === 'string') { c.safeProposed.set(e.safeTxHash, e); c.valid++; c.last = e; return; }
   if (e?.kind === 'safe_settled' && typeof e.safeTxHash === 'string') { c.safeSettled.add(e.safeTxHash); c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number' || badAmount(e)) return; // never counted, also after a break in the chain
+  if (typeof e.journaled === 'string') c.journaled.add(e.journaled); // a journalled spend (see journalSpend) is in the ledger now
   c.valid++; c.last = e;
   if (typeof e.safeTx?.hash === 'string') c.safeSettled.add(e.safeTx.hash);
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
@@ -829,8 +831,8 @@ const cpText = (v) => { const s = normCounterparty(v) || ''; return s.length > C
 const memoText = (m) => { const s = String(m ?? ''); return (s.length > MEMO_MAX * 2 ? s.slice(0, MEMO_MAX * 2) : s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, MEMO_MAX); };
 // `agentId` (multi-agent mode, or LEEWAY_AGENT_ID as a label) is part of the hashed entry: changing who spent breaks the
 // chain like any other edit. Every other entry kind carries it too when the agent is known (agentTag).
-function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, confirmed }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId) });
+function append({ at, valueUsd, counterparty, memo, grant, session, mandate, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, confirmed, journaled }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }) });
 }
 /**
  * SHA-256 (hex) of the limits that guard a spend of `agentId` now (the live policy; in multi-agent mode the agent's own
@@ -1637,18 +1639,101 @@ export function record({ valueUsd, counterparty = '', memo, grant, session, mand
   const at = new Date(now).toISOString();
   // a spend is charged to at most one owner permission: a grant, a session or an intent mandate, never two
   if ([grant, session, mandate].filter(Boolean).length > 1) throw new Error('a spend is charged to one grant, session or mandate, not several');
-  return withLock(() => {
-    if (!sync().lines) importLegacy();
-    // the agent that spent: given by the executor, or the one its reservation (claim) was made for
-    const agentId = agent ?? (claim ? readClaims().find((x) => x.id === claim)?.agent : null) ?? null;
-    const entry = append({ at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), confirmed });
-    if (claim) dropClaim((x) => x.id === claim);
-    else if (grant) dropClaim((x) => x.grant === grant && x.pid === process.pid);
-    else if (session) dropClaim((x) => x.session === session && x.pid === process.pid);
-    else if (mandate) dropClaim((x) => x.mandate === mandate && x.pid === process.pid);
-    return entry;
-  });
+  // the agent that spent: given by the executor, or the one its reservation (claim) was made for
+  const agentId = agent ?? (claim ? readClaims().find((x) => x.id === claim)?.agent : null) ?? null;
+  const spec = { at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), confirmed, claim: claim ?? null, pid: process.pid };
+  try {
+    return withLock(() => { if (!sync().lines) importLegacy(); return recordLocked(spec); });
+  } catch (e) {
+    if (e?.code !== 'ELOCKBUSY') throw e;
+    // record() runs after the money moved: a busy lock never loses it (red team AE). The spend goes to the journal
+    return journalSpend(spec);
+  }
 }
+// Appends a spend (record's fields, prepared) and drops its reservation. Callers hold the ledger lock.
+function recordLocked(spec, journaled = null) {
+  const { claim, pid, ...fields } = spec;
+  const entry = append({ ...fields, ...(journaled && { journaled }) });
+  if (claim) dropClaim((x) => x.id === claim);
+  else if (spec.grant) dropClaim((x) => x.grant === spec.grant && x.pid === pid);
+  else if (spec.session) dropClaim((x) => x.session === spec.session && x.pid === pid);
+  else if (spec.mandate) dropClaim((x) => x.mandate === spec.mandate && x.pid === pid);
+  return entry;
+}
+
+/*
+ * Pending-spend journal (red team AE). A spend whose ledger lock stays busy past LOCK.waitMs after the money moved is
+ * written to ledger.pending.jsonl (one JSON line, appended without the lock) instead of being lost. Until it reaches the
+ * ledger it counts like a reservation that never lapses (readClaims: day total, velocity, counterparty budgets, grant,
+ * session and mandate room), in place of the claim it was made under. The next process that takes the ledger lock (any
+ * write: a spend, a denial, a reservation) moves every journalled spend into the ledger first, in order, with its
+ * original time and `journaled: <id>`; an id already in the ledger is never appended twice. A timer retries every
+ * JOURNAL_RETRY_MS while the lock file exists no longer. Chosen over retrying under the lock: the lock is synchronous
+ * (a retry blocks the server for as long as the holder keeps it) and the reservation cannot be kept alive without it.
+ */
+const pendingFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.pending.jsonl');
+const drainingFile = `${pendingFile}.draining`;
+const JOURNAL_RETRY_MS = 5000;
+const JOURNAL_ID_RE = /^P[0-9a-f]{16}$/;
+const bigintSafe = (k, v) => (typeof v === 'bigint' ? v.toString() : v);
+let journalTimer = null, draining = false;
+function journalSpend(spec) {
+  const id = 'P' + randomBytes(8).toString('hex');
+  fs.mkdirSync(path.dirname(pendingFile), { recursive: true });
+  fs.appendFileSync(pendingFile, JSON.stringify({ id, spec }, bigintSafe) + '\n');
+  armJournalRetry();
+  return { journaled: id, pending: true, at: spec.at, valueUsd: spec.valueUsd, counterparty: cpText(spec.counterparty) };
+}
+function readJournal() {
+  const out = [];
+  for (const f of [drainingFile, pendingFile]) {
+    let text = '';
+    try { text = fs.readFileSync(f, 'utf8'); } catch { continue; }
+    for (const line of text.split('\n')) {
+      if (!line.trim() || line.length > MAX_LINE) continue;
+      try {
+        const p = JSON.parse(line);
+        if (JOURNAL_ID_RE.test(String(p?.id)) && p.spec && typeof p.spec === 'object' && Number.isFinite(p.spec.valueUsd) && p.spec.valueUsd >= 0 && Number.isFinite(Date.parse(p.spec.at)) && !out.some((x) => x.id === p.id)) out.push(p);
+      } catch { /* a torn line: skipped */ }
+    }
+  }
+  return out;
+}
+/** Journalled spends not in the ledger yet, as reservations that do not lapse (see readClaims). */
+function journalClaims() {
+  if (!fs.existsSync(pendingFile) && !fs.existsSync(drainingFile)) return [];
+  const done = cache?.journaled ?? new Set();
+  return readJournal().filter((p) => !done.has(p.id)).map(({ id, spec: s }) => ({ id, journal: true, covers: s.claim ?? null, ...(s.grant && { grant: String(s.grant) }), ...(s.session && { session: String(s.session) }), ...(s.mandate && { mandate: String(s.mandate) }), ...(s.agentId != null && { agent: String(s.agentId) }), usd: s.valueUsd, who: cpText(s.counterparty), ...(s.action && { action: s.action }), at: Date.parse(s.at), pid: s.pid, until: Number.MAX_SAFE_INTEGER }));
+}
+// Under the ledger lock: every journalled spend into the ledger (see above). Never throws.
+function drainJournal() {
+  if (draining || (!fs.existsSync(pendingFile) && !fs.existsSync(drainingFile))) return;
+  draining = true;
+  try {
+    if (!fs.existsSync(drainingFile)) { try { fs.renameSync(pendingFile, drainingFile); } catch { /* none, or another name taken */ } }
+    for (let pass = 0; pass < 3; pass++) {
+      const c = sync();
+      if (!c.lines) importLegacy();
+      const todo = readJournal().filter((p) => !sync().journaled.has(p.id));
+      if (!todo.length) break;
+      for (const p of todo) recordLocked(p.spec, p.id);
+    }
+    // what reached the ledger leaves the journal; a line appended to the pending file meanwhile stays for the next drain
+    const left = readJournal().filter((p) => !sync().journaled.has(p.id));
+    if (!left.length) fs.rmSync(drainingFile, { force: true });
+  } catch { /* the next lock holder tries again */ } finally { draining = false; }
+}
+function armJournalRetry() {
+  if (journalTimer) return;
+  journalTimer = setInterval(() => {
+    if (!fs.existsSync(pendingFile) && !fs.existsSync(drainingFile)) { clearInterval(journalTimer); journalTimer = null; return; }
+    if (fs.existsSync(logFile + '.lock')) return; // still held: the holder (or a later writer) drains it
+    try { withLock(() => {}); } catch { /* busy again: next tick */ }
+  }, JOURNAL_RETRY_MS);
+  journalTimer.unref?.();
+}
+/** Tests and doctor: the journalled spends not in the ledger yet. */
+export function pendingSpends() { return journalClaims().map(({ id, usd, who, at }) => ({ id, usd, counterparty: who, at: new Date(at).toISOString() })); }
 
 /**
  * Recompute the hash chain. Any edited, removed, reordered or inserted line breaks it.
@@ -1814,11 +1899,17 @@ function writeGrants(grants) {
 // of a grant's room. A claim never released lapses after 10 min.
 const claimsFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.claims.json');
 const CLAIM_MS = 10 * 60 * 1000;
+// Journalled spends (journalSpend) count here too, in place of the claim each was made under, until the ledger has them.
 function readClaims(live = Date.now()) {
-  try { const d = JSON.parse(fs.readFileSync(claimsFile, 'utf8')); return Array.isArray(d.claims) ? d.claims.filter((x) => x && x.until > live) : []; } catch { return []; }
+  let claims = [];
+  try { const d = JSON.parse(fs.readFileSync(claimsFile, 'utf8')); claims = Array.isArray(d.claims) ? d.claims.filter((x) => x && x.until > live) : []; } catch { /* none */ }
+  const j = journalClaims();
+  if (!j.length) return claims;
+  const covered = new Set(j.map((x) => x.covers).filter(Boolean));
+  return [...claims.filter((x) => !covered.has(x.id)), ...j];
 }
 // Callers hold the ledger lock. Expired claims are pruned on every write.
-function writeClaims(claims) { fs.writeFileSync(claimsFile, JSON.stringify({ claims })); }
+function writeClaims(claims) { fs.writeFileSync(claimsFile, JSON.stringify({ claims: claims.filter((x) => !x.journal) })); } // journalled spends live in their own file
 function dropClaim(pred) {
   const kept = readClaims();
   const i = kept.findIndex(pred);

@@ -185,13 +185,49 @@ async function scenario(name) {
       check('after a restart payments are decided normally', c2.d === 'allow' && c2.rw === false, JSON.stringify(c2));
       break;
     }
+    case 'record-lock-busy': {
+      // another live process holds the ledger lock (fresh heartbeat) longer than a waiter waits, right after a payment
+      const L = await import(srcUrl('lockfile.js'));
+      const P = await import(srcUrl('policy.js'));
+      L.LOCK.waitMs = 300;
+      const holder = (ms) => new Promise((ok) => {
+        const code = `const L = await import(${JSON.stringify(srcUrl('lockfile.js'))}); L.withFileLock(() => { process.stdout.write('held\\n'); const end = Date.now() + ${ms}; while (Date.now() < end) { L.lockHeartbeat(); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); } }, ${JSON.stringify(log + '.lock')});`;
+        const ch = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
+        ch.stdout.on('data', (d) => { if (String(d).includes('held')) ok(ch); });
+      });
+      const exited = (ch) => new Promise((ok) => (ch.exitCode != null ? ok() : ch.on('exit', ok)));
+      P.record({ valueUsd: 2, counterparty: 'api.example.com', memo: 'earlier' });
+      const r = P.reserveSpend({ decision: 'allow', counterparty: '0x' + '4b'.repeat(20) }, 0.9);
+      check('control: the payment is reserved', typeof r.claim === 'string', JSON.stringify(r).slice(0, 200));
+      let ch = await holder(1500);
+      let out = null, threw = null;
+      try { out = P.record({ valueUsd: 0.9, counterparty: '0x' + '4b'.repeat(20), memo: 'tx 0xcd on base-sepolia', claim: r.claim }); } catch (e) { threw = e; }
+      check('record() with the lock busy does not throw and journals the spend', !threw && out?.pending === true && P.pendingSpends().length === 1, String(threw ?? JSON.stringify(out)));
+      const mid = P.evaluate({ valueUsd: 0.1, merchant: 'shop.example' });
+      check('while journalled it counts once (in place of its reservation)', mid.remainingTodayUsd === 47.1, JSON.stringify(mid.remainingTodayUsd));
+      await exited(ch);
+      P.recordEvent('policy_denied', { tool: 'tx', usd: 1, counterparty: 'x.example', reasons: ['probe'] });
+      const spends = P.ledgerSnapshot().entries.filter((e) => typeof e.valueUsd === 'number');
+      const j = spends.find((e) => e.journaled);
+      check('the next ledger write moves it into the ledger, with its original time, before its own entry', j?.valueUsd === 0.9 && j.at === out.at && fileLines(log).findIndex((l) => l.includes('"journaled"')) < fileLines(log).findIndex((l) => l.includes('policy_denied')), JSON.stringify(spends).slice(0, 300));
+      const after = P.evaluate({ valueUsd: 0.1, merchant: 'shop.example' });
+      check('it is counted once afterwards, the journal and the reservation are gone, the chain verifies', after.remainingTodayUsd === 47.1 && P.pendingSpends().length === 0 && !fs.existsSync(path.join(dir, 'ledger.pending.jsonl')) && !JSON.parse(fs.readFileSync(path.join(dir, 'ledger.claims.json'), 'utf8')).claims.length && P.verifyLedger().ok, JSON.stringify({ r: after.remainingTodayUsd, p: P.pendingSpends() }));
+      // without any later write, the retry timer moves it once the lock is free
+      ch = await holder(800);
+      P.record({ valueUsd: 0.5, counterparty: 'api.example.com', memo: 'second' });
+      check('a second busy record is journalled', P.pendingSpends().length === 1);
+      await exited(ch);
+      await new Promise((res) => setTimeout(res, 6500));
+      check('the retry timer moves it into the ledger on its own', P.pendingSpends().length === 0 && P.ledgerSnapshot().entries.filter((e) => e.journaled).length === 2, JSON.stringify(P.pendingSpends()));
+      break;
+    }
     default: check('known scenario', false, name);
   }
   process.stdout.write(`RESULT ${JSON.stringify(results)}\n`);
   process.exit(0);
 }
 
-const SCENARIOS = ['token-text-bounded', 'decode-clean', 'entry-fits', 'bad-line-append', 'verify-agrees'];
+const SCENARIOS = ['token-text-bounded', 'decode-clean', 'entry-fits', 'bad-line-append', 'verify-agrees', 'record-lock-busy'];
 if (process.argv[2] === '--scenario') await scenario(process.argv[3]);
 
 let passed = 0, failed = 0;

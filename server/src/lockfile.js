@@ -6,7 +6,8 @@
 // when it is certainly abandoned: its owner process is gone (same host), or its heartbeat is older than LOCK.staleMs.
 // A lock whose owner is alive with a fresh heartbeat is never deleted, however long it is held (red team AA-1: a waiter
 // that deleted a live lock after 5 s let a second process reserve the same budget). A waiter that cannot take the lock
-// within LOCK.waitMs gets LockBusyError, and the caller refuses the spend (fail closed). The owner removes the file only
+// within LOCK.waitMs gets LockBusyError, and the caller refuses the spend (fail closed); a spend that already happened is
+// journalled instead and reaches the ledger with the next write (policy.js journalSpend). The owner removes the file only
 // if it still holds its own token. Re-entrant within one process.
 import fs from 'node:fs';
 import os from 'node:os';
