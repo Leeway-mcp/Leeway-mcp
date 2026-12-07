@@ -118,7 +118,7 @@ string is a one-entry list. Empty lists are refused (they would never match). Wi
 | `action` | `transfer` (native coin or ERC-20 `transfer`; through the firewall also an EIP-3009 transfer authorization), `contract_call` (any other calldata), `revoke` (`approve(spender, 0)`), `swap`, `x402`, `permit` (a signed token allowance through the firewall: EIP-2612, DAI permit, Permit2), `signature` (any other signature the firewall lets through after a human: `personal_sign`, marketplace orders, typed data it cannot decode) | `"swap"` |
 | `asset` | Any asset the action moves or touches: token symbol (any case), `native`, or a 0x token address. For a swap both the sold and the bought token count | `["usdc", "0x8335…2913"]` |
 | `counterparty` | The counterparty the policy evaluates (merchant host, recipient, `kyberswap`) or anyone who receives value (x402 pay-to, token recipients, allowance spenders). Hosts are canonicalised exactly like `LEEWAY_ALLOWLIST` (lower case, IDN as punycode, no trailing dot, no port). `*.example.com` covers every subdomain of `example.com`, not `example.com` itself; wildcards on a public suffix (`*.com`, `*.github.io`) or above one are refused, with the same pinned Public Suffix List budget sessions use | `["api.example.com", "*.example-data.com", "0x2222…2222"]` |
-| `merchant` | Version 2. The merchant host of an `x402` payment (x402 or MPP), canonical like `counterparty`. Unlike `counterparty` it never looks at the pay-to address, so it is the condition for a host allow-list. `api.example.com:443` is `api.example.com`; another port is refused (the engine identifies a merchant by its host). Applies to `action: x402` only; an action of unknown type fails closed | `{ "not_in": ["api.example.com", "*.example-data.com"] }` |
+| `merchant` | Version 2. The merchant host of an `x402` payment (x402 or MPP), canonical like `counterparty`. Unlike `counterparty` it never looks at the pay-to address, so it is the condition for a host allow-list. `api.example.com:443` is `api.example.com`; another port is refused (the engine identifies a merchant by its host). IPv6 hosts are written as a URL writes them (`[2001:db8::1]`, compressed); a bare IPv6 literal has no port, and a bracketed one with a port other than 443 is refused. Applies to `action: x402` only; an action of unknown type fails closed | `{ "not_in": ["api.example.com", "*.example-data.com"] }` |
 | `agent` | Version 2. The acting agent ([Agents](#agents)): a registered agent id in multi-agent mode, `_single` in single-agent mode | `{ "not_in": ["buyer"] }` |
 | `contract` | The contract called | `"0x1111…1111"` |
 | `method` | The 4-byte selector called, given as a selector or a function signature (stored as the selector) | `["0xa9059cbb", "approve(address,uint256)"]` |
@@ -173,7 +173,7 @@ Which values each condition compares:
 |---|---|---|
 | `counterparty` | The counterparty and everyone who receives value (pay-to, token recipients, allowance spenders) | Every one must be listed. For an x402 payment that includes the pay-to address, so a host allow-list belongs in `merchant` |
 | `merchant` | The x402 / MPP merchant host | The host allow-list for API payments |
-| `asset` | The tokens, as recorded: addresses, `native`, symbols | Addresses (and `native`) are compared with the listed addresses, symbols with the listed symbols. A symbol is a name anyone can give a token, so list addresses: then an action that names a token only by symbol is unknown, and fails closed |
+| `asset` | The tokens, as recorded: addresses, `native`, symbols; for a contract call also the tokens of the allowances it grants (approve, `setApprovalForAll`, Permit2), seen in the simulation | A `not_in` list must name addresses (or `native`): a list of symbols alone is refused, since any token can call itself USDC. Addresses are compared with the listed addresses, symbols (next to addresses) with the listed symbols. A symbol is a name anyone can give a token, so list addresses: then an action that names a token only by symbol is unknown, and fails closed |
 | `chain`, `action`, `agent`, `contract`, `method`, `protocol` | One value | Not on the list → match |
 
 An action that does not say enough (no counterparty, no assets, unknown chain, unknown agent) is unknown, and a
@@ -322,10 +322,22 @@ conditions and with a budget lowers the overall budget.
 { "name": "per-agent-week", "effect": "allow", "budget": { "weekly_usd": 300, "window": "rolling", "per": "agent", "over": "needs_approval" } }
 ```
 
+A budget on a counterparty counts the spends where that counterparty was the counterparty or any party (an x402 pay-to,
+a token recipient behind a router): every decision, claim and ledger entry records the normalised parties in its
+action. Ledger entries written before parties were recorded count by their counterparty only. `"per": "counterparty"`
+likewise counts history that shares the counterparty or a party with the action.
+
+Counting is bounded: past 20 million history entries x rules examined, or 1.5 s, the decision is `deny` and says so
+(the work limit is deterministic, so `policy replay` stops at the same point). A decision over a month of one-a-minute
+payments with 100 zoned budgets takes tens of milliseconds.
+
 Weekly and monthly budgets are counted like daily ones: from the verified ledger plus the reservations of spends in
 flight, evaluated under the cross-process ledger lock when a spend reserves its amount right before signing, so two
 parallel spends (two processes, or stdio and HTTP on one ledger) can never both pass the last dollars of a week or a
-month. `policy replay` gives each spend exactly the history the live decision had, so it reproduces these budgets.
+month. The lock names its owner (process id, host, start time) and the owner keeps a heartbeat while it counts; another
+process breaks it only when the owner process is gone or its heartbeat is older than 30 s, and a spend that cannot take
+the lock within 15 s is refused. `policy replay` gives each spend exactly the history the live decision had, so it
+reproduces these budgets.
 
 When history lacks a field a rule tests (entries written before 0.9 carry no action context), the entry is counted
 towards the rule's budgets anyway: unknown history counts more, never less. The same holds for a time (a weekly or
