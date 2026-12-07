@@ -2,6 +2,21 @@
 
 ## Server
 
+### Unreleased
+
+Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36).
+
+#### Security
+- **Look-alike recipients (address poisoning) on the server and the Firewall.** A new address that shares the first 4 and last 4 hex characters with a counterparty the owner or agent paid before (from the verified ledger), or one on `LEEWAY_ALLOWLIST` / in `LEEWAY_COUNTERPARTY_LIMITS`, but is a different address, is `needs_approval` with a reason naming both full addresses and their differing middle (`lookalike: [{address, looks_like, source}]` in the decision). Compared: the counterparty and every party that receives value or rights (the simulation's transfer recipients and granted spenders, the x402 / MPP pay-to, Firewall typed-data recipients and spenders; a plain revoke's spender is not), so `send_transaction`, `execute_swap`, `revoke_allowance`, `x402_pay`, MPP, `policy_check`, `simulate_tx` and the Firewall all apply it. No micro-allowance, grant, session or intent mandate covers a look-alike (one naming the look-alike itself included) and the approval offers no grant or session; an owner approval covers it once, and the address is known from then on. The exact known address and unrelated new addresses are unaffected. A spend makes its counterparty known when it moved at least $0.01 or an owner approval covered it (a $0 or dust action the policy let through never does), and only entries of the verified chain count. Approval rather than deny, so a human can confirm a genuinely new address. Checks are O(1) (an index built as the ledger is ingested; about 2 µs with 200,000 known addresses). Design: [docs/design/server-lookalike.md](docs/design/server-lookalike.md); threat model S40, F10; [docs/SCREENING.md](docs/SCREENING.md#look-alike-recipients-address-poisoning).
+
+#### Added
+- `LEEWAY_LOOKALIKE_PREFIX` / `LEEWAY_LOOKALIKE_SUFFIX`: how many hex characters after `0x` and at the end are compared, whole numbers from 3 to 6, default 4 and 4. Lower is stricter; a config file can only lower them; an invalid value is a configuration error.
+- x402 and MPP spend entries record the pay-to address (`payTo`, lower case).
+- Tests: `test/lookalike.js` (71 checks, in `npm test`): the rule, the known set, no cover by micro-allowance, grant, session or mandate, the settings, and end to end through MCP `send_transaction` and `x402_pay` over stdio and the Firewall with the chain stub (which gains `pay.stub`, an x402 merchant whose pay-to comes from the query).
+
+#### Changed
+- The look-alike rule moved to `server/src/lookalike-core.js`, copied into Leeway Guard as `extension/lib/lookalike-core.js` by `extension/scripts/sync-core.mjs` (checked in CI and `npm test`); `extension/lib/poison.js` takes its constants and `showDiff` from there. Guard's behaviour and messages are unchanged.
+
 ### 1.0.2 · Team grants (preview), Guard 0.4.1 (2026-12-07)
 A team can vote on a grant or a budget session from each approver's own machine (a preview, off by default: `LEEWAY_TEAM_GRANTS=preview` on the team server), and any one approver revokes it alone, with a receipt signed by the server's team key; `/team` requests are signed with a version 2 header (method, path, host, body hash, one-time nonce); hex input of megabytes gets an ordinary validation error instead of a stack overflow; and Leeway Guard 0.4.1 (inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, "no profile found" on the badge), built, not uploaded. Release notes: [docs/releases/v1.0.2.md](docs/releases/v1.0.2.md).
 
