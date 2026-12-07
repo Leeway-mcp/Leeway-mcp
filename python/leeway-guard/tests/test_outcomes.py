@@ -81,3 +81,17 @@ def test_sdk_model_attributes_are_read() -> None:
 def test_round_trip_through_dict() -> None:
     o = classify_tool_result("x402_pay", text({"status": "pending_approval", "approval_id": "ABCDEF0123456789", "reasons": ["a", "b"]}))
     assert Outcome.from_dict(json.loads(json.dumps(o.to_dict()))) == o
+
+
+def test_partial_batch_is_failed_never_done() -> None:
+    res = {"status": "partial", "reason": "policy_violation", "broadcast": "partial", "refused_step": 2,
+           "steps": [{"hash": "0xaaa", "onchain_status": "confirmed"}, {"user_op_hash": "0xbbb"}],
+           "note": "step 3 was refused before it was sent (policy_violation), but the earlier steps were sent and stay on chain: 0xaaa, 0xbbb."}
+    o = classify_tool_result("execute_swap", text(res))
+    assert o.failed and o.partial and not o.unknown and o.reason.startswith("partial: step 3 was refused")
+    assert o.sent_hashes == ("0xaaa", "0xbbb") and o.data["refused_step"] == 2
+    model = json.loads(o.to_model())
+    assert model["status"] == "failed" and model["details"]["steps"][0]["hash"] == "0xaaa"
+    bare = classify_tool_result("execute_swap", text({"status": "partial"}))
+    assert bare.failed and bare.partial and bare.reason == "partial: an earlier step was sent, a later one was refused" and bare.sent_hashes == ()
+    assert Outcome.from_dict(o.to_dict()).partial

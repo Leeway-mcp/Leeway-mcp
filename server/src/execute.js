@@ -171,10 +171,22 @@ export const broadcastReason = (e) => {
 // An owner approval is used (recorded in the ledger) before anything is signed, and is never released afterwards: a
 // release record could be forged by anyone who can append to the ledger and would re-arm an owner-signed approval.
 // What can fail before signing is checked first instead (preflightTransaction), so that failure leaves it unused.
+const stepHashes = (steps) => steps.map((s) => s?.hash || s?.user_op_hash || '?').join(', ');
 const failed = (e, extra = {}, { approvalId = null } = {}) => {
   const notSent = e?.broadcast === 'not_sent';
-  const earlier = e?.sentBefore?.length ? ` An earlier step was sent: ${e.sentBefore.map((s) => s.hash || s.user_op_hash).join(', ')}.` : '';
+  const earlier = e?.sentBefore?.length ? ` An earlier step was sent: ${stepHashes(e.sentBefore)}.` : '';
   const retry = approvalId ? `approval ${approvalId} was used by this attempt: fix the cause, then call again without approval_id to request a new approval` : 'fix the cause, then retry';
+  // a sequential batch whose later step was refused before it was sent: the earlier steps are on chain (and recorded,
+  // settleFailed), so this is a partial outcome, never "nothing was broadcast"
+  if (notSent && e?.sentBefore?.length) {
+    const n = e.sentBefore.length;
+    return {
+      status: 'partial', reason: broadcastReason(e), broadcast: 'partial', steps: e.sentBefore, refused_step: n + 1,
+      note: `step ${n + 1} was refused before it was sent (${broadcastReason(e).slice(0, 160)}), but the earlier step${n > 1 ? 's were' : ' was'} sent and stay${n > 1 ? '' : 's'} on chain: ${stepHashes(e.sentBefore)}. They are recorded in the ledger. Check the explorer before a new attempt; ${retry}.`,
+      ...(approvalId && { approval_used: true }),
+      ...extra,
+    };
+  }
   return {
     status: 'failed', reason: broadcastReason(e), broadcast: notSent ? 'not_sent' : 'unknown',
     note: notSent ? `nothing was broadcast: the transaction was rejected before it was sent; ${retry}.${earlier}` : `the broadcast request failed without an answer: a transaction may still have been sent; check the explorer before retrying${approvalId ? ` (approval ${approvalId} was used)` : ''}.${earlier}`,
@@ -183,7 +195,20 @@ const failed = (e, extra = {}, { approvalId = null } = {}) => {
   };
 };
 // After a failed broadcast: a transaction that may have been sent is recorded (it may spend), otherwise the reservation is released.
-const settleFailed = (e, g, entry) => { if (e?.broadcast === 'not_sent') releaseClaim(g.claim); else record({ ...entry, grant: g.grant, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim }); };
+// A sequential batch whose later step was refused (not sent) after earlier steps went out (`e.sentBefore`, wallet.js
+// sendCalls and signers/common.js sendSequentially) is recorded, never released: the earlier transactions are on chain
+// and count (velocity). Their value: $0 when every sent step moves no value out (no native value, no ERC-20 transfer:
+// an exact approve, a pull from the owner's wallet), the whole reserved value otherwise (conservative). `calls` is the batch.
+const MOVES_OUT = new Set(['0xa9059cbb', '0x23b872dd']); // ERC-20 transfer, transferFrom
+const movesValue = (c) => BigInt(c?.valueWei ?? 0n) > 0n || MOVES_OUT.has(String(c?.data ?? '').slice(0, 10).toLowerCase());
+const settleFailed = (e, g, entry, calls = []) => {
+  const sent = e?.sentBefore?.length ? e.sentBefore : null;
+  if (e?.broadcast === 'not_sent' && !sent) { releaseClaim(g.claim); return; }
+  const partial = e?.broadcast === 'not_sent';
+  const valueUsd = partial && !calls.slice(0, sent.length).some(movesValue) ? 0 : entry.valueUsd;
+  const memo = partial ? `${entry.meta?.tool ?? 'tx'} on ${entry.meta?.chain ?? ''}: partial, ${sent.length} earlier step(s) sent (${stepHashes(sent)}), step ${sent.length + 1} refused before it was sent (${broadcastReason(e).slice(0, 120)})` : entry.memo;
+  record({ ...entry, valueUsd, memo, grant: g.grant, mandate: g.mandate, claim: g.claim, agent: g.agent, approvedBy: g.approvedBy ?? null, approval: g.approval, sim: g.sim });
+};
 
 // What the owner sees in the approval message: assets out / in, allowances granted, risk.
 const side = (sim, dir) => (sim?.asset_changes || []).filter((x) => x.direction === dir).map(({ amount, symbol, value_usd }) => ({ amount, symbol, value_usd }));
@@ -423,7 +448,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const memo = (h) => `tx ${h} on ${chain}${funded ? ' (spend permission)' : ''}`;
   const funding = funded ? { funding: ol.ledgerMeta(f) } : {};
   let results;
-  try { results = await (ol?.send ?? ((c, xs) => signer.sendCalls(c, xs)))(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: valueUsd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx on ${chain}: broadcast outcome unknown (${broadcastReason(e)})`, ...funding, policy, meta }); return bail(failed(e, { approved_by: g.approvedBy ?? 'policy', signer: signer.name, ...view }, { approvalId })); }
+  try { results = await (ol?.send ?? ((c, xs) => signer.sendCalls(c, xs)))(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: valueUsd || 0, counterparty: policy?.counterparty || lc(to), memo: `tx on ${chain}: broadcast outcome unknown (${broadcastReason(e)})`, ...funding, policy, meta  }, calls); return bail(failed(e, { approved_by: g.approvedBy ?? 'policy', signer: signer.name, ...view }, { approvalId })); }
   let sent = results.at(-1);
   if (funded) {
     const done = settle(results, calls, pulls);
@@ -588,7 +613,7 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   const funding = funded ? { funding: ol.ledgerMeta(f) } : {};
   const memo = (h) => `swap ${h} on ${chain}${funded ? ' (spend permission)' : ''}`;
   let results;
-  try { results = await (ol?.send ?? ((c, xs) => signer.sendCalls(c, xs)))(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: valueUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap on ${chain}: broadcast outcome unknown (${broadcastReason(e)})`, ...funding, policy, meta: swapMeta }); return failed(e, { plan: fresh.plan, approved_by: g.approvedBy ?? 'policy', signer: signer.name, ...view }, { approvalId }); }
+  try { results = await (ol?.send ?? ((c, xs) => signer.sendCalls(c, xs)))(chain, calls); } catch (e) { settleFailed(e, g, { valueUsd: valueUsd ?? 0, counterparty: policy.counterparty || q.route?.aggregator, memo: `swap on ${chain}: broadcast outcome unknown (${broadcastReason(e)})`, ...funding, policy, meta: swapMeta  }, calls); return failed(e, { plan: fresh.plan, approved_by: g.approvedBy ?? 'policy', signer: signer.name, ...view }, { approvalId }); }
   if (funded) {
     const done = settle(results, calls, pull.length);
     if (!done.ok) { releaseClaim(g.claim); return { status: 'failed', ...done.out, ...view }; }
@@ -1228,3 +1253,6 @@ export async function revokeOnchainPermission(ctx = {}) {
   return { status: 'revoked', ...r, account_mode: accountMode };
 }
 export { NATIVE };
+
+// for the tests (test/signers-cdp.js, red team AC-C1): the partial-batch outcome and its settlement
+export { failed as failedOutcome, settleFailed };

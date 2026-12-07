@@ -72,14 +72,14 @@ class LeewayGuard:
     def idempotency_key(self, name, args, key) -> str | None  # the key run() sends for this tool call
 ```
 
-`Outcome` (a frozen dataclass): `status` (`"done" | "parked" | "refused" | "failed"`), `tool`, `data` (Leeway's answer), `reason`, `approval_id`, `expires_at`, `still_pending`, `unknown`, `unreachable`, `idempotency`, `store_write_failed`, the properties `tx_hash`, `done`, `parked`, `refused`, `failed`, and `to_model()`. `to_model()` is the short JSON the model sees. It tells the model that only the owner can approve, and never says "nothing was sent" for an unknown outcome.
+`Outcome` (a frozen dataclass): `status` (`"done" | "parked" | "refused" | "failed"`), `tool`, `data` (Leeway's answer), `reason`, `approval_id`, `expires_at`, `still_pending`, `unknown`, `unreachable`, `idempotency`, `store_write_failed`, `partial`, the properties `tx_hash`, `sent_hashes`, `done`, `parked`, `refused`, `failed`, and `to_model()`. `to_model()` is the short JSON the model sees. It tells the model that only the owner can approve, and never says "nothing was sent" for an unknown outcome or a partial batch.
 
 | Outcome | Meaning |
 |---|---|
 | `done` | Leeway ran it (a read, or a spend the policy allowed); `tx_hash` when it sent a transaction |
 | `parked` | parked for the owner (`approval_id`); nothing was signed. `still_pending` on a resumed call the owner has not decided |
 | `refused` | refused by Leeway, or Leeway unreachable or unreadable (fail closed); nothing was sent |
-| `failed` | let through, then failed; or `unknown=True`: sent and no answer, or an idempotency refusal (in flight, conflict, unreadable record). Leeway may have run it |
+| `failed` | let through, then failed; or `unknown=True`: sent and no answer, or an idempotency refusal (in flight, conflict, unreadable record). Leeway may have run it; or `partial=True` (leeway-mcp 1.1.0 and later): earlier steps of a sequential batch were sent and a later one was refused before it was sent. `sent_hashes` holds the hashes of the sent steps, the reason starts with `partial:`, and the same tool call is answered from the record, so the sent steps are never sent again. Check the explorer before a new tool call |
 
 Helpers: `canonical_json`, `idempotency_key_for(tool, canonical_args, call_id)`, `model_args`, `model_schema`, `classify_tool_result`, `outcome_for_model`, `approval_prompt`, `SIGNING_TOOLS`, `LEEWAY_MCP_VERSION`.
 

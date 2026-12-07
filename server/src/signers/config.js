@@ -162,6 +162,8 @@ export const CDP_NETWORKS = Object.freeze({
   ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', avalanche: 'avalanche',
   'base-sepolia': 'base-sepolia', sepolia: 'ethereum-sepolia',
 });
+/** The CDP network of a Leeway chain, or null (own properties only: never `toString`, `__proto__` or another inherited name). */
+export const cdpNetwork = (chain) => (typeof chain === 'string' && Object.hasOwn(CDP_NETWORKS, chain) ? CDP_NETWORKS[chain] : null);
 export const CDP_API = 'https://api.cdp.coinbase.com/platform';
 // account names: the EvmAccount.name pattern of CDP's spec (2 to 36 characters, letters, digits, hyphens)
 const CDP_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,34}[A-Za-z0-9]$/;

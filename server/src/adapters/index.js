@@ -230,6 +230,8 @@ export function classifyToolResult(tool, result, { signing = SIGNING_TOOLS.inclu
       return refused(tool, reason, data);
     }
     if (data.status === 'failed' || data.status === 'payment_failed') return { status: 'failed', tool, reason: String(data.reason ?? data.error ?? data.status), data };
+    // a sequential batch with earlier steps on chain and a later one refused: failed, and the reason says what was sent
+    if (data.status === 'partial') return { status: 'failed', tool, partial: true, reason: `partial: ${String(data.note ?? data.reason ?? 'an earlier step was sent, a later one was refused')}`, data };
   }
   return { status: 'done', tool, data };
 }

@@ -6,6 +6,8 @@ file (`FAKE_LEEWAY_STATE`) so a test can approve as the owner, count sends, and 
 
 - send_transaction: `value` in ETH at $3000. Up to $5 it is sent (a deterministic tx hash); above $5 and up to $50 it is
   parked for the owner (16-hex approval id); above $50 it is blocked (hard cap).
+- send_transaction with `data` "0xbatch": a sequential batch whose first step (an exact approve) is sent and whose second
+  step is refused before it is sent: Leeway 1.1.0's `status: "partial"` (recorded under the key like any outcome).
 - x402_pay: `url` ending in /report is $0.80 and parked; /dataset is $60 and blocked; anything else $0.10, paid.
 - idempotency keys: the outcome is recorded under the key, bound to the arguments; the same key again replays it
   (`idempotency.state: "replayed"`), other arguments are a conflict; a parked call keeps its approval id; presenting the
@@ -89,6 +91,12 @@ def execute(s: dict[str, Any], tool: str, args: dict[str, Any], approval_id: str
             return {"status": "blocked", "reason": f"approval {approval_id} was already used"}
         a["used"] = True
         return sent(s, tool, args, usd, approved_by=approval_id)
+    if tool == "send_transaction" and args.get("data") == "0xbatch":
+        s["sends"] = s.get("sends", 0) + 1
+        h = "0x" + hashlib.sha256(f"approve-{s['sends']}-{canon(args)}".encode()).hexdigest()
+        return {"status": "partial", "reason": "policy_violation: the signer's policy refused step 2", "broadcast": "partial",
+                "steps": [{"hash": h, "onchain_status": "confirmed"}], "refused_step": 2,
+                "note": f"step 2 was refused before it was sent (policy_violation), but the earlier step was sent and stays on chain: {h}. They are recorded in the ledger. Check the explorer before a new attempt; fix the cause, then retry."}
     if usd > 50:
         return {"status": "blocked", "reason": "above the hard cap", "policy": {"decision": "deny", "reasons": [f"${usd:g} is above the $50 hard cap"]}}
     if usd > 5 or (tool == "x402_pay" and usd > 0.5):

@@ -176,10 +176,11 @@ Outcomes:
 
 | CDP answer | Default (Leeway broadcasts) | `LEEWAY_CDP_BROADCAST=cdp` |
 |---|---|---|
-| a refusal by a CDP policy (`errorType: policy_violation`) | not sent, reservation released, the code named | same |
+| a refusal by a CDP policy (`errorType: policy_violation`) | not sent, reservation released, the code named | same, unless the status is a 5xx (then an unknown outcome, counted) |
+| 422 `transaction_simulation_failed` (CDP: "No transaction was submitted and no gas was spent") | not sent, released | not sent, released |
 | 400, 401, 402, 403, 404 | not sent, released | same |
 | 429 `rate_limit_exceeded` (no `Retry-After` documented) | `rate_limited`, not sent, released | same |
-| 408, 409 (the same idempotency key still processing), 422 (the key used for another body) | not sent, released | **unknown outcome**: CDP may have sent a transaction under this key, the spend stays counted |
+| 408, 409 (the same idempotency key still processing), 422 `idempotency_error` (the key used for another body) | not sent, released | **unknown outcome**: CDP may have sent a transaction under this key, the spend stays counted |
 | 5xx or no answer | not sent: CDP does not broadcast on `sign/transaction` and returns the signature only in its answer, and Leeway broadcasts itself | **unknown outcome**, counted (CDP's error guide: "treat the operation's status as unknown") |
 | a signed transaction that differs from the request, or an EIP-7702 (type 4) transaction | refused before broadcast, released | not applicable (nothing comes back to compare) |
 
@@ -228,7 +229,7 @@ CDP evaluates the **project** policy and the **account** policy on every signing
 
 Create it with `POST /v2/policy-engine/policies` (an API key with the policy management scope) and attach it with `PUT /v2/evm/accounts/{address}` and `{"accountPolicy": "<policy id>"}`. `signEvmTransaction` has no network criterion in CDP's spec (only `sendEvmTransaction` has `evmNetwork`), which is one reason Leeway refuses unmapped chains locally. Policies can be paused; a paused policy is skipped as if it were not attached, and `doctor` warns. Like a Privy policy, a CDP policy cannot express Leeway's daily budget, velocity limits or reputation checks; it is a second fence on the per-request shape.
 
-Not clear in CDP's documentation on 2026-12-06, and handled conservatively until the live run shows it: the HTTP status of a policy rejection (`policy_violation` is in the error enum, no endpoint lists its status: Leeway reads the `errorType`, whatever the status); 429 is documented on the error and rate-limit pages but not in the endpoints' own response lists; the authentication page's manual samples use a `uri` string and `aud: ["cdp_service"]` where the SDK sends `uris` and no `aud` (Leeway follows the SDK).
+Not clear in CDP's documentation on 2026-12-06, and handled conservatively until the live run shows it: the HTTP status of a policy rejection (`policy_violation` is in the error enum, no endpoint lists its status: Leeway reads the `errorType`, whatever the status, except that a 5xx from `send/transaction` stays an unknown outcome); 429 is documented on the error and rate-limit pages but not in the endpoints' own response lists; the authentication page's manual samples use a `uri` string and `aud: ["cdp_service"]` where the SDK sends `uris` and no `aud` (Leeway follows the SDK).
 
 ## Safe: spending through the AllowanceModule (`safe-allowance`)
 
@@ -360,7 +361,7 @@ What Leeway guarantees, whichever signer:
 
 - **Order.** Simulation, strict contract calls, the policy, approval and the reservation run before any request reaches the signer.
 - **What is signed is what was checked.** With Privy and CDP (default modes) and Turnkey, the signed transaction without its signature must serialize to the same bytes as the unsigned transaction Leeway prepared (same type, no access list, EIP-7702 authorization list or blob field Leeway did not ask for), and its signer is recovered, before it is broadcast. Typed-data signatures must recover to the wallet. The Safe signers send only the module call or proposal they built.
-- **Errors keep the limits honest.** A request the provider refused, a failed signature, a signed transaction that does not match, and a raw transaction the node rejected all leave nothing on the network: the reservation is released. No answer at all, a provider error while Privy or CDP broadcasts (for CDP also 408 and an idempotency conflict, 409 or 422), a Turnkey submit with no answer or a 5xx, and a Turnkey activity still waiting for consensus are an unknown outcome: the spend stays counted, x402 payment authorizations included (one may exist in the signer and could be settled until it expires).
+- **Errors keep the limits honest.** A request the provider refused, a failed signature, a signed transaction that does not match, and a raw transaction the node rejected all leave nothing on the network: the reservation is released. When an earlier step of a sequential batch (an exact approve before a swap) was sent and a later one is refused, the result is `partial`: the sent steps are recorded, never released as unspent. No answer at all, a provider error while Privy or CDP broadcasts (for CDP also 408 and an idempotency conflict, 409 or 422), a Turnkey submit with no answer or a 5xx, and a Turnkey activity still waiting for consensus are an unknown outcome: the spend stays counted, x402 payment authorizations included (one may exist in the signer and could be settled until it expires).
 - **Credentials.** Environment only, never `config.env`. They are never logged or returned. Every provider error is scrubbed of them, including one that echoes the request's `Authorization` header back. `wallet_info` and `doctor` show identifiers only (wallet id, organization id, Safe address, a truncated public key).
 - **Provider URLs.** Must be https (plain http only on loopback, for local tests), with no credentials or query in the URL. Redirects are not followed.
 

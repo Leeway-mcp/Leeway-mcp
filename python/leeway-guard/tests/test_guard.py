@@ -325,3 +325,23 @@ def test_an_open_reader_on_windows_does_not_turn_a_spend_into_an_exception(fake:
             await g.run("send_transaction", tx("0.0011"), key="call_w4")  # the next write carries both records
             assert {"call_w3", "call_w4"} <= set(FileStore(path))
     run(main())
+
+
+def test_partial_batch_is_failed_with_the_sent_hashes_and_never_sent_again(fake: FakeLeeway) -> None:
+    """Leeway 1.1.0 "partial": an earlier step of a sequential batch was sent and a later one refused. Failed with
+    partial=True (as the JS adapters), the sent hashes kept, and the same tool call is answered from the record: the
+    batch is never sent again, under its own key or as a new key behind the model's back."""
+    batch = {**tx("0"), "data": "0xbatch"}
+
+    async def main() -> None:
+        async with fake.guard() as g:
+            o = await g.run("send_transaction", batch, key="call_partial")
+            assert o.failed and o.partial and not o.done and not o.unknown
+            assert o.reason.startswith("partial: step 2 was refused") and "stays on chain" in o.reason
+            assert len(o.sent_hashes) == 1 and o.sent_hashes[0].startswith("0x") and o.sent_hashes[0] in o.to_model()
+            assert "nothing was sent" not in o.to_model().lower()
+            again = await g.run("send_transaction", batch, key="call_partial")
+            assert again.partial and again.sent_hashes == o.sent_hashes
+            assert fake.sends == 1 and len(fake.signing_calls()) == 1  # the same tool call: no second call to Leeway
+            assert fake.keys_seen == [key_of("send_transaction", batch, "call_partial")]
+    run(main())

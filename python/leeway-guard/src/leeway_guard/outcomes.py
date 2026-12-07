@@ -4,7 +4,8 @@
     parked   Leeway parked it for the owner's approval (`approval_id`). Nothing was signed
     refused  Leeway refused it, or could not be reached, or gave an answer the guard cannot read (fail closed)
     failed   let through, then failed (the node refused it, a payment failed), or sent and then no answer:
-             `unknown=True` ("outcome unknown": Leeway may have run it; the guard asks again under the same key)
+             `unknown=True` ("outcome unknown": Leeway may have run it; the guard asks again under the same key);
+             `partial=True`: a sequential batch whose earlier steps were sent and a later one refused (`sent_hashes`)
 """
 from __future__ import annotations
 
@@ -48,6 +49,7 @@ class Outcome:
     unreachable: bool = False
     idempotency: str | None = None
     store_write_failed: bool = False  # the guard's store could not be written for this call (the outcome is real)
+    partial: bool = False  # failed after earlier steps of a sequential batch were sent (Leeway's status "partial")
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -65,6 +67,19 @@ class Outcome:
     @property
     def failed(self) -> bool:
         return self.status == "failed"
+
+    @property
+    def sent_hashes(self) -> tuple[str, ...]:
+        """The hashes of the steps Leeway sent before a later step was refused (a partial batch), in order."""
+        d = self.data if isinstance(self.data, Mapping) else {}
+        steps = d.get("steps") if isinstance(d.get("steps"), list) else []
+        out = []
+        for st in steps:
+            if isinstance(st, Mapping):
+                h = st.get("hash") or st.get("user_op_hash")
+                if isinstance(h, str):
+                    out.append(h)
+        return tuple(out)
 
     @property
     def tx_hash(self) -> str | None:
@@ -199,6 +214,11 @@ def classify_tool_result(tool: str, result: Any, *, signing: bool | None = None)
             return refused(tool, reason, data)
         if st in ("failed", "payment_failed"):
             return Outcome(status="failed", tool=tool, reason=str(data.get("reason", data.get("error", st))), data=data)
+        # a sequential batch with earlier steps on chain and a later one refused (same as the JS adapters): failed, with
+        # what was sent; never done, and never "nothing was sent"
+        if st == "partial":
+            what = data.get("note") or data.get("reason") or "an earlier step was sent, a later one was refused"
+            return Outcome(status="failed", tool=tool, partial=True, reason=f"partial: {_cut(what, 600)}", data=data)
     return Outcome(status="done", tool=tool, data=data)
 
 

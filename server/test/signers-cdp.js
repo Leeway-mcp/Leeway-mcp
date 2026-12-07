@@ -139,10 +139,70 @@ const s = createSigner(signerConfig(ENV), deps);
   }
   check('sign mode: every CDP error is not sent; send mode: 5xx, 408, 409 and 422 are unknown outcomes, 4xx and 429 not sent', !rows.some((r) => r.startsWith('  expected')), rows.join(' '));
   check('an error that echoes the request\'s Authorization header never carries the JWT or a secret', !leaked);
-  // the refusal is read from the errorType field, not from the (length-limited) message: a long message, any status
-  const longPolicy = async (url, init = {}) => ((init.method ?? 'GET') === 'GET' ? new Response(JSON.stringify({ address: cdp.wallet.address }), { status: 200 }) : new Response(JSON.stringify({ errorType: 'policy_violation', errorMessage: 'x'.repeat(600) }), { status: 500 }));
-  const pe = await createSigner(signerConfig({ ...ENV, LEEWAY_CDP_BROADCAST: 'cdp' }), { ...deps, fetch: longPolicy }).sendTransaction('base-sepolia', { to: USDC, data: '0x' }).then(() => null, (x) => x);
-  check('policy_violation with a 600-character message and a 5xx status: still a refusal, not sent', pe?.broadcast === 'not_sent' && pe?.providerCode === 'policy_violation' && /CDP policy refused/.test(pe.message), `${pe?.broadcast} ${pe?.message?.slice(-60)}`);
+  // the refusal is read from the errorType field, not from the (length-limited) message
+  const policyAt = (status) => async (url, init = {}) => ((init.method ?? 'GET') === 'GET' ? new Response(JSON.stringify({ address: cdp.wallet.address }), { status: 200 }) : new Response(JSON.stringify({ errorType: 'policy_violation', errorMessage: 'x'.repeat(600) }), { status }));
+  const sendWith = (mode, fetch) => createSigner(signerConfig({ ...ENV, LEEWAY_CDP_BROADCAST: mode }), { ...deps, fetch }).sendTransaction('base-sepolia', { to: USDC, data: '0x' }).then(() => null, (x) => x);
+  const pe = await sendWith('cdp', policyAt(403));
+  check('policy_violation with a 600-character message (403, send mode): a refusal, not sent', pe?.broadcast === 'not_sent' && pe?.providerCode === 'policy_violation' && /CDP policy refused/.test(pe.message), `${pe?.broadcast} ${pe?.message?.slice(-60)}`);
+  // AC-C2: on send/transaction a 5xx is an unknown outcome whatever the errorType; on sign/transaction still not sent
+  const p5send = await sendWith('cdp', policyAt(502)), p5sign = await sendWith('leeway', policyAt(502));
+  check('AC-C2: send/transaction 502 with errorType policy_violation is an unknown outcome (maybe); sign/transaction stays not sent', p5send?.broadcast === 'maybe' && /outcome unknown/.test(p5send.message) && p5sign?.broadcast === 'not_sent', `${p5send?.broadcast} / ${p5sign?.broadcast}`);
+  // AC-C4: 422 transaction_simulation_failed ("No transaction was submitted") is not sent; 422 idempotency_error stays unknown
+  const p422 = (errorType) => async (url, init = {}) => ((init.method ?? 'GET') === 'GET' ? new Response(JSON.stringify({ address: cdp.wallet.address }), { status: 200 }) : new Response(JSON.stringify({ errorType, errorMessage: 'No transaction was submitted and no gas was spent.' }), { status: 422 }));
+  const sim422 = await sendWith('cdp', p422('transaction_simulation_failed')), idem422 = await sendWith('cdp', p422('idempotency_error'));
+  check('AC-C4: send/transaction 422 transaction_simulation_failed is not sent; 422 idempotency_error stays an unknown outcome', sim422?.broadcast === 'not_sent' && /simulation predicted a revert/.test(sim422.message) && idem422?.broadcast === 'maybe', `${sim422?.broadcast} / ${idem422?.broadcast}`);
+  // AC-C3: CDP_NETWORKS is read through its own properties only
+  const { cdpNetwork } = await import('../src/signers/config.js');
+  const inherited = [];
+  for (const name of ['__proto__', 'toString', 'constructor', 'hasOwnProperty', 'valueOf']) {
+    const e = await createSigner(signerConfig(ENV), deps).signTransaction(name, { to: USDC, data: '0x' }).then(() => null, (x) => x);
+    if (cdpNetwork(name) !== null || e?.kind !== 'unsupported_network' || e?.broadcast !== 'not_sent') inherited.push(name);
+  }
+  check('AC-C3: inherited property names (__proto__, toString, constructor, …) are no CDP network: refused locally, not sent', !inherited.length && cdpNetwork('base-sepolia') === 'base-sepolia' && cdpNetwork('sepolia') === 'ethereum-sepolia', inherited.join(', '));
+}
+
+/* ================= AC-C1: a sequential batch whose later step is refused after an earlier one confirmed ================= */
+{
+  const { privyMock } = await import('./fixtures/signer-mocks.mjs');
+  const { failedOutcome, settleFailed } = await import('../src/execute.js');
+  const approve = { to: USDC, data: '0x095ea7b3' + lc(MERCHANT).slice(2).padStart(64, '0') + (5n * 10n ** 6n).toString(16).padStart(64, '0'), valueWei: 0n };
+  const pay = { to: USDC, data: transferData(MERCHANT, u(5)), valueWei: 0n };
+  // a transport that refuses the second signing POST with the provider's policy refusal, the first goes through
+  const secondRefused = (match, refusal) => { let n = 0; return async (url, init = {}) => (String(init.method ?? 'GET').toUpperCase() === 'POST' && match(String(url)) && ++n === 2 ? refusal() : globalThis.fetch(url, init)); };
+  const cdpRefusal = () => new Response(JSON.stringify({ errorType: 'policy_violation', errorMessage: 'rejected by account policy (recipient not in allowlist)' }), { status: 403 });
+  const results = {};
+  for (const mode of ['cdp', 'leeway']) {
+    const sg = createSigner(signerConfig({ ...ENV, LEEWAY_CDP_BROADCAST: mode }), { ...deps, fetch: secondRefused((u2) => /\/(send|sign)\/transaction$/.test(u2), cdpRefusal) });
+    results[mode] = await sg.sendCalls('base-sepolia', [approve, pay]).then(() => null, (x) => x);
+  }
+  check('AC-C1 cdp (send and sign mode): the refused second call carries the confirmed first one (sentBefore), the refusal stays not sent', ['cdp', 'leeway'].every((m) => results[m]?.broadcast === 'not_sent' && results[m]?.sentBefore?.length === 1 && /^0x[0-9a-f]{64}$/i.test(results[m].sentBefore[0].hash) && results[m].sentBefore[0].onchain_status === 'confirmed'), ['cdp', 'leeway'].map((m) => `${m}:${results[m]?.broadcast}/${results[m]?.sentBefore?.length}`).join(' '));
+  const privy = await privyMock();
+  const pv = createSigner(signerConfig({ LEEWAY_SIGNER: 'privy', ...privy.env }), { ...deps, fetch: secondRefused((u2) => u2.endsWith('/rpc'), () => new Response(JSON.stringify({ error: 'Policy violation: transaction denied by wallet policy', code: 'policy_violation' }), { status: 400 })) });
+  const pe2 = await pv.sendCalls('base-sepolia', [approve, pay]).then(() => null, (x) => x);
+  await privy.close();
+  check('AC-C1 privy: the same partial batch carries sentBefore (every signer that sends sequentially)', pe2?.broadcast === 'not_sent' && pe2?.sentBefore?.length === 1 && pe2.sentBefore[0].onchain_status === 'confirmed', `${pe2?.broadcast}/${pe2?.sentBefore?.length}`);
+
+  // the executor: a partial outcome (never "nothing was broadcast") and the confirmed step recorded, the claim consumed
+  const out = failedOutcome(results.cdp, { signer: 'cdp' });
+  check('AC-C1 executor: the result is status partial with the refusal reason and the sent step, never not_sent', out.status === 'partial' && out.broadcast === 'partial' && out.refused_step === 2 && /policy_violation/.test(out.reason) && out.steps.length === 1 && /stay(s)? on chain/.test(out.note) && !/nothing was broadcast/.test(out.note), out.note?.slice(0, 120));
+  const { classifyToolResult } = await import('../src/adapters/index.js');
+  const seen = classifyToolResult('execute_swap', { content: [{ type: 'text', text: JSON.stringify(out) }] });
+  check('AC-C1 adapters: a partial result reaches the model as failed with partial: true and what was sent, never done', seen.status === 'failed' && seen.partial === true && /^partial: step 2 was refused/.test(seen.reason), `${seen.status} ${seen.reason?.slice(0, 80)}`);
+  const settle = (calls) => {
+    const before = spent(); // before the reservation (spentUsd counts open reservations)
+    const r = policyMod.reserveSpend(policyMod.evaluate({ valueUsd: 5, merchant: MERCHANT }), 5);
+    settleFailed(results.cdp, { claim: r.claim }, { valueUsd: 5, counterparty: lc(MERCHANT), memo: 'swap on base-sepolia: broadcast outcome unknown', meta: { tool: 'swap', chain: 'base-sepolia' } }, calls);
+    return { claim: r.claim, delta: spent() - before };
+  };
+  const z = settle([approve, pay]);
+  check('AC-C1 settlement: a sent exact approve (moves nothing) is recorded at $0, the reservation consumed, not released as unspent', z.claim && z.delta === 0 && openClaims() === 0 && /partial, 1 earlier step\(s\) sent/.test(fs.readFileSync(path.join(dir, 'ledger.jsonl'), 'utf8').trim().split('\n').at(-1)), `claim ${z.claim} delta ${z.delta}`);
+  const v = settle([pay, approve]);
+  check('AC-C1 settlement: a sent step that moved value is recorded at the reserved value (conservative)', v.delta === 5 && openClaims() === 0, `delta ${v.delta}`);
+  const plain = { ...results.cdp, sentBefore: undefined };
+  const b0 = spent();
+  const r0 = policyMod.reserveSpend(policyMod.evaluate({ valueUsd: 5, merchant: MERCHANT }), 5);
+  settleFailed(plain, { claim: r0.claim }, { valueUsd: 5, meta: { tool: 'tx', chain: 'base-sepolia' } }, [pay]);
+  check('AC-C1 unchanged: a refusal with nothing sent before still releases the reservation and records nothing', spent() === b0 && openClaims() === 0 && failedOutcome(plain).broadcast === 'not_sent');
 }
 
 /* ================= send mode (LEEWAY_CDP_BROADCAST=cdp) and idempotency ================= */
