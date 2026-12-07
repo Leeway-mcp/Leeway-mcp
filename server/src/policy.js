@@ -903,8 +903,12 @@ function importLegacy() {
   for (const e of legacyEntries()) append({ at: e.at, valueUsd: Number(e.valueUsd) || 0, counterparty: e.counterparty, memo: e.memo });
 }
 
+// One sync() per read: right after a write (within SETTLE_MS) each sync() re-reads and re-hashes the whole file, so a
+// second back-to-back call doubled that cost for nothing (docs/BENCHMARKS.md).
 function readLog() {
-  if (!sync().lines && legacyEntries().length) withLock(() => { if (!sync().lines) importLegacy(); });
+  const c = sync();
+  if (c.lines || !legacyEntries().length) return c;
+  withLock(() => { if (!sync().lines) importLegacy(); });
   return sync();
 }
 
