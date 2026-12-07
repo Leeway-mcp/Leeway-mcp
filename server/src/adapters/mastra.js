@@ -20,7 +20,7 @@
 import { frameworkModule, modelSchema, modelArgs, outcomeForModel, approvalPrompt, canonicalJson, refused } from './index.js';
 
 /** What a Leeway tool passes to Mastra's `suspend()` (its `suspendSchema`). */
-export const LEEWAY_SUSPEND_SCHEMA = Object.freeze({
+export const MASTRA_SUSPEND_SCHEMA = Object.freeze({
   type: 'object',
   properties: {
     leeway: { type: 'string', description: 'always "pending_owner_approval"' },
@@ -35,7 +35,7 @@ export const LEEWAY_SUSPEND_SCHEMA = Object.freeze({
 });
 
 /** What the app resumes a Leeway tool with (its `resumeSchema`): `approved: true` looks again, `false` drops the call. */
-export const LEEWAY_RESUME_SCHEMA = Object.freeze({
+export const MASTRA_RESUME_SCHEMA = Object.freeze({
   type: 'object',
   properties: {
     approved: { type: 'boolean', description: 'true: ask Leeway again (only the owner\'s approval in Leeway lets the spend out); false: drop this call' },
@@ -57,7 +57,7 @@ export async function leewayMastraTools(guard, { tools: mt } = {}) {
       id: t.name,
       description: t.description,
       inputSchema: modelSchema(t.inputSchema),
-      ...(t.signing && { suspendSchema: structuredClone(LEEWAY_SUSPEND_SCHEMA), resumeSchema: structuredClone(LEEWAY_RESUME_SCHEMA) }),
+      ...(t.signing && { suspendSchema: structuredClone(MASTRA_SUSPEND_SCHEMA), resumeSchema: structuredClone(MASTRA_RESUME_SCHEMA) }),
       execute: leewayMastraExecute(guard, t.name),
     });
   }

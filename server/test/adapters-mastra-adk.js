@@ -7,7 +7,7 @@
 // Leeway is a fake MCP client that keeps outcomes by idempotency key the way Leeway 1.0.1+ does (replay, the parked
 // call's approval id, the approved retry once). The real libraries are run by test/adapters-frameworks.js (optional).
 import { createLeewayGuard, idempotencyKeyFor, canonicalJson } from 'leeway-mcp/adapters';
-import { leewayMastraTools, leewaySuspension, mastraCallKey, LEEWAY_SUSPEND_SCHEMA } from 'leeway-mcp/adapters/mastra';
+import { leewayMastraTools, leewaySuspension, mastraCallKey, MASTRA_SUSPEND_SCHEMA } from 'leeway-mcp/adapters/mastra';
 import { leewayAdkTools, leewayConfirmations, confirmationMessage, geminiSchema, ADK_REQUEST_CONFIRMATION } from 'leeway-mcp/adapters/adk';
 
 let failed = 0;
@@ -104,7 +104,7 @@ const keyOf = (callId, args) => idempotencyKeyFor('send_transaction', canonicalJ
   const p1 = await call(send, PARKED, 'm-park');
   const sus = leewaySuspension(g, { type: 'tool-call-suspended', payload: { toolCallId: 'm-park', suspendPayload: p1.suspended } });
   check('mastra: a parked spend suspends the tool (Mastra runtime suspension) with Leeway\'s approval id and reason', p1.suspended?.leeway === 'pending_owner_approval' && /^[0-9A-F]{16}$/.test(p1.suspended.approval_id) && /per-transaction/.test(p1.suspended.reason) && p1.suspended.still_pending === false && p1.result === undefined);
-  check('mastra: the suspend payload matches the declared suspendSchema (required members present)', LEEWAY_SUSPEND_SCHEMA.required.every((k) => p1.suspended[k] !== undefined));
+  check('mastra: the suspend payload matches the declared suspendSchema (required members present)', MASTRA_SUSPEND_SCHEMA.required.every((k) => p1.suspended[k] !== undefined));
   check('mastra: leewaySuspension() reads a tool-call-suspended chunk (or generate()\'s suspendPayload) for the approval UI', sus?.approvalId === p1.suspended.approval_id && /does not approve the spend/.test(sus.prompt) && leewaySuspension(g, { finishReason: 'suspended', suspendPayload: { toolCallId: 'm-park' } })?.approvalId === sus.approvalId);
   const p2 = await call(send, PARKED, 'm-park', { approved: true });
   check('mastra: resuming with approved: true before the owner decided does not send: the tool suspends again (still_pending)', p2.suspended?.approval_id === p1.suspended.approval_id && p2.suspended.still_pending === true && !L.requests.some((r) => r.approval_id) && L.approvals.size === 1);
