@@ -188,11 +188,16 @@ export async function receiptOf(rpc, chain, hash, { timeoutMs = 45_000, interval
   };
 }
 
-/** EOA semantics for several calls: one transaction each, in order, stopping at the first that did not confirm. */
+/**
+ * EOA semantics for several calls: one transaction each, in order, stopping at the first that did not confirm. A later
+ * call that throws leaves the earlier ones on chain: the error carries them as `sentBefore` (as wallet.js sendCalls
+ * does), so the executor records them and reports a partial outcome instead of "nothing was sent".
+ */
 export async function sendSequentially(signer, chain, calls) {
   const out = [];
   for (const c of calls) {
-    const sent = await signer.sendTransaction(chain, c);
+    let sent;
+    try { sent = await signer.sendTransaction(chain, c); } catch (e) { if (out.length && e && typeof e === 'object') e.sentBefore = [...out]; throw e; }
     out.push(sent);
     if (sent.onchain_status !== 'confirmed') break;
   }
