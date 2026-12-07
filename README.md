@@ -154,7 +154,7 @@ Runnable examples for the **Vercel AI SDK**, **OpenAI Agents SDK** (JS and Pytho
 
 **Adapters (1.0).** `leeway-mcp/adapters/*` puts Leeway inside the framework itself, as subpath exports of this package (no framework becomes a dependency):
 
-- a spend Leeway parks for the owner becomes the framework's own approval flow: an AI SDK tool approval request, an Agents SDK interruption, a LangChain human-in-the-loop interrupt. Approving in the app never approves the spend: the adapter retries it only after the owner approved it in Leeway;
+- a spend Leeway parks for the owner becomes the framework's own approval flow: an AI SDK tool approval request, an Agents SDK interruption, a LangChain human-in-the-loop interrupt, a Mastra tool suspension, a Google ADK (TypeScript) tool confirmation (Mastra and ADK: unreleased, `leeway-mcp/adapters/mastra` and `/adk`). Approving in the app never approves the spend: the adapter retries it only after the owner approved it in Leeway;
 - a wallet the agent already has (a viem account, Coinbase AgentKit's `ViemWalletProvider`) sends through the [Leeway Firewall](docs/FIREWALL.md);
 - fail closed: no Leeway, no spend. Every signing call carries an idempotency key derived from the framework's tool call id (1.0.1): the same tool call asked again gets Leeway's recorded outcome instead of a second spend (records last at least 24 hours, 7 days with a transaction hash, and stay open while the call is parked for approval); a new tool call is a new spend.
 
@@ -168,7 +168,7 @@ const { tools, toolApproval } = await leewayAiTools(guard, { ai });
 await ai.generateText({ model, tools, toolApproval, prompt });
 ```
 
-Guide and known limits: [docs/ADAPTERS.md](docs/ADAPTERS.md). Examples that run with no keys (a refused over-limit spend and a parked approval on Base Sepolia): [`examples/adapters/`](examples/adapters/). Python (OpenAI Agents SDK, LangChain) over MCP only, with the same approval mapping and no package to install: [`examples/adapters/python/`](examples/adapters/python/).
+Guide and known limits: [docs/ADAPTERS.md](docs/ADAPTERS.md). Examples that run with no keys (a refused over-limit spend and a parked approval on Base Sepolia), one per framework (Vercel AI SDK, OpenAI Agents SDK, LangChain.js, Mastra, Google ADK, Coinbase AgentKit): [`examples/adapters/`](examples/adapters/). Python (OpenAI Agents SDK, LangChain) over MCP only, with the same approval mapping and no package to install: [`examples/adapters/python/`](examples/adapters/python/).
 
 ## Quick start (from source)
 

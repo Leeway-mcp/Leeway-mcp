@@ -1,12 +1,12 @@
 # Framework adapters
 
-_New in 1.0.0. Design notes and sources: [design/adapters.md](design/adapters.md)._
+_New in 1.0.0; Mastra and Google ADK (TypeScript) unreleased. Design notes and sources: [design/adapters.md](design/adapters.md)._
 
-Leeway's checks inside the frameworks agents are built with: the Vercel AI SDK, the OpenAI Agents SDK (JS), LangChain.js and Coinbase AgentKit. There are two ways in, and you can use both:
+Leeway's checks inside the frameworks agents are built with: the Vercel AI SDK, the OpenAI Agents SDK (JS), LangChain.js, Mastra, Google's Agent Development Kit for TypeScript and Coinbase AgentKit. There are two ways in, and you can use both:
 
 1. **MCP (no adapter).** Every one of these frameworks has an MCP client, so it can use Leeway's MCP server as it is: the agent gets Leeway's tools, and every spend goes through Leeway's policy, simulation, approvals and ledger. Runnable examples: [`integrations/`](../integrations/).
 2. **The adapters** (`leeway-mcp/adapters/*`, shipped inside the `leeway-mcp` package). They add two things MCP alone does not give:
-   - **Leeway's "parked for the owner" becomes the framework's own approval flow** (an AI SDK tool approval request, an Agents SDK interruption, a LangChain human-in-the-loop interrupt), so your app's approval UI shows it, and the run resumes when the owner has decided.
+   - **Leeway's "parked for the owner" becomes the framework's own approval flow** (an AI SDK tool approval request, an Agents SDK interruption, a LangChain human-in-the-loop interrupt, a Mastra tool suspension, an ADK tool confirmation), so your app's approval UI shows it, and the run resumes when the owner has decided.
    - **A wallet you already have sends through Leeway.** `firewallSend()` and `firewallTransport()` route an agent's own wallet (a viem account, a node or wallet backend that holds the key, AgentKit's `ViemWalletProvider`) through the [Leeway Firewall](FIREWALL.md).
 
 Runnable examples, with no keys and nothing that can sign: [`examples/adapters/`](../examples/adapters/).
@@ -22,7 +22,7 @@ Runnable examples, with no keys and nothing that can sign: [`examples/adapters/`
   An unreadable approval status is never an approval. A new tool call (a new call id) for the same spend is a new spend, with or without the key: that is the model asking again, which Leeway decides afresh.
 - **One tool call never runs twice.** The adapter remembers each call by the framework's tool call id, and Leeway remembers it by the derived idempotency key. The approval hook and the tool share the result, and a call that ran is never sent again under the same id. Identical calls made in parallel wait for each other, so the owner gets one request.
 - **The model cannot attach approval ids or keys.** `approval_id`, `idempotency_key` and any `leeway` member are removed from the model's arguments, and the schemas it sees allow no extra properties. Only the adapter attaches an approval id (the one Leeway gave it for that exact call) and an idempotency key (derived from the framework's call id, never chosen by the model).
-- **No framework is a dependency.** `leeway-mcp` does not depend on any framework library. You pass your framework's module in (`{ ai }`, `{ agents }`, `{ tools }`), or the adapter imports it from your app.
+- **No framework is a dependency.** `leeway-mcp` does not depend on any framework library. You pass your framework's module in (`{ ai }`, `{ agents }`, `{ tools }`, `{ adk }`), or the adapter imports it from your app.
 
 ## The core: a guard
 
@@ -111,6 +111,46 @@ const agent = createAgent({
 - **Approval mapping:** `leewayInterruptOn()` gives each signing tool a `when` predicate (Leeway parked it, and the same answer when the run resumes) and a description; only `approve` and `reject` are offered (an edited call would be a new call, which Leeway decides afresh).
 - **Known limits:** interrupts need a checkpointer. Same in-memory note as above. Tested with `langchain` 1.6.10, `@langchain/core` 1.5.2, `@langchain/langgraph` 1.7.7.
 
+## Mastra
+
+```js
+import * as mastraTools from '@mastra/core/tools';
+import { Mastra } from '@mastra/core';
+import { Agent } from '@mastra/core/agent';
+import { leewayMastraTools, leewaySuspension } from 'leeway-mcp/adapters/mastra';
+
+const tools = await leewayMastraTools(guard, { tools: mastraTools });
+const mastra = new Mastra({ agents: { payer: new Agent({ id: 'payer', name, instructions, model, tools }) }, storage });
+const agent = mastra.getAgent('payer');
+let out = await agent.generate(prompt);
+if (out.finishReason === 'suspended') {
+  console.log(leewaySuspension(guard, out));      // { approvalId, reason, prompt, stillPending }
+  out = await agent.resumeGenerate({ approved: true }, { runId: out.runId, toolCallId: out.suspendPayload.toolCallId });
+}
+```
+
+- **Guarded:** every Leeway tool and guard action, as Mastra tools keyed by name (Leeway's JSON schemas without `approval_id`; Mastra accepts plain JSON Schema). The tool call id (`context.agent.toolCallId`) is the key of the call and of its idempotency key.
+- **Approval mapping:** Mastra's runtime suspension. Leeway decides inside `execute`; a parked spend calls `suspend()` with `{ leeway: 'pending_owner_approval', approval_id, reason, prompt, still_pending }` (the tool's `suspendSchema`): a `tool-call-suspended` chunk with `stream()`, `finishReason: 'suspended'` with `generate()`. Resume with `resumeStream` / `resumeGenerate({ approved: true })` (the tool's `resumeSchema`): Mastra runs the tool again under the same tool call id, and the guard sends the same call with the approval id only once the owner approved it in Leeway; until then the tool suspends again with `still_pending: true`. `{ approved: false }` drops the call (the model gets a refusal; the request stays open in Leeway until it expires). As a workflow step (`createStep(tool)`) the tool suspends the run the same way and `run.resume({ step, resumeData: { approved: true } })` looks again; there the key is the run id with the tool and its arguments.
+- **Known limits:** suspension needs storage on the Mastra instance (snapshots; "snapshot not found" otherwise). Mastra's pre-execution approval (`requireApproval`) is not used: its predicate gets no tool call id, and Leeway, not the tool definition, decides which calls need the owner; a `requireToolApproval` your app sets still applies first. With `autoResumeSuspendedTools`, the model turns a user message into `{ approved: true }`: that only lets the tool look again. Mastra re-runs a recovered resume (`recoverResume`): the guard's memory or Leeway's idempotency record answers it, never a second spend. `@mastra/mcp`'s `MCPClient` (path 1) loads Leeway's tools with no mapping of a parked answer. Same in-memory note as the Agents SDK. Tested with `@mastra/core` 1.87.0.
+
+## Google ADK (TypeScript)
+
+```js
+import * as adk from '@google/adk';
+import { leewayAdkTools, leewayConfirmations, confirmationMessage } from 'leeway-mcp/adapters/adk';
+
+const agent = new adk.LlmAgent({ name: 'payer', model, instruction, tools: await leewayAdkTools(guard, { adk }) });
+const runner = new adk.InMemoryRunner({ agent, appName });
+for await (const event of runner.runAsync({ userId, sessionId, newMessage })) {
+  for (const c of leewayConfirmations(guard, event)) console.log(c.prompt);   // { approvalId, reason, prompt, requestId }
+}
+// the app answers: runner.runAsync({ userId, sessionId, newMessage: confirmationMessage(c, true) })
+```
+
+- **Guarded:** every Leeway tool and guard action, as `FunctionTool`s with a genai `Schema` (converted from Leeway's JSON schema, without `approval_id`). The function call id (`toolContext.functionCallId`) is the key of the call and of its idempotency key.
+- **Approval mapping:** ADK's tool confirmation, as its TypeScript docs describe it: a parked spend calls `toolContext.requestConfirmation({ hint, payload })` (hint: Leeway's reason and approval id; payload: `{ leeway, tool, approval_id, reason }`), and ADK emits an `adk_request_confirmation` function call. The app answers with a FunctionResponse of that name (`confirmationMessage(c, true)`): ADK runs the original call again with `toolContext.toolConfirmation`, and the guard sends it with the approval id only once the owner approved it in Leeway (otherwise the model is told it is still waiting; asking again picks up the same approval). `confirmed: false` drops the call.
+- **Known limits:** ADK's `requireConfirmation` flag is not used (Leeway decides which calls need the owner, and the flag's own hint would replace Leeway's). Tool confirmation is marked experimental in ADK TypeScript (since 0.2.0). ADK does not validate a genai `Schema`: the arguments reach Leeway as the model wrote them, and Leeway checks them. ADK refuses confirmations delivered over A2A unless `allowRemoteToolConfirmation` is set. `MCPToolset` (path 1) loads Leeway's tools with no mapping of a parked answer. Same in-memory note as the Agents SDK. Tested with `@google/adk` 2.5.0.
+
 ## Coinbase AgentKit
 
 ```js
@@ -158,5 +198,6 @@ Since 1.0.1 the signing tools (`send_transaction`, `execute_swap`, `x402_pay`, `
 ## Tests
 
 - `npm test` runs `test/adapters.js` offline: the outcomes, the guard, every binding against fakes of the framework interfaces, and a real Leeway MCP server plus a real firewall (chain stub, fake upstream) end to end, including the idempotency key through the firewall from a "restarted" guard and a persistent store; `test/idempotency.js` covers the key on the server (replay, conflict, parked, the approved retry once, a crash between send and record, expiry, scopes).
-- `npm run test:adapters-frameworks` runs the bindings inside the real frameworks with scripted models (no API key, no network). It needs the libraries installed in a separate folder, see the header of `test/adapters-frameworks.js`; it skips when `LEEWAY_ADAPTER_FRAMEWORKS` is not set.
+- `npm test` also runs `test/adapters-mastra-adk.js` offline: the Mastra and ADK bindings against fakes of their documented tool-call shapes and a fake Leeway that keeps outcomes by idempotency key (allowed, refused, parked → the app's approval → the owner's approval → sent once, decline, a timeout then the same tool call asking again under the same key, a new tool call with a new key, a Mastra workflow step).
+- `npm run test:adapters-frameworks` runs the bindings inside the real frameworks with scripted models (no API key, no network). It needs the libraries installed in a separate folder, see the header of `test/adapters-frameworks.js`; it skips when `LEEWAY_ADAPTER_FRAMEWORKS` is not set, and skips each framework that is not installed there.
 - `test/python-examples.js` (in `npm test`) checks offline that the Python examples name only real tools and parameters; with `LEEWAY_PYTHON_EXAMPLES=<python of a venv with the pinned requirements>` it also runs them (read-only offline, `--spend` with network).

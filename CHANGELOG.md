@@ -2,6 +2,19 @@
 
 ## Server
 
+### Unreleased
+Two more framework adapters in `leeway-mcp/adapters`: Mastra and Google's Agent Development Kit for TypeScript. Tools: unchanged, 36 (`readonly` 26, `payments` 32, `full` 36). No new dependencies.
+
+#### Added
+- **`leeway-mcp/adapters/mastra`** (written and tested against `@mastra/core` 1.87.0): `leewayMastraTools(guard)` gives Leeway's tools (and guard actions such as `firewallSend`) as Mastra `createTool` tools, keyed by Mastra's tool call id. A spend Leeway parks uses Mastra's runtime suspension: the tool calls `suspend()` with the approval id and reason (`finishReason: 'suspended'` / a `tool-call-suspended` chunk). Resuming with `{ approved: true }` never approves the spend: the tool asks Leeway again and sends the same call with the approval id once the owner approved it, or suspends again (`still_pending`); `{ approved: false }` drops the call. As a workflow step it suspends the run the same way. `leewaySuspension()` reads a suspension for the approval UI.
+- **`leeway-mcp/adapters/adk`** (written and tested against `@google/adk` 2.5.0): `leewayAdkTools(guard)` gives Leeway's tools as ADK `FunctionTool`s, keyed by ADK's function call id. A parked spend requests ADK's tool confirmation (`adk_request_confirmation`, hint = Leeway's reason and approval id); `confirmed: true` lets the re-invoked tool ask Leeway again (sent with the approval id only once the owner approved), `confirmed: false` drops it. `leewayConfirmations()` and `confirmationMessage()` read and answer the confirmation call.
+- Both send every signing call with the idempotency key derived from the tool call id, so a tool body the framework runs again for the same call (a resume, a recovered run, a lost answer) gets Leeway's recorded outcome, never a second spend; a new tool call is a new key.
+- Examples with no keys: [`examples/adapters/mastra`](examples/adapters/mastra/) and [`examples/adapters/adk`](examples/adapters/adk/) (the refused spend and the parked spend through the Leeway Firewall on Base Sepolia, `--wait` to approve as the owner).
+- Tests: `test/adapters-mastra-adk.js` in `npm test` (offline fakes of both frameworks' documented tool-call shapes: allowed, refused, parked then sent once after the owner's approval, decline, timeout then the same call asked again under the same key, a new call with a new key, a Mastra workflow step); `test/adapters-frameworks.js` (optional) runs both inside the real libraries with scripted models and skips each framework that is not installed.
+
+#### Docs
+- [docs/ADAPTERS.md](docs/ADAPTERS.md): Mastra and Google ADK sections; [docs/design/adapters.md](docs/design/adapters.md) §9: the research (versions, sources, dates) and why both bindings pause inside the tool instead of using `requireApproval` / `requireConfirmation`.
+
 ### 1.0.2 · Team grants (preview), Guard 0.4.1 (2026-12-XX)
 A team can vote on a grant or a budget session from each approver's own machine (a preview, off by default: `LEEWAY_TEAM_GRANTS=preview` on the team server), and any one approver revokes it alone, with a receipt signed by the server's team key; `/team` requests are signed with a version 2 header (method, path, host, body hash, one-time nonce); hex input of megabytes gets an ordinary validation error instead of a stack overflow; and Leeway Guard 0.4.1 (inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, "no profile found" on the badge), built, not uploaded. Release notes: [docs/releases/v1.0.2.md](docs/releases/v1.0.2.md).
 
