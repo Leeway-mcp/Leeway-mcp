@@ -6,7 +6,7 @@ Two products share one engine: **Leeway MCP** (the MCP server) and **Leeway Guar
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-Last updated 2026-12-07. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.2.
+Last updated 2026-12-07. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.2 (1.0.3 is prepared, npm publish pending).
 
 The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-doing) with the token are at the end.
 
@@ -162,6 +162,17 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | Team approvals | M of N approvers with signed votes, recorded in the ledger: the first piece of the 1.0 team version ([TEAM_APPROVALS.md](TEAM_APPROVALS.md)) | ✅ preview in 0.9 · out of preview in 1.0.0 ([TEAM.md](TEAM.md)) |
 | Leeway Verified | An owner-signed statement of the agent's spending policy and per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run; issuer key rotation and revocation through a published key document. Not a certification ([VERIFIED.md](VERIFIED.md)) | ✅ preview in 0.9 · 1.0 shipped in 1.0.0 |
 | npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` | ✅ |
+
+### 1.0.3 · Payment scheme, EIP-7702 and Robinhood Chain fixes 🔨 (prepared · npm publish pending)
+
+Prepared as `leeway-mcp@1.0.3`, not on npm yet: this section says "on npm" only after the owner publishes it. Release notes: [v1.0.3](releases/v1.0.3.md). Fixes only, no new features; 36 tools, unchanged.
+
+| Area | What | Status |
+|---|---|---|
+| x402 schemes | Every scheme but `exact` and `upto` refused by name before signing and recorded in the ledger; `exact` with several payees (`extra.splits`), `upto` through EIP-3009 and payment flows other than `authorization` refused | 🔨 1.0.3 · publish pending |
+| EIP-7702 / EIP-5792 | The Firewall forwards `wallet_sendCalls` with `atomicRequired: true` and refuses delegation signatures with the delegate named; the AgentKit adapter refuses `signAuthorization` ([FIREWALL.md](FIREWALL.md)) | 🔨 1.0.3 · publish pending |
+| Robinhood Chain simulation | Reads only the stock tokens a transaction can touch, in requests of at most 20 calls, so the public RPC does not answer 429; registry unchanged (5 tokens) | 🔨 1.0.3 · publish pending |
+| Leeway Guard | EIP-7702 delegations and ERC-7715 permission requests held for a verdict, in the repository; ships with the next store build (version unchanged) | 🔨 in code · next store build |
 
 ### 1.0.2 · Team grants (preview), Guard 0.4.1 ✅ (on npm)
 
