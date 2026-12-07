@@ -2,7 +2,7 @@
 // byte for byte); the form, the decision and the share link are policy-model.js. Everything here is DOM work: text is
 // always set with textContent, and the highlighted copy of the editor is built from escaped text only.
 import { engine, TEMPLATES, CHAIN_NAMES, ACTIONS, describeRule, canonicalJson, sha256Hex, parseStrictJson } from './policy-browser.js';
-import { EMPTY_FORM, EMPTY_INDEX, hasField, decide, budgetRows, usd, formFromCase, encodeShare, decodeShare } from './policy-model.js';
+import { EMPTY_FORM, EMPTY_INDEX, hasField, decide, budgetRows, usd, formFromCase, encodeShare, decodeShare, parseTemplateLink, exampleOrder } from './policy-model.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -118,23 +118,55 @@ function fillExamples() {
   exSel.disabled = !name;
   renderCases(null);
 }
-tplSel.addEventListener('change', () => {
-  const t = TEMPLATES.find((x) => x.name === tplSel.value);
-  if (!t) return;
+/** The case a template opens with: its first `allow` case, else its first (-1: no cases). */
+const openingCase = (name) => { const cs = casesOf(name); return cs.length ? Math.max(0, cs.findIndex((x) => x.expect?.decision === 'allow')) : -1; };
+/** Fills the form with case `i` of template `name` and shows it in the example menu; null when there is no such case. */
+function useCase(name, i) {
+  const c = casesOf(name)[i];
+  if (!c) { showFields(); return null; }
+  setForm(formFromCase(c));
+  exSel.value = String(i);
+  return c;
+}
+const tryPos = new Map(); // template -> how many examples "Try an example" has shown
+/** Loads a template into the editor (asking first when that would drop edits) and fills the form with case `i`. */
+function loadTemplate(name, i = null) {
+  const t = TEMPLATES.find((x) => x.name === name);
+  if (!t) return false;
   const edited = !TEMPLATES.some((x) => x.policy === ed.value);
-  if (edited && ed.value.trim() && !window.confirm('Replace the policy in the editor with this template? Your edits are not kept anywhere.')) { tplSel.value = template; return; }
+  if (edited && ed.value.trim() && !window.confirm('Replace the policy in the editor with this template? Your edits are not kept anywhere.')) { tplSel.value = template; return false; }
   exampleFor = t.name;
   setPolicy(t.policy);
   setTemplateSelect(t.name);
-  const first = casesOf(t.name)[0];
-  if (first) setForm(formFromCase(first));
+  tryPos.delete(t.name);
+  useCase(t.name, i ?? openingCase(t.name));
+  return true;
+}
+tplSel.addEventListener('change', () => {
+  if (!loadTemplate(tplSel.value, 0)) return;
   if (checked) check();
 });
 exSel.addEventListener('change', () => {
-  const c = casesOf(exampleFor)[Number(exSel.value)];
-  if (!c) return;
-  setForm(formFromCase(c));
+  if (!useCase(exampleFor, Number(exSel.value))) return;
+  checked = true;
   check();
+});
+
+/* "Try an example": the template's own cases.json, one of each decision first, then the rest */
+$('tryExample').addEventListener('click', () => {
+  if (!exampleFor && !loadTemplate(DEFAULT_TEMPLATE)) return;
+  const cases = casesOf(exampleFor);
+  const note = $('tryNote');
+  if (!cases.length) { note.textContent = `${exampleFor} has no cases.json to take an example from.`; return; }
+  const order = exampleOrder(cases);
+  const pos = (tryPos.get(exampleFor) ?? 0) % order.length;
+  tryPos.set(exampleFor, pos + 1);
+  const c = useCase(exampleFor, order[pos]);
+  checked = true;
+  check();
+  reveal();
+  note.textContent = `Example ${pos + 1} of ${cases.length}, from ${exampleFor}/cases.json: "${c.name ?? `case ${order[pos] + 1}`}" (the template expects ${c.expect?.decision ?? 'no decision'}). Press again for the next one.`;
+  $('tryExample').textContent = 'Try another example';
 });
 
 /* ---------------- payment form ---------------- */
@@ -163,7 +195,7 @@ function showFields() {
   const a = $('f-action').value;
   for (const node of document.querySelectorAll('[data-field]')) node.hidden = !hasField(node.dataset.field, a);
   const known = $('ix-known').checked;
-  $('ixGrid').setAttribute('aria-disabled', String(!known));
+  $('ixGrid').dataset.off = String(!known);
   for (const node of $('ixGrid').querySelectorAll('input, select')) node.disabled = !known;
 }
 $('f-action').addEventListener('change', showFields);
@@ -179,8 +211,23 @@ const SAYS = {
   needs_approval: 'Leeway would park it until the owner (or the team quorum) approves.',
   deny: 'Leeway would refuse it, whoever approves.',
 };
+let said = '';
+/** The live region screen readers hear: one short sentence per new decision, not the whole panel. */
+function say(text) { if (text !== said) { said = text; $('announce').textContent = text; } }
+const reduceMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+/** After an explicit Check: bring the decision into view (its top when it is taller than the window) and flash it. */
+function reveal() {
+  const r = $('result');
+  r.classList.remove('is-fresh');
+  void r.offsetWidth; // restarts the animation
+  r.classList.add('is-fresh');
+  const box = r.getBoundingClientRect(), top = 92, vh = window.innerHeight;
+  if (box.top >= top && box.bottom <= vh) return;
+  const y = box.height > vh - top || box.top < top ? box.top - top : box.bottom - vh + 12;
+  window.scrollBy({ top: y, behavior: reduceMotion() ? 'auto' : 'smooth' });
+}
 function check() {
-  const body = $('resBody'), empty = $('resEmpty');
+  const body = $('resBody'), empty = $('resEmpty'), result = $('result');
   empty.hidden = true;
   body.hidden = false;
   const badge = $('badge'), text = $('verdictText'), reasons = $('reasons'), budgets = $('budgets'), trace = $('trace');
@@ -190,6 +237,8 @@ function check() {
   if (!doc) {
     badge.className = 'pp-badge pp-badge--error'; badge.textContent = 'no decision';
     text.textContent = 'The policy file is invalid: fix the errors under the editor first.';
+    result.dataset.decision = 'error';
+    say(`No decision. ${text.textContent}`);
     return;
   }
   const form = getForm();
@@ -197,17 +246,21 @@ function check() {
   try { out = decide(engine, doc, form); } catch (e) {
     badge.className = 'pp-badge pp-badge--error'; badge.textContent = 'invalid payment';
     text.textContent = String(e.message).replace(/^payment: /, '');
+    result.dataset.decision = 'error';
+    say(`Invalid payment. ${text.textContent}`);
     return;
   }
   const { res, input, history } = out;
   badge.className = `pp-badge pp-badge--${res.decision}`;
   badge.textContent = res.decision;
+  result.dataset.decision = res.decision;
   const base = ['allow', 'needs_approval', 'deny'].includes(form.base) ? form.base : 'allow';
   const restricting = res.matched.filter((m) => m.effect !== 'allow');
   text.textContent = restricting.length || base === 'allow' ? SAYS[res.decision] : `Unchanged: the environment's decision (${base}, an input here) stands, and no rule makes it stricter.`;
   for (const r of res.reasons) reasons.append(el('li', null, r));
   if (!res.reasons.length) reasons.append(el('li', null, base === 'allow' ? 'No rule restricts this payment. On the server the environment limits, screening and simulation still apply first.' : 'No rule restricts this payment further.'));
   if (base !== 'allow') reasons.append(el('li', null, `Environment decision before the file: ${base} (an input here; the file can only make it stricter).`));
+  say(`Decision: ${res.decision}. ${text.textContent} ${reasons.firstChild?.textContent ?? ''}`.trim());
   const rows = budgetRows(res, input.valueUsd);
   if (rows.length) {
     $('budgetBox').hidden = false;
@@ -242,7 +295,7 @@ function renderCases(results) {
     const b = el('button', null, r.name);
     b.type = 'button';
     b.title = 'Load this case into the payment form';
-    b.addEventListener('click', () => { setForm(formFromCase(casesOf(exampleFor)[i])); checked = true; check(); $('pay').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    b.addEventListener('click', () => { useCase(exampleFor, i); checked = true; check(); reveal(); });
     li.append(b, ` · ${r.detail}`);
     list.append(li);
   });
@@ -274,6 +327,22 @@ $('share').addEventListener('click', async () => {
 });
 async function loadShared() {
   if (!location.hash) return false;
+  const link = parseTemplateLink(location.hash); // #t=<template>[&c=<case>]: the links in docs/POLICY.md and the templates README
+  if (link) {
+    const t = TEMPLATES.find((x) => x.name === link.template);
+    const note = $('shareNote');
+    if (!t) { note.className = 'pp-note pp-note--bad'; note.textContent = `The link names a template this page does not have ("${link.template}"); pick one from the menu.`; return false; }
+    const hasCase = link.case != null && Boolean(casesOf(t.name)[link.case]);
+    note.className = link.case != null && !hasCase ? 'pp-note pp-note--bad' : 'pp-note';
+    note.textContent = link.case != null && !hasCase ? `${t.name} has no case ${link.case}; it opened with its first case instead.` : `Opened the ${t.name} template from a link.`;
+    exampleFor = t.name;
+    setPolicy(t.policy);
+    setTemplateSelect(t.name);
+    useCase(t.name, hasCase ? link.case : openingCase(t.name));
+    checked = true;
+    check();
+    return true;
+  }
   try {
     const s = await decodeShare(location.hash);
     if (!s) return false;
@@ -304,7 +373,6 @@ if (!(await loadShared())) {
   exampleFor = t.name;
   setPolicy(t.policy);
   setTemplateSelect(t.name);
-  const c = casesOf(t.name).find((x) => x.expect?.decision === 'allow') ?? casesOf(t.name)[0];
-  if (c) setForm(formFromCase(c)); else showFields();
+  useCase(t.name, openingCase(t.name));
 }
 document.body.dataset.ready = '1';

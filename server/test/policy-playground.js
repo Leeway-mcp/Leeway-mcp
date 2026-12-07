@@ -5,7 +5,8 @@
 //   4. every template case, and a table of variants of each (amounts, times, agents, actions, chains, history), gets the
 //      same input, decision, matched rules, reasons, trace and budget figures in both; so do invalid policies (errors)
 //   5. the page's model (form -> input, history, share link) round-trips and decides as `policy test` does
-//   6. with puppeteer-core (D:\leeway-tmp\shot) and Chrome: the page itself, at desktop and phone width
+//   6. the "Open in playground" links in docs/POLICY.md and the templates README name every template, and only those
+//   7. with puppeteer-core (D:\leeway-tmp\shot) and Chrome: the page itself, at desktop and phone width
 // The site modules are copied into a temp folder with {"type":"module"} so Node loads the exact bytes the site serves.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -255,10 +256,34 @@ group('5. page model: form, history, share link');
   const rej = async (h) => { try { await M.decodeShare(h); return ''; } catch (e) { return e.message; } };
   check('share link: damaged or foreign fragments are refused with a reason, others ignored', /damaged/.test(await rej('#p=z.AAAA')) && /damaged|not a policy playground/.test(await rej(`#p=j.${Buffer.from('{"v":2}').toString('base64url')}`)) && (await M.decodeShare('#top')) === null);
   check('usd(): the engine\'s money format, negatives too', M.usd(2) === '$2' && M.usd(1.2) === '$1.20' && M.usd(0.005) === '$0.005' && M.usd(-0.03) === '-$0.03');
+  check('template link: #t=<name>[&c=<n>] parses, anything else is not one', same(M.parseTemplateLink('#t=dex-trader'), { template: 'dex-trader', case: null }) && same(M.parseTemplateLink('t=night-mode&c=3'), { template: 'night-mode', case: 3 }) && ['#t=', '#t=Dex', '#t=a/b', '#t=x&c=-1', '#p=z.AAAA', '#t=x&c=1&y=2', ''].every((h) => M.parseTemplateLink(h) === null) && M.templateLink('dex-trader') === 'https://leeway.icu/playground.html#t=dex-trader' && M.templateLink('dex-trader', 2) === 'https://leeway.icu/playground.html#t=dex-trader&c=2');
+  {
+    let ok = true;
+    const firsts = [];
+    for (const t of B.TEMPLATES) {
+      const cases = JSON.parse(t.cases).cases ?? JSON.parse(t.cases);
+      const order = M.exampleOrder(cases);
+      const ds = order.slice(0, 3).map((i) => cases[i].expect?.decision);
+      const kinds = new Set(cases.map((c) => c.expect?.decision));
+      ok &&= order.length === cases.length && new Set(order).size === cases.length && new Set(ds).size === Math.min(3, kinds.size);
+      firsts.push(`${t.name}:${ds.join('/')}`);
+    }
+    check('"Try an example" order: every case once, the first presses show different decisions', ok, firsts.slice(0, 3).join(' '));
+  }
 }
 
-/* 6. the page in Chrome */
-group('6. the page in a browser');
+/* 6. deep links in the docs */
+group('6. "Open in playground" links in the docs');
+for (const rel of ['docs/POLICY.md', 'examples/policies/templates/README.md']) {
+  const text = fs.readFileSync(path.join(root, rel), 'utf8');
+  const links = [...text.matchAll(/https:\/\/leeway\.icu\/playground\.html(#[^)\s]*)/g)].map((m) => m[1]);
+  const named = links.map((h) => M.parseTemplateLink(h)?.template ?? `(not a template link: ${h})`);
+  const want = B.TEMPLATES.map((t) => t.name);
+  check(`${rel}: one "Open in playground" link per template (${links.length}), each a template link the page opens`, same([...named].sort(), [...want].sort()), named.filter((n) => !want.includes(n)).join(', '));
+}
+
+/* 7. the page in Chrome */
+group('7. the page in a browser');
 const html = fs.readFileSync(path.join(siteDir, 'playground.html'), 'utf8');
 const pageJs = fs.readFileSync(path.join(siteDir, 'js', 'policy-playground.js'), 'utf8');
 check('playground.html: CSP allows scripts from self only and no network (connect-src \'none\')', /script-src 'self';/.test(html) && /connect-src 'none'/.test(html));
@@ -333,6 +358,46 @@ else {
       const shared = await page2.evaluate(() => ({ badge: document.getElementById('badge').textContent, amount: document.getElementById('f-amount').value, spent: document.getElementById('f-spentToday').value, tpl: document.getElementById('tpl').value }));
       check('browser: the share link reopens with the same policy, payment and decision', shared.badge === 'needs_approval' && shared.amount === '0.08' && shared.spent === '2.95' && shared.tpl === 'x402-api-consumer', JSON.stringify(shared));
       await page2.close();
+      // a docs deep link (#t=<template>) opens that template with its opening case, checked
+      const page3 = await browser.newPage();
+      page3.on('pageerror', (e) => errors.push(e.message));
+      page3.on('request', (rq) => requests.push(rq.url()));
+      await page3.setViewport({ width: 1440, height: 900 });
+      await page3.goto(`${origin}/playground.html#t=dex-trader`, { waitUntil: 'networkidle2', timeout: 45000 });
+      await page3.waitForSelector('body[data-ready="1"]', { timeout: 20000 });
+      const dex = B.TEMPLATES.find((t) => t.name === 'dex-trader');
+      const dexCases = JSON.parse(dex.cases).cases ?? JSON.parse(dex.cases);
+      const deep = await page3.evaluate(() => ({ tpl: document.getElementById('tpl').value, ex: document.getElementById('example').value, badge: document.getElementById('badge').textContent, valid: document.getElementById('vstatus').textContent }));
+      const deepWant = dexCases[Number(deep.ex)] && outcome(PF, docs['dex-trader'].s, dexCases[Number(deep.ex)]).res.decision;
+      check('browser: a docs link (#t=dex-trader) opens that template with one of its cases, checked, with the server\'s decision', deep.tpl === 'dex-trader' && /Valid/.test(deep.valid) && deep.ex !== '' && deep.badge === deepWant, JSON.stringify(deep));
+      // "Try an example": the next case of the template, checked; the decision is announced and the panel is in view
+      const tries = [];
+      for (let k = 0; k < 3; k++) {
+        await page3.click('#tryExample');
+        await page3.waitForFunction(() => document.getElementById('tryNote').textContent.startsWith('Example'), { timeout: 5000 });
+        await new Promise((r) => setTimeout(r, 700));
+        tries.push(await page3.evaluate(() => {
+          const res = document.getElementById('result'), box = res.getBoundingClientRect(), ed = document.querySelector('.pp-editor').getBoundingClientRect();
+          return { ex: document.getElementById('example').value, badge: document.getElementById('badge').textContent, state: res.dataset.decision, said: document.getElementById('announce').textContent, top: box.top, bottom: box.bottom, vh: innerHeight, edTop: ed.top, edBottom: ed.bottom };
+        }));
+      }
+      const tryOk = tries.every((t) => t.badge === outcome(PF, docs['dex-trader'].s, dexCases[Number(t.ex)]).res.decision && t.state === t.badge && t.said.startsWith(`Decision: ${t.badge}.`));
+      check('browser: "Try an example" loads cases from cases.json, checks them, announces the decision (aria-live) and colours the panel', tryOk && new Set(tries.map((t) => t.ex)).size === 3 && new Set(tries.map((t) => t.badge)).size >= 2, JSON.stringify(tries.map((t) => [t.ex, t.badge, t.said.slice(0, 40)])));
+      const last = tries[tries.length - 1];
+      check('browser: at 1440x900 the decision is in view after "Try an example" and the editor stays beside it (sticky, within the window)', last.top >= 76 && last.top < last.vh - 120 && Math.abs(last.edTop - 90) <= 2 && last.edBottom <= last.vh, JSON.stringify(last));
+      const unlabelled = await page3.evaluate(() => [...document.querySelectorAll('main input, main select, main textarea')].filter((e) => !(e.labels?.length || e.getAttribute('aria-label') || e.getAttribute('aria-labelledby'))).map((e) => e.id));
+      check('browser: every input, select and textarea has a label', unlabelled.length === 0, unlabelled.join(', '));
+      await page3.goto('about:blank');
+      await page3.goto(`${origin}/playground.html#t=no-such-template`, { waitUntil: 'networkidle2', timeout: 45000 });
+      await page3.waitForSelector('body[data-ready="1"]', { timeout: 20000 });
+      const noTpl = await page3.evaluate(() => ({ note: document.getElementById('shareNote').textContent, tpl: document.getElementById('tpl').value }));
+      check('browser: a link to a template the page does not have says so and opens the default template', /does not have \("no-such-template"\)/.test(noTpl.note) && noTpl.tpl === 'x402-api-consumer', JSON.stringify(noTpl));
+      await page3.setViewport({ width: 1024, height: 768 });
+      await page3.goto(`${origin}/playground.html`, { waitUntil: 'networkidle2', timeout: 45000 });
+      await page3.waitForSelector('body[data-ready="1"]', { timeout: 20000 });
+      const w1024 = await page3.evaluate(() => document.documentElement.scrollWidth);
+      check('browser: no horizontal scrolling at 1024 px', w1024 <= 1024, String(w1024));
+      await page3.close();
       // validation errors: broken JSON and a schema error
       await page.evaluate(() => { const e = document.getElementById('policy'); e.value = '{\n  "version": 2,\n  "rules": [ { "name": "a", "when": { "merchant": "*.github.io" }, "effect": "deny" } ]\n}'; e.dispatchEvent(new Event('input', { bubbles: true })); });
       await page.waitForFunction(() => /Invalid/.test(document.getElementById('vstatus').textContent), { timeout: 5000 });
@@ -348,6 +413,10 @@ else {
       await page.click('#check');
       const width = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, bw: document.body.scrollWidth }));
       check('browser: no horizontal scrolling at 390 px', width.sw <= 390 && width.bw <= 390, JSON.stringify(width));
+      await page.click('#tryExample');
+      await new Promise((r) => setTimeout(r, 700));
+      const phone = await page.evaluate(() => { const b = document.getElementById('result').getBoundingClientRect(); return { top: b.top, vh: innerHeight, sw: document.documentElement.scrollWidth, badge: document.getElementById('badge').textContent }; });
+      check('browser: at 390 px "Try an example" scrolls the decision into view, still without horizontal scrolling', phone.top >= 0 && phone.top < phone.vh - 100 && phone.sw <= 390 && ['allow', 'needs_approval', 'deny'].includes(phone.badge), JSON.stringify(phone));
       const outside = requests.filter((u) => !u.startsWith(`${origin}/`) && !u.startsWith('https://fonts.googleapis.com/') && !u.startsWith('https://fonts.gstatic.com/'));
       check('browser: no request left 127.0.0.1 (fonts aside), no page errors', outside.length === 0 && errors.length === 0, `${errors.join('; ')} ${outside.join(' ')}`);
       await page.close();
