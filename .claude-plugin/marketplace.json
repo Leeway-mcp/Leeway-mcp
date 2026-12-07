@@ -1,6 +1,6 @@
 {
   "name": "leeway-mcp",
-  "description": "Leeway: spending guardrails for AI agents. Claude Code plugin for the leeway-mcp server (read-only by default) with a check-before-you-pay skill.",
+  "description": "Leeway: spending guardrails for AI agents. Claude Code plugin for the leeway-mcp server (read-only by default) with check-before-you-pay, explain-refusal and policy-from-goal skills.",
   "owner": {
     "name": "Leeway",
     "email": "support@leeway.icu",
@@ -10,7 +10,7 @@
     {
       "name": "leeway",
       "source": "./claude-plugin",
-      "description": "Runs the leeway-mcp server read-only (LEEWAY_PROFILE=readonly, LEEWAY_EXECUTION=off) and adds a check-before-you-pay skill: address and token risk checks, pre-sign simulation and a policy check before any payment, swap, approval or transfer.",
+      "description": "Runs the leeway-mcp server read-only (LEEWAY_PROFILE=readonly, LEEWAY_EXECUTION=off) and adds a check-before-you-pay skill: address and token risk checks, pre-sign simulation and a policy check before any payment, swap, approval or transfer; plain explanations of refusals; policy drafts for the owner; ledger and calldata checks; a warn-only hook for other servers' payment tools.",
       "category": "security",
       "tags": ["wallet", "spend-limits", "transaction-simulation", "x402", "human-in-the-loop", "mcp"]
     }

@@ -77,19 +77,21 @@ claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport st
 
 ## Install as a Claude Code plugin
 
-_Since 1.0.0 (the plugin starts the server from npm)._ It bundles the server with the same read-only settings as the one-click installs, plus a **check-before-you-pay** skill. In Claude Code:
+_Since 1.0.0 (the plugin starts the server from npm)._ It bundles the server with the same read-only settings as the one-click installs, plus skills that check before Claude pays and explain refusals. Nothing in it can approve or spend. In Claude Code:
 
 ```
 /plugin marketplace add Leeway-mcp/Leeway-mcp
 /plugin install leeway@leeway-mcp
 ```
 
-From a shell: `claude plugin marketplace add Leeway-mcp/Leeway-mcp`, then `claude plugin install leeway@leeway-mcp`. Add `--sparse .claude-plugin claude-plugin` to the first command to skip the rest of the repository.
+Or in one step: `/plugin install leeway --marketplace Leeway-mcp/Leeway-mcp`. From a shell: `claude plugin marketplace add Leeway-mcp/Leeway-mcp`, then `claude plugin install leeway@leeway-mcp`. Add `--sparse .claude-plugin claude-plugin` to the first command to skip the rest of the repository.
 
-- **MCP server:** `npx -y leeway-mcp@latest` with `LEEWAY_PROFILE=readonly` and `LEEWAY_EXECUTION=off`, so no tool can sign
+- **MCP server:** `npx -y leeway-mcp@1.0.2` (pinned, moved with each release) with `LEEWAY_PROFILE=readonly` and `LEEWAY_EXECUTION=off`, so no tool can sign
 - **Skill `check-before-you-pay`:** before Claude pays, swaps, approves or sends, it runs `check_address`, `scan_token`, `swap_quote` or `simulate_tx`, `policy_check` and `x402_quote`. It never asks for a private key, treats "needs approval" as final until you decide, and explains refusals
-- **`/leeway-status`** (budget, spending, ledger, radar alerts) and **`/leeway-policy [action]`** (the limits in force, plus an optional dry run)
-- No hooks and no pre-approved tools. Details: [`claude-plugin/README.md`](claude-plugin/README.md)
+- **Skill `explain-refusal`:** when Leeway refuses or parks a spend, Claude explains each reason in plain words and what the owner can do (approve in Telegram or the CLI, a grant or session, the setting that decided), never a way around a limit
+- **Skill `policy-from-goal`:** a plain-English goal becomes a draft `leeway.policy.json` with `policy test` cases, using only conditions the engine supports; you check, test and apply it
+- **`/leeway-status`** (budget, spending, ledger, radar alerts), **`/leeway-policy [action]`** (the limits in force, plus an optional dry run), **`/leeway-ledger [period]`** (recent ledger activity, no secrets printed) and **`/leeway-guard-check`** (Leeway's verdict on pasted calldata or typed data, informational)
+- One warn-only hook: a warning before Claude calls a payment-like tool of another MCP server, which Leeway does not cover. It never blocks or approves, and no tool is pre-approved. Details: [`claude-plugin/README.md`](claude-plugin/README.md)
 
 ## Tool profiles
 
