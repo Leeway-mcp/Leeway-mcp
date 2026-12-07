@@ -21,7 +21,8 @@ What every example does (`leeway-demo.mjs`, the same file in each folder):
 
 - starts this repository's Leeway MCP server read-only (`LEEWAY_EXECUTION=off`) and the Leeway Firewall in front of `https://base-sepolia-rpc.publicnode.com` (override with `LEEWAY_PROXY_UPSTREAM`);
 - keeps all Leeway state in a new temp folder (`LEEWAY_DEMO_STATE` to choose one), never `~/.leeway-mcp`;
-- uses `0x000000000000000000000000000000000000dEaD` as the wallet: it holds test ETH, so the firewall's simulation on live Base Sepolia works, and nobody holds its key.
+- uses `0x000000000000000000000000000000000000dEaD` as the wallet: it holds test ETH, so the firewall's simulation on live Base Sepolia works, and nobody holds its key;
+- for tests only, `LEEWAY_DEMO_PRELOAD` names a module node preloads into the two Leeway processes: `server/test/tutorials.js` runs these examples offline that way, with the repository's chain stub and a local stand-in for the upstream node ([tutorials](../../docs/tutorials/README.md)).
 
 The examples need network access (Base Sepolia RPC, price feeds) and Node 22 (LangChain: 20). They depend on this repository's `server/` (`"leeway-mcp": "file:../../../server"`); outside the repository, use the released `leeway-mcp` version that ships the adapters. Docs: [docs/ADAPTERS.md](../../docs/ADAPTERS.md).
 

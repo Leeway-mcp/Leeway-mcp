@@ -152,7 +152,17 @@ async def main() -> None:
                 model2: Any = model if os.environ.get("OPENAI_API_KEY") else ScriptedModel(script)
                 agent2 = Agent(name="Leeway guarded buyer", instructions=L.SYSTEM, model=model2, tools=tools)
                 result = await Runner.run(agent2, task, max_turns=8)
-                print_run(result)
+                seen = print_run(result)
+                # the call Leeway parked is an approval request again; the app approves, the tool looks again, and
+                # this time the owner has approved, so the guard sends it with the approval id
+                for _ in range(3):
+                    if not result.interruptions:
+                        break
+                    run_state = result.to_state()
+                    for item in result.interruptions:
+                        run_state.approve(item)
+                    result = await Runner.run(agent2, run_state)
+                    seen = print_run(result, seen)
                 print(f"Agent: {result.final_output}\n")
     if merchant:
         merchant.shutdown()
