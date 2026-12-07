@@ -475,6 +475,23 @@ for (const [label, budget, seedAt, nowIso] of [
   P.releaseClaim(again.claim);
 }
 
+/* ---------------- AA-4: an approve() names its token ---------------- */
+{
+  const { txAction } = await import('../src/onchain.js');
+  const ATTACKER = '0x' + 'ee'.repeat(20);
+  const usdcOnly = validatePolicy(v2([{ name: 'usdc-only', when: { asset: { not_in: [USDC] } }, effect: 'deny' }])).doc;
+  const approveData = '0x095ea7b3' + ATTACKER.slice(2).padStart(64, '0') + 'f'.repeat(64);
+  const a = txAction({ chain: 'base', to: WETH, data: approveData, changes: [], symbol: 'ETH', approvals: [{ token: WETH, spender: ATTACKER, raw: 2n ** 256n - 1n }], metas: [{ address: WETH, symbol: 'WETH' }] });
+  const act = PF.normAction(a);
+  check('AA-4: txAction for approve(attacker, max) on WETH names WETH (address and symbol) and counts one allowance', act.type === 'contract_call' && act.assets.includes(WETH) && act.assets.includes('weth') && act.approvals === 1, JSON.stringify(act));
+  check('AA-4: an asset allow-list (USDC only) refuses that approve (before: allow, the action named no token)', applyRules(usdcOnly, { ...act, counterparty: WETH, parties: [ATTACKER], agent: SINGLE_AGENT, valueUsd: 0, at: Date.now() }).decision === 'deny');
+  check('AA-4: an approve of USDC itself passes the USDC allow-list', applyRules(usdcOnly, { ...PF.normAction(txAction({ chain: 'base', to: USDC, data: approveData, changes: [], approvals: [{ token: USDC, spender: ATTACKER, raw: 5n }], metas: [] })), counterparty: USDC, agent: SINGLE_AGENT, valueUsd: 0, at: Date.now() }).decision === 'allow');
+  const revoke = PF.normAction(txAction({ chain: 'base', to: WETH, data: '0x095ea7b3' + ATTACKER.slice(2).padStart(64, '0') + '0'.repeat(64), changes: [], approvals: [] }));
+  check('AA-4: a revoke grants nothing: no allowance counted (revoking stays a revoke)', revoke.type === 'revoke' && revoke.approvals === undefined);
+  const bare = { type: 'contract_call', chain: 'base', contract: WETH, method: '0x095ea7b3', counterparty: WETH, valueUsd: 0, at: Date.now() };
+  check('AA-4: a contract call that grants an allowance but names no token: the asset allow-list applies fail closed; a plain contract call stays out of it', hit({ asset: { not_in: [USDC] } }, { ...bare, approvals: 1 }, { failClosed: true }) && !hit({ asset: { not_in: [USDC] } }, bare, { failClosed: true }));
+}
+
 /* ---------------- fuzz: random version 2 files never widen what the environment allows ---------------- */
 let seed = 0xc0ffee;
 const rand = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };

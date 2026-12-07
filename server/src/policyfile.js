@@ -537,6 +537,8 @@ export function normAction(a = {}) {
   // everyone else who receives value (x402 pay-to, token recipients behind a contract, allowance spenders), canonical
   // like the counterparty: recorded in the ledger action and in claims so that a counterparty budget counts the spends
   // where that counterparty was a party, not only the main counterparty (entries without parties count as before)
+  // how many allowances the action grants (onchain.js txAction): an asset condition then applies to a contract call
+  if (Number.isInteger(a.approvals) && a.approvals > 0) out.approvals = Math.min(a.approvals, 999);
   const parties = (Array.isArray(a.parties) ? a.parties : []).filter((x) => typeof x === 'string' && x.trim() && x.length <= 300).map((x) => canonCounterparty(x) ?? lc(x).trim());
   if (parties.length) out.parties = [...new Set(parties)].sort().slice(0, 64);
   return out;
@@ -681,8 +683,9 @@ const CONDITIONS = [
   ['days', (i) => i.at, (w, t) => { const l = localTime(t, w.tz ?? null); return l ? w.days.includes(l.wd) : null; }],
 ];
 const isUnknown = (v) => v == null || (Array.isArray(v) && !v.length);
-// whether a field the action does not state applies to its type (APPLIES)
-const applies = (name, type) => !type || !APPLIES[name] || APPLIES[name].includes(type);
+// whether a field the action does not state applies to its type (APPLIES); asset also applies to a contract call that
+// grants allowances (approve, permit, Permit2): the tokens it opens up are assets it touches (red team AA-4)
+const applies = (name, type, input) => !type || !APPLIES[name] || APPLIES[name].includes(type) || (name === 'asset' && type === 'contract_call' && input.approvals > 0);
 
 /**
  * Whether `rule` matches `input` ({type, chain, assets, contract, method, slippageBps, counterparty, parties, agent,
