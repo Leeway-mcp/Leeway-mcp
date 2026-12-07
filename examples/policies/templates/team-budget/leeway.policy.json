@@ -1,0 +1,85 @@
+{
+  "version": 2,
+  "description": "Template team-budget (version 2): several agents on one wallet (multi-agent mode, LEEWAY_AGENTS_FILE) share one team budget. The file sets the team's overall per-action and daily budget, a daily budget per agent, which agent may do what (only the buyer pays APIs, only the trader swaps, the research agent never spends), sub-budgets for x402 and for trading, a hard daily ceiling, Base and testnets only. In single-agent mode the acting agent is _single, so the buyer and trader rules refuse x402 and swaps there. A starting point, not compliance or legal advice: replace the agent ids with your registry's.",
+  "rules": [
+    {
+      "name": "team-budget",
+      "description": "The whole team: $50 an action and $200 a UTC day, then the owner decides",
+      "effect": "allow",
+      "budget": { "per_tx_usd": 50, "daily_usd": 200, "over": "needs_approval" }
+    },
+    {
+      "name": "per-agent-budget",
+      "description": "Each agent on its own: $100 a UTC day, then the owner decides (the registry's dailyLimitUsd still applies on top)",
+      "effect": "allow",
+      "budget": { "daily_usd": 100, "per": "agent", "over": "needs_approval" }
+    },
+    {
+      "name": "team-ceiling",
+      "description": "The whole team: above $500 a UTC day everything is refused, whoever approves",
+      "effect": "allow",
+      "budget": { "daily_usd": 500, "over": "deny" }
+    },
+    {
+      "name": "no-large-actions",
+      "description": "Nothing above $250 in one action",
+      "when": { "usd": { "min": 250.01 } },
+      "effect": "deny"
+    },
+    {
+      "name": "only-buyer-pays-apis",
+      "description": "x402 and MPP payments come from the buyer agent only (replace the id)",
+      "when": { "action": "x402", "agent": { "not_in": ["buyer"] } },
+      "effect": "deny"
+    },
+    {
+      "name": "only-trader-swaps",
+      "description": "Swaps come from the trader agent only (replace the id)",
+      "when": { "action": "swap", "agent": { "not_in": ["trader"] } },
+      "effect": "deny"
+    },
+    {
+      "name": "research-never-spends",
+      "description": "The research agent reads; anything with a USD value is refused for it",
+      "when": { "agent": "research", "usd": { "min": 0.01 } },
+      "effect": "deny"
+    },
+    {
+      "name": "x402-pool",
+      "description": "API payments of all agents together: $25 a UTC day, then the owner decides",
+      "when": { "action": "x402" },
+      "effect": "allow",
+      "budget": { "daily_usd": 25, "over": "needs_approval" }
+    },
+    {
+      "name": "trading-pool",
+      "description": "Swaps of all agents together: $80 a UTC day, then the owner decides",
+      "when": { "action": "swap" },
+      "effect": "allow",
+      "budget": { "daily_usd": 80, "over": "needs_approval" }
+    },
+    {
+      "name": "base-and-testnets-only",
+      "description": "The team works on Base and the testnets; any other chain is refused",
+      "when": { "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood"] },
+      "effect": "deny"
+    },
+    {
+      "name": "contract-calls-ask",
+      "description": "Every contract call other than a revoke asks the owner",
+      "when": { "action": "contract_call" },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "permits-ask",
+      "when": { "action": "permit" },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "no-signatures",
+      "description": "Agents do not sign arbitrary messages or orders",
+      "when": { "action": "signature" },
+      "effect": "deny"
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "version": 2,
+  "description": "Template x402-api-consumer (version 2): an agent that pays for APIs over x402 in USDC on Base and does nothing else. Only the listed API hosts (any other merchant is refused), small per-call and daily budgets, and x402 Endpoint Facts (LEEWAY_X402_INDEX) consulted on every payment: an endpoint the index cannot vouch for asks the owner. A starting point, not compliance or legal advice: replace the example hosts and run policy test before use.",
+  "rules": [
+    {
+      "name": "x402-only",
+      "description": "This agent only pays for APIs: transfers, swaps, contract calls, permits and other signatures are refused (revoking an allowance stays possible)",
+      "when": { "action": ["transfer", "swap", "contract_call", "permit", "signature"] },
+      "effect": "deny"
+    },
+    {
+      "name": "base-only",
+      "description": "x402 payments settle on Base or Base Sepolia; any other network is refused",
+      "when": { "action": "x402", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "sepolia", "polygon-amoy"] },
+      "effect": "deny"
+    },
+    {
+      "name": "listed-apis-only",
+      "description": "The merchants this agent may pay (replace these hosts): any other x402 or MPP merchant is refused, whoever approves",
+      "when": { "action": "x402", "merchant": { "not_in": ["api.example-data.com", "*.example-weather.com", "api.example-search.com"] } },
+      "effect": "deny"
+    },
+    {
+      "name": "known-apis",
+      "description": "The cheap data APIs among them: at most $0.10 per call and $3 a day across them, then the owner decides",
+      "when": { "action": "x402", "merchant": ["api.example-data.com", "*.example-weather.com"] },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 0.1, "daily_usd": 3, "over": "needs_approval" }
+    },
+    {
+      "name": "per-call-cap",
+      "description": "Any single API call above $0.50 asks the owner (the search API has no budget of its own)",
+      "when": { "action": "x402" },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 0.5, "over": "needs_approval" }
+    },
+    {
+      "name": "daily-ceiling",
+      "description": "All x402 payments together: $10 a UTC day, then refused until the next day",
+      "when": { "action": "x402" },
+      "effect": "allow",
+      "budget": { "daily_usd": 10, "over": "deny" }
+    },
+    {
+      "name": "large-call",
+      "description": "A single API payment of $5 or more is refused, whoever approves",
+      "when": { "action": "x402", "usd": { "min": 5 } },
+      "effect": "deny"
+    },
+    {
+      "name": "unlisted-endpoint",
+      "description": "The index has not probed this exact endpoint (or cannot answer): the owner looks first",
+      "when": { "action": "x402", "x402_index": { "listed": false } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "pay-to-changed",
+      "description": "The pay-to of this 402 is not one the index saw this endpoint advertise",
+      "when": { "action": "x402", "x402_index": { "listed": true, "pay_to_matches": false } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "flaky-endpoint",
+      "description": "Fewer than 90% of the index's probes in the last 7 days got an answer",
+      "when": { "action": "x402", "x402_index": { "listed": true, "uptime_7d": { "max": 0.89 } } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "new-pay-to",
+      "description": "The pay-to address was first seen on Base 7 days ago or less",
+      "when": { "action": "x402", "chain": "base", "x402_index": { "age_days": { "max": 7 } } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "pattern-text",
+      "description": "The 402 this listed endpoint served carries a text pattern the index flags (a missing flag says nothing)",
+      "when": { "action": "x402", "x402_index": { "listed": true, "flags": "any" } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "mpp-asks",
+      "description": "MPP is a preview in Leeway: every MPP charge asks the owner",
+      "when": { "action": "x402", "protocol": "mpp" },
+      "effect": "needs_approval"
+    }
+  ]
+}

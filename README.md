@@ -313,7 +313,7 @@ _Since 0.9._ Guardrails a team can review like code: `LEEWAY_POLICY_FILE` points
 - **Traceable.** Every decision names the rules that matched; the reason appears in the approval request the owner sees, and every spend in the ledger records its action and the matched rules with the file's hash.
 - **Reviewable.** `leeway-mcp policy check` prints the rules in canonical form with a sha256; `policy test <dir>` runs fixture cases (exit 1 on a mismatch, for CI); `policy replay --since 30d --policy candidate.json` re-evaluates the real ledger under a candidate and says how many spends it would have parked or refused, by rule, without touching any state. The read-only MCP tool `policy_explain` returns the decision and the rule trace for a proposed action.
 
-Four starting points with fixture cases live in [`examples/policies/`](examples/policies/): conservative, x402 API agent, trading agent with Parity Guard, team treasury.
+Four starting points with fixture cases live in [`examples/policies/`](examples/policies/): conservative, x402 API agent, trading agent with Parity Guard, team treasury. Ten templates for common agents (x402 API consumer, DEX trader, Robinhood Chain stock trader, treasury payouts, subscription payments, read-only research, team budget, night mode, strict screening, testnet only) ship in the package with their test cases: `leeway-mcp policy templates` lists them and `leeway-mcp policy init --template <name>` copies one into the current directory, never overwriting a file ([POLICY.md](docs/POLICY.md#templates)). They are starting points, not compliance or legal advice.
 
 ### Intent mandates
 

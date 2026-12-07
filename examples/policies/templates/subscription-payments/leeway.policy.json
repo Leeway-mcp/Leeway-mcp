@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "description": "Template subscription-payments (version 2): an agent that pays one subscription in USDC on Base to a fixed vendor address. One charge of up to $50 a calendar month to the vendor, $60 a day and $120 a calendar month for all transfers together, no trading, no paywalls, no contract calls. Pair it with LEEWAY_ALLOWLIST=<vendor address> so payments to anyone else ask. A starting point, not compliance or legal advice: replace the vendor address and the amount, then run policy test.",
+  "rules": [
+    {
+      "name": "transfers-only",
+      "description": "The agent pays the subscription by transfer: swaps, x402 payments, contract calls, permits and other signatures are refused (revoking an allowance stays possible)",
+      "when": { "action": ["swap", "x402", "contract_call", "permit", "signature"] },
+      "effect": "deny"
+    },
+    {
+      "name": "base-only",
+      "description": "The subscription is paid on Base; any other chain is refused",
+      "when": { "action": "transfer", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "base-sepolia", "sepolia", "polygon-amoy"] },
+      "effect": "deny"
+    },
+    {
+      "name": "no-native-coin",
+      "description": "The subscription is paid in USDC; the native coin and the usual volatile tokens are refused",
+      "when": { "action": "transfer", "asset": ["native", "eth", "weth", "wbtc", "cbbtc"] },
+      "effect": "deny"
+    },
+    {
+      "name": "subscription-vendor",
+      "description": "The vendor (replace this address): at most $50 a charge and $50 a calendar month (UTC), refused beyond that",
+      "when": { "action": "transfer", "counterparty": "0x3333333333333333333333333333333333333333" },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 50, "monthly_usd": 50, "over": "deny" }
+    },
+    {
+      "name": "all-payments-cap",
+      "description": "All transfers together, to the vendor or anyone else: $60 a UTC day and $120 a calendar month, refused beyond that",
+      "when": { "action": "transfer" },
+      "effect": "allow",
+      "budget": { "daily_usd": 60, "monthly_usd": 120, "over": "deny" }
+    }
+  ]
+}

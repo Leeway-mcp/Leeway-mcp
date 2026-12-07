@@ -1392,7 +1392,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // else, for a plain ERC-20 transfer / transferFrom of a curated or host-known token, the decoded recipient (tokenPayee),
   // else the called address
   const payee = !merchant && !pre.length && (curatedToken(chain, to) || hostTokens.some((t) => lc(t) === to)) ? tokenPayee(data) : null;
-  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], action: txAction({ action, chain, to, data, changes, symbol: c.symbol }) });
+  let policy = ctx.evaluate({ valueUsd: round(outUsd) ?? 0, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {
@@ -1448,14 +1448,19 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
 // the contract and 4-byte method. A caller that knows more (a swap: type, slippage, both tokens) passes `action`,
 // which this completes with the assets the simulation saw. Hosts that ignore it (the extension) lose nothing.
 const SEL_TRANSFER = '0xa9059cbb', SEL_APPROVE = '0x095ea7b3';
-function txAction({ action, chain, to, data, changes, symbol }) {
+// Allowances the call grants (approve, increaseAllowance, setApprovalForAll, Permit2 approve and the like, seen in the
+// simulated logs) are assets it touches: their tokens are added, and `approvals` counts them, so an asset allow-list
+// applies to a stand-alone approve too (red team AA-4). Revokes add nothing: revoking stays possible.
+export function txAction({ action, chain, to, data, changes, symbol, approvals = [], metas = [] }) {
   const sel = data === '0x' ? null : data.slice(0, 10).toLowerCase();
   const revoke = sel === SEL_APPROVE && data.length === 138 && /^0+$/.test(data.slice(74));
   const assets = (changes || []).flatMap((x) => (x.token === 'native' ? ['native', symbol] : [x.token, x.symbol])).filter((x) => x && x !== '???');
+  const symbolOf = new Map((metas || []).filter((m) => m && m.address).map((m) => [lc(m.address), m.symbol]));
+  for (const g of approvals || []) if (g?.token) { assets.push(lc(g.token)); const s = symbolOf.get(lc(g.token)); if (s && s !== '???') assets.push(s); }
   const base = { type: !sel || sel === SEL_TRANSFER ? 'transfer' : revoke ? 'revoke' : 'contract_call', chain, ...(sel && { contract: lc(to), method: sel }) };
   if (sel === SEL_TRANSFER || revoke) assets.push(lc(to));
   const a = { ...base, ...(action || {}) };
-  return { ...a, assets: [...new Set([...(action?.assets || []), ...assets].map(lc))] };
+  return { ...a, assets: [...new Set([...(action?.assets || []), ...assets].map(lc))], ...((approvals || []).length && { approvals: approvals.length }) };
 }
 /**
  * Why an RPC call failed: 'reverted' when the node ran the call and answered with a JSON-RPC

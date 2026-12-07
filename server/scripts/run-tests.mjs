@@ -57,6 +57,8 @@ export const STEPS = [
   "node test/onchainLimits.js",
   "node test/onchainExec.js",
   "node test/policy-file.js",
+  "node test/policy-templates.js",
+  "node test/policy-v2.js",
   "node test/radar.js",
   "node test/intents.js",
   "node test/intents-layers.js",

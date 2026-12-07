@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "description": "Template read-only-research: an agent that reads (risk scans, quotes, balances, policy_explain) and never spends. Every action that moves value or grants access is refused, whoever approves; revoking an allowance stays possible. Use it together with LEEWAY_PROFILE=readonly, which hides the spending tools: the file is the second layer if a profile or tool list is widened by mistake. A starting point, not compliance or legal advice.",
+  "rules": [
+    {
+      "name": "no-spending",
+      "description": "Research only: transfers, swaps, x402 payments, contract calls, permits and other signatures are refused",
+      "when": { "action": ["transfer", "swap", "x402", "contract_call", "permit", "signature"] },
+      "effect": "deny"
+    },
+    {
+      "name": "nothing-of-value",
+      "description": "Anything else that carries a USD value is refused too",
+      "when": { "usd": { "min": 0.01 } },
+      "effect": "deny"
+    }
+  ]
+}

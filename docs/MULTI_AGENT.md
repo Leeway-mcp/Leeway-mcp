@@ -84,6 +84,8 @@ LEEWAY_AGENT_ID=research npx leeway-mcp
 
 An invalid registry (unknown field, bad id, duplicate id or token hash, unknown profile, tool or chain, a negative limit, unreadable or unsafe file) stops the server at start. If the file breaks while the server runs, no agent authenticates until it is fixed (never a partial team).
 
+The policy file can add rules per agent on top (version 2, [POLICY.md](POLICY.md#agents)): the `agent` condition matches the agent a request authenticated as (`{ "not_in": ["buyer"] }` on x402 payments: only the buyer pays APIs), and `"per": "agent"` gives each agent its own daily, weekly or monthly budget in a rule. Like every rule they can only restrict; in single-agent mode the agent is the fixed value `_single`.
+
 ## Owner commands
 
 | Command | What it does |

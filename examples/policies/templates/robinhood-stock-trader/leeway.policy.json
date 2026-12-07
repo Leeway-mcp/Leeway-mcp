@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "description": "Template robinhood-stock-trader: an agent that trades Robinhood Chain stock tokens (TSLA, AAPL, NVDA, MSFT, SPY) through the guarded swap. Robinhood Chain only, tight slippage, stock tokens only inside the regular US session on weekdays, per-trade and daily budgets. Parity Guard (LEEWAY_EQ_PARITY_BAND_PCT), the NYSE calendar and the position cap (LEEWAY_EQ_MAX_POSITION_USD) stay on in the environment; these rules only add to them. A starting point, not compliance or legal advice.",
+  "rules": [
+    {
+      "name": "swaps-only",
+      "description": "The agent trades: it does not send funds, pay paywalls, sign permits or sign arbitrary messages",
+      "when": { "action": ["transfer", "x402", "permit", "signature"] },
+      "effect": "deny"
+    },
+    {
+      "name": "robinhood-chain-only",
+      "description": "Swaps run on Robinhood Chain; any other chain is refused",
+      "when": { "action": "swap", "chain": ["ethereum", "base", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "base-sepolia", "sepolia", "polygon-amoy"] },
+      "effect": "deny"
+    },
+    {
+      "name": "max-slippage",
+      "description": "Slippage above 0.5% is refused",
+      "when": { "action": "swap", "slippage_bps": { "min": 51 } },
+      "effect": "deny"
+    },
+    {
+      "name": "slippage-review",
+      "description": "Between 0.3% and 0.5% the owner looks first",
+      "when": { "action": "swap", "slippage_bps": { "min": 31, "max": 50 } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "outside-us-session",
+      "description": "Stock tokens trade only from 15:00 to 20:00 UTC: inside the regular NYSE session all year (14:30-21:00 UTC in winter, 13:30-20:00 UTC in summer). Holidays and half days are left to Parity Guard's market calendar",
+      "when": { "action": "swap", "asset": ["0x322f0929c4625ed5bad873c95208d54e1c003b2d", "0xaf3d76f1834a1d425780943c99ea8a608f8a93f9", "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec", "0xe93237c50d904957cf27e7b1133b510c669c2e74", "0x117cc2133c37b721f49de2a7a74833232b3b4c0c", "tsla", "aapl", "nvda", "msft", "spy"], "utc_hours": { "from": 20, "to": 15 } },
+      "effect": "deny"
+    },
+    {
+      "name": "no-weekend-stocks",
+      "description": "No stock token trades on Saturday or Sunday (UTC)",
+      "when": { "action": "swap", "asset": ["0x322f0929c4625ed5bad873c95208d54e1c003b2d", "0xaf3d76f1834a1d425780943c99ea8a608f8a93f9", "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec", "0xe93237c50d904957cf27e7b1133b510c669c2e74", "0x117cc2133c37b721f49de2a7a74833232b3b4c0c", "tsla", "aapl", "nvda", "msft", "spy"], "days": ["sat", "sun"] },
+      "effect": "deny"
+    },
+    {
+      "name": "trade-budget",
+      "description": "Up to $100 a trade (the LEEWAY_EQ_MAX_TRADE_USD default) and $500 a UTC day, then the owner decides",
+      "when": { "action": "swap" },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 100, "daily_usd": 500, "over": "needs_approval" }
+    },
+    {
+      "name": "daily-trading-ceiling",
+      "description": "Swaps above $1,000 a UTC day are refused, whoever approves",
+      "when": { "action": "swap" },
+      "effect": "allow",
+      "budget": { "daily_usd": 1000, "over": "deny" }
+    },
+    {
+      "name": "no-large-stock-trades",
+      "description": "A single stock token trade above $500 is refused",
+      "when": { "action": "swap", "asset": ["0x322f0929c4625ed5bad873c95208d54e1c003b2d", "0xaf3d76f1834a1d425780943c99ea8a608f8a93f9", "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec", "0xe93237c50d904957cf27e7b1133b510c669c2e74", "0x117cc2133c37b721f49de2a7a74833232b3b4c0c", "tsla", "aapl", "nvda", "msft", "spy"], "usd": { "min": 500.01 } },
+      "effect": "deny"
+    },
+    {
+      "name": "value-moving-calls",
+      "description": "A contract call outside a swap that moves value is refused",
+      "when": { "action": "contract_call", "usd": { "min": 0.01 } },
+      "effect": "deny"
+    },
+    {
+      "name": "contract-calls-ask",
+      "description": "Every other contract call (a stand-alone approve included) asks the owner",
+      "when": { "action": "contract_call" },
+      "effect": "needs_approval"
+    }
+  ]
+}
