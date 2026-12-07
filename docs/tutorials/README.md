@@ -1,0 +1,20 @@
+# Tutorials: guard your agent in 5 minutes
+
+One short tutorial per way in. Each has exact commands and the output you should see, captured from a real run; `server/test/tutorials.js` (part of `npm test`) runs them offline against the repository's chain stub and fails when an output changes, so these pages cannot drift from what Leeway prints.
+
+Everything here runs on testnet (Base Sepolia) or signs nothing at all. None of it is a mainnet setup: before real funds, read the [threat model](../THREAT_MODEL.md), set an owner key and keep your limits small.
+
+| Tutorial | You'll have… |
+|---|---|
+| [Claude, Cursor or VS Code (MCP)](mcp-clients.md) | Leeway in your MCP client with a profile that cannot sign, a first `policy_check`, and a look at a parked payment |
+| [Vercel AI SDK](vercel-ai.md) | an AI SDK agent whose parked spends arrive as AI SDK tool approval requests |
+| [OpenAI Agents SDK (JS)](openai-agents-js.md) | an Agents SDK run that stops with an interruption when Leeway parks a spend |
+| [LangChain.js](langchain-js.md) | a LangChain agent whose parked spends become human-in-the-loop interrupts |
+| [Coinbase AgentKit](agentkit.md) | an AgentKit wallet that sends through the Leeway Firewall, with local-only signatures refused |
+| [Python: OpenAI Agents SDK and LangChain](python.md) | a Python agent on Leeway's MCP server, with a refused and a parked x402 payment in the framework's own approval flow |
+| [Leeway Firewall](firewall.md) | Leeway's limits, approvals and ledger in front of a wallet it does not control, by changing one RPC URL |
+| [A policy file](policy-file.md) | a `leeway.policy.json` with fixture tests and a replay against your ledger, ready for review and CI |
+
+Windows: in PowerShell, use `npx.cmd` and `npm.cmd` where a command fails with "running scripts is disabled on this system", and set variables with `$env:NAME = "value"`. Each tutorial notes where commands differ.
+
+Reference docs for depth: [ADAPTERS.md](../ADAPTERS.md), [FIREWALL.md](../FIREWALL.md), [POLICY.md](../POLICY.md), [README](../../README.md).
