@@ -94,3 +94,6 @@ jobs:
       - name: "Telegram release announcer tests (offline: fake npm registry and Bot API)"
         working-directory: community
         run: npm run test:announce
+      - name: "Leeway Week digest tests (offline: fixture repos, fake npm registry)"
+        working-directory: community
+        run: npm run test:digest

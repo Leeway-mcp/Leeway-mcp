@@ -24,6 +24,8 @@
     "test:x402-index": "node x402-index/test/x402-index.test.mjs",
     "test:announce": "node announce/test/announce.test.mjs",
     "announce": "node announce/announce.mjs",
+    "test:digest": "node digest/test/digest.test.mjs",
+    "digest": "node digest/digest.mjs",
     "x402-index": "node x402-index/crawl.mjs && node x402-index/probe.mjs && node x402-index/chain.mjs && node x402-index/build.mjs"
   },
   "dependencies": {
