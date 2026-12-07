@@ -50,7 +50,11 @@ check('an approval written into approvals.json by hand is not usable', /no valid
 // the agent appends a grant to grants.json
 const gfile = path.join(dir, 'grants.json');
 fs.writeFileSync(gfile, JSON.stringify({ grants: [{ id: 'GAGENT', counterparty: 'shop.example', maxUsdTotal: 50, expiresAt: new Date(Date.now() + 3600_000).toISOString(), createdAt: new Date().toISOString(), createdVia: 'telegram:owner' }] }));
-check('a grant written into grants.json by hand covers nothing', evaluate({ valueUsd: 5, merchant: 'shop.example' }).decision === 'needs_approval' && listGrants().find((g) => g.id === 'GAGENT')?.status === 'unsigned' && claimGrant('GAGENT', 5) === false);
+// covers nothing: the spend is parked, or blocked when (as here, before any entry) the ledger is empty, since a grant
+// with no grant_created entry then reads as an emptied ledger (1.0.3 recheck P2)
+const forged = evaluate({ valueUsd: 5, merchant: 'shop.example' });
+check('a grant written into grants.json by hand covers nothing', ['needs_approval', 'deny'].includes(forged.decision) && !forged.grant && listGrants().find((g) => g.id === 'GAGENT')?.status === 'unsigned' && claimGrant('GAGENT', 5) === false, `${forged.decision}: ${forged.reasons?.join('; ')}`);
+fs.rmSync(gfile); // the owner's routes below start from a clean grants file
 check('an unsigned createGrant (CLI path without the passphrase) is refused', throws(() => createGrant({ counterparty: 'shop.example', maxUsdTotal: 10, hours: 1 }), /owner key is configured/));
 
 /* ---------- the owner's routes work ---------- */
