@@ -88,6 +88,8 @@ export async function onchainReminder({ summary = olSummary, send = (text) => ap
 // (an MPP realm, a URL query the agent wrote) and the only links in a card are the ones the server adds
 const UNSAFE_CHARS = /[\p{Cf}\p{Zl}\p{Zp}]|[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu; // format (bidi, zero-width, soft hyphen, BOM), line separators, controls except tab and newline
 const sanitize = (v) => defang(String(v ?? '').replace(UNSAFE_CHARS, ''));
+/** Request-carried text made safe for a chat message (the cleaning every card applies; teamnotify.js uses it too). */
+export const sanitizeRequestText = sanitize;
 // (ids, the canonical counterparty host and values are server-made: cut and escaped only)
 const cut = (v, n) => { const t = sanitize(v); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 // escaped text of at most n characters (an entity is never split); rcut: the same for request-carried text, sanitised first
