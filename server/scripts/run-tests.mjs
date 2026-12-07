@@ -64,6 +64,7 @@ export const STEPS = [
   "node test/hex-bounds.js",
   "node test/x402-v2.js",
   "node test/x402-v2-integration.js",
+  "node test/x402-schemes.js",
   "node test/balance-diff-09.js",
   "node test/redteam-09g.js",
   "node test/redteam-09i.js",

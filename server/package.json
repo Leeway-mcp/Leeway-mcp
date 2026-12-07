@@ -46,7 +46,7 @@
     "test:grants": "node test/grants.js",
     "test:race": "node test/grant-race.js",
     "test:x402": "node test/x402.js",
-    "test:x402-v2": "node test/x402-v2.js && node test/x402-v2-integration.js",
+    "test:x402-v2": "node test/x402-v2.js && node test/x402-v2-integration.js && node test/x402-schemes.js",
     "test:x402-index": "node test/x402-index.js && node ../community/x402-index/test/x402-index.test.mjs",
     "test:sessions": "node test/sessions.js",
     "test:intents": "node test/intents.js && node test/intents-layers.js",
