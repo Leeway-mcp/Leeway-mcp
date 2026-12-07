@@ -1249,7 +1249,7 @@ function ledgerDistrust(c, locked = false) {
   if (rv.failed) return `the spend ledger could not be read in full to re-verify it (${rv.failed.error}): spending stops until it can be read again (another process may hold a lock on ledger.jsonl)`;
   const m = readMark();
   if (m ? m.seq === 0 : !c.lines) return null; // nothing to compare with yet (first start on an empty ledger)
-  let rw = rewindOf(m.seq > c.lines ? readLog() : c, m); // the marker was read after `c`: re-sync when it is ahead
+  let rw = rewindOf(m && m.seq > c.lines ? readLog() : c, m); // the marker was read after `c`: re-sync when it is ahead
   // a rewind seen outside the lock is confirmed under it, where no other writer can be between its ledger line and its
   // marker (the reads are ordered for that too; this is the backstop)
   if (rw.rewound && rw.kind !== 'process' && !locked) rw = withLock(() => ledgerRewind());
