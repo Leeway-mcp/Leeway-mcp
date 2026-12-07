@@ -16,6 +16,7 @@ const lc = (s) => String(s ?? '').toLowerCase();
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const ZERO = '0x' + '0'.repeat(40);
 const MAX_ENTRIES = 16; // what a description names; a longer list is still refused or flagged as a whole
+const MAX_SCAN = 1024; // tuples read for the facts (known delegate, chain id 0, the delegate set): caps the work, not the verdict
 
 /**
  * Delegate implementations Leeway Guard can name. Only entries grounded in the publisher's own deployment record are
@@ -48,18 +49,28 @@ const big = (v) => {
 
 /**
  * The tuples of an authorization list as far as they can be read, whatever shape a client sends (JSON-RPC
- * { address, chainId, nonce, ... }, viem { contractAddress }, or a parsed signed transaction). Bounded: at most 16
- * entries, plus `more` (how many were left out). An entry that cannot be read keeps nulls (never dropped).
- * @returns {{ entries: Array<{address: string|null, chainId: bigint|null, nonce: bigint|null}>, total: number, more: number }}
+ * { address, chainId, nonce, ... }, viem { contractAddress }, or a parsed signed transaction). `entries`: the first 16
+ * (what a description names), `more`: how many tuples are past them, `all`: up to 1024 tuples, read for the facts
+ * (`scanned` false when the list is longer). An entry that cannot be read keeps nulls (never dropped).
+ * The delegate is `contractAddress ?? address`, the order viem signs and hashes in; an entry carrying both with
+ * different values is unreadable (address null, `conflict: true`): the signer may sign the other one.
+ * @returns {{ entries: Array<{address: string|null, chainId: bigint|null, nonce: bigint|null, conflict?: true}>, all: Array, total: number, more: number, scanned: boolean }}
  */
+export function delegateOf(o) {
+  const c = o?.contractAddress, a = o?.address;
+  if (c != null && a != null && lc(c) !== lc(a)) return { address: null, conflict: true };
+  const v = c ?? a ?? null;
+  return { address: ADDR.test(String(v ?? '')) ? lc(v) : null };
+}
 export function authorizationEntries(list) {
   const arr = Array.isArray(list) ? list : list == null ? [] : [list];
-  const entries = arr.slice(0, MAX_ENTRIES).map((e) => {
+  const read = (e) => {
     const o = e && typeof e === 'object' ? e : {};
-    const a = o.address ?? o.contractAddress ?? null;
-    return { address: ADDR.test(String(a ?? '')) ? lc(a) : null, chainId: big(o.chainId ?? o.chain_id), nonce: big(o.nonce) };
-  });
-  return { entries, total: arr.length, more: Math.max(0, arr.length - MAX_ENTRIES) };
+    const d = delegateOf(o);
+    return { address: d.address, chainId: big(o.chainId ?? o.chain_id), nonce: big(o.nonce), ...(d.conflict && { conflict: true }) };
+  };
+  const all = arr.slice(0, MAX_SCAN).map(read);
+  return { entries: all.slice(0, MAX_ENTRIES), all, total: arr.length, more: Math.max(0, arr.length - MAX_ENTRIES), scanned: arr.length <= MAX_SCAN };
 }
 
 /* ---------------- the authorization digest pre-image: 0x05 || rlp([chain_id, address, nonce]) ---------------- */
@@ -120,13 +131,16 @@ export function delegateLabel(address, { full = false } = {}) {
  * not valid here but still signed). `account`: the account named by the request (the sender), when known.
  */
 export function delegationFacts(list, { chainId = null, account = null } = {}) {
-  const { entries, total, more } = authorizationEntries(list);
+  // facts over every tuple read (up to 1024), never only the ones a description names; a list longer than that is
+  // unknown as a whole
+  const { entries, all, total, more, scanned } = authorizationEntries(list);
   const here = chainId == null ? null : big(chainId);
-  const delegates = [...new Set(entries.map((e) => e.address ?? 'unreadable'))];
-  const anyChain = entries.some((e) => e.chainId === 0n);
-  const otherChain = here != null && entries.some((e) => e.chainId != null && e.chainId !== 0n && e.chainId !== here);
-  const clearsOnly = entries.length > 0 && entries.every((e) => e.address === ZERO);
-  const unknown = entries.some((e) => !e.address || (e.address !== ZERO && !knownDelegate(e.address)));
+  const delegates = [...new Set(all.map((e) => e.address ?? 'unreadable'))];
+  const anyChain = all.some((e) => e.chainId === 0n);
+  const otherChain = here != null && all.some((e) => e.chainId != null && e.chainId !== 0n && e.chainId !== here);
+  const clearsOnly = all.length > 0 && scanned && all.every((e) => e.address === ZERO);
+  const unknown = !scanned || all.some((e) => !e.address || (e.address !== ZERO && !knownDelegate(e.address)));
+  const conflict = all.some((e) => e.conflict);
   const extra = Math.max(0, delegates.length - 3) + more; // delegates not named, and tuples past the bound
   const names = delegates.slice(0, 3).map((d) => delegateLabel(d === 'unreadable' ? null : d)).join(', ') + (extra ? ` and ${extra} more` : '');
   const who = account ? `your account ${short(lc(account))}` : 'your account';
@@ -135,5 +149,5 @@ export function delegationFacts(list, { chainId = null, account = null } = {}) {
     : clearsOnly
       ? `EIP-7702 authorization that removes the code delegated to ${who}`
       : `EIP-7702 delegation: this lets ${names} run code as ${who}, with full control of its funds, tokens and approvals${anyChain ? ', on every chain (chain id 0)' : ''}`;
-  return { entries, total, more, delegates, anyChain, otherChain, clearsOnly, unknown, sentence };
+  return { entries, all, total, more, scanned, delegates, anyChain, otherChain, clearsOnly, unknown, conflict, sentence };
 }

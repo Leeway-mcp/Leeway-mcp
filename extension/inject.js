@@ -66,7 +66,7 @@
       // whatever shape the wallet takes: an object with address / contractAddress, chainId, nonce, first object param
       const req = params.find((x) => x && typeof x === 'object') || {};
       from = params.find((x) => typeof x === 'string' && ADDR.test(x)) || null;
-      Object.assign(payload, { kind: 'authorization', request: { address: req.address ?? req.contractAddress ?? null, chainId: req.chainId ?? null, nonce: req.nonce ?? null }, from });
+      Object.assign(payload, { kind: 'authorization', request: { address: req.address ?? null, contractAddress: req.contractAddress ?? null, chainId: req.chainId ?? null, nonce: req.nonce ?? null }, from });
     } else if (method === 'wallet_grantPermissions' || method === 'wallet_requestExecutionPermissions') {
       Object.assign(payload, { kind: 'permissions', request: params.length === 1 ? params[0] : params, from: null });
     } else if (method === 'eth_sendTransaction' || method === 'eth_signTransaction') {

@@ -65,7 +65,10 @@ check('the known delegate list names its source and date', Object.values(KNOWN_D
   out = await call('eth_signTransaction', [{ from: FROM, to: CLEAN, authorizationList: [{ address: DRAINER }] }]);
   check('inject: eth_signTransaction is checked like a send', out.code === 4001 && last()?.kind === 'tx' && last().method === 'eth_signTransaction' && !walletSaw.includes('eth_signTransaction'));
   out = await call('wallet_signAuthorization', [{ contractAddress: DRAINER, chainId: 8453, nonce: 0 }]);
-  check('inject: a wallet method that signs an authorization (wallet_signAuthorization) is checked as kind "authorization" with the delegate', out.code === 4001 && last()?.kind === 'authorization' && last().request.address === DRAINER && !walletSaw.includes('wallet_signAuthorization'), JSON.stringify(last()));
+  check('inject: a wallet method that signs an authorization (wallet_signAuthorization) is checked as kind "authorization" with the delegate', out.code === 4001 && last()?.kind === 'authorization' && last().request.contractAddress === DRAINER && !walletSaw.includes('wallet_signAuthorization'), JSON.stringify(last()));
+  // Z-E1: both fields reach the check as sent, so the background can see that they differ (viem signs contractAddress)
+  out = await call('wallet_signAuthorization', [{ address: METAMASK, contractAddress: DRAINER, chainId: 8453, nonce: 0 }]);
+  check('inject: an authorization request with both address and contractAddress passes both to the check, unchanged', out.code === 4001 && last()?.request.address === METAMASK && last().request.contractAddress === DRAINER, JSON.stringify(last()?.request));
   out = await call('wallet_requestExecutionPermissions', [{ chainId: '0x2105', to: CLEAN, permission: { type: 'native-token-allowance', data: {} }, rules: [] }]);
   check('inject: wallet_requestExecutionPermissions (ERC-7715) is checked as kind "permissions"', out.code === 4001 && last()?.kind === 'permissions' && last().request.to === CLEAN);
   out = await call('wallet_grantPermissions', [{ chainId: '0x2105', permissions: [] }]);
@@ -169,6 +172,26 @@ check('authorization method: the known delegate → Review carefully', r.verdict
 r = await analyze({ kind: 'authorization', method: 'eth_signAuthorization', request: {} });
 check('authorization method: nothing readable → Do not sign', r.verdict === 'DO_NOT_SIGN', r.verdict);
 
+/* Z-E1: address and contractAddress both present and different (viem signs contractAddress ?? address) */
+r = await analyze({ kind: 'authorization', method: 'wallet_signAuthorization', request: { address: METAMASK, contractAddress: DRAINER, chainId: 8453, nonce: 0 } });
+check('authorization method: address = the known delegate, contractAddress = another → Do not sign (two delegates named, never "known")', r.verdict === 'DO_NOT_SIGN' && highs(r).some((m) => /two different delegates/.test(m)) && r.delegation?.known === false, `${r.verdict} · ${JSON.stringify(highs(r))}`);
+r = await tx7702([{ address: METAMASK, contractAddress: DRAINER, chainId: '0x2105', nonce: '0x0' }]);
+check('tx: an authorizationList entry with two different delegates → Do not sign', r.verdict === 'DO_NOT_SIGN' && highs(r).some((m) => /two different delegates/.test(m)), r.verdict);
+r = await analyze({ kind: 'authorization', method: 'wallet_signAuthorization', request: { contractAddress: METAMASK, chainId: 8453, nonce: 0 } });
+check('authorization method: only contractAddress, the known delegate → Review carefully (one field is used as given)', r.verdict === 'REVIEW', r.verdict);
+r = await analyze({ kind: 'authorization', method: 'wallet_signAuthorization', request: { address: METAMASK, contractAddress: METAMASK.toUpperCase().replace('0X', '0x'), chainId: 8453, nonce: 0 } });
+check('authorization method: both fields, the same address in another case → Review carefully (not a conflict)', r.verdict === 'REVIEW', r.verdict);
+/* Z-E2: every tuple is judged, not only the first 16 */
+const mm = (i) => ({ address: METAMASK, chainId: '0x2105', nonce: '0x' + i.toString(16) });
+r = await tx7702([...Array.from({ length: 16 }, (_, i) => mm(i)), { address: DRAINER, chainId: '0x2105', nonce: '0x0' }]);
+check('tx: 16 known tuples then an unknown delegate (17th) → Do not sign, the 17th delegate screened too', r.verdict === 'DO_NOT_SIGN' && r.delegation?.delegates?.includes(DRAINER) && r.delegation?.known === false, `${r.verdict} · ${JSON.stringify(r.delegation)}`);
+r = await tx7702(Array.from({ length: 17 }, (_, i) => mm(i)));
+check('tx: 17 tuples, all the known delegate → Do not sign (more than Guard lists)', r.verdict === 'DO_NOT_SIGN' && highs(r).some((m) => /17 authorizations in one request/.test(m)), `${r.verdict} · ${JSON.stringify(highs(r))}`);
+r = await tx7702([...Array.from({ length: 16 }, (_, i) => mm(i)), { address: METAMASK, chainId: '0x0', nonce: '0x20' }]);
+check('tx: chain id 0 in the 17th tuple → the "valid on every chain" warning', highs(r).some((m) => /valid on every chain/.test(m)) && r.verdict === 'DO_NOT_SIGN', r.verdict);
+r = await tx7702([...Array.from({ length: 20 }, (_, i) => mm(i)), { address: LISTED, chainId: '0x2105', nonce: '0x0' }]);
+check('tx: a sanctioned delegate in the 21st tuple → screened, Do not sign', r.verdict === 'DO_NOT_SIGN' && r.sanctioned?.includes(LISTED), `${r.verdict} · ${JSON.stringify(r.sanctioned)}`);
+
 const typed = (primaryType, message) => ({ domain: { name: 'DelegationManager', chainId: 8453, verifyingContract: CLEAN }, primaryType, types: {}, message });
 r = await analyze({ kind: 'typed', typed: typed('Delegation', { delegate: DRAINER, delegator: FROM, authority: '0x' + 'ff'.repeat(32), caveats: [], salt: '1' }) });
 check('typed: an ERC-7710 Delegation without caveats → Do not sign, "without any limit"', r.verdict === 'DO_NOT_SIGN' && /ERC-7710 delegation/.test(r.warnings[0].message) && /without any limit/.test(r.warnings[0].message) && /^Delegation \(ERC-7710\)/.test(r.method), `${r.verdict} · ${r.method} · ${r.warnings?.[0]?.message}`);
@@ -178,6 +201,8 @@ r = await analyze({ kind: 'typed', typed: typed('Delegation', { delegate: LISTED
 check('typed: a delegation to a sanctioned address → Do not sign', r.verdict === 'DO_NOT_SIGN' && r.sanctioned?.includes(LISTED), r.verdict);
 r = await analyze({ kind: 'typed', typed: typed('Authorization', { chainId: 8453, address: DRAINER, nonce: 0 }) });
 check('typed: typed data shaped like an EIP-7702 authorization → Review carefully with that explanation', r.verdict === 'REVIEW' && /shaped like an EIP-7702 authorization/.test(r.warnings[0].message), r.verdict);
+r = await analyze({ kind: 'typed', typed: typed('Authorization', { chainId: 8453, address: METAMASK, contractAddress: DRAINER, nonce: 0 }) });
+check('typed: 7702-shaped typed data with two different delegates → Do not sign', r.verdict === 'DO_NOT_SIGN' && /two different delegates/.test(r.warnings[0].message), `${r.verdict} · ${r.warnings?.[0]?.message}`);
 
 r = await analyze({ kind: 'permissions', request: { chainId: '0x2105', to: CLEAN, permission: { type: 'erc20-token-allowance', data: {} }, rules: [{ type: 'expiry', data: { timestamp: 1893456000 } }] } });
 check('permissions: an ERC-7715 request with a key and an expiry → Review carefully (never Looks safe), the type, key and date listed', r.verdict === 'REVIEW' && (r.details || []).some((d) => /erc20-token-allowance → 0x4444…4444 · until 2030-01-01/.test(d)), `${r.verdict} · ${JSON.stringify(r.details)}`);

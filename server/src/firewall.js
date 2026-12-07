@@ -40,7 +40,7 @@ import { screenCallsDetail, screenPayloadDetail } from './sanctions.js';
 import { isHexBytes } from './hex.js';
 import { recoverAuthorizationAddress } from 'viem/utils';
 import { CanonError, parseRpcJson, isPlainObject, strictAddress, txObject, quantity, canonicalTypedData, canonicalTypedDataV1, delegationRefusal } from './canonical.js';
-import { decodeAuthorizationPreimage, delegationFacts } from './eip7702-core.js';
+import { decodeAuthorizationPreimage, delegationFacts, delegateOf } from './eip7702-core.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
 export const PROXY_CODES = { NEEDS_APPROVAL: -32040, BLOCKED: -32041, METHOD_REFUSED: -32042, UPSTREAM: -32050, UNAUTHORIZED: -32001 };
@@ -213,7 +213,9 @@ export function classifyTypedData(typed, chainId) {
   const keys = Object.keys(m);
   if (keys.length <= 4 && ('chainId' in m) && ('nonce' in m) && (addrOf(m.address) || addrOf(m.contractAddress))) {
     out.kind = 'authorization';
-    out.authorization = { address: addrOf(m.address) ?? addrOf(m.contractAddress), chainId: big(m.chainId), nonce: big(m.nonce) };
+    // the delegate as viem signs it (contractAddress ?? address); both present and different: unreadable, refused
+    const d = delegateOf(m);
+    out.authorization = { address: d.address, chainId: big(m.chainId), nonce: big(m.nonce), ...(d.conflict && { conflict: true }) };
     return out;
   }
   if (/^(Transfer|Receive)WithAuthorization$/.test(pt)) {
@@ -476,6 +478,10 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       for (const k of Object.keys(p)) if (!BATCH_KEYS.includes(k)) throw bad(`unknown wallet_sendCalls field "${k.slice(0, 64)}" (the firewall forwards only ${BATCH_KEYS.join(', ')})`);
       if (p.calls.length > MAX_CALLS) throw refuse(`a batch of ${p.calls.length} calls is above the firewall's limit of ${MAX_CALLS}`);
       if (p.version != null && (typeof p.version !== 'string' || !/^[0-9][0-9A-Za-z.+-]{0,31}$/.test(p.version))) throw bad('"version" must be a version string such as "2.0.0"');
+      // EIP-5792 before 2.0.0 has no atomicRequired (a 1.x wallet ignores it and may run the calls one by one): only a
+      // 2.x batch is forwarded; a batch without a version is forwarded as "2.0.0"
+      if (p.version != null && !/^2(\.|$)/.test(p.version)) throw refuse(`wallet_sendCalls version "${p.version.slice(0, 32)}" is refused: the firewall forwards EIP-5792 2.x batches only (a wallet on an earlier version ignores atomicRequired and may run the calls one by one)`);
+      if (p.chainId == null) throw bad('"chainId" is required: the firewall forwards a batch only for the chain it simulated');
       if (p.id != null && (typeof p.id !== 'string' || p.id.length > 4096)) throw bad('"id" must be a string of at most 4096 characters');
       if (p.atomicRequired != null && typeof p.atomicRequired !== 'boolean') throw bad('"atomicRequired" must be a boolean');
       if (p.atomicRequired === false) throw refuse('atomicRequired:false lets the wallet run the calls one by one (and stop half way), but the firewall simulates and decides the batch as one: send it with atomicRequired:true');
@@ -497,7 +503,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       });
       const from = calls[0].from;
       const batch = {
-        ...(p.version != null && { version: p.version }), ...(p.id != null && { id: p.id }), ...(batchChain != null && { chainId: '0x' + batchChain.toString(16) }),
+        version: p.version ?? '2.0.0', ...(p.id != null && { id: p.id }), chainId: '0x' + batchChain.toString(16),
         from: lc(from), atomicRequired: true,
         calls: calls.map(({ tx: { from: _f, ...c } }) => c), ...(p.capabilities != null && { capabilities: {} }),
       };
@@ -558,6 +564,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       } else if (c.kind === 'delegation' || c.kind === 'authorization') {
         if (s.typedData === 'refuse') throw refuse(`typed-data ${c.kind === 'delegation' ? 'delegation (ERC-7710)' : 'authorization shaped like EIP-7702'} (${label}); LEEWAY_PROXY_TYPED_DATA=refuse`);
         const d = c.delegation, a = c.authorization;
+        if (a?.conflict) throw refuse(`typed-data authorization shaped like EIP-7702 (${label}) names two different delegates (address and contractAddress): which one a contract would accept cannot be told`);
         counterparty = (d ? d.delegate : a.address) ?? '';
         if (counterparty) parties.push(counterparty);
         forced.push(d

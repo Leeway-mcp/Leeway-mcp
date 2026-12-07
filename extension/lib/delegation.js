@@ -6,7 +6,7 @@
 // (lib/eip7702-core.js KNOWN_DELEGATES, each entry grounded in its publisher's deployment record) that has code on this
 // chain; then "Review carefully", never "Looks safe". A sanctioned or look-alike delegate is "Do not sign" whatever it is.
 // Guard informs: the wallet and the user decide.
-import { delegationFacts, knownDelegate, decodeAuthorizationPreimage, delegateLabel } from './eip7702-core.js';
+import { delegationFacts, knownDelegate, decodeAuthorizationPreimage, delegateLabel, delegateOf } from './eip7702-core.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
 const short = (a) => (a && a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a || '?');
@@ -26,8 +26,12 @@ export async function analyzeDelegation(ctx, chain, { list, from = null, chainId
   const details = f.entries.map((e) => `delegate ${delegateLabel(e.address, { full: true })} · chain id ${e.chainId ?? '?'}${e.chainId === 0n ? ' (every chain)' : ''} · nonce ${e.nonce ?? '?'}`);
   if (f.more) details.push(`${f.more} more authorization(s) not listed`);
   let verdict = 'DO_NOT_SIGN', summary = DELEGATION_SUMMARY;
-  const real = f.entries.filter((e) => e.address !== ZERO);
-  if (!f.total) warnings.push({ severity: 'high', message: 'a set-code transaction (type 0x4) without a readable authorization list: the delegate cannot be named' });
+  // judged over every tuple read (f.all), not only the ones listed
+  const real = f.all.filter((e) => e.address !== ZERO);
+  if (f.conflict) warnings.push({ severity: 'high', message: 'an authorization names two different delegates (address and contractAddress): Guard cannot tell which one would be signed' });
+  if (f.more) warnings.push({ severity: 'high', message: `${f.total} authorizations in one request (Guard lists ${f.total - f.more}): more than any wallet flow needs` });
+  if (f.conflict || f.more) { /* Do not sign: the delegate that would be signed cannot be stated, or the list is too long to show */ }
+  else if (!f.total) warnings.push({ severity: 'high', message: 'a set-code transaction (type 0x4) without a readable authorization list: the delegate cannot be named' });
   else if (f.clearsOnly) {
     verdict = 'REVIEW';
     warnings[0] = { severity: 'medium', message: f.sentence };
@@ -44,12 +48,12 @@ export async function analyzeDelegation(ctx, chain, { list, from = null, chainId
       warnings.push({ severity: 'medium', message: `${[...new Set(real.map((e) => knownDelegate(e.address).name))].join(', ')} is a known delegate implementation; a site asking for it is still not your wallet's own upgrade flow${codes.some((c) => c == null) ? '. Guard could not read its code on this chain' : ''}` });
     }
   } else {
-    const unknown = f.entries.filter((e) => !e.address || (e.address !== ZERO && !knownDelegate(e.address)));
+    const unknown = f.all.filter((e) => !e.address || (e.address !== ZERO && !knownDelegate(e.address)));
     warnings.push({ severity: 'high', message: `${unknown.length === 1 ? 'the delegate is' : 'delegates are'} not a known implementation (${unknown.slice(0, 3).map((e) => (e.address ? short(e.address) : 'unreadable')).join(', ')}): whatever its code does, it would do as your account` });
   }
   if (f.anyChain) warnings.push({ severity: f.clearsOnly ? 'medium' : 'high', message: 'chain id 0: the authorization is valid on every chain, not only this one' });
   if (f.otherChain) warnings.push({ severity: 'medium', message: `an authorization names another chain than this one (${chainId != null ? `chain id ${BigInt(chainId)}` : 'this chain'}): it would be valid there` });
-  return { verdict, kind: 'delegation', chain, method, summary, warnings, details, delegation: { delegates: f.delegates, any_chain: f.anyChain, known: real.length > 0 && real.every((e) => e.address && knownDelegate(e.address)) } };
+  return { verdict, kind: 'delegation', chain, method, summary, warnings, details, delegation: { delegates: f.delegates, any_chain: f.anyChain, known: !f.conflict && !f.more && real.length > 0 && real.every((e) => e.address && knownDelegate(e.address)) } };
 }
 
 /** The EIP-7702 pre-image in a personal_sign message, or null. */
@@ -73,7 +77,14 @@ export function typedDelegation(typed) {
     };
   }
   const keys = Object.keys(m);
-  const a = addr(m.address) ?? addr(m.contractAddress);
+  const d = delegateOf(m);
+  const a = d.address;
+  if (keys.length <= 4 && 'chainId' in m && 'nonce' in m && d.conflict) {
+    return {
+      kind: 'eip7702-shaped', delegate: null, verdict: 'DO_NOT_SIGN', method: 'Authorization shaped like EIP-7702',
+      warnings: [{ severity: 'high', message: 'shaped like an EIP-7702 authorization that names two different delegates (address and contractAddress): which one a contract would accept cannot be told' }],
+    };
+  }
   if (keys.length <= 4 && 'chainId' in m && 'nonce' in m && a) {
     return {
       kind: 'eip7702-shaped', delegate: a, verdict: 'REVIEW', method: 'Authorization shaped like EIP-7702',

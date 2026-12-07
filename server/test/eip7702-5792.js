@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { encodeFunctionData, parseAbi, keccak256, toRlp } from 'viem';
 import { hashAuthorization } from 'viem/utils';
-import { decodeAuthorizationPreimage, delegationFacts, isSetCodeType, KNOWN_DELEGATES, knownDelegate } from '../src/eip7702-core.js';
+import { decodeAuthorizationPreimage, delegationFacts, isSetCodeType, KNOWN_DELEGATES, knownDelegate, authorizationEntries } from '../src/eip7702-core.js';
 import { txObject, CanonError } from '../src/canonical.js';
 import { passThrough, classifyTypedData } from '../src/firewall.js';
 import { verifySignedTransaction } from '../src/signers/common.js';
@@ -61,6 +61,16 @@ const preimage = (chainId, address, nonce) => '0x05' + toRlp([q(chainId), addres
   const f = delegationFacts([{ address: DRAINER, chainId: '0x0', nonce: '0x1' }], { chainId: CHAIN, account: SENDER });
   check('core: the sentence names the delegate and the account ("this lets 0x7a7a…7a7a … run code as your account 0x…"), every chain flagged', /this lets 0x7a7a…7a7a \(not a delegate Leeway knows\) run code as your account 0x/.test(f.sentence) && /every chain/.test(f.sentence) && f.anyChain && f.unknown, f.sentence);
   check('core: address 0 alone removes the delegation', delegationFacts([{ address: ZERO, chainId: CHAIN_HEX, nonce: '0x2' }]).clearsOnly === true);
+  // Z-E1: the delegate is contractAddress ?? address (viem's order); both present and different → unreadable
+  const both = authorizationEntries([{ address: METAMASK, contractAddress: DRAINER, chainId: CHAIN_HEX, nonce: '0x0' }]).entries[0];
+  check('core (Z-E1): address and contractAddress both present and different → unreadable (address null, conflict), never the known one', both.address === null && both.conflict === true && delegationFacts([{ address: METAMASK, contractAddress: DRAINER }]).unknown === true, String(both.address) + ' ' + both.conflict);
+  check('core (Z-E1): only contractAddress, or both equal in another case → that address', authorizationEntries([{ contractAddress: DRAINER }]).entries[0].address === DRAINER && authorizationEntries([{ address: METAMASK.toLowerCase(), contractAddress: METAMASK }]).entries[0].address === METAMASK.toLowerCase());
+  // Z-E2: facts over the whole list, not the first 16
+  const many = [...Array.from({ length: 16 }, (_, i) => ({ address: METAMASK, chainId: CHAIN_HEX, nonce: '0x' + i.toString(16) })), { address: DRAINER, chainId: '0x0', nonce: '0x0' }];
+  const fm = delegationFacts(many, { chainId: CHAIN });
+  check('core (Z-E2): a 17th tuple counts: unknown delegate, chain id 0 and the delegate set over the whole list; 16 described, 1 more', fm.unknown === true && fm.anyChain === true && fm.delegates.includes(DRAINER) && fm.entries.length === 16 && fm.more === 1, JSON.stringify({ unknown: fm.unknown, anyChain: fm.anyChain, delegates: fm.delegates, more: fm.more }));
+  const huge = delegationFacts(Array.from({ length: 1100 }, () => ({ address: ZERO, chainId: CHAIN_HEX, nonce: '0x0' })), { chainId: CHAIN });
+  check('core (Z-E2): a list longer than the 1024 read is unknown as a whole (never "removes the delegation")', huge.scanned === false && huge.unknown === true && huge.clearsOnly === false);
   check('core: the known delegate list is grounded (each entry names its source and the date it was checked)', Object.values(KNOWN_DELEGATES).every((k) => /^https:\/\/github\.com\/MetaMask\//.test(k.source) && /^\d{4}-\d{2}-\d{2}$/.test(k.checked)) && knownDelegate(METAMASK)?.name.includes('MetaMask') && knownDelegate(DRAINER) === null);
   check('core: set-code type spellings (4, 0x4, 0x04, eip7702) and not 0x2', [4, '0x4', '0x04', 'eip7702', 4n].every(isSetCodeType) && !isSetCodeType('0x2') && !isSetCodeType(null));
   const extension = fs.readFileSync(path.join(HERE, '..', '..', 'extension', 'lib', 'eip7702-core.js'), 'utf8');
@@ -212,6 +222,9 @@ r = await rpc('eth_signTypedData_v4', [SENDER, typed('Delegation', DELEGATION_TY
 check('(b) eth_signTypedData_v4 of an ERC-7710 Delegation without caveats → needs a human, "no caveats (no limit at all)", not forwarded', r.error?.code === -32040 && /ERC-7710 delegation: it lets 0x7a7a/.test(r.error.data?.reason) && /no caveats/.test(r.error.data?.reason) && since(n, 'eth_signTypedData_v4').length === 0, JSON.stringify(r.error?.data?.reason));
 r = await rpc('eth_signTypedData_v4', [SENDER, typed('Authorization', { Authorization: [{ name: 'chainId', type: 'uint256' }, { name: 'address', type: 'address' }, { name: 'nonce', type: 'uint256' }] }, { chainId: String(CHAIN), address: DRAINER, nonce: '0' })]);
 check('(b) typed data shaped like an EIP-7702 authorization → needs a human with that explanation', r.error?.code === -32040 && /shaped like an EIP-7702 authorization/.test(r.error.data?.reason), JSON.stringify(r.error?.data?.reason));
+n = seen.length;
+r = await rpc('eth_signTypedData_v4', [SENDER, typed('Authorization', { Authorization: [{ name: 'chainId', type: 'uint256' }, { name: 'address', type: 'address' }, { name: 'contractAddress', type: 'address' }, { name: 'nonce', type: 'uint256' }] }, { chainId: String(CHAIN), address: METAMASK, contractAddress: DRAINER, nonce: '0' })]);
+check('(b) Z-E1: 7702-shaped typed data with two different delegates (address, contractAddress) → refused, not forwarded', r.error?.code === -32041 && /two different delegates/.test(r.error.message) && since(n, 'eth_signTypedData_v4').length === 0, JSON.stringify(r.error));
 
 // non-standard authorization signing and ERC-7715 permissions
 for (const m of ['wallet_signAuthorization', 'eth_signAuthorization']) {
@@ -255,6 +268,22 @@ r = await rpc('wallet_sendCalls', batch({ calls: [{ to: RECIP, value: wei(3) }, 
 check('(c) the batch is valued as one bundle: two $3 transfers under a $5 per-transaction limit → parked ($6 together)', r.error?.code === -32040 && /per-transaction limit/.test(r.error.data?.reason) && since(n, 'wallet_sendCalls').length === 0, JSON.stringify(r.error?.data?.reason));
 r = await rpc('wallet_sendCalls', batch({ calls: [{ to: RECIP, value: wei(0.1) }, { to: SENDER, data: '0xdeadbeef' }] }));
 check('(c) a call into the sending account itself (its delegated code) → refused', r.error?.code === -32041 && /sending account itself/.test(r.error.message), r.error?.message);
+// Z-E3: only EIP-5792 2.x batches are forwarded (a 1.x wallet ignores atomicRequired), and only for the simulated chain
+n = seen.length;
+r = await rpc('wallet_sendCalls', batch({ version: '1.0' }));
+check('(c) Z-E3: version "1.0" → refused (a 1.x wallet ignores atomicRequired), nothing forwarded', r.error?.code === -32041 && /version "1\.0" is refused/.test(r.error.message) && since(n, 'wallet_sendCalls').length === 0, JSON.stringify(r.error));
+r = await rpc('wallet_sendCalls', batch({ version: '20.0.0' }));
+check('(c) Z-E3: version "20.0.0" → refused (not 2.x)', r.error?.code === -32041 && since(n, 'wallet_sendCalls').length === 0, JSON.stringify(r.error));
+const { chainId: _c, ...noChain } = batch()[0];
+r = await rpc('wallet_sendCalls', [noChain]);
+check('(c) Z-E3: no chainId → refused, nothing forwarded', r.error && /"chainId" is required/.test(r.error.message) && since(n, 'wallet_sendCalls').length === 0, JSON.stringify(r.error));
+const { version: _v, ...noVersion } = batch()[0];
+r = await rpc('wallet_sendCalls', [noVersion]);
+const fwdV = since(n, 'wallet_sendCalls')[0];
+check('(c) Z-E3: no version → forwarded as version "2.0.0" with atomicRequired: true and the chain id', r.result?.id === '0xbatch1' && fwdV?.params?.[0]?.version === '2.0.0' && fwdV.params[0].atomicRequired === true && fwdV.params[0].chainId === CHAIN_HEX, JSON.stringify(fwdV?.params?.[0]));
+n = seen.length;
+r = await rpc('wallet_sendCalls', batch({ version: '2.1.0' }));
+check('(c) Z-E3: version "2.1.0" → forwarded as sent', r.result?.id === '0xbatch1' && since(n, 'wallet_sendCalls')[0]?.params?.[0]?.version === '2.1.0', JSON.stringify(r));
 
 child1.kill();
 
