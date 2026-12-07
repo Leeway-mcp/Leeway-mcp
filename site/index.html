@@ -157,7 +157,7 @@
             <span class="wn__top"><span class="chip">x402</span><em class="st st--done">Shipped</em></span>
             <span class="wn__ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4-6 6Z"/></svg></span>
             <b class="wn__title">Refused by name, before anything is signed.</b>
-            <p>Leeway pays x402 <code>exact</code> and <code>upto</code> only. Every other scheme is refused with its reason and written to the ledger. So are an <code>exact</code> option with several payees (it used to pay <code>payTo</code> the whole amount) and an <code>upto</code> option asking for EIP-3009 (it used to get a Permit2 authorization).</p>
+            <p>Leeway pays x402 <code>exact</code> and <code>upto</code> only. Every other scheme is refused with its reason and written to the ledger. An <code>exact</code> option with several payees (it used to pay <code>payTo</code> the whole amount) and an <code>upto</code> option asking for EIP-3009 (it used to get a Permit2 authorization) are refused too.</p>
             <span class="wn__btn">x402 payments →</span>
           </a>
           <a class="wn__card corners reveal" href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/releases/v1.0.3.md" target="_blank" rel="noopener">
@@ -175,7 +175,7 @@
           <a class="wn__card corners reveal" href="docs.html#robinhood-stocks">
             <span class="wn__top"><span class="chip">Robinhood Chain</span><em class="st st--done">Shipped</em></span>
             <b class="wn__title">Simulation that fits the public RPC</b>
-            <p>The simulation reads a stock token only when the transaction can touch it, and reads the rest in requests of at most 20 calls, each retried once after a 429. A failed read still refuses.</p>
+            <p>The simulation reads a stock token only when the transaction can touch it; when the calldata is not understood, it reads them all in requests of at most 20 calls, each retried once after a 429. A failed read still refuses.</p>
             <span class="wn__go">Robinhood stock tokens →</span>
           </a>
           <a class="wn__card corners reveal" href="docs.html#guard">

@@ -145,7 +145,7 @@ export function delegationFacts(list, { chainId = null, account = null } = {}) {
   const names = delegates.slice(0, 3).map((d) => delegateLabel(d === 'unreadable' ? null : d)).join(', ') + (extra ? ` and ${extra} more` : '');
   const who = account ? `your account ${short(lc(account))}` : 'your account';
   const sentence = !total
-    ? `an EIP-7702 set-code transaction (type 0x4) installs a delegate as ${who}'s code`
+    ? `an EIP-7702 set-code transaction (type 0x4) installs a delegate as the code of ${who}`
     : clearsOnly
       ? `EIP-7702 authorization that removes the code delegated to ${who}`
       : `EIP-7702 delegation: this lets ${names} run code as ${who}, with full control of its funds, tokens and approvals${anyChain ? ', on every chain (chain id 0)' : ''}`;

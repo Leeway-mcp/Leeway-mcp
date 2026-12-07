@@ -35,7 +35,7 @@ An EIP-7702 authorization ([EIP-7702](https://eips.ethereum.org/EIPS/eip-7702), 
 | `eth_sign` (any hash, the authorization digest included) | `-32041` |
 | `personal_sign` of the pre-image `0x05 \|\| rlp([...])` | `-32041`, the delegate named |
 | `eth_signAuthorization`, `wallet_signAuthorization` (non-standard) | `-32042` |
-| Typed data: ERC-7710 `Delegation`, or shaped like a 7702 tuple | needs a human, the delegate named (`LEEWAY_PROXY_TYPED_DATA=refuse`: refused) |
+| Typed data: ERC-7710 `Delegation`, or shaped like a 7702 tuple | needs a human, the delegate named (`LEEWAY_PROXY_TYPED_DATA=refuse`: refused); a tuple that names two different delegates (`address` and `contractAddress`) is refused outright |
 
 The refusal is stricter than a human decision on purpose: the simulation cannot run a call with the delegation in place, so an owner approving it would approve something nobody checked. The owner makes or removes a delegation in the wallet itself. A wallet whose `atomic` capability is `ready` (MetaMask, for one) may upgrade the account to its own delegate when it runs a `wallet_sendCalls` batch; that upgrade is the wallet's, decided in the wallet's own prompt, and the firewall does not see it. The agent's own signing paths (MCP `send_transaction`, the signers) never sign an authorization: Privy and Turnkey transactions carrying one are refused before broadcast (`verifySignedTransaction`), and the AgentKit adapter's `guardWalletProvider` refuses `signAuthorization`. Tests: `server/test/eip7702-5792.js`.
 
