@@ -802,7 +802,9 @@ function initHeadMarker() {
       return;
     }
     if (readSessions().length || readIntentsRaw().some((i) => i?.status === 'approved')) return;
-    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided' || MARKER_ERA_KINDS.test(String(e?.kind)); } catch { return true; } })) return;
+    // a spend entry with `envDigest` (written by every spend since 1.0, which writes markers too) means a marker existed:
+    // a spends-only ledger whose ledger.head.json was deleted stays a rewind (release review P3-2)
+    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided' || MARKER_ERA_KINDS.test(String(e?.kind)) || typeof e?.envDigest === 'string'; } catch { return true; } })) return;
     withLock(() => {
       if (readMark() || fs.existsSync(headFile)) return;
       const v = verifyLedger();

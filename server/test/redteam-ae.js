@@ -288,13 +288,29 @@ async function scenario(name) {
       check('withFileLock takes over an abandoned lock and releases it', ran && !fs.existsSync(file));
       break;
     }
+    case 'spends-only-no-marker': {
+      // release review P3-2: spend entries only (no session, grant or other marker-era kind), head marker deleted while
+      // the server was stopped. Spends written since 1.0 carry envDigest, and 1.0 writes markers: still a rewind.
+      const bodies = (digest) => [0, 1, 2].map((i) => ({ ...spendAt(1, i), ...(digest && { envDigest: 'ab'.repeat(32) }) }));
+      fs.writeFileSync(log, chain(bodies(true)).join('\n') + '\n');
+      const P = await import(srcUrl('policy.js'));
+      const rw = P.ledgerRewind();
+      check('spends with envDigest and no head marker: no fresh marker is written, the ledger is flagged', rw.rewound === true && rw.kind === 'no-marker' && !fs.existsSync(head), JSON.stringify(rw));
+      check('… and payments are blocked', P.evaluate({ valueUsd: 0.5, merchant: 'shop.example' }).decision === 'deny');
+      // control: the same ledger as a version before 0.7.5 wrote it (no envDigest) gets its first marker, as before
+      const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-rtae-legacy-'));
+      fs.writeFileSync(path.join(d2, 'ledger.jsonl'), chain(bodies(false)).join('\n') + '\n');
+      const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(srcUrl('policy.js'))}); process.stdout.write(JSON.stringify(P.ledgerRewind()));`], { env: { ...process.env, HOME: d2, USERPROFILE: d2, LEEWAY_LEDGER: path.join(d2, 'ledger.json'), LEEWAY_GRANTS: path.join(d2, 'grants.json'), LEEWAY_SESSIONS: path.join(d2, 'sessions.json'), LEEWAY_APPROVALS: path.join(d2, 'approvals.json'), LEEWAY_INTENTS: path.join(d2, 'intents.json'), LEEWAY_VERIFIED_DIR: path.join(d2, 'verified') }, encoding: 'utf8' });
+      check('control: an older ledger without envDigest gets its first marker as before', /"rewound":false/.test(r.stdout) && fs.existsSync(path.join(d2, 'ledger.head.json')), r.stdout + r.stderr.slice(-300));
+      break;
+    }
     default: check('known scenario', false, name);
   }
   process.stdout.write(`RESULT ${JSON.stringify(results)}\n`);
   process.exit(0);
 }
 
-const SCENARIOS = ['token-text-bounded', 'decode-clean', 'entry-fits', 'bad-line-append', 'verify-agrees', 'record-lock-busy', 'known-owner-intended', 'break-lock-turns'];
+const SCENARIOS = ['token-text-bounded', 'decode-clean', 'entry-fits', 'bad-line-append', 'verify-agrees', 'record-lock-busy', 'known-owner-intended', 'break-lock-turns', 'spends-only-no-marker'];
 if (process.argv[2] === '--scenario') await scenario(process.argv[3]);
 
 let passed = 0, failed = 0;
