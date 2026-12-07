@@ -2,6 +2,7 @@
 //   record   withIdempotency() with a NEW key around a no-op call: lock, record "running" (fsync), run, record the outcome (fsync)
 //   replay   withIdempotency() with a key already done: lock, read the record, return the recorded outcome
 //   lookup   idempotencyLookup(): what the firewall's leeway_idempotency method reads
+//   expiry_pass_ms (reported apart) one expiry pass, the budget clock covering the folder listing
 // The store is pre-filled with `size` finished records written straight to the folder (the format the module writes,
 // spread over scopes of at most 1,000 keys, its per-scope quota). The store's cap is MAX_RECORDS = 5,000 unexpired
 // records: a 10,000-key folder is an overfull store, measured to show the cost of a large folder; a fresh scope still
@@ -42,5 +43,7 @@ let j = 0;
 out.metrics.replay = stats(await measure(async (x) => { const r = await run(x); if (r.idempotency?.state !== 'replayed') throw new Error('not a replay'); }, { warmup: 3, iters: a.iters ?? 200, setup: () => done[j++ % done.length] }));
 let m = 0;
 out.metrics.lookup = stats(await measure((x) => { if (!I.idempotencyLookup(x.scope, x.key)) throw new Error('lookup missed'); }, { warmup: 3, iters: a.iters ?? 200, setup: () => done[m++ % done.length] }));
+// one expiry pass alone (folder listing, then a stat per record until the 150 ms budget is spent): the budget holds
+out.expiry_pass_ms = I.scanForTest(Date.now()).ms;
 out.files_in_store = fs.readdirSync(I.idempotencyDir).length;
 emit(out);
