@@ -1,7 +1,8 @@
 # Design note: look-alike recipients on the server (address poisoning)
 
 _Status: built on `feat/server-lookalike`, unreleased (CHANGELOG "Unreleased"). Server side of threat model rows S40 and
-F10; Leeway Guard has had the browser side since 0.2 (G2)._
+F10; Leeway Guard has had the browser side since 0.2 (G2). Revised after an internal red-team review (AD-1 to AD-4,
+below)._
 
 ## Problem
 
@@ -48,8 +49,16 @@ What "a counterparty you used before" means on the server:
    A $0 action or dust the policy let through on its own never makes an address known: the zero-value transfer is the
    poisoner's own move, and a prompt-injected agent that first sends dust to a look-alike must not thereby make it
    "known". Grants, sessions and mandates still count once they moved $0.01 or more (they are owner permissions).
-2. **The owner's configuration:** `LEEWAY_ALLOWLIST` and the addresses in `LEEWAY_COUNTERPARTY_LIMITS` (read once at
-   start, like the rest of the policy).
+   **Confirmed look-alikes:** when an owner approval covers a spend that carried look-alike hits, the entry records those
+   addresses (`confirmed`, at most 16), and they are known from then on, wherever the spend found them (a token recipient
+   whose ledger counterparty is the token contract, a forwarded transfer, a recipient in the calldata). Only an entry with
+   an owner approval is read for `confirmed`.
+2. **The owner's own configuration:** `LEEWAY_ALLOWLIST` and the addresses in `LEEWAY_COUNTERPARTY_LIMITS`, read once,
+   **from the environment as it was before a config file was merged** (`loaded.envBefore`, the snapshot Leeway Verified
+   uses) or from a trusted file. An untrusted config file (one the agent's OS user can write, and every file on Windows)
+   may add an allowlist or a counterparty budget, because that only tightens spending, but it never makes an address
+   known: otherwise an agent that writes `LEEWAY_COUNTERPARTY_LIMITS=<look-alike>=5` there would turn the look-alike into
+   a known address that the micro-allowance and grants pay (red team AD-2).
 
 Not in the set: incoming transfers (the server has no indexer; the classic "dust first contact" is not observable, see
 Limits), allowance spenders (the ledger records the token contract as the counterparty of an approve), grant and mandate
@@ -57,16 +66,31 @@ counterparties that were never paid, and approvals that were requested but not u
 
 ## Decision: needs_approval, not deny
 
-A look-alike is **`needs_approval`** with a reason naming both full addresses:
+A look-alike is **`needs_approval`**, with two texts (red team AD-4):
 
-```
-look-alike address: 0x1a2bcccc…cc9f0e looks like 0x1a2b3333…339f0e you paid before (same first 4 and last 4 hex
-characters, different in between: 0x1a2b…cccccc…9f0e vs 0x1a2b…333333…9f0e); possible address poisoning, so a human
-must compare the full address (no micro-allowance, grant, session or mandate covers it)
-```
+- **The agent, `policy_check` / `policy_explain`, every tool result (`approval_status`, `list_approvals`, the MCP Apps
+  card) and Firewall clients** get a shortened diff of both addresses, never the known address in full and never where
+  it is known from, so the check is no oracle for whom the owner pays:
 
-(For a configured address: "from your allowlist or counterparty budgets".) The decision also carries
-`lookalike: [{address, looks_like, source}]`.
+  ```
+  look-alike address: 0x1a2b…cccccc…9f0e looks like a counterparty known to the owner (0x1a2b…333333…9f0e; same first 4
+  and last 4 hex characters, a different address); possible address poisoning, so the owner must compare the full
+  address (no micro-allowance, grant, session or mandate covers it)
+  ```
+
+  The decision carries `lookalike: [{address, looks_like}]`: the target in full (the agent's own input) and the shortened
+  diff of the known address.
+- **The owner's approval channels (Telegram, Slack, Discord, email, webhook, decision links) and the CLI** get both full
+  addresses and the source, recomputed from the targets when the approval is created (`lookalikeOwnerReasons`; the
+  stored request keeps this text, and `agentApprovalView` shortens it again for the agent's tools):
+
+  ```
+  look-alike address: 0x1a2bcccc…cc9f0e looks like 0x1a2b3333…339f0e you paid before (same first 4 and last 4 hex
+  characters, different in between: 0x1a2b…cccccc…9f0e vs 0x1a2b…333333…9f0e); possible address poisoning, so a human
+  must compare the full address (no micro-allowance, grant, session or mandate covers it)
+  ```
+
+  (For a configured address: "from your allowlist or counterparty budgets".)
 
 Why not a hard deny, as Guard's `DO_NOT_SIGN`:
 
@@ -89,15 +113,16 @@ Why not a hard deny, as Guard's `DO_NOT_SIGN`:
 - the approval request offers no grant and no session from it (`grantable` false, no `sessionHost`).
 
 An owner approval covers it once (the approval is bound to the exact parameters as always). The spend is then recorded
-with `approval`, so the address is known from then on and the next payment to it is an ordinary one.
+with `approval` and the confirmed look-alike addresses (`confirmed`), so they are known from then on and the next payment
+is an ordinary one (a grant can then cover it; red team AD-3).
 
 ## Where it is checked
 
-Everything goes through `evaluate()`, so every spend path sees it without executor changes:
+Everything goes through `evaluate()`, so every spend path sees it:
 
 | Path | Addresses compared |
 |---|---|
-| `send_transaction`, `execute_swap`, `revoke_allowance`, `simulate_tx`, Firewall `eth_sendTransaction` / `eth_signTransaction` / `wallet_sendCalls` (simulation) | The counterparty (recipient, the decoded recipient of a curated-token transfer, or the called contract) and the simulation's parties: every traced transfer recipient (the sender excluded) and every spender a right is **granted** to; a plain revoke's spender is left out (it is in `parties` but not in `screen`: taking a right away from a look-alike is harmless) |
+| `send_transaction`, `execute_swap`, `revoke_allowance`, `simulate_tx`, Firewall `eth_sendTransaction` / `eth_signTransaction` / `wallet_sendCalls` (simulation) | The counterparty (recipient, the decoded recipient of a curated-token transfer, or the called contract) and `lookalike` from the simulation (`onchain.js`): **every traced transfer recipient**, whoever moved the value (a disperse contract, Multicall3, a router paying out of a pool, a forwarder: not only value leaving the agent's accounts; red team AD-1), every spender a right is **granted** to, and **every address-shaped word of every call's calldata** (`calldataAddresses`: 12 zero bytes then 20 bytes, at every byte offset, so nested and packed calls too; words whose address starts with `0000` are skipped as numbers or padding; at most 4,096 per call), so a bridge deposit whose recipient exists only in the calldata is compared. Never compared: the sender and its measured accounts, the planner's funding pull, a direct revoke call (an approval-type selector that grants nothing) and the spenders revokes name |
 | `x402_pay`, `x402_quote`, MPP | The pay-to (the merchant host is not compared) |
 | Firewall `eth_signTypedData*` | EIP-3009 recipient, permit / Permit2 spenders |
 | `policy_check`, `policy_explain` | The recipient and the parties given |
@@ -111,8 +136,11 @@ addresses that have it (almost always one). A check is one `Set` lookup per sour
 the ledger's size. The ledger index is built incrementally in `ingest()`, which already reads each new line exactly once
 (the cache is rebuilt only when the file is rewritten), so no evaluation ever scans the ledger. Measured in
 `test/lookalike.js`: 200,000 known addresses, 100,000 checks at about 2 µs each on a laptop (the test's budget is 50 µs);
-memory is one string and one map entry per known address. The repository has no `docs/BENCHMARKS.md` on this base;
-decisions stay sub-millisecond.
+memory is one string and one map entry per known address. The calldata scan is one pass (`indexOf` of 24 zero hex
+characters) plus one O(1) lookup per candidate: 256 KiB of calldata with about 2,750 address words, each looked up in a
+200,000-address index, takes about 10 ms; 256 KiB of zeros about 30 ms (the test's budget is 250 ms each); ordinary
+calldata adds microseconds. The repository has no `docs/BENCHMARKS.md` on this base; ordinary decisions stay
+sub-millisecond.
 
 ## Limits
 
@@ -124,9 +152,15 @@ decisions stay sub-millisecond.
   approval message then names the look-alike as "paid before": the owner sees both addresses either way.
 - **Spenders and unpriced counterparties are not remembered.** An approve records the token contract as its counterparty,
   so a look-alike of a spender approved earlier is not caught (every allowance grant needs a human anyway); an ERC-20
-  transfer of a non-curated token records the token contract, not the recipient.
+  transfer of a non-curated token records the token contract, not the recipient (unless an owner approval confirmed it
+  as a look-alike).
+- **Calldata encodings.** An address that is not word-shaped in the calldata (no 12 zero bytes before it, nibble-shifted,
+  XOR-ed, compressed, or a non-EVM form) is not found there; a value that actually moves on this chain is still compared
+  through the traced transfers. A cross-chain recipient encoded that way is not.
 - **The agent's own address** is not in the set, so a look-alike of the agent's own wallet (a "send to yourself" lure) is
   caught only if the wallet was paid through Leeway before.
 - **Merchant hosts** are not compared (look-alike domains are a different check).
+- **A trusted config file** (owned by root, not group- or world-writable; never on Windows) is the owner's configuration,
+  so its allowlist and counterparty budgets count as known.
 - **Not shared with Guard's memory.** Guard keeps its own list in the browser (`storage.local`, never sent anywhere);
   the server's known set is its ledger. The rule is the same code, the data is not.
