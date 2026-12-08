@@ -37,6 +37,15 @@
 // deny denies the whole request, like a deny without --as; it is never recorded as a vote, so a `via:key` rule treats
 // every link action as non-key.
 //
+// Chat-client links (elicit.js, preview, LEEWAY_ELICIT=preview). A third kind of approve token, marked ch: "elicit", is
+// minted only for an MCP URL-mode elicitation, that is a URL handed to the MCP client, which may be the agent itself.
+// So it is never a credential on its own: it is minted only with an owner key whose encrypted file is on this server, a
+// base URL that can take the passphrase (https, or a loopback http address), and outside team mode; its page always asks
+// for the owner passphrase (never the 4-character code, even if the owner key goes away later); there is no deny token
+// for it; and its wrong passphrases are counted apart from the other links (5 per request, 10 an hour, 15-minute lock),
+// so an agent that guesses through a link it was handed cannot lock the owner out of the Slack, Discord or email links.
+// Everything else (binding, expiry, CSRF, same origin, single use, the ledger re-check under the lock) is the same code.
+//
 //   LEEWAY_DECISION_BASE_URL=https://leeway.example.com   (or http://127.0.0.1:3334 on this machine)   env only
 //   LEEWAY_DECISION_SECRET_FILE=~/.leeway-mcp/decision-link.key   (default; created by decision-secret init)   env only
 //   served by `leeway-mcp decisions`, by `leeway-mcp http` at /decide, or by the stdio server when
@@ -97,13 +106,48 @@ const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
 // binds the link to what the owner was shown: editing the stored summary, value, reasons, counterparty, agent or expiry voids it
 const contentDigest = (r) => crypto.createHash('sha256').update(stable({ id: r.id, kind: r.kind ?? null, summary: r.summary ?? null, valueUsd: r.valueUsd ?? null, reasons: r.reasons ?? [], counterparty: r.counterparty ?? null, agentId: r.agentId ?? null, agentName: r.agentName ?? null, expiresAt: r.expiresAt ?? null, ...(r.details != null && { details: r.details }), ...(r.agentLabel != null && { agentLabel: r.agentLabel }) })).digest('base64url').slice(0, 22);
 
-/** Mints the token for one decision on one stored approval record. */
-export function mintToken(record, decision, now = Date.now()) {
+/**
+ * Mints the token for one decision on one stored approval record. `channel: 'elicit'` (approve only) marks a chat-client
+ * link (see the header); without it the token is exactly what it always was.
+ */
+export function mintToken(record, decision, now = Date.now(), { channel = null } = {}) {
   const k = macKey();
   if (!k) throw new Error('no decision-link secret');
+  if (channel != null && !(channel === ELICIT_CHANNEL && decision === 'approve')) throw new Error('a chat-client link can only be an approve link');
   const exp = Math.min(Date.parse(record.expiresAt), now + LINK_TTL_MIN * 60_000);
-  const body = b64u(stable({ v: 2, id: record.id, h: record.paramsHash, a: record.agentId ?? null, c: contentDigest(record), d: decision, iat: now, exp }));
+  const body = b64u(stable({ v: 2, id: record.id, h: record.paramsHash, a: record.agentId ?? null, c: contentDigest(record), d: decision, iat: now, exp, ...(channel && { ch: channel }) }));
   return `${body}.${b64u(hmac(k, body))}`;
+}
+
+/** The `ch` value of a chat-client (MCP URL elicitation) link token. */
+export const ELICIT_CHANNEL = 'elicit';
+
+/**
+ * Why a chat-client link cannot be minted right now, or null when it can: decision links on, an owner key whose
+ * encrypted file is on this server, a base URL the passphrase may travel to, and no team setting.
+ */
+export function elicitationLinkProblem() {
+  if (!decisionLinksEnabled()) return 'decision links are off (LEEWAY_DECISION_BASE_URL and decision-secret init)';
+  if (teamModeRequested()) return 'team approvals are on: a link can only deny, and approvers vote with their own keys';
+  if (!ownerKeyConfigured()) return 'no owner key: the page would approve with a code the agent could read (run leeway-mcp owner-key init)';
+  if (!fs.existsSync(ownerKeyFile)) return 'the encrypted owner key file is not on this server, so the decision page cannot sign an approval';
+  const base = decisionBaseUrl();
+  let host = '';
+  try { host = new URL(base).hostname; } catch { return 'LEEWAY_DECISION_BASE_URL is not a URL'; }
+  if (!(base.startsWith('https://') || (base.startsWith('http://') && loopbackHost(host)))) return 'LEEWAY_DECISION_BASE_URL is plain http on a non-loopback host: the page would refuse the passphrase';
+  return null;
+}
+
+/**
+ * { url, expiresAt } of the chat-client approve link for a pending approval, or null (see elicitationLinkProblem; also
+ * null for a request that is not pending or a pre-0.7.5 id). Never a deny link, never a code.
+ */
+export function elicitationLink(id, now = Date.now()) {
+  if (elicitationLinkProblem()) return null;
+  const r = getApprovalRecord(id);
+  if (!r || r.status !== 'pending' || LEGACY_ID.test(r.id)) return null;
+  const t = mintToken(r, 'approve', now, { channel: ELICIT_CHANNEL });
+  return { url: `${decisionBaseUrl()}/decide?t=${t}`, expiresAt: new Date(JSON.parse(Buffer.from(t.split('.')[0], 'base64url')).exp).toISOString() };
 }
 
 /**
@@ -145,7 +189,8 @@ export function checkToken(token, now = Date.now()) {
   try { p = JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')); } catch { return { ok: false, code: 400, error: 'This link is malformed.' }; }
   const shapeOk = p && p.v === 2 && ['approve', 'deny'].includes(p.d) && typeof p.id === 'string' && APPROVAL_ID_RE.test(p.id) && p.id === p.id.toUpperCase()
     && typeof p.h === 'string' && typeof p.c === 'string' && (p.a === null || typeof p.a === 'string')
-    && Number.isSafeInteger(p.iat) && Number.isSafeInteger(p.exp) && p.exp - p.iat <= MAX_TTL_MS;
+    && Number.isSafeInteger(p.iat) && Number.isSafeInteger(p.exp) && p.exp - p.iat <= MAX_TTL_MS
+    && (p.ch === undefined || (p.ch === ELICIT_CHANNEL && p.d === 'approve'));
   if (!shapeOk) return { ok: false, code: 400, error: 'This link is malformed.' };
   if (p.iat > now + SKEW_MS) return { ok: false, code: 403, error: 'This link is not valid yet: check the server clock.' };
   if (!(now <= p.exp)) return { ok: false, code: 410, error: `This link expired at ${new Date(p.exp).toISOString().slice(11, 16)} UTC. Decide in a terminal (leeway-mcp approve / deny ${p.id}) or ask the agent to request it again.` };
@@ -184,20 +229,22 @@ export function passphraseTransportOk(req, base = decisionBaseUrl()) {
   try { host = new URL(base).hostname; } catch { return false; }
   return String(base).startsWith('http://') && loopbackHost(host) && loopback(req);
 }
-const triesUsed = new Map(); // approval id -> wrong passphrases or codes for it in this process
-const failTimes = []; // times of every wrong passphrase or code in this process (the global budget)
-let lockedUntil = 0;
-/** Why link approvals are locked right now, or null. */
-function linkLock(now = Date.now()) {
-  while (failTimes.length && now - failTimes[0] > GLOBAL_WINDOW_MS) failTimes.shift();
-  return now < lockedUntil ? `Link approvals are locked until ${new Date(lockedUntil).toISOString().slice(11, 16)} UTC after ${GLOBAL_FAILS} wrong passphrases or codes in an hour. Approve in a terminal or in Telegram; denying still works.` : null;
+// Guess budgets, per process. Links sent to the owner's channels share one; chat-client links (ch: elicit, handed to an
+// MCP client that may be the agent) have their own, so guessing through them never locks the owner's other links.
+const newBudget = () => ({ tries: new Map() /* approval id -> wrong passphrases or codes */, fails: [] /* times, for the global budget */, until: 0 });
+const budgets = { link: newBudget(), elicit: newBudget() };
+const budgetOf = (payload) => (payload?.ch === ELICIT_CHANNEL ? budgets.elicit : budgets.link);
+/** Why link approvals (of this budget) are locked right now, or null. */
+function linkLock(now = Date.now(), b = budgets.link) {
+  while (b.fails.length && now - b.fails[0] > GLOBAL_WINDOW_MS) b.fails.shift();
+  return now < b.until ? `${b === budgets.elicit ? 'Approvals from chat-client links' : 'Link approvals'} are locked until ${new Date(b.until).toISOString().slice(11, 16)} UTC after ${GLOBAL_FAILS} wrong passphrases or codes in an hour. Approve in a terminal or in Telegram; denying still works.` : null;
 }
-/** One wrong passphrase or code: counted for the request and globally, written to the ledger for spend radar. */
-function failedAttempt(id, by, now = Date.now()) {
-  triesUsed.set(id, (triesUsed.get(id) || 0) + 1);
-  failTimes.push(now);
-  linkLock(now);
-  if (failTimes.length >= GLOBAL_FAILS) lockedUntil = now + LOCK_MS;
+/** One wrong passphrase or code: counted for the request and globally (in its budget), written to the ledger for spend radar. */
+function failedAttempt(id, by, now = Date.now(), b = budgets.link) {
+  b.tries.set(id, (b.tries.get(id) || 0) + 1);
+  b.fails.push(now);
+  linkLock(now, b);
+  if (b.fails.length >= GLOBAL_FAILS) b.until = now + LOCK_MS;
   recordEvent('link_auth_failed', { approval: id, by }, now);
 }
 
@@ -244,7 +291,9 @@ const publicView = (r) => ({ id: r.id, agent_id: r.agentId ?? null, agent_name: 
 function confirmPage(req, res, token, record, decision, payload) {
   const facts = approvalLines(publicView(record), formats.plain).join('\n');
   const approving = decision === 'approve';
-  const needPass = approving && ownerKeyConfigured();
+  const fromChat = payload.ch === ELICIT_CHANNEL;
+  const budget = budgetOf(payload);
+  const needPass = approving && (ownerKeyConfigured() || fromChat);
   const nonce = b64u(crypto.randomBytes(18));
   const maxAge = Math.max(1, Math.ceil((payload.exp - Date.now()) / 1000));
   const cookie = `${cookieName(token)}=${nonce}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${decisionBaseUrl().startsWith('https://') ? '; Secure' : ''}`;
@@ -252,13 +301,17 @@ function confirmPage(req, res, token, record, decision, payload) {
   if (approving && !linkCanApprove()) {
     canSubmit = false;
     fields = `<p><b>Team approvals are on, so a link can only deny</b> (a link carries no approver identity: it would bypass the quorum). Each approver approves with their own key (<code>leeway-mcp approve ${esc(record.id)} --as &lt;approver&gt;</code> in a terminal) or their own button in the Telegram group. You can still deny with the Deny link.</p>`;
+  } else if (fromChat && !ownerKeyConfigured()) {
+    // a chat-client link only ever approves with the owner passphrase: without an owner key there is nothing to type
+    canSubmit = false;
+    fields = `<p><b>This link was opened from your chat client and approves only with your owner passphrase, but no owner key is configured now.</b> Approve with <code>leeway-mcp approve ${esc(record.id)}</code> in a terminal or in Telegram.</p>`;
   } else if (needPass && !fs.existsSync(ownerKeyFile)) {
     // only the public key is on this server (the recommended Docker layout): nothing here can sign an approval
     canSubmit = false;
     fields = `<p><b>The owner key file is not on this server</b>, so this page cannot sign an approval. Approve in Telegram or with <code>leeway-mcp approve ${esc(record.id)}</code> where your owner key is. You can still deny with the Deny link.</p>`;
-  } else if (approving && linkLock()) {
+  } else if (approving && linkLock(Date.now(), budget)) {
     canSubmit = false;
-    fields = `<p><b>${esc(linkLock())}</b></p>`;
+    fields = `<p><b>${esc(linkLock(Date.now(), budget))}</b></p>`;
   } else if (needPass) {
     if (passphraseTransportOk(req)) fields = '<label>Owner passphrase (signs this approval with your owner key)<input type="password" name="passphrase" autocomplete="current-password" required minlength="10"></label>';
     else {
@@ -269,7 +322,7 @@ function confirmPage(req, res, token, record, decision, payload) {
     fields = `<p>Type this code to confirm: <span class="code">${esc(codeOf(token, nonce))}</span></p><label>Code<input name="code" autocomplete="off" required minlength="4" maxlength="8" autocapitalize="characters"></label>`;
   }
   reply(res, 200, `Confirm: ${approving ? 'approve' : 'deny'} ${record.id}`, `<h1>${approving ? 'Approve' : 'Deny'} request ${esc(record.id)}?</h1>
-<pre>${esc(facts)}</pre>
+<pre>${esc(facts)}</pre>${fromChat ? '\n<p class="muted">Opened from your chat client (an MCP link prompt). Accepting that prompt approved nothing: only your owner passphrase on this page does. Leeway never asks for a passphrase, code or key inside a chat.</p>' : ''}
 <p class="muted">Nothing has been decided yet. Check that this page is on your own Leeway address (${esc(decisionBaseUrl() || 'not configured')}). ${approving ? 'Approving allows this exact request once, for the agent that asked, until it expires.' : 'Denying cannot be undone; the agent can ask again.'} This page works until ${esc(new Date(payload.exp).toISOString().slice(11, 16))} UTC.</p>
 <form method="post" action="decide"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="csrf" value="${esc(csrfOf(token, nonce))}">${fields}${canSubmit ? `<button class="${approving ? 'approve' : 'deny'}" type="submit">Confirm: ${approving ? 'approve once' : 'deny'}</button>` : ''}</form>`, { 'Set-Cookie': cookie });
 }
@@ -299,20 +352,24 @@ export async function handleDecision(req, res, url) {
     let signer = null;
     if (decision === 'approve') {
       if (!linkCanApprove()) return nothing(res, 403, LINK_TEAM_REFUSAL.replace('<id>', record.id));
-      const lock = linkLock();
+      const fromChat = payload.ch === ELICIT_CHANNEL;
+      const budget = budgetOf(payload);
+      // a chat-client link never falls back to the typed code: the code is on the page, and the agent may hold the link
+      if (fromChat && !ownerKeyConfigured()) return nothing(res, 403, `This link was opened from your chat client and approves only with your owner passphrase, but no owner key is configured. Approve ${record.id} in a terminal or in Telegram.`);
+      const lock = linkLock(Date.now(), budget);
       if (lock) return nothing(res, 429, lock);
-      const used = triesUsed.get(record.id) || 0;
+      const used = budget.tries.get(record.id) || 0;
       if (used >= MAX_PASS_TRIES) return nothing(res, 429, `Too many wrong ${ownerKeyConfigured() ? 'passphrases' : 'codes'} for ${record.id}: this link is locked. Approve in a terminal or in Telegram.`);
       if (ownerKeyConfigured()) {
         if (!passphraseTransportOk(req)) return nothing(res, 403, 'The owner passphrase is only accepted over https (an https LEEWAY_DECISION_BASE_URL), or on a loopback base URL opened on this machine.');
         try { signer = unlockOwnerKey(String(form.get('passphrase') || ''), ownerKeyFile); } catch (e) {
           if (e.code === 'ENOENT') return nothing(res, 403, `the owner key file is not on this server (${ownerKeyFile}): approve in a terminal or in Telegram`);
-          failedAttempt(record.id, 'passphrase');
+          failedAttempt(record.id, fromChat ? 'passphrase:chat-link' : 'passphrase', Date.now(), budget);
           const msg = /does not match/.test(e.message) ? e.message : 'Wrong passphrase.';
           return nothing(res, 403, msg, `<p class="muted">${Math.max(0, MAX_PASS_TRIES - used - 1)} attempts left. Go back to try again.</p>`);
         }
       } else if (!same(String(form.get('code') || '').trim().toUpperCase(), codeOf(token, nonce))) {
-        failedAttempt(record.id, 'code');
+        failedAttempt(record.id, 'code', Date.now(), budget);
         return nothing(res, 403, 'The confirmation code does not match. Go back and type the code shown on the page.', `<p class="muted">${Math.max(0, MAX_PASS_TRIES - used - 1)} attempts left.</p>`);
       }
     }
