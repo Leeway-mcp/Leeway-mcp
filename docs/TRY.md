@@ -11,6 +11,8 @@
 >
 > After the release it will be `npx -y leeway-mcp try`.
 
+**In your browser:** [leeway.icu/try.html](https://leeway.icu/try.html) replays a real run of this command (the `--yes` and `--no` transcripts, `site/try/transcript.json`): you click Approve or Deny at step 3 and the replay follows the matching run. It is a recording, not a live engine. `server/scripts/try-transcript.mjs` regenerates the file, and `test/try-page.js` (in `npm test`) fails when it no longer matches a fresh run.
+
 ## What happens
 
 The agent's lines are a script (labelled `script`). Every line labelled `leeway` is a field of what a Leeway tool answered in this run, or the approval text Leeway's channels show for this request. None of it is written into the demo.

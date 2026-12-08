@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Try Leeway in your browser: a replay of leeway-mcp try | Leeway</title>
+  <meta name="description" content="Watch a scripted AI agent spend through Leeway's real policy engine for sixty seconds and make the owner's call yourself. A replay of a real leeway-mcp try run, with demo merchants and no real money." />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#06060a" />
+  <!-- static page: scripts, styles, fonts and the recorded transcript all come from this site; no other request is made -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <link rel="canonical" href="https://leeway.icu/try.html" />
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="assets/fonts/jetbrains-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="try.css" />
+  <meta property="og:title" content="Try Leeway in your browser" />
+  <meta property="og:description" content="A replay of a real leeway-mcp try run: an agent pays, Leeway's policy engine decides, and you approve or deny. Demo merchants, no real money." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Leeway" />
+  <meta property="og:url" content="https://leeway.icu/try.html" />
+  <meta property="og:image" content="https://leeway.icu/assets/og-image.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@Leewayicu" />
+  <meta name="twitter:title" content="Try Leeway in your browser" />
+  <meta name="twitter:description" content="A replay of a real leeway-mcp try run: an agent pays, Leeway's policy engine decides, and you approve or deny. Demo merchants, no real money." />
+  <meta name="twitter:image" content="https://leeway.icu/assets/og-image.png" />
+</head>
+<body class="tp-body">
+  <div class="noise" aria-hidden="true"></div>
+  <a class="tp-skip" href="#replay">Skip to the replay</a>
+
+  <header class="nav is-scrolled">
+    <div class="container nav__inner">
+      <a href="index.html" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient></defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <nav class="nav__cta tp-nav" aria-label="Page">
+        <a href="index.html#playground" class="legal-back">Playground</a>
+        <a href="docs.html#try" class="legal-back">Docs</a>
+        <a href="https://github.com/Leeway-mcp/Leeway-mcp" class="nav__gh" aria-label="Leeway on GitHub" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="tp" id="main">
+    <section class="tp-hero container" aria-labelledby="tp-h">
+      <p class="label">leeway-mcp try · coming in 1.2.0</p>
+      <h1 id="tp-h" class="tp-title">Try Leeway <span class="tp-gold">in your browser</span></h1>
+      <p class="tp-lede">An AI agent spends through Leeway for sixty seconds. Leeway's policy engine answers every payment, and when a payment needs the owner, the owner is you.</p>
+      <p class="tp-badge" id="replayLabel"><i aria-hidden="true"></i>a replay of a real <code>leeway-mcp try</code> run · demo merchants · no real money</p>
+    </section>
+
+    <section class="tp-stage container" id="replay" aria-labelledby="replayLabel">
+      <div class="tx" id="term" data-state="idle">
+        <div class="tx__bar">
+          <span class="tx__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="tx__title">leeway-mcp try</span>
+          <span class="tx__chip" aria-hidden="true">Replay</span>
+        </div>
+        <ol class="tx__rail" id="rail" aria-label="Steps of the demo"></ol>
+        <p class="tx__now" id="now" aria-hidden="true"></p>
+        <div class="tx__screen" id="screen" role="log" aria-live="off" aria-label="Replay transcript" tabindex="0">
+          <div class="tx__out" id="out"></div>
+        </div>
+        <div class="tx__start" id="start">
+          <button type="button" class="btn btn--gold" id="play" disabled>Play the replay <i aria-hidden="true">▶</i></button>
+          <p id="startNote">Loading the recorded run…</p>
+        </div>
+        <div class="tx__controls" role="group" aria-label="Replay controls">
+          <button type="button" class="tc" id="pause" disabled aria-pressed="false">Pause</button>
+          <button type="button" class="tc" id="skip" disabled aria-label="Skip to the end of this step">Skip step</button>
+          <button type="button" class="tc" id="restart" disabled>Restart</button>
+          <span class="tc__hint" id="hint">At step 3, press <kbd>Y</kbd> to approve or <kbd>N</kbd> to deny.</span>
+        </div>
+      </div>
+      <p class="tp-sr" aria-live="polite" aria-atomic="true" id="announce"></p>
+      <noscript><p class="tp-note">The replay needs JavaScript. The command itself runs in any terminal, below.</p></noscript>
+    </section>
+
+    <section class="tp-run container" aria-labelledby="run-h">
+      <div class="tp-run__card" id="runCard">
+        <div class="tp-run__head">
+          <h2 id="run-h">Run it on your machine</h2>
+          <span class="tp-pill">available from 1.2.0</span>
+        </div>
+        <div class="tp-cmd"><code id="npxCmd">npx -y leeway-mcp try</code><button type="button" class="copy copy--sm" data-copy="npx -y leeway-mcp try" aria-label="Copy the command npx -y leeway-mcp try">Copy</button></div>
+        <p class="tp-note">The command is in code for 1.2.0 and not on npm yet. Until 1.2.0 is published, run it from a clone:</p>
+        <div class="tp-cmd tp-cmd--dim"><code>git clone https://github.com/Leeway-mcp/Leeway-mcp &amp;&amp; cd Leeway-mcp/server &amp;&amp; npm install &amp;&amp; node src/index.js try</code><button type="button" class="copy copy--sm" data-copy="git clone https://github.com/Leeway-mcp/Leeway-mcp &amp;&amp; cd Leeway-mcp/server &amp;&amp; npm install &amp;&amp; node src/index.js try" aria-label="Copy the commands to run it from a clone">Copy</button></div>
+        <p class="tp-note">No wallet, no network, no configuration: the demo runs offline in a throwaway folder and never touches your own <code>~/.leeway-mcp</code>.</p>
+        <div class="tp-links">
+          <a href="index.html#playground" class="btn btn--ghost btn--sm">Open the playground <i aria-hidden="true">→</i></a>
+          <a href="docs.html#try" class="btn btn--ghost btn--sm">Read the docs <i aria-hidden="true">→</i></a>
+          <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/TRY.md" class="btn btn--ghost btn--sm" target="_blank" rel="noopener">TRY.md on GitHub <i aria-hidden="true">↗</i></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="tp-facts container" aria-labelledby="facts-h">
+      <h2 id="facts-h" class="tp-h2">What you are watching</h2>
+      <div class="tp-facts__grid">
+        <article class="tp-fact">
+          <h3>Recorded, not simulated</h3>
+          <p>Two real runs of <code>leeway-mcp try</code>, one with <code>--yes</code> and one with <code>--no</code>, saved as JSON. Your answer picks which one plays. Every line comes from that file: the page writes none of Leeway's answers itself, and a test checks the file against a fresh run.</p>
+        </article>
+        <article class="tp-fact">
+          <h3>The real engine answered</h3>
+          <p>A scripted agent called the real MCP server over an in-memory transport. The policy engine, the approval request, the owner decision, the hash-chained ledger, <code>verify_ledger</code> and <code>ledger_export</code> are the code a Leeway server runs.</p>
+        </article>
+        <article class="tp-fact">
+          <h3>Demo scaffolding, labelled</h3>
+          <p>The merchants are reserved <code>*.example</code> domains with testnet payment terms. Nothing was settled on a chain and no approval channel was contacted. Lines tagged <code>demo</code> describe this scaffolding; lines tagged <code>script</code> are the agent's script.</p>
+        </article>
+      </div>
+      <p class="tp-note tp-note--center" id="runFacts" hidden></p>
+    </section>
+  </main>
+
+  <footer class="tp-foot">
+    <div class="container tp-foot__in">
+      <span>Leeway ©2026. Open source, MIT. Not financial advice.</span>
+      <nav aria-label="Footer"><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="developers.html">Developers</a><a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a></nav>
+    </div>
+  </footer>
+
+  <script type="module" src="js/try.js"></script>
+</body>
+</html>

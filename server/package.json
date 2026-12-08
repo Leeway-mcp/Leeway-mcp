@@ -115,6 +115,8 @@
     "test:mpp-e2e-anvil": "node test/mpp-e2e/run.mjs --anvil",
     "test:image-claims": "node test/image-claims.js",
     "test:try": "node test/try.js",
+    "test:try-page": "node test/try-page.js",
+    "try-transcript": "node scripts/try-transcript.mjs",
     "test:container-smoke": "node scripts/container-smoke.mjs"
   },
   "keywords": [
