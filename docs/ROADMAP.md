@@ -81,7 +81,7 @@ Goal: fewer taps for the owner without giving up control.
 |---|---|---|
 | Robinhood stock tokens | TSLA, AAPL, NVDA, MSFT and SPY on Robinhood Chain in the equity tools: Chainlink feeds read on chain, adjusted by `uiMultiplier()`, Parity Guard, failing closed on a stale feed or a paused token. Execution stays opt-in per chain | ✅ in `main` |
 | One-click installs | "Add to Cursor", VS Code / Insiders links, `claude mcp add`, all read-only by default (`LEEWAY_EXECUTION=off`) | ✅ in `main` |
-| Claude Desktop bundle | `.mcpb` manifest and build script (`npm run build:mcpb`); no release has the bundle attached yet | 🔨 built locally |
+| Claude Desktop bundle | `.mcpb` manifest, build script with install test (`npm run build:mcpb`), attached to the GitHub Release by `release.yml` on every `v*` tag from 1.1.0; no release has the bundle attached yet | 🔨 built and install-tested locally |
 | Robinhood Chain read support | Balances, gas, `scan_token`, `swap_quote`, `simulate_tx` on chain ID 4663; known gaps written in the changelog | ✅ (0.7.2) |
 
 ### 0.7.4 · Security release ✅ (on npm)

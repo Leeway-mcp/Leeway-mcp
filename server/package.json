@@ -102,6 +102,7 @@
     "test:screening": "node test/screening.js",
     "test:lookalike": "node test/lookalike.js",
     "test:claude-plugin": "node test/claude-plugin.js",
+    "test:install-links": "node test/install-links.js",
     "test:idempotency": "node test/idempotency.js",
     "test:adapters": "node test/adapters.js && node test/adapters-mastra-adk.js",
     "test:python-examples": "node test/python-examples.js",

@@ -73,7 +73,27 @@ One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.co
 claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
 ```
 
-**Claude Desktop**: a one-click `leeway.mcpb` bundle (double-click to install, limits and Telegram in a settings form) is planned; no release has one attached yet. Use the `claude_desktop_config.json` block below with `"command": "npx", "args": ["-y", "leeway-mcp"]`.
+**Claude Desktop**: a one-click `leeway-mcp.mcpb` bundle (double-click to install; it starts read-only, and the tool profile, limits, chains and Telegram are set in a settings form) is built for every server release from 1.1.0 on and is linked here once a release has it; no release has one yet. Until then, paste the JSON below into `claude_desktop_config.json` (Settings → Developer → Edit Config).
+
+**Any other MCP client** (Claude Desktop, Cursor's `.cursor/mcp.json`, Windsurf, ...): the Cursor and VS Code buttons above install exactly this server entry (VS Code keeps it under `"servers"` in `.vscode/mcp.json`, with `"type": "stdio"`).
+
+<!-- one-click config: the Cursor and VS Code links above and on the site must decode to exactly this (server/test/install-links.js) -->
+```json
+{
+  "mcpServers": {
+    "leeway": {
+      "command": "npx",
+      "args": ["-y", "leeway-mcp"],
+      "env": {
+        "LEEWAY_PROFILE": "readonly",
+        "LEEWAY_EXECUTION": "off",
+        "LEEWAY_DAILY_LIMIT_USD": "50",
+        "LEEWAY_PER_TX_LIMIT_USD": "25"
+      }
+    }
+  }
+}
+```
 
 ## Install as a Claude Code plugin
 
