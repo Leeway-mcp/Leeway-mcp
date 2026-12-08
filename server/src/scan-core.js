@@ -38,9 +38,13 @@ export function parseJsonc(input) {
       else return;
     }
   };
+  const plain = /[^"\\\n]*/y; // the run of characters up to a quote, a backslash or a newline
   const str = () => {
     i++; let out = '';
     for (;;) {
+      plain.lastIndex = i;
+      const run = plain.exec(s)[0];
+      if (run) { out += run; i += run.length; }
       if (i >= s.length) fail('unterminated string');
       const c = s[i++];
       if (c === '"') return out;
@@ -353,9 +357,11 @@ export function bip39Valid(words) {
 }
 
 // runs of 12+ BIP-39 words in a text; each { words, valid } where valid = a window of 12-24 words with a good checksum
+const MNEMONIC_RUN = /[a-z]+(?:[ \t,;]+[a-z]+){11,}/i;
 export function findMnemonics(text) {
   const out = [];
-  const re = /[a-z]+(?:[ \t,;]+[a-z]+){11,}/gi;
+  if (!MNEMONIC_RUN.test(text)) return out; // fast path: most lines have no run of 12 words
+  const re = new RegExp(MNEMONIC_RUN.source, 'gi');
   for (const m of String(text).matchAll(re)) {
     const tokens = m[0].toLowerCase().split(/[ \t,;]+/);
     let run = [];

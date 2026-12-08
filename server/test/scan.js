@@ -171,6 +171,9 @@ check('matcher: get_balance, search_docs, list_wallets are not', !['get_balance'
 const jc = core.parseJsonc('{\n  // c\n  "a": {\n    "b": [1,\n 2,],\n  },\n  "__proto__": {"x": 1}\n}');
 check('JSONC: comments and trailing commas parse', jc.a.b.length === 2);
 check('JSONC: key lines are kept', core.lineOf(jc, 'a') === 3 && core.lineOf(jc.a, 'b') === 4 && core.lineOf(jc.a.b, 1) === 5);
+const esc = core.parseJsonc(String.raw`{"a\"b": "x\nyA\\z", "u": "\/é"}`);
+check('JSONC: escapes (quote, newline, \\u, backslash, slash) and non-ASCII', esc['a"b'] === 'x\nyA\\z' && esc.u === '/é');
+check('JSONC: a raw newline inside a string is an error', (() => { try { core.parseJsonc('{"a": "x\ny"}'); return false; } catch { return true; } })());
 check('JSONC: a "__proto__" key is data, not the prototype', Object.getPrototypeOf(jc) === null && jc.__proto__.x === 1);
 let bad = null; try { core.parseJsonc('{\n "a": 1,\n "b" 2\n}'); } catch (e) { bad = e.message; }
 check('JSONC: a syntax error names its line', /line 3/.test(bad ?? ''), bad);
