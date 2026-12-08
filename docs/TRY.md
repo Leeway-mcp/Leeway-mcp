@@ -63,7 +63,7 @@ Every other outgoing request is refused and counted (`network.refused` in the JS
 
 ## Isolation
 
-- The `try` command starts the demo in a child process before any other Leeway module loads. The child replaces its environment first: every `LEEWAY_*` variable is cleared (your limits, Telegram bot, Slack and email settings never reach the demo, so no notification goes out), `HOME` and `USERPROFILE` point at the temporary folder, and the config file is off (`LEEWAY_CONFIG=none`).
+- The `try` command starts the demo in a child process before any other Leeway module loads. The child does not inherit your environment: it starts with a fresh one built from an allow-list (`PATH` / `PATHEXT`, `SystemRoot`, `windir`, `SYSTEMDRIVE`, `COMSPEC`, `TEMP` / `TMP` / `TMPDIR`, `NO_COLOR`, `FORCE_COLOR`, `TERM`, `LANG` / `LC_*`), matched case-insensitively, and it clears every `LEEWAY_*` variable whatever its case (on Windows `leeway_smtp_host` is the same variable as `LEEWAY_SMTP_HOST`). Your limits, ledger paths, Telegram bot, Slack and email settings never reach the demo, so no notification goes out and none of your files is written, `HOME` and `USERPROFILE` point at the temporary folder, and the config file is off (`LEEWAY_CONFIG=none`).
 - All state lives in a new folder in the OS temp directory (`leeway-try-*`). It is deleted at the end, after Ctrl-C, and after an error, unless you pass `--keep`.
 - Your own `~/.leeway-mcp` (config, ledger, approvals, keys) is never read or written. `test/try.js` checks this with a config file there that would change the demo if it were read.
 

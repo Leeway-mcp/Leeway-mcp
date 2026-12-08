@@ -2,8 +2,8 @@
 // `leeway-mcp try`: a 60-second guided demo (docs/TRY.md). A scripted agent calls Leeway's real MCP tools (the server
 // from tools.js, over an in-memory MCP transport) on a throwaway state folder in the OS temp directory, which is removed
 // at the end unless --keep is given. No wallet, no network and no config: the environment is replaced before any Leeway
-// module loads (HOME and USERPROFILE point at the throwaway folder, every LEEWAY_* variable is cleared, the config file
-// is off), so the user's own ~/.leeway-mcp is never read or written.
+// module loads (HOME and USERPROFILE point at the throwaway folder, every LEEWAY_* variable is cleared whatever its
+// case, the config file is off), so the user's own ~/.leeway-mcp is never read or written.
 //
 // What is real: the policy engine (policy.js), the x402_pay tool path (execute.js payX402: policy, approval, signing,
 // ledger), the owner decision (approvals.js decide, what `leeway-mcp approve` runs), verify_ledger and ledger_export.
@@ -43,7 +43,9 @@ process.on('SIGTERM', () => { cleanup(); process.exit(143); });
 const crash = (e) => { cleanup(); console.error(`leeway-mcp try failed: ${e?.stack ?? e}`); process.exit(1); };
 process.on('uncaughtException', crash);
 process.on('unhandledRejection', crash);
-for (const k of Object.keys(process.env)) if (k.startsWith('LEEWAY_')) delete process.env[k];
+// case-insensitive: on Windows `leeway_smtp_host` is the same variable as LEEWAY_SMTP_HOST (trylaunch.js already starts
+// this process with an allow-listed environment; this also covers `node src/try.js` run directly)
+for (const k of Object.keys(process.env)) if (k.toUpperCase().startsWith('LEEWAY_')) delete process.env[k];
 // the demo's configuration: shown at the start, read by the policy engine like any other environment
 const DEMO_CONFIG = {
   LEEWAY_PER_TX_LIMIT_USD: '2',

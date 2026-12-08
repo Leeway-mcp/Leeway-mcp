@@ -7,12 +7,15 @@
 //     loads policy.js, approvals.js and content.js on it independently; try.js holds none of the engine's phrases;
 //   - the throwaway state folder is removed (and kept with --keep);
 //   - the user's own ~/.leeway-mcp is never read or written, and the user's LEEWAY_* environment never reaches the demo
-//     (a config file and an environment that would block every payment change nothing; no notification is attempted);
+//     (a config file and an environment that would block every payment change nothing; no notification is attempted),
+//     including LEEWAY_* variables written in mixed case (Windows treats `leeway_smtp_host` as LEEWAY_SMTP_HOST): an SMTP
+//     server and a ledger log set that way receive nothing, through the CLI and with try.js run directly;
 //   - NO_COLOR (with FORCE_COLOR set, colors are off), 80 columns, and --json is valid JSON;
 //   - stdin that is not a terminal needs --yes or --no; bad options exit 2 and create nothing.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -219,6 +222,60 @@ const helpDir = path.join(root, 'help');
 fs.mkdirSync(helpDir);
 const J = spawnSync(process.execPath, ['src/index.js', 'help', 'try'], { cwd: serverDir, env: { ...env, HOME: helpDir, USERPROFILE: helpDir, LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(helpDir, 'ledger.json'), LEEWAY_GRANTS: path.join(helpDir, 'grants.json'), LEEWAY_APPROVALS: path.join(helpDir, 'approvals.json'), LEEWAY_SESSIONS: path.join(helpDir, 'sessions.json') }, encoding: 'utf8' });
 check('`leeway-mcp help try` shows the usage', /usage: leeway-mcp try \[--yes\|--no\] \[--json\] \[--keep\]/.test(J.stdout), J.stdout);
+
+/* ---------- mixed-case LEEWAY_* variables (Windows: same variables as the upper-case names) ---------- */
+// the owner's setup written in mixed case: an SMTP server (a capture on 127.0.0.1 here), a ledger log path and
+// limits. On Windows these are LEEWAY_SMTP_HOST, LEEWAY_LEDGER_LOG, ... for every process; none may reach the demo.
+// (Elsewhere they are distinct names that Leeway never reads, and the checks hold trivially.)
+const smtp = { connections: 0, mails: 0 };
+const capture = net.createServer((sock) => {
+  smtp.connections++;
+  let buf = '', inData = false;
+  sock.on('error', () => {});
+  sock.write('220 capture ESMTP\r\n');
+  sock.on('data', (d) => {
+    buf += d.toString();
+    let i;
+    while ((i = buf.indexOf('\r\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 2);
+      if (inData) { if (line === '.') { inData = false; smtp.mails++; sock.write('250 queued\r\n'); } continue; }
+      const verb = line.slice(0, 4).toUpperCase();
+      if (verb === 'DATA') { inData = true; sock.write('354 go\r\n'); } else if (verb === 'QUIT') { sock.write('221 bye\r\n'); sock.end(); } else sock.write('250 ok\r\n');
+    }
+  });
+});
+await new Promise((r) => capture.listen(0, '127.0.0.1', r));
+const ownerLog = path.join(root, 'owner-log', 'ledger.jsonl');
+fs.mkdirSync(path.dirname(ownerLog));
+fs.writeFileSync(path.join(path.dirname(ownerLog), 'notes.txt'), 'the owner folder\n'); // the log itself does not exist yet
+const logBefore = JSON.stringify(snapshot(path.dirname(ownerLog)));
+const mixed = {
+  leeway_smtp_host: '127.0.0.1', Leeway_Smtp_Port: String(capture.address().port), leeway_SMTP_security: 'none',
+  leeway_email_from: 'leeway@owner.example', Leeway_Email_To: 'owner@owner.example',
+  Leeway_Ledger_Log: ownerLog, leeway_per_tx_limit_usd: '1000', Leeway_Denylist: 'weather.example',
+};
+const runAsync = (args, { direct = false } = {}) => new Promise((resolve) => {
+  const child = spawn(process.execPath, direct ? ['src/try.js', ...args] : ['src/index.js', 'try', ...args], { cwd: serverDir, env: { ...env, ...mixed } });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; }); child.stderr.on('data', (d) => { stderr += d; });
+  const timer = setTimeout(() => child.kill(), 60_000);
+  child.on('exit', (status) => { clearTimeout(timer); resolve({ status, stdout, stderr }); });
+});
+for (const [label, direct] of [['CLI (index.js -> trylaunch.js)', false], ['direct (node src/try.js)', true]]) {
+  const M = await runAsync(['--yes', '--json'], { direct });
+  const tM = parseJson(M.stdout);
+  check(`mixed case, ${label}: exit 0 and valid JSON`, M.status === 0 && tM, `${M.status} ${M.stderr}`);
+  const paidM = tM ? leeways(tM, '1/7') : [];
+  const budgetM = tM ? leeways(tM, '6/7').find((e) => e.tool === 'my_budget')?.result ?? {} : {};
+  check(`mixed case, ${label}: the limits and denylist set that way do not apply (weather.example paid, limit $2)`, paidM.length === 3 && paidM.every((e) => e.result.status === 'paid') && budgetM.perTxLimitUsd === 2, JSON.stringify(budgetM));
+  const bigM = tM ? leeways(tM, '2/7')[0]?.result ?? {} : {};
+  check(`mixed case, ${label}: no email channel is used for the approval request`, !JSON.stringify(bigM.notified_via ?? []).includes('email'), JSON.stringify(bigM.notified_via));
+  check(`mixed case, ${label}: the state folder is removed`, tM?.state.removed === true && leftovers().length === 0, leftovers().join(','));
+}
+await new Promise((r) => setTimeout(r, 300)); // a late SMTP attempt would land here
+await new Promise((r) => capture.close(r));
+check('mixed case: nothing connected to the SMTP server set with mixed-case names (no email sent)', smtp.connections === 0 && smtp.mails === 0, JSON.stringify(smtp));
+check('mixed case: the ledger log set with a mixed-case name is never written (its folder is unchanged)', !fs.existsSync(ownerLog) && JSON.stringify(snapshot(path.dirname(ownerLog))) === logBefore);
 
 /* ---------- the user's own ~/.leeway-mcp and state files ---------- */
 check('the user\'s ~/.leeway-mcp is untouched (same files, sizes, times and contents) and nothing new is in their home', JSON.stringify(snapshot(home)) === before);
