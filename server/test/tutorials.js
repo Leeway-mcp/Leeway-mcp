@@ -213,7 +213,7 @@ const SCENARIOS = {
   'mcp-parked-agent': async () => (await scenario('mcp-parked')).agent,
   'mcp-parked-owner': async () => (await scenario('mcp-parked')).owner,
   'mcp-parked': mcpParked,
-  ...Object.fromEntries(['vercel-ai', 'openai-agents', 'langchain', 'agentkit'].flatMap((d) => [
+  ...Object.fromEntries(['vercel-ai', 'openai-agents', 'langchain', 'agentkit', 'mastra', 'adk'].flatMap((d) => [
     [`example-${d}`, () => (RUN_EXAMPLES ? adapterExample(d, false) : null)],
     [`example-${d}-wait`, () => (RUN_EXAMPLES ? adapterExample(d, true) : null)],
     [`example-${d}-fallback`, () => adapterFallback(d)],
@@ -262,6 +262,7 @@ async function runTutorial(file) {
   const home = path.join(ROOT, name);
   const cwd = path.join(home, 'project'); // inside the profile, like a reader's project folder
   fs.mkdirSync(cwd, { recursive: true });
+  linkModules(cwd); // `npm i leeway-mcp` in the reader's folder, for a `node <file>` that imports it
   const env = baseEnv(home, { LEEWAY_DEMO_PRELOAD: STUB, LEEWAY_MCP_COMMAND: JSON.stringify([process.execPath, '--import', STUB, SERVER]) });
   const background = [];
   let last = null, runs = 0, expects = 0;

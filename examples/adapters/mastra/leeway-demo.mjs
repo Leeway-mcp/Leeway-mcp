@@ -22,8 +22,13 @@ export async function startDemoLeeway({ firewall: withFirewall = true } = {}) {
   fs.mkdirSync(state, { recursive: true });
   const env = demoEnv(state);
   const upstream = process.env.LEEWAY_PROXY_UPSTREAM ?? 'https://base-sepolia-rpc.publicnode.com';
-  const firewall = withFirewall ? await startFirewall({ upstream, chain: 'base-sepolia', env }) : null;
-  const client = await connectLeeway({ env, stderr: 'ignore' });
+  // LEEWAY_DEMO_PRELOAD (unset in normal use): a module node preloads into the two Leeway processes. The repository's
+  // tutorial test (server/test/tutorials.js) sets it to its offline chain stub, so the examples run with no network.
+  const preload = process.env.LEEWAY_DEMO_PRELOAD;
+  const nodeArgs = preload ? ['--import', preload] : [];
+  const childEnv = { ...env, LEEWAY_DEMO_PRELOAD: undefined };
+  const firewall = withFirewall ? await startFirewall({ upstream, chain: 'base-sepolia', env: childEnv, nodeArgs }) : null;
+  const client = await connectLeeway({ env: childEnv, args: [...nodeArgs, SERVER_ENTRY], stderr: 'ignore' });
   const guard = createLeewayGuard({
     client,
     include: [...READ_TOOLS, 'wallet_send'],
