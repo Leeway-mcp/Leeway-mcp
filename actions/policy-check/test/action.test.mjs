@@ -2,7 +2,7 @@
 // the leeway-mcp CLI: the dry run, the verdicts, the label gate, the comment upsert against a fake GitHub API, the step
 // outputs and the escaping of what a pull request controls.
 //   node --test actions/policy-check/test/action.test.mjs
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,7 +14,7 @@ import { run, globRe, parseMapping } from '../src/main.mjs';
 import { text, code } from '../src/comment.mjs';
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-policy-action-test-'));
-test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 let n = 0;
 const repo = (opts) => { const dir = path.join(scratch, `r${++n}`); return { dir, ...buildDemoRepo(dir, opts) }; };
 const git = (dir, ...args) => spawnSync('git', ['-c', 'user.name=Leeway', '-c', 'user.email=leeway-mcp@users.noreply.github.com', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' }).stdout.trim();
