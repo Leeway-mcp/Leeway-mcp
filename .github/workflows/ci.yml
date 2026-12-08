@@ -48,8 +48,6 @@ jobs:
           node server/test/break-leeway-claims.js
           node server/test/break-leeway-history.js
           node server/test/break-leeway-page.js
-      - name: "Radar bot price claims test (offline)"
-        run: node server/test/radar-claims.js
       - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |
           node extension/test/poison.test.mjs
@@ -61,6 +59,8 @@ jobs:
           node extension/test/eip7702.test.mjs
       - name: Site stats summary test (offline)
         run: node --test deploy/leeway-web/test/stats-summary.test.mjs
+      - name: "Radar bot price claims test (offline)"
+        run: node server/test/radar-claims.js
       - name: "Deploy gate tests (offline: local git repos, fake GitHub API)"
         run: python3 -I -m unittest discover -s deploy/leeway-web/test -v
       - name: "No symlinks under site/ (the web server must only serve regular files)"
@@ -88,17 +88,20 @@ jobs:
       - name: Install
         working-directory: community
         run: npm ci
-      - name: "Payout tooling tests (offline: rewards, contest, bounties, Break Leeway rounds, burn payments, Radar bot)"
+      - name: "Payout tooling tests (offline: rewards, contest, bounties, Break Leeway rounds)"
         working-directory: community
         run: |
           npm test
           npm run test:contest
           npm run test:bounties
-          npm run test:payments
-          npm run test:radar-bot
       - name: "Telegram release announcer tests (offline: fake npm registry and Bot API)"
         working-directory: community
         run: npm run test:announce
       - name: "Leeway Week digest tests (offline: fixture repos, fake npm registry)"
         working-directory: community
         run: npm run test:digest
+      - name: "Burn payment and Radar bot tests (offline: fake Robinhood Chain RPC and Bot API)"
+        working-directory: community
+        run: |
+          npm run test:payments
+          npm run test:radar-bot

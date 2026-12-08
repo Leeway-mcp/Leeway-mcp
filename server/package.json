@@ -86,6 +86,7 @@
     "test:redteam-075f": "node test/redteam-075f.js",
     "test:review-075": "node test/review-075.js",
     "test:site-claims": "node test/site-claims-treasury.js",
+    "test:radar-claims": "node test/radar-claims.js",
     "test:verified": "node test/verified.js && node scripts/verified-vectors.mjs --check && node test/verified-10.js",
     "test:signers": "node test/signers.js && node test/signers-safe.js && node test/signers-roles.js && node test/signers-09.js && node test/signers-10.js && node test/signers-e2e/run.mjs",
     "test:signers-e2e": "node test/signers-e2e/run.mjs",
@@ -103,7 +104,6 @@
     "test:mpp-e2e": "node test/mpp-e2e/run.mjs",
     "test:mpp-e2e-anvil": "node test/mpp-e2e/run.mjs --anvil",
     "test:image-claims": "node test/image-claims.js",
-    "test:radar-claims": "node test/radar-claims.js",
     "test:container-smoke": "node scripts/container-smoke.mjs"
   },
   "keywords": [
