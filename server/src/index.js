@@ -890,7 +890,7 @@ switch (cmd) {
         console.error(`Open this link on the device that will hold the passkey (works once, until ${new Date(exp).toISOString().slice(11, 16)} UTC):\n\n  ${url}\n\nThe decision endpoint must be running (leeway-mcp decisions, or http) with LEEWAY_PASSKEY=preview. Waiting...`);
         const reg = await awaitRegistration(token);
         console.error(`A passkey was created (${reg.alg === -8 ? 'EdDSA' : 'ES256'}, ${reg.be ? (reg.bs ? 'synced to a cloud account' : 'sync-capable') : 'device-bound'}).`);
-        const code = await promptPassphrase('Type the code the page shows (XXXX-XXXX): ');
+        const code = await promptPassphrase('Type the code the page shows (XXXXX-XXXXX): ');
         const e = confirmEnrollment(token, { code, signer });
         console.log(`Passkey ${e.cred} (${e.label}) enrolled${ownerKeyConfigured() ? ', signed with the owner key' : ''}. It can approve on ${e.origin} decision pages while LEEWAY_PASSKEY=preview.`);
         break;

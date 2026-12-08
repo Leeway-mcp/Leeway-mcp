@@ -53,7 +53,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { getApprovalRecord, decide, APPROVAL_ID_RE, LEGACY_ID, LINK_TEAM_REFUSAL, decisionPayload, approvalUseMin } from './approvals.js';
-import { passkeyPreview, mintApprovalChallenge, verifyApprovalAssertion, enrollmentFor, completeRegistration } from './passkeys.js';
+import { passkeyPreview, mintApprovalChallenge, verifyApprovalAssertion, discardChallenge, enrollmentFor, completeRegistration } from './passkeys.js';
 import { teamRequested, linkCanApprove, LINK_DECIDER } from './team.js';
 import { ownerKeyConfigured, ownerKeyFile, unlockOwnerKey } from './owner.js';
 import { approvalDecidedInLedger, recordEvent } from './policy.js';
@@ -276,8 +276,9 @@ function confirmPage(req, res, token, record, decision, payload) {
     fields = `<p>Type this code to confirm: <span class="code">${esc(codeOf(token, nonce))}</span></p><label>Code<input name="code" autocomplete="off" required minlength="4" maxlength="8" autocapitalize="characters"></label>`;
   }
   // passkey approvals (preview): a second form, posted by the page script after the passkey signed the challenge
-  const pk = approving && linkCanApprove() && !linkLock() && passkeyPreview()
-    ? mintApprovalChallenge({ record, contentDigest: contentDigest(record), payloadFor: (useBy) => decisionPayload(record.id, record.paramsHash, useBy), useMin: approvalUseMin(), linkExp: payload.exp })
+  // no challenge for HEAD (nobody can use it; red team AH-6); bound to this page's cookie nonce (AH-3)
+  const pk = approving && req.method !== 'HEAD' && linkCanApprove() && !linkLock() && passkeyPreview()
+    ? mintApprovalChallenge({ record, contentDigest: contentDigest(record), payloadFor: (useBy) => decisionPayload(record.id, record.paramsHash, useBy), useMin: approvalUseMin(), linkExp: payload.exp, session: nonce })
     : null;
   const scriptNonce = pk ? b64u(crypto.randomBytes(16)) : null;
   const pkBlock = pk ? `<form method="post" action="decide" id="pkform"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="csrf" value="${esc(csrfOf(token, nonce))}"><input type="hidden" name="pk_nonce" value="${esc(pk.nonce)}"><input type="hidden" name="pk_id"><input type="hidden" name="pk_ad"><input type="hidden" name="pk_cdj"><input type="hidden" name="pk_sig">
@@ -305,11 +306,12 @@ export async function handleDecision(req, res, url) {
   try { form = await readForm(req); } catch { return nothing(res, 413, 'The request is too large.'); }
   const token = form.get('t');
   const c = checkToken(token);
-  if (!c.ok) return nothing(res, c.code, c.error);
+  // a passkey challenge posted with a POST refused before the passkey check is used up all the same (red team AH-3)
+  if (!c.ok) { discardChallenge(form.get('pk_nonce')); return nothing(res, c.code, c.error); }
   const { record, decision, payload } = c;
   // the CSRF pair from the page this link rendered: a forged form, or a POST without opening the page, has neither
   const nonce = readCookie(req, cookieName(token));
-  if (!nonce || !/^[A-Za-z0-9_-]{16,64}$/.test(nonce) || !same(form.get('csrf') || '', csrfOf(token, nonce))) return nothing(res, 403, 'This confirmation expired or was not opened from your link. Open the link again and confirm there.');
+  if (!nonce || !/^[A-Za-z0-9_-]{16,64}$/.test(nonce) || !same(form.get('csrf') || '', csrfOf(token, nonce))) { discardChallenge(form.get('pk_nonce')); return nothing(res, 403, 'This confirmation expired or was not opened from your link. Open the link again and confirm there.'); }
   try {
     let signer = null;
     if (decision === 'approve') {
@@ -320,8 +322,10 @@ export async function handleDecision(req, res, url) {
       if (used >= MAX_PASS_TRIES) return nothing(res, 429, `Too many wrong ${ownerKeyConfigured() ? 'passphrases' : 'codes'} for ${record.id}: this link is locked. Approve in a terminal or in Telegram.`);
       if (passkeyPreview() && form.get('pk_nonce') != null) {
         // passkey (preview): the assertion replaces the passphrase or the code; a refused one counts as a wrong attempt
-        const v = verifyApprovalAssertion({ record, contentDigest: contentDigest(record), payloadFor: (useBy) => decisionPayload(record.id, record.paramsHash, useBy), form: { nonce: form.get('pk_nonce'), id: form.get('pk_id'), ad: form.get('pk_ad'), cdj: form.get('pk_cdj'), sig: form.get('pk_sig') } });
+        const v = verifyApprovalAssertion({ record, contentDigest: contentDigest(record), payloadFor: (useBy) => decisionPayload(record.id, record.paramsHash, useBy), form: { nonce: form.get('pk_nonce'), id: form.get('pk_id'), ad: form.get('pk_ad'), cdj: form.get('pk_cdj'), sig: form.get('pk_sig') }, session: nonce });
         if (!v.ok) {
+          // an unknown, expired or other page's challenge is not a wrong attempt (AH-6); a refused passkey is
+          if (v.counted === false) return nothing(res, 409, v.error);
           failedAttempt(record.id, 'passkey');
           return nothing(res, 403, v.error, `<p class="muted">${Math.max(0, MAX_PASS_TRIES - used - 1)} attempts left. Open the link again to try again.</p>`);
         }

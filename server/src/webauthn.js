@@ -44,16 +44,22 @@ export function cborDecode(buf, pos = 0, depth = 0) {
   const major = ib >> 5, info = ib & 0x1f;
   let n;
   if (info < 24) n = info;
-  else if (info === 24) { need(buf, pos, 1); n = buf[pos]; pos += 1; }
-  else if (info === 25) { need(buf, pos, 2); n = buf.readUInt16BE(pos); pos += 2; }
-  else if (info === 26) { need(buf, pos, 4); n = buf.readUInt32BE(pos); pos += 4; }
-  else if (info === 27) { need(buf, pos, 8); const big = buf.readBigUInt64BE(pos); pos += 8; if (big > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('CBOR integer too large'); n = Number(big); }
+  // every length and integer in its shortest form (red team AH-5): one byte string has one encoding
+  else if (info === 24) { need(buf, pos, 1); n = buf[pos]; pos += 1; if (n < 24) throw nonMinimal(); }
+  else if (info === 25) { need(buf, pos, 2); n = buf.readUInt16BE(pos); pos += 2; if (n < 0x100) throw nonMinimal(); }
+  else if (info === 26) { need(buf, pos, 4); n = buf.readUInt32BE(pos); pos += 4; if (n < 0x10000) throw nonMinimal(); }
+  else if (info === 27) { need(buf, pos, 8); const big = buf.readBigUInt64BE(pos); pos += 8; if (big > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('CBOR integer too large'); n = Number(big); if (n < 0x100000000) throw nonMinimal(); }
   else throw new Error('CBOR indefinite length or reserved value refused');
   switch (major) {
     case 0: return [n, pos];
     case 1: return [-1 - n, pos];
     case 2: need(buf, pos, n); return [Buffer.from(buf.subarray(pos, pos + n)), pos + n];
-    case 3: need(buf, pos, n); return [buf.subarray(pos, pos + n).toString('utf8'), pos + n];
+    case 3: {
+      need(buf, pos, n);
+      let t;
+      try { t = UTF8.decode(buf.subarray(pos, pos + n)); } catch { throw new Error('CBOR text is not valid UTF-8'); }
+      return [t, pos + n];
+    }
     case 4: {
       if (n > MAX_ITEMS) throw new Error('CBOR array too long');
       const out = [];
@@ -82,8 +88,27 @@ export function cborDecode(buf, pos = 0, depth = 0) {
   }
 }
 function need(buf, pos, n) { if (pos + n > buf.length) throw new Error('CBOR truncated'); }
+const nonMinimal = () => new Error('CBOR integer or length not in its shortest form');
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /* ---------------- COSE keys ---------------- */
+
+// Ed25519 public keys of small order (red team AH-2): with such a key, one fixed "signature" (R = the point, S = 0)
+// verifies over every message. The eight small-order points have y in {0, 1, p-1, Y8, p-Y8}; any sign bit. A y that
+// is not reduced mod p (a non-canonical encoding) is refused too.
+const ED_P = (1n << 255n) - 19n;
+const leInt = (b) => { let n = 0n; for (let i = b.length - 1; i >= 0; i--) n = (n << 8n) | BigInt(b[i]); return n; };
+const Y8 = leInt(Buffer.from('26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05', 'hex'));
+const SMALL_Y = new Set([0n, 1n, ED_P - 1n, Y8, ED_P - Y8]);
+/** Why a 32-byte Ed25519 public key encoding is refused, or null. Exported for tests. */
+export function ed25519KeyProblem(x) {
+  if (!Buffer.isBuffer(x) || x.length !== 32) return 'EdDSA key is not 32 bytes';
+  const b = Buffer.from(x); b[31] &= 0x7f;
+  const y = leInt(b);
+  if (y >= ED_P) return 'EdDSA key is not canonically encoded';
+  if (SMALL_Y.has(y)) return 'EdDSA key is a small-order point (it would accept a forged signature)';
+  return null;
+}
 
 /** A COSE_Key (Map) to { key: KeyObject, alg }. ES256 on P-256 and EdDSA on Ed25519 only. */
 export function coseToKey(m) {
@@ -95,6 +120,8 @@ export function coseToKey(m) {
   }
   if (alg === ALGS.EdDSA) {
     if (kty !== 1 || crv !== 6 || !Buffer.isBuffer(x) || x.length !== 32) throw new Error('EdDSA key is not an Ed25519 key');
+    const why = ed25519KeyProblem(x);
+    if (why) throw new Error(why);
     return { key: crypto.createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: b64u(x) }, format: 'jwk' }), alg };
   }
   throw new Error(`credential algorithm ${alg} is not supported (ES256 or EdDSA only)`);
@@ -104,7 +131,11 @@ export function coseToKey(m) {
 export function spkiToKey(spkiB64, alg) {
   const key = crypto.createPublicKey({ key: Buffer.from(String(spkiB64), 'base64'), format: 'der', type: 'spki' });
   if (alg === ALGS.ES256 && key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1') return key;
-  if (alg === ALGS.EdDSA && key.asymmetricKeyType === 'ed25519') return key;
+  if (alg === ALGS.EdDSA && key.asymmetricKeyType === 'ed25519') {
+    const why = ed25519KeyProblem(Buffer.from(key.export({ format: 'jwk' }).x, 'base64url'));
+    if (why) throw new Error(why);
+    return key;
+  }
   throw new Error('stored passkey key does not match its algorithm');
 }
 

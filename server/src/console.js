@@ -176,11 +176,12 @@ function passkeyChecks(env, { ok, warn, bad }) {
   let all = [];
   try { all = listPasskeys(); } catch { /* reported as none */ }
   const usable = all.filter((k) => !k.problem);
+  for (const k of all.filter((x) => !x.problem && x.flagsChanged)) warn('passkey', `${k.cred.slice(0, 12)} (${k.label || 'no label'}): ${k.flagsChanged}`, 'if you did not turn on syncing for it, revoke it (`leeway-mcp passkey revoke`) and enroll a new one');
   for (const k of all.filter((x) => x.problem)) warn('passkey', `${k.cred.slice(0, 12)} (${k.label || 'no label'}) cannot approve: ${k.problem}`, /revoked/.test(k.problem) ? 'nothing to do (remove it from passkeys.json if you like)' : 'enroll it again with `leeway-mcp passkey add`, or revoke it');
   if (!usable.length) warn('passkeys (preview)', `on, but no passkey can approve on ${rp.origin} yet`, 'run `leeway-mcp passkey add --label <name>` in a terminal (the decision endpoint must be running)');
   else {
     const synced = usable.filter((k) => k.synced !== 'device-bound').length;
-    ok('passkeys (preview)', `${usable.length} passkey(s) can approve on ${rp.origin} (RP ID ${rp.rpId}) · user verification required · challenge bound to the request id, parameters, use-by time and page text, single use${synced ? ` · ${synced} sync-capable or synced (whoever controls that cloud account can approve)` : ''} · preview, no red team yet`);
+    ok('passkeys (preview)', `${usable.length} passkey(s) can approve on ${rp.origin} (RP ID ${rp.rpId}) · user verification required · challenge bound to the request id, parameters, use-by time and page text, single use${synced ? ` · ${synced} sync-capable or synced (whoever controls that cloud account can approve)` : ''} · preview: one internal red team, re-check pending`);
   }
   if (!ownerKeyConfigured()) warn('passkeys (preview)', 'no owner key: a passkey replaces the typed code, but approvals.json and the CLI are still trusted (threat model L2)', 'run `leeway-mcp owner-key init`: passkeys are then signed at enrollment and verified again when an approval is used');
 }

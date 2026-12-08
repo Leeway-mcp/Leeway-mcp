@@ -118,7 +118,7 @@ Each event is sent once per grant or session. Rate limits, shared by every proce
 
 ## Passkey approvals (preview)
 
-_Unreleased (1.3.0 line), preview. Off unless `LEEWAY_PASSKEY=preview` is set in the environment; with it unset, decision links work exactly as described above. **No red team has reviewed this yet**: do not rely on it for real funds before one has. Design, threat model and limits: [design/passkey-approvals.md](design/passkey-approvals.md)._
+_Unreleased (1.3.0 line), preview. Off unless `LEEWAY_PASSKEY=preview` is set in the environment; with it unset, decision links work exactly as described above. **One internal red team so far** (no P0 or P1, fixes in place); it still needs a re-check and a real-device test: do not rely on it for real funds yet. Design, threat model and limits: [design/passkey-approvals.md](design/passkey-approvals.md)._
 
 With the preview on and a passkey enrolled, the confirmation page of an **approve** link also shows **Approve once with a passkey**. Your device asks for your PIN, fingerprint or face, signs a challenge the server derived from this request (its id, its exact parameters hash, the use-by time, the text the page shows, a 5-minute expiry and a one-time nonce), and the page posts the result. It replaces the passphrase or the typed code; the CSRF pair, the same-origin check, the attempt limits and single use stay. Denying is unchanged.
 
@@ -127,7 +127,7 @@ export LEEWAY_PASSKEY=preview                       # the server AND the CLI
 export LEEWAY_DECISION_BASE_URL=https://leeway.example.com   # or http://localhost:3334 on this machine (not 127.0.0.1)
 npx leeway-mcp decisions                            # the decision endpoint must be running
 npx leeway-mcp passkey add --label phone            # in a terminal; asks for the owner passphrase if an owner key is set
-#   open the printed link on the device that will hold the passkey, create it, type the code the page shows back in
+#   open the printed link on the device that will hold the passkey, create it, type the code the page shows (XXXXX-XXXXX) back in
 npx leeway-mcp passkey list                         # which passkeys can approve, which cannot and why
 npx leeway-mcp passkey revoke <id or label>         # lost device: recorded in the ledger, approves nothing from then on
 ```

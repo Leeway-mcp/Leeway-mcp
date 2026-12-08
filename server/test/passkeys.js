@@ -63,9 +63,9 @@ class SoftAuth {
     if (attested) { const l = Buffer.alloc(2); l.writeUInt16BE(this.credId.length); parts.push(Buffer.alloc(16), l, this.credId, cbor(cose)); }
     return Buffer.concat(parts);
   }
-  register({ challenge, rpId, origin, flags = 0x05, type = 'webauthn.create', cose, extra = {} }) {
+  register({ challenge, rpId, origin, flags = 0x05, type = 'webauthn.create', cose, extra = {}, count = 0 }) {
     const cdj = Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false, ...extra }));
-    const att = cbor(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', this.authData({ rpId, flags, count: 0, attested: true, cose })]]));
+    const att = cbor(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', this.authData({ rpId, flags, count, attested: true, cose })]]));
     return { att: b64u(att), cdj: b64u(cdj) };
   }
   assert({ challenge, rpId, origin, flags = 0x05, type = 'webauthn.get', count, extra = {}, signWith }) {
@@ -99,7 +99,8 @@ async function openApprove(rec) {
   const r = await fetch(go(l.approve));
   const html = await r.text();
   const m = (re) => re.exec(html)?.[1] ?? null;
-  return { t: tok(l.approve), html, status: r.status, csp: r.headers.get('content-security-policy') || '', cookie: (r.headers.get('set-cookie') || '').split(';')[0], csrf: m(/name="csrf" value="([^"]+)"/), nonce: m(/name="pk_nonce" value="([^"]+)"/), challenge: m(/data-challenge="([^"]+)"/), rpId: m(/data-rpid="([^"]+)"/), allow: JSON.parse(unesc(m(/data-allow="([^"]+)"/) ?? '[]')) };
+  const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+  return { t: tok(l.approve), session: cookie.split('=')[1] ?? '', html, status: r.status, csp: r.headers.get('content-security-policy') || '', cookie: (r.headers.get('set-cookie') || '').split(';')[0], csrf: m(/name="csrf" value="([^"]+)"/), nonce: m(/name="pk_nonce" value="([^"]+)"/), challenge: m(/data-challenge="([^"]+)"/), rpId: m(/data-rpid="([^"]+)"/), allow: JSON.parse(unesc(m(/data-allow="([^"]+)"/) ?? '[]')) };
 }
 const postPk = async (pg, a, over = {}) => {
   const r = await fetch(`${H}/decide`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: D, Cookie: pg.cookie }, body: new URLSearchParams({ t: pg.t, csrf: pg.csrf, pk_nonce: pg.nonce ?? '', pk_id: a.id, pk_ad: a.ad, pk_cdj: a.cdj, pk_sig: a.sig, ...over }).toString() });
@@ -108,7 +109,7 @@ const postPk = async (pg, a, over = {}) => {
 // the same check the POST runs, called directly (does not count toward the per-process wrong-attempt budget)
 const direct = (pg, rec, a, now = Date.now()) => {
   const r = getApprovalRecord(rec.id);
-  return passkeys.verifyApprovalAssertion({ record: r, contentDigest: decisions.contentDigest(r), payloadFor: (u) => decisionPayload(r.id, r.paramsHash, u), form: { nonce: pg.nonce, ...a }, now });
+  return passkeys.verifyApprovalAssertion({ record: r, contentDigest: decisions.contentDigest(r), payloadFor: (u) => decisionPayload(r.id, r.paramsHash, u), form: { nonce: pg.nonce, ...a }, session: pg.session, now });
 };
 async function enroll(auth, label, { signer = null, mutate = {}, origin = D } = {}) {
   const { url, token } = passkeys.beginEnrollment({ label });
@@ -140,7 +141,7 @@ async function enroll(auth, label, { signer = null, mutate = {}, origin = D } = 
   check('registration refused: an assertion type (webauthn.get)', refused(reg({ type: 'webauthn.get' }), /type/));
   check('registration refused: an embedded (cross-origin) ceremony', refused(reg({ extra: { crossOrigin: true } }), /cross-origin/) && refused(reg({ extra: { topOrigin: 'https://evil.example' } }), /cross-origin/));
   check('registration refused: RS256 (COSE -257) and ES256 on another curve', refused(reg({ cose: new Map([[1, 3], [3, -257], [-1, Buffer.alloc(256, 1)], [-2, Buffer.from([1, 0, 1])]]) }), /not supported/) && refused(reg({ cose: new Map([[1, 2], [3, -7], [-1, 2], [-2, Buffer.alloc(48, 1)], [-3, Buffer.alloc(48, 1)]]) }), /P-256/));
-  check('CBOR: indefinite lengths, tags, floats and trailing bytes are refused', refused(() => webauthn.cborDecode(Buffer.from([0x5f, 0x41, 0x00, 0xff])), /indefinite/) && refused(() => webauthn.cborDecode(Buffer.from([0xc2, 0x40])), /tag/) && refused(() => webauthn.cborDecode(Buffer.from([0xfb, 0, 0, 0, 0, 0, 0, 0, 0])), /refused/) && refused(() => webauthn.parseAuthData(Buffer.concat([a.authData({ rpId: 'localhost', flags: 5, count: 1 }), Buffer.from([0])])), /trailing/));
+  check('CBOR: indefinite lengths, tags, floats and trailing bytes are refused', refused(() => webauthn.cborDecode(Buffer.from([0x5f, 0x41, 0x00, 0xff])), /indefinite/) && refused(() => webauthn.cborDecode(Buffer.from([0xc2, 0x40])), /tag/) && refused(() => webauthn.cborDecode(Buffer.from([0xf9, 0x3c, 0x00])), /refused/) && refused(() => webauthn.parseAuthData(Buffer.concat([a.authData({ rpId: 'localhost', flags: 5, count: 1 }), Buffer.from([0])])), /trailing/));
   check('base64url: padding, other alphabets and non-canonical encodings are refused', refused(() => webauthn.fromB64u('AAA='), /base64url/) && refused(() => webauthn.fromB64u('AA+/'), /base64url/) && refused(() => webauthn.fromB64u('AB'), /canonical/));
 }
 
@@ -163,7 +164,7 @@ const noKeys = await openApprove(newReq(1));
 check('preview on but no passkey enrolled: no passkey button', noKeys.nonce === null && !/<script/.test(noKeys.html));
 const en1 = await enroll(A1, 'laptop');
 check('enrollment page: GET renders the create button with a strict CSP that allows only its own nonce script', en1.pageStatus === 200 && /Create passkey/.test(en1.page) && /script-src 'nonce-[A-Za-z0-9_-]+'/.test(en1.csp) && /default-src 'none'/.test(en1.csp) && /data-rpid="localhost"/.test(en1.page));
-check('enrollment: the POST verifies the registration and shows a code (XXXX-XXXX)', en1.status === 200 && /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(en1.code || ''), String(en1.status));
+check('enrollment: the POST verifies the registration and shows a 50-bit code (XXXXX-XXXXX)', en1.status === 200 && /^[A-Z2-9]{5}-[A-Z2-9]{5}$/.test(en1.code || ''), String(en1.status));
 check('enrollment: nothing can approve before the code is typed back in the terminal', passkeys.activeCredentials().length === 0);
 const reused = await fetch(`${H}/passkey/enroll`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: D }, body: new URLSearchParams({ t: en1.token, att: 'AA', cdj: 'AA' }).toString() });
 check('enrollment: the link works once (a second POST is refused, 409)', reused.status === 409);
@@ -222,7 +223,7 @@ const g3b = await openApprove(r3);
 const wrongOrigin = await postPk(g3b, A1.assert({ challenge: g3b.challenge, rpId: 'localhost', origin: `http://localhost:${P + 1}` }));
 check('refused: an assertion made on another origin (another port of localhost) (403)', wrongOrigin.status === 403 && /origin/.test(wrongOrigin.html) && getApproval(r3.id).status === 'pending');
 const reuseNonce = await postPk(g3b, A1.assert({ challenge: g3b.challenge, rpId: 'localhost', origin: D }));
-check('refused: a challenge is single use, even after a failed try (403)', reuseNonce.status === 403 && /unknown or was already used/.test(reuseNonce.html) && getApproval(r3.id).status === 'pending');
+check('refused: a challenge is single use, even after a failed try (409, not counted as a wrong attempt)', reuseNonce.status === 409 && /unknown or was already used/.test(reuseNonce.html) && getApproval(r3.id).status === 'pending');
 // an assertion made for request X, posted on request Y's page
 const r4 = newReq(4), r5 = newReq(5);
 const g4 = await openApprove(r4), g5 = await openApprove(r5);
@@ -384,12 +385,126 @@ const en3 = await enroll(A3, 'key');
 passkeys.confirmEnrollment(en3.token, { code: en3.code, signer });
 const doc = []; await doctor({ env: process.env, out: (l) => doc.push(l) });
 const docText = doc.join('\n');
-check('doctor: a passkeys (preview) row with the usable count, the origin and RP ID, and the "no red team yet" note', /passkeys \(preview\)/.test(docText) && /1 passkey\(s\) can approve on http:\/\/localhost/.test(docText) && /RP ID localhost/.test(docText) && /no red team yet/.test(docText));
+check('doctor: a passkeys (preview) row with the usable count, the origin and RP ID, and the red team note', /passkeys \(preview\)/.test(docText) && /1 passkey\(s\) can approve on http:\/\/localhost/.test(docText) && /RP ID localhost/.test(docText) && /re-check pending/.test(docText));
 check('doctor: a row for each passkey that cannot approve (unsigned, revoked, hand-added)', (docText.match(/cannot approve:/g) || []).length >= 3);
 const doc2 = []; await doctor({ env: { ...process.env, LEEWAY_DECISION_BASE_URL: 'http://127.0.0.1:3334' }, out: (l) => doc2.push(l) });
 check('doctor: an IP-address base URL is flagged (browsers refuse passkeys there)', /passkeys \(preview\).*IP address/.test(doc2.join('\n')));
 const v = policy.verifyLedger();
 check('the ledger still verifies after every enrollment, approval and revocation', v.ok, v.error || '');
+
+/* ---------- red team AH regressions ---------- */
+const refusedWith = (fn, re) => { try { fn(); return false; } catch (e) { return re.test(e.message); } };
+// AH-1: the enrollment code is an HMAC keyed by the one-time token; the pending file never holds the token
+{
+  const owner1 = new SoftAuth(-7), attacker = new SoftAuth(-7);
+  const { url, token } = passkeys.beginEnrollment({ label: 'ah1' });
+  const html = await (await fetch(go(url))).text();
+  const challenge = /data-challenge="([^"]+)"/.exec(html)[1];
+  const reg = owner1.register({ challenge, rpId: 'localhost', origin: D });
+  const post = await fetch(`${H}/passkey/enroll`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: D }, body: new URLSearchParams({ t: token, att: reg.att, cdj: reg.cdj }).toString() });
+  const shown = /class="code">([A-Z0-9-]+)</.exec(await post.text())?.[1];
+  const raw = fs.readFileSync(passkeys.enrollFile, 'utf8');
+  const pend1 = JSON.parse(raw);
+  check('AH-1: the pending enrollment file holds the token hash, never the token', !raw.includes(token) && /^[0-9a-f]{64}$/.test(pend1.tokenHash));
+  const r = pend1.registered;
+  const fields = { credId: r.credId, publicKey: r.publicKey, alg: r.alg, challenge: pend1.challenge, signCount: r.signCount, be: r.be, bs: r.bs };
+  check('AH-1: the code depends on the token (another token gives another code for the same registration)', passkeys.enrollCode(token, fields) === shown && passkeys.enrollCode('B'.repeat(43), fields) !== shown);
+  // a same-user process swaps its own credential into the registered pending enrollment (it cannot compute the code)
+  const atkSpki = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64u(attacker.cose.get(-2)), y: b64u(attacker.cose.get(-3)) }, format: 'jwk' }).export({ format: 'der', type: 'spki' }).toString('base64');
+  fs.writeFileSync(passkeys.enrollFile, JSON.stringify({ ...pend1, registered: { ...r, credId: b64u(attacker.credId), publicKey: atkSpki, alg: -7 } }));
+  let sub = '';
+  try { passkeys.confirmEnrollment(token, { code: shown, signer }); } catch (e) { sub = e.message; }
+  check('AH-1: a credential substituted in the pending file is refused with the code the owner saw (nothing enrolled)', /code does not match/.test(sub) && !passkeys.listPasskeys().some((k) => k.cred === passkeys.credHash(attacker.credId)));
+  fs.writeFileSync(passkeys.enrollFile, JSON.stringify({ ...pend1, registered: { ...r, signCount: 999999 } }));
+  let cnt = '';
+  try { passkeys.confirmEnrollment(token, { code: shown, signer }); } catch (e) { cnt = e.message; }
+  check('AH-1: the code also covers the registration counter and flags (an edited counter is refused)', /code does not match/.test(cnt));
+  fs.rmSync(passkeys.enrollFile, { force: true });
+}
+// AH-2: small-order Ed25519 keys are refused at registration and as stored keys
+{
+  const ID = Buffer.alloc(32); ID[0] = 1;
+  const small = new SoftAuth(-8);
+  const ch = crypto.randomBytes(32);
+  const rr = small.register({ challenge: b64u(ch), rpId: 'localhost', origin: D, cose: new Map([[1, 1], [3, -8], [-1, 6], [-2, ID]]) });
+  check('AH-2: registration with the neutral-element Ed25519 key is refused', refusedWith(() => webauthn.verifyRegistration({ attestationObject: Buffer.from(rr.att, 'base64url'), clientDataJSON: Buffer.from(rr.cdj, 'base64url'), challenge: ch, rpId: 'localhost', origin: D }), /small-order/));
+  const spki = (x) => Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), x]).toString('base64');
+  const order8 = Buffer.from('c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a', 'hex');
+  const nonCanon = Buffer.from('eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f', 'hex');
+  check('AH-2: stored small-order or non-canonical Ed25519 keys are refused (neutral, order 8, p+1)', [ID, order8, nonCanon].every((x) => refusedWith(() => webauthn.spkiToKey(spki(x), -8), /small-order|canonical|ed25519|key/i)));
+  const forged = Buffer.concat([ID, Buffer.alloc(32)]);
+  const ad = Buffer.concat([sha256(Buffer.from('localhost')), Buffer.from([5]), Buffer.alloc(4)]);
+  const cdj = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: b64u(ch), origin: D }));
+  check('AH-2: the fixed forged signature (R = identity, S = 0) is refused', refusedWith(() => webauthn.verifyAssertion({ authenticatorData: ad, clientDataJSON: cdj, signature: forged, challenge: ch, rpId: 'localhost', origin: D, publicKey: spki(ID), alg: -8, storedSignCount: 0 }), /small-order/));
+  let good = 0;
+  for (let i = 0; i < 200; i++) if (!webauthn.ed25519KeyProblem(Buffer.from(crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' }).x, 'base64url'))) good++;
+  check('AH-2: 200 random Ed25519 keys are all accepted', good === 200);
+}
+// AH-5: CBOR integers and lengths in their shortest form only; text must be valid UTF-8
+check('AH-5: non-minimal CBOR integers and lengths are refused (24 as 0x18 0x01, a 2-byte 0x0001, a 1-byte length 0x05)', [[0x18, 0x01], [0x19, 0x00, 0x01], [0x58, 0x05, 1, 2, 3, 4, 5]].every((b) => refusedWith(() => webauthn.cborDecode(Buffer.from(b)), /shortest/)) && webauthn.cborDecode(Buffer.from([0x18, 0x18]))[0] === 24);
+check('AH-5: CBOR text that is not valid UTF-8 is refused', refusedWith(() => webauthn.cborDecode(Buffer.from([0x62, 0xc3, 0x28])), /UTF-8/) && webauthn.cborDecode(Buffer.from([0x62, 0xc3, 0xa9]))[0] === 'é');
+{
+  const a = new SoftAuth(-7);
+  const ch = crypto.randomBytes(32);
+  const wideCose = Buffer.concat([Buffer.from([0xa5, 0x18, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21]), cbor(a.cose.get(-2)), Buffer.from([0x22]), cbor(a.cose.get(-3))]);
+  const ad = Buffer.concat([sha256(Buffer.from('localhost')), Buffer.from([0x45]), Buffer.alloc(4), Buffer.alloc(16), Buffer.from([0, 32]), a.credId, wideCose]);
+  const att = cbor(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', ad]]));
+  const cdj = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: b64u(ch), origin: D }));
+  check('AH-5: a COSE key with a non-minimal integer is refused at registration', refusedWith(() => webauthn.verifyRegistration({ attestationObject: att, clientDataJSON: cdj, challenge: ch, rpId: 'localhost', origin: D }), /shortest/));
+}
+// AH-4: the registration counter is the floor; N-2: backup eligibility must match, a backup-state change is shown
+const A4 = new SoftAuth(-7);
+A4.count = 1000;
+const en4 = await enroll(A4, 'counter', { mutate: { count: 1000, flags: 0x0d } }); // UP | UV | BE, counter 1000
+const e4 = passkeys.confirmEnrollment(en4.token, { code: en4.code, signer });
+check('AH-4: the registration counter is stored (passkeys.json and passkey_enrolled)', e4.signCount === 1000 && ledger().find((x) => x.kind === 'passkey_enrolled' && x.cred === e4.cred)?.signCount === 1000);
+const r40 = newReq(40);
+const g40 = await openApprove(r40);
+const low = direct(g40, r40, A4.assert({ challenge: g40.challenge, rpId: 'localhost', origin: D, count: 5, flags: 0x0d }));
+check('AH-4: a first assertion with a counter below the registration\'s is refused', !low.ok && /counter went backwards \(5 after 1000\)/.test(low.error));
+const g41 = await openApprove(r40);
+const noBe = direct(g41, r40, A4.assert({ challenge: g41.challenge, rpId: 'localhost', origin: D, count: 1001, flags: 0x05 }));
+check('N-2: an assertion whose backup eligibility differs from enrollment is refused', !noBe.ok && /backup eligibility changed/.test(noBe.error));
+const g42 = await openApprove(r40);
+const p42 = await postPk(g42, A4.assert({ challenge: g42.challenge, rpId: 'localhost', origin: D, count: 1002, flags: 0x1d })); // now backed up
+check('AH-4 / N-2: a counter above the registration\'s approves; a backup-state change alone does not refuse', p42.status === 200 && getApproval(r40.id).status === 'approved', String(p42.status));
+check('N-2: passkey list shows the backup state changed since enrollment', /now backed up/.test(passkeys.listPasskeys().find((k) => k.cred === e4.cred)?.flagsChanged || ''));
+const docN2 = []; await doctor({ env: process.env, out: (l) => docN2.push(l) });
+check('N-2: doctor shows the backup-state change for that passkey', new RegExp(`${e4.cred.slice(0, 12)}.*now backed up`).test(docN2.join('\n')));
+// AH-3: the challenge is bound to the page session, and a POST refused before the passkey check uses it up
+{
+  const r43 = newReq(43);
+  const gA = await openApprove(r43);
+  const asr = A4.assert({ challenge: gA.challenge, rpId: 'localhost', origin: D, count: 1003, flags: 0x1d });
+  const noCookie = await postPk({ ...gA, cookie: '' }, asr);
+  const again = await postPk(gA, asr);
+  check('AH-3: a POST that fails the CSRF check still uses up the passkey challenge (the same assertion then fails)', noCookie.status === 403 && again.status === 409 && /unknown or was already used/.test(again.html) && getApproval(r43.id).status === 'pending');
+  const gO = await openApprove(r43), gB = await openApprove(r43);
+  const asr2 = A4.assert({ challenge: gO.challenge, rpId: 'localhost', origin: D, count: 1004, flags: 0x1d });
+  const cross = await postPk({ ...gB, nonce: gO.nonce }, asr2);
+  check('AH-3: the owner\'s assertion posted from another page session (its own cookie and CSRF, the owner\'s nonce) is refused', cross.status === 409 && /another page/.test(cross.html) && getApproval(r43.id).status === 'pending');
+}
+// AH-6: no challenge for HEAD, a per-request cap, no cross-request eviction, stale challenges are not wrong attempts
+{
+  const rX = newReq(44), rY = newReq(45);
+  const lX = decisions.decisionLinks(rX.id).approve;
+  const before = passkeys.openChallenges(rX.id);
+  for (let i = 0; i < 30; i++) await fetch(go(lX), { method: 'HEAD' });
+  check('AH-6: HEAD requests mint no challenge', passkeys.openChallenges(rX.id) === before);
+  const gY = await openApprove(rY);
+  for (let i = 0; i < 40; i++) await fetch(go(lX));
+  check('AH-6: page loads of one request keep at most 8 of its challenges', passkeys.openChallenges(rX.id) <= 8, String(passkeys.openChallenges(rX.id)));
+  const y = direct(gY, rY, A4.assert({ challenge: gY.challenge, rpId: 'localhost', origin: D, count: 1005, flags: 0x1d }));
+  check('AH-6: another request\'s page loads do not push out the owner\'s open challenge', y.ok, y.error || '');
+  const rZ = newReq(46);
+  const bogus = [];
+  for (let i = 0; i < 12; i++) { const gZ = await openApprove(rZ); bogus.push((await postPk({ ...gZ, nonce: b64u(crypto.randomBytes(18)) }, A4.assert({ challenge: gZ.challenge, rpId: 'localhost', origin: D, count: 1006 + i, flags: 0x1d }))).status); }
+  const gZ = await openApprove(rZ);
+  const pZ = await postPk(gZ, A4.assert({ challenge: gZ.challenge, rpId: 'localhost', origin: D, count: 2000, flags: 0x1d }));
+  check('AH-6: 12 unknown challenges are not wrong attempts (no per-request or global lock): the owner still approves', bogus.every((s) => s === 409) && pZ.status === 200 && getApproval(rZ.id).status === 'approved', `${bogus.join(',')} then ${pZ.status}`);
+}
+const vEnd = policy.verifyLedger();
+check('the ledger still verifies after the red team AH regressions', vEnd.ok, vEnd.error || '');
 
 dsrv.close();
 try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows */ }

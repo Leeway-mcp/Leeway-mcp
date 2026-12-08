@@ -1182,7 +1182,7 @@ const passkeyTag = (p) => (p && /^[0-9a-f]{32}$/.test(String(p.cred)) && Number.
  * passkey in the hash-chained ledger, before the passkey store is changed. Never rate-limited, not best effort: it throws
  * when the ledger cannot be written, fails verification or went backwards (then nothing is enrolled or revoked).
  */
-export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, label = null, be = null, bs = null, reason = null } = {}, now = Date.now()) {
+export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, label = null, be = null, bs = null, signCount = null, reason = null } = {}, now = Date.now()) {
   if (kind !== 'passkey_enrolled' && kind !== 'passkey_revoked') throw new Error(`unknown passkey event ${kind}`);
   if (!/^[0-9a-f]{32}$/.test(String(cred))) throw new Error('a passkey event needs the credential id hash');
   return withLock(() => {
@@ -1192,7 +1192,7 @@ export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, lab
     if (ledgerRewind().rewound) throw new Error('the ledger went backwards: no passkey change until the owner checks it');
     const at = new Date(now).toISOString();
     return appendEntry({ at, day: dayOf(at), kind, cred: String(cred), ...(keyHash && { keyHash: String(keyHash) }), ...(alg != null && { alg: Number(alg) }),
-      ...(label && { label: String(label).replace(CTRL_RE, ' ').slice(0, 40) }), ...(be != null && { be: !!be, bs: !!bs }), ...(reason && { reason: String(reason).replace(CTRL_RE, ' ').slice(0, 120) }) });
+      ...(label && { label: String(label).replace(CTRL_RE, ' ').slice(0, 40) }), ...(be != null && { be: !!be, bs: !!bs }), ...(Number.isSafeInteger(signCount) && signCount >= 0 && { signCount }), ...(reason && { reason: String(reason).replace(CTRL_RE, ' ').slice(0, 120) }) });
   });
 }
 /**
@@ -1203,13 +1203,16 @@ export function recordPasskeyEvent(kind, { cred, keyHash = null, alg = null, lab
 export function ledgerPasskeys() {
   const snap = ledgerSnapshot();
   if (!snap.ok || snap.rewind?.rewound) return null;
-  const enrolled = new Map(), revoked = new Set(), counters = new Map();
+  const enrolled = new Map(), revoked = new Set(), counters = new Map(), flags = new Map();
   for (const e of snap.entries) {
-    if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !enrolled.has(e.cred)) enrolled.set(e.cred, { keyHash: String(e.keyHash ?? ''), seq: e.seq });
+    if (e.kind === 'passkey_enrolled' && typeof e.cred === 'string' && !enrolled.has(e.cred)) enrolled.set(e.cred, { keyHash: String(e.keyHash ?? ''), seq: e.seq, signCount: Number.isSafeInteger(e.signCount) ? e.signCount : 0 });
     else if (e.kind === 'passkey_revoked' && typeof e.cred === 'string') revoked.add(e.cred);
-    else if (e.kind === 'approval_decided' && e.passkey && typeof e.passkey.cred === 'string' && Number.isSafeInteger(e.passkey.signCount)) counters.set(e.passkey.cred, Math.max(counters.get(e.passkey.cred) ?? 0, e.passkey.signCount));
+    else if (e.kind === 'approval_decided' && e.passkey && typeof e.passkey.cred === 'string' && Number.isSafeInteger(e.passkey.signCount)) {
+      counters.set(e.passkey.cred, Math.max(counters.get(e.passkey.cred) ?? 0, e.passkey.signCount));
+      if (typeof e.passkey.bs === 'boolean') flags.set(e.passkey.cred, { be: !!e.passkey.be, bs: e.passkey.bs }); // the latest approval's
+    }
   }
-  return { enrolled, revoked, counters };
+  return { enrolled, revoked, counters, flags };
 }
 const CTRL_RE = /[\u0000-\u001f]/g;
 

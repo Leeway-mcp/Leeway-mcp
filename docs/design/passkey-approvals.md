@@ -2,7 +2,7 @@
 
 Status: prototype on `feat/passkey-approvals` (base `next/1.1.0`), aimed at 1.3.0. Off by default: `LEEWAY_PASSKEY=preview`, environment only. Written 2026-12-08.
 
-**This has had no red team.** It adds a new way to approve a spend. It must get its own red team, and fixes for what that finds, before it leaves preview or ships in a release. Nothing in this document is a claim that the design is secure; it states what the code is meant to do and what it cannot do.
+**Red team AH (2026-12-08, internal) found no P0 or P1**; its findings AH-1 to AH-6 and N-2 are fixed on this branch, and N-1 is a known limit (section 12). Before this leaves preview it still needs a re-check of those fixes, a test with real authenticators, and the owner-signed revocation anchor (N-1). Nothing in this document is a claim that the design is secure. Nothing in this document is a claim that the design is secure; it states what the code is meant to do and what it cannot do.
 
 Roadmap rule this design is held to (section "Approval cards where users already are"): the owner approves from the device they already hold, through no channel the agent can reach, and the approval stays bound to the exact request.
 
@@ -41,8 +41,8 @@ Attackers and what stops them. "Refused" means the POST decides nothing and the 
 |---|---|---|
 | **The agent, with a shell as the server's OS user (L2)** | The agent cannot produce an assertion: the private key is in the owner's authenticator, and every assertion needs user verification. It cannot add its own passkey: with an owner key, a passkey counts only if the owner key signed it at enrollment **and** the ledger has its `passkey_enrolled` entry; a hand-written `passkeys.json` entry is ignored (tested). It cannot reuse an assertion: the challenge is single use and bound to one request (below). With an owner key the stored proof is verified again when the approval is used, so editing `approvals.json` does nothing (tested). | Everything L2 already says still holds: such an agent can change the server's environment and code, replace the pinned owner public key before a restart, or rewrite the ledger (L3). Passkeys do not fix L2; isolation does. Without an owner key, `approvals.json` is trusted as before, and a passkey only replaces the typed code. |
 | **A phished link** (a look-alike page asks the owner to "approve") | A passkey made for `leeway.example.com` cannot be used on any other site: the browser refuses, and the server checks the exact origin and RP ID anyway. Unlike the passphrase, there is nothing the owner can type into the wrong page. | The page that shows the request is served by the owner's server. The authenticator dialog shows the site name, not the amount or the recipient. If the owner's own server is compromised, it can show one thing and get the passkey to sign another (same as the passphrase today). |
-| **A replayed assertion** | The challenge includes a random nonce that the server remembers until it is used once, success or failure (tested). A new page gives a new nonce, so an old assertion no longer matches its challenge (tested). The approval itself is single use: one `approval_decided` and one `approval_used` ledger entry. | The nonce table lives in the memory of the process that served the page: a restart forgets the challenges it issued (they then simply fail). |
-| **A cloned authenticator** | When the authenticator keeps a signature counter, a counter that does not move forward is refused (tested) and counts as a wrong attempt. The highest counter is kept in the ledger, so resetting `passkeys.json` does not reset it. | Synced passkeys (iCloud Keychain, Google Password Manager, most password managers) report a counter of 0 and are copied to every device of that cloud account **by design**. Whoever controls that account can approve. `passkey list` and `doctor` say which passkeys are sync-capable or synced (the BE / BS flags). A device-bound security key is the stronger choice. |
+| **A replayed assertion** | The challenge includes a random nonce that the server remembers until it is used once, success or failure, and that only the page session which showed it (its CSRF cookie nonce) can post; a POST refused before the passkey check (bad CSRF pair, bad link) uses it up too (AH-3, tested). A new page gives a new nonce, so an old assertion no longer matches its challenge (tested). The approval itself is single use: one `approval_decided` and one `approval_used` ledger entry. | The nonce table lives in the memory of the process that served the page: a restart forgets the challenges it issued (they then simply fail). |
+| **A cloned authenticator** | When the authenticator keeps a signature counter, a counter that does not move forward is refused (tested) and counts as a wrong attempt. The floor is the highest of the counter at registration (AH-4), the store and the ledger, so resetting `passkeys.json` does not reset it. Backup eligibility (BE) must stay what it was at enrollment; a change of backup state (BS) is allowed but shown by `passkey list` and `doctor` (N-2). | Synced passkeys (iCloud Keychain, Google Password Manager, most password managers) report a counter of 0 and are copied to every device of that cloud account **by design**. Whoever controls that account can approve. `passkey list` and `doctor` say which passkeys are sync-capable or synced (the BE / BS flags). A device-bound security key is the stronger choice. |
 | **A lost or stolen device** | It still needs the PIN or biometric. `leeway-mcp passkey revoke <id>` (terminal) writes `passkey_revoked` to the ledger: the passkey approves nothing from then on, and with an owner key an approved request it signed and nobody used yet becomes unusable (tested). Putting the entry back into `passkeys.json` does not bring it back (tested). | Between losing the device and revoking it, a thief who also has the PIN (or can pass the biometric) and a live decision link can approve. Links last 15 minutes at most. |
 | **A leaked decision link or decision-link secret** | Holding a link is not enough: the assertion must come from an enrolled passkey. A leaked secret still lets someone mint links (L20), not approve with them. | None new. |
 | **Approving in a team without the quorum** | In team mode a link only denies (unchanged). The passkey button is not shown and a passkey POST is refused (tested). | Section 7. |
@@ -101,9 +101,16 @@ leeway-mcp passkey add --label phone      # a terminal; with an owner key, the o
 1. Refused without a TTY, without `LEEWAY_PASSKEY=preview`, or when the base URL cannot use passkeys. With an owner key, the owner passphrase is asked first (it signs the new passkey at the end).
 2. The CLI writes a one-time pending enrollment (`passkeys.enroll.json`, mode 600: the token's hash, a random challenge and user id, label, RP ID, origin, 10-minute expiry) and prints a link to `/passkey/enroll?t=<token>` on the decision endpoint.
 3. The owner opens it on the device that will hold the passkey. GET only renders the page; the page asks the browser to create a passkey (EdDSA or ES256, user verification required, attestation `none`, existing passkeys excluded).
-4. The POST (same-origin only) is verified: challenge, origin, RP ID, user presence and verification, algorithm. The link is used up before the check, so it works once (tested). The page then shows a code derived from the new credential id **and** its public key.
-5. The owner types that code into the waiting terminal. A wrong code enrolls nothing. If someone else opened the link first, the owner's own page fails (the link is used) and the code in the terminal will not match what the owner sees. If a process with file access swaps the public key in the pending file, the code changes (tested).
-6. Then, in this order: `passkey_enrolled` in the ledger (credential id hash, key hash, algorithm, label, sync flags), then the entry in `passkeys.json`, signed with the owner key when one is configured.
+4. The POST (same-origin only, carrying the link token) is verified: challenge, origin, RP ID, user presence and verification, algorithm (ES256, or EdDSA with a key that is not a small-order point). The link is used up before the check, so it works once (tested); a refused registration stops the waiting terminal at once. The page then shows a 50-bit code (`XXXXX-XXXXX`):
+
+   ```
+   code = HMAC-SHA256(key = the enrollment token,
+                      "leeway-passkey-code-v2" || credId || publicKey || alg || challenge || signCount || BE || BS)
+   ```
+
+   The token is only in the link (the server gets it with the POST) and in the waiting CLI's memory; the pending file holds only its SHA-256. Everything the CLI then signs is under the HMAC.
+5. The owner types that code into the waiting terminal, which recomputes it from the token it holds and the registration in the pending file. A wrong code enrolls nothing. If someone else opened the link first, the owner's own page fails (the link is used) and the code in the terminal will not match. A process that can read and write the pending file but not the token (the same-user agent of L2) cannot make a substituted credential, counter or flag produce the code the owner sees (tested). Red team AH-1 found that the first version derived the code from the credential id and public key alone (40 bits, no secret): an offline table let such a process swap in its own passkey. Fixed as above.
+6. Then, in this order: `passkey_enrolled` in the ledger (credential id hash, key hash, algorithm, label, sync flags, registration counter), then the entry in `passkeys.json`, signed with the owner key when one is configured.
 
 Without an owner key, enrollment needs the terminal only. That matches what an owner key-less setup already trusts (L2): such an agent can approve by editing `approvals.json` anyway.
 
@@ -117,7 +124,7 @@ Without an owner key, enrollment needs the terminal only. That matches what an o
 
 | Entry | Fields | Why |
 |---|---|---|
-| `passkey_enrolled` | `cred` (128-bit SHA-256 of the credential id), `keyHash` (of the public key), `alg`, `label`, `be`, `bs` | Anchors which passkeys exist; a hand-added store entry without it is ignored |
+| `passkey_enrolled` | `cred` (128-bit SHA-256 of the credential id), `keyHash` (of the public key), `alg`, `label`, `be`, `bs`, `signCount` (at registration) | Anchors which passkeys exist; a hand-added store entry without it is ignored |
 | `passkey_revoked` | `cred`, optional `reason` | A revocation stands whatever `passkeys.json` says later |
 | `approval_decided` (existing) | new `passkey: { cred, signCount, be, bs }` on a passkey approval | Who approved with which passkey; the highest counter for clone detection |
 | `link_auth_failed` (existing) | `by: "passkey"` | A refused assertion counts like a wrong passphrase; spend radar alerts on bursts (`link_guessing`) |
@@ -130,9 +137,10 @@ If the ledger fails verification or went backwards, passkeys approve nothing (fa
 
 No row at all while `LEEWAY_PASSKEY` is unset or `off`. With the preview on:
 
-- `✓ passkeys (preview)`: how many passkeys can approve, the origin and RP ID, "user verification required", what the challenge binds to, how many are synced or sync-capable, and "preview, no red team yet".
+- `✓ passkeys (preview)`: how many passkeys can approve, the origin and RP ID, "user verification required", what the challenge binds to, how many are synced or sync-capable, and "preview: one internal red team, re-check pending".
 - `✗ passkeys (preview)`: the base URL cannot use passkeys (an IP address, plain http on a non-local host, unset).
 - `! passkeys (preview)`: on, but no passkey can approve yet; team mode (links only deny); no owner key (a passkey replaces the code, but `approvals.json` is still trusted).
+- `! passkey`: a passkey whose backup state changed since enrollment (for example a device-bound passkey that is now synced to a cloud account).
 - `! passkey`: one row per stored passkey that cannot approve, with the reason (revoked, not signed with the owner key, not recorded in the ledger, enrolled for another origin, malformed).
 - `! passkeys`: `LEEWAY_PASSKEY` has a value other than `preview` or `off` (passkeys stay off).
 
@@ -143,7 +151,7 @@ No row at all while `LEEWAY_PASSKEY` is unset or `off`. With the preview on:
 - **Node version.** 14.x requires Node 22 (13.x requires Node 20); `leeway-mcp` supports Node 18.17 and up (`engines`), and the CI runs Node 18.
 - **Size.** It installs 25 packages, about 5.6 MB (`@peculiar/*` ASN.1 and X.509 parsers, a CBOR library, `reflect-metadata`), for attestation formats and algorithms this feature refuses anyway. `leeway-mcp` has three runtime dependencies today, and each new one is supply-chain surface (threat model section 6).
 
-Instead, `server/src/webauthn.js` is a minimal verifier built on `node:crypto` (about 200 lines): ES256 (P-256) and EdDSA (Ed25519) only, attestation not trusted (attestation `none`; whatever statement comes back is ignored), a CBOR subset with definite lengths, bounded nesting and size, strict base64url. Hand-rolled verification code is exactly what a red team should read first.
+Instead, `server/src/webauthn.js` is a minimal verifier built on `node:crypto` (about 220 lines): ES256 (P-256) and EdDSA (Ed25519) only, small-order and non-canonical Ed25519 keys refused (AH-2), attestation not trusted (attestation `none`; whatever statement comes back is ignored), a CBOR subset with definite lengths in their shortest form, valid UTF-8 text, bounded nesting and size (AH-5), strict base64url. Hand-rolled verification code is exactly what a red team should read first.
 
 Cross-check done for this prototype: the same software-authenticator vectors (valid, wrong origin, wrong RP ID, no user verification, wrong challenge, another key, counter going back; ES256 and EdDSA; registration and assertion) were verified by both `webauthn.js` and `@simplewebauthn/server` 14.1.0 in a scratch directory outside the repository: 24 of 24 verdicts agree. The library is not added to the repository, not even as a dev dependency. The cross-check uses only our own software authenticator: it says nothing about real authenticators. A test with real devices (Apple, Android, Windows Hello, a YubiKey) is still to do.
 
@@ -161,16 +169,17 @@ Cross-check done for this prototype: the same software-authenticator vectors (va
 | Works with only the public key on the server (Docker layout) | Yes (tested) | No: the key file must be on the server | Yes |
 | Team quorum | Not yet (links only deny) | Not on links (links only deny) | Yes, per approver |
 | Lost device | Revoke in a terminal; other passkeys keep working | Not applicable (knowledge) | Telegram account recovery |
-| Maturity | Preview, no red team | Shipped (0.9) | Shipped |
+| Maturity | Preview, one internal red team (AH) | Shipped (0.9) | Shipped |
 
 ## 12. Honest limits
 
-- **No red team yet.** Required before it leaves preview.
+- **One internal red team (AH) so far.** Its fixes need a re-check, and N-1 below is open.
 - **No test with real authenticators.** All tests use a software authenticator generated in the test. Browser quirks (Safari, Android Chrome, Firefox, Windows Hello) are untested.
 - **The page is the display.** The authenticator shows the site, never the amount or recipient. A compromised server can show one request and get the passkey to sign another. The binding stops everything outside the server, not the server itself.
 - **Synced passkeys are as strong as the cloud account** that syncs them, and their counter is always 0, so clone detection does not apply to them.
+- **Revocation is anchored in the ledger only (red team N-1).** `passkey_revoked` is a hash-chained ledger entry, not an owner-signed statement. A process that can rewrite the whole ledger (L3) can drop a revocation, and a revoked passkey that the owner key signed at enrollment would then approve again. Until there is an owner-signed revocation anchor (planned before this leaves preview), treat a lost passkey as needing the same response as a ledger you no longer trust: revoke it, keep a copy of the ledger off the machine, and check it with `verify_ledger` / `doctor`.
 - **L2 still applies.** A same-user agent can change `LEEWAY_PASSKEY`, `LEEWAY_DECISION_BASE_URL` or the server code and restart it. Passkeys narrow what it can do with files only; isolation is still the fix.
-- **Challenges are per process.** The page and the POST must reach the same process; a restart in between fails the approval (safe, but annoying behind a load balancer). The table keeps at most 500 open challenges, so someone holding a link who reloads it hundreds of times can push the owner's open challenge out (the owner reopens the link; nothing is approved).
+- **Challenges are per process.** The page and the POST must reach the same process; a restart in between fails the approval (safe, but annoying behind a load balancer). The table keeps at most 8 open challenges per request (reloading one request's link only pushes out that request's oldest challenges) and 5,000 in all (then no new one is minted, nothing else is evicted). HEAD requests mint none. An unknown, expired or other-session challenge is refused without counting as a wrong attempt, so it cannot be used to trigger the attempt locks (AH-6).
 - **No attestation.** Leeway does not know or check which authenticator model holds the key. An owner who wants "security keys only" cannot enforce it yet.
 - **Counter state** is kept per credential from the ledger and the store; two approvals in flight with the same counter-keeping authenticator can, rarely, refuse the one that arrives second.
 - **Team mode** is not supported (links only deny).
