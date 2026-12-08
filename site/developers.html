@@ -236,7 +236,7 @@ const actions = leewayAgentKitActions((await AgentKit.from({ walletProvider, act
 <pre><code>npx leeway-mcp policy check --policy leeway.policy.json          <span class="c"># canonical rules + sha256</span>
 npx leeway-mcp policy test ./cases --policy leeway.policy.json   <span class="c"># fixture cases, exit 1 for CI</span>
 npx leeway-mcp policy replay --since 30d --policy candidate.json</code></pre></div>
-            <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md" target="_blank" rel="noopener">docs/POLICY.md</a><a href="docs.html#policy-file">docs: policy as code</a></div>
+            <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md" target="_blank" rel="noopener">docs/POLICY.md</a><a href="docs.html#policy-file">docs: policy as code</a><a href="playground.html">Policy playground</a></div>
           </article>
           <article class="dv-card" id="ledger">
             <div class="dv-card__top"><h3>Ledger export</h3><span class="st st--new">1.0</span></div>
@@ -246,6 +246,11 @@ npx leeway-mcp policy replay --since 30d --policy candidate.json</code></pre></d
 npx leeway-mcp ledger export --format pdf --since 7d --out spend.pdf
 npx leeway-mcp ledger export --format csv --agent research --spends</code></pre></div>
             <div class="dv-card__links"><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/LEDGER_EXPORT.md" target="_blank" rel="noopener">docs/LEDGER_EXPORT.md</a><a href="docs.html#ledger-export">docs: ledger export</a></div>
+          </article>
+          <article class="dv-card dv-card--wide" id="playground">
+            <div class="dv-card__top"><h3>Policy playground</h3><span class="st st--soon">1.2.0 · in the repo</span></div>
+            <p>Test a <code>leeway.policy.json</code> in the browser: pick one of the ten templates or paste your file, describe a payment (amount, counterparty, action, agent, time, chain) and see the decision (<code>allow</code>, <code>needs_approval</code> or <code>deny</code>), the reasons, the rule trace and each budget's limit and what is left. The page runs <code>policy-core.js</code>, the server's policy engine copied byte for byte, so it answers what <code>leeway-mcp policy test</code> answers for the same case; nothing you type leaves the browser. It models the policy file layer only: no environment limits, ledger, approvals or simulation.</p>
+            <div class="dv-card__links"><a href="playground.html">Open the policy playground</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/examples/policies/templates/README.md" target="_blank" rel="noopener">the ten templates</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/server/test/policy-playground.js" target="_blank" rel="noopener">how it is checked against the server</a></div>
           </article>
           <article class="dv-card" id="verified">
             <div class="dv-card__top"><h3>Leeway Verified</h3><span class="st st--new">1.0</span></div>

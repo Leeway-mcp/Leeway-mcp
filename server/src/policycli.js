@@ -9,8 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadPolicyFile, parseStrictJson, applyRules, entryContext, describeRule, canonicalJson, normAction, normAgentId, methodSelector, historyDays, EFFECTS, ACTIONS, X402_INDEX_KEYS, PROTOCOLS, SINGLE_AGENT } from './policyfile.js';
-import { canonCounterparty } from './config.js';
+import { loadPolicyFile, parseStrictJson, applyRules, entryContext, describeRule, canonicalJson, historyDays, fixtureInput, checkCase } from './policyfile.js';
 
 const USAGE = `usage: leeway-mcp policy check [--policy <file>] [--json]
        leeway-mcp policy test <dir> [--policy <file>]
@@ -124,33 +123,10 @@ function check({ file, json, out, err }) {
 }
 
 /* ---------------- test ---------------- */
-const INPUT_KEYS = ['action', 'chain', 'counterparty', 'parties', 'agent', 'value_usd', 'at', 'asset', 'contract', 'method', 'slippage_bps', 'x402_index', 'protocol'];
-const CASE_KEYS = ['name', 'description', 'input', 'base', 'history', 'expect'];
+// A fixture input (fixtureInput) and one case (checkCase) are evaluated by policy-core.js, so the policy playground on the
+// site runs exactly what `policy test` runs.
+export { fixtureInput };
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-
-/** A fixture input as the action context rules match on. Throws on a malformed input. */
-export function fixtureInput(i, where) {
-  if (!isObj(i)) throw new Error(`${where}: "input" must be an object`);
-  for (const k of Object.keys(i)) if (!INPUT_KEYS.includes(k)) throw new Error(`${where}: unknown input key "${k}" (expected ${INPUT_KEYS.join(', ')})`);
-  if (typeof i.value_usd !== 'number' || !(i.value_usd >= 0)) throw new Error(`${where}: input.value_usd must be a number from 0`);
-  if (i.action != null && !ACTIONS.includes(i.action)) throw new Error(`${where}: input.action must be one of ${ACTIONS.join(', ')}`);
-  let at;
-  if (i.at != null) { at = Date.parse(i.at); if (typeof i.at !== 'string' || !Number.isFinite(at)) throw new Error(`${where}: input.at must be an ISO time (2026-12-01T09:30:00Z)`); }
-  let method;
-  if (i.method != null) { method = methodSelector(i.method); if (!method) throw new Error(`${where}: input.method must be a selector or a function signature`); }
-  const who = i.counterparty != null ? canonCounterparty(i.counterparty) : '';
-  if (who == null) throw new Error(`${where}: input.counterparty "${i.counterparty}" is not a host or 0x address`);
-  // x402_index: the facts the index would give ({ "uptime_7d": 0.8, "age_days": 3, "flags": [] }); a fact left out is unknown
-  if (i.x402_index != null && (!isObj(i.x402_index) || Object.keys(i.x402_index).some((k) => !X402_INDEX_KEYS.includes(k)))) throw new Error(`${where}: input.x402_index must be an object of x402 index facts (${X402_INDEX_KEYS.join(', ')})`);
-  // protocol: the wire protocol of an x402 payment (x402 or mpp), as execution states it; left out, it is unknown
-  if (i.protocol != null && (i.action !== 'x402' || !PROTOCOLS.includes(i.protocol))) throw new Error(`${where}: input.protocol must be one of ${PROTOCOLS.join(', ')}, for action x402 only`);
-  const act = normAction({ type: i.action, chain: i.chain, assets: i.asset, contract: i.contract, method, slippageBps: i.slippage_bps, protocol: i.protocol, ...(i.x402_index != null && { x402Index: { status: 'ok', ...i.x402_index } }) });
-  if (i.chain != null && !act.chain) throw new Error(`${where}: input.chain "${i.chain}" is not a known chain`);
-  const parties = (Array.isArray(i.parties) ? i.parties : i.parties != null ? [i.parties] : []).map((p) => canonCounterparty(p)).filter(Boolean);
-  // agent: the acting agent (a registered id in multi-agent mode, or "_single"); left out, it is unknown
-  if (i.agent != null && normAgentId(i.agent) == null) throw new Error(`${where}: input.agent must be an agent id (a-z, 0-9, "-", "_", 1-32 characters) or "${SINGLE_AGENT}"`);
-  return { ...act, counterparty: who, parties, ...(i.agent != null && { agent: i.agent }), valueUsd: i.value_usd, ...(at != null && { at }) };
-}
 
 function readCases(dir, policyName) {
   const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json') && f !== policyName).sort();
@@ -181,18 +157,7 @@ async function runTests({ dir, file, env, out, err }) {
   for (const { file: f, n, c } of cases) {
     const where = `${f}${cases.filter((x) => x.file === f).length > 1 ? `#${n + 1}` : ''}`;
     try {
-      if (!isObj(c)) throw new Error(`${where}: a case must be an object`);
-      for (const k of Object.keys(c)) if (!CASE_KEYS.includes(k)) throw new Error(`${where}: unknown key "${k}" (expected ${CASE_KEYS.join(', ')})`);
-      if (!isObj(c.expect) || !EFFECTS.includes(c.expect.decision) || Object.keys(c.expect).some((k) => !['decision', 'rules'].includes(k))) throw new Error(`${where}: "expect" must be { "decision": ${EFFECTS.join('|')}, "rules"?: [names] }`);
-      if (c.expect.rules != null && (!Array.isArray(c.expect.rules) || c.expect.rules.some((r) => typeof r !== 'string'))) throw new Error(`${where}: expect.rules must be a list of rule names`);
-      if (c.base != null && !EFFECTS.includes(c.base)) throw new Error(`${where}: "base" must be one of ${EFFECTS.join(', ')}`);
-      if (c.history != null && !Array.isArray(c.history)) throw new Error(`${where}: "history" must be a list of inputs`);
-      const input = fixtureInput(c.input, where);
-      const history = (c.history ?? []).map((h, k) => fixtureInput(h, `${where} history[${k}]`));
-      const res = applyRules(p.doc, input, { base: c.base ?? 'allow', history });
-      const got = res.matched.map((m) => m.rule).sort();
-      const wantRules = c.expect.rules ? [...c.expect.rules].sort() : null;
-      const ok = res.decision === c.expect.decision && (!wantRules || canonicalJson(got) === canonicalJson(wantRules));
+      const { res, got, wantRules, ok } = checkCase(p.doc, c, where);
       const label = c.name ?? where;
       if (ok) out(`✓ ${label}  · ${res.decision}${got.length ? ` (${got.join(', ')})` : ''}`);
       else {

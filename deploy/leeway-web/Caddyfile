@@ -24,6 +24,11 @@
 		-Server
 	}
 
+	# The policy playground opens policies from links: it may not be framed by any page, this site included (a meta
+	# CSP cannot set frame-ancestors). frame-ancestors takes precedence over X-Frame-Options in current browsers.
+	@playground path /playground.html /playground
+	header @playground Content-Security-Policy "frame-ancestors 'none'"
+
 	@assets path *.png *.jpg *.jpeg *.webp *.svg *.ico *.woff *.woff2
 	header @assets Cache-Control "public, max-age=2592000"
 	@code path *.css *.js *.mjs

@@ -88,6 +88,7 @@
 .dv-card ul li + li { margin-top: 4px; }
 .dv-card .code-card { margin: 4px 0 0; box-shadow: none; }
 .dv-card .code-card pre { padding: 16px 18px 18px; font-size: 12px; line-height: 1.7; }
+.dv-card--wide { grid-column: 1 / -1; }
 .dv-card__links { margin-top: auto; padding-top: 6px; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; }
 .st--preview { color: var(--dv-info); border-color: rgba(126, 226, 255, 0.5); background: rgba(126, 226, 255, 0.08); }
 .code-card pre .c { color: #7e7e8d; }

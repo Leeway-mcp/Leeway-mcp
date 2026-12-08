@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Policy playground: test a Leeway policy file in your browser | Leeway</title>
+  <meta name="description" content="Edit a Leeway policy file (version 2), start from a shipped template, describe a payment and see the decision, the reasons and the budget left, from the same engine file the Leeway server runs. Everything stays in your browser." />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#06060a" />
+  <!-- static page: scripts only from this site, no network requests at all (connect-src 'none'); a share link keeps the policy in the URL fragment, which browsers never send -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <link rel="canonical" href="https://leeway.icu/playground.html" />
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/playground.css" />
+</head>
+<body class="legal-body">
+  <div class="noise" aria-hidden="true"></div>
+
+  <header class="nav is-scrolled">
+    <div class="container nav__inner">
+      <a href="/" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient></defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <div class="nav__cta">
+        <a href="docs.html#policy-file" class="legal-back">Docs</a>
+        <a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md" class="legal-back" target="_blank" rel="noopener">POLICY.md →</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="pp container">
+    <h1>Policy playground <span class="pp-tag">policy file v2</span></h1>
+    <p class="pp-lede">Check a payment against a <code>leeway.policy.json</code> in your browser, with the engine file the Leeway server runs.</p>
+
+    <section class="pp-start" aria-labelledby="start-h">
+      <h2 id="start-h" class="pp-sr">How it works</h2>
+      <ol class="pp-steps">
+        <li><b>Pick a template</b><span>or edit the policy file</span></li>
+        <li><b>Describe a payment</b><span>amount, counterparty, action</span></li>
+        <li><b>Press Check</b><span>decision, reasons, budget left</span></li>
+      </ol>
+      <div class="pp-start__try">
+        <button type="button" class="btn btn--gold btn--sm" id="tryExample" aria-describedby="tryNote">Try an example</button>
+        <p class="pp-note" id="tryNote">Loads a payment from the template's own <code>cases.json</code> and checks it.</p>
+      </div>
+    </section>
+
+    <p class="pp-sub">The decision, the reasons and the budget left come from <code>policy-core.js</code>, the file the Leeway server evaluates policy files with (copied byte for byte, checked in CI), so they are what <code>leeway-mcp policy test</code> gives for the same case. Everything runs in this browser: nothing is uploaded, and the page makes no network requests. Version 2 files need leeway-mcp 1.1.0 or later (npm publish pending).</p>
+
+    <div class="pp-grid">
+      <section class="pp-card pp-editor" aria-labelledby="ed-h">
+        <div class="pp-card__head">
+          <h2 id="ed-h"><span class="pp-step" aria-hidden="true">1</span>Policy file</h2>
+          <label class="pp-inline" for="tpl"><span>Template</span>
+            <select id="tpl"></select>
+          </label>
+        </div>
+        <div class="pp-code" id="codeWrap">
+          <pre class="pp-hl" id="hl" aria-hidden="true"></pre>
+          <textarea id="policy" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label="Policy file JSON" aria-describedby="edHint vstatus"></textarea>
+        </div>
+        <p class="pp-note pp-hint" id="edHint">Tab indents; press Esc, then Tab, to leave the editor.</p>
+        <div class="pp-valid" id="vstatus" role="status" aria-live="polite"></div>
+        <ul class="pp-errors" id="verrors"></ul>
+        <details class="pp-rules" id="rulesBox"><summary>Rules in canonical form</summary><ol id="rules"></ol></details>
+      </section>
+
+      <div class="pp-right">
+        <section class="pp-card" aria-labelledby="pay-h">
+          <div class="pp-card__head">
+            <h2 id="pay-h"><span class="pp-step" aria-hidden="true">2</span>Payment</h2>
+            <label class="pp-inline" for="example"><span>Example case</span>
+              <select id="example" aria-describedby="exHint"></select>
+            </label>
+            <span class="pp-sr" id="exHint">Fills the form from one of the template's test cases and checks it.</span>
+          </div>
+          <form id="pay" class="pp-form" autocomplete="off" novalidate>
+            <div class="pp-field"><label for="f-amount">Amount (USD)</label><input id="f-amount" inputmode="decimal" placeholder="0.05" /></div>
+            <div class="pp-field"><label for="f-action">Action</label><select id="f-action"></select></div>
+            <div class="pp-field pp-wide"><div class="pp-field__top"><label for="f-counterparty">Counterparty</label><small id="h-counterparty">host for x402 (api.example.com) or 0x address</small></div><input id="f-counterparty" spellcheck="false" placeholder="api.example-data.com" aria-describedby="h-counterparty" /></div>
+            <div class="pp-field"><div class="pp-field__top"><label for="f-agent">Agent id</label><small id="h-agent">empty: unknown</small></div><input id="f-agent" spellcheck="false" placeholder="e.g. _single or buyer" aria-describedby="h-agent" /></div>
+            <div class="pp-field"><label for="f-chain">Chain</label><select id="f-chain"></select></div>
+            <div class="pp-field pp-wide"><div class="pp-field__top"><label for="f-at">Time</label><small id="h-at">ISO with zone; empty: unknown</small></div>
+              <span class="pp-row"><input id="f-at" spellcheck="false" placeholder="2026-12-02T15:00:00Z" aria-describedby="h-at" /><button type="button" class="pp-mini" id="now" aria-label="Now: set the time to the current time">Now</button></span>
+            </div>
+            <div class="pp-field pp-wide" data-field="asset"><div class="pp-field__top"><label for="f-asset">Asset(s)</label><small id="h-asset">symbol, "native" or 0x address; comma separated</small></div><input id="f-asset" spellcheck="false" placeholder="usdc" aria-describedby="h-asset" /></div>
+            <div class="pp-field" data-field="contract"><label for="f-contract">Contract</label><input id="f-contract" spellcheck="false" placeholder="0x…" /></div>
+            <div class="pp-field" data-field="method"><div class="pp-field__top"><label for="f-method">Method</label><small id="h-method">selector or signature</small></div><input id="f-method" spellcheck="false" placeholder="approve(address,uint256)" aria-describedby="h-method" /></div>
+            <div class="pp-field" data-field="slippage"><label for="f-slippage">Slippage (bps)</label><input id="f-slippage" inputmode="numeric" placeholder="30" /></div>
+            <div class="pp-field" data-field="protocol"><label for="f-protocol">Protocol</label><select id="f-protocol"><option value="">unknown</option><option value="x402">x402</option><option value="mpp">mpp</option></select></div>
+            <fieldset class="pp-wide pp-index" data-field="index">
+              <legend><label class="pp-check"><input type="checkbox" id="ix-known" aria-describedby="h-ixknown" /> x402 Endpoint Facts known</label></legend>
+              <small class="pp-index__hint" id="h-ixknown">unchecked: the index is off or cannot answer, every fact unknown</small>
+              <div class="pp-index__grid" id="ixGrid">
+                <label>listed<select id="ix-listed"><option value="">unknown</option><option>true</option><option>false</option></select></label>
+                <label>pay_to_matches<select id="ix-pay_to_matches"><option value="">unknown</option><option>true</option><option>false</option></select></label>
+                <label>uptime_7d<input id="ix-uptime_7d" inputmode="decimal" placeholder="0.98" /></label>
+                <label>returned_402_7d<input id="ix-returned_402_7d" inputmode="decimal" placeholder="0.97" /></label>
+                <label>age_days<input id="ix-age_days" inputmode="decimal" placeholder="120" /></label>
+                <label>price_changes_30d<input id="ix-price_changes_30d" inputmode="numeric" placeholder="0" /></label>
+                <label>payers_24h<input id="ix-payers_24h" inputmode="numeric" placeholder="12" /></label>
+                <label class="pp-wide2">flags <small id="h-flags">"none", or pattern ids; empty: unknown</small><input id="ix-flags" spellcheck="false" placeholder="none" aria-describedby="h-flags" /></label>
+              </div>
+            </fieldset>
+            <details class="pp-wide pp-more">
+              <summary>History and environment</summary>
+              <div class="pp-form pp-form--inner">
+                <div class="pp-field"><div class="pp-field__top"><label for="f-spentToday">Spent today (USD)</label><small id="h-spent">earlier payments like this one</small></div><input id="f-spentToday" inputmode="decimal" placeholder="0" aria-describedby="h-spent" /></div>
+                <div class="pp-field"><div class="pp-field__top"><label for="f-base">Environment decision</label><small id="h-base">before the file</small></div><select id="f-base" aria-describedby="h-base"><option value="allow">allow</option><option value="needs_approval">needs_approval</option><option value="deny">deny</option></select></div>
+                <div class="pp-field pp-wide"><div class="pp-field__top"><label for="f-parties">Other parties</label><small id="h-parties">recipients behind a contract, x402 pay-to; comma separated</small></div><input id="f-parties" spellcheck="false" placeholder="0x…" aria-describedby="h-parties" /></div>
+                <div class="pp-field pp-wide"><div class="pp-field__top"><label for="f-history">Earlier payments</label><small id="h-history">a JSON list in the <code>policy test</code> history format, for weekly and monthly budgets</small></div><textarea id="f-history" spellcheck="false" rows="4" aria-describedby="h-history" placeholder='[{ "action": "x402", "chain": "base", "counterparty": "api.example-data.com", "value_usd": 2, "at": "2026-12-01T10:00:00Z" }]'></textarea></div>
+              </div>
+            </details>
+            <div class="pp-actions pp-wide">
+              <button type="submit" class="btn btn--gold btn--sm" id="check"><span class="pp-step pp-step--dark" aria-hidden="true">3</span>Check</button>
+              <button type="button" class="btn btn--ghost btn--sm" id="share">Copy share link</button>
+            </div>
+            <p class="pp-note pp-wide" id="shareNote" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+
+        <section class="pp-card pp-result" id="result" aria-labelledby="res-h">
+          <h2 id="res-h">Decision</h2>
+          <p class="pp-empty" id="resEmpty">Press <b>Check</b>, or <b>Try an example</b>, to evaluate the payment against the policy.</p>
+          <p class="pp-sr" id="announce" role="status" aria-live="polite" aria-atomic="true"></p>
+          <div id="resBody" hidden>
+            <div class="pp-verdict"><span class="pp-badge" id="badge"></span><p class="pp-verdict__text" id="verdictText"></p></div>
+            <h3>Reasons</h3>
+            <ul class="pp-reasons" id="reasons"></ul>
+            <div id="budgetBox" hidden>
+              <h3>Budgets</h3>
+              <div class="pp-table-wrap"><table class="pp-table"><caption class="pp-sr">Budgets of the rules that matched: limit, spent before, this payment and what is left after it</caption><thead><tr><th scope="col">Rule</th><th scope="col">Window</th><th scope="col">Limit</th><th scope="col">Spent before</th><th scope="col">This payment</th><th scope="col">Left after</th></tr></thead><tbody id="budgets"></tbody></table></div>
+            </div>
+            <details class="pp-trace"><summary>Rule trace</summary><ol id="trace"></ol></details>
+            <details class="pp-trace"><summary>Input as the engine sees it</summary><pre id="inputJson"></pre></details>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <section class="pp-card" aria-labelledby="cases-h">
+      <div class="pp-card__head">
+        <h2 id="cases-h">Template test cases</h2>
+        <button type="button" class="btn btn--ghost btn--xs" id="runCases">Run against this policy</button>
+      </div>
+      <p class="pp-note" id="casesNote" role="status" aria-live="polite">Runs the selected template's <code>cases.json</code> against the policy in the editor, as <code>leeway-mcp policy test</code> would. Edit a rule and run them again to see which cases change.</p>
+      <ul class="pp-cases" id="cases"></ul>
+    </section>
+
+    <section class="pp-card pp-limits" aria-labelledby="lim-h">
+      <h2 id="lim-h">What the playground does not model</h2>
+      <p>It evaluates the policy file layer only. In the server that layer runs last, after the checks below, and can only make a decision stricter. Here those checks are absent or reduced to what you type:</p>
+      <ul>
+        <li><b>The environment policy.</b> Daily and per-transaction limits, the hard cap, allow and deny lists, counterparty budgets, velocity limits and the micro-allowance (<code>LEEWAY_*</code> settings) are one input: "Environment decision".</li>
+        <li><b>Ledger history.</b> The server counts budgets from its hash-chained ledger and in-flight reservations. Here only "Spent today" and "Earlier payments" count.</li>
+        <li><b>Approvals, grants, sessions and mandates.</b> What happens after <code>needs_approval</code> (an owner or team approval, its expiry), and spend grants, budget sessions and intent mandates are not modelled.</li>
+        <li><b>Chain simulation, prices and screening.</b> No transaction is simulated or priced: the USD amount is what you enter. Risk scans, sanctions screening, look-alike recipients and the x402 index lookup are not run (index facts are what you enter).</li>
+        <li><b>Identity and the file on disk.</b> The agent id is taken as typed (no agent registry or token). The server's checks on the file itself (owner, permissions) are not run; the 64 KB size limit is.</li>
+      </ul>
+      <p>A template is a starting point, not compliance or legal advice. Before you set <code>LEEWAY_POLICY_FILE</code>, run <code>leeway-mcp policy test</code> and <code>policy replay</code> against your own ledger.</p>
+    </section>
+  </main>
+
+  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice.</span><a href="/">Home</a><a href="docs.html#policy-file">Docs</a><a href="developers.html#playground">Developers</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/server/src/policy-core.js" target="_blank" rel="noopener">Engine source</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/site/js/policy-playground.js" target="_blank" rel="noopener">Page source</a></footer>
+  <script type="module" src="/js/policy-playground.js"></script>
+</body>
+</html>

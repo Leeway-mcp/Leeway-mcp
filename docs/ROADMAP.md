@@ -163,6 +163,14 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | Leeway Verified | An owner-signed statement of the agent's spending policy and per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run; issuer key rotation and revocation through a published key document. Not a certification ([VERIFIED.md](VERIFIED.md)) | ✅ preview in 0.9 · 1.0 shipped in 1.0.0 |
 | npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` | ✅ |
 
+### 1.2.0 · Policy playground 🔨 (in code)
+
+In the repository only; nothing here is on npm or on leeway.icu yet.
+
+| Area | What | Status |
+|---|---|---|
+| Policy playground | `site/playground.html`: edit a version 2 policy file, load a template, test a payment and see the decision, reasons and budget left in the browser, from the server's own engine file (`policy-core.js`, synced and checked in CI); a share link in the URL fragment. Models the policy file layer only (no environment limits, ledger, approvals or simulation) | 🔨 in code · site deploy pending |
+
 ### 1.1.0 · Policy file version 2, look-alike recipients, templates, Mastra and ADK adapters, Guard 0.4.2 🔨 (prepared · npm publish pending)
 
 Prepared as `leeway-mcp@1.1.0`, not on npm yet, to be published after 1.0.3: this section says "on npm" only after the owner publishes it. Release notes: [v1.1.0](releases/v1.1.0.md). 36 tools, unchanged; previews stay off by default.
