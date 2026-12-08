@@ -59,6 +59,8 @@ AI agents are turning into economic actors. They buy data, call paid APIs and so
 
 One click, no keys. Every option runs [`npx -y leeway-mcp`](https://www.npmjs.com/package/leeway-mcp) and starts with the **`readonly` profile** (`LEEWAY_PROFILE=readonly`: the 26 read-only tools, none can sign; `LEEWAY_EXECUTION=off`; $50/day and $25/tx limits ready for when you turn signing on). Widen it later with a [profile](#tool-profiles) or the [setup wizard](#setup-wizard).
 
+**Check first:** `npx -y leeway-mcp scan` shows which of your AI tools can spend your money: MCP servers that can pay or sign, plain-text private keys and seed phrases (masked), payment servers with no limit and skills that read keys, across Claude, Cursor, VS Code, Windsurf, Cline, Zed and Codex. Offline and read-only (since 1.3.0, [docs/SCAN.md](docs/SCAN.md)).
+
 **Tutorials:** step by step, with the output you should see: [5-minute tutorials](docs/tutorials/README.md) for Claude, Cursor and VS Code, the Vercel AI SDK, OpenAI Agents SDK, LangChain, [Mastra](docs/tutorials/mastra.md), [Google ADK](docs/tutorials/google-adk.md), Coinbase AgentKit, Python, the Leeway Firewall, policy files and [policy templates](docs/tutorials/policy-v2-templates.md).
 
 <p>

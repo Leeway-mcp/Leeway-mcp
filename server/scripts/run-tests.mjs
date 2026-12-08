@@ -95,6 +95,7 @@ export const STEPS = [
   "node test/lookalike.js",
   "node test/claude-plugin.js",
   "node test/install-links.js",
+  "node test/scan.js",
   "node test/idempotency.js",
   "node test/adapters.js",
   "node test/adapters-mastra-adk.js",
