@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "description": "Template night-mode (version 2): stricter rules while nobody is watching, 22:00-07:00 and at weekends in the owner's time zone (Europe/London here, daylight saving time included: set tz to yours); daytime is left to the environment and to any other rules you merge in. At night: no contract calls, permits or signatures, transfers and swaps wait for the owner, x402 calls keep a small night budget, nothing large. A starting point, not compliance or legal advice.",
+  "description": "Template night-mode (version 2): stricter rules while nobody is watching, 22:00-07:00 and at weekends in the owner's time zone (Europe/London here, daylight saving time included: set tz to yours); daytime is left to the environment and to any other rules you merge in. At night: no contract calls, permits or signatures, transfers and swaps wait for the owner, x402 calls keep a small budget per local calendar day (it restarts at midnight, so one night can use it twice), nothing large. A starting point, not compliance or legal advice.",
   "rules": [
     {
       "name": "night-no-calls",
@@ -22,7 +22,7 @@
     },
     {
       "name": "night-x402-budget",
-      "description": "At night x402 calls up to $0.50 each and $5 in the night hours of a local calendar day, then the owner decides",
+      "description": "At night x402 calls up to $0.50 each and $5 in the night hours of each local calendar day, then the owner decides; the count restarts at midnight, so one night (22:00-07:00) can use up to $10 without the owner",
       "when": { "action": "x402", "hours": { "from": "22:00", "to": "07:00" }, "tz": "Europe/London" },
       "effect": "allow",
       "budget": { "per_tx_usd": 0.5, "daily_usd": 5, "tz": "Europe/London", "over": "needs_approval" }

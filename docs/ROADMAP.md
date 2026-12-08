@@ -6,7 +6,7 @@ Two products share one engine: **Leeway MCP** (the MCP server) and **Leeway Guar
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-Last updated 2026-12-07. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.2 (1.0.3 and then 1.1.0 are prepared, npm publish pending).
+Last updated 2026-12-08. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.3 (1.1.0 is prepared, npm publish pending).
 
 The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-doing) with the token are at the end.
 
@@ -14,7 +14,7 @@ The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-do
 
 | Area | State |
 |---|---|
-| Leeway MCP | 1.0.2 live on npm (`npx -y leeway-mcp`): grants and budget sessions for a distributed team in preview, signed `/team` requests v2, hex input bounds, MPP replay fixes; from 1.0.1: idempotency keys on every signing path (MCP tools and the Firewall), used by the adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples (OpenAI Agents SDK, LangChain); 1.0.0's framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image workflow (no image published yet: build it from the checkout), 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (e2e against a local reference server done, live run pending), pluggable signers (the Zodiac Roles signer since 1.0.1, tested against a mocked modifier only); 0.8 on-chain limits as an opt-in, e2e on a Base Sepolia fork done, live testnet run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
+| Leeway MCP | 1.0.3 live on npm (`npx -y leeway-mcp`): x402 schemes Leeway does not pay and EIP-7702 delegation signatures refused before anything is signed, a ledger that fails verification or went backwards stops spending; from 1.0.2: grants and budget sessions for a distributed team in preview, signed `/team` requests v2, hex input bounds, MPP replay fixes; from 1.0.1: idempotency keys on every signing path (MCP tools and the Firewall), used by the adapters, which ask Leeway again under the same key after an "outcome unknown"; Python examples (OpenAI Agents SDK, LangChain); 1.0.0's framework adapters (Vercel AI SDK, OpenAI Agents SDK, LangChain, Coinbase AgentKit), ledger export, recipient screening on by default, the team version and Leeway Verified out of preview, a Claude Code plugin, x402 Endpoint Facts (MVP), the Parity Guard demo, the Docker image workflow (no image published yet: build it from the checkout), 36 tools; previews, off by default: approval cards in MCP Apps hosts, MPP payments (e2e against a local reference server done, live run pending), pluggable signers (the Zodiac Roles signer since 1.0.1, tested against a mocked modifier only); 0.8 on-chain limits as an opt-in, e2e on a Base Sepolia fork done, live testnet run pending. Everything 0.9 shipped (Leeway Firewall, intent mandates, policy as code with replay, multi-agent budgets, spend radar, Slack / Discord / email approvals, x402 v2 `upto`) stays |
 | Distribution | Install links and the registry manifest (`server/server.json`) are ready; Leeway is **not yet listed** in the official MCP Registry or any directory |
 | Leeway Guard | 0.4.2 in the code (Uniswap Universal Router transactions step by step, Permit2 signatures in plain words, EIP-7702 delegations held for a verdict, on top of 0.4.1: inner calls of Multicall3 and Safe transactions checked one by one, revoke rows only when the simulation confirms them, on top of 0.4.0's sanctions screening and "Guarded by Leeway" badge check), packages built; 0.3.2 in review at the Chrome and Firefox stores, which serve older versions until an update is approved ([distribution/GUARD-STORES.md](distribution/GUARD-STORES.md)) |
 | Trust baseline | Private vulnerability reporting, a public threat model, an OWASP MCP Top 10 mapping, OpenSSF Scorecard, provenance publishing, Dependabot, a public weekly metrics page (real numbers from public sources only). No external audit yet |
@@ -178,7 +178,7 @@ Prepared as `leeway-mcp@1.1.0`, not on npm yet, to be published after 1.0.3: thi
 | Area | What | Status |
 |---|---|---|
 | Policy file version 2 | `in` / `not_in` allow-lists on every list condition, `merchant`, `agent`, `hours` and `tz`, weekly and monthly budgets per counterparty or agent ([POLICY.md](POLICY.md#versions)); version 1 files unchanged | 🔨 1.1.0 · publish pending |
-| Look-alike recipients | A new address with the same first and last hex characters as one the owner paid before or configured is held for the owner on every spend path and in the Firewall; nothing covers it ([SCREENING.md](SCREENING.md)) | 🔨 1.1.0 · publish pending |
+| Look-alike recipients | A new address with the same first and last hex characters as one the owner approved, configured or paid on more than one day is held for the owner on every spend path and in the Firewall; nothing covers it ([SCREENING.md](SCREENING.md)) | 🔨 1.1.0 · publish pending |
 | Policy templates | Ten starting-point policies with their test cases, `policy templates` and `policy init --template` | 🔨 1.1.0 · publish pending |
 | Ledger lock | Owner pid and heartbeat; never broken while its owner is alive | 🔨 1.1.0 · publish pending |
 | Framework adapters | Mastra and Google ADK for TypeScript; scoped tool call keys in every adapter ([ADAPTERS.md](ADAPTERS.md)) | 🔨 1.1.0 · publish pending |
@@ -189,16 +189,16 @@ Prepared as `leeway-mcp@1.1.0`, not on npm yet, to be published after 1.0.3: thi
 | Python `leeway-guard` 0.1.0 | The guard for Python agents over MCP (OpenAI Agents SDK, LangChain), in the repository | 🟡 preview · PyPI publish pending |
 | Claude Code plugin 1.1.0 | `explain-refusal`, `policy-from-goal`, `/leeway-ledger`, `/leeway-guard-check`, a warn-only hook | 🔨 in the repository · marketplace update after the npm publish |
 
-### 1.0.3 · Payment scheme, EIP-7702 and Robinhood Chain fixes 🔨 (prepared · npm publish pending)
+### 1.0.3 · Payment scheme, EIP-7702 and Robinhood Chain fixes ✅ (on npm)
 
-Prepared as `leeway-mcp@1.0.3`, not on npm yet: this section says "on npm" only after the owner publishes it. Release notes: [v1.0.3](releases/v1.0.3.md). Fixes only, no new features; 36 tools, unchanged.
+Published on npm as `leeway-mcp@1.0.3` on 2026-12-08. Release notes: [v1.0.3](releases/v1.0.3.md). Fixes only, no new features; 36 tools, unchanged.
 
 | Area | What | Status |
 |---|---|---|
-| x402 schemes | Every scheme but `exact` and `upto` refused by name before signing and recorded in the ledger; `exact` with several payees (`extra.splits`), `upto` through EIP-3009 and payment flows other than `authorization` refused | 🔨 1.0.3 · publish pending |
-| EIP-7702 / EIP-5792 | The Firewall forwards `wallet_sendCalls` with `atomicRequired: true` and refuses delegation signatures with the delegate named; the AgentKit adapter refuses `signAuthorization` ([FIREWALL.md](FIREWALL.md)) | 🔨 1.0.3 · publish pending |
-| Framework adapters | A tool call id reused with other arguments is refused instead of answered from another call's record | 🔨 1.0.3 · publish pending |
-| Robinhood Chain simulation | Reads only the stock tokens a transaction can touch, in requests of at most 20 calls, so the public RPC does not answer 429; registry unchanged (5 tokens) | 🔨 1.0.3 · publish pending |
+| x402 schemes | Every scheme but `exact` and `upto` refused by name before signing and recorded in the ledger; `exact` with several payees (`extra.splits`), `upto` through EIP-3009 and payment flows other than `authorization` refused | ✅ 1.0.3 |
+| EIP-7702 / EIP-5792 | The Firewall forwards `wallet_sendCalls` with `atomicRequired: true` and refuses delegation signatures with the delegate named; the AgentKit adapter refuses `signAuthorization` ([FIREWALL.md](FIREWALL.md)) | ✅ 1.0.3 |
+| Framework adapters | A tool call id reused with other arguments is refused instead of answered from another call's record | ✅ 1.0.3 |
+| Robinhood Chain simulation | Reads only the stock tokens a transaction can touch, in requests of at most 20 calls, so the public RPC does not answer 429; registry unchanged (5 tokens) | ✅ 1.0.3 |
 | Leeway Guard | EIP-7702 delegations and ERC-7715 permission requests held for a verdict, in the repository; ships with the next store build (version unchanged) | 🔨 in code · next store build |
 
 ### 1.0.2 · Team grants (preview), Guard 0.4.1 ✅ (on npm)

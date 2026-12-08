@@ -61,7 +61,7 @@
     {
       "name": "base-and-testnets-only",
       "description": "The team works on Base and the testnets; any other chain is refused",
-      "when": { "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood"] },
+      "when": { "chain": { "not_in": ["base", "base-sepolia", "sepolia", "polygon-amoy"] } },
       "effect": "deny"
     },
     {

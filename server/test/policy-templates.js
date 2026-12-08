@@ -48,6 +48,10 @@ check('templatesDir() is the repository folder in a clone', path.resolve(templat
 const listed = listTemplates();
 check('the ten templates are listed, in order', JSON.stringify(listed.map((t) => t.name)) === JSON.stringify(NAMES), listed.map((t) => t.name).join(', '));
 check('nothing else sits in the templates folder', fs.readdirSync(TPL).filter((f) => !NAMES.includes(f)).every((f) => f === 'README.md'), fs.readdirSync(TPL).join(', '));
+{ // the README ships in the npm package, where docs/ is not: its links point outside only as absolute URLs (release review P3-10)
+  const rel = (fs.readFileSync(path.join(TPL, 'README.md'), 'utf8').match(/\]\((?!https?:|#)[^)]*\)/g) ?? []).filter((l) => l.includes('../'));
+  check('templates README: no relative link outside the templates folder (it ships in the package without docs/)', !rel.length, rel.join(' '));
+}
 for (const n of NAMES) {
   const p = loadPolicyFile(path.join(TPL, n, 'leeway.policy.json'));
   check(`${n}: valid, no warnings, folder holds exactly the policy and its cases`, Boolean(p.doc) && !p.errors.length && !p.warnings.filter((w) => !/outside your user profile|writable by/.test(w)).length && JSON.stringify(fs.readdirSync(path.join(TPL, n)).sort()) === '["cases.json","leeway.policy.json"]', [...p.errors, ...p.warnings].join('; '));
@@ -84,6 +88,12 @@ check(`${totalCases} template cases in all (at least 100)`, totalCases >= 100);
   const ALLOWED = { 'x402-api-consumer': ['base-only', ['base', 'base-sepolia']], 'dex-trader': ['base-only', ['base']], 'robinhood-stock-trader': ['robinhood-chain-only', ['robinhood']], 'treasury-payouts': ['base-and-ethereum-only', ['base', 'ethereum']], 'subscription-payments': ['base-only', ['base']], 'team-budget': ['base-and-testnets-only', ['base', 'base-sepolia', 'sepolia', 'polygon-amoy']], 'screening-strict': ['x402-on-base-only', ['base']], 'testnet-only': ['testnets-only', ['base-sepolia', 'sepolia', 'polygon-amoy']] };
   for (const [n, [rule, allowed]] of Object.entries(ALLOWED)) {
     const r = doc[n].rules.find((x) => x.name === rule);
+    // version 2 templates say it as `not_in` the allowed chains (release review P3-9): every other chain, a new one included
+    const notIn = r.when.chain?.not_in;
+    if (notIn) {
+      check(`${n}: rule ${rule} refuses every chain except ${allowed.join(', ')} (chain not_in)`, r.effect === 'deny' && JSON.stringify([...notIn].sort()) === JSON.stringify([...allowed].sort()) && allowed.every((c) => Object.hasOwn(CHAINS, c)), JSON.stringify(r.when.chain));
+      continue;
+    }
     const all = [...r.when.chain, ...allowed].sort();
     check(`${n}: rule ${rule} refuses every chain except ${allowed.join(', ')} (a chain added to data.js must be placed)`, r.effect === 'deny' && JSON.stringify(all) === JSON.stringify(Object.keys(CHAINS).sort()) && !allowed.some((c) => r.when.chain.includes(c)), Object.keys(CHAINS).filter((c) => !all.includes(c)).join(', '));
   }

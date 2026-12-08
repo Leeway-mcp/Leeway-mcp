@@ -19,6 +19,21 @@ import { RESULT_TAG, benchEnv, cpuBusy, machineInfo } from './lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
+// --help, -h or anything unknown: the usage and exit 2, nothing run (a typo never starts the full suite)
+const USAGE = `usage: node bench/run.mjs [--quick] [--check] [--runs N] [--seed S] [--only policy,x402,...] [--out DIR] [--dir DIR] [--keep]
+  (no options)  full suite, 3 runs, results in bench/results/ (JSON + Markdown)
+  --quick       smoke version, 1 run, nothing written;  --check  fail only on a > 10x regression
+  method and results: docs/BENCHMARKS.md`;
+{
+  const WITH_VALUE = new Set(['--runs', '--seed', '--only', '--out', '--dir']), BARE = new Set(['--quick', '--check', '--keep']);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (WITH_VALUE.has(a) && argv[i + 1] != null && !argv[i + 1].startsWith('--')) { i++; continue; }
+    if (BARE.has(a)) continue;
+    console.error(a === '--help' || a === '-h' ? USAGE : `unknown or incomplete option: ${a}\n${USAGE}`);
+    process.exit(2);
+  }
+}
 const flag = (n) => argv.includes(`--${n}`);
 const opt = (n, d) => { const i = argv.indexOf(`--${n}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d; };
 const quick = flag('quick'), check = flag('check');

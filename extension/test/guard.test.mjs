@@ -1,6 +1,7 @@
 // Leeway Guard end-to-end test: loads the unpacked extension into Chromium, serves a mock dApp
 // with a fake EIP-1193 wallet, and checks that dangerous requests are stopped before the wallet
-// sees them while safe ones pass. Checks run against live Base state (public RPC + GoPlus). 0.4.2 adds (o) a
+// sees them while safe ones pass. Simulations run against live Base state (public RPC, retried); GoPlus answers come
+// from a fixed table in this file (see testCopy), so its rate limits never change a verdict. 0.4.2 adds (o) a
 // Universal Router drainer bundle and a normal swap, and (p) a Permit2 permit to the Universal Router.
 // Offline unit tests for the address-poisoning check: test/poison.test.mjs.
 //
@@ -53,6 +54,48 @@ const server = http.createServer((req, res) => { res.writeHead(200, { 'Content-T
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const dapp = `http://127.0.0.1:${server.address().port}/`;
 
+/* ---------- the extension under test: a copy with a test-only network shim ---------- */
+// GoPlus answers from a fixed table (as it answered live when these checks were written: the canonical Universal Router
+// is flagged, the other addresses here are not), so its rate limits and list changes never change a verdict; the public
+// Base RPC stays live (the simulations need real state) and a request is retried on a network error, HTTP 429 or 5xx.
+// Release review P3-6. The shim exists only in the temporary copy; the shipped background.js is unchanged.
+const GOPLUS_FLAGGED = ['0x6ff5693b99212da76ad316178a184ab56d299b43'];
+// token_security per chain id: the token the (f) scan selects (PEPE on Ethereum), in GoPlus's shape; anything else: no data
+const GOPLUS_TOKENS = { '1:0x6982508145454ce325ddbe47a25d4ec3d2311933': { token_name: 'Pepe', token_symbol: 'PEPE', holder_count: '450000', is_open_source: '1', is_honeypot: '0', is_proxy: '0', is_mintable: '0', can_take_back_ownership: '0', owner_change_balance: '0', hidden_owner: '0', selfdestruct: '0', external_call: '0', buy_tax: '0', sell_tax: '0', cannot_sell_all: '0', trading_cooldown: '0', is_blacklisted: '0', transfer_pausable: '0', owner_address: '0x0000000000000000000000000000000000000000', holders: [], lp_holders: [] } };
+const NET_SHIM = `// TEST ONLY (extension/test/guard.test.mjs): fixed GoPlus answers, retried RPC.
+const FLAGGED = new Set(${JSON.stringify(GOPLUS_FLAGGED)});
+const TOKENS = ${JSON.stringify(GOPLUS_TOKENS)};
+const realFetch = globalThis.fetch.bind(globalThis);
+const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
+globalThis.fetch = async (url, init) => {
+  const s = String(url).toLowerCase();
+  if (s.includes('api.gopluslabs.io')) {
+    const t = /token_security\\/(\\d+)\\?contract_addresses=(0x[0-9a-f]{40})/.exec(s);
+    if (t) return json({ code: 1, message: 'OK', result: TOKENS[t[1] + ':' + t[2]] ? { [t[2]]: TOKENS[t[1] + ':' + t[2]] } : {} });
+    const m = /address_security\\/(0x[0-9a-f]{40})/.exec(s);
+    return json({ code: 1, message: 'OK', result: m && FLAGGED.has(m[1]) ? { phishing_activities: '1', stealing_attack: '1', contract_address: '1' } : {} });
+  }
+  for (let i = 0; ; i++) {
+    try {
+      const r = await realFetch(url, init);
+      if ((r.status === 429 || r.status >= 500) && i < 4) throw new Error('HTTP ' + r.status);
+      return r;
+    } catch (e) {
+      if (i >= 4 || init?.signal?.aborted) throw e;
+      await new Promise((res) => setTimeout(res, 400 * 2 ** i));
+    }
+  }
+};
+`;
+function testCopy(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  for (const f of fs.readdirSync(extDir)) if (!['test', 'dist', 'node_modules'].includes(f)) fs.cpSync(path.join(extDir, f), path.join(dir, f), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'test-net-shim.js'), NET_SHIM);
+  const bg = path.join(dir, 'background.js');
+  fs.writeFileSync(bg, `import './test-net-shim.js';\n${fs.readFileSync(bg, 'utf8')}`); // runs before every other module of the worker
+  return dir;
+}
+
 /* ---------- browser with the unpacked extension ---------- */
 let context, ext, page, history;
 const errors = [];
@@ -75,7 +118,7 @@ async function launch(dir) {
   await page.goto(dapp);
   await page.waitForFunction(() => window.__leewayGuard && window.run);
 }
-await launch(extDir);
+await launch(testCopy('leeway-guard-ext-'));
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -88,6 +131,8 @@ async function scenario(args, key, shot) {
   const t0 = Date.now();
   let h;
   while (Date.now() - t0 < 30000) { h = await history(); if ((h.stats?.checked ?? 0) > before) break; await page.waitForTimeout(250); }
+  // the overlay host is on the page before a key goes to it (a busy machine renders later than the verdict is stored)
+  await page.waitForFunction(() => document.querySelector('leeway-guard') != null, null, { timeout: 10_000 }).catch(() => {});
   await page.waitForTimeout(700); // overlay animation
   if (shot) await page.screenshot({ path: path.join(shotsDir, shot) });
   await page.bringToFront();
@@ -243,6 +288,8 @@ check('read calls are not intercepted', plain.ok?.[0] === VITALIK);
 // (e) popup shows counters
 await ext.reload();
 await ext.waitForTimeout(500);
+// the history list renders after storage answers: wait for it instead of a fixed delay alone (a busy machine is slower)
+await ext.waitForFunction(() => document.querySelectorAll('#history li:not(.empty)').length > 0, null, { timeout: 10_000 }).catch(() => {});
 const counters = await ext.evaluate(() => ({ checked: +document.getElementById('checked').textContent, warned: +document.getElementById('warned').textContent, blocked: +document.getElementById('blocked').textContent, items: document.querySelectorAll('#history li:not(.empty)').length }));
 check('(e) popup shows remembered addresses', (await ext.textContent('#memText')) === 'Remembered addresses: 2'); // EOA + the permit spender
 const manifestVersion = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8')).version;
@@ -268,8 +315,7 @@ await context.close();
 
 // Fallback channel: a copy whose content script ignores the transferred port (as if the browser
 // could not hand it to the extension world), so inject.js must switch to the tagged postMessage path.
-const fbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-guard-fb-'));
-for (const f of fs.readdirSync(extDir)) if (!['test', 'dist', 'node_modules'].includes(f)) fs.cpSync(path.join(extDir, f), path.join(fbDir, f), { recursive: true });
+const fbDir = testCopy('leeway-guard-fb-');
 const cs = path.join(fbDir, 'content.js');
 const csSrc = fs.readFileSync(cs, 'utf8');
 const patched = csSrc.replace("d.__leewayGuard === 'hello' && e.ports?.[0]", "d.__leewayGuard === 'hello' && false");

@@ -395,6 +395,9 @@ const o3e = probe(d3e);
 check('A-F3: a ledger with entries but no head marker counts as a rewind (no marker is written for it)', o3e.session === null && o3e.rewind?.rewound === true && o3e.marker === false, JSON.stringify(o3e));
 const d3c = fs.mkdtempSync(path.join(dir, 'f3c-'));
 node(`const P = await import(${POL}); P.record({ valueUsd: 1, counterparty: 'pre.example', memo: 'written before the head marker existed' }); console.log('{}');`, stateEnv(d3c));
+// as a version before head markers wrote it: no envDigest (written since 1.0, which writes markers: then a missing
+// marker stays a rewind, release review P3-2, test/redteam-ae.js spends-only-no-marker)
+rebuild(path.join(d3c, 'ledger.jsonl'), (x) => { delete x.envDigest; return true; });
 fs.rmSync(path.join(d3c, 'ledger.head.json'), { force: true });
 const o3c = probe(d3c);
 check('A-F3: first start after the upgrade (entries, no marker, no sessions): the marker is written, no rewind', o3c.marker === true && o3c.rewind?.rewound === false, JSON.stringify(o3c));

@@ -221,7 +221,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Set(), known: knownIndex(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Set(), known: knownIndex(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), paidOnce: new Map() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -273,15 +273,31 @@ export function firstAbove(pmax, lo) {
 
 // Look-alike recipients (address poisoning): the counterparties the owner or agent actually paid, indexed as the ledger is
 // ingested (each line once), so a check is a few set lookups whatever the ledger's size. Only entries of the verified
-// chain count (an entry after a break in the chain is never trusted to make an address known). A spend makes its
-// counterparty (and an x402 / MPP pay-to) known when it moved at least LOOKALIKE_KNOWN_MIN_USD, or when an owner
-// approval covered it: a $0 action or dust the policy let through on its own (a zero-value transfer is the poisoner's
-// own move) never does. Hosts are not indexed: look-alike merchant names are a different problem.
-const LOOKALIKE_KNOWN_MIN_USD = 0.01;
+// chain count (an entry after a break in the chain is never trusted to make an address known). Only counterparties the
+// owner meant are known (red team AE): one an owner approval covered (its counterparty, its x402 / MPP pay-to and the
+// look-alikes it confirmed), one the owner named in a grant, session or intent mandate the spend was charged to (its
+// counterparty), and one paid at least LOOKALIKE_KNOWN_MIN_USD on LOOKALIKE_KNOWN_DAYS different UTC days without an
+// owner (counterparty and pay-to). A single payment the policy let through on its own never makes an address known, so a
+// poisoner who is paid once (a look-alike merchant pay-to, a micro-payment) does not turn the genuine address into the
+// "look-alike"; and a $0 action or dust never counts (a zero-value transfer is the poisoner's own move). Addresses the
+// owner configured are known too (configKnownIndex). Hosts are not indexed: look-alike merchant names are another problem.
+const LOOKALIKE_KNOWN_MIN_USD = 0.01, LOOKALIKE_KNOWN_DAYS = 2;
 const knownIndex = () => lookalikeIndex({ prefix: policy.lookalikePrefix, suffix: policy.lookalikeSuffix });
+function rememberRepeat(c, a, day) {
+  if (typeof a !== 'string' || !a || c.known.has(a)) return;
+  const first = c.paidOnce.get(a);
+  if (first === undefined) c.paidOnce.set(a, day);
+  else if (first !== day) { c.paidOnce.delete(a); c.known.add(a); }
+}
 function rememberCounterparty(c, e) {
   const ownerApproved = (typeof e.approval === 'string' && e.approval !== '') || /^approval:/.test(String(e.approvedBy ?? ''));
+  const ownerNamed = Boolean(e.grant || e.session || e.mandate);
   if (!(e.valueUsd >= LOOKALIKE_KNOWN_MIN_USD) && !ownerApproved) return;
+  if (!ownerApproved) {
+    if (ownerNamed) c.known.add(e.counterparty); else rememberRepeat(c, e.counterparty, String(e.day));
+    rememberRepeat(c, e.payTo, String(e.day));
+    return;
+  }
   c.known.add(e.counterparty);
   if (typeof e.payTo === 'string') c.known.add(e.payTo);
   // look-alikes the owner confirmed with this approval (record: `confirmed`), wherever the spend found them (a token
@@ -788,7 +804,9 @@ function initHeadMarker() {
       return;
     }
     if (readSessions().length || readIntentsRaw().some((i) => i?.status === 'approved')) return;
-    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided' || MARKER_ERA_KINDS.test(String(e?.kind)); } catch { return true; } })) return;
+    // a spend entry with `envDigest` (written by every spend since 1.0, which writes markers too) means a marker existed:
+    // a spends-only ledger whose ledger.head.json was deleted stays a rewind (release review P3-2)
+    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided' || MARKER_ERA_KINDS.test(String(e?.kind)) || typeof e?.envDigest === 'string'; } catch { return true; } })) return;
     withLock(() => {
       if (readMark() || fs.existsSync(headFile)) return;
       const v = verifyLedger();
@@ -1467,7 +1485,7 @@ function stateSeen(c, now, claims = readClaims(), agent = undefined) {
   return { ...st, spentUsd: round(st.spentUsd + (seen - ledgerOnly)) };
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, lookalike = null, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -1524,6 +1542,11 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const candidates = Array.isArray(lookalike) ? lookalike : parties.filter((p) => !inScreen || inScreen.has(normAddress(p)));
   const lookalikes = decision === 'deny' ? [] : lookalikesOf([who, ...candidates], c);
   for (const l of lookalikes) ask(lookalikeReason(l), 'lookalike');
+  // the calldata held more address-shaped words than the scan reads (onchain.js calldataAddresses): not every recipient
+  // was compared, so it fails closed like a look-alike (red team AE)
+  const scanIncomplete = Boolean(lookalikeIncomplete) && decision !== 'deny';
+  if (scanIncomplete) ask('the calldata holds more address-shaped words than the look-alike check reads, so not every recipient could be compared with the addresses known to the owner: a human decides (no micro-allowance, grant, session or mandate covers it)', 'lookalike');
+  const lookalikeBlock = lookalikes.length > 0 || scanIncomplete;
   if (decision !== 'deny') {
     const micro = valueUsd <= policy.microAllowanceUsd;
     const microOk = micro && l.spentUsd + valueUsd <= policy.dailyLimitUsd && (!A || la.spentUsd + valueUsd <= A.dailyLimitUsd);
@@ -1563,11 +1586,11 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // or unknown reputation, and must name this exact host (or a wildcard suffix of it).
   const host = typeof x402Host === 'string' ? x402Host : '';
   const isX402 = x402 === true || Boolean(host);
-  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(screened.sanctioned.length && { sanctioned: screened.sanctioned }), ...(lookalikes.length && { lookalike: lookalikes.map((l) => ({ address: l.target, looks_like: showDiff(l.address, l.target) })) }), ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
+  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, lastHour: l.lastHour, ...(screened.sanctioned.length && { sanctioned: screened.sanctioned }), ...(lookalikes.length && { lookalike: lookalikes.map((l) => ({ address: l.target, looks_like: showDiff(l.address, l.target) })) }), ...(scanIncomplete && { lookalikeIncomplete: true }), ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
   // to a session. A ledger that fails its chain or went backwards stops every session. A session covers only the
   // agent it was started for (agentId), never another one.
-  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !distrust && !lookalikes.length && valueUsd > 0 && sessionLedgerOk(c)) {
+  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !distrust && !lookalikeBlock && valueUsd > 0 && sessionLedgerOk(c)) {
     const s = matchSession(c, host, valueUsd, now, agentId);
     if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} ($${s.remainingUsd.toFixed(2)} of $${s.maxUsdTotal} left, max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, ...base };
   }
@@ -1577,11 +1600,11 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // trailing dot, default port) IS the grant's host: http, another port or userinfo never borrow a host's grant.
   const x402Ok = !isX402 || (host !== '' && host === who);
   // a grant covers only the agent it was made for (agentId), never another one
-  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && !distrust && !lookalikes.length && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
+  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && !distrust && !lookalikeBlock && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId) : null;
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
   // a session or grant names this merchant but does not cover the payment: say why, so the agent does not just retry
   if (decision === 'needs_approval' && who && valueUsd > 0) {
-    const why = uncoveredReason(c, { who, host, isX402, scope: scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, velocity, reputationUnavailable, lookalike: lookalikes.length > 0, grants, sessions, now });
+    const why = uncoveredReason(c, { who, host, isX402, scope: scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, velocity, reputationUnavailable, lookalike: lookalikeBlock, grants, sessions, now });
     if (why) reasons.push(why);
   }
   return { decision, reasons, ...base };
@@ -1597,7 +1620,7 @@ function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, repu
   const not = (what) => `${names} ${ss.length + gs.length > 1 ? 'do' : 'does'} not cover this payment: ${what}`;
   if (velocity) return not('a velocity limit was hit, and sessions and grants never waive one');
   if (reputationUnavailable) return not('the counterparty reputation is unknown, and sessions and grants never cover that');
-  if (lookalike) return not('a look-alike address is involved, and sessions and grants never cover one');
+  if (lookalike) return not('a look-alike address is involved (or not every recipient could be checked for one), and sessions and grants never cover that');
   if (!c.chainOk || rewoundHere || ledgerRewind().rewound) return not('the spend ledger fails verification or went backwards, so no session or grant covers anything');
   if (isX402 && !host) return not(`the URL is not a plain https URL (sessions and grants cover https only; plain http only for a loopback host with LEEWAY_SESSION_HTTP_LOOPBACK=on; no credentials in the URL)`);
   const x = ss[0] ?? gs[0];
@@ -2485,6 +2508,7 @@ export function claimMandate({ prior, valueUsd, pick, now = Date.now() }) {
     if (!sessionLedgerOk(c)) return { refused: [{ why: 'the ledger fails verification or went backwards: no mandate covers anything until the owner checks it' }] };
     // the re-evaluation below sees only the counterparty: a look-alike the first evaluation found among the parties
     // (a pay-to, a token recipient, a spender) still refuses the mandate
+    if (prior?.lookalikeIncomplete) return { refused: [{ why: 'a mandate never covers a call whose recipients could not all be checked for look-alikes' }], policy: prior };
     if (Array.isArray(prior?.lookalike) && prior.lookalike.length) return { refused: [{ why: `a mandate never covers a look-alike address (${prior.lookalike.map((l) => `${l.address} looks like ${l.looks_like}`).join('; ')})` }], policy: prior };
     const kinds = [];
     const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), now };
