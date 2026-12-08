@@ -335,8 +335,10 @@ Weekly and monthly budgets are counted like daily ones: from the verified ledger
 flight, evaluated under the cross-process ledger lock when a spend reserves its amount right before signing, so two
 parallel spends (two processes, or stdio and HTTP on one ledger) can never both pass the last dollars of a week or a
 month. The lock names its owner (process id, host, start time) and the owner keeps a heartbeat while it counts; another
-process breaks it only when the owner process is gone or its heartbeat is older than 30 s, and a spend that cannot take
-the lock within 15 s is refused. `policy replay` gives each spend exactly the history the live decision had, so it
+process breaks it only when the owner process is gone or its heartbeat is older than 30 s (one breaker at a time), and a
+spend that cannot take the lock within 15 s is refused. A spend that already happened (recorded after the payment) is
+never lost to a busy lock: it goes to a pending-spend journal next to the ledger, counts in these budgets until the next
+write under the lock appends it, and keeps its original time. `policy replay` gives each spend exactly the history the live decision had, so it
 reproduces these budgets.
 
 When history lacks a field a rule tests (entries written before 0.9 carry no action context), the entry is counted
