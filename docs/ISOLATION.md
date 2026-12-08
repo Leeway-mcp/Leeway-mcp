@@ -30,6 +30,10 @@ also runs as **your** user, then the agent can, without using any Leeway tool:
   MCP client config and restart the server (`config.env` can only tighten, but the client config is a file too);
 - rewrite the ledger (`ledger.jsonl`) to reset today's spend (rewind detection catches a ledger that goes backwards
   while the server runs, not a consistent rebuild: L3);
+- edit the pending-spend journal (`ledger.pending.jsonl`, next to the ledger, not hashed: spends recorded while the
+  ledger lock was busy). Removing a line there drops a spend from the limits until it reaches the ledger; a line that
+  cannot be read stops spending, and a journalled spend keeps an owner approval only when `approvals.json` shows it
+  used, but `approvals.json` is a file this user can edit too;
 - read the Telegram bot token and forge the server's Telegram attestation, or read the decision-link secret and mint a
   decision link;
 - without an owner key: approve its own requests with `leeway-mcp approve <id>`.
@@ -51,8 +55,9 @@ The image built from [`server/Dockerfile`](../server/Dockerfile):
   runtime stage, so nothing can be installed at run time;
 - production dependencies only, from the lockfile (`npm ci --omit=dev --ignore-scripts`) in a separate build stage;
 - runs as the non-root user and group **65532**, works with a **read-only root filesystem**;
-- keeps every state file in **one volume, `/data`** (mode 700): agent key, ledger, approvals, grants, budget sessions,
-  intent mandates, radar state and queue, the radar pause, the decision-link secret;
+- keeps every state file in **one volume, `/data`** (mode 700): agent key, ledger (with its head marker and its
+  pending-spend journal `ledger.pending.jsonl`), approvals, grants, budget sessions, intent mandates, radar state and
+  queue, the radar pause, the decision-link secret;
 - contains **no secret**: the image environment holds only state paths, the bind address (`0.0.0.0` inside the
   container) and the port; tokens, keys, channels and limits come from an env file at run time;
 - `HEALTHCHECK` runs **`leeway-mcp doctor --health`**: the doctor checks that need no network (configuration, owner
@@ -333,7 +338,7 @@ Keep every channel credential only in the server's env file.
 - **Spend radar** alerts and the daily digest go to every configured owner channel (`LEEWAY_RADAR`,
   `LEEWAY_RADAR_DIGEST_UTC_HOUR`, [RADAR.md](RADAR.md)); the dashboard's radar page is `/dashboard/radar`.
 - **Backups.** The ledger is the single-use record of approvals and the base of every limit. Back up the whole state
-  directory while the server is stopped (or snapshot the volume), and compare the ledger head hash that `doctor`
+  directory (the ledger together with `ledger.head.json` and any `ledger.pending.jsonl`) while the server is stopped (or snapshot the volume), and compare the ledger head hash that `doctor`
   prints. Restoring an older ledger into a running setup reads as a rewind and stops approvals until you restart on
   purpose (threat model L3).
 - **Upgrades.** Rebuild or pull the new image, then `docker compose up -d` (systemd: `git pull` in `/opt/leeway-mcp`

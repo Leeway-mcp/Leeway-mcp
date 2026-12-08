@@ -166,9 +166,12 @@ const badAmount = (e) => (typeof e.valueUsd === 'number' && !(Number.isFinite(e.
 const canonicalLine = (e, line) => JSON.stringify(e) === line.trim() && !badAmount(e);
 // The longest ledger line read: a longer one is never parsed and breaks the chain at that line. The same rule holds in
 // the incremental verifier (ingest), verifyLedger and ledgerSnapshot, so verify_ledger and decisions always agree; and
-// appendEntry never writes a longer line (fitEntry).
+// appendEntry never writes a longer line (fitEntry). A complete line is measured in characters (UTF-16 code units of the
+// decoded text); a line still being written (no newline yet) is measured in bytes, as read. A character is at least one
+// byte and fitEntry keeps every line it writes to MAX_LINE bytes, so no line Leeway writes is ever refused.
 const MAX_LINE = 1 << 20;
-const OVERLONG = `a line longer than ${MAX_LINE} bytes`;
+const OVERLONG = `a line longer than ${MAX_LINE} characters`;
+const UNENDED = `an unterminated line longer than ${MAX_LINE} bytes (or one that never ends)`;
 const overlong = (line) => line.length > MAX_LINE;
 const lineProblem = (e, line, seq, prev) => (overlong(line) ? OVERLONG
   : !e || typeof e !== 'object' ? 'line is not valid JSON'
@@ -220,7 +223,7 @@ const SETTLE_MS = 2000;
 const TAIL_BYTES = 64 * 1024, TAIL_SETTLED = 4096;
 const REVERIFY_GAP_MS = 10_000, REVERIFY_EVERY_MS = 10 * 60_000, REVERIFY_CHUNK = 1 << 20, REVERIFY_RETRY_MS = 5_000;
 let cache = null, cacheGen = 0;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Set(), known: knownIndex(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), paidOnce: new Map() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastLine: '', valid: 0, last: null, entries: [], bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Set(), decided: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, pause: null, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Set(), known: knownIndex(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -431,6 +434,8 @@ function ingest(c, line) {
   if (e?.kind === 'safe_settled' && typeof e.safeTxHash === 'string') { c.safeSettled.add(e.safeTxHash); c.valid++; c.last = e; return; }
   if (!e || typeof e.valueUsd !== 'number' || badAmount(e)) return; // never counted, also after a break in the chain
   if (typeof e.journaled === 'string') c.journaled.add(e.journaled); // a journalled spend (see journalSpend) is in the ledger now
+  // the owner approvals spend entries were written with (a journalled spend keeps one only while no other spend has it)
+  { const m = /^approval:(.+)$/.exec(String(e.approvedBy ?? '')); for (const a of [e.approval, m?.[1]]) if (typeof a === 'string' && a) c.approvalSpent.add(a.toUpperCase()); }
   c.valid++; c.last = e;
   if (typeof e.safeTx?.hash === 'string') c.safeSettled.add(e.safeTx.hash);
   if (!c.byDay.has(e.day)) c.byDay.set(e.day, []);
@@ -475,7 +480,7 @@ function sync() {
       const more = readAt(open(), scanned, size - scanned);
       if (more.indexOf(0x0a) < 0) {
         cache.pend += more.length; // a half-written line waits
-        if (cache.pend > MAX_LINE && !cache.overlong) { cache.overlong = true; brokenAt(cache, cache.lines + 1, `a line longer than ${MAX_LINE} bytes (or one that never ends)`); }
+        if (cache.pend > MAX_LINE && !cache.overlong) { cache.overlong = true; brokenAt(cache, cache.lines + 1, UNENDED); }
       } else if (cache.overlong) {
         cache.invalid = true; // the overlong line ended: start over (the full read marks it broken)
         if (fd != null) { fs.closeSync(fd); fd = null; }
@@ -489,7 +494,7 @@ function sync() {
         cache.size += end;
         cache.pend = buf.length - end;
         cache.tail = Buffer.from(chunk.length >= TAIL_BYTES ? chunk.subarray(chunk.length - TAIL_BYTES) : Buffer.concat([cache.tail, chunk]).subarray(-TAIL_BYTES));
-        if (cache.pend > MAX_LINE) { cache.overlong = true; brokenAt(cache, cache.lines + 1, `a line longer than ${MAX_LINE} bytes (or one that never ends)`); }
+        if (cache.pend > MAX_LINE) { cache.overlong = true; brokenAt(cache, cache.lines + 1, UNENDED); }
       }
     }
     cache.seen = identityOf(st);
@@ -596,9 +601,12 @@ export function reverifyLedger() {
 // Never a line longer than MAX_LINE (red team AE): an entry whose JSON would be longer is cut down before it is hashed,
 // the same way every time. The largest field (ties: by name) is shortened first (strings to ENTRY_CLIP_TEXT characters,
 // arrays and objects to their first ENTRY_CLIP_ITEMS items, nesting to ENTRY_CLIP_DEPTH), and removed when that does not
-// make it smaller; repeated until the line fits. The fields cut are listed in `truncated`. seq, at, day, kind, valueUsd
-// and prev are never cut. Callers bound what outside parties control at the source; this is the backstop.
-const ENTRY_KEEP = new Set(['seq', 'at', 'day', 'kind', 'valueUsd', 'prev']);
+// make it smaller; repeated until the line fits. The fields cut are listed in `truncated`. The fields that decide what a
+// spend counts against and who it was for (ENTRY_KEEP: seq, at, day, kind, valueUsd, prev, counterparty, grant, session,
+// mandate, approval, approvedBy, journaled and rules) are never cut: when the line cannot fit without cutting one, the
+// entry is refused (nothing is written) instead. Callers bound what outside parties control at the source; this is the
+// backstop.
+const ENTRY_KEEP = new Set(['seq', 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'approval', 'approvedBy', 'journaled', 'rules']);
 const ENTRY_CLIP_TEXT = 256, ENTRY_CLIP_ITEMS = 16, ENTRY_CLIP_DEPTH = 4;
 const jsonBytes = (v) => Buffer.byteLength(JSON.stringify(v) ?? '');
 function clipValue(v, depth = 0) {
@@ -608,20 +616,26 @@ function clipValue(v, depth = 0) {
   if (Array.isArray(v)) return v.slice(0, ENTRY_CLIP_ITEMS).map((x) => clipValue(x, depth + 1));
   return Object.fromEntries(Object.keys(v).slice(0, ENTRY_CLIP_ITEMS).map((k) => [k.slice(0, ENTRY_CLIP_TEXT), clipValue(v[k], depth + 1)]));
 }
+// The cutting loop (fitEntry, and boundJournalSpec for a pending-spend journal line): shortens or removes the largest field
+// not in `keep` of `e` (in place) until fits(e, cut) holds. The names cut, or null when only kept fields are left.
+function cutToFit(e, keep, fits, size = jsonBytes) {
+  const cut = [];
+  for (;;) {
+    if (fits(e, cut)) return cut;
+    const k = Object.keys(e).filter((x) => !keep.has(x)).map((x) => [x, size(e[x])]).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
+    if (k == null) return null;
+    const small = clipValue(e[k]);
+    if (size(small) < size(e[k])) e[k] = small; else delete e[k];
+    if (!cut.includes(k)) cut.push(k);
+  }
+}
 function fitEntry(entry) {
   const line = (e) => jsonBytes({ ...e, hash: GENESIS });
   if (line(entry) <= MAX_LINE) return entry;
   const { prev, ...e } = entry;
-  const cut = [];
-  for (;;) {
-    const fitted = { ...e, truncated: [...cut].sort(), prev };
-    if (line(fitted) <= MAX_LINE) return fitted;
-    const k = Object.keys(e).filter((x) => !ENTRY_KEEP.has(x)).map((x) => [x, jsonBytes(e[x])]).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
-    if (k == null) throw new Error('a ledger entry cannot be made to fit one line');
-    const small = clipValue(e[k]);
-    if (jsonBytes(small) < jsonBytes(e[k])) e[k] = small; else delete e[k];
-    if (!cut.includes(k)) cut.push(k);
-  }
+  const cut = cutToFit(e, ENTRY_KEEP, (x, c) => line({ ...x, truncated: [...c].sort(), prev }) <= MAX_LINE);
+  if (!cut) throw new Error(`a ledger entry cannot be made to fit one line (${MAX_LINE} bytes) without cutting a field that decides what it counts against (${[...ENTRY_KEEP].filter((k) => k in e).join(', ')}): it was refused and nothing was written`);
+  return { ...e, truncated: [...cut].sort(), prev };
 }
 
 // Appends one entry as a single line, chained to the last one. Callers hold the lock.
@@ -939,7 +953,8 @@ function cleanMeta(m) {
   if (out.tool === 'mpp' && Number.isSafeInteger(m.validUntil) && m.validUntil > 0) out.validUntil = m.validUntil;
   if (out.tool === 'mpp' && ['confirmed_onchain', 'unconfirmed', 'unknown'].includes(m.settlement)) out.settlement = m.settlement;
   if (typeof m.to === 'string' && /^0x[0-9a-f]{40}$/.test(m.to)) out.to = m.to;
-  // x402 / MPP: the address the merchant named to receive the payment (look-alike checks count it as paid before)
+  // x402 / MPP: the address the merchant named to receive the payment. The look-alike check knows it like a counterparty:
+  // when an owner approval covered the spend, or once it is paid at least $0.01 on two different UTC days (rememberCounterparty)
   if ((out.tool === 'x402' || out.tool === 'mpp') && typeof m.payTo === 'string' && /^0x[0-9a-f]{40}$/.test(m.payTo.toLowerCase())) out.payTo = m.payTo.toLowerCase();
   if (typeof m.urlKey === 'string' && /^[0-9a-f]{16}$/.test(m.urlKey)) out.urlKey = m.urlKey;
   // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export
@@ -1132,6 +1147,9 @@ export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = nul
     // a ledger that went backwards may have lost the record that this approval was used: no approval is used meanwhile
     const rw = ledgerRewind();
     if (rw.rewound) return rewindRefusal(rw);
+    // a pending-spend journal line that cannot be read: spending stops (ledgerDistrust), so no approval is used either
+    const jp = journalProblem();
+    if (jp) return `${jp.replace(/^the /, 'approvals are refused: the ')}`;
     if (sync().consumed.has(String(id))) return `approval ${id} was already used`;
     const at = new Date(now).toISOString();
     appendEntry({ at, day: dayOf(at), kind: 'approval_used', approval: String(id), paramsHash: String(paramsHash), ...agentTag(agentId) });
@@ -1449,9 +1467,12 @@ function policyLayer(r, { valueUsd, parties = [], action, policyDoc, trace = fal
 // be lower than what was really spent): every spend that moves value needs a human while it holds. Why the ledger
 // cannot be trusted now, or null.
 // While it holds an approval cannot be used either (markApprovalUsed refuses), so the spend is blocked, not parked, and the
-// reason says how to recover. `locked`: the caller holds the ledger lock (reserveSpend, claimMandate).
+// reason says how to recover. `locked`: the caller holds the ledger lock (reserveSpend, claimMandate). A pending-spend
+// journal line that cannot be read stops spending the same way (journalProblem): it may be a spend the totals lack.
 const REWIND_STOP = 'spending stops until the owner checks the ledger: restore the newest copy of ledger.jsonl and ledger.head.json from a backup, or, if the change was the owner\'s, accept the ledger as it is with `leeway-mcp ledger acknowledge-rewind` in a terminal; then restart the server';
 function ledgerDistrust(c, locked = false) {
+  const jp = journalProblem();
+  if (jp) return jp;
   if (!c.chainOk) {
     const at = c.bad ? `at entry ${c.bad.seq} (${c.bad.error})` : '(an entry was edited, removed, reordered or inserted)';
     return `the spend ledger fails verification ${at}: spending stops until the owner checks the ledger. Run verify_ledger (\`leeway-mcp ledger verify\`) to see the entry; restore ledger.jsonl from a backup, or cut it back to the entries before that one, run \`leeway-mcp ledger acknowledge-rewind\` in a terminal and restart the server`;
@@ -1686,70 +1707,181 @@ function recordLocked(spec, journaled = null) {
 
 /*
  * Pending-spend journal (red team AE). A spend whose ledger lock stays busy past LOCK.waitMs after the money moved is
- * written to ledger.pending.jsonl (one JSON line, appended without the lock) instead of being lost. Until it reaches the
- * ledger it counts like a reservation that never lapses (readClaims: day total, velocity, counterparty budgets, grant,
- * session and mandate room), in place of the claim it was made under. The next process that takes the ledger lock (any
- * write: a spend, a denial, a reservation) moves every journalled spend into the ledger first, in order, with its
- * original time and `journaled: <id>`; an id already in the ledger is never appended twice. A timer retries every
- * JOURNAL_RETRY_MS while the lock file exists no longer. Chosen over retrying under the lock: the lock is synchronous
- * (a retry blocks the server for as long as the holder keeps it) and the reservation cannot be kept alive without it.
+ * written to ledger.pending.jsonl (one JSON line, appended without the lock) instead of being lost. Its fields are bounded
+ * first, as append bounds them (boundJournalSpec), so the line is never longer than MAX_LINE. Until it reaches the ledger
+ * it counts like a reservation that never lapses (readClaims: day total, velocity, counterparty budgets, grant, session and
+ * mandate room), in place of the claim it was made under. The next process that takes the ledger lock (any write: a spend,
+ * a denial, a reservation) moves every journalled spend into the ledger first, in order, with its original time and
+ * `journaled: <id>`; an id already in the ledger is never appended twice. A timer retries every JOURNAL_RETRY_MS while the
+ * lock file exists no longer. Chosen over retrying under the lock: the lock is synchronous (a retry blocks the server for
+ * as long as the holder keeps it) and the reservation cannot be kept alive without it.
+ *
+ * The journal is not hashed: anything that can write the state folder can write it (docs/THREAT_MODEL.md). So a line that
+ * cannot be read (not JSON, too long, not a pending spend) is never skipped: it may be a spend that happened, so spending
+ * stops until the owner checks it (journalProblem). The drain sets such lines aside in ledger.pending.jsonl.unreadable,
+ * where they keep spending stopped until the owner moves that file away. And a journalled spend keeps the owner approval
+ * it names (approval, approvedBy, confirmed) only when approvals.json shows that approval used by this spend
+ * (journalTrusted): a line written into the file can never make an address known to the look-alike check.
  */
 const pendingFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.pending.jsonl');
 const drainingFile = `${pendingFile}.draining`;
+const unreadableFile = `${pendingFile}.unreadable`;
 const JOURNAL_RETRY_MS = 5000;
 const JOURNAL_ID_RE = /^P[0-9a-f]{16}$/;
+const JOURNAL_SET_ASIDE_MAX = 64 * 1024; // characters of an unreadable line kept in the .unreadable file
 const bigintSafe = (k, v) => (typeof v === 'bigint' ? v.toString() : v);
 let journalTimer = null, draining = false;
+// What decides what a journalled spend counts against and who it was for: never cut (as ENTRY_KEEP for ledger entries)
+const JOURNAL_KEEP = new Set(['at', 'valueUsd', 'counterparty', 'grant', 'session', 'mandate', 'approval', 'approvedBy', 'rules', 'agentId', 'claim', 'pid']);
+function boundJournalSpec(spec) {
+  const s = { ...spec, counterparty: cpText(spec.counterparty), memo: memoText(spec.memo), ...(spec.meta && { meta: cleanMeta(spec.meta) }) };
+  const size = (v) => Buffer.byteLength(JSON.stringify(v, bigintSafe) ?? '');
+  // the rest (funding, action, sim, confirmed...) is cut as fitEntry cuts it. A line that still cannot fit (only kept
+  // fields are left, and their sources bound them) is written as it is: unreadable, so spending stops; never lost
+  cutToFit(s, JOURNAL_KEEP, (x) => size({ id: 'P0000000000000000', spec: x }) <= MAX_LINE, size);
+  return s;
+}
 function journalSpend(spec) {
   const id = 'P' + randomBytes(8).toString('hex');
+  const bounded = boundJournalSpec(spec);
   fs.mkdirSync(path.dirname(pendingFile), { recursive: true });
-  fs.appendFileSync(pendingFile, JSON.stringify({ id, spec }, bigintSafe) + '\n');
+  fs.appendFileSync(pendingFile, JSON.stringify({ id, spec: bounded }, bigintSafe) + '\n');
   armJournalRetry();
-  return { journaled: id, pending: true, at: spec.at, valueUsd: spec.valueUsd, counterparty: cpText(spec.counterparty) };
+  return { journaled: id, pending: true, at: bounded.at, valueUsd: bounded.valueUsd, counterparty: bounded.counterparty };
 }
-function readJournal() {
-  const out = [];
-  for (const f of [drainingFile, pendingFile]) {
-    let text = '';
-    try { text = fs.readFileSync(f, 'utf8'); } catch { continue; }
-    for (const line of text.split('\n')) {
-      if (!line.trim() || line.length > MAX_LINE) continue;
-      try {
-        const p = JSON.parse(line);
-        if (JOURNAL_ID_RE.test(String(p?.id)) && p.spec && typeof p.spec === 'object' && Number.isFinite(p.spec.valueUsd) && p.spec.valueUsd >= 0 && Number.isFinite(Date.parse(p.spec.at)) && !out.some((x) => x.id === p.id)) out.push(p);
-      } catch { /* a torn line: skipped */ }
-    }
+// One journal file's lines: the pending spends (`items`, the first line of each id) and the lines that cannot be read
+// (`bad`). A last line without its newline is still being appended in pendingFile and waits, unless it is already too
+// long; in the draining file (renamed from pendingFile) nothing is appended any more (`ended`), so it is unreadable there.
+function parseJournal(text, file, { ended = false, keepRaw = false } = {}) {
+  const items = [], bad = [];
+  const lines = text.split('\n');
+  const tail = lines.pop(); // '' when the file ends with a newline
+  const tooLong = `a line longer than ${MAX_LINE} characters`;
+  const problem = (line) => {
+    if (line.length > MAX_LINE) return tooLong;
+    let p;
+    try { p = JSON.parse(line); } catch { return 'a line that is not valid JSON'; }
+    const ok = p && typeof p === 'object' && JOURNAL_ID_RE.test(String(p.id)) && p.spec && typeof p.spec === 'object' && !Array.isArray(p.spec) && Number.isFinite(p.spec.valueUsd) && p.spec.valueUsd >= 0 && Number.isFinite(Date.parse(p.spec.at));
+    if (!ok) return 'a line that is not a pending spend (its id, amount or time is missing or invalid)';
+    if (!items.some((x) => x.id === p.id)) items.push(keepRaw ? { ...p, raw: line } : p);
+    return null;
+  };
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const why = problem(line);
+    if (why) bad.push({ file, why, ...(keepRaw && { raw: line }) });
   }
-  return out;
+  if (tail.trim() && (ended || tail.length > MAX_LINE)) bad.push({ file, why: tail.length > MAX_LINE ? tooLong : 'a line that never ends (a writer stopped in the middle of it)', ...(keepRaw && { raw: tail }) });
+  return { items, bad };
+}
+// Both journal files, read again only when one changed (identity, size or times)
+let journalMemo = { key: null, value: { items: [], bad: [] } };
+const fileKey = (f) => { try { const st = fs.statSync(f, { bigint: true }); return `${st.ino}:${st.dev}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`; } catch { return '-'; } };
+function readJournal() {
+  const key = `${fileKey(drainingFile)}|${fileKey(pendingFile)}`;
+  if (key === journalMemo.key) return journalMemo.value;
+  const items = [], bad = [];
+  for (const [f, ended] of [[drainingFile, true], [pendingFile, false]]) {
+    let text;
+    try { text = fs.readFileSync(f, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') bad.push({ file: f, why: `the file cannot be read (${e.code ?? e.message})` }); continue; }
+    const r = parseJournal(text, f, { ended });
+    for (const p of r.items) if (!items.some((x) => x.id === p.id)) items.push(p);
+    bad.push(...r.bad);
+  }
+  journalMemo = { key, value: { items, bad } };
+  return journalMemo.value;
+}
+const journalPresent = () => fs.existsSync(pendingFile) || fs.existsSync(drainingFile);
+function setAsideCount() {
+  if (!fs.existsSync(unreadableFile)) return 0;
+  try { return fs.readFileSync(unreadableFile, 'utf8').split('\n').filter((s) => s.trim()).length; } catch (e) { return e.code === 'ENOENT' ? 0 : 1; }
+}
+const JOURNAL_FIX = `compare the line(s) with the wallet's recent transactions (a spend the ledger lacks is not counted in today's limits). The next ledger write (any spend attempt) moves the readable journalled spends into the ledger and the unreadable lines into ${path.basename(unreadableFile)}; once you have checked them, move ${unreadableFile} out of the folder and spending resumes`;
+/** Why the pending-spend journal stops spending (a line that cannot be read, or lines a drain set aside), or null. */
+function journalProblem() {
+  const { bad } = journalPresent() ? readJournal() : { bad: [] };
+  const aside = setAsideCount();
+  if (!bad.length && !aside) return null;
+  const where = bad.length
+    ? `${bad.length} line(s) of ${[...new Set(bad.map((b) => path.basename(b.file)))].join(' and ')} cannot be read (${bad[0].why})${aside ? `, and ${aside} more are set aside in ${path.basename(unreadableFile)}` : ''}`
+    : `${aside} line(s) that could not be read are set aside in ${path.basename(unreadableFile)}`;
+  return `the pending-spend journal (${pendingFile}) cannot be read in full: ${where}. A line there may be a spend that already happened, so spending stops until the owner checks: ${JOURNAL_FIX}`;
 }
 /** Journalled spends not in the ledger yet, as reservations that do not lapse (see readClaims). */
 function journalClaims() {
-  if (!fs.existsSync(pendingFile) && !fs.existsSync(drainingFile)) return [];
+  if (!journalPresent()) return [];
   const done = cache?.journaled ?? new Set();
-  return readJournal().filter((p) => !done.has(p.id)).map(({ id, spec: s }) => ({ id, journal: true, covers: s.claim ?? null, ...(s.grant && { grant: String(s.grant) }), ...(s.session && { session: String(s.session) }), ...(s.mandate && { mandate: String(s.mandate) }), ...(s.agentId != null && { agent: String(s.agentId) }), usd: s.valueUsd, who: cpText(s.counterparty), ...(s.action && { action: s.action }), at: Date.parse(s.at), pid: s.pid, until: Number.MAX_SAFE_INTEGER }));
+  return readJournal().items.filter((p) => !done.has(p.id)).map(({ id, spec: s }) => ({ id, journal: true, covers: s.claim ?? null, ...(s.grant && { grant: String(s.grant) }), ...(s.session && { session: String(s.session) }), ...(s.mandate && { mandate: String(s.mandate) }), ...(s.agentId != null && { agent: String(s.agentId) }), usd: s.valueUsd, who: cpText(s.counterparty), ...(s.action && { action: s.action }), at: Date.parse(s.at), pid: s.pid, until: Number.MAX_SAFE_INTEGER }));
 }
-// Under the ledger lock: every journalled spend into the ledger (see above). Never throws.
+// approvals.json as approvals.js keeps it (read here directly: approvals.js imports this module)
+const approvalsStore = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
+function approvalItems() {
+  try { const d = JSON.parse(fs.readFileSync(approvalsStore, 'utf8')); return Array.isArray(d?.items) ? d.items : []; } catch { return []; }
+}
+const APPROVAL_TAG_RE = /^approval:([A-Za-z0-9_-]{1,40})$/;
+const APPROVAL_CLOCK_SKEW_MS = 5000;
+// Whether approvals.json shows owner approval `id` used by this journalled spend: marked used, recorded as used in the
+// ledger (approval_used), by the same agent, before the spend was recorded, and carried by no spend entry yet.
+function approvalUsedBy(id, spec, items) {
+  const a = items.find((x) => x && String(x.id ?? '').toUpperCase() === id);
+  if (!a || a.used !== true) return false;
+  const c = sync();
+  if (!c.consumed.has(String(a.id)) && !c.consumed.has(id)) return false;
+  if (c.approvalSpent.has(id)) return false;
+  if ((a.agentId ?? null) !== (spec.agentId != null && spec.agentId !== '' ? String(spec.agentId) : null)) return false;
+  const used = Date.parse(a.usedAt), at = Date.parse(spec.at);
+  return Number.isFinite(used) && used <= at + APPROVAL_CLOCK_SKEW_MS;
+}
+// A journalled spend as the drain appends it: the owner approval it names (approval, approvedBy, confirmed) only when
+// approvalUsedBy holds; else those are dropped (approvedBy becomes the grant, session or mandate tag, or "policy").
+function journalTrusted(spec, approvals) {
+  const tag = APPROVAL_TAG_RE.exec(String(spec.approvedBy ?? ''));
+  const named = [...new Set([spec.approval, tag?.[1]].filter((x) => x != null && x !== '').map((x) => String(x).toUpperCase()))];
+  if (named.length === 1 && approvalUsedBy(named[0], spec, approvals())) return spec;
+  const { approval, approvedBy, confirmed, ...rest } = spec;
+  return { ...rest, approvedBy: approvedByTag({ grant: rest.grant, session: rest.session, mandate: rest.mandate }) };
+}
+// Lines the drain could not append, kept for the owner (see journalProblem)
+function setAside(list) {
+  const at = new Date().toISOString();
+  fs.appendFileSync(unreadableFile, list.map((b) => JSON.stringify({ at, from: path.basename(b.file ?? drainingFile), why: b.why, chars: b.raw?.length ?? 0, line: String(b.raw ?? '').slice(0, JOURNAL_SET_ASIDE_MAX) })).join('\n') + '\n');
+}
+// Under the ledger lock: every journalled spend into the ledger (see above). Each journal file is read once per drain,
+// and the lock's heartbeat is kept fresh while it runs. Never throws: a file error leaves the journal for the next holder.
 function drainJournal() {
-  if (draining || (!fs.existsSync(pendingFile) && !fs.existsSync(drainingFile))) return;
+  if (draining || !journalPresent()) return;
   draining = true;
   try {
-    if (!fs.existsSync(drainingFile)) { try { fs.renameSync(pendingFile, drainingFile); } catch { /* none, or another name taken */ } }
-    for (let pass = 0; pass < 3; pass++) {
-      const c = sync();
-      if (!c.lines) importLegacy();
-      const todo = readJournal().filter((p) => !sync().journaled.has(p.id));
-      if (!todo.length) break;
-      for (const p of todo) recordLocked(p.spec, p.id);
+    if (!sync().lines) importLegacy();
+    let approvals = null; // approvals.json, read at most once per drain, and only when a journalled spend names an approval
+    const approvalsOnce = () => (approvals ??= approvalItems());
+    for (let round = 0; round < 2; round++) {
+      // the pending file is renamed first, so a spend journalled meanwhile goes to a new pending file and is never lost
+      if (!fs.existsSync(drainingFile)) { try { fs.renameSync(pendingFile, drainingFile); } catch { /* none, or busy this instant */ } }
+      const file = fs.existsSync(drainingFile) ? drainingFile : fs.existsSync(pendingFile) ? pendingFile : null;
+      if (!file) break;
+      const own = file === drainingFile; // a pending file read in place (it could not be renamed) is never removed or set aside
+      const { items, bad } = parseJournal(fs.readFileSync(file, 'utf8'), file, { ended: own, keepRaw: own });
+      const refused = own ? [...bad] : [];
+      for (const p of items) {
+        lockHeartbeat();
+        if (sync().journaled.has(p.id)) continue;
+        try { recordLocked(journalTrusted(p.spec, approvalsOnce), p.id); } catch (e) {
+          if (sync().journaled.has(p.id)) continue; // it landed (only its reservation was not dropped)
+          if (e?.code) throw e; // the ledger cannot be written now: the next lock holder tries again
+          if (own) refused.push({ file, why: `the ledger refused it (${String(e?.message ?? e).slice(0, 200)})`, raw: p.raw });
+        }
+      }
+      if (!own) break;
+      if (refused.length) setAside(refused);
+      fs.rmSync(drainingFile, { force: true });
     }
-    // what reached the ledger leaves the journal; a line appended to the pending file meanwhile stays for the next drain
-    const left = readJournal().filter((p) => !sync().journaled.has(p.id));
-    if (!left.length) fs.rmSync(drainingFile, { force: true });
   } catch { /* the next lock holder tries again */ } finally { draining = false; }
 }
 function armJournalRetry() {
   if (journalTimer) return;
   journalTimer = setInterval(() => {
-    if (!fs.existsSync(pendingFile) && !fs.existsSync(drainingFile)) { clearInterval(journalTimer); journalTimer = null; return; }
+    if (!journalPresent()) { clearInterval(journalTimer); journalTimer = null; return; }
     if (fs.existsSync(logFile + '.lock')) return; // still held: the holder (or a later writer) drains it
     try { withLock(() => {}); } catch { /* busy again: next tick */ }
   }, JOURNAL_RETRY_MS);
@@ -1757,6 +1889,14 @@ function armJournalRetry() {
 }
 /** Tests and doctor: the journalled spends not in the ledger yet. */
 export function pendingSpends() { return journalClaims().map(({ id, usd, who, at }) => ({ id, usd, counterparty: who, at: new Date(at).toISOString() })); }
+/**
+ * Doctor: the pending-spend journal. `pending`: the journalled spends not in the ledger yet (pendingSpends); `problem`: why
+ * it stops spending (journalProblem), or null; `unreadable` / `setAside`: lines of the journal that cannot be read and lines
+ * a drain set aside; and the two files.
+ */
+export function journalStatus() {
+  return { pending: pendingSpends(), problem: journalProblem(), unreadable: journalPresent() ? readJournal().bad.length : 0, setAside: setAsideCount(), file: pendingFile, setAsideFile: unreadableFile };
+}
 
 /**
  * Recompute the hash chain. Any edited, removed, reordered or inserted line breaks it.
@@ -1923,9 +2063,11 @@ function writeGrants(grants) {
 const claimsFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.claims.json');
 const CLAIM_MS = 10 * 60 * 1000;
 // Journalled spends (journalSpend) count here too, in place of the claim each was made under, until the ledger has them.
+function fileClaims(live = Date.now()) {
+  try { const d = JSON.parse(fs.readFileSync(claimsFile, 'utf8')); return Array.isArray(d.claims) ? d.claims.filter((x) => x && x.until > live) : []; } catch { return []; }
+}
 function readClaims(live = Date.now()) {
-  let claims = [];
-  try { const d = JSON.parse(fs.readFileSync(claimsFile, 'utf8')); claims = Array.isArray(d.claims) ? d.claims.filter((x) => x && x.until > live) : []; } catch { /* none */ }
+  const claims = fileClaims(live);
   const j = journalClaims();
   if (!j.length) return claims;
   const covered = new Set(j.map((x) => x.covers).filter(Boolean));
@@ -1933,8 +2075,9 @@ function readClaims(live = Date.now()) {
 }
 // Callers hold the ledger lock. Expired claims are pruned on every write.
 function writeClaims(claims) { fs.writeFileSync(claimsFile, JSON.stringify({ claims: claims.filter((x) => !x.journal) })); } // journalled spends live in their own file
+// Only the claims file is read and written here (never the journal: a drain drops one claim per journalled spend)
 function dropClaim(pred) {
-  const kept = readClaims();
+  const kept = fileClaims();
   const i = kept.findIndex(pred);
   if (i >= 0) kept.splice(i, 1);
   if (i >= 0 || fs.existsSync(claimsFile)) writeClaims(kept);
@@ -2646,6 +2789,6 @@ export function settleSafeProposal(safeTxHash, { outcome, txHash = null, execute
 }
 
 /** Paths of the state files, for `doctor`. */
-export const stateFiles = { ledgerLog: logFile, grantsFile, sessionsFile, intentsFile, ledgerHead: headFile, radarPause: pauseFile };
+export const stateFiles = { ledgerLog: logFile, pendingJournal: pendingFile, grantsFile, sessionsFile, intentsFile, ledgerHead: headFile, radarPause: pauseFile };
 
 initHeadMarker();

@@ -475,6 +475,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (head?.seq === 0) ok('ledger head', `head marker created on first start (empty ledger) (${head.at?.slice(0, 16).replace('T', ' ')} UTC)${legacy.length ? ` · ${legacy.join(' and ')} from before 0.7.5 carry no ledger entry and stay usable until they expire` : ''}`);
     else if (head) ok('ledger head', `entry ${head.seq} · matches the ledger${head.acknowledged ? ' · reset by `ledger acknowledge-rewind`' : ''}`);
   }
+  // the pending-spend journal (policy.js journalSpend): spends made while the ledger lock was busy, not in the ledger yet;
+  // a line that cannot be read stops spending until the owner checks it
+  const js = typeof ledger.journalStatus === 'function' ? ledger.journalStatus() : null;
+  if (js?.problem) bad('spend journal', js.problem.replace(/^the pending-spend journal \([^)]*\) /, `${js.file} `).replace(/: compare the line\(s\) with .*$/, ''), `compare the line(s) with the wallet's recent transactions (a spend the ledger lacks is not counted in today's limits); the next ledger write moves readable spends into the ledger and unreadable lines into ${js.setAsideFile}. Once checked, move that file out of the folder and spending resumes`);
+  if (js?.pending.length) {
+    const total = js.pending.reduce((s, p) => s + (Number(p.usd) || 0), 0);
+    warn('pending spends', `${js.pending.length} spend(s), ${usd(total)}, made while the ledger was locked wait in ${js.file} (oldest ${js.pending.map((p) => p.at).sort()[0].slice(0, 16).replace('T', ' ')} UTC): they count against the limits now and move into the ledger with the next write`, 'nothing to do if this clears on its own; if it stays, check which process holds ledger.jsonl.lock');
+  } else if (js) ok('pending spends', 'none (every spend is in the ledger)');
   // the look-alike check knows an x402 / MPP pay-to from its spend entries, which record it since 1.1.0: entries written
   // before carry the merchant host only (release review P2-1)
   if (v.ok && typeof ledger.ledgerSnapshot === 'function') {
@@ -541,11 +549,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   } else {
     warn('isolation', `no container or separate-user signal${iso.uid != null ? ` (uid ${iso.uid})` : ''}: doctor cannot tell whether the agent runs as this user`, `if an agent with a shell runs as this user, run the server in Docker or as its own OS user; ${guide}`);
   }
-  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.sessionsFile, ledger.stateFiles.intentsFile, ledger.stateFiles.ledgerLog, idempotencyDir, env.LEEWAY_AGENT_KEY ? null : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
+  const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.sessionsFile, ledger.stateFiles.intentsFile, ledger.stateFiles.ledgerLog, ledger.stateFiles.pendingJournal, idempotencyDir, env.LEEWAY_AGENT_KEY ? null : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
     try { fs.accessSync(fs.existsSync(f) ? f : (f.replace(/[\\/][^\\/]*$/, '') || '.'), fs.constants.W_OK); return true; } catch { return false; }
   });
   if (writable.length && (iso.container || iso.separateUser)) ok('state files', `writable by the server's own user${iso.uid != null ? ` (uid ${iso.uid})` : ''}: ${writable.join(', ')}`);
-  else if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, approvals, grants, sessions, intent mandates, idempotency records, key or config file');
+  else if (writable.length) warn('state files', `writable by the user running doctor: ${writable.join(', ')}`, 'run the server as a separate OS user or in a container, so the agent cannot edit the ledger, its pending-spend journal (ledger.pending.jsonl), approvals, grants, sessions, intent mandates, idempotency records, key or config file');
 
   // HTTP transport and owner console
   const h = host || env.LEEWAY_HTTP_HOST || '127.0.0.1', prt = port || env.PORT || 3333;

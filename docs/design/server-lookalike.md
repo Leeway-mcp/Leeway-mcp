@@ -55,7 +55,12 @@ What "a counterparty you used before" means on the server:
    merchant pay-to, a micro-payment a prompt-injected agent sent) must not turn the genuine address into the
    "look-alike" the next payment is held for. A $0 action or dust never counts (the zero-value transfer is the
    poisoner's own move). The cost: a new counterparty paid on one day only is not known yet, so a look-alike of it is
-   not caught until the second day, an approval, a grant or the configuration names it.
+   not caught until the second day, an approval, a grant or the configuration names it. The days are UTC calendar
+   days (the entry's `day`), not 24-hour periods: two payments minutes apart, one before and one after 00:00 UTC, count
+   as two days, so a poisoner who is paid twice across midnight UTC makes its address known. Accepted for 1.1.0 and
+   documented (docs/SCREENING.md, release notes); the second day still needs a second payment of $0.01 or more.
+   **Journalled spends** (a busy ledger lock, `ledger.pending.jsonl`) keep an owner approval only when `approvals.json`
+   shows it used by that spend; otherwise they count as payments the policy let through.
    **Confirmed look-alikes:** when an owner approval covers a spend that carried look-alike hits, the entry records those
    addresses (`confirmed`, at most 16), and they are known from then on, wherever the spend found them (a token recipient
    whose ledger counterparty is the token contract, a forwarded transfer, a recipient in the calldata). Only an entry with

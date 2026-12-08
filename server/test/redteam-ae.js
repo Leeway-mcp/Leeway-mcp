@@ -310,13 +310,125 @@ async function scenario(name) {
       check('control: an older ledger without envDigest gets its first marker as before', /"rewound":false/.test(r.stdout) && fs.existsSync(path.join(d2, 'ledger.head.json')), r.stdout + r.stderr.slice(-300));
       break;
     }
+    case 'entry-keep': {
+      // pre-release P3-8: the fields that decide what a spend counts against are never cut; the entry is refused instead
+      const P = await import(srcUrl('policy.js'));
+      P.record({ valueUsd: 1, counterparty: 'a.example', memo: 'ok' });
+      const before = fileLines(log).length;
+      let err = null;
+      try { P.record({ valueUsd: 2, counterparty: 'b.example', memo: 'tx', grant: 'g'.repeat(MAX_LINE + 10) }); } catch (e) { err = e; }
+      check('an entry that fits only by cutting a protected field (grant) is refused: nothing is written', err && /refused and nothing was written/.test(err.message) && fileLines(log).length === before && P.verifyLedger().ok, String(err?.message ?? 'no error').slice(0, 300));
+      P.record({ valueUsd: 3, counterparty: 'c.example', memo: 'tx', grant: 'G1', approval: 'ABCDEF12', funding: { blob: 'x'.repeat(2_000_000) } });
+      const e = JSON.parse(fileLines(log).at(-1));
+      check('with a droppable field to cut, counterparty, grant, approval and approvedBy stay whole', e.counterparty === 'c.example' && e.grant === 'G1' && e.approval === 'ABCDEF12' && e.approvedBy === 'grant:G1' && e.truncated?.includes('funding') && !e.truncated.some((k) => ['counterparty', 'grant', 'approval', 'approvedBy'].includes(k)) && allShort() && P.verifyLedger().ok, JSON.stringify(e).slice(0, 300));
+      break;
+    }
+    case 'journal-bounded': {
+      // pre-release P3-1: a journalled spend is bounded like append bounds it, so its line is never over MAX_LINE
+      const L = await import(srcUrl('lockfile.js'));
+      const P = await import(srcUrl('policy.js'));
+      L.LOCK.waitMs = 300;
+      P.record({ valueUsd: 1, counterparty: 'a.example', memo: 'earlier' });
+      const code = `const L = await import(${JSON.stringify(srcUrl('lockfile.js'))}); L.withFileLock(() => { process.stdout.write('held\\n'); const end = Date.now() + 1500; while (Date.now() < end) { L.lockHeartbeat(); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); } }, ${JSON.stringify(log + '.lock')});`;
+      const ch = await new Promise((ok) => { const c = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] }); c.stdout.on('data', (d) => { if (String(d).includes('held')) ok(c); }); });
+      const out = P.record({ valueUsd: 0.3, counterparty: `${'c'.repeat(2_000_000)}.example`, memo: 'm'.repeat(3_000_000), funding: { blob: 'x'.repeat(2_000_000) }, meta: { tool: 'tx', chain: 'base', junk: 'j'.repeat(2_000_000) } });
+      const jl = fs.readFileSync(path.join(dir, 'ledger.pending.jsonl'), 'utf8').split('\n').filter(Boolean);
+      const spec = JSON.parse(jl[0]).spec;
+      check('the journal line is bounded (memo, counterparty, meta as append bounds them; the rest cut)', out?.pending && jl.length === 1 && jl[0].length <= MAX_LINE && spec.memo.length <= 2000 && spec.counterparty.length <= 300 && !('junk' in (spec.meta ?? {})) && JSON.stringify(spec.funding ?? '').length < 1000, `${jl[0]?.length} ${JSON.stringify(spec).slice(0, 200)}`);
+      check('it counts as pending and the journal reads in full (no stop)', P.pendingSpends().length === 1 && !P.journalStatus().problem && P.evaluate({ valueUsd: 0.2, merchant: 'b.example' }).decision === 'allow');
+      await new Promise((ok) => (ch.exitCode != null ? ok() : ch.on('exit', ok)));
+      P.recordEvent('policy_denied', { tool: 'tx', usd: 1, counterparty: 'x.example', reasons: ['probe'] });
+      check('the next write moves it into the ledger; every line within MAX_LINE; the chain verifies', P.pendingSpends().length === 0 && P.ledgerSnapshot().entries.some((e) => e.journaled && e.valueUsd === 0.3) && allShort() && P.verifyLedgerFull().ok);
+      break;
+    }
+    case 'journal-fail-closed': {
+      // pre-release P3-1 / P3-4: a journal line that cannot be read stops spending (never skipped); doctor shows both rows
+      const P = await import(srcUrl('policy.js'));
+      const pend = path.join(dir, 'ledger.pending.jsonl'), aside = `${pend}.unreadable`;
+      P.record({ valueUsd: 1, counterparty: 'a.example', memo: 'earlier' });
+      const at = new Date().toISOString();
+      const good = (id, usd) => JSON.stringify({ id, spec: { at, valueUsd: usd, counterparty: 'shop.example', memo: 'tx journal' } });
+      const G1 = 'P' + '1'.repeat(16);
+      fs.writeFileSync(pend, good(G1, 0.5) + '\n');
+      const e1 = P.evaluate({ valueUsd: 0.2, merchant: 'b.example' });
+      check('a readable journalled spend counts and spending goes on', e1.decision === 'allow' && e1.remainingTodayUsd === 48.5 && P.journalStatus().pending.length === 1 && !P.journalStatus().problem, JSON.stringify(e1).slice(0, 200));
+      const bads = [['not JSON', '{"id":"P2222222222222222","spec":{"valueUsd":1'], ['too long', JSON.stringify({ id: 'P' + '3'.repeat(16), spec: { at, valueUsd: 0.1, counterparty: 'x.example', memo: 'z'.repeat(MAX_LINE) } })], ['not a pending spend', JSON.stringify({ id: 'nope', spec: { valueUsd: 'x' } })]];
+      for (const [kind, bad] of bads) {
+        fs.writeFileSync(pend, good(G1, 0.5) + '\n' + bad + '\n');
+        const d = P.evaluate({ valueUsd: 0.2, merchant: 'b.example' });
+        const why = (d.reasons ?? []).join(' ');
+        check(`${kind}: spending stops, and the reason says how to recover`, d.decision === 'deny' && /pending-spend journal/.test(why) && /cannot be read/.test(why) && /ledger\.pending\.jsonl\.unreadable/.test(why) && /move .* out of the folder/.test(why), why.slice(0, 300));
+      }
+      check('no owner approval can be used meanwhile', /^approvals are refused: the pending-spend journal/.test(String(P.markApprovalUsed('ABCDEF1234567890', 'ab'.repeat(32)))));
+      P.recordEvent('policy_denied', { tool: 'tx', usd: 1, counterparty: 'x.example', reasons: ['probe'] });
+      const set = fs.existsSync(aside) ? fileLines(aside).map((l) => JSON.parse(l)) : [];
+      check('the next write moves the readable spend into the ledger and sets the unreadable line aside', P.ledgerSnapshot().entries.filter((e) => e.journaled === G1).length === 1 && !fs.existsSync(pend) && !fs.existsSync(`${pend}.draining`) && set.length === 1 && /not a pending spend/.test(set[0].why), JSON.stringify(set).slice(0, 300));
+      const d2 = P.evaluate({ valueUsd: 0.2, merchant: 'b.example' });
+      check('spending stays stopped while the set-aside file is there', d2.decision === 'deny' && /set aside in ledger\.pending\.jsonl\.unreadable/.test(d2.reasons.join(' ')), JSON.stringify(d2.reasons).slice(0, 300));
+      // doctor: the journal row (set-aside line) and the pending row (one more journalled spend)
+      fs.writeFileSync(pend, good('P' + '5'.repeat(16), 0.25) + '\n');
+      const doc = spawnSync(process.execPath, [path.join(HERE, '..', 'src', 'index.js'), 'doctor'], { env: { ...process.env }, encoding: 'utf8', timeout: 120_000 });
+      const rows = (doc.stdout + doc.stderr).split('\n');
+      const jr = rows.find((l) => /spend journal/.test(l)) ?? '', pr = rows.find((l) => /pending spends/.test(l)) ?? '', sr = rows.find((l) => /state files/.test(l)) ?? '';
+      check('doctor: a "spend journal" problem row names the file and the recovery', /cannot be read in full/.test(jr) && /ledger\.pending\.jsonl/.test(doc.stdout + doc.stderr) && /out of the folder/.test(doc.stdout + doc.stderr), jr || (doc.stdout + doc.stderr).slice(-600));
+      check('doctor: a "pending spends" row counts the journalled spend', /1 spend\(s\), \$0\.25/.test(pr), pr || (doc.stdout + doc.stderr).slice(-600));
+      check('doctor: the state-files row names ledger.pending.jsonl', /ledger\.pending\.jsonl/.test(sr), sr);
+      fs.renameSync(aside, path.join(dir, 'checked-by-owner.jsonl'));
+      const d3 = P.evaluate({ valueUsd: 0.2, merchant: 'b.example' });
+      check('once the owner moves the set-aside file away, spending resumes (the journalled spends still count)', d3.decision === 'allow' && d3.remainingTodayUsd === 48.25, JSON.stringify(d3).slice(0, 200));
+      fs.appendFileSync(pend, '{"id":"P6666');
+      check('a last line still being appended (no newline yet) is not a problem', P.evaluate({ valueUsd: 0.2, merchant: 'b.example' }).decision === 'allow');
+      break;
+    }
+    case 'journal-trusted': {
+      // pre-release P3-2: a journalled spend keeps an owner approval only when approvals.json shows it used by that spend
+      const P = await import(srcUrl('policy.js'));
+      const A = await import(srcUrl('approvals.js'));
+      const pend = path.join(dir, 'ledger.pending.jsonl');
+      const drain = () => P.recordEvent('policy_denied', { tool: 'tx', usd: 1, counterparty: 'x.example', reasons: ['probe'] });
+      const entry = (id) => P.ledgerSnapshot().entries.find((e) => e.journaled === id);
+      P.record({ valueUsd: 0.1, counterparty: 'seed.example', memo: 'seed' });
+      const FORGED = '0xabcd' + '1'.repeat(32) + 'ef01', LOOK = '0xabcd' + '2'.repeat(32) + 'ef01';
+      const J1 = 'P' + 'b'.repeat(16);
+      fs.writeFileSync(pend, JSON.stringify({ id: J1, spec: { at: new Date().toISOString(), valueUsd: 0.05, counterparty: FORGED, approvedBy: 'approval:DEADBEEFDEADBEEF', approval: 'DEADBEEFDEADBEEF', confirmed: [LOOK] } }) + '\n');
+      drain();
+      const f = entry(J1);
+      check('a forged approval in the journal is dropped on drain (approval, confirmed; approvedBy is "policy")', f && !('approval' in f) && !('confirmed' in f) && f.approvedBy === 'policy' && f.valueUsd === 0.05, JSON.stringify(f).slice(0, 300));
+      const l1 = P.evaluate({ valueUsd: 0.2, recipient: LOOK }), l2 = P.evaluate({ valueUsd: 0.2, recipient: '0xabcd' + '3'.repeat(32) + 'ef01' });
+      check('… so it makes no address known: neither its counterparty nor its "confirmed" look-alike', !l1.lookalike && !l2.lookalike, JSON.stringify([l1.lookalike, l2.lookalike]));
+      // a genuine owner approval, used (approvals.json and the ledger's approval_used), then journalled: kept
+      const REAL = '0x5678' + '3'.repeat(32) + 'abcd', REAL_LOOK = '0x5678' + '4'.repeat(32) + 'abcd';
+      const a = A.createApproval({ kind: 'tx', params: { to: REAL }, summary: 'pay', valueUsd: 2, reasons: ['owner requires approval for non-micro spends'], counterparty: REAL });
+      A.decide(a.id, 'approve', 'owner');
+      const used = A.consume(a.id, { to: REAL });
+      const J2 = 'P' + 'c'.repeat(16), J3 = 'P' + 'd'.repeat(16);
+      fs.writeFileSync(pend, JSON.stringify({ id: J2, spec: { at: new Date().toISOString(), valueUsd: 2, counterparty: REAL, approvedBy: `approval:${a.id}`, approval: a.id } }) + '\n');
+      drain();
+      const g = entry(J2);
+      check('an approval approvals.json shows used by this spend is kept', used === null && g?.approval === a.id && g.approvedBy === `approval:${a.id}`, JSON.stringify({ used, g }).slice(0, 300));
+      check('… and makes its counterparty known (a look-alike of it is held)', P.evaluate({ valueUsd: 0.2, recipient: REAL_LOOK }).lookalike?.length === 1);
+      // the same approval named again by another journal line: another spend already carries it
+      fs.writeFileSync(pend, JSON.stringify({ id: J3, spec: { at: new Date().toISOString(), valueUsd: 0.05, counterparty: FORGED, approvedBy: `approval:${a.id}`, approval: a.id } }) + '\n');
+      drain();
+      const h = entry(J3);
+      check('an approval another spend already carries is dropped', h && !('approval' in h) && h.approvedBy === 'policy' && !P.evaluate({ valueUsd: 0.2, recipient: LOOK }).lookalike, JSON.stringify(h).slice(0, 300));
+      // approved but never used: dropped
+      const b = A.createApproval({ kind: 'tx', params: { to: FORGED }, summary: 'pay', valueUsd: 2, reasons: ['r'], counterparty: FORGED });
+      A.decide(b.id, 'approve', 'owner');
+      const J4 = 'P' + 'e'.repeat(16);
+      fs.writeFileSync(pend, JSON.stringify({ id: J4, spec: { at: new Date().toISOString(), valueUsd: 0.05, counterparty: FORGED, approvedBy: `approval:${b.id}`, approval: b.id } }) + '\n');
+      drain();
+      const k = entry(J4);
+      check('an approval approved but not used is dropped', k && !('approval' in k) && k.approvedBy === 'policy' && P.verifyLedger().ok, JSON.stringify(k).slice(0, 300));
+      break;
+    }
     default: check('known scenario', false, name);
   }
   process.stdout.write(`RESULT ${JSON.stringify(results)}\n`);
   process.exit(0);
 }
 
-const SCENARIOS = ['token-text-bounded', 'decode-clean', 'entry-fits', 'bad-line-append', 'verify-agrees', 'record-lock-busy', 'known-owner-intended', 'break-lock-turns', 'spends-only-no-marker'];
+const SCENARIOS = ['token-text-bounded', 'decode-clean', 'entry-fits', 'entry-keep', 'bad-line-append', 'verify-agrees', 'record-lock-busy', 'journal-bounded', 'journal-fail-closed', 'journal-trusted', 'known-owner-intended', 'break-lock-turns', 'spends-only-no-marker'];
 if (process.argv[2] === '--scenario') await scenario(process.argv[3]);
 
 let passed = 0, failed = 0;
