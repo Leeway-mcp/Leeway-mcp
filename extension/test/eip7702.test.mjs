@@ -9,6 +9,8 @@
 //      ERC-7710 delegations and 7702-shaped typed data are named; permission requests are at least "Review carefully";
 //      batches: the worst call drives the verdict, atomicRequired false and paymasterService are noted, never trusted
 // Usage: node test/eip7702.test.mjs
+// Node 18 has no global WebCrypto (the browser has): give the test the same API from node:crypto
+if (!globalThis.crypto?.subtle) { const { webcrypto } = await import("node:crypto"); Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true }); }
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { SANCTIONS } from '../lib/sanctions-list.js';
