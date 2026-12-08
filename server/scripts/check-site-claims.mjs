@@ -8,6 +8,8 @@
 //      community/bounties/program.json and CHANGELOG.md; placeholders carry no numbers (offline, break-leeway-claims.mjs).
 //   6. treasury: site/treasury/ledger.json verifies, and no treasury number is shown until
 //      site/treasury/config.json has an address (offline check, see site-claims-treasury.mjs).
+//   6b. the Radar bot item on token.html says "takes no payment" exactly while community/radar-bot/plans.json has no
+//      price, and shows every price once one is set (offline, radar-claims.mjs).
 //   7. every tool count the site states (index.html, docs.html, developers.html, js/main.js) is the count of src/profiles.js,
 //      and the homepage catalog lists exactly the tools of the default `full` profile (offline check).
 //   8. no site page, README, isolation guide, roadmap, release notes, changelog section or compose comment claims a
@@ -17,8 +19,6 @@
 //      preview flag they mention sits next to a "Preview" label, and every comparison row names its sources and the
 //      date they were checked (offline, except the npm lookup).
 //  10. community/bounty/rounds/ only moves forward since --base <rev> (default origin/main; break-leeway-history.mjs).
-// Also: the Radar bot item on token.html says "takes no payment" exactly while community/radar-bot/plans.json has no
-// price, and shows every price once one is set (offline, radar-claims.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
