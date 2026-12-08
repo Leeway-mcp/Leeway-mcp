@@ -50,7 +50,7 @@ A wallet can back one crew member only. A member can link several wallets; their
 
 **Why the lowest balance over a window.** If we only checked the balance at the moment of linking, one bag of tokens could be passed from wallet to wallet to activate many passes. Measuring the minimum over a trailing window from public Transfer logs makes that useless: tokens must actually stay put. The holders chat already works this way (`community/holders`, "lowest balance since the previous check") and the rewards engine already indexes Transfer logs (`community/rewards/indexer.mjs`); Crew Pass reuses both.
 
-**New holders.** Someone who buys today becomes crew after 72 hours of holding. The page shows a countdown. This is a feature: it rewards holding, not flipping.
+**New holders.** Someone who buys today becomes crew after 72 hours of holding. The page shows a countdown. This is a feature: access follows holding, not flipping.
 
 **Re-checks.** Every hour the service recomputes each member's minimum. If it drops below T, the bot warns the member and starts a **48-hour grace period**. Still below after the grace period: the pass pauses (perks stop, watched wallets beyond the free tier are paused, not deleted). Back above T for 72 hours: the pass resumes automatically.
 
@@ -230,7 +230,7 @@ Crew Pass is meant to grow. New perks join the list only if they are protection 
 |---|---|---|
 | Crew chat | the holders chat gated by Crew Pass | parked by owner decision |
 | Crew polls | non-binding roadmap polls, one member one vote | parked by owner decision |
-| Scam reports | crew members report drainers and malicious x402 endpoints with proof; confirmed ones go to the shared blocklist used by Watch, Guard and MCP | rewards only if a pool is funded later |
+| Scam reports | crew members report drainers and malicious x402 endpoints with proof; confirmed ones go to the shared blocklist used by Watch, Guard and MCP | no payouts to crew members (owner decision 2026-12-05: nothing is paid for holding, and a payout only crew can get would be one); a bounty open to everyone would be a separate owner decision |
 | x402 Trust Index | open facts about x402 endpoints (uptime, honest pricing, injection flags) used by Leeway before paying; crew sees it first | no staking |
 | Approval digest | a weekly "your open approvals" report with one-tap revoke links | cheap, high value |
 | Agent health page | a private page per member showing their agents' spend, alerts and policy at a glance | builds on Spend radar |

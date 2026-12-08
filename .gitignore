@@ -11,7 +11,7 @@ dist/
 docs/twitter/video-ad/
 docs/twitter/video-ad-v2/
 
-# holder rewards engine: RPC cache (rebuildable from chain data)
+# time-weighted balance indexer (community/rewards): RPC cache, rebuildable from chain data
 community/rewards/cache/
 # x402 Endpoint Facts: intermediate files of a run (crawl, probe, chain); the published index is site/x402-index/
 community/x402-index/work/

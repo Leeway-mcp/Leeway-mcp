@@ -108,7 +108,7 @@ node rewards/verify.mjs rewards/out/epoch-2/rewards.json --recompute   # + re-de
 
 ## Paying out (owner only)
 
-`pay.mjs` works with **any** file in the shared schema (`kind: "contest"`, `"quests"` or `"bounty"`; `"rewards"` is still accepted by the code, but no holder-rewards file will be paid). It treats the file as untrusted input. The examples below use an epoch file because that is what the tests exercise; for a real payout, use the contest, season or bounty file and the steps in that tool's README.
+`pay.mjs` works with **any** file in the shared schema (`kind: "contest"`, `"quests"` or `"bounty"`; a holder epoch file, `"rewards"`, is refused by the runner: no holder payouts). It treats the file as untrusted input. The examples below show the command shape with an epoch file name from the old tests; such a file is refused. For a real payout, use the contest, season, bounty or security-round file and the steps in that tool's README.
 
 ```bash
 # 1. get the manifest from your own independent recompute

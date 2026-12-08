@@ -1,5 +1,5 @@
-// Owner-run payout runner for ANY file in the shared payout schema (kind "rewards", "contest", "quests", "bounty" or
-// "security-round").
+// Owner-run payout runner for prize files in the shared payout schema (kind "contest", "quests", "bounty" or
+// "security-round"). Holder epoch files (kind "rewards") are refused: Leeway pays nothing for holding (owner, 2026-12-05).
 //
 //   node rewards/pay.mjs out/epoch-1/rewards.json                        dry run (default): checks + estimates, sends nothing
 //   node rewards/pay.mjs <file> --send --key-file ~/.leeway/treasury.key --expect-manifest <64hex> [--max-recipients N] [--max-total T]
@@ -337,12 +337,18 @@ async function runPayUnlocked({
   file, send = false, maxRecipients = Infinity, chain, config = loadConfig(), confirm = askLine, log = console.log,
   now = () => new Date().toISOString(), gasBufferPct = 20n, expectManifest, maxTotal, retryFailed = [], sinceBlock,
   journalDir = DEFAULT_JOURNAL_DIR, expected = EXPECTED, questsConfig, bountyContext, roundContext, ownerPubkey = null, acceptChainMatch = [], gitCheck = gitClean,
+  retiredKindForTests = false,
 }) {
   const lines = []; const say = (s) => { lines.push(s); log(s); };
   const mode = send ? 'send' : 'dry-run';
   const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
   const result = (ok, extra = {}) => ({ mode, ok, sent: 0, skipped: 0, remaining: doc.recipients?.length ?? 0, lines, ...extra });
   const fail = (m, extra) => { say(`✕ ${m}`); return result(false, extra); };
+
+  // No holder payouts (owner decision, 5 December 2026): a holder epoch file (kind "rewards") is never paid, dry run or
+  // send. Only contest, quests, bounty and security-round files are payable. retiredKindForTests is an API-only switch
+  // the runner's own tests use to exercise the journal and recovery code with old fixtures; the CLI never sets it.
+  if (doc?.kind === 'rewards' && retiredKindForTests !== true) return fail('kind "rewards" (holder epochs) is retired: Leeway pays nothing for holding $LEEWAY. Only contest, quests, bounty and security-round prize files can be paid.');
 
   /* ---------- 1. offline checks: schema, manifest, constants, recipients, totals ---------- */
   const schemaErrs = validatePayout(doc);

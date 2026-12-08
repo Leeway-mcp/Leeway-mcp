@@ -13,7 +13,10 @@ import { createIndexer, httpRpc, DEFAULT_CACHE } from '../indexer.mjs';
 import { fixtureRpc } from '../fixture.mjs';
 import { computeEpoch, runCompute, toCsv } from '../compute.mjs';
 import { verifyFile } from '../verify.mjs';
-import { runPay, readJournal, journalPath, loadKey } from '../pay.mjs';
+import { runPay as runPayRaw, readJournal, journalPath, loadKey } from '../pay.mjs';
+// The runner refuses holder epoch files (kind "rewards"); these tests reuse old epoch fixtures to exercise the journal,
+// lock and recovery code, so they pass the API-only test switch. The refusal itself is checked below.
+const runPay = (o) => runPayRaw({ retiredKindForTests: true, ...o });
 
 let failed = 0;
 const check = (name, cond, extra = '', onlyOnFail = false) => { if (onlyOnFail && cond) extra = ''; console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -335,6 +338,14 @@ function fakeChain({ chainId = 4663, address = checksum(TREAS), balance = tok(10
   const forge = (mut) => { const d = JSON.parse(fs.readFileSync(file, 'utf8')); mut(d); d.manifest = manifestOf(d); const f = path.join(payDir, `forged-${jn++}.json`); fs.writeFileSync(f, JSON.stringify(d)); return { f, d }; };
   const paidOnce = (c) => doc1.recipients.every((r) => c.st.paid.get(lc(r.address)) === 1);
 
+  {
+    // no holder payouts (owner decision, 2026-12-05): without the test switch a holder epoch file is refused, even a dry run
+    const c0 = fakeChain(); const j0 = jdir();
+    const dr = await runPayRaw({ file, config: baseConfig, log: quiet, chain: c0, journalDir: j0 });
+    const sd = await runPayRaw({ file, config: baseConfig, log: quiet, chain: c0, journalDir: j0, send: true, confirm, expectManifest });
+    check('pay: a holder epoch file (kind "rewards") is refused, dry run and --send, nothing sent, no journal',
+      !dr.ok && !sd.ok && c0.st.sends === 0 && dr.lines.some((l) => /holder epochs\) is retired/.test(l)) && !fs.existsSync(path.join(j0, 'rewards-1.jsonl')), [...dr.lines, ...sd.lines].join(' | '));
+  }
   const fc = fakeChain(); const jd0 = jdir();
   const dry = await P({ chain: fc, journalDir: jd0, expectManifest: undefined });
   check('pay: dry run verifies manifest, constants, recipients, total, treasury balance and gas; sends nothing',
