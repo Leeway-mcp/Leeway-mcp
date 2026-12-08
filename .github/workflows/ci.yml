@@ -97,3 +97,10 @@ jobs:
       - name: "Leeway Week digest tests (offline: fixture repos, fake npm registry)"
         working-directory: community
         run: npm run test:digest
+      - name: "Crew Pass and Leeway Ops tests (offline: fake Telegram, fake JSON-RPC, fixture Transfer logs)"
+        working-directory: community
+        run: |
+          npm run test:crew
+          npm run test:crew-watch
+          npm run test:crew-m45
+          npm run test:ops

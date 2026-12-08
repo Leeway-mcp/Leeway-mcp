@@ -21,7 +21,8 @@ import { makeChecker, tmpRoot } from './m45-world.mjs';
 const t = makeChecker('agent profile contract');
 const { check } = t;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+// CRLF to LF: a Windows checkout (core.autocrlf) writes the Markdown spec with CRLF, CI checks it out with LF
+const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 const vec = JSON.parse(read('docs/specs/vectors/agent-profile-v1.json'));
 const NOW = Date.parse(vec.now);
 const [canon, expiredVec] = vec.vectors;
