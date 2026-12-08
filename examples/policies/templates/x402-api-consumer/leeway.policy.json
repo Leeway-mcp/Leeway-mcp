@@ -11,7 +11,7 @@
     {
       "name": "base-only",
       "description": "x402 payments settle on Base or Base Sepolia; any other network is refused",
-      "when": { "action": "x402", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "sepolia", "polygon-amoy"] },
+      "when": { "action": "x402", "chain": { "not_in": ["base", "base-sepolia"] } },
       "effect": "deny"
     },
     {

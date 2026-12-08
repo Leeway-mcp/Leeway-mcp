@@ -11,7 +11,7 @@
     {
       "name": "base-only",
       "description": "The subscription is paid on Base; any other chain is refused",
-      "when": { "action": "transfer", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "base-sepolia", "sepolia", "polygon-amoy"] },
+      "when": { "action": "transfer", "chain": { "not_in": ["base"] } },
       "effect": "deny"
     },
     {

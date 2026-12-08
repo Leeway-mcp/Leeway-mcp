@@ -1,6 +1,6 @@
 # Policy templates
 
-Ten starting points for `leeway.policy.json` ([docs/POLICY.md](../../../docs/POLICY.md)), one folder each: the policy
+Ten starting points for `leeway.policy.json` ([docs/POLICY.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md)), one folder each: the policy
 (`leeway.policy.json`) and its `policy test` cases (`cases.json`). Like every policy file they can only restrict: a rule
 can park or refuse an action, never allow more than the environment does.
 
@@ -21,7 +21,7 @@ of the repository, `leeway-mcp policy test examples/policies/templates/<name>` r
 folder's `leeway.policy.json` is picked up). Only one policy file is in force at a time; to combine two templates,
 merge their `rules` lists into one file (rule names must stay unique) and merge their cases.
 
-Six templates are version 2 files (`"version": 2`, [POLICY.md, "Versions"](../../../docs/POLICY.md#versions)):
+Six templates are version 2 files (`"version": 2`, [POLICY.md, "Versions"](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md#versions)):
 x402-api-consumer, dex-trader, treasury-payouts, subscription-payments, team-budget and night-mode. They use what version
 1 could not state: allow-lists (`{ "not_in": [...] }`: refuse anything not on the list), the x402 `merchant` host, the
 acting `agent`, monthly budgets and local time zones (`tz`). A server before version 2 refuses them rather than
@@ -87,7 +87,7 @@ For an agent that prepares stablecoin payouts that a person or a team approves. 
   payout to any other address is refused, whoever approves, and so is a transfer that pays a listed recipient and
   someone else (every party must be listed). A transfer that names no recipient is refused (fail closed).
 - Every payout waits for the approvers (a spend grant or budget session never covers it). With team approvals
-  (`LEEWAY_APPROVERS_FILE`, `LEEWAY_QUORUM`, [TEAM_APPROVALS.md](../../../docs/TEAM_APPROVALS.md)) the quorum decides.
+  (`LEEWAY_APPROVERS_FILE`, `LEEWAY_QUORUM`, [TEAM_APPROVALS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/TEAM_APPROVALS.md)) the quorum decides.
 - Each vendor on its own budget (`"per": "counterparty"`): above $5,000 a payout or $10,000 a day to that vendor,
   refused even with approvals. Above $25,000 in one payout or $50,000 a day in all, refused.
 - Payouts outside 08:00-18:00 UTC or at weekends are refused.
@@ -125,7 +125,7 @@ For several agents sharing one wallet in multi-agent mode (`LEEWAY_AGENTS_FILE`)
 - Base and the testnets only; contract calls and permits ask; signatures refused.
 - In single-agent mode the acting agent is `_single`, so x402 and swaps are refused there: this template is for
   multi-agent mode. The registry's per-agent limits, tools and allow-lists still apply on top
-  ([MULTI_AGENT.md](../../../docs/MULTI_AGENT.md)).
+  ([MULTI_AGENT.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/MULTI_AGENT.md)).
 
 ## night-mode
 
@@ -153,7 +153,7 @@ For owners who want unknown counterparties kept out.
   set `LEEWAY_X402_INDEX` and `LEEWAY_X402_INDEX_PUBKEY`. A flaky endpoint asks. MPP refused.
 - Every transfer and contract call asks a human; permits and signatures refused.
 - Keep in the environment: recipient screening (`LEEWAY_SANCTIONS`, on by default; add your own list with
-  `LEEWAY_SANCTIONS_FILE`, [SCREENING.md](../../../docs/SCREENING.md)) and `LEEWAY_RADAR_PAUSE_ON=sanctioned_address` to
+  `LEEWAY_SANCTIONS_FILE`, [SCREENING.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SCREENING.md)) and `LEEWAY_RADAR_PAUSE_ON=sanctioned_address` to
   pause after a hit.
 - Does not: screen anything itself, or test a recipient's reputation (the file has no condition for either: it makes
   every transfer ask instead). Swaps are left to the environment and the swap's token risk scan.

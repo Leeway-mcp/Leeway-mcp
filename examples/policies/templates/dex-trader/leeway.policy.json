@@ -11,7 +11,7 @@
     {
       "name": "base-only",
       "description": "Swaps run on Base; any other chain is refused",
-      "when": { "action": "swap", "chain": ["ethereum", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "base-sepolia", "sepolia", "polygon-amoy"] },
+      "when": { "action": "swap", "chain": { "not_in": ["base"] } },
       "effect": "deny"
     },
     {
