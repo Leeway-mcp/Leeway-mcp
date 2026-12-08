@@ -602,11 +602,11 @@ export function reverifyLedger() {
 // the same way every time. The largest field (ties: by name) is shortened first (strings to ENTRY_CLIP_TEXT characters,
 // arrays and objects to their first ENTRY_CLIP_ITEMS items, nesting to ENTRY_CLIP_DEPTH), and removed when that does not
 // make it smaller; repeated until the line fits. The fields cut are listed in `truncated`. The fields that decide what a
-// spend counts against and who it was for (ENTRY_KEEP: seq, at, day, kind, valueUsd, prev, counterparty, grant, session,
+// spend counts against and who it was for (ENTRY_KEEP: seq, at, day, kind, valueUsd, prev, counterparty, agentId, grant, session,
 // mandate, approval, approvedBy, journaled and rules) are never cut: when the line cannot fit without cutting one, the
 // entry is refused (nothing is written) instead. Callers bound what outside parties control at the source; this is the
 // backstop.
-const ENTRY_KEEP = new Set(['seq', 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'approval', 'approvedBy', 'journaled', 'rules']);
+const ENTRY_KEEP = new Set(['seq', 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId']);
 const ENTRY_CLIP_TEXT = 256, ENTRY_CLIP_ITEMS = 16, ENTRY_CLIP_DEPTH = 4;
 const jsonBytes = (v) => Buffer.byteLength(JSON.stringify(v) ?? '');
 function clipValue(v, depth = 0) {
