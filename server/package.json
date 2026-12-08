@@ -66,6 +66,8 @@
     "test:robinhood-stocks": "node test/robinhood-stocks.js",
     "test:robinhood-sim-reads": "node test/robinhood-sim-reads.js",
     "test:parity-demo": "node test/parity-guard-demo.js",
+    "test:replay": "node test/replay.js",
+    "replay-record": "node scripts/replay-record.mjs",
     "test:break-leeway": "node test/break-leeway-claims.js && node test/break-leeway-history.js",
     "robinhood-stocks": "node scripts/robinhood-stocks.mjs",
     "test:security-074": "node test/security-074.js",
