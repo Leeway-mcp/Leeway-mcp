@@ -2,7 +2,7 @@
 
 `leeway-mcp try` is a guided demo that runs on your machine. A scripted agent calls Leeway's real MCP tools, Leeway's real policy engine decides, and you play the owner who approves or denies. You need no wallet, no network access and no configuration. Nothing outside the demo's temporary folder is read or written.
 
-> **Status: in code for 1.2.0, not released.** The command is on the `next` line and is not on npm yet. Until 1.2.0 is published, run it from a clone:
+> **Status: new in 1.2.0, npm publish pending.** The command is prepared for `leeway-mcp@1.2.0`, which is not on npm yet. Until 1.2.0 is published, run it from a clone:
 >
 > ```bash
 > git clone https://github.com/Leeway-mcp/Leeway-mcp && cd Leeway-mcp/server && npm install

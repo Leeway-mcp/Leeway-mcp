@@ -6,7 +6,7 @@ Two products share one engine: **Leeway MCP** (the MCP server) and **Leeway Guar
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-Last updated 2026-12-08. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.3 (1.1.0 is prepared, npm publish pending).
+Last updated 2026-12-08. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.0.3 (1.1.0 and 1.2.0 are prepared, npm publish pending).
 
 The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-doing) with the token are at the end.
 
@@ -163,14 +163,16 @@ Leeway used to guard only the spends of its own agent wallet. 0.9 puts the same 
 | Leeway Verified | An owner-signed statement of the agent's spending policy and per-payment attestations of which policy guarded a payment, under an open spec (v1, with test vectors) with a free verifier anyone can run; issuer key rotation and revocation through a published key document. Not a certification ([VERIFIED.md](VERIFIED.md)) | ✅ preview in 0.9 · 1.0 shipped in 1.0.0 |
 | npm publish | `leeway-mcp@0.9.0`, then `leeway-mcp@0.9.1` | ✅ |
 
-### 1.2.0 · Policy playground, OpenTelemetry export 🔨 (in code)
+### 1.2.0 · Policy playground, `leeway-mcp try`, OpenTelemetry export, Pydantic AI and CrewAI 🔨 (prepared · npm publish pending)
 
-In the repository only; nothing here is on npm or on leeway.icu yet.
+Prepared as `leeway-mcp@1.2.0`, not on npm yet, to be published after 1.1.0: this section says "on npm" only after the owner publishes it, and the playground page is on leeway.icu only after the 1.2.0 site deploy. Release notes: [v1.2.0](releases/v1.2.0.md). 36 tools, unchanged; previews stay off by default.
 
 | Area | What | Status |
 |---|---|---|
-| Policy playground | `site/playground.html`: edit a version 2 policy file, load a template, test a payment and see the decision, reasons and budget left in the browser, from the server's own engine file (`policy-core.js`, synced and checked in CI); a share link in the URL fragment. Models the policy file layer only (no environment limits, ledger, approvals or simulation) | 🔨 in code · site deploy pending |
-| OpenTelemetry export | Opt-in (`LEEWAY_OTEL_ENDPOINT`, environment only): each tool call's decision as an OTLP/HTTP JSON span in the owner's own collector, joined to the agent's trace through `params._meta`, plus a few counters; whitelisted, scrubbed attributes (counterparties and amounts included, never keys, URL paths and queries or memo text unless asked); bounded queue, timeout, no retries, counters in `doctor`. No default endpoint, no Leeway collector, no new dependency ([OTEL.md](OTEL.md)) | 🔨 in code |
+| Policy playground | `site/playground.html`: edit a version 2 policy file, load a template, test a payment and see the decision, reasons and budget left in the browser, from the server's own engine file (`policy-core.js`, synced and checked in CI); a share link in the URL fragment. Models the policy file layer only (no environment limits, ledger, approvals or simulation) | 🔨 1.2.0 · site deploy pending |
+| Try in 60 seconds | `leeway-mcp try`: a scripted agent against the real MCP server and policy engine, offline, on a throwaway ledger in the temp folder: micro-payments, an approval you answer in the terminal, a denylisted merchant, a prompt injection, `verify_ledger` ([TRY.md](TRY.md)) | 🔨 1.2.0 · publish pending |
+| OpenTelemetry export | Opt-in (`LEEWAY_OTEL_ENDPOINT`, environment only): each tool call's decision as an OTLP/HTTP JSON span in the owner's own collector, joined to the agent's trace through `params._meta`, plus a few counters; whitelisted, scrubbed attributes (counterparties and amounts included, never keys, URL paths and queries or memo text unless asked); bounded queue, timeout, no retries, counters in `doctor`. No default endpoint, no Leeway collector, no new dependency ([OTEL.md](OTEL.md)) | 🔨 1.2.0 · publish pending |
+| Python `leeway-guard` 0.2.0 | Pydantic AI (deferred tool calls) and CrewAI (a structured pending result, no fake interrupt) bindings; a PyPI workflow with Trusted Publishing and the owner's approval ([PYPI.md](PYPI.md)) | 🟡 preview · PyPI publish pending |
 
 ### 1.1.0 · Policy file version 2, look-alike recipients, templates, Mastra and ADK adapters, Guard 0.4.2 🔨 (prepared · npm publish pending)
 
@@ -354,7 +356,7 @@ Leeway decides and records; the wallet you already trust signs. Policy, simulati
 
 | Area | What |
 |---|---|
-| Try in 60 seconds | Local demo: 🔨 in code (1.2.0). `leeway-mcp try` runs a scripted agent against the real policy engine and tools, offline, on a throwaway ledger: micro-payments, an approval you answer in the terminal, a denylisted merchant, a prompt injection, `verify_ledger` ([TRY.md](TRY.md)). Still later: a remote testnet-only sandbox (tool profiles and the `init` wizard shipped in 0.7.5). Real money stays local-first |
+| Try in 60 seconds | Local demo: 🔨 prepared for 1.2.0 (npm publish pending). `leeway-mcp try` runs a scripted agent against the real policy engine and tools, offline, on a throwaway ledger: micro-payments, an approval you answer in the terminal, a denylisted merchant, a prompt injection, `verify_ledger` ([TRY.md](TRY.md)). Still later: a remote testnet-only sandbox (tool profiles and the `init` wizard shipped in 0.7.5). Real money stays local-first |
 | Recipient pinning on chain | On-chain recipient limits once an audited router is deployed |
 
 ## $LEEWAY token track
