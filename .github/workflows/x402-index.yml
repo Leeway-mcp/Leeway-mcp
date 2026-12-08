@@ -12,7 +12,8 @@ name: x402 Endpoint Facts
 # the owner signs the merged file on their own machine (community/x402-index/sign.mjs); the key is never in CI.
 #
 # MANUAL ONLY until the owner enables it (Actions > x402 Endpoint Facts > Run workflow). To run it daily, uncomment the
-# `schedule` block. Politeness per run: discovery lists read 100 items per request, 1 s apart, at most 500 per source;
+# `schedule` block. Politeness per run: discovery lists read 100 items per request, 1 s apart, robots.txt honoured,
+# at most 500 items, 20 requests (x402-list: 75) and 180 s per source;
 # at most 100 endpoints probed (one unpaid GET each, robots.txt honoured, 2 s between requests to one host, at most 5
 # endpoints and 60 s per host); at most 1500 read-only calls to the public Base RPC.
 # Every action is pinned by full commit SHA.
