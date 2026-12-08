@@ -45,21 +45,26 @@ export const INTENT_WRITE_TOOLS = ['propose_intent'];
 export const ONCHAIN_LIMIT_READ_TOOLS = ['onchain_limits'];
 export const ONCHAIN_LIMIT_WRITE_TOOLS = ['revoke_onchain_permission'];
 export const ONCHAIN_LIMIT_TOOLS = [...ONCHAIN_LIMIT_READ_TOOLS, ...ONCHAIN_LIMIT_WRITE_TOOLS];
+/** Paid MCP tools (paidmcp.js), only with LEEWAY_PAID_MCP=preview: signs an x402 payment, so only where the agent may pay. */
+export const PAID_MCP_TOOLS = ['x402_mcp_pay'];
 /** Every tool name tools.js can register, whatever the flags (the catalogue the drift test compares against). */
-export const KNOWN_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...ONCHAIN_LIMIT_TOOLS];
+export const KNOWN_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...ONCHAIN_LIMIT_TOOLS, ...PAID_MCP_TOOLS];
 
 /** True when LEEWAY_ONCHAIN_LIMITS turns the 0.8 on-chain limits on (same reading as onchainLimits.js; an unsupported value is reported there). */
 export const onchainLimitsOn = (env = process.env) => !['', 'off', 'false', '0'].includes(String(env.LEEWAY_ONCHAIN_LIMITS ?? 'off').trim().toLowerCase());
+/** True when LEEWAY_PAID_MCP=preview (same reading as paidmcp.js; an invalid value is reported there and counts as off). */
+export const paidMcpPreview = (env = process.env) => String(env.LEEWAY_PAID_MCP ?? '').trim().toLowerCase() === 'preview';
 
 /** The tool catalogue and profiles for an environment (the on-chain limit tools exist only with the flag on). */
 export function catalogue(env = process.env) {
   const ol = onchainLimitsOn(env);
-  const all = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : [])];
+  const pm = paidMcpPreview(env);
+  const all = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : [])];
   return {
     all,
     profiles: {
       readonly: [...READ_TOOLS, ...EQUITY_TOOLS, ...(ol ? ONCHAIN_LIMIT_READ_TOOLS : [])],
-      payments: [...READ_TOOLS, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : [])],
+      payments: [...READ_TOOLS, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : [])],
       full: all,
     },
   };

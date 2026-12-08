@@ -23,6 +23,7 @@ import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, registerCardResource 
 import { x402IndexFacts } from './x402index.js';
 import { ledgerExportTool } from './ledgerexport.js';
 import { mppOn } from './mpp.js';
+import { paidMcpOn, payMcpTool } from './paidmcp.js';
 import { withIdempotency, toolScope, withoutKeys, KEY_RE, KEY_RULE } from './idempotency.js';
 import { MAX_HEX_DATA } from './hex.js';
 
@@ -570,6 +571,25 @@ function registerExecutionTools(server, ctx, mine = {}) {
     },
     annotations: WRITE,
   }, safe((args) => idempotent(mine, 'x402_pay', args, () => payX402(ctx, { url: args.url, maxUsd: args.max_usd, approvalId: args.approval_id, ...(mpp && args.protocol && { protocol: args.protocol }) }))));
+
+  // LEEWAY_PAID_MCP=preview (paidmcp.js, docs/design/paid-mcp-tools.md): registered only with the flag on; off, the tool
+  // list is unchanged
+  if (paidMcpOn()) {
+    server.registerTool('x402_mcp_pay', {
+      title: 'Pay for a paid MCP tool call (preview)',
+      description: 'Preview (LEEWAY_PAID_MCP=preview). For an MCP tool that charges per call over x402 (the server answered tools/call with a PaymentRequired): Leeway asks the server at server_url for the price of the same tool and arguments itself, pays only an option that is also in `accepts` (what the server showed the client), through the same gate as x402_pay (Circle USDC at its pinned address, schemes exact and upto only, no splits, pay-to reputation and look-alike checks, policy, budget sessions for the server host, approvals, ledger), and returns the signed x402 PaymentPayload as `result` for params._meta["x402/payment"] of the retried call (payment_token: its base64 form). A pay-to switch or a raised price since the last paid call to that server goes to the owner. Recorded as spent when returned. Use one idempotency_key per tool call: a retry with the same key and accepts returns the same payment, never a second one; the same key with other accepts is refused. Streamable HTTP servers only (https, or http on loopback).',
+      inputSchema: {
+        server_url: z.string().url().describe('The paid MCP server endpoint (Streamable HTTP), e.g. https://tools.example.com/mcp'),
+        tool: z.string().min(1).max(128).describe('The tool name'),
+        arguments: z.record(z.string(), z.unknown()).optional().describe('The tool arguments of the call (prices may depend on them)'),
+        accepts: z.array(z.record(z.string(), z.unknown())).min(1).max(8).describe('The `accepts` list of the PaymentRequired the server returned to the client'),
+        max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price (for upto: the maximum) is above this'),
+        approval_id: ApprovalId,
+        idempotency_key: IdempotencyKey,
+      },
+      annotations: WRITE,
+    }, safe((args) => idempotent(mine, 'x402_mcp_pay', args, () => payMcpTool(ctx, { serverUrl: args.server_url, tool: args.tool, args: args.arguments ?? {}, accepts: args.accepts, maxUsd: args.max_usd, approvalId: args.approval_id }))));
+  }
 
   server.registerTool('list_allowances', {
     title: 'List token allowances',

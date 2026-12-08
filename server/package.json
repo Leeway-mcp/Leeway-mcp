@@ -18,6 +18,7 @@
     "./adapters/agentkit": "./src/adapters/agentkit.js",
     "./adapters/mastra": "./src/adapters/mastra.js",
     "./adapters/adk": "./src/adapters/adk.js",
+    "./adapters/x402-mcp": "./src/adapters/x402-mcp.js",
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
@@ -109,6 +110,7 @@
     "test:python-guard": "node test/python-guard.js",
     "test:adapters-frameworks": "node test/adapters-frameworks.js",
     "test:mpp": "node test/mpp.js",
+    "test:paid-mcp": "node test/paid-mcp.js",
     "test:mpp-e2e": "node test/mpp-e2e/run.mjs",
     "test:mpp-e2e-anvil": "node test/mpp-e2e/run.mjs --anvil",
     "test:image-claims": "node test/image-claims.js",
