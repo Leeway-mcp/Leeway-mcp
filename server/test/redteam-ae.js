@@ -123,9 +123,11 @@ async function scenario(name) {
     }
     case 'entry-fits': {
       const P = await import(srcUrl('policy.js'));
-      const now = Date.parse('2026-12-07T12:00:00Z');
+      // a minute ago (today, like the spends() helper of redteam-ab.js), whole seconds; the replay below uses the same
+      // instant, so both write the same line
+      const now = Math.floor((Date.now() - 60_000) / 1000) * 1000;
       P.record({ valueUsd: 1, counterparty: 'a.example', memo: 'm'.repeat(3_000_000), now });
-      const big = { blob: 'x'.repeat(2_000_000), list: Array.from({ length: 5000 }, (_, i) => `item-${i}-${'y'.repeat(200)}`) };
+      const big ={ blob: 'x'.repeat(2_000_000), list: Array.from({ length: 5000 }, (_, i) => `item-${i}-${'y'.repeat(200)}`) };
       P.record({ valueUsd: 2, counterparty: 'b.example', memo: 'tx 2', funding: big, now });
       const ls = fileLines(log);
       check('no line exceeds MAX_LINE', allShort(), ls.map((l) => l.length).join(','));
@@ -135,14 +137,14 @@ async function scenario(name) {
       check('the chain verifies and both spends count', P.verifyLedgerFull().ok && P.evaluate({ valueUsd: 0.5, merchant: 'c.example' }).remainingTodayUsd === 47, JSON.stringify(P.verifyLedgerFull()).slice(0, 200));
       // the same input gives the same line (deterministic): a second state folder, the same writes
       const first = ls[1];
-      const again = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--scenario', 'entry-fits-replay'], { env: scrubbed(), encoding: 'utf8' });
+      const again = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--scenario', 'entry-fits-replay', String(now)], { env: scrubbed(), encoding: 'utf8' });
       const line = again.stdout.split('\n').find((l) => l.startsWith('LINE '))?.slice(5);
       check('the cut is deterministic (same input, same line and hash)', line === first, `${String(line).slice(0, 120)} vs ${first.slice(0, 120)} ${again.stderr.slice(-200)}`);
       break;
     }
     case 'entry-fits-replay': {
       const P = await import(srcUrl('policy.js'));
-      const now = Date.parse('2026-12-07T12:00:00Z');
+      const now = Number(process.argv[4]); // the instant entry-fits wrote at
       P.record({ valueUsd: 1, counterparty: 'a.example', memo: 'm'.repeat(3_000_000), now });
       P.record({ valueUsd: 2, counterparty: 'b.example', memo: 'tx 2', funding: { blob: 'x'.repeat(2_000_000), list: Array.from({ length: 5000 }, (_, i) => `item-${i}-${'y'.repeat(200)}`) }, now });
       process.stdout.write(`LINE ${fileLines(log)[1]}\n`);
@@ -325,5 +327,5 @@ const runOne = (name) => new Promise((res) => {
   c.on('exit', (code) => { const line = out.split('\n').find((l) => l.startsWith('RESULT ')); res(line ? JSON.parse(line.slice(7)) : [{ label: `${name}: scenario ran`, ok: false, detail: `exit ${code}: ${err.slice(-600)}` }]); });
 });
 for (const n of SCENARIOS) for (const r of await runOne(n)) { if (r.ok) { passed++; console.log(`✓ ${r.label}`); } else { failed++; console.log(`✗ ${r.label}  · ${r.detail}`); } }
-console.log(failed ? `\n${failed} check(s) failed, ${passed} passed` : `\nred team AE (ledger): all ${passed} checks passed`);
+console.log(failed ? `\n${failed} check(s) failed, ${passed} passed` : `\nred team AE: all ${passed} checks passed`);
 process.exit(failed ? 1 : 0);
