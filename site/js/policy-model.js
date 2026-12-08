@@ -178,11 +178,33 @@ export const templateLink = (template, i = null, base = PLAYGROUND_URL) => `${ba
 
 /* ---------------- share link: #p=<z|j>.<base64url> ---------------- */
 const MAX_FRAGMENT = 300000;
+/** A shared link inflates to at most this many bytes: decompression is read chunk by chunk and stops past it. */
+export const MAX_SHARE_BYTES = 1024 * 1024;
+/** The largest policy a shared link may carry: the server's limit for a policy file (64 KB, UTF-8 bytes). */
+export const MAX_SHARED_POLICY = 64 * 1024;
 const b64u = (bytes) => { let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 const unb64u = (t) => { const bin = atob(t.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (t.length % 4)) % 4)); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
 async function pipe(bytes, stream) {
   const out = new Response(new Blob([bytes]).stream().pipeThrough(stream));
   return new Uint8Array(await out.arrayBuffer());
+}
+const TOO_LARGE = Symbol('too large');
+/** Inflates `bytes` (deflate-raw) chunk by chunk; throws TOO_LARGE as soon as the output passes `max` bytes. */
+async function inflateBounded(bytes, max) {
+  const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) { reader.cancel().catch(() => {}); throw TOO_LARGE; }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.byteLength; }
+  return out;
 }
 /** The fragment (without "#") that carries the policy text and the form. Compressed when the browser can. */
 export async function encodeShare(policy, form) {
@@ -201,11 +223,17 @@ export async function decodeShare(fragment) {
   try { bytes = unb64u(m[2]); } catch { throw new Error('the shared link is damaged (not base64url)'); }
   if (m[1] === 'z') {
     if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot read compressed links (no DecompressionStream)');
-    try { bytes = await pipe(bytes, new DecompressionStream('deflate-raw')); } catch { throw new Error('the shared link is damaged (it does not decompress)'); }
+    try { bytes = await inflateBounded(bytes, MAX_SHARE_BYTES); } catch (e) {
+      if (e === TOO_LARGE) throw new Error(`the shared link is too large once decompressed (over ${MAX_SHARE_BYTES / 1024 / 1024} MB)`);
+      throw new Error('the shared link is damaged (it does not decompress)');
+    }
   }
+  if (bytes.byteLength > MAX_SHARE_BYTES) throw new Error(`the shared link is too large (over ${MAX_SHARE_BYTES / 1024 / 1024} MB)`);
   let v;
   try { v = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { throw new Error('the shared link is damaged (not JSON)'); }
   if (!v || v.v !== 1 || typeof v.policy !== 'string' || !v.form || typeof v.form !== 'object') throw new Error('the shared link is not a policy playground link');
+  const policyBytes = new TextEncoder().encode(v.policy).byteLength;
+  if (policyBytes > MAX_SHARED_POLICY) throw new Error(`the shared policy is ${Math.ceil(policyBytes / 1024)} KB, above the 64 KB a policy file may have`);
   const form = { ...EMPTY_FORM, index: { ...EMPTY_INDEX } };
   for (const k of Object.keys(EMPTY_FORM)) if (k !== 'index' && v.form[k] != null) form[k] = String(v.form[k]);
   if (v.form.index && typeof v.form.index === 'object') for (const k of Object.keys(EMPTY_INDEX)) if (v.form.index[k] != null) form.index[k] = k === 'known' ? Boolean(v.form.index[k]) : String(v.form.index[k]);

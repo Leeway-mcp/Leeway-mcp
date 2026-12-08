@@ -87,7 +87,11 @@ function onPolicyInput() {
 }
 ed.addEventListener('input', onPolicyInput);
 
+let lastSet = null; // the policy text the page itself last put in the editor (a template, a link, the start)
+/** True when the editor holds text the user typed: not empty, not what the page last put there, not a template. */
+const hasEdits = () => Boolean(ed.value.trim()) && ed.value !== lastSet && !TEMPLATES.some((x) => x.policy === ed.value);
 function setPolicy(text) {
+  lastSet = text;
   ed.value = text;
   ed.scrollTop = 0; ed.scrollLeft = 0;
   validate();
@@ -325,13 +329,22 @@ $('share').addEventListener('click', async () => {
     note.textContent = `${copied ? 'Link copied' : 'Link ready in the address bar'} (${url.length} characters). The policy and the payment are in the part after "#", which browsers do not send to any server; anyone you give the link to can read them.`;
   } catch (e) { note.className = 'pp-note pp-note--bad'; note.textContent = `Could not make a link: ${e.message}`; }
 });
-async function loadShared() {
+// A link opened while the page is open (a hashchange: a click on a link to this page, a pasted address) asks before it
+// replaces text the user typed in the editor; nothing is kept anywhere else.
+const keepEdits = (ask) => {
+  if (!ask || !hasEdits() || window.confirm('Open the policy from this link? It replaces the policy in the editor, and your edits are not kept anywhere.')) return false;
+  $('shareNote').className = 'pp-note';
+  $('shareNote').textContent = 'The link was not opened: your edits are still in the editor.';
+  return true;
+};
+async function loadShared({ ask = false } = {}) {
   if (!location.hash) return false;
   const link = parseTemplateLink(location.hash); // #t=<template>[&c=<case>]: the links in docs/POLICY.md and the templates README
   if (link) {
     const t = TEMPLATES.find((x) => x.name === link.template);
     const note = $('shareNote');
     if (!t) { note.className = 'pp-note pp-note--bad'; note.textContent = `The link names a template this page does not have ("${link.template}"); pick one from the menu.`; return false; }
+    if (keepEdits(ask)) return false;
     const hasCase = link.case != null && Boolean(casesOf(t.name)[link.case]);
     note.className = link.case != null && !hasCase ? 'pp-note pp-note--bad' : 'pp-note';
     note.textContent = link.case != null && !hasCase ? `${t.name} has no case ${link.case}; it opened with its first case instead.` : `Opened the ${t.name} template from a link.`;
@@ -344,8 +357,9 @@ async function loadShared() {
     return true;
   }
   try {
-    const s = await decodeShare(location.hash);
+    const s = await decodeShare(location.hash); // size limits (1 MB inflated, a 64 KB policy) are checked in here
     if (!s) return false;
+    if (keepEdits(ask)) return false;
     exampleFor = TEMPLATES.find((t) => t.policy === s.policy)?.name ?? exampleFor;
     setPolicy(s.policy);
     setTemplateSelect(TEMPLATES.find((t) => t.policy === s.policy)?.name ?? '');
@@ -361,7 +375,7 @@ async function loadShared() {
     return false;
   }
 }
-window.addEventListener('hashchange', loadShared);
+window.addEventListener('hashchange', () => loadShared({ ask: true }));
 
 /* ---------------- start ---------------- */
 tplSel.append(opt('', 'Custom (edited)'));

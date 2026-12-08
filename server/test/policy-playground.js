@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL, domainToASCII as nodeDomainToASCII } from 'node:url';
 
@@ -255,6 +256,24 @@ group('5. page model: form, history, share link');
   check(`share link: policy and form round-trip through the fragment (${frag.length} characters, ${frag.startsWith('p=z.') ? 'compressed' : 'plain'})`, back && back.policy === tpl.policy && same(back.form, f) && /^p=[zj]\.[A-Za-z0-9_-]+$/.test(frag));
   const rej = async (h) => { try { await M.decodeShare(h); return ''; } catch (e) { return e.message; } };
   check('share link: damaged or foreign fragments are refused with a reason, others ignored', /damaged/.test(await rej('#p=z.AAAA')) && /damaged|not a policy playground/.test(await rej(`#p=j.${Buffer.from('{"v":2}').toString('base64url')}`)) && (await M.decodeShare('#top')) === null);
+  {
+    // red team AF-5: a link under the 300,000-character cap that inflates far past what a policy needs: decompression is
+    // read chunk by chunk and stops past 1 MB, so neither the time nor the memory follows the inflated size
+    const bomb = `#p=z.${zlib.deflateRawSync(Buffer.concat([Buffer.from('{"v":1,"form":{},"policy":"'), Buffer.alloc(24 * 1024 * 1024, 0x20), Buffer.from('"}')]), { level: 9 }).toString('base64url')}`;
+    global.gc?.();
+    const heap0 = process.memoryUsage().heapUsed, t0 = Date.now();
+    const why = await rej(bomb);
+    const took = Date.now() - t0, grew = process.memoryUsage().heapUsed - heap0;
+    check(`share link: a link that inflates to 24 MB (${bomb.length} characters) is refused once it passes 1 MB (${took} ms, heap +${Math.round(grew / 1e6)} MB)`, M.MAX_SHARE_BYTES === 1024 * 1024 && /too large once decompressed/.test(why) && took < 3000 && grew < 64e6, why);
+    // a shared policy over the 64 KB a policy file may have is refused by decodeShare, before the page puts it in the editor
+    const big = (n) => JSON.stringify({ version: 2, description: 'x'.repeat(n), rules: [{ name: 'a', when: { action: 'swap' }, effect: 'deny' }] });
+    const over = big(64 * 1024), under = big(60 * 1024);
+    const overWhy = await rej(`#${await M.encodeShare(over, f)}`);
+    const underBack = await M.decodeShare(`#${await M.encodeShare(under, f)}`);
+    check('share link: a policy over 64 KB is refused with the reason, one under it opens', M.MAX_SHARED_POLICY === 64 * 1024 && M.MAX_SHARED_POLICY === MAX_CONFIG_BYTES && /above the 64 KB/.test(overWhy) && underBack?.policy === under, overWhy);
+    const wide = '{"d":"' + 'é'.repeat(40 * 1024) + '"}'; // 40k characters, 80 KB in UTF-8
+    check('share link: the 64 KB is counted in UTF-8 bytes, not characters', wide.length < 64 * 1024 && /above the 64 KB/.test(await rej(`#${await M.encodeShare(wide, f)}`)));
+  }
   check('usd(): the engine\'s money format, negatives too', M.usd(2) === '$2' && M.usd(1.2) === '$1.20' && M.usd(0.005) === '$0.005' && M.usd(-0.03) === '-$0.03');
   check('template link: #t=<name>[&c=<n>] parses, anything else is not one', same(M.parseTemplateLink('#t=dex-trader'), { template: 'dex-trader', case: null }) && same(M.parseTemplateLink('t=night-mode&c=3'), { template: 'night-mode', case: 3 }) && ['#t=', '#t=Dex', '#t=a/b', '#t=x&c=-1', '#p=z.AAAA', '#t=x&c=1&y=2', ''].every((h) => M.parseTemplateLink(h) === null) && M.templateLink('dex-trader') === 'https://leeway.icu/playground.html#t=dex-trader' && M.templateLink('dex-trader', 2) === 'https://leeway.icu/playground.html#t=dex-trader&c=2');
   {
@@ -392,6 +411,41 @@ else {
       await page3.waitForSelector('body[data-ready="1"]', { timeout: 20000 });
       const noTpl = await page3.evaluate(() => ({ note: document.getElementById('shareNote').textContent, tpl: document.getElementById('tpl').value }));
       check('browser: a link to a template the page does not have says so and opens the default template', /does not have \("no-such-template"\)/.test(noTpl.note) && noTpl.tpl === 'x402-api-consumer', JSON.stringify(noTpl));
+      // red team AF-6: a link opened while the page holds edited text asks first; "Cancel" keeps the edits
+      {
+        const page4 = await browser.newPage();
+        page4.on('pageerror', (e) => errors.push(e.message));
+        page4.on('request', (rq) => requests.push(rq.url()));
+        let answer = false;
+        const asked = [];
+        page4.on('dialog', (d) => { asked.push(d.message()); if (answer) d.accept(); else d.dismiss(); });
+        await page4.goto(`${origin}/playground.html`, { waitUntil: 'networkidle2', timeout: 45000 });
+        await page4.waitForSelector('body[data-ready="1"]', { timeout: 20000 });
+        const mine = '{\n  "version": 2,\n  "rules": [ { "name": "mine", "when": { "action": "swap" }, "effect": "deny" } ]\n}';
+        await page4.evaluate((t) => { const e = document.getElementById('policy'); e.value = t; e.dispatchEvent(new Event('input', { bubbles: true })); }, mine);
+        const hashTo = async (h) => { await page4.evaluate((x) => { location.hash = x; }, h); await new Promise((r) => setTimeout(r, 600)); };
+        await hashTo('#t=dex-trader');
+        const kept = await page4.evaluate(() => ({ text: document.getElementById('policy').value, note: document.getElementById('shareNote').textContent }));
+        const shareFrag = await M.encodeShare(B.TEMPLATES.find((t) => t.name === 'night-mode').policy, { ...M.EMPTY_FORM, index: { ...M.EMPTY_INDEX } });
+        await hashTo(`#${shareFrag}`);
+        const kept2 = await page4.evaluate(() => document.getElementById('policy').value);
+        check('browser: a template or share link opened over edited text asks first, and "Cancel" keeps the edits', asked.length === 2 && asked.every((m) => /replaces the policy in the editor/.test(m)) && kept.text === mine && /not opened/.test(kept.note) && kept2 === mine, JSON.stringify({ asked, note: kept.note }));
+        answer = true;
+        await hashTo('#t=dex-trader');
+        const replaced = await page4.evaluate(() => ({ tpl: document.getElementById('tpl').value, same: document.getElementById('policy').value }));
+        asked.length = 0;
+        await hashTo('#t=night-mode'); // the editor holds a template now (no edits): no question
+        const noAsk = await page4.evaluate(() => document.getElementById('tpl').value);
+        check('browser: "OK" opens the link; a link over an unedited template opens without asking', replaced.tpl === 'dex-trader' && replaced.same === B.TEMPLATES.find((t) => t.name === 'dex-trader').policy && noAsk === 'night-mode' && asked.length === 0, JSON.stringify({ replaced: replaced.tpl, noAsk, asked }));
+        // a link that inflates past 1 MB is refused on the page with the reason, and the page keeps working
+        const bombUrl = `${origin}/playground.html#p=z.${zlib.deflateRawSync(Buffer.concat([Buffer.from('{"v":1,"form":{},"policy":"'), Buffer.alloc(16 * 1024 * 1024, 0x20), Buffer.from('"}')]), { level: 9 }).toString('base64url')}`;
+        await page4.goto('about:blank');
+        await page4.goto(bombUrl, { waitUntil: 'networkidle2', timeout: 45000 });
+        await page4.waitForSelector('body[data-ready="1"]', { timeout: 20000 });
+        const bombed = await page4.evaluate(() => ({ note: document.getElementById('shareNote').textContent, tpl: document.getElementById('tpl').value, valid: document.getElementById('vstatus').textContent }));
+        check('browser: a share link that inflates past 1 MB is refused with the reason and the default template opens', /too large once decompressed/.test(bombed.note) && bombed.tpl === 'x402-api-consumer' && /Valid/.test(bombed.valid), JSON.stringify(bombed));
+        await page4.close();
+      }
       await page3.setViewport({ width: 1024, height: 768 });
       await page3.goto(`${origin}/playground.html`, { waitUntil: 'networkidle2', timeout: 45000 });
       await page3.waitForSelector('body[data-ready="1"]', { timeout: 20000 });
