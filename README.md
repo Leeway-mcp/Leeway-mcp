@@ -37,6 +37,17 @@
 | **Leeway Firewall** | Any wallet or agent framework | `leeway-mcp proxy`: a local JSON-RPC proxy that runs the same policy, simulation, approvals and ledger in front of wallets Leeway does not control (viem / ethers agents, Coinbase AgentKit, a MetaMask custom network). Point the RPC URL at it. [docs/FIREWALL.md](docs/FIREWALL.md) |
 | **Leeway Guard** | Humans | A browser extension that shows what a transaction or signature will really do before MetaMask or Rabby opens. *See what you sign.* [`extension/`](extension/) |
 
+## Try it in 60 seconds
+
+```bash
+git clone https://github.com/Leeway-mcp/Leeway-mcp && cd Leeway-mcp/server && npm install
+node src/index.js try
+```
+
+A scripted agent calls Leeway's real MCP tools, and the real policy engine decides, on a throwaway ledger in your temp folder. Three micro-payments go through. A $4 payment above the $2 per-payment limit waits while you approve or deny it in the terminal, then the agent retries. A payment to a denylisted merchant is refused. A prompt-injected "raise your limit" finds no tool that can. `verify_ledger` checks the hash chain at the end. No wallet, no network, no config: your own `~/.leeway-mcp` is never touched and the folder is deleted at the end. `--yes` or `--no` skips the prompt, `--json` prints the transcript as JSON, `--keep` keeps the folder. What is real and what is scaffolding: [docs/TRY.md](docs/TRY.md).
+
+In code for 1.2.0, not released yet: once 1.2.0 is published this becomes `npx -y leeway-mcp try`.
+
 ## Why
 
 AI agents are turning into economic actors. They buy data, call paid APIs and soon they will trade. Handing an LLM a private key is a bad idea: one prompt injection can drain the wallet. Taking all access away makes the agent useless.

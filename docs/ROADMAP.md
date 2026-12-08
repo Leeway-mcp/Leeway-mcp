@@ -353,7 +353,7 @@ Leeway decides and records; the wallet you already trust signs. Policy, simulati
 
 | Area | What |
 |---|---|
-| Try in 60 seconds | A remote testnet-only sandbox (tool profiles and the `init` wizard shipped in 0.7.5). Real money stays local-first |
+| Try in 60 seconds | Local demo: 🔨 in code (1.2.0). `leeway-mcp try` runs a scripted agent against the real policy engine and tools, offline, on a throwaway ledger: micro-payments, an approval you answer in the terminal, a denylisted merchant, a prompt injection, `verify_ledger` ([TRY.md](TRY.md)). Still later: a remote testnet-only sandbox (tool profiles and the `init` wizard shipped in 0.7.5). Real money stays local-first |
 | Recipient pinning on chain | On-chain recipient limits once an audited router is deployed |
 
 ## $LEEWAY token track

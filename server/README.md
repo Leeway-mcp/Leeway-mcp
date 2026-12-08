@@ -43,6 +43,7 @@ Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain
 **Profiles.** `LEEWAY_PROFILE=readonly` (26 read-only tools, nothing can sign: start here), `payments` (32: adds `x402_pay`, `wallet_info`, approval / grant status and `propose_intent`) or `full` (all 36, the default); `LEEWAY_TOOLS=a,b,c` for an explicit list. An unknown name stops the server.
 
 ```bash
+npx leeway-mcp try             # 1.2.0: 60-second offline demo, a scripted agent against the real policy engine (docs/TRY.md)
 npx leeway-mcp init            # setup wizard: tighten-only ~/.leeway-mcp/config.env + client config snippets
 npx leeway-mcp init-wallet     # agent hot wallet
 npx leeway-mcp approve <id>    # approve a parked spend
