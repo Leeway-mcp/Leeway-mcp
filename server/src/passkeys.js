@@ -268,7 +268,11 @@ export function completeRegistration(token, { attestationObject, clientDataJSON 
   let r;
   try {
     r = verifyRegistration({ attestationObject: fromB64u(attestationObject, 'attestation object', 12000), clientDataJSON: fromB64u(clientDataJSON, 'client data', 2800), challenge: fromB64u(p.challenge, 'challenge'), rpId: p.rpId, origin: p.origin });
-  } catch (e) { return { ok: false, code: 400, error: `The passkey was not accepted: ${e.message}. Run \`leeway-mcp passkey add\` again.` }; }
+  } catch (e) {
+    // the waiting CLI stops at once instead of waiting for the link to expire
+    writeJson(enrollFile, { ...readEnroll(), state: 'failed', error: String(e.message).slice(0, 160) });
+    return { ok: false, code: 400, error: `The passkey was not accepted: ${e.message}. Run \`leeway-mcp passkey add\` again.` };
+  }
   const credId = b64u(r.credId);
   const registered = { credId, publicKey: r.publicKey, alg: r.alg, signCount: r.signCount, uv: r.uv, be: r.be, bs: r.bs, aaguid: r.aaguid, fmt: r.fmt, at: new Date(now).toISOString() };
   writeJson(enrollFile, { ...readEnroll(), state: 'registered', registered });
@@ -282,7 +286,7 @@ export async function awaitRegistration(token, { pollMs = 1000, now = () => Date
     const p = readEnroll();
     if (!p || !same(p.tokenHash, tokenHash)) throw new Error('the enrollment was replaced or removed: run `leeway-mcp passkey add` again');
     if (p.state === 'registered' && p.registered) return p.registered;
-    if (p.state === 'used') { /* the browser posted: wait for the result */ }
+    if (p.state === 'failed') throw new Error(`the browser's passkey was refused (${p.error || 'unknown reason'}): nothing was enrolled; run \`leeway-mcp passkey add\` again`);
     if (now() > p.exp) throw new Error('the enrollment link expired before a passkey was registered');
     await new Promise((ok) => setTimeout(ok, pollMs));
   }

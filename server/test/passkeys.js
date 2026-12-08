@@ -190,6 +190,10 @@ const bad3 = await enroll(new SoftAuth(-7), 'x', { mutate: { flags: 0x01 } });
 const bad4 = await enroll(new SoftAuth(-7), 'x', { mutate: { challenge: b64u(crypto.randomBytes(32)) } });
 const bad5 = await enroll(new SoftAuth(-7), 'x', { origin: 'https://evil.example' });
 check('enrollment refused through the endpoint: wrong origin, wrong RP ID, no user verification, wrong challenge (400); cross-origin POST (403)', [bad1, bad2, bad3, bad4].every((b) => b.status === 400 && b.code === null) && bad5.status === 403, [bad1, bad2, bad3, bad4, bad5].map((b) => b.status).join(','));
+let waitFailed = '';
+const bad6 = await enroll(new SoftAuth(-7), 'x', { mutate: { flags: 0x01 } });
+try { await passkeys.awaitRegistration(bad6.token, { pollMs: 10 }); } catch (e) { waitFailed = e.message; }
+check('enrollment: a refused registration stops the waiting terminal at once (nothing enrolled)', /was refused/.test(waitFailed) && passkeys.activeCredentials().length === 1);
 const late = passkeys.beginEnrollment({ label: 'late' });
 check('enrollment: a link is refused after 10 minutes (410) and with a wrong token (403)', passkeys.enrollmentFor(late.token, Date.now() + 11 * 60_000).code === 410 && passkeys.enrollmentFor('B'.repeat(43)).code === 403);
 fs.rmSync(passkeys.enrollFile, { force: true });

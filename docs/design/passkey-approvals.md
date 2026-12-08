@@ -170,7 +170,7 @@ Cross-check done for this prototype: the same software-authenticator vectors (va
 - **The page is the display.** The authenticator shows the site, never the amount or recipient. A compromised server can show one request and get the passkey to sign another. The binding stops everything outside the server, not the server itself.
 - **Synced passkeys are as strong as the cloud account** that syncs them, and their counter is always 0, so clone detection does not apply to them.
 - **L2 still applies.** A same-user agent can change `LEEWAY_PASSKEY`, `LEEWAY_DECISION_BASE_URL` or the server code and restart it. Passkeys narrow what it can do with files only; isolation is still the fix.
-- **Challenges are per process.** The page and the POST must reach the same process; a restart in between fails the approval (safe, but annoying behind a load balancer).
+- **Challenges are per process.** The page and the POST must reach the same process; a restart in between fails the approval (safe, but annoying behind a load balancer). The table keeps at most 500 open challenges, so someone holding a link who reloads it hundreds of times can push the owner's open challenge out (the owner reopens the link; nothing is approved).
 - **No attestation.** Leeway does not know or check which authenticator model holds the key. An owner who wants "security keys only" cannot enforce it yet.
 - **Counter state** is kept per credential from the ledger and the store; two approvals in flight with the same counter-keeping authenticator can, rarely, refuse the one that arrives second.
 - **Team mode** is not supported (links only deny).
