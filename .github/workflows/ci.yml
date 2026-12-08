@@ -48,6 +48,8 @@ jobs:
           node server/test/break-leeway-claims.js
           node server/test/break-leeway-history.js
           node server/test/break-leeway-page.js
+      - name: "Radar bot price claims test (offline)"
+        run: node server/test/radar-claims.js
       - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |
           node extension/test/poison.test.mjs
@@ -86,12 +88,14 @@ jobs:
       - name: Install
         working-directory: community
         run: npm ci
-      - name: "Payout tooling tests (offline: rewards, contest, bounties, Break Leeway rounds)"
+      - name: "Payout tooling tests (offline: rewards, contest, bounties, Break Leeway rounds, burn payments, Radar bot)"
         working-directory: community
         run: |
           npm test
           npm run test:contest
           npm run test:bounties
+          npm run test:payments
+          npm run test:radar-bot
       - name: "Telegram release announcer tests (offline: fake npm registry and Bot API)"
         working-directory: community
         run: npm run test:announce

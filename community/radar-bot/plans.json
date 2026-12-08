@@ -16,6 +16,6 @@
     "codeTtlHours": 24,
     "claimGraceDays": 7,
     "minConfirmations": 20,
-    "maxTxAgeDays": 7
+    "maxTxAgeDays": 8
   }
 }

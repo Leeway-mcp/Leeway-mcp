@@ -21,6 +21,7 @@ const word = (h) => '0x' + h.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const PAYER = '0x1111111111111111111111111111111111111111';
 const H = (c) => '0x' + c.repeat(64);
+const TX = (n) => '0x' + n.toString(16).padStart(64, '9');
 
 let clock = Date.parse('2027-02-01T12:00:00Z');
 const now = () => clock;
@@ -60,7 +61,10 @@ check('shipped plans.json documents USDC as planned', JSON.parse(fs.readFileSync
 const bad = (p) => { try { parsePlans({ plans: [p] }); return false; } catch { return true; } };
 check('plans: fractional, negative, zero, float-string or huge prices refused', [1.5, -1, 0, '10.5', '1e3', 10 ** 16].every((v) => bad({ id: 'a', periodDays: 30, priceTokens: v })));
 check('plans: bad id / period refused', bad({ id: 'A B', periodDays: 30, priceTokens: null }) && bad({ id: 'a', periodDays: 0, priceTokens: null }));
-const priced = parsePlans({ plans: [{ id: 'month', name: 'Radar, 30 days', periodDays: 30, priceTokens: 1000, maxPeriodsPerPayment: 3 }, { id: 'soon', name: 'Later plan', periodDays: 365, priceTokens: null }], payment: { minConfirmations: 20, codeTtlHours: 24, claimGraceDays: 7, maxTxAgeDays: 7 } });
+const priced = parsePlans({ plans: [{ id: 'month', name: 'Radar, 30 days', periodDays: 30, priceTokens: 1000, maxPeriodsPerPayment: 3 }, { id: 'soon', name: 'Later plan', periodDays: 365, priceTokens: null }], payment: { minConfirmations: 20, codeTtlHours: 24, claimGraceDays: 7, maxTxAgeDays: 8 } });
+check('plans: a max tx age shorter than code TTL + claim grace is refused (it would refuse burns verified late in their claim window)',
+  (() => { try { parsePlans({ plans: [{ id: 'm', periodDays: 30, priceTokens: 1000 }], payment: { codeTtlHours: 24, claimGraceDays: 7, maxTxAgeDays: 7 } }); return false; } catch (e) { return /must cover codeTtlHours \+ claimGraceDays/.test(e.message); } })()
+  && shipped.payment.maxTxAgeDays * 24 >= shipped.payment.codeTtlHours + shipped.payment.claimGraceDays * 24);
 
 /* ---------- launching soon (shipped config) ---------- */
 let uid = 0;
@@ -304,6 +308,85 @@ check('the bot token never appears in any log line (also on network errors)', lo
   let threw = false;
   try { createRadarBot({ token: TOKEN_SECRET, feedKey: FEED_KEY, plans: priced, dataDir: tdir, fetchImpl: tgFetch, now, log }); } catch (e) { threw = /fails verification/.test(e.message); }
   check('an edited subscription ledger stops the bot at start', threw);
+}
+
+/* ---------- pricing-ready fixes: quotes, late claims, code reuse, payer ---------- */
+{
+  const plansAt = (price, extra = {}) => parsePlans({ plans: [{ id: 'month', name: 'Radar, 30 days', periodDays: 30, priceTokens: price, maxPeriodsPerPayment: 3, ...extra }], payment: { minConfirmations: 20, codeTtlHours: 24, claimGraceDays: 7, maxTxAgeDays: 8 } });
+  const seq = []; const randomCode = () => (seq.length ? seq.shift() : 777_777);
+  const mk = (dir, plans) => createRadarBot({ token: TOKEN_SECRET, feedKey: FEED_KEY, plans, dataDir: path.join(tmp, dir), fetchImpl: tgFetch, rpcFetch, now, log, randomCode });
+  const CAROL = 400, DAVE = 500, ERIN = 600, FRANK = 700;
+
+  // 1. a burn mined right after /pay and verified on day 7.5 (inside the promised claim window) is accepted
+  let b = mk('late', plansAt(1000)); let s = mkSay(b);
+  seq.push(111_111);
+  await s(CAROL, '/pay month');
+  const cc = b.codes.find((c) => c.userId === String(CAROL));
+  burnTx(TX(0x1a), amountForCode(1000n * E18, cc.code), { time: cc.issuedAt + 60_000, block: 4100 });
+  clock = cc.issuedAt + 7.5 * DAY;
+  let r = await s(CAROL, `/verify ${TX(0x1a)}`);
+  check('late claim: a burn mined at /pay time and verified on day 7.5 of the 8-day claim window is accepted (was refused as "too old")', /Payment accepted/.test(r) && b.activeUntil(CAROL) === clock + 30 * DAY, r);
+  check('accepted message names the payer address of the burn', r.includes(PAYER), r);
+
+  // 2. the owner raises the price after Dave got his code and burned: the burn is honoured at the quoted price
+  const priceDir = 'price';
+  b = mk(priceDir, plansAt(1000)); s = mkSay(b);
+  seq.push(222_222);
+  await s(DAVE, '/pay month');
+  const dc = b.codes.find((c) => c.userId === String(DAVE));
+  check('/pay: the code records its quote (price, period, max periods)', dc.priceWei === (1000n * E18).toString() && dc.periodDays === 30 && dc.maxPeriods === 3);
+  burnTx(TX(0x2a), amountForCode(1000n * E18, dc.code), { time: clock + 30_000, block: 4200 });
+  clock += 120_000;
+  b = mk(priceDir, plansAt(1500)); s = mkSay(b); // restart with the new price
+  r = await s(DAVE, `/verify ${TX(0x2a)}`);
+  check('price raised after the burn: the burn made at the quoted price is accepted, one period (was refused as too small)', /Payment accepted/.test(r) && /\+30 days/.test(r), r);
+  seq.push(222_223);
+  r = await s(DAVE, '/pay month');
+  check('/pay after a price change shows the new price with a new code (no stale amount re-shown)', r.includes('1500.222223') && !r.includes('1000.222222'), r);
+
+  // 3. the owner takes the plan off sale after Erin burned: her burn is still honoured; nobody new can pay
+  const offDir = 'off';
+  b = mk(offDir, plansAt(1000)); s = mkSay(b);
+  seq.push(333_333);
+  await s(ERIN, '/pay month');
+  const ec = b.codes.find((c) => c.userId === String(ERIN));
+  burnTx(TX(0x3a), amountForCode(2000n * E18, ec.code), { time: clock + 30_000, block: 4300 });
+  clock += 120_000;
+  b = mk(offDir, plansAt(null)); s = mkSay(b);
+  r = await s(ERIN, `/verify ${TX(0x3a)}`);
+  check('plan taken off sale after the burn: the burn is accepted at its quote, 2 periods (was refused)', /Payment accepted/.test(r) && /\+60 days/.test(r), r);
+  r = await s(FRANK, '/pay month');
+  const rv = await s(FRANK, `/verify ${TX(0x3b)}`);
+  check('off sale: no new code is issued and /verify without a code says "launching soon"', /launching soon/.test(r) && /launching soon/.test(rv) && !b.codes.some((c) => c.userId === String(FRANK)));
+
+  // 4. a used code is not handed out again while its claim window is open
+  b = mk('reuse', plansAt(1000)); s = mkSay(b);
+  seq.push(444_444);
+  await s(CAROL, '/pay month');
+  const c1 = b.codes.find((c) => c.userId === String(CAROL));
+  burnTx(TX(0x4a), amountForCode(1000n * E18, c1.code), { time: clock + 30_000, block: 4400 });
+  clock += 120_000;
+  r = await s(CAROL, `/verify ${TX(0x4a)}`);
+  seq.push(444_444, 555_555); // the generator offers the used digits first
+  await s(DAVE, '/pay month');
+  const c2b = b.codes.find((c) => c.userId === String(DAVE));
+  check('a used code stays reserved until its claim window ends (the next user gets other digits)', /Payment accepted/.test(r) && c1.usedTx === TX(0x4a) && c2b.code === 555_555);
+  burnTx(TX(0x4b), amountForCode(1000n * E18, 444_444), { time: clock + 30_000, block: 4401 });
+  clock += 120_000;
+  r = await s(DAVE, `/verify ${TX(0x4b)}`);
+  check('a second burn carrying a used code (a repeat or a wallet retry) cannot be claimed by another user', /Not accepted/.test(r) && /does not end with your payment code/.test(r), r);
+
+  // 5. a code written before quotes existed falls back to the plan as it is now
+  const legacyDir = path.join(tmp, 'legacy'); fs.mkdirSync(legacyDir, { recursive: true });
+  const t0 = clock;
+  fs.writeFileSync(path.join(legacyDir, 'codes.json'), JSON.stringify({ codes: [{ code: 666_666, userId: String(FRANK), chatId: FRANK, plan: 'month', issuedAt: t0, expiresAt: t0 + DAY, claimUntil: t0 + 8 * DAY, usedTx: null }] }));
+  burnTx(TX(0x5a), amountForCode(1000n * E18, 666_666), { time: t0 + 30_000, block: 4500 });
+  clock += 120_000;
+  b = mk('legacy', plansAt(1000)); s = mkSay(b);
+  r = await s(FRANK, `/verify ${TX(0x5a)}`);
+  check('a code issued before quotes existed is verified at the current plan price', /Payment accepted/.test(r), r);
+  const usedRec = fs.readFileSync(path.join(tmp, 'legacy', 'used-txs.jsonl'), 'utf8');
+  check('the used-tx record keeps the price paid and every payer', usedRec.includes(`"priceWei":"${(1000n * E18).toString()}"`) && usedRec.includes(`"payers":["${PAYER}"]`), usedRec);
 }
 {
   let threw = false;

@@ -17,6 +17,8 @@
 //      preview flag they mention sits next to a "Preview" label, and every comparison row names its sources and the
 //      date they were checked (offline, except the npm lookup).
 //  10. community/bounty/rounds/ only moves forward since --base <rev> (default origin/main; break-leeway-history.mjs).
+//  12. the Radar bot item on token.html says "takes no payment" exactly while community/radar-bot/plans.json has no
+//      price, and shows every price once one is set (offline, radar-claims.mjs).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
 // Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
 import fs from 'node:fs';
@@ -26,6 +28,7 @@ import { checkBreakLeewayFiles } from './break-leeway-claims.mjs';
 import { checkRoundHistory } from './break-leeway-history.mjs';
 import { checkTreasury, readTreasuryFiles } from './site-claims-treasury.mjs';
 import { checkImageClaims } from './image-claims.mjs';
+import { checkRadarClaims, readRadarFiles } from './radar-claims.mjs';
 import { catalogue } from '../src/profiles.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -108,6 +111,9 @@ for (const [name, ok, extra] of checkTreasury(readTreasuryFiles(root))) check(na
 
 // Docker image: never "published" before a published image exists (the 1.0.0 one was not pushed).
 for (const [name, ok, extra] of checkImageClaims(root)) check(name, ok, ok ? '' : extra);
+
+// Radar bot: "takes no payment" only while no price is set; every price on the page once one is.
+for (const [name, ok, extra] of checkRadarClaims(readRadarFiles(root))) check(name, ok, ok ? '' : extra);
 
 let registry;
 try {
