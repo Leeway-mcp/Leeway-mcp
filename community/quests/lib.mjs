@@ -1,6 +1,8 @@
 // Leeway activity quests: shared, deterministic helpers.
 // Points are plain integers; token amounts are BigInt wei; no floats, no clocks inside the scoring.
-// Reuses community/rewards (canonical JSON, manifest, TWAB math) and community/contest (exclusions, hash-chained log).
+// Reuses community/rewards (canonical JSON, manifest) and community/contest (exclusions, hash-chained log).
+// Holding $LEEWAY is NOT a points source and NOT a condition to rank (owner rule: no hold-to-earn of any kind).
+// normalizeQuestsConfig refuses a config that tries to add it back (points.hold, minHoldTokens, any unknown points key).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +19,10 @@ export const DEFAULT_SURVEY = path.join(QHERE, 'survey.json');
 export const DEFAULT_DATA = path.join(QHERE, 'data');
 export const DEFAULT_OUT = path.join(QHERE, 'out');
 export const DEFAULT_SITE = path.join(QHERE, '..', '..', 'site', 'leaderboard');
-export const ENGINE = { name: 'leeway-community/quests', schema: 1 };
+export const ENGINE = { name: 'leeway-community/quests', schema: 2 };
+/** The only point sources. Each is an action anyone can check; none is a token balance. */
+export const POINT_SOURCES = Object.freeze(['telegram', 'survey', 'github']);
+export const NO_HOLD_POINTS = 'holding $LEEWAY is not a points source and not a condition to rank (owner rule: no hold-to-earn)';
 
 const stripMeta = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('_')));
 const isNat = (n) => Number.isInteger(n) && n >= 0;
@@ -53,14 +58,13 @@ export function normalizeQuestsConfig(raw, baseDir = QHERE) {
       if (p.rank !== i + 1) throw new Error(`quests config: season ${s.id} prize ranks must be 1..n without gaps`);
       if (toUnits(p.tokens, cfg.decimals) <= 0n) throw new Error(`quests config: season ${s.id} rank ${p.rank} prize must be positive`);
     });
-    toUnits(s.minHoldTokens ?? '0', cfg.decimals);
+    if ('minHoldTokens' in s) throw new Error(`quests config: season ${s.id} has minHoldTokens: ${NO_HOLD_POINTS}`);
     const p = s.points || {};
-    const h = p.hold || {};
-    if (h.curve === 'sqrt') { if (!isNat(h.scale) || !isNat(h.max)) throw new Error(`quests config: season ${s.id} hold.scale and hold.max must be integers`); }
-    else if (h.curve === 'tiers') {
-      if (!Array.isArray(h.tiers) || !h.tiers.length || !isNat(h.max)) throw new Error(`quests config: season ${s.id} hold tiers need tiers[] and max`);
-      for (const t of h.tiers) { toUnits(t.minTokens, cfg.decimals); if (!isNat(t.points)) throw new Error('quests config: tier points must be integers'); }
-    } else throw new Error(`quests config: season ${s.id} hold.curve must be "sqrt" or "tiers"`);
+    const unknown = Object.keys(p).filter((k) => !k.startsWith('_') && !POINT_SOURCES.includes(k));
+    if (unknown.includes('hold')) throw new Error(`quests config: season ${s.id} has points.hold: ${NO_HOLD_POINTS}`);
+    if (unknown.length) throw new Error(`quests config: season ${s.id} has unknown point source(s) ${unknown.join(', ')}; allowed: ${POINT_SOURCES.join(', ')}`);
+    s.minGithubPoints = s.minGithubPoints ?? 0;
+    if (!isNat(s.minGithubPoints)) throw new Error(`quests config: season ${s.id} minGithubPoints must be a non-negative integer`);
     const g = p.github || {};
     for (const [k, v] of [['telegram', p.telegram], ['survey', p.survey], ['github.star', g.star], ['github.confirmedIssue', g.confirmedIssue], ['github.mergedPr', g.mergedPr], ['github.maxConfirmedIssues', g.maxConfirmedIssues], ['github.maxMergedPrs', g.maxMergedPrs]]) {
       if (!isNat(v)) throw new Error(`quests config: season ${s.id} points.${k} must be a non-negative integer`);
@@ -120,45 +124,17 @@ export function cleanText(raw, maxLength) {
 
 /* ---------- points ---------- */
 
-/** Integer square root (floor) of a non-negative BigInt, exact for any size. */
-export function isqrt(n) {
-  if (n < 0n) throw new Error('isqrt of a negative number');
-  if (n < 2n) return n;
-  // Newton's method from an overestimate (2^ceil(bits/2) >= sqrt(n)) decreases monotonically to floor(sqrt(n)).
-  let x = 1n << BigInt(Math.ceil(n.toString(2).length / 2));
-  for (;;) { const y = (x + n / x) >> 1n; if (y >= x) return x; x = y; }
-}
-
-/** Hold points from a TWAB in wei. sqrt: min(max, floor(sqrt(whole tokens) * scale / 100)). tiers: best tier reached, capped. */
-export function holdPoints(twabWei, hold, decimals = 18) {
-  const tokens = BigInt(twabWei) / 10n ** BigInt(decimals);
-  let pts;
-  if (hold.curve === 'sqrt') pts = isqrt(tokens * BigInt(hold.scale) * BigInt(hold.scale)) / 100n;
-  else {
-    pts = 0n;
-    for (const t of hold.tiers) if (tokens >= BigInt(t.minTokens) && BigInt(t.points) > pts) pts = BigInt(t.points);
-  }
-  return Number(pts > BigInt(hold.max) ? BigInt(hold.max) : pts);
-}
-export function holdRuleText(hold) {
-  if (hold.curve === 'sqrt') {
-    const k = (hold.scale / 100).toFixed(2).replace(/\.?0+$/, '');
-    return `floor(sqrt(average $LEEWAY held over the season, whole tokens)${k === '1' ? '' : ` x ${k}`}), max ${hold.max}`;
-  }
-  return `tiers by average $LEEWAY held over the season: ${hold.tiers.map((t) => `${t.minTokens}+ = ${t.points}`).join(', ')}; max ${hold.max}`;
-}
-
 /**
- * @param {{twab:bigint|string, telegramMember:boolean, surveyCompleted:boolean, github:null|{starred:boolean, confirmedIssues:number, mergedPrs:number}}} inp
+ * Points from verifiable actions only. A token balance is not an input and cannot add points.
+ * @param {{telegramMember:boolean, surveyCompleted:boolean, github:null|{starred:boolean, confirmedIssues:number, mergedPrs:number}}} inp
  */
-export function scoreEntry(inp, season, decimals = 18) {
+export function scoreEntry(inp, season) {
   const p = season.points; const g = p.github;
-  const hold = holdPoints(inp.twab ?? 0n, p.hold, decimals);
   const telegram = inp.telegramMember ? p.telegram : 0;
   const survey = inp.surveyCompleted ? p.survey : 0;
   const gh = inp.github || { starred: false, confirmedIssues: 0, mergedPrs: 0 };
   const github = (gh.starred ? g.star : 0) + Math.min(gh.confirmedIssues, g.maxConfirmedIssues) * g.confirmedIssue + Math.min(gh.mergedPrs, g.maxMergedPrs) * g.mergedPr;
-  return { points: hold + telegram + survey + github, breakdown: { hold, telegram, survey, github } };
+  return { points: telegram + survey + github, breakdown: { telegram, survey, github } };
 }
 
 /** Deterministic order: points desc, earliest qualifying action, then lowercase address. */
@@ -285,14 +261,13 @@ export function siteExport({ season, status, generatedAt, manifest, entries }) {
     manifest: manifest ?? null,
     prizes: season.prizes.map((x) => ({ rank: x.rank, tokens: String(x.tokens) })),
     points: {
-      hold: holdRuleText(p.hold),
       telegram: p.telegram,
       survey: p.survey,
       github: { star: p.github.star, confirmedIssue: p.github.confirmedIssue, mergedPr: p.github.mergedPr },
     },
     leaderboard: entries.map((e) => ({
       rank: e.rank, wallet: getAddress(lc(e.wallet)), points: e.points,
-      breakdown: { hold: e.breakdown.hold, telegram: e.breakdown.telegram, survey: e.breakdown.survey, github: e.breakdown.github },
+      breakdown: { telegram: e.breakdown.telegram, survey: e.breakdown.survey, github: e.breakdown.github },
       ...(e.inputs?.github?.login && { github: e.inputs.github.login }), // only present when the user opted in
     })),
     participants: entries.length,

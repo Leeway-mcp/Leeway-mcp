@@ -98,6 +98,7 @@ export const STEPS = [
   "node test/mpp.js",
   "node test/mpp-e2e/run.mjs",
   "node test/image-claims.js",
+  "node test/no-hold-points-claims.js",
   "node scripts/container-smoke.mjs"
 ];
 
